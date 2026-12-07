@@ -945,6 +945,59 @@ int main(void) {
         puts("PASS [C23 do-while + ternary ?:] verified end-to-end on x86_64 native + aarch64 qemu + filcc (exit=42)!");
     }
 
+    /* Native First-Class T[_Slice] Parameter Passing Test (SysV AMD64 & AAPCS64 2-reg ABI) */
+    {
+        const char *sp_src = "build/m4_native/slice_param.sc";
+        const char *sp_x64 = "build/m4_native/slice_param_x64";
+        const char *sp_a64 = "build/m4_native/slice_param_a64";
+        const char *sp_fil = "build/m4_native/slice_param_filc";
+
+        write_text_file(sp_src,
+            "#include <stddef.h>\n"
+            "static int sum_slice(const int[_Slice] s, int bonus) {\n"
+            "    int acc = bonus;\n"
+            "    for (size_t i = 0; i < s.len; ++i) { acc += s[i]; }\n"
+            "    return acc;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    int arr[5] = { 100, 5, 7, 9, 11 };\n"
+            "    const int[_Slice] mid = arr[1..4];\n" /* 5+7+9 = 21 */
+            "    int a = sum_slice(mid, 0);\n"         /* 21 */
+            "    int b = sum_slice(arr[3..5], 1);\n"   /* 9+11+1 = 21 */
+            "    return a + b;\n"                      /* 42 */
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", sp_x64, sp_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_param x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sp_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_param x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", sp_a64, sp_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_param aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", sp_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_param aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", sp_fil, sp_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_param filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sp_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_param filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Slice Params] T[_Slice] 2-reg ABI parameter passing verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

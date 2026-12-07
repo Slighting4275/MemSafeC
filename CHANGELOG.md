@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.0.0] - 2026-12-06: Native First-Class `T[_Slice]` Parameter Passing & Complete Native Feature Parity
+
+### Added
+- **Native `T[_Slice]` Parameter Passing (`src/backend/lir.c`):** Implemented 2-register `{ptr, len}` ABI parameter passing for both slice variables and inline sub-slice expressions (`arr[lo..hi]`) across functions on SysV AMD64 and AAPCS64, verified end-to-end on native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+- **v2.0.0 Milestone:** Native Backend B now supports first-class slices (locals, sub-slices, and function parameters), structs, `switch`, `do-while`, ternary `?:`, short-circuit `&&`/`||`, LIFO `defer`, `mmap`-backed lexical `arena A` + `arena_alloc(A, T)`, `sizeof`, `enum`/`constexpr` globals, unsigned arithmetic + zero-extending loads, `_Take`, IEEE-754 double FP (SSE2 & ARMv8-A FP), `--trap-overflow`, cross-target `.rodata` string literals, Linux `sc_write_stdout`/`sc_write_stderr`/`sc_read_stdin`/`sc_alloc_pages`/`sc_free_pages`, and loop-aware linear-scan register allocation on both x86-64 and AArch64.
+
 ## [1.9.0] - 2026-12-06: End-to-End `do { ... } while (cond);` and Ternary `cond ? a : b`
 
 ### Added
