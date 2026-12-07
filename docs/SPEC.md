@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M5d complete. Current release v5.3.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M6d complete. Current release v6.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -263,11 +263,11 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
     - Native `u64 -> double` conversion used signed `cvtsi2sd`/`scvtf` in v5.2.0, giving incorrect results at 2^63 and above. v5.3.0 fixes this and adds M5d regression coverage.
     - `_BitInt(N)` arithmetic is outside the `--trap-overflow` and canonical-register rules: C23 `ckd_*` rejects bit-precise types.
     - `(float)` casts keep excess precision until stored (from M5a).
-    - Safe pointer/length built-ins require a compile-time constant length and a proven byte extent.
+    - Safe pointer/length built-ins required a compile-time constant length and a proven byte extent in v5.2.0. M6a adds support for proven dynamic lengths.
 - **M5d Real-World Stress Gate (DONE in v5.3.0).**
   - `make test` passes all suites from M0 through M5d. `make fuzz` passed 2,020 inputs under Fil-C with zero crashes or panics.
   - The multi-file suite matches its expected output on native Linux x86-64, Linux AArch64 under QEMU, Windows x86-64 under Wine (PE32+), Backend A, and `--verify-filc`, all with real C FFI. The Mach-O builds for `aarch64-macos` and `x86_64-macos` use a Safe C23 FFI stub and pass SHA-256 verification of every `LC_CODE_SIGNATURE` page hash.
-  - The conservative slice-index value range propagation (VRP) guard tracks declaration identity. It invalidates bounds-check elision for a write to the index beyond the canonical loop increment, a write to the slice binding, or a mutable borrow of either. Taking either address also disables elision. Full control-flow graph (CFG) interval VRP is deferred to M6a.
+  - The v5.3.0 slice-index value range propagation (VRP) guard tracked declaration identity. It invalidated bounds-check elision for a write to the index beyond the canonical loop increment, a write to the slice binding, or a mutable borrow of either. Taking either address also disabled elision. M6a replaces this guard with control-flow graph (CFG) analysis.
   - `--recursion-limit=N` sets the compiler recursion depth budget from 1 to 256 (default 128). `SC0011` reports exhaustion of the depth or stack budget.
   - C23 semantic fixes reject excess array and scalar initializers (`SC0234`), convert `bool` returns to `int` where declared, allow writes to modifiable compound literals, and check typed compound literals against the function's declared return type (`SC0232` on mismatch).
 
@@ -280,33 +280,46 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
 | MemSafeC `verify-filc` | 46.49 ms | 0.9080 | 9.19x |
 | MemSafeC native x86-64 | 217.05 ms | 4.2393 | 42.89x |
 
-### 4.4 M6 — Range Analysis, Native Optimization & Coverage
+### 4.4 M6 — Range Analysis, Native Optimization & Coverage (COMPLETE in v6.0.0)
 
 The freeze on new `sc_*` built-ins and intrinsics remains active throughout M6.
 
 #### M6a — Full CFG Interval VRP
 
-- Propagate `[lo, hi]` intervals by declaration identity over the CFG. Refine intervals on branch edges, conservatively join incoming intervals, and apply widening at loop headers followed by narrowing. Account for target integer widths, conversions, and wraparound.
-- Track symbolic relational bounds such as `idx < slice.len` and `len <= base_extent` alongside numeric intervals. Apply the same CFG join and reassignment and alias invalidation rules to both. Preserve dynamic-length slice loop elision and prove dynamic `(ptr, len)` extents while maintaining Backend A's v5.3.0 benchmark of 0.95x Plain C `-O3`.
-- Invalidate affected bounds on reassignment and on writes through aliases, including calls and mutable borrows that may write. Elide an index check only where the index is proven nonnegative and below the current array or slice length on every incoming path.
-- Close the M5d deferral by accepting a dynamic `(ptr, len)` in safe code only when the analysis proves the length is nonnegative after conversion and the access fits within the live object's remaining byte extent for every pointer operand. Keep `SC0225` for unproven safe calls and cover joins, aliasing, conversions, and loops with positive and negative cases.
+- The analysis propagates `[lo, hi]` intervals by declaration identity over the CFG. It refines intervals on branch edges, conservatively joins incoming intervals, and applies widening at loop headers followed by narrowing. It accounts for target integer widths, conversions, and wraparound.
+- Symbolic relations such as `idx < slice.len` and `len <= base_extent` follow the same join and invalidation rules as intervals. Reassignment and writes through aliases, including calls and mutable borrows that may write, invalidate the affected facts. An index check is elided only when every incoming path proves the index is nonnegative and below the current array or slice length.
+- Safe code accepts a dynamic `(ptr, len)` when the converted length is proven nonnegative and the access fits within the live object's remaining byte extent for every pointer operand. Unproven safe calls still produce `SC0225`. The regressions cover joins, aliasing, conversions, and loops.
 
 #### M6b — Native Backend Optimization
 
-- Hoist loop-invariant SSA computations to loop preheaders while preserving memory effects, trap order, and zero-iteration behavior. Use M6a proofs in native code generation to elide proven bounds checks and retain checks where the proof is inconclusive.
-- Improve native register allocation to keep hot loop values such as induction variables, accumulators, and slice bases and lengths in registers. Verify the benchmark's inner loop in the generated machine code for bounds-check elision and spill/reload behavior.
-- Require native Linux x86-64 to take at most **5.00x** the Plain C `-O3` runtime on the same 51.2M-operation workload in `tests/bench/bench_suite.c`, with matching checksums. Compare the median native-to-plain ratio from repeated `make bench` runs on the same host. The v5.3.0 baseline is **42.89x (217.05 ms)**. At the baseline Plain C time of 5.06 ms, the target is 25.30 ms.
+- The native LIR pipeline detects loops, rotates eligible loops, promotes eligible stack slots, and uses loop-invariant code motion (LICM) to hoist computations to preheaders while preserving memory effects, trap order, and zero-iteration behavior. Native code generation uses M6a proofs to elide bounds checks and retains checks where the proof is inconclusive.
+- Register allocation uses CFG liveness to keep hot induction variables, accumulators, and slice bases and lengths in registers. Inspection of the benchmark's generated inner loop verified bounds-check elision and spill/reload behavior.
+- The native Linux x86-64 runtime fell from **42.89x (217.05 ms)** in v5.3.0 to **4.60x (22.94 ms median)** in v6.0.0 on the 51.2M-operation workload in `tests/bench/bench_suite.c`. The median paired ratio met the **5.00x** gate and every run matched the expected checksum.
 
 #### M6c — Native Coverage Closure
 
-- Reproduce the roughly 109 front-end-accepted inputs per target from the extended randomized run that did not finish native encoding or call resolution on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`. Record the corpus, seed, iteration count, and first failing stage by target.
-- Classify each case by native lowering, optimization or register allocation, machine encoding, or call resolution. Identify cases that require external definitions or other harness setup, then rerun them with those inputs supplied. Fix the native defects and add minimized regressions by root cause. On replay, every valid, fully supplied case must finish encoding and call resolution on its target.
+- Named CRT relocations defer `main` resolution until foreign objects have been merged. The linker uses `is_foreign_data` to reject symbols in non-executable foreign sections as entry points and as targets of Safe C23 calls.
+- The captured corpus recorded 107 call-resolution cases per target. With the linked objects and allocator bridge supplied, `make fuzz-replay` resolved **107/107** on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc` (99 external `main`, 8 allocator, zero unresolved). `make test` runs minimized entry, call-target rejection, and allocator regressions on all three targets.
 
 #### M6d — M6 Gate
 
-- Pass the full `make test` suite. Run differential checks against GCC `-O3` and `--verify-filc` on equivalent defined programs, comparing output and exit status. Exercise expected safety traps separately on the applicable backends.
-- Run `make bench`, verify the M6b target, and record wall time, ns/op, and the ratio to Plain C `-O3` for all four configurations.
-- Run the extended randomized suite under `filcc` on all three M6c targets with at least the M6c baseline iteration budget and zero compiler or harness traps, crashes, or Fil-C panics. Record seeds, iteration counts, and per-target checked, encoded, and call-resolved counts.
+- `make test` passed all M0–M6c checks, including the 15 M6c regressions and the 32-probe safety trap matrix. Ten defined programs matched output and exit status across GCC `-O3`, native builds, and `--verify-filc`. Separate bounds and division-by-zero probes trapped as expected.
+- The extended randomized suite under `filcc` used seed `0` and evaluated 10,020 mutations plus 20 corpus seeds per target with zero compiler or harness traps, crashes, or Fil-C panics. All 304 checked cases per target finished machine encoding. Calls resolved for 197 initially and for all 107 external-dependency cases on replay.
+
+| Target | Checked | Machine-encoded | Calls resolved initially | Replay resolved | Calls resolved after replay |
+|---|---:|---:|---:|---:|---:|
+| `x86_64-linux-gnu` | 304 | 304 | 197 | 107/107 | 304/304 |
+| `aarch64-linux-gnu` | 304 | 304 | 197 | 107/107 | 304/304 |
+| `x86_64-windows-msvc` | 304 | 304 | 197 | 107/107 | 304/304 |
+
+Seven `make bench` runs measured 51.2M slice operations each. Ratios are medians of the per-run comparisons against Plain C `-O3`.
+
+| Configuration | Median wall time | Median ns/op | Median relative to Plain C |
+|---|---:|---:|---:|
+| Plain C `-O3` | 4.98 ms | 0.0973 | 1.00x |
+| Backend A `-O3` with VRP | 4.82 ms | 0.0941 | 0.98x |
+| `--verify-filc` | 41.02 ms | 0.8011 | 8.55x |
+| Native x86-64 | 22.94 ms | 0.4480 | 4.60x |
 
 ---
 

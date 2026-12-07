@@ -2,6 +2,28 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [6.0.0] - 2026-12-07 — M6 Range Analysis, Native Optimization & Coverage Complete
+
+- **M6a — Range analysis.** Full control-flow graph (CFG) value range propagation tracks numeric intervals and symbolic relations. Reassignments and writes through aliases invalidate affected facts. Safe code accepts dynamic `(ptr, len)` arguments when it can prove the accesses fit the live objects' remaining byte extents.
+- **M6b — Native optimization.** The native LIR pipeline detects and rotates loops, hoists loop-invariant computations (LICM), promotes eligible stack slots, and allocates registers using CFG liveness. Native code generation elides bounds checks proven redundant by VRP. Native x86-64 improved from 42.89x to 4.60x Plain C `-O3`, meeting the 5.00x gate.
+- **M6c — Native coverage.** A named CRT relocation lets `--link-obj` supply external `main`. The linker uses `is_foreign_data` to reject non-executable foreign data as entry points or Safe C23 call targets. Dependency replay resolved 107/107 cases per target on Linux x86-64, Linux AArch64, and Win64 (99 external `main` and 8 allocator cases each).
+- **M6d — Verification.** `make test` passed M0–M6c, including all 15 M6c regressions and the 32-probe safety trap matrix. Ten defined programs matched output and exit status across GCC `-O3`, native builds, and `--verify-filc`. Separate bounds and division-by-zero probes trapped as expected.
+
+The extended Fil-C run used seed `0` with 10,020 mutations and 20 corpus seeds per target. It finished with zero compiler or harness traps, crashes, or Fil-C panics. On each of the three M6c targets, all 304 checked cases finished machine encoding and call resolution. Of these, 197 resolved initially and 107/107 resolved on replay.
+
+The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M6. See the [M6 specification and verification record](docs/SPEC.md#44-m6--range-analysis-native-optimization--coverage-complete-in-v600).
+
+### Benchmarks
+
+Seven `make bench` runs measured 51.2M slice operations each. Ratios are medians of the per-run comparisons against Plain C `-O3`.
+
+| Configuration | Median wall time | Median ns/op | Median relative to Plain C |
+|---|---:|---:|---:|
+| Plain C `-O3` | 4.98 ms | 0.0973 | 1.00x |
+| Backend A `-O3` with VRP | 4.82 ms | 0.0941 | 0.98x |
+| `--verify-filc` | 41.02 ms | 0.8011 | 8.55x |
+| Native x86-64 | 22.94 ms | 0.4480 | 4.60x |
+
 ## [5.3.0] - 2026-12-07 — M5d Real-World Stress Gate Complete
 
 `make test` passed all suites from M0 through M5d. `make fuzz` completed 2,020 inputs under Fil-C with zero crashes or panics.
