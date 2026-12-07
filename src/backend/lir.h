@@ -100,6 +100,7 @@ typedef enum ScLirOp : uint8_t {
     LIR_VSTORE,     /* store consecutive lanes of b at a (element alignment) */
     LIR_VBINARY,    /* dst = lane-wise integer operation (scalar opcode in imm) */
     LIR_VSUM,       /* scalar dst = zero-extended lane-width sum of a */
+    LIR_VPAIR_ACCUM, /* dst = a plus adjacent widened dword pairs from b (NEON) */
 } ScLirOp;
 
 /*
@@ -176,11 +177,15 @@ typedef struct ScLirBlock {
     size_t inst_count;
     size_t inst_cap;
     ScLirTerm term;
+    uint32_t simd_tail_plus_one; /* On a SIMD entry guard, the scalar alternative plus one. */
+    bool simd_body;
 } ScLirBlock;
 
 typedef struct ScRegAllocResult {
     int32_t *vreg_to_slot;    /* Stack offset (negative from FP) for every vreg */
     int8_t *vreg_to_reg;      /* Physical register index, or -1 if spilled */
+    int8_t *vreg_to_simd;     /* First SIMD register, or -1 for a scalar value */
+    uint8_t *simd_width;     /* Number of physical registers (broadcasts may share one) */
     int32_t *alloca_slot;     /* Stack offset for LIR_ALLOCA vregs */
     struct ScRematConstant *remat; /* Small constants recreated at each use */
     uint32_t frame_size;      /* 16-byte aligned frame size in bytes */
@@ -228,7 +233,8 @@ typedef struct ScLirProgram {
                                 ScLirProgram *out_prog);
 
 void sc_lir_optimize(ScLirProgram *prog, const ScTargetInfo *target);
-void sc_lir_legalize_vectors(ScLirFunc *fn);
+uint8_t sc_lir_simd_width(const ScLirInst *ins);
+void sc_lir_disable_vectors(ScArena *arena, ScLirFunc *fn);
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog);
 void sc_lir_destroy(ScLirProgram *prog);
 

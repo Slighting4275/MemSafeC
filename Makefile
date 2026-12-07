@@ -245,6 +245,11 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	./$(TEST_DIR)/run_m9a_tests
 	./$(BIN_RELEASE) build --backend=native -o $(TEST_DIR)/m9a_vector_loops tests/m9a/vector_loops.sc
 	./$(TEST_DIR)/m9a_vector_loops
+	@echo "==> Running M9b SIMD encoding and register-pressure fallback regressions"
+	./$(BIN_RELEASE) build --backend=native -o $(TEST_DIR)/m9b_simd_x64 tests/m9b/simd_codegen.sc
+	./$(TEST_DIR)/m9b_simd_x64
+	./$(BIN_RELEASE) build --backend=native --target=aarch64-linux-gnu --static-syscall -o $(TEST_DIR)/m9b_simd_a64 tests/m9b/simd_codegen.sc
+	qemu-aarch64 ./$(TEST_DIR)/m9b_simd_a64
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

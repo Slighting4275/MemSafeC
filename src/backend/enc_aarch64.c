@@ -161,6 +161,82 @@ static void a64_three_regs(ScCodeObj *o, uint32_t op, uint32_t rd, uint32_t rn, 
     a64_emit(o, op | (rm << 16) | (rn << 5) | rd);
 }
 
+static uint32_t a64_simd_reg(const ScLirFunc *fn, uint32_t v, uint8_t half) {
+    return (uint32_t)fn->ra.vreg_to_simd[v] + (fn->ra.simd_width[v] == 2 ? half : 0);
+}
+
+static void a64_neon_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    bool load = ins->op == LIR_VLOAD;
+    uint32_t width = ins->size_bytes * ins->vector_lanes;
+    uint32_t base = a64_operand(o, fn, ins->a, 10);
+    uint32_t reg = a64_simd_reg(fn, load ? ins->dst : ins->b, 0);
+    bool widen = load && ins->size_bytes != ins->lane_bytes;
+    uint32_t data = widen && width == 16 ? reg + 1 : reg;
+    uint32_t op = load ? (width == 16 ? 0x3dc00000u : 0xfd400000u) : 0x3d800000u;
+    if (ins->a64_form == SC_A64_INDEXED) {
+        uint32_t index = a64_operand(o, fn, ins->a64_index, 11);
+        uint32_t reg_op = (op - 0x01000000u) | 0x00206800u;
+        a64_emit(o, reg_op | (index << 16) | (ins->imm != 0 ? 1u << 12 : 0) | (base << 5) | data);
+    } else {
+        a64_mem_offset(o, op, data, base, width, ins->a64_form == SC_A64_IMMEDIATE ? (int32_t)ins->imm : 0);
+    }
+    if (widen) {
+        uint32_t extend = ins->is_unsigned ? 0x2f20a400u : 0x0f20a400u; /* uxtl/sxtl */
+        a64_emit(o, extend | (data << 5) | reg);
+        if (width == 16) a64_emit(o, (extend | 0x40000000u) | (data << 5) | data); /* uxtl2/sxtl2 */
+    }
+}
+
+static void a64_neon_multiply_qwords(ScCodeObj *o, uint32_t dst, uint32_t a, uint32_t b) {
+    a64_three_regs(o, 0x4e801800u, 0, a, a); /* uzp1: low dwords of A */
+    a64_three_regs(o, 0x4e805800u, 1, b, b); /* uzp2: high dwords of B */
+    a64_three_regs(o, 0x0ea09c00u, 1, 0, 1); /* mul: first cross term */
+    a64_three_regs(o, 0x4e805800u, 2, a, a);
+    a64_three_regs(o, 0x4e801800u, 3, b, b);
+    a64_three_regs(o, 0x0ea09400u, 1, 2, 3); /* mla: second cross term */
+    a64_three_regs(o, 0x2ea0c000u, dst, 0, 3); /* umull: product of low dwords */
+    a64_emit(o, 0x2ea13821u); /* shll v1.2d, v1.2s, #32 */
+    a64_three_regs(o, 0x4ee08400u, dst, dst, 1);
+}
+
+static void a64_neon_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    bool wide = ins->lane_bytes == 8;
+    uint32_t op;
+    switch (ins->imm) {
+        case LIR_ADD: op = wide ? 0x4ee08400u : 0x4ea08400u; break;
+        case LIR_SUB: op = wide ? 0x6ee08400u : 0x6ea08400u; break;
+        case LIR_AND: op = 0x4e201c00u; break;
+        case LIR_OR:  op = 0x4ea01c00u; break;
+        case LIR_XOR: op = 0x6e201c00u; break;
+        case LIR_MUL: op = 0x4ea09c00u; break;
+        default: abort();
+    }
+    for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
+        uint32_t dst = a64_simd_reg(fn, ins->dst, half);
+        uint32_t a = a64_simd_reg(fn, ins->a, half), b = a64_simd_reg(fn, ins->b, half);
+        if (ins->imm == LIR_MUL && wide) a64_neon_multiply_qwords(o, dst, a, b);
+        else a64_three_regs(o, op, dst, a, b);
+    }
+}
+
+static void a64_neon_sum(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint32_t a = a64_simd_reg(fn, ins->a, 0);
+    uint32_t dst = a64_register(fn, ins->dst, 9);
+    if (ins->lane_bytes == 8) {
+        if (fn->ra.simd_width[ins->a] == 2) {
+            a64_three_regs(o, 0x4ee08400u, 0, a, a + 1);
+            a = 0;
+        }
+        a64_emit(o, 0x5ef1b800u | (a << 5)); /* addp d0, Va.2d */
+        a64_emit(o, 0x9e660000u | dst); /* fmov Xd, d0 */
+    } else {
+        a64_three_regs(o, 0x4ea0bc00u, 0, a, a); /* addp v0.4s, Va.4s, Va.4s */
+        a64_three_regs(o, 0x4ea0bc00u, 0, 0, 0);
+        a64_emit(o, 0x1e260000u | dst); /* fmov Wd, s0 */
+    }
+    a64_store_vreg(o, fn, ins->dst, dst);
+}
+
 static uint32_t a64_binary_imm(const ScLirInst *ins) {
     uint32_t imm = (uint32_t)ins->imm;
     uint32_t flags = ins->trap_ovf ? 0x20000000u : 0;
@@ -471,6 +547,30 @@ bool sc_encode_aarch64(ScInterner *intern,
                     }
                     case LIR_LOAD: case LIR_STORE:
                         a64_memory(out_obj, fn, ins);
+                        break;
+                    case LIR_VSPLAT: {
+                        uint32_t src = a64_operand(out_obj, fn, ins->a, 9);
+                        uint32_t op = ins->lane_bytes == 8 ? 0x4e080c00u : 0x4e040c00u;
+                        for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
+                            a64_emit(out_obj, op | (src << 5) | a64_simd_reg(fn, ins->dst, half));
+                        }
+                        break;
+                    }
+                    case LIR_VLOAD: case LIR_VSTORE:
+                        a64_neon_memory(out_obj, fn, ins);
+                        break;
+                    case LIR_VBINARY:
+                        a64_neon_binary(out_obj, fn, ins);
+                        break;
+                    case LIR_VPAIR_ACCUM: {
+                        uint32_t dst = a64_simd_reg(fn, ins->dst, 0);
+                        uint32_t src = a64_simd_reg(fn, ins->b, 0);
+                        uint32_t op = ins->is_unsigned ? 0x6ea06800u : 0x4ea06800u;
+                        a64_emit(out_obj, op | (src << 5) | dst); /* uadalp/sadalp */
+                        break;
+                    }
+                    case LIR_VSUM:
+                        a64_neon_sum(out_obj, fn, ins);
                         break;
                     case LIR_ADD: case LIR_SUB: case LIR_MUL:
                     case LIR_SDIV: case LIR_SREM: case LIR_UDIV: case LIR_UREM:

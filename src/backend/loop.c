@@ -262,9 +262,16 @@ static uint32_t sc_loop_preheader(ScLirFunc *fn, const ScLirCfg *cfg, const ScBi
         uint32_t p = cfg->preds[i];
         if (!sc_bitset_test(loop, p)) { single = p; ++count; }
     }
-    if (count == 1 && fn->blocks[single].term.kind == LIR_TERM_JMP) return single;
+    bool simd_tail = false;
+    for (uint32_t b = 0; fn->has_vectors && b < fn->block_count; ++b) {
+        simd_tail |= fn->blocks[b].simd_tail_plus_one == header + 1;
+    }
+    if (!simd_tail && count == 1 && fn->blocks[single].term.kind == LIR_TERM_JMP) return single;
     uint32_t pre = sc_lir_add_block(fn);
     fn->blocks[pre].term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = header };
+    for (uint32_t b = 0; simd_tail && b < pre; ++b) {
+        if (fn->blocks[b].simd_tail_plus_one == header + 1) fn->blocks[b].simd_tail_plus_one = pre + 1;
+    }
     for (uint32_t i = cfg->pred_start[header]; i < cfg->pred_start[header + 1]; ++i) {
         uint32_t p = cfg->preds[i];
         if (sc_bitset_test(loop, p)) continue;
@@ -373,7 +380,7 @@ void sc_lir_rotate_loops(ScLirFunc *fn) {
     for (uint32_t k = cfg.reachable; k > 1; --k) {
         uint32_t h = cfg.rpo[k - 1];
         ScLirBlock *header = &fn->blocks[h];
-        if (header->term.kind != LIR_TERM_JNZ) continue;
+        if (header->term.kind != LIR_TERM_JNZ || header->simd_tail_plus_one != 0) continue;
         if (!sc_lir_natural_loop(&cfg, h, &loop, work)) continue;
         uint32_t a = header->term.target, b = header->term.false_target;
         if (a == h || b == h || sc_bitset_test(&loop, a) == sc_bitset_test(&loop, b)) continue;

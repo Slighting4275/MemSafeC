@@ -758,6 +758,133 @@ static void x64_load_integer(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst 
     x64_store_vreg(o, fn, load->dst, dst);
 }
 
+static void x64_sse2_rr(ScCodeObj *o, uint8_t op, uint8_t dst, uint8_t src) {
+    sc_codeobj_emit_u8(o, 0x66);
+    if ((dst | src) >= 8) sc_codeobj_emit_u8(o, x64_rex(false, dst, src));
+    sc_codeobj_emit_u8(o, 0x0f);
+    sc_codeobj_emit_u8(o, op);
+    sc_codeobj_emit_u8(o, (uint8_t)(0xc0 | ((dst & 7) << 3) | (src & 7)));
+}
+
+static void x64_sse2_copy(ScCodeObj *o, uint8_t dst, uint8_t src) {
+    if (dst != src) x64_sse2_rr(o, 0x6f, dst, src); /* movdqa */
+}
+
+static void x64_sse2_shift(ScCodeObj *o, uint8_t op, uint8_t group, uint8_t reg, uint8_t count) {
+    x64_sse2_rr(o, op, group, reg);
+    sc_codeobj_emit_u8(o, count);
+}
+
+static void x64_sse2_shuffle(ScCodeObj *o, uint8_t dst, uint8_t src, uint8_t mask) {
+    x64_sse2_rr(o, 0x70, dst, src); /* pshufd */
+    sc_codeobj_emit_u8(o, mask);
+}
+
+static uint8_t x64_simd_reg(const ScLirFunc *fn, uint32_t v, uint8_t half) {
+    return (uint8_t)(fn->ra.vreg_to_simd[v] + (fn->ra.simd_width[v] == 2 ? half : 0));
+}
+
+static void x64_sse2_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins,
+                          uint8_t base, uint8_t index, uint8_t scale) {
+    uint8_t dst = x64_simd_reg(fn, ins->dst, 0);
+    bool full = ins->size_bytes * ins->vector_lanes == 16;
+    sc_codeobj_emit_u8(o, 0xf3);  /* movdqu for a full register, movq for exactly eight bytes */
+    x64_mem(o, false, true, full ? 0x6f : 0x7e, dst, base, index, scale, 0);
+    if (ins->size_bytes == ins->lane_bytes) return;
+
+    if (ins->is_unsigned) {
+        x64_sse2_rr(o, 0xef, 0, 0);  /* pxor */
+    } else {
+        x64_sse2_copy(o, 0, dst);
+        x64_sse2_shift(o, 0x72, 4, 0, 31);  /* psrad */
+    }
+    if (full) {
+        uint8_t high = x64_simd_reg(fn, ins->dst, 1);
+        x64_sse2_copy(o, high, dst);
+        x64_sse2_rr(o, 0x6a, high, 0); /* punpckhdq */
+    }
+    x64_sse2_rr(o, 0x62, dst, 0); /* punpckldq */
+}
+
+/* SSE2 only multiplies the even dwords. The 32-bit case interleaves the
+ * low halves. For 64-bit lanes only the two cross terms and low product
+ * contribute to the result modulo 2^64. */
+static void x64_sse2_multiply(ScCodeObj *o, uint8_t dst, uint8_t a, uint8_t b, bool wide) {
+    if (dst == b) { uint8_t swap = a; a = b; b = swap; }
+    x64_sse2_copy(o, 0, a);
+    x64_sse2_copy(o, 1, b);
+    x64_sse2_shift(o, 0x73, 2, 0, 32); /* psrlq */
+    x64_sse2_shift(o, 0x73, 2, 1, 32);
+    if (wide) {
+        x64_sse2_rr(o, 0xf4, 0, b); /* pmuludq */
+        x64_sse2_rr(o, 0xf4, 1, a);
+        x64_sse2_rr(o, 0xd4, 0, 1); /* paddq */
+        x64_sse2_shift(o, 0x73, 6, 0, 32); /* psllq */
+        x64_sse2_copy(o, dst, a);
+        x64_sse2_rr(o, 0xf4, dst, b);
+        x64_sse2_rr(o, 0xd4, dst, 0);
+    } else {
+        x64_sse2_rr(o, 0xf4, 0, 1);
+        x64_sse2_copy(o, dst, a);
+        x64_sse2_rr(o, 0xf4, dst, b);
+        x64_sse2_shuffle(o, dst, dst, 0x88);
+        x64_sse2_shuffle(o, 0, 0, 0x88);
+        x64_sse2_rr(o, 0x62, dst, 0);
+    }
+}
+
+static void x64_sse2_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    bool wide = ins->lane_bytes == 8;
+    for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
+        uint8_t dst = x64_simd_reg(fn, ins->dst, half);
+        uint8_t a = x64_simd_reg(fn, ins->a, half), b = x64_simd_reg(fn, ins->b, half);
+        if (ins->imm == LIR_MUL) {
+            x64_sse2_multiply(o, dst, a, b, wide);
+            continue;
+        }
+        uint8_t op;
+        switch (ins->imm) {
+            case LIR_ADD: op = wide ? 0xd4 : 0xfe; break; /* paddq/paddd */
+            case LIR_SUB: op = wide ? 0xfb : 0xfa; break; /* psubq/psubd */
+            case LIR_AND: op = 0xdb; break;
+            case LIR_OR:  op = 0xeb; break;
+            case LIR_XOR: op = 0xef; break;
+            default: abort();
+        }
+        if (dst == b && dst != a) {
+            if (ins->imm == LIR_SUB) {
+                x64_sse2_copy(o, 0, a);
+                x64_sse2_rr(o, op, 0, b);
+                x64_sse2_copy(o, dst, 0);
+                continue;
+            }
+            b = a;
+            a = dst;
+        }
+        x64_sse2_copy(o, dst, a);
+        x64_sse2_rr(o, op, dst, b);
+    }
+}
+
+static void x64_sse2_sum(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    bool wide = ins->lane_bytes == 8;
+    uint8_t a = x64_simd_reg(fn, ins->a, 0);
+    if (fn->ra.simd_width[ins->a] == 2) {
+        x64_sse2_copy(o, 0, a);
+        x64_sse2_rr(o, 0xd4, 0, x64_simd_reg(fn, ins->a, 1));
+        a = 0;
+    }
+    x64_sse2_shuffle(o, 1, a, 0x4e);
+    x64_sse2_rr(o, wide ? 0xd4 : 0xfe, 1, a);
+    if (!wide) {
+        x64_sse2_shuffle(o, 0, 1, 0xb1);
+        x64_sse2_rr(o, 0xfe, 1, 0);
+    }
+    uint8_t dst = x64_phys(fn, ins->dst, X64_RAX);
+    x64_mov_gpr_xmm(o, dst, 1, ins->lane_bytes);
+    x64_store_vreg(o, fn, ins->dst, dst);
+}
+
 static size_t x64_next_inst(const ScLirBlock *block, size_t i) {
     do { ++i; } while (i < block->inst_count && block->insts[i].is_dead);
     return i;
@@ -783,11 +910,12 @@ static bool x64_fold_index_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirBl
     size_t load_at = x64_next_inst(block, add_at);
     if (load_at == block->inst_count) return false;
     const ScLirInst *load = &block->insts[load_at];
-    if (load->op != LIR_LOAD || load->is_f32 || load->a != add->dst) return false;
+    if ((load->op != LIR_LOAD && load->op != LIR_VLOAD) || load->is_f32 || load->a != add->dst) return false;
     uint32_t base_v = add->a == shift->dst ? add->b : add->a;
     uint8_t base = x64_operand(o, fn, base_v, X64_RCX);
     uint8_t index = x64_operand(o, fn, shift->a, X64_RAX);
-    x64_load_integer(o, fn, load, base, index, (uint8_t)scale);
+    if (load->op == LIR_VLOAD) x64_sse2_load(o, fn, load, base, index, (uint8_t)scale);
+    else x64_load_integer(o, fn, load, base, index, (uint8_t)scale);
     *at = load_at;
     return true;
 }
@@ -988,6 +1116,35 @@ bool sc_encode_x86_64(ScInterner *intern,
                     case LIR_ALLOCA:
                         x64_lea_slot(out_obj, X64_RAX, fn->ra.alloca_slot[ins->dst]);
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    case LIR_VSPLAT: {
+                        uint8_t dst = x64_simd_reg(fn, ins->dst, 0);
+                        int32_t value;
+                        if (x64_imm32(values, ins->a, &value) && value == 0) {
+                            x64_sse2_rr(out_obj, 0xef, dst, dst); /* pxor */
+                        } else {
+                            uint8_t src = x64_operand(out_obj, fn, ins->a, X64_RAX);
+                            x64_mov_xmm_gpr(out_obj, dst, src, ins->lane_bytes);
+                            x64_sse2_shuffle(out_obj, dst, dst, ins->lane_bytes == 8 ? 0x44 : 0);
+                        }
+                        if (fn->ra.simd_width[ins->dst] == 2) x64_sse2_copy(out_obj, (uint8_t)(dst + 1), dst);
+                        break;
+                    }
+                    case LIR_VLOAD:
+                        x64_sse2_load(out_obj, fn, ins, x64_operand(out_obj, fn, ins->a, X64_RCX), UINT8_MAX, 0);
+                        break;
+                    case LIR_VSTORE: {
+                        uint8_t base = x64_operand(out_obj, fn, ins->a, X64_RCX);
+                        uint8_t src = x64_simd_reg(fn, ins->b, 0);
+                        sc_codeobj_emit_u8(out_obj, 0xf3); /* movdqu */
+                        x64_mem(out_obj, false, true, 0x7f, src, base, UINT8_MAX, 0, 0);
+                        break;
+                    }
+                    case LIR_VBINARY:
+                        x64_sse2_binary(out_obj, fn, ins);
+                        break;
+                    case LIR_VSUM:
+                        x64_sse2_sum(out_obj, fn, ins);
                         break;
                     case LIR_LOAD:
                         if (ins->is_f32) {

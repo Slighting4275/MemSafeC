@@ -17,6 +17,7 @@ typedef struct ScRegNode {
     uint32_t prefer;
     uint64_t weight;
     bool no_caller;
+    uint8_t simd_width;
     uint32_t defs;
     const ScLirInst *definition;
 } ScRegNode;
@@ -87,7 +88,7 @@ static void ra_list_append(ScRegNode *node, uint32_t v) {
 }
 
 static void ra_interfere(ScRegNode *nodes, uint32_t a, uint32_t b) {
-    if (a == b) return;
+    if (a == b || (nodes[a].simd_width == 0) != (nodes[b].simd_width == 0)) return;
     const ScRegNode *small = nodes[a].count < nodes[b].count ? &nodes[a] : &nodes[b];
     uint32_t other = small == &nodes[a] ? b : a;
     for (size_t j = 0; j < small->count; ++j) {
@@ -135,11 +136,11 @@ static uint64_t *ra_loop_weights(ScArena *arena, const ScLirCfg *cfg) {
  * Keeping the whitelist local to the allocator prevents a future ABI call
  * or intrinsic from silently clobbering persistent values in r8-r11. */
 static bool ra_leaf_scratch_ok(ScLirOp op) {
-    return op <= LIR_STORE || op == LIR_TRAP;
+    return op <= LIR_STORE || op >= LIR_TRAP;
 }
 
 /* x12-x15 are disjoint from the encoder's scratch and ABI argument registers. */
-static void ra_a64_across_call(ScRegNode *nodes, const ScBitSet *live) {
+static void ra_across_call(ScRegNode *nodes, const ScBitSet *live) {
     for (uint32_t w = 0; w < live->num_words; ++w) {
         uint64_t bits = live->words[w];
         while (bits != 0) {
@@ -156,11 +157,53 @@ static int ra_compare_priority(const void *a, const void *b) {
     return (x->vreg > y->vreg) - (x->vreg < y->vreg);
 }
 
-static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x64) {
+static int ra_simd_register(const ScLirFunc *fn, const ScRegNode *nodes, uint32_t v,
+                            int first, int limit) {
+    const ScRegNode *node = &nodes[v];
+    if (node->no_caller) return -1;
+    uint32_t occupied = 0;
+    for (size_t j = 0; j < node->count; ++j) {
+        uint32_t neighbor = node->neighbors[j];
+        int reg = fn->ra.vreg_to_simd[neighbor];
+        if (reg >= 0) occupied |= ((1u << nodes[neighbor].simd_width) - 1u) << reg;
+    }
+    uint32_t mask = (1u << node->simd_width) - 1u;
+    int preferred = node->prefer == SC_VREG_NONE ? -1 : fn->ra.vreg_to_simd[node->prefer];
+    if (preferred >= first && preferred + node->simd_width <= limit &&
+        preferred % node->simd_width == 0 && (occupied & (mask << preferred)) == 0) return preferred;
+    for (int reg = first; reg + node->simd_width <= limit; reg += node->simd_width) {
+        if ((occupied & (mask << reg)) == 0) return reg;
+    }
+    return -1;
+}
+
+static bool ra_spilled(const ScLirFunc *fn, uint32_t v) {
+    return v != SC_VREG_NONE && fn->ra.vreg_to_reg[v] < 0 && fn->ra.vreg_to_simd[v] < 0 &&
+           !fn->ra.remat[v].active;
+}
+
+static bool ra_simd_body_fits(const ScLirFunc *fn) {
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        const ScLirBlock *block = &fn->blocks[b];
+        if (!block->simd_body || block->term.kind == LIR_TERM_NONE) continue;
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            const ScLirInst *ins = &block->insts[i];
+            if (ins->is_dead) continue;
+            if (ins->op == LIR_LOAD || ins->op == LIR_STORE || ra_spilled(fn, ins->a) ||
+                ra_spilled(fn, ins->b) || ra_spilled(fn, ins->dst) ||
+                (ins->a64_form == SC_A64_INDEXED && ra_spilled(fn, ins->a64_index))) return false;
+        }
+        if (ra_spilled(fn, block->term.cond)) return false;
+    }
+    return true;
+}
+
+static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const ScTargetInfo *target) {
+    bool x64 = target->arch == SC_ARCH_X86_64;
     uint32_t n = fn->vreg_count;
     fn->ra.vreg_to_reg = sc_arena_alloc_array(arena, int8_t, n);
     for (uint32_t v = 0; v < n; ++v) fn->ra.vreg_to_reg[v] = -1;
-    if (n == 0 || fn->block_count == 0) return;
+    if (n == 0 || fn->block_count == 0) return true;
 
     ScArena scratch;
     sc_arena_init(&scratch, 0);
@@ -170,6 +213,23 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
     uint64_t *weights = ra_loop_weights(&scratch, &cfg);
     ScRegNode *nodes = sc_arena_alloc_array(&scratch, ScRegNode, n);
     for (uint32_t v = 0; v < n; ++v) nodes[v].prefer = SC_VREG_NONE;
+    if (fn->has_vectors) {
+        fn->ra.vreg_to_simd = sc_arena_alloc_array(arena, int8_t, n);
+        fn->ra.simd_width = sc_arena_alloc_array(arena, uint8_t, n);
+        for (uint32_t v = 0; v < n; ++v) fn->ra.vreg_to_simd[v] = -1;
+        for (uint32_t k = 0; k < cfg.reachable; ++k) {
+            const ScLirBlock *block = &fn->blocks[cfg.rpo[k]];
+            for (size_t i = 0; i < block->inst_count; ++i) {
+                const ScLirInst *ins = &block->insts[i];
+                if (ins->is_dead) continue;
+                uint8_t width = sc_lir_simd_width(ins);
+                if (width != 0 && width > nodes[ins->dst].simd_width) {
+                    nodes[ins->dst].simd_width = width;
+                    fn->ra.simd_width[ins->dst] = width;
+                }
+            }
+        }
+    }
     ScBitSet live = sc_bitset_new(&scratch, n);
     bool x64_leaf = x64;
 
@@ -200,11 +260,21 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
             }
             if (ins->dst2 != SC_VREG_NONE) ++nodes[ins->dst2].defs;
             if (ins->dst != SC_VREG_NONE && ins->dst2 != SC_VREG_NONE) ra_interfere(nodes, ins->dst, ins->dst2);
+            if (ins->op == LIR_VBINARY) {
+                uint32_t dst = ins->dst;
+                nodes[dst].prefer = ins->a;
+                /* A broadcast used by both halves stays intact until both
+                 * instructions have read it. Aligned pairs cannot overlap partially. */
+                if (nodes[dst].simd_width == 2) {
+                    if (nodes[ins->a].simd_width == 1) ra_interfere(nodes, dst, ins->a);
+                    if (nodes[ins->b].simd_width == 1) ra_interfere(nodes, dst, ins->b);
+                }
+            }
             ra_def(nodes, &live, ins->dst, copy, weight);
             ra_def(nodes, &live, ins->dst2, SC_VREG_NONE, weight);
-            if (!x64 && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
+            if ((!x64 || fn->has_vectors) && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
                          (ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
-                ra_a64_across_call(nodes, &live);
+                ra_across_call(nodes, &live);
             }
             ra_use(nodes, &live, ins->a, weight);
             ra_use(nodes, &live, ins->b, weight);
@@ -230,9 +300,19 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
         }
     }
     qsort(priority, count, sizeof(*priority), ra_compare_priority);
+    bool vectors_fit = true;
     for (size_t k = 0; k < count; ++k) {
         uint32_t v = priority[k].vreg;
         const ScRegNode *node = &nodes[v];
+        if (node->simd_width != 0) {
+            /* Win64 has six volatile XMM registers. All three ABIs leave the
+             * selected vector bank caller-saved. The encoders reserve 0 and 1. */
+            int limit = x64 ? (target->shadow_space == 0 ? 16 : 6) : 32;
+            int reg = ra_simd_register(fn, nodes, v, x64 ? 2 : 16, limit);
+            fn->ra.vreg_to_simd[v] = (int8_t)reg;
+            vectors_fit &= reg >= 0;
+            continue;
+        }
         int callers = x64 ? (x64_leaf ? 4 : 0) : SC_A64_CALLER_REGS;
         int limit = node->no_caller ? preserved : preserved + callers;
         uint16_t forbidden = 0;
@@ -258,12 +338,11 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
 
     for (uint32_t v = 0; v < n; ++v) free(nodes[v].neighbors);
     sc_arena_destroy(&scratch);
+    return vectors_fit && (!fn->has_vectors || ra_simd_body_fits(fn));
 }
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog) {
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         ScLirFunc *fn = &prog->funcs[fi];
-        /* The unoptimized native path also uses the scalar encoders. */
-        sc_lir_legalize_vectors(fn);
         uint32_t n = fn->vreg_count;
         fn->ra.vreg_to_slot = n > 0 ? sc_arena_alloc_array(arena, int32_t, n) : nullptr;
         fn->ra.alloca_slot = n > 0 ? sc_arena_alloc_array(arena, int32_t, n) : nullptr;
@@ -275,7 +354,16 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
         else if (target->arch == SC_ARCH_AARCH64) num_regs = SC_A64_CALLEE_REGS;
 
         if (num_regs > 0) {
-            ra_assign_regs(arena, fn, num_regs, target->arch == SC_ARCH_X86_64);
+            if (!ra_assign_regs(arena, fn, num_regs, target)) {
+                ScArena scratch;
+                sc_arena_init(&scratch, 0);
+                sc_lir_disable_vectors(&scratch, fn);
+                sc_arena_destroy(&scratch);
+                fn->ra.vreg_to_simd = nullptr;
+                fn->ra.simd_width = nullptr;
+                fn->ra.used_callee_regs = 0;
+                (void)ra_assign_regs(arena, fn, num_regs, target);
+            }
         }
 
         uint32_t cur_off = 0;
@@ -305,6 +393,7 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
         /* Assign 8-byte home slots only for spilled vregs */
         for (uint32_t v = 0; v < n; ++v) {
             if ((fn->ra.vreg_to_reg != nullptr && fn->ra.vreg_to_reg[v] >= 0) ||
+                (fn->ra.vreg_to_simd != nullptr && fn->ra.vreg_to_simd[v] >= 0) ||
                 (fn->ra.remat != nullptr && fn->ra.remat[v].active)) {
                 fn->ra.vreg_to_slot[v] = 0;
             } else {

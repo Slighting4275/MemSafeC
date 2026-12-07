@@ -3145,8 +3145,42 @@ static uint32_t lir_vector_address(ScLirLower *lc, const ScExpr *index, uint32_t
     return lir_op2(lc, LIR_ADD, base, lir_scale_index(lc, iv, bytes));
 }
 
-static uint32_t lir_emit_vector_expr(ScLirLower *lc, const ScVectorExpr *plan, uint32_t iv, ScLirInst shape) {
-    if (plan->op == LIR_COPY) return lir_emit_vector_expr(lc, plan->lhs, iv, shape);
+typedef struct ScVectorAffine {
+    const ScVectorExpr *load;
+    uint64_t multiplier, constant;
+    bool valid;
+} ScVectorAffine;
+
+/* Sum a*x+b by summing x in the vector body and applying the modular
+ * arithmetic once to the full-vector count and sum. The legality pass
+ * has already excluded narrower intermediates and trapping arithmetic. */
+static ScVectorAffine lir_vector_affine(const ScVectorExpr *plan) {
+    switch (plan->op) {
+        case LIR_VLOAD: return (ScVectorAffine){ .load = plan, .multiplier = 1, .valid = true };
+        case LIR_VSPLAT: return (ScVectorAffine){ .constant = plan->expr->int_lit.val, .valid = true };
+        case LIR_COPY: return lir_vector_affine(plan->lhs);
+        case LIR_ADD: case LIR_SUB: case LIR_MUL: break;
+        default: return (ScVectorAffine){};
+    }
+    ScVectorAffine a = lir_vector_affine(plan->lhs), b = lir_vector_affine(plan->rhs);
+    if (!a.valid || !b.valid || (a.load != nullptr && b.load != nullptr)) return (ScVectorAffine){};
+    ScVectorAffine result = { .load = a.load != nullptr ? a.load : b.load, .valid = true };
+    if (plan->op == LIR_ADD) {
+        result.multiplier = a.multiplier + b.multiplier;
+        result.constant = a.constant + b.constant;
+    } else if (plan->op == LIR_SUB) {
+        result.multiplier = a.multiplier - b.multiplier;
+        result.constant = a.constant - b.constant;
+    } else {
+        result.multiplier = a.multiplier * b.constant + b.multiplier * a.constant;
+        result.constant = a.constant * b.constant;
+    }
+    return result;
+}
+
+static uint32_t lir_emit_vector_expr(ScLirLower *lc, const ScVectorExpr *plan, uint32_t iv,
+                                     uint32_t setup_bb, ScLirInst shape) {
+    if (plan->op == LIR_COPY) return lir_emit_vector_expr(lc, plan->lhs, iv, setup_bb, shape);
     shape.dst = lir_new_vreg(lc->fn);
     if (plan->op == LIR_VLOAD) {
         shape.op = LIR_VLOAD;
@@ -3154,11 +3188,16 @@ static uint32_t lir_emit_vector_expr(ScLirLower *lc, const ScVectorExpr *plan, u
         shape.is_unsigned = plan->type.is_u;
         shape.a = lir_vector_address(lc, plan->expr, iv, shape.size_bytes);
     } else if (plan->op == LIR_VSPLAT) {
+        uint32_t body_bb = lc->cur_bb;
+        lc->cur_bb = setup_bb;
         shape.op = LIR_VSPLAT;
         shape.a = lir_lower_expr(lc, plan->expr);
+        lir_emit(lc, shape);
+        lc->cur_bb = body_bb;
+        return shape.dst;
     } else {
-        uint32_t lhs = lir_emit_vector_expr(lc, plan->lhs, iv, shape);
-        uint32_t rhs = lir_emit_vector_expr(lc, plan->rhs, iv, shape);
+        uint32_t lhs = lir_emit_vector_expr(lc, plan->lhs, iv, setup_bb, shape);
+        uint32_t rhs = lir_emit_vector_expr(lc, plan->rhs, iv, setup_bb, shape);
         shape.op = LIR_VBINARY;
         shape.imm = plan->op;
         shape.a = lhs;
@@ -3178,6 +3217,12 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     uint32_t setup_bb = lir_add_bb(lc->fn);
     uint32_t body_bb = lir_add_bb(lc->fn);
     uint32_t join_bb = lir_add_bb(lc->fn);
+    lc->fn->blocks[lc->cur_bb].simd_tail_plus_one = tail_bb + 1;
+    lc->fn->blocks[body_bb].simd_body = true;
+
+    ScVectorAffine affine = {};
+    if (loop.accumulator != nullptr) affine = lir_vector_affine(plan);
+    if (affine.load != nullptr) plan = affine.load;
 
     const ScExpr *cond = stmt->for_s.cond;
     uint32_t len = lir_lower_expr(lc, cond->binary.rhs);
@@ -3193,11 +3238,9 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         lir_emit(lc, (ScLirInst){ .op = LIR_VSPLAT, .dst = acc, .a = lir_k(lc, 0),
                                   .vector_lanes = lanes, .lane_bytes = loop.lane_bytes });
     }
-    lir_jmp(lc, body_bb);
-
     lc->cur_bb = body_bb;
     uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
-    uint32_t value = lir_emit_vector_expr(lc, plan, iv, shape);
+    uint32_t value = lir_emit_vector_expr(lc, plan, iv, setup_bb, shape);
     if (loop.accumulator != nullptr) {
         lir_emit(lc, (ScLirInst){ .op = LIR_VBINARY, .dst = acc, .a = acc, .b = value, .imm = LIR_ADD,
                                   .vector_lanes = lanes, .lane_bytes = loop.lane_bytes, .mutable_def = true });
@@ -3210,12 +3253,21 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     uint32_t index_slot = lir_lower_lvalue_addr(lc, cond->binary.lhs);
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = index_slot, .b = next, .size_bytes = 8 });
     lir_jnz(lc, lir_op2(lc, LIR_UCMP_LT, next, limit), body_bb, join_bb);
+    lc->cur_bb = setup_bb;
+    lir_jmp(lc, body_bb);
 
     lc->cur_bb = join_bb;
     if (loop.accumulator != nullptr) {
         uint32_t sum = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_VSUM, .dst = sum, .a = acc,
                                   .vector_lanes = lanes, .lane_bytes = loop.lane_bytes });
+        if (affine.load != nullptr && affine.multiplier != 1) {
+            sum = lir_op2(lc, LIR_MUL, sum, lir_k(lc, (int64_t)affine.multiplier));
+        }
+        if (affine.constant != 0) {
+            uint32_t bias = lir_op2(lc, LIR_MUL, limit, lir_k(lc, (int64_t)affine.constant));
+            sum = lir_op2(lc, LIR_ADD, sum, bias);
+        }
         uint32_t result = lir_op2(lc, LIR_ADD, lir_lower_expr(lc, loop.accumulator), sum);
         uint32_t addr = lir_lower_lvalue_addr(lc, loop.accumulator);
         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = result, .size_bytes = loop.lane_bytes });

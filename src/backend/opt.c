@@ -45,6 +45,7 @@ static bool sc_eliminate_unused(ScLirFunc *fn, const uint32_t *uses) {
             ScLirInst *ins = &bb->insts[i];
             if (ins->is_dead) continue;
             bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_LOAD ||
+                                    ins->op == LIR_VSTORE || ins->op == LIR_VLOAD ||
                                     ins->op == LIR_SDIV || ins->op == LIR_SREM ||
                                     ins->op == LIR_UDIV || ins->op == LIR_UREM || ins->op == LIR_CALL ||
                                     ins->op == LIR_CALL_INDIRECT ||
@@ -410,10 +411,10 @@ static bool a64_logical_imm(uint64_t value, int64_t *encoding) {
 
 /* A folded expression must see the same inputs at the consumer as at its
  * definition. Promoted loop locals can be assigned more than once. */
-static const ScLirInst *a64_local_def(const ScA64Value *values, const ScLirBlock *block, uint32_t v) {
+static ScLirInst *a64_local_def(const ScA64Value *values, const ScLirBlock *block, uint32_t v) {
     if (v == SC_VREG_NONE || values[v].block != block) return nullptr;
     size_t at = values[v].index;
-    const ScLirInst *def = &block->insts[at];
+    ScLirInst *def = &block->insts[at];
     if (def->dst != v || def->trap_ovf) return nullptr;
     uint32_t inputs[] = { def->a, def->b };
     for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i) {
@@ -477,6 +478,7 @@ static const ScLirBlock *a64_fold_predecessor(const ScLirFunc *fn, const ScLirCf
 static void a64_select_memory(ScLirInst *ins, const ScLirInst *address) {
     if (address == nullptr || (address->op != LIR_ADD && address->op != LIR_SUB)) return;
     unsigned width = ins->size_bytes == 0 ? 8 : ins->size_bytes;
+    if (ins->vector_lanes != 0) width *= ins->vector_lanes;
     if (address->a64_form == SC_A64_IMMEDIATE) {
         int64_t offset = address->op == LIR_ADD ? address->imm : -address->imm;
         if (!((offset >= -256 && offset <= 255) ||
@@ -502,7 +504,7 @@ static bool a64_commutative(ScLirOp op) {
 
 static void a64_select_inst(ScLirInst *ins, const ScLirBlock *block, const ScLirBlock *pred,
                             const ScA64Value *values) {
-    if (ins->op == LIR_LOAD || ins->op == LIR_STORE) {
+    if (ins->op == LIR_LOAD || ins->op == LIR_STORE || ins->op == LIR_VLOAD || ins->op == LIR_VSTORE) {
         a64_select_memory(ins, a64_local_def(values, block, ins->a));
         return;
     }
@@ -570,6 +572,8 @@ static void sc_select_aarch64(ScLirFunc *fn) {
     ScLirCfg cfg = sc_lir_build_cfg(&arena, fn);
     ScA64Value *values = sc_arena_alloc_array(&arena, ScA64Value, fn->vreg_count);
     uint32_t *uses = sc_arena_alloc_array(&arena, uint32_t, fn->vreg_count);
+    bool *pairwise = fn->has_vectors ? sc_arena_alloc_array(&arena, bool, fn->vreg_count) : nullptr;
+    if (pairwise != nullptr) sc_count_uses(fn, uses);
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         const ScLirBlock *block = &fn->blocks[b];
         for (size_t i = 0; i < block->inst_count; ++i) {
@@ -590,11 +594,37 @@ static void sc_select_aarch64(ScLirFunc *fn) {
             ScLirInst *ins = &block->insts[i];
             if (ins->is_dead) continue;
             a64_select_inst(ins, block, pred, values);
+            /* A widening sum can accumulate adjacent dword pairs in one
+             * NEON instruction. Both partial sums are exact before the
+             * modular 64-bit accumulation. Leave other widening uses alone. */
+            if (ins->op == LIR_VBINARY && ins->imm == LIR_ADD && ins->mutable_def &&
+                ins->dst == ins->a && ins->lane_bytes == 8 && ins->vector_lanes == 4 &&
+                uses[ins->b] == 1 && values[ins->b].defs == 1) {
+                ScLirInst *load = a64_local_def(values, block, ins->b);
+                if (load != nullptr && load->op == LIR_VLOAD && load->size_bytes == 4) {
+                    load->lane_bytes = 4;
+                    ins->op = LIR_VPAIR_ACCUM;
+                    ins->is_unsigned = load->is_unsigned;
+                    ins->vector_lanes = 2;
+                    pairwise[ins->dst] = true;
+                }
+            }
             uint32_t outputs[] = { ins->dst, ins->dst2 };
             for (size_t j = 0; j < sizeof(outputs) / sizeof(outputs[0]); ++j) {
                 if (outputs[j] == SC_VREG_NONE) continue;
                 values[outputs[j]].block = block;
                 values[outputs[j]].index = i;
+            }
+        }
+    }
+
+    if (pairwise != nullptr) {
+        for (uint32_t b = 0; b < fn->block_count; ++b) {
+            ScLirBlock *block = &fn->blocks[b];
+            for (size_t i = 0; i < block->inst_count; ++i) {
+                ScLirInst *ins = &block->insts[i];
+                if ((ins->op == LIR_VSPLAT && pairwise[ins->dst]) ||
+                    (ins->op == LIR_VSUM && pairwise[ins->a])) ins->vector_lanes = 2;
             }
         }
     }
@@ -622,7 +652,6 @@ static void sc_select_aarch64(ScLirFunc *fn) {
 void sc_lir_optimize(ScLirProgram *prog, const ScTargetInfo *target) {
     for (size_t i = 0; i < prog->func_count; ++i) {
         ScLirFunc *fn = &prog->funcs[i];
-        sc_lir_legalize_vectors(fn);
         sc_opt_func(fn);
         sc_lir_promote_stack(fn);
         sc_opt_func(fn);
