@@ -961,6 +961,19 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_CLOCK_NS, .dst = r });
             return r;
         }
+        if (e->call.arg_count == 3 &&
+            (strcmp(cs, "ckd_add") == 0 || strcmp(cs, "ckd_sub") == 0 || strcmp(cs, "ckd_mul") == 0)) {
+            ScLirOp cop = strcmp(cs, "ckd_add") == 0 ? LIR_CKD_ADD
+                          : (strcmp(cs, "ckd_sub") == 0 ? LIR_CKD_SUB : LIR_CKD_MUL);
+            uint32_t res_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = cop, .dst = r, .dst2 = res_v, .a = args[1], .b = args[2] });
+            const ScType *pt = e->call.args[0]->ty;
+            uint8_t sz = (pt != nullptr && pt->kind == SC_TY_PTR)
+                             ? lir_scalar_size(lc->target, pt->ptr.inner)
+                             : 8;
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = args[0], .b = res_v, .size_bytes = sz });
+            return r;
+        }
     }
     lir_emit(lc, (ScLirInst){
         .op = LIR_CALL,

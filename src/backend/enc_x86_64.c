@@ -613,6 +613,25 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
+                    case LIR_CKD_ADD:
+                    case LIR_CKD_SUB:
+                    case LIR_CKD_MUL: {
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
+                        if (ins->op == LIR_CKD_ADD) {
+                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x01); sc_codeobj_emit_u8(out_obj, 0xC8);
+                        } else if (ins->op == LIR_CKD_SUB) {
+                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x29); sc_codeobj_emit_u8(out_obj, 0xC8);
+                        } else {
+                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F);
+                            sc_codeobj_emit_u8(out_obj, 0xAF); sc_codeobj_emit_u8(out_obj, 0xC1);
+                        }
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x90); sc_codeobj_emit_u8(out_obj, 0xC2); /* seto dl */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xB6); sc_codeobj_emit_u8(out_obj, 0xD2); /* movzx rdx, dl */
+                        x64_store_vreg(out_obj, fn, ins->dst2, X64_RAX);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RDX);
+                        break;
+                    }
                     case LIR_TRAP:
                         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
                         break;

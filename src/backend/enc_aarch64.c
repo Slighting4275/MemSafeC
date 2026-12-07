@@ -455,6 +455,26 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0x8B0A0129U); /* add x9, x9, x10 */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
+                    case LIR_CKD_ADD:
+                    case LIR_CKD_SUB:
+                    case LIR_CKD_MUL:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        if (ins->op == LIR_CKD_ADD) {
+                            a64_emit(out_obj, 0xAB0A0129U); /* adds x9, x9, x10 */
+                            a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
+                        } else if (ins->op == LIR_CKD_SUB) {
+                            a64_emit(out_obj, 0xEB0A0129U); /* subs x9, x9, x10 */
+                            a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
+                        } else {
+                            a64_emit(out_obj, 0x9B4A7D2BU); /* smulh x11, x9, x10 */
+                            a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
+                            a64_emit(out_obj, 0xEB89FD7FU); /* cmp x11, x9, asr #63 */
+                            a64_emit(out_obj, 0x9A9F07EBU); /* cset x11, ne */
+                        }
+                        a64_store_vreg(out_obj, fn, ins->dst2, 9);
+                        a64_store_vreg(out_obj, fn, ins->dst, 11);
+                        break;
                     case LIR_TRAP:
                         a64_emit(out_obj, 0xD4200000U); /* brk #0 */
                         break;

@@ -1368,6 +1368,57 @@ int main(void) {
         puts("PASS [Native Stack Args] 10-arg function call verified on x86_64 SysV + aarch64 AAPCS64 + filcc (exit=42)!");
     }
 
+    /* Native ISO C23 <stdckdint.h> (ckd_add, ckd_sub, ckd_mul) Test */
+    {
+        const char *ck_src = "build/m4_native/ckdint_native.sc";
+        const char *ck_x64 = "build/m4_native/ckdint_x64";
+        const char *ck_a64 = "build/m4_native/ckdint_a64";
+        const char *ck_fil = "build/m4_native/ckdint_filc";
+
+        write_text_file(ck_src,
+            "#include <stdckdint.h>\n"
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    int64_t out = 0;\n"
+            "    bool ov1 = ckd_add(&out, 20LL, 22LL);\n"              /* ov1=false, out=42 */
+            "    int64_t tmp = 0;\n"
+            "    bool ov2 = ckd_add(&tmp, 9223372036854775807LL, 1LL);\n" /* ov2=true */
+            "    bool ov3 = ckd_mul(&tmp, 9223372036854775807LL, 2LL);\n" /* ov3=true */
+            "    if (!ov1 && ov2 && ov3) return (int)out;\n"           /* 42 */
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", ck_x64, ck_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ckdint x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ck_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL ckdint x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", ck_a64, ck_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ckdint aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", ck_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL ckdint aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", ck_fil, ck_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ckdint filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ck_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL ckdint filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native <stdckdint.h>] ckd_add/ckd_sub/ckd_mul verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

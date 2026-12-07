@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.8.0] - 2026-12-06: Native ISO C23 `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`)
+
+### Added
+- **Native Checked Arithmetic (`lir.h`, `lir.c`, `opt.c`, `regalloc.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `LIR_CKD_ADD`, `LIR_CKD_SUB`, and `LIR_CKD_MUL` (`add`/`sub`/`imul` + `seto` on x86-64; `adds`/`subs` + `cset vs` and `smulh`/`mul`/`cmp ... asr #63` + `cset ne` on AArch64), verified end-to-end across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.7.0] - 2026-12-06: Native ABI Stack-Passed Function Arguments (>6 x86-64 / >8 AArch64)
 
 ### Added

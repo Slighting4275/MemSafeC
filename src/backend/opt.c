@@ -36,7 +36,9 @@ static void sc_opt_func(ScLirFunc *fn) {
             if (!ins->is_dead && ins->dst < n) {
                 defs[ins->dst]++;
             }
-            if (!ins->is_dead && ins->op == LIR_CALL && ins->dst2 < n) {
+            if (!ins->is_dead &&
+                (ins->op == LIR_CALL || ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL) &&
+                ins->dst2 < n) {
                 defs[ins->dst2]++;
             }
         }
@@ -240,6 +242,7 @@ static void sc_opt_func(ScLirFunc *fn) {
                                     ins->op == LIR_SYSCALL_MUNMAP ||
                                     ins->op == LIR_SYSCALL_EXIT ||
                                     ins->op == LIR_SYSCALL_CLOCK_NS ||
+                                    ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL ||
                                     ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA ||
                                     ins->trap_ovf);
             if (!has_side_effect && ins->dst < n && uses[ins->dst] == 0) {
