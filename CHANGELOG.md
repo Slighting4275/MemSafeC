@@ -2,6 +2,22 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [5.0.0] - 2026-12-06: M5a Full Struct-by-Value C ABI & Foreign Object Linking
+
+Major version bump: Native Backend B's calling convention changed. Earlier native binaries used a private convention (doubles in GPRs, Win64 structs over 8 bytes split across two registers, no Win64 shadow space) and could not call or be called by C code compiled elsewhere.
+
+### Added
+- **C ABI classifier (`src/backend/abi.c`, `abi.h`):** SysV AMD64 eightbyte `INTEGER`/`SSE` classification with `MEMORY` stack copies and `sret` (`rdi` in, `rax` out); Win64 positional slots, 1/2/4/8-byte aggregates in a GPR, everything else by pointer to a caller copy, `sret` in `rcx`; AAPCS64 HFA (1 to 4 `float`/`double`) in `v0..v7`, composites of 16 bytes or less in GPRs (even-pair alignment), larger by pointer, `sret` in `x8`; Apple AAPCS64 natural-size stack packing. Structs of any size, nested structs, arrays and slices.
+- **`--link-obj=<file>` (`src/backend/link_obj.c`, `main.c`):** merges freestanding PIE ELF64 (x86-64, AArch64) or COFF AMD64 objects from Clang or GCC into the native image, with x86-64 PC32/PLT32/GOTPCREL(X) and AArch64 ADRP/ADD/LDST/CALL26/branch relocations. With the `cc`/`filcc` backends the file is passed through to the C compiler.
+- **`tests/run_m5a_abi_tests.c`:** generated differential matrix, 34 aggregate shapes (1 to 64 bytes) x 5 call directions (native to C argument, C to native return, 17-argument register-exhaustion spill, C to native callback, indirect call), run against Clang and GCC on `x86_64-linux-gnu`, Clang on `aarch64-linux-gnu` under `qemu-aarch64`, Clang on `x86_64-windows-msvc` under sandboxed `wine`, and `--verify-filc`.
+
+### Fixed
+- `float` locals, globals, fields and arguments were stored as 64-bit double bits; they are now true IEEE-754 single precision (`cvtss2sd`/`cvtsd2ss`, `fcvt`).
+- Win64 direct calls reserved no 32-byte shadow space, so C callees could overwrite the caller's frame.
+- Copying a 3-, 5-, 6- or 7-byte struct out of registers wrote past the end of the destination.
+- Calls to undefined functions were silently encoded as a jump to offset 0; they are now error `SC0805`.
+- PE `.pdata` unwind entries are emitted only for native functions, not merged foreign code.
+
 ## [4.7.0] - 2026-12-06: Native Branchless Integer Intrinsics (`sc_min_i64`, `sc_max_i64`, `sc_clamp_i64`, `sc_abs_i64`)
 
 ### Added

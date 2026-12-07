@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static constexpr char SC_VERSION[] = "4.7.0";
+static constexpr char SC_VERSION[] = "5.0.0";
 
 typedef enum ScCommand : uint8_t {
     SC_CMD_NONE = 0,
@@ -51,6 +51,7 @@ static void sc_print_usage(FILE *out) {
             "  --target=<triple>    Target ABI (%s)\n"
             "  --backend=<mode>     Backend: cc (default), filcc, or native (from-scratch cross-compiler)\n"
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
+            "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
             "  --Werror             Treat warnings as errors\n"
             "  -h, --help           Show this help message\n"
@@ -103,6 +104,8 @@ int main(int argc, char **argv) {
     size_t inc_count = 0;
     bool trap_overflow = false;
     bool werror = false;
+    const char *link_objs[16] = {};
+    size_t link_obj_count = 0;
 
     for (int i = 2; i < argc; ++i) {
         const char *arg = argv[i];
@@ -120,6 +123,12 @@ int main(int argc, char **argv) {
             backend = arg + 10;
         } else if (strcmp(arg, "--static-syscall") == 0) {
             /* Default for native Linux ELF64 */
+        } else if (strncmp(arg, "--link-obj=", 11) == 0) {
+            if (link_obj_count >= 16) {
+                fprintf(stderr, "error[SC0008]: too many --link-obj inputs (max 16)\n");
+                return 2;
+            }
+            link_objs[link_obj_count++] = arg + 11;
         } else if (strcmp(arg, "--trap-overflow") == 0) {
             trap_overflow = true;
         } else if (strcmp(arg, "--Werror") == 0) {
@@ -285,6 +294,20 @@ int main(int argc, char **argv) {
             goto native_fail;
         }
 
+        {
+            char lerr[512] = {};
+            for (size_t li = 0; li < link_obj_count; ++li) {
+                if (!sc_link_foreign_object(&obj, &intern, &target, link_objs[li], lerr, sizeof lerr)) {
+                    sc_diag_error(&diag, "SC0804", sc_span_make(SC_FILE_NONE, 0, 0), lerr);
+                    goto native_fail;
+                }
+            }
+            if (!sc_codeobj_resolve_calls(&obj, &intern, lerr, sizeof lerr)) {
+                sc_diag_error(&diag, "SC0805", sc_span_make(SC_FILE_NONE, 0, 0), lerr);
+                goto native_fail;
+            }
+        }
+
         bool link_ok = false;
         if (target.obj_fmt == SC_OBJ_ELF64) {
             link_ok = sc_link_elf64(&target, &obj, out_bin);
@@ -323,11 +346,14 @@ int main(int argc, char **argv) {
         (void)sc_emit_c23(&intern, &sema, &tu, &emit_opts, cfp);
         fclose(cfp);
 
-        char cmd_buf[1024] = {};
+        char cmd_buf[4096] = {};
         const char *ovf_flag = trap_overflow ? "-ftrapv" : "-fwrapv";
-        snprintf(cmd_buf, sizeof(cmd_buf),
-                 "%s -std=c23 -O2 %s -Iinclude -Istdlib -o %s %s",
-                 cc, ovf_flag, out_bin, c_path);
+        int cn = snprintf(cmd_buf, sizeof(cmd_buf),
+                          "%s -std=c23 -O2 %s -Iinclude -Istdlib -o %s %s",
+                          cc, ovf_flag, out_bin, c_path);
+        for (size_t li = 0; li < link_obj_count && cn > 0 && (size_t)cn < sizeof(cmd_buf); ++li) {
+            cn += snprintf(cmd_buf + cn, sizeof(cmd_buf) - (size_t)cn, " %s", link_objs[li]);
+        }
         int sys_rc = system(cmd_buf);
         if (sys_rc != 0) {
             sc_diag_error(&diag, "SC0801", sc_span_make(SC_FILE_NONE, 0, 0),

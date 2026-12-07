@@ -171,7 +171,164 @@ static void x64_mov_imm64(ScCodeObj *o, uint8_t reg, uint64_t imm) {
     sc_codeobj_emit_u64(o, imm);
 }
 
-/* Emit inline 4 KB stack-probe loop for Win64 frames > 4096 bytes (Q21) */
+/* ---------------------------------------------------------------------------
+ * M5a C-ABI move helpers. Memory operands use [r11 + disp32] (r11 is never an
+ * argument or return register in SysV AMD64 or Win64).
+ * ------------------------------------------------------------------------- */
+
+static void x64_modrm_r11(ScCodeObj *o, uint8_t reg, uint32_t disp) {
+    sc_codeobj_emit_u8(o, (uint8_t)(0x80 | ((reg & 7) << 3) | (X64_R11 & 7)));
+    sc_codeobj_emit_u32(o, disp);
+}
+
+/* mov reg, qword [r11 + disp] */
+static void x64_load_r11(ScCodeObj *o, uint8_t reg, uint32_t disp) {
+    sc_codeobj_emit_u8(o, x64_rex(true, reg, X64_R11));
+    sc_codeobj_emit_u8(o, 0x8B);
+    x64_modrm_r11(o, reg, disp);
+}
+
+/* mov qword [r11 + disp], reg */
+static void x64_store_r11(ScCodeObj *o, uint32_t disp, uint8_t reg) {
+    sc_codeobj_emit_u8(o, x64_rex(true, reg, X64_R11));
+    sc_codeobj_emit_u8(o, 0x89);
+    x64_modrm_r11(o, reg, disp);
+}
+
+/* movq/movd xmmN, [r11 + disp] */
+static void x64_load_xmm_r11(ScCodeObj *o, uint8_t xmm, uint32_t disp, uint8_t width) {
+    sc_codeobj_emit_u8(o, width == 4 ? 0x66 : 0xF3);
+    sc_codeobj_emit_u8(o, x64_rex(false, xmm, X64_R11));
+    sc_codeobj_emit_u8(o, 0x0F);
+    sc_codeobj_emit_u8(o, width == 4 ? 0x6E : 0x7E);
+    x64_modrm_r11(o, xmm, disp);
+}
+
+/* movq/movd [r11 + disp], xmmN */
+static void x64_store_xmm_r11(ScCodeObj *o, uint32_t disp, uint8_t xmm, uint8_t width) {
+    sc_codeobj_emit_u8(o, 0x66);
+    sc_codeobj_emit_u8(o, x64_rex(false, xmm, X64_R11));
+    sc_codeobj_emit_u8(o, 0x0F);
+    sc_codeobj_emit_u8(o, width == 4 ? 0x7E : 0xD6);
+    x64_modrm_r11(o, xmm, disp);
+}
+
+/* movq/movd xmmN, gpr */
+static void x64_mov_xmm_gpr(ScCodeObj *o, uint8_t xmm, uint8_t gpr, uint8_t width) {
+    sc_codeobj_emit_u8(o, 0x66);
+    sc_codeobj_emit_u8(o, x64_rex(width != 4, xmm, gpr));
+    sc_codeobj_emit_u8(o, 0x0F);
+    sc_codeobj_emit_u8(o, 0x6E);
+    sc_codeobj_emit_u8(o, (uint8_t)(0xC0 | ((xmm & 7) << 3) | (gpr & 7)));
+}
+
+/* movq/movd gpr, xmmN (movd zero-extends into the full 64-bit register) */
+static void x64_mov_gpr_xmm(ScCodeObj *o, uint8_t gpr, uint8_t xmm, uint8_t width) {
+    sc_codeobj_emit_u8(o, 0x66);
+    sc_codeobj_emit_u8(o, x64_rex(width != 4, xmm, gpr));
+    sc_codeobj_emit_u8(o, 0x0F);
+    sc_codeobj_emit_u8(o, 0x7E);
+    sc_codeobj_emit_u8(o, (uint8_t)(0xC0 | ((xmm & 7) << 3) | (gpr & 7)));
+}
+
+/* mov qword [rsp + disp32], rax */
+static void x64_store_rsp_rax(ScCodeObj *o, uint32_t disp) {
+    sc_codeobj_emit_u8(o, 0x48); sc_codeobj_emit_u8(o, 0x89);
+    sc_codeobj_emit_u8(o, 0x84); sc_codeobj_emit_u8(o, 0x24);
+    sc_codeobj_emit_u32(o, disp);
+}
+
+static void x64_cvtss2sd_xmm0(ScCodeObj *o) {
+    sc_codeobj_emit_u8(o, 0xF3); sc_codeobj_emit_u8(o, 0x0F); sc_codeobj_emit_u8(o, 0x5A); sc_codeobj_emit_u8(o, 0xC0);
+}
+
+static void x64_cvtsd2ss_xmm0(ScCodeObj *o) {
+    sc_codeobj_emit_u8(o, 0xF2); sc_codeobj_emit_u8(o, 0x0F); sc_codeobj_emit_u8(o, 0x5A); sc_codeobj_emit_u8(o, 0xC0);
+}
+
+/* Full C-ABI call sequence for LIR_CALL / LIR_CALL_INDIRECT. */
+static void x64_emit_abi_call(ScCodeObj *o, const ScTargetInfo *target, const ScLirFunc *fn,
+                              const ScLirInst *ins, bool indirect) {
+    uint32_t shadow = target->shadow_space;
+    uint32_t stack_alloc = (shadow + (uint32_t)ins->imm + 15U) & ~15U;
+    if (stack_alloc > 0) {
+        sc_codeobj_emit_u8(o, 0x48); sc_codeobj_emit_u8(o, 0x81);
+        sc_codeobj_emit_u8(o, 0xEC); sc_codeobj_emit_u32(o, stack_alloc); /* sub rsp, imm32 */
+    }
+    /* 1. Stack arguments (rax / r11 scratch). */
+    for (size_t k = 0; k < ins->arg_count; ++k) {
+        const ScLirAbiLoc *l = &ins->abi[k];
+        if (l->file != SC_ABI_STACK) continue;
+        if (l->from_mem) {
+            x64_load_vreg(o, fn, X64_R11, ins->args[k]);
+            x64_load_r11(o, X64_RAX, l->mem_off);
+        } else {
+            x64_load_vreg(o, fn, X64_RAX, ins->args[k]);
+        }
+        x64_store_rsp_rax(o, shadow + l->stack_off);
+    }
+    /* 2. Vector-register arguments. */
+    for (size_t k = 0; k < ins->arg_count; ++k) {
+        const ScLirAbiLoc *l = &ins->abi[k];
+        if (l->file != SC_ABI_FPR) continue;
+        x64_load_vreg(o, fn, X64_R11, ins->args[k]);
+        if (l->from_mem) x64_load_xmm_r11(o, l->reg, l->mem_off, l->width);
+        else x64_mov_xmm_gpr(o, l->reg, X64_R11, l->width);
+    }
+    /* 3. General-purpose register arguments (never used as scratch above). */
+    for (size_t k = 0; k < ins->arg_count; ++k) {
+        const ScLirAbiLoc *l = &ins->abi[k];
+        if (l->file != SC_ABI_GPR) continue;
+        if (l->from_mem) {
+            x64_load_vreg(o, fn, X64_R11, ins->args[k]);
+            x64_load_r11(o, l->reg, l->mem_off);
+        } else {
+            x64_load_vreg(o, fn, l->reg, ins->args[k]);
+        }
+    }
+    if (target->call_conv == SC_CC_SYSV_AMD64) {
+        sc_codeobj_emit_u8(o, 0xB8); sc_codeobj_emit_u32(o, ins->fpr_used); /* mov eax, #vector regs */
+    }
+    if (indirect) {
+        x64_load_vreg(o, fn, X64_R11, ins->a);
+        sc_codeobj_emit_u8(o, 0x41); sc_codeobj_emit_u8(o, 0xFF); sc_codeobj_emit_u8(o, 0xD3); /* call r11 */
+    } else {
+        sc_codeobj_emit_u8(o, 0xE8);
+        sc_codeobj_add_reloc(o, SC_RELOC_X64_CALL_REL32, (uint32_t)o->code_len, ins->callee);
+        sc_codeobj_emit_u32(o, 0);
+    }
+    if (stack_alloc > 0) {
+        sc_codeobj_emit_u8(o, 0x48); sc_codeobj_emit_u8(o, 0x81);
+        sc_codeobj_emit_u8(o, 0xC4); sc_codeobj_emit_u32(o, stack_alloc); /* add rsp, imm32 */
+    }
+    /* 4. Results. */
+    if (ins->ret_count == 0) {
+        if (ins->dst < fn->vreg_count) x64_store_vreg(o, fn, ins->dst, X64_RAX);
+        return;
+    }
+    if (!ins->rets[0].from_mem) {
+        const ScLirAbiLoc *l = &ins->rets[0];
+        if (l->file == SC_ABI_FPR) {
+            x64_mov_gpr_xmm(o, X64_RAX, l->reg, l->width);
+            x64_store_vreg(o, fn, ins->dst, X64_RAX);
+        } else {
+            x64_store_vreg(o, fn, ins->dst, l->reg);
+        }
+        return;
+    }
+    for (size_t k = 0; k < ins->arg_count; ++k) {
+        if (ins->abi[k].file != SC_ABI_RETBUF) continue;
+        x64_load_vreg(o, fn, X64_R11, ins->args[k]);
+        for (uint8_t p = 0; p < ins->ret_count; ++p) {
+            const ScLirAbiLoc *l = &ins->rets[p];
+            if (l->file == SC_ABI_FPR) x64_store_xmm_r11(o, l->mem_off, l->reg, l->width);
+            else x64_store_r11(o, l->mem_off, l->reg);
+        }
+        break;
+    }
+}
+
+/* Emit inline 4 KB stack probe loop for Win64 frames > 4096 bytes (Q21) */
 static void x64_emit_win64_chkstk(ScCodeObj *o, uint32_t frame_size) {
     /* mov r11, frame_size */
     x64_mov_imm64(o, X64_R11, frame_size);
@@ -215,10 +372,6 @@ bool sc_encode_x86_64(const ScInterner *intern,
                       const ScLirProgram *prog,
                       ScCodeObj *out_obj) {
     bool is_win = (target->call_conv == SC_CC_WIN64);
-    const uint8_t *arg_regs = is_win
-        ? (const uint8_t[]){ X64_RCX, X64_RDX, X64_R8, X64_R9 }
-        : (const uint8_t[]){ X64_RDI, X64_RSI, X64_RDX, X64_RCX, X64_R8, X64_R9 };
-    size_t max_arg_regs = is_win ? 4 : 6;
 
     /* Find `main` symbol */
     ScSymId main_sym = SC_SYM_NONE;
@@ -315,15 +468,34 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_mov_imm64(out_obj, X64_RAX, (uint64_t)ins->imm);
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
-                    case LIR_ARG:
-                        if ((size_t)ins->imm < max_arg_regs) {
-                            x64_store_vreg(out_obj, fn, ins->dst, arg_regs[ins->imm]);
+                    case LIR_ARG: {
+                        /* M5a: incoming C-ABI location (rax is never an incoming argument register) */
+                        const ScLirAbiLoc *l = &ins->loc;
+                        if (l->file == SC_ABI_GPR) {
+                            x64_store_vreg(out_obj, fn, ins->dst, l->reg);
+                        } else if (l->file == SC_ABI_FPR) {
+                            x64_mov_gpr_xmm(out_obj, X64_RAX, l->reg, l->width);
+                            x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         } else {
-                            int32_t stack_idx = (int32_t)((size_t)ins->imm - max_arg_regs);
-                            int32_t disp = 16 + (int32_t)target->shadow_space + stack_idx * 8;
+                            int32_t disp = 16 + (int32_t)target->shadow_space + (int32_t)l->stack_off;
                             x64_load_slot(out_obj, X64_RAX, disp);
                             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         }
+                        break;
+                    }
+                    case LIR_F64_TO_F32:
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        x64_mov_xmm_gpr(out_obj, 0, X64_RAX, 8);
+                        x64_cvtsd2ss_xmm0(out_obj);
+                        x64_mov_gpr_xmm(out_obj, X64_RAX, 0, 4);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    case LIR_F32_TO_F64:
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        x64_mov_xmm_gpr(out_obj, 0, X64_RAX, 4);
+                        x64_cvtss2sd_xmm0(out_obj);
+                        x64_mov_gpr_xmm(out_obj, X64_RAX, 0, 8);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     case LIR_COPY:
                         x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
@@ -335,7 +507,13 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         break;
                     case LIR_LOAD:
                         x64_load_vreg(out_obj, fn, X64_RCX, ins->a);
-                        if (ins->size_bytes == 1) {
+                        if (ins->is_f32) {
+                            /* movd xmm0, [rcx]; cvtss2sd xmm0, xmm0; movq rax, xmm0 */
+                            sc_codeobj_emit_u8(out_obj, 0x66); sc_codeobj_emit_u8(out_obj, 0x0F);
+                            sc_codeobj_emit_u8(out_obj, 0x6E); sc_codeobj_emit_u8(out_obj, 0x01);
+                            x64_cvtss2sd_xmm0(out_obj);
+                            x64_mov_gpr_xmm(out_obj, X64_RAX, 0, 8);
+                        } else if (ins->size_bytes == 1) {
                             sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F);
                             sc_codeobj_emit_u8(out_obj, ins->is_unsigned ? 0xB6 : 0xBE); sc_codeobj_emit_u8(out_obj, 0x01);
                         } else if (ins->size_bytes == 2) {
@@ -357,7 +535,13 @@ bool sc_encode_x86_64(const ScInterner *intern,
                     case LIR_STORE:
                         x64_load_vreg(out_obj, fn, X64_RCX, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RAX, ins->b);
-                        if (ins->size_bytes == 1) {
+                        if (ins->is_f32) {
+                            /* movq xmm0, rax; cvtsd2ss xmm0, xmm0; movd [rcx], xmm0 */
+                            x64_mov_xmm_gpr(out_obj, 0, X64_RAX, 8);
+                            x64_cvtsd2ss_xmm0(out_obj);
+                            sc_codeobj_emit_u8(out_obj, 0x66); sc_codeobj_emit_u8(out_obj, 0x0F);
+                            sc_codeobj_emit_u8(out_obj, 0x7E); sc_codeobj_emit_u8(out_obj, 0x01);
+                        } else if (ins->size_bytes == 1) {
                             sc_codeobj_emit_u8(out_obj, 0x88); sc_codeobj_emit_u8(out_obj, 0x01);
                         } else if (ins->size_bytes == 2) {
                             sc_codeobj_emit_u8(out_obj, 0x66); sc_codeobj_emit_u8(out_obj, 0x89); sc_codeobj_emit_u8(out_obj, 0x01);
@@ -545,83 +729,12 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
-                    case LIR_CALL: {
-                        uint32_t stack_alloc = 0;
-                        if (ins->arg_count > max_arg_regs) {
-                            uint32_t extra = (uint32_t)(ins->arg_count - max_arg_regs);
-                            stack_alloc = (target->shadow_space + extra * 8U + 15U) & ~15U;
-                            /* sub rsp, stack_alloc */
-                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x81);
-                            sc_codeobj_emit_u8(out_obj, 0xEC); sc_codeobj_emit_u32(out_obj, stack_alloc);
-                            for (size_t k = max_arg_regs; k < ins->arg_count; ++k) {
-                                x64_load_vreg(out_obj, fn, X64_RAX, ins->args[k]);
-                                uint32_t off = target->shadow_space + (uint32_t)(k - max_arg_regs) * 8U;
-                                /* mov [rsp + off], rax */
-                                sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x89);
-                                sc_codeobj_emit_u8(out_obj, 0x84); sc_codeobj_emit_u8(out_obj, 0x24);
-                                sc_codeobj_emit_u32(out_obj, off);
-                            }
-                        }
-                        for (size_t k = 0; k < ins->arg_count && k < max_arg_regs; ++k) {
-                            x64_load_vreg(out_obj, fn, arg_regs[k], ins->args[k]);
-                        }
-                        sc_codeobj_emit_u8(out_obj, 0xE8);
-                        sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, ins->callee);
-                        sc_codeobj_emit_u32(out_obj, 0);
-                        if (stack_alloc > 0) {
-                            /* add rsp, stack_alloc */
-                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x81);
-                            sc_codeobj_emit_u8(out_obj, 0xC4); sc_codeobj_emit_u32(out_obj, stack_alloc);
-                        }
-                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
-                        if (ins->dst2 != SC_VREG_NONE && ins->dst2 < fn->vreg_count) {
-                            x64_store_vreg(out_obj, fn, ins->dst2, X64_RDX);
-                        }
+                    case LIR_CALL:
+                        x64_emit_abi_call(out_obj, target, fn, ins, false);
                         break;
-                    }
-                    case LIR_CALL_INDIRECT: {
-                        static const uint8_t SYSV_ARGS[6] = {
-                            X64_RDI, X64_RSI, X64_RDX, X64_RCX, X64_R8, X64_R9
-                        };
-                        static const uint8_t WIN64_ARGS[4] = {
-                            X64_RCX, X64_RDX, X64_R8, X64_R9
-                        };
-                        const uint8_t *arg_regs = is_win ? WIN64_ARGS : SYSV_ARGS;
-                        size_t max_arg_regs = is_win ? 4 : 6;
-                        uint32_t stack_alloc = 0;
-                        if (ins->arg_count > max_arg_regs || target->shadow_space > 0) {
-                            uint32_t extra = ins->arg_count > max_arg_regs
-                                                 ? (uint32_t)(ins->arg_count - max_arg_regs)
-                                                 : 0U;
-                            stack_alloc = (target->shadow_space + extra * 8U + 15U) & ~15U;
-                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x81);
-                            sc_codeobj_emit_u8(out_obj, 0xEC); sc_codeobj_emit_u32(out_obj, stack_alloc);
-                            for (size_t k = max_arg_regs; k < ins->arg_count; ++k) {
-                                x64_load_vreg(out_obj, fn, X64_RAX, ins->args[k]);
-                                uint32_t off = target->shadow_space + (uint32_t)(k - max_arg_regs) * 8U;
-                                sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x89);
-                                sc_codeobj_emit_u8(out_obj, 0x84); sc_codeobj_emit_u8(out_obj, 0x24);
-                                sc_codeobj_emit_u32(out_obj, off);
-                            }
-                        }
-                        for (size_t k = 0; k < ins->arg_count && k < max_arg_regs; ++k) {
-                            x64_load_vreg(out_obj, fn, arg_regs[k], ins->args[k]);
-                        }
-                        x64_load_vreg(out_obj, fn, X64_R11, ins->a);
-                        /* call r11 (41 FF D3) */
-                        sc_codeobj_emit_u8(out_obj, 0x41);
-                        sc_codeobj_emit_u8(out_obj, 0xFF);
-                        sc_codeobj_emit_u8(out_obj, 0xD3);
-                        if (stack_alloc > 0) {
-                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x81);
-                            sc_codeobj_emit_u8(out_obj, 0xC4); sc_codeobj_emit_u32(out_obj, stack_alloc);
-                        }
-                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
-                        if (ins->dst2 != SC_VREG_NONE && ins->dst2 < fn->vreg_count) {
-                            x64_store_vreg(out_obj, fn, ins->dst2, X64_RDX);
-                        }
+                    case LIR_CALL_INDIRECT:
+                        x64_emit_abi_call(out_obj, target, fn, ins, true);
                         break;
-                    }
                     case LIR_FUNC_ADDR: {
                         /* lea rax, [rip + rel32] */
                         sc_codeobj_emit_u8(out_obj, 0x48);
@@ -938,11 +1051,21 @@ bool sc_encode_x86_64(const ScInterner *intern,
                 fixups[fix_count++] = (X64JumpFixup){ .disp_off = (uint32_t)out_obj->code_len, .target_bb = bb->term.false_target };
                 sc_codeobj_emit_u32(out_obj, 0);
             } else if (bb->term.kind == LIR_TERM_RET) {
-                if (bb->term.ret_val != SC_VREG_NONE) {
-                    x64_load_vreg(out_obj, fn, X64_RAX, bb->term.ret_val);
-                }
-                if (bb->term.ret_val2 != SC_VREG_NONE && bb->term.ret_val2 < fn->vreg_count) {
-                    x64_load_vreg(out_obj, fn, X64_RDX, bb->term.ret_val2);
+                const ScLirTerm *t = &bb->term;
+                if (t->ret_val != SC_VREG_NONE && t->ret_loc_count > 0 && t->ret_locs[0].from_mem) {
+                    /* M5a aggregate return: load each part from the value buffer */
+                    x64_load_vreg(out_obj, fn, X64_R11, t->ret_val);
+                    for (uint8_t p = 0; p < t->ret_loc_count; ++p) {
+                        const ScLirAbiLoc *l = &t->ret_locs[p];
+                        if (l->file == SC_ABI_FPR) x64_load_xmm_r11(out_obj, l->reg, l->mem_off, l->width);
+                        else x64_load_r11(out_obj, l->reg, l->mem_off);
+                    }
+                } else if (t->ret_val != SC_VREG_NONE && t->ret_loc_count > 0 && t->ret_locs[0].file == SC_ABI_FPR) {
+                    x64_load_vreg(out_obj, fn, X64_R11, t->ret_val);
+                    x64_mov_xmm_gpr(out_obj, t->ret_locs[0].reg, X64_R11, t->ret_locs[0].width);
+                } else if (t->ret_val != SC_VREG_NONE) {
+                    uint8_t r = t->ret_loc_count > 0 ? t->ret_locs[0].reg : X64_RAX;
+                    x64_load_vreg(out_obj, fn, r, t->ret_val);
                 }
                 /* Restore saved callee-saved registers */
                 int32_t rest_off = 0;
@@ -968,16 +1091,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
         sc_codeobj_add_func(out_obj, fn->name, fn_start, (uint32_t)out_obj->code_len, fn->ra.frame_size);
     }
 
-    /* Patch internal CALL rel32 relocations */
-    for (size_t r = 0; r < out_obj->reloc_count; ++r) {
-        if (out_obj->relocs[r].kind != SC_RELOC_X64_CALL_REL32) continue;
-        for (size_t f = 0; f < out_obj->func_count; ++f) {
-            if (out_obj->funcs[f].name == out_obj->relocs[r].target_sym) {
-                x64_patch_rel32(out_obj, out_obj->relocs[r].offset, out_obj->funcs[f].start_off);
-                break;
-            }
-        }
-    }
-
+    /* Call and function-address relocations are patched by sc_codeobj_resolve_calls()
+     * after any --link-obj objects are merged (M5a). */
     return true;
 }

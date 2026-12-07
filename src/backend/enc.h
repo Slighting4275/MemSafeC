@@ -31,6 +31,7 @@ typedef struct ScFuncSpan {
     uint32_t start_off;
     uint32_t end_off;
     uint32_t frame_size;
+    bool is_foreign; /* M5a: merged from a --link-obj object (no native unwind info) */
 } ScFuncSpan;
 
 typedef struct ScCodeObj {
@@ -88,5 +89,10 @@ void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t 
 [[nodiscard]] bool sc_link_macho64(const ScTargetInfo *target,
                                    const ScCodeObj *obj,
                                    const char *out_path);
+
+/* M5a: foreign object input (--link-obj) and final native call resolution */
+[[nodiscard]] bool sc_link_foreign_object(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo *target,
+                                          const char *path, char *err, size_t errlen);
+[[nodiscard]] bool sc_codeobj_resolve_calls(ScCodeObj *obj, const ScInterner *intern, char *err, size_t errlen);
 
 #endif /* SC_BACKEND_ENC_H */

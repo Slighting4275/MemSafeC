@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 to M4c complete (v0.1.0 to v0.4.0); M5 hardening in progress (current release v4.7.0).
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 to M4c complete (v0.1.0 to v0.4.0); M5 hardening in progress: M5a complete (current release v5.0.0).
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -138,7 +138,7 @@
 - **M4a (`src/backend/lir.c`, `opt.c`, `regalloc.c`):** Lower MIR to compact QBE-style SSA-CFG LIR with SCCP, DCE, copy elimination, stack-slot registerization, and loop-aware linear-scan register allocation with hinting (retaining MIR `noalias`/`nonnull` facts).
 - **M4b (`enc_x86_64.c`, `enc_aarch64.c`):** Emit raw machine-code bytes and internal relocations directly into section buffers (zero external assembler).
   - **M4b.1:** Scalars, pointers, and slices—explicitly following **Win64 hidden-pointer (`sret`) lowering** for 16-byte `{ptr, len}` slices on `x86_64-windows-msvc` (any struct >8 bytes in Win64 C ABI uses hidden pointer), and 2-register pairs on SysV AMD64 / AAPCS64.
-  - **M4b.2:** Full C ABI struct-by-value classification (SysV eightbyte `INTEGER`/`SSE` splitting, Win64 >8B hidden pointer, AAPCS64 HFA/16B register pairs) verified differentially against host `clang`/`gcc`. **Status:** partial. v3.3.0 implemented by-value structs of 16 bytes or less only; full classification is rescheduled as **M5a**.
+  - **M4b.2:** Full C ABI struct-by-value classification (SysV eightbyte `INTEGER`/`SSE` splitting, Win64 >8B hidden pointer, AAPCS64 HFA/16B register pairs) verified differentially against host `clang`/`gcc`. **Status:** DONE in v5.0.0 as **M5a** (v3.3.0 had only a private 16-byte-or-less convention).
 
 ### Q19 — M4c Whole-Program Direct Cross-Linking
 - `link_elf.c`, `link_pe.c`, and `link_macho.c` compile one or more Safe C23 translation units directly into runnable executables with built-in OS dynamic import tables (no `.o`/`.a` object reader needed in M4c; arbitrary static C archive linking uses Backend A `--emit-c23`).
@@ -174,7 +174,7 @@
 | M2 Full Safe Data & Regions | DONE | v0.2.0 |
 | M3 VRP, Concurrency, Full C23 & Tooling | DONE | v0.3.0 |
 | M4a SSA LIR & Optimizer | DONE | v0.4.0 |
-| M4b Direct Encoders & ABIs | DONE except M4b.2 (moved to M5a) | v0.4.0 |
+| M4b Direct Encoders & ABIs | DONE (M4b.2 completed by M5a in v5.0.0) | v0.4.0, v5.0.0 |
 | M4c Three Concrete Cross-Linkers | DONE | v0.4.0 |
 
 - **M0 (Bootstrap):** Fil-C smoke/OOB verification, `Makefile`, `src/common/`, `include/safec23.h`, CLI skeleton.
@@ -209,6 +209,8 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
   - **Win64:** structs of exactly 1, 2, 4 or 8 bytes in a register; all other sizes passed by hidden pointer to a caller-owned copy, and returned via `sret` (returned in `rax`).
   - **AAPCS64 / Apple AAPCS64:** Homogeneous Floating-point Aggregates (HFA, up to 4 `float`/`double` members) in `v0..v7`; composites of 16 bytes or less in GPR pairs; larger composites passed indirectly by pointer to a caller copy, returned via `x8` indirect result register.
   - **Verification:** differential call tests in both directions (Safe C23 native caller with host Clang/GCC callee, and the reverse) on `x86_64-linux-gnu`, `aarch64-linux-gnu` under `qemu-aarch64`, and `x86_64-windows-msvc` under `wine`, covering sizes 1 to 64 bytes, odd sizes, all-float, all-double, mixed and nested structs, plus `--verify-filc`.
+  - **Status: DONE (v5.0.0).** Classifier in `src/backend/abi.c`; LIR carries per-argument/return `ScLirAbiLoc` placements; both encoders emit the real C calling conventions (SysV `al` vector count, Win64 32-byte shadow space, AAPCS64 NSRN/NGRN exhaustion rules). `float` is now a true 32-bit value in memory and registers. `--link-obj=<file>` merges freestanding ELF64 (x86-64, AArch64) and COFF AMD64 objects into the native image; unresolved calls are now a hard error (`SC0805`). Gate: `tests/run_m5a_abi_tests.c` (34 shapes x 5 call directions, against Clang and GCC on x86-64 Linux, Clang under `qemu-aarch64` and under `wine`, plus `--verify-filc`), with a mutation check proving the harness detects a wrong field.
+  - **Known limitations (tracked):** Apple AAPCS64 stack packing is implemented but cannot be executed here, and `--link-obj` does not read Mach-O objects; Win64 variadic FP-to-GPR duplication is not implemented; foreign objects may contain only read-only sections (no `.data`/`.bss`/TLS); `(float)` casts keep excess precision until the value is stored.
 - **M5b: C23 Bitfields.**
   - **Layout (`src/sema/layout.c`):** target-accurate bitfield allocation per `TargetInfo`: SysV and AAPCS64 storage-unit packing (bitfields may share units across declared types; zero-width bitfields force alignment), and Win64/MSVC rules (a new storage unit when the declared type changes; zero-width bitfields only matter after a non-zero bitfield). `has_padding` accounts for unused bits.
   - **Lowering (MIR, LIR, native encoders, `--emit-c23`):** read via load + shift + mask, with sign-extension for signed bitfields; write via read-modify-write with masking. `_BitInt` and `bool` bitfields supported per C23.

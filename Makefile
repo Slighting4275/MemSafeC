@@ -51,6 +51,7 @@ CODEGEN_SRCS := \
 	src/codegen/emit_c23.c
 
 BACKEND_SRCS := \
+	src/backend/abi.c \
 	src/backend/lir.c \
 	src/backend/opt.c \
 	src/backend/regalloc.c \
@@ -59,7 +60,8 @@ BACKEND_SRCS := \
 	src/backend/sha256.c \
 	src/backend/link_elf.c \
 	src/backend/link_pe.c \
-	src/backend/link_macho.c
+	src/backend/link_macho.c \
+	src/backend/link_obj.c
 
 TOOLS_SRCS := \
 	src/tools/bindgen.c
@@ -124,7 +126,11 @@ $(TEST_DIR)/run_m4_tests: tests/run_m4_tests.c $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests
+$(TEST_DIR)/run_m5a_abi_tests: tests/run_m5a_abi_tests.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -149,6 +155,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	./$(TEST_DIR)/run_m1_tests
 	@echo "==> Running M4 4-tier native cross-compilation verification matrix (Fil-C C23 runner)"
 	./$(TEST_DIR)/run_m4_tests
+	@echo "==> Running M5a full struct-by-value C-ABI differential matrix (Fil-C C23 runner)"
+	./$(TEST_DIR)/run_m5a_abi_tests
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

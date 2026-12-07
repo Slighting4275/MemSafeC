@@ -92,8 +92,30 @@ typedef enum ScLirOp : uint8_t {
     LIR_MIN_I64,    /* dst = min(a, b) (signed branchless) */
     LIR_MAX_I64,    /* dst = max(a, b) (signed branchless) */
     LIR_ABS_I64,    /* dst = abs(a) (signed branchless) */
+    LIR_F64_TO_F32, /* dst = IEEE-754 single bits (zero-extended) of (float)(double)a */
+    LIR_F32_TO_F64, /* dst = double bits of (double)(single bits in low 32 of a) */
     LIR_TRAP,       /* runtime safety trap (ud2 / brk #0) */
 } ScLirOp;
+
+/*
+ * C-ABI value locations (M5a). Produced by src/backend/abi.c and consumed
+ * directly by the machine-code encoders.
+ */
+typedef enum ScAbiFile : uint8_t {
+    SC_ABI_GPR = 0,    /* general-purpose register (reg = hardware encoding) */
+    SC_ABI_FPR = 1,    /* xmm / v register (reg = vector register index) */
+    SC_ABI_STACK = 2,  /* outgoing / incoming stack argument area */
+    SC_ABI_RETBUF = 3, /* call only: args[k] is the buffer that receives an aggregate return */
+} ScAbiFile;
+
+typedef struct ScLirAbiLoc {
+    ScAbiFile file;
+    uint8_t width;      /* bytes moved: GPR/STACK 1..8, FPR 4 (single) or 8 (double) */
+    uint8_t reg;        /* hardware register number for GPR/FPR */
+    bool from_mem;      /* value is *(base + mem_off) where base is the paired vreg */
+    uint32_t mem_off;
+    uint32_t stack_off; /* STACK: byte offset from the start of the argument area (after shadow space) */
+} ScLirAbiLoc;
 
 typedef struct ScLirInst {
     ScLirOp op;
@@ -106,9 +128,17 @@ typedef struct ScLirInst {
     bool is_unsigned;   /* Zero-extend on LOAD for unsigned types */
     bool trap_ovf;      /* Trap on signed 64-bit overflow (--trap-overflow) */
     bool is_dead;
+    bool is_f32;        /* LOAD/STORE of a 4-byte IEEE-754 float (vregs always hold double bits) */
     ScSymId callee;
     uint32_t *args;
     size_t arg_count;
+    /* M5a C-ABI call lowering (LIR_ARG uses `loc`; LIR_CALL / LIR_CALL_INDIRECT use the rest).
+     * For calls, abi[k] describes args[k]; `imm` is the outgoing stack-argument byte count. */
+    ScLirAbiLoc loc;
+    ScLirAbiLoc *abi;
+    ScLirAbiLoc rets[4];
+    uint8_t ret_count;  /* rets[0] with !from_mem stores into dst; from_mem rets store into the RETBUF arg */
+    uint8_t fpr_used;   /* SysV: vector registers used (loaded into al before the call) */
 } ScLirInst;
 
 typedef enum ScLirTermKind : uint8_t {
@@ -123,8 +153,10 @@ typedef struct ScLirTerm {
     uint32_t cond;
     uint32_t target;
     uint32_t false_target;
-    uint32_t ret_val;  /* SC_VREG_NONE for void */
-    uint32_t ret_val2; /* SC_VREG_NONE for scalar; 2nd reg (rdx / x1) for slice */
+    uint32_t ret_val;  /* SC_VREG_NONE for void; scalar value, or base address when ret_locs are from_mem */
+    uint32_t ret_val2; /* unused since M5a (kept SC_VREG_NONE) */
+    ScLirAbiLoc ret_locs[4];
+    uint8_t ret_loc_count;
 } ScLirTerm;
 
 typedef struct ScLirBlock {

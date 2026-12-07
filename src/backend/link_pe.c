@@ -59,7 +59,11 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
 
     uint32_t pdata_rva = rdata_rva + pe_align(rdata_vsz, SECT_ALIGN);
     uint32_t pdata_file_off = rdata_file_off + rdata_raw_sz;
-    uint32_t pdata_vsz = (uint32_t)(obj->func_count * 12U);
+    size_t native_funcs = 0;
+    for (size_t i = 0; i < obj->func_count; ++i) {
+        if (!obj->funcs[i].is_foreign) native_funcs++;
+    }
+    uint32_t pdata_vsz = (uint32_t)(native_funcs * 12U);
     if (pdata_vsz == 0) pdata_vsz = 12;
     uint32_t pdata_raw_sz = pe_align(pdata_vsz, FILE_ALIGN);
 
@@ -252,10 +256,12 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
 
     /* 7. Populate .pdata RUNTIME_FUNCTION entries for every function */
     uint8_t *pd = img + pdata_file_off;
-    for (size_t i = 0; i < obj->func_count; ++i) {
-        pe_u32(pd + i * 12 + 0, text_rva + obj->funcs[i].start_off);
-        pe_u32(pd + i * 12 + 4, text_rva + obj->funcs[i].end_off);
-        pe_u32(pd + i * 12 + 8, rdata_rva + OFF_XDATA);
+    for (size_t i = 0, pi = 0; i < obj->func_count; ++i) {
+        if (obj->funcs[i].is_foreign) continue; /* foreign code has no native unwind info */
+        pe_u32(pd + pi * 12 + 0, text_rva + obj->funcs[i].start_off);
+        pe_u32(pd + pi * 12 + 4, text_rva + obj->funcs[i].end_off);
+        pe_u32(pd + pi * 12 + 8, rdata_rva + OFF_XDATA);
+        pi++;
     }
 
     if (has_data) {
