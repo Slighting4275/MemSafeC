@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.4.0] - 2026-12-06: Native Compound Assignments, Bitwise `~`, and Structured `goto`/`label`
+
+### Added
+- **Full Native Compound Assignments (`src/backend/lir.c`):** Added `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` (with runtime div-by-zero traps on `/=`/`%=` and IEEE-754 double support on `*=`/`/=`) plus bitwise NOT (`~`).
+- **Native Structured `goto` & `label` (`src/backend/lir.c`):** Lowered scope-validated labels and `goto` jumps to CFG basic blocks, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [1.3.0] - 2026-12-06: Native Dynamic Page Allocation (`sc_alloc_pages` / `sc_free_pages`)
 
 ### Added

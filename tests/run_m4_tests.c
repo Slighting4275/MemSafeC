@@ -641,6 +641,58 @@ int main(void) {
         puts("PASS [Native mmap/munmap] sc_alloc_pages/sc_free_pages verified on x86_64 native + aarch64 qemu + filcc (exit=42)!");
     }
 
+    /* Native Compound Assigns, Bitwise ~, and Structured goto/label Test */
+    {
+        const char *gt_src = "build/m4_native/ops_goto_native.sc";
+        const char *gt_x64 = "build/m4_native/ops_goto_x64";
+        const char *gt_a64 = "build/m4_native/ops_goto_a64";
+        const char *gt_fil = "build/m4_native/ops_goto_filc";
+
+        write_text_file(gt_src,
+            "int main(void) {\n"
+            "    int x = 3;\n"
+            "    x *= 7;\n"          /* 21 */
+            "    x <<= 1;\n"         /* 42 */
+            "    int mask = (~0) & 0xFF;\n" /* 255 */
+            "    x &= mask;\n"       /* 42 */
+            "    x ^= 0;\n"          /* 42 */
+            "    if (x == 42) { goto done; }\n"
+            "    x = 99;\n"
+            "done:\n"
+            "    return x;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", gt_x64, gt_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ops_goto x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ gt_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL ops_goto x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", gt_a64, gt_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ops_goto aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", gt_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL ops_goto aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", gt_fil, gt_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ops_goto filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ gt_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL ops_goto filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Ops + goto] compound assigns, bitwise ~, and structured goto verified (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

@@ -37,6 +37,10 @@ typedef struct ScLirLower {
     uint32_t defer_depths[32];
     size_t defer_count;
 
+    ScSymId label_names[64];
+    uint32_t label_bbs[64];
+    size_t label_count;
+
     uint32_t break_bb;
     uint32_t cont_bb;
 } ScLirLower;
@@ -75,6 +79,19 @@ static uint32_t lir_add_bb(ScLirFunc *fn) {
 
 static uint32_t lir_new_vreg(ScLirFunc *fn) {
     return fn->vreg_count++;
+}
+
+static uint32_t lir_get_label_bb(ScLirLower *lc, ScSymId name) {
+    for (size_t i = 0; i < lc->label_count; ++i) {
+        if (lc->label_names[i] == name) return lc->label_bbs[i];
+    }
+    uint32_t bb = lir_add_bb(lc->fn);
+    if (lc->label_count < 64) {
+        lc->label_names[lc->label_count] = name;
+        lc->label_bbs[lc->label_count] = bb;
+        lc->label_count++;
+    }
+    return bb;
 }
 
 static void lir_emit(ScLirLower *lc, ScLirInst ins) {
@@ -356,6 +373,12 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 lir_emit(lc, (ScLirInst){ .op = LIR_NOT, .dst = r, .a = v });
                 return r;
             }
+            if (e->unary.op == SC_TOK_TILDE) {
+                uint32_t neg1 = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = neg1, .imm = -1 });
+                lir_emit(lc, (ScLirInst){ .op = LIR_XOR, .dst = r, .a = v, .b = neg1 });
+                return r;
+            }
             return v;
         }
         case SC_EXPR_BINARY: {
@@ -371,17 +394,46 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 }
                 return val;
             }
-            if (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ) {
+            if (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ ||
+                e->binary.op == SC_TOK_STAR_EQ || e->binary.op == SC_TOK_SLASH_EQ ||
+                e->binary.op == SC_TOK_PERCENT_EQ || e->binary.op == SC_TOK_AMP_EQ ||
+                e->binary.op == SC_TOK_PIPE_EQ || e->binary.op == SC_TOK_CARET_EQ ||
+                e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ) {
                 uint32_t addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
                 uint32_t rhs = lir_lower_expr(lc, e->binary.rhs);
                 rhs = lir_coerce(lc, rhs, e->binary.rhs->ty, e->binary.lhs->ty);
                 uint8_t sz = lir_scalar_size(lc->target, e->binary.lhs->ty);
                 uint32_t cur = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur, .a = addr, .size_bytes = sz });
-                uint32_t res = lir_new_vreg(lc->fn);
                 bool is_f = lir_is_float(e->binary.lhs->ty);
-                ScLirOp aop = is_f ? (e->binary.op == SC_TOK_PLUS_EQ ? LIR_FADD : LIR_FSUB)
-                                   : (e->binary.op == SC_TOK_PLUS_EQ ? LIR_ADD : LIR_SUB);
+                if (!is_f && (e->binary.op == SC_TOK_SLASH_EQ || e->binary.op == SC_TOK_PERCENT_EQ)) {
+                    uint32_t zero = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
+                    uint32_t is_z = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_EQ, .dst = is_z, .a = rhs, .b = zero });
+                    uint32_t trap_bb = lir_add_bb(lc->fn);
+                    uint32_t ok_bb = lir_add_bb(lc->fn);
+                    lir_jnz(lc, is_z, trap_bb, ok_bb);
+                    lc->cur_bb = trap_bb;
+                    lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+                    lir_jmp(lc, ok_bb);
+                    lc->cur_bb = ok_bb;
+                }
+                uint32_t res = lir_new_vreg(lc->fn);
+                ScLirOp aop = LIR_ADD;
+                switch (e->binary.op) {
+                    case SC_TOK_PLUS_EQ:    aop = is_f ? LIR_FADD : LIR_ADD; break;
+                    case SC_TOK_MINUS_EQ:   aop = is_f ? LIR_FSUB : LIR_SUB; break;
+                    case SC_TOK_STAR_EQ:    aop = is_f ? LIR_FMUL : LIR_MUL; break;
+                    case SC_TOK_SLASH_EQ:   aop = is_f ? LIR_FDIV : LIR_SDIV; break;
+                    case SC_TOK_PERCENT_EQ: aop = LIR_SREM; break;
+                    case SC_TOK_AMP_EQ:     aop = LIR_AND; break;
+                    case SC_TOK_PIPE_EQ:    aop = LIR_OR; break;
+                    case SC_TOK_CARET_EQ:   aop = LIR_XOR; break;
+                    case SC_TOK_LSHIFT_EQ:  aop = LIR_SHL; break;
+                    case SC_TOK_RSHIFT_EQ:  aop = LIR_SAR; break;
+                    default: break;
+                }
                 lir_emit(lc, (ScLirInst){ .op = aop, .dst = res, .a = cur, .b = rhs });
                 lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = res, .size_bytes = sz });
                 return res;
@@ -794,6 +846,19 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
         case SC_STMT_CONTINUE:
             lir_jmp(lc, lc->cont_bb);
             break;
+        case SC_STMT_LABEL: {
+            uint32_t lbb = lir_get_label_bb(lc, s->label_s.label);
+            lir_jmp(lc, lbb);
+            lc->cur_bb = lbb;
+            lir_lower_stmt(lc, s->label_s.stmt);
+            break;
+        }
+        case SC_STMT_GOTO: {
+            uint32_t lbb = lir_get_label_bb(lc, s->goto_s.label);
+            lir_jmp(lc, lbb);
+            lc->cur_bb = lir_add_bb(lc->fn);
+            break;
+        }
         case SC_STMT_SWITCH: {
             uint32_t cv = lir_lower_expr(lc, s->switch_s.cond);
             uint32_t join_bb = lir_add_bb(lc->fn);
