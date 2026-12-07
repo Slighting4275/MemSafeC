@@ -36,6 +36,19 @@ typedef enum ScLirOp : uint8_t {
     LIR_CMP_LE,
     LIR_CMP_GT,
     LIR_CMP_GE,
+    LIR_FADD,       /* dst = (double)a + (double)b */
+    LIR_FSUB,       /* dst = (double)a - (double)b */
+    LIR_FMUL,       /* dst = (double)a * (double)b */
+    LIR_FDIV,       /* dst = (double)a / (double)b */
+    LIR_FNEG,       /* dst = -(double)a */
+    LIR_FCMP_EQ,
+    LIR_FCMP_NE,
+    LIR_FCMP_LT,
+    LIR_FCMP_LE,
+    LIR_FCMP_GT,
+    LIR_FCMP_GE,
+    LIR_I2F,        /* dst = (double)(int64_t)a */
+    LIR_F2I,        /* dst = (int64_t)(double)a */
     LIR_ALLOCA,     /* dst = &stack_slot(size=imm) */
     LIR_LOAD,       /* dst = *(ptr=a) (width=size_bytes) */
     LIR_STORE,      /* *(ptr=a) = b (width=size_bytes) */

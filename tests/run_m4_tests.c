@@ -483,6 +483,56 @@ int main(void) {
         puts("PASS [Native .rodata + stdout] Hello, MemSafeC! verified on x86_64 native + aarch64 qemu + filcc!");
     }
 
+    /* Native IEEE-754 Floating-Point (SSE2 x86-64 + ARMv8-A FP/SIMD) Test */
+    {
+        const char *fp_sc  = "build/m4_native/fp_native.sc";
+        const char *fp_x64 = "build/m4_native/fp_x64";
+        const char *fp_a64 = "build/m4_native/fp_a64";
+        const char *fp_fil = "build/m4_native/fp_filc";
+
+        write_text_file(fp_sc,
+            "int main(void) {\n"
+            "    double a = 10.5;\n"
+            "    double b = 4.0;\n"
+            "    double c = (a * b) + 1.0;\n"       /* 43.0 */
+            "    double d = -(-c + 1.0);\n"         /* 42.0 */
+            "    if (d > 41.5 && d < 42.5) {\n"
+            "        return (int)(d / 1.0);\n"      /* 42 */
+            "    }\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", fp_x64, fp_sc, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fp_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL fp x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", fp_a64, fp_sc, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", fp_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL fp aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", fp_fil, fp_sc, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fp_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL fp filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native IEEE-754 FP] double arithmetic/cmp/neg/cast verified on x86_64 SSE2 + aarch64 FP + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

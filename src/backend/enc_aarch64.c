@@ -266,6 +266,55 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     }
+                    case LIR_FADD: case LIR_FSUB: case LIR_FMUL: case LIR_FDIV: {
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+                        a64_emit(out_obj, 0x9E670141U); /* fmov d1, x10 */
+                        if (ins->op == LIR_FADD)      a64_emit(out_obj, 0x1E612800U); /* fadd d0, d0, d1 */
+                        else if (ins->op == LIR_FSUB) a64_emit(out_obj, 0x1E613800U); /* fsub d0, d0, d1 */
+                        else if (ins->op == LIR_FMUL) a64_emit(out_obj, 0x1E610800U); /* fmul d0, d0, d1 */
+                        else                          a64_emit(out_obj, 0x1E611800U); /* fdiv d0, d0, d1 */
+                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    }
+                    case LIR_FNEG:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+                        a64_emit(out_obj, 0x1E614000U); /* fneg d0, d0 */
+                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_I2F:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0x9E620120U); /* scvtf d0, x9 */
+                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_F2I:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+                        a64_emit(out_obj, 0x9E780009U); /* fcvtzs x9, d0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_FCMP_EQ: case LIR_FCMP_NE: case LIR_FCMP_LT:
+                    case LIR_FCMP_LE: case LIR_FCMP_GT: case LIR_FCMP_GE: {
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+                        a64_emit(out_obj, 0x9E670141U); /* fmov d1, x10 */
+                        a64_emit(out_obj, 0x1E612000U); /* fcmp d0, d1 */
+                        uint32_t inv_cond = 0x1; /* EQ -> inv NE */
+                        if (ins->op == LIR_FCMP_NE)      inv_cond = 0x0; /* EQ */
+                        else if (ins->op == LIR_FCMP_LT) inv_cond = 0x5; /* PL (inv of MI) */
+                        else if (ins->op == LIR_FCMP_LE) inv_cond = 0x8; /* HI (inv of LS) */
+                        else if (ins->op == LIR_FCMP_GT) inv_cond = 0xD; /* LE */
+                        else if (ins->op == LIR_FCMP_GE) inv_cond = 0xB; /* LT */
+                        a64_emit(out_obj, 0x9A9F07E9U | (inv_cond << 12));
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    }
                     case LIR_CALL:
                         for (size_t k = 0; k < ins->arg_count && k < 8; ++k) {
                             a64_load_vreg(out_obj, fn, (uint32_t)k, ins->args[k]);

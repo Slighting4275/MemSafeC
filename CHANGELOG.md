@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [0.9.0] - 2026-12-06: Native IEEE-754 Double-Precision Floating-Point (SSE2 & AArch64 FP)
+
+### Added
+- **Native IEEE-754 Floating-Point (`src/backend/lir.h`, `lir.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `LIR_FADD`, `LIR_FSUB`, `LIR_FMUL`, `LIR_FDIV`, `LIR_FNEG`, `LIR_FCMP_*`, `LIR_I2F`, and `LIR_F2I`, lowered with automatic int/float coercion and encoded via SSE2 (`addsd`/`subsd`/`mulsd`/`divsd`/`ucomisd`/`cvtsi2sd`/`cvttsd2si`) on x86-64 and ARMv8-A FP/SIMD (`fadd`/`fsub`/`fmul`/`fdiv`/`fneg`/`fcmp`/`scvtf`/`fcvtzs`) on AArch64.
+- **Cross-Architecture FP Verification (`tests/run_m4_tests.c`):** Verified IEEE-754 `double` arithmetic, negation, comparisons, and casts end-to-end across native `x86_64-linux-gnu` (SSE2), `qemu-aarch64` (ARMv8-A FP), and `verify-filc`.
+
 ## [0.8.0] - 2026-12-06: Native `.rodata` String Literals & Linux `sc_write_stdout` Syscall
 
 ### Added
