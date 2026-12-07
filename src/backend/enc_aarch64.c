@@ -329,12 +329,23 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched by linker) */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
-                    case LIR_SYSCALL_WRITE:
-                        /* Linux AArch64 SYS_write (64): x0=1, x1=buf, x2=len, x8=64, svc #0 */
+                    case LIR_SYSCALL_WRITE: {
+                        /* Linux AArch64 SYS_write (64): x0=fd, x1=buf, x2=len, x8=64, svc #0 */
+                        uint32_t fd = ins->imm > 0 ? (uint32_t)ins->imm : 1U;
                         a64_load_vreg(out_obj, fn, 1, ins->a);
                         a64_load_vreg(out_obj, fn, 2, ins->b);
-                        a64_emit(out_obj, 0xD2800020U); /* movz x0, #1 */
+                        a64_emit(out_obj, 0xD2800000U | ((fd & 0xFFFFU) << 5)); /* movz x0, #fd */
                         a64_emit(out_obj, 0xD2800808U); /* movz x8, #64 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    }
+                    case LIR_SYSCALL_READ:
+                        /* Linux AArch64 SYS_read (63): x0=0, x1=buf, x2=len, x8=63, svc #0 */
+                        a64_load_vreg(out_obj, fn, 1, ins->a);
+                        a64_load_vreg(out_obj, fn, 2, ins->b);
+                        a64_emit(out_obj, 0xD2800000U); /* movz x0, #0 */
+                        a64_emit(out_obj, 0xD2800008U | (63U << 5)); /* movz x8, #63 */
                         a64_emit(out_obj, 0xD4000001U); /* svc #0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 0);
                         break;

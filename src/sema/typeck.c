@@ -1101,8 +1101,17 @@ bool sc_typecheck(ScArena *arena,
         ft->func.params[0] = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_CHAR, true), false, false);
         ft->func.params[1] = out_ctx->ty_usize;
         sc_push_sym(&tc, sc_intern(intern, "sc_write_stdout"), ft, true);
+        sc_push_sym(&tc, sc_intern(intern, "sc_write_stderr"), ft, true);
 
         ScType *u8_ptr = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_U8, false), false, false);
+        ScType *fr = sc_arena_alloc(arena, ScType);
+        fr->kind = SC_TY_FUNC;
+        fr->func.ret = out_ctx->ty_i64;
+        fr->func.param_count = 2;
+        fr->func.params = sc_arena_alloc_array(arena, ScType *, 2);
+        fr->func.params[0] = u8_ptr;
+        fr->func.params[1] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_read_stdin"), fr, true);
         ScType *fa = sc_arena_alloc(arena, ScType);
         fa->kind = SC_TY_FUNC;
         fa->func.ret = u8_ptr;

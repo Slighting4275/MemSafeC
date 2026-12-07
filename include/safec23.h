@@ -22,6 +22,14 @@ static inline int64_t sc_write_stdout(const char *buf, size_t len) {
     return (int64_t)fwrite(buf, 1, len, stdout);
 }
 
+static inline int64_t sc_write_stderr(const char *buf, size_t len) {
+    return (int64_t)fwrite(buf, 1, len, stderr);
+}
+
+static inline int64_t sc_read_stdin(uint8_t *buf, size_t len) {
+    return (int64_t)fread(buf, 1, len, stdin);
+}
+
 static inline uint8_t *sc_alloc_pages(size_t len) {
     return (uint8_t *)calloc(1, len > 0 ? len : 1);
 }

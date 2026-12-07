@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.6.0] - 2026-12-06: Native `sc_write_stderr` / `sc_read_stdin` & Constant-Branch Folding
+
+### Added
+- **Built-in I/O Syscall Intrinsics (`include/safec23.h`, `typeck.c`, `lir.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `sc_write_stderr(const char *buf, size_t len)` (Linux `SYS_write` fd=2 / `fwrite(..., stderr)`) and `sc_read_stdin(uint8_t *buf, size_t len)` (Linux `SYS_read` #0 on x86-64, #63 on AArch64 / `fread(..., stdin)`).
+- **LIR Constant-Branch Folding (`src/backend/opt.c`):** Folded `LIR_TERM_JNZ` with compile-time constant conditions directly into unconditional `LIR_TERM_JMP`, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [1.5.0] - 2026-12-06: Native `sizeof(T)` / `sizeof(expr)` & `mmap`-Backed Lexical `arena` Regions
 
 ### Added

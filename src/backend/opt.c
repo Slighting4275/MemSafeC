@@ -147,6 +147,12 @@ static void sc_opt_func(ScLirFunc *fn) {
         }
         if (bb->term.kind == LIR_TERM_JNZ && bb->term.cond < n) {
             bb->term.cond = opt_resolve_copy(bb->term.cond, copy_of, n);
+            if (is_const[bb->term.cond]) {
+                uint32_t chosen = cval[bb->term.cond] != 0 ? bb->term.target : bb->term.false_target;
+                bb->term.kind = LIR_TERM_JMP;
+                bb->term.target = chosen;
+                bb->term.cond = SC_VREG_NONE;
+            }
         }
         if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val < n) {
             bb->term.ret_val = opt_resolve_copy(bb->term.ret_val, copy_of, n);
@@ -176,6 +182,7 @@ static void sc_opt_func(ScLirFunc *fn) {
             if (ins->is_dead) continue;
             bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_CALL ||
                                     ins->op == LIR_SYSCALL_WRITE ||
+                                    ins->op == LIR_SYSCALL_READ ||
                                     ins->op == LIR_SYSCALL_MMAP ||
                                     ins->op == LIR_SYSCALL_MUNMAP ||
                                     ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA);

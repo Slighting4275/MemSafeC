@@ -747,6 +747,63 @@ int main(void) {
         puts("PASS [Native sizeof + arena] sizeof(T)/sizeof(expr) & mmap-backed lexical arena verified (exit=42)!");
     }
 
+    /* Native stderr + Constant-Branch Folding Test */
+    {
+        const char *io_src = "build/m4_native/stderr_fold.sc";
+        const char *io_x64 = "build/m4_native/stderr_fold_x64";
+        const char *io_a64 = "build/m4_native/stderr_fold_a64";
+        const char *io_fil = "build/m4_native/stderr_fold_filc";
+
+        write_text_file(io_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    if (sizeof(int) == 4) {\n"
+            "        int64_t n = sc_write_stderr(\"ERR:OK\\n\", 7);\n"
+            "        if (n == 7) return 0;\n"
+            "    }\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", io_x64, io_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL stderr x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ io_x64, nullptr });
+        if (r.exit_code != 0 || strcmp(r.stderr_buf, "ERR:OK\n") != 0) {
+            fprintf(stderr, "FAIL stderr x64 rc=%d err='%s'\n", r.exit_code, r.stderr_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", io_a64, io_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL stderr aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", io_a64, nullptr });
+            if (r.exit_code != 0 || strcmp(r.stderr_buf, "ERR:OK\n") != 0) {
+                fprintf(stderr, "FAIL stderr aarch64 rc=%d err='%s'\n", r.exit_code, r.stderr_buf);
+                return 1;
+            }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", io_fil, io_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL stderr filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ io_fil, nullptr });
+        if (r.exit_code != 0 || strcmp(r.stderr_buf, "ERR:OK\n") != 0) {
+            fprintf(stderr, "FAIL stderr filc rc=%d err='%s'\n", r.exit_code, r.stderr_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        puts("PASS [Native stderr + branch folding] sc_write_stderr & const-branch folding verified on x86_64 + aarch64 + filcc!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

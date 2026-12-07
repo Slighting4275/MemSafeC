@@ -594,7 +594,19 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 const char *cs = sc_intern_str(lc->intern, cname);
                 if (e->call.arg_count == 2 && strcmp(cs, "sc_write_stdout") == 0) {
                     lir_emit(lc, (ScLirInst){
-                        .op = LIR_SYSCALL_WRITE, .dst = r, .a = args[0], .b = args[1],
+                        .op = LIR_SYSCALL_WRITE, .dst = r, .a = args[0], .b = args[1], .imm = 1,
+                    });
+                    return r;
+                }
+                if (e->call.arg_count == 2 && strcmp(cs, "sc_write_stderr") == 0) {
+                    lir_emit(lc, (ScLirInst){
+                        .op = LIR_SYSCALL_WRITE, .dst = r, .a = args[0], .b = args[1], .imm = 2,
+                    });
+                    return r;
+                }
+                if (e->call.arg_count == 2 && strcmp(cs, "sc_read_stdin") == 0) {
+                    lir_emit(lc, (ScLirInst){
+                        .op = LIR_SYSCALL_READ, .dst = r, .a = args[0], .b = args[1],
                     });
                     return r;
                 }
