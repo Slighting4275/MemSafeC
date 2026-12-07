@@ -198,17 +198,14 @@ typedef struct A64Fixup {
     uint32_t cond_reg;
 } A64Fixup;
 
-bool sc_encode_aarch64(const ScInterner *intern,
+bool sc_encode_aarch64(ScInterner *intern,
                        const ScTargetInfo *target,
                        const ScLirProgram *prog,
                        ScCodeObj *out_obj) {
-    ScSymId main_sym = SC_SYM_NONE;
-    for (size_t i = 0; i < prog->func_count; ++i) {
-        if (strcmp(sc_intern_str(intern, prog->funcs[i].name), "main") == 0) {
-            main_sym = prog->funcs[i].name;
-            break;
-        }
-    }
+    /* Bind the CRT relocation by name even when main comes from a
+     * foreign object merged after encoding. */
+    out_obj->entry_sym = sc_intern(intern, "main");
+    out_obj->direct_entry = target->os == SC_OS_MACOS;
 
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     sc_codeobj_set_data(out_obj, prog->data, prog->data_len);
@@ -217,7 +214,7 @@ bool sc_encode_aarch64(const ScInterner *intern,
         /* _start: ldr x0, [sp]; add x1, sp, #8; bl main; mov x8, #94 (SYS_exit_group); svc #0; brk #0 */
         a64_emit(out_obj, 0xF94003E0U); /* ldr x0, [sp] (argc) */
         a64_emit(out_obj, 0x910023E1U); /* add x1, sp, #8 (argv) */
-        sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_BL26, (uint32_t)out_obj->code_len, main_sym);
+        sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_BL26, (uint32_t)out_obj->code_len, out_obj->entry_sym);
         a64_emit(out_obj, 0x94000000U); /* bl 0 (patched) */
         a64_emit(out_obj, 0xD2800BC8U); /* movz x8, #94 */
         a64_emit(out_obj, 0xD4000001U); /* svc #0 */
@@ -227,9 +224,6 @@ bool sc_encode_aarch64(const ScInterner *intern,
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         const ScLirFunc *fn = &prog->funcs[fi];
         uint32_t fn_start = (uint32_t)out_obj->code_len;
-        if (target->os == SC_OS_MACOS && fn->name == main_sym) {
-            out_obj->entry_offset = fn_start;
-        }
 
         /* Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #frame */
         a64_emit(out_obj, 0xA9BF7BFDU); /* stp x29, x30, [sp, #-16]! */

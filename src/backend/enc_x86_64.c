@@ -687,22 +687,17 @@ static void x64_integer_alu(ScCodeObj *o, const ScLirFunc *fn, const X64Value *v
     x64_store_vreg(o, fn, ins->dst, dst);
 }
 
-bool sc_encode_x86_64(const ScInterner *intern,
+bool sc_encode_x86_64(ScInterner *intern,
                       const ScTargetInfo *target,
                       const ScLirProgram *prog,
                       ScCodeObj *out_obj) {
     bool is_win = (target->call_conv == SC_CC_WIN64);
 
-    /* Find `main` symbol */
-    ScSymId main_sym = SC_SYM_NONE;
-    for (size_t i = 0; i < prog->func_count; ++i) {
-        if (strcmp(sc_intern_str(intern, prog->funcs[i].name), "main") == 0) {
-            main_sym = prog->funcs[i].name;
-            break;
-        }
-    }
+    /* Bind the CRT relocation by name even when main comes from a
+     * foreign object merged after encoding. */
+    out_obj->entry_sym = sc_intern(intern, "main");
+    out_obj->direct_entry = target->os == SC_OS_MACOS;
 
-    /* Emit target-specific CRT entry stub */
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     sc_codeobj_set_data(out_obj, prog->data, prog->data_len);
     out_obj->entry_offset = 0;
@@ -716,7 +711,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83);
         sc_codeobj_emit_u8(out_obj, 0xE4); sc_codeobj_emit_u8(out_obj, 0xF0); /* and rsp, -16 */
         sc_codeobj_emit_u8(out_obj, 0xE8);
-        sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, main_sym);
+        sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, out_obj->entry_sym);
         sc_codeobj_emit_u32(out_obj, 0);
         sc_codeobj_emit_u8(out_obj, 0x89); sc_codeobj_emit_u8(out_obj, 0xC7); /* mov edi, eax */
         sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 231); /* mov eax, 231 */
@@ -739,7 +734,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
         static const uint8_t LOAD_ARGS[] = { 0x48, 0x8B, 0x10, 0x8B, 0x4C, 0x24, 0x20 }; /* mov rdx,[rax]; mov ecx,[rsp+32] */
         x64_emit_bytes(out_obj, LOAD_ARGS, sizeof LOAD_ARGS);
         sc_codeobj_emit_u8(out_obj, 0xE8);
-        sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, main_sym);
+        sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, out_obj->entry_sym);
         sc_codeobj_emit_u32(out_obj, 0);
         sc_codeobj_emit_u8(out_obj, 0x89); sc_codeobj_emit_u8(out_obj, 0xC1); /* mov ecx, eax */
         x64_call_win_import(out_obj, SC_WIN_EXITPROCESS);
@@ -754,9 +749,6 @@ bool sc_encode_x86_64(const ScInterner *intern,
             sc_codeobj_emit_u8(out_obj, 0x90);
         }
         uint32_t fn_start = (uint32_t)out_obj->code_len;
-        if (target->os == SC_OS_MACOS && fn->name == main_sym) {
-            out_obj->entry_offset = fn_start;
-        }
 
         /* Prologue: push rbp; mov rbp, rsp; sub rsp, frame_size */
         sc_codeobj_emit_u8(out_obj, 0x55);

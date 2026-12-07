@@ -15,6 +15,10 @@ BUILD_DIR   := build
 OBJ_REL_DIR := $(BUILD_DIR)/obj-release
 OBJ_DBG_DIR := $(BUILD_DIR)/obj-debug
 TEST_DIR    := $(BUILD_DIR)/tests
+NATIVE_COVERAGE_DIR := $(BUILD_DIR)/native-coverage
+NATIVE_COVERAGE_TARGETS := x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-msvc
+NATIVE_COVERAGE_OBJECTS := $(foreach target,$(NATIVE_COVERAGE_TARGETS),$(addprefix $(NATIVE_COVERAGE_DIR)/$(target)/,entry.o entry_data.o alloc.o))
+SC_FUZZ_REPLAY ?= $(BUILD_DIR)/m6c-baseline
 
 BIN_RELEASE := $(BUILD_DIR)/safec23
 BIN_DEBUG   := $(BUILD_DIR)/safec23-debug
@@ -77,7 +81,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug test bench fuzz clean
+.PHONY: all release debug test bench fuzz fuzz-replay clean
 
 all: release
 
@@ -144,7 +148,16 @@ $(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests
+define native_coverage_rule
+$(NATIVE_COVERAGE_DIR)/$(1)/%.o: tests/native_coverage/%.c
+	@mkdir -p $$(dir $$@)
+	clang --target=$(1) -std=c23 -O1 -ffreestanding -fno-builtin -fno-stack-protector \
+	  -fno-unwind-tables -fno-asynchronous-unwind-tables $$(if $$(filter x86_64-windows-msvc,$(1)),-mno-stack-arg-probe,-fPIE -fvisibility=hidden) \
+	  -c $$< -o $$@
+endef
+$(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$(target))))
+
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(NATIVE_COVERAGE_OBJECTS)
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -181,6 +194,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 		printf 'FAIL: M5d gate accepted missing tools or failed unexpectedly (exit %s)\n%s\n' "$$rc" "$$out"; exit 1; \
 	fi
 	./$(TEST_DIR)/run_m5d_stress_tests
+	@echo "==> Running M6c native external entry and allocator regressions"
+	sh tests/native_coverage/run_tests.sh "./$(BIN_RELEASE)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
@@ -202,6 +217,9 @@ fuzz: $(TEST_DIR)/fuzz_m3
 	fi
 	@echo "==> Running Fil-C compiler fuzz harness (per-target front end and native encoding; SC_FUZZ_ITERS defaults to 2000)"
 	./$(TEST_DIR)/fuzz_m3
+
+fuzz-replay: $(TEST_DIR)/fuzz_m3 $(NATIVE_COVERAGE_OBJECTS)
+	./$(TEST_DIR)/fuzz_m3 --replay "$(SC_FUZZ_REPLAY)" "$(NATIVE_COVERAGE_DIR)"
 
 clean:
 	rm -rf $(BUILD_DIR)

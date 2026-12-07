@@ -11,7 +11,7 @@
  *
  * A foreign object (ELF64 ET_REL for x86-64 / AArch64, or COFF AMD64) is merged
  * into the native .text image: its code and read-only data sections are
- * appended to the code buffer, its global functions become callable symbols,
+ * appended to the code buffer, its global code symbols become callable,
  * and its undefined symbols resolve against native Safe C23 functions. Because
  * every merged section lives inside .text, all supported relocations are
  * text-relative and need no linker-specific address. The text base is page
@@ -45,14 +45,12 @@ static void wr32(uint8_t *p, uint32_t v) {
 }
 static void wr64(uint8_t *p, uint64_t v) { wr32(p, (uint32_t)v); wr32(p + 4, (uint32_t)(v >> 32)); }
 
-static bool lo_find_func(const ScCodeObj *obj, ScSymId name, uint32_t *out_off) {
+static const ScFuncSpan *lo_find_symbol(const ScCodeObj *obj, ScSymId name) {
+    if (name == SC_SYM_NONE) return nullptr;
     for (size_t f = 0; f < obj->func_count; ++f) {
-        if (obj->funcs[f].name == name && name != SC_SYM_NONE) {
-            *out_off = obj->funcs[f].start_off;
-            return true;
-        }
+        if (obj->funcs[f].name == name) return &obj->funcs[f];
     }
-    return false;
+    return nullptr;
 }
 
 static void lo_append(ScCodeObj *obj, const uint8_t *src, uint64_t len, uint64_t align, uint8_t pad) {
@@ -225,7 +223,7 @@ static bool lo_link_elf(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo *
         syms = buf + rd64(SH(symtab) + 24);
         nsyms = (size_t)(rd64(SH(symtab) + 32) / 24);
         strtab = buf + rd64(SH(rd32(SH(symtab) + 40)) + 24);
-        /* 2. Export defined global symbols as callable functions */
+        /* 2. Export defined global symbols and record which are callable */
         for (size_t s = 1; s < nsyms && ok; ++s) {
             const uint8_t *sy = syms + s * 24;
             uint8_t bind = sy[4] >> 4;
@@ -233,8 +231,7 @@ static bool lo_link_elf(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo *
             if ((bind != 1 && bind != 2) || shndx == 0 || shndx >= shnum || sec_base[shndx] < 0) continue;
             const char *nm = (const char *)(strtab + rd32(sy));
             ScSymId id = sc_intern(intern, nm);
-            uint32_t dummy = 0;
-            if (lo_find_func(obj, id, &dummy)) {
+            if (lo_find_symbol(obj, id) != nullptr) {
                 lo_err(err, errlen, "%s: symbol '%s' is defined both natively and in the object", path, nm);
                 ok = false;
                 break;
@@ -242,6 +239,7 @@ static bool lo_link_elf(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo *
             uint32_t start = (uint32_t)(sec_base[shndx] + (int64_t)rd64(sy + 8));
             sc_codeobj_add_func(obj, id, start, start + (uint32_t)rd64(sy + 16), 0);
             obj->funcs[obj->func_count - 1].is_foreign = true;
+            obj->funcs[obj->func_count - 1].is_foreign_data = (rd64(SH(shndx) + 8) & 4U) == 0;
         }
     }
     /* 3. Apply relocations for placed sections */
@@ -265,13 +263,13 @@ static bool lo_link_elf(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo *
             int64_t S = 0;
             if (shndx == 0) {
                 const char *nm = (const char *)(strtab + rd32(sy));
-                uint32_t off = 0;
-                if (!lo_find_func(obj, sc_intern(intern, nm), &off)) {
+                const ScFuncSpan *sym = lo_find_symbol(obj, sc_intern(intern, nm));
+                if (sym == nullptr) {
                     lo_err(err, errlen, "%s: undefined symbol '%s' (not a native Safe C23 function)", path, nm);
                     ok = false;
                     break;
                 }
-                S = off;
+                S = sym->start_off;
             } else if (shndx < shnum && sec_base[shndx] >= 0) {
                 S = sec_base[shndx] + (int64_t)rd64(sy + 8);
             } else {
@@ -358,8 +356,7 @@ static bool lo_link_coff(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo 
         char nm[256];
         lo_coff_name(sy, strtab, nm);
         ScSymId id = sc_intern(intern, nm);
-        uint32_t dummy = 0;
-        if (lo_find_func(obj, id, &dummy)) {
+        if (lo_find_symbol(obj, id) != nullptr) {
             lo_err(err, errlen, "%s: symbol '%s' is defined both natively and in the object", path, nm);
             ok = false;
             break;
@@ -367,6 +364,8 @@ static bool lo_link_coff(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo 
         uint32_t start = (uint32_t)(sec_base[secn] + rd32(sy + 8));
         sc_codeobj_add_func(obj, id, start, start, 0);
         obj->funcs[obj->func_count - 1].is_foreign = true;
+        const uint8_t *sh = buf + sec_tab + 40U * (uint32_t)(secn - 1);
+        obj->funcs[obj->func_count - 1].is_foreign_data = (rd32(sh + 36) & 0x20000000U) == 0;
     }
     /* 3. Relocations */
     for (uint16_t i = 0; i < nsec && ok; ++i) {
@@ -386,13 +385,13 @@ static bool lo_link_coff(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo 
             char nm[256];
             lo_coff_name(sy, strtab, nm);
             if (secn == 0) {
-                uint32_t off = 0;
-                if (!lo_find_func(obj, sc_intern(intern, nm), &off)) {
+                const ScFuncSpan *sym = lo_find_symbol(obj, sc_intern(intern, nm));
+                if (sym == nullptr) {
                     lo_err(err, errlen, "%s: undefined symbol '%s' (not a native Safe C23 function)", path, nm);
                     ok = false;
                     break;
                 }
-                S = off;
+                S = sym->start_off;
             } else if (secn > 0 && secn <= nsec && sec_base[secn] >= 0) {
                 S = sec_base[secn] + rd32(sy + 8);
             } else {
@@ -452,15 +451,35 @@ bool sc_link_foreign_object(ScCodeObj *obj, ScInterner *intern, const ScTargetIn
 /* Final pass after all code (native + foreign) is placed: patch every native
  * call / function-address relocation, rejecting unresolved symbols. */
 bool sc_codeobj_resolve_calls(ScCodeObj *obj, const ScInterner *intern, char *err, size_t errlen) {
+    if (obj->entry_sym != SC_SYM_NONE) {
+        const char *name = sc_intern_str(intern, obj->entry_sym);
+        const ScFuncSpan *entry = lo_find_symbol(obj, obj->entry_sym);
+        if (entry == nullptr) {
+            lo_err(err, errlen, "missing executable entry function '%s' (define it in source or a supported linked object)", name);
+            return false;
+        }
+        if (entry->is_foreign_data) {
+            lo_err(err, errlen, "executable entry '%s' is defined in a non-executable section", name);
+            return false;
+        }
+        if (obj->direct_entry) obj->entry_offset = entry->start_off;
+    }
+
     for (size_t r = 0; r < obj->reloc_count; ++r) {
         ScRelocKind rk = obj->relocs[r].kind;
         if (rk != SC_RELOC_X64_CALL_REL32 && rk != SC_RELOC_ARM64_BL26 && rk != SC_RELOC_ARM64_FUNC_ADR) continue;
-        uint32_t target = 0;
-        if (!lo_find_func(obj, obj->relocs[r].target_sym, &target)) {
+        ScSymId name = obj->relocs[r].target_sym;
+        const ScFuncSpan *sym = lo_find_symbol(obj, name);
+        if (sym == nullptr) {
             lo_err(err, errlen, "undefined function '%s' (declare it in a linked object with --link-obj)",
-                   obj->relocs[r].target_sym != SC_SYM_NONE ? sc_intern_str(intern, obj->relocs[r].target_sym) : "?");
+                   name != SC_SYM_NONE ? sc_intern_str(intern, name) : "?");
             return false;
         }
+        if (sym->is_foreign_data) {
+            lo_err(err, errlen, "function '%s' is defined in a non-executable section", sc_intern_str(intern, name));
+            return false;
+        }
+        uint32_t target = sym->start_off;
         uint32_t off = obj->relocs[r].offset;
         uint8_t *p = obj->code + off;
         if (rk == SC_RELOC_X64_CALL_REL32) {

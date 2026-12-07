@@ -52,6 +52,7 @@ typedef struct ScFuncSpan {
     uint32_t end_off;
     uint32_t frame_size;
     bool is_foreign; /* M5a: merged from a --link-obj object (no native unwind info) */
+    bool is_foreign_data; /* Exported symbol in a non-executable input section. */
 } ScFuncSpan;
 
 typedef struct ScCodeObj {
@@ -74,6 +75,8 @@ typedef struct ScCodeObj {
     size_t data_len;
 
     uint32_t entry_offset;
+    ScSymId entry_sym;
+    bool direct_entry; /* Mach-O enters main directly, without a CRT trampoline. */
     bool bad_vreg; /* M5d: an instruction named a vreg its function does not have */
 } ScCodeObj;
 
@@ -88,12 +91,12 @@ void sc_codeobj_set_rodata(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_set_data(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame);
 
-[[nodiscard]] bool sc_encode_x86_64(const ScInterner *intern,
+[[nodiscard]] bool sc_encode_x86_64(ScInterner *intern,
                                     const ScTargetInfo *target,
                                     const ScLirProgram *prog,
                                     ScCodeObj *out_obj);
 
-[[nodiscard]] bool sc_encode_aarch64(const ScInterner *intern,
+[[nodiscard]] bool sc_encode_aarch64(ScInterner *intern,
                                      const ScTargetInfo *target,
                                      const ScLirProgram *prog,
                                      ScCodeObj *out_obj);
