@@ -147,6 +147,8 @@ static bool sc_is_banned_unsafe_libc(const char *name) {
     return false;
 }
 
+static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
+
 static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
     if (at == nullptr) return tc->ctx->ty_error;
     ScArena *a = tc->ctx->arena;
@@ -220,6 +222,12 @@ static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
         }
         case SC_AST_TY_AUTO:
             return nullptr; /* Resolved from initializer in SC_STMT_VAR */
+        case SC_AST_TY_TYPEOF: {
+            ScType *t = at->typeof_t.type != nullptr
+                            ? sc_resolve_type(tc, at->typeof_t.type)
+                            : sc_check_expr(tc, at->typeof_t.expr);
+            return (t != nullptr && at->is_const) ? sc_clone_with_const(a, t, true) : t;
+        }
     }
     return tc->ctx->ty_error;
 }

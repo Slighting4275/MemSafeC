@@ -123,6 +123,27 @@ static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR) {
         return lir_lower_expr(lc, e->unary.operand);
     }
+    if (e->kind == SC_EXPR_MEMBER) {
+        uint32_t base_addr = e->member.is_arrow
+                                 ? lir_lower_expr(lc, e->member.base)
+                                 : lir_lower_lvalue_addr(lc, e->member.base);
+        const ScType *bt = e->member.base->ty;
+        if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+        if (bt != nullptr && bt->kind == SC_TY_STRUCT) {
+            for (size_t i = 0; i < bt->record->field_count; ++i) {
+                if (bt->record->fields[i].name == e->member.field) {
+                    uint64_t off = bt->record->fields[i].byte_offset;
+                    if (off == 0) return base_addr;
+                    uint32_t off_v = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = off_v, .imm = (int64_t)off });
+                    uint32_t ptr_v = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = ptr_v, .a = base_addr, .b = off_v });
+                    return ptr_v;
+                }
+            }
+        }
+        return base_addr;
+    }
     if (e->kind == SC_EXPR_INDEX) {
         uint32_t base_addr = lir_lower_lvalue_addr(lc, e->index.base);
         uint32_t idx = lir_lower_expr(lc, e->index.index);
@@ -279,7 +300,8 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b });
             return r;
         }
-        case SC_EXPR_INDEX: {
+        case SC_EXPR_INDEX:
+        case SC_EXPR_MEMBER: {
             uint32_t addr = lir_lower_lvalue_addr(lc, e);
             uint32_t r = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = r, .a = addr, .size_bytes = lir_scalar_size(lc->target, e->ty) });
@@ -346,6 +368,29 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                         uint32_t ptr = lir_new_vreg(lc->fn);
                         lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = ptr, .a = slot, .b = off });
                         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = ptr, .b = v, .size_bytes = (uint8_t)elem_sz });
+                    }
+                } else if (s->var.init->kind == SC_EXPR_INIT_LIST && s->var.resolved_type->kind == SC_TY_STRUCT) {
+                    const ScStructInfo *si = s->var.resolved_type->record;
+                    for (size_t i = 0; i < s->var.init->init_list.count; ++i) {
+                        const ScInitItem *it = &s->var.init->init_list.items[i];
+                        size_t fi = i;
+                        if (it->field_name != SC_SYM_NONE) {
+                            for (size_t k = 0; k < si->field_count; ++k) {
+                                if (si->fields[k].name == it->field_name) { fi = k; break; }
+                            }
+                        }
+                        if (fi >= si->field_count) continue;
+                        uint32_t v = lir_lower_expr(lc, it->value);
+                        uint64_t off = si->fields[fi].byte_offset;
+                        uint8_t fsz = lir_scalar_size(lc->target, si->fields[fi].type);
+                        uint32_t dst_ptr = slot;
+                        if (off > 0) {
+                            uint32_t off_v = lir_new_vreg(lc->fn);
+                            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = off_v, .imm = (int64_t)off });
+                            dst_ptr = lir_new_vreg(lc->fn);
+                            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = dst_ptr, .a = slot, .b = off_v });
+                        }
+                        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dst_ptr, .b = v, .size_bytes = fsz });
                     }
                 } else {
                     uint32_t v = lir_lower_expr(lc, s->var.init);

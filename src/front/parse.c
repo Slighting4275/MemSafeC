@@ -106,6 +106,7 @@ static bool sc_starts_type(const ScParser *p) {
     ScToken t = sc_peek(p);
     switch (t.kind) {
         case SC_TOK_KW_AUTO:
+        case SC_TOK_KW_TYPEOF:
         case SC_TOK_KW_CONST:
         case SC_TOK_KW_CONSTEXPR:
         case SC_TOK_KW_VOLATILE:
@@ -139,6 +140,7 @@ static ScExpr *sc_parse_expr(ScParser *p);
 static ScExpr *sc_parse_assign(ScParser *p);
 static ScStmt *sc_parse_stmt(ScParser *p);
 static ScStmt *sc_parse_block(ScParser *p, bool is_unsafe);
+static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name);
 
 typedef struct ScAttrInfo {
     ScSymId drop_fn;
@@ -242,6 +244,20 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->kind = SC_AST_TY_AUTO;
             at->span = t.span;
             at->is_const = is_const;
+            return at;
+        } else if (t.kind == SC_TOK_KW_TYPEOF) {
+            sc_advance(p);
+            if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after typeof")) return nullptr;
+            ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
+            at->kind = SC_AST_TY_TYPEOF;
+            at->span = t.span;
+            at->is_const = is_const;
+            if (sc_starts_type(p)) {
+                at->typeof_t.type = sc_parse_type_with_declarator(p, nullptr);
+            } else {
+                at->typeof_t.expr = sc_parse_expr(p);
+            }
+            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after typeof")) return nullptr;
             return at;
         } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
             is_const = true;

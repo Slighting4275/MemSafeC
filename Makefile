@@ -73,7 +73,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug test fuzz clean
+.PHONY: all release debug test bench fuzz clean
 
 all: release
 
@@ -149,6 +149,13 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	./$(TEST_DIR)/run_m1_tests
 	@echo "==> Running M4 4-tier native cross-compilation verification matrix (Fil-C C23 runner)"
 	./$(TEST_DIR)/run_m4_tests
+
+$(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+
+bench: $(BIN_RELEASE) $(TEST_DIR)/bench_suite
+	./$(TEST_DIR)/bench_suite
 
 $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)

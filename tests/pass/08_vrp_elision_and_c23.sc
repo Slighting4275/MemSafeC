@@ -14,7 +14,8 @@ static int sum_fast(const int[_Slice] s) {
 
 int main(void) {
     constexpr int k = 10;
-    int arr[4] = { k, 20, 30, 40 };
+    typeof(k) k2 = k;
+    int arr[4] = { k2, 20, 30, 40 };
     const int[_Slice] s = arr[0..4];
     auto res = sum_fast(s);
     if (res == 100 && arr[0] == 10) {

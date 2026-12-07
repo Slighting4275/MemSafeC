@@ -42,6 +42,7 @@ typedef enum ScAstTypeKind : uint8_t {
     SC_AST_TY_ARRAY,
     SC_AST_TY_SLICE,
     SC_AST_TY_AUTO,
+    SC_AST_TY_TYPEOF,
 } ScAstTypeKind;
 
 struct ScAstType {
@@ -74,6 +75,10 @@ struct ScAstType {
         struct {
             ScAstType *elem;
         } slice;
+        struct {
+            ScExpr *expr;
+            ScAstType *type;
+        } typeof_t;
     };
 };
 
