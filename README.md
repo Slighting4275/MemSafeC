@@ -66,14 +66,16 @@ make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 
 ### Linux x86-64 performance
 
-Seven M8b `make bench` runs measured 51.2 million slice operations each. Ratios are medians of the paired comparisons against Plain C `-O3`.
+Seven v9.0.0 `make bench` runs pinned to logical CPU 1 measured 51.2 million slice operations each. Every run verified checksum exit status `76`. Ratios are medians of the paired comparisons against Plain C `-O3`.
 
-| Build | Median time | Median paired ratio |
-|---|---:|---:|
-| Plain C `-O3` | 6.18 ms | 1.00× |
-| Backend A `-O3` with VRP | 6.05 ms | 0.98× |
-| `verify-filc` | 54.11 ms | 8.88× |
-| Native x86-64 | 28.24 ms | 4.58× |
+| Build | Median time | Median ns/op | Median paired ratio |
+|---|---:|---:|---:|
+| Plain C `-O3` | 6.19 ms | 0.1210 | 1.0000× |
+| Backend A `-O3` with VRP | 6.10 ms | 0.1191 | 0.9895× |
+| `verify-filc` | 44.55 ms | 0.8701 | 7.2798× |
+| Native x86-64 SSE2 | 7.95 ms | 0.1552 | 1.2884× |
+
+On Linux AArch64 under QEMU, the NEON slice kernel had a median paired speedup of **2.268×** over v8.0.0. [M9 verification results](docs/SPEC.md#m9d--m9-gate)
 
 ### CLI Usage
 

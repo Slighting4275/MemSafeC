@@ -2,6 +2,30 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [9.0.0] - 2026-12-07 — M9 Native SIMD Auto-Vectorization Complete
+
+The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M9. AVX2 remains deferred pending a target feature gate.
+
+- **M9a — Legality and lowering.** M6a value range propagation proves bounds for unit-stride slice accesses in innermost counted loops. Eligible loops use vector LIR for complete groups and a scalar epilogue for the tail. Supported operations include 32- and 64-bit integer reductions, signed and unsigned widening, and same-slice updates. Possible overlap, unproven bounds, address-taken accumulators, volatile accesses, calls, and arithmetic that can trap under `--trap-overflow` use scalar execution.
+- **M9b — Native SIMD code generation.** The 11-instruction x86-64 SSE2 benchmark loop uses unaligned `movdqu`, unpack-based signed widening, and two `paddq` accumulators. Its reduction ends with `pshufd` and `paddq`. The 6-instruction 128-bit NEON loop uses `ldr q` and `sadalp`, with `addp` for the horizontal reduction. The loop bytes match on `aarch64-linux-gnu` and `aarch64-macos`. All three vector bodies have zero spills, reloads, or bounds-trap branches.
+- **M9c — Differential regressions.** All five configurations matched the scalar reference for 360 kernel cases covering lengths 0, 1, 3, 4, 7, 8, 15, 16, and 17 at four element offsets, including aligned controls and SIMD-unaligned addresses. The fixtures checked signed and unsigned widening and wraparound, guard elements, sequential results for overlapping accesses, `--trap-overflow` scalar fallback, and traps on unproven bounds. Each configuration passed 10/10 wrap and control runs and produced 6/6 expected traps. The C emitter explicitly discards the results of `for` initializer and step expressions, eliminating the unused-value warning.
+- **M9d — Verification.** `make test` passed M0–M9c, including Backend A with `-Wall -Wextra -Werror`, Linux AArch64 under QEMU, Win64 under Wine, Mach-O SHA-256 signature checks, and 135/135 `sc_inspect` parity runs. [M9 gate specification](docs/SPEC.md#m9d--m9-gate)
+
+### Benchmarks
+
+Seven sequential `make bench` runs pinned to logical CPU 1 verified checksum exit status `76` on every run. The median paired ratios passed the **1.00×** Backend A and **1.50×** native x86-64 gates against Plain C `-O3`.
+
+| Configuration | Median wall time | Median ns/op | Median paired ratio |
+|---|---:|---:|---:|
+| Plain C `-O3` | 6.19 ms | 0.1210 | 1.0000× |
+| Backend A `-O3` | 6.10 ms | 0.1191 | 0.9895× |
+| `verify-filc` | 44.55 ms | 0.8701 | 7.2798× |
+| Native x86-64 | 7.95 ms | 0.1552 | 1.2884× |
+
+Eleven back-to-back slice-kernel pairs under QEMU 11.1.4 on logical CPU 1 measured 112.375 ms for M8d (v8.0.0, `840bd90`) and 49.555 ms for M9d, a **2.268× median paired speedup**. Both builds verified the exact sum of `588800000`, and every timed run returned checksum exit status `76`.
+
+The extended Fil-C suite used seed `0` with 10,020 mutations and 20 corpus seeds per target. It completed with zero compiler or harness traps, crashes, or Fil-C panics. On each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, all 304 checked cases reached machine encoding. Calls resolved for 197 cases initially and all 107 remaining cases on replay, bringing each target to 304/304. `make fuzz-replay` resolved 321/321 external-dependency cases in total.
+
 ## [8.0.0] - 2026-12-07 — M8 AArch64 Native Optimization Parity & Release Hygiene Complete
 
 - **M8a — AArch64 audit.** Disassembled the benchmark slice kernel and `sc_inspect` hot loops in Linux ELF64 and arm64 Mach-O images, using a fixed-path inspector probe for Mach-O. Recorded instruction counts, spill traffic, missed operand forms, and QEMU timings from v7.0.0 (`3d23eed`).
