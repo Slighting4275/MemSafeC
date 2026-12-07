@@ -250,6 +250,9 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	./$(TEST_DIR)/m9b_simd_x64
 	./$(BIN_RELEASE) build --backend=native --target=aarch64-linux-gnu --static-syscall -o $(TEST_DIR)/m9b_simd_a64 tests/m9b/simd_codegen.sc
 	qemu-aarch64 ./$(TEST_DIR)/m9b_simd_a64
+	@echo "==> Running M9c SIMD edge cases and cross-backend trap regressions"
+	./$(TEST_DIR)/run_m9a_tests --m9c
+	python3 tests/run_m9c_tests.py
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

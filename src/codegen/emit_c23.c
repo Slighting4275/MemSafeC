@@ -1015,13 +1015,19 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                         sc_emit_expr(em, s->for_s.init->var.init, true, s->for_s.init->var.resolved_type);
                     }
                 } else if (s->for_s.init->kind == SC_STMT_EXPR) {
+                    fputs("(void)(", em->out);
                     sc_emit_expr(em, s->for_s.init->expr.expr, false, nullptr);
+                    fputc(')', em->out);
                 }
             }
             fputs("; ", em->out);
             if (s->for_s.cond != nullptr) sc_emit_condition(em, s->for_s.cond);
             fputs("; ", em->out);
-            if (s->for_s.step != nullptr) sc_emit_expr(em, s->for_s.step, false, nullptr);
+            if (s->for_s.step != nullptr) {
+                fputs("(void)(", em->out);
+                sc_emit_expr(em, s->for_s.step, false, nullptr);
+                fputc(')', em->out);
+            }
             fputs(")\n", em->out);
             sc_emit_stmt(em, s->for_s.body);
             break;

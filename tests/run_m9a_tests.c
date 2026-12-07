@@ -17,7 +17,13 @@ typedef struct Expected {
     bool scalar_trap;
 } Expected;
 
-static const Expected cases[] = {
+typedef struct Fixture {
+    const char *path;
+    const Expected *cases;
+    size_t count;
+} Fixture;
+
+static const Expected m9a_cases[] = {
     { "widening", 4, 8, false, false, true, false },
     { "unsigned_widening", 4, 8, true, false, false, false },
     { "signed_sum", 4, 4, false, false, true, false },
@@ -32,6 +38,33 @@ static const Expected cases[] = {
     { .name = "call_in_body" },
     { .name = "volatile_input" },
 };
+
+static const Expected edge_cases[] = {
+    { "sum_widen_i32", 4, 8, false, false, true, false },
+    { "sum_widen_u32", 4, 8, true, false, false, false },
+    { "sum_i32", 4, 4, false, false, true, false },
+    { "sum_u32", 4, 4, true, false, false, false },
+    { "sum_i64", 8, 8, false, false, true, false },
+    { "sum_u64", 8, 8, true, false, false, false },
+    { "update_i32", 4, 4, false, true, true, false },
+    { "update_u32", 4, 4, true, true, false, false },
+    { "update_i64", 8, 8, false, true, true, false },
+    { "update_u64", 8, 8, true, true, false, false },
+    { .name = "dependent_overlap" },
+};
+
+static const Expected trap_cases[] = {
+    { "overflow_i32", 4, 4, false, false, true, false },
+    { "overflow_i64", 8, 8, false, false, true, false },
+    { "overflow_widen", 4, 8, false, false, true, false },
+    { "overflow_update", 4, 4, false, true, true, false },
+    { "unsigned_control", 8, 8, true, false, false, false },
+    { .name = "unproven_bounds", .scalar_trap = true },
+};
+
+static bool expects_vectors(const Expected *expected, bool trap_overflow) {
+    return expected->load_bytes != 0 && !(trap_overflow && expected->traps_on_overflow);
+}
 
 static size_t count_ops(const ScLirBlock *block, ScLirOp op) {
     size_t count = 0;
@@ -69,7 +102,7 @@ static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expec
 }
 
 static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool trap_overflow) {
-    bool should_vectorize = expected->load_bytes != 0 && !(trap_overflow && expected->traps_on_overflow);
+    bool should_vectorize = expects_vectors(expected, trap_overflow);
     if (fn->has_vectors != should_vectorize) return false;
 
     size_t loads = 0, stores = 0, traps = 0, overflow = 0;
@@ -97,29 +130,57 @@ static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool tra
     return loads == 1 && stores == expected->store && traps == 0 && inspect_cfg(fn, body, expected);
 }
 
+static const ScLirFunc *find_function(ScInterner *intern, const ScLirProgram *program, const char *name) {
+    for (size_t f = 0; f < program->func_count; ++f) {
+        const ScLirFunc *fn = &program->funcs[f];
+        if (strcmp(sc_intern_str(intern, fn->name), name) == 0) return fn;
+    }
+    return nullptr;
+}
+
+static bool has_live_vectors(const ScLirFunc *fn) {
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        const ScLirBlock *block = &fn->blocks[b];
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            const ScLirInst *ins = &block->insts[i];
+            if (!ins->is_dead && ins->vector_lanes != 0) return true;
+        }
+    }
+    return false;
+}
+
 static bool inspect_program(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
-                            const ScSemaContext *sema, const ScTranslationUnit *tu, bool trap_overflow) {
+                            const ScSemaContext *sema, const ScTranslationUnit *tu,
+                            const Fixture *fixture, bool trap_overflow, bool check_allocation) {
     ScLirProgram program = { .trap_overflow = trap_overflow };
     bool ok = sc_lir_lower(arena, intern, diag, sema->target, sema, tu, &program);
-    for (size_t i = 0; ok && i < sizeof cases / sizeof cases[0]; ++i) {
-        const Expected *expected = &cases[i];
-        bool matched = false;
-        for (size_t f = 0; f < program.func_count; ++f) {
-            const ScLirFunc *fn = &program.funcs[f];
-            if (strcmp(sc_intern_str(intern, fn->name), expected->name) != 0) continue;
-            matched = inspect_case(fn, expected, trap_overflow);
-            break;
-        }
-        if (!matched) {
-            fprintf(stderr, "FAIL [M9a] unexpected LIR for %s (trap-overflow=%d)\n", expected->name, trap_overflow);
+    for (size_t i = 0; ok && i < fixture->count; ++i) {
+        const Expected *expected = &fixture->cases[i];
+        const ScLirFunc *fn = find_function(intern, &program, expected->name);
+        if (fn == nullptr || !inspect_case(fn, expected, trap_overflow)) {
+            fprintf(stderr, "FAIL %s: unexpected LIR for %s on %s (trap-overflow=%d)\n",
+                    fixture->path, expected->name, sema->target->triple, trap_overflow);
             ok = false;
+        }
+    }
+    if (ok && check_allocation) {
+        sc_lir_optimize(&program, sema->target);
+        sc_lir_regalloc(arena, sema->target, &program);
+        for (size_t i = 0; i < fixture->count; ++i) {
+            const Expected *expected = &fixture->cases[i];
+            const ScLirFunc *fn = find_function(intern, &program, expected->name);
+            if (has_live_vectors(fn) != expects_vectors(expected, trap_overflow)) {
+                fprintf(stderr, "FAIL %s: unexpected SIMD allocation for %s on %s (trap-overflow=%d)\n",
+                        fixture->path, expected->name, sema->target->triple, trap_overflow);
+                ok = false;
+            }
         }
     }
     sc_lir_destroy(&program);
     return ok;
 }
 
-int main(void) {
+static bool inspect_fixture(const Fixture *fixture, const ScTargetInfo *target, bool check_allocation) {
     ScArena arena = {};
     sc_arena_init(&arena, 16384);
     ScInterner intern = {};
@@ -132,14 +193,12 @@ int main(void) {
     sc_tokvec_init(&tokens);
     ScTranslationUnit tu = {};
     ScSemaContext sema = {};
-    ScTargetInfo target = sc_target_default();
-
-    ScFileId file = sc_srcmgr_load_file(&sources, "tests/m9a/vector_loops.sc");
+    ScFileId file = sc_srcmgr_load_file(&sources, fixture->path);
     bool ok = file != SC_FILE_NONE && sc_preprocess_file(&arena, &sources, &intern, &diag, file, nullptr, &tokens) &&
               sc_parse(&arena, &intern, &diag, &tokens, &tu) &&
-              sc_typecheck(&arena, &intern, &diag, &target, &tu, &sema) && sc_run_vrp(&sema, &tu) &&
-              inspect_program(&arena, &intern, &diag, &sema, &tu, false) &&
-              inspect_program(&arena, &intern, &diag, &sema, &tu, true);
+              sc_typecheck(&arena, &intern, &diag, target, &tu, &sema) && sc_run_vrp(&sema, &tu) &&
+              inspect_program(&arena, &intern, &diag, &sema, &tu, fixture, false, check_allocation) &&
+              inspect_program(&arena, &intern, &diag, &sema, &tu, fixture, true, check_allocation);
 
     sc_tokvec_destroy(&tokens);
     free(sema.structs);
@@ -147,7 +206,27 @@ int main(void) {
     sc_srcmgr_destroy(&sources);
     sc_intern_destroy(&intern);
     sc_arena_destroy(&arena);
-    if (!ok) return 1;
-    printf("PASS [M9a] %zu functions checked with and without --trap-overflow\n", sizeof cases / sizeof cases[0]);
+    return ok;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 1) {
+        ScTargetInfo target = sc_target_default();
+        const Fixture fixture = { "tests/m9a/vector_loops.sc", m9a_cases, sizeof m9a_cases / sizeof *m9a_cases };
+        if (!inspect_fixture(&fixture, &target, false)) return 1;
+        printf("PASS [M9a] %zu functions checked with and without --trap-overflow\n", fixture.count);
+        return 0;
+    }
+    if (argc != 2 || strcmp(argv[1], "--m9c") != 0) return 2;
+    const Fixture edges = { "tests/m9c/vector_edges.sc", edge_cases, sizeof edge_cases / sizeof *edge_cases };
+    const Fixture traps = { "tests/m9c/vector_traps.sc", trap_cases, sizeof trap_cases / sizeof *trap_cases };
+    static const char *const triples[] = { "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-msvc" };
+    for (size_t i = 0; i < sizeof triples / sizeof *triples; ++i) {
+        ScTargetInfo target = {};
+        if (!sc_target_parse(triples[i], &target) || !inspect_fixture(&edges, &target, true) ||
+            !inspect_fixture(&traps, &target, true)) return 1;
+        printf("PASS [M9c] %s: %zu legality and allocation checks with and without --trap-overflow\n",
+               triples[i], edges.count + traps.count);
+    }
     return 0;
 }
