@@ -27,6 +27,9 @@ typedef enum ScWinImport : uint8_t {
     SC_WIN_WRITEFILE,
     SC_WIN_VIRTUALALLOC,
     SC_WIN_VIRTUALFREE,
+    SC_WIN_CREATEFILE,
+    SC_WIN_READFILE,
+    SC_WIN_CLOSEHANDLE,
     SC_WIN_IMPORT_COUNT,
     /* ucrtbase imports: relocation addend SC_WIN_UCRT_BASE + index */
     SC_WIN_UCRT_BASE = 0x80,

@@ -279,6 +279,146 @@ static void x64_call_win_import(ScCodeObj *o, ScWinImport imp) {
     sc_codeobj_emit_u32(o, 0);
 }
 
+static size_t x64_jump_short(ScCodeObj *o, uint8_t opcode) {
+    sc_codeobj_emit_u8(o, opcode);
+    size_t displacement = o->code_len;
+    sc_codeobj_emit_u8(o, 0);
+    return displacement;
+}
+
+static void x64_patch_short(ScCodeObj *o, size_t displacement, size_t target) {
+    ptrdiff_t delta = (ptrdiff_t)target - (ptrdiff_t)(displacement + 1);
+    if (delta < INT8_MIN || delta > INT8_MAX) abort();
+    o->code[displacement] = (uint8_t)delta;
+}
+
+/* The public descriptor is int32_t. Store the full HANDLE separately, using
+ * the same 3..34 descriptor range as Backend A. Allocate the table on demand. */
+static constexpr uint32_t X64_WIN_FD_COUNT = 32;
+
+static void x64_win_fd_table_addr(ScCodeObj *o, uint32_t *offset) {
+    if (*offset == UINT32_MAX) {
+        size_t aligned = (o->data_len + 7) & ~(size_t)7;
+        size_t size = aligned + X64_WIN_FD_COUNT * 8;
+        if (size > UINT32_MAX) abort();
+        uint8_t *data = realloc(o->data, size);
+        if (data == nullptr) abort();
+        memset(data + o->data_len, 0, size - o->data_len);
+        o->data = data;
+        o->data_len = size;
+        *offset = (uint32_t)aligned;
+    }
+    static const uint8_t LEA_R10[] = { 0x4C, 0x8D, 0x15 }; /* lea r10,[rip+disp32] */
+    x64_emit_bytes(o, LEA_R10, sizeof LEA_R10);
+    sc_codeobj_add_reloc_addend(o, SC_RELOC_X64_DATA_RIP32, (uint32_t)o->code_len, SC_SYM_NONE, *offset);
+    sc_codeobj_emit_u32(o, 0);
+}
+
+static void x64_win_open(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, uint32_t *table) {
+    bool write = ins->imm != 0;
+    static const uint8_t ARGUMENTS[] = {
+        0x48, 0x83, 0xEC, 0x40,                         /* sub rsp,64 */
+        0x45, 0x31, 0xC9,                               /* xor r9d,r9d: security */
+        0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0, /* flags: FILE_ATTRIBUTE_NORMAL */
+        0x48, 0xC7, 0x44, 0x24, 0x30, 0, 0, 0, 0,    /* template: NULL */
+    };
+    x64_emit_bytes(o, ARGUMENTS, sizeof ARGUMENTS);
+    x64_load_vreg(o, fn, X64_RCX, ins->a);
+    x64_mov_imm32(o, X64_RDX, write ? 0x40000000 : INT32_MIN); /* GENERIC_WRITE / GENERIC_READ */
+    x64_mov_imm32(o, X64_R8, 7); /* FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE */
+    x64_mov_imm32(o, X64_RAX, write ? 2 : 3); /* CREATE_ALWAYS / OPEN_EXISTING */
+    x64_store_rsp_rax(o, 32);
+    x64_call_win_import(o, SC_WIN_CREATEFILE);
+    static const uint8_t INVALID[] = { 0x48, 0x83, 0xF8, 0xFF }; /* cmp rax,-1 */
+    x64_emit_bytes(o, INVALID, sizeof INVALID);
+    size_t invalid = x64_jump_short(o, 0x74);
+
+    x64_mov_rr(o, X64_RDX, X64_RAX);
+    x64_win_fd_table_addr(o, table);
+    static const uint8_t FIRST[] = { 0x31, 0xC9 }; /* xor ecx,ecx */
+    x64_emit_bytes(o, FIRST, sizeof FIRST);
+    size_t again = o->code_len;
+    static const uint8_t CLAIM[] = {
+        0x31, 0xC0,                         /* xor eax,eax */
+        0xF0, 0x49, 0x0F, 0xB1, 0x14, 0xCA, /* lock cmpxchg [r10+rcx*8],rdx */
+    };
+    x64_emit_bytes(o, CLAIM, sizeof CLAIM);
+    size_t claimed = x64_jump_short(o, 0x74);
+    static const uint8_t NEXT[] = { 0xFF, 0xC1, 0x83, 0xF9, X64_WIN_FD_COUNT }; /* inc ecx; cmp ecx,32 */
+    x64_emit_bytes(o, NEXT, sizeof NEXT);
+    x64_patch_short(o, x64_jump_short(o, 0x72), again);
+
+    x64_mov_rr(o, X64_RCX, X64_RDX);
+    x64_call_win_import(o, SC_WIN_CLOSEHANDLE);
+    x64_mov_imm64(o, X64_RAX, UINT64_MAX);
+    size_t full = x64_jump_short(o, 0xEB);
+    x64_patch_short(o, claimed, o->code_len);
+    static const uint8_t DESCRIPTOR[] = { 0x8D, 0x41, 0x03 }; /* lea eax,[rcx+3] */
+    x64_emit_bytes(o, DESCRIPTOR, sizeof DESCRIPTOR);
+    x64_patch_short(o, invalid, o->code_len);
+    x64_patch_short(o, full, o->code_len);
+    static const uint8_t RESTORE[] = { 0x48, 0x83, 0xC4, 0x40 };
+    x64_emit_bytes(o, RESTORE, sizeof RESTORE);
+    x64_store_vreg(o, fn, ins->dst, X64_RAX);
+}
+
+static void x64_win_fd_op(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, uint32_t *table) {
+    bool close = ins->op == LIR_SYSCALL_CLOSE;
+    x64_load_vreg(o, fn, X64_RAX, ins->a);
+    static const uint8_t CHECK_FD[] = {
+        0x83, 0xE8, 0x03,              /* sub eax,3 */
+        0x83, 0xF8, X64_WIN_FD_COUNT, /* cmp eax,32 */
+    };
+    x64_emit_bytes(o, CHECK_FD, sizeof CHECK_FD);
+    size_t bad_fd = x64_jump_short(o, 0x73); /* jae */
+    x64_win_fd_table_addr(o, table);
+    static const uint8_t TAKE[] = { 0x31, 0xC9, 0x49, 0x87, 0x0C, 0xC2 }; /* xor ecx,ecx; xchg [r10+rax*8],rcx */
+    static const uint8_t LOAD[] = { 0x49, 0x8B, 0x0C, 0xC2 };             /* mov rcx,[r10+rax*8] */
+    if (close) x64_emit_bytes(o, TAKE, sizeof TAKE);
+    else x64_emit_bytes(o, LOAD, sizeof LOAD);
+    static const uint8_t TEST_HANDLE[] = { 0x48, 0x85, 0xC9 }; /* test rcx,rcx */
+    x64_emit_bytes(o, TEST_HANDLE, sizeof TEST_HANDLE);
+    size_t unused = x64_jump_short(o, 0x74);
+
+    size_t failed;
+    if (close) {
+        x64_call_win_import(o, SC_WIN_CLOSEHANDLE);
+        static const uint8_t TEST_CLOSE[] = { 0x85, 0xC0 }; /* test eax,eax */
+        x64_emit_bytes(o, TEST_CLOSE, sizeof TEST_CLOSE);
+        failed = x64_jump_short(o, 0x74);
+        x64_mov_imm32(o, X64_RAX, 0);
+    } else {
+        x64_load_vreg(o, fn, X64_RDX, ins->b);
+        x64_load_vreg(o, fn, X64_R8, ins->args[0]);
+        static const uint8_t CALL_ARGS[] = {
+            0xB8, 0xFF, 0xFF, 0xFF, 0xFF,                /* mov eax,DWORD_MAX */
+            0x49, 0x39, 0xC0,                             /* cmp r8,rax */
+            0x4C, 0x0F, 0x47, 0xC0,                      /* cmova r8,rax */
+            0x48, 0x83, 0xEC, 0x30,                      /* sub rsp,48 */
+            0x48, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0, /* overlapped: NULL */
+            0xC7, 0x44, 0x24, 0x28, 0, 0, 0, 0,        /* transferred = 0 */
+            0x4C, 0x8D, 0x4C, 0x24, 0x28,                /* lea r9,[rsp+40]: bytes transferred */
+        };
+        x64_emit_bytes(o, CALL_ARGS, sizeof CALL_ARGS);
+        x64_call_win_import(o, ins->op == LIR_SYSCALL_READ_FD ? SC_WIN_READFILE : SC_WIN_WRITEFILE);
+        static const uint8_t RESULT[] = {
+            0x89, 0xC1,                /* mov ecx,eax: Win32 BOOL */
+            0x8B, 0x44, 0x24, 0x28,   /* mov eax,[rsp+40] */
+            0x48, 0x83, 0xC4, 0x30,   /* add rsp,48 */
+            0x85, 0xC9,                /* test ecx,ecx */
+        };
+        x64_emit_bytes(o, RESULT, sizeof RESULT);
+        failed = x64_jump_short(o, 0x74);
+    }
+    size_t success = x64_jump_short(o, 0xEB);
+    x64_patch_short(o, bad_fd, o->code_len);
+    x64_patch_short(o, unused, o->code_len);
+    x64_patch_short(o, failed, o->code_len);
+    x64_mov_imm64(o, X64_RAX, UINT64_MAX);
+    x64_patch_short(o, success, o->code_len);
+    x64_store_vreg(o, fn, ins->dst, X64_RAX);
+}
+
 /* dst = bytes written: WriteFile(GetStdHandle(fd == 2 ? -12 : -11), buf, len, &n, NULL) */
 static void x64_win_write(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     static const uint8_t SUB48[] = { 0x48, 0x83, 0xEC, 0x30 };          /* sub rsp, 48 */
@@ -700,6 +840,7 @@ bool sc_encode_x86_64(ScInterner *intern,
 
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     sc_codeobj_set_data(out_obj, prog->data, prog->data_len);
+    uint32_t win_fd_table = UINT32_MAX;
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
         /* _start: mov rdi, [rsp]; lea rsi, [rsp+8]; and rsp, -16; call main; mov edi, eax; mov eax, 231; syscall; ud2 */
@@ -1130,6 +1271,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         break;
                     }
                     case LIR_SYSCALL_OPENAT: {
+                        if (is_win) { x64_win_open(out_obj, fn, ins, &win_fd_table); break; }
                         /* Linux x86-64 SYS_openat(257): rdi=-100 (AT_FDCWD), rsi=path, rdx=flags, r10=0644 */
                         x64_load_vreg(out_obj, fn, X64_RSI, ins->a);
                         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xC7);
@@ -1143,6 +1285,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         break;
                     }
                     case LIR_SYSCALL_READ_FD: {
+                        if (is_win) { x64_win_fd_op(out_obj, fn, ins, &win_fd_table); break; }
                         /* Linux x86-64 SYS_read(0): rdi=fd, rsi=buf, rdx=len */
                         x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
@@ -1153,6 +1296,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         break;
                     }
                     case LIR_SYSCALL_WRITE_FD: {
+                        if (is_win) { x64_win_fd_op(out_obj, fn, ins, &win_fd_table); break; }
                         /* Linux x86-64 SYS_write(1): rdi=fd, rsi=buf, rdx=len */
                         x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
@@ -1163,6 +1307,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         break;
                     }
                     case LIR_SYSCALL_CLOSE: {
+                        if (is_win) { x64_win_fd_op(out_obj, fn, ins, &win_fd_table); break; }
                         /* Linux x86-64 SYS_close(3): rdi=fd */
                         x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
                         sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 3); /* mov eax, 3 */

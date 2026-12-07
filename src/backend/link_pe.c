@@ -51,7 +51,20 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     uint32_t text_rva = 0x1000U;
     uint32_t text_file_off = has_data ? 0x400U : 0x200U;
 
-    static constexpr uint32_t OFF_RODATA = 0x300U;
+    /* Import descriptors, lookup and address tables, names, then unwind info. */
+    static constexpr uint32_t N_K32         = SC_WIN_IMPORT_COUNT;
+    static constexpr uint32_t N_UCRT        = SC_WIN_UCRT_END - SC_WIN_UCRT_BASE;
+    static constexpr uint32_t OFF_IDT       = 0;
+    static constexpr uint32_t OFF_K32_ILT   = 0x40;
+    static constexpr uint32_t OFF_UCRT_ILT  = OFF_K32_ILT + 8 * (N_K32 + 1);
+    static constexpr uint32_t OFF_K32_IAT   = OFF_UCRT_ILT + 8 * (N_UCRT + 1);
+    static constexpr uint32_t OFF_UCRT_IAT  = OFF_K32_IAT + 8 * (N_K32 + 1);
+    static constexpr uint32_t OFF_K32_NAME  = OFF_UCRT_IAT + 8 * (N_UCRT + 1);
+    static constexpr uint32_t OFF_UCRT_NAME = OFF_K32_NAME + 0x10;
+    static constexpr uint32_t OFF_HN        = OFF_UCRT_NAME + 0x10;
+    static constexpr uint32_t HN_SLOT       = 0x20;
+    static constexpr uint32_t OFF_XDATA     = OFF_HN + HN_SLOT * (N_K32 + N_UCRT);
+    static constexpr uint32_t OFF_RODATA    = (OFF_XDATA + 8 + 15) & ~15U;
     uint32_t rdata_rva = text_rva + pe_align(text_vsz, SECT_ALIGN);
     uint32_t rdata_file_off = text_file_off + text_raw_sz;
     uint32_t rdata_vsz = OFF_RODATA + (uint32_t)obj->rodata_len;
@@ -92,31 +105,9 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     pe_u16(coff + 16, 240);   /* SizeOfOptionalHeader */
     pe_u16(coff + 18, 0x0022);/* EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE */
 
-    /* Layout inside .rdata (offsets relative to rdata_rva):
-     *   0x000: Import Directory Table (3 * 20 = 60 bytes: kernel32, ucrtbase, null)
-     *   0x040: kernel32 ILT (6 * 8 = 48 bytes, ScWinImport order, null-terminated)
-     *   0x070: ucrtbase ILT (7 * 8 = 56 bytes, SC_WIN_UCRT_* order, null-terminated)
-     *   0x0A8: kernel32 IAT (48 bytes), 0x0D8: ucrtbase IAT (56 bytes)
-     *   0x110: DLL names; 0x130: Hint/Name entries, 0x20 bytes each
-     *   0x290: .xdata UNWIND_INFO (8 bytes); 0x300: .rodata (OFF_RODATA)
-     */
-    static constexpr uint32_t N_K32         = SC_WIN_IMPORT_COUNT;
-    static constexpr uint32_t N_UCRT        = SC_WIN_UCRT_END - SC_WIN_UCRT_BASE;
-    static constexpr uint32_t OFF_IDT       = 0x000;
-    static constexpr uint32_t OFF_K32_ILT   = 0x040;
-    static constexpr uint32_t OFF_UCRT_ILT  = OFF_K32_ILT + 8 * (N_K32 + 1);
-    static constexpr uint32_t OFF_K32_IAT   = OFF_UCRT_ILT + 8 * (N_UCRT + 1);
-    static constexpr uint32_t OFF_UCRT_IAT  = OFF_K32_IAT + 8 * (N_K32 + 1);
-    static constexpr uint32_t OFF_K32_NAME  = OFF_UCRT_IAT + 8 * (N_UCRT + 1);
-    static constexpr uint32_t OFF_UCRT_NAME = OFF_K32_NAME + 0x10;
-    static constexpr uint32_t OFF_HN        = OFF_UCRT_NAME + 0x10;
-    static constexpr uint32_t HN_SLOT       = 0x20;
-    static constexpr uint32_t OFF_XDATA     = 0x290;
-    static_assert(OFF_K32_NAME == 0x110, "import table layout drifted");
-    static_assert(OFF_HN + HN_SLOT * (N_K32 + N_UCRT) <= OFF_XDATA, "hint/name table overlaps .xdata");
-    static_assert(OFF_XDATA + 8 <= OFF_RODATA, ".xdata overlaps .rodata");
     static const char *const K32_NAMES[N_K32] = {
         "ExitProcess", "GetStdHandle", "WriteFile", "VirtualAlloc", "VirtualFree",
+        "CreateFileA", "ReadFile", "CloseHandle",
     };
     static const char *const UCRT_NAMES[N_UCRT] = {
         "puts", "malloc", "free", "_configure_narrow_argv", "__p___argc", "__p___argv",

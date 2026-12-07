@@ -768,7 +768,9 @@ static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
             if (ty == nullptr) break;
             ScValue len = sc_unknown_value((ScIntType){});
             ScIntType size_type = sc_int_type(v, v->sema->ty_usize);
-            if (ty->kind == SC_TY_ARRAY) {
+            if (e->index.crt_argc != nullptr) {
+                len = sc_value(v, s, e->index.crt_argc);
+            } else if (ty->kind == SC_TY_ARRAY) {
                 if (idx->kind == SC_EXPR_INT && idx->int_lit.val >= ty->array.len) {
                     sc_diag_error(v->sema->diag, "SC0601", e->span, "array index is statically out of bounds");
                     break;

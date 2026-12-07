@@ -817,7 +817,28 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         }
         case SC_EXPR_INDEX: {
             const ScType *bty = e->index.base->ty;
-            if (e->index.bounds_elided && bty != nullptr && bty->kind == SC_TY_ARRAY) {
+            if (e->index.crt_string) {
+                fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputs("); const char *_sc_argtext = ", em->out);
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                fputs("; if (_sc_argi >= sc_strlen(_sc_argtext)) SC_TRAP(); _sc_argtext[_sc_argi]; })", em->out);
+            } else if (e->index.crt_argc != nullptr) {
+                if (!e->index.bounds_elided) {
+                    fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
+                    sc_emit_expr(em, e->index.index, false, nullptr);
+                    fputs("); if (_sc_argi >= (uint64_t)", em->out);
+                    sc_emit_expr(em, e->index.crt_argc, false, nullptr);
+                    fputs(") SC_TRAP(); ", em->out);
+                } else fputc('(', em->out);
+                fputs("(const char *)", em->out);
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                if (e->index.bounds_elided) {
+                    fputc('[', em->out);
+                    sc_emit_expr(em, e->index.index, false, nullptr);
+                    fputs("])", em->out);
+                } else fputs("[_sc_argi]; })", em->out);
+            } else if (e->index.bounds_elided && bty != nullptr && bty->kind == SC_TY_ARRAY) {
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputc('[', em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);

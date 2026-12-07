@@ -11,7 +11,7 @@ typedef struct ScSymEntry {
     bool is_const;
     uint32_t scope_depth;
     uint32_t decl_id;  /* M5c: unique per declaration, indexes ScTypeChecker.decl_mutated */
-    bool lit_str;      /* M5c: `const char *x = "literal";` local */
+    bool proven_cstr;  /* Local initialized from a literal or checked CRT argument. */
     bool is_array_param;
     ScVrpBinding *vrp_binding;
 } ScSymEntry;
@@ -57,6 +57,13 @@ typedef struct ScTypeChecker {
     size_t pend_count;
     size_t pend_cap;
     bool checking_callee;
+    ScExpr *crt_argc;
+    uint32_t crt_argc_decl, crt_argv_decl;
+    const ScExpr *crt_argv_subscript_base;
+    const ScExpr *crt_argv_escape;
+    const ScExpr *crt_main_reference;
+    bool crt_main_uses_argv;
+    bool crt_argv_checked;
 } ScTypeChecker;
 
 static ScType *sc_make_prim(ScArena *a, ScPrimKind pk, bool is_const) {
@@ -489,7 +496,7 @@ static bool sc_is_lvalue(const ScExpr *e) {
         if (e->member.is_arrow) return true;
         e = e->member.base;
     }
-    return e->kind == SC_EXPR_IDENT || e->kind == SC_EXPR_INDEX ||
+    return e->kind == SC_EXPR_IDENT || (e->kind == SC_EXPR_INDEX && e->index.crt_argc == nullptr && !e->index.crt_string) ||
            (e->kind == SC_EXPR_INIT_LIST && e->init_list.type != nullptr) ||
            (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR);
 }
@@ -682,6 +689,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             e->ty = sym->type;
             e->vrp_binding = sym->vrp_binding;
             e->is_array_param = sym->is_array_param;
+            if (tc->crt_argc != nullptr && sym->decl_id == tc->crt_argv_decl &&
+                e != tc->crt_argv_subscript_base) tc->crt_argv_escape = e;
+            if (sym->scope_depth == 0 && sym->type->kind == SC_TY_FUNC &&
+                strcmp(sc_intern_str(tc->ctx->intern, e->ident), "main") == 0) tc->crt_main_reference = e;
             if (sym->type->kind == SC_TY_FUNC && sym->type->func.is_ffi_unreviewed &&
                 !tc->in_unsafe && !tc->checking_callee) {
                 sc_diag_error(tc->ctx->diag, "SC0226", e->span,
@@ -879,8 +890,36 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return e->ty;
         }
         case SC_EXPR_INDEX: {
+            const ScExpr *base = e->index.base;
+            const ScSymEntry *sym = base->kind == SC_EXPR_IDENT ? sc_lookup_sym(tc, base->ident) : nullptr;
+            bool crt_index = !tc->in_unsafe && tc->crt_argc != nullptr && sym != nullptr &&
+                             sym->decl_id == tc->crt_argv_decl;
+            if (crt_index) tc->crt_argv_subscript_base = base;
             ScType *bty = sc_check_expr(tc, e->index.base);
+            tc->crt_argv_subscript_base = nullptr;
             ScType *ity = sc_check_expr(tc, e->index.index);
+            bool crt_string = !tc->in_unsafe && base->kind == SC_EXPR_INDEX && base->index.crt_argc != nullptr;
+            if (crt_index || crt_string) {
+                if (ity->kind != SC_TY_PRIM || !sc_type_is_integer(ity)) {
+                    sc_diag_error(tc->ctx->diag, "SC0602", e->index.index->span, "argv index must be an integer of at most 64 bits");
+                }
+            }
+            if (crt_string) {
+                e->index.crt_string = true;
+                e->ty = bty->ptr.inner;
+                return e->ty;
+            }
+            if (crt_index) {
+                const ScSymEntry *count = sc_lookup_sym(tc, tc->crt_argc->ident);
+                if (count == nullptr || count->decl_id != tc->crt_argc_decl) {
+                    sc_diag_error(tc->ctx->diag, "SC0202", e->span, "checked argv access requires the unshadowed argc parameter");
+                }
+                tc->crt_argv_checked = true;
+                e->index.crt_argc = tc->crt_argc;
+                ScType *character = sc_clone_with_const(a, bty->ptr.inner->ptr.inner, true);
+                e->ty = sc_make_ptr(a, character, false, false);
+                return e->ty;
+            }
             if (!tc->in_unsafe) {
                 /* Reject negative/signed variable indices; allow unsigned or non-negative literals */
                 bool is_nonneg_lit = (e->index.index->kind == SC_EXPR_INT);
@@ -1209,9 +1248,9 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
  *
  * - (ptr, len) built-ins need a proven byte extent for every pointer operand.
  *   Type checking records the obligation and CFG range analysis discharges it.
- * - NUL-terminated string built-ins accept a string literal, or a local
- *   `const char *` initialized from a literal that is never reassigned and
- *   never has its address taken in the function (resolved at function end).
+ * - NUL-terminated string built-ins accept literals and checked CRT arguments.
+ *   A local `const char *` initialized from one retains that proof if it is
+ *   never reassigned or address-taken (resolved at function end).
  * - sc_alloc_pages / sc_free_pages manage raw memory lifetimes and always need
  *   __unsafe; `arena A` is the safe allocator.
  * ------------------------------------------------------------------------- */
@@ -1269,10 +1308,10 @@ static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
         int idx = r->str_args[k];
         if (idx < 0 || (size_t)idx >= call->call.arg_count) continue;
         const ScExpr *a = call->call.args[idx];
-        if (a->kind == SC_EXPR_STR) continue;
+        if (a->kind == SC_EXPR_STR || (a->kind == SC_EXPR_INDEX && a->index.crt_argc != nullptr)) continue;
         if (a->kind == SC_EXPR_IDENT) {
             const ScSymEntry *s = sc_lookup_sym(tc, a->ident);
-            if (s != nullptr && s->lit_str) {
+            if (s != nullptr && s->proven_cstr) {
                 if (tc->pend_count >= tc->pend_cap) {
                     size_t nc = tc->pend_cap == 0 ? 32 : tc->pend_cap * 2;
                     uint32_t *nd = realloc(tc->pend_decl, nc * sizeof(uint32_t));
@@ -1290,7 +1329,7 @@ static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
         }
         snprintf(msg, sizeof msg,
                  "%s needs a NUL-terminated string: pass a string literal or an unmodified `const char *` "
-                 "local initialized from one, or use __unsafe", fname);
+                 "local initialized from one, a checked argv string, or use __unsafe", fname);
         sc_diag_error(diag, "SC0225", a->span, msg);
     }
     if (r->len_arg >= 0 && call->call.extent_check == nullptr) {
@@ -1413,9 +1452,11 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             sc_push_sym(tc, s->var.name, ty, s->var.is_const);
             if (!s->var.is_static) s->var.vrp_binding = sc_record_vrp_binding(tc, ty);
-            if (s->var.init != nullptr && s->var.init->kind == SC_EXPR_STR && !s->var.is_static &&
+            if (s->var.init != nullptr &&
+                (s->var.init->kind == SC_EXPR_STR || (s->var.init->kind == SC_EXPR_INDEX &&
+                                                     s->var.init->index.crt_argc != nullptr)) && !s->var.is_static &&
                 ty->kind == SC_TY_PTR && ty->ptr.inner->is_const) {
-                tc->syms[tc->sym_count - 1].lit_str = true;
+                tc->syms[tc->sym_count - 1].proven_cstr = true;
             }
             break;
         }
@@ -2121,7 +2162,11 @@ bool sc_typecheck(ScArena *arena,
             tc.in_unsafe = d->func.is_unsafe;
             tc.labels = nullptr;
             tc.gotos = nullptr;
+            tc.crt_argc = nullptr;
+            tc.crt_argv_escape = nullptr;
+            tc.crt_argv_checked = false;
             tc.scope_depth++;
+            size_t first_param = tc.sym_count;
             for (size_t p = 0; p < d->func.param_count; ++p) {
                 if (d->func.params[p].name != SC_SYM_NONE) {
                     sc_push_sym(&tc, d->func.params[p].name,
@@ -2131,7 +2176,34 @@ bool sc_typecheck(ScArena *arena,
                     (void)sc_record_vrp_binding(&tc, d->func.params[p].resolved_type);
                 }
             }
+            if (out_ctx->target->os != SC_OS_MACOS && !d->func.is_static && !d->func.is_variadic &&
+                d->func.param_count == 2 && tc.sym_count == first_param + 2 &&
+                tc.current_ret_type->kind == SC_TY_PRIM && tc.current_ret_type->prim == SC_PRIM_I32 &&
+                strcmp(sc_intern_str(intern, d->name), "main") == 0) {
+                const ScSymEntry *count = &tc.syms[first_param], *vector = &tc.syms[first_param + 1];
+                const ScType *type = vector->type;
+                if (count->type->kind == SC_TY_PRIM && count->type->prim == SC_PRIM_I32 &&
+                    type->kind == SC_TY_PTR && !type->ptr.is_owned && type->ptr.inner->kind == SC_TY_PTR &&
+                    !type->ptr.inner->ptr.is_owned && type->ptr.inner->ptr.inner->kind == SC_TY_PRIM &&
+                    type->ptr.inner->ptr.inner->prim == SC_PRIM_CHAR) {
+                    tc.crt_argc = sc_arena_alloc(arena, ScExpr);
+                    *tc.crt_argc = (ScExpr){ .kind = SC_EXPR_IDENT, .span = d->span, .ident = count->name,
+                                           .ty = count->type, .vrp_binding = count->vrp_binding };
+                    tc.crt_argc_decl = count->decl_id;
+                    tc.crt_argv_decl = vector->decl_id;
+                }
+            }
             sc_check_stmt(&tc, d->func.body);
+            if (tc.crt_argv_checked) {
+                tc.crt_main_uses_argv = true;
+                if (tc.crt_argv_escape != nullptr) {
+                    sc_diag_error(diag, "SC0202", tc.crt_argv_escape->span,
+                                  "argv may only be subscripted in a main function that uses checked argv access");
+                }
+                if (tc.decl_mutated[tc.crt_argc_decl]) {
+                    sc_diag_error(diag, "SC0202", d->span, "checked argv access requires argc to remain unmodified");
+                }
+            }
             sc_flush_string_proofs(&tc);
             /* Q9: A jump cannot enter a deeper block or a different arena. */
             for (ScJumpSite *jump = tc.gotos; jump != nullptr; jump = jump->next) {
@@ -2155,6 +2227,9 @@ bool sc_typecheck(ScArena *arena,
             sc_pop_scope(&tc);
             tc.in_unsafe = false;
         }
+    }
+    if (tc.crt_main_uses_argv && tc.crt_main_reference != nullptr) {
+        sc_diag_error(diag, "SC0202", tc.crt_main_reference->span, "main with checked argv access is a CRT entry point only");
     }
 
 cleanup:

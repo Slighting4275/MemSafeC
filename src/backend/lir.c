@@ -912,6 +912,7 @@ static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e);
 static uint32_t lir_bf_base(ScLirLower *lc, const ScExpr *member);
 
 static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e);
+static uint32_t lir_emit_strlen(ScLirLower *lc, uint32_t s_ptr);
 static bool lir_is_aggregate_ty(const ScType *ty);
 static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_dst2);
 static void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *e, uint32_t *out_ptr, uint32_t *out_len);
@@ -1137,7 +1138,11 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             return ptr_v;
         }
         if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_PTR) {
+            if (e->index.crt_argc != nullptr && !e->index.bounds_elided) {
+                lir_emit_index_check(lc, idx, lir_lower_expr(lc, e->index.crt_argc));
+            }
             uint32_t ptr_v = lir_lower_expr(lc, e->index.base);
+            if (e->index.crt_string) lir_emit_index_check(lc, idx, lir_emit_strlen(lc, ptr_v));
             uint64_t elem_sz = sc_layout_of(lc->target, e->index.base->ty->ptr.inner).size;
             uint32_t off_v = lir_scale_index(lc, idx, elem_sz > 0 ? elem_sz : 1);
             uint32_t elem_ptr = lir_new_vreg(lc->fn);

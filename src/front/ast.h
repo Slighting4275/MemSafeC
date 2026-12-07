@@ -190,6 +190,8 @@ struct ScExpr {
         struct {
             ScExpr *base;
             ScExpr *index;
+            const ScExpr *crt_argc; /* Checked subscript of the CRT's argument vector. */
+            bool crt_string; /* Byte subscript of a checked, NUL-terminated CRT argument. */
             bool bounds_elided; /* Proven 0 <= index < len by VRP */
         } index;
         struct {
