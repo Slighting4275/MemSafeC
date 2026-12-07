@@ -54,6 +54,8 @@ typedef enum ScTokKind : uint16_t {
     SC_TOK_KW_TRUE,
     SC_TOK_KW_TYPEDEF,
     SC_TOK_KW_TYPEOF,
+    SC_TOK_KW_TYPEOF_UNQUAL,
+    SC_TOK_KW_BITINT,
     SC_TOK_KW_UNION,
     SC_TOK_KW_UNSIGNED,
     SC_TOK_KW_VOID,

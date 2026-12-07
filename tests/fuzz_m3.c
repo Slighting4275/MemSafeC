@@ -33,6 +33,7 @@ static const char *const SEEDS[] = {
     "enum K : uint8_t { A = 0, B = 1 }; [[sc::tagged_by(t)]] struct V { enum K t; union { [[sc::when(A)]] int i; [[sc::when(B)]] float f; }; }; int main(void) { struct V v = {.t=A,.i=1}; switch(v.t){case A: return v.i; default: return 0;} }",
     "int main(void) { auto x = 10; static_assert(sizeof(int) == 4, \"ok\"); return x; }",
     "int main(void) { int *_Owned _Nullable p = nullptr; if (p != nullptr) { return *p; } return 0; }",
+    "int main(void) { _BitInt(128) b = 1; typeof_unqual(b) c = b + 2; int r = 0; ckd_add(&r, 1, 2); goto end; end: return r; }",
 };
 
 static void fuzz_one(const char *buf, size_t len, FILE *devnull) {

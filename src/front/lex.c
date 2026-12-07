@@ -77,6 +77,8 @@ const char *sc_tok_kind_name(ScTokKind kind) {
         case SC_TOK_KW_TRUE: return "true";
         case SC_TOK_KW_TYPEDEF: return "typedef";
         case SC_TOK_KW_TYPEOF: return "typeof";
+        case SC_TOK_KW_TYPEOF_UNQUAL: return "typeof_unqual";
+        case SC_TOK_KW_BITINT: return "_BitInt";
         case SC_TOK_KW_UNION: return "union";
         case SC_TOK_KW_UNSIGNED: return "unsigned";
         case SC_TOK_KW_VOID: return "void";
@@ -200,6 +202,8 @@ static const ScKwEntry SC_KEYWORDS[] = {
     { "true",          SC_TOK_KW_TRUE },
     { "typedef",       SC_TOK_KW_TYPEDEF },
     { "typeof",        SC_TOK_KW_TYPEOF },
+    { "typeof_unqual", SC_TOK_KW_TYPEOF_UNQUAL },
+    { "_BitInt",       SC_TOK_KW_BITINT },
     { "union",         SC_TOK_KW_UNION },
     { "unsigned",      SC_TOK_KW_UNSIGNED },
     { "void",          SC_TOK_KW_VOID },

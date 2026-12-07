@@ -235,7 +235,17 @@ static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
             ScType *t = at->typeof_t.type != nullptr
                             ? sc_resolve_type(tc, at->typeof_t.type)
                             : sc_check_expr(tc, at->typeof_t.expr);
-            return (t != nullptr && at->is_const) ? sc_clone_with_const(a, t, true) : t;
+            if (t == nullptr) return tc->ctx->ty_error;
+            if (at->typeof_t.unqual) return sc_clone_with_const(a, t, false);
+            return at->is_const ? sc_clone_with_const(a, t, true) : t;
+        }
+        case SC_AST_TY_BITINT: {
+            ScType *t = sc_arena_alloc(a, ScType);
+            t->kind = SC_TY_BITINT;
+            t->is_const = at->is_const;
+            t->bitint.bits = at->bitint.bits;
+            t->bitint.is_unsigned = at->bitint.is_unsigned;
+            return t;
         }
     }
     return tc->ctx->ty_error;
@@ -893,6 +903,15 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     puts_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
     puts_ty->func.params[0] = sc_make_ptr(a, sc_make_prim(a, SC_PRIM_CHAR, true), false, false);
     sc_push_sym(tc, sc_intern(in, "puts"), puts_ty, true);
+
+    /* C23 <stdckdint.h>: bool ckd_add(T *res, a, b), ckd_sub, ckd_mul */
+    const char *ckd_names[3] = { "ckd_add", "ckd_sub", "ckd_mul" };
+    for (int i = 0; i < 3; ++i) {
+        ScType *ckd_ty = sc_arena_alloc(a, ScType);
+        ckd_ty->kind = SC_TY_FUNC;
+        ckd_ty->func.ret = tc->ctx->ty_bool;
+        sc_push_sym(tc, sc_intern(in, ckd_names[i]), ckd_ty, true);
+    }
 
     /* __unsafe int printf(const char *, ...) */
     ScType *printf_ty = sc_arena_alloc(a, ScType);

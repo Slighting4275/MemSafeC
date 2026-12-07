@@ -129,6 +129,18 @@ static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
                                  : lir_lower_lvalue_addr(lc, e->member.base);
         const ScType *bt = e->member.base->ty;
         if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+        if (bt != nullptr && bt->kind == SC_TY_SLICE) {
+            /* Slice `.len` lives at offset +8, `.ptr` at offset +0 */
+            const char *fn = sc_intern_str(lc->intern, e->member.field);
+            if (strcmp(fn, "len") == 0) {
+                uint32_t eight = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
+                uint32_t ptr_v = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = ptr_v, .a = base_addr, .b = eight });
+                return ptr_v;
+            }
+            return base_addr;
+        }
         if (bt != nullptr && bt->kind == SC_TY_STRUCT) {
             for (size_t i = 0; i < bt->record->field_count; ++i) {
                 if (bt->record->fields[i].name == e->member.field) {
@@ -147,6 +159,36 @@ static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_INDEX) {
         uint32_t base_addr = lir_lower_lvalue_addr(lc, e->index.base);
         uint32_t idx = lir_lower_expr(lc, e->index.index);
+        if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_SLICE) {
+            uint32_t sl_addr = lir_lower_lvalue_addr(lc, e->index.base);
+            uint32_t ptr_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = ptr_v, .a = sl_addr, .size_bytes = 8 });
+            if (!e->index.bounds_elided) {
+                uint32_t eight = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
+                uint32_t len_addr = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = len_addr, .a = sl_addr, .b = eight });
+                uint32_t len_v = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = len_v, .a = len_addr, .size_bytes = 8 });
+                uint32_t ok_v = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CMP_LT, .dst = ok_v, .a = idx, .b = len_v });
+                uint32_t ok_bb = lir_add_bb(lc->fn);
+                uint32_t trap_bb = lir_add_bb(lc->fn);
+                lir_jnz(lc, ok_v, ok_bb, trap_bb);
+                lc->cur_bb = trap_bb;
+                lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+                lir_jmp(lc, ok_bb);
+                lc->cur_bb = ok_bb;
+            }
+            uint64_t elem_sz = sc_layout_of(lc->target, e->index.base->ty->slice.elem).size;
+            uint32_t sz_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = sz_v, .imm = (int64_t)elem_sz });
+            uint32_t off_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_MUL, .dst = off_v, .a = idx, .b = sz_v });
+            uint32_t elem_ptr = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = elem_ptr, .a = ptr_v, .b = off_v });
+            return elem_ptr;
+        }
         if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_ARRAY) {
             if (!e->index.bounds_elided) {
                 /* Emit runtime bounds trap: if (idx >= len) trap */
@@ -274,6 +316,38 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             }
             uint32_t a = lir_lower_expr(lc, e->binary.lhs);
             uint32_t b = lir_lower_expr(lc, e->binary.rhs);
+            /* Q13: Runtime trap on division/modulo by zero and out-of-range shifts in native LIR */
+            if (e->binary.op == SC_TOK_SLASH || e->binary.op == SC_TOK_PERCENT) {
+                uint32_t zero = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
+                uint32_t nz = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CMP_NE, .dst = nz, .a = b, .b = zero });
+                uint32_t ok_bb = lir_add_bb(lc->fn);
+                uint32_t trap_bb = lir_add_bb(lc->fn);
+                lir_jnz(lc, nz, ok_bb, trap_bb);
+                lc->cur_bb = trap_bb;
+                lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+                lir_jmp(lc, ok_bb);
+                lc->cur_bb = ok_bb;
+            } else if (e->binary.op == SC_TOK_LSHIFT || e->binary.op == SC_TOK_RSHIFT) {
+                uint32_t zero = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
+                uint32_t ge0 = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CMP_GE, .dst = ge0, .a = b, .b = zero });
+                uint32_t w64 = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = w64, .imm = 64 });
+                uint32_t lt64 = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CMP_LT, .dst = lt64, .a = b, .b = w64 });
+                uint32_t ok = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_AND, .dst = ok, .a = ge0, .b = lt64 });
+                uint32_t ok_bb = lir_add_bb(lc->fn);
+                uint32_t trap_bb = lir_add_bb(lc->fn);
+                lir_jnz(lc, ok, ok_bb, trap_bb);
+                lc->cur_bb = trap_bb;
+                lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+                lir_jmp(lc, ok_bb);
+                lc->cur_bb = ok_bb;
+            }
             uint32_t r = lir_new_vreg(lc->fn);
             ScLirOp op = LIR_ADD;
             switch (e->binary.op) {
@@ -392,6 +466,60 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                         }
                         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dst_ptr, .b = v, .size_bytes = fsz });
                     }
+                } else if (s->var.init->kind == SC_EXPR_SUBSLICE && s->var.resolved_type->kind == SC_TY_SLICE) {
+                    /* Lower sub-slice `base[lo..hi]` directly into 16-byte `{ptr, len}` slot with bounds trap */
+                    const ScExpr *sub = s->var.init;
+                    uint32_t lo = lir_lower_expr(lc, sub->subslice.lo);
+                    uint32_t hi = lir_lower_expr(lc, sub->subslice.hi);
+                    uint32_t base_ptr = SC_VREG_NONE;
+                    uint32_t base_len = SC_VREG_NONE;
+                    uint64_t elem_sz = sc_layout_of(lc->target, s->var.resolved_type->slice.elem).size;
+                    if (sub->subslice.base->ty->kind == SC_TY_ARRAY) {
+                        base_ptr = lir_lower_lvalue_addr(lc, sub->subslice.base);
+                        base_len = lir_new_vreg(lc->fn);
+                        lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = base_len, .imm = (int64_t)sub->subslice.base->ty->array.len });
+                    } else {
+                        uint32_t sl_a = lir_lower_lvalue_addr(lc, sub->subslice.base);
+                        base_ptr = lir_new_vreg(lc->fn);
+                        lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = base_ptr, .a = sl_a, .size_bytes = 8 });
+                        uint32_t eight = lir_new_vreg(lc->fn);
+                        lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
+                        uint32_t len_a = lir_new_vreg(lc->fn);
+                        lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = len_a, .a = sl_a, .b = eight });
+                        base_len = lir_new_vreg(lc->fn);
+                        lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = base_len, .a = len_a, .size_bytes = 8 });
+                    }
+                    /* Bounds check: lo <= hi && hi <= base_len */
+                    uint32_t ok1 = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_LE, .dst = ok1, .a = lo, .b = hi });
+                    uint32_t ok2 = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_LE, .dst = ok2, .a = hi, .b = base_len });
+                    uint32_t ok = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_AND, .dst = ok, .a = ok1, .b = ok2 });
+                    uint32_t ok_bb = lir_add_bb(lc->fn);
+                    uint32_t trap_bb = lir_add_bb(lc->fn);
+                    lir_jnz(lc, ok, ok_bb, trap_bb);
+                    lc->cur_bb = trap_bb;
+                    lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+                    lir_jmp(lc, ok_bb);
+                    lc->cur_bb = ok_bb;
+
+                    uint32_t esz_v = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = esz_v, .imm = (int64_t)elem_sz });
+                    uint32_t byte_off = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_MUL, .dst = byte_off, .a = lo, .b = esz_v });
+                    uint32_t new_ptr = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = new_ptr, .a = base_ptr, .b = byte_off });
+                    uint32_t new_len = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_SUB, .dst = new_len, .a = hi, .b = lo });
+
+                    /* Store {new_ptr, new_len} into slot[0] and slot[+8] */
+                    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = slot, .b = new_ptr, .size_bytes = 8 });
+                    uint32_t eight = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
+                    uint32_t len_slot = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = len_slot, .a = slot, .b = eight });
+                    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = len_slot, .b = new_len, .size_bytes = 8 });
                 } else {
                     uint32_t v = lir_lower_expr(lc, s->var.init);
                     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = slot, .b = v, .size_bytes = scalar_sz });
@@ -489,6 +617,37 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
         case SC_STMT_CONTINUE:
             lir_jmp(lc, lc->cont_bb);
             break;
+        case SC_STMT_SWITCH: {
+            uint32_t cv = lir_lower_expr(lc, s->switch_s.cond);
+            uint32_t join_bb = lir_add_bb(lc->fn);
+            uint32_t ob = lc->break_bb;
+            lc->break_bb = join_bb;
+            uint32_t disp_bb = lc->cur_bb;
+            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
+                const ScSwitchCase *c = &s->switch_s.cases[ci];
+                uint32_t case_bb = lir_add_bb(lc->fn);
+                uint32_t next_bb = (ci + 1 < s->switch_s.case_count) ? lir_add_bb(lc->fn) : join_bb;
+                lc->cur_bb = disp_bb;
+                if (c->is_default) {
+                    lir_jmp(lc, case_bb);
+                } else {
+                    uint32_t kv = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = kv, .imm = c->value });
+                    uint32_t eq = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_EQ, .dst = eq, .a = cv, .b = kv });
+                    lir_jnz(lc, eq, case_bb, next_bb);
+                }
+                lc->cur_bb = case_bb;
+                for (size_t si = 0; si < c->stmt_count; ++si) {
+                    lir_lower_stmt(lc, c->stmts[si]);
+                }
+                lir_jmp(lc, join_bb);
+                disp_bb = next_bb;
+            }
+            lc->break_bb = ob;
+            lc->cur_bb = join_bb;
+            break;
+        }
         default:
             break;
     }

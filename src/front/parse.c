@@ -107,6 +107,8 @@ static bool sc_starts_type(const ScParser *p) {
     switch (t.kind) {
         case SC_TOK_KW_AUTO:
         case SC_TOK_KW_TYPEOF:
+        case SC_TOK_KW_TYPEOF_UNQUAL:
+        case SC_TOK_KW_BITINT:
         case SC_TOK_KW_CONST:
         case SC_TOK_KW_CONSTEXPR:
         case SC_TOK_KW_VOLATILE:
@@ -245,19 +247,37 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->span = t.span;
             at->is_const = is_const;
             return at;
-        } else if (t.kind == SC_TOK_KW_TYPEOF) {
+        } else if (t.kind == SC_TOK_KW_TYPEOF || t.kind == SC_TOK_KW_TYPEOF_UNQUAL) {
+            bool unqual = (t.kind == SC_TOK_KW_TYPEOF_UNQUAL);
             sc_advance(p);
             if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after typeof")) return nullptr;
             ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
             at->kind = SC_AST_TY_TYPEOF;
             at->span = t.span;
-            at->is_const = is_const;
+            at->is_const = is_const && !unqual;
+            at->typeof_t.unqual = unqual;
             if (sc_starts_type(p)) {
                 at->typeof_t.type = sc_parse_type_with_declarator(p, nullptr);
             } else {
                 at->typeof_t.expr = sc_parse_expr(p);
             }
             if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after typeof")) return nullptr;
+            return at;
+        } else if (t.kind == SC_TOK_KW_BITINT) {
+            sc_advance(p);
+            if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after _BitInt")) return nullptr;
+            if (sc_peek(p).kind != SC_TOK_INT_LIT) {
+                sc_diag_error(p->diag, "SC0129", sc_peek(p).span, "expected bit width in _BitInt(N)");
+                return nullptr;
+            }
+            uint32_t bits = (uint32_t)sc_advance(p).int_val;
+            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after _BitInt(N)")) return nullptr;
+            ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
+            at->kind = SC_AST_TY_BITINT;
+            at->span = sc_span_merge(start, t.span);
+            at->is_const = is_const;
+            at->bitint.bits = bits;
+            at->bitint.is_unsigned = saw_unsigned;
             return at;
         } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
             is_const = true;

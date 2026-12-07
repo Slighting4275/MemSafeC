@@ -199,12 +199,18 @@ int main(void) {
         "static int add_mul(int a, int b) { return (a + b) * 2; }\n"
         "static void bump(struct Pair *p, int d) { p->b = p->b + d; }\n"
         "int main(void) {\n"
-        "    int arr[4] = { 3, 4, 5, 6 };\n"
+        "    int arr[5] = { 99, 3, 4, 5, 6 };\n"
+        "    const int[_Slice] s = arr[1..5];\n"
         "    int sum = 0;\n"
-        "    for (size_t i = 0; i < 4; ++i) { sum += arr[i]; }\n"
+        "    for (size_t i = 0; i < s.len; ++i) { sum += s[i]; }\n"
+        "    int bonus = 0;\n"
+        "    switch (sum) {\n"
+        "        case 18: bonus = 4; break;\n"
+        "        default: bonus = 0; break;\n"
+        "    }\n"
         "    /* sum = 18; add_mul(18, 1) = 38; pair.b = 38 + 4 = 42 */\n"
         "    struct Pair pt = { .a = sum, .b = add_mul(sum, 1) };\n"
-        "    bump(&pt, 4);\n"
+        "    bump(&pt, bonus);\n"
         "    return pt.b;\n"
         "}\n");
 
@@ -257,8 +263,23 @@ int main(void) {
         const char *eo[] = { oob_bin, nullptr };
         r = run_cmd(eo);
         if (r.exit_code == 0) { fputs("FAIL Tier 1 OOB trap exited 0\n", stderr); return 1; }
-        printf("PASS [Tier 1 x86_64-linux-gnu] native exec exit=%d, readelf OK, OOB trap exit=%d\n",
-               ok_rc, r.exit_code);
+        int oob_rc = r.exit_code;
+        sc_proc_free(&r);
+
+        /* Verify native div-by-zero trap (Q13) */
+        const char *div_src = "build/m4_native/native_div0.sc";
+        const char *div_bin = "build/m4_native/div0_x86_64_linux";
+        write_text_file(div_src, "int main(void) { int a = 10; int b = 0; return a / b; }\n");
+        const char *bd[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "-o", div_bin, div_src, nullptr };
+        r = run_cmd(bd);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL Tier 1 div0 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        const char *ed[] = { div_bin, nullptr };
+        r = run_cmd(ed);
+        if (r.exit_code == 0) { fputs("FAIL Tier 1 div0 trap exited 0\n", stderr); return 1; }
+        printf("PASS [Tier 1 x86_64-linux-gnu] native slice+struct+switch exec exit=%d, readelf OK, OOB trap=%d, div0 trap=%d\n",
+               ok_rc, oob_rc, r.exit_code);
         sc_proc_free(&r);
     }
 

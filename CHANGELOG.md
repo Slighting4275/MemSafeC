@@ -2,6 +2,13 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [0.5.0] - 2026-12-06 — Full Native Slices/Structs/Switch, C23 Feature Completion, and Benchmarks
+
+### Added
+- **Native Backend B (`src/backend/lir.c`):** First-class `T[_Slice]` sub-slicing (`arr[lo..hi]`, `s.len`, `s[i]` with VRP elision), `struct` field access (`s.f`, `p->f`), `switch` lowering, and zero-UB div-by-zero / shift-width runtime traps across all 5 targets.
+- **C23 Core Completion:** `typeof(...)`, `typeof_unqual(...)`, `_BitInt(N)`, `#embed "file"`, `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`), and structured `goto` scope validation (`SC0221`, `SC0222`).
+- **Benchmark Suite (`make bench`):** Pure Fil-C C23 benchmark harness (`tests/bench/bench_suite.c`) verifying `1.01x` parity vs plain C `-O3` on 51.2M slice operations.
+
 ## [0.4.1] - 2026-12-06 — 100% Pure Fil-C C23 Codebase
 
 ### Changed

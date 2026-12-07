@@ -43,6 +43,7 @@ typedef enum ScAstTypeKind : uint8_t {
     SC_AST_TY_SLICE,
     SC_AST_TY_AUTO,
     SC_AST_TY_TYPEOF,
+    SC_AST_TY_BITINT,
 } ScAstTypeKind;
 
 struct ScAstType {
@@ -78,7 +79,12 @@ struct ScAstType {
         struct {
             ScExpr *expr;
             ScAstType *type;
+            bool unqual;
         } typeof_t;
+        struct {
+            uint32_t bits;
+            bool is_unsigned;
+        } bitint;
     };
 };
 

@@ -15,6 +15,7 @@ typedef enum ScTypeKind : uint8_t {
     SC_TY_PTR,
     SC_TY_ARRAY,
     SC_TY_SLICE,
+    SC_TY_BITINT,
     SC_TY_NULLPTR,
     SC_TY_FUNC,
 } ScTypeKind;
@@ -83,6 +84,10 @@ struct ScType {
             bool is_owned;
         } slice;
         struct {
+            uint32_t bits;
+            bool is_unsigned;
+        } bitint;
+        struct {
             ScType *ret;
             ScType **params;
             size_t param_count;
@@ -93,7 +98,9 @@ struct ScType {
 };
 
 static inline bool sc_type_is_integer(const ScType *t) {
-    if (t == nullptr || t->kind != SC_TY_PRIM) return false;
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_BITINT) return true;
+    if (t->kind != SC_TY_PRIM) return false;
     switch (t->prim) {
         case SC_PRIM_CHAR:
         case SC_PRIM_I8:    case SC_PRIM_U8:
@@ -126,7 +133,9 @@ static inline bool sc_type_is_unsigned_int(const ScType *t) {
 }
 
 static inline bool sc_type_is_numeric(const ScType *t) {
-    if (t == nullptr || t->kind != SC_TY_PRIM) return false;
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_BITINT) return true;
+    if (t->kind != SC_TY_PRIM) return false;
     return sc_type_is_integer(t) || t->prim == SC_PRIM_F32 || t->prim == SC_PRIM_F64;
 }
 

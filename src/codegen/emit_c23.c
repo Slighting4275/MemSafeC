@@ -241,6 +241,12 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
         }
+        case SC_TY_BITINT:
+            if (ty->is_const) fputs("const ", em->out);
+            if (ty->bitint.is_unsigned) fputs("unsigned ", em->out);
+            fprintf(em->out, "_BitInt(%u)", ty->bitint.bits);
+            if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
+            break;
         default:
             fputs("void", em->out);
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
@@ -816,6 +822,7 @@ bool sc_emit_c23(const ScInterner *intern,
           "#include \"safec23.h\"\n"
           "#include \"arena.h\"\n"
           "#include <stdbool.h>\n"
+          "#include <stdckdint.h>\n"
           "#include <stddef.h>\n"
           "#include <stdint.h>\n"
           "#include <stdio.h>\n"
