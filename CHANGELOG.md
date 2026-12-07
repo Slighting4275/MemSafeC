@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.0.0] - 2026-12-06: Production Release
+
+### Added
+- **Explicit Lifetime Return Verification (`SC0404`):** `typeck.c` now statically rejects returning a pointer whose explicit lifetime parameter (`'b`) or non-`'static` region does not satisfy the function's declared return lifetime (`'a` or `'static`), covered by `tests/fail/18_lifetime_mismatch_return.sc`.
+- **Release Milestone:** Complete pure Fil-C C23 compiler covering ISO C23 + Safe C23 ownership/Polonius NLL/VRP/concurrency checks, dual backends (Backend A optimizing C23 + Backend B from-scratch x86-64/AArch64 cross-compiler with ELF64/PE32+/Mach-O 64 linkers, linear-scan register allocation, `.rodata` + Linux `sc_write_stdout`, and IEEE-754 double FP), 4-tier verification matrix, benchmarks (`1.01x` vs plain C `-O3`), and 2,000-input Fil-C fuzzing with zero panics.
+
 ## [0.9.0] - 2026-12-06: Native IEEE-754 Double-Precision Floating-Point (SSE2 & AArch64 FP)
 
 ### Added

@@ -807,7 +807,22 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
             break;
         case SC_STMT_RETURN:
             if (s->ret.expr != nullptr) {
-                (void)sc_check_expr(tc, s->ret.expr);
+                ScType *rty = sc_check_expr(tc, s->ret.expr);
+                if (!tc->in_unsafe && tc->current_ret_type != nullptr &&
+                    tc->current_ret_type->kind == SC_TY_PTR && rty->kind == SC_TY_PTR) {
+                    ScSymId want_lt = tc->current_ret_type->ptr.lifetime;
+                    bool want_static = tc->current_ret_type->ptr.is_static_lt;
+                    ScSymId got_lt = rty->ptr.lifetime;
+                    bool got_static = rty->ptr.is_static_lt;
+                    if (want_static && !got_static) {
+                        sc_diag_error(tc->ctx->diag, "SC0404", s->ret.expr->span,
+                                      "returned pointer does not satisfy required 'static lifetime");
+                    } else if (want_lt != SC_SYM_NONE && !got_static &&
+                               got_lt != SC_SYM_NONE && got_lt != want_lt) {
+                        sc_diag_error(tc->ctx->diag, "SC0404", s->ret.expr->span,
+                                      "returned pointer lifetime does not match function return lifetime");
+                    }
+                }
             }
             break;
         case SC_STMT_LABEL:
