@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed).
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 to M4c complete (v0.1.0 to v0.4.0); M5 hardening in progress (current release v4.7.0).
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -47,6 +47,7 @@
 - **Backend A (Optimizing C23 Emitter)** is primary through M1–M3 and remains permanent for `--verify-filc` differential verification, portability, and external `.o`/`.a` archive linking.
   - Emits `restrict` on exclusive mutable borrows (never on interior-mutable types; see Q7), `__attribute__((nonnull))` / `T p[static 1]` on non-null parameters, and `__builtin_assume(cond)` strictly for proven side-effect-free MIR facts.
 - **Backend B (Native From-Scratch Backend & Built-in Cross-Linkers)** replaces LLVM IR emission in M4 (see Q16–Q22).
+- **Direct LLVM IR `.ll` emitter: SUPERSEDED / DROPPED (M5 decision).** The originally planned direct `.ll` emitter will not be built. The zero-LLVM native Backend B covers zero-dependency cross-compilation, and Backend A (`--emit-c23` into Clang/GCC `-O3`) already delivers peak LLVM optimization. A third backend would add maintenance cost with no unique capability.
 
 ### Q5 — Hierarchical Ownership & Deterministic Drop Glue
 1. **Value Destructors vs. Opaque Handle Destructors:**
@@ -130,14 +131,14 @@
 - OS primitives (`sync.h`, `arena.h`) in `stdlib/` are isolated behind thin `_WIN32` / `__APPLE__` / `__linux__` shims.
 
 ### Q17 — Target-Driven Struct Layout Engine (`src/sema/layout.c`)
-- Computes exact target-specific `size`, `align`, field byte offsets, and `has_padding` for every type and struct (supporting `alignas(N)` and `[[sc::packed]]`; C bitfields deferred).
+- Computes exact target-specific `size`, `align`, field byte offsets, and `has_padding` for every type and struct (supporting `alignas(N)` and `[[sc::packed]]`; C bitfields deferred to **M5b**).
 - `has_padding` checks **interior alignment gaps**, **trailing tail padding**, AND **recursive field padding**, making `sc_bit_cast` soundness airtight across all 5 targets.
 
 ### Q18 — M4a/M4b SSA LIR, Direct Encoders & Calling-Convention Staging
 - **M4a (`src/backend/lir.c`, `opt.c`, `regalloc.c`):** Lower MIR to compact QBE-style SSA-CFG LIR with SCCP, DCE, copy elimination, stack-slot registerization, and loop-aware linear-scan register allocation with hinting (retaining MIR `noalias`/`nonnull` facts).
 - **M4b (`enc_x86_64.c`, `enc_aarch64.c`):** Emit raw machine-code bytes and internal relocations directly into section buffers (zero external assembler).
   - **M4b.1:** Scalars, pointers, and slices—explicitly following **Win64 hidden-pointer (`sret`) lowering** for 16-byte `{ptr, len}` slices on `x86_64-windows-msvc` (any struct >8 bytes in Win64 C ABI uses hidden pointer), and 2-register pairs on SysV AMD64 / AAPCS64.
-  - **M4b.2:** Full C ABI struct-by-value classification (SysV eightbyte `INTEGER`/`SSE` splitting, Win64 >8B hidden pointer, AAPCS64 HFA/16B register pairs) verified differentially against host `clang`/`gcc`.
+  - **M4b.2:** Full C ABI struct-by-value classification (SysV eightbyte `INTEGER`/`SSE` splitting, Win64 >8B hidden pointer, AAPCS64 HFA/16B register pairs) verified differentially against host `clang`/`gcc`. **Status:** partial. v3.3.0 implemented by-value structs of 16 bytes or less only; full classification is rescheduled as **M5a**.
 
 ### Q19 — M4c Whole-Program Direct Cross-Linking
 - `link_elf.c`, `link_pe.c`, and `link_macho.c` compile one or more Safe C23 translation units directly into runnable executables with built-in OS dynamic import tables (no `.o`/`.a` object reader needed in M4c; arbitrary static C archive linking uses Backend A `--emit-c23`).
@@ -161,16 +162,67 @@
 
 ---
 
-## 4. Execution Roadmap (M0 → M4c)
+## 4. Execution Roadmap (M0 to M5)
 
-- **M0 (Bootstrap — DONE):** Fil-C smoke/OOB verification, `Makefile`, `src/common/`, `include/safec23.h`, CLI skeleton.
-- **M1 (Core Vertical Slice — DONE):** Lexer, standalone C23 PP, parser, typeck, MIR lowering, `moveck`, Polonius `borrowck`, `flowck`, checked arrays & `T[_Slice]` bounds, C23 emitter (`restrict`, drop glue, bounds traps), pass/fail/Fil-C tests.
-- **M1.5 (TargetInfo & Layout Retrofit — IN PROGRESS):** `src/common/target.h/.c`, `--target=<triple>`, distinct `long`/`long long` prims, `src/sema/layout.h/.c` (interior + tail + recursive `has_padding`), target-aware `sc_bit_cast` tests.
+### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
+
+| Milestone | Status | Release |
+|---|---|---|
+| M0 Bootstrap | DONE | v0.1.0 |
+| M1 Core Vertical Slice | DONE | v0.1.0 |
+| M1.5 TargetInfo & Layout Retrofit | DONE | v0.1.5 |
+| M2 Full Safe Data & Regions | DONE | v0.2.0 |
+| M3 VRP, Concurrency, Full C23 & Tooling | DONE | v0.3.0 |
+| M4a SSA LIR & Optimizer | DONE | v0.4.0 |
+| M4b Direct Encoders & ABIs | DONE except M4b.2 (moved to M5a) | v0.4.0 |
+| M4c Three Concrete Cross-Linkers | DONE | v0.4.0 |
+
+- **M0 (Bootstrap):** Fil-C smoke/OOB verification, `Makefile`, `src/common/`, `include/safec23.h`, CLI skeleton.
+- **M1 (Core Vertical Slice):** Lexer, standalone C23 PP, parser, typeck, MIR lowering, `moveck`, Polonius `borrowck`, `flowck`, checked arrays & `T[_Slice]` bounds, C23 emitter (`restrict`, drop glue, bounds traps), pass/fail/Fil-C tests.
+- **M1.5 (TargetInfo & Layout Retrofit):** `src/common/target.h/.c`, `--target=<triple>`, distinct `long`/`long long` prims, `src/sema/layout.h/.c` (interior + tail + recursive `has_padding`), target-aware `sc_bit_cast` tests.
 - **M2 (Full Safe Data & Regions):** Explicit lifetimes `'a` / `struct S<'a>`, lexical `arena A` + handles + `Cell` (with no-`restrict` tainting), tagged unions (`tagged_by`/`when`), `counted_by`/`sized_by`, `defer`, `[[sc::drop]]`/`[[sc::drop_ptr]]`, `stdlib/` (`slice.h`, `vec.h`, `str.h`, `arena.h` with OS shims).
 - **M3 (VRP, Concurrency, Full C23 & Tooling):** Interval/symbolic VRP bounds-check eliminator, `threadck` (`Send`/`Sync`, `guarded_by`, `requires_lock`, `sync.h`), remaining C23 features (`typeof`, `auto`, `constexpr`, `_BitInt`, `#embed`, `<stdckdint.h>`), `sc-bindgen`, `make fuzz`, benchmarks.
 - **M4a (SSA LIR & Optimizer):** `src/backend/lir.c`, `opt.c`, `regalloc.c`.
 - **M4b (Direct Encoders & ABIs):** `enc_x86_64.c`, `enc_aarch64.c` (M4b.1 scalars/pointers/slices + Win64 `sret` + `__chkstk`; M4b.2 full struct-by-value ABI classification).
 - **M4c (Three Concrete Cross-Linkers):** `link_elf.c` (dynamic `libc.so.6` + `--static-syscall`), `link_pe.c` (`.idata` + `.pdata`/`.xdata` + `mainCRTStartup`), `link_macho.c` (`LC_DYLD_CHAINED_FIXUPS` + SHA-256 `LC_CODE_SIGNATURE`), verified via the 4-tier matrix.
+
+### 4.2 Post-Roadmap Additions (v0.5.0 to v4.7.0, unplanned)
+
+These releases were not in the M0 to M4c roadmap. They extend native Backend B toward parity with Backend A and add zero-libc built-ins. None of them has had a formal soundness review yet; **M5c** audits them.
+
+- **Native code generation & optimizer:** full native slices/structs/`switch` (v0.5.0); loop-aware linear-scan register allocation on x86-64 (`rbx`, `r12..r15`) and AArch64 (`x19..x26`), peepholes and copy propagation (v0.6.0, v0.7.0); multi-TU whole-program compilation (v0.6.0); constant-branch folding and CFG unreachable-block pruning (v1.6.0, v2.4.0); shift-scaled indexing (v2.5.0); expanded unary/div/bit constant folding and identity peepholes (v4.5.0).
+- **Native language coverage:** IEEE-754 `double` on SSE2 and ARMv8-A FP (v0.9.0); short-circuit `&&`/`||`, LIFO `defer`, `enum` and `constexpr` globals (v1.2.0); compound assignment, `~`, structured `goto` (v1.4.0); `sizeof` and `mmap`-backed `arena A` (v1.5.0); unsigned arithmetic, zero-extending loads, `_Take` (v1.7.0); `--trap-overflow` (v1.8.0); `do`/`while` and `?:` (v1.9.0); first-class `T[_Slice]` parameters, returns and re-assignment (v2.0.0 to v2.2.0); struct copy (v2.2.0); tagged-union overlay layout and `{}` zero-init (v2.3.0); stack-passed arguments beyond register limits (v2.7.0); `<stdckdint.h>` (v2.8.0); safe function pointers and indirect calls (v3.0.0); by-value structs of 16 bytes or less (v3.3.0); `main(argc, argv)` CRT (v3.6.0); W^X `.data` globals on ELF, PE32+ and Mach-O (v4.0.0, v4.1.0); `static` locals and `const` array propagation (v4.2.0).
+- **Cross-target linking:** `.rodata` string literals in ELF, PE32+ `.rdata` and Mach-O `__cstring` (v0.8.0, v1.1.0).
+- **Zero-libc built-ins (syscalls):** `sc_write_stdout`/`sc_write_stderr`/`sc_read_stdin` (v0.8.0, v1.6.0); `sc_alloc_pages`/`sc_free_pages` (v1.3.0); `sc_exit` (v2.4.0); `sc_clock_ns` (v2.6.0); `sc_open_read`/`sc_open_write`/`sc_read_fd`/`sc_write_fd`/`sc_close_fd` (v3.4.0); `sc_getpid`/`sc_getrandom`/`sc_sleep_ms` (v3.9.0); `sc_rename`/`sc_unlink` (v4.6.0).
+- **Zero-libc built-ins (compute & formatting):** `sc_strlen`/`sc_print` (v2.9.0); `sc_print_i64`/`sc_print_u64` (v3.1.0); `sc_memcpy`/`sc_memset`/`sc_memcmp` (v3.2.0); `sc_clz64`/`sc_ctz64`/`sc_popcount64`/`sc_bswap64` (v3.5.0); `sc_sqrt`/`sc_fabs` (v3.7.0); `sc_str_eq`/`sc_parse_i64` (v3.8.0); `sc_print_hex64`/`sc_print_f64` (v4.3.0); `sc_rotl64`/`sc_rotr64`/`sc_fnv1a64` (v4.4.0); `sc_min_i64`/`sc_max_i64`/`sc_clamp_i64`/`sc_abs_i64` (v4.7.0).
+- **Note on version numbers:** v1.0.0 was labeled "Production Release" before M4b.2, bitfields, or any audit of the built-ins above. M5 treats the codebase as pre-hardening regardless of the version number.
+
+### 4.3 M5: Hardening, ABI Completion & Drift Audit (CURRENT)
+
+**Decision:** the direct LLVM IR `.ll` emitter is **Superseded / Dropped** (see Q4). M5 contains no third backend.
+
+**Built-in freeze:** no new `sc_*` built-ins or intrinsics may be added until the M5d gate passes.
+
+- **M5a: Full Struct-by-Value ABI (completes M4b.2).**
+  - Remove the 16-byte limit on native by-value struct parameters and return values.
+  - **SysV AMD64:** eightbyte classification into `INTEGER` / `SSE` (including mixed structs split across GPR and XMM), `MEMORY` class passed on the stack, and `sret` hidden pointer (returned in `rax`) for `MEMORY` returns.
+  - **Win64:** structs of exactly 1, 2, 4 or 8 bytes in a register; all other sizes passed by hidden pointer to a caller-owned copy, and returned via `sret` (returned in `rax`).
+  - **AAPCS64 / Apple AAPCS64:** Homogeneous Floating-point Aggregates (HFA, up to 4 `float`/`double` members) in `v0..v7`; composites of 16 bytes or less in GPR pairs; larger composites passed indirectly by pointer to a caller copy, returned via `x8` indirect result register.
+  - **Verification:** differential call tests in both directions (Safe C23 native caller with host Clang/GCC callee, and the reverse) on `x86_64-linux-gnu`, `aarch64-linux-gnu` under `qemu-aarch64`, and `x86_64-windows-msvc` under `wine`, covering sizes 1 to 64 bytes, odd sizes, all-float, all-double, mixed and nested structs, plus `--verify-filc`.
+- **M5b: C23 Bitfields.**
+  - **Layout (`src/sema/layout.c`):** target-accurate bitfield allocation per `TargetInfo`: SysV and AAPCS64 storage-unit packing (bitfields may share units across declared types; zero-width bitfields force alignment), and Win64/MSVC rules (a new storage unit when the declared type changes; zero-width bitfields only matter after a non-zero bitfield). `has_padding` accounts for unused bits.
+  - **Lowering (MIR, LIR, native encoders, `--emit-c23`):** read via load + shift + mask, with sign-extension for signed bitfields; write via read-modify-write with masking. `_BitInt` and `bool` bitfields supported per C23.
+  - **Safe-mode rules:** taking the address of a bitfield is rejected; `sc_bit_cast` is forbidden on any struct that (transitively) contains a bitfield; borrows of a bitfield member borrow the whole containing storage unit.
+  - **Verification:** layout (`offsetof` of neighbours, `sizeof`, bit patterns via `--emit-c23` round trips) compared against host Clang/GCC for each target triple, plus native read/write tests on x86-64, `qemu-aarch64`, `wine`, and `--verify-filc`.
+- **M5c: v0.5.0 to v4.7.0 Drift & Soundness Audit.**
+  - Review every addition listed in 4.2. For each one, record a verdict in this spec: **Keep** (documented, with its safety argument), **Gate** (moved behind `__unsafe`), or **Remove**.
+  - Every Keep item must pass Polonius `borrowck`, VRP bounds reasoning and `--verify-filc` with no soundness holes, and must have at least one negative test that proves misuse is rejected.
+  - Priority review targets: raw-pointer and fd built-ins (`sc_memcpy`/`sc_memset`/`sc_memcmp`, `sc_read_fd`/`sc_write_fd`, `sc_strlen`, `sc_str_eq`), page allocation (`sc_alloc_pages`/`sc_free_pages` use-after-free and double-free), `sc_exit` and `defer`/drop interaction, mutable globals and `static` locals versus `threadck`, safe function pointers versus lifetimes, and `--trap-overflow` semantics in every backend.
+- **M5d: Real-World Stress Gate.**
+  - M5a, M5b and M5c pass 100% when built and tested under `filcc`.
+  - `make fuzz` runs clean with zero Fil-C panics.
+  - A multi-file real-world Safe C23 benchmark and test suite compiles and produces identical results on native Linux x86-64, `qemu-aarch64`, `wine` (PE32+), Mach-O `LC_CODE_SIGNATURE` verification, and `--verify-filc`.
+  - Only after this gate passes may the built-in freeze be lifted.
 
 ---
 
