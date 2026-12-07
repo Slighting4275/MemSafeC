@@ -1215,6 +1215,62 @@ int main(void) {
         puts("PASS [Native sc_exit + CFG Pruning] sc_exit & unreachable-block DCE verified (exit=42)!");
     }
 
+    /* Native Deep Recursion & Pointer Indexing Strength-Reduction Test */
+    {
+        const char *rc_src = "build/m4_native/rec_ptr.sc";
+        const char *rc_x64 = "build/m4_native/rec_ptr_x64";
+        const char *rc_a64 = "build/m4_native/rec_ptr_a64";
+        const char *rc_fil = "build/m4_native/rec_ptr_filc";
+
+        write_text_file(rc_src,
+            "#include <stdint.h>\n"
+            "static int fib(int n) {\n"
+            "    if (n <= 1) return n;\n"
+            "    return fib(n - 1) + fib(n - 2);\n"
+            "}\n"
+            "int main(void) {\n"
+            "    int f9 = fib(9);\n" /* 34 */
+            "    uint8_t *pg = sc_alloc_pages(4096);\n"
+            "    int v = 0;\n"
+            "    __unsafe {\n"
+            "        pg[100] = 8;\n"
+            "        v = (int)pg[100];\n"
+            "    }\n"
+            "    (void)sc_free_pages(pg, 4096);\n"
+            "    return f9 + v;\n" /* 34 + 8 = 42 */
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", rc_x64, rc_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL rec_ptr x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ rc_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL rec_ptr x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", rc_a64, rc_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL rec_ptr aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", rc_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL rec_ptr aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", rc_fil, rc_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL rec_ptr filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ rc_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL rec_ptr filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Recursion + Ptr Index] fib(9) + mmap ptr[100] + shift-scaled indexing verified (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

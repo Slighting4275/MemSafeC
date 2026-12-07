@@ -2,6 +2,13 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.5.0] - 2026-12-06: Shift-Scaled Indexing, Unsigned Bounds Traps, Pointer Indexing & Deep Recursion
+
+### Added
+- **Strength-Reduced Power-of-Two Indexing & Unsigned Bounds Traps (`src/backend/lir.c`):** Replaced `imul` with `LIR_SHL` (and direct offset for `elem_sz == 1`) in `lir_scale_index`, upgraded native slice/array bounds checks to unsigned `LIR_UCMP_LT`, and added native `T *` pointer indexing (`ptr[i]`).
+- **Expanded Constant Folding (`src/backend/opt.c`):** Added constant folding for `LIR_SHL`, `LIR_SHR`, and unsigned `LIR_UCMP_*`.
+- **Cross-Architecture Recursion & Pointer-Index Verification (`tests/run_m4_tests.c`):** Verified recursive `fib(9)` (exercising callee-saved register save/restore across deep frames) plus `sc_alloc_pages` pointer indexing across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.4.0] - 2026-12-06: Native `sc_exit` Syscall & Unreachable Basic-Block Pruning
 
 ### Added

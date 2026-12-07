@@ -82,12 +82,18 @@ static void sc_opt_func(ScLirFunc *fn) {
                     case LIR_AND:    r = va & vb; break;
                     case LIR_OR:     r = va | vb; break;
                     case LIR_XOR:    r = va ^ vb; break;
+                    case LIR_SHL:    r = (vb >= 0 && vb < 64) ? (int64_t)((uint64_t)va << (uint64_t)vb) : 0; break;
+                    case LIR_SHR:    r = (vb >= 0 && vb < 64) ? (int64_t)((uint64_t)va >> (uint64_t)vb) : 0; break;
                     case LIR_CMP_EQ: r = (va == vb) ? 1 : 0; break;
                     case LIR_CMP_NE: r = (va != vb) ? 1 : 0; break;
                     case LIR_CMP_LT: r = (va < vb) ? 1 : 0; break;
                     case LIR_CMP_LE: r = (va <= vb) ? 1 : 0; break;
                     case LIR_CMP_GT: r = (va > vb) ? 1 : 0; break;
                     case LIR_CMP_GE: r = (va >= vb) ? 1 : 0; break;
+                    case LIR_UCMP_LT: r = ((uint64_t)va < (uint64_t)vb) ? 1 : 0; break;
+                    case LIR_UCMP_LE: r = ((uint64_t)va <= (uint64_t)vb) ? 1 : 0; break;
+                    case LIR_UCMP_GT: r = ((uint64_t)va > (uint64_t)vb) ? 1 : 0; break;
+                    case LIR_UCMP_GE: r = ((uint64_t)va >= (uint64_t)vb) ? 1 : 0; break;
                     default:         folded = false; break;
                 }
                 if (folded) {
