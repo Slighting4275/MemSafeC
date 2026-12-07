@@ -1593,6 +1593,61 @@ int main(void) {
         puts("PASS [Native sc_print_i64 + sc_print_u64] 0/-42/INT64_MIN/UINT64_MAX verified on x86_64 + aarch64 + filcc!");
     }
 
+    /* Native sc_memcpy, sc_memset & sc_memcmp (v3.2.0) Test */
+    {
+        const char *mm_src = "build/m4_native/memops_native.sc";
+        const char *mm_x64 = "build/m4_native/memops_x64";
+        const char *mm_a64 = "build/m4_native/memops_a64";
+        const char *mm_fil = "build/m4_native/memops_filc";
+
+        write_text_file(mm_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    uint8_t a[16] = {};\n"
+            "    uint8_t b[16] = {};\n"
+            "    sc_memset(&a[0], 7, 16);\n"
+            "    sc_memcpy(&b[0], &a[0], 16);\n"
+            "    int32_t eq = sc_memcmp(&a[0], &b[0], 16);\n"
+            "    b[15] = 9;\n"
+            "    int32_t lt = sc_memcmp(&a[0], &b[0], 16);\n"
+            "    int32_t gt = sc_memcmp(&b[0], &a[0], 16);\n"
+            "    if (eq == 0 && lt < 0 && gt > 0 && b[0] == 7 && b[15] == 9) {\n"
+            "        return 42;\n"
+            "    }\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", mm_x64, mm_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL memops x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ mm_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL memops x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", mm_a64, mm_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL memops aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", mm_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL memops aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", mm_fil, mm_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL memops filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ mm_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL memops filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native sc_memcpy/memset/memcmp] zero-libc memory intrinsics verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

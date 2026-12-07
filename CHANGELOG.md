@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.2.0] - 2026-12-06: Built-in `sc_memcpy`, `sc_memset` & `sc_memcmp` Memory Intrinsics
+
+### Added
+- **Built-in `sc_memcpy`, `sc_memset`, `sc_memcmp` (`include/safec23.h`, `typeck.c`, `lir.c`):** Added zero-libc byte-memory intrinsics lowered inline as unsigned-counted LIR loops in Native Backend B and backed by ISO C23 `memcpy`/`memset`/`memcmp` (with `n == 0` guards) in Backend A / Fil-C, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.1.0] - 2026-12-06: Built-in `sc_print_i64` & `sc_print_u64` Decimal Printing Intrinsics
 
 ### Added

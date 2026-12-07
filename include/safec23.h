@@ -71,6 +71,18 @@ static inline int64_t sc_print_u64(uint64_t v) {
     return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
 }
 
+static inline void sc_memcpy(uint8_t *dst, const uint8_t *src, size_t n) {
+    if (n > 0) memcpy(dst, src, n);
+}
+
+static inline void sc_memset(uint8_t *dst, uint8_t val, size_t n) {
+    if (n > 0) memset(dst, (int)val, n);
+}
+
+static inline int32_t sc_memcmp(const uint8_t *a, const uint8_t *b, size_t n) {
+    return n > 0 ? (int32_t)memcmp(a, b, n) : 0;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

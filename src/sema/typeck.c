@@ -1215,6 +1215,37 @@ bool sc_typecheck(ScArena *arena,
         fpu->func.params = sc_arena_alloc_array(arena, ScType *, 1);
         fpu->func.params[0] = out_ctx->ty_u64;
         sc_push_sym(&tc, sc_intern(intern, "sc_print_u64"), fpu, true);
+
+        ScType *cu8_ptr = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_U8, true), false, false);
+        ScType *fmcpy = sc_arena_alloc(arena, ScType);
+        fmcpy->kind = SC_TY_FUNC;
+        fmcpy->func.ret = out_ctx->ty_void;
+        fmcpy->func.param_count = 3;
+        fmcpy->func.params = sc_arena_alloc_array(arena, ScType *, 3);
+        fmcpy->func.params[0] = u8_ptr;
+        fmcpy->func.params[1] = cu8_ptr;
+        fmcpy->func.params[2] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_memcpy"), fmcpy, true);
+
+        ScType *fmset = sc_arena_alloc(arena, ScType);
+        fmset->kind = SC_TY_FUNC;
+        fmset->func.ret = out_ctx->ty_void;
+        fmset->func.param_count = 3;
+        fmset->func.params = sc_arena_alloc_array(arena, ScType *, 3);
+        fmset->func.params[0] = u8_ptr;
+        fmset->func.params[1] = sc_make_prim(arena, SC_PRIM_U8, false);
+        fmset->func.params[2] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_memset"), fmset, true);
+
+        ScType *fmcmp = sc_arena_alloc(arena, ScType);
+        fmcmp->kind = SC_TY_FUNC;
+        fmcmp->func.ret = out_ctx->ty_i32;
+        fmcmp->func.param_count = 3;
+        fmcmp->func.params = sc_arena_alloc_array(arena, ScType *, 3);
+        fmcmp->func.params[0] = cu8_ptr;
+        fmcmp->func.params[1] = cu8_ptr;
+        fmcmp->func.params[2] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_memcmp"), fmcmp, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];
