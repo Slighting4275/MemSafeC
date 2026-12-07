@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M8d complete. Current release v8.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M8d complete. M9 approved. Current release v8.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -164,7 +164,7 @@
 
 ---
 
-## 4. Execution Roadmap (M0 to M8)
+## 4. Execution Roadmap (M0 to M9)
 
 ### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
 
@@ -413,6 +413,31 @@ The extended Fil-C randomized suite used seed `0` and ran 10,020 mutations plus 
 | `x86_64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 | `aarch64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 | `x86_64-windows-msvc` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+
+### 4.7 M9 — Native SIMD Auto-Vectorization (x86-64 SSE2/AVX2 & AArch64 NEON)
+
+The freeze on new `sc_*` built-ins and intrinsics remains active throughout M9a–M9d.
+
+#### M9a — Vectorizable-Loop Legality & LIR Lowering
+
+- Identify innermost counted loops with unit-stride slice accesses. Use M6a VRP to prove every access in the loop is in bounds, and require supported element operations and reductions with no aliasing or side-effect hazards.
+- Lower each qualifying loop into a vectorized main loop over complete vectors and a scalar epilogue for the remaining elements. Preserve the original arithmetic semantics and zero-trip behavior. Keep loops with unproven bounds, unresolved aliasing or side-effect hazards, unsupported operations, or operations that may trap under `--trap-overflow` on the scalar path with their required checks.
+
+#### M9b — x86-64 & AArch64 SIMD Codegen
+
+- Emit SSE2 as the x86-64 baseline, with AVX2 optional when the target supports it. Emit 128-bit NEON on both `aarch64-linux-gnu` and `aarch64-macos`. Emit horizontal reduction epilogues and keep the vectorized inner loop free of register spills and reloads.
+- Disassemble the slice kernel's inner loop in `tests/bench/bench_suite.c` on x86-64 and both AArch64 targets. Verify SIMD instructions, zero inner-loop spills or reloads, and zero bounds-trap branches inside the vector body.
+
+#### M9c — Edge-Case & Cross-Backend Differential Verification
+
+- Add targeted regressions for slice lengths 0, 1, 3, 4, 7, 8, 15, 16, and 17 to exercise full vectors and scalar tails. Cover element-aligned bases that are unaligned for SIMD, signed and unsigned wraparound, `--trap-overflow` scalar fallback, rejection of aliasing loops for vectorization, and traps on out-of-bounds accesses whose bounds could not be proven.
+- Run the regressions across Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64, Linux AArch64 under QEMU, Win64 under Wine, and `--verify-filc`. Check matching results for defined inputs and the expected traps for failing inputs.
+
+#### M9d — M9 Gate
+
+- Pass full `make test` (M0–M9c), including 135/135 `sc_inspect` parity and Mach-O SHA-256 signature verification.
+- On repeated `make bench` runs, require median paired runtime ratios against Plain C `-O3` of at most **1.00x** for Backend A and **1.50x** for native x86-64. Verify a measurable QEMU AArch64 NEON speedup on the slice kernel against the M8d binary using the same host, QEMU settings, and workload. Check the benchmark result on every run.
+- Pass the 10,020-input Fil-C randomized suite (seed `0`) on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
 
 ---
 
