@@ -529,15 +529,26 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             }
             uint32_t r = lir_new_vreg(lc->fn);
             ScSymId cname = e->call.callee->kind == SC_EXPR_IDENT ? e->call.callee->ident : SC_SYM_NONE;
-            if (cname != SC_SYM_NONE && e->call.arg_count == 2 &&
-                strcmp(sc_intern_str(lc->intern, cname), "sc_write_stdout") == 0) {
-                lir_emit(lc, (ScLirInst){
-                    .op = LIR_SYSCALL_WRITE,
-                    .dst = r,
-                    .a = args[0],
-                    .b = args[1],
-                });
-                return r;
+            if (cname != SC_SYM_NONE) {
+                const char *cs = sc_intern_str(lc->intern, cname);
+                if (e->call.arg_count == 2 && strcmp(cs, "sc_write_stdout") == 0) {
+                    lir_emit(lc, (ScLirInst){
+                        .op = LIR_SYSCALL_WRITE, .dst = r, .a = args[0], .b = args[1],
+                    });
+                    return r;
+                }
+                if (e->call.arg_count == 1 && strcmp(cs, "sc_alloc_pages") == 0) {
+                    lir_emit(lc, (ScLirInst){
+                        .op = LIR_SYSCALL_MMAP, .dst = r, .a = args[0],
+                    });
+                    return r;
+                }
+                if (e->call.arg_count == 2 && strcmp(cs, "sc_free_pages") == 0) {
+                    lir_emit(lc, (ScLirInst){
+                        .op = LIR_SYSCALL_MUNMAP, .dst = r, .a = args[0], .b = args[1],
+                    });
+                    return r;
+                }
             }
             lir_emit(lc, (ScLirInst){
                 .op = LIR_CALL,

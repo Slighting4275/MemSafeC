@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.3.0] - 2026-12-06: Native Dynamic Page Allocation (`sc_alloc_pages` / `sc_free_pages`)
+
+### Added
+- **Built-in Page Allocator Intrinsics (`include/safec23.h`, `src/sema/typeck.c`, `src/backend/lir.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `sc_alloc_pages(size_t len)` and `sc_free_pages(uint8_t *ptr, size_t len)`, backed by `calloc`/`free` in Backend A / Fil-C and lowered directly to Linux anonymous `SYS_mmap` (#9 on x86-64, #222 on AArch64) and `SYS_munmap` (#11 on x86-64, #215 on AArch64) in Native Backend B.
+- **Cross-Architecture Verification (`tests/run_m4_tests.c`):** Verified 8 KB dynamic page allocation, read/write, and unmap across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [1.2.0] - 2026-12-06: Native Short-Circuit `&&`/`||`, LIFO `defer`, `enum` & `constexpr` Globals
 
 ### Added

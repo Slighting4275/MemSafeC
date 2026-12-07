@@ -22,6 +22,16 @@ static inline int64_t sc_write_stdout(const char *buf, size_t len) {
     return (int64_t)fwrite(buf, 1, len, stdout);
 }
 
+static inline uint8_t *sc_alloc_pages(size_t len) {
+    return (uint8_t *)calloc(1, len > 0 ? len : 1);
+}
+
+static inline int64_t sc_free_pages(uint8_t *ptr, size_t len) {
+    (void)len;
+    free(ptr);
+    return 0;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

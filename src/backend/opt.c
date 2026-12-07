@@ -176,6 +176,8 @@ static void sc_opt_func(ScLirFunc *fn) {
             if (ins->is_dead) continue;
             bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_CALL ||
                                     ins->op == LIR_SYSCALL_WRITE ||
+                                    ins->op == LIR_SYSCALL_MMAP ||
+                                    ins->op == LIR_SYSCALL_MUNMAP ||
                                     ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA);
             if (!has_side_effect && ins->dst < n && uses[ins->dst] == 0) {
                 ins->is_dead = true;

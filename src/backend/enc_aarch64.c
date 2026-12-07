@@ -338,6 +338,26 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0xD4000001U); /* svc #0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 0);
                         break;
+                    case LIR_SYSCALL_MMAP:
+                        /* Linux AArch64 SYS_mmap (222): x0=0, x1=len, x2=3, x3=0x22, x4=-1, x5=0 */
+                        a64_load_vreg(out_obj, fn, 1, ins->a);
+                        a64_emit(out_obj, 0xD2800000U); /* movz x0, #0 */
+                        a64_emit(out_obj, 0xD2800062U); /* movz x2, #3 */
+                        a64_emit(out_obj, 0xD2800443U); /* movz x3, #0x22 */
+                        a64_emit(out_obj, 0x92800004U); /* movn x4, #0 (-1) */
+                        a64_emit(out_obj, 0xD2800005U); /* movz x5, #0 */
+                        a64_emit(out_obj, 0xD2800008U | (222U << 5)); /* movz x8, #222 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    case LIR_SYSCALL_MUNMAP:
+                        /* Linux AArch64 SYS_munmap (215): x0=ptr, x1=len, x8=215 */
+                        a64_load_vreg(out_obj, fn, 0, ins->a);
+                        a64_load_vreg(out_obj, fn, 1, ins->b);
+                        a64_emit(out_obj, 0xD2800008U | (215U << 5)); /* movz x8, #215 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
                     case LIR_TRAP:
                         a64_emit(out_obj, 0xD4200000U); /* brk #0 */
                         break;

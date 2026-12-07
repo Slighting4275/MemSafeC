@@ -1099,6 +1099,24 @@ bool sc_typecheck(ScArena *arena,
         ft->func.params[0] = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_CHAR, true), false, false);
         ft->func.params[1] = out_ctx->ty_usize;
         sc_push_sym(&tc, sc_intern(intern, "sc_write_stdout"), ft, true);
+
+        ScType *u8_ptr = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_U8, false), false, false);
+        ScType *fa = sc_arena_alloc(arena, ScType);
+        fa->kind = SC_TY_FUNC;
+        fa->func.ret = u8_ptr;
+        fa->func.param_count = 1;
+        fa->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        fa->func.params[0] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_alloc_pages"), fa, true);
+
+        ScType *ff = sc_arena_alloc(arena, ScType);
+        ff->kind = SC_TY_FUNC;
+        ff->func.ret = out_ctx->ty_i64;
+        ff->func.param_count = 2;
+        ff->func.params = sc_arena_alloc_array(arena, ScType *, 2);
+        ff->func.params[0] = u8_ptr;
+        ff->func.params[1] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_free_pages"), ff, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];

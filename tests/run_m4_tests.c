@@ -592,6 +592,55 @@ int main(void) {
         puts("PASS [Native Control-Flow] short-circuit &&/||, LIFO defer, enum & constexpr globals verified (exit=42)!");
     }
 
+    /* Native Dynamic Page Allocation (Linux mmap/munmap syscalls) Test */
+    {
+        const char *mm_src = "build/m4_native/mmap_native.sc";
+        const char *mm_x64 = "build/m4_native/mmap_x64";
+        const char *mm_a64 = "build/m4_native/mmap_a64";
+        const char *mm_fil = "build/m4_native/mmap_filc";
+
+        write_text_file(mm_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    uint8_t *buf = sc_alloc_pages(8192);\n"
+            "    *buf = 42;\n"
+            "    int val = (int)*buf;\n"
+            "    int64_t rc = sc_free_pages(buf, 8192);\n"
+            "    if (rc != 0) return 1;\n"
+            "    return val;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", mm_x64, mm_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL mmap x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ mm_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL mmap x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", mm_a64, mm_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL mmap aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", mm_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL mmap aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", mm_fil, mm_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL mmap filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ mm_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL mmap filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native mmap/munmap] sc_alloc_pages/sc_free_pages verified on x86_64 native + aarch64 qemu + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }
