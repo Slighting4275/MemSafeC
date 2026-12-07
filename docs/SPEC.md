@@ -339,6 +339,7 @@ Use a standalone Safe C23 tool to exercise the compiler across backends and targ
 #### M7c — Ergonomics & Defect Closure
 
 - Log every compiler, borrow-checker, diagnostic, or native-backend issue encountered while writing `tools/sc_inspect/`. Fix each issue and add a minimized regression for each root cause to `make test`.
+- The CRT also accepts `char *argv[]` as an entry parameter. Checked argument strings retain NUL provenance through read-only character-pointer copies when none of the source bindings is reassigned or address-taken. Checked byte indexing on these copies uses the same string bound as direct `argv` access.
 
 #### M7d — M7 Gate
 

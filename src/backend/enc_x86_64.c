@@ -316,25 +316,9 @@ static void x64_win_fd_table_addr(ScCodeObj *o, uint32_t *offset) {
 
 static void x64_win_open(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, uint32_t *table) {
     bool write = ins->imm != 0;
-    static const uint8_t ARGUMENTS[] = {
-        0x48, 0x83, 0xEC, 0x40,                         /* sub rsp,64 */
-        0x45, 0x31, 0xC9,                               /* xor r9d,r9d: security */
-        0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0, /* flags: FILE_ATTRIBUTE_NORMAL */
-        0x48, 0xC7, 0x44, 0x24, 0x30, 0, 0, 0, 0,    /* template: NULL */
-    };
-    x64_emit_bytes(o, ARGUMENTS, sizeof ARGUMENTS);
-    x64_load_vreg(o, fn, X64_RCX, ins->a);
-    x64_mov_imm32(o, X64_RDX, write ? 0x40000000 : INT32_MIN); /* GENERIC_WRITE / GENERIC_READ */
-    x64_mov_imm32(o, X64_R8, 7); /* FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE */
-    x64_mov_imm32(o, X64_RAX, write ? 2 : 3); /* CREATE_ALWAYS / OPEN_EXISTING */
-    x64_store_rsp_rax(o, 32);
-    x64_call_win_import(o, SC_WIN_CREATEFILE);
-    static const uint8_t INVALID[] = { 0x48, 0x83, 0xF8, 0xFF }; /* cmp rax,-1 */
-    x64_emit_bytes(o, INVALID, sizeof INVALID);
-    size_t invalid = x64_jump_short(o, 0x74);
-
-    x64_mov_rr(o, X64_RDX, X64_RAX);
+    /* Reserve with INVALID_HANDLE_VALUE before CREATE_ALWAYS can truncate a file. */
     x64_win_fd_table_addr(o, table);
+    x64_mov_imm32(o, X64_RDX, -1);
     static const uint8_t FIRST[] = { 0x31, 0xC9 }; /* xor ecx,ecx */
     x64_emit_bytes(o, FIRST, sizeof FIRST);
     size_t again = o->code_len;
@@ -348,17 +332,41 @@ static void x64_win_open(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins
     x64_emit_bytes(o, NEXT, sizeof NEXT);
     x64_patch_short(o, x64_jump_short(o, 0x72), again);
 
-    x64_mov_rr(o, X64_RCX, X64_RDX);
-    x64_call_win_import(o, SC_WIN_CLOSEHANDLE);
-    x64_mov_imm64(o, X64_RAX, UINT64_MAX);
+    x64_mov_imm32(o, X64_RAX, -1);
     size_t full = x64_jump_short(o, 0xEB);
     x64_patch_short(o, claimed, o->code_len);
+
+    static const uint8_t ARGUMENTS[] = {
+        0x48, 0x83, 0xEC, 0x40,                         /* sub rsp,64 */
+        0x89, 0x4C, 0x24, 0x38,                         /* mov [rsp+56],ecx: save slot */
+        0x45, 0x31, 0xC9,                               /* xor r9d,r9d: security */
+        0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0, /* flags: FILE_ATTRIBUTE_NORMAL */
+        0x48, 0xC7, 0x44, 0x24, 0x30, 0, 0, 0, 0,    /* template: NULL */
+    };
+    x64_emit_bytes(o, ARGUMENTS, sizeof ARGUMENTS);
+    x64_load_vreg(o, fn, X64_RCX, ins->a);
+    x64_mov_imm32(o, X64_RDX, write ? 0x40000000 : INT32_MIN); /* GENERIC_WRITE / GENERIC_READ */
+    x64_mov_imm32(o, X64_R8, 7); /* FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE */
+    x64_mov_imm32(o, X64_RAX, write ? 2 : 3); /* CREATE_ALWAYS / OPEN_EXISTING */
+    x64_store_rsp_rax(o, 32);
+    x64_call_win_import(o, SC_WIN_CREATEFILE);
+    x64_win_fd_table_addr(o, table);
+    static const uint8_t PUBLISH[] = {
+        0x8B, 0x4C, 0x24, 0x38,       /* mov ecx,[rsp+56] */
+        0x48, 0x89, 0xC2,              /* mov rdx,rax */
+        0x45, 0x31, 0xDB,              /* xor r11d,r11d */
+        0x48, 0x83, 0xF8, 0xFF,       /* cmp rax,-1 */
+        0x49, 0x0F, 0x44, 0xD3,       /* cmove rdx,r11: release the slot on failure */
+        0x49, 0x89, 0x14, 0xCA,       /* mov [r10+rcx*8],rdx */
+    };
+    x64_emit_bytes(o, PUBLISH, sizeof PUBLISH);
+    size_t invalid = x64_jump_short(o, 0x74);
     static const uint8_t DESCRIPTOR[] = { 0x8D, 0x41, 0x03 }; /* lea eax,[rcx+3] */
     x64_emit_bytes(o, DESCRIPTOR, sizeof DESCRIPTOR);
     x64_patch_short(o, invalid, o->code_len);
-    x64_patch_short(o, full, o->code_len);
     static const uint8_t RESTORE[] = { 0x48, 0x83, 0xC4, 0x40 };
     x64_emit_bytes(o, RESTORE, sizeof RESTORE);
+    x64_patch_short(o, full, o->code_len);
     x64_store_vreg(o, fn, ins->dst, X64_RAX);
 }
 
@@ -372,16 +380,25 @@ static void x64_win_fd_op(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     x64_emit_bytes(o, CHECK_FD, sizeof CHECK_FD);
     size_t bad_fd = x64_jump_short(o, 0x73); /* jae */
     x64_win_fd_table_addr(o, table);
-    static const uint8_t TAKE[] = { 0x31, 0xC9, 0x49, 0x87, 0x0C, 0xC2 }; /* xor ecx,ecx; xchg [r10+rax*8],rcx */
-    static const uint8_t LOAD[] = { 0x49, 0x8B, 0x0C, 0xC2 };             /* mov rcx,[r10+rax*8] */
-    if (close) x64_emit_bytes(o, TAKE, sizeof TAKE);
-    else x64_emit_bytes(o, LOAD, sizeof LOAD);
-    static const uint8_t TEST_HANDLE[] = { 0x48, 0x85, 0xC9 }; /* test rcx,rcx */
-    x64_emit_bytes(o, TEST_HANDLE, sizeof TEST_HANDLE);
-    size_t unused = x64_jump_short(o, 0x74);
+    static const uint8_t LOOKUP[] = {
+        0x4D, 0x8D, 0x1C, 0xC2,       /* lea r11,[r10+rax*8] */
+        0x49, 0x8B, 0x03,              /* mov rax,[r11] */
+        0x48, 0x89, 0xC1,              /* mov rcx,rax */
+        0x48, 0x8D, 0x50, 0x01,       /* lea rdx,[rax+1] */
+        0x48, 0x83, 0xFA, 0x01,       /* cmp rdx,1: zero (empty) or -1 (reserved) */
+    };
+    x64_emit_bytes(o, LOOKUP, sizeof LOOKUP);
+    size_t unused = x64_jump_short(o, 0x76); /* jbe */
 
     size_t failed;
+    size_t changed = 0;
     if (close) {
+        static const uint8_t RELEASE[] = {
+            0x31, 0xD2,                         /* xor edx,edx */
+            0xF0, 0x49, 0x0F, 0xB1, 0x13,     /* lock cmpxchg [r11],rdx */
+        };
+        x64_emit_bytes(o, RELEASE, sizeof RELEASE);
+        changed = x64_jump_short(o, 0x75); /* jne */
         x64_call_win_import(o, SC_WIN_CLOSEHANDLE);
         static const uint8_t TEST_CLOSE[] = { 0x85, 0xC0 }; /* test eax,eax */
         x64_emit_bytes(o, TEST_CLOSE, sizeof TEST_CLOSE);
@@ -413,6 +430,7 @@ static void x64_win_fd_op(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     size_t success = x64_jump_short(o, 0xEB);
     x64_patch_short(o, bad_fd, o->code_len);
     x64_patch_short(o, unused, o->code_len);
+    if (close) x64_patch_short(o, changed, o->code_len);
     x64_patch_short(o, failed, o->code_len);
     x64_mov_imm64(o, X64_RAX, UINT64_MAX);
     x64_patch_short(o, success, o->code_len);

@@ -817,7 +817,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         }
         case SC_EXPR_INDEX: {
             const ScType *bty = e->index.base->ty;
-            if (e->index.crt_string) {
+            if (e->index.cstr_bytes) {
                 fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fputs("); const char *_sc_argtext = ", em->out);

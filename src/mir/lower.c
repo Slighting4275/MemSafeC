@@ -574,6 +574,9 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             ScMirPlace base_pl = {};
             if (sc_extract_place(lc, e->index.base, &base_pl)) {
                 sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->index.base->span, .src = base_pl });
+                if (e->index.cstr_bytes && e->index.base->ty->ptr.is_nullable) {
+                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = base_pl });
+                }
             } else {
                 (void)sc_lower_expr(lc, e->index.base, nullptr, false);
             }

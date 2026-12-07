@@ -95,16 +95,15 @@ static inline FILE **sc_fd_table_slot(int32_t fd) {
 }
 
 static inline int32_t sc_open_mode(const char *path, const char *mode) {
-    FILE *f = fopen(path, mode);
-    if (f == nullptr) return -1;
     for (int32_t fd = 3; fd < 35; ++fd) {
         FILE **slot = sc_fd_table_slot(fd);
         if (slot != nullptr && *slot == nullptr) {
+            FILE *f = fopen(path, mode);
+            if (f == nullptr) return -1;
             *slot = f;
             return fd;
         }
     }
-    fclose(f);
     return -1;
 }
 
@@ -114,14 +113,17 @@ static inline int32_t sc_open_write(const char *path) { return sc_open_mode(path
 static inline int64_t sc_read_fd(int32_t fd, uint8_t *buf, size_t len) {
     FILE **slot = sc_fd_table_slot(fd);
     if (slot == nullptr || *slot == nullptr) return -1;
-    return (int64_t)fread(buf, 1, len, *slot);
+    clearerr(*slot);
+    size_t n = fread(buf, 1, len, *slot);
+    return n == 0 && ferror(*slot) ? -1 : (int64_t)n;
 }
 
 static inline int64_t sc_write_fd(int32_t fd, const uint8_t *buf, size_t len) {
     FILE **slot = sc_fd_table_slot(fd);
     if (slot == nullptr || *slot == nullptr) return -1;
+    clearerr(*slot);
     size_t n = fwrite(buf, 1, len, *slot);
-    fflush(*slot);
+    if (fflush(*slot) != 0 || (n == 0 && ferror(*slot))) return -1;
     return (int64_t)n;
 }
 

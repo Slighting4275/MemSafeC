@@ -57,22 +57,28 @@ static bool inspect_headers(const struct FileHeaders *file, struct InspectReport
     return inspect_macho64(prefix, file->size, report);
 }
 
-int main(int argc, char **argv) {
-    if (argc < 2 || argc > 3 || sc_strlen(argv[1]) == 0) {
+int main(int argc, char *argv[]) {
+    if (argc < 2 || argc > 3) {
+        sc_write_stderr("usage: sc_inspect FILE [FNV1A64]\n", 33);
+        return 2;
+    }
+    const char *path = argv[1];
+    if (sc_strlen(path) == 0) {
         sc_write_stderr("usage: sc_inspect FILE [FNV1A64]\n", 33);
         return 2;
     }
     uint64_t expected = 0;
     if (argc == 3) {
+        const char *checksum = argv[2];
         size_t first = 0;
-        size_t length = sc_strlen(argv[2]);
-        if (length == 18 && argv[2][0] == '0' && (argv[2][1] == 'x' || argv[2][1] == 'X')) first = 2;
+        size_t length = sc_strlen(checksum);
+        if (length == 18 && checksum[0] == '0' && (checksum[1] == 'x' || checksum[1] == 'X')) first = 2;
         if (length != first + 16) {
             sc_write_stderr("invalid FNV-1a checksum\n", 24);
             return 2;
         }
         for (size_t i = first; i < length; ++i) {
-            int digit = hex_digit(argv[2][i]);
+            int digit = hex_digit(checksum[i]);
             if (digit < 0) {
                 sc_write_stderr("invalid FNV-1a checksum\n", 24);
                 return 2;
@@ -81,7 +87,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    int fd = sc_open_read(argv[1]);
+    int fd = sc_open_read(path);
     if (fd < 0) {
         sc_write_stderr("cannot open input file\n", 23);
         return 3;

@@ -5,13 +5,25 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct ScCstrProof {
+    uint32_t decl_id;
+    bool from_crt;
+    const struct ScCstrProof *source;
+} ScCstrProof;
+
+typedef struct ScCstrUse {
+    const ScCstrProof *proof;
+    ScSpan span;
+    struct ScCstrUse *next;
+} ScCstrUse;
+
 typedef struct ScSymEntry {
     ScSymId name;
     ScType *type;
     bool is_const;
     uint32_t scope_depth;
     uint32_t decl_id;  /* M5c: unique per declaration, indexes ScTypeChecker.decl_mutated */
-    bool proven_cstr;  /* Local initialized from a literal or checked CRT argument. */
+    const ScCstrProof *cstr_proof;
     bool is_array_param;
     ScVrpBinding *vrp_binding;
 } ScSymEntry;
@@ -52,11 +64,9 @@ typedef struct ScTypeChecker {
     uint32_t next_decl_id;
     bool *decl_mutated;
     size_t decl_cap;
-    uint32_t *pend_decl;
-    ScSpan *pend_span;
-    size_t pend_count;
-    size_t pend_cap;
+    ScCstrUse *cstr_uses;
     bool checking_callee;
+    ScSymId initializing_name;
     ScExpr *crt_argc;
     uint32_t crt_argc_decl, crt_argv_decl;
     const ScExpr *crt_argv_subscript_base;
@@ -496,9 +506,41 @@ static bool sc_is_lvalue(const ScExpr *e) {
         if (e->member.is_arrow) return true;
         e = e->member.base;
     }
-    return e->kind == SC_EXPR_IDENT || (e->kind == SC_EXPR_INDEX && e->index.crt_argc == nullptr && !e->index.crt_string) ||
+    return e->kind == SC_EXPR_IDENT || (e->kind == SC_EXPR_INDEX && e->index.crt_argc == nullptr && !e->index.cstr_bytes) ||
            (e->kind == SC_EXPR_INIT_LIST && e->init_list.type != nullptr) ||
            (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR);
+}
+
+static bool sc_is_char_pointer(const ScType *ty) {
+    return ty != nullptr && ty->kind == SC_TY_PTR && !ty->ptr.is_owned &&
+           ty->ptr.inner->kind == SC_TY_PRIM && ty->ptr.inner->prim == SC_PRIM_CHAR;
+}
+
+static bool sc_is_crt_main(const ScTypeChecker *tc, const ScDecl *decl) {
+    const ScType *result = decl->func.resolved_ret_type;
+    return tc->ctx->target->os != SC_OS_MACOS && !decl->func.is_static && !decl->func.is_variadic &&
+           decl->func.param_count == 2 && result != nullptr && result->kind == SC_TY_PRIM && result->prim == SC_PRIM_I32 &&
+           strcmp(sc_intern_str(tc->ctx->intern, decl->name), "main") == 0;
+}
+
+static bool sc_crt_string(const ScExpr *e) {
+    return e != nullptr && e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr;
+}
+
+static const ScCstrProof *sc_local_cstr(const ScTypeChecker *tc, const ScExpr *e) {
+    if (e == nullptr || e->kind != SC_EXPR_IDENT || e->ident == tc->initializing_name) return nullptr;
+    const ScSymEntry *entry = sc_lookup_sym(tc, e->ident);
+    return entry != nullptr ? entry->cstr_proof : nullptr;
+}
+
+static bool sc_require_cstr(ScTypeChecker *tc, const ScExpr *e, bool crt_only) {
+    if (sc_crt_string(e) || (!crt_only && e->kind == SC_EXPR_STR)) return true;
+    const ScCstrProof *proof = sc_local_cstr(tc, e);
+    if (proof == nullptr || (crt_only && !proof->from_crt)) return false;
+    ScCstrUse *use = sc_arena_alloc(tc->ctx->arena, ScCstrUse);
+    *use = (ScCstrUse){ .proof = proof, .span = e->span, .next = tc->cstr_uses };
+    tc->cstr_uses = use;
+    return true;
 }
 
 /*
@@ -898,21 +940,23 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             ScType *bty = sc_check_expr(tc, e->index.base);
             tc->crt_argv_subscript_base = nullptr;
             ScType *ity = sc_check_expr(tc, e->index.index);
-            bool crt_string = !tc->in_unsafe && base->kind == SC_EXPR_INDEX && base->index.crt_argc != nullptr;
-            if (crt_index || crt_string) {
+            bool cstr_bytes = !tc->in_unsafe && sc_is_char_pointer(bty) && sc_require_cstr(tc, base, true);
+            if (crt_index || cstr_bytes) {
                 if (ity->kind != SC_TY_PRIM || !sc_type_is_integer(ity)) {
-                    sc_diag_error(tc->ctx->diag, "SC0602", e->index.index->span, "argv index must be an integer of at most 64 bits");
+                    sc_diag_error(tc->ctx->diag, "SC0602", e->index.index->span,
+                                  "checked argument or string index must be an integer of at most 64 bits");
                 }
             }
-            if (crt_string) {
-                e->index.crt_string = true;
+            if (cstr_bytes) {
+                e->index.cstr_bytes = true;
                 e->ty = bty->ptr.inner;
                 return e->ty;
             }
             if (crt_index) {
                 const ScSymEntry *count = sc_lookup_sym(tc, tc->crt_argc->ident);
-                if (count == nullptr || count->decl_id != tc->crt_argc_decl) {
-                    sc_diag_error(tc->ctx->diag, "SC0202", e->span, "checked argv access requires the unshadowed argc parameter");
+                if (tc->initializing_name == base->ident || tc->initializing_name == tc->crt_argc->ident ||
+                    count == nullptr || count->decl_id != tc->crt_argc_decl) {
+                    sc_diag_error(tc->ctx->diag, "SC0202", e->span, "checked argv access requires the original argc and argv parameters");
                 }
                 tc->crt_argv_checked = true;
                 e->index.crt_argc = tc->crt_argc;
@@ -1308,28 +1352,10 @@ static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
         int idx = r->str_args[k];
         if (idx < 0 || (size_t)idx >= call->call.arg_count) continue;
         const ScExpr *a = call->call.args[idx];
-        if (a->kind == SC_EXPR_STR || (a->kind == SC_EXPR_INDEX && a->index.crt_argc != nullptr)) continue;
-        if (a->kind == SC_EXPR_IDENT) {
-            const ScSymEntry *s = sc_lookup_sym(tc, a->ident);
-            if (s != nullptr && s->proven_cstr) {
-                if (tc->pend_count >= tc->pend_cap) {
-                    size_t nc = tc->pend_cap == 0 ? 32 : tc->pend_cap * 2;
-                    uint32_t *nd = realloc(tc->pend_decl, nc * sizeof(uint32_t));
-                    ScSpan *ns = realloc(tc->pend_span, nc * sizeof(ScSpan));
-                    if (nd == nullptr || ns == nullptr) abort();
-                    tc->pend_decl = nd;
-                    tc->pend_span = ns;
-                    tc->pend_cap = nc;
-                }
-                tc->pend_decl[tc->pend_count] = s->decl_id;
-                tc->pend_span[tc->pend_count] = a->span;
-                tc->pend_count++;
-                continue;
-            }
-        }
+        if (sc_require_cstr(tc, a, false)) continue;
         snprintf(msg, sizeof msg,
-                 "%s needs a NUL-terminated string: pass a string literal or an unmodified `const char *` "
-                 "local initialized from one, a checked argv string, or use __unsafe", fname);
+                 "%s needs a NUL-terminated string: use a literal, a checked argv string, "
+                 "or an unmodified `const char *` copy", fname);
         sc_diag_error(diag, "SC0225", a->span, msg);
     }
     if (r->len_arg >= 0 && call->call.extent_check == nullptr) {
@@ -1344,14 +1370,17 @@ static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
 
 /* M5c: resolve deferred string-provenance checks at the end of a function body. */
 static void sc_flush_string_proofs(ScTypeChecker *tc) {
-    for (size_t i = 0; i < tc->pend_count; ++i) {
-        if (tc->decl_mutated[tc->pend_decl[i]]) {
-            sc_diag_error(tc->ctx->diag, "SC0225", tc->pend_span[i],
-                          "string argument is reassigned or address-taken in this function, so its "
-                          "NUL termination cannot be proven; use a literal or __unsafe");
+    for (const ScCstrUse *use = tc->cstr_uses; use != nullptr; use = use->next) {
+        for (const ScCstrProof *proof = use->proof; proof != nullptr; proof = proof->source) {
+            if (tc->decl_mutated[proof->decl_id]) {
+                sc_diag_error(tc->ctx->diag, "SC0225", use->span,
+                              "NUL termination cannot be proven: the string or one of its source locals "
+                              "was reassigned or address-taken");
+                break;
+            }
         }
     }
-    tc->pend_count = 0;
+    tc->cstr_uses = nullptr;
 }
 
 /* M5b: the bitfield member a `s.f` / `p->f` expression names, or nullptr. */
@@ -1425,8 +1454,12 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                     break;
                 }
             }
+            const ScCstrProof *cstr_source = nullptr;
             if (s->var.init != nullptr) {
+                tc->initializing_name = s->var.name;
                 ScType *ity = sc_check_initializer(tc, s->var.init, ty);
+                cstr_source = sc_local_cstr(tc, s->var.init);
+                tc->initializing_name = SC_SYM_NONE;
                 if (ty == nullptr) {
                     /* C23 `auto x = expr;` type inference */
                     ty = s->var.is_const ? sc_clone_with_const(tc->ctx->arena, ity, true) : ity;
@@ -1452,11 +1485,13 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             sc_push_sym(tc, s->var.name, ty, s->var.is_const);
             if (!s->var.is_static) s->var.vrp_binding = sc_record_vrp_binding(tc, ty);
-            if (s->var.init != nullptr &&
-                (s->var.init->kind == SC_EXPR_STR || (s->var.init->kind == SC_EXPR_INDEX &&
-                                                     s->var.init->index.crt_argc != nullptr)) && !s->var.is_static &&
-                ty->kind == SC_TY_PTR && ty->ptr.inner->is_const) {
-                tc->syms[tc->sym_count - 1].proven_cstr = true;
+            if (!s->var.is_static && sc_is_char_pointer(ty) && ty->ptr.inner->is_const && s->var.init != nullptr &&
+                (s->var.init->kind == SC_EXPR_STR || sc_crt_string(s->var.init) || cstr_source != nullptr)) {
+                ScSymEntry *entry = &tc->syms[tc->sym_count - 1];
+                ScCstrProof *proof = sc_arena_alloc(tc->ctx->arena, ScCstrProof);
+                *proof = (ScCstrProof){ .decl_id = entry->decl_id, .source = cstr_source,
+                                        .from_crt = cstr_source != nullptr ? cstr_source->from_crt : sc_crt_string(s->var.init) };
+                entry->cstr_proof = proof;
             }
             break;
         }
@@ -2123,7 +2158,21 @@ bool sc_typecheck(ScArena *arena,
             if (d->func.param_count > 0) {
                 ft->func.params = sc_arena_alloc_array(arena, ScType *, d->func.param_count);
                 for (size_t p = 0; p < d->func.param_count; ++p) {
-                    ft->func.params[p] = sc_resolve_type(&tc, d->func.params[p].type);
+                    ScAstType *param = d->func.params[p].type;
+                    if (p == 1 && param != nullptr && param->kind == SC_AST_TY_ARRAY && param->array.len_expr == nullptr &&
+                        sc_is_crt_main(&tc, d) && ft->func.params[0]->kind == SC_TY_PRIM &&
+                        ft->func.params[0]->prim == SC_PRIM_I32) {
+                        /* `char *argv[]` is adjusted to `char **argv` at the CRT ABI boundary. */
+                        ScType *elem = sc_resolve_type(&tc, param->array.elem);
+                        if (sc_is_char_pointer(elem)) {
+                            ft->func.params[p] = sc_make_ptr(arena, elem, false, false);
+                        } else {
+                            sc_diag_error(diag, "SC0214", param->span, "main's array-form argv requires char pointer elements");
+                            ft->func.params[p] = out_ctx->ty_error;
+                        }
+                    } else {
+                        ft->func.params[p] = sc_resolve_type(&tc, param);
+                    }
                     d->func.params[p].resolved_type = ft->func.params[p];
                 }
             }
@@ -2176,16 +2225,11 @@ bool sc_typecheck(ScArena *arena,
                     (void)sc_record_vrp_binding(&tc, d->func.params[p].resolved_type);
                 }
             }
-            if (out_ctx->target->os != SC_OS_MACOS && !d->func.is_static && !d->func.is_variadic &&
-                d->func.param_count == 2 && tc.sym_count == first_param + 2 &&
-                tc.current_ret_type->kind == SC_TY_PRIM && tc.current_ret_type->prim == SC_PRIM_I32 &&
-                strcmp(sc_intern_str(intern, d->name), "main") == 0) {
+            if (sc_is_crt_main(&tc, d) && tc.sym_count == first_param + 2) {
                 const ScSymEntry *count = &tc.syms[first_param], *vector = &tc.syms[first_param + 1];
                 const ScType *type = vector->type;
                 if (count->type->kind == SC_TY_PRIM && count->type->prim == SC_PRIM_I32 &&
-                    type->kind == SC_TY_PTR && !type->ptr.is_owned && type->ptr.inner->kind == SC_TY_PTR &&
-                    !type->ptr.inner->ptr.is_owned && type->ptr.inner->ptr.inner->kind == SC_TY_PRIM &&
-                    type->ptr.inner->ptr.inner->prim == SC_PRIM_CHAR) {
+                    type->kind == SC_TY_PTR && !type->ptr.is_owned && sc_is_char_pointer(type->ptr.inner)) {
                     tc.crt_argc = sc_arena_alloc(arena, ScExpr);
                     *tc.crt_argc = (ScExpr){ .kind = SC_EXPR_IDENT, .span = d->span, .ident = count->name,
                                            .ty = count->type, .vrp_binding = count->vrp_binding };
@@ -2236,7 +2280,5 @@ cleanup:
     free(tc.syms);
     free(tc.typedefs);
     free(tc.decl_mutated);
-    free(tc.pend_decl);
-    free(tc.pend_span);
     return !sc_diag_has_errors(diag);
 }
