@@ -161,6 +161,23 @@ static inline double sc_sqrt(double x) {
     return g;
 }
 
+static inline bool sc_str_eq(const char *a, const char *b) {
+    return strcmp(a, b) == 0;
+}
+
+static inline int64_t sc_parse_i64(const char *s) {
+    bool neg = false;
+    size_t i = 0;
+    if (s[i] == '-') { neg = true; i++; }
+    else if (s[i] == '+') { i++; }
+    uint64_t acc = 0;
+    while (s[i] >= '0' && s[i] <= '9') {
+        acc = acc * 10ULL + (uint64_t)(s[i] - '0');
+        i++;
+    }
+    return neg ? (int64_t)(0ULL - acc) : (int64_t)acc;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

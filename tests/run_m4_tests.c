@@ -1927,6 +1927,62 @@ int main(void) {
         puts("PASS [Native sc_sqrt + sc_fabs] hardware sqrtsd/fsqrt & fabs verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native sc_str_eq & sc_parse_i64 CLI Parsing (v3.8.0) Test */
+    {
+        const char *sp_src = "build/m4_native/str_parse_native.sc";
+        const char *sp_x64 = "build/m4_native/str_parse_x64";
+        const char *sp_a64 = "build/m4_native/str_parse_a64";
+        const char *sp_fil = "build/m4_native/str_parse_filc";
+
+        write_text_file(sp_src,
+            "#include <stdint.h>\n"
+            "int main(int argc, char **argv) {\n"
+            "    if (argc != 3) return 1;\n"
+            "    bool flag_ok = false;\n"
+            "    int64_t val = 0;\n"
+            "    __unsafe {\n"
+            "        flag_ok = sc_str_eq(argv[1], \"--val\") && !sc_str_eq(argv[1], \"--other\");\n"
+            "        val = sc_parse_i64(argv[2]);\n"
+            "    }\n"
+            "    int64_t neg = sc_parse_i64(\"-100\");\n"
+            "    int64_t imin = sc_parse_i64(\"-9223372036854775808\");\n"
+            "    if (flag_ok && val == 42 && neg == -100 && imin == (-9223372036854775807LL - 1LL)) {\n"
+            "        return (int)val;\n"
+            "    }\n"
+            "    return 2;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", sp_x64, sp_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL str_parse x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sp_x64, "--val", "+42", nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL str_parse x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", sp_a64, sp_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL str_parse aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", sp_a64, "--val", "+42", nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL str_parse aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", sp_fil, sp_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL str_parse filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sp_fil, "--val", "+42", nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL str_parse filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native sc_str_eq + sc_parse_i64] CLI flag & INT64_MIN parsing verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

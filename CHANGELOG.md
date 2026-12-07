@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.8.0] - 2026-12-06: Built-in `sc_str_eq` & `sc_parse_i64` CLI String/Integer Parsing Intrinsics
+
+### Added
+- **Zero-Libc String Equality & Decimal Parsing (`include/safec23.h`, `typeck.c`, `lir.c`):** Added `sc_str_eq(const char *, const char *)` and `sc_parse_i64(const char *)` (supporting optional `+`/`-` signs and `INT64_MIN` without UB) lowered inline in Native Backend B and backed by ISO C23 implementations in `include/safec23.h`, verified with CLI flag & integer parsing across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.7.0] - 2026-12-06: Native Hardware IEEE-754 `sc_sqrt` & `sc_fabs` Intrinsics
 
 ### Added

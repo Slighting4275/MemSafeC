@@ -1206,6 +1206,161 @@ static uint32_t lir_emit_dyn_memcmp(ScLirLower *lc, uint32_t a_ptr, uint32_t b_p
     return out;
 }
 
+static uint32_t lir_emit_str_eq(ScLirLower *lc, uint32_t a_ptr, uint32_t b_ptr) {
+    uint32_t i_slot = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = i_slot, .imm = 8 });
+    uint32_t res_slot = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = res_slot, .imm = 8 });
+    uint32_t z = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = z, .imm = 0 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = i_slot, .b = z, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = z, .size_bytes = 8 });
+
+    uint32_t loop_bb = lir_add_bb(lc->fn);
+    uint32_t eq_bb = lir_add_bb(lc->fn);
+    uint32_t step_bb = lir_add_bb(lc->fn);
+    uint32_t hit_bb = lir_add_bb(lc->fn);
+    uint32_t exit_bb = lir_add_bb(lc->fn);
+    lir_jmp(lc, loop_bb);
+
+    lc->cur_bb = loop_bb;
+    uint32_t iv = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = iv, .a = i_slot, .size_bytes = 8, .is_unsigned = true });
+    uint32_t ap = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = ap, .a = a_ptr, .b = iv });
+    uint32_t av = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = av, .a = ap, .size_bytes = 1, .is_unsigned = true });
+    uint32_t bp = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = bp, .a = b_ptr, .b = iv });
+    uint32_t bv = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = bv, .a = bp, .size_bytes = 1, .is_unsigned = true });
+    uint32_t same = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_EQ, .dst = same, .a = av, .b = bv });
+    lir_jnz(lc, same, eq_bb, exit_bb);
+
+    lc->cur_bb = eq_bb;
+    lir_jnz(lc, av, step_bb, hit_bb);
+
+    lc->cur_bb = hit_bb;
+    uint32_t c1 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c1, .imm = 1 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = c1, .size_bytes = 8 });
+    lir_jmp(lc, exit_bb);
+
+    lc->cur_bb = step_bb;
+    uint32_t one = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = one, .imm = 1 });
+    uint32_t nxt = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = nxt, .a = iv, .b = one });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = i_slot, .b = nxt, .size_bytes = 8 });
+    lir_jmp(lc, loop_bb);
+
+    lc->cur_bb = exit_bb;
+    uint32_t out = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = out, .a = res_slot, .size_bytes = 8 });
+    return out;
+}
+
+static uint32_t lir_emit_parse_i64(ScLirLower *lc, uint32_t s_ptr) {
+    uint32_t i_slot = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = i_slot, .imm = 8 });
+    uint32_t neg_slot = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = neg_slot, .imm = 8 });
+    uint32_t acc_slot = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = acc_slot, .imm = 8 });
+
+    uint32_t c0 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c0, .imm = 0 });
+    uint32_t c1 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c1, .imm = 1 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = i_slot, .b = c0, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = neg_slot, .b = c0, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = acc_slot, .b = c0, .size_bytes = 8 });
+
+    /* Check leading '-' or '+' */
+    uint32_t ch0 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = ch0, .a = s_ptr, .size_bytes = 1, .is_unsigned = true });
+    uint32_t cminus = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = cminus, .imm = '-' });
+    uint32_t is_m = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_EQ, .dst = is_m, .a = ch0, .b = cminus });
+
+    uint32_t m_bb = lir_add_bb(lc->fn);
+    uint32_t chk_p_bb = lir_add_bb(lc->fn);
+    uint32_t p_bb = lir_add_bb(lc->fn);
+    uint32_t loop_bb = lir_add_bb(lc->fn);
+    uint32_t body_bb = lir_add_bb(lc->fn);
+    uint32_t done_bb = lir_add_bb(lc->fn);
+    uint32_t neg_bb = lir_add_bb(lc->fn);
+    uint32_t exit_bb = lir_add_bb(lc->fn);
+
+    lir_jnz(lc, is_m, m_bb, chk_p_bb);
+
+    lc->cur_bb = m_bb;
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = neg_slot, .b = c1, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = i_slot, .b = c1, .size_bytes = 8 });
+    lir_jmp(lc, loop_bb);
+
+    lc->cur_bb = chk_p_bb;
+    uint32_t cplus = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = cplus, .imm = '+' });
+    uint32_t is_p = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_EQ, .dst = is_p, .a = ch0, .b = cplus });
+    lir_jnz(lc, is_p, p_bb, loop_bb);
+
+    lc->cur_bb = p_bb;
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = i_slot, .b = c1, .size_bytes = 8 });
+    lir_jmp(lc, loop_bb);
+
+    lc->cur_bb = loop_bb;
+    uint32_t iv = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = iv, .a = i_slot, .size_bytes = 8, .is_unsigned = true });
+    uint32_t cp = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = cp, .a = s_ptr, .b = iv });
+    uint32_t ch = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = ch, .a = cp, .size_bytes = 1, .is_unsigned = true });
+    uint32_t czero = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = czero, .imm = '0' });
+    uint32_t dig = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_SUB, .dst = dig, .a = ch, .b = czero });
+    uint32_t c10 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c10, .imm = 10 });
+    uint32_t is_d = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_LT, .dst = is_d, .a = dig, .b = c10 });
+    lir_jnz(lc, is_d, body_bb, done_bb);
+
+    lc->cur_bb = body_bb;
+    uint32_t acc = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = acc, .a = acc_slot, .size_bytes = 8, .is_unsigned = true });
+    uint32_t mul10 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_MUL, .dst = mul10, .a = acc, .b = c10 });
+    uint32_t nacc = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = nacc, .a = mul10, .b = dig });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = acc_slot, .b = nacc, .size_bytes = 8 });
+    uint32_t ni = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = ni, .a = iv, .b = c1 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = i_slot, .b = ni, .size_bytes = 8 });
+    lir_jmp(lc, loop_bb);
+
+    lc->cur_bb = done_bb;
+    uint32_t was_neg = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = was_neg, .a = neg_slot, .size_bytes = 8 });
+    lir_jnz(lc, was_neg, neg_bb, exit_bb);
+
+    lc->cur_bb = neg_bb;
+    uint32_t fv = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = fv, .a = acc_slot, .size_bytes = 8 });
+    uint32_t nfv = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_NEG, .dst = nfv, .a = fv });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = acc_slot, .b = nfv, .size_bytes = 8 });
+    lir_jmp(lc, exit_bb);
+
+    lc->cur_bb = exit_bb;
+    uint32_t out = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = out, .a = acc_slot, .size_bytes = 8 });
+    return out;
+}
+
 static void lir_load_struct_regs(ScLirLower *lc, const ScExpr *e, uint32_t *out_w1, uint32_t *out_w2) {
     uint64_t sz = sc_layout_of(lc->target, e->ty).size;
     if (e->kind == SC_EXPR_CALL) {
@@ -1392,6 +1547,12 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
         if (e->call.arg_count == 1 && strcmp(cs, "sc_fabs") == 0) {
             lir_emit(lc, (ScLirInst){ .op = LIR_FABS, .dst = r, .a = args[0] });
             return r;
+        }
+        if (e->call.arg_count == 2 && strcmp(cs, "sc_str_eq") == 0) {
+            return lir_emit_str_eq(lc, args[0], args[1]);
+        }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_parse_i64") == 0) {
+            return lir_emit_parse_i64(lc, args[0]);
         }
         if (e->call.arg_count == 1 && strcmp(cs, "sc_popcount64") == 0) {
             /* Branchless O(1) SWAR 64-bit popcount */
