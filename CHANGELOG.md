@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.1.0] - 2026-12-06: Cross-Target `.rodata` String Literal Linking (PE32+ & Mach-O 64)
+
+### Added
+- **PE32+ `.rdata` String Literals (`src/backend/link_pe.c`):** Embedded `.rodata` string literals into the `.rdata` section at offset `+0x200` and patched `SC_RELOC_X64_RODATA_RIP32` relocations for `x86_64-windows-msvc`.
+- **Mach-O 64 `__TEXT,__cstring` Section (`src/backend/link_macho.c`):** Added `__TEXT,__cstring` to `LC_SEGMENT_64 __TEXT`, patched `SC_RELOC_X64_RODATA_RIP32` and `SC_RELOC_ARM64_RODATA_ADR` before computing SHA-256 `LC_CODE_SIGNATURE` page hashes, completing `.rodata` string literal support across all 5 native cross-compilation targets.
+
 ## [1.0.0] - 2026-12-06: Production Release
 
 ### Added

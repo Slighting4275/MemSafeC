@@ -56,9 +56,10 @@ bool sc_link_macho64(const ScTargetInfo *target,
 
     static constexpr uint64_t PAGEZERO_SZ = 0x100000000ULL;
     static constexpr uint32_t TEXT_CODE_OFF = 0x400U; /* After mach_header_64 + load commands */
+    uint32_t rodata_off = TEXT_CODE_OFF + (((uint32_t)obj->code_len + 15U) & ~15U);
 
     uint32_t text_seg_sz = page_sz;
-    while (TEXT_CODE_OFF + obj->code_len > text_seg_sz) {
+    while (rodata_off + obj->rodata_len > text_seg_sz) {
         text_seg_sz += page_sz;
     }
 
@@ -113,10 +114,10 @@ bool sc_link_macho64(const ScTargetInfo *target,
         lc_pos += 72;
     }
 
-    /* LC 2: LC_SEGMENT_64 __TEXT + 1 section __text (72 + 80 = 152 bytes) */
+    /* LC 2: LC_SEGMENT_64 __TEXT + 2 sections (__text, __cstring) (72 + 160 = 232 bytes) */
     {
         uint8_t *lc = img + lc_pos;
-        mo_u32(lc + 0, 0x19); mo_u32(lc + 4, 152);
+        mo_u32(lc + 0, 0x19); mo_u32(lc + 4, 232);
         strcpy((char *)(lc + 8), "__TEXT");
         mo_u64(lc + 24, PAGEZERO_SZ);
         mo_u64(lc + 32, text_seg_sz);
@@ -124,7 +125,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
         mo_u64(lc + 48, text_seg_sz);
         mo_u32(lc + 56, 5); /* maxprot = RX */
         mo_u32(lc + 60, 5); /* initprot = RX */
-        mo_u32(lc + 64, 1); /* nsects */
+        mo_u32(lc + 64, 2); /* nsects */
 
         uint8_t *sec = lc + 72;
         strcpy((char *)(sec + 0), "__text");
@@ -134,7 +135,16 @@ bool sc_link_macho64(const ScTargetInfo *target,
         mo_u32(sec + 48, TEXT_CODE_OFF);
         mo_u32(sec + 52, 4); /* align = 2^4 = 16 */
         mo_u32(sec + 64, 0x80000400U); /* S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS */
-        lc_pos += 152;
+
+        uint8_t *sec2 = lc + 152;
+        strcpy((char *)(sec2 + 0), "__cstring");
+        strcpy((char *)(sec2 + 16), "__TEXT");
+        mo_u64(sec2 + 32, PAGEZERO_SZ + rodata_off);
+        mo_u64(sec2 + 40, obj->rodata_len);
+        mo_u32(sec2 + 48, rodata_off);
+        mo_u32(sec2 + 52, 4); /* align = 2^4 = 16 */
+        mo_u32(sec2 + 64, 0x2U); /* S_CSTRING_LITERALS */
+        lc_pos += 232;
     }
 
     /* LC 3: LC_SEGMENT_64 __LINKEDIT (72 bytes) */
@@ -218,9 +228,26 @@ bool sc_link_macho64(const ScTargetInfo *target,
 
     mo_u32(img + 20, lc_pos - 32); /* sizeofcmds */
 
-    /* 2. Copy machine code into __TEXT,__text */
+    /* 2. Copy machine code into __TEXT,__text and string literals into __TEXT,__cstring */
     if (obj->code_len > 0) {
         memcpy(img + TEXT_CODE_OFF, obj->code, obj->code_len);
+    }
+    if (obj->rodata_len > 0 && obj->rodata != nullptr) {
+        memcpy(img + rodata_off, obj->rodata, obj->rodata_len);
+    }
+    for (size_t r = 0; r < obj->reloc_count; ++r) {
+        if (obj->relocs[r].kind == SC_RELOC_X64_RODATA_RIP32) {
+            int64_t target_off = (int64_t)(rodata_off + obj->relocs[r].addend);
+            int64_t rip_off = (int64_t)(TEXT_CODE_OFF + obj->relocs[r].offset + 4);
+            mo_u32(img + TEXT_CODE_OFF + obj->relocs[r].offset, (uint32_t)(int32_t)(target_off - rip_off));
+        } else if (obj->relocs[r].kind == SC_RELOC_ARM64_RODATA_ADR) {
+            int64_t target_off = (int64_t)(rodata_off + obj->relocs[r].addend);
+            int64_t pc_off = (int64_t)(TEXT_CODE_OFF + obj->relocs[r].offset);
+            int32_t delta = (int32_t)(target_off - pc_off);
+            uint32_t immlo = ((uint32_t)delta & 0x3U) << 29;
+            uint32_t immhi = (((uint32_t)delta >> 2) & 0x7FFFFU) << 5;
+            mo_u32(img + TEXT_CODE_OFF + obj->relocs[r].offset, 0x10000009U | immlo | immhi);
+        }
     }
 
     /* 3. Write minimal dyld_chained_fixups_header in __LINKEDIT */

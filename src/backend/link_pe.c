@@ -50,11 +50,13 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     uint32_t text_rva = 0x1000U;
     uint32_t text_file_off = 0x200U;
 
+    static constexpr uint32_t OFF_RODATA = 0x200U;
     uint32_t rdata_rva = text_rva + pe_align(text_vsz, SECT_ALIGN);
     uint32_t rdata_file_off = text_file_off + text_raw_sz;
-    uint32_t rdata_raw_sz = 0x400U;
+    uint32_t rdata_vsz = OFF_RODATA + (uint32_t)obj->rodata_len;
+    uint32_t rdata_raw_sz = pe_align(rdata_vsz, FILE_ALIGN);
 
-    uint32_t pdata_rva = rdata_rva + SECT_ALIGN;
+    uint32_t pdata_rva = rdata_rva + pe_align(rdata_vsz, SECT_ALIGN);
     uint32_t pdata_file_off = rdata_file_off + rdata_raw_sz;
     uint32_t pdata_vsz = (uint32_t)(obj->func_count * 12U);
     if (pdata_vsz == 0) pdata_vsz = 12;
@@ -148,7 +150,7 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     /* .rdata */
     sh += 40;
     memcpy(sh + 0, ".rdata", 6);
-    pe_u32(sh + 8, 0x200);
+    pe_u32(sh + 8, rdata_vsz);
     pe_u32(sh + 12, rdata_rva);
     pe_u32(sh + 16, rdata_raw_sz);
     pe_u32(sh + 20, rdata_file_off);
@@ -172,6 +174,11 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
         if (obj->relocs[r].kind == SC_RELOC_X64_WIN64_EXITPROCESS_RIP32) {
             uint32_t reloc_rva = text_rva + obj->relocs[r].offset;
             int32_t disp = (int32_t)exit_iat_rva - (int32_t)(reloc_rva + 4);
+            pe_u32(img + text_file_off + obj->relocs[r].offset, (uint32_t)disp);
+        } else if (obj->relocs[r].kind == SC_RELOC_X64_RODATA_RIP32) {
+            uint32_t target_rva = rdata_rva + OFF_RODATA + obj->relocs[r].addend;
+            uint32_t reloc_rva = text_rva + obj->relocs[r].offset;
+            int32_t disp = (int32_t)target_rva - (int32_t)(reloc_rva + 4);
             pe_u32(img + text_file_off + obj->relocs[r].offset, (uint32_t)disp);
         }
     }
@@ -215,6 +222,11 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     rd[OFF_XDATA + 3] = 0x00; /* FrameRegister = 0 */
     rd[OFF_XDATA + 4] = 0x01; /* CodeOffset = 1 */
     rd[OFF_XDATA + 5] = (5U << 4) | 0U; /* UWOP_PUSH_NONVOL (0), OpInfo = RBP (5) */
+
+    /* Copy .rodata string literals at +0x200 inside .rdata */
+    if (obj->rodata_len > 0 && obj->rodata != nullptr) {
+        memcpy(rd + OFF_RODATA, obj->rodata, obj->rodata_len);
+    }
 
     /* 7. Populate .pdata RUNTIME_FUNCTION entries for every function */
     uint8_t *pd = img + pdata_file_off;
