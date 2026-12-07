@@ -2,6 +2,13 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.2.0] - 2026-12-06: Native Short-Circuit `&&`/`||`, LIFO `defer`, `enum` & `constexpr` Globals
+
+### Added
+- **True Short-Circuit Logical Operators (`src/backend/lir.c`):** Lowered `&&` and `||` into branch CFG blocks so RHS expressions (such as bounds-checked slice reads `oob < s.len && s[oob] == 1`) are never evaluated when LHS determines the result.
+- **Native LIFO `defer` & `unsafe` Blocks (`src/backend/lir.c`):** Lowered lexical `defer` statements in LIFO order on block exit and `return` across all native targets, plus `unsafe` block lowering.
+- **Native `enum` & `constexpr`/`const` Scalar Globals (`src/backend/lir.c`):** Resolved enum enumerators and constant integer globals directly in Native Backend B, verified on native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [1.1.0] - 2026-12-06: Cross-Target `.rodata` String Literal Linking (PE32+ & Mach-O 64)
 
 ### Added

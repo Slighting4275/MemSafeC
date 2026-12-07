@@ -533,6 +533,65 @@ int main(void) {
         puts("PASS [Native IEEE-754 FP] double arithmetic/cmp/neg/cast verified on x86_64 SSE2 + aarch64 FP + filcc (exit=42)!");
     }
 
+    /* Native Short-Circuit &&/||, LIFO defer, enum & constexpr globals Test */
+    {
+        const char *sc_src = "build/m4_native/ctrl_native.sc";
+        const char *sc_x64 = "build/m4_native/ctrl_x64";
+        const char *sc_a64 = "build/m4_native/ctrl_a64";
+        const char *sc_fil = "build/m4_native/ctrl_filc";
+
+        write_text_file(sc_src,
+            "#include <stddef.h>\n"
+            "enum Mode { MODE_OFF = 0, MODE_BOOST = 10 };\n"
+            "static constexpr int BASE_VAL = 30;\n"
+            "int main(void) {\n"
+            "    int arr[3] = { 1, 2, 3 };\n"
+            "    const int[_Slice] s = arr[0..3];\n"
+            "    size_t oob = 99;\n"
+            "    int total = BASE_VAL + MODE_BOOST;\n"
+            "    /* Short-circuit MUST NOT evaluate s[oob] (would trap!) */\n"
+            "    if (oob < s.len && s[oob] == 1) { return 1; }\n"
+            "    if (s.len == 3 || s[oob] == 2) { total += 2; }\n"
+            "    int log = 0;\n"
+            "    {\n"
+            "        defer { log = log * 10 + 2; }\n"
+            "        defer { log = log * 10 + 1; }\n"
+            "    }\n"
+            "    if (log != 12) return 2;\n"
+            "    return total;\n" /* 30 + 10 + 2 = 42 */
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", sc_x64, sc_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ctrl x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sc_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL ctrl x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", sc_a64, sc_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ctrl aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", sc_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL ctrl aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", sc_fil, sc_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ctrl filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sc_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL ctrl filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Control-Flow] short-circuit &&/||, LIFO defer, enum & constexpr globals verified (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }
