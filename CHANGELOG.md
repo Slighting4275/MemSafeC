@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.1.0] - 2026-12-06: Built-in `sc_print_i64` & `sc_print_u64` Decimal Printing Intrinsics
+
+### Added
+- **Built-in `sc_print_i64(int64_t)` & `sc_print_u64(uint64_t)` (`include/safec23.h`, `typeck.c`, `lir.c`):** Added zero-libc decimal integer formatting lowered inline on a 32-byte stack buffer using `LIR_UDIV`/`LIR_UREM` + `LIR_SYSCALL_WRITE` in Native Backend B (handling `0`, negatives, `INT64_MIN`, and `UINT64_MAX` without UB) and backed by `snprintf` + `sc_write_stdout` in Backend A / Fil-C, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.0.0] - 2026-12-06: End-to-End Safe Function Pointers & Native Indirect Calls
 
 ### Added

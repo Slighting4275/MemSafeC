@@ -1199,6 +1199,22 @@ bool sc_typecheck(ScArena *arena,
         fpr->func.params = sc_arena_alloc_array(arena, ScType *, 1);
         fpr->func.params[0] = cstr_ptr;
         sc_push_sym(&tc, sc_intern(intern, "sc_print"), fpr, true);
+
+        ScType *fpi = sc_arena_alloc(arena, ScType);
+        fpi->kind = SC_TY_FUNC;
+        fpi->func.ret = out_ctx->ty_i64;
+        fpi->func.param_count = 1;
+        fpi->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        fpi->func.params[0] = out_ctx->ty_i64;
+        sc_push_sym(&tc, sc_intern(intern, "sc_print_i64"), fpi, true);
+
+        ScType *fpu = sc_arena_alloc(arena, ScType);
+        fpu->kind = SC_TY_FUNC;
+        fpu->func.ret = out_ctx->ty_i64;
+        fpu->func.param_count = 1;
+        fpu->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        fpu->func.params[0] = out_ctx->ty_u64;
+        sc_push_sym(&tc, sc_intern(intern, "sc_print_u64"), fpu, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];

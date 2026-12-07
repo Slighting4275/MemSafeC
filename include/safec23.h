@@ -59,6 +59,18 @@ static inline int64_t sc_print(const char *s) {
     return sc_write_stdout(s, strlen(s));
 }
 
+static inline int64_t sc_print_i64(int64_t v) {
+    char buf[32];
+    int n = snprintf(buf, sizeof(buf), "%lld", (long long)v);
+    return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
+}
+
+static inline int64_t sc_print_u64(uint64_t v) {
+    char buf[32];
+    int n = snprintf(buf, sizeof(buf), "%llu", (unsigned long long)v);
+    return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */
