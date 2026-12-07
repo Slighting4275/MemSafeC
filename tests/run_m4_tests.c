@@ -1052,6 +1052,59 @@ int main(void) {
         puts("PASS [Native Slice Return] T[_Slice] 2-reg ABI return values verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native Multi-Byte Struct Copy/Assign & Slice Re-Assignment Test */
+    {
+        const char *cp_src = "build/m4_native/struct_copy.sc";
+        const char *cp_x64 = "build/m4_native/struct_copy_x64";
+        const char *cp_a64 = "build/m4_native/struct_copy_a64";
+        const char *cp_fil = "build/m4_native/struct_copy_filc";
+
+        write_text_file(cp_src,
+            "#include <stddef.h>\n"
+            "struct Quad { int a; int b; int c; int d; };\n" /* 16 bytes */
+            "int main(void) {\n"
+            "    struct Quad q1 = { .a = 5, .b = 10, .c = 12, .d = 15 };\n"
+            "    struct Quad q2 = q1;\n"
+            "    struct Quad q3 = { .a = 0, .b = 0, .c = 0, .d = 0 };\n"
+            "    q3 = q2;\n"
+            "    int arr[4] = { 1, 2, 3, 4 };\n"
+            "    const int[_Slice] s = arr[0..2];\n"
+            "    s = arr[1..4];\n" /* len = 3 */
+            "    if (s.len != 3) return 1;\n"
+            "    return q3.a + q3.b + q3.c + q3.d;\n" /* 5+10+12+15 = 42 */
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", cp_x64, cp_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_copy x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ cp_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_copy x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", cp_a64, cp_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_copy aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", cp_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_copy aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", cp_fil, cp_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_copy filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ cp_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_copy filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Struct/Slice Copy] multi-byte struct copy/assign & slice re-assign verified (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

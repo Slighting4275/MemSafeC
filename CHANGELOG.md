@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.2.0] - 2026-12-06: Native Multi-Byte `struct` Copy/Assignment & `T[_Slice]` Re-Assignment
+
+### Added
+- **Multi-Byte Native `struct` Copy & Assignment (`src/backend/lir.c`):** Added `lir_emit_copy_bytes` for arbitrary-size `struct` value initialization (`struct Quad q2 = q1;`) and assignment (`q3 = q2;`), plus full 16-byte `{ptr, len}` slice re-assignment (`s = arr[1..4];`), verified on native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.1.0] - 2026-12-06: Native First-Class `T[_Slice]` Return Values (`rax:rdx` & `x0:x1`)
 
 ### Added

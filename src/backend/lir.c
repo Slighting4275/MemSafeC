@@ -210,6 +210,27 @@ static uint32_t lir_coerce(ScLirLower *lc, uint32_t v, const ScType *from, const
     return r;
 }
 
+static void lir_emit_copy_bytes(ScLirLower *lc, uint32_t dst_addr, uint32_t src_addr, uint64_t byte_len) {
+    uint64_t off = 0;
+    while (off < byte_len) {
+        uint8_t chunk = (byte_len - off >= 8) ? 8 : ((byte_len - off >= 4) ? 4 : ((byte_len - off >= 2) ? 2 : 1));
+        uint32_t sp = src_addr;
+        uint32_t dp = dst_addr;
+        if (off > 0) {
+            uint32_t ov = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = ov, .imm = (int64_t)off });
+            sp = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = sp, .a = src_addr, .b = ov });
+            dp = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = dp, .a = dst_addr, .b = ov });
+        }
+        uint32_t v = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = v, .a = sp, .size_bytes = chunk, .is_unsigned = true });
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dp, .b = v, .size_bytes = chunk });
+        off += chunk;
+    }
+}
+
 static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e);
 static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_dst2);
 static void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *e, uint32_t *out_ptr, uint32_t *out_len);
@@ -426,6 +447,29 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
         }
         case SC_EXPR_BINARY: {
             if (e->binary.op == SC_TOK_EQ) {
+                if (e->binary.lhs->ty != nullptr && e->binary.lhs->ty->kind == SC_TY_STRUCT) {
+                    uint32_t dst_addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
+                    uint32_t src_addr = lir_lower_lvalue_addr(lc, e->binary.rhs);
+                    uint64_t sz = sc_layout_of(lc->target, e->binary.lhs->ty).size;
+                    if (dst_addr != SC_VREG_NONE && src_addr != SC_VREG_NONE) {
+                        lir_emit_copy_bytes(lc, dst_addr, src_addr, sz);
+                    }
+                    return dst_addr;
+                }
+                if (e->binary.lhs->ty != nullptr && e->binary.lhs->ty->kind == SC_TY_SLICE) {
+                    uint32_t dst_addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
+                    uint32_t p_v = SC_VREG_NONE, l_v = SC_VREG_NONE;
+                    lir_lower_slice_pair(lc, e->binary.rhs, &p_v, &l_v);
+                    if (dst_addr != SC_VREG_NONE) {
+                        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dst_addr, .b = p_v, .size_bytes = 8 });
+                        uint32_t eight = lir_new_vreg(lc->fn);
+                        lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
+                        uint32_t len_slot = lir_new_vreg(lc->fn);
+                        lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = len_slot, .a = dst_addr, .b = eight });
+                        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = len_slot, .b = l_v, .size_bytes = 8 });
+                    }
+                    return p_v;
+                }
                 uint32_t val = lir_lower_expr(lc, e->binary.rhs);
                 val = lir_coerce(lc, val, e->binary.rhs->ty, e->binary.lhs->ty);
                 uint32_t addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
@@ -939,6 +983,11 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                             lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = dst_ptr, .a = slot, .b = off_v });
                         }
                         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dst_ptr, .b = v, .size_bytes = fsz });
+                    }
+                } else if (s->var.resolved_type->kind == SC_TY_STRUCT) {
+                    uint32_t src_addr = lir_lower_lvalue_addr(lc, s->var.init);
+                    if (src_addr != SC_VREG_NONE) {
+                        lir_emit_copy_bytes(lc, slot, src_addr, sz);
                     }
                 } else if (s->var.resolved_type->kind == SC_TY_SLICE) {
                     /* Lower any slice initializer (sub-slice, slice call, or slice copy) into {ptr, len} slot */
