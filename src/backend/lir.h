@@ -65,6 +65,7 @@ typedef enum ScLirOp : uint8_t {
     LIR_CALL_INDIRECT, /* dst = (*a)(args...) */
     LIR_FUNC_ADDR,  /* dst = &callee */
     LIR_STR_ADDR,   /* dst = &rodata[imm] */
+    LIR_DATA_ADDR,  /* dst = &data[imm] */
     LIR_SYSCALL_WRITE, /* dst = write(imm=fd, a=buf, b=len) */
     LIR_SYSCALL_READ,  /* dst = read(0, a=buf, b=len) */
     LIR_SYSCALL_MMAP,  /* dst = mmap(NULL, a=len, RW, PRIVATE|ANON, -1, 0) */
@@ -153,6 +154,9 @@ typedef struct ScLirProgram {
     uint8_t *rodata;
     size_t rodata_len;
     size_t rodata_cap;
+    uint8_t *data;
+    size_t data_len;
+    size_t data_cap;
     bool trap_overflow;
 } ScLirProgram;
 

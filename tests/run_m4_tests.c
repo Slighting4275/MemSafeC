@@ -2039,6 +2039,69 @@ int main(void) {
         puts("PASS [Native OS/Crypto Syscalls] sc_getpid/sc_getrandom/sc_sleep_ms verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native Mutable & Initialized .data Globals (scalar, array+slice, struct, v4.0.0) Test */
+    {
+        const char *gd_src = "build/m4_native/globals_data_native.sc";
+        const char *gd_x64 = "build/m4_native/globals_data_x64";
+        const char *gd_a64 = "build/m4_native/globals_data_a64";
+        const char *gd_fil = "build/m4_native/globals_data_filc";
+
+        write_text_file(gd_src,
+            "#include <stdint.h>\n"
+            "struct Acc { int64_t a; int64_t b; };\n"
+            "static const int g_mtx = 0;\n"
+            "[[sc::guarded_by(g_mtx)]] static int64_t g_counter = 10;\n"
+            "[[sc::guarded_by(g_mtx)]] static int64_t g_arr[4] = { 1, 2, 3, 4 };\n"
+            "[[sc::guarded_by(g_mtx)]] static struct Acc g_acc = { .a = 5, .b = 7 };\n"
+            "[[sc::requires_lock(g_mtx)]] static void bump(int64_t delta) {\n"
+            "    g_counter += delta;\n"
+            "    g_arr[3] = 10;\n"
+            "    g_acc.b += 1;\n"
+            "}\n"
+            "[[sc::requires_lock(g_mtx)]] static int64_t compute(void) {\n"
+            "    bump(5);\n"             /* g_counter = 15, g_arr = {1,2,3,10}, g_acc = {5,8} */
+            "    int64_t s[_Slice] = g_arr[0..4];\n"
+            "    int64_t sum = g_counter + g_acc.a + g_acc.b;\n" /* 15 + 5 + 8 = 28 */
+            "    for (size_t i = 0; i < s.len; ++i) {\n"
+            "        sum += s[i];\n"     /* + 1 + 2 + 3 + 10 = 44 */
+            "    }\n"
+            "    return sum - 2;\n"      /* 42 */
+            "}\n"
+            "int main(void) {\n"
+            "    return (int)compute();\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", gd_x64, gd_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ gd_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL globals_data x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", gd_a64, gd_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", gd_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL globals_data aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", gd_fil, gd_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ gd_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL globals_data filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native .data Globals] W^X RW scalar/array+slice/struct globals verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

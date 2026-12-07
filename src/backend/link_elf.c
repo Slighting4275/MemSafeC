@@ -34,16 +34,21 @@ bool sc_link_elf64(const ScTargetInfo *target,
                    const char *out_path) {
     static constexpr uint64_t BASE_VADDR = 0x400000ULL;
     static constexpr uint64_t TEXT_OFF = 0x1000ULL;
-    static const char SHSTRTAB[] = "\0.text\0.rodata\0.shstrtab\0";
+    static const char SHSTRTAB[] = "\0.text\0.rodata\0.data\0.shstrtab\0";
     static constexpr size_t SHSTRTAB_LEN = sizeof(SHSTRTAB);
 
     uint64_t text_size = obj->code_len;
     uint64_t rodata_off = TEXT_OFF + ((text_size + 15ULL) & ~15ULL);
     uint64_t rodata_size = obj->rodata_len;
     uint64_t seg_end = rodata_off + rodata_size;
-    uint64_t shstr_off = (seg_end + 15ULL) & ~15ULL;
+    bool has_data = (obj->data_len > 0 && obj->data != nullptr);
+    uint64_t page_sz = target->page_size > 0 ? target->page_size : 4096ULL;
+    uint64_t data_off = has_data ? ((seg_end + page_sz - 1ULL) & ~(page_sz - 1ULL)) : seg_end;
+    uint64_t data_size = has_data ? obj->data_len : 0ULL;
+    uint64_t after_data = data_off + data_size;
+    uint64_t shstr_off = (after_data + 15ULL) & ~15ULL;
     uint64_t shdr_off = (shstr_off + SHSTRTAB_LEN + 7ULL) & ~7ULL;
-    uint64_t total_size = shdr_off + 4ULL * 64ULL; /* 4 Elf64_Shdr entries */
+    uint64_t total_size = shdr_off + 5ULL * 64ULL; /* 5 Elf64_Shdr entries */
 
     uint8_t *img = calloc(1, total_size);
     if (img == nullptr) return false;
@@ -63,10 +68,10 @@ bool sc_link_elf64(const ScTargetInfo *target,
     wr_u32(img + 48, 0);        /* e_flags */
     wr_u16(img + 52, 64);       /* e_ehsize */
     wr_u16(img + 54, 56);       /* e_phentsize */
-    wr_u16(img + 56, 1);        /* e_phnum */
+    wr_u16(img + 56, has_data ? 2 : 1); /* e_phnum */
     wr_u16(img + 58, 64);       /* e_shentsize */
-    wr_u16(img + 60, 4);        /* e_shnum */
-    wr_u16(img + 62, 3);        /* e_shstrndx = .shstrtab */
+    wr_u16(img + 60, 5);        /* e_shnum */
+    wr_u16(img + 62, 4);        /* e_shstrndx = .shstrtab */
 
     /* Program Header 0: PT_LOAD (RX, covers headers + .text + .rodata) */
     uint8_t *ph = img + 64;
@@ -77,24 +82,43 @@ bool sc_link_elf64(const ScTargetInfo *target,
     wr_u64(ph + 24, BASE_VADDR); /* p_paddr */
     wr_u64(ph + 32, seg_end);    /* p_filesz */
     wr_u64(ph + 40, seg_end);    /* p_memsz */
-    wr_u64(ph + 48, target->page_size); /* p_align */
+    wr_u64(ph + 48, page_sz);    /* p_align */
 
-    /* Copy .text & .rodata */
+    if (has_data) {
+        /* Program Header 1: PT_LOAD (RW W^X, covers .data) */
+        uint8_t *ph1 = img + 64 + 56;
+        wr_u32(ph1 + 0, 1);                  /* PT_LOAD */
+        wr_u32(ph1 + 4, 6);                  /* PF_R | PF_W */
+        wr_u64(ph1 + 8, data_off);           /* p_offset */
+        wr_u64(ph1 + 16, BASE_VADDR + data_off);
+        wr_u64(ph1 + 24, BASE_VADDR + data_off);
+        wr_u64(ph1 + 32, data_size);         /* p_filesz */
+        wr_u64(ph1 + 40, data_size);         /* p_memsz */
+        wr_u64(ph1 + 48, page_sz);           /* p_align */
+    }
+
+    /* Copy .text, .rodata, and .data */
     if (obj->code_len > 0) {
         memcpy(img + TEXT_OFF, obj->code, obj->code_len);
     }
     if (obj->rodata_len > 0 && obj->rodata != nullptr) {
         memcpy(img + rodata_off, obj->rodata, obj->rodata_len);
     }
+    if (has_data) {
+        memcpy(img + data_off, obj->data, data_size);
+    }
 
-    /* Patch PC-relative .rodata relocations */
+    /* Patch PC-relative .rodata and .data relocations */
     for (size_t r = 0; r < obj->reloc_count; ++r) {
-        if (obj->relocs[r].kind == SC_RELOC_X64_RODATA_RIP32) {
-            int64_t target_off = (int64_t)(rodata_off + obj->relocs[r].addend);
+        ScRelocKind rk = obj->relocs[r].kind;
+        if (rk == SC_RELOC_X64_RODATA_RIP32 || rk == SC_RELOC_X64_DATA_RIP32) {
+            uint64_t base = (rk == SC_RELOC_X64_DATA_RIP32) ? data_off : rodata_off;
+            int64_t target_off = (int64_t)(base + obj->relocs[r].addend);
             int64_t rip_off = (int64_t)(TEXT_OFF + obj->relocs[r].offset + 4);
             wr_u32(img + TEXT_OFF + obj->relocs[r].offset, (uint32_t)(int32_t)(target_off - rip_off));
-        } else if (obj->relocs[r].kind == SC_RELOC_ARM64_RODATA_ADR) {
-            int64_t target_off = (int64_t)(rodata_off + obj->relocs[r].addend);
+        } else if (rk == SC_RELOC_ARM64_RODATA_ADR || rk == SC_RELOC_ARM64_DATA_ADR) {
+            uint64_t base = (rk == SC_RELOC_ARM64_DATA_ADR) ? data_off : rodata_off;
+            int64_t target_off = (int64_t)(base + obj->relocs[r].addend);
             int64_t pc_off = (int64_t)(TEXT_OFF + obj->relocs[r].offset);
             int32_t delta = (int32_t)(target_off - pc_off);
             uint32_t immlo = ((uint32_t)delta & 0x3U) << 29;
@@ -126,13 +150,23 @@ bool sc_link_elf64(const ScTargetInfo *target,
     wr_u64(sh2 + 32, rodata_size);
     wr_u64(sh2 + 48, 16);
 
-    /* Section Header 3: .shstrtab */
+    /* Section Header 3: .data */
     uint8_t *sh3 = img + shdr_off + 192;
-    wr_u32(sh3 + 0, 15);                 /* sh_name = ".shstrtab" */
-    wr_u32(sh3 + 4, 3);                  /* SHT_STRTAB */
-    wr_u64(sh3 + 24, shstr_off);
-    wr_u64(sh3 + 32, SHSTRTAB_LEN);
-    wr_u64(sh3 + 48, 1);
+    wr_u32(sh3 + 0, 15);                 /* sh_name = ".data" */
+    wr_u32(sh3 + 4, 1);                  /* SHT_PROGBITS */
+    wr_u64(sh3 + 8, 3);                  /* SHF_ALLOC | SHF_WRITE */
+    wr_u64(sh3 + 16, BASE_VADDR + data_off);
+    wr_u64(sh3 + 24, data_off);
+    wr_u64(sh3 + 32, data_size);
+    wr_u64(sh3 + 48, 16);
+
+    /* Section Header 4: .shstrtab */
+    uint8_t *sh4 = img + shdr_off + 256;
+    wr_u32(sh4 + 0, 21);                 /* sh_name = ".shstrtab" */
+    wr_u32(sh4 + 4, 3);                  /* SHT_STRTAB */
+    wr_u64(sh4 + 24, shstr_off);
+    wr_u64(sh4 + 32, SHSTRTAB_LEN);
+    wr_u64(sh4 + 48, 1);
 
     FILE *fp = fopen(out_path, "wb");
     if (fp == nullptr) {

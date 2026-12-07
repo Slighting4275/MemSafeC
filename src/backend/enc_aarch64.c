@@ -96,6 +96,7 @@ bool sc_encode_aarch64(const ScInterner *intern,
     }
 
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
+    sc_codeobj_set_data(out_obj, prog->data, prog->data_len);
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
         /* _start: ldr x0, [sp]; add x1, sp, #8; bl main; mov x8, #94 (SYS_exit_group); svc #0; brk #0 */
@@ -437,6 +438,12 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         break;
                     case LIR_STR_ADDR:
                         sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_RODATA_ADR,
+                                                    (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
+                        a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched by linker) */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_DATA_ADDR:
+                        sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_DATA_ADR,
                                                     (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
                         a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched by linker) */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);

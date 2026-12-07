@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [4.0.0] - 2026-12-06: Native W^X RW `.data` Segment & Mutable/Initialized Global Variables
+
+### Added
+- **W^X ELF64 `.data` Segment & Global Variable Lowering (`lir.h`, `lir.c`, `enc.h`, `enc_x86_64.c`, `enc_aarch64.c`, `link_elf.c`):** Added `LIR_DATA_ADDR`, `SC_RELOC_X64_DATA_RIP32`, `SC_RELOC_ARM64_DATA_ADR`, and a page-aligned W^X writable `PT_LOAD` (`PF_R | PF_W`) `.data` segment in `link_elf.c`. Supports mutable and initialized global scalars, arrays (with slices over global arrays), and structs (synchronized with `[[sc::guarded_by]]` / `[[sc::requires_lock]]` in safe mode), verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.9.0] - 2026-12-06: Native `sc_getpid`, `sc_getrandom` & `sc_sleep_ms` OS/Crypto Syscalls
 
 ### Added

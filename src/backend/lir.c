@@ -16,6 +16,12 @@ typedef struct ScLirGlobalConst {
     int64_t val;
 } ScLirGlobalConst;
 
+typedef struct ScLirGlobalVar {
+    ScSymId name;
+    uint32_t data_off;
+    uint8_t scalar_size;
+} ScLirGlobalVar;
+
 typedef struct ScLirArenaRegion {
     ScSymId name;
     uint32_t base_vreg;
@@ -38,6 +44,9 @@ typedef struct ScLirLower {
 
     const ScLirGlobalConst *globals;
     size_t global_count;
+
+    const ScLirGlobalVar *gvars;
+    size_t gvar_count;
 
     const ScStmt *defers[32];
     uint32_t defer_depths[32];
@@ -71,6 +80,56 @@ static uint32_t lir_add_rodata(ScLirProgram *prog, const char *s, size_t len) {
     prog->rodata[off + len] = '\0';
     prog->rodata_len += need;
     return off;
+}
+
+static uint32_t lir_alloc_data(ScLirProgram *prog, size_t size, size_t align) {
+    if (align < 8) align = 8;
+    size_t aligned = (prog->data_len + align - 1) & ~(align - 1);
+    size_t need = aligned + size;
+    if (need > prog->data_cap) {
+        size_t nc = prog->data_cap == 0 ? 128 : prog->data_cap * 2;
+        while (nc < need) nc *= 2;
+        uint8_t *nb = realloc(prog->data, nc);
+        if (nb == nullptr) abort();
+        prog->data = nb;
+        prog->data_cap = nc;
+    }
+    memset(prog->data + prog->data_len, 0, need - prog->data_len);
+    prog->data_len = need;
+    return (uint32_t)aligned;
+}
+
+static const ScLirGlobalVar *lir_lookup_global_var(const ScLirLower *lc, ScSymId name) {
+    for (size_t i = 0; i < lc->gvar_count; ++i) {
+        if (lc->gvars[i].name == name) return &lc->gvars[i];
+    }
+    return nullptr;
+}
+
+static bool lir_eval_const_scalar(const ScExpr *e, uint64_t *out_bits) {
+    if (e == nullptr) return false;
+    if (e->kind == SC_EXPR_INT) { *out_bits = e->int_lit.val; return true; }
+    if (e->kind == SC_EXPR_BOOL) { *out_bits = e->bool_val ? 1ULL : 0ULL; return true; }
+    if (e->kind == SC_EXPR_CHAR) { *out_bits = (uint64_t)(unsigned char)e->char_val; return true; }
+    if (e->kind == SC_EXPR_FLOAT) { memcpy(out_bits, &e->float_val, sizeof(double)); return true; }
+    if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_MINUS && e->unary.operand != nullptr) {
+        if (e->unary.operand->kind == SC_EXPR_INT) {
+            *out_bits = (uint64_t)(-(int64_t)e->unary.operand->int_lit.val);
+            return true;
+        }
+        if (e->unary.operand->kind == SC_EXPR_FLOAT) {
+            double neg = -e->unary.operand->float_val;
+            memcpy(out_bits, &neg, sizeof(double));
+            return true;
+        }
+    }
+    return false;
+}
+
+static void lir_write_le(uint8_t *dst, uint64_t val, uint8_t sz) {
+    for (uint8_t i = 0; i < sz; ++i) {
+        dst[i] = (uint8_t)((val >> (i * 8U)) & 0xFFU);
+    }
 }
 
 static uint32_t lir_add_bb(ScLirFunc *fn) {
@@ -309,7 +368,14 @@ static uint32_t lir_scale_index(ScLirLower *lc, uint32_t idx, uint64_t elem_sz) 
 static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_IDENT) {
         const ScLirVar *v = lir_lookup_var(lc, e->ident);
-        return v != nullptr ? v->slot_vreg : SC_VREG_NONE;
+        if (v != nullptr) return v->slot_vreg;
+        const ScLirGlobalVar *gv = lir_lookup_global_var(lc, e->ident);
+        if (gv != nullptr) {
+            uint32_t r = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_DATA_ADDR, .dst = r, .imm = (int64_t)gv->data_off });
+            return r;
+        }
+        return SC_VREG_NONE;
     }
     if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR) {
         return lir_lower_expr(lc, e->unary.operand);
@@ -450,6 +516,17 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
         case SC_EXPR_IDENT: {
             const ScLirVar *v = lir_lookup_var(lc, e->ident);
             if (v == nullptr) {
+                const ScLirGlobalVar *gv = lir_lookup_global_var(lc, e->ident);
+                if (gv != nullptr) {
+                    uint32_t addr = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_DATA_ADDR, .dst = addr, .imm = (int64_t)gv->data_off });
+                    uint32_t r = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){
+                        .op = LIR_LOAD, .dst = r, .a = addr,
+                        .size_bytes = gv->scalar_size, .is_unsigned = lir_is_unsigned(e->ty),
+                    });
+                    return r;
+                }
                 if (e->ty != nullptr && e->ty->kind == SC_TY_FUNC) {
                     uint32_t r = lir_new_vreg(lc->fn);
                     lir_emit(lc, (ScLirInst){ .op = LIR_FUNC_ADDR, .dst = r, .callee = e->ident });
@@ -1977,14 +2054,19 @@ bool sc_lir_lower(ScArena *arena,
     out_prog->func_count = fn_count;
     out_prog->funcs = fn_count > 0 ? calloc(fn_count, sizeof(ScLirFunc)) : nullptr;
 
-    /* Collect integer const/constexpr globals & enum enumerators for native lowering */
+    /* Collect integer const/constexpr globals & enum enumerators, plus .data globals */
     ScLirGlobalConst *gconsts = nullptr;
     size_t gconst_count = 0;
+    ScLirGlobalVar *gvars = nullptr;
+    size_t gvar_count = 0;
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
-        if (d->kind == SC_DECL_GLOBAL && d->global.is_const &&
-            d->global.init != nullptr && d->global.init->kind == SC_EXPR_INT) {
-            gconst_count++;
+        if (d->kind == SC_DECL_GLOBAL) {
+            if (d->global.is_const && d->global.init != nullptr && d->global.init->kind == SC_EXPR_INT) {
+                gconst_count++;
+            } else if (d->global.resolved_type != nullptr) {
+                gvar_count++;
+            }
         } else if (d->kind == SC_DECL_ENUM) {
             gconst_count += d->enum_d.variant_count;
         }
@@ -2010,6 +2092,54 @@ bool sc_lir_lower(ScArena *arena,
             }
         }
     }
+    if (gvar_count > 0) {
+        gvars = sc_arena_alloc_array(arena, ScLirGlobalVar, gvar_count);
+        size_t vi = 0;
+        for (size_t i = 0; i < tu->decl_count; ++i) {
+            const ScDecl *d = tu->decls[i];
+            if (d->kind != SC_DECL_GLOBAL || d->global.resolved_type == nullptr) continue;
+            if (d->global.is_const && d->global.init != nullptr && d->global.init->kind == SC_EXPR_INT) continue;
+            ScType *gty = d->global.resolved_type;
+            ScLayout lay = sc_layout_of(target, gty);
+            size_t sz = lay.size > 0 ? (size_t)lay.size : 8;
+            size_t al = lay.align > 0 ? (size_t)lay.align : 8;
+            uint32_t off = lir_alloc_data(out_prog, sz, al);
+            gvars[vi++] = (ScLirGlobalVar){
+                .name = d->name,
+                .data_off = off,
+                .scalar_size = lir_scalar_size(target, gty),
+            };
+            const ScExpr *init = d->global.init;
+            if (init != nullptr) {
+                uint64_t bits = 0;
+                if (gty->kind == SC_TY_ARRAY && init->kind == SC_EXPR_INIT_LIST) {
+                    uint64_t esz = sc_layout_of(target, gty->array.elem).size;
+                    for (size_t k = 0; k < init->init_list.count && k < gty->array.len; ++k) {
+                        if (lir_eval_const_scalar(init->init_list.items[k].value, &bits)) {
+                            lir_write_le(out_prog->data + off + k * esz, bits, (uint8_t)esz);
+                        }
+                    }
+                } else if (gty->kind == SC_TY_STRUCT && init->kind == SC_EXPR_INIT_LIST) {
+                    const ScStructInfo *si = gty->record;
+                    for (size_t k = 0; k < init->init_list.count; ++k) {
+                        const ScInitItem *it = &init->init_list.items[k];
+                        size_t fi2 = k;
+                        if (it->field_name != SC_SYM_NONE) {
+                            for (size_t f = 0; f < si->field_count; ++f) {
+                                if (si->fields[f].name == it->field_name) { fi2 = f; break; }
+                            }
+                        }
+                        if (fi2 < si->field_count && lir_eval_const_scalar(it->value, &bits)) {
+                            uint8_t fsz = lir_scalar_size(target, si->fields[fi2].type);
+                            lir_write_le(out_prog->data + off + si->fields[fi2].byte_offset, bits, fsz);
+                        }
+                    }
+                } else if (lir_eval_const_scalar(init, &bits)) {
+                    lir_write_le(out_prog->data + off, bits, lir_scalar_size(target, gty));
+                }
+            }
+        }
+    }
 
     size_t fi = 0;
     for (size_t i = 0; i < tu->decl_count; ++i) {
@@ -2031,6 +2161,8 @@ bool sc_lir_lower(ScArena *arena,
             .scope_depth = 1,
             .globals = gconsts,
             .global_count = gconst_count,
+            .gvars = gvars,
+            .gvar_count = gvar_count,
         };
 
         /* Capture ALL incoming ABI argument registers first before any LIR_STORE clobbers scratch regs */
@@ -2103,9 +2235,13 @@ void sc_lir_destroy(ScLirProgram *prog) {
     }
     free(prog->funcs);
     free(prog->rodata);
+    free(prog->data);
     prog->funcs = nullptr;
     prog->func_count = 0;
     prog->rodata = nullptr;
     prog->rodata_len = 0;
     prog->rodata_cap = 0;
+    prog->data = nullptr;
+    prog->data_len = 0;
+    prog->data_cap = 0;
 }

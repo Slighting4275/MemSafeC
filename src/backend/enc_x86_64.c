@@ -13,6 +13,7 @@ void sc_codeobj_destroy(ScCodeObj *obj) {
     free(obj->funcs);
     free(obj->relocs);
     free(obj->rodata);
+    free(obj->data);
     memset(obj, 0, sizeof(*obj));
 }
 
@@ -68,6 +69,18 @@ void sc_codeobj_set_rodata(ScCodeObj *obj, const uint8_t *data, size_t len) {
         if (obj->rodata == nullptr) abort();
         memcpy(obj->rodata, data, len);
         obj->rodata_len = len;
+    }
+}
+
+void sc_codeobj_set_data(ScCodeObj *obj, const uint8_t *data, size_t len) {
+    free(obj->data);
+    obj->data = nullptr;
+    obj->data_len = 0;
+    if (len > 0 && data != nullptr) {
+        obj->data = malloc(len);
+        if (obj->data == nullptr) abort();
+        memcpy(obj->data, data, len);
+        obj->data_len = len;
     }
 }
 
@@ -218,6 +231,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
 
     /* Emit target-specific CRT entry stub */
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
+    sc_codeobj_set_data(out_obj, prog->data, prog->data_len);
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
         /* _start: mov rdi, [rsp]; lea rsi, [rsp+8]; and rsp, -16; call main; mov edi, eax; mov eax, 231; syscall; ud2 */
@@ -624,6 +638,17 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         sc_codeobj_emit_u8(out_obj, 0x8D);
                         sc_codeobj_emit_u8(out_obj, 0x05);
                         sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_X64_RODATA_RIP32,
+                                                    (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
+                        sc_codeobj_emit_u32(out_obj, 0);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_DATA_ADDR: {
+                        /* lea rax, [rip + disp32] */
+                        sc_codeobj_emit_u8(out_obj, 0x48);
+                        sc_codeobj_emit_u8(out_obj, 0x8D);
+                        sc_codeobj_emit_u8(out_obj, 0x05);
+                        sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_X64_DATA_RIP32,
                                                     (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
                         sc_codeobj_emit_u32(out_obj, 0);
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
