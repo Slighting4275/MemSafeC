@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [0.6.0] - 2026-12-06 — Linear-Scan Callee-Saved Register Allocation & Multi-TU Whole-Program Compilation
+
+### Added
+- **Linear-Scan Register Allocation (`src/backend/regalloc.c`, `enc_x86_64.c`):** Computes virtual-register live intervals `[start, end]` and allocates up to 5 callee-saved x86-64 registers (`rbx`, `r12`–`r15`) with automatic prologue/epilogue save/restore, eliminating redundant stack spills in hot native code.
+- **Multi-TU Whole-Program Compilation (Q19, `src/main.c`):** `safec23 check|emit-c|build|verify-filc` now accepts up to 64 `.sc` translation units in a single invocation, merging and type/borrow-checking them together and emitting a single directly linked executable across all 5 targets.
+
 ## [0.5.0] - 2026-12-06 — Full Native Slices/Structs/Switch, C23 Feature Completion, and Benchmarks
 
 ### Added

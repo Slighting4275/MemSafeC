@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static constexpr char SC_VERSION[] = "0.4.0-m4";
+static constexpr char SC_VERSION[] = "0.6.0-m4";
 
 typedef enum ScCommand : uint8_t {
     SC_CMD_NONE = 0,
@@ -94,7 +94,8 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    const char *input_path = nullptr;
+    const char *input_paths[64] = {};
+    size_t input_count = 0;
     const char *output_path = nullptr;
     const char *backend = "cc";
     ScTargetInfo target = sc_target_default();
@@ -126,15 +127,15 @@ int main(int argc, char **argv) {
         } else if (arg[0] == '-') {
             fprintf(stderr, "error[SC0002]: unknown option '%s'\n", arg);
             return 2;
-        } else if (input_path == nullptr) {
-            input_path = arg;
+        } else if (input_count < 64) {
+            input_paths[input_count++] = arg;
         } else {
-            fprintf(stderr, "error[SC0003]: unexpected extra input '%s'\n", arg);
+            fprintf(stderr, "error[SC0003]: too many input files (max 64)\n");
             return 2;
         }
     }
 
-    if (input_path == nullptr) {
+    if (input_count == 0) {
         fprintf(stderr, "error[SC0004]: missing input file for '%s'\n", argv[1]);
         return 2;
     }
@@ -153,7 +154,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
-        bool ok = sc_run_bindgen(input_path, out);
+        bool ok = sc_run_bindgen(input_paths[0], out);
         if (output_path != nullptr) fclose(out);
         return ok ? 0 : 1;
     }
@@ -174,22 +175,49 @@ int main(int argc, char **argv) {
     ScSemaContext sema = {};
     ScMirProgram mir = {};
 
-    ScFileId fid = sc_srcmgr_load_file(&srcmgr, input_path);
-    if (fid == SC_FILE_NONE) {
-        sc_diag_error(&diag, "SC0005", sc_span_make(SC_FILE_NONE, 0, 0),
-                      "failed to open input source file");
-        goto cleanup;
-    }
-
+    /* Parse all input translation units and merge into one whole-program TU (Q19) */
     ScPpOptions pp_opts = { .include_dirs = inc_dirs, .include_dir_count = inc_count };
-    if (!sc_preprocess_file(&arena, &srcmgr, &intern, &diag, fid, &pp_opts, &tokens)) {
-        goto cleanup;
+    ScDecl **all_decls = nullptr;
+    size_t all_decl_count = 0;
+    size_t all_decl_cap = 0;
+
+    for (size_t fi = 0; fi < input_count; ++fi) {
+        ScFileId fid = sc_srcmgr_load_file(&srcmgr, input_paths[fi]);
+        if (fid == SC_FILE_NONE) {
+            sc_diag_error(&diag, "SC0005", sc_span_make(SC_FILE_NONE, 0, 0),
+                          "failed to open input source file");
+            free(all_decls);
+            goto cleanup;
+        }
+        tokens.len = 0;
+        if (!sc_preprocess_file(&arena, &srcmgr, &intern, &diag, fid, &pp_opts, &tokens)) {
+            free(all_decls);
+            goto cleanup;
+        }
+        ScTranslationUnit sub_tu = {};
+        if (!sc_parse(&arena, &intern, &diag, &tokens, &sub_tu)) {
+            free(all_decls);
+            goto cleanup;
+        }
+        for (size_t di = 0; di < sub_tu.decl_count; ++di) {
+            if (all_decl_count >= all_decl_cap) {
+                all_decl_cap = all_decl_cap == 0 ? 32 : all_decl_cap * 2;
+                ScDecl **nd = realloc(all_decls, all_decl_cap * sizeof(ScDecl *));
+                if (nd == nullptr) abort();
+                all_decls = nd;
+            }
+            all_decls[all_decl_count++] = sub_tu.decls[di];
+        }
     }
 
-    ScTranslationUnit tu = {};
-    if (!sc_parse(&arena, &intern, &diag, &tokens, &tu)) {
-        goto cleanup;
+    ScTranslationUnit tu = {
+        .decl_count = all_decl_count,
+        .decls = all_decl_count > 0 ? sc_arena_alloc_array(&arena, ScDecl *, all_decl_count) : nullptr,
+    };
+    if (all_decl_count > 0) {
+        memcpy(tu.decls, all_decls, all_decl_count * sizeof(ScDecl *));
     }
+    free(all_decls);
 
     if (!sc_typecheck(&arena, &intern, &diag, &target, &tu, &sema)) {
         goto cleanup;

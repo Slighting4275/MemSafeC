@@ -384,6 +384,50 @@ int main(void) {
         }
     }
 
+    /* Multi-TU Whole-Program Direct Cross-Linking Test (Q19) */
+    {
+        const char *lib_sc  = "build/m4_native/multi_lib.sc";
+        const char *app_sc  = "build/m4_native/multi_app.sc";
+        const char *out_x64 = "build/m4_native/multi_x64";
+        const char *out_a64 = "build/m4_native/multi_a64";
+        const char *out_fil = "build/m4_native/multi_filc";
+
+        write_text_file(lib_sc, "int helper_mul_add(int a, int b) { return a * 6 + b; }\n");
+        write_text_file(app_sc,
+            "extern int helper_mul_add(int a, int b);\n"
+            "int main(void) { return helper_mul_add(6, 6); }\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "-o", out_x64, lib_sc, app_sc, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL multi-TU x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ out_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL multi-TU x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "-o", out_a64, lib_sc, app_sc, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL multi-TU aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", out_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL multi-TU aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", out_fil, lib_sc, app_sc, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL multi-TU filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ out_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL multi-TU filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Multi-TU Q19] 2-file Safe C23 build & exec (x86_64 native + aarch64 qemu + filcc, exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }
