@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [0.4.1] - 2026-12-06 — 100% Pure Fil-C C23 Codebase
+
+### Changed
+- Replaced `tests/run_m1_tests.py` and `tests/run_m4_tests.py` with pure ISO C23 test runners (`tests/run_m1_tests.c`, `tests/run_m4_tests.c`) compiled with `/opt/fil/bin/filcc -std=c23 -Wall -Wextra -Werror`, including native C23 Mach-O `LC_CODE_SIGNATURE` SHA-256 verification. Zero Python or scripting languages remain in the repository.
+
 ## [0.4.0] - 2026-12-06 — M4: Native From-Scratch Cross-Compiler & Built-in Linkers
 
 ### Added

@@ -116,7 +116,15 @@ $(TEST_DIR)/oob_panic: tests/filc_oracle/oob_panic.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_DEBUG) -o $@ $<
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic
+$(TEST_DIR)/run_m1_tests: tests/run_m1_tests.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+
+$(TEST_DIR)/run_m4_tests: tests/run_m4_tests.c $(OBJ_REL_DIR)/backend/sha256.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -137,10 +145,10 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	fi; \
 	echo "$$out" | grep -q "filc safety error" || { echo "FAIL: missing 'filc safety error'"; echo "$$out"; exit 1; }; \
 	echo "PASS: Fil-C OOB oracle trapped with exit $$rc (filc safety error)"
-	@echo "==> Running M1/M2/M3 end-to-end pass, fail, and Fil-C differential tests"
-	python3 tests/run_m1_tests.py
-	@echo "==> Running M4 4-tier native cross-compilation verification matrix"
-	python3 tests/run_m4_tests.py
+	@echo "==> Running M1/M2/M3 end-to-end pass, fail, and Fil-C differential tests (Fil-C C23 runner)"
+	./$(TEST_DIR)/run_m1_tests
+	@echo "==> Running M4 4-tier native cross-compilation verification matrix (Fil-C C23 runner)"
+	./$(TEST_DIR)/run_m4_tests
 
 $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)

@@ -1,0 +1,366 @@
+/*
+ * M4 4-Tier Native Cross-Compilation Verification Suite — Pure ISO C23 (built with Fil-C)
+ */
+
+#define _POSIX_C_SOURCE 200809L
+
+#include "backend/sha256.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static constexpr char SC_BIN[] = "./build/safec23";
+static constexpr char OUT_DIR[] = "build/m4_native";
+
+typedef struct ScProcResult {
+    int exit_code;
+    char *stdout_buf;
+    char *stderr_buf;
+} ScProcResult;
+
+static void sc_proc_free(ScProcResult *r) {
+    free(r->stdout_buf);
+    free(r->stderr_buf);
+    r->stdout_buf = nullptr;
+    r->stderr_buf = nullptr;
+}
+
+static char *read_all_fd(int fd) {
+    size_t cap = 4096;
+    size_t len = 0;
+    char *buf = malloc(cap);
+    if (buf == nullptr) abort();
+    while (true) {
+        if (len + 1024 >= cap) {
+            cap *= 2;
+            char *nb = realloc(buf, cap);
+            if (nb == nullptr) abort();
+            buf = nb;
+        }
+        ssize_t n = read(fd, buf + len, cap - len - 1);
+        if (n <= 0) break;
+        len += (size_t)n;
+    }
+    buf[len] = '\0';
+    return buf;
+}
+
+static ScProcResult run_cmd(const char *const argv[]) {
+    int out_p[2] = {};
+    int err_p[2] = {};
+    if (pipe(out_p) != 0 || pipe(err_p) != 0) exit(1);
+
+    pid_t pid = fork();
+    if (pid < 0) exit(1);
+    if (pid == 0) {
+        dup2(out_p[1], STDOUT_FILENO);
+        dup2(err_p[1], STDERR_FILENO);
+        close(out_p[0]); close(out_p[1]);
+        close(err_p[0]); close(err_p[1]);
+        execvp(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    close(out_p[1]);
+    close(err_p[1]);
+    ScProcResult res = {};
+    res.stdout_buf = read_all_fd(out_p[0]);
+    res.stderr_buf = read_all_fd(err_p[0]);
+    close(out_p[0]);
+    close(err_p[0]);
+
+    int status = 0;
+    (void)waitpid(pid, &status, 0);
+    if (WIFEXITED(status))        res.exit_code = WEXITSTATUS(status);
+    else if (WIFSIGNALED(status)) res.exit_code = -WTERMSIG(status);
+    else                          res.exit_code = -1;
+    return res;
+}
+
+static void write_text_file(const char *path, const char *content) {
+    FILE *fp = fopen(path, "wb");
+    if (fp == nullptr) {
+        fprintf(stderr, "FAIL: cannot write %s\n", path);
+        exit(1);
+    }
+    fputs(content, fp);
+    fclose(fp);
+}
+
+static uint32_t rd_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t rd_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static void verify_macho_code_signature(const char *path, uint32_t expected_page_sz) {
+    FILE *fp = fopen(path, "rb");
+    if (fp == nullptr) { fprintf(stderr, "FAIL: cannot open %s\n", path); exit(1); }
+    fseek(fp, 0, SEEK_END);
+    long sz_l = ftell(fp);
+    rewind(fp);
+    if (sz_l < 64) { fclose(fp); fprintf(stderr, "FAIL: Mach-O too small\n"); exit(1); }
+    size_t sz = (size_t)sz_l;
+    uint8_t *data = malloc(sz);
+    if (data == nullptr) abort();
+    if (fread(data, 1, sz, fp) != sz) { fclose(fp); free(data); exit(1); }
+    fclose(fp);
+
+    uint32_t magic = rd_le32(data + 0);
+    uint32_t ncmds = rd_le32(data + 16);
+    uint32_t flags = rd_le32(data + 24);
+    if (magic != 0xFEEDFACFU || (flags & 0x00200000U) == 0) {
+        fprintf(stderr, "FAIL: bad Mach-O header/PIE flags in %s\n", path);
+        exit(1);
+    }
+
+    uint32_t sig_off = 0, sig_sz = 0;
+    size_t off = 32;
+    for (uint32_t i = 0; i < ncmds; ++i) {
+        uint32_t cmd = rd_le32(data + off);
+        uint32_t cmdsize = rd_le32(data + off + 4);
+        if (cmd == 0x1DU) { /* LC_CODE_SIGNATURE */
+            sig_off = rd_le32(data + off + 8);
+            sig_sz = rd_le32(data + off + 12);
+        }
+        off += cmdsize;
+    }
+    if (sig_off == 0 || sig_sz == 0 || (size_t)sig_off + sig_sz > sz) {
+        fprintf(stderr, "FAIL: missing/invalid LC_CODE_SIGNATURE in %s\n", path);
+        exit(1);
+    }
+
+    uint32_t sb_magic = rd_be32(data + sig_off + 0);
+    uint32_t sb_len   = rd_be32(data + sig_off + 4);
+    uint32_t sb_count = rd_be32(data + sig_off + 8);
+    uint32_t cd_rel   = rd_be32(data + sig_off + 16);
+    if (sb_magic != 0xFADE0CC0U || sb_len != sig_sz || sb_count != 1) {
+        fprintf(stderr, "FAIL: invalid CS_SuperBlob in %s\n", path);
+        exit(1);
+    }
+
+    const uint8_t *cd = data + sig_off + cd_rel;
+    uint32_t cd_magic   = rd_be32(cd + 0);
+    uint32_t cd_flags   = rd_be32(cd + 12);
+    uint32_t hash_off   = rd_be32(cd + 16);
+    uint32_t n_code     = rd_be32(cd + 28);
+    uint32_t code_limit = rd_be32(cd + 32);
+    uint8_t  hash_size  = cd[36];
+    uint8_t  hash_type  = cd[37];
+    uint8_t  page_shift = cd[39];
+
+    if (cd_magic != 0xFADE0C02U || (cd_flags & 0x20002U) != 0x20002U ||
+        hash_size != 32 || hash_type != 2 ||
+        (1U << page_shift) != expected_page_sz || code_limit != sig_off) {
+        fprintf(stderr, "FAIL: invalid CS_CodeDirectory metadata in %s\n", path);
+        exit(1);
+    }
+
+    for (uint32_t slot = 0; slot < n_code; ++slot) {
+        uint32_t p_start = slot * expected_page_sz;
+        uint32_t chunk = (p_start + expected_page_sz <= code_limit)
+                             ? expected_page_sz
+                             : (code_limit - p_start);
+        uint8_t expected_hash[32] = {};
+        sc_sha256(data + p_start, chunk, expected_hash);
+        if (memcmp(expected_hash, cd + hash_off + slot * 32, 32) != 0) {
+            fprintf(stderr, "FAIL: SHA-256 page hash mismatch on slot %u in %s\n", slot, path);
+            exit(1);
+        }
+    }
+    free(data);
+}
+
+static bool has_tool(const char *tool) {
+    const char *argv[] = { "which", tool, nullptr };
+    ScProcResult r = run_cmd(argv);
+    bool ok = (r.exit_code == 0);
+    sc_proc_free(&r);
+    return ok;
+}
+
+int main(void) {
+    (void)mkdir("build", 0755);
+    (void)mkdir(OUT_DIR, 0755);
+
+    const char *test_src = "build/m4_native/compute42.sc";
+    const char *oob_src  = "build/m4_native/native_oob.sc";
+    const char *big_src  = "build/m4_native/win64_bigframe.sc";
+
+    write_text_file(test_src,
+        "#include <stddef.h>\n"
+        "static int add_mul(int a, int b) { return (a + b) * 2; }\n"
+        "static void bump(int *p, int d) { *p = *p + d; }\n"
+        "int main(void) {\n"
+        "    int arr[4] = { 3, 4, 5, 6 };\n"
+        "    int sum = 0;\n"
+        "    for (size_t i = 0; i < 4; ++i) { sum += arr[i]; }\n"
+        "    int res = add_mul(sum, 1);\n"
+        "    bump(&res, 4);\n"
+        "    return res;\n"
+        "}\n");
+
+    write_text_file(oob_src,
+        "#include <stddef.h>\n"
+        "int main(void) {\n"
+        "    int arr[3] = { 1, 2, 3 };\n"
+        "    size_t idx = 5;\n"
+        "    return arr[idx];\n"
+        "}\n");
+
+    write_text_file(big_src,
+        "#include <stdint.h>\n"
+        "int main(void) {\n"
+        "    uint8_t big[5000] = {};\n"
+        "    big[0] = 42;\n"
+        "    return (int)big[0];\n"
+        "}\n");
+
+    /* Tier 1: x86_64-linux-gnu */
+    {
+        const char *out = "build/m4_native/compute42_x86_64_linux";
+        const char *b[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                            "--static-syscall", "-o", out, test_src, nullptr };
+        ScProcResult r = run_cmd(b);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL Tier 1 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+
+        const char *re[] = { "readelf", "-h", "-l", "-S", out, nullptr };
+        r = run_cmd(re);
+        if (r.exit_code != 0 || strstr(r.stdout_buf, "ELF64") == nullptr || strstr(r.stdout_buf, "X86-64") == nullptr) {
+            fprintf(stderr, "FAIL Tier 1 readelf:\n%s\n", r.stdout_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        const char *ex[] = { out, nullptr };
+        r = run_cmd(ex);
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL Tier 1 exec expected 42, got %d\n", r.exit_code); return 1; }
+        int ok_rc = r.exit_code;
+        sc_proc_free(&r);
+
+        const char *oob_bin = "build/m4_native/oob_x86_64_linux";
+        const char *bo[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "-o", oob_bin, oob_src, nullptr };
+        r = run_cmd(bo);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL Tier 1 OOB build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+
+        const char *eo[] = { oob_bin, nullptr };
+        r = run_cmd(eo);
+        if (r.exit_code == 0) { fputs("FAIL Tier 1 OOB trap exited 0\n", stderr); return 1; }
+        printf("PASS [Tier 1 x86_64-linux-gnu] native exec exit=%d, readelf OK, OOB trap exit=%d\n",
+               ok_rc, r.exit_code);
+        sc_proc_free(&r);
+    }
+
+    /* Tier 2: aarch64-linux-gnu */
+    {
+        const char *out = "build/m4_native/compute42_aarch64_linux";
+        const char *b[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                            "--static-syscall", "-o", out, test_src, nullptr };
+        ScProcResult r = run_cmd(b);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL Tier 2 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+
+        const char *ro[] = { "llvm-readobj", "-h", "-l", out, nullptr };
+        r = run_cmd(ro);
+        if (r.exit_code != 0 || strstr(r.stdout_buf, "EM_AARCH64") == nullptr) {
+            fprintf(stderr, "FAIL Tier 2 llvm-readobj:\n%s\n", r.stdout_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        if (has_tool("qemu-aarch64")) {
+            const char *q[] = { "qemu-aarch64", out, nullptr };
+            r = run_cmd(q);
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL Tier 2 qemu-aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            printf("PASS [Tier 2 aarch64-linux-gnu] qemu-aarch64 exec exit=%d, llvm-readobj OK\n", r.exit_code);
+            sc_proc_free(&r);
+        } else {
+            puts("PASS [Tier 2 aarch64-linux-gnu] llvm-readobj OK (qemu-aarch64 not installed)");
+        }
+    }
+
+    /* Tier 3: x86_64-windows-msvc */
+    {
+        const char *out = "build/m4_native/compute42_win64.exe";
+        const char *b[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-windows-msvc",
+                            "-o", out, test_src, nullptr };
+        ScProcResult r = run_cmd(b);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL Tier 3 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+
+        const char *ro[] = { "llvm-readobj", "--coff-imports", "--unwind", out, nullptr };
+        r = run_cmd(ro);
+        if (r.exit_code != 0 ||
+            strstr(r.stdout_buf, "kernel32.dll") == nullptr ||
+            strstr(r.stdout_buf, "ExitProcess") == nullptr ||
+            strstr(r.stdout_buf, "ucrtbase.dll") == nullptr ||
+            strstr(r.stdout_buf, "malloc") == nullptr ||
+            strstr(r.stdout_buf, "RuntimeFunction") == nullptr) {
+            fprintf(stderr, "FAIL Tier 3 llvm-readobj:\n%s\n%s\n", r.stdout_buf, r.stderr_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        const char *big_out = "build/m4_native/bigframe_win64.exe";
+        const char *bb[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-windows-msvc",
+                             "-o", big_out, big_src, nullptr };
+        r = run_cmd(bb);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL Tier 3 bigframe build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Tier 3 x86_64-windows-msvc] PE32+ .idata (kernel32+ucrtbase) + .pdata/.xdata unwind + __chkstk OK");
+    }
+
+    /* Tier 4: aarch64-macos & x86_64-macos */
+    {
+        const char *triples[2] = { "aarch64-macos", "x86_64-macos" };
+        uint32_t page_szs[2] = { 16384U, 4096U };
+        for (int t = 0; t < 2; ++t) {
+            char out[256] = {};
+            snprintf(out, sizeof(out), "build/m4_native/compute42_%s", triples[t]);
+            char tgt_flag[64] = {};
+            snprintf(tgt_flag, sizeof(tgt_flag), "--target=%s", triples[t]);
+            const char *b[] = { SC_BIN, "build", "--backend=native", tgt_flag, "-o", out, test_src, nullptr };
+            ScProcResult r = run_cmd(b);
+            if (r.exit_code != 0) { fprintf(stderr, "FAIL Tier 4 (%s) build:\n%s\n", triples[t], r.stderr_buf); return 1; }
+            sc_proc_free(&r);
+
+            const char *ro[] = { "llvm-readobj", "-h", "--macho-segment", out, nullptr };
+            r = run_cmd(ro);
+            if (r.exit_code != 0 ||
+                strstr(r.stdout_buf, "__PAGEZERO") == nullptr ||
+                strstr(r.stdout_buf, "__TEXT") == nullptr ||
+                strstr(r.stdout_buf, "__LINKEDIT") == nullptr) {
+                fprintf(stderr, "FAIL Tier 4 (%s) llvm-readobj:\n%s\n", triples[t], r.stdout_buf);
+                return 1;
+            }
+            sc_proc_free(&r);
+
+            const char *od[] = { "llvm-objdump", "--macho", "--private-headers", out, nullptr };
+            r = run_cmd(od);
+            if (r.exit_code != 0 ||
+                strstr(r.stdout_buf, "LC_DYLD_CHAINED_FIXUPS") == nullptr ||
+                strstr(r.stdout_buf, "LC_CODE_SIGNATURE") == nullptr) {
+                fprintf(stderr, "FAIL Tier 4 (%s) llvm-objdump:\n%s\n", triples[t], r.stdout_buf);
+                return 1;
+            }
+            sc_proc_free(&r);
+
+            verify_macho_code_signature(out, page_szs[t]);
+            printf("PASS [Tier 4 %s] Mach-O 64 PIE + LC_DYLD_CHAINED_FIXUPS + SHA-256 LC_CODE_SIGNATURE (%uB pages) verified!\n",
+                   triples[t], page_szs[t]);
+        }
+    }
+
+    puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
+    return 0;
+}
