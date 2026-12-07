@@ -152,6 +152,10 @@ bool sc_encode_aarch64(const ScInterner *intern,
                     case LIR_ARG:
                         if (ins->imm >= 0 && ins->imm < 8) {
                             a64_store_vreg(out_obj, fn, ins->dst, (uint32_t)ins->imm);
+                        } else if (ins->imm >= 8) {
+                            int32_t disp = 16 + (int32_t)(ins->imm - 8) * 8;
+                            a64_load_slot(out_obj, 9, disp);
+                            a64_store_vreg(out_obj, fn, ins->dst, 9);
                         }
                         break;
                     case LIR_COPY:
@@ -359,17 +363,31 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     }
-                    case LIR_CALL:
+                    case LIR_CALL: {
+                        uint32_t stack_sz = 0;
+                        if (ins->arg_count > 8) {
+                            uint32_t extra = (uint32_t)(ins->arg_count - 8);
+                            stack_sz = (extra * 8U + 15U) & ~15U;
+                            a64_emit(out_obj, 0xD10003FFU | (stack_sz << 10)); /* sub sp, sp, #stack_sz */
+                            for (size_t k = 8; k < ins->arg_count; ++k) {
+                                a64_load_vreg(out_obj, fn, 9, ins->args[k]);
+                                a64_emit(out_obj, 0xF90003E9U | ((uint32_t)(k - 8) << 10)); /* str x9, [sp, #(k-8)*8] */
+                            }
+                        }
                         for (size_t k = 0; k < ins->arg_count && k < 8; ++k) {
                             a64_load_vreg(out_obj, fn, (uint32_t)k, ins->args[k]);
                         }
                         sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_BL26, (uint32_t)out_obj->code_len, ins->callee);
                         a64_emit(out_obj, 0x94000000U); /* bl 0 (patched) */
+                        if (stack_sz > 0) {
+                            a64_emit(out_obj, 0x910003FFU | (stack_sz << 10)); /* add sp, sp, #stack_sz */
+                        }
                         a64_store_vreg(out_obj, fn, ins->dst, 0);
                         if (ins->dst2 != SC_VREG_NONE && ins->dst2 < fn->vreg_count) {
                             a64_store_vreg(out_obj, fn, ins->dst2, 1);
                         }
                         break;
+                    }
                     case LIR_STR_ADDR:
                         sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_RODATA_ADR,
                                                     (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);

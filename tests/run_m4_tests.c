@@ -1320,6 +1320,54 @@ int main(void) {
         puts("PASS [Native sc_clock_ns] monotonic nanosecond timer verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native Stack-Passed Arguments (>6 on SysV AMD64, >8 on AAPCS64) Test */
+    {
+        const char *sa_src = "build/m4_native/stack_args.sc";
+        const char *sa_x64 = "build/m4_native/stack_args_x64";
+        const char *sa_a64 = "build/m4_native/stack_args_a64";
+        const char *sa_fil = "build/m4_native/stack_args_filc";
+
+        write_text_file(sa_src,
+            "static int sum10(int a0, int a1, int a2, int a3, int a4,\n"
+            "                 int a5, int a6, int a7, int a8, int a9) {\n"
+            "    return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    /* 1+2+3+4+5+6+7+8+3+3 = 42 (exercises stack args on both x86-64 & AArch64!) */\n"
+            "    return sum10(1, 2, 3, 4, 5, 6, 7, 8, 3, 3);\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", sa_x64, sa_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL stack_args x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sa_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL stack_args x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", sa_a64, sa_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL stack_args aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", sa_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL stack_args aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", sa_fil, sa_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL stack_args filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sa_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL stack_args filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Stack Args] 10-arg function call verified on x86_64 SysV + aarch64 AAPCS64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

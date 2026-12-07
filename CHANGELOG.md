@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.7.0] - 2026-12-06: Native ABI Stack-Passed Function Arguments (>6 x86-64 / >8 AArch64)
+
+### Added
+- **ABI Stack-Passed Arguments (`src/backend/enc_x86_64.c`, `enc_aarch64.c`):** Added 16-byte-aligned stack argument passing and callee `[rbp+16+shadow+8*i]` / `[x29+16+8*i]` loading for functions with more than 6 arguments on SysV AMD64, more than 4 on Win64, or more than 8 on AAPCS64, verified with a 10-argument call across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.6.0] - 2026-12-06: Native Monotonic Nanosecond Timer (`sc_clock_ns`)
 
 ### Added
