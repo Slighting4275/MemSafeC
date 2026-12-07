@@ -1704,6 +1704,62 @@ int main(void) {
         puts("PASS [Native Struct By-Value ABI] 8B & 16B struct params/returns verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native File I/O Syscalls (sc_open_write/read/write_fd/read_fd/close_fd, v3.4.0) Test */
+    {
+        const char *fio_src = "build/m4_native/file_io_native.sc";
+        const char *fio_x64 = "build/m4_native/file_io_x64";
+        const char *fio_a64 = "build/m4_native/file_io_a64";
+        const char *fio_fil = "build/m4_native/file_io_filc";
+
+        write_text_file(fio_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    const char *path = \"build/m4_native/file_io_roundtrip.bin\";\n"
+            "    uint8_t wbuf[8] = { 10, 20, 30, 42, 50, 60, 70, 80 };\n"
+            "    int32_t wfd = sc_open_write(path);\n"
+            "    if (wfd < 0) return 1;\n"
+            "    int64_t wn = sc_write_fd(wfd, &wbuf[0], 8);\n"
+            "    if (sc_close_fd(wfd) != 0 || wn != 8) return 2;\n"
+            "    uint8_t rbuf[8] = {};\n"
+            "    int32_t rfd = sc_open_read(path);\n"
+            "    if (rfd < 0) return 3;\n"
+            "    int64_t rn = sc_read_fd(rfd, &rbuf[0], 8);\n"
+            "    if (sc_close_fd(rfd) != 0 || rn != 8) return 4;\n"
+            "    if (sc_memcmp(&wbuf[0], &rbuf[0], 8) != 0) return 5;\n"
+            "    return (int)rbuf[3]; /* 42 */\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", fio_x64, fio_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL file_io x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fio_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL file_io x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", fio_a64, fio_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL file_io aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", fio_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL file_io aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", fio_fil, fio_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL file_io filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fio_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL file_io filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native File I/O] openat/read/write/close roundtrip verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

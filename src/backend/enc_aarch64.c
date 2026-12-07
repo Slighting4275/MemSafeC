@@ -486,6 +486,41 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0x8B0A0129U); /* add x9, x9, x10 */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
+                    case LIR_SYSCALL_OPENAT:
+                        /* Linux AArch64 SYS_openat(56): x0=-100 (AT_FDCWD), x1=path, x2=flags, x3=0644 */
+                        a64_load_vreg(out_obj, fn, 1, ins->a);
+                        a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
+                        a64_emit(out_obj, 0xD2800002U | (((uint32_t)ins->imm & 0xFFFFU) << 5)); /* movz x2, #flags */
+                        a64_emit(out_obj, 0xD2800003U | (0x1A4U << 5)); /* movz x3, #0644 */
+                        a64_emit(out_obj, 0xD2800008U | (56U << 5)); /* movz x8, #56 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    case LIR_SYSCALL_READ_FD:
+                        /* Linux AArch64 SYS_read(63): x0=fd, x1=buf, x2=len */
+                        a64_load_vreg(out_obj, fn, 0, ins->a);
+                        a64_load_vreg(out_obj, fn, 1, ins->b);
+                        a64_load_vreg(out_obj, fn, 2, ins->args[0]);
+                        a64_emit(out_obj, 0xD2800008U | (63U << 5)); /* movz x8, #63 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    case LIR_SYSCALL_WRITE_FD:
+                        /* Linux AArch64 SYS_write(64): x0=fd, x1=buf, x2=len */
+                        a64_load_vreg(out_obj, fn, 0, ins->a);
+                        a64_load_vreg(out_obj, fn, 1, ins->b);
+                        a64_load_vreg(out_obj, fn, 2, ins->args[0]);
+                        a64_emit(out_obj, 0xD2800008U | (64U << 5)); /* movz x8, #64 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    case LIR_SYSCALL_CLOSE:
+                        /* Linux AArch64 SYS_close(57): x0=fd */
+                        a64_load_vreg(out_obj, fn, 0, ins->a);
+                        a64_emit(out_obj, 0xD2800008U | (57U << 5)); /* movz x8, #57 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
                     case LIR_CKD_ADD:
                     case LIR_CKD_SUB:
                     case LIR_CKD_MUL:

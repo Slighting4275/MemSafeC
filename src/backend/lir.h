@@ -69,6 +69,10 @@ typedef enum ScLirOp : uint8_t {
     LIR_SYSCALL_MUNMAP,/* dst = munmap(a=ptr, b=len) */
     LIR_SYSCALL_EXIT,  /* exit_group(a=code) */
     LIR_SYSCALL_CLOCK_NS, /* dst = clock_gettime(CLOCK_MONOTONIC) in ns */
+    LIR_SYSCALL_OPENAT,   /* dst = openat(AT_FDCWD, a=path, imm=flags, 0644) */
+    LIR_SYSCALL_READ_FD,  /* dst = read(a=fd, b=buf, args[0]=len) */
+    LIR_SYSCALL_WRITE_FD, /* dst = write(a=fd, b=buf, args[0]=len) */
+    LIR_SYSCALL_CLOSE,    /* dst = close(a=fd) */
     LIR_CKD_ADD,    /* dst = ovf, dst2 = a + b */
     LIR_CKD_SUB,    /* dst = ovf, dst2 = a - b */
     LIR_CKD_MUL,    /* dst = ovf, dst2 = a * b */

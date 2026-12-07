@@ -83,6 +83,51 @@ static inline int32_t sc_memcmp(const uint8_t *a, const uint8_t *b, size_t n) {
     return n > 0 ? (int32_t)memcmp(a, b, n) : 0;
 }
 
+static inline FILE **sc_fd_table_slot(int32_t fd) {
+    static FILE *tbl[32] = {};
+    if (fd < 3 || fd >= 35) return nullptr;
+    return &tbl[fd - 3];
+}
+
+static inline int32_t sc_open_mode(const char *path, const char *mode) {
+    FILE *f = fopen(path, mode);
+    if (f == nullptr) return -1;
+    for (int32_t fd = 3; fd < 35; ++fd) {
+        FILE **slot = sc_fd_table_slot(fd);
+        if (slot != nullptr && *slot == nullptr) {
+            *slot = f;
+            return fd;
+        }
+    }
+    fclose(f);
+    return -1;
+}
+
+static inline int32_t sc_open_read(const char *path) { return sc_open_mode(path, "rb"); }
+static inline int32_t sc_open_write(const char *path) { return sc_open_mode(path, "wb"); }
+
+static inline int64_t sc_read_fd(int32_t fd, uint8_t *buf, size_t len) {
+    FILE **slot = sc_fd_table_slot(fd);
+    if (slot == nullptr || *slot == nullptr) return -1;
+    return (int64_t)fread(buf, 1, len, *slot);
+}
+
+static inline int64_t sc_write_fd(int32_t fd, const uint8_t *buf, size_t len) {
+    FILE **slot = sc_fd_table_slot(fd);
+    if (slot == nullptr || *slot == nullptr) return -1;
+    size_t n = fwrite(buf, 1, len, *slot);
+    fflush(*slot);
+    return (int64_t)n;
+}
+
+static inline int32_t sc_close_fd(int32_t fd) {
+    FILE **slot = sc_fd_table_slot(fd);
+    if (slot == nullptr || *slot == nullptr) return -1;
+    int rc = fclose(*slot);
+    *slot = nullptr;
+    return rc == 0 ? 0 : -1;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

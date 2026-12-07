@@ -244,6 +244,10 @@ static void sc_opt_func(ScLirFunc *fn) {
                                     ins->op == LIR_SYSCALL_MUNMAP ||
                                     ins->op == LIR_SYSCALL_EXIT ||
                                     ins->op == LIR_SYSCALL_CLOCK_NS ||
+                                    ins->op == LIR_SYSCALL_OPENAT ||
+                                    ins->op == LIR_SYSCALL_READ_FD ||
+                                    ins->op == LIR_SYSCALL_WRITE_FD ||
+                                    ins->op == LIR_SYSCALL_CLOSE ||
                                     ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL ||
                                     ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA ||
                                     ins->trap_ovf);

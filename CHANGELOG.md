@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.4.0] - 2026-12-06: Native File I/O Syscalls (`sc_open_read`, `sc_open_write`, `sc_read_fd`, `sc_write_fd`, `sc_close_fd`)
+
+### Added
+- **Native File I/O (`include/safec23.h`, `typeck.c`, `lir.h`, `lir.c`, `opt.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `sc_open_read`, `sc_open_write`, `sc_read_fd`, `sc_write_fd`, and `sc_close_fd` lowered directly to Linux `SYS_openat` (#257 x86-64 / #56 AArch64), `SYS_read`, `SYS_write`, and `SYS_close` (#3 x86-64 / #57 AArch64) in Native Backend B and backed by a portable ISO C23 `FILE *` descriptor table in `include/safec23.h`, verified with a full file write/read/memcmp roundtrip across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.3.0] - 2026-12-06: Native `struct` By-Value Parameters & Return Values (<= 16 Bytes)
 
 ### Added

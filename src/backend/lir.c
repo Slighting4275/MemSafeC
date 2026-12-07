@@ -1342,6 +1342,37 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
         if (e->call.arg_count == 3 && strcmp(cs, "sc_memcmp") == 0) {
             return lir_emit_dyn_memcmp(lc, args[0], args[1], args[2]);
         }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_open_read") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_OPENAT, .dst = r, .a = args[0], .imm = 0 });
+            return r;
+        }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_open_write") == 0) {
+            /* Linux O_WRONLY|O_CREAT|O_TRUNC = 0x241 on both x86-64 and AArch64 */
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_OPENAT, .dst = r, .a = args[0], .imm = 0x241 });
+            return r;
+        }
+        if (e->call.arg_count == 3 && strcmp(cs, "sc_read_fd") == 0) {
+            uint32_t *len_arg = sc_arena_alloc_array(lc->arena, uint32_t, 1);
+            len_arg[0] = args[2];
+            lir_emit(lc, (ScLirInst){
+                .op = LIR_SYSCALL_READ_FD, .dst = r, .a = args[0], .b = args[1],
+                .args = len_arg, .arg_count = 1,
+            });
+            return r;
+        }
+        if (e->call.arg_count == 3 && strcmp(cs, "sc_write_fd") == 0) {
+            uint32_t *len_arg = sc_arena_alloc_array(lc->arena, uint32_t, 1);
+            len_arg[0] = args[2];
+            lir_emit(lc, (ScLirInst){
+                .op = LIR_SYSCALL_WRITE_FD, .dst = r, .a = args[0], .b = args[1],
+                .args = len_arg, .arg_count = 1,
+            });
+            return r;
+        }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_close_fd") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_CLOSE, .dst = r, .a = args[0] });
+            return r;
+        }
         if (e->call.arg_count == 3 &&
             (strcmp(cs, "ckd_add") == 0 || strcmp(cs, "ckd_sub") == 0 || strcmp(cs, "ckd_mul") == 0)) {
             ScLirOp cop = strcmp(cs, "ckd_add") == 0 ? LIR_CKD_ADD

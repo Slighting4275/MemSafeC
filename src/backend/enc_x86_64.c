@@ -666,6 +666,47 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
+                    case LIR_SYSCALL_OPENAT: {
+                        /* Linux x86-64 SYS_openat(257): rdi=-100 (AT_FDCWD), rsi=path, rdx=flags, r10=0644 */
+                        x64_load_vreg(out_obj, fn, X64_RSI, ins->a);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xC7);
+                        sc_codeobj_emit_u8(out_obj, 0xC7); sc_codeobj_emit_u32(out_obj, (uint32_t)-100); /* mov rdi, -100 */
+                        sc_codeobj_emit_u8(out_obj, 0xBA); sc_codeobj_emit_u32(out_obj, (uint32_t)ins->imm); /* mov edx, flags */
+                        sc_codeobj_emit_u8(out_obj, 0x41); sc_codeobj_emit_u8(out_obj, 0xBA);
+                        sc_codeobj_emit_u32(out_obj, 0x1A4U); /* mov r10d, 0644 */
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 257); /* mov eax, 257 */
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_SYSCALL_READ_FD: {
+                        /* Linux x86-64 SYS_read(0): rdi=fd, rsi=buf, rdx=len */
+                        x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
+                        x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
+                        x64_load_vreg(out_obj, fn, X64_RDX, ins->args[0]);
+                        sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xC0); /* xor eax, eax */
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_SYSCALL_WRITE_FD: {
+                        /* Linux x86-64 SYS_write(1): rdi=fd, rsi=buf, rdx=len */
+                        x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
+                        x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
+                        x64_load_vreg(out_obj, fn, X64_RDX, ins->args[0]);
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 1); /* mov eax, 1 */
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_SYSCALL_CLOSE: {
+                        /* Linux x86-64 SYS_close(3): rdi=fd */
+                        x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 3); /* mov eax, 3 */
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
                     case LIR_CKD_ADD:
                     case LIR_CKD_SUB:
                     case LIR_CKD_MUL: {

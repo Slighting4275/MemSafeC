@@ -1246,6 +1246,43 @@ bool sc_typecheck(ScArena *arena,
         fmcmp->func.params[1] = cu8_ptr;
         fmcmp->func.params[2] = out_ctx->ty_usize;
         sc_push_sym(&tc, sc_intern(intern, "sc_memcmp"), fmcmp, true);
+
+        ScType *fopen_fn = sc_arena_alloc(arena, ScType);
+        fopen_fn->kind = SC_TY_FUNC;
+        fopen_fn->func.ret = out_ctx->ty_i32;
+        fopen_fn->func.param_count = 1;
+        fopen_fn->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        fopen_fn->func.params[0] = cstr_ptr;
+        sc_push_sym(&tc, sc_intern(intern, "sc_open_read"), fopen_fn, true);
+        sc_push_sym(&tc, sc_intern(intern, "sc_open_write"), fopen_fn, true);
+
+        ScType *frfd = sc_arena_alloc(arena, ScType);
+        frfd->kind = SC_TY_FUNC;
+        frfd->func.ret = out_ctx->ty_i64;
+        frfd->func.param_count = 3;
+        frfd->func.params = sc_arena_alloc_array(arena, ScType *, 3);
+        frfd->func.params[0] = out_ctx->ty_i32;
+        frfd->func.params[1] = u8_ptr;
+        frfd->func.params[2] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_read_fd"), frfd, true);
+
+        ScType *fwfd = sc_arena_alloc(arena, ScType);
+        fwfd->kind = SC_TY_FUNC;
+        fwfd->func.ret = out_ctx->ty_i64;
+        fwfd->func.param_count = 3;
+        fwfd->func.params = sc_arena_alloc_array(arena, ScType *, 3);
+        fwfd->func.params[0] = out_ctx->ty_i32;
+        fwfd->func.params[1] = cu8_ptr;
+        fwfd->func.params[2] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_write_fd"), fwfd, true);
+
+        ScType *fcls = sc_arena_alloc(arena, ScType);
+        fcls->kind = SC_TY_FUNC;
+        fcls->func.ret = out_ctx->ty_i32;
+        fcls->func.param_count = 1;
+        fcls->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        fcls->func.params[0] = out_ctx->ty_i32;
+        sc_push_sym(&tc, sc_intern(intern, "sc_close_fd"), fcls, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];
