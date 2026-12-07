@@ -172,6 +172,7 @@ struct ScExpr {
         } cast;
         struct {
             ScAstType *target_type;
+            uint64_t resolved_size;
         } sizeof_type;
         struct {
             ScExpr *expr;

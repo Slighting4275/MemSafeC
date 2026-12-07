@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.5.0] - 2026-12-06: Native `sizeof(T)` / `sizeof(expr)` & `mmap`-Backed Lexical `arena` Regions
+
+### Added
+- **Target-Aware Native `sizeof` (`src/front/ast.h`, `src/sema/typeck.c`, `src/backend/lir.c`):** Lowered `sizeof(T)` and `sizeof(expr)` directly to target-ABI constants in Native Backend B.
+- **Native Lexical `arena A { ... }` & `arena_alloc(A, T)` (`src/backend/lir.c`):** Lowered lexical arena blocks directly to 64 KB Linux `SYS_mmap` bump regions with bounds-trapped `arena_alloc` and O(1) `SYS_munmap` teardown on scope exit, verified on native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [1.4.0] - 2026-12-06: Native Compound Assignments, Bitwise `~`, and Structured `goto`/`label`
 
 ### Added

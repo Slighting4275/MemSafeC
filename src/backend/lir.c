@@ -16,6 +16,12 @@ typedef struct ScLirGlobalConst {
     int64_t val;
 } ScLirGlobalConst;
 
+typedef struct ScLirArenaRegion {
+    ScSymId name;
+    uint32_t base_vreg;
+    uint32_t off_slot;
+} ScLirArenaRegion;
+
 typedef struct ScLirLower {
     ScArena *arena;
     ScInterner *intern;
@@ -36,6 +42,9 @@ typedef struct ScLirLower {
     const ScStmt *defers[32];
     uint32_t defer_depths[32];
     size_t defer_count;
+
+    ScLirArenaRegion arenas[16];
+    size_t arena_count;
 
     ScSymId label_names[64];
     uint32_t label_bbs[64];
@@ -617,6 +626,62 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
         }
         case SC_EXPR_BIT_CAST:
             return lir_lower_expr(lc, e->cast.expr);
+        case SC_EXPR_SIZEOF_TYPE: {
+            uint32_t r = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)e->sizeof_type.resolved_size });
+            return r;
+        }
+        case SC_EXPR_SIZEOF_EXPR: {
+            uint64_t sz = e->sizeof_expr.expr != nullptr && e->sizeof_expr.expr->ty != nullptr
+                              ? sc_layout_of(lc->target, e->sizeof_expr.expr->ty).size
+                              : 0;
+            uint32_t r = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)sz });
+            return r;
+        }
+        case SC_EXPR_ARENA_ALLOC: {
+            static constexpr int64_t ARENA_CAP = 65536;
+            const ScLirArenaRegion *reg = nullptr;
+            for (size_t ai = lc->arena_count; ai > 0; --ai) {
+                if (lc->arenas[ai - 1].name == e->arena_alloc.arena_name) {
+                    reg = &lc->arenas[ai - 1];
+                    break;
+                }
+            }
+            if (reg == nullptr) {
+                uint32_t r = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
+                return r;
+            }
+            uint64_t elem_sz = (e->ty != nullptr && e->ty->kind == SC_TY_PTR)
+                                   ? sc_layout_of(lc->target, e->ty->ptr.inner).size
+                                   : 8;
+            if (elem_sz == 0) elem_sz = 8;
+            uint64_t aligned_sz = (elem_sz + 7ULL) & ~7ULL;
+
+            uint32_t cur_off = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur_off, .a = reg->off_slot, .size_bytes = 8 });
+            uint32_t sz_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = sz_v, .imm = (int64_t)aligned_sz });
+            uint32_t next_off = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = next_off, .a = cur_off, .b = sz_v });
+            uint32_t cap_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = cap_v, .imm = ARENA_CAP });
+            uint32_t oom = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CMP_GT, .dst = oom, .a = next_off, .b = cap_v });
+            uint32_t trap_bb = lir_add_bb(lc->fn);
+            uint32_t ok_bb = lir_add_bb(lc->fn);
+            lir_jnz(lc, oom, trap_bb, ok_bb);
+            lc->cur_bb = trap_bb;
+            lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+            lir_jmp(lc, ok_bb);
+            lc->cur_bb = ok_bb;
+
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = next_off, .size_bytes = 8 });
+            uint32_t ptr = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = ptr, .a = reg->base_vreg, .b = cur_off });
+            return ptr;
+        }
         default: {
             uint32_t r = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
@@ -650,6 +715,32 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                 lc->defer_count++;
             }
             break;
+        case SC_STMT_ARENA: {
+            static constexpr int64_t ARENA_CAP = 65536;
+            uint32_t cap_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = cap_v, .imm = ARENA_CAP });
+            uint32_t base = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_MMAP, .dst = base, .a = cap_v });
+            uint32_t off_slot = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = off_slot, .imm = 8 });
+            uint32_t zero = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = off_slot, .b = zero, .size_bytes = 8 });
+            if (lc->arena_count < 16) {
+                lc->arenas[lc->arena_count++] = (ScLirArenaRegion){
+                    .name = s->arena_s.name,
+                    .base_vreg = base,
+                    .off_slot = off_slot,
+                };
+            }
+            lir_lower_stmt(lc, s->arena_s.body);
+            if (lc->arena_count > 0) lc->arena_count--;
+            uint32_t cap2 = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = cap2, .imm = ARENA_CAP });
+            uint32_t rc = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_MUNMAP, .dst = rc, .a = base, .b = cap2 });
+            break;
+        }
         case SC_STMT_VAR: {
             ScLayout lay = sc_layout_of(lc->target, s->var.resolved_type);
             uint64_t sz = lay.size > 0 ? lay.size : 8;

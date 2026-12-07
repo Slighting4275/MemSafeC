@@ -647,10 +647,12 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             e->ty = dst;
             return e->ty;
         }
-        case SC_EXPR_SIZEOF_TYPE:
-            (void)sc_resolve_type(tc, e->sizeof_type.target_type);
+        case SC_EXPR_SIZEOF_TYPE: {
+            ScType *rt = sc_resolve_type(tc, e->sizeof_type.target_type);
+            e->sizeof_type.resolved_size = sc_layout_of(tc->ctx->target, rt).size;
             e->ty = tc->ctx->ty_usize;
             return e->ty;
+        }
         case SC_EXPR_SIZEOF_EXPR:
             (void)sc_check_expr(tc, e->sizeof_expr.expr);
             e->ty = tc->ctx->ty_usize;

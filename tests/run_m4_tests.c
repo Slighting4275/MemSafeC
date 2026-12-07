@@ -693,6 +693,60 @@ int main(void) {
         puts("PASS [Native Ops + goto] compound assigns, bitwise ~, and structured goto verified (exit=42)!");
     }
 
+    /* Native sizeof(T)/sizeof(expr) & Lexical arena A { arena_alloc(A, T) } Test */
+    {
+        const char *ar_src = "build/m4_native/arena_native.sc";
+        const char *ar_x64 = "build/m4_native/arena_x64";
+        const char *ar_a64 = "build/m4_native/arena_a64";
+        const char *ar_fil = "build/m4_native/arena_filc";
+
+        write_text_file(ar_src,
+            "#include <stddef.h>\n"
+            "struct Node { int a; int b; };\n"
+            "int main(void) {\n"
+            "    int total = (int)sizeof(struct Node);\n" /* 8 */
+            "    int arr[4] = { 1, 2, 3, 4 };\n"
+            "    total += (int)sizeof(arr);\n"            /* 8 + 16 = 24 */
+            "    arena A {\n"
+            "        struct Node *n = arena_alloc(A, struct Node);\n"
+            "        n->a = 10;\n"
+            "        n->b = 8;\n"
+            "        total += n->a + n->b;\n"             /* 24 + 18 = 42 */
+            "    }\n"
+            "    return total;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", ar_x64, ar_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL arena x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ar_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL arena x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", ar_a64, ar_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL arena aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", ar_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL arena aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", ar_fil, ar_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL arena filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ar_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL arena filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native sizeof + arena] sizeof(T)/sizeof(expr) & mmap-backed lexical arena verified (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }
