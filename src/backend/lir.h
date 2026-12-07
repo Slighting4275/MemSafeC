@@ -80,11 +80,11 @@ typedef struct ScLirBlock {
 } ScLirBlock;
 
 typedef struct ScRegAllocResult {
-    int32_t *vreg_to_slot; /* Stack offset (negative from FP) for every vreg */
-    int8_t *vreg_to_reg;   /* Physical callee-saved reg index (0..4) or -1 if spilled */
-    int32_t *alloca_slot;  /* Stack offset for LIR_ALLOCA vregs */
-    uint32_t frame_size;   /* 16-byte aligned frame size in bytes */
-    uint8_t used_callee_regs; /* Bitmask of used callee-saved regs (0..4) */
+    int32_t *vreg_to_slot;    /* Stack offset (negative from FP) for every vreg */
+    int8_t *vreg_to_reg;      /* Physical callee-saved reg index (0..7) or -1 if spilled */
+    int32_t *alloca_slot;     /* Stack offset for LIR_ALLOCA vregs */
+    uint32_t frame_size;      /* 16-byte aligned frame size in bytes */
+    uint16_t used_callee_regs;/* Bitmask of used callee-saved regs (x86-64: 0..4, AArch64: 0..7) */
 } ScRegAllocResult;
 
 typedef struct ScLirFunc {

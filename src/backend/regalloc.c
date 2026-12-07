@@ -7,11 +7,13 @@
  *
  * Computes live intervals [start, end] for every virtual register, extends
  * intervals across all backward loop edges, sorts intervals by start point,
- * and allocates up to 5 callee-saved physical registers (x86-64: rbx, r12..r15)
- * via linear scan, spilling remaining vregs to 16-byte-aligned negative FP slots.
+ * and allocates callee-saved physical registers via linear scan:
+ *   - x86-64:  5 regs (rbx, r12..r15)
+ *   - AArch64: 8 regs (x19..x26)
+ * Spilling remaining vregs to 16-byte-aligned negative FP slots.
  */
 
-static constexpr int SC_NUM_CALLEE_REGS = 5;
+static constexpr int SC_MAX_CALLEE_REGS = 8;
 
 static uint32_t ra_align_up(uint32_t v, uint32_t a) {
     uint32_t rem = v % a;
@@ -31,7 +33,7 @@ static int cmp_interval(const void *a, const void *b) {
     return ia->end < ib->end ? -1 : (ia->end > ib->end ? 1 : 0);
 }
 
-static void ra_assign_regs_x86_64(ScArena *arena, ScLirFunc *fn) {
+static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int num_regs) {
     uint32_t n = fn->vreg_count;
     fn->ra.vreg_to_reg = n > 0 ? sc_arena_alloc_array(arena, int8_t, n) : nullptr;
     for (uint32_t v = 0; v < n; ++v) {
@@ -123,12 +125,12 @@ static void ra_assign_regs_x86_64(ScArena *arena, ScLirFunc *fn) {
         qsort(ivs, iv_count, sizeof(RaInterval), cmp_interval);
     }
 
-    uint32_t reg_free_at[SC_NUM_CALLEE_REGS] = {};
+    uint32_t reg_free_at[SC_MAX_CALLEE_REGS] = {};
     for (uint32_t i = 0; i < iv_count; ++i) {
-        for (int r = 0; r < SC_NUM_CALLEE_REGS; ++r) {
+        for (int r = 0; r < num_regs; ++r) {
             if (reg_free_at[r] <= ivs[i].start) {
                 fn->ra.vreg_to_reg[ivs[i].vreg] = (int8_t)r;
-                fn->ra.used_callee_regs |= (uint8_t)(1U << r);
+                fn->ra.used_callee_regs |= (uint16_t)(1U << r);
                 reg_free_at[r] = ivs[i].end + 1;
                 break;
             }
@@ -150,14 +152,18 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
         fn->ra.alloca_slot = n > 0 ? sc_arena_alloc_array(arena, int32_t, n) : nullptr;
         fn->ra.used_callee_regs = 0;
 
-        if (target->arch == SC_ARCH_X86_64) {
-            ra_assign_regs_x86_64(arena, fn);
+        int num_regs = 0;
+        if (target->arch == SC_ARCH_X86_64)       num_regs = 5;
+        else if (target->arch == SC_ARCH_AARCH64) num_regs = 8;
+
+        if (num_regs > 0) {
+            ra_assign_regs(arena, fn, num_regs);
         }
 
         uint32_t cur_off = 0;
 
-        /* Reserve space at top of frame for saved callee-saved regs (up to 5 * 8 = 40B) */
-        for (int r = 0; r < SC_NUM_CALLEE_REGS; ++r) {
+        /* Reserve space at top of frame for saved callee-saved regs */
+        for (int r = 0; r < num_regs; ++r) {
             if (fn->ra.used_callee_regs & (1U << r)) {
                 cur_off += 8;
             }

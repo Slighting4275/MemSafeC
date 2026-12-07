@@ -2,36 +2,42 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
-## [0.6.0] - 2026-12-06 — Linear-Scan Callee-Saved Register Allocation & Multi-TU Whole-Program Compilation
+## [0.7.0] - 2026-12-06: AArch64 Linear-Scan Register Allocation & LIR Peephole Optimizer
 
 ### Added
-- **Linear-Scan Register Allocation (`src/backend/regalloc.c`, `enc_x86_64.c`):** Computes virtual-register live intervals `[start, end]` and allocates up to 5 callee-saved x86-64 registers (`rbx`, `r12`–`r15`) with automatic prologue/epilogue save/restore, eliminating redundant stack spills in hot native code.
-- **Multi-TU Whole-Program Compilation (Q19, `src/main.c`):** `safec23 check|emit-c|build|verify-filc` now accepts up to 64 `.sc` translation units in a single invocation, merging and type/borrow-checking them together and emitting a single directly linked executable across all 5 targets.
+- **AArch64 Callee-Saved Register Allocation (`src/backend/regalloc.c`, `enc_aarch64.c`):** Extended the loop-aware linear-scan allocator to assign up to 8 callee-saved AArch64 registers (`x19`–`x26`) with automatic prologue/epilogue save and restore.
+- **LIR Algebraic Peephole Optimizations (`src/backend/opt.c`):** Added constant comparison folding and algebraic simplifications (`x + 0`, `x - 0`, `x * 1`, `x * 0`, `x & 0`) plus copy propagation across virtual registers.
 
-## [0.5.0] - 2026-12-06 — Full Native Slices/Structs/Switch, C23 Feature Completion, and Benchmarks
+## [0.6.0] - 2026-12-06: Linear-Scan Callee-Saved Register Allocation & Multi-TU Whole-Program Compilation
+
+### Added
+- **Linear-Scan Register Allocation (`src/backend/regalloc.c`, `enc_x86_64.c`):** Computes virtual-register live intervals `[start, end]`, extends live ranges across backward loop edges to fixed-point, and allocates up to 5 callee-saved x86-64 registers (`rbx`, `r12`–`r15`) with automatic prologue/epilogue save and restore.
+- **Multi-TU Whole-Program Compilation (Q19, `src/main.c`):** `safec23 check|emit-c|build|verify-filc` now accepts up to 64 `.sc` translation units in a single invocation, merging and checking them together and emitting a single directly linked executable across all 5 targets.
+
+## [0.5.0] - 2026-12-06: Full Native Slices/Structs/Switch, C23 Feature Completion, and Benchmarks
 
 ### Added
 - **Native Backend B (`src/backend/lir.c`):** First-class `T[_Slice]` sub-slicing (`arr[lo..hi]`, `s.len`, `s[i]` with VRP elision), `struct` field access (`s.f`, `p->f`), `switch` lowering, and zero-UB div-by-zero / shift-width runtime traps across all 5 targets.
 - **C23 Core Completion:** `typeof(...)`, `typeof_unqual(...)`, `_BitInt(N)`, `#embed "file"`, `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`), and structured `goto` scope validation (`SC0221`, `SC0222`).
 - **Benchmark Suite (`make bench`):** Pure Fil-C C23 benchmark harness (`tests/bench/bench_suite.c`) verifying `1.01x` parity vs plain C `-O3` on 51.2M slice operations.
 
-## [0.4.1] - 2026-12-06 — 100% Pure Fil-C C23 Codebase
+## [0.4.1] - 2026-12-06: 100% Pure Fil-C C23 Codebase
 
 ### Changed
 - Replaced `tests/run_m1_tests.py` and `tests/run_m4_tests.py` with pure ISO C23 test runners (`tests/run_m1_tests.c`, `tests/run_m4_tests.c`) compiled with `/opt/fil/bin/filcc -std=c23 -Wall -Wextra -Werror`, including native C23 Mach-O `LC_CODE_SIGNATURE` SHA-256 verification. Zero Python or scripting languages remain in the repository.
 
-## [0.4.0] - 2026-12-06 — M4: Native From-Scratch Cross-Compiler & Built-in Linkers
+## [0.4.0] - 2026-12-06: M4 Native From-Scratch Cross-Compiler & Built-in Linkers
 
 ### Added
-- **M4a — SSA LIR, Optimizer & Frame Allocator (`src/backend/lir.c`, `opt.c`, `regalloc.c`):** Compact QBE-style CFG LIR lowering with constant folding, DCE, runtime bounds traps, and target-aware 16-byte-aligned stack frame / Win64 shadow-space allocation.
-- **M4b — Direct Machine-Code Encoders (`src/backend/enc_x86_64.c`, `enc_aarch64.c`):** Raw x86-64 (SysV AMD64 + Win64 with inline 4 KB `__chkstk` stack probe for frames > 4096 bytes) and AArch64 (AAPCS64 + Apple AAPCS64) machine-code encoders with zero external assembler.
-- **M4c — Built-in SHA-256 & Three Concrete Cross-Linkers (`sha256.c`, `link_elf.c`, `link_pe.c`, `link_macho.c`):**
+- **M4a SSA LIR, Optimizer & Frame Allocator (`src/backend/lir.c`, `opt.c`, `regalloc.c`):** Compact QBE-style CFG LIR lowering with constant folding, DCE, runtime bounds traps, and target-aware 16-byte-aligned stack frame / Win64 shadow-space allocation.
+- **M4b Direct Machine-Code Encoders (`src/backend/enc_x86_64.c`, `enc_aarch64.c`):** Raw x86-64 (SysV AMD64 + Win64 with inline 4 KB `__chkstk` stack probe for frames > 4096 bytes) and AArch64 (AAPCS64 + Apple AAPCS64) machine-code encoders with zero external assembler.
+- **M4c Built-in SHA-256 & Three Concrete Cross-Linkers (`sha256.c`, `link_elf.c`, `link_pe.c`, `link_macho.c`):**
   - **ELF64** (`x86_64-linux-gnu`, `aarch64-linux-gnu` with `--static-syscall` Linux CRT)
   - **PE32+** (`x86_64-windows-msvc` with `.idata` importing `kernel32.dll` & `ucrtbase.dll` + `.pdata`/`.xdata` `RUNTIME_FUNCTION` unwind tables)
   - **Mach-O 64-bit** (`aarch64-macos` 16 KB pages, `x86_64-macos` 4 KB pages, PIE, `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`, and built-in FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE`)
-- **4-Tier Cross-Target Verification Matrix (`tests/run_m4_tests.py`):** Automated verification across native `x86_64-linux-gnu`, `qemu-aarch64`, `llvm-readobj` PE32+ imports/unwind, and independent Python Mach-O SHA-256 page-hash verification.
+- **4-Tier Cross-Target Verification Matrix (`tests/run_m4_tests.c`):** Automated verification across native `x86_64-linux-gnu`, `qemu-aarch64`, `llvm-readobj` PE32+ imports/unwind, and native C23 Mach-O SHA-256 page-hash verification.
 
-## [0.3.0] - 2026-12-06 — M3: VRP, Concurrency, C23 Core, `sc-bindgen`, and Fil-C Fuzzing
+## [0.3.0] - 2026-12-06: M3 VRP, Concurrency, C23 Core, `sc-bindgen`, and Fil-C Fuzzing
 
 ### Added
 - **VRP Bounds-Check Eliminator (`src/check/vrp.c`):** Constant-interval and symbolic loop/branch bounds proofs (`0 <= i < s.len`, `0 <= i < N`), static OOB rejection (`SC0601`), and zero-trap C23 emission on proven-safe loops.
@@ -40,7 +46,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **Header Contract Generator (`src/tools/bindgen.c`):** `safec23 bindgen` emits draft `[[sc::ffi_contract(...)]]` stubs from C23 headers.
 - **Fil-C Fuzz Harness (`tests/fuzz_m3.c`):** `make fuzz` executes 2,000 mutated Safe C23 programs through the full compiler under Fil-C with zero crashes or panics.
 
-## [0.2.0] - 2026-12-06 — M2: Full Safe Data & Regions
+## [0.2.0] - 2026-12-06: M2 Full Safe Data & Regions
 
 ### Added
 - Explicit lifetime parameters `<'a>` restricted strictly to declaration/type positions.
@@ -49,7 +55,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - C-ABI transparent tagged unions (`[[sc::tagged_by]]`, `[[sc::when]]`, C23 fixed-type `enum`), flow-sensitive tag narrowing (`SC0504`), direct tag-write ban (`SC0502`), and no `_Take` out of variants (`SC0305`).
 - Symmetric `[[sc::counted_by]]`/`[[sc::sized_by]]` lock (`SC0503`), LIFO `defer`, and `stdlib/` (`arena.h`, `slice.h`, `vec.h`, `str.h`).
 
-## [0.1.5] - 2026-12-06 — M1.5: `TargetInfo` & Target-Driven Struct Layout Engine
+## [0.1.5] - 2026-12-06: M1.5 `TargetInfo` & Target-Driven Struct Layout Engine
 
 ### Added
 - `src/common/target.h/.c` (`ScTargetInfo` for all 5 target triples + `--target=<triple>`).
@@ -57,7 +63,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - `src/sema/layout.h/.c` computing exact target field offsets, alignment, and interior/tail/recursive `has_padding` for `sc_bit_cast`.
 - Automatic `-MMD -MP` header dependency tracking in `Makefile`.
 
-## [0.1.0] - 2026-12-06 — M0 & M1: Bootstrap & Core Vertical Slice
+## [0.1.0] - 2026-12-06: M0 & M1 Bootstrap & Core Vertical Slice
 
 ### Added
 - Fil-C (`filcc -std=c23 -Wall -Wextra -Werror`) build system, `include/safec23.h`, and `src/common/` (arena, interner, spans, Rust-style diagnostics, bitsets, union-find).
