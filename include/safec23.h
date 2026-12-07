@@ -201,6 +201,18 @@ static inline int32_t sc_sleep_ms(uint64_t ms) {
     return 0;
 }
 
+static inline int64_t sc_print_hex64(uint64_t v) {
+    char buf[20];
+    int n = snprintf(buf, sizeof(buf), "0x%016llx", (unsigned long long)v);
+    return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
+}
+
+static inline int64_t sc_print_f64(double v) {
+    char buf[64];
+    int n = snprintf(buf, sizeof(buf), "%.6f", v);
+    return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

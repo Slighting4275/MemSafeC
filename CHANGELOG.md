@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [4.3.0] - 2026-12-06: Built-in `sc_print_hex64` & `sc_print_f64` Formatting Intrinsics
+
+### Added
+- **Zero-Libc Hex & Fixed-Point Double Formatting (`include/safec23.h`, `typeck.c`, `lir.c`):** Added `sc_print_hex64(uint64_t)` (`0x` + 16 lowercase hex digits) and `sc_print_f64(double)` (rounded 6-decimal fixed-point IEEE-754 output) lowered inline in Native Backend B and backed by `snprintf` + `sc_write_stdout` in Backend A / Fil-C, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [4.2.0] - 2026-12-06: Native `static` Function-Local Variables & `const` Array Propagation
 
 ### Added
