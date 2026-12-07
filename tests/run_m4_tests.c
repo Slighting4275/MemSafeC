@@ -2260,6 +2260,59 @@ int main(void) {
         puts("PASS [Native sc_print_hex64 + sc_print_f64] hex & fixed-point double formatting verified on x86_64 + aarch64 + filcc!");
     }
 
+    /* Native Hardware Bit Rotations (sc_rotl64/rotr64) & FNV-1a 64-bit Hash (v4.4.0) Test */
+    {
+        const char *rh_src = "build/m4_native/rot_hash_native.sc";
+        const char *rh_x64 = "build/m4_native/rot_hash_x64";
+        const char *rh_a64 = "build/m4_native/rot_hash_a64";
+        const char *rh_fil = "build/m4_native/rot_hash_filc";
+
+        write_text_file(rh_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    uint64_t x = 0x0123456789ABCDEFULL;\n"
+            "    if (sc_rotl64(x, 0ULL) != x) return 1;\n"
+            "    if (sc_rotr64(x, 64ULL) != x) return 2;\n"
+            "    if (sc_rotl64(x, 16ULL) != 0x456789ABCDEF0123ULL) return 3;\n"
+            "    if (sc_rotr64(x, 16ULL) != 0xCDEF0123456789ABULL) return 4;\n"
+            "    if (sc_rotr64(sc_rotl64(x, 29ULL), 29ULL) != x) return 5;\n"
+            "    uint8_t fb[6] = { 'f', 'o', 'o', 'b', 'a', 'r' };\n"
+            "    if (sc_fnv1a64(&fb[0], 0) != 0xcbf29ce484222325ULL) return 6;\n"
+            "    if (sc_fnv1a64(&fb[0], 6) != 0x85944171f73967e8ULL) return 7;\n"
+            "    return 42;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", rh_x64, rh_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL rot_hash x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ rh_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL rot_hash x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", rh_a64, rh_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL rot_hash aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", rh_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL rot_hash aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", rh_fil, rh_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL rot_hash filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ rh_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL rot_hash filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Rotations + FNV-1a] hardware rol/ror/rorv & sc_fnv1a64 verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

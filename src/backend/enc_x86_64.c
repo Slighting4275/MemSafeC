@@ -835,6 +835,22 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
+                    case LIR_ROTL64: {
+                        /* rol rax, cl (48 D3 C0) */
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xD3); sc_codeobj_emit_u8(out_obj, 0xC0);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_ROTR64: {
+                        /* ror rax, cl (48 D3 C8) */
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xD3); sc_codeobj_emit_u8(out_obj, 0xC8);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
                     case LIR_TRAP:
                         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
                         break;

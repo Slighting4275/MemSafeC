@@ -1802,6 +1802,63 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_emit(lc, (ScLirInst){ .op = LIR_BSWAP64, .dst = r, .a = args[0] });
             return r;
         }
+        if (e->call.arg_count == 2 && strcmp(cs, "sc_rotl64") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_ROTL64, .dst = r, .a = args[0], .b = args[1] });
+            return r;
+        }
+        if (e->call.arg_count == 2 && strcmp(cs, "sc_rotr64") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_ROTR64, .dst = r, .a = args[0], .b = args[1] });
+            return r;
+        }
+        if (e->call.arg_count == 2 && strcmp(cs, "sc_fnv1a64") == 0) {
+            uint32_t i_slot = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = i_slot, .imm = 8 });
+            uint32_t h_slot = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = h_slot, .imm = 8 });
+            uint32_t z = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = z, .imm = 0 });
+            uint32_t init_h = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = init_h, .imm = (int64_t)0xcbf29ce484222325ULL });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = i_slot, .b = z, .size_bytes = 8 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = h_slot, .b = init_h, .size_bytes = 8 });
+
+            uint32_t c_bb = lir_add_bb(lc->fn);
+            uint32_t b_bb = lir_add_bb(lc->fn);
+            uint32_t x_bb = lir_add_bb(lc->fn);
+            lir_jmp(lc, c_bb);
+
+            lc->cur_bb = c_bb;
+            uint32_t iv = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = iv, .a = i_slot, .size_bytes = 8, .is_unsigned = true });
+            uint32_t cond = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_LT, .dst = cond, .a = iv, .b = args[1] });
+            lir_jnz(lc, cond, b_bb, x_bb);
+
+            lc->cur_bb = b_bb;
+            uint32_t bp = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = bp, .a = args[0], .b = iv });
+            uint32_t bv = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = bv, .a = bp, .size_bytes = 1, .is_unsigned = true });
+            uint32_t hv = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = hv, .a = h_slot, .size_bytes = 8, .is_unsigned = true });
+            uint32_t xh = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_XOR, .dst = xh, .a = hv, .b = bv });
+            uint32_t prime = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = prime, .imm = (int64_t)0x00000100000001b3ULL });
+            uint32_t nh = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_MUL, .dst = nh, .a = xh, .b = prime });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = h_slot, .b = nh, .size_bytes = 8 });
+            uint32_t c1 = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c1, .imm = 1 });
+            uint32_t ni = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = ni, .a = iv, .b = c1 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = i_slot, .b = ni, .size_bytes = 8 });
+            lir_jmp(lc, c_bb);
+
+            lc->cur_bb = x_bb;
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = r, .a = h_slot, .size_bytes = 8, .is_unsigned = true });
+            return r;
+        }
         if (e->call.arg_count == 1 && strcmp(cs, "sc_sqrt") == 0) {
             lir_emit(lc, (ScLirInst){ .op = LIR_FSQRT, .dst = r, .a = args[0] });
             return r;

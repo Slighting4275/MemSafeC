@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [4.4.0] - 2026-12-06: Native Hardware Bit Rotations (`sc_rotl64`, `sc_rotr64`) & `sc_fnv1a64` Hashing
+
+### Added
+- **Hardware 64-Bit Rotations & FNV-1a Hashing (`include/safec23.h`, `typeck.c`, `lir.h`, `lir.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `LIR_ROTL64` and `LIR_ROTR64` lowered to single hardware `rol`/`ror` instructions on x86-64 and `neg`+`rorv`/`rorv` on AArch64, plus inline `sc_fnv1a64(const uint8_t *, size_t)` 64-bit FNV-1a hashing verified against RFC test vectors across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [4.3.0] - 2026-12-06: Built-in `sc_print_hex64` & `sc_print_f64` Formatting Intrinsics
 
 ### Added

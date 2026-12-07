@@ -213,6 +213,25 @@ static inline int64_t sc_print_f64(double v) {
     return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
 }
 
+static inline uint64_t sc_rotl64(uint64_t x, uint64_t n) {
+    uint64_t s = n & 63ULL;
+    return s == 0 ? x : (x << s) | (x >> (64ULL - s));
+}
+
+static inline uint64_t sc_rotr64(uint64_t x, uint64_t n) {
+    uint64_t s = n & 63ULL;
+    return s == 0 ? x : (x >> s) | (x << (64ULL - s));
+}
+
+static inline uint64_t sc_fnv1a64(const uint8_t *data, size_t len) {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (size_t i = 0; i < len; ++i) {
+        h ^= (uint64_t)data[i];
+        h *= 0x00000100000001b3ULL;
+    }
+    return h;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */
