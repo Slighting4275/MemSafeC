@@ -1105,6 +1105,68 @@ int main(void) {
         puts("PASS [Native Struct/Slice Copy] multi-byte struct copy/assign & slice re-assign verified (exit=42)!");
     }
 
+    /* Native C23 {} Zero-Initialization & C-ABI Tagged Union Test */
+    {
+        const char *tu_src = "build/m4_native/tagged_zero.sc";
+        const char *tu_x64 = "build/m4_native/tagged_zero_x64";
+        const char *tu_a64 = "build/m4_native/tagged_zero_a64";
+        const char *tu_fil = "build/m4_native/tagged_zero_filc";
+
+        write_text_file(tu_src,
+            "#include <stddef.h>\n"
+            "#include <stdint.h>\n"
+            "enum ValKind : uint32_t { VK_INT = 1, VK_DBL = 2 };\n"
+            "[[sc::tagged_by(kind)]] struct Value {\n"
+            "    enum ValKind kind;\n"
+            "    union {\n"
+            "        [[sc::when(VK_INT)]] int64_t i;\n"
+            "        [[sc::when(VK_DBL)]] double d;\n"
+            "    };\n"
+            "};\n"
+            "int main(void) {\n"
+            "    int zarr[8] = { 10, 20 };\n" /* remaining 6 elements MUST be 0 */
+            "    if (zarr[5] != 0 || zarr[7] != 0) return 1;\n"
+            "    if (sizeof(struct Value) != 16) return 2;\n" /* C-ABI: 4B tag + 4B pad + 8B union */
+            "    struct Value v = { .kind = VK_INT, .i = 12 };\n"
+            "    int out = 0;\n"
+            "    switch (v.kind) {\n"
+            "        case VK_INT: out = (int)v.i + zarr[0] + zarr[1]; break;\n" /* 12+10+20 = 42 */
+            "        default: out = 3; break;\n"
+            "    }\n"
+            "    return out;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", tu_x64, tu_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL tagged_zero x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ tu_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL tagged_zero x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", tu_a64, tu_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL tagged_zero aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", tu_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL tagged_zero aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", tu_fil, tu_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL tagged_zero filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ tu_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL tagged_zero filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native {} Zero-Init + Tagged Union] C-ABI overlay layout & zero-init verified (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

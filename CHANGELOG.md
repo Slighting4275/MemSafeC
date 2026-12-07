@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.3.0] - 2026-12-06: C-ABI Tagged-Union Overlay Layout & Native `{}` Zero-Initialization
+
+### Added
+- **Exact C-ABI Tagged-Union Layout (`src/sema/layout.c`):** Overlaid `[[sc::when]]` union variants at a single union payload offset aligned to the maximum variant alignment, matching stock C `struct { enum Tag; union { ... }; }` size and offsets (`sizeof == 16` for `uint32_t` tag + `int64_t`/`double` union).
+- **Native C23 `{}` Zero-Initialization (`src/backend/lir.c`):** Added `lir_emit_zero_bytes` (unrolled for <= 128B, compact loop for larger buffers) so empty `{}` and partial array/struct initializers zero all unspecified bytes across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.2.0] - 2026-12-06: Native Multi-Byte `struct` Copy/Assignment & `T[_Slice]` Re-Assignment
 
 ### Added

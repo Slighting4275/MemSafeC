@@ -40,7 +40,34 @@ void sc_layout_compute_struct(const ScTargetInfo *target, ScStructInfo *si) {
     uint32_t max_align = si->explicit_align > 0 ? si->explicit_align : 1;
     bool has_padding = false;
 
+    /* Precompute max align & size of anonymous union payload if tagged union */
+    uint32_t union_align = 1;
+    uint64_t union_size = 0;
+    if (si->is_tagged_union) {
+        for (size_t i = 0; i < si->field_count; ++i) {
+            if (!si->fields[i].is_union_variant) continue;
+            ScLayout fl = sc_layout_of(target, si->fields[i].type);
+            uint32_t fa = si->is_packed ? 1 : (fl.align > 0 ? fl.align : 1);
+            if (fa > union_align) union_align = fa;
+            if (fl.size > union_size) union_size = fl.size;
+            if (fl.has_padding) has_padding = true;
+        }
+    }
+
+    bool union_placed = false;
+    uint64_t union_off = 0;
     for (size_t i = 0; i < si->field_count; ++i) {
+        if (si->is_tagged_union && si->fields[i].is_union_variant) {
+            if (!union_placed) {
+                union_off = sc_align_up_u64(offset, union_align);
+                if (union_off > offset) has_padding = true;
+                offset = union_off + union_size;
+                if (union_align > max_align) max_align = union_align;
+                union_placed = true;
+            }
+            si->fields[i].byte_offset = union_off;
+            continue;
+        }
         ScLayout fl = sc_layout_of(target, si->fields[i].type);
         uint32_t field_align = si->is_packed ? 1 : (fl.align > 0 ? fl.align : 1);
         uint64_t aligned_off = sc_align_up_u64(offset, field_align);

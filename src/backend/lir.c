@@ -210,6 +210,58 @@ static uint32_t lir_coerce(ScLirLower *lc, uint32_t v, const ScType *from, const
     return r;
 }
 
+static void lir_emit_zero_bytes(ScLirLower *lc, uint32_t dst_addr, uint64_t byte_len) {
+    if (byte_len == 0) return;
+    uint32_t zero = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
+    if (byte_len <= 128) {
+        uint64_t off = 0;
+        while (off < byte_len) {
+            uint8_t chunk = (byte_len - off >= 8) ? 8 : ((byte_len - off >= 4) ? 4 : ((byte_len - off >= 2) ? 2 : 1));
+            uint32_t dp = dst_addr;
+            if (off > 0) {
+                uint32_t ov = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = ov, .imm = (int64_t)off });
+                dp = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = dp, .a = dst_addr, .b = ov });
+            }
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dp, .b = zero, .size_bytes = chunk });
+            off += chunk;
+        }
+        return;
+    }
+    /* Compact byte-zeroing loop for large arrays/structs */
+    uint32_t idx_slot = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = idx_slot, .imm = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = idx_slot, .b = zero, .size_bytes = 8 });
+    uint32_t c_bb = lir_add_bb(lc->fn);
+    uint32_t b_bb = lir_add_bb(lc->fn);
+    uint32_t x_bb = lir_add_bb(lc->fn);
+    lir_jmp(lc, c_bb);
+
+    lc->cur_bb = c_bb;
+    uint32_t i_v = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = i_v, .a = idx_slot, .size_bytes = 8, .is_unsigned = true });
+    uint32_t len_v = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = len_v, .imm = (int64_t)byte_len });
+    uint32_t cond = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_LT, .dst = cond, .a = i_v, .b = len_v });
+    lir_jnz(lc, cond, b_bb, x_bb);
+
+    lc->cur_bb = b_bb;
+    uint32_t p_v = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = p_v, .a = dst_addr, .b = i_v });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = p_v, .b = zero, .size_bytes = 1 });
+    uint32_t one = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = one, .imm = 1 });
+    uint32_t nxt = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = nxt, .a = i_v, .b = one });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = idx_slot, .b = nxt, .size_bytes = 8 });
+    lir_jmp(lc, c_bb);
+
+    lc->cur_bb = x_bb;
+}
+
 static void lir_emit_copy_bytes(ScLirLower *lc, uint32_t dst_addr, uint32_t src_addr, uint64_t byte_len) {
     uint64_t off = 0;
     while (off < byte_len) {
@@ -952,6 +1004,9 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
             lir_push_var(lc, s->var.name, slot, scalar_sz);
             if (s->var.init != nullptr) {
                 if (s->var.init->kind == SC_EXPR_INIT_LIST && s->var.resolved_type->kind == SC_TY_ARRAY) {
+                    if (s->var.init->init_list.count < s->var.resolved_type->array.len) {
+                        lir_emit_zero_bytes(lc, slot, sz);
+                    }
                     uint64_t elem_sz = sc_layout_of(lc->target, s->var.resolved_type->array.elem).size;
                     for (size_t i = 0; i < s->var.init->init_list.count; ++i) {
                         uint32_t v = lir_lower_expr(lc, s->var.init->init_list.items[i].value);
@@ -963,6 +1018,9 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                     }
                 } else if (s->var.init->kind == SC_EXPR_INIT_LIST && s->var.resolved_type->kind == SC_TY_STRUCT) {
                     const ScStructInfo *si = s->var.resolved_type->record;
+                    if (s->var.init->init_list.count < si->field_count) {
+                        lir_emit_zero_bytes(lc, slot, sz);
+                    }
                     for (size_t i = 0; i < s->var.init->init_list.count; ++i) {
                         const ScInitItem *it = &s->var.init->init_list.items[i];
                         size_t fi = i;
