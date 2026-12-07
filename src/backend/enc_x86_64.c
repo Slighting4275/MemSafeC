@@ -220,7 +220,14 @@ bool sc_encode_x86_64(const ScInterner *intern,
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
-        /* _start: call main; mov edi, eax; mov eax, 231 (SYS_exit_group); syscall; ud2 */
+        /* _start: mov rdi, [rsp]; lea rsi, [rsp+8]; and rsp, -16; call main; mov edi, eax; mov eax, 231; syscall; ud2 */
+        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x8B);
+        sc_codeobj_emit_u8(out_obj, 0x3C); sc_codeobj_emit_u8(out_obj, 0x24); /* mov rdi, [rsp] (argc) */
+        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x8D);
+        sc_codeobj_emit_u8(out_obj, 0x74); sc_codeobj_emit_u8(out_obj, 0x24);
+        sc_codeobj_emit_u8(out_obj, 0x08);                                     /* lea rsi, [rsp+8] (argv) */
+        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83);
+        sc_codeobj_emit_u8(out_obj, 0xE4); sc_codeobj_emit_u8(out_obj, 0xF0); /* and rsp, -16 */
         sc_codeobj_emit_u8(out_obj, 0xE8);
         sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, main_sym);
         sc_codeobj_emit_u32(out_obj, 0);

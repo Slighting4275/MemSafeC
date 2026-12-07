@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.6.0] - 2026-12-06: Native `main(int argc, char **argv)` Linux ELF64 CRT
+
+### Added
+- **Linux ELF64 `_start` CLI Argument Passing (`src/backend/enc_x86_64.c`, `enc_aarch64.c`):** Updated the `--static-syscall` ELF64 CRT entry stub to load `argc` from `[rsp]`/`[sp]` and `argv` from `rsp+8`/`sp+8` (with 16-byte stack alignment on x86-64) before invoking `main`, enabling standalone native CLI tools with real command-line arguments across `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.5.0] - 2026-12-06: Native Hardware Bit-Manipulation Intrinsics (`sc_clz64`, `sc_ctz64`, `sc_popcount64`, `sc_bswap64`)
 
 ### Added

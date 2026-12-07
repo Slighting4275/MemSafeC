@@ -98,7 +98,9 @@ bool sc_encode_aarch64(const ScInterner *intern,
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
-        /* _start: bl main; mov x8, #94 (SYS_exit_group); svc #0; brk #0 */
+        /* _start: ldr x0, [sp]; add x1, sp, #8; bl main; mov x8, #94 (SYS_exit_group); svc #0; brk #0 */
+        a64_emit(out_obj, 0xF94003E0U); /* ldr x0, [sp] (argc) */
+        a64_emit(out_obj, 0x910023E1U); /* add x1, sp, #8 (argv) */
         sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_BL26, (uint32_t)out_obj->code_len, main_sym);
         a64_emit(out_obj, 0x94000000U); /* bl 0 (patched) */
         a64_emit(out_obj, 0xD2800BC8U); /* movz x8, #94 */

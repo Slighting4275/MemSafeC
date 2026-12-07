@@ -1814,6 +1814,70 @@ int main(void) {
         puts("PASS [Native Bit Intrinsics] sc_clz64/ctz64/popcount64/bswap64 verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native main(int argc, char **argv) Linux ELF64 CRT CLI Arguments (v3.6.0) Test */
+    {
+        const char *cli_src = "build/m4_native/cli_args_native.sc";
+        const char *cli_x64 = "build/m4_native/cli_args_x64";
+        const char *cli_a64 = "build/m4_native/cli_args_a64";
+        const char *cli_fil = "build/m4_native/cli_args_filc";
+
+        write_text_file(cli_src,
+            "#include <stddef.h>\n"
+            "int main(int argc, char **argv) {\n"
+            "    if (argc != 3) return 1;\n"
+            "    size_t l1 = 0;\n"
+            "    size_t l2 = 0;\n"
+            "    __unsafe {\n"
+            "        l1 = sc_strlen(argv[1]);\n"
+            "        l2 = sc_strlen(argv[2]);\n"
+            "        sc_print(argv[1]);\n"
+            "        sc_print(\":\");\n"
+            "        sc_print(argv[2]);\n"
+            "    }\n"
+            "    if (l1 == 5 && l2 == 8) return 42;\n"
+            "    return 2;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", cli_x64, cli_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL cli_args x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ cli_x64, "hello", "MemSafeC", nullptr });
+        if (r.exit_code != 42 || strcmp(r.stdout_buf, "hello:MemSafeC") != 0) {
+            fprintf(stderr, "FAIL cli_args x64 rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", cli_a64, cli_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL cli_args aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", cli_a64, "hello", "MemSafeC", nullptr });
+            if (r.exit_code != 42 || strcmp(r.stdout_buf, "hello:MemSafeC") != 0) {
+                fprintf(stderr, "FAIL cli_args aarch64 rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+                return 1;
+            }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", cli_fil, cli_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL cli_args filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ cli_fil, "hello", "MemSafeC", nullptr });
+        if (r.exit_code != 42 || strcmp(r.stdout_buf, "hello:MemSafeC") != 0) {
+            fprintf(stderr, "FAIL cli_args filc rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        puts("PASS [Native argc/argv CRT] main(argc, argv) CLI args verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }
