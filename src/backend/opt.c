@@ -62,7 +62,7 @@ static void sc_opt_func(ScLirFunc *fn) {
                 continue;
             }
 
-            if (ins->dst >= n || defs[ins->dst] != 1) continue;
+            if (ins->dst >= n || defs[ins->dst] != 1 || ins->trap_ovf) continue;
 
             bool a_c = ins->a < n && is_const[ins->a];
             bool b_c = ins->b < n && is_const[ins->b];
@@ -185,7 +185,8 @@ static void sc_opt_func(ScLirFunc *fn) {
                                     ins->op == LIR_SYSCALL_READ ||
                                     ins->op == LIR_SYSCALL_MMAP ||
                                     ins->op == LIR_SYSCALL_MUNMAP ||
-                                    ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA);
+                                    ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA ||
+                                    ins->trap_ovf);
             if (!has_side_effect && ins->dst < n && uses[ins->dst] == 0) {
                 ins->is_dead = true;
             }

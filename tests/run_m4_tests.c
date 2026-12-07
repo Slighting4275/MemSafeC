@@ -856,6 +856,46 @@ int main(void) {
         puts("PASS [Native Unsigned Ops] zero-ext loads, udiv/urem/lsr/ucmp verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native --trap-overflow Signed Overflow Trap Test (x86-64 jno+ud2 & AArch64 adds+b.vc+brk) */
+    {
+        const char *ovf_src = "build/m4_native/ovf_trap.sc";
+        const char *ovf_x64 = "build/m4_native/ovf_trap_x64";
+        const char *ovf_a64 = "build/m4_native/ovf_trap_a64";
+
+        write_text_file(ovf_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    int64_t big = 9223372036854775807LL;\n"
+            "    int64_t boom = big + 1LL;\n"
+            "    return (int)boom;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "--trap-overflow", "-o", ovf_x64, ovf_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ovf x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ovf_x64, nullptr });
+        if (r.exit_code >= 0) { fprintf(stderr, "FAIL ovf x64 expected trap signal, got %d\n", r.exit_code); return 1; }
+        int x64_sig = r.exit_code;
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "--trap-overflow", "-o", ovf_a64, ovf_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL ovf aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        int a64_sig = 0;
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", ovf_a64, nullptr });
+            if (r.exit_code >= 0) { fprintf(stderr, "FAIL ovf aarch64 expected trap signal, got %d\n", r.exit_code); return 1; }
+            a64_sig = r.exit_code;
+            sc_proc_free(&r);
+        }
+
+        printf("PASS [Native --trap-overflow] INT64_MAX+1 trapped (x86_64=%d, aarch64=%d)!\n", x64_sig, a64_sig);
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

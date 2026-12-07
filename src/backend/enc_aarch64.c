@@ -181,19 +181,39 @@ bool sc_encode_aarch64(const ScInterner *intern,
                     case LIR_ADD:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0x8B0A0129U); /* add x9, x9, x10 */
+                        if (ins->trap_ovf) {
+                            a64_emit(out_obj, 0xAB0A0129U); /* adds x9, x9, x10 */
+                            a64_emit(out_obj, 0x54000047U); /* b.vc +8 */
+                            a64_emit(out_obj, 0xD4200000U); /* brk #0 */
+                        } else {
+                            a64_emit(out_obj, 0x8B0A0129U); /* add x9, x9, x10 */
+                        }
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     case LIR_SUB:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0xCB0A0129U); /* sub x9, x9, x10 */
+                        if (ins->trap_ovf) {
+                            a64_emit(out_obj, 0xEB0A0129U); /* subs x9, x9, x10 */
+                            a64_emit(out_obj, 0x54000047U); /* b.vc +8 */
+                            a64_emit(out_obj, 0xD4200000U); /* brk #0 */
+                        } else {
+                            a64_emit(out_obj, 0xCB0A0129U); /* sub x9, x9, x10 */
+                        }
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     case LIR_MUL:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
+                        if (ins->trap_ovf) {
+                            a64_emit(out_obj, 0x9B4A7D2BU); /* smulh x11, x9, x10 */
+                            a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
+                            a64_emit(out_obj, 0xEB89FD7FU); /* cmp x11, x9, asr #63 */
+                            a64_emit(out_obj, 0x54000040U); /* b.eq +8 */
+                            a64_emit(out_obj, 0xD4200000U); /* brk #0 */
+                        } else {
+                            a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
+                        }
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     case LIR_SDIV:

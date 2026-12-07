@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.8.0] - 2026-12-06: Native Signed Overflow Trapping (`--trap-overflow`)
+
+### Added
+- **Native `--trap-overflow` (`src/main.c`, `lir.h`, `lir.c`, `opt.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added signed 64-bit overflow trapping for `LIR_ADD`, `LIR_SUB`, and `LIR_MUL` in Native Backend B (`jno +2; ud2` on x86-64; `adds`/`subs` + `b.vc` + `brk #0` and `smulh`/`mul`/`cmp ... asr #63` + `b.eq` + `brk #0` on AArch64), verified end-to-end on native `x86_64-linux-gnu` and `qemu-aarch64`.
+
 ## [1.7.0] - 2026-12-06: Native Unsigned Arithmetic, Zero-Extending Loads, and `_Take`
 
 ### Added

@@ -355,6 +355,10 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         else if (ins->op == LIR_OR)  sc_codeobj_emit_u8(out_obj, 0x09);
                         else                         sc_codeobj_emit_u8(out_obj, 0x31);
                         sc_codeobj_emit_u8(out_obj, 0xC8);
+                        if (ins->trap_ovf && (ins->op == LIR_ADD || ins->op == LIR_SUB)) {
+                            sc_codeobj_emit_u8(out_obj, 0x71); sc_codeobj_emit_u8(out_obj, 0x02); /* jno +2 */
+                            sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
+                        }
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     case LIR_MUL:
@@ -362,6 +366,10 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
                         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F);
                         sc_codeobj_emit_u8(out_obj, 0xAF); sc_codeobj_emit_u8(out_obj, 0xC1);
+                        if (ins->trap_ovf) {
+                            sc_codeobj_emit_u8(out_obj, 0x71); sc_codeobj_emit_u8(out_obj, 0x02); /* jno +2 */
+                            sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
+                        }
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     case LIR_SDIV:

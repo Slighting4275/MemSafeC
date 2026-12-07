@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static constexpr char SC_VERSION[] = "1.7.0";
+static constexpr char SC_VERSION[] = "1.8.0";
 
 typedef enum ScCommand : uint8_t {
     SC_CMD_NONE = 0,
@@ -266,7 +266,7 @@ int main(int argc, char **argv) {
 
     if (cmd == SC_CMD_BUILD && strcmp(backend, "native") == 0) {
         const char *out_bin = output_path != nullptr ? output_path : "build/a.out";
-        ScLirProgram lir = {};
+        ScLirProgram lir = { .trap_overflow = trap_overflow };
         ScCodeObj obj = {};
         sc_codeobj_init(&obj);
 

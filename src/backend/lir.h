@@ -76,6 +76,7 @@ typedef struct ScLirInst {
     int64_t imm;
     uint8_t size_bytes; /* 1, 2, 4, 8 for LOAD/STORE */
     bool is_unsigned;   /* Zero-extend on LOAD for unsigned types */
+    bool trap_ovf;      /* Trap on signed 64-bit overflow (--trap-overflow) */
     bool is_dead;
     ScSymId callee;
     uint32_t *args;
@@ -131,6 +132,7 @@ typedef struct ScLirProgram {
     uint8_t *rodata;
     size_t rodata_len;
     size_t rodata_cap;
+    bool trap_overflow;
 } ScLirProgram;
 
 [[nodiscard]] bool sc_lir_lower(ScArena *arena,

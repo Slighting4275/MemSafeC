@@ -597,7 +597,9 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 case SC_TOK_PIPEPIPE:op = LIR_OR; break;
                 default: break;
             }
-            lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b });
+            bool trap_ovf = lc->prog->trap_overflow && !is_u &&
+                            (op == LIR_ADD || op == LIR_SUB || op == LIR_MUL);
+            lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b, .trap_ovf = trap_ovf });
             return r;
         }
         case SC_EXPR_INDEX:
