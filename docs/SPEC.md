@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M7d complete. M8 is approved. Current release v7.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M8d complete. Current release v8.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -363,32 +363,56 @@ Seven sequential `make bench` runs on the same host measured 51.2M slice operati
 | `--verify-filc` | 44.21 ms | 0.8635 | 8.69x |
 | Native x86-64 | 22.97 ms | 0.4487 | 4.60x |
 
-### 4.6 M8 — AArch64 Native Optimization Parity & Release Hygiene
+### 4.6 M8 — AArch64 Native Optimization Parity & Release Hygiene (COMPLETE in v8.0.0)
 
-The freeze on new `sc_*` built-ins and intrinsics remains active throughout M8.
+The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M8a–M8d.
 
 #### M8a — AArch64 Codegen Audit
 
-- Starting at v7.0.0 (`3d23eed`), disassemble the native code generated for the slice kernel used by `tests/bench/bench_suite.c` and for hot loops in `tools/sc_inspect/` on both `aarch64-linux-gnu` and `aarch64-macos`. Record the inner-loop instruction counts, spills and reloads, and missed shifted-register addressing modes for each loop and target.
-- Record baseline timings for the Linux AArch64 workloads under `qemu-aarch64`. Capture the host and QEMU version, build and run commands, inputs, expected results, and median wall times so M8d can repeat the measurements.
+- The audit started at v7.0.0 (`3d23eed`). Disassembly of the slice kernel in `tests/bench/bench_suite.c` and the hot loops in `tools/sc_inspect/` recorded instruction counts, spills, reloads, redundant copies, and missed shifted-register addressing modes on `aarch64-linux-gnu` and `aarch64-macos`. The Mach-O inspector audit used a fixed-path probe for static disassembly.
+- The Linux AArch64 baseline used QEMU 11.1.4 with two warmups and 11 timed runs per workload pinned to logical CPU 1. The benchmark ran 51.2M slice operations. The inspector read separate 1 MiB ELF64, PE32+, and Mach-O fixtures. M8d repeated the baseline commands and inputs with the same checksum, output, and exit-status checks.
 
 #### M8b — AArch64 Backend Optimization
 
-- Bring AArch64 to parity with M6b's x86-64 backend in register allocation, loop-invariant code motion, and instruction selection. Keep hot loop values in registers and hoist invariants while preserving memory effects, trap order, and zero-iteration behavior. Use shifted-register addressing for indexed loads, shifted-register operands for adds, and three-operand forms where legal.
-- Verify in both AArch64 targets' disassembly that the `bench_suite.c` inner loop has zero spills or reloads and zero branches to bounds traps. Verify that unproven accesses still trap when exercised out of bounds.
+- AArch64 emits three-operand arithmetic and uses allocated registers directly for comparisons. It eliminates redundant copies and folds immediates, shifted-register arithmetic, and register-offset loads and stores. Loop-weighted allocation keeps hot values in registers, respects call clobbers, and rematerializes small constants. Loop-invariant code motion preserves memory effects, trap order, and zero-iteration behavior.
+- The benchmark slice loop fell from 48 to 7 instructions per continuing iteration on both AArch64 targets. The FNV-1a byte loop fell from 39 to 6 in the Linux inspector and the Mach-O probe. Both loops had zero spills, reloads, and branches to bounds traps. AArch64 regressions confirmed that unproven accesses still trap.
 
 #### M8c — Packaging & Showcase Polish
 
-- Add `make install` with configurable `PREFIX` and staging via `DESTDIR`. Verify the staged layout under `DESTDIR` and smoke-test the installed compiler.
-- Add reproducible release archives. Verify that independent builds from the same revision and inputs produce byte-identical archives.
-- Document how to build and run `tools/sc_inspect/` in `README.md`. Include the verified target matrix and the execution or structural checks used for each target.
+- `make install` stages the compiler and runtime headers through `DESTDIR` and defaults to `PREFIX=/usr/local`. Native, Backend A, and `verify-filc` smoke tests passed outside the checkout for both the default prefix and a custom prefix containing spaces.
+- `make dist` packages a pinned source revision with sorted paths, numeric ownership `0:0`, timestamps from the selected commit or `SOURCE_DATE_EPOCH`, and `gzip -n`. Independent builds from the same revision and inputs produced byte-identical archives with matching SHA-256 checksums.
+- The README documents how to build and run `tools/sc_inspect/` and describes the execution or structural checks for the five native targets, Backend A `-Werror`, and `verify-filc`. [Inspector and verification matrix](../README.md#sc_inspect-binary-inspector)
 
 #### M8d — M8 Gate
 
-- Pass the full `make test` suite from M0 through M8c, including AArch64 Linux under QEMU, Win64 under Wine, Mach-O SHA-256 signature verification, and 135/135 `sc_inspect` parity runs.
-- Hold the `make bench` gates against Plain C `-O3` using median paired ratios. Backend A must be **≤ 1.00x** and native x86-64 must be **≤ 5.00x**.
-- Recheck the AArch64 inner-loop disassembly for both targets against M8a and verify the M8b spill, reload, and bounds-trap criteria. Repeat the QEMU measurements under matching conditions, verify a benchmark speedup against M8a, and report the timings and matching workload results.
-- Pass the 10,020-input Fil-C randomized suite with seed `0` across `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
+- Full `make test` passed with warning-free Backend A under `-Wall -Wextra -Werror`, Linux AArch64 execution under QEMU, Win64 execution under Wine, Mach-O SHA-256 signature verification, and 135/135 `sc_inspect` parity runs. The M8c staged install and reproducible archive checks also passed at the gate checkpoint.
+- The recheck on both AArch64 targets confirmed zero spills, reloads, and bounds-trap branches in the seven-instruction benchmark inner loop.
+
+Seven sequential x86-64 `make bench` runs pinned to logical CPU 1 each measured 51.2M slice operations. The median paired ratios passed the **1.00x** Backend A and **5.00x** native x86-64 gates against Plain C `-O3`.
+
+| Configuration | Median wall time | Median ns/op | Median paired ratio |
+|---|---:|---:|---:|
+| Plain C `-O3` | 3.67 ms | 0.0717 | 1.00x |
+| Backend A `-O3` with VRP | 3.50 ms | 0.0684 | 0.97x |
+| `verify-filc` | 28.64 ms | 0.5594 | 7.90x |
+| Native x86-64 | 12.11 ms | 0.2364 | 3.29x |
+
+The AArch64 QEMU runs used 11 timed runs per workload pinned to logical CPU 1. The back-to-back control reran the frozen M8a and M8d binaries in one session to measure the speedup under the same host conditions. Every run matched its expected exit status, stdout, and stderr.
+
+| Workload | Recorded M8a median | M8d median | Recorded speedup | Back-to-back speedup | Verified checksum |
+|---|---:|---:|---:|---:|---|
+| Slice kernel | 290.556 ms | 74.348 ms | 3.91x | 2.08x | Exit status `76` |
+| `sc_inspect`, ELF64 input | 64.338 ms | 28.723 ms | 2.24x | 1.18x | `0x7412730fcb2d7749` |
+| `sc_inspect`, PE32+ input | 75.672 ms | 30.366 ms | 2.49x | 1.27x | `0xd671c1a43ca040ce` |
+| `sc_inspect`, Mach-O input | 63.349 ms | 29.009 ms | 2.18x | 1.18x | `0x764b79fe80963a2c` |
+
+The extended Fil-C randomized suite used seed `0` and ran 10,020 mutations plus 20 corpus seeds per target, with zero compiler or harness traps, crashes, or Fil-C panics. `make fuzz-replay` resolved 321/321 external-dependency cases. Each target had 99 external `main` cases and eight allocator cases.
+
+| Target | Checked | Machine-encoded | Calls resolved initially | External cases resolved on replay | Calls resolved after replay |
+|---|---:|---:|---:|---:|---:|
+| `x86_64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+| `aarch64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+| `x86_64-windows-msvc` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 
 ---
 

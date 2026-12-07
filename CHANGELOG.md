@@ -2,6 +2,28 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [8.0.0] - 2026-12-07 — M8 AArch64 Native Optimization Parity & Release Hygiene Complete
+
+- **M8a — AArch64 audit.** Disassembled the benchmark slice kernel and `sc_inspect` hot loops in Linux ELF64 and arm64 Mach-O images, using a fixed-path inspector probe for Mach-O. Recorded instruction counts, spill traffic, missed operand forms, and QEMU timings from v7.0.0 (`3d23eed`).
+- **M8b — Native optimization.** The AArch64 encoder uses allocated registers directly in three-operand instructions and folds immediates, shifted arithmetic, and indexed loads and stores. The allocator prioritizes hot loop values and rematerializes small constants. The benchmark slice loop fell from 48 to 7 instructions and the FNV-1a byte loop fell from 39 to 6 on both AArch64 targets, with zero spills, reloads, or bounds-trap branches. QEMU regression cases confirmed that unproven bounds still trap.
+- **M8c — Packaging and showcase.** `make install` supports `PREFIX` and `DESTDIR` and installs the runtime headers alongside the compiler. Native, Backend A, and Fil-C smoke tests passed outside the checkout with both the default prefix and a prefix containing spaces. `make dist` produces a reproducible committed-source archive with normalized metadata. The README includes a `sc_inspect` build and run example and the seven-entry verification matrix.
+- **M8d — Verification.** Full `make test` passed, including Backend A with `-Wall -Wextra -Werror`, AArch64 under QEMU, Win64 under Wine, Mach-O SHA-256 signature checks, and 135/135 `sc_inspect` parity runs. Staged installs passed native and Fil-C smoke tests, and two source archives matched byte-for-byte. [M8 gate specification](docs/SPEC.md#m8d--m8-gate)
+
+The Fil-C randomized suite ran 10,020 mutations plus 20 corpus seeds per target with seed `0` and zero compiler or harness traps, crashes, or Fil-C panics. On each of Linux x86-64, Linux AArch64, and Win64, all 304 checked cases reached machine encoding, 197 resolved calls on the first pass, and the remaining 107 resolved on replay. Replay resolved 321/321 external-dependency cases across all three targets. The built-in freeze stayed active throughout M8.
+
+### Benchmarks
+
+Seven CPU-pinned `make bench` runs measured 51.2M slice operations each. The median paired Backend A and native x86-64 ratios passed their 1.00× and 5.00× gates against Plain C `-O3`.
+
+| Configuration | Median wall time | Median ns/op | Median paired ratio |
+|---|---:|---:|---:|
+| Plain C `-O3` | 3.67 ms | 0.0717 | 1.00× |
+| Backend A `-O3` with VRP | 3.50 ms | 0.0684 | 0.97× |
+| `verify-filc` | 28.64 ms | 0.5594 | 7.90× |
+| Native x86-64 | 12.11 ms | 0.2364 | 3.29× |
+
+In a back-to-back QEMU AArch64 comparison with 11 timed runs per workload and the original M8a inputs, the slice kernel fell from 180.032 ms to 86.390 ms, a 2.08× speedup. The Linux AArch64 inspector also ran faster on ELF64, PE32+, and Mach-O inputs and matched every expected output and checksum.
+
 ## [7.0.0] - 2026-12-07 — M7 Real-World Dogfooding Complete
 
 - **M7a — Backend A warnings.** Emitted C23 builds cleanly under `-Wall -Wextra -Werror` without `-Wno-*` flags or diagnostic pragmas. Regression probes cover mixed-width division and single evaluation of a compound-assignment target.
