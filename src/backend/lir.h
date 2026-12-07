@@ -48,6 +48,8 @@ typedef enum ScLirOp : uint8_t {
     LIR_FMUL,       /* dst = (double)a * (double)b */
     LIR_FDIV,       /* dst = (double)a / (double)b */
     LIR_FNEG,       /* dst = -(double)a */
+    LIR_FSQRT,      /* dst = sqrt((double)a) */
+    LIR_FABS,       /* dst = fabs((double)a) */
     LIR_FCMP_EQ,
     LIR_FCMP_NE,
     LIR_FCMP_LT,

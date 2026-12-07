@@ -1878,6 +1878,55 @@ int main(void) {
         puts("PASS [Native argc/argv CRT] main(argc, argv) CLI args verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native Hardware IEEE-754 sc_sqrt & sc_fabs (v3.7.0) Test */
+    {
+        const char *fp2_src = "build/m4_native/fp_math_native.sc";
+        const char *fp2_x64 = "build/m4_native/fp_math_x64";
+        const char *fp2_a64 = "build/m4_native/fp_math_a64";
+        const char *fp2_fil = "build/m4_native/fp_math_filc";
+
+        write_text_file(fp2_src,
+            "int main(void) {\n"
+            "    double a = sc_fabs(-1764.0);\n"
+            "    double r = sc_sqrt(a);\n"
+            "    double d = sc_fabs(r - 42.0);\n"
+            "    if (d < 0.000001) {\n"
+            "        return (int)r;\n"
+            "    }\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", fp2_x64, fp2_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp_math x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fp2_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL fp_math x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", fp2_a64, fp2_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp_math aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", fp2_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL fp_math aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", fp2_fil, fp2_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp_math filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fp2_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL fp_math filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native sc_sqrt + sc_fabs] hardware sqrtsd/fsqrt & fabs verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

@@ -336,6 +336,20 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
+                    case LIR_FABS:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+                        a64_emit(out_obj, 0x1E60C000U); /* fabs d0, d0 */
+                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_FSQRT:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+                        a64_emit(out_obj, 0x1E61C000U); /* fsqrt d0, d0 */
+                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
                     case LIR_I2F:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_emit(out_obj, 0x9E620120U); /* scvtf d0, x9 */

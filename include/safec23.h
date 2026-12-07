@@ -146,6 +146,21 @@ static inline uint64_t sc_bswap64(uint64_t x) {
     return __builtin_bswap64(x);
 }
 
+static inline double sc_fabs(double x) {
+    return __builtin_fabs(x);
+}
+
+static inline double sc_sqrt(double x) {
+    if (x <= 0.0) return 0.0;
+    double g = x > 1.0 ? x * 0.5 : 1.0;
+    for (int i = 0; i < 64; ++i) {
+        double next = 0.5 * (g + x / g);
+        if (next == g) break;
+        g = next;
+    }
+    return g;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

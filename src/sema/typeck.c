@@ -1294,6 +1294,15 @@ bool sc_typecheck(ScArena *arena,
         sc_push_sym(&tc, sc_intern(intern, "sc_ctz64"), fbit, true);
         sc_push_sym(&tc, sc_intern(intern, "sc_popcount64"), fbit, true);
         sc_push_sym(&tc, sc_intern(intern, "sc_bswap64"), fbit, true);
+
+        ScType *ffp1 = sc_arena_alloc(arena, ScType);
+        ffp1->kind = SC_TY_FUNC;
+        ffp1->func.ret = out_ctx->ty_f64;
+        ffp1->func.param_count = 1;
+        ffp1->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        ffp1->func.params[0] = out_ctx->ty_f64;
+        sc_push_sym(&tc, sc_intern(intern, "sc_sqrt"), ffp1, true);
+        sc_push_sym(&tc, sc_intern(intern, "sc_fabs"), ffp1, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];

@@ -1385,6 +1385,14 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_emit(lc, (ScLirInst){ .op = LIR_BSWAP64, .dst = r, .a = args[0] });
             return r;
         }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_sqrt") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_FSQRT, .dst = r, .a = args[0] });
+            return r;
+        }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_fabs") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_FABS, .dst = r, .a = args[0] });
+            return r;
+        }
         if (e->call.arg_count == 1 && strcmp(cs, "sc_popcount64") == 0) {
             /* Branchless O(1) SWAR 64-bit popcount */
             uint32_t x = args[0];

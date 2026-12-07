@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.7.0] - 2026-12-06: Native Hardware IEEE-754 `sc_sqrt` & `sc_fabs` Intrinsics
+
+### Added
+- **Hardware FP Math Intrinsics (`include/safec23.h`, `typeck.c`, `lir.h`, `lir.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `LIR_FSQRT` and `LIR_FABS` lowered directly to SSE2 `sqrtsd` / sign-bit clear on x86-64 and ARMv8-A `fsqrt` / `fabs` on AArch64 (with zero-`-lm` portable implementations in `include/safec23.h`), verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.6.0] - 2026-12-06: Native `main(int argc, char **argv)` Linux ELF64 CRT
 
 ### Added
