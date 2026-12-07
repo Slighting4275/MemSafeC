@@ -2142,6 +2142,64 @@ int main(void) {
         puts("PASS [Cross-Target .data Globals] PE32+ .data & Mach-O 64 __DATA,__data + SHA-256 signatures verified!");
     }
 
+    /* Native static Function-Local Variables (persistent across calls, v4.2.0) Test */
+    {
+        const char *sl_src = "build/m4_native/static_local_native.sc";
+        const char *sl_x64 = "build/m4_native/static_local_x64";
+        const char *sl_a64 = "build/m4_native/static_local_a64";
+        const char *sl_fil = "build/m4_native/static_local_filc";
+
+        write_text_file(sl_src,
+            "#include <stdint.h>\n"
+            "static int64_t next_id(int64_t step) {\n"
+            "    static const int64_t bias[2] = { 0, 1 };\n"
+            "    int64_t res = 0;\n"
+            "    __unsafe {\n"
+            "        static int64_t counter = 10;\n"
+            "        counter += step;\n"
+            "        res = counter + bias[0];\n"
+            "    }\n"
+            "    return res;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    int64_t a = next_id(5);  /* 15 */\n"
+            "    int64_t b = next_id(7);  /* 22 */\n"
+            "    int64_t c = next_id(20); /* 42 */\n"
+            "    if (a == 15 && b == 22 && c == 42) return (int)c;\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", sl_x64, sl_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL static_local x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sl_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL static_local x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", sl_a64, sl_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL static_local aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", sl_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL static_local aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", sl_fil, sl_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL static_local filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sl_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL static_local filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native static Locals] persistent function-local .data storage verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

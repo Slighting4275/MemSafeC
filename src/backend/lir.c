@@ -132,6 +132,38 @@ static void lir_write_le(uint8_t *dst, uint64_t val, uint8_t sz) {
     }
 }
 
+static uint8_t lir_scalar_size(const ScTargetInfo *target, ScType *ty);
+
+static void lir_populate_static_init(const ScTargetInfo *target, uint8_t *dst, ScType *ty, const ScExpr *init) {
+    if (init == nullptr || ty == nullptr) return;
+    uint64_t bits = 0;
+    if (ty->kind == SC_TY_ARRAY && init->kind == SC_EXPR_INIT_LIST) {
+        uint64_t esz = sc_layout_of(target, ty->array.elem).size;
+        for (size_t k = 0; k < init->init_list.count && k < ty->array.len; ++k) {
+            if (lir_eval_const_scalar(init->init_list.items[k].value, &bits)) {
+                lir_write_le(dst + k * esz, bits, (uint8_t)esz);
+            }
+        }
+    } else if (ty->kind == SC_TY_STRUCT && init->kind == SC_EXPR_INIT_LIST) {
+        const ScStructInfo *si = ty->record;
+        for (size_t k = 0; k < init->init_list.count; ++k) {
+            const ScInitItem *it = &init->init_list.items[k];
+            size_t fi2 = k;
+            if (it->field_name != SC_SYM_NONE) {
+                for (size_t f = 0; f < si->field_count; ++f) {
+                    if (si->fields[f].name == it->field_name) { fi2 = f; break; }
+                }
+            }
+            if (fi2 < si->field_count && lir_eval_const_scalar(it->value, &bits)) {
+                uint8_t fsz = lir_scalar_size(target, si->fields[fi2].type);
+                lir_write_le(dst + si->fields[fi2].byte_offset, bits, fsz);
+            }
+        }
+    } else if (lir_eval_const_scalar(init, &bits)) {
+        lir_write_le(dst, bits, lir_scalar_size(target, ty));
+    }
+}
+
 static uint32_t lir_add_bb(ScLirFunc *fn) {
     if (fn->block_count >= fn->block_cap) {
         uint32_t nc = fn->block_cap == 0 ? 16 : fn->block_cap * 2;
@@ -1778,9 +1810,18 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
         case SC_STMT_VAR: {
             ScLayout lay = sc_layout_of(lc->target, s->var.resolved_type);
             uint64_t sz = lay.size > 0 ? lay.size : 8;
+            uint8_t scalar_sz = lir_scalar_size(lc->target, s->var.resolved_type);
+            if (s->var.is_static) {
+                size_t al = lay.align > 0 ? (size_t)lay.align : 8;
+                uint32_t off = lir_alloc_data(lc->prog, (size_t)sz, al);
+                lir_populate_static_init(lc->target, lc->prog->data + off, s->var.resolved_type, s->var.init);
+                uint32_t slot = lir_new_vreg(lc->fn);
+                lir_emit(lc, (ScLirInst){ .op = LIR_DATA_ADDR, .dst = slot, .imm = (int64_t)off });
+                lir_push_var(lc, s->var.name, slot, scalar_sz);
+                break;
+            }
             uint32_t slot = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)sz });
-            uint8_t scalar_sz = lir_scalar_size(lc->target, s->var.resolved_type);
             lir_push_var(lc, s->var.name, slot, scalar_sz);
             if (s->var.init != nullptr) {
                 if (s->var.init->kind == SC_EXPR_INIT_LIST && s->var.resolved_type->kind == SC_TY_ARRAY) {

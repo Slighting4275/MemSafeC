@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [4.2.0] - 2026-12-06: Native `static` Function-Local Variables & `const` Array Propagation
+
+### Added
+- **Persistent `static` Function-Local Variables (`src/backend/lir.c`):** Added `.data`-backed lowering for `static` local variables (scalars, arrays, and structs) initialized once in the executable's `.data` segment and persisted across function calls, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+- **Parser `const` Array Propagation (`src/front/parse.c`):** Propagated element `is_const` onto `SC_AST_TY_ARRAY` so `static const T arr[N]` is properly recognized as immutable in safe mode without false `SC0207` errors.
+
 ## [4.1.0] - 2026-12-06: Cross-Target `.data` Globals in PE32+ (Windows x64) & Mach-O 64 (macOS)
 
 ### Added

@@ -531,6 +531,7 @@ static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) 
             ScAstType *arr = sc_arena_alloc(p->arena, ScAstType);
             arr->kind = SC_AST_TY_ARRAY;
             arr->span = ty->span;
+            arr->is_const = ty->is_const;
             arr->array.elem = ty;
             if (sc_peek(p).kind != SC_TOK_RBRACKET) {
                 arr->array.len_expr = sc_parse_expr(p);
