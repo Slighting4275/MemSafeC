@@ -165,6 +165,46 @@ static void sc_opt_func(ScLirFunc *fn) {
         }
     }
 
+    /* Pass 2.5: CFG reachability BFS from block 0 (prune unreachable blocks after const-branch folding) */
+    if (fn->block_count > 1) {
+        bool *reach = calloc(fn->block_count, sizeof(bool));
+        uint32_t *q = malloc(fn->block_count * sizeof(uint32_t));
+        if (reach == nullptr || q == nullptr) abort();
+        uint32_t qh = 0, qt = 0;
+        reach[0] = true;
+        q[qt++] = 0;
+        while (qh < qt) {
+            uint32_t cur = q[qh++];
+            const ScLirTerm t = fn->blocks[cur].term;
+            if (t.kind == LIR_TERM_JMP) {
+                if (t.target < fn->block_count && !reach[t.target]) {
+                    reach[t.target] = true;
+                    q[qt++] = t.target;
+                }
+            } else if (t.kind == LIR_TERM_JNZ) {
+                if (t.target < fn->block_count && !reach[t.target]) {
+                    reach[t.target] = true;
+                    q[qt++] = t.target;
+                }
+                if (t.false_target < fn->block_count && !reach[t.false_target]) {
+                    reach[t.false_target] = true;
+                    q[qt++] = t.false_target;
+                }
+            }
+        }
+        for (uint32_t b = 0; b < fn->block_count; ++b) {
+            if (!reach[b]) {
+                ScLirBlock *bb = &fn->blocks[b];
+                for (size_t i = 0; i < bb->inst_count; ++i) {
+                    bb->insts[i].is_dead = true;
+                }
+                bb->term.kind = LIR_TERM_NONE;
+            }
+        }
+        free(reach);
+        free(q);
+    }
+
     /* Pass 3: Use counting + DCE on pure instructions */
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         const ScLirBlock *bb = &fn->blocks[b];
@@ -192,6 +232,7 @@ static void sc_opt_func(ScLirFunc *fn) {
                                     ins->op == LIR_SYSCALL_READ ||
                                     ins->op == LIR_SYSCALL_MMAP ||
                                     ins->op == LIR_SYSCALL_MUNMAP ||
+                                    ins->op == LIR_SYSCALL_EXIT ||
                                     ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA ||
                                     ins->trap_ovf);
             if (!has_side_effect && ins->dst < n && uses[ins->dst] == 0) {

@@ -565,6 +565,13 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
+                    case LIR_SYSCALL_EXIT: {
+                        /* Linux x86-64 SYS_exit_group(code) */
+                        x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 231); /* mov eax, 231 */
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+                        break;
+                    }
                     case LIR_TRAP:
                         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
                         break;

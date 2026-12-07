@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.4.0] - 2026-12-06: Native `sc_exit` Syscall & Unreachable Basic-Block Pruning
+
+### Added
+- **Built-in `sc_exit(int32_t code)` (`include/safec23.h`, `typeck.c`, `lir.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Lowered directly to Linux `SYS_exit_group` (#231 on x86-64, #94 on AArch64) in Native Backend B and `exit(code)` in Backend A / Fil-C.
+- **Unreachable Basic-Block Pruning (`src/backend/opt.c`):** Added CFG reachability BFS from block 0 after constant-branch folding to prune unreachable blocks and keep register live intervals tight, verified on native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.3.0] - 2026-12-06: C-ABI Tagged-Union Overlay Layout & Native `{}` Zero-Initialization
 
 ### Added

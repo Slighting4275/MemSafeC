@@ -932,6 +932,10 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_MUNMAP, .dst = r, .a = args[0], .b = args[1] });
             return r;
         }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_exit") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_EXIT, .dst = r, .a = args[0] });
+            return r;
+        }
     }
     lir_emit(lc, (ScLirInst){
         .op = LIR_CALL,

@@ -416,6 +416,12 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0xD4000001U); /* svc #0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 0);
                         break;
+                    case LIR_SYSCALL_EXIT:
+                        /* Linux AArch64 SYS_exit_group (94): x0=code, x8=94 */
+                        a64_load_vreg(out_obj, fn, 0, ins->a);
+                        a64_emit(out_obj, 0xD2800BC8U); /* movz x8, #94 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        break;
                     case LIR_TRAP:
                         a64_emit(out_obj, 0xD4200000U); /* brk #0 */
                         break;

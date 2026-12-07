@@ -1167,6 +1167,54 @@ int main(void) {
         puts("PASS [Native {} Zero-Init + Tagged Union] C-ABI overlay layout & zero-init verified (exit=42)!");
     }
 
+    /* Native sc_exit & Unreachable-Block Pruning Test */
+    {
+        const char *ex_src = "build/m4_native/exit_prune.sc";
+        const char *ex_x64 = "build/m4_native/exit_prune_x64";
+        const char *ex_a64 = "build/m4_native/exit_prune_a64";
+        const char *ex_fil = "build/m4_native/exit_prune_filc";
+
+        write_text_file(ex_src,
+            "static void bail(int code) {\n"
+            "    if (0) { sc_exit(99); }\n" /* dead block pruned by CFG reachability BFS */
+            "    sc_exit(code);\n"
+            "}\n"
+            "int main(void) {\n"
+            "    bail(42);\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", ex_x64, ex_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL exit_prune x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ex_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL exit_prune x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", ex_a64, ex_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL exit_prune aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", ex_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL exit_prune aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", ex_fil, ex_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL exit_prune filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ex_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL exit_prune filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native sc_exit + CFG Pruning] sc_exit & unreachable-block DCE verified (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

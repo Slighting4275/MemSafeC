@@ -1136,6 +1136,14 @@ bool sc_typecheck(ScArena *arena,
         ff->func.params[0] = u8_ptr;
         ff->func.params[1] = out_ctx->ty_usize;
         sc_push_sym(&tc, sc_intern(intern, "sc_free_pages"), ff, true);
+
+        ScType *fe = sc_arena_alloc(arena, ScType);
+        fe->kind = SC_TY_FUNC;
+        fe->func.ret = out_ctx->ty_void;
+        fe->func.param_count = 1;
+        fe->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        fe->func.params[0] = out_ctx->ty_i32;
+        sc_push_sym(&tc, sc_intern(intern, "sc_exit"), fe, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];

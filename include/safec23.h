@@ -40,6 +40,10 @@ static inline int64_t sc_free_pages(uint8_t *ptr, size_t len) {
     return 0;
 }
 
+static inline void sc_exit(int32_t code) {
+    exit(code);
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

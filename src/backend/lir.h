@@ -65,6 +65,7 @@ typedef enum ScLirOp : uint8_t {
     LIR_SYSCALL_READ,  /* dst = read(0, a=buf, b=len) */
     LIR_SYSCALL_MMAP,  /* dst = mmap(NULL, a=len, RW, PRIVATE|ANON, -1, 0) */
     LIR_SYSCALL_MUNMAP,/* dst = munmap(a=ptr, b=len) */
+    LIR_SYSCALL_EXIT,  /* exit_group(a=code) */
     LIR_TRAP,       /* runtime safety trap (ud2 / brk #0) */
 } ScLirOp;
 
