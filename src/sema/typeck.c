@@ -33,6 +33,15 @@ typedef struct ScTypeChecker {
     bool in_unsafe;
     ScSymId active_arenas[32];
     size_t active_arena_count;
+
+    /* Q9: Structured goto scope validation */
+    ScSymId label_names[64];
+    uint32_t label_depths[64];
+    size_t label_count;
+    ScSymId goto_targets[64];
+    uint32_t goto_depths[64];
+    ScSpan goto_spans[64];
+    size_t goto_count;
 } ScTypeChecker;
 
 static ScType *sc_make_prim(ScArena *a, ScPrimKind pk, bool is_const) {
@@ -792,7 +801,20 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
             }
             break;
         case SC_STMT_LABEL:
+            if (tc->label_count < 64) {
+                tc->label_names[tc->label_count] = s->label_s.label;
+                tc->label_depths[tc->label_count] = tc->scope_depth;
+                tc->label_count++;
+            }
             sc_check_stmt(tc, s->label_s.stmt);
+            break;
+        case SC_STMT_GOTO:
+            if (tc->goto_count < 64) {
+                tc->goto_targets[tc->goto_count] = s->goto_s.label;
+                tc->goto_depths[tc->goto_count] = tc->scope_depth;
+                tc->goto_spans[tc->goto_count] = s->span;
+                tc->goto_count++;
+            }
             break;
         case SC_STMT_DEFER:
             sc_check_stmt(tc, s->defer_s.body);
@@ -837,7 +859,6 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
         }
         case SC_STMT_BREAK:
         case SC_STMT_CONTINUE:
-        case SC_STMT_GOTO:
             break;
     }
 }
@@ -1086,6 +1107,8 @@ bool sc_typecheck(ScArena *arena,
         if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
             tc.current_ret_type = d->func.resolved_ret_type;
             tc.in_unsafe = d->func.is_unsafe;
+            tc.label_count = 0;
+            tc.goto_count = 0;
             tc.scope_depth++;
             for (size_t p = 0; p < d->func.param_count; ++p) {
                 if (d->func.params[p].name != SC_SYM_NONE) {
@@ -1095,6 +1118,24 @@ bool sc_typecheck(ScArena *arena,
                 }
             }
             sc_check_stmt(&tc, d->func.body);
+            /* Q9: Verify every goto only jumps outward or within same scope (never into a deeper block/arena) */
+            for (size_t gi = 0; gi < tc.goto_count; ++gi) {
+                bool found = false;
+                for (size_t li = 0; li < tc.label_count; ++li) {
+                    if (tc.label_names[li] == tc.goto_targets[gi]) {
+                        found = true;
+                        if (tc.label_depths[li] > tc.goto_depths[gi]) {
+                            sc_diag_error(diag, "SC0221", tc.goto_spans[gi],
+                                          "goto cannot jump into a nested block or arena scope (Q9)");
+                        }
+                        break;
+                    }
+                }
+                if (!found) {
+                    sc_diag_error(diag, "SC0222", tc.goto_spans[gi],
+                                  "goto references undeclared label");
+                }
+            }
             sc_pop_scope(&tc);
             tc.in_unsafe = false;
         }

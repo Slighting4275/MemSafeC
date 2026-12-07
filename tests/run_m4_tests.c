@@ -195,15 +195,17 @@ int main(void) {
 
     write_text_file(test_src,
         "#include <stddef.h>\n"
+        "struct Pair { int a; int b; };\n"
         "static int add_mul(int a, int b) { return (a + b) * 2; }\n"
-        "static void bump(int *p, int d) { *p = *p + d; }\n"
+        "static void bump(struct Pair *p, int d) { p->b = p->b + d; }\n"
         "int main(void) {\n"
         "    int arr[4] = { 3, 4, 5, 6 };\n"
         "    int sum = 0;\n"
         "    for (size_t i = 0; i < 4; ++i) { sum += arr[i]; }\n"
-        "    int res = add_mul(sum, 1);\n"
-        "    bump(&res, 4);\n"
-        "    return res;\n"
+        "    /* sum = 18; add_mul(18, 1) = 38; pair.b = 38 + 4 = 42 */\n"
+        "    struct Pair pt = { .a = sum, .b = add_mul(sum, 1) };\n"
+        "    bump(&pt, 4);\n"
+        "    return pt.b;\n"
         "}\n");
 
     write_text_file(oob_src,

@@ -295,6 +295,32 @@ static bool sc_pp_process_file(ScPpState *pp, ScFileId file_id, ScTokenVec *out)
                 if (line_start + 1 < line_end) {
                     sc_pp_undef(pp, raw.data[line_start + 1].sym);
                 }
+            } else if (strcmp(dir_name, "embed") == 0) {
+                if (line_start + 1 >= line_end || raw.data[line_start + 1].kind != SC_TOK_STR_LIT) {
+                    sc_diag_error(pp->diag, "SC0027", dir.span, "expected quoted file path after #embed");
+                    ok = false;
+                    break;
+                }
+                ScToken arg = raw.data[line_start + 1];
+                const char *epath = sc_intern_str(pp->intern, arg.sym);
+                ScFileId eid = sc_pp_resolve_include(pp, file_id, epath);
+                if (eid == SC_FILE_NONE) {
+                    sc_diag_error(pp->diag, "SC0028", arg.span, "#embed file not found");
+                    ok = false;
+                    break;
+                }
+                const ScSourceFile *ef = sc_srcmgr_get(pp->srcmgr, eid);
+                for (size_t k = 0; k < ef->len; ++k) {
+                    if (k > 0) {
+                        sc_tokvec_push(out, (ScToken){ .kind = SC_TOK_COMMA, .span = arg.span });
+                    }
+                    sc_tokvec_push(out, (ScToken){
+                        .kind = SC_TOK_INT_LIT,
+                        .span = arg.span,
+                        .int_val = (uint8_t)ef->content[k],
+                        .int_is_unsigned = true,
+                    });
+                }
             } else if (strcmp(dir_name, "include") == 0) {
                 if (line_start + 1 >= line_end) {
                     sc_diag_error(pp->diag, "SC0024", dir.span, "expected header name after #include");

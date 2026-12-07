@@ -42,8 +42,17 @@ Requires Fil-C (`/opt/fil/bin/filcc`) on Linux `x86_64`.
 make          # Build release compiler (filcc -std=c23 -O2 -g -Wall -Wextra -Werror)
 make debug    # Build debug compiler   (filcc -std=c23 -O0 -g -fno-inline)
 make test     # Run unit, pass/fail, Fil-C oracle, and 4-tier cross-compilation tests
+make bench    # Run Fil-C C23 performance benchmark vs plain C (-O3) and Fil-C
 make fuzz     # Run 2,000-iteration Fil-C mutation fuzzer over the full pipeline
 ```
+
+### Measured Performance (`make bench` — 51.2M slice ops, Linux `x86_64`)
+
+| Build | Time | Relative |
+|---|---:|---:|
+| Plain C (`cc -O3`) | `6.13 ms` | `1.00x` baseline |
+| **MemSafeC Backend A (`emit-c` → `cc -O3`, VRP elided)** | **`6.17 ms`** | **`1.01x`** |
+| MemSafeC Fil-C Hardened (`verify-filc`) | `52.09 ms` | `8.50x` |
 
 ### CLI Usage
 
