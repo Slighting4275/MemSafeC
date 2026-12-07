@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.3.0] - 2026-12-06: Native `struct` By-Value Parameters & Return Values (<= 16 Bytes)
+
+### Added
+- **Native By-Value `struct` ABI (`src/backend/lir.c`):** Added 1-register (<= 8 bytes) and 2-register (9..16 bytes) SysV AMD64 / AAPCS64 by-value `struct` parameter passing, return values (`rax:rdx` / `x0:x1`), call-result initialization, and call-result assignment (including chained struct-returning calls passed directly as struct arguments), verified with 8-byte `Vec2` and 16-byte `Pair` structs across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.2.0] - 2026-12-06: Built-in `sc_memcpy`, `sc_memset` & `sc_memcmp` Memory Intrinsics
 
 ### Added

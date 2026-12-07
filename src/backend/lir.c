@@ -533,10 +533,28 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             if (e->binary.op == SC_TOK_EQ) {
                 if (e->binary.lhs->ty != nullptr && e->binary.lhs->ty->kind == SC_TY_STRUCT) {
                     uint32_t dst_addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
-                    uint32_t src_addr = lir_lower_lvalue_addr(lc, e->binary.rhs);
                     uint64_t sz = sc_layout_of(lc->target, e->binary.lhs->ty).size;
-                    if (dst_addr != SC_VREG_NONE && src_addr != SC_VREG_NONE) {
-                        lir_emit_copy_bytes(lc, dst_addr, src_addr, sz);
+                    if (e->binary.rhs->kind == SC_EXPR_CALL) {
+                        uint32_t w2 = SC_VREG_NONE;
+                        uint32_t w1 = lir_lower_call(lc, e->binary.rhs, sz > 8 ? &w2 : nullptr);
+                        if (dst_addr != SC_VREG_NONE) {
+                            uint8_t s1 = sz <= 1 ? 1 : (sz <= 2 ? 2 : (sz <= 4 ? 4 : 8));
+                            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dst_addr, .b = w1, .size_bytes = s1 });
+                            if (sz > 8 && w2 != SC_VREG_NONE) {
+                                uint64_t rem = sz - 8;
+                                uint8_t s2 = rem <= 1 ? 1 : (rem <= 2 ? 2 : (rem <= 4 ? 4 : 8));
+                                uint32_t c8 = lir_new_vreg(lc->fn);
+                                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c8, .imm = 8 });
+                                uint32_t p8 = lir_new_vreg(lc->fn);
+                                lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = p8, .a = dst_addr, .b = c8 });
+                                lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = p8, .b = w2, .size_bytes = s2 });
+                            }
+                        }
+                    } else {
+                        uint32_t src_addr = lir_lower_lvalue_addr(lc, e->binary.rhs);
+                        if (dst_addr != SC_VREG_NONE && src_addr != SC_VREG_NONE) {
+                            lir_emit_copy_bytes(lc, dst_addr, src_addr, sz);
+                        }
                     }
                     return dst_addr;
                 }
@@ -1188,10 +1206,62 @@ static uint32_t lir_emit_dyn_memcmp(ScLirLower *lc, uint32_t a_ptr, uint32_t b_p
     return out;
 }
 
+static void lir_load_struct_regs(ScLirLower *lc, const ScExpr *e, uint32_t *out_w1, uint32_t *out_w2) {
+    uint64_t sz = sc_layout_of(lc->target, e->ty).size;
+    if (e->kind == SC_EXPR_CALL) {
+        if (sz > 8) {
+            *out_w1 = lir_lower_call(lc, e, out_w2);
+        } else {
+            *out_w1 = lir_lower_call(lc, e, nullptr);
+            *out_w2 = SC_VREG_NONE;
+        }
+        return;
+    }
+    uint32_t addr = lir_lower_lvalue_addr(lc, e);
+    uint8_t s1 = sz <= 1 ? 1 : (sz <= 2 ? 2 : (sz <= 4 ? 4 : 8));
+    uint32_t w1 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = w1, .a = addr, .size_bytes = s1, .is_unsigned = true });
+    *out_w1 = w1;
+    if (sz > 8) {
+        uint64_t rem = sz - 8;
+        uint8_t s2 = rem <= 1 ? 1 : (rem <= 2 ? 2 : (rem <= 4 ? 4 : 8));
+        uint32_t c8 = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c8, .imm = 8 });
+        uint32_t p8 = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = p8, .a = addr, .b = c8 });
+        uint32_t w2 = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = w2, .a = p8, .size_bytes = s2, .is_unsigned = true });
+        *out_w2 = w2;
+    } else {
+        *out_w2 = SC_VREG_NONE;
+    }
+}
+
+static void lir_store_struct_regs(ScLirLower *lc, uint32_t slot, uint64_t sz, uint32_t w1, uint32_t w2) {
+    uint8_t s1 = sz <= 1 ? 1 : (sz <= 2 ? 2 : (sz <= 4 ? 4 : 8));
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = slot, .b = w1, .size_bytes = s1 });
+    if (sz > 8 && w2 != SC_VREG_NONE) {
+        uint64_t rem = sz - 8;
+        uint8_t s2 = rem <= 1 ? 1 : (rem <= 2 ? 2 : (rem <= 4 ? 4 : 8));
+        uint32_t c8 = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c8, .imm = 8 });
+        uint32_t p8 = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = p8, .a = slot, .b = c8 });
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = p8, .b = w2, .size_bytes = s2 });
+    }
+}
+
 static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_dst2) {
     size_t abi_cap = 0;
     for (size_t i = 0; i < e->call.arg_count; ++i) {
-        abi_cap += (e->call.args[i]->ty != nullptr && e->call.args[i]->ty->kind == SC_TY_SLICE) ? 2 : 1;
+        ScType *at = e->call.args[i]->ty;
+        if (at != nullptr && at->kind == SC_TY_SLICE) {
+            abi_cap += 2;
+        } else if (at != nullptr && at->kind == SC_TY_STRUCT && sc_layout_of(lc->target, at).size > 8) {
+            abi_cap += 2;
+        } else {
+            abi_cap += 1;
+        }
     }
     uint32_t *args = abi_cap > 0 ? sc_arena_alloc_array(lc->arena, uint32_t, abi_cap) : nullptr;
     size_t ai = 0;
@@ -1202,6 +1272,11 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_lower_slice_pair(lc, ae, &ptr_v, &len_v);
             args[ai++] = ptr_v;
             args[ai++] = len_v;
+        } else if (ae->ty != nullptr && ae->ty->kind == SC_TY_STRUCT) {
+            uint32_t w1 = SC_VREG_NONE, w2 = SC_VREG_NONE;
+            lir_load_struct_regs(lc, ae, &w1, &w2);
+            args[ai++] = w1;
+            if (w2 != SC_VREG_NONE) args[ai++] = w2;
         } else {
             args[ai++] = lir_lower_expr(lc, ae);
         }
@@ -1404,9 +1479,15 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dst_ptr, .b = v, .size_bytes = fsz });
                     }
                 } else if (s->var.resolved_type->kind == SC_TY_STRUCT) {
-                    uint32_t src_addr = lir_lower_lvalue_addr(lc, s->var.init);
-                    if (src_addr != SC_VREG_NONE) {
-                        lir_emit_copy_bytes(lc, slot, src_addr, sz);
+                    if (s->var.init->kind == SC_EXPR_CALL) {
+                        uint32_t w2 = SC_VREG_NONE;
+                        uint32_t w1 = lir_lower_call(lc, s->var.init, sz > 8 ? &w2 : nullptr);
+                        lir_store_struct_regs(lc, slot, sz, w1, w2);
+                    } else {
+                        uint32_t src_addr = lir_lower_lvalue_addr(lc, s->var.init);
+                        if (src_addr != SC_VREG_NONE) {
+                            lir_emit_copy_bytes(lc, slot, src_addr, sz);
+                        }
                     }
                 } else if (s->var.resolved_type->kind == SC_TY_SLICE) {
                     /* Lower any slice initializer (sub-slice, slice call, or slice copy) into {ptr, len} slot */
@@ -1535,6 +1616,19 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                     lir_lower_stmt(lc, lc->defers[di - 1]);
                 }
                 lir_ret2(lc, p_v, l_v);
+                break;
+            }
+            if (s->ret.expr != nullptr && s->ret.expr->ty != nullptr && s->ret.expr->ty->kind == SC_TY_STRUCT) {
+                uint32_t w1 = SC_VREG_NONE, w2 = SC_VREG_NONE;
+                lir_load_struct_regs(lc, s->ret.expr, &w1, &w2);
+                for (size_t di = lc->defer_count; di > 0; --di) {
+                    lir_lower_stmt(lc, lc->defers[di - 1]);
+                }
+                if (w2 != SC_VREG_NONE) {
+                    lir_ret2(lc, w1, w2);
+                } else {
+                    lir_ret(lc, w1);
+                }
                 break;
             }
             uint32_t rv = s->ret.expr != nullptr ? lir_lower_expr(lc, s->ret.expr) : SC_VREG_NONE;
@@ -1677,10 +1771,12 @@ bool sc_lir_lower(ScArena *arena,
         uint32_t *p_v2 = d->func.param_count > 0 ? sc_arena_alloc_array(arena, uint32_t, d->func.param_count) : nullptr;
         uint32_t abi_idx = 0;
         for (size_t p = 0; p < d->func.param_count; ++p) {
-            const ScType *pt = d->func.params[p].resolved_type;
+            ScType *pt = d->func.params[p].resolved_type;
             p_v1[p] = lir_new_vreg(fn);
             lir_emit(&lc, (ScLirInst){ .op = LIR_ARG, .dst = p_v1[p], .imm = (int64_t)(abi_idx++) });
-            if (pt != nullptr && pt->kind == SC_TY_SLICE) {
+            bool is_two_reg = (pt != nullptr && pt->kind == SC_TY_SLICE) ||
+                              (pt != nullptr && pt->kind == SC_TY_STRUCT && sc_layout_of(target, pt).size > 8);
+            if (is_two_reg) {
                 p_v2[p] = lir_new_vreg(fn);
                 lir_emit(&lc, (ScLirInst){ .op = LIR_ARG, .dst = p_v2[p], .imm = (int64_t)(abi_idx++) });
             } else {
@@ -1688,7 +1784,7 @@ bool sc_lir_lower(ScArena *arena,
             }
         }
         for (size_t p = 0; p < d->func.param_count; ++p) {
-            const ScType *pt = d->func.params[p].resolved_type;
+            ScType *pt = d->func.params[p].resolved_type;
             if (pt != nullptr && pt->kind == SC_TY_SLICE) {
                 uint32_t slot = lir_new_vreg(fn);
                 lir_emit(&lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = 16 });
@@ -1698,6 +1794,15 @@ bool sc_lir_lower(ScArena *arena,
                 uint32_t len_slot = lir_new_vreg(fn);
                 lir_emit(&lc, (ScLirInst){ .op = LIR_ADD, .dst = len_slot, .a = slot, .b = eight });
                 lir_emit(&lc, (ScLirInst){ .op = LIR_STORE, .a = len_slot, .b = p_v2[p], .size_bytes = 8 });
+                if (d->func.params[p].name != SC_SYM_NONE) {
+                    lir_push_var(&lc, d->func.params[p].name, slot, 8);
+                }
+            } else if (pt != nullptr && pt->kind == SC_TY_STRUCT) {
+                uint64_t ssz = sc_layout_of(target, pt).size;
+                uint64_t alloc_sz = ssz > 0 ? ssz : 8;
+                uint32_t slot = lir_new_vreg(fn);
+                lir_emit(&lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)alloc_sz });
+                lir_store_struct_regs(&lc, slot, ssz, p_v1[p], p_v2[p]);
                 if (d->func.params[p].name != SC_SYM_NONE) {
                     lir_push_var(&lc, d->func.params[p].name, slot, 8);
                 }

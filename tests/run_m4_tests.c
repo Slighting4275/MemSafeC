@@ -1648,6 +1648,62 @@ int main(void) {
         puts("PASS [Native sc_memcpy/memset/memcmp] zero-libc memory intrinsics verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native Struct By-Value Parameters & Returns (<= 16 bytes, 1- and 2-register ABI, v3.3.0) Test */
+    {
+        const char *sbv_src = "build/m4_native/struct_byval_native.sc";
+        const char *sbv_x64 = "build/m4_native/struct_byval_x64";
+        const char *sbv_a64 = "build/m4_native/struct_byval_a64";
+        const char *sbv_fil = "build/m4_native/struct_byval_filc";
+
+        write_text_file(sbv_src,
+            "#include <stdint.h>\n"
+            "struct Vec2 { int32_t x; int32_t y; };\n"
+            "struct Pair { int64_t a; int64_t b; };\n"
+            "static struct Vec2 make_vec(int32_t x, int32_t y) {\n"
+            "    struct Vec2 v = { .x = x, .y = y };\n"
+            "    return v;\n"
+            "}\n"
+            "static struct Pair add_pairs(struct Pair p, struct Vec2 v) {\n"
+            "    struct Pair out = { .a = p.a + (int64_t)v.x, .b = p.b + (int64_t)v.y };\n"
+            "    return out;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    struct Pair base = { .a = 10, .b = 20 };\n"
+            "    struct Pair res = add_pairs(base, make_vec(5, 7));\n"
+            "    return (int)(res.a + res.b); /* 15 + 27 = 42 */\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", sbv_x64, sbv_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_byval x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sbv_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_byval x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", sbv_a64, sbv_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_byval aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", sbv_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_byval aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", sbv_fil, sbv_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_byval filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sbv_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_byval filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Struct By-Value ABI] 8B & 16B struct params/returns verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }
