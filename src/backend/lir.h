@@ -40,6 +40,8 @@ typedef enum ScLirOp : uint8_t {
     LIR_LOAD,       /* dst = *(ptr=a) (width=size_bytes) */
     LIR_STORE,      /* *(ptr=a) = b (width=size_bytes) */
     LIR_CALL,       /* dst = callee(args...) */
+    LIR_STR_ADDR,   /* dst = &rodata[imm] */
+    LIR_SYSCALL_WRITE, /* dst = write(1, a=buf, b=len) */
     LIR_TRAP,       /* runtime safety trap (ud2 / brk #0) */
 } ScLirOp;
 
@@ -102,6 +104,9 @@ typedef struct ScLirFunc {
 typedef struct ScLirProgram {
     ScLirFunc *funcs;
     size_t func_count;
+    uint8_t *rodata;
+    size_t rodata_len;
+    size_t rodata_cap;
 } ScLirProgram;
 
 [[nodiscard]] bool sc_lir_lower(ScArena *arena,

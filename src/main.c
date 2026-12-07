@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static constexpr char SC_VERSION[] = "0.7.0-m4";
+static constexpr char SC_VERSION[] = "0.8.0-m4";
 
 typedef enum ScCommand : uint8_t {
     SC_CMD_NONE = 0,

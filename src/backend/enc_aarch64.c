@@ -95,6 +95,7 @@ bool sc_encode_aarch64(const ScInterner *intern,
         }
     }
 
+    sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
         /* _start: bl main; mov x8, #94 (SYS_exit_group); svc #0; brk #0 */
@@ -271,6 +272,21 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         }
                         sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_BL26, (uint32_t)out_obj->code_len, ins->callee);
                         a64_emit(out_obj, 0x94000000U); /* bl 0 (patched) */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    case LIR_STR_ADDR:
+                        sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_RODATA_ADR,
+                                                    (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
+                        a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched by linker) */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_SYSCALL_WRITE:
+                        /* Linux AArch64 SYS_write (64): x0=1, x1=buf, x2=len, x8=64, svc #0 */
+                        a64_load_vreg(out_obj, fn, 1, ins->a);
+                        a64_load_vreg(out_obj, fn, 2, ins->b);
+                        a64_emit(out_obj, 0xD2800020U); /* movz x0, #1 */
+                        a64_emit(out_obj, 0xD2800808U); /* movz x8, #64 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 0);
                         break;
                     case LIR_TRAP:

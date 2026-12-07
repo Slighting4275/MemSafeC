@@ -16,6 +16,7 @@ typedef struct ScLirLower {
     ScInterner *intern;
     const ScTargetInfo *target;
     const ScSemaContext *sema;
+    ScLirProgram *prog;
     ScLirFunc *fn;
     uint32_t cur_bb;
     uint32_t scope_depth;
@@ -27,6 +28,25 @@ typedef struct ScLirLower {
     uint32_t break_bb;
     uint32_t cont_bb;
 } ScLirLower;
+
+static uint32_t lir_add_rodata(ScLirProgram *prog, const char *s, size_t len) {
+    size_t need = len + 1;
+    if (prog->rodata_len + need > prog->rodata_cap) {
+        size_t nc = prog->rodata_cap == 0 ? 128 : prog->rodata_cap * 2;
+        while (nc < prog->rodata_len + need) nc *= 2;
+        uint8_t *nb = realloc(prog->rodata, nc);
+        if (nb == nullptr) abort();
+        prog->rodata = nb;
+        prog->rodata_cap = nc;
+    }
+    uint32_t off = (uint32_t)prog->rodata_len;
+    if (len > 0) {
+        memcpy(prog->rodata + off, s, len);
+    }
+    prog->rodata[off + len] = '\0';
+    prog->rodata_len += need;
+    return off;
+}
 
 static uint32_t lir_add_bb(ScLirFunc *fn) {
     if (fn->block_count >= fn->block_cap) {
@@ -235,6 +255,13 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)e->char_val });
             return r;
         }
+        case SC_EXPR_STR: {
+            const char *s = sc_intern_str(lc->intern, e->str_sym);
+            uint32_t off = lir_add_rodata(lc->prog, s, strlen(s));
+            uint32_t r = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_STR_ADDR, .dst = r, .imm = (int64_t)off });
+            return r;
+        }
         case SC_EXPR_NULLPTR: {
             uint32_t r = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
@@ -391,6 +418,16 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             }
             uint32_t r = lir_new_vreg(lc->fn);
             ScSymId cname = e->call.callee->kind == SC_EXPR_IDENT ? e->call.callee->ident : SC_SYM_NONE;
+            if (cname != SC_SYM_NONE && e->call.arg_count == 2 &&
+                strcmp(sc_intern_str(lc->intern, cname), "sc_write_stdout") == 0) {
+                lir_emit(lc, (ScLirInst){
+                    .op = LIR_SYSCALL_WRITE,
+                    .dst = r,
+                    .a = args[0],
+                    .b = args[1],
+                });
+                return r;
+            }
             lir_emit(lc, (ScLirInst){
                 .op = LIR_CALL,
                 .dst = r,
@@ -684,6 +721,7 @@ bool sc_lir_lower(ScArena *arena,
             .intern = intern,
             .target = target,
             .sema = sema,
+            .prog = out_prog,
             .fn = fn,
             .cur_bb = lir_add_bb(fn),
             .scope_depth = 1,
@@ -719,6 +757,10 @@ void sc_lir_destroy(ScLirProgram *prog) {
         free(prog->funcs[i].blocks);
     }
     free(prog->funcs);
+    free(prog->rodata);
     prog->funcs = nullptr;
     prog->func_count = 0;
+    prog->rodata = nullptr;
+    prog->rodata_len = 0;
+    prog->rodata_cap = 0;
 }

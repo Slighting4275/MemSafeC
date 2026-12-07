@@ -11,13 +11,16 @@
 typedef enum ScRelocKind : uint8_t {
     SC_RELOC_X64_CALL_REL32 = 0,
     SC_RELOC_X64_WIN64_EXITPROCESS_RIP32,
+    SC_RELOC_X64_RODATA_RIP32,
     SC_RELOC_ARM64_BL26,
+    SC_RELOC_ARM64_RODATA_ADR,
 } ScRelocKind;
 
 typedef struct ScReloc {
     ScRelocKind kind;
     uint32_t offset;
     ScSymId target_sym;
+    uint32_t addend;
 } ScReloc;
 
 typedef struct ScFuncSpan {
@@ -40,6 +43,9 @@ typedef struct ScCodeObj {
     size_t reloc_count;
     size_t reloc_cap;
 
+    uint8_t *rodata;
+    size_t rodata_len;
+
     uint32_t entry_offset;
 } ScCodeObj;
 
@@ -49,6 +55,8 @@ void sc_codeobj_emit_u8(ScCodeObj *obj, uint8_t b);
 void sc_codeobj_emit_u32(ScCodeObj *obj, uint32_t v);
 void sc_codeobj_emit_u64(ScCodeObj *obj, uint64_t v);
 void sc_codeobj_add_reloc(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScSymId sym);
+void sc_codeobj_add_reloc_addend(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScSymId sym, uint32_t addend);
+void sc_codeobj_set_rodata(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame);
 
 [[nodiscard]] bool sc_encode_x86_64(const ScInterner *intern,

@@ -2,6 +2,13 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [0.8.0] - 2026-12-06: Native `.rodata` String Literals & Linux `sc_write_stdout` Syscall
+
+### Added
+- **Native `.rodata` String Literals (`src/backend/lir.c`, `enc_x86_64.c`, `enc_aarch64.c`, `link_elf.c`):** Added a read-only data section (`.rodata`) in `ScLirProgram`, `ScCodeObj`, and the built-in ELF64 linker, with PC-relative relocations (`lea rax, [rip + disp32]` on x86-64 and `adr x9, #offset` on AArch64).
+- **Safe Built-in `sc_write_stdout(const char *buf, size_t len)`:** Pre-registered in `typeck.c`, backed by `fwrite` in `include/safec23.h` for Backend A / Fil-C, and lowered directly to Linux `SYS_write` (`syscall` #1 on x86-64, `svc #0` #64 on AArch64) in Native Backend B.
+- **Cross-Architecture Stdout Verification (`tests/run_m4_tests.c`):** Verified `"Hello, MemSafeC!\n"` end-to-end across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [0.7.0] - 2026-12-06: AArch64 Linear-Scan Register Allocation & LIR Peephole Optimizer
 
 ### Added

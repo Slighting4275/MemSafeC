@@ -12,6 +12,7 @@ void sc_codeobj_destroy(ScCodeObj *obj) {
     free(obj->code);
     free(obj->funcs);
     free(obj->relocs);
+    free(obj->rodata);
     memset(obj, 0, sizeof(*obj));
 }
 
@@ -38,7 +39,7 @@ void sc_codeobj_emit_u64(ScCodeObj *obj, uint64_t v) {
     sc_codeobj_emit_u32(obj, (uint32_t)(v >> 32));
 }
 
-void sc_codeobj_add_reloc(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScSymId sym) {
+void sc_codeobj_add_reloc_addend(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScSymId sym, uint32_t addend) {
     if (obj->reloc_count >= obj->reloc_cap) {
         size_t nc = obj->reloc_cap == 0 ? 16 : obj->reloc_cap * 2;
         ScReloc *nr = realloc(obj->relocs, nc * sizeof(ScReloc));
@@ -46,7 +47,28 @@ void sc_codeobj_add_reloc(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScS
         obj->relocs = nr;
         obj->reloc_cap = nc;
     }
-    obj->relocs[obj->reloc_count++] = (ScReloc){ .kind = kind, .offset = offset, .target_sym = sym };
+    obj->relocs[obj->reloc_count++] = (ScReloc){
+        .kind = kind,
+        .offset = offset,
+        .target_sym = sym,
+        .addend = addend,
+    };
+}
+
+void sc_codeobj_add_reloc(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScSymId sym) {
+    sc_codeobj_add_reloc_addend(obj, kind, offset, sym, 0);
+}
+
+void sc_codeobj_set_rodata(ScCodeObj *obj, const uint8_t *data, size_t len) {
+    free(obj->rodata);
+    obj->rodata = nullptr;
+    obj->rodata_len = 0;
+    if (len > 0 && data != nullptr) {
+        obj->rodata = malloc(len);
+        if (obj->rodata == nullptr) abort();
+        memcpy(obj->rodata, data, len);
+        obj->rodata_len = len;
+    }
 }
 
 void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame) {
@@ -195,6 +217,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
     }
 
     /* Emit target-specific CRT entry stub */
+    sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
         /* _start: call main; mov edi, eax; mov eax, 231 (SYS_exit_group); syscall; ud2 */
@@ -388,6 +411,27 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         sc_codeobj_emit_u8(out_obj, 0xE8);
                         sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, ins->callee);
                         sc_codeobj_emit_u32(out_obj, 0);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_STR_ADDR: {
+                        /* lea rax, [rip + disp32] */
+                        sc_codeobj_emit_u8(out_obj, 0x48);
+                        sc_codeobj_emit_u8(out_obj, 0x8D);
+                        sc_codeobj_emit_u8(out_obj, 0x05);
+                        sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_X64_RODATA_RIP32,
+                                                    (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
+                        sc_codeobj_emit_u32(out_obj, 0);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_SYSCALL_WRITE: {
+                        /* Linux x86-64 SYS_write(1, buf, len) */
+                        x64_load_vreg(out_obj, fn, X64_RSI, ins->a);
+                        x64_load_vreg(out_obj, fn, X64_RDX, ins->b);
+                        sc_codeobj_emit_u8(out_obj, 0xBF); sc_codeobj_emit_u32(out_obj, 1); /* mov edi, 1 */
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 1); /* mov eax, 1 */
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }

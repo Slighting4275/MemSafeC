@@ -428,6 +428,61 @@ int main(void) {
         puts("PASS [Multi-TU Q19] 2-file Safe C23 build & exec (x86_64 native + aarch64 qemu + filcc, exit=42)!");
     }
 
+    /* Native .rodata String Literals & Linux write(1, ...) Syscall Test */
+    {
+        const char *hello_sc  = "build/m4_native/hello_native.sc";
+        const char *hello_x64 = "build/m4_native/hello_x64";
+        const char *hello_a64 = "build/m4_native/hello_a64";
+        const char *hello_fil = "build/m4_native/hello_filc";
+
+        write_text_file(hello_sc,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    int64_t n = sc_write_stdout(\"Hello, MemSafeC!\\n\", 17);\n"
+            "    if (n == 17) return 0;\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", hello_x64, hello_sc, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL hello x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ hello_x64, nullptr });
+        if (r.exit_code != 0 || strcmp(r.stdout_buf, "Hello, MemSafeC!\n") != 0) {
+            fprintf(stderr, "FAIL hello x64 exec rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", hello_a64, hello_sc, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL hello aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", hello_a64, nullptr });
+            if (r.exit_code != 0 || strcmp(r.stdout_buf, "Hello, MemSafeC!\n") != 0) {
+                fprintf(stderr, "FAIL hello aarch64 exec rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+                return 1;
+            }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", hello_fil, hello_sc, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL hello filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ hello_fil, nullptr });
+        if (r.exit_code != 0 || strcmp(r.stdout_buf, "Hello, MemSafeC!\n") != 0) {
+            fprintf(stderr, "FAIL hello filc exec rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        puts("PASS [Native .rodata + stdout] Hello, MemSafeC! verified on x86_64 native + aarch64 qemu + filcc!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

@@ -14,8 +14,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static inline int64_t sc_write_stdout(const char *buf, size_t len) {
+    return (int64_t)fwrite(buf, 1, len, stdout);
+}
 
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
