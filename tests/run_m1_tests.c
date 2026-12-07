@@ -397,6 +397,91 @@ static void test_vrp_address_taken(void) {
     puts("PASS [VRP mutable borrow] both loops retain bounds checks");
 }
 
+static void expect_vrp_command(const char *const argv[], int exit_code, int signal, const char *name) {
+    ScProcResult r = run_cmd(argv);
+    if (r.exit_code != exit_code || r.term_sig != signal) {
+        fprintf(stderr, "FAIL [M6a %s]: exit %d, signal %d\n%s\n", name, r.exit_code, r.term_sig, r.stderr_buf);
+        exit(1);
+    }
+    sc_proc_free(&r);
+}
+
+static void test_vrp_cfg(void) {
+    const char *positive = "tests/vrp/cfg_positive.sc";
+    const char *checked = "tests/vrp/cfg_checked.sc";
+    const char *positive_c = "build/m1_tests/cfg_positive.c";
+    const char *checked_c = "build/m1_tests/cfg_checked.c";
+    const char *emit_pos[] = { SC_BIN, "emit-c", "-o", positive_c, positive, nullptr };
+    const char *emit_checked[] = { SC_BIN, "emit-c", "-o", checked_c, checked, nullptr };
+    expect_vrp_command(emit_pos, 0, 0, "emit proven indices");
+    expect_vrp_command(emit_checked, 0, 0, "emit retained checks");
+
+    char *text = read_file_text(positive_c);
+    char *main_fn = text != nullptr ? strstr(text, " main(") : nullptr;
+    char *check = text != nullptr ? strstr(text, "if (_sc_i >=") : nullptr;
+    if (main_fn == nullptr || check != nullptr) {
+        fputs("FAIL [M6a]: an index check remains in the positive corpus\n", stderr);
+        exit(1);
+    }
+    free(text);
+
+    static const char *const retained[] = {
+        "checked_join", "checked_alias", "checked_narrowing", "checked_goto",
+        "checked_do_loop", "checked_defer", "checked_short_circuit",
+    };
+    text = read_file_text(checked_c);
+    for (size_t i = 0; i < sizeof retained / sizeof retained[0]; ++i) {
+        char name[64];
+        snprintf(name, sizeof name, " %s(", retained[i]);
+        const char *fn = text != nullptr ? strstr(text, name) : nullptr;
+        const char *end = fn != nullptr ? strstr(fn, "\n}") : nullptr;
+        const char *trap = fn != nullptr ? strstr(fn, "if (_sc_i >=") : nullptr;
+        if (end == nullptr || trap == nullptr || trap >= end) {
+            fprintf(stderr, "FAIL [M6a %s]: an index check was elided\n", retained[i]);
+            exit(1);
+        }
+    }
+    free(text);
+
+    const char *native = "build/m1_tests/cfg_positive_native";
+    const char *oracle = "build/m1_tests/cfg_positive_filc";
+    const char *gcc = "build/m1_tests/cfg_positive_gcc";
+    const char *trap = "build/m1_tests/cfg_checked_gcc";
+    const char *build_native[] = { SC_BIN, "build", "--backend=native", "-o", native, positive, nullptr };
+    const char *build_oracle[] = { SC_BIN, "verify-filc", "-o", oracle, positive, nullptr };
+    const char *build_gcc[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Iinclude", "-Istdlib",
+                                "-o", gcc, positive_c, nullptr };
+    const char *build_trap[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Iinclude", "-Istdlib",
+                                 "-o", trap, checked_c, nullptr };
+    expect_vrp_command(build_native, 0, 0, "native build");
+    expect_vrp_command(build_oracle, 0, 0, "Fil-C build");
+    expect_vrp_command(build_gcc, 0, 0, "GCC build");
+    expect_vrp_command(build_trap, 0, 0, "GCC build with retained checks");
+    const char *const bins[] = { native, oracle, gcc };
+    for (size_t i = 0; i < sizeof bins / sizeof bins[0]; ++i) {
+        const char *run[] = { bins[i], nullptr };
+        expect_vrp_command(run, 0, 0, bins[i]);
+    }
+    const char *run_trap[] = { trap, nullptr };
+    expect_vrp_command(run_trap, -SIGILL, SIGILL, "bounds trap after an aliasing write");
+
+    const char *invalid[] = { SC_BIN, "check", "tests/vrp/invalid_extent.sc", nullptr };
+    ScProcResult r = run_cmd(invalid);
+    size_t extents = 0;
+    const char *error = r.stderr_buf;
+    while ((error = strstr(error, "error[SC0225]")) != nullptr) {
+        ++extents;
+        ++error;
+    }
+    if (r.exit_code != 1 || extents != 13) {
+        fprintf(stderr, "FAIL [M6a unproven extents]: expected 13 SC0225 errors, found %zu\n%s\n",
+                extents, r.stderr_buf);
+        exit(1);
+    }
+    sc_proc_free(&r);
+    puts("PASS [M6a CFG VRP] joins, loops, aliases, conversions and dynamic C buffer extents");
+}
+
 static void test_target_abi_bit_cast(void) {
     char src_path[256] = {};
     snprintf(src_path, sizeof(src_path), "%s/target_long_bitcast.sc", OUT_DIR);
@@ -560,6 +645,7 @@ int main(void) {
     test_slice_oob_trap();
     test_vrp_reassignment_traps();
     test_vrp_address_taken();
+    test_vrp_cfg();
     test_target_abi_bit_cast();
     test_bindgen();
     test_recursion_limits();

@@ -242,7 +242,7 @@ static FuzzStage fuzz_target(const char *buf, size_t len, const char *path, cons
         !sc_parse(&arena, &intern, &diag, &tokens, &tu)) goto cleanup;
     stage = FUZZ_PARSED;
     if (!sc_typecheck(&arena, &intern, &diag, target, &tu, &sema)) goto cleanup;
-    bool ok_vrp = sc_run_vrp(&diag, &intern, &tu);
+    bool ok_vrp = sc_run_vrp(&sema, &tu);
     bool ok_thr = sc_check_threads(&diag, &sema, &tu);
     if (!ok_vrp || !ok_thr || !sc_lower_to_mir(&arena, &intern, &diag, &sema, &tu, &mir)) goto cleanup;
     bool ok_mv = sc_check_moves(&diag, &mir);

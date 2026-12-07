@@ -124,17 +124,30 @@ typedef struct ScInitItem {
     ScSpan span;
 } ScInitItem;
 
-/* Write and address-taken facts for a single automatic object. */
+/* Range-analysis identity for an automatic integer or slice declaration. */
 typedef struct ScVrpBinding {
-    uint8_t writes; /* Saturates at two. */
+    size_t id;
+    const ScType *type;
+    struct ScVrpBinding *next;
     bool address_taken;
+    bool written_in_defer;
 } ScVrpBinding;
+
+typedef struct ScExtentCheck {
+    ScExpr *call;
+    int8_t length_arg;
+    int8_t pointer_args[2];
+    bool seen;
+    bool proven;
+    struct ScExtentCheck *next;
+} ScExtentCheck;
 
 struct ScExpr {
     ScExprKind kind;
     ScSpan span;
     ScType *ty; /* Populated by typeck */
     ScVrpBinding *vrp_binding; /* Only on identifier expressions. */
+    bool is_array_param; /* C passes an array parameter as a pointer. */
 
     union {
         struct {
@@ -167,6 +180,7 @@ struct ScExpr {
             ScExpr *callee;
             ScExpr **args;
             size_t arg_count;
+            ScExtentCheck *extent_check;
         } call;
         struct {
             ScExpr *base;
@@ -192,6 +206,7 @@ struct ScExpr {
         } cast;
         struct {
             ScAstType *target_type;
+            ScType *resolved_type;
             uint64_t resolved_size;
         } sizeof_type;
         struct {
@@ -357,7 +372,9 @@ typedef struct ScDecl {
             bool is_extern;
             bool is_static;
             bool is_variadic;
-            bool has_goto;
+            bool has_defer;
+            ScVrpBinding *vrp_bindings;
+            size_t vrp_binding_count;
             ScSymId requires_lock; /* [[sc::requires_lock(mtx)]] */
             ScSymId ffi_contract;  /* [[sc::ffi_contract("...")]] review status (M5c) */
         } func;

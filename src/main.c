@@ -333,7 +333,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    bool ok_vrp = sc_run_vrp(&diag, &intern, &tu);
+    bool ok_vrp = sc_run_vrp(&sema, &tu);
     bool ok_thr = sc_check_threads(&diag, &sema, &tu);
     if (!ok_vrp || !ok_thr) {
         goto cleanup;

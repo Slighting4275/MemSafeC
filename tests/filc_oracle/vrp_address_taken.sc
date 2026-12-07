@@ -15,8 +15,8 @@ int index_borrow(const int[_Slice] s) {
 }
 
 int slice_borrow(const int[_Slice] s) {
-    touch_slice(&s);
     for (size_t i = 0; i < s.len; ++i) {
+        touch_slice(&s);
         return s[i];
     }
     return 0;

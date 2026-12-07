@@ -1,236 +1,1189 @@
 #include "check/check.h"
+#include "sema/layout.h"
 
+#include <stdckdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-/*
- * Elide bounds checks for constant array indices and canonical size_t loops.
- * A loop proof uses declaration identity. The only write to the index must
- * be the loop step, and the slice must be unmodified. Taking either address
- * anywhere in the function blocks the proof.
- */
+/* Host arithmetic for interval endpoints spanning both signed and unsigned C types. */
+typedef signed _BitInt(128) ScVrpInt;
 
-typedef struct ScVrpFact {
-    const ScVrpBinding *index;
-    const ScVrpBinding *slice; /* nullptr for a constant upper bound */
-    uint64_t const_upper;
-} ScVrpFact;
+typedef struct ScRange {
+    ScVrpInt lo, hi;
+} ScRange;
 
-typedef struct ScVrpCtx {
-    ScDiagEngine *diag;
-    const ScInterner *intern;
-    ScVrpFact facts[64];
-    size_t fact_count;
-    bool allow_loop_facts;
-} ScVrpCtx;
+typedef struct ScIntType {
+    uint8_t bits; /* 0 for unmodeled values, 1 for bool */
+    bool is_unsigned;
+} ScIntType;
 
-static bool sc_vrp_loop_bound(const ScVrpCtx *v, const ScStmt *loop, ScVrpFact *out) {
-    const ScStmt *init = loop->for_s.init;
-    const ScExpr *cond = loop->for_s.cond;
-    const ScExpr *step = loop->for_s.step;
-    if (init == nullptr || init->kind != SC_STMT_VAR || cond == nullptr || step == nullptr) return false;
+/* An affine bound over one declaration. A slice declaration denotes its length. */
+typedef struct ScBound {
+    const ScVrpBinding *binding;
+    int64_t scale;
+    ScVrpInt offset;
+    bool valid;
+} ScBound;
 
-    const ScType *ty = init->var.resolved_type;
-    const ScExpr *zero = init->var.init;
-    const ScVrpBinding *index = init->var.vrp_binding;
-    if (index == nullptr || index->address_taken || index->writes != 1 ||
-        ty == nullptr || ty->kind != SC_TY_PRIM || ty->prim != SC_PRIM_USIZE ||
-        zero == nullptr || zero->kind != SC_EXPR_INT || zero->int_lit.val != 0) {
-        return false;
-    }
+typedef struct ScValue {
+    ScIntType type;
+    ScRange range;
+    ScBound bound;
+} ScValue;
 
-    if (step->kind != SC_EXPR_UNARY || step->unary.op != SC_TOK_PLUSPLUS ||
-        step->unary.operand->vrp_binding != index ||
-        cond->kind != SC_EXPR_BINARY || cond->binary.op != SC_TOK_LT ||
-        cond->binary.lhs->vrp_binding != index) {
-        return false;
-    }
+typedef struct ScRelation {
+    ScBound lhs, rhs;
+    bool strict;
+} ScRelation;
 
-    const ScExpr *bound = cond->binary.rhs;
-    if (bound->kind == SC_EXPR_INT) {
-        *out = (ScVrpFact){ .index = index, .const_upper = bound->int_lit.val };
-        return true;
-    }
-    if (bound->kind != SC_EXPR_MEMBER || bound->member.is_arrow ||
-        strcmp(sc_intern_str(v->intern, bound->member.field), "len") != 0) {
-        return false;
-    }
-    const ScExpr *base = bound->member.base;
-    const ScVrpBinding *slice = base->vrp_binding;
-    if (base->ty == nullptr || base->ty->kind != SC_TY_SLICE ||
-        slice == nullptr || slice->address_taken || slice->writes != 0) {
-        return false;
-    }
-    *out = (ScVrpFact){ .index = index, .slice = slice };
-    return true;
+static constexpr size_t SC_VRP_MAX_RELATIONS = 24;
+static constexpr size_t SC_VRP_EXIT = SIZE_MAX;
+
+typedef struct ScVrpState {
+    ScRange *ranges;
+    ScRelation relations[SC_VRP_MAX_RELATIONS];
+    size_t relation_count;
+    bool reachable;
+} ScVrpState;
+
+typedef struct ScVrpBlock {
+    ScExpr *expr;
+    const ScVrpBinding *decl;
+    size_t next, otherwise;
+    bool branch;
+    bool widen;
+    bool entry;
+} ScVrpBlock;
+
+typedef struct ScVrpLabel {
+    ScSymId name;
+    size_t block;
+    struct ScVrpLabel *next;
+} ScVrpLabel;
+
+typedef struct ScVrp {
+    const ScSemaContext *sema;
+    ScArena scratch;
+    ScVrpBlock *blocks;
+    size_t block_count, block_cap;
+    ScVrpLabel *labels;
+    const ScVrpBinding *bindings;
+    size_t binding_count;
+    bool has_defer;
+} ScVrp;
+
+static ScIntType sc_int_type(const ScVrp *v, const ScType *ty) {
+    if (ty == nullptr) return (ScIntType){};
+    if (ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL) return (ScIntType){ 1, true };
+    if (ty->kind != SC_TY_PRIM || !sc_type_is_integer(ty)) return (ScIntType){};
+    bool is_unsigned = sc_type_is_unsigned_int(ty) ||
+                       (ty->prim == SC_PRIM_CHAR && !v->sema->target->char_is_signed);
+    return (ScIntType){ (uint8_t)(8 * sc_layout_prim(v->sema->target, ty->prim).size), is_unsigned };
 }
 
-static bool sc_vrp_proven_in_bounds(const ScVrpCtx *v, const ScExpr *base, const ScExpr *idx) {
-    if (base == nullptr || idx == nullptr || base->ty == nullptr) {
-        return false;
+static ScIntType sc_binding_type(const ScVrp *v, const ScVrpBinding *b) {
+    return sc_int_type(v, b->type->kind == SC_TY_SLICE ? v->sema->ty_usize : b->type);
+}
+
+static ScRange sc_type_range(ScIntType t) {
+    if (t.bits == 0) return (ScRange){ -(ScVrpInt)UINT64_MAX, UINT64_MAX };
+    ScVrpInt half = (ScVrpInt)1 << (t.bits - 1);
+    return t.is_unsigned ? (ScRange){ 0, 2 * half - 1 } : (ScRange){ -half, half - 1 };
+}
+
+static ScIntType sc_promote(ScIntType t) {
+    return t.bits > 0 && t.bits < 32 ? (ScIntType){ 32, false } : t;
+}
+
+static ScIntType sc_common_type(ScIntType a, ScIntType b) {
+    if (a.bits == 0 || b.bits == 0) return (ScIntType){};
+    a = sc_promote(a);
+    b = sc_promote(b);
+    if (a.bits == b.bits) return (ScIntType){ a.bits, a.is_unsigned || b.is_unsigned };
+    return a.bits > b.bits ? a : b;
+}
+
+static ScBound sc_constant_bound(ScVrpInt n) {
+    return (ScBound){ .offset = n, .valid = true };
+}
+
+static ScBound sc_binding_bound(const ScVrpBinding *b) {
+    return (ScBound){ .binding = b, .scale = 1, .valid = true };
+}
+
+static ScValue sc_unknown_value(ScIntType t) {
+    return (ScValue){ .type = t, .range = sc_type_range(t) };
+}
+
+static ScValue sc_constant_value(ScIntType t, ScVrpInt n) {
+    return (ScValue){ .type = t, .range = { n, n }, .bound = sc_constant_bound(n) };
+}
+
+static bool sc_in_range(ScRange r, ScRange limit) {
+    return r.lo >= limit.lo && r.hi <= limit.hi;
+}
+
+static ScValue sc_convert(ScValue x, ScIntType t) {
+    if (x.type.bits == 0 || t.bits == 0) return sc_unknown_value(t);
+    if (sc_in_range(x.range, sc_type_range(t))) {
+        x.type = t;
+        return x;
     }
-    /* Case 1: Constant index on fixed-size array */
-    if (base->ty->kind == SC_TY_ARRAY && idx->kind == SC_EXPR_INT) {
-        return idx->int_lit.val < base->ty->array.len;
+    if (t.bits == 1) {
+        if (x.range.lo > 0 || x.range.hi < 0) return sc_constant_value(t, 1);
+    } else if (t.is_unsigned && x.range.lo == x.range.hi) {
+        ScVrpInt n = x.range.lo & sc_type_range(t).hi;
+        return sc_constant_value(t, n);
     }
-    if (v->allow_loop_facts && idx->vrp_binding != nullptr) {
-        for (size_t i = v->fact_count; i > 0; --i) {
-            const ScVrpFact *fact = &v->facts[i - 1];
-            if (fact->index != idx->vrp_binding) continue;
-            if (fact->slice == nullptr && base->ty->kind == SC_TY_ARRAY &&
-                fact->const_upper <= base->ty->array.len) {
-                return true;
+    /* Signed out-of-range conversions and unsigned intervals spanning a wrap
+     * get the destination's full range, with no relation to the input. */
+    return sc_unknown_value(t);
+}
+
+static bool sc_tracks(const ScVrp *v, const ScVrpBinding *b) {
+    return b != nullptr && !b->written_in_defer && !(v->has_defer && b->address_taken);
+}
+
+static ScValue sc_binding_value(const ScVrp *v, const ScVrpState *s, const ScVrpBinding *b) {
+    ScIntType t = sc_binding_type(v, b);
+    if (s->ranges == nullptr || !sc_tracks(v, b)) return sc_unknown_value(t);
+    return (ScValue){ .type = t, .range = s->ranges[b->id], .bound = sc_binding_bound(b) };
+}
+
+static bool sc_bound_equal(ScBound a, ScBound b) {
+    return a.valid && b.valid && a.binding == b.binding && a.scale == b.scale && a.offset == b.offset;
+}
+
+static ScBound sc_bound_transform(ScBound b, ScVrpInt scale, ScVrpInt offset) {
+    if (!b.valid || scale < -INT64_MAX || scale > INT64_MAX) return (ScBound){};
+    ScVrpInt factor = scale * b.scale;
+    ScVrpInt bias = scale * b.offset + offset;
+    if (factor < -INT64_MAX || factor > INT64_MAX ||
+        bias < -(ScVrpInt)UINT64_MAX || bias > (ScVrpInt)UINT64_MAX) return (ScBound){};
+    if (factor == 0) return sc_constant_bound(bias);
+    return (ScBound){ .binding = b.binding, .scale = (int64_t)factor, .offset = bias, .valid = true };
+}
+
+static ScValue sc_arithmetic(ScTokKind op, ScValue a, ScValue b) {
+    ScIntType t = sc_common_type(a.type, b.type);
+    if (t.bits == 0) return sc_unknown_value(t);
+    a = sc_convert(a, t);
+    b = sc_convert(b, t);
+    ScRange r;
+    ScBound term = {};
+    bool a_const = a.range.lo == a.range.hi;
+    bool b_const = b.range.lo == b.range.hi;
+    switch (op) {
+        case SC_TOK_PLUS:
+            r = (ScRange){ a.range.lo + b.range.lo, a.range.hi + b.range.hi };
+            if (b_const) term = sc_bound_transform(a.bound, 1, b.range.lo);
+            else if (a_const) term = sc_bound_transform(b.bound, 1, a.range.lo);
+            break;
+        case SC_TOK_MINUS:
+            r = (ScRange){ a.range.lo - b.range.hi, a.range.hi - b.range.lo };
+            if (b_const) term = sc_bound_transform(a.bound, 1, -b.range.lo);
+            else if (a_const) term = sc_bound_transform(b.bound, -1, a.range.lo);
+            break;
+        case SC_TOK_STAR: {
+            if (!a_const && !b_const) return sc_unknown_value(t);
+            ScVrpInt k = a_const ? a.range.lo : b.range.lo;
+            ScValue x = a_const ? b : a;
+            if (k != 0) {
+                ScVrpInt limit = (ScVrpInt)UINT64_MAX / (k < 0 ? -k : k);
+                if (x.range.lo < -limit || x.range.hi > limit) return sc_unknown_value(t);
             }
-            if (fact->slice != nullptr && base->ty->kind == SC_TY_SLICE &&
-                base->vrp_binding == fact->slice) {
-                return true;
-            }
+            r = k >= 0 ? (ScRange){ x.range.lo * k, x.range.hi * k }
+                       : (ScRange){ x.range.hi * k, x.range.lo * k };
+            term = sc_bound_transform(x.bound, k, 0);
+            break;
         }
+        case SC_TOK_SLASH:
+        case SC_TOK_PERCENT:
+            if (!b_const || b.range.lo <= 0 || a.range.lo < 0) return sc_unknown_value(t);
+            if (op == SC_TOK_SLASH) r = (ScRange){ a.range.lo / b.range.lo, a.range.hi / b.range.lo };
+            else if (a_const) {
+                ScVrpInt rem = a.range.lo % b.range.lo;
+                r = (ScRange){ rem, rem };
+            } else r = (ScRange){ 0, b.range.lo - 1 };
+            break;
+        case SC_TOK_AMP:
+            if (!b_const || b.range.lo < 0) return sc_unknown_value(t);
+            r = (ScRange){ 0, b.range.lo };
+            break;
+        default:
+            return sc_unknown_value(t);
+    }
+    if (!sc_in_range(r, sc_type_range(t))) return sc_unknown_value(t);
+    if (r.lo == r.hi) term = sc_constant_bound(r.lo);
+    return (ScValue){ .type = t, .range = r, .bound = term };
+}
+
+static bool sc_slice_len(const ScVrp *v, const ScExpr *e) {
+    return e->kind == SC_EXPR_MEMBER && !e->member.is_arrow && e->member.base->ty != nullptr &&
+           e->member.base->ty->kind == SC_TY_SLICE &&
+           strcmp(sc_intern_str(v->sema->intern, e->member.field), "len") == 0;
+}
+
+static bool sc_member_is_bitfield(const ScExpr *e) {
+    const ScType *base = e->member.base->ty;
+    if (e->member.is_arrow && base != nullptr && base->kind == SC_TY_PTR) base = base->ptr.inner;
+    if (base == nullptr || base->kind != SC_TY_STRUCT) return false;
+    for (size_t i = 0; i < base->record->field_count; ++i) {
+        const ScStructField *field = &base->record->fields[i];
+        if (field->name == e->member.field) return field->is_bitfield;
     }
     return false;
 }
 
-static void sc_vrp_expr(ScVrpCtx *v, ScExpr *e) {
-    if (e == nullptr) return;
+static bool sc_is_array_param_place(const ScExpr *e) {
     switch (e->kind) {
-        case SC_EXPR_UNARY:
-            sc_vrp_expr(v, e->unary.operand);
-            break;
-        case SC_EXPR_BINARY:
-            sc_vrp_expr(v, e->binary.lhs);
-            sc_vrp_expr(v, e->binary.rhs);
-            break;
-        case SC_EXPR_CALL:
-            sc_vrp_expr(v, e->call.callee);
-            for (size_t i = 0; i < e->call.arg_count; ++i) {
-                sc_vrp_expr(v, e->call.args[i]);
-            }
-            break;
-        case SC_EXPR_MEMBER:
-            sc_vrp_expr(v, e->member.base);
-            break;
+        case SC_EXPR_IDENT: return e->is_array_param;
+        case SC_EXPR_INDEX: return sc_is_array_param_place(e->index.base);
+        case SC_EXPR_MEMBER: return sc_is_array_param_place(e->member.base);
+        default: return false;
+    }
+}
+
+/* A conditional expression over arrays decays to a pointer in C. Its
+ * annotated type alone does not establish which object it designates. */
+static bool sc_fixed_array(const ScExpr *e) {
+    if (e->ty == nullptr || e->ty->kind != SC_TY_ARRAY) return false;
+    switch (e->kind) {
+        case SC_EXPR_IDENT: return !e->is_array_param;
+        case SC_EXPR_MEMBER: return !sc_is_array_param_place(e);
         case SC_EXPR_INDEX:
-            sc_vrp_expr(v, e->index.base);
-            sc_vrp_expr(v, e->index.index);
-            if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_ARRAY &&
-                e->index.index->kind == SC_EXPR_INT &&
-                e->index.index->int_lit.val >= e->index.base->ty->array.len) {
-                sc_diag_error(v->diag, "SC0601", e->span,
-                              "array index is statically out of bounds");
-            } else if (sc_vrp_proven_in_bounds(v, e->index.base, e->index.index)) {
-                e->index.bounds_elided = true;
+            return e->index.base->ty != nullptr &&
+                   (e->index.base->ty->kind == SC_TY_SLICE || sc_fixed_array(e->index.base));
+        case SC_EXPR_INIT_LIST: return e->init_list.type != nullptr;
+        default: return false;
+    }
+}
+
+static ScValue sc_value_impl(const ScVrp *v, const ScVrpState *s, const ScExpr *e);
+
+static ScValue sc_value(const ScVrp *v, const ScVrpState *s, const ScExpr *e) {
+    ScDiagEngine *diag = v->sema->diag;
+    if (e == nullptr || !sc_recursion_enter(diag, e->span)) return sc_unknown_value((ScIntType){});
+    ScValue val = sc_value_impl(v, s, e);
+    sc_recursion_leave(diag);
+    return val;
+}
+
+static ScValue sc_value_impl(const ScVrp *v, const ScVrpState *s, const ScExpr *e) {
+    ScIntType t = sc_int_type(v, e->ty);
+    switch (e->kind) {
+        case SC_EXPR_INT:
+            return sc_constant_value(t, e->int_lit.val);
+        case SC_EXPR_BOOL:
+            return sc_constant_value(t, e->bool_val);
+        case SC_EXPR_CHAR:
+            return sc_convert(sc_constant_value((ScIntType){ 64, true }, e->char_val), t);
+        case SC_EXPR_SIZEOF_TYPE:
+            return sc_constant_value(t, e->sizeof_type.resolved_size);
+        case SC_EXPR_SIZEOF_EXPR: {
+            const ScExpr *operand = e->sizeof_expr.expr;
+            if ((operand->kind == SC_EXPR_IDENT || operand->kind == SC_EXPR_INDEX ||
+                 operand->kind == SC_EXPR_MEMBER || operand->kind == SC_EXPR_CAST) &&
+                !sc_is_array_param_place(operand)) {
+                return sc_constant_value(t, sc_layout_of(v->sema->target, operand->ty).size);
             }
-            break;
-        case SC_EXPR_SUBSLICE:
-            sc_vrp_expr(v, e->subslice.base);
-            sc_vrp_expr(v, e->subslice.lo);
-            sc_vrp_expr(v, e->subslice.hi);
-            if (e->subslice.base->ty != nullptr && e->subslice.base->ty->kind == SC_TY_ARRAY &&
-                e->subslice.lo->kind == SC_EXPR_INT && e->subslice.hi->kind == SC_EXPR_INT) {
-                uint64_t lo = e->subslice.lo->int_lit.val;
-                uint64_t hi = e->subslice.hi->int_lit.val;
-                if (lo > hi || hi > e->subslice.base->ty->array.len) {
-                    sc_diag_error(v->diag, "SC0601", e->span,
-                                  "sub-slice range is statically out of bounds");
+            return sc_unknown_value(t);
+        }
+        case SC_EXPR_IDENT:
+            if (t.bits != 0 && e->vrp_binding != nullptr) return sc_binding_value(v, s, e->vrp_binding);
+            return sc_unknown_value(t);
+        case SC_EXPR_MEMBER:
+            if (sc_slice_len(v, e) && e->member.base->vrp_binding != nullptr) {
+                return sc_binding_value(v, s, e->member.base->vrp_binding);
+            }
+            /* Bitfield promotions also depend on field width. An ordinary
+             * type's signedness alone cannot justify refining either edge. */
+            if (sc_member_is_bitfield(e)) return sc_unknown_value((ScIntType){});
+            return sc_unknown_value(t);
+        case SC_EXPR_CAST:
+            return sc_convert(sc_value(v, s, e->cast.expr), t);
+        case SC_EXPR_UNARY:
+            if (e->unary.op == SC_TOK_PLUS) {
+                ScValue a = sc_value(v, s, e->unary.operand);
+                return sc_convert(a, sc_promote(a.type));
+            }
+            if (e->unary.op == SC_TOK_MINUS) {
+                ScValue a = sc_value(v, s, e->unary.operand);
+                return sc_arithmetic(SC_TOK_MINUS, sc_constant_value(sc_promote(a.type), 0), a);
+            }
+            if (e->unary.op == SC_TOK_BANG) return sc_unknown_value((ScIntType){ 1, true });
+            return sc_unknown_value((ScIntType){});
+        case SC_EXPR_BINARY:
+            switch (e->binary.op) {
+                case SC_TOK_EQEQ: case SC_TOK_BANG_EQ: case SC_TOK_LT: case SC_TOK_LT_EQ:
+                case SC_TOK_GT: case SC_TOK_GT_EQ: case SC_TOK_AMPAMP: case SC_TOK_PIPEPIPE:
+                    return sc_unknown_value((ScIntType){ 1, true });
+                default:
+                    return sc_arithmetic(e->binary.op, sc_value(v, s, e->binary.lhs),
+                                         sc_value(v, s, e->binary.rhs));
+            }
+        case SC_EXPR_INDEX:
+        case SC_EXPR_CALL:
+        case SC_EXPR_INIT_LIST:
+            return sc_unknown_value(t);
+        default:
+            return sc_unknown_value((ScIntType){});
+    }
+}
+
+static void sc_invalidate(const ScVrp *v, ScVrpState *s, const ScVrpBinding *b) {
+    if (b == nullptr || s->ranges == nullptr) return;
+    s->ranges[b->id] = sc_type_range(sc_binding_type(v, b));
+    size_t kept = 0;
+    for (size_t i = 0; i < s->relation_count; ++i) {
+        ScRelation r = s->relations[i];
+        if (r.lhs.binding != b && r.rhs.binding != b) s->relations[kept++] = r;
+    }
+    s->relation_count = kept;
+}
+
+static void sc_invalidate_aliases(const ScVrp *v, ScVrpState *s) {
+    for (const ScVrpBinding *b = v->bindings; b != nullptr; b = b->next) {
+        if (b->address_taken) sc_invalidate(v, s, b);
+    }
+}
+
+static bool sc_relation_in(const ScVrpState *s, ScRelation r) {
+    for (size_t i = 0; i < s->relation_count; ++i) {
+        ScRelation other = s->relations[i];
+        if ((!r.strict || other.strict) && sc_bound_equal(r.lhs, other.lhs) &&
+            sc_bound_equal(r.rhs, other.rhs)) return true;
+    }
+    return false;
+}
+
+static void sc_add_relation(ScVrpState *s, ScBound a, ScBound b, bool strict) {
+    if (!a.valid || !b.valid || (a.binding == nullptr && b.binding == nullptr) ||
+        sc_bound_equal(a, b) || s->relation_count == SC_VRP_MAX_RELATIONS) return;
+    ScRelation r = { .lhs = a, .rhs = b, .strict = strict };
+    if (!sc_relation_in(s, r)) s->relations[s->relation_count++] = r;
+}
+
+static ScRange sc_bound_range(const ScVrp *v, const ScVrpState *s, ScBound b) {
+    if (b.binding == nullptr) return (ScRange){ b.offset, b.offset };
+    ScRange x = sc_binding_value(v, s, b.binding).range;
+    return b.scale > 0 ? (ScRange){ x.lo * b.scale + b.offset, x.hi * b.scale + b.offset }
+                       : (ScRange){ x.hi * b.scale + b.offset, x.lo * b.scale + b.offset };
+}
+
+static bool sc_proves_order(const ScVrp *v, const ScVrpState *s, ScValue a, ScValue b, bool strict) {
+    if (a.type.bits == 0 || b.type.bits == 0) return false;
+    if (a.range.hi < b.range.lo || (!strict && a.range.hi == b.range.lo)) return true;
+    if (!a.bound.valid || !b.bound.valid) return false;
+    if (!strict && sc_bound_equal(a.bound, b.bound)) return true;
+
+    /* Follow relational edges, keeping whether a strict step has occurred. */
+    bool weak[SC_VRP_MAX_RELATIONS] = {};
+    bool strong[SC_VRP_MAX_RELATIONS] = {};
+    bool changed;
+    do {
+        changed = false;
+        for (size_t j = 0; j < s->relation_count; ++j) {
+            ScRelation r = s->relations[j];
+            bool can_reach = sc_bound_equal(a.bound, r.lhs);
+            bool via_strict = false;
+            for (size_t i = 0; i < s->relation_count; ++i) {
+                if (sc_bound_equal(s->relations[i].rhs, r.lhs)) {
+                    can_reach |= weak[i];
+                    via_strict |= strong[i];
                 }
             }
+            bool new_weak = can_reach || via_strict;
+            bool new_strong = via_strict || (can_reach && r.strict);
+            changed |= (new_weak && !weak[j]) || (new_strong && !strong[j]);
+            weak[j] |= new_weak;
+            strong[j] |= new_strong;
+            if (weak[j]) {
+                ScRange end = sc_bound_range(v, s, r.rhs);
+                if (end.hi < b.range.lo ||
+                    ((!strict || strong[j]) && (sc_bound_equal(r.rhs, b.bound) || end.hi == b.range.lo))) {
+                    return true;
+                }
+            }
+        }
+    } while (changed);
+    return false;
+}
+
+static ScVrpState sc_clone_state(const ScVrp *v, const ScVrpState *s) {
+    ScVrpState copy = *s;
+    copy.ranges = nullptr;
+    if (v->binding_count > 0) {
+        copy.ranges = malloc(v->binding_count * sizeof(*copy.ranges));
+        if (copy.ranges == nullptr) abort();
+        memcpy(copy.ranges, s->ranges, v->binding_count * sizeof(*copy.ranges));
+    }
+    return copy;
+}
+
+static void sc_copy_state(const ScVrp *v, ScVrpState *to, const ScVrpState *from) {
+    ScRange *ranges = to->ranges;
+    *to = *from;
+    to->ranges = ranges;
+    if (v->binding_count > 0) memcpy(ranges, from->ranges, v->binding_count * sizeof(*ranges));
+}
+
+static bool sc_join(const ScVrp *v, ScVrpState *to, const ScVrpState *from, bool widen) {
+    if (!from->reachable) return false;
+    if (!to->reachable) {
+        sc_copy_state(v, to, from);
+        return true;
+    }
+    bool changed = false;
+    for (const ScVrpBinding *b = v->bindings; b != nullptr; b = b->next) {
+        ScRange *old = &to->ranges[b->id];
+        ScRange in = from->ranges[b->id];
+        ScRange max = sc_type_range(sc_binding_type(v, b));
+        if (in.lo < old->lo) { old->lo = widen ? max.lo : in.lo; changed = true; }
+        if (in.hi > old->hi) { old->hi = widen ? max.hi : in.hi; changed = true; }
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < to->relation_count; ++i) {
+        ScRelation r = to->relations[i];
+        if (sc_relation_in(from, r)) to->relations[kept++] = r;
+        else if (r.strict) {
+            r.strict = false;
+            if (sc_relation_in(from, r)) to->relations[kept++] = r;
+            changed = true;
+        } else changed = true;
+    }
+    to->relation_count = kept;
+    return changed;
+}
+
+static void sc_narrow_bound(ScVrpState *s, ScBound b, ScVrpInt limit, bool upper) {
+    if (!b.valid || b.binding == nullptr || b.scale != 1 || b.offset != 0) return;
+    ScRange *r = &s->ranges[b.binding->id];
+    if (upper && limit < r->hi) r->hi = limit;
+    if (!upper && limit > r->lo) r->lo = limit;
+    if (r->lo > r->hi) s->reachable = false;
+}
+
+static void sc_assume_order(ScVrpState *s, ScValue a, ScValue b, bool strict) {
+    if (a.type.bits == 0 || b.type.bits == 0) return;
+    int gap = strict ? 1 : 0;
+    if (a.range.lo + gap > b.range.hi) {
+        s->reachable = false;
+        return;
+    }
+    sc_narrow_bound(s, a.bound, b.range.hi - gap, true);
+    sc_narrow_bound(s, b.bound, a.range.lo + gap, false);
+    sc_add_relation(s, a.bound, b.bound, strict);
+}
+
+/* Truth edges only refine expressions whose evaluation cannot change a
+ * declaration. Compound boolean conditions model the short-circuit paths. */
+static void sc_assume_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool truth);
+
+static void sc_assume(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool truth) {
+    ScDiagEngine *diag = v->sema->diag;
+    if (e == nullptr || !s->reachable || !sc_recursion_enter(diag, e->span)) return;
+    sc_assume_impl(v, s, e, truth);
+    sc_recursion_leave(diag);
+}
+
+static void sc_assume_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool truth) {
+    if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_BANG) {
+        sc_assume(v, s, e->unary.operand, !truth);
+        return;
+    }
+    if (e->kind != SC_EXPR_BINARY) return;
+    ScTokKind op = e->binary.op;
+    const ScExpr *lhs = e->binary.lhs;
+    const ScExpr *rhs = e->binary.rhs;
+    if (op == SC_TOK_AMPAMP || op == SC_TOK_PIPEPIPE) {
+        bool need_both = (op == SC_TOK_AMPAMP) == truth;
+        if (need_both) {
+            sc_assume(v, s, lhs, truth);
+            sc_assume(v, s, rhs, truth);
+        } else {
+            ScVrpState other = sc_clone_state(v, s);
+            sc_assume(v, s, lhs, truth);
+            sc_assume(v, &other, lhs, !truth);
+            sc_assume(v, &other, rhs, truth);
+            (void)sc_join(v, s, &other, false);
+            free(other.ranges);
+        }
+        return;
+    }
+
+    ScValue a = sc_value(v, s, lhs);
+    ScValue b = sc_value(v, s, rhs);
+    ScIntType common = sc_common_type(a.type, b.type);
+    a = sc_convert(a, common);
+    b = sc_convert(b, common);
+    switch (op) {
+        case SC_TOK_LT:
+            if (truth) sc_assume_order(s, a, b, true);
+            else sc_assume_order(s, b, a, false);
             break;
+        case SC_TOK_LT_EQ:
+            if (truth) sc_assume_order(s, a, b, false);
+            else sc_assume_order(s, b, a, true);
+            break;
+        case SC_TOK_GT:
+            if (truth) sc_assume_order(s, b, a, true);
+            else sc_assume_order(s, a, b, false);
+            break;
+        case SC_TOK_GT_EQ:
+            if (truth) sc_assume_order(s, b, a, false);
+            else sc_assume_order(s, a, b, true);
+            break;
+        case SC_TOK_EQEQ:
+        case SC_TOK_BANG_EQ:
+            if ((op == SC_TOK_EQEQ) == truth) {
+                sc_assume_order(s, a, b, false);
+                sc_assume_order(s, b, a, false);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+static bool sc_is_assign(ScTokKind op) {
+    switch (op) {
+        case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
+        case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:
+        case SC_TOK_CARET_EQ: case SC_TOK_LSHIFT_EQ: case SC_TOK_RSHIFT_EQ:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static void sc_write_place(const ScVrp *v, ScVrpState *s, const ScExpr *place, bool taking_address) {
+    if (place->kind == SC_EXPR_IDENT) {
+        sc_invalidate(v, s, place->vrp_binding);
+    } else if (place->kind == SC_EXPR_MEMBER && !place->member.is_arrow &&
+               place->member.base->vrp_binding != nullptr) {
+        sc_invalidate(v, s, place->member.base->vrp_binding);
+    } else if (!taking_address) {
+        sc_invalidate_aliases(v, s);
+    }
+}
+
+/* Collect possible clobbers before consuming facts inside an expression.
+ * In particular, neither an operand nor a call argument can use a proof
+ * invalidated by an unsequenced sibling in emitted C. */
+static bool sc_effects_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e);
+
+static bool sc_effects(const ScVrp *v, ScVrpState *s, const ScExpr *e) {
+    ScDiagEngine *diag = v->sema->diag;
+    if (e == nullptr) return false;
+    if (!sc_recursion_enter(diag, e->span)) return true;
+    bool wrote = sc_effects_impl(v, s, e);
+    sc_recursion_leave(diag);
+    return wrote;
+}
+
+static bool sc_effects_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e) {
+    switch (e->kind) {
+        case SC_EXPR_UNARY: {
+            bool effects = sc_effects(v, s, e->unary.operand);
+            ScTokKind op = e->unary.op;
+            if (op == SC_TOK_AMP || op == SC_TOK_PLUSPLUS || op == SC_TOK_MINUSMINUS) {
+                sc_write_place(v, s, e->unary.operand, op == SC_TOK_AMP);
+                return true;
+            }
+            return effects;
+        }
+        case SC_EXPR_BINARY: {
+            bool lhs = sc_effects(v, s, e->binary.lhs);
+            bool rhs = sc_effects(v, s, e->binary.rhs);
+            if (sc_is_assign(e->binary.op)) {
+                sc_write_place(v, s, e->binary.lhs, false);
+                return true;
+            }
+            return lhs || rhs;
+        }
+        case SC_EXPR_TERNARY: {
+            bool c = sc_effects(v, s, e->ternary.cond);
+            bool a = sc_effects(v, s, e->ternary.then_expr);
+            bool b = sc_effects(v, s, e->ternary.else_expr);
+            return c || a || b;
+        }
+        case SC_EXPR_CALL:
+            (void)sc_effects(v, s, e->call.callee);
+            for (size_t i = 0; i < e->call.arg_count; ++i) (void)sc_effects(v, s, e->call.args[i]);
+            sc_invalidate_aliases(v, s);
+            return true;
+        case SC_EXPR_MEMBER:
+            return sc_effects(v, s, e->member.base);
+        case SC_EXPR_INDEX: {
+            bool base = sc_effects(v, s, e->index.base);
+            return sc_effects(v, s, e->index.index) || base;
+        }
+        case SC_EXPR_SUBSLICE: {
+            bool base = sc_effects(v, s, e->subslice.base);
+            bool lo = sc_effects(v, s, e->subslice.lo);
+            return sc_effects(v, s, e->subslice.hi) || base || lo;
+        }
         case SC_EXPR_TAKE:
-            sc_vrp_expr(v, e->take.place);
+            (void)sc_effects(v, s, e->take.place);
+            sc_write_place(v, s, e->take.place, false);
+            return true;
+        case SC_EXPR_CAST:
+        case SC_EXPR_BIT_CAST:
+            return sc_effects(v, s, e->cast.expr);
+        case SC_EXPR_INIT_LIST: {
+            bool changed = false;
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                changed |= sc_effects(v, s, e->init_list.items[i].value);
+            }
+            return changed;
+        }
+        default:
+            return false;
+    }
+}
+
+static bool sc_object_bytes(const ScVrp *v, ScType *ty, uint64_t *bytes) {
+    uint64_t count = 1;
+    while (ty != nullptr && ty->kind == SC_TY_ARRAY) {
+        if (ckd_mul(&count, count, ty->array.len)) return false;
+        ty = ty->array.elem;
+    }
+    if (ty == nullptr || ty->kind == SC_TY_FUNC) return false;
+    uint64_t unit = sc_layout_of(v->sema->target, ty).size;
+    return unit != 0 && !ckd_mul(bytes, count, unit);
+}
+
+/* Pointer provenance remains tied to an object named by the argument
+ * expression. For &array[i], also model the remaining extent as an affine
+ * bound so a guard on n <= sizeof(array) - i * sizeof(array[0]) is usable. */
+static ScValue sc_extent(const ScVrp *v, const ScVrpState *s, const ScExpr *ptr) {
+    ScIntType size_type = sc_int_type(v, v->sema->ty_usize);
+    uint64_t bytes;
+    if (sc_is_array_param_place(ptr)) return sc_unknown_value((ScIntType){});
+    if (ptr->kind == SC_EXPR_STR) {
+        return sc_constant_value(size_type, sc_intern_len(v->sema->intern, ptr->str_sym) + 1);
+    }
+    if (sc_fixed_array(ptr) && sc_object_bytes(v, ptr->ty, &bytes)) {
+        return sc_constant_value(size_type, bytes);
+    }
+    if (ptr->kind == SC_EXPR_UNARY && ptr->unary.op == SC_TOK_AMP) {
+        const ScExpr *place = ptr->unary.operand;
+        if (sc_is_array_param_place(place)) return sc_unknown_value((ScIntType){});
+        if (place->kind == SC_EXPR_INDEX) {
+            ScType *array = place->index.base->ty;
+            if (sc_fixed_array(place->index.base) && sc_object_bytes(v, array, &bytes)) {
+                ScValue idx = sc_value(v, s, place->index.index);
+                if (idx.type.bits != 0 && idx.range.lo >= 0 && idx.range.hi <= array->array.len &&
+                    array->array.len != 0) {
+                    ScValue unit = sc_constant_value(size_type, bytes / array->array.len);
+                    ScValue offset = sc_arithmetic(SC_TOK_STAR, sc_convert(idx, size_type), unit);
+                    return sc_arithmetic(SC_TOK_MINUS, sc_constant_value(size_type, bytes), offset);
+                }
+            }
+        } else if ((place->kind == SC_EXPR_IDENT || place->kind == SC_EXPR_MEMBER) &&
+                   sc_object_bytes(v, place->ty, &bytes)) {
+            return sc_constant_value(size_type, bytes);
+        }
+    }
+    return sc_unknown_value((ScIntType){});
+}
+
+static bool sc_prove_extent(const ScVrp *v, const ScVrpState *s, const ScExtentCheck *check) {
+    const ScExpr *call = check->call;
+    const ScType *callee = call->call.callee->ty;
+    if (callee == nullptr || callee->kind != SC_TY_FUNC || call->call.arg_count != callee->func.param_count ||
+        (size_t)check->length_arg >= call->call.arg_count) return false;
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        const ScType *ty = call->call.args[i]->ty;
+        if (ty == nullptr || ty->kind == SC_TY_SLICE) return false;
+    }
+    ScValue len = sc_value(v, s, call->call.args[check->length_arg]);
+    if (len.type.bits == 0) return false;
+    len = sc_convert(len, sc_int_type(v, v->sema->ty_usize));
+    for (size_t p = 0; p < 2; ++p) {
+        int arg = check->pointer_args[p];
+        if (arg < 0 || (size_t)arg >= call->call.arg_count) continue;
+        ScValue extent = sc_extent(v, s, call->call.args[arg]);
+        if (!sc_proves_order(v, s, len, extent, false)) return false;
+    }
+    return true;
+}
+
+static void sc_visit(const ScVrp *v, const ScVrpState *s, ScExpr *e);
+
+static void sc_visit_edge(const ScVrp *v, const ScVrpState *s, ScExpr *cond, bool truth, ScExpr *e) {
+    ScVrpState edge = sc_clone_state(v, s);
+    if (!sc_effects(v, &edge, cond)) sc_assume(v, &edge, cond, truth);
+    (void)sc_effects(v, &edge, e);
+    sc_visit(v, &edge, e);
+    free(edge.ranges);
+}
+
+static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e);
+
+static void sc_visit(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
+    ScDiagEngine *diag = v->sema->diag;
+    if (e == nullptr || !sc_recursion_enter(diag, e->span)) return;
+    sc_visit_impl(v, s, e);
+    sc_recursion_leave(diag);
+}
+
+static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
+    switch (e->kind) {
+        case SC_EXPR_UNARY:
+            sc_visit(v, s, e->unary.operand);
+            break;
+        case SC_EXPR_BINARY:
+            sc_visit(v, s, e->binary.lhs);
+            if (e->binary.op == SC_TOK_AMPAMP || e->binary.op == SC_TOK_PIPEPIPE) {
+                sc_visit_edge(v, s, e->binary.lhs, e->binary.op == SC_TOK_AMPAMP, e->binary.rhs);
+            } else sc_visit(v, s, e->binary.rhs);
+            break;
+        case SC_EXPR_TERNARY:
+            sc_visit(v, s, e->ternary.cond);
+            sc_visit_edge(v, s, e->ternary.cond, true, e->ternary.then_expr);
+            sc_visit_edge(v, s, e->ternary.cond, false, e->ternary.else_expr);
+            break;
+        case SC_EXPR_CALL: {
+            sc_visit(v, s, e->call.callee);
+            for (size_t i = 0; i < e->call.arg_count; ++i) sc_visit(v, s, e->call.args[i]);
+            ScExtentCheck *check = e->call.extent_check;
+            if (check != nullptr) {
+                bool proven = sc_prove_extent(v, s, check);
+                check->proven = proven && (!check->seen || check->proven);
+                check->seen = true;
+            }
+            break;
+        }
+        case SC_EXPR_MEMBER:
+            sc_visit(v, s, e->member.base);
+            break;
+        case SC_EXPR_INDEX: {
+            ScExpr *base = e->index.base, *idx = e->index.index;
+            sc_visit(v, s, base);
+            sc_visit(v, s, idx);
+            ScType *ty = base->ty;
+            if (ty == nullptr) break;
+            ScValue len = sc_unknown_value((ScIntType){});
+            ScIntType size_type = sc_int_type(v, v->sema->ty_usize);
+            if (ty->kind == SC_TY_ARRAY) {
+                if (idx->kind == SC_EXPR_INT && idx->int_lit.val >= ty->array.len) {
+                    sc_diag_error(v->sema->diag, "SC0601", e->span, "array index is statically out of bounds");
+                    break;
+                }
+                if (!sc_fixed_array(base)) break;
+                len = sc_constant_value(size_type, ty->array.len);
+            } else if (ty->kind == SC_TY_SLICE && base->vrp_binding != nullptr) {
+                len = sc_binding_value(v, s, base->vrp_binding);
+            }
+            ScValue i = sc_value(v, s, idx);
+            e->index.bounds_elided = i.range.lo >= 0 && sc_proves_order(v, s, i, len, true);
+            break;
+        }
+        case SC_EXPR_SUBSLICE: {
+            ScExpr *base = e->subslice.base, *lo = e->subslice.lo, *hi = e->subslice.hi;
+            sc_visit(v, s, base);
+            sc_visit(v, s, lo);
+            sc_visit(v, s, hi);
+            if (base->ty != nullptr && base->ty->kind == SC_TY_ARRAY &&
+                lo->kind == SC_EXPR_INT && hi->kind == SC_EXPR_INT &&
+                (lo->int_lit.val > hi->int_lit.val || hi->int_lit.val > base->ty->array.len)) {
+                sc_diag_error(v->sema->diag, "SC0601", e->span, "sub-slice range is statically out of bounds");
+            }
+            break;
+        }
+        case SC_EXPR_TAKE:
+            sc_visit(v, s, e->take.place);
             break;
         case SC_EXPR_CAST:
         case SC_EXPR_BIT_CAST:
-            sc_vrp_expr(v, e->cast.expr);
+            sc_visit(v, s, e->cast.expr);
             break;
         case SC_EXPR_INIT_LIST:
-            for (size_t i = 0; i < e->init_list.count; ++i) {
-                sc_vrp_expr(v, e->init_list.items[i].value);
-            }
+            for (size_t i = 0; i < e->init_list.count; ++i) sc_visit(v, s, e->init_list.items[i].value);
             break;
         default:
             break;
     }
 }
 
-static void sc_vrp_stmt(ScVrpCtx *v, ScStmt *s) {
-    if (s == nullptr) return;
+static void sc_store(const ScVrp *v, ScVrpState *s, const ScVrpBinding *binding, ScValue val) {
+    sc_invalidate(v, s, binding);
+    if (!sc_tracks(v, binding)) return;
+    val = sc_convert(val, sc_binding_type(v, binding));
+    s->ranges[binding->id] = val.range;
+    if (val.bound.binding != nullptr && val.bound.binding != binding) {
+        ScBound dst = sc_binding_bound(binding);
+        sc_add_relation(s, dst, val.bound, false);
+        sc_add_relation(s, val.bound, dst, false);
+    }
+}
+
+static ScValue sc_slice_value(const ScVrp *v, const ScVrpState *s, const ScExpr *e) {
+    ScIntType t = sc_int_type(v, v->sema->ty_usize);
+    if (e != nullptr && e->kind == SC_EXPR_IDENT && e->vrp_binding != nullptr &&
+        e->vrp_binding->type->kind == SC_TY_SLICE) return sc_binding_value(v, s, e->vrp_binding);
+    if (e != nullptr && e->kind == SC_EXPR_SUBSLICE) {
+        ScValue lo = sc_convert(sc_value(v, s, e->subslice.lo), t);
+        ScValue hi = sc_convert(sc_value(v, s, e->subslice.hi), t);
+        return sc_arithmetic(SC_TOK_MINUS, hi, lo);
+    }
+    return sc_unknown_value(t);
+}
+
+static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, bool check) {
+    ScExpr *e = bb->expr;
+    if (bb->decl != nullptr) {
+        (void)sc_effects(v, s, e);
+        if (check) sc_visit(v, s, e);
+        ScValue val = bb->decl->type->kind == SC_TY_SLICE ? sc_slice_value(v, s, e) : sc_value(v, s, e);
+        sc_store(v, s, bb->decl, val);
+        return false;
+    }
+    if (!bb->branch && e != nullptr && e->kind == SC_EXPR_BINARY &&
+        e->binary.lhs->vrp_binding != nullptr && sc_is_assign(e->binary.op)) {
+        ScExpr *rhs = e->binary.rhs;
+        const ScVrpBinding *binding = e->binary.lhs->vrp_binding;
+        bool effects = sc_effects(v, s, rhs);
+        if (check) sc_visit(v, s, rhs);
+        if (!effects && binding->type->kind == SC_TY_SLICE && e->binary.op == SC_TOK_EQ) {
+            sc_store(v, s, binding, sc_slice_value(v, s, rhs));
+        } else if (e->binary.op == SC_TOK_EQ && binding->type->kind != SC_TY_SLICE) {
+            sc_store(v, s, binding, sc_value(v, s, rhs));
+        } else if (!effects && (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ)) {
+            ScTokKind op = e->binary.op == SC_TOK_PLUS_EQ ? SC_TOK_PLUS : SC_TOK_MINUS;
+            sc_store(v, s, binding, sc_arithmetic(op, sc_binding_value(v, s, binding), sc_value(v, s, rhs)));
+        } else sc_invalidate(v, s, binding);
+        return false;
+    }
+    if (!bb->branch && e != nullptr && e->kind == SC_EXPR_UNARY &&
+        (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) &&
+        e->unary.operand->vrp_binding != nullptr) {
+        const ScVrpBinding *binding = e->unary.operand->vrp_binding;
+        ScTokKind op = e->unary.op == SC_TOK_PLUSPLUS ? SC_TOK_PLUS : SC_TOK_MINUS;
+        ScValue one = sc_constant_value((ScIntType){ 32, false }, 1);
+        sc_store(v, s, binding, sc_arithmetic(op, sc_binding_value(v, s, binding), one));
+        return false;
+    }
+    bool effects = sc_effects(v, s, e);
+    if (check) sc_visit(v, s, e);
+    return bb->branch && !effects;
+}
+
+/* The borrow-checking MIR abstracts away expression values and some source
+ * edges. Build the range CFG from the typed AST so checks refer to the same
+ * expressions and control flow as the generated code. */
+static size_t sc_add_block(ScVrp *v, ScVrpBlock block) {
+    if (v->block_count == v->block_cap) {
+        size_t cap = v->block_cap == 0 ? 32 : v->block_cap * 2;
+        ScVrpBlock *blocks = realloc(v->blocks, cap * sizeof(*blocks));
+        if (blocks == nullptr) abort();
+        v->blocks = blocks;
+        v->block_cap = cap;
+    }
+    size_t id = v->block_count++;
+    v->blocks[id] = block;
+    return id;
+}
+
+static size_t sc_jump_block(ScVrp *v, size_t next) {
+    return sc_add_block(v, (ScVrpBlock){ .next = next, .otherwise = SC_VRP_EXIT });
+}
+
+static size_t sc_label_block(ScVrp *v, ScSymId name) {
+    for (ScVrpLabel *label = v->labels; label != nullptr; label = label->next) {
+        if (label->name == name) return label->block;
+    }
+    ScVrpLabel *label = sc_arena_alloc(&v->scratch, ScVrpLabel);
+    size_t block = sc_jump_block(v, SC_VRP_EXIT);
+    v->blocks[block].widen = true; /* A goto may form a back edge. */
+    *label = (ScVrpLabel){ .name = name, .block = block, .next = v->labels };
+    v->labels = label;
+    return block;
+}
+
+typedef struct ScVrpTargets {
+    size_t brk, cont;
+} ScVrpTargets;
+
+static size_t sc_build_cfg(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets targets);
+
+static size_t sc_build_switch(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets targets) {
+    size_t dispatch = next;
+    size_t following_case = next;
+    targets.brk = next;
+    for (size_t i = s->switch_s.case_count; i > 0; --i) {
+        const ScSwitchCase *c = &s->switch_s.cases[i - 1];
+        /* Backend A uses C fallthrough. Native currently exits an unbroken
+         * case, so include that edge too and prove facts for both paths. */
+        size_t end = following_case == next ? next :
+            sc_add_block(v, (ScVrpBlock){ .next = following_case, .otherwise = next, .branch = true });
+        size_t entry = end;
+        for (size_t j = c->stmt_count; j > 0; --j) {
+            entry = sc_build_cfg(v, c->stmts[j - 1], entry, targets);
+        }
+        dispatch = sc_add_block(v, (ScVrpBlock){ .next = entry, .otherwise = dispatch, .branch = true });
+        following_case = entry;
+    }
+    return sc_add_block(v, (ScVrpBlock){ .expr = s->switch_s.cond, .next = dispatch });
+}
+
+static size_t sc_build_loop(ScVrp *v, const ScStmt *s, size_t next) {
+    bool is_for = s->kind == SC_STMT_FOR;
+    bool is_do = s->kind == SC_STMT_DO_WHILE;
+    ScExpr *cond = is_for ? s->for_s.cond : s->while_s.cond;
+    size_t header = sc_add_block(v, (ScVrpBlock){
+        .expr = cond, .otherwise = next, .branch = cond != nullptr, .widen = !is_do,
+    });
+    size_t step = header;
+    if (is_for && s->for_s.step != nullptr) {
+        step = sc_add_block(v, (ScVrpBlock){ .expr = s->for_s.step, .next = header });
+    }
+    size_t body = sc_build_cfg(v, is_for ? s->for_s.body : s->while_s.body,
+                               step, (ScVrpTargets){ next, step });
+    v->blocks[header].next = body;
+    if (is_do) {
+        size_t loop_entry = sc_jump_block(v, body);
+        v->blocks[loop_entry].widen = true;
+        v->blocks[header].next = loop_entry;
+        return loop_entry;
+    }
+    return is_for ? sc_build_cfg(v, s->for_s.init, header, (ScVrpTargets){ next, step }) : header;
+}
+
+static size_t sc_build_cfg_impl(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets targets);
+
+static size_t sc_build_cfg(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets targets) {
+    ScDiagEngine *diag = v->sema->diag;
+    if (s == nullptr || !sc_recursion_enter(diag, s->span)) return next;
+    size_t entry = sc_build_cfg_impl(v, s, next, targets);
+    sc_recursion_leave(diag);
+    return entry;
+}
+
+static size_t sc_build_cfg_impl(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets targets) {
+    ScVrpBlock block = { .next = next };
     switch (s->kind) {
         case SC_STMT_BLOCK:
-            for (size_t i = 0; i < s->block.count; ++i) {
-                sc_vrp_stmt(v, s->block.stmts[i]);
+            for (size_t i = s->block.count; i > 0; --i) {
+                next = sc_build_cfg(v, s->block.stmts[i - 1], next, targets);
             }
-            break;
+            return next;
         case SC_STMT_VAR:
-            sc_vrp_expr(v, s->var.init);
+            block.expr = s->var.init;
+            block.decl = s->var.vrp_binding;
             break;
         case SC_STMT_EXPR:
-            sc_vrp_expr(v, s->expr.expr);
+            block.expr = s->expr.expr;
             break;
         case SC_STMT_IF:
-            sc_vrp_expr(v, s->if_s.cond);
-            sc_vrp_stmt(v, s->if_s.then_br);
-            sc_vrp_stmt(v, s->if_s.else_br);
+            block.expr = s->if_s.cond;
+            block.next = sc_build_cfg(v, s->if_s.then_br, next, targets);
+            block.otherwise = sc_build_cfg(v, s->if_s.else_br, next, targets);
+            block.branch = true;
             break;
-        case SC_STMT_DO_WHILE:
-            sc_vrp_stmt(v, s->while_s.body);
-            sc_vrp_expr(v, s->while_s.cond);
-            break;
+        case SC_STMT_FOR:
         case SC_STMT_WHILE:
-            sc_vrp_expr(v, s->while_s.cond);
-            sc_vrp_stmt(v, s->while_s.body);
-            break;
-        case SC_STMT_FOR: {
-            sc_vrp_stmt(v, s->for_s.init);
-            sc_vrp_expr(v, s->for_s.cond);
-            sc_vrp_expr(v, s->for_s.step);
-            size_t saved = v->fact_count;
-            ScVrpFact f = {};
-            if (v->allow_loop_facts && saved < sizeof v->facts / sizeof v->facts[0] &&
-                sc_vrp_loop_bound(v, s, &f)) {
-                v->facts[v->fact_count++] = f;
-            }
-            sc_vrp_stmt(v, s->for_s.body);
-            v->fact_count = saved;
-            break;
-        }
+        case SC_STMT_DO_WHILE:
+            return sc_build_loop(v, s, next);
+        case SC_STMT_BREAK:
+            return targets.brk;
+        case SC_STMT_CONTINUE:
+            return targets.cont;
         case SC_STMT_RETURN:
-            sc_vrp_expr(v, s->ret.expr);
+            block.expr = s->ret.expr;
+            block.next = SC_VRP_EXIT;
             break;
-        case SC_STMT_LABEL:
-            sc_vrp_stmt(v, s->label_s.stmt);
-            break;
+        case SC_STMT_GOTO:
+            return sc_label_block(v, s->goto_s.label);
+        case SC_STMT_LABEL: {
+            size_t label = sc_label_block(v, s->label_s.label);
+            size_t entry = sc_build_cfg(v, s->label_s.stmt, next, targets);
+            v->blocks[label].next = entry;
+            return label;
+        }
+        case SC_STMT_SWITCH:
+            return sc_build_switch(v, s, next, targets);
         case SC_STMT_DEFER: {
-            bool saved = v->allow_loop_facts;
-            v->allow_loop_facts = false;
-            sc_vrp_stmt(v, s->defer_s.body);
-            v->allow_loop_facts = saved;
-            break;
+            /* Defers run on scope exit. Analyze each body from an unknown
+             * entry and exclude its possibly mutated bindings from proofs
+             * in the containing function. */
+            size_t body = sc_build_cfg(v, s->defer_s.body, SC_VRP_EXIT,
+                                       (ScVrpTargets){ SC_VRP_EXIT, SC_VRP_EXIT });
+            if (body != SC_VRP_EXIT) v->blocks[body].entry = true;
+            return next;
         }
         case SC_STMT_ARENA:
-            sc_vrp_stmt(v, s->arena_s.body);
-            break;
-        case SC_STMT_SWITCH:
-            sc_vrp_expr(v, s->switch_s.cond);
-            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
-                for (size_t si = 0; si < s->switch_s.cases[ci].stmt_count; ++si) {
-                    sc_vrp_stmt(v, s->switch_s.cases[ci].stmts[si]);
-                }
-            }
-            break;
-        default:
-            break;
+            return sc_build_cfg(v, s->arena_s.body, next, targets);
+        case SC_STMT_STATIC_ASSERT:
+            return next;
     }
+    return sc_add_block(v, block);
 }
 
-bool sc_run_vrp(ScDiagEngine *diag, const ScInterner *intern, ScTranslationUnit *tu) {
-    ScVrpCtx v = { .diag = diag, .intern = intern };
-    for (size_t i = 0; i < tu->decl_count; ++i) {
-        ScDecl *d = tu->decls[i];
-        if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
-            v.fact_count = 0;
-            /* An unstructured edge can enter a loop without its condition. */
-            v.allow_loop_facts = !d->func.has_goto;
-            sc_vrp_stmt(&v, d->func.body);
+static ScVrpState sc_initial_state(ScVrp *v) {
+    ScVrpState s = { .reachable = true };
+    if (v->binding_count > 0) {
+        s.ranges = sc_arena_alloc_array(&v->scratch, ScRange, v->binding_count);
+        for (const ScVrpBinding *b = v->bindings; b != nullptr; b = b->next) {
+            s.ranges[b->id] = sc_type_range(sc_binding_type(v, b));
         }
     }
-    return !sc_diag_has_errors(diag);
+    return s;
+}
+
+static ScVrpState *sc_alloc_states(ScVrp *v) {
+    ScVrpState *states = sc_arena_alloc_array(&v->scratch, ScVrpState, v->block_count);
+    for (size_t i = 0; i < v->block_count; ++i) {
+        if (v->binding_count != 0) {
+            states[i].ranges = sc_arena_alloc_array(&v->scratch, ScRange, v->binding_count);
+        }
+    }
+    return states;
+}
+
+static bool sc_push_edge(const ScVrp *v, const ScVrpBlock *block, const ScVrpState *out,
+                         ScVrpState *edge, ScVrpState *dest, bool truth, bool refine, bool widen) {
+    sc_copy_state(v, edge, out);
+    if (refine) sc_assume(v, edge, block->expr, truth);
+    return sc_join(v, dest, edge, widen);
+}
+
+static void sc_widen_cfg(ScVrp *v, ScVrpState *in, const ScVrpState *initial) {
+    size_t *work = sc_arena_alloc_array(&v->scratch, size_t, v->block_count);
+    bool *queued = sc_arena_alloc_array(&v->scratch, bool, v->block_count);
+    size_t count = 0;
+    for (size_t b = 0; b < v->block_count; ++b) {
+        if (v->blocks[b].entry) {
+            sc_copy_state(v, &in[b], initial);
+            work[count++] = b;
+            queued[b] = true;
+        }
+    }
+    ScVrpState out = sc_clone_state(v, initial);
+    ScVrpState edge = sc_clone_state(v, initial);
+    while (count > 0) {
+        size_t b = work[--count];
+        queued[b] = false;
+        const ScVrpBlock *block = &v->blocks[b];
+        sc_copy_state(v, &out, &in[b]);
+        bool refine = sc_transfer(v, block, &out, false);
+        size_t edges[] = { block->next, block->otherwise };
+        for (size_t i = 0; i < (block->branch ? 2u : 1u); ++i) {
+            size_t dst = edges[i];
+            if (dst == SC_VRP_EXIT) continue;
+            bool changed = sc_push_edge(v, block, &out, &edge, &in[dst], i == 0, refine,
+                                        v->blocks[dst].widen);
+            if (changed && !queued[dst]) {
+                work[count++] = dst;
+                queued[dst] = true;
+            }
+        }
+    }
+    free(out.ranges);
+    free(edge.ranges);
+}
+
+static void sc_recompute(const ScVrp *v, const ScVrpState *from, ScVrpState *to,
+                         const ScVrpState *initial) {
+    ScVrpState out = sc_clone_state(v, initial);
+    ScVrpState edge = sc_clone_state(v, initial);
+    for (size_t b = 0; b < v->block_count; ++b) {
+        to[b].reachable = false;
+        if (v->blocks[b].entry) sc_copy_state(v, &to[b], initial);
+    }
+    for (size_t b = 0; b < v->block_count; ++b) {
+        if (!from[b].reachable) continue;
+        const ScVrpBlock *block = &v->blocks[b];
+        sc_copy_state(v, &out, &from[b]);
+        bool refine = sc_transfer(v, block, &out, false);
+        if (block->next != SC_VRP_EXIT) {
+            (void)sc_push_edge(v, block, &out, &edge, &to[block->next], true, refine, false);
+        }
+        if (block->branch && block->otherwise != SC_VRP_EXIT) {
+            (void)sc_push_edge(v, block, &out, &edge, &to[block->otherwise], false, refine, false);
+        }
+    }
+    free(out.ranges);
+    free(edge.ranges);
+}
+
+static bool sc_covers(const ScVrp *v, const ScVrpState *cover, const ScVrpState *incoming) {
+    if (!incoming->reachable) return true;
+    if (!cover->reachable) return false;
+    for (size_t i = 0; i < v->binding_count; ++i) {
+        if (!sc_in_range(incoming->ranges[i], cover->ranges[i])) return false;
+    }
+    for (size_t i = 0; i < cover->relation_count; ++i) {
+        if (!sc_relation_in(incoming, cover->relations[i])) return false;
+    }
+    return true;
+}
+
+static ScVrpState *sc_narrow_cfg(ScVrp *v, ScVrpState *wide, const ScVrpState *initial) {
+    ScVrpState *current = wide;
+    ScVrpState *a = sc_alloc_states(v);
+    ScVrpState *b = sc_alloc_states(v);
+    /* Recover bounds lost to widening by recomputing exact joins. Verify a
+     * post-fixpoint before using a narrowed solution to remove checks. */
+    for (size_t round = 0; round < 4; ++round) {
+        ScVrpState *next = current == a ? b : a;
+        sc_recompute(v, current, next, initial);
+        bool stable = true;
+        for (size_t i = 0; i < v->block_count; ++i) stable &= sc_covers(v, current + i, next + i);
+        if (!stable) return wide;
+        current = next;
+    }
+    ScVrpState *next = current == a ? b : a;
+    sc_recompute(v, current, next, initial);
+    for (size_t i = 0; i < v->block_count; ++i) {
+        if (!sc_covers(v, current + i, next + i)) return wide;
+    }
+    return current;
+}
+
+static void sc_check_function(const ScSemaContext *sema, const ScDecl *d) {
+    ScVrp v = { .sema = sema, .bindings = d->func.vrp_bindings,
+                .binding_count = d->func.vrp_binding_count, .has_defer = d->func.has_defer };
+    sc_arena_init(&v.scratch, 0);
+    size_t entry = sc_build_cfg(&v, d->func.body, SC_VRP_EXIT,
+                                (ScVrpTargets){ SC_VRP_EXIT, SC_VRP_EXIT });
+    if (entry != SC_VRP_EXIT) v.blocks[entry].entry = true;
+    if (v.block_count > 0) {
+        ScVrpState initial = sc_initial_state(&v);
+        ScVrpState *in = sc_alloc_states(&v);
+        sc_widen_cfg(&v, in, &initial);
+        in = sc_narrow_cfg(&v, in, &initial);
+        ScVrpState visit = sc_clone_state(&v, &initial);
+        for (size_t b = 0; b < v.block_count; ++b) {
+            sc_copy_state(&v, &visit, in[b].reachable ? &in[b] : &initial);
+            (void)sc_transfer(&v, &v.blocks[b], &visit, true);
+        }
+        free(visit.ranges);
+    }
+    free(v.blocks);
+    sc_arena_destroy(&v.scratch);
+}
+
+bool sc_run_vrp(const ScSemaContext *sema, ScTranslationUnit *tu) {
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) sc_check_function(sema, d);
+    }
+
+    /* Calls outside executable CFGs (e.g. unevaluated expressions) still
+     * receive a context-free check, as before. */
+    ScVrp v = { .sema = sema };
+    ScVrpState initial = { .reachable = true };
+    for (const ScExtentCheck *c = sema->extent_checks; c != nullptr; c = c->next) {
+        if (c->seen ? c->proven : sc_prove_extent(&v, &initial, c)) continue;
+        char msg[256];
+        const char *name = sc_intern_str(sema->intern, c->call->call.callee->ident);
+        snprintf(msg, sizeof msg, "%s: pointer/length pair is not provably in bounds for every buffer; "
+                 "prove the length fits the remaining byte extent or use __unsafe", name);
+        sc_diag_error(sema->diag, "SC0225", c->call->span, msg);
+    }
+    return !sc_diag_has_errors(sema->diag);
 }

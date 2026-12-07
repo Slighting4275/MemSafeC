@@ -142,6 +142,8 @@ static void sc_collect_slices_expr(ScEmitter *em, const ScExpr *e) {
             break;
         case SC_EXPR_CAST:
         case SC_EXPR_BIT_CAST: sc_collect_slices_expr(em, e->cast.expr); break;
+        case SC_EXPR_SIZEOF_TYPE: sc_register_slice(em, e->sizeof_type.resolved_type); break;
+        case SC_EXPR_SIZEOF_EXPR: sc_collect_slices_expr(em, e->sizeof_expr.expr); break;
         case SC_EXPR_INIT_LIST:
             for (size_t i = 0; i < e->init_list.count; ++i) sc_collect_slices_expr(em, e->init_list.items[i].value);
             break;
@@ -554,15 +556,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         case SC_EXPR_SIZEOF_TYPE:
             fputs("sizeof(", em->out);
-            /* Reconstruct simple primitive/named sizeof from AST */
-            if (e->sizeof_type.target_type->kind == SC_AST_TY_PRIM) {
-                fputs(sc_prim_c_name(e->sizeof_type.target_type->prim), em->out);
-            } else if (e->sizeof_type.target_type->kind == SC_AST_TY_NAMED) {
-                fprintf(em->out, "struct %s",
-                        sc_intern_str(em->intern, e->sizeof_type.target_type->named.name));
-            } else {
-                fputs("void *", em->out);
-            }
+            sc_emit_type(em, e->sizeof_type.resolved_type, nullptr, false);
             fputc(')', em->out);
             break;
         case SC_EXPR_SIZEOF_EXPR:

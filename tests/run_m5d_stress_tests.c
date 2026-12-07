@@ -347,8 +347,8 @@ static const Verdict VERDICTS[] = {
     { "member of a struct result is an rvalue", "SC0229",
       "struct P { int value; };\nstruct P f(void) { return (struct P){ .value = 1 }; }\n"
       "int main(void) { f().value = 2; return 0; }\n" },
-    { "a bound alone cannot prove a dynamic extent", "SC0225",
-      HDR "void f(size_t n) { uint8_t a[8] = {}; if (n < 8) sc_memset(a, 1, n); }\n" },
+    { "a dynamic bound must fit the destination extent", "SC0225",
+      HDR "void f(size_t n) { uint8_t a[8] = {}; if (n < 16) sc_memset(a, 1, n); }\n" },
     { "a signed slice index still requires an unsigned value", "SC0602",
       "int f(const int[_Slice] s, int i) { if (i < s.len) return s[i]; return 0; }\n" },
     { "goto cannot enter a sibling arena", "SC0221",

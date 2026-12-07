@@ -12,6 +12,7 @@ typedef struct ScSymEntry {
     uint32_t scope_depth;
     uint32_t decl_id;  /* M5c: unique per declaration, indexes ScTypeChecker.decl_mutated */
     bool lit_str;      /* M5c: `const char *x = "literal";` local */
+    bool is_array_param;
     ScVrpBinding *vrp_binding;
 } ScSymEntry;
 
@@ -44,6 +45,8 @@ typedef struct ScTypeChecker {
     const ScStmt *current_arena;
     ScJumpSite *labels;
     ScJumpSite *gotos;
+    ScDecl *function;
+    bool in_defer;
 
     /* M5c: provenance of NUL-terminated string arguments to sc_* built-ins */
     uint32_t next_decl_id;
@@ -106,13 +109,15 @@ static void sc_push_sym(ScTypeChecker *tc, ScSymId name, ScType *type, bool is_c
     tc->next_decl_id++;
 }
 
-/* Only automatic slices and size_t objects participate in loop proofs. */
 static ScVrpBinding *sc_record_vrp_binding(ScTypeChecker *tc, const ScType *type) {
-    if (type == nullptr ||
-        (type->kind != SC_TY_SLICE && !(type->kind == SC_TY_PRIM && type->prim == SC_PRIM_USIZE))) {
+    if (type == nullptr || (type->kind != SC_TY_SLICE &&
+        !(type->kind == SC_TY_PRIM && (sc_type_is_integer(type) || type->prim == SC_PRIM_BOOL)))) {
         return nullptr;
     }
     ScVrpBinding *binding = sc_arena_alloc(tc->ctx->arena, ScVrpBinding);
+    *binding = (ScVrpBinding){ .type = type, .id = tc->function->func.vrp_binding_count++,
+                               .next = tc->function->func.vrp_bindings };
+    tc->function->func.vrp_bindings = binding;
     tc->syms[tc->sym_count - 1].vrp_binding = binding;
     return binding;
 }
@@ -128,7 +133,7 @@ static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address
     ScVrpBinding *binding = object->vrp_binding;
     if (binding != nullptr) {
         if (address_taken) binding->address_taken = true;
-        else if (binding->writes < 2) ++binding->writes;
+        else if (tc->in_defer) binding->written_in_defer = true;
     }
     if (place->kind != SC_EXPR_IDENT) return;
     for (size_t i = tc->sym_count; i > 0; --i) {
@@ -213,7 +218,7 @@ static bool sc_is_banned_unsafe_libc(const char *name) {
 
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
 static const ScStructField *sc_expr_bitfield(const ScExpr *e);
-static void sc_check_builtin_call(ScTypeChecker *tc, const ScExpr *call);
+static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call);
 
 static bool sc_is_assign_tok(ScTokKind op) {
     switch (op) {
@@ -676,6 +681,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             }
             e->ty = sym->type;
             e->vrp_binding = sym->vrp_binding;
+            e->is_array_param = sym->is_array_param;
             if (sym->type->kind == SC_TY_FUNC && sym->type->func.is_ffi_unreviewed &&
                 !tc->in_unsafe && !tc->checking_callee) {
                 sc_diag_error(tc->ctx->diag, "SC0226", e->span,
@@ -1006,6 +1012,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         }
         case SC_EXPR_SIZEOF_TYPE: {
             ScType *rt = sc_resolve_type(tc, e->sizeof_type.target_type);
+            e->sizeof_type.resolved_type = rt;
             e->sizeof_type.resolved_size = sc_layout_of(tc->ctx->target, rt).size;
             e->ty = tc->ctx->ty_usize;
             return e->ty;
@@ -1200,10 +1207,8 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
 /* ---------------------------------------------------------------------------
  * M5c: safe-mode contracts for the zero-libc sc_* built-ins.
  *
- * - (ptr, len) built-ins are safe only when the byte extent of every pointer
- *   argument is statically known (a fixed-size array, `&arr[k]` with constant
- *   k, `&scalar`, or a string literal) and the length is a constant no larger
- *   than that extent. Anything else needs __unsafe.
+ * - (ptr, len) built-ins need a proven byte extent for every pointer operand.
+ *   Type checking records the obligation and CFG range analysis discharges it.
  * - NUL-terminated string built-ins accept a string literal, or a local
  *   `const char *` initialized from a literal that is never reassigned and
  *   never has its address taken in the function (resolved at function end).
@@ -1242,40 +1247,7 @@ static const ScBuiltinRule SC_BUILTIN_RULES[] = {
     { "sc_free_pages",   { -1, -1 }, { -1, -1 }, -1, true },
 };
 
-/* Statically known number of addressable bytes starting at pointer expression e. */
-static bool sc_ptr_extent(ScTypeChecker *tc, const ScExpr *e, uint64_t *out) {
-    const ScTargetInfo *t = tc->ctx->target;
-    if (e == nullptr) return false;
-    if (e->kind == SC_EXPR_STR) {
-        *out = (uint64_t)sc_intern_len(tc->ctx->intern, e->str_sym) + 1;
-        return true;
-    }
-    if (e->ty != nullptr && e->ty->kind == SC_TY_ARRAY) {
-        *out = sc_layout_of(t, e->ty).size;
-        return true;
-    }
-    if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_AMP) {
-        const ScExpr *pl = e->unary.operand;
-        if (pl->kind == SC_EXPR_INDEX && pl->index.base->ty != nullptr &&
-            pl->index.base->ty->kind == SC_TY_ARRAY) {
-            int64_t k = 0;
-            if (!sc_eval_const_int(tc, pl->index.index, &k) || k < 0) return false;
-            const ScType *at = pl->index.base->ty;
-            if ((uint64_t)k > at->array.len) return false;
-            uint64_t esz = sc_layout_of(t, at->array.elem).size;
-            *out = esz * (at->array.len - (uint64_t)k);
-            return true;
-        }
-        if ((pl->kind == SC_EXPR_IDENT || pl->kind == SC_EXPR_MEMBER) && pl->ty != nullptr &&
-            sc_expr_bitfield(pl) == nullptr && pl->ty->kind != SC_TY_FUNC) {
-            *out = sc_layout_of(t, pl->ty).size;
-            return true;
-        }
-    }
-    return false;
-}
-
-static void sc_check_builtin_call(ScTypeChecker *tc, const ScExpr *call) {
+static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
     const char *fname = sc_intern_str(tc->ctx->intern, call->call.callee->ident);
     if (strncmp(fname, "sc_", 3) != 0) return;
     /* A user definition with the same name shadows the built-in. */
@@ -1321,26 +1293,13 @@ static void sc_check_builtin_call(ScTypeChecker *tc, const ScExpr *call) {
                  "local initialized from one, or use __unsafe", fname);
         sc_diag_error(diag, "SC0225", a->span, msg);
     }
-    if (r->len_arg >= 0 && (size_t)r->len_arg < call->call.arg_count) {
-        int64_t len = 0;
-        bool len_ok = sc_eval_const_int(tc, call->call.args[r->len_arg], &len) && len >= 0;
-        for (int k = 0; k < 2; ++k) {
-            int idx = r->ptr_args[k];
-            if (idx < 0 || (size_t)idx >= call->call.arg_count) continue;
-            uint64_t ext = 0;
-            bool ext_ok = sc_ptr_extent(tc, call->call.args[idx], &ext);
-            if (!len_ok || !ext_ok || (uint64_t)len > ext) {
-                if (len_ok && ext_ok) {
-                    snprintf(msg, sizeof msg, "%s: length %lld exceeds the %llu-byte extent of argument %d",
-                             fname, (long long)len, (unsigned long long)ext, idx + 1);
-                } else {
-                    snprintf(msg, sizeof msg,
-                             "%s: pointer/length pair is not provably in bounds; pass a fixed-size array "
-                             "(or &arr[k]) with a constant length, or use __unsafe", fname);
-                }
-                sc_diag_error(diag, "SC0225", call->call.args[idx]->span, msg);
-            }
-        }
+    if (r->len_arg >= 0 && call->call.extent_check == nullptr) {
+        ScExtentCheck *check = sc_arena_alloc(tc->ctx->arena, ScExtentCheck);
+        *check = (ScExtentCheck){ .call = call, .length_arg = (int8_t)r->len_arg,
+                                  .pointer_args = { (int8_t)r->ptr_args[0], (int8_t)r->ptr_args[1] },
+                                  .next = tc->ctx->extent_checks };
+        tc->ctx->extent_checks = check;
+        call->call.extent_check = check;
     }
 }
 
@@ -1537,9 +1496,14 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             if (s->kind == SC_STMT_LABEL) sc_check_stmt(tc, s->label_s.stmt);
             break;
         }
-        case SC_STMT_DEFER:
+        case SC_STMT_DEFER: {
+            bool was_deferred = tc->in_defer;
+            tc->function->func.has_defer = true;
+            tc->in_defer = true;
             sc_check_stmt(tc, s->defer_s.body);
+            tc->in_defer = was_deferred;
             break;
+        }
         case SC_STMT_ARENA:
             s->arena_s.parent_arena = tc->current_arena;
             tc->current_arena = s;
@@ -2150,6 +2114,9 @@ bool sc_typecheck(ScArena *arena,
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
+            tc.function = d;
+            d->func.vrp_bindings = nullptr;
+            d->func.vrp_binding_count = 0;
             tc.current_ret_type = d->func.resolved_ret_type;
             tc.in_unsafe = d->func.is_unsafe;
             tc.labels = nullptr;
@@ -2160,11 +2127,11 @@ bool sc_typecheck(ScArena *arena,
                     sc_push_sym(&tc, d->func.params[p].name,
                                 d->func.params[p].resolved_type,
                                 d->func.params[p].resolved_type->is_const);
+                    tc.syms[tc.sym_count - 1].is_array_param = d->func.params[p].resolved_type->kind == SC_TY_ARRAY;
                     (void)sc_record_vrp_binding(&tc, d->func.params[p].resolved_type);
                 }
             }
             sc_check_stmt(&tc, d->func.body);
-            d->func.has_goto = tc.gotos != nullptr;
             sc_flush_string_proofs(&tc);
             /* Q9: A jump cannot enter a deeper block or a different arena. */
             for (ScJumpSite *jump = tc.gotos; jump != nullptr; jump = jump->next) {

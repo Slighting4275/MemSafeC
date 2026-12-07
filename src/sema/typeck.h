@@ -13,6 +13,7 @@ typedef struct ScSemaContext {
     ScInterner *intern;
     ScDiagEngine *diag;
     const ScTargetInfo *target;
+    ScExtentCheck *extent_checks;
 
     ScStructInfo **structs;
     size_t struct_count;
