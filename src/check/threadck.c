@@ -116,6 +116,7 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
             sc_thread_stmt(tc, s->if_s.else_br);
             break;
         case SC_STMT_WHILE:
+        case SC_STMT_DO_WHILE:
             sc_thread_expr(tc, s->while_s.cond);
             sc_thread_stmt(tc, s->while_s.body);
             break;

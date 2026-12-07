@@ -614,6 +614,13 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             e->ty = pty;
             return e->ty;
         }
+        case SC_EXPR_TERNARY: {
+            (void)sc_check_expr(tc, e->ternary.cond);
+            ScType *tty = sc_check_expr(tc, e->ternary.then_expr);
+            ScType *ety = sc_check_expr(tc, e->ternary.else_expr);
+            e->ty = (tty->kind == SC_TY_NULLPTR) ? ety : tty;
+            return e->ty;
+        }
         case SC_EXPR_BIT_CAST: {
             ScType *dst = sc_resolve_type(tc, e->cast.target_type);
             ScType *src = sc_check_expr(tc, e->cast.expr);
@@ -796,6 +803,7 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
             sc_check_stmt(tc, s->if_s.else_br);
             break;
         case SC_STMT_WHILE:
+        case SC_STMT_DO_WHILE:
             (void)sc_check_expr(tc, s->while_s.cond);
             sc_check_stmt(tc, s->while_s.body);
             break;

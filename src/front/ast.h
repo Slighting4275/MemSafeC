@@ -98,6 +98,7 @@ typedef enum ScExprKind : uint8_t {
     SC_EXPR_IDENT,
     SC_EXPR_UNARY,
     SC_EXPR_BINARY,
+    SC_EXPR_TERNARY,
     SC_EXPR_CALL,
     SC_EXPR_MEMBER,
     SC_EXPR_INDEX,
@@ -143,6 +144,11 @@ struct ScExpr {
             ScExpr *lhs;
             ScExpr *rhs;
         } binary;
+        struct {
+            ScExpr *cond;
+            ScExpr *then_expr;
+            ScExpr *else_expr;
+        } ternary;
         struct {
             ScExpr *callee;
             ScExpr **args;
@@ -205,6 +211,7 @@ typedef enum ScStmtKind : uint8_t {
     SC_STMT_EXPR,
     SC_STMT_IF,
     SC_STMT_WHILE,
+    SC_STMT_DO_WHILE,
     SC_STMT_FOR,
     SC_STMT_RETURN,
     SC_STMT_BREAK,

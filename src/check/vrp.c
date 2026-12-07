@@ -181,6 +181,10 @@ static void sc_vrp_stmt(ScVrpCtx *v, ScStmt *s) {
             sc_vrp_stmt(v, s->if_s.else_br);
             break;
         }
+        case SC_STMT_DO_WHILE:
+            sc_vrp_stmt(v, s->while_s.body);
+            sc_vrp_expr(v, s->while_s.cond);
+            break;
         case SC_STMT_WHILE: {
             sc_vrp_expr(v, s->while_s.cond);
             size_t saved = v->fact_count;

@@ -896,6 +896,55 @@ int main(void) {
         printf("PASS [Native --trap-overflow] INT64_MAX+1 trapped (x86_64=%d, aarch64=%d)!\n", x64_sig, a64_sig);
     }
 
+    /* Full Pipeline do-while & Ternary ?: Test */
+    {
+        const char *dt_src = "build/m4_native/do_ternary.sc";
+        const char *dt_x64 = "build/m4_native/do_ternary_x64";
+        const char *dt_a64 = "build/m4_native/do_ternary_a64";
+        const char *dt_fil = "build/m4_native/do_ternary_filc";
+
+        write_text_file(dt_src,
+            "int main(void) {\n"
+            "    int n = 0;\n"
+            "    int acc = 0;\n"
+            "    do {\n"
+            "        n += 1;\n"
+            "        acc += (n % 2 == 0) ? 10 : 4;\n" /* 4+10+4+10+4+10 = 42 */
+            "    } while (n < 6);\n"
+            "    return acc == 42 ? 42 : 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", dt_x64, dt_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL do_ternary x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ dt_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL do_ternary x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", dt_a64, dt_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL do_ternary aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", dt_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL do_ternary aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", dt_fil, dt_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL do_ternary filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ dt_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL do_ternary filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [C23 do-while + ternary ?:] verified end-to-end on x86_64 native + aarch64 qemu + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

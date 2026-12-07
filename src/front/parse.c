@@ -911,6 +911,20 @@ static bool sc_is_assign_op(ScTokKind k) {
 static ScExpr *sc_parse_assign(ScParser *p) {
     ScExpr *lhs = sc_parse_binary(p, 1);
     if (lhs == nullptr) return nullptr;
+    if (sc_match(p, SC_TOK_QUESTION)) {
+        ScExpr *then_e = sc_parse_expr(p);
+        if (then_e == nullptr) return nullptr;
+        if (!sc_expect(p, SC_TOK_COLON, "expected ':' in ternary expression")) return nullptr;
+        ScExpr *else_e = sc_parse_assign(p);
+        if (else_e == nullptr) return nullptr;
+        ScExpr *ter = sc_arena_alloc(p->arena, ScExpr);
+        ter->kind = SC_EXPR_TERNARY;
+        ter->span = sc_span_merge(lhs->span, else_e->span);
+        ter->ternary.cond = lhs;
+        ter->ternary.then_expr = then_e;
+        ter->ternary.else_expr = else_e;
+        return ter;
+    }
     if (sc_is_assign_op(sc_peek(p).kind)) {
         ScToken op = sc_advance(p);
         ScExpr *rhs = sc_parse_assign(p);
@@ -1139,6 +1153,24 @@ static ScStmt *sc_parse_stmt(ScParser *p) {
         s->if_s.cond = cond;
         s->if_s.then_br = then_br;
         s->if_s.else_br = else_br;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_DO) {
+        sc_advance(p);
+        ScStmt *body = sc_parse_stmt(p);
+        if (body == nullptr) return nullptr;
+        if (!sc_expect(p, SC_TOK_KW_WHILE, "expected 'while' after 'do' body")) return nullptr;
+        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'while'")) return nullptr;
+        ScExpr *cond = sc_parse_expr(p);
+        if (cond == nullptr) return nullptr;
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after do-while condition")) return nullptr;
+        ScSpan end = sc_peek(p).span;
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after do-while statement")) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_DO_WHILE;
+        s->span = sc_span_merge(t.span, end);
+        s->while_s.cond = cond;
+        s->while_s.body = body;
         return s;
     }
     if (t.kind == SC_TOK_KW_WHILE) {

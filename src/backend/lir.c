@@ -613,6 +613,35 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             });
             return r;
         }
+        case SC_EXPR_TERNARY: {
+            uint32_t res_slot = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = res_slot, .imm = 8 });
+            uint32_t c = lir_lower_expr(lc, e->ternary.cond);
+            uint32_t t_bb = lir_add_bb(lc->fn);
+            uint32_t e_bb = lir_add_bb(lc->fn);
+            uint32_t j_bb = lir_add_bb(lc->fn);
+            lir_jnz(lc, c, t_bb, e_bb);
+
+            lc->cur_bb = t_bb;
+            uint32_t tv = lir_lower_expr(lc, e->ternary.then_expr);
+            tv = lir_coerce(lc, tv, e->ternary.then_expr->ty, e->ty);
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = tv, .size_bytes = 8 });
+            lir_jmp(lc, j_bb);
+
+            lc->cur_bb = e_bb;
+            uint32_t ev = lir_lower_expr(lc, e->ternary.else_expr);
+            ev = lir_coerce(lc, ev, e->ternary.else_expr->ty, e->ty);
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = ev, .size_bytes = 8 });
+            lir_jmp(lc, j_bb);
+
+            lc->cur_bb = j_bb;
+            uint32_t out = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){
+                .op = LIR_LOAD, .dst = out, .a = res_slot, .size_bytes = 8,
+                .is_unsigned = lir_is_unsigned(e->ty),
+            });
+            return out;
+        }
         case SC_EXPR_TAKE: {
             uint32_t addr = lir_lower_lvalue_addr(lc, e->take.place);
             uint32_t old_v = lir_new_vreg(lc->fn);
@@ -917,6 +946,28 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
             lir_jmp(lc, j_bb);
 
             lc->cur_bb = j_bb;
+            break;
+        }
+        case SC_STMT_DO_WHILE: {
+            uint32_t b_bb = lir_add_bb(lc->fn);
+            uint32_t c_bb = lir_add_bb(lc->fn);
+            uint32_t x_bb = lir_add_bb(lc->fn);
+            lir_jmp(lc, b_bb);
+
+            uint32_t ob = lc->break_bb, oc = lc->cont_bb;
+            lc->break_bb = x_bb;
+            lc->cont_bb = c_bb;
+            lc->cur_bb = b_bb;
+            lir_lower_stmt(lc, s->while_s.body);
+            lir_jmp(lc, c_bb);
+
+            lc->cur_bb = c_bb;
+            uint32_t c = lir_lower_expr(lc, s->while_s.cond);
+            lir_jnz(lc, c, b_bb, x_bb);
+
+            lc->break_bb = ob;
+            lc->cont_bb = oc;
+            lc->cur_bb = x_bb;
             break;
         }
         case SC_STMT_WHILE: {

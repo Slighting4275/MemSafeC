@@ -564,6 +564,14 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
             }
             return tmp;
         }
+        case SC_EXPR_TERNARY: {
+            (void)sc_lower_expr(lc, e->ternary.cond, nullptr, false);
+            (void)sc_lower_expr(lc, e->ternary.then_expr, expected_ty, allow_move);
+            (void)sc_lower_expr(lc, e->ternary.else_expr, expected_ty, allow_move);
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            return tmp;
+        }
         case SC_EXPR_CALL: {
             /* Strict left-to-right argument evaluation */
             uint32_t *arg_locs = nullptr;
@@ -755,6 +763,33 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
             sc_mir_term_goto(lc, join_bb, s->span);
 
             lc->cur_block = join_bb;
+            break;
+        }
+        case SC_STMT_DO_WHILE: {
+            uint32_t body_bb = sc_mir_add_block(lc->fn);
+            uint32_t cond_bb = sc_mir_add_block(lc->fn);
+            uint32_t exit_bb = sc_mir_add_block(lc->fn);
+            sc_mir_term_goto(lc, body_bb, s->span);
+
+            uint32_t old_brk = lc->break_target;
+            uint32_t old_cnt = lc->continue_target;
+            uint32_t old_lsd = lc->loop_scope_depth;
+            lc->break_target = exit_bb;
+            lc->continue_target = cond_bb;
+            lc->loop_scope_depth = lc->scope_depth + 1;
+
+            lc->cur_block = body_bb;
+            sc_lower_stmt(lc, s->while_s.body);
+            sc_mir_term_goto(lc, cond_bb, s->span);
+
+            lc->cur_block = cond_bb;
+            (void)sc_lower_expr(lc, s->while_s.cond, nullptr, false);
+            sc_mir_term_branch(lc, body_bb, exit_bb, s->span);
+
+            lc->break_target = old_brk;
+            lc->continue_target = old_cnt;
+            lc->loop_scope_depth = old_lsd;
+            lc->cur_block = exit_bb;
             break;
         }
         case SC_STMT_WHILE: {

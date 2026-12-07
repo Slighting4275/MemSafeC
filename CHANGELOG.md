@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.9.0] - 2026-12-06: End-to-End `do { ... } while (cond);` and Ternary `cond ? a : b`
+
+### Added
+- **Full Pipeline `do-while` & Ternary `?:` (`ast.h`, `parse.c`, `typeck.c`, `lower.c`, `vrp.c`, `threadck.c`, `emit_c23.c`, `lir.c`):** Implemented ISO C23 `do { ... } while (cond);` loops and conditional ternary `cond ? a : b` expressions across the parser, type checker, MIR/Polonius borrow checker, VRP, Backend A optimizing C23 emitter, and Native Backend B, verified end-to-end on native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [1.8.0] - 2026-12-06: Native Signed Overflow Trapping (`--trap-overflow`)
 
 ### Added

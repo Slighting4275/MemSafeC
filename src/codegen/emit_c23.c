@@ -133,6 +133,11 @@ static void sc_collect_slices_expr(ScEmitter *em, const ScExpr *e) {
             sc_collect_slices_expr(em, e->subslice.hi);
             break;
         case SC_EXPR_TAKE: sc_collect_slices_expr(em, e->take.place); break;
+        case SC_EXPR_TERNARY:
+            sc_collect_slices_expr(em, e->ternary.cond);
+            sc_collect_slices_expr(em, e->ternary.then_expr);
+            sc_collect_slices_expr(em, e->ternary.else_expr);
+            break;
         case SC_EXPR_CAST:
         case SC_EXPR_BIT_CAST: sc_collect_slices_expr(em, e->cast.expr); break;
         case SC_EXPR_INIT_LIST:
@@ -159,6 +164,7 @@ static void sc_collect_slices_stmt(ScEmitter *em, const ScStmt *s) {
             sc_collect_slices_stmt(em, s->if_s.else_br);
             break;
         case SC_STMT_WHILE:
+        case SC_STMT_DO_WHILE:
             sc_collect_slices_expr(em, s->while_s.cond);
             sc_collect_slices_stmt(em, s->while_s.body);
             break;
@@ -418,6 +424,15 @@ static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const
             sc_emit_expr(em, e->take.place, false, nullptr);
             fputc(')', em->out);
             break;
+        case SC_EXPR_TERNARY:
+            fputs("((", em->out);
+            sc_emit_expr(em, e->ternary.cond, false, nullptr);
+            fputs(") ? (", em->out);
+            sc_emit_expr(em, e->ternary.then_expr, is_move_pos, target_ty);
+            fputs(") : (", em->out);
+            sc_emit_expr(em, e->ternary.else_expr, is_move_pos, target_ty);
+            fputs("))", em->out);
+            break;
         case SC_EXPR_BIT_CAST:
             fputs("sc_bit_cast(", em->out);
             sc_emit_type(em, e->ty, nullptr, false);
@@ -670,6 +685,15 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 fputs("else\n", em->out);
                 sc_emit_stmt(em, s->if_s.else_br);
             }
+            break;
+        case SC_STMT_DO_WHILE:
+            sc_indent(em);
+            fputs("do\n", em->out);
+            sc_emit_stmt(em, s->while_s.body);
+            sc_indent(em);
+            fputs("while (", em->out);
+            sc_emit_expr(em, s->while_s.cond, false, nullptr);
+            fputs(");\n", em->out);
             break;
         case SC_STMT_WHILE:
             sc_indent(em);
