@@ -13,7 +13,7 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 ## Core Safety Guarantees
 
 - **Ownership & Deterministic Destruction:** `T *_Owned` destructive moves, `_Take(place)`, `[[sc::drop(fn)]]`, `[[sc::drop_ptr(fn)]]`, LIFO `defer`, and automatic scope-exit drop glue (`SC0301`–`SC0305`).
-- **Rule-Based Forward Polonius Borrow Checker:** Aliasing XOR Mutability (AXM) with full Non-Lexical Lifetimes (NLL), field-level path splitting (`&pt.x` disjoint from `&pt.y`), implicit reborrowing, strict left-to-right call argument evaluation, two-phase borrows, and dangling-return rejection (`SC0401`–`SC0403`).
+- **Rule-Based Forward Polonius Borrow Checker:** Aliasing XOR Mutability (AXM) with full Non-Lexical Lifetimes (NLL), field-level path splitting (`&pt.x` disjoint from `&pt.y`), implicit reborrowing, strict left-to-right call argument evaluation, two-phase borrows, dangling-return rejection, and explicit lifetime return verification (`SC0401`–`SC0404`).
 - **Lexical Arena Regions & Interior Mutability:** Scoped `arena A { ... }` with `arena_alloc(A, T)` O(1) bulk deallocation and compile-time escape checking (`SC0403`), plus `[[sc::cell]]` interior mutability that prevents codegen from emitting `restrict` or `noalias`.
 - **Spatial & Arithmetic Safety:** First-class slices (`T[_Slice]`, `const T[_Slice]`, `s[lo..hi]`), symmetric `[[sc::counted_by(n)]]`/`[[sc::sized_by(n)]]` locks (`SC0503`), VRP interval/symbolic bounds-check elimination (`SC0601`), `-fwrapv` wrapping signed arithmetic, div-by-zero and shift-width traps, and target-aware zero-padding `sc_bit_cast` (`SC0209`).
 - **Nullability & C-ABI Tagged Unions:** Non-null pointers by default with flow-sensitive `_Nullable` narrowing (`SC0501`), plus C-ABI transparent `[[sc::tagged_by(tag)]]` and `[[sc::when(ENUM_VAL)]]` tagged unions verified across `switch`/`if` branches (`SC0502`, `SC0504`).
@@ -27,10 +27,10 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 1. **Backend A: Optimizing C23 Emitter (`--backend=cc` / `--backend=filcc` / `emit-c` / `verify-filc`):**
    Emits clean ISO C23 with automatic `restrict` on exclusive mutable borrows (never on interior-mutable types), VRP-elided bounds checks, deterministic drop glue, and seamless differential verification under Fil-C (`filcc`).
 2. **Backend B: Native From-Scratch Cross-Compiler (`--backend=native`):**
-   Compact SSA LIR, optimizer, loop-aware linear-scan register allocator, direct machine-code encoders (`x86_64`, `aarch64`), and three built-in cross-linkers:
-   - **`x86_64-linux-gnu` / `aarch64-linux-gnu`:** ELF64 executable linker (including `--static-syscall` Linux CRT mode)
-   - **`x86_64-windows-msvc`:** PE32+ `.exe` linker with `.idata` (`kernel32.dll` + `ucrtbase.dll`), `.pdata`/`.xdata` unwind info, and inline 4 KB `__chkstk` stack probes
-   - **`aarch64-macos` / `x86_64-macos`:** Mach-O 64-bit PIE linker with `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`, and a built-in FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE` signer
+   Compact SSA LIR with constant folding, algebraic peepholes, copy propagation, DCE, loop-aware linear-scan register allocation (`x86_64`: `rbx, r12..r15`; `aarch64`: `x19..x26`), IEEE-754 double floating-point (SSE2 & ARMv8-A FP/SIMD), short-circuit `&&`/`||`, LIFO `defer`, `enum` / `constexpr` globals, `.rodata` string literals, built-in `sc_write_stdout`, direct machine-code encoders (`x86_64`, `aarch64`), and three built-in cross-linkers:
+   - **`x86_64-linux-gnu` / `aarch64-linux-gnu`:** ELF64 executable linker (`.text` + `.rodata`, `--static-syscall` Linux CRT and `SYS_write`)
+   - **`x86_64-windows-msvc`:** PE32+ `.exe` linker with `.idata` (`kernel32.dll` + `ucrtbase.dll`), `.rdata` string literals, `.pdata`/`.xdata` unwind info, and inline 4 KB `__chkstk` stack probes
+   - **`aarch64-macos` / `x86_64-macos`:** Mach-O 64-bit PIE linker (`__TEXT,__text` + `__TEXT,__cstring`) with `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`, and a built-in FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE` signer
 
 ---
 
