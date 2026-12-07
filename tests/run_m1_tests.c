@@ -7,10 +7,12 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -337,6 +339,64 @@ static void test_slice_oob_trap(void) {
     }
 }
 
+static void test_vrp_reassignment_traps(void) {
+    const char *const cases[] = {
+        "tests/filc_oracle/vrp_index_reassignment.sc",
+        "tests/filc_oracle/vrp_slice_reassignment.sc",
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        char emitted[256], bin[256];
+        snprintf(emitted, sizeof emitted, "%s/vrp_reassignment_%zu.c", OUT_DIR, i);
+        snprintf(bin, sizeof bin, "%s/vrp_reassignment_%zu", OUT_DIR, i);
+        const char *emit[] = { SC_BIN, "emit-c", "-o", emitted, cases[i], nullptr };
+        ScProcResult r = run_cmd(emit);
+        if (r.exit_code != 0) {
+            fprintf(stderr, "FAIL [VRP emit-c] %s:\n%s\n", cases[i], r.stderr_buf);
+            exit(1);
+        }
+        sc_proc_free(&r);
+        const char *cc[] = { "cc", "-std=c23", "-O3", "-fwrapv", "-Iinclude", "-Istdlib",
+                             "-o", bin, emitted, nullptr };
+        r = run_cmd(cc);
+        if (r.exit_code != 0) {
+            fprintf(stderr, "FAIL [VRP C -O3] %s:\n%s\n", cases[i], r.stderr_buf);
+            exit(1);
+        }
+        sc_proc_free(&r);
+        const char *run[] = { bin, nullptr };
+        r = run_cmd(run);
+        if (r.term_sig != SIGILL) {
+            fprintf(stderr, "FAIL [VRP bounds trap] %s: expected SIGILL, got exit %d signal %d\n",
+                    cases[i], r.exit_code, r.term_sig);
+            exit(1);
+        }
+        sc_proc_free(&r);
+        printf("PASS [VRP bounds trap, Backend A -O3] %s\n", cases[i]);
+    }
+}
+
+static void test_vrp_address_taken(void) {
+    const char *out = "build/m1_tests/vrp_address_taken.c";
+    const char *emit[] = { SC_BIN, "emit-c", "-o", out, "tests/filc_oracle/vrp_address_taken.sc", nullptr };
+    ScProcResult r = run_cmd(emit);
+    if (r.exit_code != 0) {
+        fprintf(stderr, "FAIL [VRP mutable borrow]:\n%s\n", r.stderr_buf);
+        exit(1);
+    }
+    sc_proc_free(&r);
+    char *code = read_file_text(out);
+    const char *index_fn = code != nullptr ? strstr(code, " index_borrow(") : nullptr;
+    const char *slice_fn = index_fn != nullptr ? strstr(index_fn, " slice_borrow(") : nullptr;
+    const char *index_trap = index_fn != nullptr ? strstr(index_fn, "SC_TRAP()") : nullptr;
+    if (slice_fn == nullptr || index_trap == nullptr || index_trap >= slice_fn ||
+        strstr(slice_fn, "SC_TRAP()") == nullptr) {
+        fprintf(stderr, "FAIL [VRP mutable borrow]: both loops must retain a bounds check\n");
+        exit(1);
+    }
+    free(code);
+    puts("PASS [VRP mutable borrow] both loops retain bounds checks");
+}
+
 static void test_target_abi_bit_cast(void) {
     char src_path[256] = {};
     snprintf(src_path, sizeof(src_path), "%s/target_long_bitcast.sc", OUT_DIR);
@@ -390,6 +450,107 @@ static void test_bindgen(void) {
     puts("PASS [bindgen] generated draft FFI contracts from C23 header");
 }
 
+static void expect_recursion_result(const char *path, const char *option, const char *diagnostic) {
+    const char *argv[] = { SC_BIN, "check", path, option, nullptr };
+    ScProcResult r = run_cmd(argv);
+    const char *first_line_end = strchr(r.stderr_buf, '\n');
+    if (r.exit_code != (diagnostic == nullptr ? 0 : 1) ||
+        (diagnostic != nullptr &&
+         (strstr(r.stderr_buf, diagnostic) == nullptr || strstr(r.stderr_buf, path) == nullptr ||
+          first_line_end == nullptr || strstr(first_line_end, "error[") != nullptr))) {
+        fprintf(stderr, "FAIL [recursion limit] %s (%s): rc=%d\n%s\n",
+                path, option == nullptr ? "default" : option, r.exit_code, r.stderr_buf);
+        exit(1);
+    }
+    sc_proc_free(&r);
+}
+
+static void test_recursion_limits(void) {
+    const struct {
+        const char *name;
+        const char *prefix;
+        const char *open;
+        const char *body;
+        const char *close;
+        const char *suffix;
+    } cases[] = {
+        { "parentheses", "int main(void) { return\n", "(\n", "0\n", ")\n", "; }\n" },
+        { "unary", "int main(void) { return\n", "!\n", "0\n", "", "; }\n" },
+        { "conditional", "int main(void) { return\n", "1 ? 0 :\n", "0\n", "", "; }\n" },
+        { "blocks", "int main(void) {\n", "{\n", "return 0;\n", "}\n", "}\n" },
+        { "statements", "int main(void) {\n", "if (1)\n", "return 0;\n", "", "return 1; }\n" },
+        { "typeof", "", "typeof(\n", "int\n", ")\n", "main(void) { return 0; }\n" },
+        { "pointers", "int main(void) { int\n", "*\n", "p;\n", "", "return 0; }\n" },
+        { "binary", "int main(void) { return 0\n", "+ 1\n", "", "", "; }\n" },
+        { "bitwidth", "struct Bits { unsigned int bit : 1\n", "+ 0\n", "", "", "; };\n" },
+    };
+    const char *exceeded = "error[SC0011]: compiler recursion depth limit exceeded";
+    char path[256];
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        snprintf(path, sizeof path, "%s/recursion_%s.sc", OUT_DIR, cases[i].name);
+        FILE *fp = fopen(path, "wb");
+        if (fp == nullptr) exit(1);
+        fputs(cases[i].prefix, fp);
+        for (size_t n = 0; n < 1024; ++n) fputs(cases[i].open, fp);
+        fputs(cases[i].body, fp);
+        for (size_t n = 0; n < 1024; ++n) fputs(cases[i].close, fp);
+        fputs(cases[i].suffix, fp);
+        if (fclose(fp) != 0) exit(1);
+        expect_recursion_result(path, nullptr, exceeded);
+    }
+
+#ifdef __linux__
+    struct rlimit stack = {};
+    if (getrlimit(RLIMIT_STACK, &stack) != 0) exit(1);
+    struct rlimit reduced = stack;
+    if (reduced.rlim_cur > 1024 * 1024) reduced.rlim_cur = 1024 * 1024;
+    if (setrlimit(RLIMIT_STACK, &reduced) != 0) exit(1);
+    expect_recursion_result("build/m1_tests/recursion_parentheses.sc", "--recursion-limit=256", "error[SC0011]");
+    if (setrlimit(RLIMIT_STACK, &stack) != 0) exit(1);
+#endif
+
+    const char *aliases = "build/m1_tests/recursion_typedefs.sc";
+    FILE *fp = fopen(aliases, "wb");
+    if (fp == nullptr) exit(1);
+    fputs("typedef int T0;\n", fp);
+    for (size_t n = 1; n <= 150; ++n) fprintf(fp, "typedef T%zu *T%zu;\n", n - 1, n);
+    fputs("int main(void) { T150 p; return 0; }\n", fp);
+    if (fclose(fp) != 0) exit(1);
+    expect_recursion_result(aliases, nullptr,
+                            "error[SC0011]: compiler recursion depth limit exceeded (limit 128)");
+    expect_recursion_result(aliases, "--recursion-limit=256", nullptr);
+
+    const char *records = "build/m1_tests/recursion_records.sc";
+    fp = fopen(records, "wb");
+    if (fp == nullptr) exit(1);
+    fputs("struct R0 { int value; };\n", fp);
+    for (size_t n = 1; n <= 150; ++n) {
+        fprintf(fp, "struct R%zu { struct R%zu member; };\n", n, n - 1);
+    }
+    if (fclose(fp) != 0) exit(1);
+    expect_recursion_result(records, nullptr, exceeded);
+    expect_recursion_result(records, "--recursion-limit=256", nullptr);
+
+    const char *recursive_record = "build/m1_tests/recursion_record_cycle.sc";
+    fp = fopen(recursive_record, "wb");
+    if (fp == nullptr) exit(1);
+    fputs("struct Node { const struct Node *_Nullable next; };\n"
+          "const struct Node root = { .next = nullptr };\n", fp);
+    if (fclose(fp) != 0) exit(1);
+    expect_recursion_result(recursive_record, nullptr, nullptr);
+
+    const char *member = "build/m1_tests/recursion_mir_place.sc";
+    fp = fopen(member, "wb");
+    if (fp == nullptr) exit(1);
+    fputs("struct Pair { int value; };\n"
+          "int main(void) { struct Pair p = { .value = 0 }; return p.value; }\n", fp);
+    if (fclose(fp) != 0) exit(1);
+    expect_recursion_result(member, "--recursion-limit=4",
+                            "error[SC0011]: compiler recursion depth limit exceeded (limit 4)");
+    expect_recursion_result(member, "--recursion-limit=8", nullptr);
+    puts("PASS [recursion limit] parser, type checker, constant evaluation and MIR lowering");
+}
+
 int main(void) {
     (void)mkdir("build", 0755);
     (void)mkdir(OUT_DIR, 0755);
@@ -397,8 +558,11 @@ int main(void) {
     test_pass_suite();
     test_fail_suite();
     test_slice_oob_trap();
+    test_vrp_reassignment_traps();
+    test_vrp_address_taken();
     test_target_abi_bit_cast();
     test_bindgen();
+    test_recursion_limits();
     puts("ALL M1/M1.5/M2/M3 END-TO-END TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

@@ -48,6 +48,7 @@ typedef struct ScStructInfo {
     uint64_t byte_size;
     uint32_t byte_align;
     uint32_t explicit_align;
+    uint32_t value_nesting_depth;
     bool is_packed;
     bool has_padding;
     bool layout_computed;
@@ -61,9 +62,27 @@ typedef struct ScStructInfo {
     ScSymId drop_ptr_fn;
 } ScStructInfo;
 
+/* A field designator sets the position for the next positional initializer. */
+static inline size_t sc_init_field(const ScStructInfo *record, ScSymId name, size_t *next) {
+    size_t field = *next;
+    if (name != SC_SYM_NONE) {
+        for (field = 0; field < record->field_count; ++field) {
+            if (record->fields[field].name == name) break;
+        }
+    } else {
+        while (field < record->field_count && record->fields[field].is_bitfield &&
+               record->fields[field].name == SC_SYM_NONE) {
+            ++field;
+        }
+    }
+    if (field < record->field_count) *next = field + 1;
+    return field;
+}
+
 struct ScType {
     ScTypeKind kind;
     bool is_const;
+    uint32_t nesting_depth;
 
     union {
         ScPrimKind prim;

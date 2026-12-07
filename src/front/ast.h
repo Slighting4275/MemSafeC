@@ -124,10 +124,17 @@ typedef struct ScInitItem {
     ScSpan span;
 } ScInitItem;
 
+/* Write and address-taken facts for a single automatic object. */
+typedef struct ScVrpBinding {
+    uint8_t writes; /* Saturates at two. */
+    bool address_taken;
+} ScVrpBinding;
+
 struct ScExpr {
     ScExprKind kind;
     ScSpan span;
     ScType *ty; /* Populated by typeck */
+    ScVrpBinding *vrp_binding; /* Only on identifier expressions. */
 
     union {
         struct {
@@ -198,6 +205,7 @@ struct ScExpr {
         struct {
             ScSymId arena_name;
             ScAstType *alloc_type;
+            const ScStmt *region;
         } arena_alloc;
     };
 };
@@ -246,6 +254,7 @@ struct ScStmt {
             ScAstType *type;
             ScType *resolved_type;
             ScExpr *init;
+            ScVrpBinding *vrp_binding;
             bool is_const;
             bool is_static;
         } var;
@@ -272,6 +281,8 @@ struct ScStmt {
         } ret;
         struct {
             ScSymId label;
+            const ScStmt *target_arena; /* Innermost arena still active at the destination. */
+            uint32_t target_depth;
         } goto_s;
         struct {
             ScSymId label;
@@ -288,6 +299,7 @@ struct ScStmt {
         struct {
             ScSymId name;
             ScStmt *body;
+            const ScStmt *parent_arena;
         } arena_s;
         struct {
             ScExpr *cond;
@@ -345,6 +357,7 @@ typedef struct ScDecl {
             bool is_extern;
             bool is_static;
             bool is_variadic;
+            bool has_goto;
             ScSymId requires_lock; /* [[sc::requires_lock(mtx)]] */
             ScSymId ffi_contract;  /* [[sc::ffi_contract("...")]] review status (M5c) */
         } func;

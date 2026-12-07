@@ -3,68 +3,65 @@
 #include <string.h>
 
 /*
- * Interval & Symbolic Value Range Propagation (VRP) Bounds-Check Eliminator
- *
- * Proves 0 <= idx < len statically for:
- *   1. Constant array indices: `arr[k]` where `0 <= k < N` -> elides check;
- *      `k >= N` -> compile-time error SC0601!
- *   2. Symbolic loop/branch upper bounds:
- *      - `for (size_t i = 0; i < s.len; ++i)` -> `i` bounded by `s.len`
- *      - `for (size_t i = 0; i < N; ++i)`     -> `i` bounded by constant `N`
- *      - `if (i < s.len)` / `if (i < N)`      -> `i` bounded in `then` branch
- *   Marks proven safe `SC_EXPR_INDEX` nodes with `bounds_elided = true` so
- *   codegen emits zero-overhead direct indexing with no runtime trap.
+ * Elide bounds checks for constant array indices and canonical size_t loops.
+ * A loop proof uses declaration identity. The only write to the index must
+ * be the loop step, and the slice must be unmodified. Taking either address
+ * anywhere in the function blocks the proof.
  */
 
 typedef struct ScVrpFact {
-    ScSymId var;
-    bool is_const_upper;
-    uint64_t const_upper; /* var < const_upper */
-    ScSymId slice_var;    /* var < slice_var.len */
+    const ScVrpBinding *index;
+    const ScVrpBinding *slice; /* nullptr for a constant upper bound */
+    uint64_t const_upper;
 } ScVrpFact;
 
 typedef struct ScVrpCtx {
     ScDiagEngine *diag;
+    const ScInterner *intern;
     ScVrpFact facts[64];
     size_t fact_count;
+    bool allow_loop_facts;
 } ScVrpCtx;
 
-static void sc_vrp_push(ScVrpCtx *v, ScVrpFact f) {
-    if (v->fact_count < 64) {
-        v->facts[v->fact_count++] = f;
-    }
-}
+static bool sc_vrp_loop_bound(const ScVrpCtx *v, const ScStmt *loop, ScVrpFact *out) {
+    const ScStmt *init = loop->for_s.init;
+    const ScExpr *cond = loop->for_s.cond;
+    const ScExpr *step = loop->for_s.step;
+    if (init == nullptr || init->kind != SC_STMT_VAR || cond == nullptr || step == nullptr) return false;
 
-/* Match `var < N` or `var < slice.len` */
-static bool sc_vrp_match_lt_bound(const ScExpr *cond, ScVrpFact *out) {
-    if (cond == nullptr || cond->kind != SC_EXPR_BINARY || cond->binary.op != SC_TOK_LT) {
+    const ScType *ty = init->var.resolved_type;
+    const ScExpr *zero = init->var.init;
+    const ScVrpBinding *index = init->var.vrp_binding;
+    if (index == nullptr || index->address_taken || index->writes != 1 ||
+        ty == nullptr || ty->kind != SC_TY_PRIM || ty->prim != SC_PRIM_USIZE ||
+        zero == nullptr || zero->kind != SC_EXPR_INT || zero->int_lit.val != 0) {
         return false;
     }
-    const ScExpr *lhs = cond->binary.lhs;
-    const ScExpr *rhs = cond->binary.rhs;
-    if (lhs->kind != SC_EXPR_IDENT) {
+
+    if (step->kind != SC_EXPR_UNARY || step->unary.op != SC_TOK_PLUSPLUS ||
+        step->unary.operand->vrp_binding != index ||
+        cond->kind != SC_EXPR_BINARY || cond->binary.op != SC_TOK_LT ||
+        cond->binary.lhs->vrp_binding != index) {
         return false;
     }
-    if (rhs->kind == SC_EXPR_INT) {
-        *out = (ScVrpFact){
-            .var = lhs->ident,
-            .is_const_upper = true,
-            .const_upper = rhs->int_lit.val,
-        };
+
+    const ScExpr *bound = cond->binary.rhs;
+    if (bound->kind == SC_EXPR_INT) {
+        *out = (ScVrpFact){ .index = index, .const_upper = bound->int_lit.val };
         return true;
     }
-    if (rhs->kind == SC_EXPR_MEMBER && !rhs->member.is_arrow &&
-        rhs->member.base->kind == SC_EXPR_IDENT &&
-        rhs->member.base->ty != nullptr &&
-        rhs->member.base->ty->kind == SC_TY_SLICE) {
-        *out = (ScVrpFact){
-            .var = lhs->ident,
-            .is_const_upper = false,
-            .slice_var = rhs->member.base->ident,
-        };
-        return true;
+    if (bound->kind != SC_EXPR_MEMBER || bound->member.is_arrow ||
+        strcmp(sc_intern_str(v->intern, bound->member.field), "len") != 0) {
+        return false;
     }
-    return false;
+    const ScExpr *base = bound->member.base;
+    const ScVrpBinding *slice = base->vrp_binding;
+    if (base->ty == nullptr || base->ty->kind != SC_TY_SLICE ||
+        slice == nullptr || slice->address_taken || slice->writes != 0) {
+        return false;
+    }
+    *out = (ScVrpFact){ .index = index, .slice = slice };
+    return true;
 }
 
 static bool sc_vrp_proven_in_bounds(const ScVrpCtx *v, const ScExpr *base, const ScExpr *idx) {
@@ -75,17 +72,16 @@ static bool sc_vrp_proven_in_bounds(const ScVrpCtx *v, const ScExpr *base, const
     if (base->ty->kind == SC_TY_ARRAY && idx->kind == SC_EXPR_INT) {
         return idx->int_lit.val < base->ty->array.len;
     }
-    /* Case 2: Symbolic upper-bound fact on variable `idx` */
-    if (idx->kind == SC_EXPR_IDENT) {
+    if (v->allow_loop_facts && idx->vrp_binding != nullptr) {
         for (size_t i = v->fact_count; i > 0; --i) {
-            const ScVrpFact *f = &v->facts[i - 1];
-            if (f->var != idx->ident) continue;
-            if (f->is_const_upper && base->ty->kind == SC_TY_ARRAY &&
-                f->const_upper <= base->ty->array.len) {
+            const ScVrpFact *fact = &v->facts[i - 1];
+            if (fact->index != idx->vrp_binding) continue;
+            if (fact->slice == nullptr && base->ty->kind == SC_TY_ARRAY &&
+                fact->const_upper <= base->ty->array.len) {
                 return true;
             }
-            if (!f->is_const_upper && base->ty->kind == SC_TY_SLICE &&
-                base->kind == SC_EXPR_IDENT && base->ident == f->slice_var) {
+            if (fact->slice != nullptr && base->ty->kind == SC_TY_SLICE &&
+                base->vrp_binding == fact->slice) {
                 return true;
             }
         }
@@ -169,41 +165,28 @@ static void sc_vrp_stmt(ScVrpCtx *v, ScStmt *s) {
         case SC_STMT_EXPR:
             sc_vrp_expr(v, s->expr.expr);
             break;
-        case SC_STMT_IF: {
+        case SC_STMT_IF:
             sc_vrp_expr(v, s->if_s.cond);
-            size_t saved = v->fact_count;
-            ScVrpFact f = {};
-            if (sc_vrp_match_lt_bound(s->if_s.cond, &f)) {
-                sc_vrp_push(v, f);
-            }
             sc_vrp_stmt(v, s->if_s.then_br);
-            v->fact_count = saved;
             sc_vrp_stmt(v, s->if_s.else_br);
             break;
-        }
         case SC_STMT_DO_WHILE:
             sc_vrp_stmt(v, s->while_s.body);
             sc_vrp_expr(v, s->while_s.cond);
             break;
-        case SC_STMT_WHILE: {
+        case SC_STMT_WHILE:
             sc_vrp_expr(v, s->while_s.cond);
-            size_t saved = v->fact_count;
-            ScVrpFact f = {};
-            if (sc_vrp_match_lt_bound(s->while_s.cond, &f)) {
-                sc_vrp_push(v, f);
-            }
             sc_vrp_stmt(v, s->while_s.body);
-            v->fact_count = saved;
             break;
-        }
         case SC_STMT_FOR: {
             sc_vrp_stmt(v, s->for_s.init);
             sc_vrp_expr(v, s->for_s.cond);
             sc_vrp_expr(v, s->for_s.step);
             size_t saved = v->fact_count;
             ScVrpFact f = {};
-            if (sc_vrp_match_lt_bound(s->for_s.cond, &f)) {
-                sc_vrp_push(v, f);
+            if (v->allow_loop_facts && saved < sizeof v->facts / sizeof v->facts[0] &&
+                sc_vrp_loop_bound(v, s, &f)) {
+                v->facts[v->fact_count++] = f;
             }
             sc_vrp_stmt(v, s->for_s.body);
             v->fact_count = saved;
@@ -215,9 +198,13 @@ static void sc_vrp_stmt(ScVrpCtx *v, ScStmt *s) {
         case SC_STMT_LABEL:
             sc_vrp_stmt(v, s->label_s.stmt);
             break;
-        case SC_STMT_DEFER:
+        case SC_STMT_DEFER: {
+            bool saved = v->allow_loop_facts;
+            v->allow_loop_facts = false;
             sc_vrp_stmt(v, s->defer_s.body);
+            v->allow_loop_facts = saved;
             break;
+        }
         case SC_STMT_ARENA:
             sc_vrp_stmt(v, s->arena_s.body);
             break;
@@ -234,12 +221,14 @@ static void sc_vrp_stmt(ScVrpCtx *v, ScStmt *s) {
     }
 }
 
-bool sc_run_vrp(ScDiagEngine *diag, ScTranslationUnit *tu) {
-    ScVrpCtx v = { .diag = diag };
+bool sc_run_vrp(ScDiagEngine *diag, const ScInterner *intern, ScTranslationUnit *tu) {
+    ScVrpCtx v = { .diag = diag, .intern = intern };
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
             v.fact_count = 0;
+            /* An unstructured edge can enter a loop without its condition. */
+            v.allow_loop_facts = !d->func.has_goto;
             sc_vrp_stmt(&v, d->func.body);
         }
     }

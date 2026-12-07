@@ -1,7 +1,7 @@
 /*
  * MemSafeC Performance Benchmark Harness — Pure ISO C23 (built with Fil-C)
  *
- * Compares execution time on a 200M-iteration numerical array/slice kernel:
+ * Compares execution time on the same 51.2M-operation numerical array/slice kernel:
  *   1. Plain unannotated C (cc -O3)
  *   2. MemSafeC Backend A (safec23 emit-c -> cc -O3 -fwrapv, VRP elided + restrict)
  *   3. MemSafeC Fil-C Hardened (safec23 verify-filc)
@@ -84,7 +84,7 @@ int main(void) {
         "    int buf[256] = {};\n"
         "    for (size_t i = 0; i < 256; ++i) buf[i] = (int)(i & 7);\n"
         "    int64_t r = kernel(buf, 256);\n"
-        "    return (int)(r & 0x7F);\n"
+        "    return (int)((r / 1000000) & 0x7F);\n"
         "}\n");
 
     write_file(safec_sc,
@@ -104,23 +104,7 @@ int main(void) {
         "    for (size_t i = 0; i < 256; ++i) buf[i] = (int)(i & 7);\n"
         "    const int[_Slice] s = buf[0..256];\n"
         "    int64_t r = kernel(s);\n"
-        "    return (int)(r & 0x7F);\n"
-        "}\n");
-
-    /* Native backend version (fixed array, 10M iterations for fast direct-encoder timing) */
-    const char *native_sc = "build/bench/safec_native.sc";
-    write_file(native_sc,
-        "#include <stddef.h>\n"
-        "#include <stdint.h>\n"
-        "int main(void) {\n"
-        "    int buf[16] = { 1,2,3,4,5,6,7,8,1,2,3,4,5,6,7,8 };\n"
-        "    int64_t acc = 0;\n"
-        "    for (size_t rep = 0; rep < 100000; ++rep) {\n"
-        "        for (size_t i = 0; i < 16; ++i) {\n"
-        "            acc += buf[i] * 3 + 1;\n"
-        "        }\n"
-        "    }\n"
-        "    return (int)(acc & 0x7F);\n"
+        "    return (int)((r / 1000000) & 0x7F);\n"
         "}\n");
 
     /* 1. Build Plain C (-O3) */
@@ -139,24 +123,29 @@ int main(void) {
     if (run_sync(b3) != 0) { fputs("FAIL: safec23 verify-filc\n", stderr); return 1; }
 
     /* 4. Build MemSafeC Backend B (native x86-64 encoder) */
-    const char *b4[] = { "./build/safec23", "build", "--backend=native", "-o", bin_native, native_sc, nullptr };
+    const char *b4[] = { "./build/safec23", "build", "--backend=native", "-o", bin_native, safec_sc, nullptr };
     if (run_sync(b4) != 0) { fputs("FAIL: safec23 native build\n", stderr); return 1; }
 
-    /* Measure */
-    int expected_rc = run_sync((const char *const[]){ bin_plain, nullptr });
+    /* Each pass sums 2944, so the common checksum exits with 76. */
+    const int expected_rc = 76;
+    (void)bench_binary(bin_plain, expected_rc);
+    (void)bench_binary(bin_safec, expected_rc);
+    (void)bench_binary(bin_filc, expected_rc);
+    (void)bench_binary(bin_native, expected_rc);
+
     double ms_plain  = bench_binary(bin_plain, expected_rc);
     double ms_safec  = bench_binary(bin_safec, expected_rc);
     double ms_filc   = bench_binary(bin_filc, expected_rc);
-    int nat_rc = run_sync((const char *const[]){ bin_native, nullptr });
-    double ms_native = bench_binary(bin_native, nat_rc);
-
-    puts("=== MemSafeC Performance Benchmark (51.2M slice ops) ===");
-    printf("  Plain C (-O3):                 %8.2f ms  (1.00x baseline)\n", ms_plain);
-    printf("  MemSafeC Backend A (-O3, VRP): %8.2f ms  (%.2fx vs plain C)\n",
-           ms_safec, ms_plain > 0.01 ? ms_safec / ms_plain : 1.0);
-    printf("  MemSafeC Fil-C (verify-filc):  %8.2f ms  (%.2fx vs plain C)\n",
-           ms_filc, ms_plain > 0.01 ? ms_filc / ms_plain : 1.0);
-    printf("  MemSafeC Native Backend (1.6M):%8.2f ms  (exit=%d, from-scratch x86-64)\n",
-           ms_native, nat_rc);
+    double ms_native = bench_binary(bin_native, expected_rc);
+    static constexpr double NS_PER_MS_PER_OP = 1e6 / (200000 * 256);
+    puts("=== MemSafeC Performance Benchmark (51.2M slice ops per build) ===");
+    printf("  Plain C (-O3):                 %8.2f ms  %7.4f ns/op  (1.00x baseline)\n",
+           ms_plain, ms_plain * NS_PER_MS_PER_OP);
+    printf("  MemSafeC Backend A (-O3, VRP): %8.2f ms  %7.4f ns/op  (%.2fx vs plain C)\n",
+           ms_safec, ms_safec * NS_PER_MS_PER_OP, ms_safec / ms_plain);
+    printf("  MemSafeC Fil-C (verify-filc):  %8.2f ms  %7.4f ns/op  (%.2fx vs plain C)\n",
+           ms_filc, ms_filc * NS_PER_MS_PER_OP, ms_filc / ms_plain);
+    printf("  MemSafeC native x86-64:       %8.2f ms  %7.4f ns/op  (%.2fx vs plain C)\n",
+           ms_native, ms_native * NS_PER_MS_PER_OP, ms_native / ms_plain);
     return 0;
 }

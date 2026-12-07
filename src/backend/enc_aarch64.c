@@ -61,6 +61,7 @@ static void a64_mov_reg(ScCodeObj *o, uint32_t rd, uint32_t rs) {
 }
 
 static void a64_load_vreg(ScCodeObj *o, const ScLirFunc *fn, uint32_t rd, uint32_t vreg) {
+    if (vreg >= fn->vreg_count) { o->bad_vreg = true; return; }
     if (fn->ra.vreg_to_reg != nullptr && fn->ra.vreg_to_reg[vreg] >= 0) {
         a64_mov_reg(o, rd, (uint32_t)(19 + fn->ra.vreg_to_reg[vreg]));
     } else {
@@ -69,6 +70,7 @@ static void a64_load_vreg(ScCodeObj *o, const ScLirFunc *fn, uint32_t rd, uint32
 }
 
 static void a64_store_vreg(ScCodeObj *o, const ScLirFunc *fn, uint32_t vreg, uint32_t rs) {
+    if (vreg >= fn->vreg_count) { o->bad_vreg = true; return; }
     if (fn->ra.vreg_to_reg != nullptr && fn->ra.vreg_to_reg[vreg] >= 0) {
         a64_mov_reg(o, (uint32_t)(19 + fn->ra.vreg_to_reg[vreg]), rs);
     } else {
@@ -838,5 +840,5 @@ bool sc_encode_aarch64(const ScInterner *intern,
 
     /* BL and ADR function relocations are patched by sc_codeobj_resolve_calls()
      * after any --link-obj objects are merged (M5a). */
-    return true;
+    return !out_obj->bad_vreg; /* M5d: refuse to emit code with a missing operand */
 }

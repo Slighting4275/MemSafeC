@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 to M4c complete (v0.1.0 to v0.4.0); M5 hardening in progress: M5a and M5b complete (current release v5.1.0).
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M5d complete. Current release v5.3.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -66,7 +66,7 @@
 - **Two-Phase Borrows:** MIR call lowering separates borrow reservation from activation so patterns like `vec_push(&v, vec_len(&v))` work cleanly.
 
 ### Q7 — Lexical Arena Regions (`arena A`) & Interior Mutability
-- `arena A { ... }` allocates objects tied to lexical region `'A`; the entire arena frees in O(1) at `ArenaExit(A)`.
+- `arena A { ... }` allocates objects tied to lexical region `'A`. An exit from the region frees every backing chunk in O(number of chunks), independent of the object count.
 - **Strict AXM Inside Arenas:** `const T *'A` aliases freely; `T *'A` still obeys Aliasing XOR Mutability.
 - Cyclic mutable graphs use arena index/handles or single-threaded `Cell<T>` interior mutability (for `Copy` payloads).
 - **Critical Codegen Soundness Rule:** `Cell` (and any struct transitively containing a `Cell`) is marked **interior-mutable** in the type system. Codegen **must never** emit `restrict` or `noalias` on pointers into an interior-mutable type.
@@ -199,11 +199,11 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
 - **Zero-libc built-ins (compute & formatting):** `sc_strlen`/`sc_print` (v2.9.0); `sc_print_i64`/`sc_print_u64` (v3.1.0); `sc_memcpy`/`sc_memset`/`sc_memcmp` (v3.2.0); `sc_clz64`/`sc_ctz64`/`sc_popcount64`/`sc_bswap64` (v3.5.0); `sc_sqrt`/`sc_fabs` (v3.7.0); `sc_str_eq`/`sc_parse_i64` (v3.8.0); `sc_print_hex64`/`sc_print_f64` (v4.3.0); `sc_rotl64`/`sc_rotr64`/`sc_fnv1a64` (v4.4.0); `sc_min_i64`/`sc_max_i64`/`sc_clamp_i64`/`sc_abs_i64` (v4.7.0).
 - **Note on version numbers:** v1.0.0 was labeled "Production Release" before M4b.2, bitfields, or any audit of the built-ins above. M5 treats the codebase as pre-hardening regardless of the version number.
 
-### 4.3 M5: Hardening, ABI Completion & Drift Audit (CURRENT)
+### 4.3 M5: Hardening, ABI Completion & Drift Audit (COMPLETE)
 
 **Decision:** the direct LLVM IR `.ll` emitter is **Superseded / Dropped** (see Q4). M5 contains no third backend.
 
-**Built-in freeze:** no new `sc_*` built-ins or intrinsics may be added until the M5d gate passes.
+The M5d gate passed in v5.3.0, satisfying the condition for lifting the freeze on new `sc_*` built-ins and intrinsics.
 
 - **M5a: Full Struct-by-Value ABI (completes M4b.2).**
   - Remove the 16-byte limit on native by-value struct parameters and return values.
@@ -262,15 +262,30 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
 
     Mutation checks were run by reverting the 32-bit re-wrap and the AArch64 `char` rule. The gate caught both: 28 failures for the first, and the `char` check for the second.
   - **Known limitations (tracked):**
-    - `u64 -> double` conversion in native uses signed `cvtsi2sd`/`scvtf`, so values of 2^63 and above convert wrongly.
+    - Native `u64 -> double` conversion used signed `cvtsi2sd`/`scvtf` in v5.2.0, giving incorrect results at 2^63 and above. v5.3.0 fixes this and adds M5d regression coverage.
     - `_BitInt(N)` arithmetic is outside the `--trap-overflow` and canonical-register rules: C23 `ckd_*` rejects bit-precise types.
     - `(float)` casts keep excess precision until stored (from M5a).
-    - Extent proofs are deliberately simple (constant lengths only); VRP-proven lengths are M5d work.
-- **M5d: Real-World Stress Gate.**
-  - M5a, M5b and M5c pass 100% when built and tested under `filcc`.
-  - `make fuzz` runs clean with zero Fil-C panics.
-  - A multi-file real-world Safe C23 benchmark and test suite compiles and produces identical results on native Linux x86-64, `qemu-aarch64`, `wine` (PE32+), Mach-O `LC_CODE_SIGNATURE` verification, and `--verify-filc`.
-  - Only after this gate passes may the built-in freeze be lifted.
+    - Safe pointer/length built-ins require a compile-time constant length and a proven byte extent.
+- **M5d Real-World Stress Gate (DONE in v5.3.0).**
+  - `make test` passes all suites from M0 through M5d. `make fuzz` passed 2,020 inputs under Fil-C with zero crashes or panics.
+  - The multi-file suite matches its expected output on native Linux x86-64, Linux AArch64 under QEMU, Windows x86-64 under Wine (PE32+), Backend A, and `--verify-filc`, all with real C FFI. The Mach-O builds for `aarch64-macos` and `x86_64-macos` use a Safe C23 FFI stub and pass SHA-256 verification of every `LC_CODE_SIGNATURE` page hash.
+  - The conservative slice-index value range propagation (VRP) guard tracks declaration identity. It invalidates bounds-check elision for a write to the index beyond the canonical loop increment, a write to the slice binding, or a mutable borrow of either. Taking either address also disables elision. Full control-flow graph (CFG) interval VRP is deferred to M6.
+  - `--recursion-limit=N` sets the compiler recursion depth budget from 1 to 256 (default 128). `SC0011` reports exhaustion of the depth or stack budget.
+  - C23 semantic fixes reject excess array and scalar initializers (`SC0234`), convert `bool` returns to `int` where declared, allow writes to modifiable compound literals, and check typed compound literals against the function's declared return type (`SC0232` on mismatch).
+
+`make bench` measured 51.2M slice operations with the conservative guard active.
+
+| Configuration | Time | ns/op | Relative to Plain C |
+|---|---:|---:|---:|
+| Plain C (`-O3`) | 5.06 ms | 0.0988 | 1.00x |
+| MemSafeC Backend A (`-O3`, VRP) | 4.79 ms | 0.0935 | 0.95x |
+| MemSafeC `verify-filc` | 46.49 ms | 0.9080 | 9.19x |
+| MemSafeC native x86-64 | 217.05 ms | 4.2393 | 42.89x |
+
+### M6 backlog — Full CFG interval VRP
+
+- Track lower and upper bounds over the control-flow graph, with binding identity and invalidation on reassignment, aliasing writes, and joins. Prove nonnegativity and the byte extent after integer conversion before accepting dynamic lengths for pointer/length built-ins. Safe calls require a constant length until this proof is implemented.
+- Safe-mode type checking continues to reject signed index expressions (`SC0602`). The v5.3.0 guard limits symbolic bounds-check elision to canonical `size_t` loops with a constant bound or an unchanged slice length.
 
 ---
 

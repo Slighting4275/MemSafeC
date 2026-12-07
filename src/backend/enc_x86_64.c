@@ -140,6 +140,7 @@ static void x64_store_slot(ScCodeObj *o, int32_t disp, uint8_t reg) {
 
 /* Load vreg (from allocated callee-saved register OR stack slot) into `dst_reg` */
 static void x64_load_vreg(ScCodeObj *o, const ScLirFunc *fn, uint8_t dst_reg, uint32_t vreg) {
+    if (vreg >= fn->vreg_count) { o->bad_vreg = true; return; }
     if (fn->ra.vreg_to_reg != nullptr && fn->ra.vreg_to_reg[vreg] >= 0) {
         x64_mov_rr(o, dst_reg, X64_CALLEE_REGS[fn->ra.vreg_to_reg[vreg]]);
     } else {
@@ -149,6 +150,7 @@ static void x64_load_vreg(ScCodeObj *o, const ScLirFunc *fn, uint8_t dst_reg, ui
 
 /* Store `src_reg` into vreg (either allocated callee-saved register OR stack slot) */
 static void x64_store_vreg(ScCodeObj *o, const ScLirFunc *fn, uint32_t vreg, uint8_t src_reg) {
+    if (vreg >= fn->vreg_count) { o->bad_vreg = true; return; }
     if (fn->ra.vreg_to_reg != nullptr && fn->ra.vreg_to_reg[vreg] >= 0) {
         x64_mov_rr(o, X64_CALLEE_REGS[fn->ra.vreg_to_reg[vreg]], src_reg);
     } else {
@@ -244,6 +246,80 @@ static void x64_cvtss2sd_xmm0(ScCodeObj *o) {
 
 static void x64_cvtsd2ss_xmm0(ScCodeObj *o) {
     sc_codeobj_emit_u8(o, 0xF2); sc_codeobj_emit_u8(o, 0x0F); sc_codeobj_emit_u8(o, 0x5A); sc_codeobj_emit_u8(o, 0xC0);
+}
+
+/* ---- M5d: Win64 lowering of the OS-service ops --------------------------
+ * Before v5.3.0 a PE32+ image issued raw Linux `syscall`s for these, which
+ * Windows (and wine) treat as NT system calls: sc_print wrote nothing and an
+ * arena's mapping came back as an NTSTATUS. They now call kernel32 through
+ * the IAT. Live values sit in callee-saved registers or rbp-relative slots,
+ * and the frame keeps rsp 16-byte aligned with 32 bytes of shadow space. */
+static void x64_emit_bytes(ScCodeObj *o, const uint8_t *b, size_t n) {
+    for (size_t i = 0; i < n; ++i) sc_codeobj_emit_u8(o, b[i]);
+}
+
+static void x64_call_win_import(ScCodeObj *o, ScWinImport imp) {
+    sc_codeobj_emit_u8(o, 0xFF); sc_codeobj_emit_u8(o, 0x15); /* call qword ptr [rip + disp32] */
+    sc_codeobj_add_reloc_addend(o, SC_RELOC_X64_WIN64_IMPORT_RIP32, (uint32_t)o->code_len, SC_SYM_NONE, imp);
+    sc_codeobj_emit_u32(o, 0);
+}
+
+/* dst = bytes written: WriteFile(GetStdHandle(fd == 2 ? -12 : -11), buf, len, &n, NULL) */
+static void x64_win_write(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    static const uint8_t SUB48[] = { 0x48, 0x83, 0xEC, 0x30 };          /* sub rsp, 48 */
+    static const uint8_t ADD48[] = { 0x48, 0x83, 0xC4, 0x30 };          /* add rsp, 48 */
+    static const uint8_t RCX_RAX[] = { 0x48, 0x89, 0xC1 };              /* mov rcx, rax */
+    static const uint8_t LEA_R9[] = { 0x4C, 0x8D, 0x4C, 0x24, 0x28 };   /* lea r9, [rsp+40] */
+    static const uint8_t ARG5_0[] = { 0x48, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0 }; /* mov qword [rsp+32], 0 */
+    static const uint8_t ZERO_N[] = { 0x48, 0xC7, 0x44, 0x24, 0x28, 0, 0, 0, 0 }; /* mov qword [rsp+40], 0 */
+    static const uint8_t EAX_N[] = { 0x8B, 0x44, 0x24, 0x28 };          /* mov eax, [rsp+40] */
+    int32_t std_handle = ins->imm == 2 ? -12 : -11;
+    x64_emit_bytes(o, SUB48, sizeof SUB48);
+    x64_emit_bytes(o, ZERO_N, sizeof ZERO_N);
+    sc_codeobj_emit_u8(o, 0xB9); sc_codeobj_emit_u32(o, (uint32_t)std_handle); /* mov ecx, STD_*_HANDLE */
+    x64_call_win_import(o, SC_WIN_GETSTDHANDLE);
+    x64_emit_bytes(o, RCX_RAX, sizeof RCX_RAX);
+    x64_load_vreg(o, fn, X64_RDX, ins->a);
+    x64_load_vreg(o, fn, X64_R8, ins->b);
+    x64_emit_bytes(o, LEA_R9, sizeof LEA_R9);
+    x64_emit_bytes(o, ARG5_0, sizeof ARG5_0);
+    x64_call_win_import(o, SC_WIN_WRITEFILE);
+    x64_emit_bytes(o, EAX_N, sizeof EAX_N);
+    x64_emit_bytes(o, ADD48, sizeof ADD48);
+    x64_store_vreg(o, fn, ins->dst, X64_RAX);
+}
+
+/* dst = VirtualAlloc(NULL, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE): zeroed, 0 on failure */
+static void x64_win_mmap(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    x64_load_vreg(o, fn, X64_RDX, ins->a);
+    sc_codeobj_emit_u8(o, 0x31); sc_codeobj_emit_u8(o, 0xC9);                         /* xor ecx, ecx */
+    sc_codeobj_emit_u8(o, 0x41); sc_codeobj_emit_u8(o, 0xB8); sc_codeobj_emit_u32(o, 0x3000); /* mov r8d */
+    sc_codeobj_emit_u8(o, 0x41); sc_codeobj_emit_u8(o, 0xB9); sc_codeobj_emit_u32(o, 0x04);   /* mov r9d */
+    x64_call_win_import(o, SC_WIN_VIRTUALALLOC);
+    x64_store_vreg(o, fn, ins->dst, X64_RAX);
+}
+
+/* Normalize the Win32 BOOL to the sc_free_pages convention: 0 or -1. */
+static void x64_win_munmap(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    x64_load_vreg(o, fn, X64_RCX, ins->a);
+    sc_codeobj_emit_u8(o, 0x31); sc_codeobj_emit_u8(o, 0xD2);                         /* xor edx, edx */
+    sc_codeobj_emit_u8(o, 0x41); sc_codeobj_emit_u8(o, 0xB8); sc_codeobj_emit_u32(o, 0x8000); /* mov r8d */
+    x64_call_win_import(o, SC_WIN_VIRTUALFREE);
+    static const uint8_t NORMALIZE[] = {
+        0x85, 0xC0,       /* test eax, eax */
+        0x0F, 0x94, 0xC0, /* sete al */
+        0x0F, 0xB6, 0xC0, /* movzx eax, al */
+        0x48, 0xF7, 0xD8, /* neg rax */
+    };
+    x64_emit_bytes(o, NORMALIZE, sizeof NORMALIZE);
+    x64_store_vreg(o, fn, ins->dst, X64_RAX);
+}
+
+/* ExitProcess(code) */
+static void x64_win_exit(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    x64_load_vreg(o, fn, X64_RCX, ins->a);
+    x64_call_win_import(o, SC_WIN_EXITPROCESS);
+    sc_codeobj_emit_u8(o, 0x0F); sc_codeobj_emit_u8(o, 0x0B); /* ud2 */
 }
 
 /* Full C-ABI call sequence for LIR_CALL / LIR_CALL_INDIRECT. */
@@ -403,19 +479,26 @@ bool sc_encode_x86_64(const ScInterner *intern,
         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
     } else if (target->os == SC_OS_WINDOWS) {
-        /* mainCRTStartup: sub rsp, 40; call main; mov ecx, eax; call [rip+ExitProcess]; ud2 */
+        /* mainCRTStartup: sub rsp, 40; _configure_narrow_argv(1);
+         * ecx = *__p___argc(); rdx = *__p___argv(); call main;
+         * mov ecx, eax; call [rip+ExitProcess]; ud2.
+         * M5d: before v5.3.0 main received whatever rcx/rdx held. */
         uint32_t start_off = (uint32_t)out_obj->code_len;
         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83);
         sc_codeobj_emit_u8(out_obj, 0xEC); sc_codeobj_emit_u8(out_obj, 40);
+        sc_codeobj_emit_u8(out_obj, 0xB9); sc_codeobj_emit_u32(out_obj, 1);     /* mov ecx, 1 (unexpanded) */
+        x64_call_win_import(out_obj, SC_WIN_UCRT_CONFIGURE_NARROW_ARGV);
+        x64_call_win_import(out_obj, SC_WIN_UCRT_P_ARGC);
+        static const uint8_t SAVE_ARGC[] = { 0x8B, 0x00, 0x89, 0x44, 0x24, 0x20 }; /* mov eax,[rax]; mov [rsp+32],eax */
+        x64_emit_bytes(out_obj, SAVE_ARGC, sizeof SAVE_ARGC);
+        x64_call_win_import(out_obj, SC_WIN_UCRT_P_ARGV);
+        static const uint8_t LOAD_ARGS[] = { 0x48, 0x8B, 0x10, 0x8B, 0x4C, 0x24, 0x20 }; /* mov rdx,[rax]; mov ecx,[rsp+32] */
+        x64_emit_bytes(out_obj, LOAD_ARGS, sizeof LOAD_ARGS);
         sc_codeobj_emit_u8(out_obj, 0xE8);
         sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, main_sym);
         sc_codeobj_emit_u32(out_obj, 0);
         sc_codeobj_emit_u8(out_obj, 0x89); sc_codeobj_emit_u8(out_obj, 0xC1); /* mov ecx, eax */
-        /* call qword ptr [rip + disp32] (FF 15 disp32) */
-        sc_codeobj_emit_u8(out_obj, 0xFF); sc_codeobj_emit_u8(out_obj, 0x15);
-        sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_WIN64_EXITPROCESS_RIP32,
-                             (uint32_t)out_obj->code_len, SC_SYM_NONE);
-        sc_codeobj_emit_u32(out_obj, 0);
+        x64_call_win_import(out_obj, SC_WIN_EXITPROCESS);
         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
         sc_codeobj_add_func(out_obj, SC_SYM_NONE, start_off, (uint32_t)out_obj->code_len, 40);
     }
@@ -768,6 +851,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         break;
                     }
                     case LIR_SYSCALL_WRITE: {
+                        if (is_win) { x64_win_write(out_obj, fn, ins); break; }
                         /* Linux x86-64 SYS_write(fd=imm, buf, len) */
                         uint32_t fd = ins->imm > 0 ? (uint32_t)ins->imm : 1U;
                         x64_load_vreg(out_obj, fn, X64_RSI, ins->a);
@@ -789,6 +873,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         break;
                     }
                     case LIR_SYSCALL_MMAP: {
+                        if (is_win) { x64_win_mmap(out_obj, fn, ins); break; }
                         /* Linux x86-64 SYS_mmap(0, len, PROT_RW=3, MAP_PRIV|ANON=0x22, -1, 0) */
                         x64_load_vreg(out_obj, fn, X64_RSI, ins->a);
                         sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xFF); /* xor edi, edi */
@@ -802,6 +887,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         break;
                     }
                     case LIR_SYSCALL_MUNMAP: {
+                        if (is_win) { x64_win_munmap(out_obj, fn, ins); break; }
                         /* Linux x86-64 SYS_munmap(ptr, len) */
                         x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
@@ -811,6 +897,7 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         break;
                     }
                     case LIR_SYSCALL_EXIT: {
+                        if (is_win) { x64_win_exit(out_obj, fn, ins); break; }
                         /* Linux x86-64 SYS_exit_group(code) */
                         x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
                         sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 231); /* mov eax, 231 */
@@ -1093,5 +1180,5 @@ bool sc_encode_x86_64(const ScInterner *intern,
 
     /* Call and function-address relocations are patched by sc_codeobj_resolve_calls()
      * after any --link-obj objects are merged (M5a). */
-    return true;
+    return !out_obj->bad_vreg; /* M5d: refuse to emit code with a missing operand */
 }

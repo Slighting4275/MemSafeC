@@ -51,7 +51,7 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     uint32_t text_rva = 0x1000U;
     uint32_t text_file_off = has_data ? 0x400U : 0x200U;
 
-    static constexpr uint32_t OFF_RODATA = 0x200U;
+    static constexpr uint32_t OFF_RODATA = 0x300U;
     uint32_t rdata_rva = text_rva + pe_align(text_vsz, SECT_ALIGN);
     uint32_t rdata_file_off = text_file_off + text_raw_sz;
     uint32_t rdata_vsz = OFF_RODATA + (uint32_t)obj->rodata_len;
@@ -94,24 +94,33 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
 
     /* Layout inside .rdata (offsets relative to rdata_rva):
      *   0x000: Import Directory Table (3 * 20 = 60 bytes: kernel32, ucrtbase, null)
-     *   0x040: kernel32 ILT (2 * 8 = 16 bytes: ExitProcess, 0)
-     *   0x050: ucrtbase ILT (4 * 8 = 32 bytes: puts, malloc, free, 0)
-     *   0x080: IAT (kernel32 IAT @ +0x80 [ExitProcess], ucrtbase IAT @ +0x90 [puts, malloc, free])
-     *   0x0C0: DLL name strings & Hint/Name entries
-     *   0x180: .xdata UNWIND_INFO (8 bytes)
+     *   0x040: kernel32 ILT (6 * 8 = 48 bytes, ScWinImport order, null-terminated)
+     *   0x070: ucrtbase ILT (7 * 8 = 56 bytes, SC_WIN_UCRT_* order, null-terminated)
+     *   0x0A8: kernel32 IAT (48 bytes), 0x0D8: ucrtbase IAT (56 bytes)
+     *   0x110: DLL names; 0x130: Hint/Name entries, 0x20 bytes each
+     *   0x290: .xdata UNWIND_INFO (8 bytes); 0x300: .rodata (OFF_RODATA)
      */
+    static constexpr uint32_t N_K32         = SC_WIN_IMPORT_COUNT;
+    static constexpr uint32_t N_UCRT        = SC_WIN_UCRT_END - SC_WIN_UCRT_BASE;
     static constexpr uint32_t OFF_IDT       = 0x000;
     static constexpr uint32_t OFF_K32_ILT   = 0x040;
-    static constexpr uint32_t OFF_UCRT_ILT  = 0x050;
-    static constexpr uint32_t OFF_K32_IAT   = 0x080;
-    static constexpr uint32_t OFF_UCRT_IAT  = 0x090;
-    static constexpr uint32_t OFF_K32_NAME  = 0x0C0;
-    static constexpr uint32_t OFF_UCRT_NAME = 0x0D0;
-    static constexpr uint32_t OFF_HN_EXIT   = 0x0E0;
-    static constexpr uint32_t OFF_HN_PUTS   = 0x0F4;
-    static constexpr uint32_t OFF_HN_MALLOC = 0x100;
-    static constexpr uint32_t OFF_HN_FREE   = 0x110;
-    static constexpr uint32_t OFF_XDATA     = 0x180;
+    static constexpr uint32_t OFF_UCRT_ILT  = OFF_K32_ILT + 8 * (N_K32 + 1);
+    static constexpr uint32_t OFF_K32_IAT   = OFF_UCRT_ILT + 8 * (N_UCRT + 1);
+    static constexpr uint32_t OFF_UCRT_IAT  = OFF_K32_IAT + 8 * (N_K32 + 1);
+    static constexpr uint32_t OFF_K32_NAME  = OFF_UCRT_IAT + 8 * (N_UCRT + 1);
+    static constexpr uint32_t OFF_UCRT_NAME = OFF_K32_NAME + 0x10;
+    static constexpr uint32_t OFF_HN        = OFF_UCRT_NAME + 0x10;
+    static constexpr uint32_t HN_SLOT       = 0x20;
+    static constexpr uint32_t OFF_XDATA     = 0x290;
+    static_assert(OFF_K32_NAME == 0x110, "import table layout drifted");
+    static_assert(OFF_HN + HN_SLOT * (N_K32 + N_UCRT) <= OFF_XDATA, "hint/name table overlaps .xdata");
+    static_assert(OFF_XDATA + 8 <= OFF_RODATA, ".xdata overlaps .rodata");
+    static const char *const K32_NAMES[N_K32] = {
+        "ExitProcess", "GetStdHandle", "WriteFile", "VirtualAlloc", "VirtualFree",
+    };
+    static const char *const UCRT_NAMES[N_UCRT] = {
+        "puts", "malloc", "free", "_configure_narrow_argv", "__p___argc", "__p___argv",
+    };
 
     /* 3. Optional Header PE32+ (240 bytes at coff + 20) */
     uint8_t *opt = coff + 20;
@@ -146,7 +155,7 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     pe_u32(dd + 3 * 8 + 4, pdata_vsz);
     /* [12] IAT */
     pe_u32(dd + 12 * 8 + 0, rdata_rva + OFF_K32_IAT);
-    pe_u32(dd + 12 * 8 + 4, 48);
+    pe_u32(dd + 12 * 8 + 4, OFF_K32_NAME - OFF_K32_IAT); /* both IATs */
 
     /* 4. Section Headers (3 * 40 bytes at opt + 240) */
     uint8_t *sh = opt + 240;
@@ -186,15 +195,21 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
         pe_u32(sh + 36, 0xC0000040U); /* INITIALIZED_DATA | READ | WRITE */
     }
 
-    /* 5. Copy .text and patch ExitProcess IAT RIP-relative call */
+    /* 5. Copy .text and patch RIP-relative relocations */
     if (obj->code_len > 0) {
         memcpy(img + text_file_off, obj->code, obj->code_len);
     }
-    uint32_t exit_iat_rva = rdata_rva + OFF_K32_IAT;
     for (size_t r = 0; r < obj->reloc_count; ++r) {
-        if (obj->relocs[r].kind == SC_RELOC_X64_WIN64_EXITPROCESS_RIP32) {
+        if (obj->relocs[r].kind == SC_RELOC_X64_WIN64_IMPORT_RIP32) {
+            uint32_t a = obj->relocs[r].addend;
+            if (a >= N_K32 && (a < SC_WIN_UCRT_BASE || a >= SC_WIN_UCRT_END)) {
+                free(img);
+                return false;
+            }
+            uint32_t slot_rva = a < N_K32 ? rdata_rva + OFF_K32_IAT + 8U * a
+                                          : rdata_rva + OFF_UCRT_IAT + 8U * (a - SC_WIN_UCRT_BASE);
             uint32_t reloc_rva = text_rva + obj->relocs[r].offset;
-            int32_t disp = (int32_t)exit_iat_rva - (int32_t)(reloc_rva + 4);
+            int32_t disp = (int32_t)slot_rva - (int32_t)(reloc_rva + 4);
             pe_u32(img + text_file_off + obj->relocs[r].offset, (uint32_t)disp);
         } else if (obj->relocs[r].kind == SC_RELOC_X64_RODATA_RIP32) {
             uint32_t target_rva = rdata_rva + OFF_RODATA + obj->relocs[r].addend;
@@ -223,23 +238,23 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     pe_u32(rd + OFF_IDT + 20 + 16, rdata_rva + OFF_UCRT_IAT);
 
     /* ILT & IAT entries */
-    pe_u64(rd + OFF_K32_ILT + 0, rdata_rva + OFF_HN_EXIT);
-    pe_u64(rd + OFF_K32_IAT + 0, rdata_rva + OFF_HN_EXIT);
+    for (uint32_t k = 0; k < SC_WIN_IMPORT_COUNT; ++k) {
+        uint32_t hn = OFF_HN + HN_SLOT * k;
+        pe_u64(rd + OFF_K32_ILT + 8 * k, rdata_rva + hn);
+        pe_u64(rd + OFF_K32_IAT + 8 * k, rdata_rva + hn);
+        strcpy((char *)(rd + hn + 2), K32_NAMES[k]);
+    }
 
-    pe_u64(rd + OFF_UCRT_ILT + 0,  rdata_rva + OFF_HN_PUTS);
-    pe_u64(rd + OFF_UCRT_ILT + 8,  rdata_rva + OFF_HN_MALLOC);
-    pe_u64(rd + OFF_UCRT_ILT + 16, rdata_rva + OFF_HN_FREE);
-    pe_u64(rd + OFF_UCRT_IAT + 0,  rdata_rva + OFF_HN_PUTS);
-    pe_u64(rd + OFF_UCRT_IAT + 8,  rdata_rva + OFF_HN_MALLOC);
-    pe_u64(rd + OFF_UCRT_IAT + 16, rdata_rva + OFF_HN_FREE);
+    for (uint32_t k = 0; k < N_UCRT; ++k) {
+        uint32_t hn = OFF_HN + HN_SLOT * (N_K32 + k);
+        pe_u64(rd + OFF_UCRT_ILT + 8 * k, rdata_rva + hn);
+        pe_u64(rd + OFF_UCRT_IAT + 8 * k, rdata_rva + hn);
+        strcpy((char *)(rd + hn + 2), UCRT_NAMES[k]);
+    }
 
     /* DLL names & Hint/Name entries */
     strcpy((char *)(rd + OFF_K32_NAME), "kernel32.dll");
     strcpy((char *)(rd + OFF_UCRT_NAME), "ucrtbase.dll");
-    strcpy((char *)(rd + OFF_HN_EXIT + 2), "ExitProcess");
-    strcpy((char *)(rd + OFF_HN_PUTS + 2), "puts");
-    strcpy((char *)(rd + OFF_HN_MALLOC + 2), "malloc");
-    strcpy((char *)(rd + OFF_HN_FREE + 2), "free");
 
     /* .xdata UNWIND_INFO: Version=1, Flags=0, PrologSize=4, CountOfCodes=1, UWOP_PUSH_NONVOL RBP(5) */
     rd[OFF_XDATA + 0] = 0x01; /* Version 1 | Flags 0 */

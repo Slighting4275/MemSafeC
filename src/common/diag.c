@@ -1,6 +1,30 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "common/diag.h"
 
+#ifdef __linux__
+#include <pthread.h>
+#endif
 #include <string.h>
+
+#ifdef __linux__
+/* Fil-C debug frames can be tens of KiB. Reserve room for the intervening
+ * helper frames and for rendering the diagnostic on a constrained stack. */
+static uintptr_t sc_recursion_stack_floor(void) {
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) != 0) return 0;
+    void *base = nullptr;
+    size_t size = 0;
+    int rc = pthread_attr_getstack(&attr, &base, &size);
+    pthread_attr_destroy(&attr);
+    if (rc != 0 || base == nullptr) return 0;
+
+    static constexpr size_t reserve = 256 * 1024;
+    return (uintptr_t)base + (size < reserve ? size : reserve);
+}
+#endif
 
 void sc_diag_init(ScDiagEngine *diag, const ScSourceManager *srcmgr, FILE *out) {
     diag->srcmgr = srcmgr;
@@ -8,6 +32,13 @@ void sc_diag_init(ScDiagEngine *diag, const ScSourceManager *srcmgr, FILE *out) 
     diag->error_count = 0;
     diag->warning_count = 0;
     diag->warnings_as_errors = false;
+    diag->recursion_limit = SC_DEFAULT_RECURSION_LIMIT;
+    diag->recursion_depth = 0;
+    diag->recursion_stack_floor = 0;
+#ifdef __linux__
+    diag->recursion_stack_floor = sc_recursion_stack_floor();
+#endif
+    diag->recursion_limit_exceeded = false;
 }
 
 static const char *sc_severity_str(ScDiagSeverity sev) {
@@ -71,6 +102,8 @@ void sc_diag_emit(ScDiagEngine *diag,
                   size_t label_count,
                   const char *note,
                   const char *help) {
+    /* Abandon the current compilation after a recursion failure. */
+    if (diag->recursion_limit_exceeded) return;
     if (severity == SC_DIAG_WARNING && diag->warnings_as_errors) {
         severity = SC_DIAG_ERROR;
     }
@@ -114,4 +147,29 @@ void sc_diag_warning(ScDiagEngine *diag, const char *code, ScSpan span, const ch
 
 bool sc_diag_has_errors(const ScDiagEngine *diag) {
     return diag->error_count > 0;
+}
+
+void sc_diag_recursion_limit(ScDiagEngine *diag, ScSpan span) {
+    char message[80];
+    snprintf(message, sizeof message, "compiler recursion depth limit exceeded (limit %u)",
+             diag->recursion_limit);
+    sc_diag_error(diag, "SC0011", span, message);
+    diag->recursion_limit_exceeded = true;
+}
+
+bool sc_recursion_enter(ScDiagEngine *diag, ScSpan span) {
+    if (diag->recursion_limit_exceeded) return false;
+    if (diag->recursion_depth >= diag->recursion_limit) {
+        sc_diag_recursion_limit(diag, span);
+        return false;
+    }
+#ifdef __linux__
+    if ((uintptr_t)__builtin_frame_address(0) < diag->recursion_stack_floor) {
+        sc_diag_error(diag, "SC0011", span, "compiler recursion exhausted the available stack space");
+        diag->recursion_limit_exceeded = true;
+        return false;
+    }
+#endif
+    ++diag->recursion_depth;
+    return true;
 }

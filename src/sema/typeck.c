@@ -12,12 +12,20 @@ typedef struct ScSymEntry {
     uint32_t scope_depth;
     uint32_t decl_id;  /* M5c: unique per declaration, indexes ScTypeChecker.decl_mutated */
     bool lit_str;      /* M5c: `const char *x = "literal";` local */
+    ScVrpBinding *vrp_binding;
 } ScSymEntry;
 
 typedef struct ScTypedefEntry {
     ScSymId name;
     ScType *type;
 } ScTypedefEntry;
+
+typedef struct ScJumpSite {
+    ScStmt *stmt;
+    const ScStmt *arena;
+    uint32_t scope_depth;
+    struct ScJumpSite *next;
+} ScJumpSite;
 
 typedef struct ScTypeChecker {
     ScSemaContext *ctx;
@@ -33,17 +41,9 @@ typedef struct ScTypeChecker {
 
     ScType *current_ret_type;
     bool in_unsafe;
-    ScSymId active_arenas[32];
-    size_t active_arena_count;
-
-    /* Q9: Structured goto scope validation */
-    ScSymId label_names[64];
-    uint32_t label_depths[64];
-    size_t label_count;
-    ScSymId goto_targets[64];
-    uint32_t goto_depths[64];
-    ScSpan goto_spans[64];
-    size_t goto_count;
+    const ScStmt *current_arena;
+    ScJumpSite *labels;
+    ScJumpSite *gotos;
 
     /* M5c: provenance of NUL-terminated string arguments to sc_* built-ins */
     uint32_t next_decl_id;
@@ -106,9 +106,31 @@ static void sc_push_sym(ScTypeChecker *tc, ScSymId name, ScType *type, bool is_c
     tc->next_decl_id++;
 }
 
+/* Only automatic slices and size_t objects participate in loop proofs. */
+static ScVrpBinding *sc_record_vrp_binding(ScTypeChecker *tc, const ScType *type) {
+    if (type == nullptr ||
+        (type->kind != SC_TY_SLICE && !(type->kind == SC_TY_PRIM && type->prim == SC_PRIM_USIZE))) {
+        return nullptr;
+    }
+    ScVrpBinding *binding = sc_arena_alloc(tc->ctx->arena, ScVrpBinding);
+    tc->syms[tc->sym_count - 1].vrp_binding = binding;
+    return binding;
+}
+
 /* M5c: an identifier place is reassigned or has its address taken. */
-static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place) {
-    if (place == nullptr || place->kind != SC_EXPR_IDENT) return;
+static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address_taken) {
+    if (place == nullptr) return;
+    const ScExpr *object = place;
+    if (place->kind == SC_EXPR_MEMBER && !place->member.is_arrow && place->member.base->ty != nullptr &&
+        place->member.base->ty->kind == SC_TY_SLICE) {
+        object = place->member.base;
+    }
+    ScVrpBinding *binding = object->vrp_binding;
+    if (binding != nullptr) {
+        if (address_taken) binding->address_taken = true;
+        else if (binding->writes < 2) ++binding->writes;
+    }
+    if (place->kind != SC_EXPR_IDENT) return;
     for (size_t i = tc->sym_count; i > 0; --i) {
         if (tc->syms[i - 1].name == place->ident) {
             tc->decl_mutated[tc->syms[i - 1].decl_id] = true;
@@ -204,8 +226,77 @@ static bool sc_is_assign_tok(ScTokKind op) {
     }
 }
 
+/* Count derived type layers even when they came from separate typedefs or
+ * expressions. Record tags are leaves here, so pointers can name themselves. */
+static uint32_t sc_type_nesting(ScType *type, uint32_t remaining) {
+    if (type == nullptr) return 0;
+    if (type->nesting_depth != 0) return type->nesting_depth;
+    if (remaining == 0) return SC_MAX_RECURSION_LIMIT + 1;
+
+    uint32_t child_depth = 0;
+    switch (type->kind) {
+        case SC_TY_PTR:
+            child_depth = sc_type_nesting(type->ptr.inner, remaining - 1);
+            break;
+        case SC_TY_ARRAY:
+            child_depth = sc_type_nesting(type->array.elem, remaining - 1);
+            break;
+        case SC_TY_SLICE:
+            child_depth = sc_type_nesting(type->slice.elem, remaining - 1);
+            break;
+        case SC_TY_FUNC:
+            child_depth = sc_type_nesting(type->func.ret, remaining - 1);
+            for (size_t i = 0; i < type->func.param_count && child_depth < remaining; ++i) {
+                uint32_t depth = sc_type_nesting(type->func.params[i], remaining - 1);
+                if (depth > child_depth) child_depth = depth;
+            }
+            break;
+        default:
+            break;
+    }
+    uint32_t depth = child_depth + 1;
+    if (depth <= remaining) type->nesting_depth = depth;
+    return depth;
+}
+
+/* Layout and bit-cast validation descend through arrays and by-value fields.
+ * A zero depth means the record at the end of the array chain is incomplete. */
+static uint32_t sc_value_type_nesting(const ScType *type) {
+    uint32_t arrays = 0;
+    while (type != nullptr && type->kind == SC_TY_ARRAY) {
+        ++arrays;
+        type = type->array.elem;
+    }
+    if (type != nullptr && type->kind == SC_TY_STRUCT) {
+        uint32_t depth = type->record->value_nesting_depth;
+        return depth == 0 ? 0 : arrays + depth;
+    }
+    return arrays + 1;
+}
+
+static ScType *sc_check_resolved_type(ScTypeChecker *tc, ScType *type, ScSpan span) {
+    ScDiagEngine *diag = tc->ctx->diag;
+    if (diag->recursion_limit_exceeded) return tc->ctx->ty_error;
+    if (sc_type_nesting(type, diag->recursion_limit) > diag->recursion_limit ||
+        sc_value_type_nesting(type) > diag->recursion_limit) {
+        sc_diag_recursion_limit(diag, span);
+        return tc->ctx->ty_error;
+    }
+    return type;
+}
+
+static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at);
+
 static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
     if (at == nullptr) return tc->ctx->ty_error;
+    ScDiagEngine *diag = tc->ctx->diag;
+    if (!sc_recursion_enter(diag, at->span)) return tc->ctx->ty_error;
+    ScType *result = sc_resolve_type_impl(tc, at);
+    sc_recursion_leave(diag);
+    return sc_check_resolved_type(tc, result, at->span);
+}
+
+static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
     ScArena *a = tc->ctx->arena;
 
     switch (at->kind) {
@@ -371,6 +462,9 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
         }
         return sc_types_equal(dst->slice.elem, src->slice.elem);
     }
+    if (src->kind == SC_TY_PRIM && src->prim == SC_PRIM_BOOL && sc_type_is_integer(dst)) {
+        return true;
+    }
     if (sc_type_is_numeric(dst) && sc_type_is_numeric(src)) {
         return true;
     }
@@ -385,10 +479,152 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
     return sc_types_equal(dst, src);
 }
 
-static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
+static bool sc_is_lvalue(const ScExpr *e) {
+    while (e->kind == SC_EXPR_MEMBER) {
+        if (e->member.is_arrow) return true;
+        e = e->member.base;
+    }
+    return e->kind == SC_EXPR_IDENT || e->kind == SC_EXPR_INDEX ||
+           (e->kind == SC_EXPR_INIT_LIST && e->init_list.type != nullptr) ||
+           (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR);
+}
+
+/*
+ * M5d: the operand of `=`, every compound assignment and `++`/`--` must be a
+ * modifiable lvalue (C 6.5.16p2, 6.5.2.4p1), checked after the operand is
+ * typed. Before v5.3.0 none of this was checked for compound assignments or
+ * `++`/`--`, and lvalue-ness and const were not checked at all:
+ *   - `s.len += 1000` on a slice widened it past its buffer, so the next
+ *     index read out of bounds in safe code on Backend A and native (only
+ *     the Fil-C oracle stopped it);
+ *   - `cb.len += 5` and `v.tag++` bypassed the counted_by (SC0503) and
+ *     tagged-union (SC0502) locks that only `=` enforced;
+ *   - `(a && b) -= 3`, `3++` and `f() = 2` reached the native back end with
+ *     no destination and crashed the encoder (found by the extended fuzz);
+ *   - writes to `const` objects compiled natively.
+ */
+static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan span) {
+    if (t == nullptr || t->ty == nullptr || t->ty == tc->ctx->ty_error) return;
+    bool lvalue = sc_is_lvalue(t);
+    if (t->kind == SC_EXPR_IDENT) {
+        const ScSymEntry *sym = sc_lookup_sym(tc, t->ident);
+        lvalue = sym != nullptr && sym->type != nullptr && sym->type->kind != SC_TY_FUNC;
+        /* `const T[_Slice] s` declares const elements (Q10): `s` itself may be re-sliced. */
+        if (lvalue && sym->is_const && sym->type->kind != SC_TY_SLICE) {
+            sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a const object");
+            return;
+        }
+    }
+    if (!lvalue || t->ty->kind == SC_TY_FUNC || t->ty->kind == SC_TY_ARRAY) {
+        sc_diag_error(tc->ctx->diag, "SC0229", span, "assignment target is not a modifiable lvalue");
+        return;
+    }
+    if (t->ty->is_const && t->ty->kind != SC_TY_SLICE) {
+        sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a const object");
+        return;
+    }
+    if (t->kind == SC_EXPR_INDEX && t->index.base->ty != nullptr && t->index.base->ty->kind == SC_TY_SLICE &&
+        t->index.base->ty->slice.is_const_elem) {
+        sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign through a slice of const elements");
+        return;
+    }
+    if (t->kind != SC_EXPR_MEMBER || tc->in_unsafe) return;
+    const ScType *bt = t->member.base->ty;
+    if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+    if (bt == nullptr) return;
+    if (bt->kind == SC_TY_SLICE) {
+        sc_diag_error(tc->ctx->diag, "SC0230", span,
+                      "a slice's length and pointer are read-only; re-slice (`s = s[lo..hi]`) instead");
+        return;
+    }
+    if (bt->kind != SC_TY_STRUCT) return;
+    const ScStructInfo *si = bt->record;
+    ScSymId fname = t->member.field;
+    if (si->is_tagged_union && fname == si->tagged_by) {
+        sc_diag_error(tc->ctx->diag, "SC0502", span,
+                      "cannot directly mutate tagged-union tag field; assign the whole struct atomically");
+    }
+    for (size_t fi = 0; fi < si->field_count; ++fi) {
+        if (si->fields[fi].name == fname && si->fields[fi].is_count_locked) {
+            sc_diag_error(tc->ctx->diag, "SC0503", span,
+                          "cannot independently mutate counted_by/sized_by pointer or length field outside __unsafe");
+        }
+    }
+}
+
+/* Materialize implicit braces for subarrays so the checker and native
+ * initializer use the same element boundaries. */
+static void sc_group_array_items(ScTypeChecker *tc, ScExpr *list, const ScType *array,
+                                 ScInitItem *items, size_t count, size_t *pos) {
+    ScDiagEngine *diag = tc->ctx->diag;
+    if (!sc_recursion_enter(diag, list->span)) return;
+    size_t capacity = count - *pos;
+    if (capacity > array->array.len) capacity = (size_t)array->array.len;
+    const ScType *elem = array->array.elem;
+    list->init_list.count = 0;
+    if (elem == nullptr || elem->kind != SC_TY_ARRAY) {
+        list->init_list.items = items + *pos;
+        list->init_list.count = capacity;
+        *pos += capacity;
+    } else {
+        list->init_list.items = sc_arena_alloc_array(tc->ctx->arena, ScInitItem, capacity);
+        while (list->init_list.count < capacity && *pos < count && !diag->recursion_limit_exceeded) {
+            ScInitItem item = items[*pos];
+            if (item.value->kind == SC_EXPR_INIT_LIST) {
+                ++*pos;
+            } else {
+                ScExpr *sub = sc_arena_alloc(tc->ctx->arena, ScExpr);
+                sub->kind = SC_EXPR_INIT_LIST;
+                sub->span = item.span;
+                size_t start = *pos;
+                sc_group_array_items(tc, sub, elem, items, count, pos);
+                if (*pos == start) break;
+                item.value = sub;
+            }
+            list->init_list.items[list->init_list.count++] = item;
+        }
+    }
+    sc_recursion_leave(diag);
+}
+
+static bool sc_check_array_initializer(ScTypeChecker *tc, ScExpr *list, const ScType *type) {
+    ScInitItem *items = list->init_list.items;
+    size_t count = list->init_list.count;
+    size_t accepted = count > type->array.len ? (size_t)type->array.len : count;
+    if (type->array.elem->kind == SC_TY_ARRAY) {
+        for (size_t i = 0; i < count; ++i) {
+            if (items[i].value->kind != SC_EXPR_INIT_LIST) {
+                accepted = 0;
+                sc_group_array_items(tc, list, type, items, count, &accepted);
+                break;
+            }
+        }
+    }
+    if (accepted == count) return true;
+    sc_diag_error(tc->ctx->diag, "SC0234", items[accepted].span, "too many elements in array initializer");
+    return false;
+}
+
+static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type);
+
+static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
+    if (e == nullptr) return tc->ctx->ty_void;
+    ScDiagEngine *diag = tc->ctx->diag;
+    if (!sc_recursion_enter(diag, e->span)) {
+        e->ty = tc->ctx->ty_error;
+        return e->ty;
+    }
+    ScType *result = sc_check_expr_impl(tc, e, init_type);
+    sc_recursion_leave(diag);
+    e->ty = sc_check_resolved_type(tc, result, e->span);
+    return e->ty;
+}
 
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
-    if (e == nullptr) return tc->ctx->ty_void;
+    return sc_check_initializer(tc, e, nullptr);
+}
+
+static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     ScArena *a = tc->ctx->arena;
 
     switch (e->kind) {
@@ -439,6 +675,7 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
                 return e->ty;
             }
             e->ty = sym->type;
+            e->vrp_binding = sym->vrp_binding;
             if (sym->type->kind == SC_TY_FUNC && sym->type->func.is_ffi_unreviewed &&
                 !tc->in_unsafe && !tc->checking_callee) {
                 sc_diag_error(tc->ctx->diag, "SC0226", e->span,
@@ -448,10 +685,20 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
         }
         case SC_EXPR_UNARY: {
             ScType *op_ty = sc_check_expr(tc, e->unary.operand);
+            if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
+                sc_check_write_target(tc, e->unary.operand, e->span);
+            }
             if (e->unary.op == SC_TOK_AMP || e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
-                sc_mark_mutated(tc, e->unary.operand);
+                sc_mark_mutated(tc, e->unary.operand, e->unary.op == SC_TOK_AMP);
             }
             if (e->unary.op == SC_TOK_AMP) {
+                /* M5d: C 6.5.3.2p1. `&1` reached the native back end with no
+                 * address to take (found by the extended fuzz pass). */
+                const ScExpr *o = e->unary.operand;
+                bool addressable = sc_is_lvalue(o) || o->kind == SC_EXPR_STR;
+                if (!addressable && op_ty->kind != SC_TY_ERROR) {
+                    sc_diag_error(tc->ctx->diag, "SC0229", e->span, "cannot take the address of an rvalue");
+                }
                 ScType *inner = op_ty;
                 if (sc_expr_bitfield(e->unary.operand) != nullptr) {
                     sc_diag_error(tc->ctx->diag, "SC0224", e->span, "cannot take the address of a bitfield member");
@@ -487,7 +734,10 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             ScType *lt = sc_check_expr(tc, e->binary.lhs);
             ScType *rt = sc_check_expr(tc, e->binary.rhs);
             ScTokKind op = e->binary.op;
-            if (sc_is_assign_tok(op)) sc_mark_mutated(tc, e->binary.lhs);
+            if (sc_is_assign_tok(op)) {
+                sc_mark_mutated(tc, e->binary.lhs, false);
+                sc_check_write_target(tc, e->binary.lhs, e->span);
+            }
 
             if (op == SC_TOK_PLUS || op == SC_TOK_MINUS ||
                 op == SC_TOK_PLUS_EQ || op == SC_TOK_MINUS_EQ) {
@@ -498,26 +748,6 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             }
 
             if (op == SC_TOK_EQ) {
-                /* Q12: Forbid direct mutation of tagged-union tag field outside __unsafe */
-                /* Q10: Forbid independent mutation of counted_by/sized_by ptr or len outside __unsafe */
-                if (!tc->in_unsafe && e->binary.lhs->kind == SC_EXPR_MEMBER) {
-                    const ScType *bt = e->binary.lhs->member.base->ty;
-                    if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
-                    if (bt != nullptr && bt->kind == SC_TY_STRUCT) {
-                        const ScStructInfo *si = bt->record;
-                        ScSymId fname = e->binary.lhs->member.field;
-                        if (si->is_tagged_union && fname == si->tagged_by) {
-                            sc_diag_error(tc->ctx->diag, "SC0502", e->span,
-                                          "cannot directly mutate tagged-union tag field; assign the whole struct atomically");
-                        }
-                        for (size_t fi = 0; fi < si->field_count; ++fi) {
-                            if (si->fields[fi].name == fname && si->fields[fi].is_count_locked) {
-                                sc_diag_error(tc->ctx->diag, "SC0503", e->span,
-                                              "cannot independently mutate counted_by/sized_by pointer or length field outside __unsafe");
-                            }
-                        }
-                    }
-                }
                 /* Forbid overwriting T[_Slice] _Owned with a non-owned sub-slice */
                 if (lt->kind == SC_TY_SLICE && lt->slice.is_owned &&
                     e->binary.rhs->kind == SC_EXPR_SUBSLICE) {
@@ -565,6 +795,7 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 (void)sc_check_expr(tc, e->call.args[i]);
             }
+            if (tc->ctx->diag->recursion_limit_exceeded) return tc->ctx->ty_error;
             if (!tc->in_unsafe && e->call.callee->kind == SC_EXPR_IDENT) {
                 sc_check_builtin_call(tc, e);
             }
@@ -585,6 +816,12 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
                 }
                 e->ty = fty->func.ret;
                 return e->ty;
+            }
+            /* M5d: `pt.y(1, 2)` on an int was typed as an error with no
+             * diagnostic, so it compiled and the native back end lowered a
+             * call with no callee (found by the extended fuzz pass). */
+            if (cty->kind != SC_TY_ERROR) {
+                sc_diag_error(tc->ctx->diag, "SC0231", e->span, "called object is not a function or function pointer");
             }
             e->ty = tc->ctx->ty_error;
             return e->ty;
@@ -778,25 +1015,53 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             e->ty = tc->ctx->ty_usize;
             return e->ty;
         case SC_EXPR_INIT_LIST: {
+            ScType *type = e->init_list.type != nullptr
+                               ? sc_resolve_type(tc, e->init_list.type)
+                               : init_type;
+            bool scalar = type != nullptr && (type->kind == SC_TY_PRIM || type->kind == SC_TY_PTR ||
+                                              type->kind == SC_TY_ENUM || type->kind == SC_TY_BITINT);
+            if (type != nullptr && (type->kind == SC_TY_SLICE || type->kind == SC_TY_FUNC ||
+                                    (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_VOID))) {
+                sc_diag_error(tc->ctx->diag, "SC0214", e->span, "this type cannot be initialized with a brace list");
+                return tc->ctx->ty_error;
+            }
+            if (type != nullptr && type->kind == SC_TY_ARRAY && type->array.elem != nullptr &&
+                !sc_check_array_initializer(tc, e, type)) {
+                return tc->ctx->ty_error;
+            }
+            if (scalar && e->init_list.count > 1) {
+                sc_diag_error(tc->ctx->diag, "SC0234", e->init_list.items[1].span,
+                              "too many elements in scalar initializer");
+                return tc->ctx->ty_error;
+            }
+            size_t next_field = 0;
             for (size_t i = 0; i < e->init_list.count; ++i) {
-                (void)sc_check_expr(tc, e->init_list.items[i].value);
+                ScInitItem *item = &e->init_list.items[i];
+                ScType *item_type = scalar ? type : nullptr;
+                if (type != nullptr && type->kind == SC_TY_ARRAY) {
+                    item_type = type->array.elem;
+                } else if (type != nullptr && type->kind == SC_TY_STRUCT) {
+                    const ScStructInfo *record = type->record;
+                    size_t field = sc_init_field(record, item->field_name, &next_field);
+                    if (field < record->field_count) item_type = record->fields[field].type;
+                }
+                ScType *value_type = sc_check_initializer(tc, item->value, item_type);
+                bool typed_list = item->value->kind == SC_EXPR_INIT_LIST && item->value->init_list.type != nullptr;
+                if (item_type != nullptr && (scalar || typed_list) && !sc_is_assignable(item_type, value_type)) {
+                    sc_diag_error(tc->ctx->diag, "SC0214", item->span, "incompatible initializer type");
+                }
             }
-            if (e->init_list.type != nullptr) {
-                e->ty = sc_resolve_type(tc, e->init_list.type);
-            } else {
-                e->ty = tc->ctx->ty_void;
-            }
-            return e->ty;
+            return type != nullptr ? type : tc->ctx->ty_void;
         }
         case SC_EXPR_ARENA_ALLOC: {
-            bool found = false;
-            for (size_t ai = 0; ai < tc->active_arena_count; ++ai) {
-                if (tc->active_arenas[ai] == e->arena_alloc.arena_name) {
-                    found = true;
+            for (const ScStmt *arena = tc->current_arena; arena != nullptr;
+                 arena = arena->arena_s.parent_arena) {
+                if (arena->arena_s.name == e->arena_alloc.arena_name) {
+                    e->arena_alloc.region = arena;
                     break;
                 }
             }
-            if (!found) {
+            if (e->arena_alloc.region == nullptr) {
                 sc_diag_error(tc->ctx->diag, "SC0403", e->span,
                               "arena_alloc references an arena region that is not active in this scope");
             }
@@ -811,8 +1076,18 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
     return e->ty;
 }
 
+static bool sc_eval_const_int_impl(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
+
 static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out) {
     if (e == nullptr) return false;
+    ScDiagEngine *diag = tc->ctx->diag;
+    if (!sc_recursion_enter(diag, e->span)) return false;
+    bool result = sc_eval_const_int_impl(tc, e, out);
+    sc_recursion_leave(diag);
+    return result;
+}
+
+static bool sc_eval_const_int_impl(ScTypeChecker *tc, const ScExpr *e, int64_t *out) {
     switch (e->kind) {
         case SC_EXPR_INT:  *out = (int64_t)e->int_lit.val; return true;
         case SC_EXPR_BOOL: *out = e->bool_val ? 1 : 0; return true;
@@ -1096,8 +1371,17 @@ static const ScStructField *sc_expr_bitfield(const ScExpr *e) {
     return nullptr;
 }
 
+static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s);
+
 static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
     if (s == nullptr) return;
+    ScDiagEngine *diag = tc->ctx->diag;
+    if (!sc_recursion_enter(diag, s->span)) return;
+    sc_check_stmt_impl(tc, s);
+    sc_recursion_leave(diag);
+}
+
+static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
     switch (s->kind) {
         case SC_STMT_BLOCK: {
             bool prev_unsafe = tc->in_unsafe;
@@ -1118,16 +1402,39 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
                               "unsynchronized mutable static variable is forbidden in safe mode");
             }
             ScType *ty = sc_resolve_type(tc, s->var.type);
+            /* M5d: C23 infers `auto` only for a plain identifier declarator.
+             * `auto a[4] = {...}` left a null element type that the native
+             * back end then dereferenced (found by the extended fuzz pass). */
+            for (const ScType *h = ty; h != nullptr;) {
+                const ScType *next = h->kind == SC_TY_ARRAY ? h->array.elem
+                                   : h->kind == SC_TY_PTR   ? h->ptr.inner
+                                   : h->kind == SC_TY_SLICE ? h->slice.elem
+                                                            : h;
+                if (next == h) break;
+                if (next == nullptr) {
+                    sc_diag_error(tc->ctx->diag, "SC0228", s->span,
+                                  "`auto` type inference needs a plain identifier declarator (no array, pointer or slice)");
+                    ty = tc->ctx->ty_error;
+                    break;
+                }
+                h = next;
+            }
+            /* M5d: a second declaration of a name in the same block scope
+             * (C 6.7p3) was accepted and silently shadowed in native code. */
+            for (size_t i = tc->sym_count; i > 0 && tc->syms[i - 1].scope_depth == tc->scope_depth; --i) {
+                if (tc->syms[i - 1].name == s->var.name && tc->scope_depth > 0) {
+                    sc_diag_error(tc->ctx->diag, "SC0227", s->span, "redeclaration of a variable in the same scope");
+                    break;
+                }
+            }
             if (s->var.init != nullptr) {
-                ScType *ity = sc_check_expr(tc, s->var.init);
+                ScType *ity = sc_check_initializer(tc, s->var.init, ty);
                 if (ty == nullptr) {
                     /* C23 `auto x = expr;` type inference */
                     ty = s->var.is_const ? sc_clone_with_const(tc->ctx->arena, ity, true) : ity;
                 }
                 s->var.resolved_type = ty;
-                if (s->var.init->kind == SC_EXPR_INIT_LIST && s->var.init->ty == tc->ctx->ty_void) {
-                    s->var.init->ty = ty;
-                } else if (!tc->in_unsafe && !sc_is_assignable(ty, ity)) {
+                if (!tc->in_unsafe && !sc_is_assignable(ty, ity)) {
                     bool nullable_ptr_only =
                         ty->kind == SC_TY_PTR && ity->kind == SC_TY_PTR &&
                         ity->ptr.is_nullable && !ty->ptr.is_nullable &&
@@ -1146,6 +1453,7 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
                 s->var.resolved_type = ty;
             }
             sc_push_sym(tc, s->var.name, ty, s->var.is_const);
+            if (!s->var.is_static) s->var.vrp_binding = sc_record_vrp_binding(tc, ty);
             if (s->var.init != nullptr && s->var.init->kind == SC_EXPR_STR && !s->var.is_static &&
                 ty->kind == SC_TY_PTR && ty->ptr.inner->is_const) {
                 tc->syms[tc->sym_count - 1].lit_str = true;
@@ -1173,9 +1481,27 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
             sc_check_stmt(tc, s->for_s.body);
             sc_pop_scope(tc);
             break;
-        case SC_STMT_RETURN:
+        case SC_STMT_RETURN: {
+            /* M5d: C 6.8.6.4p1 and an assignable return value. Before v5.3.0
+             * `return;` in an int function and `return pt;` (a struct) from
+             * one were accepted. */
+            const ScType *want = tc->current_ret_type;
+            bool want_void = want == nullptr || (want->kind == SC_TY_PRIM && want->prim == SC_PRIM_VOID);
+            if (s->ret.expr == nullptr && !want_void) {
+                sc_diag_error(tc->ctx->diag, "SC0232", s->span, "`return;` without a value in a function returning a value");
+            }
             if (s->ret.expr != nullptr) {
                 ScType *rty = sc_check_expr(tc, s->ret.expr);
+                if (!tc->in_unsafe && want != nullptr && rty != tc->ctx->ty_error) {
+                    bool nullable_ptr_only = want->kind == SC_TY_PTR && rty->kind == SC_TY_PTR &&
+                                             rty->ptr.is_nullable && !want->ptr.is_nullable &&
+                                             sc_types_equal(want->ptr.inner, rty->ptr.inner);
+                    if (want_void ? !(rty->kind == SC_TY_PRIM && rty->prim == SC_PRIM_VOID)
+                                  : (!sc_is_assignable(want, rty) && !nullable_ptr_only)) {
+                        sc_diag_error(tc->ctx->diag, "SC0232", s->ret.expr->span,
+                                      "returned value does not match the function's return type");
+                    }
+                }
                 if (!tc->in_unsafe && tc->current_ret_type != nullptr &&
                     tc->current_ret_type->kind == SC_TY_PTR && rty->kind == SC_TY_PTR) {
                     ScSymId want_lt = tc->current_ret_type->ptr.lifetime;
@@ -1193,33 +1519,32 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
                 }
             }
             break;
+        }
         case SC_STMT_LABEL:
-            if (tc->label_count < 64) {
-                tc->label_names[tc->label_count] = s->label_s.label;
-                tc->label_depths[tc->label_count] = tc->scope_depth;
-                tc->label_count++;
+        case SC_STMT_GOTO: {
+            if (s->kind == SC_STMT_LABEL) {
+                for (const ScJumpSite *label = tc->labels; label != nullptr; label = label->next) {
+                    if (label->stmt->label_s.label != s->label_s.label) continue;
+                    sc_diag_error(tc->ctx->diag, "SC0227", s->span, "duplicate label in the same function");
+                    break;
+                }
             }
-            sc_check_stmt(tc, s->label_s.stmt);
+            ScJumpSite **sites = s->kind == SC_STMT_LABEL ? &tc->labels : &tc->gotos;
+            ScJumpSite *site = sc_arena_alloc(tc->ctx->arena, ScJumpSite);
+            *site = (ScJumpSite){ .stmt = s, .arena = tc->current_arena,
+                                 .scope_depth = tc->scope_depth, .next = *sites };
+            *sites = site;
+            if (s->kind == SC_STMT_LABEL) sc_check_stmt(tc, s->label_s.stmt);
             break;
-        case SC_STMT_GOTO:
-            if (tc->goto_count < 64) {
-                tc->goto_targets[tc->goto_count] = s->goto_s.label;
-                tc->goto_depths[tc->goto_count] = tc->scope_depth;
-                tc->goto_spans[tc->goto_count] = s->span;
-                tc->goto_count++;
-            }
-            break;
+        }
         case SC_STMT_DEFER:
             sc_check_stmt(tc, s->defer_s.body);
             break;
         case SC_STMT_ARENA:
-            if (tc->active_arena_count < 32) {
-                tc->active_arenas[tc->active_arena_count++] = s->arena_s.name;
-            }
+            s->arena_s.parent_arena = tc->current_arena;
+            tc->current_arena = s;
             sc_check_stmt(tc, s->arena_s.body);
-            if (tc->active_arena_count > 0) {
-                tc->active_arena_count--;
-            }
+            tc->current_arena = s->arena_s.parent_arena;
             break;
         case SC_STMT_SWITCH:
             (void)sc_check_expr(tc, s->switch_s.cond);
@@ -1389,7 +1714,7 @@ bool sc_typecheck(ScArena *arena,
     }
 
     /* Pass 2: Resolve typedefs and struct fields */
-    for (size_t i = 0; i < tu->decl_count; ++i) {
+    for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_TYPEDEF) {
             ScType *t = sc_resolve_type(&tc, d->typedef_d.type);
@@ -1403,11 +1728,24 @@ bool sc_typecheck(ScArena *arena,
             tc.typedefs[tc.td_count++] = (ScTypedefEntry){ .name = d->name, .type = t };
         } else if (d->kind == SC_DECL_STRUCT) {
             ScStructInfo *si = sc_lookup_struct(out_ctx, d->name);
+            uint32_t value_depth = 1;
             si->field_count = d->record.field_count;
             if (si->field_count > 0) {
                 si->fields = sc_arena_alloc_array(arena, ScStructField, si->field_count);
                 for (size_t f = 0; f < si->field_count; ++f) {
                     ScType *ft = sc_resolve_type(&tc, d->record.fields[f].type);
+                    if (diag->recursion_limit_exceeded) goto cleanup;
+                    uint32_t field_depth = sc_value_type_nesting(ft);
+                    if (field_depth == 0) {
+                        sc_diag_error(diag, "SC0233", d->record.fields[f].span,
+                                      "record field has incomplete type");
+                        ft = out_ctx->ty_error;
+                    } else if (field_depth >= diag->recursion_limit) {
+                        sc_diag_recursion_limit(diag, d->record.fields[f].span);
+                        goto cleanup;
+                    } else if (field_depth >= value_depth) {
+                        value_depth = field_depth + 1;
+                    }
                     int64_t wval = 0;
                     if (d->record.fields[f].is_union_variant) {
                         if (!si->is_tagged_union) {
@@ -1431,6 +1769,7 @@ bool sc_typecheck(ScArena *arena,
                     };
                     if (d->record.fields[f].bit_width != nullptr) {
                         sc_check_bitfield_decl(&tc, si, &si->fields[f], &d->record.fields[f]);
+                        if (diag->recursion_limit_exceeded) goto cleanup;
                     }
                     if (si->is_tagged_union && d->record.fields[f].name == si->tagged_by) {
                         si->tag_field_idx = (uint32_t)f;
@@ -1456,9 +1795,12 @@ bool sc_typecheck(ScArena *arena,
                     }
                 }
             }
+            si->value_nesting_depth = value_depth;
             sc_layout_compute_struct(out_ctx->target, si);
         }
     }
+
+    if (diag->recursion_limit_exceeded) goto cleanup;
 
     /* Pass 3: Register built-in safe intrinsics, function signatures & globals */
     {
@@ -1747,7 +2089,7 @@ bool sc_typecheck(ScArena *arena,
         fi64_3->func.params[2] = out_ctx->ty_i64;
         sc_push_sym(&tc, sc_intern(intern, "sc_clamp_i64"), fi64_3, true);
     }
-    for (size_t i = 0; i < tu->decl_count; ++i) {
+    for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_FUNC) {
             if (d->func.is_variadic && !d->func.is_unsafe) {
@@ -1798,53 +2140,57 @@ bool sc_typecheck(ScArena *arena,
             }
             d->global.resolved_type = sc_resolve_type(&tc, d->global.type);
             if (d->global.init != nullptr) {
-                (void)sc_check_expr(&tc, d->global.init);
+                (void)sc_check_initializer(&tc, d->global.init, d->global.resolved_type);
             }
             sc_push_sym(&tc, d->name, d->global.resolved_type, d->global.is_const);
         }
     }
 
     /* Pass 4: Type-check all function bodies */
-    for (size_t i = 0; i < tu->decl_count; ++i) {
+    for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
             tc.current_ret_type = d->func.resolved_ret_type;
             tc.in_unsafe = d->func.is_unsafe;
-            tc.label_count = 0;
-            tc.goto_count = 0;
+            tc.labels = nullptr;
+            tc.gotos = nullptr;
             tc.scope_depth++;
             for (size_t p = 0; p < d->func.param_count; ++p) {
                 if (d->func.params[p].name != SC_SYM_NONE) {
                     sc_push_sym(&tc, d->func.params[p].name,
                                 d->func.params[p].resolved_type,
                                 d->func.params[p].resolved_type->is_const);
+                    (void)sc_record_vrp_binding(&tc, d->func.params[p].resolved_type);
                 }
             }
             sc_check_stmt(&tc, d->func.body);
+            d->func.has_goto = tc.gotos != nullptr;
             sc_flush_string_proofs(&tc);
-            /* Q9: Verify every goto only jumps outward or within same scope (never into a deeper block/arena) */
-            for (size_t gi = 0; gi < tc.goto_count; ++gi) {
-                bool found = false;
-                for (size_t li = 0; li < tc.label_count; ++li) {
-                    if (tc.label_names[li] == tc.goto_targets[gi]) {
-                        found = true;
-                        if (tc.label_depths[li] > tc.goto_depths[gi]) {
-                            sc_diag_error(diag, "SC0221", tc.goto_spans[gi],
-                                          "goto cannot jump into a nested block or arena scope (Q9)");
-                        }
-                        break;
-                    }
+            /* Q9: A jump cannot enter a deeper block or a different arena. */
+            for (ScJumpSite *jump = tc.gotos; jump != nullptr; jump = jump->next) {
+                ScJumpSite *label = tc.labels;
+                while (label != nullptr && label->stmt->label_s.label != jump->stmt->goto_s.label) {
+                    label = label->next;
                 }
-                if (!found) {
-                    sc_diag_error(diag, "SC0222", tc.goto_spans[gi],
-                                  "goto references undeclared label");
+                if (label == nullptr) {
+                    sc_diag_error(diag, "SC0222", jump->stmt->span, "goto references undeclared label");
+                    continue;
                 }
+                const ScStmt *arena = jump->arena;
+                while (arena != nullptr && arena != label->arena) arena = arena->arena_s.parent_arena;
+                if (label->scope_depth > jump->scope_depth || arena != label->arena) {
+                    sc_diag_error(diag, "SC0221", jump->stmt->span,
+                                  "goto cannot jump into a nested block or arena scope (Q9)");
+                }
+                jump->stmt->goto_s.target_arena = label->arena;
+                jump->stmt->goto_s.target_depth = label->scope_depth;
             }
             sc_pop_scope(&tc);
             tc.in_unsafe = false;
         }
     }
 
+cleanup:
     free(tc.syms);
     free(tc.typedefs);
     free(tc.decl_mutated);

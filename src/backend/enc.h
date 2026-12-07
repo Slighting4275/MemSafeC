@@ -10,14 +10,34 @@
 
 typedef enum ScRelocKind : uint8_t {
     SC_RELOC_X64_CALL_REL32 = 0,
-    SC_RELOC_X64_WIN64_EXITPROCESS_RIP32,
     SC_RELOC_X64_RODATA_RIP32,
     SC_RELOC_X64_DATA_RIP32,
     SC_RELOC_ARM64_BL26,
     SC_RELOC_ARM64_FUNC_ADR,
     SC_RELOC_ARM64_RODATA_ADR,
     SC_RELOC_ARM64_DATA_ADR,
+    SC_RELOC_X64_WIN64_IMPORT_RIP32, /* M5d: `call [rip+IAT slot]`, addend = ScWinImport */
 } ScRelocKind;
+
+/* M5d: kernel32 imports of a native PE32+ image, in IAT order. Built-ins that
+ * are raw syscalls on Linux call these on Windows. */
+typedef enum ScWinImport : uint8_t {
+    SC_WIN_EXITPROCESS = 0,
+    SC_WIN_GETSTDHANDLE,
+    SC_WIN_WRITEFILE,
+    SC_WIN_VIRTUALALLOC,
+    SC_WIN_VIRTUALFREE,
+    SC_WIN_IMPORT_COUNT,
+    /* ucrtbase imports: relocation addend SC_WIN_UCRT_BASE + index */
+    SC_WIN_UCRT_BASE = 0x80,
+    SC_WIN_UCRT_PUTS = SC_WIN_UCRT_BASE,
+    SC_WIN_UCRT_MALLOC,
+    SC_WIN_UCRT_FREE,
+    SC_WIN_UCRT_CONFIGURE_NARROW_ARGV,
+    SC_WIN_UCRT_P_ARGC,
+    SC_WIN_UCRT_P_ARGV,
+    SC_WIN_UCRT_END,
+} ScWinImport;
 
 typedef struct ScReloc {
     ScRelocKind kind;
@@ -54,6 +74,7 @@ typedef struct ScCodeObj {
     size_t data_len;
 
     uint32_t entry_offset;
+    bool bad_vreg; /* M5d: an instruction named a vreg its function does not have */
 } ScCodeObj;
 
 void sc_codeobj_init(ScCodeObj *obj);

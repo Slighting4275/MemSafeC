@@ -49,6 +49,7 @@ static bool sc_match(ScParser *p, ScTokKind kind) {
 }
 
 static bool sc_expect(ScParser *p, ScTokKind kind, const char *msg) {
+    if (p->diag->recursion_limit_exceeded) return false;
     if (sc_peek(p).kind == kind) {
         sc_advance(p);
         return true;
@@ -395,7 +396,16 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
 }
 
 /* Parse pointer stars and slice/array suffixes around an optional declarator name */
+static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_name);
+
 static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) {
+    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
+    ScAstType *result = sc_parse_type_with_declarator_impl(p, out_name);
+    sc_recursion_leave(p->diag);
+    return result;
+}
+
+static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_name) {
     ScAstType *ty = sc_parse_base_type(p);
     if (ty == nullptr) {
         return nullptr;
@@ -517,6 +527,7 @@ static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) 
     }
 
     /* Trailing array or slice brackets: `int a[10]` or `int s[_Slice]` */
+    ScAstType **suffix = &ty;
     while (sc_match(p, SC_TOK_LBRACKET)) {
         if (sc_match(p, SC_TOK_KW_SLICE)) {
             if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after _Slice")) {
@@ -524,19 +535,20 @@ static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) 
             }
             ScAstType *sl = sc_arena_alloc(p->arena, ScAstType);
             sl->kind = SC_AST_TY_SLICE;
-            sl->span = ty->span;
-            sl->is_const = ty->is_const;
-            sl->slice.elem = ty;
+            sl->span = (*suffix)->span;
+            sl->is_const = (*suffix)->is_const;
+            sl->slice.elem = *suffix;
             if (sc_match(p, SC_TOK_KW_OWNED)) {
                 sl->is_owned = true;
             }
-            ty = sl;
+            *suffix = sl;
+            suffix = &sl->slice.elem;
         } else {
             ScAstType *arr = sc_arena_alloc(p->arena, ScAstType);
             arr->kind = SC_AST_TY_ARRAY;
-            arr->span = ty->span;
-            arr->is_const = ty->is_const;
-            arr->array.elem = ty;
+            arr->span = (*suffix)->span;
+            arr->is_const = (*suffix)->is_const;
+            arr->array.elem = *suffix;
             if (sc_peek(p).kind != SC_TOK_RBRACKET) {
                 arr->array.len_expr = sc_parse_expr(p);
                 if (arr->array.len_expr != nullptr && arr->array.len_expr->kind == SC_EXPR_INT) {
@@ -547,7 +559,8 @@ static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) 
             if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' in array declarator")) {
                 return nullptr;
             }
-            ty = arr;
+            *suffix = arr;
+            suffix = &arr->array.elem;
         }
     }
 
@@ -608,6 +621,15 @@ static ScExpr *sc_parse_init_list(ScParser *p, ScAstType *cast_type, ScSpan star
     }
     free(items);
     return e;
+}
+
+static ScExpr *sc_parse_primary(ScParser *p);
+
+static ScExpr *sc_parse_nested_primary(ScParser *p) {
+    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
+    ScExpr *expr = sc_parse_primary(p);
+    sc_recursion_leave(p->diag);
+    return expr;
 }
 
 static ScExpr *sc_parse_primary(ScParser *p) {
@@ -733,7 +755,7 @@ static ScExpr *sc_parse_primary(ScParser *p) {
                 if (sc_peek(p).kind == SC_TOK_LBRACE) {
                     return sc_parse_init_list(p, ty, t.span);
                 }
-                ScExpr *operand = sc_parse_primary(p);
+                ScExpr *operand = sc_parse_nested_primary(p);
                 if (operand == nullptr) return nullptr;
                 ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
                 e->kind = SC_EXPR_CAST;
@@ -842,6 +864,15 @@ static ScExpr *sc_parse_postfix(ScParser *p) {
     return expr;
 }
 
+static ScExpr *sc_parse_unary(ScParser *p);
+
+static ScExpr *sc_parse_nested_unary(ScParser *p) {
+    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
+    ScExpr *expr = sc_parse_unary(p);
+    sc_recursion_leave(p->diag);
+    return expr;
+}
+
 static ScExpr *sc_parse_unary(ScParser *p) {
     ScToken t = sc_peek(p);
     if (t.kind == SC_TOK_KW_SIZEOF) {
@@ -863,7 +894,7 @@ static ScExpr *sc_parse_unary(ScParser *p) {
             }
             p->pos = saved;
         }
-        ScExpr *sub = sc_parse_unary(p);
+        ScExpr *sub = sc_parse_nested_unary(p);
         if (sub == nullptr) return nullptr;
         ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
         e->kind = SC_EXPR_SIZEOF_EXPR;
@@ -876,7 +907,7 @@ static ScExpr *sc_parse_unary(ScParser *p) {
         t.kind == SC_TOK_TILDE || t.kind == SC_TOK_AMP || t.kind == SC_TOK_STAR ||
         t.kind == SC_TOK_PLUSPLUS || t.kind == SC_TOK_MINUSMINUS) {
         sc_advance(p);
-        ScExpr *operand = sc_parse_unary(p);
+        ScExpr *operand = sc_parse_nested_unary(p);
         if (operand == nullptr) return nullptr;
         ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
         e->kind = SC_EXPR_UNARY;
@@ -898,7 +929,7 @@ static ScExpr *sc_parse_unary(ScParser *p) {
             if (sc_peek(p).kind == SC_TOK_LBRACE) {
                 return sc_parse_init_list(p, ty, t.span);
             }
-            ScExpr *operand = sc_parse_unary(p);
+            ScExpr *operand = sc_parse_nested_unary(p);
             if (operand == nullptr) return nullptr;
             ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
             e->kind = SC_EXPR_CAST;
@@ -980,7 +1011,16 @@ static bool sc_is_assign_op(ScTokKind k) {
     }
 }
 
+static ScExpr *sc_parse_assign_impl(ScParser *p);
+
 static ScExpr *sc_parse_assign(ScParser *p) {
+    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
+    ScExpr *result = sc_parse_assign_impl(p);
+    sc_recursion_leave(p->diag);
+    return result;
+}
+
+static ScExpr *sc_parse_assign_impl(ScParser *p) {
     ScExpr *lhs = sc_parse_binary(p, 1);
     if (lhs == nullptr) return nullptr;
     if (sc_match(p, SC_TOK_QUESTION)) {
@@ -1081,7 +1121,16 @@ static ScStmt *sc_parse_block(ScParser *p, bool is_unsafe) {
     return blk;
 }
 
+static ScStmt *sc_parse_stmt_impl(ScParser *p);
+
 static ScStmt *sc_parse_stmt(ScParser *p) {
+    if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
+    ScStmt *result = sc_parse_stmt_impl(p);
+    sc_recursion_leave(p->diag);
+    return result;
+}
+
+static ScStmt *sc_parse_stmt_impl(ScParser *p) {
     sc_parse_attributes(p, nullptr);
     ScToken t = sc_peek(p);
 
@@ -1819,7 +1868,7 @@ bool sc_parse(ScArena *arena,
 
     while (sc_peek(&p).kind != SC_TOK_EOF) {
         ScDecl *d = sc_parse_top_decl(&p);
-        if (d == nullptr) {
+        if (d == nullptr || diag->recursion_limit_exceeded) {
             ok = false;
             break;
         }

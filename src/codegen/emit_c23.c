@@ -252,14 +252,16 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
             }
             break;
         }
-        case SC_TY_ARRAY:
-            sc_emit_type(em, ty->array.elem, nullptr, false);
-            if (decl_name != nullptr && decl_name[0] != '\0') {
-                fprintf(em->out, " %s[%llu]", decl_name, (unsigned long long)ty->array.len);
-            } else {
-                fprintf(em->out, "[%llu]", (unsigned long long)ty->array.len);
+        case SC_TY_ARRAY: {
+            const ScType *element = ty;
+            while (element != nullptr && element->kind == SC_TY_ARRAY) element = element->array.elem;
+            sc_emit_type(em, element, nullptr, false);
+            if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
+            for (const ScType *array = ty; array != nullptr && array->kind == SC_TY_ARRAY; array = array->array.elem) {
+                fprintf(em->out, "[%llu]", (unsigned long long)array->array.len);
             }
             break;
+        }
         case SC_TY_SLICE: {
             char sname[128] = {};
             sc_format_slice_name(em->intern, ty, sname, sizeof(sname));

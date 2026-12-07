@@ -10,7 +10,7 @@
 [[nodiscard]] bool sc_check_moves(ScDiagEngine *diag, const ScMirProgram *prog);
 [[nodiscard]] bool sc_check_borrows(ScArena *arena, ScDiagEngine *diag, const ScMirProgram *prog);
 [[nodiscard]] bool sc_check_flow(ScDiagEngine *diag, const ScMirProgram *prog);
-[[nodiscard]] bool sc_run_vrp(ScDiagEngine *diag, ScTranslationUnit *tu);
+[[nodiscard]] bool sc_run_vrp(ScDiagEngine *diag, const ScInterner *intern, ScTranslationUnit *tu);
 [[nodiscard]] bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTranslationUnit *tu);
 
 #endif /* SC_CHECK_CHECK_H */

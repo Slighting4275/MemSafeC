@@ -11,32 +11,55 @@
  *   `__unsafe` requires an enclosing `[[sc::requires_lock(mtx)]]` function.
  */
 
-static bool sc_type_is_sync(const ScType *ty) {
-    if (ty == nullptr) return true;
+typedef struct ScSyncRecord {
+    const ScStructInfo *record;
+    const struct ScSyncRecord *parent;
+} ScSyncRecord;
+
+static bool sc_type_is_sync(ScDiagEngine *diag, ScSpan span, const ScType *ty,
+                            const ScSyncRecord *records);
+
+static bool sc_type_is_sync_impl(ScDiagEngine *diag, ScSpan span, const ScType *ty,
+                                 const ScSyncRecord *records) {
     switch (ty->kind) {
         case SC_TY_PRIM:
         case SC_TY_ENUM:
         case SC_TY_NULLPTR:
             return true;
-        case SC_TY_STRUCT:
+        case SC_TY_STRUCT: {
             if (ty->record->is_interior_mutable) {
                 return false; /* Q14: Cell<T> is never Sync */
             }
+            /* A back edge through a pointer adds no new fields to check. */
+            for (const ScSyncRecord *r = records; r != nullptr; r = r->parent) {
+                if (r->record == ty->record) return true;
+            }
+            ScSyncRecord current = { .record = ty->record, .parent = records };
             for (size_t i = 0; i < ty->record->field_count; ++i) {
-                if (!sc_type_is_sync(ty->record->fields[i].type)) {
+                if (!sc_type_is_sync(diag, span, ty->record->fields[i].type, &current)) {
                     return false;
                 }
             }
             return true;
+        }
         case SC_TY_ARRAY:
-            return sc_type_is_sync(ty->array.elem);
+            return sc_type_is_sync(diag, span, ty->array.elem, records);
         case SC_TY_SLICE:
-            return sc_type_is_sync(ty->slice.elem);
+            return sc_type_is_sync(diag, span, ty->slice.elem, records);
         case SC_TY_PTR:
-            return sc_type_is_sync(ty->ptr.inner);
+            return sc_type_is_sync(diag, span, ty->ptr.inner, records);
         default:
             return true;
     }
+}
+
+static bool sc_type_is_sync(ScDiagEngine *diag, ScSpan span, const ScType *ty,
+                            const ScSyncRecord *records) {
+    if (ty == nullptr) return true;
+    if (!sc_recursion_enter(diag, span)) return false;
+    bool result = sc_type_is_sync_impl(diag, span, ty, records);
+    sc_recursion_leave(diag);
+    return result;
 }
 
 typedef struct ScGuardedGlobal {
@@ -151,7 +174,8 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
         if (d->kind != SC_DECL_GLOBAL) continue;
 
         /* Q14: All const globals must be Sync (prevents static const Cell<T> data races) */
-        if (d->global.is_const && !sc_type_is_sync(d->global.resolved_type)) {
+        if (d->global.is_const && !sc_type_is_sync(diag, d->span, d->global.resolved_type, nullptr)) {
+            if (diag->recursion_limit_exceeded) return false;
             sc_diag_emit(diag, SC_DIAG_ERROR, "SC0702", d->span,
                          "const global variable must have a Sync type",
                          nullptr, 0,

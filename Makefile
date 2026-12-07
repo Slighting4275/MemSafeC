@@ -134,11 +134,15 @@ $(TEST_DIR)/run_m5b_bitfield_tests: tests/run_m5b_bitfield_tests.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
+$(TEST_DIR)/run_m5d_stress_tests: tests/run_m5d_stress_tests.c $(OBJ_REL_DIR)/backend/sha256.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
 $(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -169,6 +173,12 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	./$(TEST_DIR)/run_m5b_bitfield_tests
 	@echo "==> Running M5c drift & soundness audit gate (Fil-C C23 runner)"
 	./$(TEST_DIR)/run_m5c_audit_tests
+	@echo "==> Running M5d real-world stress gate (Fil-C C23 runner)"
+	@out=$$(PATH=/nonexistent ./$(TEST_DIR)/run_m5d_stress_tests 2>&1) && rc=0 || rc=$$?; \
+	if [ $$rc -ne 1 ] || ! printf '%s\n' "$$out" | grep -Fq 'FAIL [M5d tools] required tool missing: qemu-aarch64'; then \
+		printf 'FAIL: M5d gate accepted missing tools or failed unexpectedly (exit %s)\n%s\n' "$$rc" "$$out"; exit 1; \
+	fi
+	./$(TEST_DIR)/run_m5d_stress_tests
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
@@ -182,7 +192,13 @@ $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
 fuzz: $(TEST_DIR)/fuzz_m3
-	@echo "==> Running Fil-C compiler fuzz harness (2000 mutated inputs)"
+	@dir=$$(mktemp -d "$(BUILD_DIR)/fuzz-missing.XXXXXX") || exit 1; \
+	out=$$(cd "$$dir" && "$(CURDIR)/$(TEST_DIR)/fuzz_m3" 2>&1) && rc=0 || rc=$$?; \
+	rmdir "$$dir"; \
+	if [ $$rc -ne 1 ] || ! printf '%s\n' "$$out" | grep -Fq 'FAIL [fuzz corpus] cannot open tests/pass'; then \
+		printf 'FAIL: fuzz harness accepted a missing corpus or failed unexpectedly (exit %s)\n%s\n' "$$rc" "$$out"; exit 1; \
+	fi
+	@echo "==> Running Fil-C compiler fuzz harness (per-target front end and native encoding; SC_FUZZ_ITERS defaults to 2000)"
 	./$(TEST_DIR)/fuzz_m3
 
 clean:

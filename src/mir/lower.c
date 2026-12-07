@@ -10,6 +10,18 @@ typedef struct ScScopeVar {
     uint32_t scope_depth;
 } ScScopeVar;
 
+typedef struct ScMirJumpTarget {
+    uint32_t block;
+    uint32_t scope_depth;
+    const ScStmt *arena;
+} ScMirJumpTarget;
+
+typedef struct ScMirLabel {
+    ScSymId name;
+    uint32_t block;
+    struct ScMirLabel *next;
+} ScMirLabel;
+
 typedef struct ScLowerCtx {
     ScArena *arena;
     ScInterner *intern;
@@ -25,9 +37,10 @@ typedef struct ScLowerCtx {
     size_t var_count;
     size_t var_cap;
 
-    uint32_t break_target;
-    uint32_t continue_target;
-    uint32_t loop_scope_depth;
+    ScMirJumpTarget break_target;
+    ScMirJumpTarget continue_target;
+    ScMirLabel *labels;
+    const ScStmt *arena_region;
 } ScLowerCtx;
 
 static uint32_t sc_mir_add_block(ScMirFunc *fn) {
@@ -41,6 +54,16 @@ static uint32_t sc_mir_add_block(ScMirFunc *fn) {
     uint32_t id = fn->block_count++;
     fn->blocks[id] = (ScMirBlock){ .id = id };
     return id;
+}
+
+static uint32_t sc_mir_label_block(ScLowerCtx *lc, ScSymId name) {
+    for (ScMirLabel *label = lc->labels; label != nullptr; label = label->next) {
+        if (label->name == name) return label->block;
+    }
+    ScMirLabel *label = sc_arena_alloc(lc->arena, ScMirLabel);
+    *label = (ScMirLabel){ .name = name, .block = sc_mir_add_block(lc->fn), .next = lc->labels };
+    lc->labels = label;
+    return label->block;
 }
 
 static uint32_t sc_mir_add_local(ScMirFunc *fn, ScSymId name, ScType *ty,
@@ -67,6 +90,7 @@ static uint32_t sc_mir_add_local(ScMirFunc *fn, ScSymId name, ScType *ty,
 }
 
 static void sc_mir_emit(ScLowerCtx *lc, ScMirStmt st) {
+    if (lc->diag->recursion_limit_exceeded) return;
     ScMirBlock *bb = &lc->fn->blocks[lc->cur_block];
     if (bb->term.kind != SC_TERM_NONE) {
         return; /* Dead code after terminator */
@@ -105,6 +129,12 @@ static void sc_mir_term_return(ScLowerCtx *lc, ScSpan span) {
     ScMirBlock *bb = &lc->fn->blocks[lc->cur_block];
     if (bb->term.kind == SC_TERM_NONE) {
         bb->term = (ScMirTerm){ .kind = SC_TERM_RETURN, .span = span };
+    }
+}
+
+static void sc_mir_exit_arenas(ScLowerCtx *lc, const ScStmt *keep, ScSpan span) {
+    for (const ScStmt *arena = lc->arena_region; arena != keep; arena = arena->arena_s.parent_arena) {
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_ARENA_EXIT, .span = span, .arena_region = arena });
     }
 }
 
@@ -164,8 +194,16 @@ static void sc_pop_vars_and_drop(ScLowerCtx *lc, ScSpan span) {
 }
 
 /* Extract a MIR place from an lvalue expression (x, s.a.b, *p, p->a, arr[i]) */
+static bool sc_extract_place_impl(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out);
+
 static bool sc_extract_place(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out) {
-    if (e == nullptr) return false;
+    if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return false;
+    bool result = sc_extract_place_impl(lc, e, out);
+    sc_recursion_leave(lc->diag);
+    return result;
+}
+
+static bool sc_extract_place_impl(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out) {
     if (e->kind == SC_EXPR_IDENT) {
         uint32_t id = sc_lookup_var(lc, e->ident);
         if (id == SC_LOCAL_NONE) return false;
@@ -209,8 +247,6 @@ static bool sc_extract_place(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *
     }
     return false;
 }
-
-static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move);
 
 /* Helper: detect `p != nullptr` or `p == nullptr` for path-sensitive null narrowing */
 static bool sc_match_null_cmp(const ScLowerCtx *lc, const ScExpr *cond,
@@ -278,8 +314,16 @@ static bool sc_match_tag_cmp(const ScLowerCtx *lc, const ScExpr *cond,
     return false;
 }
 
+static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move);
+
 static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
-    if (e == nullptr) return SC_LOCAL_NONE;
+    if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_LOCAL_NONE;
+    uint32_t result = sc_lower_expr_impl(lc, e, expected_ty, allow_move);
+    sc_recursion_leave(lc->diag);
+    return result;
+}
+
+static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
     ScType *ty = e->ty != nullptr ? e->ty : lc->sema->ty_i32;
 
     switch (e->kind) {
@@ -657,7 +701,7 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
                 .dst = sc_place_local(tmp),
                 .src = sc_place_local(SC_LOCAL_NONE),
                 .is_mut = true,
-                .arena_name = e->arena_alloc.arena_name,
+                .arena_region = e->arena_alloc.region,
             });
             return tmp;
         }
@@ -665,8 +709,15 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
     return SC_LOCAL_NONE;
 }
 
+static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s);
+
 static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
-    if (s == nullptr) return;
+    if (s == nullptr || !sc_recursion_enter(lc->diag, s->span)) return;
+    sc_lower_stmt_impl(lc, s);
+    sc_recursion_leave(lc->diag);
+}
+
+static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
     switch (s->kind) {
         case SC_STMT_BLOCK: {
             bool prev_unsafe = lc->in_unsafe;
@@ -771,12 +822,10 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
             uint32_t exit_bb = sc_mir_add_block(lc->fn);
             sc_mir_term_goto(lc, body_bb, s->span);
 
-            uint32_t old_brk = lc->break_target;
-            uint32_t old_cnt = lc->continue_target;
-            uint32_t old_lsd = lc->loop_scope_depth;
-            lc->break_target = exit_bb;
-            lc->continue_target = cond_bb;
-            lc->loop_scope_depth = lc->scope_depth + 1;
+            ScMirJumpTarget old_brk = lc->break_target;
+            ScMirJumpTarget old_cnt = lc->continue_target;
+            lc->break_target = (ScMirJumpTarget){ exit_bb, lc->scope_depth, lc->arena_region };
+            lc->continue_target = (ScMirJumpTarget){ cond_bb, lc->scope_depth, lc->arena_region };
 
             lc->cur_block = body_bb;
             sc_lower_stmt(lc, s->while_s.body);
@@ -788,7 +837,6 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
 
             lc->break_target = old_brk;
             lc->continue_target = old_cnt;
-            lc->loop_scope_depth = old_lsd;
             lc->cur_block = exit_bb;
             break;
         }
@@ -802,12 +850,10 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
             (void)sc_lower_expr(lc, s->while_s.cond, nullptr, false);
             sc_mir_term_branch(lc, body_bb, exit_bb, s->span);
 
-            uint32_t old_brk = lc->break_target;
-            uint32_t old_cnt = lc->continue_target;
-            uint32_t old_lsd = lc->loop_scope_depth;
-            lc->break_target = exit_bb;
-            lc->continue_target = cond_bb;
-            lc->loop_scope_depth = lc->scope_depth + 1;
+            ScMirJumpTarget old_brk = lc->break_target;
+            ScMirJumpTarget old_cnt = lc->continue_target;
+            lc->break_target = (ScMirJumpTarget){ exit_bb, lc->scope_depth, lc->arena_region };
+            lc->continue_target = (ScMirJumpTarget){ cond_bb, lc->scope_depth, lc->arena_region };
 
             lc->cur_block = body_bb;
             sc_lower_stmt(lc, s->while_s.body);
@@ -815,7 +861,6 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
 
             lc->break_target = old_brk;
             lc->continue_target = old_cnt;
-            lc->loop_scope_depth = old_lsd;
             lc->cur_block = exit_bb;
             break;
         }
@@ -838,12 +883,10 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
                 sc_mir_term_goto(lc, body_bb, s->span);
             }
 
-            uint32_t old_brk = lc->break_target;
-            uint32_t old_cnt = lc->continue_target;
-            uint32_t old_lsd = lc->loop_scope_depth;
-            lc->break_target = exit_bb;
-            lc->continue_target = step_bb;
-            lc->loop_scope_depth = lc->scope_depth + 1;
+            ScMirJumpTarget old_brk = lc->break_target;
+            ScMirJumpTarget old_cnt = lc->continue_target;
+            lc->break_target = (ScMirJumpTarget){ exit_bb, lc->scope_depth, lc->arena_region };
+            lc->continue_target = (ScMirJumpTarget){ step_bb, lc->scope_depth, lc->arena_region };
 
             lc->cur_block = body_bb;
             sc_lower_stmt(lc, s->for_s.body);
@@ -857,7 +900,6 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
 
             lc->break_target = old_brk;
             lc->continue_target = old_cnt;
-            lc->loop_scope_depth = old_lsd;
             lc->cur_block = exit_bb;
             sc_pop_vars_and_drop(lc, s->span);
             break;
@@ -877,36 +919,42 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
                 });
             }
             sc_emit_drops_down_to(lc, 1, s->span, skip_local);
+            sc_mir_exit_arenas(lc, nullptr, s->span);
             sc_mir_term_return(lc, s->span);
             break;
         }
         case SC_STMT_BREAK:
-            if (lc->break_target != SC_BLOCK_NONE) {
-                sc_emit_drops_down_to(lc, lc->loop_scope_depth, s->span, SC_LOCAL_NONE);
-                sc_mir_term_goto(lc, lc->break_target, s->span);
+        case SC_STMT_CONTINUE: {
+            ScMirJumpTarget target = s->kind == SC_STMT_BREAK ? lc->break_target : lc->continue_target;
+            if (target.block != SC_BLOCK_NONE) {
+                sc_emit_drops_down_to(lc, target.scope_depth + 1, s->span, SC_LOCAL_NONE);
+                sc_mir_exit_arenas(lc, target.arena, s->span);
+                sc_mir_term_goto(lc, target.block, s->span);
             }
             break;
-        case SC_STMT_CONTINUE:
-            if (lc->continue_target != SC_BLOCK_NONE) {
-                sc_emit_drops_down_to(lc, lc->loop_scope_depth, s->span, SC_LOCAL_NONE);
-                sc_mir_term_goto(lc, lc->continue_target, s->span);
-            }
-            break;
-        case SC_STMT_LABEL:
+        }
+        case SC_STMT_LABEL: {
+            uint32_t block = sc_mir_label_block(lc, s->label_s.label);
+            sc_mir_term_goto(lc, block, s->span);
+            lc->cur_block = block;
             sc_lower_stmt(lc, s->label_s.stmt);
+            break;
+        }
+        case SC_STMT_GOTO:
+            sc_emit_drops_down_to(lc, s->goto_s.target_depth + 1, s->span, SC_LOCAL_NONE);
+            sc_mir_exit_arenas(lc, s->goto_s.target_arena, s->span);
+            sc_mir_term_goto(lc, sc_mir_label_block(lc, s->goto_s.label), s->span);
             break;
         case SC_STMT_ARENA:
             sc_mir_emit(lc, (ScMirStmt){
                 .kind = SC_MIR_ARENA_ENTER,
                 .span = s->span,
-                .arena_name = s->arena_s.name,
+                .arena_region = s,
             });
+            lc->arena_region = s;
             sc_lower_stmt(lc, s->arena_s.body);
-            sc_mir_emit(lc, (ScMirStmt){
-                .kind = SC_MIR_ARENA_EXIT,
-                .span = s->span,
-                .arena_name = s->arena_s.name,
-            });
+            sc_mir_exit_arenas(lc, s->arena_s.parent_arena, s->span);
+            lc->arena_region = s->arena_s.parent_arena;
             break;
         case SC_STMT_SWITCH: {
             (void)sc_lower_expr(lc, s->switch_s.cond, nullptr, false);
@@ -921,8 +969,8 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
                 }
             }
             uint32_t join_bb = sc_mir_add_block(lc->fn);
-            uint32_t old_brk = lc->break_target;
-            lc->break_target = join_bb;
+            ScMirJumpTarget old_brk = lc->break_target;
+            lc->break_target = (ScMirJumpTarget){ join_bb, lc->scope_depth, lc->arena_region };
 
             uint32_t dispatch_bb = lc->cur_block;
             for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
@@ -957,7 +1005,6 @@ static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
             sc_lower_stmt(lc, s->defer_s.body);
             break;
         case SC_STMT_STATIC_ASSERT:
-        case SC_STMT_GOTO:
             break;
     }
 }
@@ -1024,8 +1071,8 @@ bool sc_lower_to_mir(ScArena *arena,
             .cur_block = sc_mir_add_block(fn),
             .scope_depth = 1,
             .in_unsafe = d->func.is_unsafe,
-            .break_target = SC_BLOCK_NONE,
-            .continue_target = SC_BLOCK_NONE,
+            .break_target = { .block = SC_BLOCK_NONE },
+            .continue_target = { .block = SC_BLOCK_NONE },
         };
 
         /* Register parameters as initialized locals at scope_depth 1 */
@@ -1045,11 +1092,13 @@ bool sc_lower_to_mir(ScArena *arena,
         }
 
         sc_lower_stmt(&lc, d->func.body);
-        sc_emit_drops_down_to(&lc, 1, d->span, SC_LOCAL_NONE);
-        sc_mir_term_return(&lc, d->span);
-        sc_build_preds(fn);
-
+        if (!diag->recursion_limit_exceeded) {
+            sc_emit_drops_down_to(&lc, 1, d->span, SC_LOCAL_NONE);
+            sc_mir_term_return(&lc, d->span);
+            sc_build_preds(fn);
+        }
         free(lc.vars);
+        if (diag->recursion_limit_exceeded) break;
     }
 
     return !sc_diag_has_errors(diag);

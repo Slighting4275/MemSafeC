@@ -7,6 +7,10 @@
 #include <stdint.h>
 #include <stdio.h>
 
+static constexpr uint32_t SC_DEFAULT_RECURSION_LIMIT = 128;
+/* Leave stack space for helper frames between guarded calls. */
+static constexpr uint32_t SC_MAX_RECURSION_LIMIT = 256;
+
 typedef enum ScDiagSeverity : uint8_t {
     SC_DIAG_ERROR = 0,
     SC_DIAG_WARNING = 1,
@@ -26,6 +30,10 @@ typedef struct ScDiagEngine {
     uint32_t error_count;
     uint32_t warning_count;
     bool warnings_as_errors;
+    uint32_t recursion_limit;
+    uint32_t recursion_depth;
+    uintptr_t recursion_stack_floor;
+    bool recursion_limit_exceeded;
 } ScDiagEngine;
 
 void sc_diag_init(ScDiagEngine *diag, const ScSourceManager *srcmgr, FILE *out);
@@ -42,6 +50,10 @@ void sc_diag_emit(ScDiagEngine *diag,
 
 void sc_diag_error(ScDiagEngine *diag, const char *code, ScSpan span, const char *message);
 void sc_diag_warning(ScDiagEngine *diag, const char *code, ScSpan span, const char *message);
+
+void sc_diag_recursion_limit(ScDiagEngine *diag, ScSpan span);
+[[nodiscard]] bool sc_recursion_enter(ScDiagEngine *diag, ScSpan span);
+static inline void sc_recursion_leave(ScDiagEngine *diag) { --diag->recursion_depth; }
 
 [[nodiscard]] bool sc_diag_has_errors(const ScDiagEngine *diag);
 

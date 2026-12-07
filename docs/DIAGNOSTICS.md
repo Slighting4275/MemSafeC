@@ -14,3 +14,9 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 | `SC0700`–`SC0799` | Concurrency (`threadck`) | Non-`Send` across thread, non-`Sync` shared ref or `const` global, missing `guarded_by` lock |
 | `SC0800`–`SC0899` | Codegen & FFI (`sc-bindgen`) | Unannotated FFI contract, unsupported ABI lowering |
 | `SC0900`–`SC0999` | Internal Compiler Error (ICE) | Unexpected compiler invariant failure |
+
+`SC0011` reports that compiler recursion reached its depth or stack budget while processing a source construct. The default depth limit is 128. Set `--recursion-limit=N` with an integer from 1 to 256 to override it. The limit applies to compilation, including deeply nested expressions, types, and statements. On Linux, the compiler can report limited stack space at a shallower depth.
+
+`SC0233` reports an incomplete record used as a by-value field. Define the record before embedding it, or use a pointer for a recursive data structure.
+
+`SC0234` reports excess elements in an initializer for a fixed-size array or scalar object.

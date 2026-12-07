@@ -24,7 +24,7 @@ typedef struct ScLoan {
     ScMirPlace place;
     bool is_mut;
     bool is_two_phase;
-    ScSymId arena_name;
+    const ScStmt *arena_region;
     ScSpan origin_span;
 } ScLoan;
 
@@ -159,7 +159,7 @@ static void sc_report_if_invalid(ScDiagEngine *diag,
         sc_diag_emit(diag, SC_DIAG_ERROR, "SC0403", use_span,
                      "arena pointer cannot escape its lexical arena scope",
                      labels, lcount,
-                     "arena memory is freed in O(1) when leaving the arena block",
+                     "arena memory is freed when leaving the arena block",
                      "keep arena-allocated pointers strictly within their arena block");
     } else {
         sc_diag_emit(diag, SC_DIAG_ERROR, "SC0401", use_span,
@@ -214,7 +214,7 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                 for (uint32_t l = 0; l < n_locals; ++l) {
                     if (st->invalid[l]) continue;
                     for (uint32_t k = 0; k < n_loans; ++k) {
-                        if (sc_bitset_test(&st->loans[l], k) && loans[k].arena_name == s->arena_name) {
+                        if (sc_bitset_test(&st->loans[l], k) && loans[k].arena_region == s->arena_region) {
                             st->invalid[l] = true;
                             st->invalid_is_arena[l] = true;
                             st->invalid_span[l] = s->span;
@@ -279,7 +279,7 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                 if (diag != nullptr && ret < n_locals) {
                     for (uint32_t k = 0; k < n_loans; ++k) {
                         if (!sc_bitset_test(&st->loans[ret], k)) continue;
-                        if (loans[k].arena_name != SC_SYM_NONE) {
+                        if (loans[k].arena_region != nullptr) {
                             sc_diag_error(diag, "SC0403", s->span,
                                           "cannot return pointer tied to a local arena region");
                             break;
@@ -342,7 +342,7 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
                     .place = bb->stmts[i].src,
                     .is_mut = bb->stmts[i].is_mut,
                     .is_two_phase = bb->stmts[i].is_two_phase,
-                    .arena_name = bb->stmts[i].arena_name,
+                    .arena_region = bb->stmts[i].arena_region,
                     .origin_span = bb->stmts[i].span,
                 };
                 lid++;

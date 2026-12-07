@@ -82,7 +82,7 @@ static int sc_run_argv(char *const argv[]) {
     return -1;
 }
 
-static constexpr char SC_VERSION[] = "5.2.0";
+static constexpr char SC_VERSION[] = "5.3.0";
 
 typedef enum ScCommand : uint8_t {
     SC_CMD_NONE = 0,
@@ -117,11 +117,12 @@ static void sc_print_usage(FILE *out) {
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
             "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
+            "  --recursion-limit=N  Limit compiler nesting (1-%u, default %u)\n"
             "  --dump-layouts       Print computed struct layouts (bit offsets for bitfields)\n"
             "  --Werror             Treat warnings as errors\n"
             "  -h, --help           Show this help message\n"
             "  -V, --version        Print compiler version\n",
-            SC_VERSION, sc_target_list_help());
+            SC_VERSION, sc_target_list_help(), SC_MAX_RECURSION_LIMIT, SC_DEFAULT_RECURSION_LIMIT);
 }
 
 static ScCommand sc_parse_command(const char *arg) {
@@ -170,6 +171,7 @@ int main(int argc, char **argv) {
     bool trap_overflow = false;
     bool werror = false;
     bool dump_layouts = false;
+    uint32_t recursion_limit = SC_DEFAULT_RECURSION_LIMIT;
     const char *link_objs[16] = {};
     size_t link_obj_count = 0;
 
@@ -199,6 +201,17 @@ int main(int argc, char **argv) {
             trap_overflow = true;
         } else if (strcmp(arg, "--dump-layouts") == 0) {
             dump_layouts = true;
+        } else if (strncmp(arg, "--recursion-limit=", sizeof "--recursion-limit=" - 1) == 0) {
+            const char *value = arg + sizeof "--recursion-limit=" - 1;
+            char *end = nullptr;
+            unsigned long limit = strtoul(value, &end, 10);
+            if (value[0] < '0' || value[0] > '9' || *end != '\0' ||
+                limit == 0 || limit > SC_MAX_RECURSION_LIMIT) {
+                fprintf(stderr, "error[SC0002]: --recursion-limit must be an integer from 1 to %u\n",
+                        SC_MAX_RECURSION_LIMIT);
+                return 2;
+            }
+            recursion_limit = (uint32_t)limit;
         } else if (strcmp(arg, "--Werror") == 0) {
             werror = true;
         } else if (arg[0] == '-') {
@@ -245,6 +258,7 @@ int main(int argc, char **argv) {
     ScDiagEngine diag = {};
     sc_diag_init(&diag, &srcmgr, stderr);
     diag.warnings_as_errors = werror;
+    diag.recursion_limit = recursion_limit;
 
     int rc = 1;
     ScTokenVec tokens = {};
@@ -319,7 +333,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    bool ok_vrp = sc_run_vrp(&diag, &tu);
+    bool ok_vrp = sc_run_vrp(&diag, &intern, &tu);
     bool ok_thr = sc_check_threads(&diag, &sema, &tu);
     if (!ok_vrp || !ok_thr) {
         goto cleanup;

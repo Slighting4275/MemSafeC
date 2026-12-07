@@ -60,8 +60,8 @@ typedef enum ScMirStmtKind : uint8_t {
     SC_MIR_TAG_CHECK,         /* Tagged-union variant check: local `src` has tag `tag_val` */
     SC_MIR_ASSUME_TAG,        /* Path-sensitive proof: local `src` has tag `tag_val` */
     SC_MIR_RESET_TAG,         /* Reset known tag on local `dst` */
-    SC_MIR_ARENA_ENTER,       /* Enter lexical arena region `arena_name` */
-    SC_MIR_ARENA_EXIT,        /* Exit lexical arena region `arena_name` (invalidates 'A loans) */
+    SC_MIR_ARENA_ENTER,       /* Enter lexical arena region */
+    SC_MIR_ARENA_EXIT,        /* Exit lexical arena region and invalidate its loans */
     SC_MIR_BOUNDS_CHECK,      /* Spatial bounds check */
     SC_MIR_CALL,              /* Function call (L-to-R args, two-phase activation) */
     SC_MIR_DROP,              /* Deterministic scope-exit drop of local `dst` */
@@ -76,7 +76,7 @@ typedef struct ScMirStmt {
     bool is_mut;              /* For BORROW */
     bool is_two_phase;        /* For BORROW (two-phase call argument) */
     bool in_unsafe;
-    ScSymId arena_name;       /* For ARENA_ENTER/EXIT and arena BORROW */
+    const ScStmt *arena_region; /* For ARENA_ENTER/EXIT and arena BORROW */
     int64_t tag_val;          /* For ASSUME_TAG and TAG_CHECK */
     ScSymId callee_name;      /* For CALL */
     uint32_t *call_args;      /* Local IDs of call args */

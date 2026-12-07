@@ -2,6 +2,31 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [5.3.0] - 2026-12-07 — M5d Real-World Stress Gate Complete
+
+`make test` passed all suites from M0 through M5d. `make fuzz` completed 2,020 inputs under Fil-C with zero crashes or panics.
+
+### Added
+
+- The multi-file stress gate matches expected output on native Linux x86-64, Linux AArch64 under QEMU, Windows x86-64 under Wine (PE32+), Backend A, and `--verify-filc`, all with real C FFI. The `aarch64-macos` and `x86_64-macos` builds use a Safe C23 FFI stub and pass SHA-256 verification of every Mach-O `LC_CODE_SIGNATURE` page hash.
+- `--recursion-limit=N` sets the compiler recursion depth budget from 1 to 256 (default 128). `SC0011` reports exhaustion of the depth or stack budget.
+
+### Fixed
+
+- The conservative slice-index VRP guard tracks declaration identity and invalidates bounds-check elision on writes to either the index or slice binding, apart from the canonical loop increment. A mutable borrow or any address-taking of either binding also disables elision. Full CFG interval VRP is deferred to M6.
+- Excess array and scalar initializers now raise `SC0234`. A `bool` expression can be returned from an `int` function with the C23 conversion. Modifiable compound literals support writes, and typed compound literals are checked against the declared return type (`SC0232` on mismatch).
+
+### Benchmarks
+
+`make bench` measured 51.2M slice operations with the conservative VRP guard active.
+
+| Configuration | Time | ns/op | Relative to Plain C |
+|---|---:|---:|---:|
+| Plain C (`-O3`) | 5.06 ms | 0.0988 | 1.00x |
+| MemSafeC Backend A (`-O3`, VRP) | 4.79 ms | 0.0935 | 0.95x |
+| MemSafeC `verify-filc` | 46.49 ms | 0.9080 | 9.19x |
+| MemSafeC native x86-64 | 217.05 ms | 4.2393 | 42.89x |
+
 ## [5.2.0] - 2026-12-06: M5c Drift & Soundness Audit (v0.5.0 to v4.7.0)
 
 Every post-roadmap addition was reviewed and given a verdict (Keep, Gate or Remove; nothing was removed). The full table is in `docs/SPEC.md` 4.3. A new differential gate found native integer semantics had drifted from C, and fixed it.
