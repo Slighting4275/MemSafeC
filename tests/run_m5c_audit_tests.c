@@ -1,0 +1,960 @@
+/*
+ * M5c: v0.5.0 -> v4.7.0 drift and soundness audit gate (Fil-C C23 runner).
+ *
+ * 1. Static verdicts: every audited safe-mode misuse is rejected with its
+ *    diagnostic (SC0225 raw built-ins, SC0226 unreviewed FFI, SC0207 mutable
+ *    globals and static locals, SC0203/SC0214 function pointers, SC0401
+ *    overlapping sc_memcpy, SC0402 dangling return) and every legitimate use of
+ *    a Keep built-in is accepted.
+ *
+ * 2. Runtime traps: division, remainder, shift, bounds and --trap-overflow
+ *    probes give the same exit status (value or trap) on Backend A (cc),
+ *    native x86-64, native AArch64 (qemu-aarch64) and the --verify-filc oracle,
+ *    with and without --trap-overflow.
+ *
+ * 3. Integer semantics differential: generated programs mixing every integer
+ *    width and signedness through casts, promotions, the usual arithmetic
+ *    conversions, compound assignment and ++/-- print identical output on all
+ *    backends, and under --trap-overflow trap at the same statement.
+ *
+ * 4. Built-in edge differential: sc_parse_i64, bit built-ins, sc_abs_i64,
+ *    sc_clamp_i64, sc_sqrt (bit-exact) and sc_print_f64 (nan / inf / ovf /
+ *    rounding) print a fixed golden string on all backends.
+ *
+ * 5. Driver: a hostile -o path is never passed to a shell, and the runtime
+ *    headers are found when the compiler runs outside the repository root.
+ *
+ * 6. ABI boundary: narrow integer returns from C (whose upper register bits
+ *    the ABI leaves unspecified) and narrow arguments from C keep their values
+ *    in native code on x86-64 and AArch64.
+ *
+ * SC_M5C_SEED=<n> selects another set of generated programs for section 3.
+ */
+#define _POSIX_C_SOURCE 200809L
+
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static constexpr char SC_BIN[] = "./build/safec23";
+static constexpr char WORK[] = "build/m5c_gate";
+static constexpr int TRAP = -1000;
+
+typedef struct ScProcResult {
+    int exit_code;
+    char *stdout_buf;
+    char *stderr_buf;
+} ScProcResult;
+
+static void sc_proc_free(ScProcResult *r) {
+    free(r->stdout_buf);
+    free(r->stderr_buf);
+    r->stdout_buf = nullptr;
+    r->stderr_buf = nullptr;
+}
+
+static char *read_all_fd(int fd) {
+    size_t cap = 4096, len = 0;
+    char *buf = malloc(cap);
+    if (buf == nullptr) abort();
+    while (true) {
+        if (len + 1024 >= cap) {
+            cap *= 2;
+            char *nb = realloc(buf, cap);
+            if (nb == nullptr) abort();
+            buf = nb;
+        }
+        ssize_t n = read(fd, buf + len, cap - len - 1);
+        if (n <= 0) break;
+        len += (size_t)n;
+    }
+    buf[len] = '\0';
+    return buf;
+}
+
+/* Runs argv (in directory cwd when non-null), capturing stdout and stderr. */
+static ScProcResult run_cmd_in(const char *cwd, const char *const argv[]) {
+    char tmpl_out[] = "/tmp/sc_m5c_outXXXXXX";
+    char tmpl_err[] = "/tmp/sc_m5c_errXXXXXX";
+    int fo = mkstemp(tmpl_out);
+    int fe = mkstemp(tmpl_err);
+    if (fo < 0 || fe < 0) exit(1);
+    unlink(tmpl_out);
+    unlink(tmpl_err);
+    pid_t pid = fork();
+    if (pid < 0) exit(1);
+    if (pid == 0) {
+        if (cwd != nullptr && chdir(cwd) != 0) _exit(126);
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            close(devnull);
+        }
+        dup2(fo, STDOUT_FILENO);
+        dup2(fe, STDERR_FILENO);
+        close(fo);
+        close(fe);
+        execvp(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    int status = 0;
+    (void)waitpid(pid, &status, 0);
+    ScProcResult res = {};
+    lseek(fo, 0, SEEK_SET);
+    lseek(fe, 0, SEEK_SET);
+    res.stdout_buf = read_all_fd(fo);
+    res.stderr_buf = read_all_fd(fe);
+    close(fo);
+    close(fe);
+    if (WIFEXITED(status))        res.exit_code = WEXITSTATUS(status);
+    else if (WIFSIGNALED(status)) res.exit_code = -WTERMSIG(status);
+    else                          res.exit_code = -1;
+    return res;
+}
+
+static ScProcResult run_cmd(const char *const argv[]) { return run_cmd_in(nullptr, argv); }
+
+static bool has_tool(const char *tool) {
+    const char *argv[] = { "which", tool, nullptr };
+    ScProcResult r = run_cmd(argv);
+    bool ok = (r.exit_code == 0);
+    sc_proc_free(&r);
+    return ok;
+}
+
+static bool file_exists(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0;
+}
+
+static void write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "wb");
+    if (f == nullptr) {
+        fprintf(stderr, "FAIL: cannot write %s\n", path);
+        exit(1);
+    }
+    fputs(text, f);
+    fclose(f);
+}
+
+/* A signal, or the shell-style 128+signal status of a trapped child (SIGILL,
+ * SIGTRAP, SIGABRT, SIGFPE), counts as a trap. */
+static bool is_trap(int code) {
+    return code < 0 || code == 132 || code == 133 || code == 134 || code == 136;
+}
+
+typedef struct Buf {
+    char *p;
+    size_t len, cap;
+} Buf;
+
+static void buf_printf(Buf *b, const char *fmt, ...) {
+    va_list ap;
+    while (true) {
+        va_start(ap, fmt);
+        size_t room = b->cap - b->len;
+        int n = vsnprintf(b->p == nullptr ? nullptr : b->p + b->len, room, fmt, ap);
+        va_end(ap);
+        if (n < 0) abort();
+        if (b->p != nullptr && (size_t)n < room) {
+            b->len += (size_t)n;
+            return;
+        }
+        size_t nc = (b->cap == 0 ? 4096 : b->cap * 2);
+        while (nc < b->len + (size_t)n + 1) nc *= 2;
+        char *np = realloc(b->p, nc);
+        if (np == nullptr) abort();
+        b->p = np;
+        b->cap = nc;
+    }
+}
+
+static int g_failures = 0;
+
+static void fail(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("FAIL ", stdout);
+    vprintf(fmt, ap);
+    fputc('\n', stdout);
+    va_end(ap);
+    ++g_failures;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Backends                                                                  */
+/* ------------------------------------------------------------------------ */
+
+typedef enum BackendKind { BK_CC, BK_NATIVE_X64, BK_NATIVE_A64, BK_FILC } BackendKind;
+
+typedef struct Backend {
+    BackendKind kind;
+    const char *name;
+    bool available;
+} Backend;
+
+static Backend g_backends[] = {
+    { BK_CC,         "Backend A (cc)",            true  },
+    { BK_NATIVE_X64, "native x86-64",             true  },
+    { BK_NATIVE_A64, "native AArch64 (qemu)",     false },
+    { BK_FILC,       "--verify-filc oracle",      false },
+};
+static constexpr size_t N_BACKENDS = sizeof g_backends / sizeof g_backends[0];
+
+/* Builds src_path for backend b into out_path. Returns the compiler's exit code. */
+static int build_for(const Backend *b, const char *src_path, const char *out_path, bool trap_ovf, char **err) {
+    const char *argv[12];
+    size_t n = 0;
+    argv[n++] = SC_BIN;
+    if (b->kind == BK_FILC) {
+        argv[n++] = "verify-filc";
+    } else {
+        argv[n++] = "build";
+        if (b->kind != BK_CC) argv[n++] = "--backend=native";
+        if (b->kind == BK_NATIVE_A64) argv[n++] = "--target=aarch64-linux-gnu";
+    }
+    if (trap_ovf) argv[n++] = "--trap-overflow";
+    argv[n++] = "-o";
+    argv[n++] = out_path;
+    argv[n++] = src_path;
+    argv[n] = nullptr;
+    ScProcResult r = run_cmd(argv);
+    int rc = r.exit_code;
+    if (err != nullptr) {
+        *err = r.stderr_buf;
+        r.stderr_buf = nullptr;
+    }
+    sc_proc_free(&r);
+    return rc;
+}
+
+static ScProcResult run_built(const Backend *b, const char *exe) {
+    if (b->kind == BK_NATIVE_A64) {
+        const char *argv[] = { "qemu-aarch64", exe, nullptr };
+        return run_cmd(argv);
+    }
+    const char *argv[] = { exe, nullptr };
+    return run_cmd(argv);
+}
+
+/* ------------------------------------------------------------------------ */
+/* 1. Static verdicts                                                        */
+/* ------------------------------------------------------------------------ */
+
+#define HDR "#include <stdint.h>\n#include <stddef.h>\n"
+
+typedef struct StaticCase {
+    const char *name;
+    const char *expect; /* diagnostic code, or nullptr: must be accepted */
+    const char *src;
+} StaticCase;
+
+static const StaticCase STATIC_CASES[] = {
+    /* (ptr, len) built-ins: Keep with a static extent proof, else __unsafe */
+    { "memset past array",        "SC0225", HDR "int main(void) { uint8_t a[4] = {}; sc_memset(a, 1, 4096); return a[0]; }\n" },
+    { "memset past &a[k]",        "SC0225", HDR "int main(void) { uint8_t a[16] = {}; sc_memset(&a[8], 0, 9); return 0; }\n" },
+    { "memset runtime length",    "SC0225", HDR "int main(int argc, char **argv) { uint8_t a[16] = {}; size_t n = (size_t)argc; sc_memset(a, 0, n); return 0; }\n" },
+    { "memcpy past dest",         "SC0225", HDR "int main(void) { uint8_t a[4] = {}; uint8_t b[64] = {}; sc_memcpy(a, b, 64); return a[0]; }\n" },
+    { "memcmp past both",         "SC0225", HDR "int main(void) { uint8_t a[4] = {}; uint8_t b[4] = {}; return sc_memcmp(a, b, 100); }\n" },
+    { "fnv1a64 past array",       "SC0225", HDR "int main(void) { uint8_t a[4] = {}; uint64_t h = sc_fnv1a64(a, 4096); return (int)h; }\n" },
+    { "getrandom past array",     "SC0225", HDR "int main(void) { uint8_t a[4] = {}; int64_t n = sc_getrandom(a, 4096); return (int)n; }\n" },
+    { "read_stdin past array",    "SC0225", HDR "int main(void) { uint8_t a[4] = {}; int64_t n = sc_read_stdin(a, 4096); return (int)n; }\n" },
+    { "write_stdout past array",  "SC0225", HDR "int main(void) { char a[4] = {}; int64_t n = sc_write_stdout(a, 4096); return (int)n; }\n" },
+    { "read_fd past array",       "SC0225", HDR "int main(void) { uint8_t a[4] = {}; int32_t fd = sc_open_read(\"/proc/version\"); int64_t n = sc_read_fd(fd, a, 4096); return (int)n; }\n" },
+    { "write_fd past array",      "SC0225", HDR "int main(void) { uint8_t a[4] = {}; int64_t n = sc_write_fd(1, a, 4096); return (int)n; }\n" },
+    /* NUL-string built-ins: literal provenance only */
+    { "strlen of char array",     "SC0225", HDR "int main(void) { char a[4] = {(char)65, (char)65, (char)65, (char)65}; return (int)sc_strlen(a); }\n" },
+    { "print of char array",      "SC0225", HDR "int main(void) { char a[2] = {(char)65, (char)65}; return (int)sc_print(a); }\n" },
+    { "parse_i64 of char array",  "SC0225", HDR "int main(void) { char a[2] = {(char)49, (char)50}; return (int)sc_parse_i64(a); }\n" },
+    { "str_eq of char array",     "SC0225", HDR "int main(void) { char a[2] = {(char)65, (char)65}; return sc_str_eq(a, \"AA\") ? 1 : 0; }\n" },
+    { "string ptr reassigned",    "SC0225", HDR "int main(void) { char buf[2] = {(char)65, (char)66}; const char *m = \"ok\"; for (int i = 0; i < 2; i++) { sc_print(m); __unsafe { m = &buf[0]; } } return 0; }\n" },
+    { "string ptr address-taken", "SC0225", HDR "int main(void) { const char *m = \"ok\"; const char **pm = &m; sc_print(m); return 0; }\n" },
+    /* page built-ins: Gate */
+    { "pages use-after-free",     "SC0225", HDR "int main(void) { uint8_t *p = sc_alloc_pages(4096); sc_free_pages(p, 4096); uint8_t v = *p; return v; }\n" },
+    { "pages double free",        "SC0225", HDR "int main(void) { uint8_t *p = sc_alloc_pages(4096); sc_free_pages(p, 4096); sc_free_pages(p, 4096); return 0; }\n" },
+    { "pages wrong length",       "SC0225", HDR "int main(void) { uint8_t *p = sc_alloc_pages(4096); sc_free_pages(p, 1 << 30); return 0; }\n" },
+    { "pages foreign pointer",    "SC0225", HDR "int main(void) { uint8_t a[4] = {}; sc_free_pages(a, 4096); return 0; }\n" },
+    /* FFI: unreviewed foreign functions need __unsafe or a reviewed contract */
+    { "extern call",              "SC0226", HDR "extern int64_t c_func(int64_t x);\nint main(void) { return (int)c_func(1); }\n" },
+    { "extern call with pointer", "SC0226", HDR "extern void c_fill(uint8_t *p);\nint main(void) { uint8_t a[1] = {}; c_fill(a); return a[0]; }\n" },
+    { "draft contract",           "SC0226", HDR "[[sc::ffi_contract(\"draft_review_required\")]]\nextern int64_t c_func(int64_t x);\nint main(void) { return (int)c_func(1); }\n" },
+    { "extern function address",  "SC0226", HDR "extern int64_t c_func(int64_t x);\nint main(void) { int64_t (*fp)(int64_t) = c_func; return 0; }\n" },
+    /* globals, statics, function pointers, borrows (Keep: already enforced) */
+    { "mutable global write",     "SC0207", HDR "int64_t counter = 0;\nint main(void) { counter = counter + 1; return (int)counter; }\n" },
+    { "mutable global read",      "SC0207", HDR "int64_t counter = 0;\nint main(void) { return (int)counter; }\n" },
+    { "mutable static local",     "SC0207", HDR "int main(void) { static int64_t n = 0; n = n + 1; return (int)n; }\n" },
+    { "fn pointer in global",     "SC0207", HDR "int64_t f(int64_t x) { return x; }\nint64_t (*g)(int64_t) = f;\nint main(void) { return (int)g(1); }\n" },
+    { "fn pointer forged cast",   "SC0203", HDR "int main(void) { int64_t (*fp)(int64_t) = (int64_t (*)(int64_t))(uint64_t)4096; return (int)fp(1); }\n" },
+    { "fn pointer null call",     "SC0214", HDR "int64_t f(int64_t x) { return x; }\nint main(void) { int64_t (*fp)(int64_t) = nullptr; return (int)fp(1); }\n" },
+    { "overlapping sc_memcpy",    "SC0401", HDR "int main(void) { uint8_t a[8] = {1, 2, 3, 4, 5, 6, 7, 8}; sc_memcpy(&a[1], &a[0], 7); return a[7]; }\n" },
+    { "dangling return",          "SC0402", HDR "int64_t *bad(void) { int64_t x = 5; return &x; }\nint main(void) { return (int)*bad(); }\n" },
+    /* legitimate uses (must be accepted) */
+    { "ok: (ptr,len) proven",     nullptr,  HDR "int main(void) { uint8_t a[16] = {}; uint8_t b[16] = {}; sc_memset(&a[0], 7, 16); sc_memcpy(b, a, sizeof(b)); return sc_memcmp(&a[4], &b[4], 12); }\n" },
+    { "ok: fd built-ins",         nullptr,  HDR "int main(void) { uint8_t buf[8] = {}; int32_t fd = sc_open_read(\"/proc/version\"); int64_t n = sc_read_fd(fd, &buf[2], 6); sc_close_fd(fd); return n >= 0 ? 0 : 1; }\n" },
+    { "ok: getrandom array",      nullptr,  HDR "int main(void) { uint8_t seed[8] = {}; int64_t n = sc_getrandom(seed, 8); return n == 8 ? 0 : 1; }\n" },
+    { "ok: literal strings",      nullptr,  HDR "int main(void) { const char *msg = \"hi\\n\"; sc_print(msg); sc_print(\"x\"); int64_t n = sc_write_stdout(\"abc\", 3); return (int)sc_strlen(msg) + (int)n - 6; }\n" },
+    { "ok: reviewed contract",    nullptr,  HDR "[[sc::ffi_contract(\"reviewed: pure integer function\")]]\nextern int64_t c_func(int64_t x);\nint main(void) { return 0; }\n" },
+    { "ok: pages in __unsafe",    nullptr,  HDR "int main(int argc, char **argv) { __unsafe { uint8_t *p = sc_alloc_pages(4096); p[0] = 1; sc_free_pages(p, 4096); } return 0; }\n" },
+    { "ok: sc_exit skips defer",  nullptr,  HDR "int main(void) { defer sc_print(\"x\"); sc_exit(3); return 0; }\n" },
+};
+
+static void run_static_cases(void) {
+    size_t n = sizeof STATIC_CASES / sizeof STATIC_CASES[0];
+    size_t pass = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const StaticCase *c = &STATIC_CASES[i];
+        char path[256];
+        snprintf(path, sizeof path, "%s/static_%02zu.sc", WORK, i);
+        write_file(path, c->src);
+        const char *argv[] = { SC_BIN, "check", path, nullptr };
+        ScProcResult r = run_cmd(argv);
+        bool ok;
+        if (c->expect == nullptr) {
+            ok = (r.exit_code == 0);
+            if (!ok) fail("[M5c static] '%s' must be accepted:\n%s", c->name, r.stderr_buf);
+        } else {
+            ok = (r.exit_code != 0 && strstr(r.stderr_buf, c->expect) != nullptr);
+            if (!ok) fail("[M5c static] '%s' must be rejected with %s (exit=%d):\n%s", c->name, c->expect, r.exit_code, r.stderr_buf);
+        }
+        if (ok) ++pass;
+        sc_proc_free(&r);
+    }
+    if (pass == n) printf("PASS [M5c static] all %zu verdict cases (SC0225/SC0226/SC0207/SC0203/SC0214/SC0401/SC0402 + accepted uses)\n", n);
+}
+
+/* ------------------------------------------------------------------------ */
+/* 2. Runtime trap matrix                                                    */
+/* ------------------------------------------------------------------------ */
+
+typedef struct TrapCase {
+    const char *name;
+    int plain;          /* expected exit without --trap-overflow (TRAP = any trap) */
+    int ovf;            /* expected exit with --trap-overflow */
+    const char *stdout_expect; /* nullptr: not checked */
+    const char *src;
+} TrapCase;
+
+#define ARGS "int main(int argc, char **argv) { "
+
+static const TrapCase TRAP_CASES[] = {
+    { "i64 / 0",              TRAP, TRAP, nullptr, HDR ARGS "int64_t d = (int64_t)argc - 1; return (int)(100 / d); }\n" },
+    { "i64 /= 0",             TRAP, TRAP, nullptr, HDR ARGS "int64_t x = 100; int64_t d = (int64_t)argc - 1; x /= d; return (int)x; }\n" },
+    { "i64 %= 0",             TRAP, TRAP, nullptr, HDR ARGS "int64_t x = 100; int64_t d = (int64_t)argc - 1; x %= d; return (int)x + 5; }\n" },
+    { "i64 MIN / -1",         TRAP, TRAP, nullptr, HDR ARGS "int64_t x = -9223372036854775807 - 1; int64_t d = -(int64_t)argc; return (int)((x / d) & 1); }\n" },
+    { "i64 MIN %% -1",        TRAP, TRAP, nullptr, HDR ARGS "int64_t x = -9223372036854775807 - 1; int64_t d = -(int64_t)argc; return (int)((x % d) & 1) + 7; }\n" },
+    { "i64 MIN /= -1",        TRAP, TRAP, nullptr, HDR ARGS "int64_t x = -9223372036854775807 - 1; int64_t d = -(int64_t)argc; x /= d; return (int)(x & 1) + 5; }\n" },
+    { "i32 MIN / -1",         TRAP, TRAP, nullptr, HDR ARGS "int32_t x = -2147483647 - 1; int32_t d = -(int32_t)argc; int32_t r = x / d; return (int)(r & 1) + 5; }\n" },
+    { "u64 / max",            6,    6,    nullptr, HDR ARGS "uint64_t x = 18446744073709551615u; uint64_t d = 18446744073709551615u - (uint64_t)(argc - 1); return (int)(x / d) + 5; }\n" },
+    { "u8 / (int)-1",         7,    7,    nullptr, HDR ARGS "uint8_t u = 200; int32_t m = -(int32_t)argc; return (u / m == -200) ? 7 : 3; }\n" },
+    { "u32 /= 256",           9,    9,    nullptr, HDR ARGS "uint32_t x = 4000000000u; x /= (uint32_t)(255 + argc); return x == 15625000u ? 9 : 3; }\n" },
+    { "u8 /= 256 (no trap)",  9,    9,    nullptr, HDR ARGS "uint8_t x = 200; x /= (int32_t)(255 + argc); return x == 0 ? 9 : 3; }\n" },
+    { "f64 / 0 (no trap)",    7,    7,    nullptr, HDR ARGS "double d = (double)(argc - 1); double x = 1.0 / d; return x > 1.0 ? 7 : 3; }\n" },
+    { "u64 << 64",            TRAP, TRAP, nullptr, HDR ARGS "uint64_t x = 1; uint64_t n = (uint64_t)argc + 63; return (int)((x << n) & 255); }\n" },
+    { "u64 <<= 64",           TRAP, TRAP, nullptr, HDR ARGS "uint64_t x = 1; uint64_t n = (uint64_t)argc + 63; x <<= n; return (int)(x & 255) + 5; }\n" },
+    { "i32 << 40",            TRAP, TRAP, nullptr, HDR ARGS "int32_t x = 1; int32_t n = (int32_t)argc + 39; int64_t r = x << n; return (int)(r & 1) + 5; }\n" },
+    { "i8 << 10 (promoted)",  9,    9,    nullptr, HDR ARGS "int8_t x = 1; int32_t r = x << (int32_t)(argc + 9); return (r == 1024) ? 9 : 3; }\n" },
+    { "array index OOB",      TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; size_t i = (size_t)argc + 10; return a[i]; }\n" },
+    { "slice index OOB",      TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4]; size_t i = (size_t)argc + 10; return s[i]; }\n" },
+    { "i64 + overflow",       0,    TRAP, nullptr, HDR ARGS "int64_t x = 9223372036854775807; x = x + (int64_t)argc; return (int)(x & 1); }\n" },
+    { "i64 += overflow",      0,    TRAP, nullptr, HDR ARGS "int64_t x = 9223372036854775807; x += (int64_t)argc; return (int)(x & 1); }\n" },
+    { "i64 ++ overflow",      0,    TRAP, nullptr, HDR ARGS "int64_t x = 9223372036854775807; x++; return (int)(x & 1) + argc - 1; }\n" },
+    { "i64 * overflow",       0,    TRAP, nullptr, HDR ARGS "int64_t x = 4611686018427387904; x = x * (int64_t)(argc + 1); return (int)(x & 1); }\n" },
+    { "i64 neg overflow",     0,    TRAP, nullptr, HDR ARGS "int64_t x = -9223372036854775807 - (int64_t)argc; x = -x; return (int)(x & 1); }\n" },
+    { "i32 + overflow",       5,    TRAP, nullptr, HDR ARGS "int32_t x = 2147483647; int32_t y = x + (int32_t)argc; return (int)(y & 1) + 5; }\n" },
+    { "i32 ++ overflow",      5,    TRAP, nullptr, HDR ARGS "int32_t x = 2147483647; x++; return (int)(x & 1) + argc + 4; }\n" },
+    { "i32 * overflow",       5,    TRAP, nullptr, HDR ARGS "int32_t x = 65536; int32_t y = x * (int32_t)(65535 + argc); return (int)(y & 1) + 5; }\n" },
+    { "u16 * u16 (int) ovf",  5,    TRAP, nullptr, HDR ARGS "uint16_t a = 65535; uint16_t b = (uint16_t)(65534 + argc); int64_t r = a * b; return r < 0 ? 5 : 3; }\n" },
+    { "i8 += wraps (no ovf)", 9,    9,    nullptr, HDR ARGS "int32_t x = 2147483646; x = x + (int32_t)argc; int8_t s = 127; s += (int8_t)argc; return (x == 2147483647 && s == -128) ? 9 : 3; }\n" },
+    { "u32 + wraps (no ovf)", 9,    9,    nullptr, HDR ARGS "uint32_t w = 4294967295u; uint64_t v = w + (uint32_t)argc; return v == 0 ? 9 : 3; }\n" },
+    { "sc_exit skips defer",  3,    3,    "",      HDR "int main(void) { defer sc_print(\"x\"); sc_exit(3); return 0; }\n" },
+    { "u64 (ull) is unsigned", 9,   9,    nullptr, HDR ARGS "unsigned long long a = 18446744073709551615ULL; unsigned long long b = (unsigned long long)(argc + 1); return (a / b == 9223372036854775807ULL && a > b) ? 9 : 3; }\n" },
+    { "bitfield promotion",   0,    0,    "-1 -4 4294967295 -1 -1 4294967295 1 -5\n",
+      HDR "struct S { uint32_t a : 5; int32_t b : 7; uint32_t c : 32; uint64_t d : 5; uint64_t e : 40; uint16_t f : 3; };\n"
+      ARGS "struct S s = {}; s.a = 0; s.b = -3; s.c = 0; s.d = 0; s.e = 0; s.f = 5;\n"
+      "sc_print_i64((int64_t)(s.a - 1)); sc_print(\" \"); sc_print_i64((int64_t)(s.b - 1)); sc_print(\" \");\n"
+      "sc_print_i64((int64_t)(s.c - 1)); sc_print(\" \"); sc_print_i64((int64_t)(s.d - 1)); sc_print(\" \");\n"
+      "sc_print_i64((int64_t)(s.e - 1)); sc_print(\" \"); sc_print_i64((int64_t)(s.a - (uint32_t)argc)); sc_print(\" \");\n"
+      "sc_print_i64(s.a - 1 < 0 ? 1 : 0); sc_print(\" \"); s.f /= -1; sc_print_i64((int64_t)(s.f - 8)); sc_print(\"\\n\"); return 0; }\n" },
+};
+
+static bool exit_matches(int got, int want) {
+    return want == TRAP ? is_trap(got) : got == want;
+}
+
+static void run_trap_matrix(void) {
+    size_t n = sizeof TRAP_CASES / sizeof TRAP_CASES[0];
+    size_t checks = 0, pass = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const TrapCase *c = &TRAP_CASES[i];
+        char src[256];
+        snprintf(src, sizeof src, "%s/trap_%02zu.sc", WORK, i);
+        write_file(src, c->src);
+        for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
+            const Backend *b = &g_backends[bi];
+            if (!b->available) continue;
+            for (int mode = 0; mode < 2; ++mode) {
+                /* the flag only changes cases whose expectations differ */
+                if (mode == 1 && c->plain == c->ovf && i != 0) continue;
+                char exe[256];
+                snprintf(exe, sizeof exe, "%s/trap_%02zu_%d_%d", WORK, i, (int)bi, mode);
+                char *err = nullptr;
+                int rc = build_for(b, src, exe, mode == 1, &err);
+                ++checks;
+                if (rc != 0) {
+                    fail("[M5c trap] '%s' %s%s: build failed (%d):\n%s", c->name, b->name, mode ? " --trap-overflow" : "", rc, err);
+                    free(err);
+                    continue;
+                }
+                free(err);
+                ScProcResult r = run_built(b, exe);
+                int want = mode ? c->ovf : c->plain;
+                bool ok = exit_matches(r.exit_code, want);
+                if (ok && c->stdout_expect != nullptr && strcmp(r.stdout_buf, c->stdout_expect) != 0) ok = false;
+                if (ok) {
+                    ++pass;
+                } else {
+                    fail("[M5c trap] '%s' on %s%s: exit %d (want %s%d), stdout '%s'", c->name, b->name,
+                         mode ? " --trap-overflow" : "", r.exit_code, want == TRAP ? "trap " : "",
+                         want == TRAP ? 0 : want, r.stdout_buf);
+                }
+                sc_proc_free(&r);
+            }
+        }
+    }
+    if (pass == checks) printf("PASS [M5c trap] all %zu probes agree on every backend, with and without --trap-overflow (%zu runs)\n", n, checks);
+}
+
+/* ------------------------------------------------------------------------ */
+/* 3. Generated integer-semantics differential                               */
+/* ------------------------------------------------------------------------ */
+
+static uint64_t g_rng = 0x5AFEC23D15EA5E5ULL;
+
+static uint64_t rng(void) {
+    g_rng ^= g_rng << 13;
+    g_rng ^= g_rng >> 7;
+    g_rng ^= g_rng << 17;
+    return g_rng;
+}
+
+static uint32_t rn(uint32_t n) { return (uint32_t)(rng() % n); }
+
+static const char *const INT_TYPES[] = { "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t", "int64_t", "uint64_t", "bool" };
+static constexpr uint32_t N_INT_TYPES = 9;
+static constexpr uint32_t VARS_PER_TYPE = 2;
+
+static void gen_var(Buf *b) {
+    uint32_t t = rn(N_INT_TYPES), k = rn(VARS_PER_TYPE);
+    buf_printf(b, "v%u_%u", t, k);
+}
+
+static void gen_expr(Buf *b, int depth) {
+    uint32_t pick = depth <= 0 ? rn(3) : rn(16);
+    switch (pick) {
+        case 0: case 1:
+            gen_var(b);
+            return;
+        case 2: {
+            static const char *const LITS[] = { "0", "1", "7", "-1", "127", "128", "255", "256", "32767", "65535",
+                                                "2147483647", "4294967295u", "9223372036854775807", "18446744073709551615u" };
+            buf_printf(b, "((%s)%s)", INT_TYPES[rn(N_INT_TYPES - 1)], LITS[rn(sizeof LITS / sizeof LITS[0])]);
+            return;
+        }
+        case 3:
+            buf_printf(b, "((%s)(", INT_TYPES[rn(N_INT_TYPES)]);
+            gen_expr(b, depth - 1);
+            buf_printf(b, "))");
+            return;
+        case 4:
+            buf_printf(b, "(-");
+            gen_expr(b, depth - 1);
+            buf_printf(b, ")");
+            return;
+        case 5:
+            buf_printf(b, "(~");
+            gen_expr(b, depth - 1);
+            buf_printf(b, ")");
+            return;
+        case 6: case 7: {
+            /* divisor in [1, 8]: never zero, never -1 */
+            buf_printf(b, "(");
+            gen_expr(b, depth - 1);
+            buf_printf(b, " %s ((", rn(2) ? "/" : "%");
+            gen_expr(b, depth - 1);
+            buf_printf(b, " & 7) + 1))");
+            return;
+        }
+        case 8: {
+            /* shift count in [0, 15] */
+            buf_printf(b, "(");
+            gen_expr(b, depth - 1);
+            buf_printf(b, " %s (", rn(2) ? "<<" : ">>");
+            gen_expr(b, depth - 1);
+            buf_printf(b, " & 15))");
+            return;
+        }
+        default: {
+            static const char *const OPS[] = { "+", "-", "*", "&", "|", "^", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*" };
+            buf_printf(b, "(");
+            gen_expr(b, depth - 1);
+            buf_printf(b, " %s ", OPS[rn(sizeof OPS / sizeof OPS[0])]);
+            gen_expr(b, depth - 1);
+            buf_printf(b, ")");
+            return;
+        }
+    }
+}
+
+static char *gen_program(uint32_t stmts) {
+    Buf b = {};
+    buf_printf(&b, HDR "int main(int argc, char **argv) {\n");
+    static const char *const INITS[] = { "0", "1", "-1", "100", "-100", "200", "-129", "40000", "-40000", "3000000000",
+                                         "-3000000000", "123456789012345", "-9223372036854775807", "65535", "4294967295" };
+    for (uint32_t t = 0; t < N_INT_TYPES; ++t) {
+        for (uint32_t k = 0; k < VARS_PER_TYPE; ++k) {
+            /* half the variables depend on argc so the optimizers cannot fold them */
+            const char *init = INITS[rn(sizeof INITS / sizeof INITS[0])];
+            if (rn(2)) {
+                buf_printf(&b, "    %s v%u_%u = (%s)((int64_t)%s * (int64_t)argc);\n", INT_TYPES[t], t, k, INT_TYPES[t], init);
+            } else {
+                buf_printf(&b, "    %s v%u_%u = (%s)((int64_t)%s);\n", INT_TYPES[t], t, k, INT_TYPES[t], init);
+            }
+        }
+    }
+    for (uint32_t s = 0; s < stmts; ++s) {
+        uint32_t kind = rn(10);
+        if (kind < 6) {
+            buf_printf(&b, "    sc_print_i64((int64_t)(");
+            gen_expr(&b, 3);
+            buf_printf(&b, "));\n");
+        } else {
+            /* compound assignment / ++ / -- on a non-bool variable, then print it */
+            uint32_t t = rn(N_INT_TYPES - 1), k = rn(VARS_PER_TYPE);
+            uint32_t op = rn(12);
+            if (op < 7) {
+                static const char *const COPS[] = { "+=", "-=", "*=", "&=", "|=", "^=", "+=" };
+                buf_printf(&b, "    v%u_%u %s ", t, k, COPS[op]);
+                gen_expr(&b, 2);
+                buf_printf(&b, ";\n");
+            } else if (op < 9) {
+                buf_printf(&b, "    v%u_%u %s ((", t, k, op == 7 ? "/=" : "%=");
+                gen_expr(&b, 2);
+                buf_printf(&b, " & 7) + 1);\n");
+            } else if (op == 9) {
+                buf_printf(&b, "    v%u_%u %s (", t, k, rn(2) ? "<<=" : ">>=");
+                gen_expr(&b, 2);
+                buf_printf(&b, " & 15);\n");
+            } else {
+                buf_printf(&b, "    %sv%u_%u%s;\n", op == 10 ? "++" : "", t, k, op == 11 ? "--" : "");
+            }
+            buf_printf(&b, "    sc_print_i64((int64_t)v%u_%u);\n", t, k);
+        }
+        buf_printf(&b, "    sc_print(\"%s\");\n", (s % 8 == 7) ? "\\n" : " ");
+    }
+    buf_printf(&b, "    sc_print(\"\\nend\\n\");\n    return 0;\n}\n");
+    return b.p;
+}
+
+static void run_int_differential(void) {
+    static constexpr uint32_t PROGRAMS = 8;
+    static constexpr uint32_t STMTS = 120;
+    size_t runs = 0, pass = 0, trapped_programs = 0;
+    for (uint32_t p = 0; p < PROGRAMS; ++p) {
+        char *src_text = gen_program(STMTS);
+        char src[256];
+        snprintf(src, sizeof src, "%s/intdiff_%u.sc", WORK, p);
+        write_file(src, src_text);
+        free(src_text);
+        for (int mode = 0; mode < 2; ++mode) {
+            char *ref_out = nullptr;
+            int ref_code = 0;
+            for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
+                const Backend *b = &g_backends[bi];
+                if (!b->available) continue;
+                char exe[256];
+                snprintf(exe, sizeof exe, "%s/intdiff_%u_%d_%d", WORK, p, (int)bi, mode);
+                char *err = nullptr;
+                int rc = build_for(b, src, exe, mode == 1, &err);
+                ++runs;
+                if (rc != 0) {
+                    fail("[M5c intdiff] %s program %u%s: build failed (%d):\n%s", b->name, p, mode ? " --trap-overflow" : "", rc, err);
+                    free(err);
+                    continue;
+                }
+                free(err);
+                ScProcResult r = run_built(b, exe);
+                bool trapped = is_trap(r.exit_code);
+                if (ref_out == nullptr) {
+                    ref_out = r.stdout_buf;
+                    r.stdout_buf = nullptr;
+                    ref_code = r.exit_code;
+                    if (mode == 0 && r.exit_code != 0) {
+                        fail("[M5c intdiff] reference program %u exited %d without --trap-overflow", p, r.exit_code);
+                    } else {
+                        ++pass;
+                    }
+                    if (mode == 1 && trapped) ++trapped_programs;
+                } else if (strcmp(ref_out, r.stdout_buf) != 0 || trapped != is_trap(ref_code) ||
+                           (!trapped && r.exit_code != ref_code)) {
+                    size_t at = 0;
+                    while (ref_out[at] != '\0' && ref_out[at] == r.stdout_buf[at]) ++at;
+                    fail("[M5c intdiff] program %u%s: %s differs from %s at byte %zu (exit %d vs %d)\n  ref: %.80s\n  got: %.80s",
+                         p, mode ? " --trap-overflow" : "", b->name, g_backends[0].name, at, r.exit_code, ref_code,
+                         ref_out + (at > 20 ? at - 20 : 0), r.stdout_buf + (at > 20 ? at - 20 : 0));
+                } else {
+                    ++pass;
+                }
+                sc_proc_free(&r);
+            }
+            free(ref_out);
+        }
+    }
+    if (pass == runs) {
+        printf("PASS [M5c intdiff] %u generated programs x %u statements identical on every backend, plain and --trap-overflow "
+               "(%zu of %u trap-overflow programs trap at the same statement)\n", PROGRAMS, STMTS, trapped_programs, PROGRAMS);
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* 4. Built-in edge differential                                             */
+/* ------------------------------------------------------------------------ */
+
+static const char EDGE_SRC[] = HDR
+    "int main(int argc, char **argv) {\n"
+    "    sc_print_i64(sc_parse_i64(\"99999999999999999999\")); sc_print(\" \");\n"
+    "    sc_print_i64(sc_parse_i64(\"-9223372036854775809\")); sc_print(\" \");\n"
+    "    sc_print_i64(sc_parse_i64(\"12abc\")); sc_print(\" \");\n"
+    "    sc_print_i64(sc_parse_i64(\"\")); sc_print(\" \");\n"
+    "    sc_print_i64(sc_parse_i64(\"+7\")); sc_print(\" \");\n"
+    "    sc_print_i64(sc_parse_i64(\" 5\")); sc_print(\"\\n\");\n"
+    "    sc_print_u64(sc_clz64(0)); sc_print(\" \");\n"
+    "    sc_print_u64(sc_ctz64(0)); sc_print(\" \");\n"
+    "    sc_print_u64(sc_rotl64(1, 64)); sc_print(\" \");\n"
+    "    sc_print_u64(sc_rotl64(1, 65)); sc_print(\" \");\n"
+    "    sc_print_u64(sc_rotr64(1, 200)); sc_print(\" \");\n"
+    "    sc_print_i64(sc_abs_i64(-9223372036854775807 - 1)); sc_print(\" \");\n"
+    "    sc_print_i64(sc_clamp_i64(5, 10, 1)); sc_print(\" \");\n"
+    "    sc_print_hex64(0); sc_print(\"\\n\");\n"
+    "    double z = (double)(argc - 1);\n"
+    "    sc_print_f64(sc_sqrt(-1.0)); sc_print(\" \");\n"
+    "    sc_print_f64(1.0 / z); sc_print(\" \");\n"
+    "    sc_print_f64(-1.0 / z); sc_print(\" \");\n"
+    "    sc_print_f64(1.0e300); sc_print(\" \");\n"
+    "    sc_print_f64(-1.0e13); sc_print(\" \");\n"
+    "    sc_print_f64(9223372036854.0); sc_print(\" \");\n"
+    "    sc_print_f64(-0.0); sc_print(\" \");\n"
+    "    sc_print_f64(0.0000005); sc_print(\" \");\n"
+    "    sc_print_f64(-0.0000004); sc_print(\" \");\n"
+    "    sc_print_f64(2.0000005); sc_print(\" \");\n"
+    "    sc_print_f64(3.14159265); sc_print(\" \");\n"
+    "    sc_print_f64(-123456.75); sc_print(\" \");\n"
+    "    int64_t n = sc_print_f64(-1.5); sc_print(\" \");\n"
+    "    sc_print_i64(n); sc_print(\"\\n\");\n"
+    "    double xs[12] = { 2.0, 3.0, 0.1, 1.0e-310, 4.9e-324, 1.7976931348623157e308, 1.0e300, 0.5, 1.0e-20, 12345.678, -0.0, 0.0 };\n"
+    "    for (size_t i = 0; i < 12; i++) { sc_print_hex64(sc_bit_cast(uint64_t, sc_sqrt(xs[i]))); sc_print(\" \"); }\n"
+    "    sc_print_hex64(sc_bit_cast(uint64_t, sc_sqrt(1.0 / z))); sc_print(\"\\n\");\n"
+    "    return 0;\n"
+    "}\n";
+
+static const char EDGE_GOLDEN[] =
+    "7766279631452241919 9223372036854775807 12 0 7 0\n"
+    "64 64 1 2 72057594037927936 -9223372036854775808 1 0x0000000000000000\n"
+    "nan inf -inf ovf -ovf 9223372036853.999616 0.000000 0.000001 -0.000000 2.000001 3.141593 -123456.750000 -1.500000 9\n"
+    /* sqrt bit patterns: glibc libm sqrt() reference (correctly rounded) */
+    "0x3ff6a09e667f3bcd 0x3ffbb67ae8584caa 0x3fd43d136248490f 0x1fc1297872d9cbae 0x1e60000000000000 0x5fefffffffffffff "
+    "0x5f138d352e5096af 0x3fe6a09e667f3bcd 0x3ddb7cdfd9d7bdbb 0x405bc71c5eab9ed8 0x8000000000000000 0x0000000000000000 "
+    "0x7ff0000000000000\n";
+
+static void run_edge_differential(void) {
+    char src[256];
+    snprintf(src, sizeof src, "%s/edge.sc", WORK);
+    write_file(src, EDGE_SRC);
+    size_t runs = 0, pass = 0;
+    for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
+        const Backend *b = &g_backends[bi];
+        if (!b->available) continue;
+        char exe[256];
+        snprintf(exe, sizeof exe, "%s/edge_%d", WORK, (int)bi);
+        char *err = nullptr;
+        int rc = build_for(b, src, exe, false, &err);
+        ++runs;
+        if (rc != 0) {
+            fail("[M5c edge] %s: build failed (%d):\n%s", b->name, rc, err);
+            free(err);
+            continue;
+        }
+        free(err);
+        ScProcResult r = run_built(b, exe);
+        if (r.exit_code == 0 && strcmp(r.stdout_buf, EDGE_GOLDEN) == 0) {
+            ++pass;
+        } else {
+            fail("[M5c edge] %s (exit %d):\n  got:  %s  want: %s", b->name, r.exit_code, r.stdout_buf, EDGE_GOLDEN);
+        }
+        sc_proc_free(&r);
+    }
+    if (pass == runs) printf("PASS [M5c edge] built-in edge cases (parse, bits, abs/clamp, sqrt bit-exact, print_f64) match golden on %zu backends\n", runs);
+}
+
+/* ------------------------------------------------------------------------ */
+/* 5. Driver hardening                                                       */
+/* ------------------------------------------------------------------------ */
+
+static void run_driver_checks(void) {
+    char src[256];
+    snprintf(src, sizeof src, "%s/drv.sc", WORK);
+    write_file(src, HDR "int main(void) { return 42; }\n");
+
+    /* hostile output path: must be one argv element, never shell text (v5.1.0
+     * ran `touch PWNED_M5C` in the working directory through system()) */
+    const char *pwned = "PWNED_M5C";
+    char hostile[512];
+    unlink(pwned);
+    snprintf(hostile, sizeof hostile, "%s/o;touch %s;x", WORK, pwned);
+    const char *argv_h[] = { SC_BIN, "build", "-o", hostile, src, nullptr };
+    ScProcResult r = run_cmd(argv_h);
+    if (file_exists(pwned)) {
+        fail("[M5c driver] hostile -o path executed a shell command");
+    } else if (r.exit_code != 0 || !file_exists(hostile)) {
+        fail("[M5c driver] hostile -o path build failed (exit %d):\n%s", r.exit_code, r.stderr_buf);
+    } else {
+        sc_proc_free(&r);
+        const char *argv_run[] = { hostile, nullptr };
+        r = run_cmd(argv_run);
+        if (r.exit_code == 42) printf("PASS [M5c driver] hostile -o path stays one argument (no shell), binary exits 42\n");
+        else fail("[M5c driver] hostile -o binary exited %d", r.exit_code);
+    }
+    sc_proc_free(&r);
+
+    /* runtime headers found from outside the repository root */
+    char cwd[4096], abs_bin[4300], sub[300];
+    if (getcwd(cwd, sizeof cwd) == nullptr) abort();
+    snprintf(abs_bin, sizeof abs_bin, "%s/%s", cwd, SC_BIN + 2);
+    snprintf(sub, sizeof sub, "%s/elsewhere", WORK);
+    mkdir(sub, 0755);
+    char sub_src[400];
+    snprintf(sub_src, sizeof sub_src, "%s/prog.sc", sub);
+    write_file(sub_src, HDR "int main(void) { sc_print(\"ok\\n\"); return 42; }\n");
+    const char *modes[][2] = { { "build", nullptr }, { "verify-filc", nullptr } };
+    for (size_t m = 0; m < 2; ++m) {
+        if (m == 1 && !g_backends[BK_FILC].available) continue;
+        const char *argv_b[] = { abs_bin, modes[m][0], "-o", "prog_out", "prog.sc", nullptr };
+        unlink("build/m5c_gate/elsewhere/prog_out");
+        ScProcResult rb = run_cmd_in(sub, argv_b);
+        if (rb.exit_code != 0) {
+            fail("[M5c driver] '%s' from outside the repo root failed (exit %d):\n%s", modes[m][0], rb.exit_code, rb.stderr_buf);
+            sc_proc_free(&rb);
+            continue;
+        }
+        sc_proc_free(&rb);
+        const char *argv_r[] = { "./prog_out", nullptr };
+        ScProcResult rr = run_cmd_in(sub, argv_r);
+        if (rr.exit_code == 42 && strcmp(rr.stdout_buf, "ok\n") == 0) {
+            printf("PASS [M5c driver] '%s' works outside the repo root (runtime root from /proc/self/exe)\n", modes[m][0]);
+        } else {
+            fail("[M5c driver] '%s' binary built outside the root exited %d", modes[m][0], rr.exit_code);
+        }
+        sc_proc_free(&rr);
+    }
+}
+
+/* ------------------------------------------------------------------------ */
+/* 6. Narrow integer values across the C ABI boundary                        */
+/* ------------------------------------------------------------------------ */
+
+static const char FFI_C_SRC[] =
+    "#include <stdint.h>\n"
+    "int32_t c_neg32(void) { return -5; }\n"
+    "int16_t c_neg16(void) { return -7; }\n"
+    "uint32_t c_big32(void) { return 4000000000u; }\n"
+    "__attribute__((visibility(\"hidden\"))) int64_t sc_take(int32_t a, int8_t b, uint16_t c);\n"
+    "int64_t c_call_back(void) {\n"
+    "    int64_t (*volatile f)(int32_t, int8_t, uint16_t) = sc_take;\n"
+    "    return f(-3, -2, 65535);\n"
+    "}\n";
+
+static const char FFI_SC_SRC[] = HDR
+    "[[sc::ffi_contract(\"reviewed: M5c ABI extension test\")]] extern int32_t c_neg32(void);\n"
+    "[[sc::ffi_contract(\"reviewed: M5c ABI extension test\")]] extern int16_t c_neg16(void);\n"
+    "[[sc::ffi_contract(\"reviewed: M5c ABI extension test\")]] extern uint32_t c_big32(void);\n"
+    "[[sc::ffi_contract(\"reviewed: M5c ABI extension test\")]] extern int64_t c_call_back(void);\n"
+    "int64_t sc_take(int32_t a, int8_t b, uint16_t c) { int64_t r = a; r = r * 1000 + b; r = r * 100000 + c; return r; }\n"
+    "int main(void) {\n"
+    "    int64_t a = c_neg32(); int64_t b = c_neg16(); int64_t c = c_big32();\n"
+    "    sc_print_i64(a); sc_print(\" \"); sc_print_i64(b); sc_print(\" \"); sc_print_i64(c); sc_print(\" \");\n"
+    "    sc_print_i64(c_neg32() < 0 ? 1 : 0); sc_print(\" \"); sc_print_i64(c_call_back()); sc_print(\"\\n\");\n"
+    "    return 0;\n"
+    "}\n";
+
+static void run_ffi_extension(void) {
+    static const char WANT[] = "-5 -7 4000000000 1 -300134465\n";
+    char c_src[256], sc_src[256];
+    snprintf(c_src, sizeof c_src, "%s/ffi_c.c", WORK);
+    snprintf(sc_src, sizeof sc_src, "%s/ffi.sc", WORK);
+    write_file(c_src, FFI_C_SRC);
+    write_file(sc_src, FFI_SC_SRC);
+    bool have_clang = has_tool("clang");
+    size_t runs = 0, pass = 0;
+    for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
+        const Backend *b = &g_backends[bi];
+        if (!b->available || b->kind == BK_FILC) continue;
+        if (b->kind != BK_CC && !have_clang) continue;
+        char obj[300], link[340], exe[256];
+        if (b->kind == BK_CC) {
+            snprintf(link, sizeof link, "--link-obj=%s", c_src);
+        } else {
+            snprintf(obj, sizeof obj, "%s/ffi_c_%d.o", WORK, (int)bi);
+            const char *target = b->kind == BK_NATIVE_A64 ? "--target=aarch64-linux-gnu" : "--target=x86_64-linux-gnu";
+            const char *argv_c[] = { "clang", target, "-O2", "-fPIE", "-fvisibility=hidden", "-c", c_src, "-o", obj, nullptr };
+            ScProcResult rc = run_cmd(argv_c);
+            if (rc.exit_code != 0) {
+                fail("[M5c ffi] clang %s failed:\n%s", target, rc.stderr_buf);
+                sc_proc_free(&rc);
+                continue;
+            }
+            sc_proc_free(&rc);
+            snprintf(link, sizeof link, "--link-obj=%s", obj);
+        }
+        snprintf(exe, sizeof exe, "%s/ffi_%d", WORK, (int)bi);
+        const char *argv_b[10];
+        size_t n = 0;
+        argv_b[n++] = SC_BIN;
+        argv_b[n++] = "build";
+        if (b->kind != BK_CC) argv_b[n++] = "--backend=native";
+        if (b->kind == BK_NATIVE_A64) argv_b[n++] = "--target=aarch64-linux-gnu";
+        argv_b[n++] = link;
+        argv_b[n++] = "-o";
+        argv_b[n++] = exe;
+        argv_b[n++] = sc_src;
+        argv_b[n] = nullptr;
+        ++runs;
+        ScProcResult rb = run_cmd(argv_b);
+        if (rb.exit_code != 0) {
+            fail("[M5c ffi] %s build failed (%d):\n%s", b->name, rb.exit_code, rb.stderr_buf);
+            sc_proc_free(&rb);
+            continue;
+        }
+        sc_proc_free(&rb);
+        ScProcResult r = run_built(b, exe);
+        if (r.exit_code == 0 && strcmp(r.stdout_buf, WANT) == 0) {
+            ++pass;
+        } else {
+            fail("[M5c ffi] %s: exit %d, got '%s', want '%s'", b->name, r.exit_code, r.stdout_buf, WANT);
+        }
+        sc_proc_free(&r);
+    }
+    if (runs > 0 && pass == runs) {
+        printf("PASS [M5c ffi] narrow int32/int16/uint32 returns from C and narrow args from C agree on %zu backends\n", runs);
+    }
+}
+
+/* Plain char signedness follows the target's C ABI: signed on x86-64, unsigned
+ * on AArch64 Linux. A freestanding Clang object computes the same expressions
+ * for the same target and is linked into the native image (--link-obj); the
+ * program prints its own values, then the C reference's. */
+static void run_target_char(void) {
+    static const char C_REF[] =
+        "#include <stdint.h>\n"
+        "int64_t c_char_ref(int32_t argc, int32_t which) {\n"
+        "    char c = (char)(199 + argc); char d = (char)(argc - 2);\n"
+        "    if (which == 0) { int64_t x = c; return x; }\n"
+        "    if (which == 1) return d < 0 ? 1 : 0;\n"
+        "    return (int64_t)(c + 0);\n"
+        "}\n";
+    static const char SC_PROG[] = HDR
+        "[[sc::ffi_contract(\"reviewed: M5c char reference, pure\")]] extern int64_t c_char_ref(int32_t argc, int32_t which);\n"
+        "int main(int argc, char **argv) { char c = (char)(199 + argc); int64_t x = c; char d = (char)(argc - 2);\n"
+        "    sc_print_i64(x); sc_print(\" \"); sc_print_i64(d < 0 ? 1 : 0); sc_print(\" \"); sc_print_i64((int64_t)(c + 0)); sc_print(\" | \");\n"
+        "    sc_print_i64(c_char_ref(argc, 0)); sc_print(\" \"); sc_print_i64(c_char_ref(argc, 1)); sc_print(\" \");\n"
+        "    sc_print_i64(c_char_ref(argc, 2)); sc_print(\"\\n\"); return 0; }\n";
+    if (!has_tool("clang")) return;
+    char sc_src[256], c_src[256];
+    snprintf(sc_src, sizeof sc_src, "%s/chr.sc", WORK);
+    snprintf(c_src, sizeof c_src, "%s/chr_ref.c", WORK);
+    write_file(sc_src, SC_PROG);
+    write_file(c_src, C_REF);
+    size_t runs = 0, pass = 0;
+    for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
+        const Backend *b = &g_backends[bi];
+        if (!b->available || (b->kind != BK_NATIVE_X64 && b->kind != BK_NATIVE_A64)) continue;
+        bool a64 = b->kind == BK_NATIVE_A64;
+        char obj[256], link[300], exe[256];
+        snprintf(obj, sizeof obj, "%s/chr_ref_%d.o", WORK, (int)bi);
+        snprintf(link, sizeof link, "--link-obj=%s", obj);
+        snprintf(exe, sizeof exe, "%s/chr_%d", WORK, (int)bi);
+        const char *argv_c[] = { "clang", a64 ? "--target=aarch64-linux-gnu" : "--target=x86_64-linux-gnu",
+                                 "-O1", "-fPIE", "-fvisibility=hidden", "-c", c_src, "-o", obj, nullptr };
+        ScProcResult rc = run_cmd(argv_c);
+        ++runs;
+        if (rc.exit_code != 0) {
+            fail("[M5c char] clang reference for %s failed:\n%s", b->name, rc.stderr_buf);
+            sc_proc_free(&rc);
+            continue;
+        }
+        sc_proc_free(&rc);
+        const char *argv_b[] = { SC_BIN, "build", "--backend=native",
+                                 a64 ? "--target=aarch64-linux-gnu" : "--target=x86_64-linux-gnu",
+                                 link, "-o", exe, sc_src, nullptr };
+        ScProcResult rb = run_cmd(argv_b);
+        if (rb.exit_code != 0) {
+            fail("[M5c char] %s build failed:\n%s", b->name, rb.stderr_buf);
+            sc_proc_free(&rb);
+            continue;
+        }
+        sc_proc_free(&rb);
+        ScProcResult got = run_built(b, exe);
+        const char *bar = strstr(got.stdout_buf, " | ");
+        const char *want = a64 ? "200 0 200 | " : "-56 1 -56 | ";
+        bool halves = bar != nullptr && strncmp(got.stdout_buf, bar + 3, (size_t)(bar - got.stdout_buf)) == 0;
+        if (got.exit_code == 0 && halves && strncmp(got.stdout_buf, want, strlen(want)) == 0) {
+            ++pass;
+        } else {
+            fail("[M5c char] %s: native | C reference = '%s' (want native = '%s')", b->name, got.stdout_buf, want);
+        }
+        sc_proc_free(&got);
+    }
+    if (runs > 0 && pass == runs) {
+        printf("PASS [M5c char] plain char is signed on x86-64 and unsigned on AArch64, matching Clang on %zu targets\n", runs);
+    }
+}
+
+int main(void) {
+    if (!file_exists(SC_BIN)) {
+        fprintf(stderr, "FAIL: %s not built\n", SC_BIN);
+        return 1;
+    }
+    mkdir("build", 0755);
+    mkdir(WORK, 0755);
+    /* SC_M5C_SEED=<n> re-runs the generated differential with another program set */
+    const char *seed = getenv("SC_M5C_SEED");
+    if (seed != nullptr && *seed != '\0') {
+        g_rng ^= strtoull(seed, nullptr, 0) * 0x9E3779B97F4A7C15ULL;
+        if (g_rng == 0) g_rng = 1;
+        printf("INFO [M5c] generated differential seed override: %s\n", seed);
+    }
+    g_backends[BK_NATIVE_A64].available = has_tool("qemu-aarch64");
+    g_backends[BK_FILC].available = file_exists("/opt/fil/bin/filcc");
+    for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
+        if (!g_backends[bi].available) printf("SKIP [M5c] %s: tool not installed\n", g_backends[bi].name);
+    }
+
+    run_static_cases();
+    run_trap_matrix();
+    run_int_differential();
+    run_edge_differential();
+    run_driver_checks();
+    run_ffi_extension();
+    run_target_char();
+
+    if (g_failures != 0) {
+        printf("M5c AUDIT GATE FAILED: %d failure(s)\n", g_failures);
+        return 1;
+    }
+    printf("ALL M5c DRIFT & SOUNDNESS AUDIT TESTS PASSED (Fil-C C23 runner)!\n");
+    return 0;
+}

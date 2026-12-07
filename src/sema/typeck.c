@@ -10,6 +10,8 @@ typedef struct ScSymEntry {
     ScType *type;
     bool is_const;
     uint32_t scope_depth;
+    uint32_t decl_id;  /* M5c: unique per declaration, indexes ScTypeChecker.decl_mutated */
+    bool lit_str;      /* M5c: `const char *x = "literal";` local */
 } ScSymEntry;
 
 typedef struct ScTypedefEntry {
@@ -42,6 +44,16 @@ typedef struct ScTypeChecker {
     uint32_t goto_depths[64];
     ScSpan goto_spans[64];
     size_t goto_count;
+
+    /* M5c: provenance of NUL-terminated string arguments to sc_* built-ins */
+    uint32_t next_decl_id;
+    bool *decl_mutated;
+    size_t decl_cap;
+    uint32_t *pend_decl;
+    ScSpan *pend_span;
+    size_t pend_count;
+    size_t pend_cap;
+    bool checking_callee;
 } ScTypeChecker;
 
 static ScType *sc_make_prim(ScArena *a, ScPrimKind pk, bool is_const) {
@@ -81,7 +93,28 @@ static void sc_push_sym(ScTypeChecker *tc, ScSymId name, ScType *type, bool is_c
         .type = type,
         .is_const = is_const,
         .scope_depth = tc->scope_depth,
+        .decl_id = tc->next_decl_id,
     };
+    if (tc->next_decl_id >= tc->decl_cap) {
+        size_t nc = tc->decl_cap == 0 ? 256 : tc->decl_cap * 2;
+        bool *nm = realloc(tc->decl_mutated, nc * sizeof(bool));
+        if (nm == nullptr) abort();
+        memset(nm + tc->decl_cap, 0, (nc - tc->decl_cap) * sizeof(bool));
+        tc->decl_mutated = nm;
+        tc->decl_cap = nc;
+    }
+    tc->next_decl_id++;
+}
+
+/* M5c: an identifier place is reassigned or has its address taken. */
+static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place) {
+    if (place == nullptr || place->kind != SC_EXPR_IDENT) return;
+    for (size_t i = tc->sym_count; i > 0; --i) {
+        if (tc->syms[i - 1].name == place->ident) {
+            tc->decl_mutated[tc->syms[i - 1].decl_id] = true;
+            return;
+        }
+    }
 }
 
 static void sc_pop_scope(ScTypeChecker *tc) {
@@ -158,6 +191,18 @@ static bool sc_is_banned_unsafe_libc(const char *name) {
 
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
 static const ScStructField *sc_expr_bitfield(const ScExpr *e);
+static void sc_check_builtin_call(ScTypeChecker *tc, const ScExpr *call);
+
+static bool sc_is_assign_tok(ScTokKind op) {
+    switch (op) {
+        case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
+        case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:
+        case SC_TOK_CARET_EQ: case SC_TOK_LSHIFT_EQ: case SC_TOK_RSHIFT_EQ:
+            return true;
+        default:
+            return false;
+    }
+}
 
 static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
     if (at == nullptr) return tc->ctx->ty_error;
@@ -347,13 +392,26 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
     ScArena *a = tc->ctx->arena;
 
     switch (e->kind) {
-        case SC_EXPR_INT:
+        case SC_EXPR_INT: {
+            /* C23 6.4.4.1: the first type of the suffix/radix ladder that holds the
+             * value (long and long long are both 64-bit here). Before v5.2.0 the
+             * value was ignored, so 9223372036854775807 was typed int. A decimal
+             * literal above INT64_MAX takes unsigned long long, as GCC and Clang do. */
+            uint64_t v = e->int_lit.val;
+            bool small = !e->int_lit.is_long;
             if (e->int_lit.is_unsigned) {
-                e->ty = e->int_lit.is_long ? tc->ctx->ty_u64 : tc->ctx->ty_u32;
+                e->ty = (small && v <= UINT32_MAX) ? tc->ctx->ty_u32 : tc->ctx->ty_u64;
+            } else if (small && v <= INT32_MAX) {
+                e->ty = tc->ctx->ty_i32;
+            } else if (small && !e->int_lit.is_decimal && v <= UINT32_MAX) {
+                e->ty = tc->ctx->ty_u32;
+            } else if (v <= INT64_MAX) {
+                e->ty = tc->ctx->ty_i64;
             } else {
-                e->ty = e->int_lit.is_long ? tc->ctx->ty_i64 : tc->ctx->ty_i32;
+                e->ty = tc->ctx->ty_u64;
             }
             return e->ty;
+        }
         case SC_EXPR_FLOAT:
             e->ty = tc->ctx->ty_f64;
             return e->ty;
@@ -381,10 +439,18 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
                 return e->ty;
             }
             e->ty = sym->type;
+            if (sym->type->kind == SC_TY_FUNC && sym->type->func.is_ffi_unreviewed &&
+                !tc->in_unsafe && !tc->checking_callee) {
+                sc_diag_error(tc->ctx->diag, "SC0226", e->span,
+                              "taking the address of a foreign function requires __unsafe or a reviewed [[sc::ffi_contract]]");
+            }
             return e->ty;
         }
         case SC_EXPR_UNARY: {
             ScType *op_ty = sc_check_expr(tc, e->unary.operand);
+            if (e->unary.op == SC_TOK_AMP || e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
+                sc_mark_mutated(tc, e->unary.operand);
+            }
             if (e->unary.op == SC_TOK_AMP) {
                 ScType *inner = op_ty;
                 if (sc_expr_bitfield(e->unary.operand) != nullptr) {
@@ -421,6 +487,7 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             ScType *lt = sc_check_expr(tc, e->binary.lhs);
             ScType *rt = sc_check_expr(tc, e->binary.rhs);
             ScTokKind op = e->binary.op;
+            if (sc_is_assign_tok(op)) sc_mark_mutated(tc, e->binary.lhs);
 
             if (op == SC_TOK_PLUS || op == SC_TOK_MINUS ||
                 op == SC_TOK_PLUS_EQ || op == SC_TOK_MINUS_EQ) {
@@ -491,13 +558,23 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
                                   "unsafe/non-reentrant libc function is banned in safe mode");
                 }
             }
+            bool prev_callee = tc->checking_callee;
+            tc->checking_callee = (e->call.callee->kind == SC_EXPR_IDENT);
             ScType *cty = sc_check_expr(tc, e->call.callee);
+            tc->checking_callee = prev_callee;
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 (void)sc_check_expr(tc, e->call.args[i]);
+            }
+            if (!tc->in_unsafe && e->call.callee->kind == SC_EXPR_IDENT) {
+                sc_check_builtin_call(tc, e);
             }
             if (cty->kind == SC_TY_FUNC ||
                 (cty->kind == SC_TY_PTR && cty->ptr.inner->kind == SC_TY_FUNC)) {
                 const ScType *fty = (cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
+                if (fty->func.is_ffi_unreviewed && !tc->in_unsafe) {
+                    sc_diag_error(tc->ctx->diag, "SC0226", e->span,
+                                  "calling a foreign function requires __unsafe or a reviewed [[sc::ffi_contract]]");
+                }
                 if (fty->func.is_unsafe && !tc->in_unsafe) {
                     sc_diag_error(tc->ctx->diag, "SC0204", e->span,
                                   "calling __unsafe function requires an __unsafe block");
@@ -745,6 +822,12 @@ static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out) 
             *out = (int64_t)sc_layout_of(tc->ctx->target, t).size;
             return true;
         }
+        case SC_EXPR_SIZEOF_EXPR: {
+            const ScType *t = e->sizeof_expr.expr != nullptr ? e->sizeof_expr.expr->ty : nullptr;
+            if (t == nullptr || t->kind == SC_TY_ERROR) return false;
+            *out = (int64_t)sc_layout_of(tc->ctx->target, (ScType *)t).size;
+            return true;
+        }
         case SC_EXPR_UNARY: {
             int64_t v = 0;
             if (!sc_eval_const_int(tc, e->unary.operand, &v)) return false;
@@ -839,6 +922,165 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
     sf->bit_width = (uint8_t)w;
 }
 
+/* ---------------------------------------------------------------------------
+ * M5c: safe-mode contracts for the zero-libc sc_* built-ins.
+ *
+ * - (ptr, len) built-ins are safe only when the byte extent of every pointer
+ *   argument is statically known (a fixed-size array, `&arr[k]` with constant
+ *   k, `&scalar`, or a string literal) and the length is a constant no larger
+ *   than that extent. Anything else needs __unsafe.
+ * - NUL-terminated string built-ins accept a string literal, or a local
+ *   `const char *` initialized from a literal that is never reassigned and
+ *   never has its address taken in the function (resolved at function end).
+ * - sc_alloc_pages / sc_free_pages manage raw memory lifetimes and always need
+ *   __unsafe; `arena A` is the safe allocator.
+ * ------------------------------------------------------------------------- */
+
+typedef struct ScBuiltinRule {
+    const char *name;
+    int8_t str_args[2];  /* NUL-terminated string argument indices, -1 if none */
+    int8_t ptr_args[2];  /* pointer argument indices bounded by len_arg, -1 if none */
+    int8_t len_arg;
+    bool gated;          /* always requires __unsafe */
+} ScBuiltinRule;
+
+static const ScBuiltinRule SC_BUILTIN_RULES[] = {
+    { "sc_strlen",       {  0, -1 }, { -1, -1 }, -1, false },
+    { "sc_print",        {  0, -1 }, { -1, -1 }, -1, false },
+    { "sc_str_eq",       {  0,  1 }, { -1, -1 }, -1, false },
+    { "sc_parse_i64",    {  0, -1 }, { -1, -1 }, -1, false },
+    { "sc_open_read",    {  0, -1 }, { -1, -1 }, -1, false },
+    { "sc_open_write",   {  0, -1 }, { -1, -1 }, -1, false },
+    { "sc_unlink",       {  0, -1 }, { -1, -1 }, -1, false },
+    { "sc_rename",       {  0,  1 }, { -1, -1 }, -1, false },
+    { "sc_memcpy",       { -1, -1 }, {  0,  1 },  2, false },
+    { "sc_memset",       { -1, -1 }, {  0, -1 },  2, false },
+    { "sc_memcmp",       { -1, -1 }, {  0,  1 },  2, false },
+    { "sc_read_fd",      { -1, -1 }, {  1, -1 },  2, false },
+    { "sc_write_fd",     { -1, -1 }, {  1, -1 },  2, false },
+    { "sc_read_stdin",   { -1, -1 }, {  0, -1 },  1, false },
+    { "sc_write_stdout", { -1, -1 }, {  0, -1 },  1, false },
+    { "sc_write_stderr", { -1, -1 }, {  0, -1 },  1, false },
+    { "sc_getrandom",    { -1, -1 }, {  0, -1 },  1, false },
+    { "sc_fnv1a64",      { -1, -1 }, {  0, -1 },  1, false },
+    { "sc_alloc_pages",  { -1, -1 }, { -1, -1 }, -1, true },
+    { "sc_free_pages",   { -1, -1 }, { -1, -1 }, -1, true },
+};
+
+/* Statically known number of addressable bytes starting at pointer expression e. */
+static bool sc_ptr_extent(ScTypeChecker *tc, const ScExpr *e, uint64_t *out) {
+    const ScTargetInfo *t = tc->ctx->target;
+    if (e == nullptr) return false;
+    if (e->kind == SC_EXPR_STR) {
+        *out = (uint64_t)sc_intern_len(tc->ctx->intern, e->str_sym) + 1;
+        return true;
+    }
+    if (e->ty != nullptr && e->ty->kind == SC_TY_ARRAY) {
+        *out = sc_layout_of(t, e->ty).size;
+        return true;
+    }
+    if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_AMP) {
+        const ScExpr *pl = e->unary.operand;
+        if (pl->kind == SC_EXPR_INDEX && pl->index.base->ty != nullptr &&
+            pl->index.base->ty->kind == SC_TY_ARRAY) {
+            int64_t k = 0;
+            if (!sc_eval_const_int(tc, pl->index.index, &k) || k < 0) return false;
+            const ScType *at = pl->index.base->ty;
+            if ((uint64_t)k > at->array.len) return false;
+            uint64_t esz = sc_layout_of(t, at->array.elem).size;
+            *out = esz * (at->array.len - (uint64_t)k);
+            return true;
+        }
+        if ((pl->kind == SC_EXPR_IDENT || pl->kind == SC_EXPR_MEMBER) && pl->ty != nullptr &&
+            sc_expr_bitfield(pl) == nullptr && pl->ty->kind != SC_TY_FUNC) {
+            *out = sc_layout_of(t, pl->ty).size;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void sc_check_builtin_call(ScTypeChecker *tc, const ScExpr *call) {
+    const char *fname = sc_intern_str(tc->ctx->intern, call->call.callee->ident);
+    if (strncmp(fname, "sc_", 3) != 0) return;
+    /* A user definition with the same name shadows the built-in. */
+    const ScSymEntry *sym = sc_lookup_sym(tc, call->call.callee->ident);
+    if (sym != nullptr && sym->scope_depth > 0) return;
+    const ScBuiltinRule *r = nullptr;
+    for (size_t i = 0; i < sizeof SC_BUILTIN_RULES / sizeof SC_BUILTIN_RULES[0]; ++i) {
+        if (strcmp(SC_BUILTIN_RULES[i].name, fname) == 0) { r = &SC_BUILTIN_RULES[i]; break; }
+    }
+    if (r == nullptr) return;
+    ScDiagEngine *diag = tc->ctx->diag;
+    char msg[256];
+    if (r->gated) {
+        snprintf(msg, sizeof msg, "%s manages raw page lifetimes and requires __unsafe (use `arena A` for safe allocation)", fname);
+        sc_diag_error(diag, "SC0225", call->span, msg);
+        return;
+    }
+    for (int k = 0; k < 2; ++k) {
+        int idx = r->str_args[k];
+        if (idx < 0 || (size_t)idx >= call->call.arg_count) continue;
+        const ScExpr *a = call->call.args[idx];
+        if (a->kind == SC_EXPR_STR) continue;
+        if (a->kind == SC_EXPR_IDENT) {
+            const ScSymEntry *s = sc_lookup_sym(tc, a->ident);
+            if (s != nullptr && s->lit_str) {
+                if (tc->pend_count >= tc->pend_cap) {
+                    size_t nc = tc->pend_cap == 0 ? 32 : tc->pend_cap * 2;
+                    uint32_t *nd = realloc(tc->pend_decl, nc * sizeof(uint32_t));
+                    ScSpan *ns = realloc(tc->pend_span, nc * sizeof(ScSpan));
+                    if (nd == nullptr || ns == nullptr) abort();
+                    tc->pend_decl = nd;
+                    tc->pend_span = ns;
+                    tc->pend_cap = nc;
+                }
+                tc->pend_decl[tc->pend_count] = s->decl_id;
+                tc->pend_span[tc->pend_count] = a->span;
+                tc->pend_count++;
+                continue;
+            }
+        }
+        snprintf(msg, sizeof msg,
+                 "%s needs a NUL-terminated string: pass a string literal or an unmodified `const char *` "
+                 "local initialized from one, or use __unsafe", fname);
+        sc_diag_error(diag, "SC0225", a->span, msg);
+    }
+    if (r->len_arg >= 0 && (size_t)r->len_arg < call->call.arg_count) {
+        int64_t len = 0;
+        bool len_ok = sc_eval_const_int(tc, call->call.args[r->len_arg], &len) && len >= 0;
+        for (int k = 0; k < 2; ++k) {
+            int idx = r->ptr_args[k];
+            if (idx < 0 || (size_t)idx >= call->call.arg_count) continue;
+            uint64_t ext = 0;
+            bool ext_ok = sc_ptr_extent(tc, call->call.args[idx], &ext);
+            if (!len_ok || !ext_ok || (uint64_t)len > ext) {
+                if (len_ok && ext_ok) {
+                    snprintf(msg, sizeof msg, "%s: length %lld exceeds the %llu-byte extent of argument %d",
+                             fname, (long long)len, (unsigned long long)ext, idx + 1);
+                } else {
+                    snprintf(msg, sizeof msg,
+                             "%s: pointer/length pair is not provably in bounds; pass a fixed-size array "
+                             "(or &arr[k]) with a constant length, or use __unsafe", fname);
+                }
+                sc_diag_error(diag, "SC0225", call->call.args[idx]->span, msg);
+            }
+        }
+    }
+}
+
+/* M5c: resolve deferred string-provenance checks at the end of a function body. */
+static void sc_flush_string_proofs(ScTypeChecker *tc) {
+    for (size_t i = 0; i < tc->pend_count; ++i) {
+        if (tc->decl_mutated[tc->pend_decl[i]]) {
+            sc_diag_error(tc->ctx->diag, "SC0225", tc->pend_span[i],
+                          "string argument is reassigned or address-taken in this function, so its "
+                          "NUL termination cannot be proven; use a literal or __unsafe");
+        }
+    }
+    tc->pend_count = 0;
+}
+
 /* M5b: the bitfield member a `s.f` / `p->f` expression names, or nullptr. */
 static const ScStructField *sc_expr_bitfield(const ScExpr *e) {
     if (e == nullptr || e->kind != SC_EXPR_MEMBER) return nullptr;
@@ -904,6 +1146,10 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
                 s->var.resolved_type = ty;
             }
             sc_push_sym(tc, s->var.name, ty, s->var.is_const);
+            if (s->var.init != nullptr && s->var.init->kind == SC_EXPR_STR && !s->var.is_static &&
+                ty->kind == SC_TY_PTR && ty->ptr.inner->is_const) {
+                tc->syms[tc->sym_count - 1].lit_str = true;
+            }
             break;
         }
         case SC_STMT_EXPR:
@@ -1515,6 +1761,18 @@ bool sc_typecheck(ScArena *arena,
             ft->func.param_count = d->func.param_count;
             ft->func.is_unsafe = d->func.is_unsafe;
             ft->func.is_variadic = d->func.is_variadic;
+            if (d->func.body == nullptr && !d->func.is_unsafe) {
+                /* M5c: a function with no body anywhere in the program is foreign. Safe callers
+                 * need a reviewed [[sc::ffi_contract("...")]] (bindgen's draft marker does not count). */
+                bool has_body = false;
+                for (size_t k = 0; k < tu->decl_count && !has_body; ++k) {
+                    const ScDecl *o = tu->decls[k];
+                    has_body = o->kind == SC_DECL_FUNC && o->name == d->name && o->func.body != nullptr;
+                }
+                bool reviewed = d->func.ffi_contract != SC_SYM_NONE &&
+                                strcmp(sc_intern_str(intern, d->func.ffi_contract), "draft_review_required") != 0;
+                ft->func.is_ffi_unreviewed = !has_body && !reviewed;
+            }
             if (d->func.param_count > 0) {
                 ft->func.params = sc_arena_alloc_array(arena, ScType *, d->func.param_count);
                 for (size_t p = 0; p < d->func.param_count; ++p) {
@@ -1563,6 +1821,7 @@ bool sc_typecheck(ScArena *arena,
                 }
             }
             sc_check_stmt(&tc, d->func.body);
+            sc_flush_string_proofs(&tc);
             /* Q9: Verify every goto only jumps outward or within same scope (never into a deeper block/arena) */
             for (size_t gi = 0; gi < tc.goto_count; ++gi) {
                 bool found = false;
@@ -1588,5 +1847,8 @@ bool sc_typecheck(ScArena *arena,
 
     free(tc.syms);
     free(tc.typedefs);
+    free(tc.decl_mutated);
+    free(tc.pend_decl);
+    free(tc.pend_span);
     return !sc_diag_has_errors(diag);
 }

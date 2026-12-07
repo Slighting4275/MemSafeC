@@ -377,12 +377,12 @@ static void gen_sc_side(Buf *b) {
     for (int c = 0; c < NCASES; ++c) emit_struct_def(b, c);
     bp(b, "\n");
     for (int c = 0; c < NCASES; ++c) {
-        bp(b, "extern struct S_%d c_make_%d(void);\n", c, c);
-        bp(b, "extern int64_t c_check_%d(struct S_%d v);\n", c, c);
-        bp(b, "extern int64_t c_mix_%d(", c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern struct S_%d c_make_%d(void);\n", c, c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_check_%d(struct S_%d v);\n", c, c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_mix_%d(", c);
         bp(b, MIX_PARAMS_FMT, c, c, c);
         bp(b, ");\n");
-        bp(b, "extern int64_t c_callback_%d(void);\n", c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_callback_%d(void);\n", c);
         int L = 0;
         bp(b, "struct S_%d n_make_%d(void) {\n    struct S_%d v = {};\n", c, c, c);
         walk_leaves(c, "", c, &L, b, leaf_assign, nullptr);

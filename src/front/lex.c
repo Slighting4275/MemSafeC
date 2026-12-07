@@ -444,6 +444,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 }
                 tok.kind = SC_TOK_INT_LIT;
                 tok.int_val = val;
+                tok.int_is_decimal = (base == 10);
             }
             tok.span.len = (uint32_t)(i - start);
             sc_tokvec_push(out_tokens, tok);

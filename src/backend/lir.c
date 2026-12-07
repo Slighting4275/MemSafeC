@@ -365,7 +365,8 @@ static bool lir_is_f32(const ScType *ty) {
     return ty != nullptr && ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_F32;
 }
 
-static bool lir_is_unsigned(const ScType *ty) {
+/* M5c: plain char follows the target (unsigned on AArch64 Linux). */
+static bool lir_is_unsigned(const ScTargetInfo *t, const ScType *ty) {
     if (ty == nullptr) return false;
     if (ty->kind == SC_TY_PTR) return true;
     if (ty->kind != SC_TY_PRIM) return false;
@@ -375,21 +376,176 @@ static bool lir_is_unsigned(const ScType *ty) {
         case SC_PRIM_U16:
         case SC_PRIM_U32:
         case SC_PRIM_ULONG:
+        case SC_PRIM_ULLONG: /* M5c: was missing, so unsigned long long divided signed */
         case SC_PRIM_U64:
         case SC_PRIM_USIZE:
             return true;
+        case SC_PRIM_CHAR:
+            return t != nullptr && !t->char_is_signed;
         default:
             return false;
     }
 }
 
-static uint32_t lir_coerce(ScLirLower *lc, uint32_t v, const ScType *from, const ScType *to) {
-    bool ff = lir_is_float(from);
-    bool tf = lir_is_float(to);
-    if (ff == tf) return v;
-    uint32_t r = lir_new_vreg(lc->fn);
-    lir_emit(lc, (ScLirInst){ .op = tf ? LIR_I2F : LIR_F2I, .dst = r, .a = v });
-    return r;
+static uint32_t lir_canon_bits(ScLirLower *lc, uint32_t v, uint32_t bits, bool is_u);
+static uint32_t lir_k(ScLirLower *lc, int64_t v);
+static const ScStructField *lir_bitfield_of(const ScExpr *e);
+
+/* M5c: integer (or enum) scalar whose register form is canonicalized. */
+static bool lir_is_int_like(const ScType *ty) {
+    if (ty == nullptr) return false;
+    if (ty->kind == SC_TY_ENUM) return true;
+    return ty->kind == SC_TY_PRIM && !lir_is_float(ty) && ty->prim != SC_PRIM_VOID;
+}
+
+/*
+ * M5c: the C type of a value, as native lowering needs it. Typeck records the
+ * left operand's type for binary arithmetic and the operand's type for unary
+ * - and ~, which is not the C type (u16 * u16 is int; i8 + u32 is unsigned
+ * int), so lowering derives it structurally with the usual arithmetic
+ * conversions. Integer registers are canonical: a value of an N-bit type,
+ * N < 64, is held sign- or zero-extended to 64 bits per its signedness.
+ */
+typedef enum LirCKind { LIR_C_OTHER = 0, LIR_C_INT, LIR_C_BOOL, LIR_C_FLOAT } LirCKind;
+
+typedef struct LirCTy {
+    LirCKind kind;
+    uint32_t bits; /* LIR_C_INT: width before promotion */
+    bool is_u;
+} LirCTy;
+
+static bool lir_cty_arith_int(LirCTy c) { return c.kind == LIR_C_INT || c.kind == LIR_C_BOOL; }
+
+static LirCTy lir_cty_of_type(const ScTargetInfo *t, const ScType *ty) {
+    if (ty == nullptr) return (LirCTy){ LIR_C_OTHER, 64, false };
+    if (lir_is_float(ty)) return (LirCTy){ LIR_C_FLOAT, 64, false };
+    if (ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL) return (LirCTy){ LIR_C_BOOL, 8, true };
+    if (lir_is_int_like(ty)) {
+        return (LirCTy){ LIR_C_INT, (uint32_t)lir_scalar_size(t, (ScType *)ty) * 8u, lir_is_unsigned(t, ty) };
+    }
+    return (LirCTy){ LIR_C_OTHER, 64, lir_is_unsigned(t, ty) };
+}
+
+/* integer promotion: bool and every type narrower than int become int */
+static LirCTy lir_cty_promote(LirCTy c) {
+    if (c.kind == LIR_C_BOOL || (c.kind == LIR_C_INT && c.bits < 32)) return (LirCTy){ LIR_C_INT, 32, false };
+    return c;
+}
+
+/* usual arithmetic conversions of two promoted integer types; a 64-bit signed
+ * type represents every 32-bit value, so mixed widths keep the wider signedness */
+static LirCTy lir_cty_common(LirCTy a, LirCTy b) {
+    a = lir_cty_promote(a);
+    b = lir_cty_promote(b);
+    if (a.bits == b.bits) return (LirCTy){ LIR_C_INT, a.bits, a.is_u || b.is_u };
+    return a.bits > b.bits ? a : b;
+}
+
+static LirCTy lir_cty(const ScTargetInfo *t, const ScExpr *e) {
+    if (e == nullptr) return (LirCTy){ LIR_C_OTHER, 64, false };
+    if (e->kind == SC_EXPR_BINARY) {
+        ScTokKind op = e->binary.op;
+        switch (op) {
+            case SC_TOK_EQEQ: case SC_TOK_BANG_EQ: case SC_TOK_LT: case SC_TOK_LT_EQ:
+            case SC_TOK_GT: case SC_TOK_GT_EQ: case SC_TOK_AMPAMP: case SC_TOK_PIPEPIPE:
+                return (LirCTy){ LIR_C_INT, 32, false };
+            case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_STAR: case SC_TOK_SLASH:
+            case SC_TOK_PERCENT: case SC_TOK_AMP: case SC_TOK_PIPE: case SC_TOK_CARET: {
+                LirCTy a = lir_cty(t, e->binary.lhs), b = lir_cty(t, e->binary.rhs);
+                if (a.kind == LIR_C_FLOAT || b.kind == LIR_C_FLOAT) return (LirCTy){ LIR_C_FLOAT, 64, false };
+                if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) return lir_cty_common(a, b);
+                break;
+            }
+            case SC_TOK_LSHIFT: case SC_TOK_RSHIFT: {
+                LirCTy a = lir_cty(t, e->binary.lhs);
+                if (lir_cty_arith_int(a)) return lir_cty_promote(a);
+                break;
+            }
+            default:
+                break; /* assignments have the left operand's type */
+        }
+        return lir_cty_of_type(t, e->ty);
+    }
+    if (e->kind == SC_EXPR_UNARY) {
+        switch (e->unary.op) {
+            case SC_TOK_BANG:
+                return (LirCTy){ LIR_C_INT, 32, false };
+            case SC_TOK_MINUS: case SC_TOK_PLUS: case SC_TOK_TILDE: {
+                LirCTy a = lir_cty(t, e->unary.operand);
+                if (lir_cty_arith_int(a)) return lir_cty_promote(a);
+                if (a.kind == LIR_C_FLOAT) return a;
+                break;
+            }
+            default:
+                break;
+        }
+        return lir_cty_of_type(t, e->ty);
+    }
+    if (e->kind == SC_EXPR_TERNARY) {
+        LirCTy a = lir_cty(t, e->ternary.then_expr), b = lir_cty(t, e->ternary.else_expr);
+        if ((a.kind == LIR_C_FLOAT && (b.kind == LIR_C_FLOAT || lir_cty_arith_int(b))) ||
+            (b.kind == LIR_C_FLOAT && lir_cty_arith_int(a))) {
+            return (LirCTy){ LIR_C_FLOAT, 64, false };
+        }
+        if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) return lir_cty_common(a, b);
+        return lir_cty_of_type(t, e->ty);
+    }
+    const ScStructField *bf = lir_bitfield_of(e);
+    if (bf != nullptr) {
+        /* M5c: a bitfield declared with a type of at most 32 bits is an N-bit
+         * value, so integer promotion turns `unsigned x : 5` into int (C23
+         * 6.3.1.1). Wider declared types keep the declared type (as Clang does;
+         * Backend A casts such reads so GCC's width-typed arithmetic matches). */
+        LirCTy d = lir_cty_of_type(t, e->ty);
+        if (d.kind == LIR_C_INT && d.bits <= 32 && bf->bit_width < d.bits) {
+            return (LirCTy){ LIR_C_INT, bf->bit_width, d.is_u };
+        }
+        return d;
+    }
+    return lir_cty_of_type(t, e->ty);
+}
+
+/* every value of `from` is representable in `to` (so the register is unchanged) */
+static bool lir_cty_fits(LirCTy from, LirCTy to) {
+    if (from.kind == LIR_C_BOOL) return true;
+    if (from.kind != LIR_C_INT) return false;
+    if (from.bits < to.bits) return from.is_u || !to.is_u;
+    return from.bits == to.bits && from.is_u == to.is_u;
+}
+
+/*
+ * C conversion of a register value between C types. Before v5.2.0 integer
+ * conversions were register no-ops, so `(uint8_t)x` kept the high bits.
+ */
+static uint32_t lir_convert(ScLirLower *lc, uint32_t v, LirCTy from, LirCTy to) {
+    if (to.kind == LIR_C_FLOAT) {
+        if (from.kind == LIR_C_FLOAT) return v;
+        uint32_t r = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_I2F, .dst = r, .a = v });
+        return r;
+    }
+    if (to.kind == LIR_C_BOOL) {
+        if (from.kind == LIR_C_BOOL) return v;
+        uint32_t r = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = from.kind == LIR_C_FLOAT ? LIR_FCMP_NE : LIR_CMP_NE,
+                                  .dst = r, .a = v, .b = lir_k(lc, 0) });
+        return r;
+    }
+    if (from.kind == LIR_C_FLOAT) {
+        uint32_t r = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_F2I, .dst = r, .a = v });
+        v = r;
+        from = (LirCTy){ LIR_C_INT, 64, false };
+    }
+    if (to.kind != LIR_C_INT || to.bits >= 64) return v;
+    if (lir_cty_fits(from, to)) return v;
+    return lir_canon_bits(lc, v, to.bits, to.is_u);
+}
+
+/* Converts the value of expression `src` (nullptr: of unknown type) to `to`. */
+static uint32_t lir_coerce(ScLirLower *lc, uint32_t v, const ScExpr *src, const ScType *to) {
+    LirCTy from = src != nullptr ? lir_cty(lc->target, src) : (LirCTy){ LIR_C_OTHER, 64, false };
+    return lir_convert(lc, v, from, lir_cty_of_type(lc->target, to));
 }
 
 static void lir_emit_zero_bytes(ScLirLower *lc, uint32_t dst_addr, uint64_t byte_len) {
@@ -514,6 +670,70 @@ static uint32_t lir_op2(ScLirLower *lc, ScLirOp op, uint32_t a, uint32_t b) {
     uint32_t r = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b });
     return r;
+}
+
+/* M5c: branch to a trap block unless `ok` is non-zero. */
+static void lir_trap_unless(ScLirLower *lc, uint32_t ok) {
+    uint32_t ok_bb = lir_add_bb(lc->fn);
+    uint32_t trap_bb = lir_add_bb(lc->fn);
+    lir_jnz(lc, ok, ok_bb, trap_bb);
+    lc->cur_bb = trap_bb;
+    lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+    lir_jmp(lc, ok_bb);
+    lc->cur_bb = ok_bb;
+}
+
+/* Width in bits of an integer operand after C integer promotion (int is 32 bits). */
+static uint32_t lir_promoted_bits(const ScTargetInfo *t, const ScType *ty) {
+    uint32_t sz = lir_scalar_size(t, (ScType *)ty);
+    return sz <= 4 ? 32 : sz * 8;
+}
+
+/* M5c: signedness after integer promotion (bool, u8 and u16 promote to int). */
+static bool lir_promoted_unsigned(const ScTargetInfo *t, const ScType *ty) {
+    return lir_is_unsigned(t, ty) && lir_scalar_size(t, (ScType *)ty) >= 4;
+}
+
+/* M5c: canonical register form of an N-bit value (sign- or zero-extended to 64). */
+static uint32_t lir_canon_bits(ScLirLower *lc, uint32_t v, uint32_t bits, bool is_u) {
+    if (bits == 0 || bits >= 64) return v;
+    uint32_t sh = lir_op2(lc, LIR_SHL, v, lir_k(lc, (int64_t)(64 - bits)));
+    return lir_op2(lc, is_u ? LIR_SHR : LIR_SAR, sh, lir_k(lc, (int64_t)(64 - bits)));
+}
+
+/* M5c: converts a canonical operand of C type `from` to the common type `c`.
+ * Only (promoted) signed int -> unsigned int changes the register; every other
+ * integer conversion to the common type keeps the canonical 64-bit form. */
+static uint32_t lir_to_common(ScLirLower *lc, uint32_t v, LirCTy from, LirCTy c) {
+    if (c.bits != 32 || !c.is_u || lir_cty_promote(from).is_u) return v;
+    return lir_canon_bits(lc, v, 32, true);
+}
+
+/* M5c (Q13): `a / b` and `a % b` trap on b == 0 and, for signed operands, on
+ * MIN / -1 at the promoted width. Same rule as Backend A. */
+static void lir_check_divisor(ScLirLower *lc, uint32_t a, uint32_t b, bool is_unsigned, uint32_t bits) {
+    lir_trap_unless(lc, lir_op2(lc, LIR_CMP_NE, b, lir_k(lc, 0)));
+    if (is_unsigned) return;
+    int64_t min = bits >= 64 ? INT64_MIN : -(INT64_C(1) << (bits - 1));
+    uint32_t b_neg1 = lir_op2(lc, LIR_CMP_EQ, b, lir_k(lc, -1));
+    uint32_t a_min = lir_op2(lc, LIR_CMP_EQ, a, lir_k(lc, min));
+    uint32_t bad = lir_op2(lc, LIR_AND, b_neg1, a_min);
+    lir_trap_unless(lc, lir_op2(lc, LIR_CMP_EQ, bad, lir_k(lc, 0)));
+}
+
+/* M5c: --trap-overflow for arithmetic evaluated in 32-bit `int` (C promotion).
+ * The LIR op runs in 64 bits, so overflow means the result no longer equals
+ * its own sign-extended low half. 64-bit operations use the op's trap_ovf flag. */
+static void lir_trap_ovf_narrow(ScLirLower *lc, uint32_t r, uint32_t bits) {
+    if (!lc->prog->trap_overflow || bits != 32) return;
+    uint32_t ext = lir_op2(lc, LIR_SAR, lir_op2(lc, LIR_SHL, r, lir_k(lc, 32)), lir_k(lc, 32));
+    lir_trap_unless(lc, lir_op2(lc, LIR_CMP_EQ, r, ext));
+}
+
+/* M5c (Q13): shift counts must be in [0, promoted width). */
+static void lir_check_shift(ScLirLower *lc, uint32_t b, uint32_t bits) {
+    /* unsigned compare folds the negative case into the upper bound */
+    lir_trap_unless(lc, lir_op2(lc, LIR_UCMP_LT, b, lir_k(lc, bits)));
 }
 
 static uint8_t lir_bf_piece(uint32_t remaining) {
@@ -783,7 +1003,7 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                     uint32_t r = lir_new_vreg(lc->fn);
                     lir_emit(lc, (ScLirInst){
                         .op = LIR_LOAD, .dst = r, .a = addr,
-                        .size_bytes = gv->scalar_size, .is_unsigned = lir_is_unsigned(e->ty), .is_f32 = gv->is_f32,
+                        .size_bytes = gv->scalar_size, .is_unsigned = lir_is_unsigned(lc->target, e->ty), .is_f32 = gv->is_f32,
                     });
                     return r;
                 }
@@ -806,7 +1026,7 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             uint32_t r = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){
                 .op = LIR_LOAD, .dst = r, .a = v->slot_vreg,
-                .size_bytes = v->size_bytes, .is_unsigned = lir_is_unsigned(e->ty), .is_f32 = v->is_f32,
+                .size_bytes = v->size_bytes, .is_unsigned = lir_is_unsigned(lc->target, e->ty), .is_f32 = v->is_f32,
             });
             return r;
         }
@@ -826,7 +1046,7 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 lir_emit(lc, (ScLirInst){
                     .op = LIR_LOAD, .dst = r, .a = ptr,
                     .size_bytes = lir_scalar_size(lc->target, e->ty),
-                    .is_unsigned = lir_is_unsigned(e->ty), .is_f32 = lir_is_f32(e->ty),
+                    .is_unsigned = lir_is_unsigned(lc->target, e->ty), .is_f32 = lir_is_f32(e->ty),
                 });
                 return r;
             }
@@ -842,27 +1062,53 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 uint32_t addr = lir_lower_lvalue_addr(lc, e->unary.operand);
                 uint8_t sz = lir_scalar_size(lc->target, e->ty);
                 uint32_t old_v = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = old_v, .a = addr, .size_bytes = sz });
+                lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = old_v, .a = addr, .size_bytes = sz,
+                                          .is_unsigned = lir_is_unsigned(lc->target, e->ty) });
                 uint32_t one = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = one, .imm = 1 });
                 uint32_t nw = lir_new_vreg(lc->fn);
+                bool int_ty = lir_is_int_like(e->ty);
+                bool ovf = int_ty && !lir_promoted_unsigned(lc->target, e->ty);
                 lir_emit(lc, (ScLirInst){
                     .op = e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB,
                     .dst = nw, .a = old_v, .b = one,
+                    .trap_ovf = lc->prog->trap_overflow && ovf,
                 });
+                if (ovf) {
+                    lir_trap_ovf_narrow(lc, nw, lir_promoted_bits(lc->target, e->ty));
+                }
+                /* M5c: the result is the new value of the operand's type */
+                if (int_ty) nw = lir_coerce(lc, nw, nullptr, e->ty);
                 lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = nw, .size_bytes = sz });
                 return e->unary.is_postfix ? old_v : nw;
             }
             uint32_t v = lir_lower_expr(lc, e->unary.operand);
             uint32_t r = lir_new_vreg(lc->fn);
+            LirCTy oc = lir_cty(lc->target, e->unary.operand);
+            bool o_int = lir_cty_arith_int(oc);
+            LirCTy op_c = lir_cty_promote(oc);
+            uint32_t o_bits = o_int ? op_c.bits : 64;
+            bool o_u = o_int && op_c.is_u;
             if (e->unary.op == SC_TOK_MINUS) {
+                if (lc->prog->trap_overflow && o_int && !o_u) {
+                    /* M5c: -x traps on overflow under --trap-overflow, as with -ftrapv */
+                    lir_emit(lc, (ScLirInst){ .op = LIR_SUB, .dst = r, .a = lir_k(lc, 0), .b = v, .trap_ovf = true });
+                    lir_trap_ovf_narrow(lc, r, o_bits);
+                    return lir_canon_bits(lc, r, o_bits, o_u);
+                }
                 lir_emit(lc, (ScLirInst){
-                    .op = lir_is_float(e->ty) ? LIR_FNEG : LIR_NEG,
+                    .op = oc.kind == LIR_C_FLOAT ? LIR_FNEG : LIR_NEG,
                     .dst = r, .a = v,
                 });
-                return r;
+                /* M5c: -INT_MIN wraps at 32 bits; -(unsigned)x is reduced mod 2^32 */
+                return o_int ? lir_canon_bits(lc, r, o_bits, o_u) : r;
             }
             if (e->unary.op == SC_TOK_BANG) {
+                if (oc.kind == LIR_C_FLOAT) {
+                    /* M5c: !x compares with 0.0, so !-0.0 is 1 */
+                    lir_emit(lc, (ScLirInst){ .op = LIR_FCMP_EQ, .dst = r, .a = v, .b = lir_k(lc, 0) });
+                    return r;
+                }
                 lir_emit(lc, (ScLirInst){ .op = LIR_NOT, .dst = r, .a = v });
                 return r;
             }
@@ -870,7 +1116,8 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 uint32_t neg1 = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = neg1, .imm = -1 });
                 lir_emit(lc, (ScLirInst){ .op = LIR_XOR, .dst = r, .a = v, .b = neg1 });
-                return r;
+                /* M5c: ~ of a 32-bit unsigned value stays within 32 bits */
+                return o_int ? lir_canon_bits(lc, r, o_bits, o_u) : r;
             }
             return v;
         }
@@ -907,7 +1154,7 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                     return p_v;
                 }
                 uint32_t val = lir_lower_expr(lc, e->binary.rhs);
-                val = lir_coerce(lc, val, e->binary.rhs->ty, e->binary.lhs->ty);
+                val = lir_coerce(lc, val, e->binary.rhs, e->binary.lhs->ty);
                 const ScStructField *bf = lir_bitfield_of(e->binary.lhs);
                 if (bf != nullptr) {
                     return lir_bf_write(lc, lir_bf_base(lc, e->binary.lhs), bf, val);
@@ -930,31 +1177,44 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 uint32_t addr = bf != nullptr ? lir_bf_base(lc, e->binary.lhs)
                                               : lir_lower_lvalue_addr(lc, e->binary.lhs);
                 uint32_t rhs = lir_lower_expr(lc, e->binary.rhs);
-                rhs = lir_coerce(lc, rhs, e->binary.rhs->ty, e->binary.lhs->ty);
                 uint8_t sz = lir_scalar_size(lc->target, e->binary.lhs->ty);
                 uint32_t cur = SC_VREG_NONE;
                 if (bf != nullptr) {
                     cur = lir_bf_read(lc, addr, bf);
                 } else {
                     cur = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur, .a = addr, .size_bytes = sz, .is_f32 = lir_is_f32(e->binary.lhs->ty) });
+                    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur, .a = addr, .size_bytes = sz,
+                                              .is_unsigned = lir_is_unsigned(lc->target, e->binary.lhs->ty),
+                                              .is_f32 = lir_is_f32(e->binary.lhs->ty) });
                 }
-                bool is_f = lir_is_float(e->binary.lhs->ty);
+                /* M5c: `x op= y` is `x = (T)(x op y)` with x op y evaluated in C's common
+                 * type of x and y (shifts: promoted x). Before v5.2.0 y was first narrowed
+                 * to T, which broke / % and >>, and the stored value was not narrowed. */
+                LirCTy lc_t = lir_cty(lc->target, e->binary.lhs); /* bitfield-aware */
+                LirCTy rc_t = lir_cty(lc->target, e->binary.rhs);
+                bool is_f = lc_t.kind == LIR_C_FLOAT || rc_t.kind == LIR_C_FLOAT;
+                bool is_cshift = (e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ);
+                bool ints = lir_cty_arith_int(lc_t) && lir_cty_arith_int(rc_t);
+                LirCTy cty = lc_t;
+                if (is_f) {
+                    cur = lir_convert(lc, cur, lc_t, (LirCTy){ LIR_C_FLOAT, 64, false });
+                    rhs = lir_convert(lc, rhs, rc_t, (LirCTy){ LIR_C_FLOAT, 64, false });
+                    cty = (LirCTy){ LIR_C_FLOAT, 64, false };
+                } else if (ints && is_cshift) {
+                    cty = lir_cty_promote(lc_t);
+                } else if (ints) {
+                    cty = lir_cty_common(lc_t, rc_t);
+                    cur = lir_to_common(lc, cur, lc_t, cty);
+                    rhs = lir_to_common(lc, rhs, rc_t, cty);
+                }
+                uint32_t cbits = ints ? cty.bits : 64;
+                bool is_u = ints ? cty.is_u : (lir_is_unsigned(lc->target, e->binary.lhs->ty) || lir_is_unsigned(lc->target, e->binary.rhs->ty));
                 if (!is_f && (e->binary.op == SC_TOK_SLASH_EQ || e->binary.op == SC_TOK_PERCENT_EQ)) {
-                    uint32_t zero = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
-                    uint32_t is_z = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_EQ, .dst = is_z, .a = rhs, .b = zero });
-                    uint32_t trap_bb = lir_add_bb(lc->fn);
-                    uint32_t ok_bb = lir_add_bb(lc->fn);
-                    lir_jnz(lc, is_z, trap_bb, ok_bb);
-                    lc->cur_bb = trap_bb;
-                    lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
-                    lir_jmp(lc, ok_bb);
-                    lc->cur_bb = ok_bb;
+                    lir_check_divisor(lc, cur, rhs, is_u, cbits);
+                } else if (!is_f && is_cshift) {
+                    lir_check_shift(lc, rhs, cbits);
                 }
                 uint32_t res = lir_new_vreg(lc->fn);
-                bool is_u = lir_is_unsigned(e->binary.lhs->ty);
                 ScLirOp aop = LIR_ADD;
                 switch (e->binary.op) {
                     case SC_TOK_PLUS_EQ:    aop = is_f ? LIR_FADD : LIR_ADD; break;
@@ -969,7 +1229,14 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                     case SC_TOK_RSHIFT_EQ:  aop = is_u ? LIR_SHR : LIR_SAR; break;
                     default: break;
                 }
-                lir_emit(lc, (ScLirInst){ .op = aop, .dst = res, .a = cur, .b = rhs });
+                bool c_trap = lc->prog->trap_overflow && ints && !is_u &&
+                              (aop == LIR_ADD || aop == LIR_SUB || aop == LIR_MUL);
+                lir_emit(lc, (ScLirInst){ .op = aop, .dst = res, .a = cur, .b = rhs, .trap_ovf = c_trap });
+                if (c_trap) {
+                    lir_trap_ovf_narrow(lc, res, cbits);
+                }
+                /* M5c: the stored value and the expression's value have the lhs type */
+                res = lir_convert(lc, res, cty, lc_t);
                 if (bf != nullptr) {
                     return lir_bf_write(lc, addr, bf, res);
                 }
@@ -1014,18 +1281,15 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             }
             uint32_t a = lir_lower_expr(lc, e->binary.lhs);
             uint32_t b = lir_lower_expr(lc, e->binary.rhs);
-            bool is_f = lir_is_float(e->binary.lhs->ty) || lir_is_float(e->binary.rhs->ty);
+            /* M5c: operand C types (typeck records only the left operand's type for
+             * arithmetic, so (i + 1.5) * 2 was lowered as integer arithmetic) */
+            LirCTy at = lir_cty(lc->target, e->binary.lhs);
+            LirCTy bt = lir_cty(lc->target, e->binary.rhs);
+            bool is_f = at.kind == LIR_C_FLOAT || bt.kind == LIR_C_FLOAT;
             if (is_f) {
-                if (!lir_is_float(e->binary.lhs->ty)) {
-                    uint32_t fa = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_I2F, .dst = fa, .a = a });
-                    a = fa;
-                }
-                if (!lir_is_float(e->binary.rhs->ty)) {
-                    uint32_t fb = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_I2F, .dst = fb, .a = b });
-                    b = fb;
-                }
+                LirCTy fty = { LIR_C_FLOAT, 64, false };
+                a = lir_convert(lc, a, at, fty);
+                b = lir_convert(lc, b, bt, fty);
                 uint32_t r = lir_new_vreg(lc->fn);
                 ScLirOp fop = LIR_FADD;
                 switch (e->binary.op) {
@@ -1044,40 +1308,31 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 lir_emit(lc, (ScLirInst){ .op = fop, .dst = r, .a = a, .b = b });
                 return r;
             }
+            /* M5c: operate in C's common type. Shifts take the promoted left operand's
+             * type; every other operator applies the usual arithmetic conversions
+             * (before v5.2.0 "either operand unsigned" chose unsigned, so u8 < -1 held). */
+            bool is_shift = (e->binary.op == SC_TOK_LSHIFT || e->binary.op == SC_TOK_RSHIFT);
+            bool ints = lir_cty_arith_int(at) && lir_cty_arith_int(bt);
+            uint32_t cbits = 64;
+            bool is_u = at.is_u || bt.is_u; /* pointers compare unsigned */
+            if (ints && is_shift) {
+                LirCTy p = lir_cty_promote(at);
+                cbits = p.bits;
+                is_u = p.is_u;
+            } else if (ints) {
+                LirCTy c = lir_cty_common(at, bt);
+                cbits = c.bits;
+                is_u = c.is_u;
+                a = lir_to_common(lc, a, at, c);
+                b = lir_to_common(lc, b, bt, c);
+            }
             /* Q13: Runtime trap on division/modulo by zero and out-of-range shifts in native LIR */
             if (e->binary.op == SC_TOK_SLASH || e->binary.op == SC_TOK_PERCENT) {
-                uint32_t zero = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
-                uint32_t nz = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_CMP_NE, .dst = nz, .a = b, .b = zero });
-                uint32_t ok_bb = lir_add_bb(lc->fn);
-                uint32_t trap_bb = lir_add_bb(lc->fn);
-                lir_jnz(lc, nz, ok_bb, trap_bb);
-                lc->cur_bb = trap_bb;
-                lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
-                lir_jmp(lc, ok_bb);
-                lc->cur_bb = ok_bb;
-            } else if (e->binary.op == SC_TOK_LSHIFT || e->binary.op == SC_TOK_RSHIFT) {
-                uint32_t zero = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
-                uint32_t ge0 = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_CMP_GE, .dst = ge0, .a = b, .b = zero });
-                uint32_t w64 = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = w64, .imm = 64 });
-                uint32_t lt64 = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_CMP_LT, .dst = lt64, .a = b, .b = w64 });
-                uint32_t ok = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_AND, .dst = ok, .a = ge0, .b = lt64 });
-                uint32_t ok_bb = lir_add_bb(lc->fn);
-                uint32_t trap_bb = lir_add_bb(lc->fn);
-                lir_jnz(lc, ok, ok_bb, trap_bb);
-                lc->cur_bb = trap_bb;
-                lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
-                lir_jmp(lc, ok_bb);
-                lc->cur_bb = ok_bb;
+                lir_check_divisor(lc, a, b, is_u, cbits);
+            } else if (is_shift) {
+                lir_check_shift(lc, b, cbits);
             }
             uint32_t r = lir_new_vreg(lc->fn);
-            bool is_u = lir_is_unsigned(e->binary.lhs->ty) || lir_is_unsigned(e->binary.rhs->ty);
             ScLirOp op = LIR_ADD;
             switch (e->binary.op) {
                 case SC_TOK_PLUS:    op = LIR_ADD; break;
@@ -1100,9 +1355,16 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 case SC_TOK_PIPEPIPE:op = LIR_OR; break;
                 default: break;
             }
-            bool trap_ovf = lc->prog->trap_overflow && !is_u &&
+            bool trap_ovf = lc->prog->trap_overflow && ints && !is_u &&
                             (op == LIR_ADD || op == LIR_SUB || op == LIR_MUL);
             lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b, .trap_ovf = trap_ovf });
+            if (trap_ovf) {
+                lir_trap_ovf_narrow(lc, r, cbits);
+            }
+            /* M5c: 32-bit results wrap (signed with -fwrapv semantics, unsigned mod 2^32) */
+            if (ints && (op == LIR_ADD || op == LIR_SUB || op == LIR_MUL || op == LIR_SHL)) {
+                r = lir_canon_bits(lc, r, cbits, is_u);
+            }
             return r;
         }
         case SC_EXPR_INDEX:
@@ -1116,7 +1378,7 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){
                 .op = LIR_LOAD, .dst = r, .a = addr,
                 .size_bytes = lir_scalar_size(lc->target, e->ty),
-                .is_unsigned = lir_is_unsigned(e->ty), .is_f32 = lir_is_f32(e->ty),
+                .is_unsigned = lir_is_unsigned(lc->target, e->ty), .is_f32 = lir_is_f32(e->ty),
             });
             return r;
         }
@@ -1131,13 +1393,13 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
 
             lc->cur_bb = t_bb;
             uint32_t tv = lir_lower_expr(lc, e->ternary.then_expr);
-            tv = lir_coerce(lc, tv, e->ternary.then_expr->ty, e->ty);
+            tv = lir_convert(lc, tv, lir_cty(lc->target, e->ternary.then_expr), lir_cty(lc->target, e));
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = tv, .size_bytes = 8 });
             lir_jmp(lc, j_bb);
 
             lc->cur_bb = e_bb;
             uint32_t ev = lir_lower_expr(lc, e->ternary.else_expr);
-            ev = lir_coerce(lc, ev, e->ternary.else_expr->ty, e->ty);
+            ev = lir_convert(lc, ev, lir_cty(lc->target, e->ternary.else_expr), lir_cty(lc->target, e));
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = ev, .size_bytes = 8 });
             lir_jmp(lc, j_bb);
 
@@ -1145,7 +1407,7 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             uint32_t out = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){
                 .op = LIR_LOAD, .dst = out, .a = res_slot, .size_bytes = 8,
-                .is_unsigned = lir_is_unsigned(e->ty),
+                .is_unsigned = lir_is_unsigned(lc->target, e->ty),
             });
             return out;
         }
@@ -1162,7 +1424,7 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             return lir_lower_call(lc, e, nullptr);
         case SC_EXPR_CAST: {
             uint32_t v = lir_lower_expr(lc, e->cast.expr);
-            return lir_coerce(lc, v, e->cast.expr->ty, e->ty);
+            return lir_coerce(lc, v, e->cast.expr, e->ty);
         }
         case SC_EXPR_BIT_CAST:
             return lir_lower_expr(lc, e->cast.expr);
@@ -1512,8 +1774,36 @@ static uint32_t lir_emit_print_hex64(ScLirLower *lc, uint32_t val) {
     return ret;
 }
 
+/* M5c: write a short constant string to stdout; returns the byte count written. */
+static uint32_t lir_write_const_str(ScLirLower *lc, const char *s) {
+    uint32_t len = (uint32_t)strlen(s);
+    uint32_t buf = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = buf, .imm = 16 });
+    for (uint32_t i = 0; i < len; ++i) {
+        uint32_t ch = lir_k(lc, (unsigned char)s[i]);
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_addr_off(lc, buf, i), .b = ch, .size_bytes = 1 });
+    }
+    uint32_t w = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_WRITE, .dst = w, .a = buf, .b = lir_k(lc, len), .imm = 1 });
+    return w;
+}
+
 static uint32_t lir_emit_print_f64(ScLirLower *lc, uint32_t val) {
-    /* Format double with 6 fixed decimal places: [-]int.ffffff */
+    /* Format double with 6 fixed decimal places: [-]int.ffffff
+     * M5c: this algorithm is the specification (include/safec23.h mirrors it):
+     * NaN prints "nan"; when |v| * 1e6 + 0.5 >= 2^63, infinities print "[-]inf"
+     * and finite values outside the fixed-point range print "[-]ovf". */
+    uint32_t res_slot = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = res_slot, .imm = 8 });
+    uint32_t done_bb = lir_add_bb(lc->fn);
+    uint32_t num_bb = lir_add_bb(lc->fn);
+    uint32_t nan_bb = lir_add_bb(lc->fn);
+    lir_jnz(lc, lir_op2(lc, LIR_FCMP_EQ, val, val), num_bb, nan_bb);
+    lc->cur_bb = nan_bb;
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = lir_write_const_str(lc, "nan"), .size_bytes = 8 });
+    lir_jmp(lc, done_bb);
+    lc->cur_bb = num_bb;
+
     uint32_t fzero = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = fzero, .imm = 0 });
     uint32_t is_neg = lir_new_vreg(lc->fn);
@@ -1550,6 +1840,32 @@ static uint32_t lir_emit_print_f64(ScLirLower *lc, uint32_t val) {
     uint32_t v_half = lir_new_vreg(lc->fn); lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = v_half, .imm = b_half });
     uint32_t scaled = lir_new_vreg(lc->fn); lir_emit(lc, (ScLirInst){ .op = LIR_FMUL, .dst = scaled, .a = absv, .b = v_scale });
     uint32_t rnded = lir_new_vreg(lc->fn); lir_emit(lc, (ScLirInst){ .op = LIR_FADD, .dst = rnded, .a = scaled, .b = v_half });
+    {
+        double d_lim = 9223372036854775808.0, d_inf = __builtin_inf();
+        int64_t b_lim = 0, b_inf = 0;
+        memcpy(&b_lim, &d_lim, sizeof b_lim);
+        memcpy(&b_inf, &d_inf, sizeof b_inf);
+        uint32_t in_range_bb = lir_add_bb(lc->fn);
+        uint32_t big_bb = lir_add_bb(lc->fn);
+        lir_jnz(lc, lir_op2(lc, LIR_FCMP_GE, rnded, lir_k(lc, b_lim)), big_bb, in_range_bb);
+        lc->cur_bb = big_bb;
+        uint32_t inf_bb = lir_add_bb(lc->fn);
+        uint32_t ovf_bb = lir_add_bb(lc->fn);
+        lir_jnz(lc, lir_op2(lc, LIR_FCMP_EQ, absv, lir_k(lc, b_inf)), inf_bb, ovf_bb);
+        lc->cur_bb = inf_bb;
+        uint32_t wi = lir_write_const_str(lc, "inf");
+        uint32_t pi = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = pi, .a = tot_slot, .size_bytes = 8 });
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = lir_op2(lc, LIR_ADD, pi, wi), .size_bytes = 8 });
+        lir_jmp(lc, done_bb);
+        lc->cur_bb = ovf_bb;
+        uint32_t wo = lir_write_const_str(lc, "ovf");
+        uint32_t po = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = po, .a = tot_slot, .size_bytes = 8 });
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = lir_op2(lc, LIR_ADD, po, wo), .size_bytes = 8 });
+        lir_jmp(lc, done_bb);
+        lc->cur_bb = in_range_bb;
+    }
     uint32_t total_u = lir_new_vreg(lc->fn); lir_emit(lc, (ScLirInst){ .op = LIR_F2I, .dst = total_u, .a = rnded });
 
     uint32_t c1m = lir_new_vreg(lc->fn); lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c1m, .imm = 1000000 });
@@ -1585,7 +1901,12 @@ static uint32_t lir_emit_print_f64(ScLirLower *lc, uint32_t val) {
     uint32_t prev = lir_new_vreg(lc->fn); lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = prev, .a = tot_slot, .size_bytes = 8 });
     uint32_t sum1 = lir_new_vreg(lc->fn); lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = sum1, .a = prev, .b = w_int });
     uint32_t sum2 = lir_new_vreg(lc->fn); lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = sum2, .a = sum1, .b = w_frac });
-    return sum2;
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = res_slot, .b = sum2, .size_bytes = 8 });
+    lir_jmp(lc, done_bb);
+    lc->cur_bb = done_bb;
+    uint32_t out = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = out, .a = res_slot, .size_bytes = 8 });
+    return out;
 }
 
 static void lir_emit_dyn_memcpy(ScLirLower *lc, uint32_t dst_ptr, uint32_t src_ptr, uint32_t n) {
@@ -1967,7 +2288,7 @@ static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
             vals[i] = lir_aggregate_temp(lc, ae, ptys[i]);
         } else {
             uint32_t v = lir_lower_expr(lc, ae);
-            v = lir_coerce(lc, v, ae->ty, ptys[i]);
+            v = lir_coerce(lc, v, ae, ptys[i]);
             if (sig.args[i].cls.is_f32) v = lir_f64_to_f32(lc, v);
             vals[i] = v;
         }
@@ -2020,6 +2341,13 @@ static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
 
     if (agg_ret) return ret_buf;
     if (sig.ret.pass == SC_PASS_DIRECT && sig.ret.is_f32) return lir_f32_to_f64(lc, r);
+    /* M5c: SysV and AAPCS64 leave the bits of a narrow integer return above its
+     * width unspecified (Clang returns int32 -5 as 0x00000000fffffffb), so make
+     * it canonical before native code compares or widens it. */
+    LirCTy rt = lir_cty_of_type(lc->target, e->ty);
+    if (rt.kind == LIR_C_INT || rt.kind == LIR_C_BOOL) {
+        return lir_canon_bits(lc, r, rt.bits, rt.is_u);
+    }
     return r;
 }
 
@@ -2411,7 +2739,7 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                     for (size_t i = 0; i < s->var.init->init_list.count; ++i) {
                         const ScExpr *iv = s->var.init->init_list.items[i].value;
                         uint32_t v = lir_lower_expr(lc, iv);
-                        v = lir_coerce(lc, v, iv->ty, elem_ty);
+                        v = lir_coerce(lc, v, iv, elem_ty);
                         uint32_t off = lir_new_vreg(lc->fn);
                         lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = off, .imm = (int64_t)(i * elem_sz) });
                         uint32_t ptr = lir_new_vreg(lc->fn);
@@ -2431,7 +2759,7 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                         size_t fi = lir_init_field(si, s->var.init->init_list.items, i);
                         if (fi >= si->field_count) continue;
                         uint32_t v = lir_lower_expr(lc, it->value);
-                        v = lir_coerce(lc, v, it->value->ty, si->fields[fi].type);
+                        v = lir_coerce(lc, v, it->value, si->fields[fi].type);
                         if (si->fields[fi].is_bitfield) {
                             (void)lir_bf_write(lc, slot, &si->fields[fi], v);
                             continue;
@@ -2470,7 +2798,7 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = len_slot, .b = new_len, .size_bytes = 8 });
                 } else {
                     uint32_t v = lir_lower_expr(lc, s->var.init);
-                    v = lir_coerce(lc, v, s->var.init->ty, s->var.resolved_type);
+                    v = lir_coerce(lc, v, s->var.init, s->var.resolved_type);
                     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = slot, .b = v, .size_bytes = scalar_sz,
                                               .is_f32 = lir_is_f32(s->var.resolved_type) });
                 }
@@ -2600,7 +2928,7 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
             uint32_t rv = SC_VREG_NONE;
             if (s->ret.expr != nullptr) {
                 rv = lir_lower_expr(lc, s->ret.expr);
-                if (lc->ret_ty != nullptr) rv = lir_coerce(lc, rv, s->ret.expr->ty, lc->ret_ty);
+                if (lc->ret_ty != nullptr) rv = lir_coerce(lc, rv, s->ret.expr, lc->ret_ty);
                 if (lc->sig.ret.pass == SC_PASS_DIRECT && lc->sig.ret.is_f32) rv = lir_f64_to_f32(lc, rv);
             }
             for (size_t di = lc->defer_count; di > 0; --di) {

@@ -15,10 +15,11 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **Ownership & Deterministic Destruction:** `T *_Owned` destructive moves, `_Take(place)`, `[[sc::drop(fn)]]`, `[[sc::drop_ptr(fn)]]`, LIFO `defer`, and automatic scope-exit drop glue (`SC0301`–`SC0305`).
 - **Rule-Based Forward Polonius Borrow Checker:** Aliasing XOR Mutability (AXM) with full Non-Lexical Lifetimes (NLL), field-level path splitting (`&pt.x` disjoint from `&pt.y`), implicit reborrowing, strict left-to-right call argument evaluation, two-phase borrows, dangling-return rejection, and explicit lifetime return verification (`SC0401`–`SC0404`).
 - **Lexical Arena Regions & Interior Mutability:** Scoped `arena A { ... }` with `arena_alloc(A, T)` O(1) bulk deallocation and compile-time escape checking (`SC0403`), plus `[[sc::cell]]` interior mutability that prevents codegen from emitting `restrict` or `noalias`.
-- **Spatial & Arithmetic Safety:** First-class slices (`T[_Slice]`, `const T[_Slice]`, `s[lo..hi]`), symmetric `[[sc::counted_by(n)]]`/`[[sc::sized_by(n)]]` locks (`SC0503`), VRP interval/symbolic bounds-check elimination (`SC0601`), `-fwrapv` wrapping signed arithmetic, div-by-zero and shift-width traps, and target-aware zero-padding `sc_bit_cast` (`SC0209`).
+- **Spatial & Arithmetic Safety:** First-class slices (`T[_Slice]`, `const T[_Slice]`, `s[lo..hi]`), symmetric `[[sc::counted_by(n)]]`/`[[sc::sized_by(n)]]` locks (`SC0503`), VRP interval/symbolic bounds-check elimination (`SC0601`), C23 integer semantics identical in every backend (promotions, usual arithmetic conversions, literal typing; signed overflow wraps, or traps everywhere under `--trap-overflow`), traps on division by zero, `MIN / -1` and out-of-range shift counts, and target-aware zero-padding `sc_bit_cast` (`SC0209`).
 - **Nullability & C-ABI Tagged Unions:** Non-null pointers by default with flow-sensitive `_Nullable` narrowing (`SC0501`), plus C-ABI transparent `[[sc::tagged_by(tag)]]` and `[[sc::when(ENUM_VAL)]]` tagged unions verified across `switch`/`if` branches (`SC0502`, `SC0504`).
 - **Concurrency Safety:** Structural `Send`/`Sync` checking (`SC0702` rejects non-`Sync` `const` globals such as `[[sc::cell]]`), and `[[sc::guarded_by(mtx)]]` / `[[sc::requires_lock(mtx)]]` (`SC0703`).
-- **Narrow `__unsafe` & Hardened FFI:** Rust-style narrow `__unsafe { ... }` blocks, safe-mode bans on unsafe libc (`gets`, `strcpy`, `sprintf`, etc.), VLAs, variadics, `setjmp`/`longjmp`, and `safec23 bindgen` draft FFI contract generation.
+- **Narrow `__unsafe` & Hardened FFI:** Rust-style narrow `__unsafe { ... }` blocks, safe-mode bans on unsafe libc (`gets`, `strcpy`, `sprintf`, etc.), VLAs, variadics, `setjmp`/`longjmp`, and `safec23 bindgen` draft FFI contract generation. A function with no body in the program is foreign: calling it or taking its address in safe code needs `__unsafe` or a reviewed `[[sc::ffi_contract("...")]]` (`SC0226`).
+- **Audited Built-ins (M5c):** `(ptr, len)` built-ins (`sc_memcpy`, `sc_memset`, `sc_memcmp`, `sc_fnv1a64`, `sc_getrandom`, `sc_read_fd`, `sc_write_fd`, `sc_read_stdin`, `sc_write_stdout`) need a statically proven extent in safe code, NUL-string built-ins need string-literal provenance, and `sc_alloc_pages`/`sc_free_pages` are `__unsafe`-only (`SC0225`).
 
 ---
 
@@ -41,9 +42,10 @@ Requires Fil-C (`/opt/fil/bin/filcc`) on Linux `x86_64`.
 ```sh
 make          # Build release compiler (filcc -std=c23 -O2 -g -Wall -Wextra -Werror)
 make debug    # Build debug compiler   (filcc -std=c23 -O0 -g -fno-inline)
-make test     # Run unit, pass/fail, Fil-C oracle, and 4-tier cross-compilation tests
+make test     # Run unit, pass/fail, Fil-C oracle, cross-compilation, C-ABI, bitfield and M5c audit gates
 make bench    # Run Fil-C C23 performance benchmark vs plain C (-O3) and Fil-C
 make fuzz     # Run 2,000-iteration Fil-C mutation fuzzer over the full pipeline
+SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer differential with another program set
 ```
 
 ### Measured Performance (`make bench`: 51.2M slice ops, Linux `x86_64`)

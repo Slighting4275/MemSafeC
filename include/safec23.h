@@ -12,6 +12,7 @@
  * degrades annotations cleanly and provides portability shims.
  */
 
+#include <stdckdint.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -19,8 +20,12 @@
 #include <string.h>
 #include <time.h>
 
+/* M5c: flushed per call, like Native Backend B's one write(2) per call, so
+ * output written before a trap is not lost and stays ordered with sc_write_fd. */
 static inline int64_t sc_write_stdout(const char *buf, size_t len) {
-    return (int64_t)fwrite(buf, 1, len, stdout);
+    size_t n = fwrite(buf, 1, len, stdout);
+    fflush(stdout);
+    return (int64_t)n;
 }
 
 static inline int64_t sc_write_stderr(const char *buf, size_t len) {
@@ -150,15 +155,50 @@ static inline double sc_fabs(double x) {
     return __builtin_fabs(x);
 }
 
+/*
+ * M5c: IEEE-754 correctly rounded square root without libm, bit-identical to
+ * Native Backend B's hardware FSQRT (sqrtsd / fsqrt): sqrt(-0) = -0,
+ * sqrt(+inf) = +inf, sqrt(NaN or x < 0) = NaN. Exact 128-bit integer root of
+ * the scaled significand plus a sticky bit, rounded once by the int->double
+ * conversion (round-to-nearest-even). The earlier Newton loop returned 0 for
+ * x < 0, NaN for +inf, and could be 1 ulp off.
+ */
+static inline double sc_pow2_f64(int e) {
+    uint64_t b = (uint64_t)(e + 1023) << 52;
+    double d;
+    memcpy(&d, &b, sizeof d);
+    return d;
+}
+
 static inline double sc_sqrt(double x) {
-    if (x <= 0.0) return 0.0;
-    double g = x > 1.0 ? x * 0.5 : 1.0;
-    for (int i = 0; i < 64; ++i) {
-        double next = 0.5 * (g + x / g);
-        if (next == g) break;
-        g = next;
+    if (x != x || x == 0.0) return x;
+    if (x < 0.0) return __builtin_nan("");
+    if (x == __builtin_inf()) return x;
+    uint64_t bits;
+    memcpy(&bits, &x, sizeof bits);
+    int ef = (int)((bits >> 52) & 0x7ffu);
+    uint64_t m = bits & 0xfffffffffffffULL;
+    int e;
+    if (ef == 0) {
+        e = -1074;
+        while (m < (1ULL << 52)) { m <<= 1; --e; }
+    } else {
+        m |= 1ULL << 52;
+        e = ef - 1075;
     }
-    return g;
+    if (e & 1) { m <<= 1; --e; }
+    unsigned __int128 n = (unsigned __int128)m << 56;
+    unsigned __int128 r = 0, bit = (unsigned __int128)1 << 108;
+    while (bit > n) bit >>= 2;
+    while (bit != 0) {
+        if (n >= r + bit) { n -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+        bit >>= 2;
+    }
+    uint64_t r2 = ((uint64_t)r << 1) | (n != 0 ? 1u : 0u);
+    int p = e / 2 - 29;
+    int pa = p / 2;
+    return (double)r2 * sc_pow2_f64(pa) * sc_pow2_f64(p - pa);
 }
 
 static inline bool sc_str_eq(const char *a, const char *b) {
@@ -207,10 +247,35 @@ static inline int64_t sc_print_hex64(uint64_t v) {
     return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
 }
 
+/*
+ * M5c: mirrors Native Backend B's algorithm exactly so both backends print the
+ * same bytes: scale |v| by 1e6, add 0.5, truncate, print [-]int.ffffff.
+ * NaN prints "nan"; when |v| * 1e6 + 0.5 >= 2^63, infinities print "[-]inf" and
+ * finite values outside the fixed-point range print "[-]ovf". (The previous
+ * snprintf version wrote snprintf's untruncated length from a 64-byte buffer.)
+ */
 static inline int64_t sc_print_f64(double v) {
-    char buf[64];
-    int n = snprintf(buf, sizeof(buf), "%.6f", v);
-    return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
+    char buf[40];
+    size_t n = 0;
+    if (v != v) return sc_write_stdout("nan", 3);
+    if (v < 0.0) buf[n++] = '-';
+    double a = v < 0.0 ? -v : v;
+    double r = a * 1000000.0 + 0.5;
+    if (r >= 9223372036854775808.0) {
+        const char *tag = (a == __builtin_inf()) ? "inf" : "ovf";
+        memcpy(buf + n, tag, 3);
+        return sc_write_stdout(buf, n + 3);
+    }
+    uint64_t total = (uint64_t)(int64_t)r;
+    uint64_t ip = total / 1000000ULL, fp = total % 1000000ULL;
+    char digits[24];
+    size_t nd = 0;
+    do { digits[nd++] = (char)('0' + ip % 10ULL); ip /= 10ULL; } while (ip != 0 && nd < sizeof digits);
+    while (nd > 0) buf[n++] = digits[--nd];
+    buf[n++] = '.';
+    for (int d = 5; d >= 0; --d) { buf[n + (size_t)d] = (char)('0' + fp % 10ULL); fp /= 10ULL; }
+    n += 6;
+    return sc_write_stdout(buf, n);
 }
 
 static inline uint64_t sc_rotl64(uint64_t x, uint64_t n) {
@@ -283,6 +348,46 @@ static inline int64_t sc_abs_i64(int64_t x) {
 #else
 #define SC_TRAP() abort()
 #endif
+
+/*
+ * M5c (Q13): integer division/remainder and shift checks, shared by the binary
+ * and compound forms. Widths and signedness follow C's usual arithmetic
+ * conversions; MIN / -1 is detected with ckd_sub at the promoted type.
+ */
+#define SC_DIV_CHECK(a, b)                                                       \
+    do {                                                                         \
+        if ((b) == 0) SC_TRAP();                                                 \
+        if ((__typeof__((a) / (b)))-1 < 0 && (b) == -1) {                        \
+            __typeof__((a) / (b)) _sc_neg;                                       \
+            if (ckd_sub(&_sc_neg, (__typeof__((a) / (b)))0,                     \
+                        (__typeof__((a) / (b)))(a)))                             \
+                SC_TRAP();                                                       \
+        }                                                                        \
+    } while (0)
+#define SC_SHIFT_CHECK(a, b)                                                     \
+    do {                                                                         \
+        if ((unsigned long long)(b) >= sizeof(+(a)) * 8) SC_TRAP();              \
+    } while (0)
+
+/*
+ * M5c: --trap-overflow. The operation runs in C's common type of the promoted
+ * operands (the unary + promotes bool, char, short, enum and bitfields); a
+ * signed result that does not fit traps, an unsigned one wraps. Emitted
+ * explicitly so the guarantee does not depend on -ftrapv, which GCC skips for
+ * some multiplications at -O2. Native Backend B applies the same rule.
+ */
+#define SC_OVF_OP(ckd, op, a, b)                                                 \
+    ({                                                                           \
+        auto _sc_oa = +(a);                                                      \
+        auto _sc_ob = +(b);                                                      \
+        __typeof__(_sc_oa op _sc_ob) _sc_or;                                     \
+        if (ckd(&_sc_or, _sc_oa, _sc_ob) && (__typeof__(_sc_or))-1 < 0)          \
+            SC_TRAP();                                                           \
+        _sc_or;                                                                  \
+    })
+#define SC_OVF_ADD(a, b) SC_OVF_OP(ckd_add, +, a, b)
+#define SC_OVF_SUB(a, b) SC_OVF_OP(ckd_sub, -, a, b)
+#define SC_OVF_MUL(a, b) SC_OVF_OP(ckd_mul, *, a, b)
 
 /* Non-null parameter attribute hint */
 #if defined(__clang__) || defined(__GNUC__)

@@ -142,7 +142,8 @@ typedef struct ScToken {
     double float_val;     /* For FLOAT_LIT */
     bool int_is_unsigned;
     bool int_is_long;
-    bool at_bol;          /* First non-whitespace token on a line */
+    bool int_is_decimal;  /* M5c: radix decides the C23 literal type ladder */
+    bool at_bol;         /* First non-whitespace token on a line */
     bool has_leading_space;
 } ScToken;
 

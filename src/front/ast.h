@@ -134,6 +134,7 @@ struct ScExpr {
             uint64_t val;
             bool is_unsigned;
             bool is_long;
+            bool is_decimal;
         } int_lit;
         double float_val;
         bool bool_val;
@@ -345,6 +346,7 @@ typedef struct ScDecl {
             bool is_static;
             bool is_variadic;
             ScSymId requires_lock; /* [[sc::requires_lock(mtx)]] */
+            ScSymId ffi_contract;  /* [[sc::ffi_contract("...")]] review status (M5c) */
         } func;
         struct {
             ScFieldDecl *fields;

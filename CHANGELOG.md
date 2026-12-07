@@ -2,6 +2,53 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [5.2.0] - 2026-12-06: M5c Drift & Soundness Audit (v0.5.0 to v4.7.0)
+
+Every post-roadmap addition was reviewed and given a verdict (Keep, Gate or Remove; nothing was removed). The full table is in `docs/SPEC.md` 4.3. A new differential gate found native integer semantics had drifted from C, and fixed it.
+
+### Breaking
+- **Safe mode is stricter:**
+  - `(ptr, len)` built-ins need a statically proven extent (`SC0225`).
+  - NUL-string built-ins need string-literal provenance (`SC0225`).
+  - `sc_alloc_pages`/`sc_free_pages` need `__unsafe` (`SC0225`).
+  - Calling or taking the address of a foreign function needs `__unsafe` or a reviewed `[[sc::ffi_contract("...")]]` (`SC0226`).
+- **Native integer results now follow C23.** Programs that relied on the old native results print different values. See Fixed.
+- **Integer literals are typed by value, radix and suffix** (C23 6.4.4.1): `3000000000` is `int64_t`, `0xFFFFFFFF` is `uint32_t`.
+
+### Fixed (soundness)
+- **Backend A `sc_print_f64`:** read past a 64-byte stack buffer for large values (`1e300` read 244 bytes beyond it). It is now a fixed algorithm shared with native: `nan`, `[-]inf`, `[-]ovf`.
+- **Driver shell injection:** the backend C compile used `system()`, so a hostile `-o` path ran shell commands. It now uses `fork`/`execvp`.
+
+### Fixed (backend drift)
+- **Native Backend B integer semantics:**
+  - integer casts are real conversions;
+  - 32-bit results wrap at 32 bits;
+  - the usual arithmetic conversions decide signedness (`u8 < -1` is false);
+  - compound assignment evaluates in the common type and loads `u32` zero-extended;
+  - `unsigned long long` is unsigned;
+  - plain `char` is unsigned on AArch64;
+  - narrow bitfields promote to `int`;
+  - narrow integer returns from C are re-extended;
+  - `!` on a `double` compares with 0.0.
+  The basis is a structural C type model (`LirCTy`), because typeck records the left operand's type for arithmetic.
+- **`--trap-overflow`:** native now covers `++`/`--`, `op=`, unary `-` and 32-bit overflow. Backend A emits explicit `SC_OVF_ADD`/`SUB`/`MUL` (C23 `ckd_*`) instead of `-ftrapv`, which GCC skipped for `int32 * int32`.
+- **Division and shift traps:** `MIN / -1` now traps everywhere (it was SIGFPE on x86-64 and silent on AArch64 and Fil-C). `x /= 0`, `x %= 0` and `x <<= 64` trap in Backend A. `int32 << 40` traps natively. Float division by zero no longer traps in Backend A only.
+- **Backend A literals and I/O:**
+  - floating literals keep a `.0` (`1.0 / 2` was integer division);
+  - `sc_sqrt` is correctly rounded and libm-free (bit-identical to `sqrtsd`/`fsqrt`; `sqrt(-1)` is NaN, not 0);
+  - `sc_write_stdout` flushes per call, so output is no longer lost on a trap;
+  - reads of bitfields declared with a 64-bit type are cast, so GCC and Clang agree.
+- **`verify-filc` and `build`** now find the runtime headers from any working directory: `$SAFEC23_HOME`, the executable's directory, or `share/safec23`.
+
+### Added
+- **`tests/run_m5c_audit_tests.c`** (in `make test`):
+  - 40 static verdict cases;
+  - a 32-probe trap matrix on Backend A, native x86-64, native AArch64 (`qemu-aarch64`) and `--verify-filc`, with and without `--trap-overflow`;
+  - a generated integer-semantics differential (`SC_M5C_SEED=<n>` for more program sets);
+  - a built-in edge golden;
+  - driver hardening checks;
+  - ABI-boundary and per-target `char` checks against Clang objects.
+
 ## [5.1.0] - 2026-12-06: M5b C23 Bitfields (SysV, AAPCS64 and Microsoft x64 Layout)
 
 ### Added

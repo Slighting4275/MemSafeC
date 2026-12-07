@@ -95,6 +95,7 @@ struct ScType {
             ScType **params;
             size_t param_count;
             bool is_unsafe;
+            bool is_ffi_unreviewed; /* M5c: foreign function without a reviewed [[sc::ffi_contract]] */
             bool is_variadic;
         } func;
     };

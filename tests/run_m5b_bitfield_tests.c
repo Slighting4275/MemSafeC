@@ -411,13 +411,13 @@ static void gen_runtime_sc(Buf *b) {
     bp(b, "\n");
     for (int c = 0; c < NCASES; ++c) {
         if (CASES[c].layout_only) continue;
-        bp(b, "extern void c_fill_%d(struct S_%d *v);\n", c, c);
-        bp(b, "extern int64_t c_check_%d(const struct S_%d *v);\n", c, c);
-        bp(b, "extern int64_t c_bytes_%d(const struct S_%d *v);\n", c, c);
-        bp(b, "extern int64_t c_byval_%d(struct S_%d v);\n", c, c);
-        bp(b, "extern struct S_%d c_ret_%d(void);\n", c, c);
-        bp(b, "extern int64_t c_sizeof_%d(void);\n", c);
-        bp(b, "extern int64_t c_callback_%d(void);\n", c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern void c_fill_%d(struct S_%d *v);\n", c, c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_check_%d(const struct S_%d *v);\n", c, c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_bytes_%d(const struct S_%d *v);\n", c, c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_byval_%d(struct S_%d v);\n", c, c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern struct S_%d c_ret_%d(void);\n", c, c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_sizeof_%d(void);\n", c);
+        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_callback_%d(void);\n", c);
         bp(b, "void n_fill_%d(struct S_%d *v) {\n", c, c);
         emit_fill(b, c, "v->");
         bp(b, "}\n");

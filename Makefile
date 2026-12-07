@@ -134,7 +134,11 @@ $(TEST_DIR)/run_m5b_bitfield_tests: tests/run_m5b_bitfield_tests.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests
+$(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -163,6 +167,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	./$(TEST_DIR)/run_m5a_abi_tests
 	@echo "==> Running M5b C23 bitfield layout, codegen and safety matrix (Fil-C C23 runner)"
 	./$(TEST_DIR)/run_m5b_bitfield_tests
+	@echo "==> Running M5c drift & soundness audit gate (Fil-C C23 runner)"
+	./$(TEST_DIR)/run_m5c_audit_tests
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

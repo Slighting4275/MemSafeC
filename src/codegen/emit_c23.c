@@ -1,4 +1,5 @@
 #include "codegen/emit_c23.h"
+#include "sema/layout.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,7 @@ typedef struct ScEmitter {
     FILE *out;
     int indent;
     bool in_unsafe;
+    bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
 
     ScDropEntry *drops;
     size_t drop_count;
@@ -403,17 +405,100 @@ static void sc_emit_escaped_str(FILE *out, const char *s, size_t len) {
 
 static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty);
 
+/* M5c: integer operand (division/shift checks apply only to integers). */
+static bool sc_emit_is_int(const ScType *ty) {
+    if (ty == nullptr) return false;
+    if (ty->kind == SC_TY_BITINT || ty->kind == SC_TY_ENUM) return true;
+    if (ty->kind != SC_TY_PRIM) return false;
+    return ty->prim != SC_PRIM_F32 && ty->prim != SC_PRIM_F64 && ty->prim != SC_PRIM_VOID;
+}
+
+/* M5b/M5c: does a member expression name a bitfield? */
+static bool sc_emit_is_bitfield(const ScExpr *e) {
+    if (e == nullptr || e->kind != SC_EXPR_MEMBER) return false;
+    const ScType *bt = e->member.base->ty;
+    if (bt != nullptr && e->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+    if (bt == nullptr || bt->kind != SC_TY_STRUCT) return false;
+    for (size_t i = 0; i < bt->record->field_count; ++i) {
+        if (bt->record->fields[i].name == e->member.field) return bt->record->fields[i].is_bitfield;
+    }
+    return false;
+}
+
+static bool sc_emit_is_assign_op(ScTokKind op) {
+    switch (op) {
+        case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
+        case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:
+        case SC_TOK_CARET_EQ: case SC_TOK_LSHIFT_EQ: case SC_TOK_RSHIFT_EQ:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* M5c: --trap-overflow applies to ordinary integer types (and enums). _BitInt is
+ * excluded: C23 ckd_* does not accept bit-precise types. */
+static bool sc_emit_is_ovf_int(const ScType *ty) {
+    return sc_emit_is_int(ty) && ty->kind != SC_TY_BITINT;
+}
+
+/* M5c: opens `({` and binds `_sc_s` to the record that holds bitfield member `m`,
+ * so the record expression is evaluated exactly once. */
+static void sc_emit_pin_record(ScEmitter *em, const ScExpr *m) {
+    if (m->member.is_arrow) {
+        fputs("({ auto _sc_s = (", em->out);
+        sc_emit_expr(em, m->member.base, false, nullptr);
+        fputs("); ", em->out);
+    } else {
+        fputs("({ __typeof__(", em->out);
+        sc_emit_expr(em, m->member.base, false, nullptr);
+        fputs(") *_sc_s = &(", em->out);
+        sc_emit_expr(em, m->member.base, false, nullptr);
+        fputs("); ", em->out);
+    }
+}
+
+static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty);
+
+/* M5c: only a member access at the top of an assignment target or ++/-- operand
+ * is in lvalue context; every subexpression of anything else is an rvalue. */
 static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
+    bool lv = em->lvalue_ctx;
+    if (e != nullptr && e->kind != SC_EXPR_MEMBER) em->lvalue_ctx = false;
+    sc_emit_expr_inner(em, e, is_move_pos, target_ty);
+    em->lvalue_ctx = lv;
+}
+
+/* emits an assignment target or ++/-- operand */
+static void sc_emit_lvalue(ScEmitter *em, const ScExpr *e) {
+    bool lv = em->lvalue_ctx;
+    em->lvalue_ctx = true;
+    sc_emit_expr(em, e, false, nullptr);
+    em->lvalue_ctx = lv;
+}
+
+static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
     if (e == nullptr) return;
     switch (e->kind) {
         case SC_EXPR_INT:
+            if (!e->int_lit.is_unsigned && e->int_lit.val > (uint64_t)INT64_MAX) {
+                /* M5c: typeck gives this literal unsigned long long; say so explicitly */
+                fprintf(em->out, "%lluULL", (unsigned long long)e->int_lit.val);
+                break;
+            }
             fprintf(em->out, "%llu%s%s", (unsigned long long)e->int_lit.val,
                     e->int_lit.is_unsigned ? "U" : "",
                     e->int_lit.is_long ? "LL" : "");
             break;
-        case SC_EXPR_FLOAT:
-            fprintf(em->out, "%.17g", e->float_val);
+        case SC_EXPR_FLOAT: {
+            /* M5c: %.17g prints 1.0 as "1", which C reads as an int, so 1.0 / 2
+             * became integer division and -0.0 became +0. Keep it a double. */
+            char fb[64];
+            snprintf(fb, sizeof fb, "%.17g", e->float_val);
+            fputs(fb, em->out);
+            if (strpbrk(fb, ".eEn") == nullptr) fputs(".0", em->out);
             break;
+        }
         case SC_EXPR_BOOL:
             fputs(e->bool_val ? "true" : "false", em->out);
             break;
@@ -484,6 +569,38 @@ static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const
             fputc(')', em->out);
             break;
         case SC_EXPR_UNARY: {
+            bool ovf_int = em->opts != nullptr && em->opts->trap_overflow &&
+                           sc_emit_is_ovf_int(e->unary.operand->ty);
+            if (ovf_int && e->unary.op == SC_TOK_MINUS) {
+                /* M5c: --trap-overflow: -x is 0 - x in the promoted type */
+                fputs("SC_OVF_SUB(0, ", em->out);
+                sc_emit_expr(em, e->unary.operand, false, nullptr);
+                fputc(')', em->out);
+                break;
+            }
+            if (ovf_int && (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS)) {
+                /* M5c: --trap-overflow: x++ / --x evaluate x + 1 in the promoted type,
+                 * then store it back (narrowing like C's own ++). The place is
+                 * evaluated once; a bitfield pins its containing record. */
+                const ScExpr *pl = e->unary.operand;
+                const char *mac = e->unary.op == SC_TOK_PLUSPLUS ? "SC_OVF_ADD" : "SC_OVF_SUB";
+                const char *place = "(*_sc_p)";
+                char bf_place[512];
+                if (sc_emit_is_bitfield(pl)) {
+                    sc_emit_pin_record(em, pl);
+                    snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, pl->member.field));
+                    place = bf_place;
+                } else {
+                    fputs("({ __typeof__(", em->out);
+                    sc_emit_expr(em, pl, false, nullptr);
+                    fputs(") *_sc_p = &(", em->out);
+                    sc_emit_expr(em, pl, false, nullptr);
+                    fputs("); ", em->out);
+                }
+                fprintf(em->out, "auto _sc_old = +%s; %s = %s(_sc_old, 1); %s; })",
+                        place, place, mac, e->unary.is_postfix ? "_sc_old" : place);
+                break;
+            }
             const char *op = "";
             switch (e->unary.op) {
                 case SC_TOK_MINUS:      op = "-"; break;
@@ -498,39 +615,102 @@ static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const
             }
             if (e->unary.is_postfix) {
                 fputc('(', em->out);
-                sc_emit_expr(em, e->unary.operand, false, nullptr);
+                if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) sc_emit_lvalue(em, e->unary.operand);
+                else sc_emit_expr(em, e->unary.operand, false, nullptr);
                 fprintf(em->out, "%s)", op);
             } else {
                 fprintf(em->out, "(%s", op);
-                sc_emit_expr(em, e->unary.operand, false, nullptr);
+                if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) sc_emit_lvalue(em, e->unary.operand);
+                else sc_emit_expr(em, e->unary.operand, false, nullptr);
                 fputc(')', em->out);
             }
             break;
         }
         case SC_EXPR_BINARY: {
             ScTokKind op = e->binary.op;
-            if (!em->in_unsafe && (op == SC_TOK_SLASH || op == SC_TOK_PERCENT)) {
-                /* Q13: Safe division/modulo trapping on zero and INT_MIN / -1 */
+            bool int_operands = sc_emit_is_int(e->binary.lhs->ty) && sc_emit_is_int(e->binary.rhs->ty);
+            bool is_div = (op == SC_TOK_SLASH || op == SC_TOK_PERCENT);
+            bool is_shift = (op == SC_TOK_LSHIFT || op == SC_TOK_RSHIFT);
+            bool is_cdiv = (op == SC_TOK_SLASH_EQ || op == SC_TOK_PERCENT_EQ);
+            bool is_cshift = (op == SC_TOK_LSHIFT_EQ || op == SC_TOK_RSHIFT_EQ);
+            bool ovf_ints = em->opts != nullptr && em->opts->trap_overflow &&
+                            sc_emit_is_ovf_int(e->binary.lhs->ty) && sc_emit_is_ovf_int(e->binary.rhs->ty);
+            const char *ovf_mac = nullptr;
+            bool ovf_compound = false;
+            switch (op) {
+                case SC_TOK_PLUS:     ovf_mac = "SC_OVF_ADD"; break;
+                case SC_TOK_MINUS:    ovf_mac = "SC_OVF_SUB"; break;
+                case SC_TOK_STAR:     ovf_mac = "SC_OVF_MUL"; break;
+                case SC_TOK_PLUS_EQ:  ovf_mac = "SC_OVF_ADD"; ovf_compound = true; break;
+                case SC_TOK_MINUS_EQ: ovf_mac = "SC_OVF_SUB"; ovf_compound = true; break;
+                case SC_TOK_STAR_EQ:  ovf_mac = "SC_OVF_MUL"; ovf_compound = true; break;
+                default: break;
+            }
+            if (ovf_ints && ovf_mac != nullptr && !ovf_compound) {
+                /* M5c: --trap-overflow, binary + - * */
+                fprintf(em->out, "%s(", ovf_mac);
+                sc_emit_expr(em, e->binary.lhs, false, nullptr);
+                fputs(", ", em->out);
+                sc_emit_expr(em, e->binary.rhs, false, nullptr);
+                fputc(')', em->out);
+            } else if (ovf_ints && ovf_compound) {
+                /* M5c: --trap-overflow, x op= y is x = (T)(x op y); the place is evaluated once */
+                const ScExpr *lhs = e->binary.lhs;
+                char bf_place[512];
+                const char *place = "(*_sc_p)";
+                if (sc_emit_is_bitfield(lhs)) {
+                    sc_emit_pin_record(em, lhs);
+                    snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, lhs->member.field));
+                    place = bf_place;
+                } else {
+                    fputs("({ __typeof__(", em->out);
+                    sc_emit_expr(em, lhs, false, nullptr);
+                    fputs(") *_sc_p = &(", em->out);
+                    sc_emit_expr(em, lhs, false, nullptr);
+                    fputs("); ", em->out);
+                }
+                fputs("auto _sc_b = (", em->out);
+                sc_emit_expr(em, e->binary.rhs, false, nullptr);
+                fprintf(em->out, "); %s = %s(%s, _sc_b); %s; })", place, ovf_mac, place, place);
+            } else if (!em->in_unsafe && int_operands && (is_div || is_shift)) {
+                /* Q13 / M5c: integer division traps on zero and MIN / -1; shifts trap on
+                 * counts outside [0, promoted width). Same rules as native LIR. */
                 fputs("({ auto _sc_a = (", em->out);
                 sc_emit_expr(em, e->binary.lhs, false, nullptr);
                 fputs("); auto _sc_b = (", em->out);
                 sc_emit_expr(em, e->binary.rhs, false, nullptr);
-                fputs("); if (_sc_b == 0) SC_TRAP(); _sc_a ", em->out);
+                fputs(is_div ? "); SC_DIV_CHECK(_sc_a, _sc_b); _sc_a " : "); SC_SHIFT_CHECK(_sc_a, _sc_b); _sc_a ",
+                      em->out);
                 fputs(sc_binop_c(op), em->out);
                 fputs(" _sc_b; })", em->out);
-            } else if (!em->in_unsafe && (op == SC_TOK_LSHIFT || op == SC_TOK_RSHIFT)) {
-                /* Q13: Safe shift trapping on out-of-range shift width */
-                fputs("({ auto _sc_a = (", em->out);
-                sc_emit_expr(em, e->binary.lhs, false, nullptr);
-                fputs("); auto _sc_b = (", em->out);
-                sc_emit_expr(em, e->binary.rhs, false, nullptr);
-                fputs("); if (_sc_b < 0 || (size_t)_sc_b >= sizeof(_sc_a) * 8) SC_TRAP(); _sc_a ", em->out);
-                fputs(sc_binop_c(op), em->out);
-                fputs(" _sc_b; })", em->out);
+            } else if (!em->in_unsafe && int_operands && (is_cdiv || is_cshift)) {
+                /* M5c: compound forms get the same checks; the place is evaluated once. */
+                const ScExpr *lhs = e->binary.lhs;
+                bool bf = sc_emit_is_bitfield(lhs);
+                if (bf) {
+                    /* A bitfield has no address: pin the containing record instead. */
+                    sc_emit_pin_record(em, lhs);
+                    fprintf(em->out, "auto _sc_b = (");
+                    sc_emit_expr(em, e->binary.rhs, false, nullptr);
+                    fprintf(em->out, "); %s(_sc_s->%s, _sc_b); _sc_s->%s %s _sc_b; })",
+                            is_cdiv ? "SC_DIV_CHECK" : "SC_SHIFT_CHECK",
+                            sc_intern_str(em->intern, lhs->member.field),
+                            sc_intern_str(em->intern, lhs->member.field), sc_binop_c(op));
+                } else {
+                    fputs("({ __typeof__(", em->out);
+                    sc_emit_expr(em, lhs, false, nullptr);
+                    fputs(") *_sc_p = &(", em->out);
+                    sc_emit_expr(em, lhs, false, nullptr);
+                    fputs("); auto _sc_b = (", em->out);
+                    sc_emit_expr(em, e->binary.rhs, false, nullptr);
+                    fprintf(em->out, "); %s(*_sc_p, _sc_b); *_sc_p %s _sc_b; })",
+                            is_cdiv ? "SC_DIV_CHECK" : "SC_SHIFT_CHECK", sc_binop_c(op));
+                }
             } else {
                 bool rhs_move = (op == SC_TOK_EQ);
                 fputc('(', em->out);
-                sc_emit_expr(em, e->binary.lhs, false, nullptr);
+                if (sc_emit_is_assign_op(op)) sc_emit_lvalue(em, e->binary.lhs);
+                else sc_emit_expr(em, e->binary.lhs, false, nullptr);
                 fprintf(em->out, " %s ", sc_binop_c(op));
                 sc_emit_expr(em, e->binary.rhs, rhs_move, rhs_move ? e->binary.lhs->ty : nullptr);
                 fputc(')', em->out);
@@ -551,11 +731,26 @@ static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const
             fputc(')', em->out);
             break;
         }
-        case SC_EXPR_MEMBER:
+        case SC_EXPR_MEMBER: {
+            /* M5c: a bitfield declared with a type wider than 32 bits is read as that
+             * type. GCC otherwise evaluates `uint64_t x : 40` arithmetic modulo 2^40
+             * while Clang/Fil-C and native use uint64_t. */
+            bool lv = em->lvalue_ctx;
+            bool wide_bf = !lv && sc_emit_is_bitfield(e) && sc_emit_is_ovf_int(e->ty) &&
+                           sc_layout_of(em->sema->target, e->ty).size > 4;
+            if (wide_bf) {
+                fputs("((", em->out);
+                sc_emit_type(em, e->ty, nullptr, false);
+                fputs(")(", em->out);
+            }
+            em->lvalue_ctx = false;
             sc_emit_expr(em, e->member.base, false, nullptr);
+            em->lvalue_ctx = lv;
             fputs(e->member.is_arrow ? "->" : ".", em->out);
             fputs(sc_intern_str(em->intern, e->member.field), em->out);
+            if (wide_bf) fputs("))", em->out);
             break;
+        }
         case SC_EXPR_INDEX: {
             const ScType *bty = e->index.base->ty;
             if (e->index.bounds_elided && bty != nullptr && bty->kind == SC_TY_ARRAY) {

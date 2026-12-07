@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "backend/enc.h"
 #include "backend/lir.h"
 #include "check/check.h"
@@ -18,8 +20,69 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
-static constexpr char SC_VERSION[] = "5.1.0";
+/*
+ * M5c: locate the runtime headers (include/safec23.h, stdlib/) independently of
+ * the current directory: $SAFEC23_HOME, else the directory holding the compiler
+ * binary or its parent (build tree: <root>/build/safec23), else ./ as before.
+ */
+static bool sc_dir_has_runtime(const char *root) {
+    char probe[4096];
+    struct stat st;
+    snprintf(probe, sizeof probe, "%s/include/safec23.h", root);
+    return stat(probe, &st) == 0;
+}
+
+static void sc_find_runtime_root(char *out, size_t n) {
+    const char *env = getenv("SAFEC23_HOME");
+    if (env != nullptr && env[0] != '\0' && sc_dir_has_runtime(env)) {
+        snprintf(out, n, "%s", env);
+        return;
+    }
+    char exe[4096] = {};
+    ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (len > 0) {
+        exe[len] = '\0';
+        for (int up = 0; up < 3; ++up) {
+            char *slash = strrchr(exe, '/');
+            if (slash == nullptr) break;
+            *slash = '\0';
+            if (exe[0] != '\0' && sc_dir_has_runtime(exe)) {
+                snprintf(out, n, "%s", exe);
+                return;
+            }
+            char share[4096];
+            snprintf(share, sizeof share, "%s/share/safec23", exe);
+            if (sc_dir_has_runtime(share)) {
+                snprintf(out, n, "%s", share);
+                return;
+            }
+        }
+    }
+    snprintf(out, n, ".");
+}
+
+/* M5c: run a program with an argv vector (no shell), returning its exit status. */
+static int sc_run_argv(char *const argv[]) {
+    fflush(stdout);
+    fflush(stderr);
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        execvp(argv[0], argv);
+        fprintf(stderr, "error[SC0801]: cannot execute '%s'\n", argv[0]);
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) return -1;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return -1;
+}
+
+static constexpr char SC_VERSION[] = "5.2.0";
 
 typedef enum ScCommand : uint8_t {
     SC_CMD_NONE = 0,
@@ -370,15 +433,36 @@ int main(int argc, char **argv) {
         (void)sc_emit_c23(&intern, &sema, &tu, &emit_opts, cfp);
         fclose(cfp);
 
-        char cmd_buf[4096] = {};
-        const char *ovf_flag = trap_overflow ? "-ftrapv" : "-fwrapv";
-        int cn = snprintf(cmd_buf, sizeof(cmd_buf),
-                          "%s -std=c23 -O2 %s -Iinclude -Istdlib -o %s %s",
-                          cc, ovf_flag, out_bin, c_path);
-        for (size_t li = 0; li < link_obj_count && cn > 0 && (size_t)cn < sizeof(cmd_buf); ++li) {
-            cn += snprintf(cmd_buf + cn, sizeof(cmd_buf) - (size_t)cn, " %s", link_objs[li]);
+        /* M5c: --trap-overflow checks are explicit SC_OVF_* calls in the emitted C
+         * (GCC's -ftrapv misses some multiplications), so wrap semantics are
+         * always requested for everything else. */
+        const char *ovf_flag = "-fwrapv";
+        char root[4096] = {};
+        sc_find_runtime_root(root, sizeof root);
+        char inc_rt[4200], inc_std[4200];
+        snprintf(inc_rt, sizeof inc_rt, "-I%s/include", root);
+        snprintf(inc_std, sizeof inc_std, "-I%s/stdlib", root);
+        char inc_user[32][4200];
+        char *cc_argv[96] = {};
+        size_t ca = 0;
+        cc_argv[ca++] = (char *)cc;
+        cc_argv[ca++] = (char *)"-std=c23";
+        cc_argv[ca++] = (char *)"-O2";
+        cc_argv[ca++] = (char *)ovf_flag;
+        cc_argv[ca++] = inc_rt;
+        cc_argv[ca++] = inc_std;
+        for (size_t ii = 0; ii < inc_count; ++ii) {
+            snprintf(inc_user[ii], sizeof inc_user[ii], "-I%s", inc_dirs[ii]);
+            cc_argv[ca++] = inc_user[ii];
         }
-        int sys_rc = system(cmd_buf);
+        cc_argv[ca++] = (char *)"-o";
+        cc_argv[ca++] = (char *)out_bin;
+        cc_argv[ca++] = c_path;
+        for (size_t li = 0; li < link_obj_count; ++li) {
+            cc_argv[ca++] = (char *)link_objs[li];
+        }
+        cc_argv[ca] = nullptr;
+        int sys_rc = sc_run_argv(cc_argv);
         if (sys_rc != 0) {
             sc_diag_error(&diag, "SC0801", sc_span_make(SC_FILE_NONE, 0, 0),
                           "backend C23 compiler failed");

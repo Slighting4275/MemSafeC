@@ -602,10 +602,14 @@ int main(void) {
         write_text_file(mm_src,
             "#include <stdint.h>\n"
             "int main(void) {\n"
-            "    uint8_t *buf = sc_alloc_pages(8192);\n"
-            "    *buf = 42;\n"
-            "    int val = (int)*buf;\n"
-            "    int64_t rc = sc_free_pages(buf, 8192);\n"
+            "    int val = 0;\n"
+            "    int64_t rc = 0;\n"
+            "    __unsafe {\n" /* M5c: raw page lifetimes are __unsafe */
+            "        uint8_t *buf = sc_alloc_pages(8192);\n"
+            "        *buf = 42;\n"
+            "        val = (int)*buf;\n"
+            "        rc = sc_free_pages(buf, 8192);\n"
+            "    }\n"
             "    if (rc != 0) return 1;\n"
             "    return val;\n"
             "}\n");
@@ -1230,13 +1234,13 @@ int main(void) {
             "}\n"
             "int main(void) {\n"
             "    int f9 = fib(9);\n" /* 34 */
-            "    uint8_t *pg = sc_alloc_pages(4096);\n"
             "    int v = 0;\n"
-            "    __unsafe {\n"
+            "    __unsafe {\n" /* M5c: raw page lifetimes are __unsafe */
+            "        uint8_t *pg = sc_alloc_pages(4096);\n"
             "        pg[100] = 8;\n"
             "        v = (int)pg[100];\n"
+            "        (void)sc_free_pages(pg, 4096);\n"
             "    }\n"
-            "    (void)sc_free_pages(pg, 4096);\n"
             "    return f9 + v;\n" /* 34 + 8 = 42 */
             "}\n");
 

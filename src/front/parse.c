@@ -153,6 +153,7 @@ typedef struct ScAttrInfo {
     ScSymId sized_by;
     ScSymId guarded_by;
     ScSymId requires_lock;
+    ScSymId ffi_contract;
     bool is_cell;
     bool is_packed;
 } ScAttrInfo;
@@ -177,6 +178,9 @@ static void sc_parse_attributes(ScParser *p, ScAttrInfo *out) {
                     if (strcmp(aname, "packed") == 0) out->is_packed = true;
                 }
                 if (sc_match(p, SC_TOK_LPAREN)) {
+                    if (sc_peek(p).kind == SC_TOK_STR_LIT && out != nullptr && strcmp(aname, "ffi_contract") == 0) {
+                        out->ffi_contract = sc_peek(p).sym;
+                    }
                     if (sc_peek(p).kind == SC_TOK_IDENT) {
                         ScSymId arg = sc_advance(p).sym;
                         if (out != nullptr) {
@@ -617,6 +621,7 @@ static ScExpr *sc_parse_primary(ScParser *p) {
             e->int_lit.val = t.int_val;
             e->int_lit.is_unsigned = t.int_is_unsigned;
             e->int_lit.is_long = t.int_is_long;
+            e->int_lit.is_decimal = t.int_is_decimal;
             return e;
         }
         case SC_TOK_FLOAT_LIT: {
@@ -1761,6 +1766,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         d->func.is_static = is_static;
         d->func.is_variadic = is_variadic;
         d->func.requires_lock = attrs.requires_lock;
+        d->func.ffi_contract = attrs.ffi_contract;
         if (count > 0) {
             d->func.params = sc_arena_alloc_array(p->arena, ScParam, count);
             memcpy(d->func.params, params, count * sizeof(ScParam));
