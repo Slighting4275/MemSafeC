@@ -1,0 +1,931 @@
+#include "codegen/emit_c23.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct ScDropEntry {
+    ScSymId name;
+    const ScType *type;
+    uint32_t scope_depth;
+} ScDropEntry;
+
+typedef struct ScDeferEntry {
+    const ScStmt *body;
+    uint32_t scope_depth;
+} ScDeferEntry;
+
+typedef struct ScSliceTypeReg {
+    char name[128];
+    const ScType *elem;
+    bool is_const_elem;
+} ScSliceTypeReg;
+
+typedef struct ScEmitter {
+    const ScInterner *intern;
+    const ScSemaContext *sema;
+    const ScEmitOptions *opts;
+    FILE *out;
+    int indent;
+    bool in_unsafe;
+
+    ScDropEntry *drops;
+    size_t drop_count;
+    size_t drop_cap;
+
+    ScDeferEntry *defers;
+    size_t defer_count;
+    size_t defer_cap;
+
+    uint32_t scope_depth;
+
+    ScSliceTypeReg *slices;
+    size_t slice_count;
+    size_t slice_cap;
+} ScEmitter;
+
+static void sc_indent(ScEmitter *em) {
+    for (int i = 0; i < em->indent; ++i) {
+        fputs("    ", em->out);
+    }
+}
+
+static const char *sc_prim_c_name(ScPrimKind pk) {
+    switch (pk) {
+        case SC_PRIM_VOID:  return "void";
+        case SC_PRIM_BOOL:  return "bool";
+        case SC_PRIM_CHAR:  return "char";
+        case SC_PRIM_I8:    return "int8_t";
+        case SC_PRIM_U8:    return "uint8_t";
+        case SC_PRIM_I16:   return "int16_t";
+        case SC_PRIM_U16:   return "uint16_t";
+        case SC_PRIM_I32:    return "int32_t";
+        case SC_PRIM_U32:    return "uint32_t";
+        case SC_PRIM_LONG:   return "long";
+        case SC_PRIM_ULONG:  return "unsigned long";
+        case SC_PRIM_LLONG:  return "long long";
+        case SC_PRIM_ULLONG: return "unsigned long long";
+        case SC_PRIM_I64:    return "int64_t";
+        case SC_PRIM_U64:   return "uint64_t";
+        case SC_PRIM_ISIZE: return "ssize_t";
+        case SC_PRIM_USIZE: return "size_t";
+        case SC_PRIM_F32:   return "float";
+        case SC_PRIM_F64:   return "double";
+    }
+    return "int";
+}
+
+static void sc_format_slice_name(const ScInterner *intern, const ScType *sl, char *buf, size_t cap) {
+    const char *c_pfx = sl->slice.is_const_elem ? "c_" : "";
+    const ScType *el = sl->slice.elem;
+    if (el->kind == SC_TY_PRIM) {
+        snprintf(buf, cap, "sc_slice_%s%s", c_pfx, sc_prim_c_name(el->prim));
+    } else if (el->kind == SC_TY_STRUCT) {
+        snprintf(buf, cap, "sc_slice_%sstruct_%s", c_pfx, sc_intern_str(intern, el->record->name));
+    } else {
+        snprintf(buf, cap, "sc_slice_%sany", c_pfx);
+    }
+}
+
+static void sc_register_slice(ScEmitter *em, const ScType *sl) {
+    if (sl == nullptr || sl->kind != SC_TY_SLICE) return;
+    char sname[128] = {};
+    sc_format_slice_name(em->intern, sl, sname, sizeof(sname));
+    for (size_t i = 0; i < em->slice_count; ++i) {
+        if (strcmp(em->slices[i].name, sname) == 0) {
+            return;
+        }
+    }
+    if (em->slice_count >= em->slice_cap) {
+        size_t nc = em->slice_cap == 0 ? 8 : em->slice_cap * 2;
+        ScSliceTypeReg *ns = realloc(em->slices, nc * sizeof(ScSliceTypeReg));
+        if (ns == nullptr) abort();
+        em->slices = ns;
+        em->slice_cap = nc;
+    }
+    ScSliceTypeReg reg = { .elem = sl->slice.elem, .is_const_elem = sl->slice.is_const_elem };
+    strncpy(reg.name, sname, sizeof(reg.name) - 1);
+    em->slices[em->slice_count++] = reg;
+}
+
+static void sc_collect_slices_expr(ScEmitter *em, const ScExpr *e) {
+    if (e == nullptr) return;
+    if (e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
+        sc_register_slice(em, e->ty);
+    }
+    switch (e->kind) {
+        case SC_EXPR_UNARY: sc_collect_slices_expr(em, e->unary.operand); break;
+        case SC_EXPR_BINARY:
+            sc_collect_slices_expr(em, e->binary.lhs);
+            sc_collect_slices_expr(em, e->binary.rhs);
+            break;
+        case SC_EXPR_CALL:
+            sc_collect_slices_expr(em, e->call.callee);
+            for (size_t i = 0; i < e->call.arg_count; ++i) sc_collect_slices_expr(em, e->call.args[i]);
+            break;
+        case SC_EXPR_MEMBER: sc_collect_slices_expr(em, e->member.base); break;
+        case SC_EXPR_INDEX:
+            sc_collect_slices_expr(em, e->index.base);
+            sc_collect_slices_expr(em, e->index.index);
+            break;
+        case SC_EXPR_SUBSLICE:
+            sc_collect_slices_expr(em, e->subslice.base);
+            sc_collect_slices_expr(em, e->subslice.lo);
+            sc_collect_slices_expr(em, e->subslice.hi);
+            break;
+        case SC_EXPR_TAKE: sc_collect_slices_expr(em, e->take.place); break;
+        case SC_EXPR_CAST:
+        case SC_EXPR_BIT_CAST: sc_collect_slices_expr(em, e->cast.expr); break;
+        case SC_EXPR_INIT_LIST:
+            for (size_t i = 0; i < e->init_list.count; ++i) sc_collect_slices_expr(em, e->init_list.items[i].value);
+            break;
+        default: break;
+    }
+}
+
+static void sc_collect_slices_stmt(ScEmitter *em, const ScStmt *s) {
+    if (s == nullptr) return;
+    switch (s->kind) {
+        case SC_STMT_BLOCK:
+            for (size_t i = 0; i < s->block.count; ++i) sc_collect_slices_stmt(em, s->block.stmts[i]);
+            break;
+        case SC_STMT_VAR:
+            sc_register_slice(em, s->var.resolved_type);
+            sc_collect_slices_expr(em, s->var.init);
+            break;
+        case SC_STMT_EXPR: sc_collect_slices_expr(em, s->expr.expr); break;
+        case SC_STMT_IF:
+            sc_collect_slices_expr(em, s->if_s.cond);
+            sc_collect_slices_stmt(em, s->if_s.then_br);
+            sc_collect_slices_stmt(em, s->if_s.else_br);
+            break;
+        case SC_STMT_WHILE:
+            sc_collect_slices_expr(em, s->while_s.cond);
+            sc_collect_slices_stmt(em, s->while_s.body);
+            break;
+        case SC_STMT_FOR:
+            sc_collect_slices_stmt(em, s->for_s.init);
+            sc_collect_slices_expr(em, s->for_s.cond);
+            sc_collect_slices_expr(em, s->for_s.step);
+            sc_collect_slices_stmt(em, s->for_s.body);
+            break;
+        case SC_STMT_RETURN: sc_collect_slices_expr(em, s->ret.expr); break;
+        case SC_STMT_LABEL: sc_collect_slices_stmt(em, s->label_s.stmt); break;
+        case SC_STMT_STATIC_ASSERT:
+            break;
+        case SC_STMT_DEFER: sc_collect_slices_stmt(em, s->defer_s.body); break;
+        case SC_STMT_ARENA: sc_collect_slices_stmt(em, s->arena_s.body); break;
+        case SC_STMT_SWITCH:
+            sc_collect_slices_expr(em, s->switch_s.cond);
+            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
+                for (size_t si = 0; si < s->switch_s.cases[ci].stmt_count; ++si) {
+                    sc_collect_slices_stmt(em, s->switch_s.cases[ci].stmts[si]);
+                }
+            }
+            break;
+        default: break;
+    }
+}
+
+static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name, bool allow_restrict) {
+    if (ty == nullptr) {
+        fputs("int", em->out);
+        if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
+        return;
+    }
+    switch (ty->kind) {
+        case SC_TY_PRIM:
+            if (ty->is_const) fputs("const ", em->out);
+            fputs(sc_prim_c_name(ty->prim), em->out);
+            if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
+            break;
+        case SC_TY_STRUCT:
+            if (ty->is_const) fputs("const ", em->out);
+            fprintf(em->out, "struct %s", sc_intern_str(em->intern, ty->record->name));
+            if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
+            break;
+        case SC_TY_ENUM:
+            if (ty->is_const) fputs("const ", em->out);
+            fprintf(em->out, "enum %s", sc_intern_str(em->intern, ty->enum_info->name));
+            if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
+            break;
+        case SC_TY_PTR: {
+            sc_emit_type(em, ty->ptr.inner, nullptr, false);
+            fputs(" *", em->out);
+            /* Q4 & Q7: emit restrict on exclusive mutable borrows, NEVER on interior-mutable types */
+            bool is_excl_mut_borrow =
+                allow_restrict && !ty->ptr.is_owned && !ty->ptr.inner->is_const &&
+                !sc_type_is_interior_mutable(ty->ptr.inner);
+            if (is_excl_mut_borrow) {
+                fputs("restrict ", em->out);
+            }
+            if (ty->is_const) {
+                fputs("const ", em->out);
+            }
+            if (decl_name != nullptr && decl_name[0] != '\0') {
+                fputs(decl_name, em->out);
+            }
+            break;
+        }
+        case SC_TY_ARRAY:
+            sc_emit_type(em, ty->array.elem, nullptr, false);
+            if (decl_name != nullptr && decl_name[0] != '\0') {
+                fprintf(em->out, " %s[%llu]", decl_name, (unsigned long long)ty->array.len);
+            } else {
+                fprintf(em->out, "[%llu]", (unsigned long long)ty->array.len);
+            }
+            break;
+        case SC_TY_SLICE: {
+            char sname[128] = {};
+            sc_format_slice_name(em->intern, ty, sname, sizeof(sname));
+            fputs(sname, em->out);
+            if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
+            break;
+        }
+        default:
+            fputs("void", em->out);
+            if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
+            break;
+    }
+}
+
+static void sc_push_drop(ScEmitter *em, ScSymId name, const ScType *ty) {
+    if (!sc_type_is_owned(ty)) return;
+    if (em->drop_count >= em->drop_cap) {
+        size_t nc = em->drop_cap == 0 ? 16 : em->drop_cap * 2;
+        ScDropEntry *nd = realloc(em->drops, nc * sizeof(ScDropEntry));
+        if (nd == nullptr) abort();
+        em->drops = nd;
+        em->drop_cap = nc;
+    }
+    em->drops[em->drop_count++] = (ScDropEntry){
+        .name = name,
+        .type = ty,
+        .scope_depth = em->scope_depth,
+    };
+}
+
+static void sc_emit_single_drop(ScEmitter *em, const ScDropEntry *d) {
+    const char *nm = sc_intern_str(em->intern, d->name);
+    if (d->type->kind == SC_TY_PTR && d->type->ptr.is_owned) {
+        const ScType *inner = d->type->ptr.inner;
+        sc_indent(em);
+        if (inner->kind == SC_TY_STRUCT && inner->record->drop_ptr_fn != SC_SYM_NONE) {
+            fprintf(em->out, "if (%s != nullptr) { %s(%s); %s = nullptr; }\n",
+                    nm, sc_intern_str(em->intern, inner->record->drop_ptr_fn), nm, nm);
+        } else if (inner->kind == SC_TY_STRUCT && inner->record->drop_fn != SC_SYM_NONE) {
+            fprintf(em->out, "if (%s != nullptr) { %s(%s); SC_FREE_SIZED(%s, sizeof(*%s)); %s = nullptr; }\n",
+                    nm, sc_intern_str(em->intern, inner->record->drop_fn), nm, nm, nm, nm);
+        } else if (inner->kind == SC_TY_PRIM && inner->prim == SC_PRIM_VOID) {
+            fprintf(em->out, "if (%s != nullptr) { free(%s); %s = nullptr; }\n", nm, nm, nm);
+        } else {
+            fprintf(em->out, "if (%s != nullptr) { SC_FREE_SIZED(%s, sizeof(*%s)); %s = nullptr; }\n",
+                    nm, nm, nm, nm);
+        }
+    } else if (d->type->kind == SC_TY_SLICE && d->type->slice.is_owned) {
+        sc_indent(em);
+        fprintf(em->out, "if (%s.ptr != nullptr) { free(%s.ptr); %s.ptr = nullptr; }\n", nm, nm, nm);
+    } else if (d->type->kind == SC_TY_STRUCT && d->type->record->drop_fn != SC_SYM_NONE) {
+        sc_indent(em);
+        fprintf(em->out, "%s(&%s);\n", sc_intern_str(em->intern, d->type->record->drop_fn), nm);
+    }
+}
+
+static void sc_emit_stmt(ScEmitter *em, const ScStmt *s);
+
+static void sc_push_defer(ScEmitter *em, const ScStmt *body) {
+    if (em->defer_count >= em->defer_cap) {
+        size_t nc = em->defer_cap == 0 ? 8 : em->defer_cap * 2;
+        ScDeferEntry *nd = realloc(em->defers, nc * sizeof(ScDeferEntry));
+        if (nd == nullptr) abort();
+        em->defers = nd;
+        em->defer_cap = nc;
+    }
+    em->defers[em->defer_count++] = (ScDeferEntry){ .body = body, .scope_depth = em->scope_depth };
+}
+
+static void sc_emit_defers_from(ScEmitter *em, uint32_t min_depth) {
+    for (size_t i = em->defer_count; i > 0; --i) {
+        if (em->defers[i - 1].scope_depth < min_depth) break;
+        sc_emit_stmt(em, em->defers[i - 1].body);
+    }
+}
+
+static void sc_emit_drops_from(ScEmitter *em, uint32_t min_depth, ScSymId skip_sym) {
+    sc_emit_defers_from(em, min_depth);
+    for (size_t i = em->drop_count; i > 0; --i) {
+        const ScDropEntry *d = &em->drops[i - 1];
+        if (d->scope_depth < min_depth) break;
+        if (d->name == skip_sym) continue;
+        sc_emit_single_drop(em, d);
+    }
+}
+
+static const char *sc_binop_c(ScTokKind op) {
+    switch (op) {
+        case SC_TOK_PLUS:       return "+";
+        case SC_TOK_MINUS:      return "-";
+        case SC_TOK_STAR:       return "*";
+        case SC_TOK_SLASH:      return "/";
+        case SC_TOK_PERCENT:    return "%";
+        case SC_TOK_LSHIFT:     return "<<";
+        case SC_TOK_RSHIFT:     return ">>";
+        case SC_TOK_AMP:        return "&";
+        case SC_TOK_PIPE:       return "|";
+        case SC_TOK_CARET:      return "^";
+        case SC_TOK_EQEQ:       return "==";
+        case SC_TOK_BANG_EQ:    return "!=";
+        case SC_TOK_LT:         return "<";
+        case SC_TOK_LT_EQ:      return "<=";
+        case SC_TOK_GT:         return ">";
+        case SC_TOK_GT_EQ:      return ">=";
+        case SC_TOK_AMPAMP:     return "&&";
+        case SC_TOK_PIPEPIPE:   return "||";
+        case SC_TOK_EQ:         return "=";
+        case SC_TOK_PLUS_EQ:    return "+=";
+        case SC_TOK_MINUS_EQ:   return "-=";
+        case SC_TOK_STAR_EQ:    return "*=";
+        case SC_TOK_SLASH_EQ:   return "/=";
+        case SC_TOK_PERCENT_EQ: return "%=";
+        case SC_TOK_AMP_EQ:     return "&=";
+        case SC_TOK_PIPE_EQ:    return "|=";
+        case SC_TOK_CARET_EQ:   return "^=";
+        case SC_TOK_LSHIFT_EQ:  return "<<=";
+        case SC_TOK_RSHIFT_EQ:  return ">>=";
+        default:                return "?";
+    }
+}
+
+static void sc_emit_escaped_str(FILE *out, const char *s, size_t len) {
+    fputc('"', out);
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        switch (c) {
+            case '\n': fputs("\\n", out); break;
+            case '\r': fputs("\\r", out); break;
+            case '\t': fputs("\\t", out); break;
+            case '\\': fputs("\\\\", out); break;
+            case '"':  fputs("\\\"", out); break;
+            default:   fputc(c, out); break;
+        }
+    }
+    fputc('"', out);
+}
+
+static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty);
+
+static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
+    if (e == nullptr) return;
+    switch (e->kind) {
+        case SC_EXPR_INT:
+            fprintf(em->out, "%llu%s%s", (unsigned long long)e->int_lit.val,
+                    e->int_lit.is_unsigned ? "U" : "",
+                    e->int_lit.is_long ? "LL" : "");
+            break;
+        case SC_EXPR_FLOAT:
+            fprintf(em->out, "%.17g", e->float_val);
+            break;
+        case SC_EXPR_BOOL:
+            fputs(e->bool_val ? "true" : "false", em->out);
+            break;
+        case SC_EXPR_CHAR:
+            fprintf(em->out, "(char)%llu", (unsigned long long)e->char_val);
+            break;
+        case SC_EXPR_STR:
+            sc_emit_escaped_str(em->out, sc_intern_str(em->intern, e->str_sym),
+                                sc_intern_len(em->intern, e->str_sym));
+            break;
+        case SC_EXPR_NULLPTR:
+            fputs("nullptr", em->out);
+            break;
+        case SC_EXPR_IDENT: {
+            const char *nm = sc_intern_str(em->intern, e->ident);
+            if (is_move_pos && e->ty != nullptr && e->ty->kind == SC_TY_PTR && e->ty->ptr.is_owned) {
+                /* Zero moved-from owned pointer so scope-exit drop is a safe no-op */
+                fprintf(em->out, "_Take(%s)", nm);
+            } else {
+                fputs(nm, em->out);
+            }
+            break;
+        }
+        case SC_EXPR_TAKE:
+            fputs("_Take(", em->out);
+            sc_emit_expr(em, e->take.place, false, nullptr);
+            fputc(')', em->out);
+            break;
+        case SC_EXPR_BIT_CAST:
+            fputs("sc_bit_cast(", em->out);
+            sc_emit_type(em, e->ty, nullptr, false);
+            fputs(", ", em->out);
+            sc_emit_expr(em, e->cast.expr, false, nullptr);
+            fputc(')', em->out);
+            break;
+        case SC_EXPR_CAST:
+            fputs("((", em->out);
+            sc_emit_type(em, e->ty, nullptr, false);
+            fputs(")(", em->out);
+            sc_emit_expr(em, e->cast.expr, is_move_pos, nullptr);
+            fputs("))", em->out);
+            break;
+        case SC_EXPR_SIZEOF_TYPE:
+            fputs("sizeof(", em->out);
+            /* Reconstruct simple primitive/named sizeof from AST */
+            if (e->sizeof_type.target_type->kind == SC_AST_TY_PRIM) {
+                fputs(sc_prim_c_name(e->sizeof_type.target_type->prim), em->out);
+            } else if (e->sizeof_type.target_type->kind == SC_AST_TY_NAMED) {
+                fprintf(em->out, "struct %s",
+                        sc_intern_str(em->intern, e->sizeof_type.target_type->named.name));
+            } else {
+                fputs("void *", em->out);
+            }
+            fputc(')', em->out);
+            break;
+        case SC_EXPR_SIZEOF_EXPR:
+            fputs("sizeof(", em->out);
+            sc_emit_expr(em, e->sizeof_expr.expr, false, nullptr);
+            fputc(')', em->out);
+            break;
+        case SC_EXPR_UNARY: {
+            const char *op = "";
+            switch (e->unary.op) {
+                case SC_TOK_MINUS:      op = "-"; break;
+                case SC_TOK_PLUS:       op = "+"; break;
+                case SC_TOK_BANG:       op = "!"; break;
+                case SC_TOK_TILDE:      op = "~"; break;
+                case SC_TOK_AMP:        op = "&"; break;
+                case SC_TOK_STAR:       op = "*"; break;
+                case SC_TOK_PLUSPLUS:   op = "++"; break;
+                case SC_TOK_MINUSMINUS: op = "--"; break;
+                default: break;
+            }
+            if (e->unary.is_postfix) {
+                fputc('(', em->out);
+                sc_emit_expr(em, e->unary.operand, false, nullptr);
+                fprintf(em->out, "%s)", op);
+            } else {
+                fprintf(em->out, "(%s", op);
+                sc_emit_expr(em, e->unary.operand, false, nullptr);
+                fputc(')', em->out);
+            }
+            break;
+        }
+        case SC_EXPR_BINARY: {
+            ScTokKind op = e->binary.op;
+            if (!em->in_unsafe && (op == SC_TOK_SLASH || op == SC_TOK_PERCENT)) {
+                /* Q13: Safe division/modulo trapping on zero and INT_MIN / -1 */
+                fputs("({ auto _sc_a = (", em->out);
+                sc_emit_expr(em, e->binary.lhs, false, nullptr);
+                fputs("); auto _sc_b = (", em->out);
+                sc_emit_expr(em, e->binary.rhs, false, nullptr);
+                fputs("); if (_sc_b == 0) SC_TRAP(); _sc_a ", em->out);
+                fputs(sc_binop_c(op), em->out);
+                fputs(" _sc_b; })", em->out);
+            } else if (!em->in_unsafe && (op == SC_TOK_LSHIFT || op == SC_TOK_RSHIFT)) {
+                /* Q13: Safe shift trapping on out-of-range shift width */
+                fputs("({ auto _sc_a = (", em->out);
+                sc_emit_expr(em, e->binary.lhs, false, nullptr);
+                fputs("); auto _sc_b = (", em->out);
+                sc_emit_expr(em, e->binary.rhs, false, nullptr);
+                fputs("); if (_sc_b < 0 || (size_t)_sc_b >= sizeof(_sc_a) * 8) SC_TRAP(); _sc_a ", em->out);
+                fputs(sc_binop_c(op), em->out);
+                fputs(" _sc_b; })", em->out);
+            } else {
+                bool rhs_move = (op == SC_TOK_EQ);
+                fputc('(', em->out);
+                sc_emit_expr(em, e->binary.lhs, false, nullptr);
+                fprintf(em->out, " %s ", sc_binop_c(op));
+                sc_emit_expr(em, e->binary.rhs, rhs_move, rhs_move ? e->binary.lhs->ty : nullptr);
+                fputc(')', em->out);
+            }
+            break;
+        }
+        case SC_EXPR_CALL: {
+            sc_emit_expr(em, e->call.callee, false, nullptr);
+            fputc('(', em->out);
+            const ScType *cty = e->call.callee->ty;
+            for (size_t i = 0; i < e->call.arg_count; ++i) {
+                if (i > 0) fputs(", ", em->out);
+                const ScType *pty = (cty != nullptr && cty->kind == SC_TY_FUNC && i < cty->func.param_count)
+                                        ? cty->func.params[i]
+                                        : nullptr;
+                sc_emit_expr(em, e->call.args[i], true, pty);
+            }
+            fputc(')', em->out);
+            break;
+        }
+        case SC_EXPR_MEMBER:
+            sc_emit_expr(em, e->member.base, false, nullptr);
+            fputs(e->member.is_arrow ? "->" : ".", em->out);
+            fputs(sc_intern_str(em->intern, e->member.field), em->out);
+            break;
+        case SC_EXPR_INDEX: {
+            const ScType *bty = e->index.base->ty;
+            if (e->index.bounds_elided && bty != nullptr && bty->kind == SC_TY_ARRAY) {
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                fputc('[', em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputc(']', em->out);
+            } else if (e->index.bounds_elided && bty != nullptr && bty->kind == SC_TY_SLICE) {
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                fputs(".ptr[", em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputc(']', em->out);
+            } else if (!em->in_unsafe && bty != nullptr && bty->kind == SC_TY_ARRAY) {
+                fputs("(*({ size_t _sc_i = (size_t)(", em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fprintf(em->out, "); if (_sc_i >= %lluU) SC_TRAP(); &(",
+                        (unsigned long long)bty->array.len);
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                fputs(")[_sc_i]; }))", em->out);
+            } else if (!em->in_unsafe && bty != nullptr && bty->kind == SC_TY_SLICE) {
+                fputs("(*({ auto _sc_s = (", em->out);
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                fputs("); size_t _sc_i = (size_t)(", em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputs("); if (_sc_i >= _sc_s.len) SC_TRAP(); &_sc_s.ptr[_sc_i]; }))", em->out);
+            } else {
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                fputc('[', em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputc(']', em->out);
+            }
+            break;
+        }
+        case SC_EXPR_SUBSLICE: {
+            const ScType *sl_ty = (target_ty != nullptr && target_ty->kind == SC_TY_SLICE) ? target_ty : e->ty;
+            char sname[128] = {};
+            sc_format_slice_name(em->intern, sl_ty, sname, sizeof(sname));
+            const ScType *bty = e->subslice.base->ty;
+            fputs("({ size_t _sc_lo = (size_t)(", em->out);
+            sc_emit_expr(em, e->subslice.lo, false, nullptr);
+            fputs("); size_t _sc_hi = (size_t)(", em->out);
+            sc_emit_expr(em, e->subslice.hi, false, nullptr);
+            if (bty != nullptr && bty->kind == SC_TY_ARRAY) {
+                fprintf(em->out, "); if (_sc_lo > _sc_hi || _sc_hi > %lluU) SC_TRAP(); (%s){ .ptr = &(",
+                        (unsigned long long)bty->array.len, sname);
+                sc_emit_expr(em, e->subslice.base, false, nullptr);
+                fputs(")[_sc_lo], .len = _sc_hi - _sc_lo }; })", em->out);
+            } else {
+                fputs("); auto _sc_b = (", em->out);
+                sc_emit_expr(em, e->subslice.base, false, nullptr);
+                fprintf(em->out, "); if (_sc_lo > _sc_hi || _sc_hi > _sc_b.len) SC_TRAP(); (%s){ .ptr = _sc_b.ptr + _sc_lo, .len = _sc_hi - _sc_lo }; })",
+                        sname);
+            }
+            break;
+        }
+        case SC_EXPR_INIT_LIST: {
+            if (e->init_list.type != nullptr && e->ty != nullptr &&
+                !(e->ty->kind == SC_TY_PRIM && e->ty->prim == SC_PRIM_VOID)) {
+                fputc('(', em->out);
+                sc_emit_type(em, e->ty, nullptr, false);
+                fputc(')', em->out);
+            }
+            fputs("{ ", em->out);
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                if (i > 0) fputs(", ", em->out);
+                if (e->init_list.items[i].field_name != SC_SYM_NONE) {
+                    fprintf(em->out, ".%s = ", sc_intern_str(em->intern, e->init_list.items[i].field_name));
+                }
+                sc_emit_expr(em, e->init_list.items[i].value, true, nullptr);
+            }
+            fputs(" }", em->out);
+            break;
+        }
+        case SC_EXPR_ARENA_ALLOC: {
+            const ScType *elem = (e->ty != nullptr && e->ty->kind == SC_TY_PTR)
+                                     ? e->ty->ptr.inner
+                                     : em->sema->ty_i32;
+            fputs("((", em->out);
+            sc_emit_type(em, elem, nullptr, false);
+            fprintf(em->out, " *)sc_rt_arena_alloc(&_sc_arena_%s, sizeof(",
+                    sc_intern_str(em->intern, e->arena_alloc.arena_name));
+            sc_emit_type(em, elem, nullptr, false);
+            fputs("), alignof(", em->out);
+            sc_emit_type(em, elem, nullptr, false);
+            fputs(")))", em->out);
+            break;
+        }
+    }
+}
+
+static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
+    if (s == nullptr) return;
+    switch (s->kind) {
+        case SC_STMT_BLOCK: {
+            bool prev_unsafe = em->in_unsafe;
+            if (s->block.is_unsafe) em->in_unsafe = true;
+            sc_indent(em);
+            fputs("{\n", em->out);
+            em->indent++;
+            em->scope_depth++;
+            for (size_t i = 0; i < s->block.count; ++i) {
+                sc_emit_stmt(em, s->block.stmts[i]);
+            }
+            sc_emit_drops_from(em, em->scope_depth, SC_SYM_NONE);
+            while (em->defer_count > 0 && em->defers[em->defer_count - 1].scope_depth == em->scope_depth) {
+                em->defer_count--;
+            }
+            while (em->drop_count > 0 && em->drops[em->drop_count - 1].scope_depth == em->scope_depth) {
+                em->drop_count--;
+            }
+            em->scope_depth--;
+            em->indent--;
+            sc_indent(em);
+            fputs("}\n", em->out);
+            em->in_unsafe = prev_unsafe;
+            break;
+        }
+        case SC_STMT_VAR: {
+            sc_indent(em);
+            if (s->var.is_static) fputs("static ", em->out);
+            sc_emit_type(em, s->var.resolved_type, sc_intern_str(em->intern, s->var.name), false);
+            if (s->var.init != nullptr) {
+                fputs(" = ", em->out);
+                sc_emit_expr(em, s->var.init, true, s->var.resolved_type);
+            } else if (sc_type_is_owned(s->var.resolved_type)) {
+                fputs(" = nullptr", em->out);
+            }
+            fputs(";\n", em->out);
+            sc_push_drop(em, s->var.name, s->var.resolved_type);
+            break;
+        }
+        case SC_STMT_EXPR:
+            sc_indent(em);
+            sc_emit_expr(em, s->expr.expr, false, nullptr);
+            fputs(";\n", em->out);
+            break;
+        case SC_STMT_IF:
+            sc_indent(em);
+            fputs("if (", em->out);
+            sc_emit_expr(em, s->if_s.cond, false, nullptr);
+            fputs(")\n", em->out);
+            sc_emit_stmt(em, s->if_s.then_br);
+            if (s->if_s.else_br != nullptr) {
+                sc_indent(em);
+                fputs("else\n", em->out);
+                sc_emit_stmt(em, s->if_s.else_br);
+            }
+            break;
+        case SC_STMT_WHILE:
+            sc_indent(em);
+            fputs("while (", em->out);
+            sc_emit_expr(em, s->while_s.cond, false, nullptr);
+            fputs(")\n", em->out);
+            sc_emit_stmt(em, s->while_s.body);
+            break;
+        case SC_STMT_FOR:
+            sc_indent(em);
+            fputs("for (", em->out);
+            if (s->for_s.init != nullptr) {
+                if (s->for_s.init->kind == SC_STMT_VAR) {
+                    sc_emit_type(em, s->for_s.init->var.resolved_type,
+                                 sc_intern_str(em->intern, s->for_s.init->var.name), false);
+                    if (s->for_s.init->var.init != nullptr) {
+                        fputs(" = ", em->out);
+                        sc_emit_expr(em, s->for_s.init->var.init, true, s->for_s.init->var.resolved_type);
+                    }
+                } else if (s->for_s.init->kind == SC_STMT_EXPR) {
+                    sc_emit_expr(em, s->for_s.init->expr.expr, false, nullptr);
+                }
+            }
+            fputs("; ", em->out);
+            if (s->for_s.cond != nullptr) sc_emit_expr(em, s->for_s.cond, false, nullptr);
+            fputs("; ", em->out);
+            if (s->for_s.step != nullptr) sc_emit_expr(em, s->for_s.step, false, nullptr);
+            fputs(")\n", em->out);
+            sc_emit_stmt(em, s->for_s.body);
+            break;
+        case SC_STMT_RETURN: {
+            if (s->ret.expr != nullptr) {
+                ScSymId skip = (s->ret.expr->kind == SC_EXPR_IDENT) ? s->ret.expr->ident : SC_SYM_NONE;
+                if (em->drop_count > 0 || em->defer_count > 0) {
+                    sc_indent(em);
+                    fputs("{ auto _sc_ret = ", em->out);
+                    sc_emit_expr(em, s->ret.expr, true, nullptr);
+                    fputs(";\n", em->out);
+                    em->indent++;
+                    sc_emit_drops_from(em, 1, skip);
+                    sc_indent(em);
+                    fputs("return _sc_ret;\n", em->out);
+                    em->indent--;
+                    sc_indent(em);
+                    fputs("}\n", em->out);
+                } else {
+                    sc_indent(em);
+                    fputs("return ", em->out);
+                    sc_emit_expr(em, s->ret.expr, true, nullptr);
+                    fputs(";\n", em->out);
+                }
+            } else {
+                sc_emit_drops_from(em, 1, SC_SYM_NONE);
+                sc_indent(em);
+                fputs("return;\n", em->out);
+            }
+            break;
+        }
+        case SC_STMT_BREAK:
+            sc_indent(em);
+            fputs("break;\n", em->out);
+            break;
+        case SC_STMT_CONTINUE:
+            sc_indent(em);
+            fputs("continue;\n", em->out);
+            break;
+        case SC_STMT_GOTO:
+            sc_indent(em);
+            fprintf(em->out, "goto %s;\n", sc_intern_str(em->intern, s->goto_s.label));
+            break;
+        case SC_STMT_LABEL:
+            fprintf(em->out, "%s:\n", sc_intern_str(em->intern, s->label_s.label));
+            sc_emit_stmt(em, s->label_s.stmt);
+            break;
+        case SC_STMT_STATIC_ASSERT:
+            break;
+        case SC_STMT_DEFER:
+            sc_push_defer(em, s->defer_s.body);
+            break;
+        case SC_STMT_ARENA: {
+            const char *aname = sc_intern_str(em->intern, s->arena_s.name);
+            sc_indent(em);
+            fputs("{\n", em->out);
+            em->indent++;
+            sc_indent(em);
+            fprintf(em->out, "ScRtArena _sc_arena_%s = sc_rt_arena_new(4096);\n", aname);
+            sc_emit_stmt(em, s->arena_s.body);
+            sc_indent(em);
+            fprintf(em->out, "sc_rt_arena_free(&_sc_arena_%s);\n", aname);
+            em->indent--;
+            sc_indent(em);
+            fputs("}\n", em->out);
+            break;
+        }
+        case SC_STMT_SWITCH: {
+            sc_indent(em);
+            fputs("switch (", em->out);
+            sc_emit_expr(em, s->switch_s.cond, false, nullptr);
+            fputs(") {\n", em->out);
+            em->indent++;
+            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
+                const ScSwitchCase *c = &s->switch_s.cases[ci];
+                sc_indent(em);
+                if (c->is_default) {
+                    fputs("default:\n", em->out);
+                } else if (c->has_sym) {
+                    fprintf(em->out, "case %s:\n", sc_intern_str(em->intern, c->case_sym));
+                } else {
+                    fprintf(em->out, "case %lld:\n", (long long)c->value);
+                }
+                em->indent++;
+                for (size_t si = 0; si < c->stmt_count; ++si) {
+                    sc_emit_stmt(em, c->stmts[si]);
+                }
+                em->indent--;
+            }
+            em->indent--;
+            sc_indent(em);
+            fputs("}\n", em->out);
+            break;
+        }
+    }
+}
+
+bool sc_emit_c23(const ScInterner *intern,
+                 const ScSemaContext *sema,
+                 const ScTranslationUnit *tu,
+                 const ScEmitOptions *opts,
+                 FILE *out) {
+    ScEmitter em = {
+        .intern = intern,
+        .sema = sema,
+        .opts = opts,
+        .out = out,
+    };
+
+    /* Collect all slice types across the TU so we can emit their C structs first */
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind == SC_DECL_FUNC) {
+            sc_register_slice(&em, d->func.resolved_ret_type);
+            for (size_t p = 0; p < d->func.param_count; ++p) {
+                sc_register_slice(&em, d->func.params[p].resolved_type);
+            }
+            sc_collect_slices_stmt(&em, d->func.body);
+        }
+    }
+
+    fputs("/* Generated by safec23 (Backend A: Optimizing C23 Emitter) */\n"
+          "#include \"safec23.h\"\n"
+          "#include \"arena.h\"\n"
+          "#include <stdbool.h>\n"
+          "#include <stddef.h>\n"
+          "#include <stdint.h>\n"
+          "#include <stdio.h>\n"
+          "#include <stdlib.h>\n\n",
+          out);
+
+    /* Emit enum definitions first */
+    for (size_t i = 0; i < sema->enum_count; ++i) {
+        const ScEnumInfo *ei = sema->enums[i];
+        fprintf(out, "enum %s : %s {\n",
+                sc_intern_str(intern, ei->name),
+                sc_prim_c_name(ei->underlying));
+        for (size_t v = 0; v < ei->variant_count; ++v) {
+            fprintf(out, "    %s = %lld,\n",
+                    sc_intern_str(intern, ei->variants[v].name),
+                    (long long)ei->variants[v].value);
+        }
+        fputs("};\n\n", out);
+    }
+
+    /* Emit struct definitions (including C-ABI transparent tagged unions) */
+    for (size_t i = 0; i < sema->struct_count; ++i) {
+        const ScStructInfo *si = sema->structs[i];
+        fprintf(out, "struct %s {\n", sc_intern_str(intern, si->name));
+        bool in_union = false;
+        for (size_t f = 0; f < si->field_count; ++f) {
+            if (si->fields[f].is_union_variant && !in_union) {
+                fputs("    union {\n", out);
+                in_union = true;
+            } else if (!si->fields[f].is_union_variant && in_union) {
+                fputs("    };\n", out);
+                in_union = false;
+            }
+            fputs(in_union ? "        " : "    ", out);
+            sc_emit_type(&em, si->fields[f].type, sc_intern_str(intern, si->fields[f].name), false);
+            fputs(";\n", out);
+        }
+        if (in_union) {
+            fputs("    };\n", out);
+        }
+        fputs("};\n\n", out);
+    }
+
+    /* Emit generated slice struct definitions */
+    for (size_t i = 0; i < em.slice_count; ++i) {
+        const ScSliceTypeReg *sr = &em.slices[i];
+        fprintf(out, "typedef struct %s { ", sr->name);
+        if (sr->is_const_elem && !sr->elem->is_const) {
+            fputs("const ", out);
+        }
+        sc_emit_type(&em, sr->elem, nullptr, false);
+        fprintf(out, " *ptr; size_t len; } %s;\n", sr->name);
+    }
+    if (em.slice_count > 0) {
+        fputc('\n', out);
+    }
+
+    /* Emit globals and functions */
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind == SC_DECL_GLOBAL) {
+            if (d->global.is_static) fputs("static ", out);
+            if (d->global.is_thread_local) fputs("thread_local ", out);
+            sc_emit_type(&em, d->global.resolved_type, sc_intern_str(intern, d->name), false);
+            if (d->global.init != nullptr) {
+                fputs(" = ", out);
+                sc_emit_expr(&em, d->global.init, false, d->global.resolved_type);
+            }
+            fputs(";\n\n", out);
+        } else if (d->kind == SC_DECL_FUNC) {
+            if (d->func.is_static) fputs("static ", out);
+            if (d->func.is_extern) fputs("extern ", out);
+            sc_emit_type(&em, d->func.resolved_ret_type, sc_intern_str(intern, d->name), false);
+            fputc('(', out);
+            if (d->func.param_count == 0 && !d->func.is_variadic) {
+                fputs("void", out);
+            } else {
+                for (size_t p = 0; p < d->func.param_count; ++p) {
+                    if (p > 0) fputs(", ", out);
+                    const char *pname = d->func.params[p].name != SC_SYM_NONE
+                                            ? sc_intern_str(intern, d->func.params[p].name)
+                                            : "";
+                    sc_emit_type(&em, d->func.params[p].resolved_type, pname, true);
+                }
+                if (d->func.is_variadic) {
+                    if (d->func.param_count > 0) fputs(", ", out);
+                    fputs("...", out);
+                }
+            }
+            fputc(')', out);
+            if (d->func.body == nullptr) {
+                fputs(";\n\n", out);
+            } else {
+                fputc('\n', out);
+                em.drop_count = 0;
+                em.defer_count = 0;
+                em.scope_depth = 1;
+                for (size_t p = 0; p < d->func.param_count; ++p) {
+                    if (d->func.params[p].name != SC_SYM_NONE) {
+                        sc_push_drop(&em, d->func.params[p].name, d->func.params[p].resolved_type);
+                    }
+                }
+                sc_emit_stmt(&em, d->func.body);
+                fputc('\n', out);
+            }
+        }
+    }
+
+    free(em.drops);
+    free(em.defers);
+    free(em.slices);
+    return true;
+}

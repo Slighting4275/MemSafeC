@@ -1,0 +1,321 @@
+#include "backend/enc.h"
+#include "backend/lir.h"
+#include "check/check.h"
+#include "codegen/emit_c23.h"
+#include "common/arena.h"
+#include "common/diag.h"
+#include "common/intern.h"
+#include "common/span.h"
+#include "common/target.h"
+#include "front/lex.h"
+#include "front/parse.h"
+#include "front/pp.h"
+#include "mir/lower.h"
+#include "sema/typeck.h"
+#include "tools/bindgen.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static constexpr char SC_VERSION[] = "0.4.0-m4";
+
+typedef enum ScCommand : uint8_t {
+    SC_CMD_NONE = 0,
+    SC_CMD_CHECK,
+    SC_CMD_BUILD,
+    SC_CMD_EMIT_C,
+    SC_CMD_EMIT_LL,
+    SC_CMD_BINDGEN,
+    SC_CMD_VERIFY_FILC,
+} ScCommand;
+
+static void sc_print_usage(FILE *out) {
+    fprintf(out,
+            "safec23 %s — Memory-Safe C23 Compiler (built with Fil-C)\n"
+            "\n"
+            "Usage:\n"
+            "  safec23 <command> [options] <input-file>\n"
+            "\n"
+            "Commands:\n"
+            "  check        Type-check, move-check, Polonius borrow-check, and flow-check\n"
+            "  build        Compile Safe C23 to a native executable\n"
+            "  emit-c       Emit lowered optimizing C23 source\n"
+            "  emit-ll      Emit direct LLVM IR (.ll) [M4]\n"
+            "  bindgen      Generate draft FFI contracts from a C23 header [M3]\n"
+            "  verify-filc  Emit C23 and compile/verify through filcc\n"
+            "\n"
+            "Options:\n"
+            "  -o <path>            Output file path\n"
+            "  -I <dir>             Add header include directory\n"
+            "  --target=<triple>    Target ABI (%s)\n"
+            "  --backend=<mode>     Backend: cc (default), filcc, or native (from-scratch cross-compiler)\n"
+            "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
+            "  --trap-overflow      Trap on signed integer overflow\n"
+            "  --Werror             Treat warnings as errors\n"
+            "  -h, --help           Show this help message\n"
+            "  -V, --version        Print compiler version\n",
+            SC_VERSION, sc_target_list_help());
+}
+
+static ScCommand sc_parse_command(const char *arg) {
+    if (strcmp(arg, "check") == 0)       return SC_CMD_CHECK;
+    if (strcmp(arg, "build") == 0)       return SC_CMD_BUILD;
+    if (strcmp(arg, "emit-c") == 0)      return SC_CMD_EMIT_C;
+    if (strcmp(arg, "emit-ll") == 0)     return SC_CMD_EMIT_LL;
+    if (strcmp(arg, "bindgen") == 0)     return SC_CMD_BINDGEN;
+    if (strcmp(arg, "verify-filc") == 0) return SC_CMD_VERIFY_FILC;
+    return SC_CMD_NONE;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        sc_print_usage(stderr);
+        return 2;
+    }
+
+    if (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
+        sc_print_usage(stdout);
+        return 0;
+    }
+    if (strcmp(argv[1], "-V") == 0 || strcmp(argv[1], "--version") == 0) {
+        printf("safec23 %s (C%ld", SC_VERSION, (long)__STDC_VERSION__);
+#ifdef __FILC__
+        fputs(", host=filcc", stdout);
+#endif
+        fputs(")\n", stdout);
+        return 0;
+    }
+
+    ScCommand cmd = sc_parse_command(argv[1]);
+    if (cmd == SC_CMD_NONE) {
+        fprintf(stderr, "error[SC0001]: unknown command '%s'\n", argv[1]);
+        sc_print_usage(stderr);
+        return 2;
+    }
+
+    const char *input_path = nullptr;
+    const char *output_path = nullptr;
+    const char *backend = "cc";
+    ScTargetInfo target = sc_target_default();
+    const char *inc_dirs[32] = {};
+    size_t inc_count = 0;
+    bool trap_overflow = false;
+    bool werror = false;
+
+    for (int i = 2; i < argc; ++i) {
+        const char *arg = argv[i];
+        if (strcmp(arg, "-o") == 0 && i + 1 < argc) {
+            output_path = argv[++i];
+        } else if (strcmp(arg, "-I") == 0 && i + 1 < argc && inc_count < 32) {
+            inc_dirs[inc_count++] = argv[++i];
+        } else if (strncmp(arg, "--target=", 9) == 0) {
+            if (!sc_target_parse(arg + 9, &target)) {
+                fprintf(stderr, "error[SC0007]: unsupported target triple '%s' (supported: %s)\n",
+                        arg + 9, sc_target_list_help());
+                return 2;
+            }
+        } else if (strncmp(arg, "--backend=", 10) == 0) {
+            backend = arg + 10;
+        } else if (strcmp(arg, "--static-syscall") == 0) {
+            /* Default for native Linux ELF64 */
+        } else if (strcmp(arg, "--trap-overflow") == 0) {
+            trap_overflow = true;
+        } else if (strcmp(arg, "--Werror") == 0) {
+            werror = true;
+        } else if (arg[0] == '-') {
+            fprintf(stderr, "error[SC0002]: unknown option '%s'\n", arg);
+            return 2;
+        } else if (input_path == nullptr) {
+            input_path = arg;
+        } else {
+            fprintf(stderr, "error[SC0003]: unexpected extra input '%s'\n", arg);
+            return 2;
+        }
+    }
+
+    if (input_path == nullptr) {
+        fprintf(stderr, "error[SC0004]: missing input file for '%s'\n", argv[1]);
+        return 2;
+    }
+
+    if (cmd == SC_CMD_EMIT_LL) {
+        fprintf(stderr, "error[SC0010]: '%s' has been superseded by native M4 backend\n", argv[1]);
+        return 1;
+    }
+
+    if (cmd == SC_CMD_BINDGEN) {
+        FILE *out = stdout;
+        if (output_path != nullptr) {
+            out = fopen(output_path, "wb");
+            if (out == nullptr) {
+                fprintf(stderr, "error[SC0006]: failed to open output file '%s'\n", output_path);
+                return 1;
+            }
+        }
+        bool ok = sc_run_bindgen(input_path, out);
+        if (output_path != nullptr) fclose(out);
+        return ok ? 0 : 1;
+    }
+
+    ScArena arena = {};
+    sc_arena_init(&arena, 64 * 1024);
+    ScInterner intern = {};
+    sc_intern_init(&intern, &arena, 256);
+    ScSourceManager srcmgr = {};
+    sc_srcmgr_init(&srcmgr);
+    ScDiagEngine diag = {};
+    sc_diag_init(&diag, &srcmgr, stderr);
+    diag.warnings_as_errors = werror;
+
+    int rc = 1;
+    ScTokenVec tokens = {};
+    sc_tokvec_init(&tokens);
+    ScSemaContext sema = {};
+    ScMirProgram mir = {};
+
+    ScFileId fid = sc_srcmgr_load_file(&srcmgr, input_path);
+    if (fid == SC_FILE_NONE) {
+        sc_diag_error(&diag, "SC0005", sc_span_make(SC_FILE_NONE, 0, 0),
+                      "failed to open input source file");
+        goto cleanup;
+    }
+
+    ScPpOptions pp_opts = { .include_dirs = inc_dirs, .include_dir_count = inc_count };
+    if (!sc_preprocess_file(&arena, &srcmgr, &intern, &diag, fid, &pp_opts, &tokens)) {
+        goto cleanup;
+    }
+
+    ScTranslationUnit tu = {};
+    if (!sc_parse(&arena, &intern, &diag, &tokens, &tu)) {
+        goto cleanup;
+    }
+
+    if (!sc_typecheck(&arena, &intern, &diag, &target, &tu, &sema)) {
+        goto cleanup;
+    }
+
+    bool ok_vrp = sc_run_vrp(&diag, &tu);
+    bool ok_thr = sc_check_threads(&diag, &sema, &tu);
+    if (!ok_vrp || !ok_thr) {
+        goto cleanup;
+    }
+
+    if (!sc_lower_to_mir(&arena, &intern, &diag, &sema, &tu, &mir)) {
+        goto cleanup;
+    }
+
+    bool ok_mv = sc_check_moves(&diag, &mir);
+    bool ok_br = sc_check_borrows(&arena, &diag, &mir);
+    bool ok_fl = sc_check_flow(&diag, &mir);
+    if (!ok_mv || !ok_br || !ok_fl) {
+        goto cleanup;
+    }
+
+    if (cmd == SC_CMD_CHECK) {
+        rc = 0;
+        goto cleanup;
+    }
+
+    ScEmitOptions emit_opts = { .trap_overflow = trap_overflow };
+    if (cmd == SC_CMD_EMIT_C) {
+        FILE *out = stdout;
+        if (output_path != nullptr) {
+            out = fopen(output_path, "wb");
+            if (out == nullptr) {
+                sc_diag_error(&diag, "SC0006", sc_span_make(SC_FILE_NONE, 0, 0),
+                              "failed to open output C file");
+                goto cleanup;
+            }
+        }
+        (void)sc_emit_c23(&intern, &sema, &tu, &emit_opts, out);
+        if (output_path != nullptr) {
+            fclose(out);
+        }
+        rc = 0;
+        goto cleanup;
+    }
+
+    if (cmd == SC_CMD_BUILD && strcmp(backend, "native") == 0) {
+        const char *out_bin = output_path != nullptr ? output_path : "build/a.out";
+        ScLirProgram lir = {};
+        ScCodeObj obj = {};
+        sc_codeobj_init(&obj);
+
+        if (!sc_lir_lower(&arena, &intern, &diag, &target, &sema, &tu, &lir)) {
+            goto native_fail;
+        }
+        sc_lir_optimize(&lir);
+        sc_lir_regalloc(&arena, &target, &lir);
+
+        bool enc_ok = (target.arch == SC_ARCH_AARCH64)
+                          ? sc_encode_aarch64(&intern, &target, &lir, &obj)
+                          : sc_encode_x86_64(&intern, &target, &lir, &obj);
+        if (!enc_ok) {
+            sc_diag_error(&diag, "SC0802", sc_span_make(SC_FILE_NONE, 0, 0),
+                          "native machine-code encoder failed");
+            goto native_fail;
+        }
+
+        bool link_ok = false;
+        if (target.obj_fmt == SC_OBJ_ELF64) {
+            link_ok = sc_link_elf64(&target, &obj, out_bin);
+        } else if (target.obj_fmt == SC_OBJ_PE32PLUS) {
+            link_ok = sc_link_pe32plus(&target, &obj, out_bin);
+        } else if (target.obj_fmt == SC_OBJ_MACHO64) {
+            link_ok = sc_link_macho64(&target, &obj, out_bin);
+        }
+        if (!link_ok) {
+            sc_diag_error(&diag, "SC0803", sc_span_make(SC_FILE_NONE, 0, 0),
+                          "native cross-linker failed to write executable");
+            goto native_fail;
+        }
+        rc = 0;
+
+    native_fail:
+        sc_codeobj_destroy(&obj);
+        sc_lir_destroy(&lir);
+        goto cleanup;
+    }
+
+    if (cmd == SC_CMD_BUILD || cmd == SC_CMD_VERIFY_FILC) {
+        const char *cc = (cmd == SC_CMD_VERIFY_FILC || strcmp(backend, "filcc") == 0)
+                             ? "/opt/fil/bin/filcc"
+                             : backend;
+        const char *out_bin = output_path != nullptr ? output_path : "build/a.out";
+        char c_path[512] = {};
+        snprintf(c_path, sizeof(c_path), "%s.c", out_bin);
+
+        FILE *cfp = fopen(c_path, "wb");
+        if (cfp == nullptr) {
+            sc_diag_error(&diag, "SC0006", sc_span_make(SC_FILE_NONE, 0, 0),
+                          "failed to write intermediate C23 file");
+            goto cleanup;
+        }
+        (void)sc_emit_c23(&intern, &sema, &tu, &emit_opts, cfp);
+        fclose(cfp);
+
+        char cmd_buf[1024] = {};
+        const char *ovf_flag = trap_overflow ? "-ftrapv" : "-fwrapv";
+        snprintf(cmd_buf, sizeof(cmd_buf),
+                 "%s -std=c23 -O2 %s -Iinclude -Istdlib -o %s %s",
+                 cc, ovf_flag, out_bin, c_path);
+        int sys_rc = system(cmd_buf);
+        if (sys_rc != 0) {
+            sc_diag_error(&diag, "SC0801", sc_span_make(SC_FILE_NONE, 0, 0),
+                          "backend C23 compiler failed");
+            goto cleanup;
+        }
+        rc = 0;
+    }
+
+cleanup:
+    sc_mir_program_destroy(&mir);
+    free(sema.structs);
+    free(sema.enums);
+    sc_tokvec_destroy(&tokens);
+    sc_srcmgr_destroy(&srcmgr);
+    sc_intern_destroy(&intern);
+    sc_arena_destroy(&arena);
+    return rc;
+}

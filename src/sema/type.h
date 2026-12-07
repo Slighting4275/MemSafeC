@@ -1,0 +1,180 @@
+#ifndef SC_SEMA_TYPE_H
+#define SC_SEMA_TYPE_H
+
+#include "common/intern.h"
+#include "front/ast.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum ScTypeKind : uint8_t {
+    SC_TY_ERROR = 0,
+    SC_TY_PRIM,
+    SC_TY_STRUCT,
+    SC_TY_ENUM,
+    SC_TY_PTR,
+    SC_TY_ARRAY,
+    SC_TY_SLICE,
+    SC_TY_NULLPTR,
+    SC_TY_FUNC,
+} ScTypeKind;
+
+typedef struct ScEnumInfo {
+    ScSymId name;
+    ScPrimKind underlying;
+    ScEnumVariant *variants;
+    size_t variant_count;
+} ScEnumInfo;
+
+typedef struct ScStructField {
+    ScSymId name;
+    ScType *type;
+    uint32_t index;
+    uint64_t byte_offset;
+    bool is_union_variant;
+    ScSymId when_variant;
+    int64_t when_val;
+    bool is_count_locked; /* Q10: symmetric lock on counted_by/sized_by ptr & len */
+} ScStructField;
+
+typedef struct ScStructInfo {
+    ScSymId name;
+    ScStructField *fields;
+    size_t field_count;
+    uint64_t byte_size;
+    uint32_t byte_align;
+    uint32_t explicit_align;
+    bool is_packed;
+    bool has_padding;
+    bool layout_computed;
+    bool is_union;
+    bool is_tagged_union;
+    ScSymId tagged_by;
+    uint32_t tag_field_idx;
+    bool has_owned_fields;
+    bool is_interior_mutable;
+    ScSymId drop_fn;
+    ScSymId drop_ptr_fn;
+} ScStructInfo;
+
+struct ScType {
+    ScTypeKind kind;
+    bool is_const;
+
+    union {
+        ScPrimKind prim;
+        ScStructInfo *record;
+        ScEnumInfo *enum_info;
+        struct {
+            ScType *inner;
+            bool is_owned;
+            bool is_nullable;
+            bool is_noescape;
+            bool is_static_lt;
+            ScSymId lifetime;
+        } ptr;
+        struct {
+            ScType *elem;
+            uint64_t len;
+        } array;
+        struct {
+            ScType *elem;
+            bool is_const_elem;
+            bool is_owned;
+        } slice;
+        struct {
+            ScType *ret;
+            ScType **params;
+            size_t param_count;
+            bool is_unsafe;
+            bool is_variadic;
+        } func;
+    };
+};
+
+static inline bool sc_type_is_integer(const ScType *t) {
+    if (t == nullptr || t->kind != SC_TY_PRIM) return false;
+    switch (t->prim) {
+        case SC_PRIM_CHAR:
+        case SC_PRIM_I8:    case SC_PRIM_U8:
+        case SC_PRIM_I16:   case SC_PRIM_U16:
+        case SC_PRIM_I32:   case SC_PRIM_U32:
+        case SC_PRIM_LONG:  case SC_PRIM_ULONG:
+        case SC_PRIM_LLONG: case SC_PRIM_ULLONG:
+        case SC_PRIM_I64:   case SC_PRIM_U64:
+        case SC_PRIM_ISIZE: case SC_PRIM_USIZE:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static inline bool sc_type_is_unsigned_int(const ScType *t) {
+    if (t == nullptr || t->kind != SC_TY_PRIM) return false;
+    switch (t->prim) {
+        case SC_PRIM_U8:
+        case SC_PRIM_U16:
+        case SC_PRIM_U32:
+        case SC_PRIM_ULONG:
+        case SC_PRIM_ULLONG:
+        case SC_PRIM_U64:
+        case SC_PRIM_USIZE:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static inline bool sc_type_is_numeric(const ScType *t) {
+    if (t == nullptr || t->kind != SC_TY_PRIM) return false;
+    return sc_type_is_integer(t) || t->prim == SC_PRIM_F32 || t->prim == SC_PRIM_F64;
+}
+
+static inline bool sc_type_is_owned(const ScType *t) {
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_PTR) return t->ptr.is_owned;
+    if (t->kind == SC_TY_SLICE) return t->slice.is_owned;
+    if (t->kind == SC_TY_STRUCT) {
+        return t->record->has_owned_fields ||
+               t->record->drop_fn != SC_SYM_NONE ||
+               t->record->drop_ptr_fn != SC_SYM_NONE;
+    }
+    return false;
+}
+
+static inline bool sc_type_is_copy(const ScType *t) {
+    return !sc_type_is_owned(t);
+}
+
+static inline bool sc_type_is_mut_borrow(const ScType *t) {
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_PTR) {
+        return !t->ptr.is_owned && !t->ptr.inner->is_const;
+    }
+    if (t->kind == SC_TY_SLICE) {
+        return !t->slice.is_owned && !t->slice.is_const_elem;
+    }
+    return false;
+}
+
+static inline bool sc_type_is_shared_borrow(const ScType *t) {
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_PTR) {
+        return !t->ptr.is_owned && t->ptr.inner->is_const;
+    }
+    if (t->kind == SC_TY_SLICE) {
+        return !t->slice.is_owned && t->slice.is_const_elem;
+    }
+    return false;
+}
+
+static inline bool sc_type_is_interior_mutable(const ScType *t) {
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_STRUCT) return t->record->is_interior_mutable;
+    if (t->kind == SC_TY_PTR) return sc_type_is_interior_mutable(t->ptr.inner);
+    if (t->kind == SC_TY_SLICE) return sc_type_is_interior_mutable(t->slice.elem);
+    if (t->kind == SC_TY_ARRAY) return sc_type_is_interior_mutable(t->array.elem);
+    return false;
+}
+
+#endif /* SC_SEMA_TYPE_H */

@@ -1,0 +1,645 @@
+#include "front/lex.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void sc_tokvec_init(ScTokenVec *v) {
+    v->data = nullptr;
+    v->len = 0;
+    v->cap = 0;
+}
+
+void sc_tokvec_destroy(ScTokenVec *v) {
+    free(v->data);
+    v->data = nullptr;
+    v->len = 0;
+    v->cap = 0;
+}
+
+void sc_tokvec_push(ScTokenVec *v, ScToken tok) {
+    if (v->len >= v->cap) {
+        size_t new_cap = v->cap == 0 ? 128 : v->cap * 2;
+        ScToken *nd = realloc(v->data, new_cap * sizeof(ScToken));
+        if (nd == nullptr) {
+            fputs("safec23: fatal: out of memory in token vector\n", stderr);
+            abort();
+        }
+        v->data = nd;
+        v->cap = new_cap;
+    }
+    v->data[v->len++] = tok;
+}
+
+const char *sc_tok_kind_name(ScTokKind kind) {
+    switch (kind) {
+        case SC_TOK_EOF: return "end of file";
+        case SC_TOK_ERROR: return "error";
+        case SC_TOK_IDENT: return "identifier";
+        case SC_TOK_LIFETIME: return "lifetime";
+        case SC_TOK_INT_LIT: return "integer literal";
+        case SC_TOK_FLOAT_LIT: return "float literal";
+        case SC_TOK_CHAR_LIT: return "char literal";
+        case SC_TOK_STR_LIT: return "string literal";
+        case SC_TOK_KW_AUTO: return "auto";
+        case SC_TOK_KW_BOOL: return "bool";
+        case SC_TOK_KW_BREAK: return "break";
+        case SC_TOK_KW_CASE: return "case";
+        case SC_TOK_KW_CHAR: return "char";
+        case SC_TOK_KW_CONST: return "const";
+        case SC_TOK_KW_CONSTEXPR: return "constexpr";
+        case SC_TOK_KW_CONTINUE: return "continue";
+        case SC_TOK_KW_DEFAULT: return "default";
+        case SC_TOK_KW_DO: return "do";
+        case SC_TOK_KW_DOUBLE: return "double";
+        case SC_TOK_KW_ELSE: return "else";
+        case SC_TOK_KW_ENUM: return "enum";
+        case SC_TOK_KW_EXTERN: return "extern";
+        case SC_TOK_KW_FALSE: return "false";
+        case SC_TOK_KW_FLOAT: return "float";
+        case SC_TOK_KW_FOR: return "for";
+        case SC_TOK_KW_GOTO: return "goto";
+        case SC_TOK_KW_IF: return "if";
+        case SC_TOK_KW_INLINE: return "inline";
+        case SC_TOK_KW_INT: return "int";
+        case SC_TOK_KW_LONG: return "long";
+        case SC_TOK_KW_NULLPTR: return "nullptr";
+        case SC_TOK_KW_RESTRICT: return "restrict";
+        case SC_TOK_KW_RETURN: return "return";
+        case SC_TOK_KW_SHORT: return "short";
+        case SC_TOK_KW_SIGNED: return "signed";
+        case SC_TOK_KW_SIZEOF: return "sizeof";
+        case SC_TOK_KW_STATIC: return "static";
+        case SC_TOK_KW_STATIC_ASSERT: return "static_assert";
+        case SC_TOK_KW_STRUCT: return "struct";
+        case SC_TOK_KW_SWITCH: return "switch";
+        case SC_TOK_KW_TRUE: return "true";
+        case SC_TOK_KW_TYPEDEF: return "typedef";
+        case SC_TOK_KW_TYPEOF: return "typeof";
+        case SC_TOK_KW_UNION: return "union";
+        case SC_TOK_KW_UNSIGNED: return "unsigned";
+        case SC_TOK_KW_VOID: return "void";
+        case SC_TOK_KW_VOLATILE: return "volatile";
+        case SC_TOK_KW_WHILE: return "while";
+        case SC_TOK_KW_ATOMIC: return "_Atomic";
+        case SC_TOK_KW_THREAD_LOCAL: return "thread_local";
+        case SC_TOK_KW_OWNED: return "_Owned";
+        case SC_TOK_KW_NULLABLE: return "_Nullable";
+        case SC_TOK_KW_NOESCAPE: return "_Noescape";
+        case SC_TOK_KW_SC_STATIC: return "_Static";
+        case SC_TOK_KW_SLICE: return "_Slice";
+        case SC_TOK_KW_TAKE: return "_Take";
+        case SC_TOK_KW_UNSAFE: return "__unsafe";
+        case SC_TOK_KW_DEFER: return "defer";
+        case SC_TOK_KW_ARENA: return "arena";
+        case SC_TOK_KW_BIT_CAST: return "sc_bit_cast";
+        case SC_TOK_LPAREN: return "(";
+        case SC_TOK_RPAREN: return ")";
+        case SC_TOK_LBRACE: return "{";
+        case SC_TOK_RBRACE: return "}";
+        case SC_TOK_LBRACKET: return "[";
+        case SC_TOK_RBRACKET: return "]";
+        case SC_TOK_LBRACKET2: return "[[";
+        case SC_TOK_RBRACKET2: return "]]";
+        case SC_TOK_SEMI: return ";";
+        case SC_TOK_COMMA: return ",";
+        case SC_TOK_DOT: return ".";
+        case SC_TOK_DOTDOT: return "..";
+        case SC_TOK_ELLIPSIS: return "...";
+        case SC_TOK_ARROW: return "->";
+        case SC_TOK_COLON: return ":";
+        case SC_TOK_COLON2: return "::";
+        case SC_TOK_QUESTION: return "?";
+        case SC_TOK_HASH: return "#";
+        case SC_TOK_HASH2: return "##";
+        case SC_TOK_PLUS: return "+";
+        case SC_TOK_PLUSPLUS: return "++";
+        case SC_TOK_PLUS_EQ: return "+=";
+        case SC_TOK_MINUS: return "-";
+        case SC_TOK_MINUSMINUS: return "--";
+        case SC_TOK_MINUS_EQ: return "-=";
+        case SC_TOK_STAR: return "*";
+        case SC_TOK_STAR_EQ: return "*=";
+        case SC_TOK_SLASH: return "/";
+        case SC_TOK_SLASH_EQ: return "/=";
+        case SC_TOK_PERCENT: return "%";
+        case SC_TOK_PERCENT_EQ: return "%=";
+        case SC_TOK_AMP: return "&";
+        case SC_TOK_AMPAMP: return "&&";
+        case SC_TOK_AMP_EQ: return "&=";
+        case SC_TOK_PIPE: return "|";
+        case SC_TOK_PIPEPIPE: return "||";
+        case SC_TOK_PIPE_EQ: return "|=";
+        case SC_TOK_CARET: return "^";
+        case SC_TOK_CARET_EQ: return "^=";
+        case SC_TOK_TILDE: return "~";
+        case SC_TOK_BANG: return "!";
+        case SC_TOK_BANG_EQ: return "!=";
+        case SC_TOK_EQ: return "=";
+        case SC_TOK_EQEQ: return "==";
+        case SC_TOK_LT: return "<";
+        case SC_TOK_LT_EQ: return "<=";
+        case SC_TOK_LSHIFT: return "<<";
+        case SC_TOK_LSHIFT_EQ: return "<<=";
+        case SC_TOK_GT: return ">";
+        case SC_TOK_GT_EQ: return ">=";
+        case SC_TOK_RSHIFT: return ">>";
+        case SC_TOK_RSHIFT_EQ: return ">>=";
+    }
+    return "<unknown>";
+}
+
+static bool sc_is_ident_start(unsigned char c) {
+    return isalpha(c) || c == '_';
+}
+
+static bool sc_is_ident_cont(unsigned char c) {
+    return isalnum(c) || c == '_';
+}
+
+typedef struct ScKwEntry {
+    const char *text;
+    ScTokKind kind;
+} ScKwEntry;
+
+static const ScKwEntry SC_KEYWORDS[] = {
+    { "auto",          SC_TOK_KW_AUTO },
+    { "bool",          SC_TOK_KW_BOOL },
+    { "_Bool",         SC_TOK_KW_BOOL },
+    { "break",         SC_TOK_KW_BREAK },
+    { "case",          SC_TOK_KW_CASE },
+    { "char",          SC_TOK_KW_CHAR },
+    { "const",         SC_TOK_KW_CONST },
+    { "constexpr",     SC_TOK_KW_CONSTEXPR },
+    { "continue",      SC_TOK_KW_CONTINUE },
+    { "default",       SC_TOK_KW_DEFAULT },
+    { "do",            SC_TOK_KW_DO },
+    { "double",        SC_TOK_KW_DOUBLE },
+    { "else",          SC_TOK_KW_ELSE },
+    { "enum",          SC_TOK_KW_ENUM },
+    { "extern",        SC_TOK_KW_EXTERN },
+    { "false",         SC_TOK_KW_FALSE },
+    { "float",         SC_TOK_KW_FLOAT },
+    { "for",           SC_TOK_KW_FOR },
+    { "goto",          SC_TOK_KW_GOTO },
+    { "if",            SC_TOK_KW_IF },
+    { "inline",        SC_TOK_KW_INLINE },
+    { "int",           SC_TOK_KW_INT },
+    { "long",          SC_TOK_KW_LONG },
+    { "nullptr",       SC_TOK_KW_NULLPTR },
+    { "restrict",      SC_TOK_KW_RESTRICT },
+    { "return",        SC_TOK_KW_RETURN },
+    { "short",         SC_TOK_KW_SHORT },
+    { "signed",        SC_TOK_KW_SIGNED },
+    { "sizeof",        SC_TOK_KW_SIZEOF },
+    { "static",        SC_TOK_KW_STATIC },
+    { "static_assert", SC_TOK_KW_STATIC_ASSERT },
+    { "struct",        SC_TOK_KW_STRUCT },
+    { "switch",        SC_TOK_KW_SWITCH },
+    { "true",          SC_TOK_KW_TRUE },
+    { "typedef",       SC_TOK_KW_TYPEDEF },
+    { "typeof",        SC_TOK_KW_TYPEOF },
+    { "union",         SC_TOK_KW_UNION },
+    { "unsigned",      SC_TOK_KW_UNSIGNED },
+    { "void",          SC_TOK_KW_VOID },
+    { "volatile",      SC_TOK_KW_VOLATILE },
+    { "while",         SC_TOK_KW_WHILE },
+    { "_Atomic",       SC_TOK_KW_ATOMIC },
+    { "thread_local",  SC_TOK_KW_THREAD_LOCAL },
+    { "_Thread_local", SC_TOK_KW_THREAD_LOCAL },
+    { "_Owned",        SC_TOK_KW_OWNED },
+    { "_Nullable",     SC_TOK_KW_NULLABLE },
+    { "_Noescape",     SC_TOK_KW_NOESCAPE },
+    { "_Static",       SC_TOK_KW_SC_STATIC },
+    { "_Slice",        SC_TOK_KW_SLICE },
+    { "_Take",         SC_TOK_KW_TAKE },
+    { "__unsafe",      SC_TOK_KW_UNSAFE },
+    { "defer",         SC_TOK_KW_DEFER },
+    { "arena",         SC_TOK_KW_ARENA },
+    { "sc_bit_cast",   SC_TOK_KW_BIT_CAST },
+};
+
+static ScTokKind sc_lookup_keyword(const char *s, size_t len) {
+    size_t n = sizeof(SC_KEYWORDS) / sizeof(SC_KEYWORDS[0]);
+    for (size_t i = 0; i < n; ++i) {
+        if (strlen(SC_KEYWORDS[i].text) == len && memcmp(SC_KEYWORDS[i].text, s, len) == 0) {
+            return SC_KEYWORDS[i].kind;
+        }
+    }
+    return SC_TOK_IDENT;
+}
+
+static uint64_t sc_parse_escape(const char *src, size_t len, size_t *pos) {
+    if (*pos >= len) {
+        return 0;
+    }
+    char c = src[(*pos)++];
+    switch (c) {
+        case 'n':  return '\n';
+        case 'r':  return '\r';
+        case 't':  return '\t';
+        case '0':  return '\0';
+        case '\\': return '\\';
+        case '\'': return '\'';
+        case '"':  return '"';
+        case 'a':  return '\a';
+        case 'b':  return '\b';
+        case 'f':  return '\f';
+        case 'v':  return '\v';
+        case 'x': {
+            uint64_t val = 0;
+            while (*pos < len && isxdigit((unsigned char)src[*pos])) {
+                char h = src[(*pos)++];
+                uint64_t d = (h >= '0' && h <= '9') ? (uint64_t)(h - '0')
+                           : (h >= 'a' && h <= 'f') ? (uint64_t)(h - 'a' + 10)
+                           : (uint64_t)(h - 'A' + 10);
+                val = (val << 4) | d;
+            }
+            return val;
+        }
+        default: return (unsigned char)c;
+    }
+}
+
+bool sc_lex_file(ScSourceManager *srcmgr,
+                 ScInterner *intern,
+                 ScDiagEngine *diag,
+                 ScFileId file_id,
+                 ScTokenVec *out_tokens) {
+    const ScSourceFile *f = sc_srcmgr_get(srcmgr, file_id);
+    if (f == nullptr) {
+        return false;
+    }
+
+    const char *src = f->content;
+    size_t len = f->len;
+    size_t i = 0;
+    bool at_bol = true;
+    bool leading_space = false;
+
+    while (i < len) {
+        char c = src[i];
+
+        /* Whitespace */
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') {
+            leading_space = true;
+            i++;
+            continue;
+        }
+        if (c == '\n') {
+            at_bol = true;
+            leading_space = true;
+            i++;
+            continue;
+        }
+        /* Line splice */
+        if (c == '\\' && i + 1 < len && src[i + 1] == '\n') {
+            i += 2;
+            continue;
+        }
+
+        /* Comments */
+        if (c == '/' && i + 1 < len && src[i + 1] == '/') {
+            i += 2;
+            while (i < len && src[i] != '\n') {
+                i++;
+            }
+            leading_space = true;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && src[i + 1] == '*') {
+            size_t start = i;
+            i += 2;
+            bool closed = false;
+            while (i + 1 < len) {
+                if (src[i] == '*' && src[i + 1] == '/') {
+                    i += 2;
+                    closed = true;
+                    break;
+                }
+                if (src[i] == '\n') {
+                    at_bol = true;
+                }
+                i++;
+            }
+            if (!closed) {
+                sc_diag_error(diag, "SC0101", sc_span_make(file_id, (uint32_t)start, 2),
+                              "unterminated block comment");
+                return false;
+            }
+            leading_space = true;
+            continue;
+        }
+
+        size_t start = i;
+        ScToken tok = {
+            .kind = SC_TOK_ERROR,
+            .span = sc_span_make(file_id, (uint32_t)start, 1),
+            .at_bol = at_bol,
+            .has_leading_space = leading_space,
+        };
+        at_bol = false;
+        leading_space = false;
+
+        /* Identifiers & keywords */
+        if (sc_is_ident_start((unsigned char)c)) {
+            i++;
+            while (i < len && sc_is_ident_cont((unsigned char)src[i])) {
+                i++;
+            }
+            size_t tok_len = i - start;
+            tok.span.len = (uint32_t)tok_len;
+            tok.kind = sc_lookup_keyword(src + start, tok_len);
+            tok.sym = sc_intern_n(intern, src + start, tok_len);
+            sc_tokvec_push(out_tokens, tok);
+            continue;
+        }
+
+        /* Numbers (decimal, hex 0x, binary 0b, octal 0, float, C23 digit separators ') */
+        if (isdigit((unsigned char)c)) {
+            uint64_t val = 0;
+            bool is_float = false;
+            int base = 10;
+
+            if (c == '0' && i + 1 < len && (src[i + 1] == 'x' || src[i + 1] == 'X')) {
+                base = 16;
+                i += 2;
+            } else if (c == '0' && i + 1 < len && (src[i + 1] == 'b' || src[i + 1] == 'B')) {
+                base = 2;
+                i += 2;
+            }
+
+            while (i < len) {
+                char d = src[i];
+                if (d == '\'') {
+                    i++;
+                    continue;
+                }
+                if (base == 16 && isxdigit((unsigned char)d)) {
+                    uint64_t dig = (d >= '0' && d <= '9') ? (uint64_t)(d - '0')
+                                 : (d >= 'a' && d <= 'f') ? (uint64_t)(d - 'a' + 10)
+                                 : (uint64_t)(d - 'A' + 10);
+                    val = val * 16 + dig;
+                    i++;
+                } else if (base == 2 && (d == '0' || d == '1')) {
+                    val = (val << 1) | (uint64_t)(d - '0');
+                    i++;
+                } else if (base == 10 && isdigit((unsigned char)d)) {
+                    val = val * 10 + (uint64_t)(d - '0');
+                    i++;
+                } else {
+                    break;
+                }
+            }
+
+            /* Check for float fractional part (avoid consuming '..' range operator!) */
+            if (base == 10 && i < len && src[i] == '.' &&
+                !(i + 1 < len && src[i + 1] == '.')) {
+                is_float = true;
+                i++;
+                while (i < len && (isdigit((unsigned char)src[i]) || src[i] == '\'')) {
+                    i++;
+                }
+            }
+            if (base == 10 && i < len && (src[i] == 'e' || src[i] == 'E')) {
+                is_float = true;
+                i++;
+                if (i < len && (src[i] == '+' || src[i] == '-')) {
+                    i++;
+                }
+                while (i < len && (isdigit((unsigned char)src[i]) || src[i] == '\'')) {
+                    i++;
+                }
+            }
+
+            if (is_float) {
+                /* Strip digit separators for strtod */
+                char fbuf[128] = {};
+                size_t fi = 0;
+                for (size_t k = start; k < i && fi + 1 < sizeof(fbuf); ++k) {
+                    if (src[k] != '\'') {
+                        fbuf[fi++] = src[k];
+                    }
+                }
+                fbuf[fi] = '\0';
+                if (i < len && (src[i] == 'f' || src[i] == 'F' || src[i] == 'l' || src[i] == 'L')) {
+                    i++;
+                }
+                tok.kind = SC_TOK_FLOAT_LIT;
+                tok.float_val = strtod(fbuf, nullptr);
+            } else {
+                /* Integer suffixes: u/U, l/L, ll/LL */
+                while (i < len && (src[i] == 'u' || src[i] == 'U' || src[i] == 'l' || src[i] == 'L')) {
+                    if (src[i] == 'u' || src[i] == 'U') {
+                        tok.int_is_unsigned = true;
+                    } else {
+                        tok.int_is_long = true;
+                    }
+                    i++;
+                }
+                tok.kind = SC_TOK_INT_LIT;
+                tok.int_val = val;
+            }
+            tok.span.len = (uint32_t)(i - start);
+            sc_tokvec_push(out_tokens, tok);
+            continue;
+        }
+
+        /* Character literal vs Lifetime tick ('a vs 'a') */
+        if (c == '\'') {
+            /* If followed by ident_start and NOT a closing tick right after 1 char,
+             * it is a lifetime token ('a, 'A, 'static) unless it's 'x' (char lit). */
+            if (i + 1 < len && sc_is_ident_start((unsigned char)src[i + 1]) &&
+                !(i + 2 < len && src[i + 2] == '\'')) {
+                i++;
+                while (i < len && sc_is_ident_cont((unsigned char)src[i])) {
+                    i++;
+                }
+                tok.kind = SC_TOK_LIFETIME;
+                tok.span.len = (uint32_t)(i - start);
+                tok.sym = sc_intern_n(intern, src + start + 1, (i - start) - 1);
+                sc_tokvec_push(out_tokens, tok);
+                continue;
+            }
+            /* Standard char literal */
+            i++;
+            uint64_t ch_val = 0;
+            if (i < len && src[i] == '\\') {
+                i++;
+                ch_val = sc_parse_escape(src, len, &i);
+            } else if (i < len && src[i] != '\'') {
+                ch_val = (unsigned char)src[i++];
+            }
+            if (i >= len || src[i] != '\'') {
+                sc_diag_error(diag, "SC0102", sc_span_make(file_id, (uint32_t)start, (uint32_t)(i - start)),
+                              "unterminated character literal");
+                return false;
+            }
+            i++;
+            tok.kind = SC_TOK_CHAR_LIT;
+            tok.int_val = ch_val;
+            tok.span.len = (uint32_t)(i - start);
+            sc_tokvec_push(out_tokens, tok);
+            continue;
+        }
+
+        /* String literal */
+        if (c == '"') {
+            i++;
+            size_t cap = 64;
+            size_t slen = 0;
+            char *buf = malloc(cap);
+            if (buf == nullptr) {
+                abort();
+            }
+            bool closed = false;
+            while (i < len) {
+                if (src[i] == '"') {
+                    i++;
+                    closed = true;
+                    break;
+                }
+                if (src[i] == '\n') {
+                    break;
+                }
+                char out_c = 0;
+                if (src[i] == '\\') {
+                    i++;
+                    out_c = (char)sc_parse_escape(src, len, &i);
+                } else {
+                    out_c = src[i++];
+                }
+                if (slen + 1 >= cap) {
+                    cap *= 2;
+                    char *nb = realloc(buf, cap);
+                    if (nb == nullptr) {
+                        free(buf);
+                        abort();
+                    }
+                    buf = nb;
+                }
+                buf[slen++] = out_c;
+            }
+            if (!closed) {
+                free(buf);
+                sc_diag_error(diag, "SC0103", sc_span_make(file_id, (uint32_t)start, (uint32_t)(i - start)),
+                              "unterminated string literal");
+                return false;
+            }
+            tok.kind = SC_TOK_STR_LIT;
+            tok.sym = sc_intern_n(intern, buf, slen);
+            tok.span.len = (uint32_t)(i - start);
+            free(buf);
+            sc_tokvec_push(out_tokens, tok);
+            continue;
+        }
+
+        /* Multi-character & single-character operators/punctuation */
+        char c2 = (i + 1 < len) ? src[i + 1] : '\0';
+        char c3 = (i + 2 < len) ? src[i + 2] : '\0';
+
+        switch (c) {
+            case '(': tok.kind = SC_TOK_LPAREN; i++; break;
+            case ')': tok.kind = SC_TOK_RPAREN; i++; break;
+            case '{': tok.kind = SC_TOK_LBRACE; i++; break;
+            case '}': tok.kind = SC_TOK_RBRACE; i++; break;
+            case '[':
+                if (c2 == '[') { tok.kind = SC_TOK_LBRACKET2; i += 2; }
+                else           { tok.kind = SC_TOK_LBRACKET;  i++; }
+                break;
+            case ']':
+                if (c2 == ']') { tok.kind = SC_TOK_RBRACKET2; i += 2; }
+                else           { tok.kind = SC_TOK_RBRACKET;  i++; }
+                break;
+            case ';': tok.kind = SC_TOK_SEMI; i++; break;
+            case ',': tok.kind = SC_TOK_COMMA; i++; break;
+            case '?': tok.kind = SC_TOK_QUESTION; i++; break;
+            case '~': tok.kind = SC_TOK_TILDE; i++; break;
+            case '.':
+                if (c2 == '.' && c3 == '.') { tok.kind = SC_TOK_ELLIPSIS; i += 3; }
+                else if (c2 == '.')         { tok.kind = SC_TOK_DOTDOT;   i += 2; }
+                else                        { tok.kind = SC_TOK_DOT;      i++; }
+                break;
+            case ':':
+                if (c2 == ':') { tok.kind = SC_TOK_COLON2; i += 2; }
+                else           { tok.kind = SC_TOK_COLON;  i++; }
+                break;
+            case '#':
+                if (c2 == '#') { tok.kind = SC_TOK_HASH2; i += 2; }
+                else           { tok.kind = SC_TOK_HASH;  i++; }
+                break;
+            case '+':
+                if (c2 == '+')      { tok.kind = SC_TOK_PLUSPLUS; i += 2; }
+                else if (c2 == '=') { tok.kind = SC_TOK_PLUS_EQ;  i += 2; }
+                else                { tok.kind = SC_TOK_PLUS;     i++; }
+                break;
+            case '-':
+                if (c2 == '>')      { tok.kind = SC_TOK_ARROW;      i += 2; }
+                else if (c2 == '-') { tok.kind = SC_TOK_MINUSMINUS; i += 2; }
+                else if (c2 == '=') { tok.kind = SC_TOK_MINUS_EQ;   i += 2; }
+                else                { tok.kind = SC_TOK_MINUS;      i++; }
+                break;
+            case '*':
+                if (c2 == '=') { tok.kind = SC_TOK_STAR_EQ; i += 2; }
+                else           { tok.kind = SC_TOK_STAR;    i++; }
+                break;
+            case '/':
+                if (c2 == '=') { tok.kind = SC_TOK_SLASH_EQ; i += 2; }
+                else           { tok.kind = SC_TOK_SLASH;    i++; }
+                break;
+            case '%':
+                if (c2 == '=') { tok.kind = SC_TOK_PERCENT_EQ; i += 2; }
+                else           { tok.kind = SC_TOK_PERCENT;    i++; }
+                break;
+            case '&':
+                if (c2 == '&')      { tok.kind = SC_TOK_AMPAMP; i += 2; }
+                else if (c2 == '=') { tok.kind = SC_TOK_AMP_EQ; i += 2; }
+                else                { tok.kind = SC_TOK_AMP;    i++; }
+                break;
+            case '|':
+                if (c2 == '|')      { tok.kind = SC_TOK_PIPEPIPE; i += 2; }
+                else if (c2 == '=') { tok.kind = SC_TOK_PIPE_EQ;  i += 2; }
+                else                { tok.kind = SC_TOK_PIPE;     i++; }
+                break;
+            case '^':
+                if (c2 == '=') { tok.kind = SC_TOK_CARET_EQ; i += 2; }
+                else           { tok.kind = SC_TOK_CARET;    i++; }
+                break;
+            case '!':
+                if (c2 == '=') { tok.kind = SC_TOK_BANG_EQ; i += 2; }
+                else           { tok.kind = SC_TOK_BANG;    i++; }
+                break;
+            case '=':
+                if (c2 == '=') { tok.kind = SC_TOK_EQEQ; i += 2; }
+                else           { tok.kind = SC_TOK_EQ;   i++; }
+                break;
+            case '<':
+                if (c2 == '<' && c3 == '=') { tok.kind = SC_TOK_LSHIFT_EQ; i += 3; }
+                else if (c2 == '<')         { tok.kind = SC_TOK_LSHIFT;    i += 2; }
+                else if (c2 == '=')         { tok.kind = SC_TOK_LT_EQ;     i += 2; }
+                else                        { tok.kind = SC_TOK_LT;        i++; }
+                break;
+            case '>':
+                if (c2 == '>' && c3 == '=') { tok.kind = SC_TOK_RSHIFT_EQ; i += 3; }
+                else if (c2 == '>')         { tok.kind = SC_TOK_RSHIFT;    i += 2; }
+                else if (c2 == '=')         { tok.kind = SC_TOK_GT_EQ;     i += 2; }
+                else                        { tok.kind = SC_TOK_GT;        i++; }
+                break;
+            default:
+                sc_diag_error(diag, "SC0104", sc_span_make(file_id, (uint32_t)start, 1),
+                              "unexpected character in source");
+                return false;
+        }
+        tok.span.len = (uint32_t)(i - start);
+        sc_tokvec_push(out_tokens, tok);
+    }
+
+    ScToken eof = {
+        .kind = SC_TOK_EOF,
+        .span = sc_span_make(file_id, (uint32_t)len, 0),
+        .at_bol = at_bol,
+    };
+    sc_tokvec_push(out_tokens, eof);
+    return true;
+}

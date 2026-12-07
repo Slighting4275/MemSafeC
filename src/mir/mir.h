@@ -1,0 +1,145 @@
+#ifndef SC_MIR_MIR_H
+#define SC_MIR_MIR_H
+
+#include "common/intern.h"
+#include "common/span.h"
+#include "sema/type.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+static constexpr uint8_t SC_MAX_PLACE_DEPTH = 8;
+static constexpr uint32_t SC_LOCAL_NONE = UINT32_MAX;
+static constexpr uint32_t SC_BLOCK_NONE = UINT32_MAX;
+
+typedef struct ScMirPlace {
+    uint32_t local;
+    uint32_t fields[SC_MAX_PLACE_DEPTH];
+    uint8_t field_depth;
+    bool has_deref;
+    bool has_index;
+} ScMirPlace;
+
+static inline ScMirPlace sc_place_local(uint32_t local) {
+    return (ScMirPlace){ .local = local };
+}
+
+/*
+ * Two places conflict if they share the same base local and neither
+ * diverges on a disjoint struct field (s.a vs s.b are disjoint!).
+ */
+static inline bool sc_place_conflicts(ScMirPlace a, ScMirPlace b) {
+    if (a.local == SC_LOCAL_NONE || b.local == SC_LOCAL_NONE) {
+        return false;
+    }
+    if (a.local != b.local) {
+        return false;
+    }
+    uint8_t min_d = a.field_depth < b.field_depth ? a.field_depth : b.field_depth;
+    for (uint8_t i = 0; i < min_d; ++i) {
+        if (a.fields[i] != b.fields[i]) {
+            return false; /* Disjoint struct fields! */
+        }
+    }
+    return true;
+}
+
+typedef enum ScMirStmtKind : uint8_t {
+    SC_MIR_INIT = 0,          /* Local initialized (non-move value) */
+    SC_MIR_MOVE,              /* dst = move src_place */
+    SC_MIR_TAKE,              /* dst = _Take(src_place) (sets src_place = nullptr) */
+    SC_MIR_BORROW,            /* dst = &src_place or &mut src_place */
+    SC_MIR_COPY_BORROW,       /* dst = src_borrow (region equality in Polonius) */
+    SC_MIR_READ_PLACE,        /* Read of a local/field place */
+    SC_MIR_WRITE_PLACE,       /* Direct mutation of a local/field place */
+    SC_MIR_DEREF_READ,        /* Dereference read through pointer local `src` */
+    SC_MIR_DEREF_WRITE,       /* Dereference write through pointer local `dst` */
+    SC_MIR_NULL_CHECK,        /* Dereference nullability check on pointer local `src` */
+    SC_MIR_ASSUME_NONNULL,    /* Path-sensitive proof: local `src` != nullptr */
+    SC_MIR_ASSUME_NULL,       /* Path-sensitive proof: local `src` == nullptr */
+    SC_MIR_TAG_CHECK,         /* Tagged-union variant check: local `src` has tag `tag_val` */
+    SC_MIR_ASSUME_TAG,        /* Path-sensitive proof: local `src` has tag `tag_val` */
+    SC_MIR_RESET_TAG,         /* Reset known tag on local `dst` */
+    SC_MIR_ARENA_ENTER,       /* Enter lexical arena region `arena_name` */
+    SC_MIR_ARENA_EXIT,        /* Exit lexical arena region `arena_name` (invalidates 'A loans) */
+    SC_MIR_BOUNDS_CHECK,      /* Spatial bounds check */
+    SC_MIR_CALL,              /* Function call (L-to-R args, two-phase activation) */
+    SC_MIR_DROP,              /* Deterministic scope-exit drop of local `dst` */
+    SC_MIR_RETURN_VAL,        /* Return value (checks dangling borrow escape!) */
+} ScMirStmtKind;
+
+typedef struct ScMirStmt {
+    ScMirStmtKind kind;
+    ScSpan span;
+    ScMirPlace dst;
+    ScMirPlace src;
+    bool is_mut;              /* For BORROW */
+    bool is_two_phase;        /* For BORROW (two-phase call argument) */
+    bool in_unsafe;
+    ScSymId arena_name;       /* For ARENA_ENTER/EXIT and arena BORROW */
+    int64_t tag_val;          /* For ASSUME_TAG and TAG_CHECK */
+    ScSymId callee_name;      /* For CALL */
+    uint32_t *call_args;      /* Local IDs of call args */
+    size_t call_arg_count;
+} ScMirStmt;
+
+typedef enum ScMirTermKind : uint8_t {
+    SC_TERM_NONE = 0,
+    SC_TERM_GOTO,
+    SC_TERM_BRANCH,
+    SC_TERM_RETURN,
+} ScMirTermKind;
+
+typedef struct ScMirTerm {
+    ScMirTermKind kind;
+    ScSpan span;
+    uint32_t target;          /* GOTO target or BRANCH true target */
+    uint32_t false_target;    /* BRANCH false target */
+    uint32_t cond_local;      /* Optional condition local */
+} ScMirTerm;
+
+typedef struct ScMirBlock {
+    uint32_t id;
+    ScMirStmt *stmts;
+    size_t stmt_count;
+    size_t stmt_cap;
+    ScMirTerm term;
+
+    uint32_t *preds;
+    size_t pred_count;
+    size_t pred_cap;
+} ScMirBlock;
+
+typedef struct ScMirLocal {
+    uint32_t id;
+    ScSymId name;
+    ScType *type;
+    ScSpan span;
+    bool is_param;
+    bool is_temp;
+    uint32_t scope_depth;
+} ScMirLocal;
+
+typedef struct ScMirFunc {
+    ScSymId name;
+    ScSpan span;
+    ScType *ret_type;
+    bool is_unsafe;
+
+    ScMirLocal *locals;
+    uint32_t local_count;
+    uint32_t local_cap;
+
+    ScMirBlock *blocks;
+    uint32_t block_count;
+    uint32_t block_cap;
+} ScMirFunc;
+
+typedef struct ScMirProgram {
+    ScMirFunc *funcs;
+    size_t func_count;
+} ScMirProgram;
+
+void sc_mir_program_destroy(ScMirProgram *prog);
+
+#endif /* SC_MIR_MIR_H */

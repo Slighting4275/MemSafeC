@@ -1,0 +1,156 @@
+# Safe C23 Compiler — Deterministic Fil-C Build System
+#
+# All compiler binaries and test artifacts are built into build/ (never /tmp,
+# which may be mounted noexec).
+
+FILCC ?= /opt/fil/bin/filcc
+STD   := -std=c23
+WARN  := -Wall -Wextra -Werror
+INC   := -Isrc -Iinclude
+
+CFLAGS_RELEASE := $(STD) -O2 -g $(WARN) $(INC) -MMD -MP
+CFLAGS_DEBUG   := $(STD) -O0 -g -fno-inline $(WARN) $(INC) -MMD -MP
+
+BUILD_DIR   := build
+OBJ_REL_DIR := $(BUILD_DIR)/obj-release
+OBJ_DBG_DIR := $(BUILD_DIR)/obj-debug
+TEST_DIR    := $(BUILD_DIR)/tests
+
+BIN_RELEASE := $(BUILD_DIR)/safec23
+BIN_DEBUG   := $(BUILD_DIR)/safec23-debug
+
+COMMON_SRCS := \
+	src/common/arena.c \
+	src/common/intern.c \
+	src/common/span.c \
+	src/common/diag.c \
+	src/common/bitset.c \
+	src/common/union_find.c \
+	src/common/target.c
+
+FRONT_SRCS := \
+	src/front/lex.c \
+	src/front/pp.c \
+	src/front/parse.c
+
+SEMA_SRCS := \
+	src/sema/layout.c \
+	src/sema/typeck.c
+
+MIR_SRCS := \
+	src/mir/lower.c
+
+CHECK_SRCS := \
+	src/check/moveck.c \
+	src/check/borrowck.c \
+	src/check/flowck.c \
+	src/check/vrp.c \
+	src/check/threadck.c
+
+CODEGEN_SRCS := \
+	src/codegen/emit_c23.c
+
+BACKEND_SRCS := \
+	src/backend/lir.c \
+	src/backend/opt.c \
+	src/backend/regalloc.c \
+	src/backend/enc_x86_64.c \
+	src/backend/enc_aarch64.c \
+	src/backend/sha256.c \
+	src/backend/link_elf.c \
+	src/backend/link_pe.c \
+	src/backend/link_macho.c
+
+TOOLS_SRCS := \
+	src/tools/bindgen.c
+
+COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) $(BACKEND_SRCS) $(TOOLS_SRCS) src/main.c
+
+REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS))
+DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS))
+
+COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
+LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
+DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
+
+.PHONY: all release debug test fuzz clean
+
+all: release
+
+release: $(BIN_RELEASE)
+
+debug: $(BIN_DEBUG)
+
+$(BIN_RELEASE): $(REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
+$(BIN_DEBUG): $(DBG_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -o $@ $^
+
+$(OBJ_REL_DIR)/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -c -o $@ $<
+
+$(OBJ_DBG_DIR)/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -c -o $@ $<
+
+# ---------------------------------------------------------------------------
+# Test targets (unit + Fil-C C23 smoke + Fil-C OOB oracle + M1 end-to-end)
+# ---------------------------------------------------------------------------
+$(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
+$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(OBJ_REL_DIR)/common/target.o $(OBJ_REL_DIR)/sema/layout.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
+$(TEST_DIR)/smoke_c23: tests/filc_oracle/smoke_c23.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+
+$(TEST_DIR)/oob_panic: tests/filc_oracle/oob_panic.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -o $@ $<
+
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic
+	@echo "==> Running CLI version & help checks"
+	./$(BIN_RELEASE) --version
+	./$(BIN_RELEASE) --help >/dev/null
+	@echo "==> Running M0 common unit tests (compiled with filcc)"
+	./$(TEST_DIR)/m0_common_test
+	@echo "==> Running M1.5 TargetInfo & Layout unit tests (compiled with filcc)"
+	./$(TEST_DIR)/m1_5_target_layout_test
+	@echo "==> Running Fil-C C23 smoke test"
+	./$(TEST_DIR)/smoke_c23
+	@echo "==> Running Fil-C OOB panic oracle test (expecting SIGTRAP / filc panic)"
+	@set +e; \
+	out=$$(./$(TEST_DIR)/oob_panic 2>&1); \
+	rc=$$?; \
+	if [ $$rc -ne 133 ]; then \
+		echo "FAIL: expected exit 133 (SIGTRAP), got $$rc"; \
+		echo "$$out"; \
+		exit 1; \
+	fi; \
+	echo "$$out" | grep -q "filc safety error" || { echo "FAIL: missing 'filc safety error'"; echo "$$out"; exit 1; }; \
+	echo "PASS: Fil-C OOB oracle trapped with exit $$rc (filc safety error)"
+	@echo "==> Running M1/M2/M3 end-to-end pass, fail, and Fil-C differential tests"
+	python3 tests/run_m1_tests.py
+	@echo "==> Running M4 4-tier native cross-compilation verification matrix"
+	python3 tests/run_m4_tests.py
+
+$(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
+fuzz: $(TEST_DIR)/fuzz_m3
+	@echo "==> Running Fil-C compiler fuzz harness (2000 mutated inputs)"
+	./$(TEST_DIR)/fuzz_m3
+
+clean:
+	rm -rf $(BUILD_DIR)
+
+-include $(DEPS)

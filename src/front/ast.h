@@ -1,0 +1,365 @@
+#ifndef SC_FRONT_AST_H
+#define SC_FRONT_AST_H
+
+#include "common/intern.h"
+#include "common/span.h"
+#include "front/token.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct ScType ScType; /* Resolved semantic type (from sema/type.h) */
+typedef struct ScExpr ScExpr;
+typedef struct ScStmt ScStmt;
+typedef struct ScAstType ScAstType;
+
+typedef enum ScPrimKind : uint8_t {
+    SC_PRIM_VOID = 0,
+    SC_PRIM_BOOL,
+    SC_PRIM_CHAR,
+    SC_PRIM_I8,
+    SC_PRIM_U8,
+    SC_PRIM_I16,
+    SC_PRIM_U16,
+    SC_PRIM_I32,
+    SC_PRIM_U32,
+    SC_PRIM_LONG,
+    SC_PRIM_ULONG,
+    SC_PRIM_LLONG,
+    SC_PRIM_ULLONG,
+    SC_PRIM_I64,
+    SC_PRIM_U64,
+    SC_PRIM_ISIZE,
+    SC_PRIM_USIZE,
+    SC_PRIM_F32,
+    SC_PRIM_F64,
+} ScPrimKind;
+
+typedef enum ScAstTypeKind : uint8_t {
+    SC_AST_TY_PRIM = 0,
+    SC_AST_TY_NAMED,
+    SC_AST_TY_PTR,
+    SC_AST_TY_ARRAY,
+    SC_AST_TY_SLICE,
+    SC_AST_TY_AUTO,
+} ScAstTypeKind;
+
+struct ScAstType {
+    ScAstTypeKind kind;
+    ScSpan span;
+    bool is_const;
+    bool is_owned;
+    bool is_nullable;
+    bool is_noescape;
+    bool is_static_lt;
+    ScSymId lifetime;
+
+    union {
+        ScPrimKind prim;
+        struct {
+            ScSymId name;
+            bool is_struct_tag;
+            bool is_union_tag;
+            bool is_enum_tag;
+        } named;
+        struct {
+            ScAstType *inner;
+        } ptr;
+        struct {
+            ScAstType *elem;
+            ScExpr *len_expr; /* nullptr for unsized */
+            uint64_t const_len;
+            bool has_const_len;
+        } array;
+        struct {
+            ScAstType *elem;
+        } slice;
+    };
+};
+
+typedef enum ScExprKind : uint8_t {
+    SC_EXPR_INT = 0,
+    SC_EXPR_FLOAT,
+    SC_EXPR_BOOL,
+    SC_EXPR_CHAR,
+    SC_EXPR_STR,
+    SC_EXPR_NULLPTR,
+    SC_EXPR_IDENT,
+    SC_EXPR_UNARY,
+    SC_EXPR_BINARY,
+    SC_EXPR_CALL,
+    SC_EXPR_MEMBER,
+    SC_EXPR_INDEX,
+    SC_EXPR_SUBSLICE,
+    SC_EXPR_TAKE,
+    SC_EXPR_BIT_CAST,
+    SC_EXPR_CAST,
+    SC_EXPR_SIZEOF_TYPE,
+    SC_EXPR_SIZEOF_EXPR,
+    SC_EXPR_INIT_LIST,
+    SC_EXPR_ARENA_ALLOC,
+} ScExprKind;
+
+typedef struct ScInitItem {
+    ScSymId field_name; /* SC_SYM_NONE for positional */
+    ScExpr *value;
+    ScSpan span;
+} ScInitItem;
+
+struct ScExpr {
+    ScExprKind kind;
+    ScSpan span;
+    ScType *ty; /* Populated by typeck */
+
+    union {
+        struct {
+            uint64_t val;
+            bool is_unsigned;
+            bool is_long;
+        } int_lit;
+        double float_val;
+        bool bool_val;
+        uint64_t char_val;
+        ScSymId str_sym;
+        ScSymId ident;
+        struct {
+            ScTokKind op;
+            bool is_postfix;
+            ScExpr *operand;
+        } unary;
+        struct {
+            ScTokKind op;
+            ScExpr *lhs;
+            ScExpr *rhs;
+        } binary;
+        struct {
+            ScExpr *callee;
+            ScExpr **args;
+            size_t arg_count;
+        } call;
+        struct {
+            ScExpr *base;
+            ScSymId field;
+            bool is_arrow;
+        } member;
+        struct {
+            ScExpr *base;
+            ScExpr *index;
+            bool bounds_elided; /* Proven 0 <= index < len by VRP */
+        } index;
+        struct {
+            ScExpr *base;
+            ScExpr *lo;
+            ScExpr *hi;
+        } subslice;
+        struct {
+            ScExpr *place;
+        } take;
+        struct {
+            ScAstType *target_type;
+            ScExpr *expr;
+        } cast;
+        struct {
+            ScAstType *target_type;
+        } sizeof_type;
+        struct {
+            ScExpr *expr;
+        } sizeof_expr;
+        struct {
+            ScAstType *type; /* nullptr for bare { ... } */
+            ScInitItem *items;
+            size_t count;
+        } init_list;
+        struct {
+            ScSymId arena_name;
+            ScAstType *alloc_type;
+        } arena_alloc;
+    };
+};
+
+typedef struct ScSwitchCase {
+    bool is_default;
+    bool has_sym;
+    ScSymId case_sym;
+    int64_t value;
+    ScStmt **stmts;
+    size_t stmt_count;
+    ScSpan span;
+} ScSwitchCase;
+
+typedef enum ScStmtKind : uint8_t {
+    SC_STMT_BLOCK = 0,
+    SC_STMT_VAR,
+    SC_STMT_EXPR,
+    SC_STMT_IF,
+    SC_STMT_WHILE,
+    SC_STMT_FOR,
+    SC_STMT_RETURN,
+    SC_STMT_BREAK,
+    SC_STMT_CONTINUE,
+    SC_STMT_GOTO,
+    SC_STMT_LABEL,
+    SC_STMT_SWITCH,
+    SC_STMT_DEFER,
+    SC_STMT_ARENA,
+    SC_STMT_STATIC_ASSERT,
+} ScStmtKind;
+
+struct ScStmt {
+    ScStmtKind kind;
+    ScSpan span;
+
+    union {
+        struct {
+            ScStmt **stmts;
+            size_t count;
+            bool is_unsafe;
+        } block;
+        struct {
+            ScSymId name;
+            ScAstType *type;
+            ScType *resolved_type;
+            ScExpr *init;
+            bool is_const;
+            bool is_static;
+        } var;
+        struct {
+            ScExpr *expr;
+        } expr;
+        struct {
+            ScExpr *cond;
+            ScStmt *then_br;
+            ScStmt *else_br;
+        } if_s;
+        struct {
+            ScExpr *cond;
+            ScStmt *body;
+        } while_s;
+        struct {
+            ScStmt *init; /* SC_STMT_VAR or SC_STMT_EXPR or nullptr */
+            ScExpr *cond;
+            ScExpr *step;
+            ScStmt *body;
+        } for_s;
+        struct {
+            ScExpr *expr;
+        } ret;
+        struct {
+            ScSymId label;
+        } goto_s;
+        struct {
+            ScSymId label;
+            ScStmt *stmt;
+        } label_s;
+        struct {
+            ScExpr *cond;
+            ScSwitchCase *cases;
+            size_t case_count;
+        } switch_s;
+        struct {
+            ScStmt *body;
+        } defer_s;
+        struct {
+            ScSymId name;
+            ScStmt *body;
+        } arena_s;
+        struct {
+            ScExpr *cond;
+            ScSymId msg;
+        } static_assert_s;
+    };
+};
+
+typedef struct ScParam {
+    ScSymId name;
+    ScAstType *type;
+    ScType *resolved_type;
+    ScSpan span;
+} ScParam;
+
+typedef struct ScFieldDecl {
+    ScSymId name;
+    ScAstType *type;
+    ScSpan span;
+    bool is_union_variant;
+    ScSymId when_variant;   /* [[sc::when(ENUM_VAL)]] */
+    ScSymId counted_by;     /* [[sc::counted_by(field)]] */
+    ScSymId sized_by;       /* [[sc::sized_by(field)]] */
+} ScFieldDecl;
+
+typedef struct ScEnumVariant {
+    ScSymId name;
+    int64_t value;
+    ScSpan span;
+} ScEnumVariant;
+
+typedef enum ScDeclKind : uint8_t {
+    SC_DECL_FUNC = 0,
+    SC_DECL_STRUCT,
+    SC_DECL_ENUM,
+    SC_DECL_TYPEDEF,
+    SC_DECL_GLOBAL,
+    SC_DECL_STATIC_ASSERT,
+} ScDeclKind;
+
+typedef struct ScDecl {
+    ScDeclKind kind;
+    ScSymId name;
+    ScSpan span;
+
+    union {
+        struct {
+            ScAstType *ret_type;
+            ScType *resolved_ret_type;
+            ScParam *params;
+            size_t param_count;
+            ScStmt *body; /* nullptr if prototype */
+            bool is_unsafe;
+            bool is_extern;
+            bool is_static;
+            bool is_variadic;
+            ScSymId requires_lock; /* [[sc::requires_lock(mtx)]] */
+        } func;
+        struct {
+            ScFieldDecl *fields;
+            size_t field_count;
+            bool is_union;
+            bool is_cell;
+            bool is_packed;
+            ScSymId tagged_by;
+            ScSymId drop_fn;
+            ScSymId drop_ptr_fn;
+            ScSymId *lifetime_params;
+            size_t lifetime_param_count;
+        } record;
+        struct {
+            ScEnumVariant *variants;
+            size_t variant_count;
+            ScAstType *underlying_type;
+        } enum_d;
+        struct {
+            ScAstType *type;
+        } typedef_d;
+        struct {
+            ScAstType *type;
+            ScType *resolved_type;
+            ScExpr *init;
+            bool is_const;
+            bool is_static;
+            bool is_atomic;
+            bool is_thread_local;
+            ScSymId guarded_by; /* [[sc::guarded_by(mtx)]] */
+        } global;
+        struct {
+            ScExpr *cond;
+            ScSymId msg;
+        } static_assert_d;
+    };
+} ScDecl;
+
+typedef struct ScTranslationUnit {
+    ScDecl **decls;
+    size_t decl_count;
+} ScTranslationUnit;
+
+#endif /* SC_FRONT_AST_H */

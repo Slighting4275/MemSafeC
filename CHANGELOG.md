@@ -1,0 +1,46 @@
+# Changelog
+
+All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
+
+## [0.4.0] - 2026-12-06 — M4: Native From-Scratch Cross-Compiler & Built-in Linkers
+
+### Added
+- **M4a — SSA LIR, Optimizer & Frame Allocator (`src/backend/lir.c`, `opt.c`, `regalloc.c`):** Compact QBE-style CFG LIR lowering with constant folding, DCE, runtime bounds traps, and target-aware 16-byte-aligned stack frame / Win64 shadow-space allocation.
+- **M4b — Direct Machine-Code Encoders (`src/backend/enc_x86_64.c`, `enc_aarch64.c`):** Raw x86-64 (SysV AMD64 + Win64 with inline 4 KB `__chkstk` stack probe for frames > 4096 bytes) and AArch64 (AAPCS64 + Apple AAPCS64) machine-code encoders with zero external assembler.
+- **M4c — Built-in SHA-256 & Three Concrete Cross-Linkers (`sha256.c`, `link_elf.c`, `link_pe.c`, `link_macho.c`):**
+  - **ELF64** (`x86_64-linux-gnu`, `aarch64-linux-gnu` with `--static-syscall` Linux CRT)
+  - **PE32+** (`x86_64-windows-msvc` with `.idata` importing `kernel32.dll` & `ucrtbase.dll` + `.pdata`/`.xdata` `RUNTIME_FUNCTION` unwind tables)
+  - **Mach-O 64-bit** (`aarch64-macos` 16 KB pages, `x86_64-macos` 4 KB pages, PIE, `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`, and built-in FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE`)
+- **4-Tier Cross-Target Verification Matrix (`tests/run_m4_tests.py`):** Automated verification across native `x86_64-linux-gnu`, `qemu-aarch64`, `llvm-readobj` PE32+ imports/unwind, and independent Python Mach-O SHA-256 page-hash verification.
+
+## [0.3.0] - 2026-12-06 — M3: VRP, Concurrency, C23 Core, `sc-bindgen`, and Fil-C Fuzzing
+
+### Added
+- **VRP Bounds-Check Eliminator (`src/check/vrp.c`):** Constant-interval and symbolic loop/branch bounds proofs (`0 <= i < s.len`, `0 <= i < N`), static OOB rejection (`SC0601`), and zero-trap C23 emission on proven-safe loops.
+- **Concurrency Safety (`src/check/threadck.c`, `stdlib/sync.h`):** Structural `Send`/`Sync` enforcement (`SC0702` rejects non-`Sync` `const` globals) and `[[sc::guarded_by]]`/`[[sc::requires_lock]]` (`SC0703`), plus `_WIN32`/POSIX OS shims.
+- **C23 Features:** `auto` type inference, `constexpr`, and target-aware `static_assert` (`SC0220`).
+- **Header Contract Generator (`src/tools/bindgen.c`):** `safec23 bindgen` emits draft `[[sc::ffi_contract(...)]]` stubs from C23 headers.
+- **Fil-C Fuzz Harness (`tests/fuzz_m3.c`):** `make fuzz` executes 2,000 mutated Safe C23 programs through the full compiler under Fil-C with zero crashes or panics.
+
+## [0.2.0] - 2026-12-06 — M2: Full Safe Data & Regions
+
+### Added
+- Explicit lifetime parameters `<'a>` restricted strictly to declaration/type positions.
+- Lexical `arena A { ... }` regions and `arena_alloc(A, T)` with Polonius escape checking (`SC0403`) and O(1) runtime bump arena (`stdlib/arena.h`).
+- `[[sc::cell]]` interior mutability tainting (guarantees codegen never emits `restrict` on interior-mutable pointers).
+- C-ABI transparent tagged unions (`[[sc::tagged_by]]`, `[[sc::when]]`, C23 fixed-type `enum`), flow-sensitive tag narrowing (`SC0504`), direct tag-write ban (`SC0502`), and no `_Take` out of variants (`SC0305`).
+- Symmetric `[[sc::counted_by]]`/`[[sc::sized_by]]` lock (`SC0503`), LIFO `defer`, and `stdlib/` (`arena.h`, `slice.h`, `vec.h`, `str.h`).
+
+## [0.1.5] - 2026-12-06 — M1.5: `TargetInfo` & Target-Driven Struct Layout Engine
+
+### Added
+- `src/common/target.h/.c` (`ScTargetInfo` for all 5 target triples + `--target=<triple>`).
+- Distinct `SC_PRIM_LONG`/`ULONG` vs `SC_PRIM_LLONG`/`ULLONG` for LP64 vs LLP64 accuracy.
+- `src/sema/layout.h/.c` computing exact target field offsets, alignment, and interior/tail/recursive `has_padding` for `sc_bit_cast`.
+- Automatic `-MMD -MP` header dependency tracking in `Makefile`.
+
+## [0.1.0] - 2026-12-06 — M0 & M1: Bootstrap & Core Vertical Slice
+
+### Added
+- Fil-C (`filcc -std=c23 -Wall -Wextra -Werror`) build system, `include/safec23.h`, and `src/common/` (arena, interner, spans, Rust-style diagnostics, bitsets, union-find).
+- Full M1 pipeline: C23 lexer, standalone preprocessor, recursive-descent parser, type checker & safe-mode rule enforcer, CFG MIR lowering (L-to-R eval, two-phase borrows), `moveck`, rule-based forward **Polonius** `borrowck`, `flowck` (`_Nullable` narrowing), checked arrays & `T[_Slice]` bounds, and Backend A optimizing C23 emitter (`restrict`, drop glue, bounds traps, `-fwrapv`).

@@ -1,0 +1,1036 @@
+#include "mir/lower.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct ScScopeVar {
+    ScSymId name;
+    uint32_t local_id;
+    uint32_t scope_depth;
+} ScScopeVar;
+
+typedef struct ScLowerCtx {
+    ScArena *arena;
+    ScInterner *intern;
+    ScDiagEngine *diag;
+    const ScSemaContext *sema;
+    ScMirFunc *fn;
+
+    uint32_t cur_block;
+    uint32_t scope_depth;
+    bool in_unsafe;
+
+    ScScopeVar *vars;
+    size_t var_count;
+    size_t var_cap;
+
+    uint32_t break_target;
+    uint32_t continue_target;
+    uint32_t loop_scope_depth;
+} ScLowerCtx;
+
+static uint32_t sc_mir_add_block(ScMirFunc *fn) {
+    if (fn->block_count >= fn->block_cap) {
+        uint32_t nc = fn->block_cap == 0 ? 16 : fn->block_cap * 2;
+        ScMirBlock *nb = realloc(fn->blocks, nc * sizeof(ScMirBlock));
+        if (nb == nullptr) abort();
+        fn->blocks = nb;
+        fn->block_cap = nc;
+    }
+    uint32_t id = fn->block_count++;
+    fn->blocks[id] = (ScMirBlock){ .id = id };
+    return id;
+}
+
+static uint32_t sc_mir_add_local(ScMirFunc *fn, ScSymId name, ScType *ty,
+                                 ScSpan span, bool is_param, bool is_temp,
+                                 uint32_t scope_depth) {
+    if (fn->local_count >= fn->local_cap) {
+        uint32_t nc = fn->local_cap == 0 ? 32 : fn->local_cap * 2;
+        ScMirLocal *nl = realloc(fn->locals, nc * sizeof(ScMirLocal));
+        if (nl == nullptr) abort();
+        fn->locals = nl;
+        fn->local_cap = nc;
+    }
+    uint32_t id = fn->local_count++;
+    fn->locals[id] = (ScMirLocal){
+        .id = id,
+        .name = name,
+        .type = ty,
+        .span = span,
+        .is_param = is_param,
+        .is_temp = is_temp,
+        .scope_depth = scope_depth,
+    };
+    return id;
+}
+
+static void sc_mir_emit(ScLowerCtx *lc, ScMirStmt st) {
+    ScMirBlock *bb = &lc->fn->blocks[lc->cur_block];
+    if (bb->term.kind != SC_TERM_NONE) {
+        return; /* Dead code after terminator */
+    }
+    st.in_unsafe = lc->in_unsafe;
+    if (bb->stmt_count >= bb->stmt_cap) {
+        size_t nc = bb->stmt_cap == 0 ? 16 : bb->stmt_cap * 2;
+        ScMirStmt *ns = realloc(bb->stmts, nc * sizeof(ScMirStmt));
+        if (ns == nullptr) abort();
+        bb->stmts = ns;
+        bb->stmt_cap = nc;
+    }
+    bb->stmts[bb->stmt_count++] = st;
+}
+
+static void sc_mir_term_goto(ScLowerCtx *lc, uint32_t target, ScSpan span) {
+    ScMirBlock *bb = &lc->fn->blocks[lc->cur_block];
+    if (bb->term.kind == SC_TERM_NONE) {
+        bb->term = (ScMirTerm){ .kind = SC_TERM_GOTO, .span = span, .target = target };
+    }
+}
+
+static void sc_mir_term_branch(ScLowerCtx *lc, uint32_t t_bb, uint32_t f_bb, ScSpan span) {
+    ScMirBlock *bb = &lc->fn->blocks[lc->cur_block];
+    if (bb->term.kind == SC_TERM_NONE) {
+        bb->term = (ScMirTerm){
+            .kind = SC_TERM_BRANCH,
+            .span = span,
+            .target = t_bb,
+            .false_target = f_bb,
+        };
+    }
+}
+
+static void sc_mir_term_return(ScLowerCtx *lc, ScSpan span) {
+    ScMirBlock *bb = &lc->fn->blocks[lc->cur_block];
+    if (bb->term.kind == SC_TERM_NONE) {
+        bb->term = (ScMirTerm){ .kind = SC_TERM_RETURN, .span = span };
+    }
+}
+
+static void sc_push_var(ScLowerCtx *lc, ScSymId name, uint32_t local_id) {
+    if (lc->var_count >= lc->var_cap) {
+        size_t nc = lc->var_cap == 0 ? 32 : lc->var_cap * 2;
+        ScScopeVar *nv = realloc(lc->vars, nc * sizeof(ScScopeVar));
+        if (nv == nullptr) abort();
+        lc->vars = nv;
+        lc->var_cap = nc;
+    }
+    lc->vars[lc->var_count++] = (ScScopeVar){
+        .name = name,
+        .local_id = local_id,
+        .scope_depth = lc->scope_depth,
+    };
+}
+
+static uint32_t sc_lookup_var(const ScLowerCtx *lc, ScSymId name) {
+    for (size_t i = lc->var_count; i > 0; --i) {
+        if (lc->vars[i - 1].name == name) {
+            return lc->vars[i - 1].local_id;
+        }
+    }
+    return SC_LOCAL_NONE;
+}
+
+/* Emit deterministic drops for all variables at scope_depth >= min_depth (reverse order) */
+static void sc_emit_drops_down_to(ScLowerCtx *lc, uint32_t min_depth, ScSpan span, uint32_t skip_local) {
+    for (size_t i = lc->var_count; i > 0; --i) {
+        ScScopeVar v = lc->vars[i - 1];
+        if (v.scope_depth < min_depth) {
+            break;
+        }
+        if (v.local_id == skip_local) {
+            continue;
+        }
+        const ScMirLocal *loc = &lc->fn->locals[v.local_id];
+        if (sc_type_is_owned(loc->type)) {
+            sc_mir_emit(lc, (ScMirStmt){
+                .kind = SC_MIR_DROP,
+                .span = span,
+                .dst = sc_place_local(v.local_id),
+            });
+        }
+    }
+}
+
+static void sc_pop_vars_and_drop(ScLowerCtx *lc, ScSpan span) {
+    sc_emit_drops_down_to(lc, lc->scope_depth, span, SC_LOCAL_NONE);
+    while (lc->var_count > 0 && lc->vars[lc->var_count - 1].scope_depth == lc->scope_depth) {
+        lc->var_count--;
+    }
+    if (lc->scope_depth > 0) {
+        lc->scope_depth--;
+    }
+}
+
+/* Extract a MIR place from an lvalue expression (x, s.a.b, *p, p->a, arr[i]) */
+static bool sc_extract_place(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out) {
+    if (e == nullptr) return false;
+    if (e->kind == SC_EXPR_IDENT) {
+        uint32_t id = sc_lookup_var(lc, e->ident);
+        if (id == SC_LOCAL_NONE) return false;
+        *out = sc_place_local(id);
+        return true;
+    }
+    if (e->kind == SC_EXPR_MEMBER) {
+        ScMirPlace base = {};
+        if (!sc_extract_place(lc, e->member.base, &base)) return false;
+        if (e->member.is_arrow) {
+            base.has_deref = true;
+        }
+        const ScType *rec_ty = e->member.base->ty;
+        if (rec_ty != nullptr && rec_ty->kind == SC_TY_PTR) {
+            rec_ty = rec_ty->ptr.inner;
+        }
+        if (rec_ty != nullptr && rec_ty->kind == SC_TY_STRUCT && base.field_depth < SC_MAX_PLACE_DEPTH) {
+            for (size_t i = 0; i < rec_ty->record->field_count; ++i) {
+                if (rec_ty->record->fields[i].name == e->member.field) {
+                    base.fields[base.field_depth++] = (uint32_t)i;
+                    break;
+                }
+            }
+        }
+        *out = base;
+        return true;
+    }
+    if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR) {
+        ScMirPlace base = {};
+        if (!sc_extract_place(lc, e->unary.operand, &base)) return false;
+        base.has_deref = true;
+        *out = base;
+        return true;
+    }
+    if (e->kind == SC_EXPR_INDEX) {
+        ScMirPlace base = {};
+        if (!sc_extract_place(lc, e->index.base, &base)) return false;
+        base.has_index = true;
+        *out = base;
+        return true;
+    }
+    return false;
+}
+
+static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move);
+
+/* Helper: detect `p != nullptr` or `p == nullptr` for path-sensitive null narrowing */
+static bool sc_match_null_cmp(const ScLowerCtx *lc, const ScExpr *cond,
+                              uint32_t *out_local, bool *out_is_neq) {
+    if (cond == nullptr) return false;
+    if (cond->kind == SC_EXPR_BINARY &&
+        (cond->binary.op == SC_TOK_BANG_EQ || cond->binary.op == SC_TOK_EQEQ)) {
+        const ScExpr *lhs = cond->binary.lhs;
+        const ScExpr *rhs = cond->binary.rhs;
+        if (lhs->kind == SC_EXPR_IDENT && rhs->kind == SC_EXPR_NULLPTR) {
+            uint32_t id = sc_lookup_var(lc, lhs->ident);
+            if (id != SC_LOCAL_NONE) {
+                *out_local = id;
+                *out_is_neq = (cond->binary.op == SC_TOK_BANG_EQ);
+                return true;
+            }
+        }
+        if (rhs->kind == SC_EXPR_IDENT && lhs->kind == SC_EXPR_NULLPTR) {
+            uint32_t id = sc_lookup_var(lc, rhs->ident);
+            if (id != SC_LOCAL_NONE) {
+                *out_local = id;
+                *out_is_neq = (cond->binary.op == SC_TOK_BANG_EQ);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* Helper: detect `u.tag == ENUM_VAL` for tagged-union flow narrowing */
+static bool sc_match_tag_cmp(const ScLowerCtx *lc, const ScExpr *cond,
+                             uint32_t *out_local, int64_t *out_tag_val) {
+    if (cond == nullptr || cond->kind != SC_EXPR_BINARY || cond->binary.op != SC_TOK_EQEQ) {
+        return false;
+    }
+    const ScExpr *lhs = cond->binary.lhs;
+    const ScExpr *rhs = cond->binary.rhs;
+    if (lhs->kind != SC_EXPR_MEMBER || lhs->member.base->kind != SC_EXPR_IDENT) {
+        return false;
+    }
+    const ScType *bt = lhs->member.base->ty;
+    if (bt == nullptr || bt->kind != SC_TY_STRUCT || !bt->record->is_tagged_union ||
+        lhs->member.field != bt->record->tagged_by) {
+        return false;
+    }
+    uint32_t uid = sc_lookup_var(lc, lhs->member.base->ident);
+    if (uid == SC_LOCAL_NONE) return false;
+    if (rhs->kind == SC_EXPR_INT) {
+        *out_local = uid;
+        *out_tag_val = (int64_t)rhs->int_lit.val;
+        return true;
+    }
+    if (rhs->kind == SC_EXPR_IDENT) {
+        for (size_t i = 0; i < lc->sema->enum_count; ++i) {
+            const ScEnumInfo *ei = lc->sema->enums[i];
+            for (size_t v = 0; v < ei->variant_count; ++v) {
+                if (ei->variants[v].name == rhs->ident) {
+                    *out_local = uid;
+                    *out_tag_val = ei->variants[v].value;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
+    if (e == nullptr) return SC_LOCAL_NONE;
+    ScType *ty = e->ty != nullptr ? e->ty : lc->sema->ty_i32;
+
+    switch (e->kind) {
+        case SC_EXPR_INT:
+        case SC_EXPR_FLOAT:
+        case SC_EXPR_BOOL:
+        case SC_EXPR_CHAR:
+        case SC_EXPR_STR:
+        case SC_EXPR_NULLPTR:
+        case SC_EXPR_SIZEOF_TYPE:
+        case SC_EXPR_SIZEOF_EXPR: {
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            sc_mir_emit(lc, (ScMirStmt){
+                .kind = SC_MIR_INIT,
+                .span = e->span,
+                .dst = sc_place_local(tmp),
+            });
+            return tmp;
+        }
+        case SC_EXPR_IDENT: {
+            uint32_t id = sc_lookup_var(lc, e->ident);
+            if (id == SC_LOCAL_NONE) {
+                return SC_LOCAL_NONE; /* Function or global */
+            }
+            if (allow_move && sc_type_is_owned(lc->fn->locals[id].type)) {
+                /* Reading an _Owned variable in a move position transfers ownership */
+                uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = SC_MIR_MOVE,
+                    .span = e->span,
+                    .dst = sc_place_local(tmp),
+                    .src = sc_place_local(id),
+                });
+                return tmp;
+            }
+            /* Reading a non-owned variable */
+            sc_mir_emit(lc, (ScMirStmt){
+                .kind = SC_MIR_READ_PLACE,
+                .span = e->span,
+                .src = sc_place_local(id),
+            });
+            return id;
+        }
+        case SC_EXPR_TAKE: {
+            ScMirPlace pl = {};
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            if (sc_extract_place(lc, e->take.place, &pl)) {
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = SC_MIR_TAKE,
+                    .span = e->span,
+                    .dst = sc_place_local(tmp),
+                    .src = pl,
+                });
+            }
+            return tmp;
+        }
+        case SC_EXPR_UNARY: {
+            if (e->unary.op == SC_TOK_AMP) {
+                ScMirPlace pl = {};
+                uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+                bool want_mut = true;
+                if (expected_ty != nullptr && expected_ty->kind == SC_TY_PTR &&
+                    expected_ty->ptr.inner->is_const) {
+                    want_mut = false;
+                }
+                if (ty->kind == SC_TY_PTR && ty->ptr.inner->is_const) {
+                    want_mut = false;
+                }
+                if (sc_extract_place(lc, e->unary.operand, &pl)) {
+                    /* Borrowing a place requires the place to be initialized */
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_READ_PLACE,
+                        .span = e->span,
+                        .src = pl,
+                    });
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_BORROW,
+                        .span = e->span,
+                        .dst = sc_place_local(tmp),
+                        .src = pl,
+                        .is_mut = want_mut,
+                    });
+                }
+                return tmp;
+            }
+            if (e->unary.op == SC_TOK_STAR) {
+                uint32_t ptr_loc = sc_lower_expr(lc, e->unary.operand, nullptr, false);
+                if (ptr_loc != SC_LOCAL_NONE) {
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_NULL_CHECK,
+                        .span = e->span,
+                        .src = sc_place_local(ptr_loc),
+                    });
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_DEREF_READ,
+                        .span = e->span,
+                        .src = sc_place_local(ptr_loc),
+                    });
+                }
+                uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = SC_MIR_INIT,
+                    .span = e->span,
+                    .dst = sc_place_local(tmp),
+                });
+                return tmp;
+            }
+            if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
+                ScMirPlace pl = {};
+                if (sc_extract_place(lc, e->unary.operand, &pl)) {
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_READ_PLACE,
+                        .span = e->span,
+                        .src = pl,
+                    });
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_WRITE_PLACE,
+                        .span = e->span,
+                        .dst = pl,
+                    });
+                }
+                uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+                return tmp;
+            }
+            (void)sc_lower_expr(lc, e->unary.operand, nullptr, false);
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            return tmp;
+        }
+        case SC_EXPR_BINARY: {
+            if (e->binary.op == SC_TOK_EQ) {
+                uint32_t rhs_loc = sc_lower_expr(lc, e->binary.rhs, e->binary.lhs->ty, true);
+                ScMirPlace lhs_pl = {};
+                if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
+                    if (lhs_pl.has_deref) {
+                        /* Writing through a pointer: `*p = v` or `p->f = v` */
+                        sc_mir_emit(lc, (ScMirStmt){
+                            .kind = SC_MIR_NULL_CHECK,
+                            .span = e->binary.lhs->span,
+                            .src = sc_place_local(lhs_pl.local),
+                        });
+                        sc_mir_emit(lc, (ScMirStmt){
+                            .kind = SC_MIR_DEREF_WRITE,
+                            .span = e->span,
+                            .dst = sc_place_local(lhs_pl.local),
+                        });
+                    } else {
+                        sc_mir_emit(lc, (ScMirStmt){
+                            .kind = SC_MIR_WRITE_PLACE,
+                            .span = e->span,
+                            .dst = lhs_pl,
+                            .src = sc_place_local(rhs_loc),
+                        });
+                        if (lhs_pl.field_depth == 0) {
+                            sc_mir_emit(lc, (ScMirStmt){
+                                .kind = SC_MIR_RESET_TAG,
+                                .span = e->span,
+                                .dst = lhs_pl,
+                            });
+                        }
+                        if (rhs_loc != SC_LOCAL_NONE &&
+                            (sc_type_is_mut_borrow(lc->fn->locals[rhs_loc].type) ||
+                             sc_type_is_shared_borrow(lc->fn->locals[rhs_loc].type))) {
+                            sc_mir_emit(lc, (ScMirStmt){
+                                .kind = SC_MIR_COPY_BORROW,
+                                .span = e->span,
+                                .dst = lhs_pl,
+                                .src = sc_place_local(rhs_loc),
+                            });
+                        }
+                    }
+                }
+                return rhs_loc;
+            }
+            /* Compound assignment (+=, -=, etc.) */
+            if (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ ||
+                e->binary.op == SC_TOK_STAR_EQ || e->binary.op == SC_TOK_SLASH_EQ ||
+                e->binary.op == SC_TOK_PERCENT_EQ) {
+                (void)sc_lower_expr(lc, e->binary.rhs, nullptr, false);
+                ScMirPlace lhs_pl = {};
+                if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
+                    if (lhs_pl.has_deref) {
+                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(lhs_pl.local) });
+                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = sc_place_local(lhs_pl.local) });
+                    } else {
+                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->span, .src = lhs_pl });
+                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_WRITE_PLACE, .span = e->span, .dst = lhs_pl });
+                    }
+                }
+                uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+                return tmp;
+            }
+            /* Strict left-to-right binary evaluation */
+            (void)sc_lower_expr(lc, e->binary.lhs, nullptr, false);
+            (void)sc_lower_expr(lc, e->binary.rhs, nullptr, false);
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            return tmp;
+        }
+        case SC_EXPR_MEMBER: {
+            if (e->member.is_arrow) {
+                uint32_t ptr_loc = sc_lower_expr(lc, e->member.base, nullptr, false);
+                if (ptr_loc != SC_LOCAL_NONE) {
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_NULL_CHECK,
+                        .span = e->span,
+                        .src = sc_place_local(ptr_loc),
+                    });
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_DEREF_READ,
+                        .span = e->span,
+                        .src = sc_place_local(ptr_loc),
+                    });
+                }
+            } else {
+                ScMirPlace pl = {};
+                if (sc_extract_place(lc, e, &pl)) {
+                    /* Tagged-union variant check on field access */
+                    const ScType *bt = e->member.base->ty;
+                    if (bt != nullptr && bt->kind == SC_TY_STRUCT && bt->record->is_tagged_union) {
+                        for (size_t fi = 0; fi < bt->record->field_count; ++fi) {
+                            if (bt->record->fields[fi].name == e->member.field &&
+                                bt->record->fields[fi].is_union_variant) {
+                                sc_mir_emit(lc, (ScMirStmt){
+                                    .kind = SC_MIR_TAG_CHECK,
+                                    .span = e->span,
+                                    .src = sc_place_local(pl.local),
+                                    .tag_val = bt->record->fields[fi].when_val,
+                                });
+                                break;
+                            }
+                        }
+                    }
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_READ_PLACE,
+                        .span = e->span,
+                        .src = pl,
+                    });
+                }
+            }
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            return tmp;
+        }
+        case SC_EXPR_INDEX: {
+            ScMirPlace base_pl = {};
+            if (sc_extract_place(lc, e->index.base, &base_pl)) {
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->index.base->span, .src = base_pl });
+            } else {
+                (void)sc_lower_expr(lc, e->index.base, nullptr, false);
+            }
+            (void)sc_lower_expr(lc, e->index.index, nullptr, false);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            return tmp;
+        }
+        case SC_EXPR_SUBSLICE: {
+            ScMirPlace base_pl = {};
+            bool has_pl = sc_extract_place(lc, e->subslice.base, &base_pl);
+            (void)sc_lower_expr(lc, e->subslice.lo, nullptr, false);
+            (void)sc_lower_expr(lc, e->subslice.hi, nullptr, false);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            if (has_pl) {
+                bool want_mut = (ty->kind == SC_TY_SLICE && !ty->slice.is_const_elem);
+                if (expected_ty != nullptr && expected_ty->kind == SC_TY_SLICE &&
+                    expected_ty->slice.is_const_elem) {
+                    want_mut = false;
+                }
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = SC_MIR_BORROW,
+                    .span = e->span,
+                    .dst = sc_place_local(tmp),
+                    .src = base_pl,
+                    .is_mut = want_mut,
+                });
+            } else {
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            }
+            return tmp;
+        }
+        case SC_EXPR_CALL: {
+            /* Strict left-to-right argument evaluation */
+            uint32_t *arg_locs = nullptr;
+            if (e->call.arg_count > 0) {
+                arg_locs = sc_arena_alloc_array(lc->arena, uint32_t, e->call.arg_count);
+            }
+            ScType *callee_ty = e->call.callee->ty;
+            for (size_t i = 0; i < e->call.arg_count; ++i) {
+                ScType *param_ty = nullptr;
+                if (callee_ty != nullptr && callee_ty->kind == SC_TY_FUNC &&
+                    i < callee_ty->func.param_count) {
+                    param_ty = callee_ty->func.params[i];
+                }
+                /* Two-phase borrow support: if arg 0 is `&x` for a mut param and later args exist */
+                if (i == 0 && e->call.arg_count > 1 &&
+                    e->call.args[i]->kind == SC_EXPR_UNARY &&
+                    e->call.args[i]->unary.op == SC_TOK_AMP &&
+                    param_ty != nullptr && sc_type_is_mut_borrow(param_ty)) {
+                    ScMirPlace pl = {};
+                    uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, param_ty,
+                                                    e->call.args[i]->span, false, true, lc->scope_depth);
+                    if (sc_extract_place(lc, e->call.args[i]->unary.operand, &pl)) {
+                        sc_mir_emit(lc, (ScMirStmt){
+                            .kind = SC_MIR_BORROW,
+                            .span = e->call.args[i]->span,
+                            .dst = sc_place_local(tmp),
+                            .src = pl,
+                            .is_mut = true,
+                            .is_two_phase = true,
+                        });
+                    }
+                    arg_locs[i] = tmp;
+                } else {
+                    bool arg_moves = (param_ty == nullptr) || sc_type_is_owned(param_ty);
+                    arg_locs[i] = sc_lower_expr(lc, e->call.args[i], param_ty, arg_moves);
+                }
+            }
+            uint32_t ret_tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            ScSymId cname = (e->call.callee->kind == SC_EXPR_IDENT) ? e->call.callee->ident : SC_SYM_NONE;
+            sc_mir_emit(lc, (ScMirStmt){
+                .kind = SC_MIR_CALL,
+                .span = e->span,
+                .dst = sc_place_local(ret_tmp),
+                .callee_name = cname,
+                .call_args = arg_locs,
+                .call_arg_count = e->call.arg_count,
+            });
+            return ret_tmp;
+        }
+        case SC_EXPR_CAST:
+        case SC_EXPR_BIT_CAST: {
+            uint32_t src_loc = sc_lower_expr(lc, e->cast.expr, nullptr, allow_move);
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            if (src_loc != SC_LOCAL_NONE && sc_type_is_owned(ty)) {
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = SC_MIR_MOVE,
+                    .span = e->span,
+                    .dst = sc_place_local(tmp),
+                    .src = sc_place_local(src_loc),
+                });
+            } else {
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = SC_MIR_INIT,
+                    .span = e->span,
+                    .dst = sc_place_local(tmp),
+                });
+            }
+            return tmp;
+        }
+        case SC_EXPR_INIT_LIST: {
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                (void)sc_lower_expr(lc, e->init_list.items[i].value, nullptr, true);
+            }
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            return tmp;
+        }
+        case SC_EXPR_ARENA_ALLOC: {
+            uint32_t tmp = sc_mir_add_local(lc->fn, SC_SYM_NONE, ty, e->span, false, true, lc->scope_depth);
+            sc_mir_emit(lc, (ScMirStmt){
+                .kind = SC_MIR_BORROW,
+                .span = e->span,
+                .dst = sc_place_local(tmp),
+                .src = sc_place_local(SC_LOCAL_NONE),
+                .is_mut = true,
+                .arena_name = e->arena_alloc.arena_name,
+            });
+            return tmp;
+        }
+    }
+    return SC_LOCAL_NONE;
+}
+
+static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {
+    if (s == nullptr) return;
+    switch (s->kind) {
+        case SC_STMT_BLOCK: {
+            bool prev_unsafe = lc->in_unsafe;
+            if (s->block.is_unsafe) lc->in_unsafe = true;
+            lc->scope_depth++;
+            for (size_t i = 0; i < s->block.count; ++i) {
+                sc_lower_stmt(lc, s->block.stmts[i]);
+            }
+            sc_pop_vars_and_drop(lc, s->span);
+            lc->in_unsafe = prev_unsafe;
+            break;
+        }
+        case SC_STMT_VAR: {
+            ScType *ty = s->var.resolved_type != nullptr ? s->var.resolved_type : lc->sema->ty_i32;
+            uint32_t id = sc_mir_add_local(lc->fn, s->var.name, ty, s->span, false, false, lc->scope_depth);
+            if (s->var.init != nullptr) {
+                uint32_t rhs = sc_lower_expr(lc, s->var.init, ty, true);
+                if (rhs != SC_LOCAL_NONE && sc_type_is_owned(ty)) {
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_MOVE,
+                        .span = s->span,
+                        .dst = sc_place_local(id),
+                        .src = sc_place_local(rhs),
+                    });
+                } else {
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_INIT,
+                        .span = s->span,
+                        .dst = sc_place_local(id),
+                        .src = sc_place_local(rhs),
+                    });
+                    if (rhs != SC_LOCAL_NONE &&
+                        (sc_type_is_mut_borrow(ty) || sc_type_is_shared_borrow(ty))) {
+                        sc_mir_emit(lc, (ScMirStmt){
+                            .kind = SC_MIR_COPY_BORROW,
+                            .span = s->span,
+                            .dst = sc_place_local(id),
+                            .src = sc_place_local(rhs),
+                        });
+                    }
+                }
+            }
+            sc_push_var(lc, s->var.name, id);
+            break;
+        }
+        case SC_STMT_EXPR:
+            (void)sc_lower_expr(lc, s->expr.expr, nullptr, false);
+            break;
+        case SC_STMT_IF: {
+            (void)sc_lower_expr(lc, s->if_s.cond, nullptr, false);
+            uint32_t null_loc = SC_LOCAL_NONE;
+            bool is_neq = false;
+            bool has_null_cmp = sc_match_null_cmp(lc, s->if_s.cond, &null_loc, &is_neq);
+            uint32_t tag_loc = SC_LOCAL_NONE;
+            int64_t tag_val = 0;
+            bool has_tag_cmp = sc_match_tag_cmp(lc, s->if_s.cond, &tag_loc, &tag_val);
+
+            uint32_t then_bb = sc_mir_add_block(lc->fn);
+            uint32_t else_bb = sc_mir_add_block(lc->fn);
+            uint32_t join_bb = sc_mir_add_block(lc->fn);
+
+            sc_mir_term_branch(lc, then_bb, else_bb, s->span);
+
+            lc->cur_block = then_bb;
+            if (has_null_cmp) {
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = is_neq ? SC_MIR_ASSUME_NONNULL : SC_MIR_ASSUME_NULL,
+                    .span = s->if_s.cond->span,
+                    .src = sc_place_local(null_loc),
+                });
+            }
+            if (has_tag_cmp) {
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = SC_MIR_ASSUME_TAG,
+                    .span = s->if_s.cond->span,
+                    .src = sc_place_local(tag_loc),
+                    .tag_val = tag_val,
+                });
+            }
+            sc_lower_stmt(lc, s->if_s.then_br);
+            sc_mir_term_goto(lc, join_bb, s->span);
+
+            lc->cur_block = else_bb;
+            if (has_null_cmp) {
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = is_neq ? SC_MIR_ASSUME_NULL : SC_MIR_ASSUME_NONNULL,
+                    .span = s->if_s.cond->span,
+                    .src = sc_place_local(null_loc),
+                });
+            }
+            if (s->if_s.else_br != nullptr) {
+                sc_lower_stmt(lc, s->if_s.else_br);
+            }
+            sc_mir_term_goto(lc, join_bb, s->span);
+
+            lc->cur_block = join_bb;
+            break;
+        }
+        case SC_STMT_WHILE: {
+            uint32_t cond_bb = sc_mir_add_block(lc->fn);
+            uint32_t body_bb = sc_mir_add_block(lc->fn);
+            uint32_t exit_bb = sc_mir_add_block(lc->fn);
+            sc_mir_term_goto(lc, cond_bb, s->span);
+
+            lc->cur_block = cond_bb;
+            (void)sc_lower_expr(lc, s->while_s.cond, nullptr, false);
+            sc_mir_term_branch(lc, body_bb, exit_bb, s->span);
+
+            uint32_t old_brk = lc->break_target;
+            uint32_t old_cnt = lc->continue_target;
+            uint32_t old_lsd = lc->loop_scope_depth;
+            lc->break_target = exit_bb;
+            lc->continue_target = cond_bb;
+            lc->loop_scope_depth = lc->scope_depth + 1;
+
+            lc->cur_block = body_bb;
+            sc_lower_stmt(lc, s->while_s.body);
+            sc_mir_term_goto(lc, cond_bb, s->span);
+
+            lc->break_target = old_brk;
+            lc->continue_target = old_cnt;
+            lc->loop_scope_depth = old_lsd;
+            lc->cur_block = exit_bb;
+            break;
+        }
+        case SC_STMT_FOR: {
+            lc->scope_depth++;
+            if (s->for_s.init != nullptr) {
+                sc_lower_stmt(lc, s->for_s.init);
+            }
+            uint32_t cond_bb = sc_mir_add_block(lc->fn);
+            uint32_t body_bb = sc_mir_add_block(lc->fn);
+            uint32_t step_bb = sc_mir_add_block(lc->fn);
+            uint32_t exit_bb = sc_mir_add_block(lc->fn);
+            sc_mir_term_goto(lc, cond_bb, s->span);
+
+            lc->cur_block = cond_bb;
+            if (s->for_s.cond != nullptr) {
+                (void)sc_lower_expr(lc, s->for_s.cond, nullptr, false);
+                sc_mir_term_branch(lc, body_bb, exit_bb, s->span);
+            } else {
+                sc_mir_term_goto(lc, body_bb, s->span);
+            }
+
+            uint32_t old_brk = lc->break_target;
+            uint32_t old_cnt = lc->continue_target;
+            uint32_t old_lsd = lc->loop_scope_depth;
+            lc->break_target = exit_bb;
+            lc->continue_target = step_bb;
+            lc->loop_scope_depth = lc->scope_depth + 1;
+
+            lc->cur_block = body_bb;
+            sc_lower_stmt(lc, s->for_s.body);
+            sc_mir_term_goto(lc, step_bb, s->span);
+
+            lc->cur_block = step_bb;
+            if (s->for_s.step != nullptr) {
+                (void)sc_lower_expr(lc, s->for_s.step, nullptr, false);
+            }
+            sc_mir_term_goto(lc, cond_bb, s->span);
+
+            lc->break_target = old_brk;
+            lc->continue_target = old_cnt;
+            lc->loop_scope_depth = old_lsd;
+            lc->cur_block = exit_bb;
+            sc_pop_vars_and_drop(lc, s->span);
+            break;
+        }
+        case SC_STMT_RETURN: {
+            uint32_t ret_loc = SC_LOCAL_NONE;
+            uint32_t skip_local = SC_LOCAL_NONE;
+            if (s->ret.expr != nullptr) {
+                if (s->ret.expr->kind == SC_EXPR_IDENT) {
+                    skip_local = sc_lookup_var(lc, s->ret.expr->ident);
+                }
+                ret_loc = sc_lower_expr(lc, s->ret.expr, lc->fn->ret_type, true);
+                sc_mir_emit(lc, (ScMirStmt){
+                    .kind = SC_MIR_RETURN_VAL,
+                    .span = s->span,
+                    .src = sc_place_local(ret_loc),
+                });
+            }
+            sc_emit_drops_down_to(lc, 1, s->span, skip_local);
+            sc_mir_term_return(lc, s->span);
+            break;
+        }
+        case SC_STMT_BREAK:
+            if (lc->break_target != SC_BLOCK_NONE) {
+                sc_emit_drops_down_to(lc, lc->loop_scope_depth, s->span, SC_LOCAL_NONE);
+                sc_mir_term_goto(lc, lc->break_target, s->span);
+            }
+            break;
+        case SC_STMT_CONTINUE:
+            if (lc->continue_target != SC_BLOCK_NONE) {
+                sc_emit_drops_down_to(lc, lc->loop_scope_depth, s->span, SC_LOCAL_NONE);
+                sc_mir_term_goto(lc, lc->continue_target, s->span);
+            }
+            break;
+        case SC_STMT_LABEL:
+            sc_lower_stmt(lc, s->label_s.stmt);
+            break;
+        case SC_STMT_ARENA:
+            sc_mir_emit(lc, (ScMirStmt){
+                .kind = SC_MIR_ARENA_ENTER,
+                .span = s->span,
+                .arena_name = s->arena_s.name,
+            });
+            sc_lower_stmt(lc, s->arena_s.body);
+            sc_mir_emit(lc, (ScMirStmt){
+                .kind = SC_MIR_ARENA_EXIT,
+                .span = s->span,
+                .arena_name = s->arena_s.name,
+            });
+            break;
+        case SC_STMT_SWITCH: {
+            (void)sc_lower_expr(lc, s->switch_s.cond, nullptr, false);
+            /* Detect switch (u.tag) for tagged-union narrowing */
+            uint32_t tag_u = SC_LOCAL_NONE;
+            if (s->switch_s.cond->kind == SC_EXPR_MEMBER &&
+                s->switch_s.cond->member.base->kind == SC_EXPR_IDENT) {
+                const ScType *bt = s->switch_s.cond->member.base->ty;
+                if (bt != nullptr && bt->kind == SC_TY_STRUCT && bt->record->is_tagged_union &&
+                    s->switch_s.cond->member.field == bt->record->tagged_by) {
+                    tag_u = sc_lookup_var(lc, s->switch_s.cond->member.base->ident);
+                }
+            }
+            uint32_t join_bb = sc_mir_add_block(lc->fn);
+            uint32_t old_brk = lc->break_target;
+            lc->break_target = join_bb;
+
+            uint32_t dispatch_bb = lc->cur_block;
+            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
+                const ScSwitchCase *c = &s->switch_s.cases[ci];
+                uint32_t case_bb = sc_mir_add_block(lc->fn);
+                uint32_t next_disp = (ci + 1 < s->switch_s.case_count)
+                                         ? sc_mir_add_block(lc->fn)
+                                         : join_bb;
+                lc->cur_block = dispatch_bb;
+                sc_mir_term_branch(lc, case_bb, next_disp, c->span);
+
+                lc->cur_block = case_bb;
+                if (!c->is_default && tag_u != SC_LOCAL_NONE) {
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_ASSUME_TAG,
+                        .span = c->span,
+                        .src = sc_place_local(tag_u),
+                        .tag_val = c->value,
+                    });
+                }
+                for (size_t si = 0; si < c->stmt_count; ++si) {
+                    sc_lower_stmt(lc, c->stmts[si]);
+                }
+                sc_mir_term_goto(lc, join_bb, c->span);
+                dispatch_bb = next_disp;
+            }
+            lc->break_target = old_brk;
+            lc->cur_block = join_bb;
+            break;
+        }
+        case SC_STMT_DEFER:
+            sc_lower_stmt(lc, s->defer_s.body);
+            break;
+        case SC_STMT_STATIC_ASSERT:
+        case SC_STMT_GOTO:
+            break;
+    }
+}
+
+static void sc_add_pred(ScMirBlock *bb, uint32_t pred) {
+    for (size_t i = 0; i < bb->pred_count; ++i) {
+        if (bb->preds[i] == pred) return;
+    }
+    if (bb->pred_count >= bb->pred_cap) {
+        size_t nc = bb->pred_cap == 0 ? 4 : bb->pred_cap * 2;
+        uint32_t *np = realloc(bb->preds, nc * sizeof(uint32_t));
+        if (np == nullptr) abort();
+        bb->preds = np;
+        bb->pred_cap = nc;
+    }
+    bb->preds[bb->pred_count++] = pred;
+}
+
+static void sc_build_preds(ScMirFunc *fn) {
+    for (uint32_t i = 0; i < fn->block_count; ++i) {
+        ScMirTerm t = fn->blocks[i].term;
+        if (t.kind == SC_TERM_GOTO && t.target < fn->block_count) {
+            sc_add_pred(&fn->blocks[t.target], i);
+        } else if (t.kind == SC_TERM_BRANCH) {
+            if (t.target < fn->block_count) sc_add_pred(&fn->blocks[t.target], i);
+            if (t.false_target < fn->block_count) sc_add_pred(&fn->blocks[t.false_target], i);
+        }
+    }
+}
+
+bool sc_lower_to_mir(ScArena *arena,
+                     ScInterner *intern,
+                     ScDiagEngine *diag,
+                     const ScSemaContext *sema,
+                     const ScTranslationUnit *tu,
+                     ScMirProgram *out_prog) {
+    size_t fn_count = 0;
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        if (tu->decls[i]->kind == SC_DECL_FUNC && tu->decls[i]->func.body != nullptr) {
+            fn_count++;
+        }
+    }
+    out_prog->func_count = fn_count;
+    out_prog->funcs = fn_count > 0 ? calloc(fn_count, sizeof(ScMirFunc)) : nullptr;
+
+    size_t fi = 0;
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind != SC_DECL_FUNC || d->func.body == nullptr) {
+            continue;
+        }
+        ScMirFunc *fn = &out_prog->funcs[fi++];
+        fn->name = d->name;
+        fn->span = d->span;
+        fn->ret_type = d->func.resolved_ret_type;
+        fn->is_unsafe = d->func.is_unsafe;
+
+        ScLowerCtx lc = {
+            .arena = arena,
+            .intern = intern,
+            .diag = diag,
+            .sema = sema,
+            .fn = fn,
+            .cur_block = sc_mir_add_block(fn),
+            .scope_depth = 1,
+            .in_unsafe = d->func.is_unsafe,
+            .break_target = SC_BLOCK_NONE,
+            .continue_target = SC_BLOCK_NONE,
+        };
+
+        /* Register parameters as initialized locals at scope_depth 1 */
+        for (size_t p = 0; p < d->func.param_count; ++p) {
+            uint32_t pid = sc_mir_add_local(fn, d->func.params[p].name,
+                                            d->func.params[p].resolved_type,
+                                            d->func.params[p].span,
+                                            true, false, 1);
+            sc_mir_emit(&lc, (ScMirStmt){
+                .kind = SC_MIR_INIT,
+                .span = d->func.params[p].span,
+                .dst = sc_place_local(pid),
+            });
+            if (d->func.params[p].name != SC_SYM_NONE) {
+                sc_push_var(&lc, d->func.params[p].name, pid);
+            }
+        }
+
+        sc_lower_stmt(&lc, d->func.body);
+        sc_emit_drops_down_to(&lc, 1, d->span, SC_LOCAL_NONE);
+        sc_mir_term_return(&lc, d->span);
+        sc_build_preds(fn);
+
+        free(lc.vars);
+    }
+
+    return !sc_diag_has_errors(diag);
+}
+
+void sc_mir_program_destroy(ScMirProgram *prog) {
+    for (size_t i = 0; i < prog->func_count; ++i) {
+        ScMirFunc *fn = &prog->funcs[i];
+        for (uint32_t b = 0; b < fn->block_count; ++b) {
+            free(fn->blocks[b].stmts);
+            free(fn->blocks[b].preds);
+        }
+        free(fn->blocks);
+        free(fn->locals);
+    }
+    free(prog->funcs);
+    prog->funcs = nullptr;
+    prog->func_count = 0;
+}

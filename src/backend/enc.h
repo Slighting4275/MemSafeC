@@ -1,0 +1,77 @@
+#ifndef SC_BACKEND_ENC_H
+#define SC_BACKEND_ENC_H
+
+#include "backend/lir.h"
+#include "common/intern.h"
+#include "common/target.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum ScRelocKind : uint8_t {
+    SC_RELOC_X64_CALL_REL32 = 0,
+    SC_RELOC_X64_WIN64_EXITPROCESS_RIP32,
+    SC_RELOC_ARM64_BL26,
+} ScRelocKind;
+
+typedef struct ScReloc {
+    ScRelocKind kind;
+    uint32_t offset;
+    ScSymId target_sym;
+} ScReloc;
+
+typedef struct ScFuncSpan {
+    ScSymId name;
+    uint32_t start_off;
+    uint32_t end_off;
+    uint32_t frame_size;
+} ScFuncSpan;
+
+typedef struct ScCodeObj {
+    uint8_t *code;
+    size_t code_len;
+    size_t code_cap;
+
+    ScFuncSpan *funcs;
+    size_t func_count;
+    size_t func_cap;
+
+    ScReloc *relocs;
+    size_t reloc_count;
+    size_t reloc_cap;
+
+    uint32_t entry_offset;
+} ScCodeObj;
+
+void sc_codeobj_init(ScCodeObj *obj);
+void sc_codeobj_destroy(ScCodeObj *obj);
+void sc_codeobj_emit_u8(ScCodeObj *obj, uint8_t b);
+void sc_codeobj_emit_u32(ScCodeObj *obj, uint32_t v);
+void sc_codeobj_emit_u64(ScCodeObj *obj, uint64_t v);
+void sc_codeobj_add_reloc(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScSymId sym);
+void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame);
+
+[[nodiscard]] bool sc_encode_x86_64(const ScInterner *intern,
+                                    const ScTargetInfo *target,
+                                    const ScLirProgram *prog,
+                                    ScCodeObj *out_obj);
+
+[[nodiscard]] bool sc_encode_aarch64(const ScInterner *intern,
+                                     const ScTargetInfo *target,
+                                     const ScLirProgram *prog,
+                                     ScCodeObj *out_obj);
+
+/* Three concrete cross-linkers (M4c) */
+[[nodiscard]] bool sc_link_elf64(const ScTargetInfo *target,
+                                 const ScCodeObj *obj,
+                                 const char *out_path);
+
+[[nodiscard]] bool sc_link_pe32plus(const ScTargetInfo *target,
+                                    const ScCodeObj *obj,
+                                    const char *out_path);
+
+[[nodiscard]] bool sc_link_macho64(const ScTargetInfo *target,
+                                   const ScCodeObj *obj,
+                                   const char *out_path);
+
+#endif /* SC_BACKEND_ENC_H */

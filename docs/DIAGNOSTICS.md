@@ -1,0 +1,16 @@
+# Safe C23 Diagnostic Code Catalog (`SC0001`–`SC0999`)
+
+Every compile-time rejection in `safec23` carries a stable diagnostic code, primary source span, optional secondary spans (e.g., borrow origin, move site, arena scope), and an actionable note/help message.
+
+| Range | Pass / Subsystem | Description |
+|---|---|---|
+| `SC0001`–`SC0099` | CLI / Driver / Preprocessor | File I/O, `#include`, `#embed`, macro expansion, invalid flags |
+| `SC0100`–`SC0199` | Lexer & Parser | Invalid tokens, lifetime syntax in expression position, syntax errors |
+| `SC0200`–`SC0299` | Type Checker & Safe-Mode Rules | Type mismatches, banned unsafe ops outside `__unsafe`, `sc_bit_cast` violations |
+| `SC0300`–`SC0399` | Move & Definite-Init (`moveck`) | Use of uninitialized place, use after move, leak of `_Owned`, partial move from tagged union |
+| `SC0400`–`SC0499` | Polonius Borrow Checker (`borrowck`) | Aliasing XOR Mutability conflict, dangling borrow, lifetime escape, arena `'A` escape |
+| `SC0500`–`SC0599` | Flow Safety (`flowck`) | Dereference of unnarrowed `_Nullable`, tagged-union variant mismatch, direct tag write, `counted_by` mutation |
+| `SC0600`–`SC0699` | Spatial & Arithmetic Safety (`vrp`) | Statically provable OOB index, invalid index narrowing/sign conversion, div-by-zero / invalid shift |
+| `SC0700`–`SC0799` | Concurrency (`threadck`) | Non-`Send` across thread, non-`Sync` shared ref or `const` global, missing `guarded_by` lock |
+| `SC0800`–`SC0899` | Codegen & FFI (`sc-bindgen`) | Unannotated FFI contract, unsupported ABI lowering |
+| `SC0900`–`SC0999` | Internal Compiler Error (ICE) | Unexpected compiler invariant failure |

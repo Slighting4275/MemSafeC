@@ -1,0 +1,1694 @@
+#include "front/parse.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct ScParser {
+    ScArena *arena;
+    ScInterner *intern;
+    ScDiagEngine *diag;
+    const ScToken *toks;
+    size_t len;
+    size_t pos;
+
+    /* Simple typedef name registry so parser can distinguish Type *x from a * b */
+    ScSymId *typedefs;
+    size_t typedef_count;
+    size_t typedef_cap;
+} ScParser;
+
+static ScToken sc_peek(const ScParser *p) {
+    if (p->pos >= p->len) {
+        return p->toks[p->len - 1];
+    }
+    return p->toks[p->pos];
+}
+
+static ScToken sc_peek_at(const ScParser *p, size_t offset) {
+    if (p->pos + offset >= p->len) {
+        return p->toks[p->len - 1];
+    }
+    return p->toks[p->pos + offset];
+}
+
+static ScToken sc_advance(ScParser *p) {
+    ScToken t = sc_peek(p);
+    if (p->pos + 1 < p->len) {
+        p->pos++;
+    }
+    return t;
+}
+
+static bool sc_match(ScParser *p, ScTokKind kind) {
+    if (sc_peek(p).kind == kind) {
+        sc_advance(p);
+        return true;
+    }
+    return false;
+}
+
+static bool sc_expect(ScParser *p, ScTokKind kind, const char *msg) {
+    if (sc_peek(p).kind == kind) {
+        sc_advance(p);
+        return true;
+    }
+    sc_diag_error(p->diag, "SC0110", sc_peek(p).span, msg);
+    return false;
+}
+
+static void sc_register_typedef(ScParser *p, ScSymId name) {
+    for (size_t i = 0; i < p->typedef_count; ++i) {
+        if (p->typedefs[i] == name) {
+            return;
+        }
+    }
+    if (p->typedef_count >= p->typedef_cap) {
+        size_t nc = p->typedef_cap == 0 ? 32 : p->typedef_cap * 2;
+        ScSymId *nt = realloc(p->typedefs, nc * sizeof(ScSymId));
+        if (nt == nullptr) {
+            abort();
+        }
+        p->typedefs = nt;
+        p->typedef_cap = nc;
+    }
+    p->typedefs[p->typedef_count++] = name;
+}
+
+static bool sc_is_typedef_name(const ScParser *p, ScSymId name) {
+    for (size_t i = 0; i < p->typedef_count; ++i) {
+        if (p->typedefs[i] == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool sc_is_builtin_type_name(const ScParser *p, ScSymId sym, ScPrimKind *out_prim) {
+    const char *s = sc_intern_str(p->intern, sym);
+    if (strcmp(s, "int8_t") == 0)    { *out_prim = SC_PRIM_I8;    return true; }
+    if (strcmp(s, "uint8_t") == 0)   { *out_prim = SC_PRIM_U8;    return true; }
+    if (strcmp(s, "int16_t") == 0)   { *out_prim = SC_PRIM_I16;   return true; }
+    if (strcmp(s, "uint16_t") == 0)  { *out_prim = SC_PRIM_U16;   return true; }
+    if (strcmp(s, "int32_t") == 0)   { *out_prim = SC_PRIM_I32;   return true; }
+    if (strcmp(s, "uint32_t") == 0)  { *out_prim = SC_PRIM_U32;   return true; }
+    if (strcmp(s, "int64_t") == 0)   { *out_prim = SC_PRIM_I64;   return true; }
+    if (strcmp(s, "uint64_t") == 0)  { *out_prim = SC_PRIM_U64;   return true; }
+    if (strcmp(s, "size_t") == 0)    { *out_prim = SC_PRIM_USIZE; return true; }
+    if (strcmp(s, "ssize_t") == 0)   { *out_prim = SC_PRIM_ISIZE; return true; }
+    if (strcmp(s, "ptrdiff_t") == 0) { *out_prim = SC_PRIM_ISIZE; return true; }
+    if (strcmp(s, "uintptr_t") == 0) { *out_prim = SC_PRIM_USIZE; return true; }
+    if (strcmp(s, "intptr_t") == 0)  { *out_prim = SC_PRIM_ISIZE; return true; }
+    return false;
+}
+
+static bool sc_starts_type(const ScParser *p) {
+    ScToken t = sc_peek(p);
+    switch (t.kind) {
+        case SC_TOK_KW_AUTO:
+        case SC_TOK_KW_CONST:
+        case SC_TOK_KW_CONSTEXPR:
+        case SC_TOK_KW_VOLATILE:
+        case SC_TOK_KW_RESTRICT:
+        case SC_TOK_KW_VOID:
+        case SC_TOK_KW_BOOL:
+        case SC_TOK_KW_CHAR:
+        case SC_TOK_KW_SHORT:
+        case SC_TOK_KW_INT:
+        case SC_TOK_KW_LONG:
+        case SC_TOK_KW_SIGNED:
+        case SC_TOK_KW_UNSIGNED:
+        case SC_TOK_KW_FLOAT:
+        case SC_TOK_KW_DOUBLE:
+        case SC_TOK_KW_STRUCT:
+        case SC_TOK_KW_UNION:
+        case SC_TOK_KW_ENUM:
+        case SC_TOK_KW_ATOMIC:
+            return true;
+        case SC_TOK_IDENT: {
+            ScPrimKind prim = SC_PRIM_VOID;
+            return sc_is_builtin_type_name(p, t.sym, &prim) || sc_is_typedef_name(p, t.sym);
+        }
+        default:
+            return false;
+    }
+}
+
+/* Forward declarations */
+static ScExpr *sc_parse_expr(ScParser *p);
+static ScExpr *sc_parse_assign(ScParser *p);
+static ScStmt *sc_parse_stmt(ScParser *p);
+static ScStmt *sc_parse_block(ScParser *p, bool is_unsafe);
+
+typedef struct ScAttrInfo {
+    ScSymId drop_fn;
+    ScSymId drop_ptr_fn;
+    ScSymId tagged_by;
+    ScSymId when_variant;
+    ScSymId counted_by;
+    ScSymId sized_by;
+    ScSymId guarded_by;
+    ScSymId requires_lock;
+    bool is_cell;
+    bool is_packed;
+} ScAttrInfo;
+
+/* Parse [[ ... ]] attributes; extract sc::* safety attributes */
+static void sc_parse_attributes(ScParser *p, ScAttrInfo *out) {
+    while (sc_match(p, SC_TOK_LBRACKET2)) {
+        while (sc_peek(p).kind != SC_TOK_EOF) {
+            if (sc_match(p, SC_TOK_RBRACKET2)) {
+                break;
+            }
+            if (sc_peek(p).kind == SC_TOK_IDENT &&
+                strcmp(sc_intern_str(p->intern, sc_peek(p).sym), "sc") == 0 &&
+                sc_peek_at(p, 1).kind == SC_TOK_COLON2 &&
+                sc_peek_at(p, 2).kind == SC_TOK_IDENT) {
+                sc_advance(p); /* sc */
+                sc_advance(p); /* :: */
+                ScToken attr = sc_advance(p);
+                const char *aname = sc_intern_str(p->intern, attr.sym);
+                if (out != nullptr) {
+                    if (strcmp(aname, "cell") == 0)   out->is_cell = true;
+                    if (strcmp(aname, "packed") == 0) out->is_packed = true;
+                }
+                if (sc_match(p, SC_TOK_LPAREN)) {
+                    if (sc_peek(p).kind == SC_TOK_IDENT) {
+                        ScSymId arg = sc_advance(p).sym;
+                        if (out != nullptr) {
+                            if (strcmp(aname, "drop") == 0)            out->drop_fn = arg;
+                            else if (strcmp(aname, "drop_ptr") == 0)   out->drop_ptr_fn = arg;
+                            else if (strcmp(aname, "tagged_by") == 0)  out->tagged_by = arg;
+                            else if (strcmp(aname, "when") == 0)       out->when_variant = arg;
+                            else if (strcmp(aname, "counted_by") == 0)    out->counted_by = arg;
+                            else if (strcmp(aname, "sized_by") == 0)      out->sized_by = arg;
+                            else if (strcmp(aname, "guarded_by") == 0)    out->guarded_by = arg;
+                            else if (strcmp(aname, "requires_lock") == 0) out->requires_lock = arg;
+                        }
+                    }
+                    while (sc_peek(p).kind != SC_TOK_EOF && sc_peek(p).kind != SC_TOK_RPAREN) {
+                        sc_advance(p);
+                    }
+                    sc_match(p, SC_TOK_RPAREN);
+                }
+                continue;
+            }
+            sc_advance(p);
+        }
+    }
+}
+
+/* Parse optional <'a, 'b> strictly in type/declaration positions (Q2) */
+static void sc_parse_lifetime_params(ScParser *p, ScSymId **out_list, size_t *out_count) {
+    if (sc_peek(p).kind != SC_TOK_LT || sc_peek_at(p, 1).kind != SC_TOK_LIFETIME) {
+        return;
+    }
+    sc_advance(p); /* < */
+    ScSymId lts[16] = {};
+    size_t count = 0;
+    while (sc_peek(p).kind == SC_TOK_LIFETIME && count < 16) {
+        lts[count++] = sc_advance(p).sym;
+        if (!sc_match(p, SC_TOK_COMMA)) break;
+    }
+    (void)sc_expect(p, SC_TOK_GT, "expected '>' after lifetime parameter list");
+    if (out_list != nullptr && out_count != nullptr && count > 0) {
+        *out_list = sc_arena_alloc_array(p->arena, ScSymId, count);
+        memcpy(*out_list, lts, count * sizeof(ScSymId));
+        *out_count = count;
+    }
+}
+
+/* Parse base type specifiers (const, unsigned, struct Foo, int32_t, etc.) */
+static ScAstType *sc_parse_base_type(ScParser *p) {
+    ScSpan start = sc_peek(p).span;
+    bool is_const = false;
+    bool saw_unsigned = false;
+    bool saw_signed = false;
+    bool saw_short = false;
+    int long_count = 0;
+    bool saw_int = false;
+    bool saw_char = false;
+    bool saw_bool = false;
+    bool saw_void = false;
+    bool saw_float = false;
+    bool saw_double = false;
+    ScAstType *named = nullptr;
+
+    while (true) {
+        ScToken t = sc_peek(p);
+        if (t.kind == SC_TOK_KW_AUTO) {
+            sc_advance(p);
+            ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
+            at->kind = SC_AST_TY_AUTO;
+            at->span = t.span;
+            at->is_const = is_const;
+            return at;
+        } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
+            is_const = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_VOLATILE || t.kind == SC_TOK_KW_RESTRICT) {
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_UNSIGNED) {
+            saw_unsigned = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_SIGNED) {
+            saw_signed = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_SHORT) {
+            saw_short = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_LONG) {
+            long_count++;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_INT) {
+            saw_int = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_CHAR) {
+            saw_char = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_BOOL) {
+            saw_bool = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_VOID) {
+            saw_void = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_FLOAT) {
+            saw_float = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_DOUBLE) {
+            saw_double = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_STRUCT || t.kind == SC_TOK_KW_UNION || t.kind == SC_TOK_KW_ENUM) {
+            sc_advance(p);
+            if (sc_peek(p).kind != SC_TOK_IDENT) {
+                sc_diag_error(p->diag, "SC0111", sc_peek(p).span, "expected tag name");
+                return nullptr;
+            }
+            ScToken tag = sc_advance(p);
+            named = sc_arena_alloc(p->arena, ScAstType);
+            named->kind = SC_AST_TY_NAMED;
+            named->span = sc_span_merge(start, tag.span);
+            named->named.name = tag.sym;
+            named->named.is_struct_tag = (t.kind == SC_TOK_KW_STRUCT);
+            named->named.is_union_tag = (t.kind == SC_TOK_KW_UNION);
+            named->named.is_enum_tag = (t.kind == SC_TOK_KW_ENUM);
+            if (t.kind == SC_TOK_KW_STRUCT) {
+                sc_parse_lifetime_params(p, nullptr, nullptr);
+            }
+            break;
+        } else if (t.kind == SC_TOK_IDENT && named == nullptr &&
+                   !saw_int && !saw_char && !saw_bool && !saw_void &&
+                   !saw_float && !saw_double && !saw_unsigned && !saw_signed &&
+                   !saw_short && long_count == 0) {
+            ScPrimKind prim = SC_PRIM_VOID;
+            if (sc_is_builtin_type_name(p, t.sym, &prim)) {
+                sc_advance(p);
+                named = sc_arena_alloc(p->arena, ScAstType);
+                named->kind = SC_AST_TY_PRIM;
+                named->span = sc_span_merge(start, t.span);
+                named->prim = prim;
+                break;
+            }
+            if (sc_is_typedef_name(p, t.sym)) {
+                sc_advance(p);
+                named = sc_arena_alloc(p->arena, ScAstType);
+                named->kind = SC_AST_TY_NAMED;
+                named->span = sc_span_merge(start, t.span);
+                named->named.name = t.sym;
+                break;
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+
+    if (sc_match(p, SC_TOK_KW_CONST)) {
+        is_const = true;
+    }
+
+    if (named != nullptr) {
+        named->is_const = is_const;
+        return named;
+    }
+
+    ScAstType *ty = sc_arena_alloc(p->arena, ScAstType);
+    ty->kind = SC_AST_TY_PRIM;
+    ty->span = start;
+    ty->is_const = is_const;
+
+    if (saw_void)        ty->prim = SC_PRIM_VOID;
+    else if (saw_bool)   ty->prim = SC_PRIM_BOOL;
+    else if (saw_float)  ty->prim = SC_PRIM_F32;
+    else if (saw_double) ty->prim = SC_PRIM_F64;
+    else if (saw_char)   ty->prim = saw_unsigned ? SC_PRIM_U8 : (saw_signed ? SC_PRIM_I8 : SC_PRIM_CHAR);
+    else if (saw_short)  ty->prim = saw_unsigned ? SC_PRIM_U16 : SC_PRIM_I16;
+    else if (long_count >= 2) ty->prim = saw_unsigned ? SC_PRIM_ULLONG : SC_PRIM_LLONG;
+    else if (long_count == 1) ty->prim = saw_unsigned ? SC_PRIM_ULONG : SC_PRIM_LONG;
+    else if (saw_unsigned)    ty->prim = SC_PRIM_U32;
+    else if (saw_int || saw_signed) ty->prim = SC_PRIM_I32;
+    else {
+        sc_diag_error(p->diag, "SC0112", start, "expected type specifier");
+        return nullptr;
+    }
+    return ty;
+}
+
+/* Parse pointer stars and slice/array suffixes around an optional declarator name */
+static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) {
+    ScAstType *ty = sc_parse_base_type(p);
+    if (ty == nullptr) {
+        return nullptr;
+    }
+
+    /* Prefix slice syntax: `const T[_Slice]` or `T[_Slice] _Owned` before name */
+    if (sc_peek(p).kind == SC_TOK_LBRACKET && sc_peek_at(p, 1).kind == SC_TOK_KW_SLICE) {
+        ScToken lb = sc_advance(p);
+        sc_advance(p); /* _Slice */
+        if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after _Slice")) {
+            return nullptr;
+        }
+        ScAstType *sl = sc_arena_alloc(p->arena, ScAstType);
+        sl->kind = SC_AST_TY_SLICE;
+        sl->span = sc_span_merge(ty->span, lb.span);
+        sl->is_const = ty->is_const;
+        sl->slice.elem = ty;
+        while (sc_peek(p).kind == SC_TOK_KW_OWNED || sc_peek(p).kind == SC_TOK_KW_CONST) {
+            if (sc_match(p, SC_TOK_KW_OWNED)) sl->is_owned = true;
+            if (sc_match(p, SC_TOK_KW_CONST)) sl->is_const = true;
+        }
+        ty = sl;
+    }
+
+    /* Pointer chain: * ['a] [const] [_Owned] [_Nullable] [_Noescape] [_Static] */
+    while (sc_match(p, SC_TOK_STAR)) {
+        ScAstType *ptr = sc_arena_alloc(p->arena, ScAstType);
+        ptr->kind = SC_AST_TY_PTR;
+        ptr->span = ty->span;
+        ptr->ptr.inner = ty;
+        /* Pointee constness stays on inner; pointer-level qualifiers parsed here */
+        while (true) {
+            if (sc_match(p, SC_TOK_KW_CONST))          ptr->is_const = true;
+            else if (sc_match(p, SC_TOK_KW_RESTRICT))  { /* accepted */ }
+            else if (sc_match(p, SC_TOK_KW_OWNED))     ptr->is_owned = true;
+            else if (sc_match(p, SC_TOK_KW_NULLABLE))  ptr->is_nullable = true;
+            else if (sc_match(p, SC_TOK_KW_NOESCAPE))  ptr->is_noescape = true;
+            else if (sc_match(p, SC_TOK_KW_SC_STATIC)) ptr->is_static_lt = true;
+            else if (sc_peek(p).kind == SC_TOK_LIFETIME) {
+                ptr->lifetime = sc_advance(p).sym;
+            } else {
+                break;
+            }
+        }
+        ty = ptr;
+    }
+
+    if (out_name != nullptr) {
+        *out_name = SC_SYM_NONE;
+        if (sc_peek(p).kind == SC_TOK_IDENT) {
+            *out_name = sc_advance(p).sym;
+        }
+    }
+
+    /* Trailing array or slice brackets: `int a[10]` or `int s[_Slice]` */
+    while (sc_match(p, SC_TOK_LBRACKET)) {
+        if (sc_match(p, SC_TOK_KW_SLICE)) {
+            if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after _Slice")) {
+                return nullptr;
+            }
+            ScAstType *sl = sc_arena_alloc(p->arena, ScAstType);
+            sl->kind = SC_AST_TY_SLICE;
+            sl->span = ty->span;
+            sl->is_const = ty->is_const;
+            sl->slice.elem = ty;
+            if (sc_match(p, SC_TOK_KW_OWNED)) {
+                sl->is_owned = true;
+            }
+            ty = sl;
+        } else {
+            ScAstType *arr = sc_arena_alloc(p->arena, ScAstType);
+            arr->kind = SC_AST_TY_ARRAY;
+            arr->span = ty->span;
+            arr->array.elem = ty;
+            if (sc_peek(p).kind != SC_TOK_RBRACKET) {
+                arr->array.len_expr = sc_parse_expr(p);
+                if (arr->array.len_expr != nullptr && arr->array.len_expr->kind == SC_EXPR_INT) {
+                    arr->array.const_len = arr->array.len_expr->int_lit.val;
+                    arr->array.has_const_len = true;
+                }
+            }
+            if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' in array declarator")) {
+                return nullptr;
+            }
+            ty = arr;
+        }
+    }
+
+    return ty;
+}
+
+static ScExpr *sc_parse_init_list(ScParser *p, ScAstType *cast_type, ScSpan start) {
+    if (!sc_expect(p, SC_TOK_LBRACE, "expected '{'")) {
+        return nullptr;
+    }
+    ScInitItem *items = nullptr;
+    size_t count = 0;
+    size_t cap = 0;
+    while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
+        ScInitItem item = { .field_name = SC_SYM_NONE, .span = sc_peek(p).span };
+        if (sc_match(p, SC_TOK_DOT)) {
+            if (sc_peek(p).kind != SC_TOK_IDENT) {
+                sc_diag_error(p->diag, "SC0113", sc_peek(p).span, "expected field name after '.'");
+                free(items);
+                return nullptr;
+            }
+            item.field_name = sc_advance(p).sym;
+            if (!sc_expect(p, SC_TOK_EQ, "expected '=' in designated initializer")) {
+                free(items);
+                return nullptr;
+            }
+        }
+        item.value = sc_parse_assign(p);
+        if (item.value == nullptr) {
+            free(items);
+            return nullptr;
+        }
+        if (count >= cap) {
+            cap = cap == 0 ? 8 : cap * 2;
+            ScInitItem *ni = realloc(items, cap * sizeof(ScInitItem));
+            if (ni == nullptr) abort();
+            items = ni;
+        }
+        items[count++] = item;
+        if (!sc_match(p, SC_TOK_COMMA)) {
+            break;
+        }
+    }
+    ScToken rb = sc_peek(p);
+    if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) {
+        free(items);
+        return nullptr;
+    }
+
+    ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+    e->kind = SC_EXPR_INIT_LIST;
+    e->span = sc_span_merge(start, rb.span);
+    e->init_list.type = cast_type;
+    e->init_list.count = count;
+    if (count > 0) {
+        e->init_list.items = sc_arena_alloc_array(p->arena, ScInitItem, count);
+        memcpy(e->init_list.items, items, count * sizeof(ScInitItem));
+    }
+    free(items);
+    return e;
+}
+
+static ScExpr *sc_parse_primary(ScParser *p) {
+    ScToken t = sc_peek(p);
+    switch (t.kind) {
+        case SC_TOK_INT_LIT: {
+            sc_advance(p);
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_INT;
+            e->span = t.span;
+            e->int_lit.val = t.int_val;
+            e->int_lit.is_unsigned = t.int_is_unsigned;
+            e->int_lit.is_long = t.int_is_long;
+            return e;
+        }
+        case SC_TOK_FLOAT_LIT: {
+            sc_advance(p);
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_FLOAT;
+            e->span = t.span;
+            e->float_val = t.float_val;
+            return e;
+        }
+        case SC_TOK_KW_TRUE:
+        case SC_TOK_KW_FALSE: {
+            sc_advance(p);
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_BOOL;
+            e->span = t.span;
+            e->bool_val = (t.kind == SC_TOK_KW_TRUE);
+            return e;
+        }
+        case SC_TOK_CHAR_LIT: {
+            sc_advance(p);
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_CHAR;
+            e->span = t.span;
+            e->char_val = t.int_val;
+            return e;
+        }
+        case SC_TOK_STR_LIT: {
+            sc_advance(p);
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_STR;
+            e->span = t.span;
+            e->str_sym = t.sym;
+            return e;
+        }
+        case SC_TOK_KW_NULLPTR: {
+            sc_advance(p);
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_NULLPTR;
+            e->span = t.span;
+            return e;
+        }
+        case SC_TOK_IDENT: {
+            if (strcmp(sc_intern_str(p->intern, t.sym), "arena_alloc") == 0 &&
+                sc_peek_at(p, 1).kind == SC_TOK_LPAREN) {
+                sc_advance(p); /* arena_alloc */
+                sc_advance(p); /* ( */
+                if (sc_peek(p).kind != SC_TOK_IDENT) {
+                    sc_diag_error(p->diag, "SC0122", sc_peek(p).span,
+                                  "expected arena name as first argument to arena_alloc(A, T)");
+                    return nullptr;
+                }
+                ScSymId aname = sc_advance(p).sym;
+                if (!sc_expect(p, SC_TOK_COMMA, "expected ',' in arena_alloc(A, T)")) return nullptr;
+                ScAstType *aty = sc_parse_type_with_declarator(p, nullptr);
+                if (aty == nullptr) return nullptr;
+                ScToken rp = sc_peek(p);
+                if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after arena_alloc")) return nullptr;
+                ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+                e->kind = SC_EXPR_ARENA_ALLOC;
+                e->span = sc_span_merge(t.span, rp.span);
+                e->arena_alloc.arena_name = aname;
+                e->arena_alloc.alloc_type = aty;
+                return e;
+            }
+            sc_advance(p);
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_IDENT;
+            e->span = t.span;
+            e->ident = t.sym;
+            return e;
+        }
+        case SC_TOK_KW_TAKE: {
+            sc_advance(p);
+            if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after _Take")) return nullptr;
+            ScExpr *place = sc_parse_expr(p);
+            ScToken rp = sc_peek(p);
+            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after _Take operand")) return nullptr;
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_TAKE;
+            e->span = sc_span_merge(t.span, rp.span);
+            e->take.place = place;
+            return e;
+        }
+        case SC_TOK_KW_BIT_CAST: {
+            sc_advance(p);
+            if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after sc_bit_cast")) return nullptr;
+            ScAstType *target = sc_parse_type_with_declarator(p, nullptr);
+            if (target == nullptr) return nullptr;
+            if (!sc_expect(p, SC_TOK_COMMA, "expected ',' in sc_bit_cast(To, expr)")) return nullptr;
+            ScExpr *val = sc_parse_assign(p);
+            ScToken rp = sc_peek(p);
+            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after sc_bit_cast")) return nullptr;
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_BIT_CAST;
+            e->span = sc_span_merge(t.span, rp.span);
+            e->cast.target_type = target;
+            e->cast.expr = val;
+            return e;
+        }
+        case SC_TOK_LBRACE:
+            return sc_parse_init_list(p, nullptr, t.span);
+        case SC_TOK_LPAREN: {
+            sc_advance(p);
+            if (sc_starts_type(p)) {
+                ScAstType *ty = sc_parse_type_with_declarator(p, nullptr);
+                if (ty == nullptr) return nullptr;
+                if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after type")) return nullptr;
+                if (sc_peek(p).kind == SC_TOK_LBRACE) {
+                    return sc_parse_init_list(p, ty, t.span);
+                }
+                ScExpr *operand = sc_parse_primary(p);
+                if (operand == nullptr) return nullptr;
+                ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+                e->kind = SC_EXPR_CAST;
+                e->span = sc_span_merge(t.span, operand->span);
+                e->cast.target_type = ty;
+                e->cast.expr = operand;
+                return e;
+            }
+            ScExpr *inner = sc_parse_expr(p);
+            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')'")) return nullptr;
+            return inner;
+        }
+        default:
+            sc_diag_error(p->diag, "SC0114", t.span, "expected expression");
+            return nullptr;
+    }
+}
+
+static ScExpr *sc_parse_postfix(ScParser *p) {
+    ScExpr *expr = sc_parse_primary(p);
+    if (expr == nullptr) return nullptr;
+
+    while (true) {
+        ScToken t = sc_peek(p);
+        if (sc_match(p, SC_TOK_LPAREN)) {
+            ScExpr **args = nullptr;
+            size_t count = 0;
+            size_t cap = 0;
+            while (sc_peek(p).kind != SC_TOK_RPAREN && sc_peek(p).kind != SC_TOK_EOF) {
+                ScExpr *arg = sc_parse_assign(p);
+                if (arg == nullptr) { free(args); return nullptr; }
+                if (count >= cap) {
+                    cap = cap == 0 ? 4 : cap * 2;
+                    ScExpr **na = realloc(args, cap * sizeof(ScExpr *));
+                    if (na == nullptr) abort();
+                    args = na;
+                }
+                args[count++] = arg;
+                if (!sc_match(p, SC_TOK_COMMA)) break;
+            }
+            ScToken rp = sc_peek(p);
+            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' in call")) { free(args); return nullptr; }
+            ScExpr *call = sc_arena_alloc(p->arena, ScExpr);
+            call->kind = SC_EXPR_CALL;
+            call->span = sc_span_merge(expr->span, rp.span);
+            call->call.callee = expr;
+            call->call.arg_count = count;
+            if (count > 0) {
+                call->call.args = sc_arena_alloc_array(p->arena, ScExpr *, count);
+                memcpy(call->call.args, args, count * sizeof(ScExpr *));
+            }
+            free(args);
+            expr = call;
+        } else if (sc_match(p, SC_TOK_LBRACKET)) {
+            ScExpr *first = sc_parse_expr(p);
+            if (first == nullptr) return nullptr;
+            if (sc_match(p, SC_TOK_DOTDOT)) {
+                ScExpr *hi = sc_parse_expr(p);
+                if (hi == nullptr) return nullptr;
+                ScToken rb = sc_peek(p);
+                if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after sub-slice")) return nullptr;
+                ScExpr *sub = sc_arena_alloc(p->arena, ScExpr);
+                sub->kind = SC_EXPR_SUBSLICE;
+                sub->span = sc_span_merge(expr->span, rb.span);
+                sub->subslice.base = expr;
+                sub->subslice.lo = first;
+                sub->subslice.hi = hi;
+                expr = sub;
+            } else {
+                ScToken rb = sc_peek(p);
+                if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after index")) return nullptr;
+                ScExpr *idx = sc_arena_alloc(p->arena, ScExpr);
+                idx->kind = SC_EXPR_INDEX;
+                idx->span = sc_span_merge(expr->span, rb.span);
+                idx->index.base = expr;
+                idx->index.index = first;
+                expr = idx;
+            }
+        } else if (t.kind == SC_TOK_DOT || t.kind == SC_TOK_ARROW) {
+            sc_advance(p);
+            if (sc_peek(p).kind != SC_TOK_IDENT) {
+                sc_diag_error(p->diag, "SC0115", sc_peek(p).span, "expected field name");
+                return nullptr;
+            }
+            ScToken fld = sc_advance(p);
+            ScExpr *mem = sc_arena_alloc(p->arena, ScExpr);
+            mem->kind = SC_EXPR_MEMBER;
+            mem->span = sc_span_merge(expr->span, fld.span);
+            mem->member.base = expr;
+            mem->member.field = fld.sym;
+            mem->member.is_arrow = (t.kind == SC_TOK_ARROW);
+            expr = mem;
+        } else if (t.kind == SC_TOK_PLUSPLUS || t.kind == SC_TOK_MINUSMINUS) {
+            sc_advance(p);
+            ScExpr *un = sc_arena_alloc(p->arena, ScExpr);
+            un->kind = SC_EXPR_UNARY;
+            un->span = sc_span_merge(expr->span, t.span);
+            un->unary.op = t.kind;
+            un->unary.is_postfix = true;
+            un->unary.operand = expr;
+            expr = un;
+        } else {
+            break;
+        }
+    }
+    return expr;
+}
+
+static ScExpr *sc_parse_unary(ScParser *p) {
+    ScToken t = sc_peek(p);
+    if (t.kind == SC_TOK_KW_SIZEOF) {
+        sc_advance(p);
+        if (sc_peek(p).kind == SC_TOK_LPAREN && sc_peek_at(p, 1).kind != SC_TOK_EOF) {
+            size_t saved = p->pos;
+            sc_advance(p);
+            if (sc_starts_type(p)) {
+                ScAstType *ty = sc_parse_type_with_declarator(p, nullptr);
+                ScToken rp = sc_peek(p);
+                if (ty != nullptr && sc_expect(p, SC_TOK_RPAREN, "expected ')' after sizeof(type)")) {
+                    ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+                    e->kind = SC_EXPR_SIZEOF_TYPE;
+                    e->span = sc_span_merge(t.span, rp.span);
+                    e->sizeof_type.target_type = ty;
+                    return e;
+                }
+                return nullptr;
+            }
+            p->pos = saved;
+        }
+        ScExpr *sub = sc_parse_unary(p);
+        if (sub == nullptr) return nullptr;
+        ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+        e->kind = SC_EXPR_SIZEOF_EXPR;
+        e->span = sc_span_merge(t.span, sub->span);
+        e->sizeof_expr.expr = sub;
+        return e;
+    }
+
+    if (t.kind == SC_TOK_MINUS || t.kind == SC_TOK_PLUS || t.kind == SC_TOK_BANG ||
+        t.kind == SC_TOK_TILDE || t.kind == SC_TOK_AMP || t.kind == SC_TOK_STAR ||
+        t.kind == SC_TOK_PLUSPLUS || t.kind == SC_TOK_MINUSMINUS) {
+        sc_advance(p);
+        ScExpr *operand = sc_parse_unary(p);
+        if (operand == nullptr) return nullptr;
+        ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+        e->kind = SC_EXPR_UNARY;
+        e->span = sc_span_merge(t.span, operand->span);
+        e->unary.op = t.kind;
+        e->unary.is_postfix = false;
+        e->unary.operand = operand;
+        return e;
+    }
+
+    /* Cast expression `(Type) unary` */
+    if (t.kind == SC_TOK_LPAREN) {
+        size_t saved = p->pos;
+        sc_advance(p);
+        if (sc_starts_type(p)) {
+            ScAstType *ty = sc_parse_type_with_declarator(p, nullptr);
+            if (ty == nullptr) return nullptr;
+            if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after cast type")) return nullptr;
+            if (sc_peek(p).kind == SC_TOK_LBRACE) {
+                return sc_parse_init_list(p, ty, t.span);
+            }
+            ScExpr *operand = sc_parse_unary(p);
+            if (operand == nullptr) return nullptr;
+            ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+            e->kind = SC_EXPR_CAST;
+            e->span = sc_span_merge(t.span, operand->span);
+            e->cast.target_type = ty;
+            e->cast.expr = operand;
+            return e;
+        }
+        p->pos = saved;
+    }
+
+    return sc_parse_postfix(p);
+}
+
+static int sc_binop_prec(ScTokKind k) {
+    switch (k) {
+        case SC_TOK_STAR:
+        case SC_TOK_SLASH:
+        case SC_TOK_PERCENT:    return 10;
+        case SC_TOK_PLUS:
+        case SC_TOK_MINUS:      return 9;
+        case SC_TOK_LSHIFT:
+        case SC_TOK_RSHIFT:     return 8;
+        case SC_TOK_LT:
+        case SC_TOK_LT_EQ:
+        case SC_TOK_GT:
+        case SC_TOK_GT_EQ:      return 7;
+        case SC_TOK_EQEQ:
+        case SC_TOK_BANG_EQ:    return 6;
+        case SC_TOK_AMP:        return 5;
+        case SC_TOK_CARET:      return 4;
+        case SC_TOK_PIPE:       return 3;
+        case SC_TOK_AMPAMP:     return 2;
+        case SC_TOK_PIPEPIPE:   return 1;
+        default:                return 0;
+    }
+}
+
+static ScExpr *sc_parse_binary(ScParser *p, int min_prec) {
+    ScExpr *lhs = sc_parse_unary(p);
+    if (lhs == nullptr) return nullptr;
+
+    while (true) {
+        ScToken op = sc_peek(p);
+        int prec = sc_binop_prec(op.kind);
+        if (prec < min_prec || prec == 0) {
+            break;
+        }
+        sc_advance(p);
+        ScExpr *rhs = sc_parse_binary(p, prec + 1);
+        if (rhs == nullptr) return nullptr;
+        ScExpr *bin = sc_arena_alloc(p->arena, ScExpr);
+        bin->kind = SC_EXPR_BINARY;
+        bin->span = sc_span_merge(lhs->span, rhs->span);
+        bin->binary.op = op.kind;
+        bin->binary.lhs = lhs;
+        bin->binary.rhs = rhs;
+        lhs = bin;
+    }
+    return lhs;
+}
+
+static bool sc_is_assign_op(ScTokKind k) {
+    switch (k) {
+        case SC_TOK_EQ:
+        case SC_TOK_PLUS_EQ:
+        case SC_TOK_MINUS_EQ:
+        case SC_TOK_STAR_EQ:
+        case SC_TOK_SLASH_EQ:
+        case SC_TOK_PERCENT_EQ:
+        case SC_TOK_AMP_EQ:
+        case SC_TOK_PIPE_EQ:
+        case SC_TOK_CARET_EQ:
+        case SC_TOK_LSHIFT_EQ:
+        case SC_TOK_RSHIFT_EQ:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static ScExpr *sc_parse_assign(ScParser *p) {
+    ScExpr *lhs = sc_parse_binary(p, 1);
+    if (lhs == nullptr) return nullptr;
+    if (sc_is_assign_op(sc_peek(p).kind)) {
+        ScToken op = sc_advance(p);
+        ScExpr *rhs = sc_parse_assign(p);
+        if (rhs == nullptr) return nullptr;
+        ScExpr *bin = sc_arena_alloc(p->arena, ScExpr);
+        bin->kind = SC_EXPR_BINARY;
+        bin->span = sc_span_merge(lhs->span, rhs->span);
+        bin->binary.op = op.kind;
+        bin->binary.lhs = lhs;
+        bin->binary.rhs = rhs;
+        return bin;
+    }
+    return lhs;
+}
+
+static ScExpr *sc_parse_expr(ScParser *p) {
+    return sc_parse_assign(p);
+}
+
+static ScStmt *sc_parse_var_decl(ScParser *p, bool require_semi) {
+    ScSpan start = sc_peek(p).span;
+    bool is_static = sc_match(p, SC_TOK_KW_STATIC);
+    ScSymId name = SC_SYM_NONE;
+    ScAstType *ty = sc_parse_type_with_declarator(p, &name);
+    if (ty == nullptr) return nullptr;
+    if (name == SC_SYM_NONE) {
+        sc_diag_error(p->diag, "SC0116", sc_peek(p).span, "expected variable name");
+        return nullptr;
+    }
+    ScExpr *init = nullptr;
+    if (sc_match(p, SC_TOK_EQ)) {
+        init = sc_parse_assign(p);
+        if (init == nullptr) return nullptr;
+    }
+    ScToken end = sc_peek(p);
+    if (require_semi && !sc_expect(p, SC_TOK_SEMI, "expected ';' after variable declaration")) {
+        return nullptr;
+    }
+    ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+    s->kind = SC_STMT_VAR;
+    s->span = sc_span_merge(start, end.span);
+    s->var.name = name;
+    s->var.type = ty;
+    s->var.init = init;
+    s->var.is_const = ty->is_const;
+    s->var.is_static = is_static;
+    return s;
+}
+
+static ScStmt *sc_parse_block(ScParser *p, bool is_unsafe) {
+    ScToken lb = sc_peek(p);
+    if (!sc_expect(p, SC_TOK_LBRACE, "expected '{'")) return nullptr;
+
+    ScStmt **stmts = nullptr;
+    size_t count = 0;
+    size_t cap = 0;
+
+    while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
+        ScStmt *st = sc_parse_stmt(p);
+        if (st == nullptr) { free(stmts); return nullptr; }
+        if (count >= cap) {
+            cap = cap == 0 ? 8 : cap * 2;
+            ScStmt **ns = realloc(stmts, cap * sizeof(ScStmt *));
+            if (ns == nullptr) abort();
+            stmts = ns;
+        }
+        stmts[count++] = st;
+    }
+    ScToken rb = sc_peek(p);
+    if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) { free(stmts); return nullptr; }
+
+    ScStmt *blk = sc_arena_alloc(p->arena, ScStmt);
+    blk->kind = SC_STMT_BLOCK;
+    blk->span = sc_span_merge(lb.span, rb.span);
+    blk->block.count = count;
+    blk->block.is_unsafe = is_unsafe;
+    if (count > 0) {
+        blk->block.stmts = sc_arena_alloc_array(p->arena, ScStmt *, count);
+        memcpy(blk->block.stmts, stmts, count * sizeof(ScStmt *));
+    }
+    free(stmts);
+    return blk;
+}
+
+static ScStmt *sc_parse_stmt(ScParser *p) {
+    sc_parse_attributes(p, nullptr);
+    ScToken t = sc_peek(p);
+
+    if (t.kind == SC_TOK_LBRACE) {
+        return sc_parse_block(p, false);
+    }
+    if (t.kind == SC_TOK_KW_UNSAFE && sc_peek_at(p, 1).kind == SC_TOK_LBRACE) {
+        sc_advance(p);
+        return sc_parse_block(p, true);
+    }
+    if (t.kind == SC_TOK_KW_STATIC_ASSERT) {
+        sc_advance(p);
+        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after static_assert")) return nullptr;
+        ScExpr *cond = sc_parse_assign(p);
+        if (cond == nullptr) return nullptr;
+        ScSymId msg = SC_SYM_NONE;
+        if (sc_match(p, SC_TOK_COMMA) && sc_peek(p).kind == SC_TOK_STR_LIT) {
+            msg = sc_advance(p).sym;
+        }
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after static_assert")) return nullptr;
+        ScToken semi = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after static_assert")) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_STATIC_ASSERT;
+        s->span = sc_span_merge(t.span, semi.span);
+        s->static_assert_s.cond = cond;
+        s->static_assert_s.msg = msg;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_ARENA) {
+        sc_advance(p);
+        if (sc_peek(p).kind != SC_TOK_IDENT) {
+            sc_diag_error(p->diag, "SC0123", sc_peek(p).span, "expected arena region name after 'arena'");
+            return nullptr;
+        }
+        ScToken aname = sc_advance(p);
+        ScStmt *body = sc_parse_block(p, false);
+        if (body == nullptr) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_ARENA;
+        s->span = sc_span_merge(t.span, body->span);
+        s->arena_s.name = aname.sym;
+        s->arena_s.body = body;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_SWITCH) {
+        sc_advance(p);
+        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'switch'")) return nullptr;
+        ScExpr *cond = sc_parse_expr(p);
+        if (cond == nullptr) return nullptr;
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after switch condition")) return nullptr;
+        if (!sc_expect(p, SC_TOK_LBRACE, "expected '{' in switch")) return nullptr;
+
+        ScSwitchCase *cases = nullptr;
+        size_t ccount = 0;
+        size_t ccap = 0;
+        while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
+            ScSwitchCase sc = { .span = sc_peek(p).span };
+            if (sc_match(p, SC_TOK_KW_CASE)) {
+                if (sc_peek(p).kind == SC_TOK_INT_LIT) {
+                    sc.value = (int64_t)sc_advance(p).int_val;
+                } else if (sc_peek(p).kind == SC_TOK_IDENT) {
+                    sc.has_sym = true;
+                    sc.case_sym = sc_advance(p).sym;
+                } else {
+                    sc_diag_error(p->diag, "SC0124", sc_peek(p).span, "expected constant in switch case");
+                    free(cases);
+                    return nullptr;
+                }
+                if (!sc_expect(p, SC_TOK_COLON, "expected ':' after case label")) { free(cases); return nullptr; }
+            } else if (sc_match(p, SC_TOK_KW_DEFAULT)) {
+                sc.is_default = true;
+                if (!sc_expect(p, SC_TOK_COLON, "expected ':' after default")) { free(cases); return nullptr; }
+            } else {
+                sc_diag_error(p->diag, "SC0125", sc_peek(p).span, "expected 'case' or 'default' in structured switch");
+                free(cases);
+                return nullptr;
+            }
+            ScStmt **stmts = nullptr;
+            size_t scount = 0;
+            size_t scap = 0;
+            while (sc_peek(p).kind != SC_TOK_KW_CASE &&
+                   sc_peek(p).kind != SC_TOK_KW_DEFAULT &&
+                   sc_peek(p).kind != SC_TOK_RBRACE &&
+                   sc_peek(p).kind != SC_TOK_EOF) {
+                ScStmt *st = sc_parse_stmt(p);
+                if (st == nullptr) { free(stmts); free(cases); return nullptr; }
+                if (scount >= scap) {
+                    scap = scap == 0 ? 4 : scap * 2;
+                    ScStmt **ns = realloc(stmts, scap * sizeof(ScStmt *));
+                    if (ns == nullptr) abort();
+                    stmts = ns;
+                }
+                stmts[scount++] = st;
+            }
+            sc.stmt_count = scount;
+            if (scount > 0) {
+                sc.stmts = sc_arena_alloc_array(p->arena, ScStmt *, scount);
+                memcpy(sc.stmts, stmts, scount * sizeof(ScStmt *));
+            }
+            free(stmts);
+            if (ccount >= ccap) {
+                ccap = ccap == 0 ? 4 : ccap * 2;
+                ScSwitchCase *nc = realloc(cases, ccap * sizeof(ScSwitchCase));
+                if (nc == nullptr) abort();
+                cases = nc;
+            }
+            cases[ccount++] = sc;
+        }
+        ScToken rb = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_RBRACE, "expected '}' after switch")) { free(cases); return nullptr; }
+
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_SWITCH;
+        s->span = sc_span_merge(t.span, rb.span);
+        s->switch_s.cond = cond;
+        s->switch_s.case_count = ccount;
+        if (ccount > 0) {
+            s->switch_s.cases = sc_arena_alloc_array(p->arena, ScSwitchCase, ccount);
+            memcpy(s->switch_s.cases, cases, ccount * sizeof(ScSwitchCase));
+        }
+        free(cases);
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_IF) {
+        sc_advance(p);
+        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'if'")) return nullptr;
+        ScExpr *cond = sc_parse_expr(p);
+        if (cond == nullptr) return nullptr;
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after if condition")) return nullptr;
+        ScStmt *then_br = sc_parse_stmt(p);
+        if (then_br == nullptr) return nullptr;
+        ScStmt *else_br = nullptr;
+        if (sc_match(p, SC_TOK_KW_ELSE)) {
+            else_br = sc_parse_stmt(p);
+            if (else_br == nullptr) return nullptr;
+        }
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_IF;
+        s->span = sc_span_merge(t.span, else_br != nullptr ? else_br->span : then_br->span);
+        s->if_s.cond = cond;
+        s->if_s.then_br = then_br;
+        s->if_s.else_br = else_br;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_WHILE) {
+        sc_advance(p);
+        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'while'")) return nullptr;
+        ScExpr *cond = sc_parse_expr(p);
+        if (cond == nullptr) return nullptr;
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after while condition")) return nullptr;
+        ScStmt *body = sc_parse_stmt(p);
+        if (body == nullptr) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_WHILE;
+        s->span = sc_span_merge(t.span, body->span);
+        s->while_s.cond = cond;
+        s->while_s.body = body;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_FOR) {
+        sc_advance(p);
+        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after 'for'")) return nullptr;
+        ScStmt *init = nullptr;
+        if (sc_peek(p).kind != SC_TOK_SEMI) {
+            if (sc_starts_type(p)) {
+                init = sc_parse_var_decl(p, true);
+            } else {
+                ScExpr *ie = sc_parse_expr(p);
+                if (ie == nullptr) return nullptr;
+                if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after for init")) return nullptr;
+                init = sc_arena_alloc(p->arena, ScStmt);
+                init->kind = SC_STMT_EXPR;
+                init->span = ie->span;
+                init->expr.expr = ie;
+            }
+            if (init == nullptr) return nullptr;
+        } else {
+            sc_advance(p);
+        }
+        ScExpr *cond = nullptr;
+        if (sc_peek(p).kind != SC_TOK_SEMI) {
+            cond = sc_parse_expr(p);
+            if (cond == nullptr) return nullptr;
+        }
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after for condition")) return nullptr;
+        ScExpr *step = nullptr;
+        if (sc_peek(p).kind != SC_TOK_RPAREN) {
+            step = sc_parse_expr(p);
+            if (step == nullptr) return nullptr;
+        }
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after for header")) return nullptr;
+        ScStmt *body = sc_parse_stmt(p);
+        if (body == nullptr) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_FOR;
+        s->span = sc_span_merge(t.span, body->span);
+        s->for_s.init = init;
+        s->for_s.cond = cond;
+        s->for_s.step = step;
+        s->for_s.body = body;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_RETURN) {
+        sc_advance(p);
+        ScExpr *val = nullptr;
+        if (sc_peek(p).kind != SC_TOK_SEMI) {
+            val = sc_parse_expr(p);
+            if (val == nullptr) return nullptr;
+        }
+        ScToken semi = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after return")) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_RETURN;
+        s->span = sc_span_merge(t.span, semi.span);
+        s->ret.expr = val;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_BREAK) {
+        sc_advance(p);
+        ScToken semi = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after break")) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_BREAK;
+        s->span = sc_span_merge(t.span, semi.span);
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_CONTINUE) {
+        sc_advance(p);
+        ScToken semi = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after continue")) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_CONTINUE;
+        s->span = sc_span_merge(t.span, semi.span);
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_GOTO) {
+        sc_advance(p);
+        if (sc_peek(p).kind != SC_TOK_IDENT) {
+            sc_diag_error(p->diag, "SC0117", sc_peek(p).span, "expected label name after goto");
+            return nullptr;
+        }
+        ScToken lbl = sc_advance(p);
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after goto")) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_GOTO;
+        s->span = sc_span_merge(t.span, lbl.span);
+        s->goto_s.label = lbl.sym;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_DEFER) {
+        sc_advance(p);
+        ScStmt *body = sc_parse_stmt(p);
+        if (body == nullptr) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_DEFER;
+        s->span = sc_span_merge(t.span, body->span);
+        s->defer_s.body = body;
+        return s;
+    }
+    if (t.kind == SC_TOK_IDENT && sc_peek_at(p, 1).kind == SC_TOK_COLON) {
+        sc_advance(p);
+        sc_advance(p);
+        ScStmt *inner = sc_parse_stmt(p);
+        if (inner == nullptr) return nullptr;
+        ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+        s->kind = SC_STMT_LABEL;
+        s->span = sc_span_merge(t.span, inner->span);
+        s->label_s.label = t.sym;
+        s->label_s.stmt = inner;
+        return s;
+    }
+    if (t.kind == SC_TOK_KW_STATIC || sc_starts_type(p)) {
+        return sc_parse_var_decl(p, true);
+    }
+
+    ScExpr *e = sc_parse_expr(p);
+    if (e == nullptr) return nullptr;
+    ScToken semi = sc_peek(p);
+    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after expression")) return nullptr;
+    ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+    s->kind = SC_STMT_EXPR;
+    s->span = sc_span_merge(e->span, semi.span);
+    s->expr.expr = e;
+    return s;
+}
+
+static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, const ScAttrInfo *attrs) {
+    if (sc_peek(p).kind != SC_TOK_IDENT) {
+        sc_diag_error(p->diag, "SC0118", sc_peek(p).span, "expected struct/union name");
+        return nullptr;
+    }
+    ScToken name = sc_advance(p);
+    ScSymId *lt_params = nullptr;
+    size_t lt_count = 0;
+    sc_parse_lifetime_params(p, &lt_params, &lt_count);
+
+    if (!sc_expect(p, SC_TOK_LBRACE, "expected '{' in struct/union definition")) return nullptr;
+
+    ScFieldDecl *fields = nullptr;
+    size_t count = 0;
+    size_t cap = 0;
+    while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
+        ScAttrInfo fattr = {};
+        sc_parse_attributes(p, &fattr);
+        /* Anonymous tagged union block inside a struct: `union { [[sc::when(A)]] int a; ... };` */
+        if (!is_union && sc_peek(p).kind == SC_TOK_KW_UNION && sc_peek_at(p, 1).kind == SC_TOK_LBRACE) {
+            sc_advance(p); /* union */
+            sc_advance(p); /* { */
+            while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
+                ScAttrInfo vattr = {};
+                sc_parse_attributes(p, &vattr);
+                ScSpan vstart = sc_peek(p).span;
+                ScSymId vname = SC_SYM_NONE;
+                ScAstType *vty = sc_parse_type_with_declarator(p, &vname);
+                if (vty == nullptr) { free(fields); return nullptr; }
+                ScToken vsemi = sc_peek(p);
+                if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after union variant")) { free(fields); return nullptr; }
+                if (count >= cap) {
+                    cap = cap == 0 ? 8 : cap * 2;
+                    ScFieldDecl *nf = realloc(fields, cap * sizeof(ScFieldDecl));
+                    if (nf == nullptr) abort();
+                    fields = nf;
+                }
+                fields[count++] = (ScFieldDecl){
+                    .name = vname,
+                    .type = vty,
+                    .span = sc_span_merge(vstart, vsemi.span),
+                    .is_union_variant = true,
+                    .when_variant = vattr.when_variant,
+                };
+            }
+            if (!sc_expect(p, SC_TOK_RBRACE, "expected '}' after union")) { free(fields); return nullptr; }
+            if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after union")) { free(fields); return nullptr; }
+            continue;
+        }
+        ScSpan fstart = sc_peek(p).span;
+        ScSymId fname = SC_SYM_NONE;
+        ScAstType *fty = sc_parse_type_with_declarator(p, &fname);
+        if (fty == nullptr) { free(fields); return nullptr; }
+        if (fname == SC_SYM_NONE) {
+            sc_diag_error(p->diag, "SC0119", sc_peek(p).span, "expected field name");
+            free(fields);
+            return nullptr;
+        }
+        ScToken semi = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after struct field")) { free(fields); return nullptr; }
+        if (count >= cap) {
+            cap = cap == 0 ? 8 : cap * 2;
+            ScFieldDecl *nf = realloc(fields, cap * sizeof(ScFieldDecl));
+            if (nf == nullptr) abort();
+            fields = nf;
+        }
+        fields[count++] = (ScFieldDecl){
+            .name = fname,
+            .type = fty,
+            .span = sc_span_merge(fstart, semi.span),
+            .counted_by = fattr.counted_by,
+            .sized_by = fattr.sized_by,
+        };
+    }
+    ScToken rb = sc_peek(p);
+    if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) { free(fields); return nullptr; }
+    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after struct definition")) { free(fields); return nullptr; }
+
+    ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
+    d->kind = SC_DECL_STRUCT;
+    d->name = name.sym;
+    d->span = sc_span_merge(start, rb.span);
+    d->record.is_union = is_union;
+    d->record.is_cell = attrs->is_cell;
+    d->record.is_packed = attrs->is_packed;
+    d->record.tagged_by = attrs->tagged_by;
+    d->record.field_count = count;
+    d->record.drop_fn = attrs->drop_fn;
+    d->record.drop_ptr_fn = attrs->drop_ptr_fn;
+    d->record.lifetime_params = lt_params;
+    d->record.lifetime_param_count = lt_count;
+    if (count > 0) {
+        d->record.fields = sc_arena_alloc_array(p->arena, ScFieldDecl, count);
+        memcpy(d->record.fields, fields, count * sizeof(ScFieldDecl));
+    }
+    free(fields);
+    return d;
+}
+
+static ScDecl *sc_parse_enum_decl(ScParser *p, ScSpan start) {
+    if (sc_peek(p).kind != SC_TOK_IDENT) {
+        sc_diag_error(p->diag, "SC0126", sc_peek(p).span, "expected enum name");
+        return nullptr;
+    }
+    ScToken name = sc_advance(p);
+    ScAstType *underlying = nullptr;
+    if (sc_match(p, SC_TOK_COLON)) {
+        underlying = sc_parse_base_type(p);
+        if (underlying == nullptr) return nullptr;
+    }
+    if (!sc_expect(p, SC_TOK_LBRACE, "expected '{' in enum definition")) return nullptr;
+
+    ScEnumVariant *vars = nullptr;
+    size_t count = 0;
+    size_t cap = 0;
+    int64_t next_val = 0;
+    while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
+        if (sc_peek(p).kind != SC_TOK_IDENT) {
+            sc_diag_error(p->diag, "SC0127", sc_peek(p).span, "expected enum enumerator name");
+            free(vars);
+            return nullptr;
+        }
+        ScToken vt = sc_advance(p);
+        int64_t val = next_val;
+        if (sc_match(p, SC_TOK_EQ)) {
+            bool neg = sc_match(p, SC_TOK_MINUS);
+            if (sc_peek(p).kind != SC_TOK_INT_LIT) {
+                sc_diag_error(p->diag, "SC0128", sc_peek(p).span, "expected integer literal for enum value");
+                free(vars);
+                return nullptr;
+            }
+            val = (int64_t)sc_advance(p).int_val;
+            if (neg) val = -val;
+        }
+        next_val = val + 1;
+        if (count >= cap) {
+            cap = cap == 0 ? 8 : cap * 2;
+            ScEnumVariant *nv = realloc(vars, cap * sizeof(ScEnumVariant));
+            if (nv == nullptr) abort();
+            vars = nv;
+        }
+        vars[count++] = (ScEnumVariant){ .name = vt.sym, .value = val, .span = vt.span };
+        if (!sc_match(p, SC_TOK_COMMA)) break;
+    }
+    ScToken rb = sc_peek(p);
+    if (!sc_expect(p, SC_TOK_RBRACE, "expected '}' after enum")) { free(vars); return nullptr; }
+    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after enum")) { free(vars); return nullptr; }
+
+    ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
+    d->kind = SC_DECL_ENUM;
+    d->name = name.sym;
+    d->span = sc_span_merge(start, rb.span);
+    d->enum_d.variant_count = count;
+    d->enum_d.underlying_type = underlying;
+    if (count > 0) {
+        d->enum_d.variants = sc_arena_alloc_array(p->arena, ScEnumVariant, count);
+        memcpy(d->enum_d.variants, vars, count * sizeof(ScEnumVariant));
+    }
+    free(vars);
+    return d;
+}
+
+static ScDecl *sc_parse_top_decl(ScParser *p) {
+    ScAttrInfo attrs = {};
+    sc_parse_attributes(p, &attrs);
+
+    ScSpan start = sc_peek(p).span;
+
+    /* Top-level static_assert(...) */
+    if (sc_peek(p).kind == SC_TOK_KW_STATIC_ASSERT) {
+        sc_advance(p);
+        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after static_assert")) return nullptr;
+        ScExpr *cond = sc_parse_assign(p);
+        if (cond == nullptr) return nullptr;
+        ScSymId msg = SC_SYM_NONE;
+        if (sc_match(p, SC_TOK_COMMA) && sc_peek(p).kind == SC_TOK_STR_LIT) {
+            msg = sc_advance(p).sym;
+        }
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after static_assert")) return nullptr;
+        ScToken semi = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after static_assert")) return nullptr;
+        ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
+        d->kind = SC_DECL_STATIC_ASSERT;
+        d->span = sc_span_merge(start, semi.span);
+        d->static_assert_d.cond = cond;
+        d->static_assert_d.msg = msg;
+        return d;
+    }
+
+    /* Standalone enum definition: `enum Kind [: uint8_t] { ... };` */
+    if (sc_peek(p).kind == SC_TOK_KW_ENUM &&
+        sc_peek_at(p, 1).kind == SC_TOK_IDENT &&
+        (sc_peek_at(p, 2).kind == SC_TOK_LBRACE || sc_peek_at(p, 2).kind == SC_TOK_COLON)) {
+        sc_advance(p);
+        return sc_parse_enum_decl(p, start);
+    }
+
+    /* typedef */
+    if (sc_match(p, SC_TOK_KW_TYPEDEF)) {
+        if (sc_peek(p).kind == SC_TOK_KW_STRUCT || sc_peek(p).kind == SC_TOK_KW_UNION) {
+            bool is_union = (sc_advance(p).kind == SC_TOK_KW_UNION);
+            ScSymId tag = SC_SYM_NONE;
+            if (sc_peek(p).kind == SC_TOK_IDENT) {
+                tag = sc_advance(p).sym;
+            }
+            if (sc_peek(p).kind == SC_TOK_LBRACE) {
+                sc_advance(p);
+                ScFieldDecl *fields = nullptr;
+                size_t count = 0;
+                size_t cap = 0;
+                while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
+                    ScSpan fstart = sc_peek(p).span;
+                    ScSymId fname = SC_SYM_NONE;
+                    ScAstType *fty = sc_parse_type_with_declarator(p, &fname);
+                    if (fty == nullptr) { free(fields); return nullptr; }
+                    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after field")) { free(fields); return nullptr; }
+                    if (count >= cap) {
+                        cap = cap == 0 ? 8 : cap * 2;
+                        ScFieldDecl *nf = realloc(fields, cap * sizeof(ScFieldDecl));
+                        if (nf == nullptr) abort();
+                        fields = nf;
+                    }
+                    fields[count++] = (ScFieldDecl){ .name = fname, .type = fty, .span = fstart };
+                }
+                if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) { free(fields); return nullptr; }
+                if (sc_peek(p).kind != SC_TOK_IDENT) {
+                    sc_diag_error(p->diag, "SC0120", sc_peek(p).span, "expected typedef name");
+                    free(fields);
+                    return nullptr;
+                }
+                ScToken alias = sc_advance(p);
+                if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after typedef")) { free(fields); return nullptr; }
+                sc_register_typedef(p, alias.sym);
+                ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
+                d->kind = SC_DECL_STRUCT;
+                d->name = tag != SC_SYM_NONE ? tag : alias.sym;
+                d->span = sc_span_merge(start, alias.span);
+                d->record.is_union = is_union;
+                d->record.is_cell = attrs.is_cell;
+                d->record.is_packed = attrs.is_packed;
+                d->record.tagged_by = attrs.tagged_by;
+                d->record.field_count = count;
+                d->record.drop_fn = attrs.drop_fn;
+                d->record.drop_ptr_fn = attrs.drop_ptr_fn;
+                if (count > 0) {
+                    d->record.fields = sc_arena_alloc_array(p->arena, ScFieldDecl, count);
+                    memcpy(d->record.fields, fields, count * sizeof(ScFieldDecl));
+                }
+                free(fields);
+                return d;
+            }
+        }
+        ScSymId alias = SC_SYM_NONE;
+        ScAstType *ty = sc_parse_type_with_declarator(p, &alias);
+        if (ty == nullptr) return nullptr;
+        if (alias == SC_SYM_NONE) {
+            sc_diag_error(p->diag, "SC0120", sc_peek(p).span, "expected typedef name");
+            return nullptr;
+        }
+        ScToken semi = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after typedef")) return nullptr;
+        sc_register_typedef(p, alias);
+        ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
+        d->kind = SC_DECL_TYPEDEF;
+        d->name = alias;
+        d->span = sc_span_merge(start, semi.span);
+        d->typedef_d.type = ty;
+        return d;
+    }
+
+    /* Standalone struct/union definition: `struct Foo [<'a>] { ... };` */
+    if ((sc_peek(p).kind == SC_TOK_KW_STRUCT || sc_peek(p).kind == SC_TOK_KW_UNION) &&
+        sc_peek_at(p, 1).kind == SC_TOK_IDENT &&
+        (sc_peek_at(p, 2).kind == SC_TOK_LBRACE ||
+         (sc_peek_at(p, 2).kind == SC_TOK_LT && sc_peek_at(p, 3).kind == SC_TOK_LIFETIME))) {
+        bool is_union = (sc_advance(p).kind == SC_TOK_KW_UNION);
+        return sc_parse_record_decl(p, is_union, start, &attrs);
+    }
+
+    bool is_unsafe = false;
+    bool is_extern = false;
+    bool is_static = false;
+    bool is_atomic = false;
+    bool is_thread_local = false;
+    while (true) {
+        if (sc_match(p, SC_TOK_KW_UNSAFE))            is_unsafe = true;
+        else if (sc_match(p, SC_TOK_KW_EXTERN))       is_extern = true;
+        else if (sc_match(p, SC_TOK_KW_STATIC))       is_static = true;
+        else if (sc_match(p, SC_TOK_KW_INLINE))       { /* accepted */ }
+        else if (sc_match(p, SC_TOK_KW_ATOMIC))       is_atomic = true;
+        else if (sc_match(p, SC_TOK_KW_THREAD_LOCAL)) is_thread_local = true;
+        else break;
+    }
+
+    ScSymId name = SC_SYM_NONE;
+    ScAstType *ret_or_var_ty = sc_parse_type_with_declarator(p, &name);
+    if (ret_or_var_ty == nullptr) return nullptr;
+    if (name == SC_SYM_NONE) {
+        sc_diag_error(p->diag, "SC0121", sc_peek(p).span, "expected declaration name");
+        return nullptr;
+    }
+
+    /* Function declaration or definition */
+    if (sc_match(p, SC_TOK_LPAREN)) {
+        ScParam *params = nullptr;
+        size_t count = 0;
+        size_t cap = 0;
+        bool is_variadic = false;
+
+        if (sc_peek(p).kind == SC_TOK_KW_VOID && sc_peek_at(p, 1).kind == SC_TOK_RPAREN) {
+            sc_advance(p);
+        } else {
+            while (sc_peek(p).kind != SC_TOK_RPAREN && sc_peek(p).kind != SC_TOK_EOF) {
+                if (sc_match(p, SC_TOK_ELLIPSIS)) {
+                    is_variadic = true;
+                    break;
+                }
+                ScSpan pstart = sc_peek(p).span;
+                ScSymId pname = SC_SYM_NONE;
+                ScAstType *pty = sc_parse_type_with_declarator(p, &pname);
+                if (pty == nullptr) { free(params); return nullptr; }
+                if (count >= cap) {
+                    cap = cap == 0 ? 4 : cap * 2;
+                    ScParam *np = realloc(params, cap * sizeof(ScParam));
+                    if (np == nullptr) abort();
+                    params = np;
+                }
+                params[count++] = (ScParam){
+                    .name = pname,
+                    .type = pty,
+                    .span = pstart,
+                };
+                if (!sc_match(p, SC_TOK_COMMA)) break;
+            }
+        }
+        ScToken rp = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after parameter list")) {
+            free(params);
+            return nullptr;
+        }
+
+        ScStmt *body = nullptr;
+        ScSpan end_span = rp.span;
+        if (sc_peek(p).kind == SC_TOK_LBRACE) {
+            body = sc_parse_block(p, is_unsafe);
+            if (body == nullptr) { free(params); return nullptr; }
+            end_span = body->span;
+        } else {
+            ScToken semi = sc_peek(p);
+            if (!sc_expect(p, SC_TOK_SEMI, "expected ';' or '{' after function signature")) {
+                free(params);
+                return nullptr;
+            }
+            end_span = semi.span;
+        }
+
+        ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
+        d->kind = SC_DECL_FUNC;
+        d->name = name;
+        d->span = sc_span_merge(start, end_span);
+        d->func.ret_type = ret_or_var_ty;
+        d->func.param_count = count;
+        d->func.body = body;
+        d->func.is_unsafe = is_unsafe;
+        d->func.is_extern = is_extern;
+        d->func.is_static = is_static;
+        d->func.is_variadic = is_variadic;
+        d->func.requires_lock = attrs.requires_lock;
+        if (count > 0) {
+            d->func.params = sc_arena_alloc_array(p->arena, ScParam, count);
+            memcpy(d->func.params, params, count * sizeof(ScParam));
+        }
+        free(params);
+        return d;
+    }
+
+    /* Global variable declaration */
+    ScExpr *init = nullptr;
+    if (sc_match(p, SC_TOK_EQ)) {
+        init = sc_parse_assign(p);
+        if (init == nullptr) return nullptr;
+    }
+    ScToken semi = sc_peek(p);
+    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after global declaration")) return nullptr;
+
+    ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
+    d->kind = SC_DECL_GLOBAL;
+    d->name = name;
+    d->span = sc_span_merge(start, semi.span);
+    d->global.type = ret_or_var_ty;
+    d->global.init = init;
+    d->global.is_const = ret_or_var_ty->is_const;
+    d->global.is_static = is_static;
+    d->global.is_atomic = is_atomic;
+    d->global.is_thread_local = is_thread_local;
+    d->global.guarded_by = attrs.guarded_by;
+    return d;
+}
+
+bool sc_parse(ScArena *arena,
+              ScInterner *intern,
+              ScDiagEngine *diag,
+              const ScTokenVec *tokens,
+              ScTranslationUnit *out_tu) {
+    ScParser p = {
+        .arena = arena,
+        .intern = intern,
+        .diag = diag,
+        .toks = tokens->data,
+        .len = tokens->len,
+        .pos = 0,
+    };
+
+    ScDecl **decls = nullptr;
+    size_t count = 0;
+    size_t cap = 0;
+    bool ok = true;
+
+    while (sc_peek(&p).kind != SC_TOK_EOF) {
+        ScDecl *d = sc_parse_top_decl(&p);
+        if (d == nullptr) {
+            ok = false;
+            break;
+        }
+        if (count >= cap) {
+            cap = cap == 0 ? 16 : cap * 2;
+            ScDecl **nd = realloc(decls, cap * sizeof(ScDecl *));
+            if (nd == nullptr) abort();
+            decls = nd;
+        }
+        decls[count++] = d;
+    }
+
+    out_tu->decl_count = count;
+    if (count > 0) {
+        out_tu->decls = sc_arena_alloc_array(arena, ScDecl *, count);
+        memcpy(out_tu->decls, decls, count * sizeof(ScDecl *));
+    } else {
+        out_tu->decls = nullptr;
+    }
+
+    free(decls);
+    free(p.typedefs);
+    return ok && !sc_diag_has_errors(diag);
+}

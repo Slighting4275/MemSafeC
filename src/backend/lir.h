@@ -1,0 +1,117 @@
+#ifndef SC_BACKEND_LIR_H
+#define SC_BACKEND_LIR_H
+
+#include "common/arena.h"
+#include "common/diag.h"
+#include "common/intern.h"
+#include "common/target.h"
+#include "front/ast.h"
+#include "sema/typeck.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+static constexpr uint32_t SC_VREG_NONE = UINT32_MAX;
+
+typedef enum ScLirOp : uint8_t {
+    LIR_NOP = 0,
+    LIR_CONST,      /* dst = imm */
+    LIR_ARG,        /* dst = incoming arg[imm] */
+    LIR_COPY,       /* dst = a */
+    LIR_ADD,        /* dst = a + b */
+    LIR_SUB,        /* dst = a - b */
+    LIR_MUL,        /* dst = a * b */
+    LIR_SDIV,       /* dst = a / b (signed) */
+    LIR_SREM,       /* dst = a % b (signed) */
+    LIR_SHL,        /* dst = a << b */
+    LIR_SAR,        /* dst = a >> b (arithmetic) */
+    LIR_AND,        /* dst = a & b */
+    LIR_OR,         /* dst = a | b */
+    LIR_XOR,        /* dst = a ^ b */
+    LIR_NEG,        /* dst = -a */
+    LIR_NOT,        /* dst = !a (0 or 1) */
+    LIR_CMP_EQ,
+    LIR_CMP_NE,
+    LIR_CMP_LT,
+    LIR_CMP_LE,
+    LIR_CMP_GT,
+    LIR_CMP_GE,
+    LIR_ALLOCA,     /* dst = &stack_slot(size=imm) */
+    LIR_LOAD,       /* dst = *(ptr=a) (width=size_bytes) */
+    LIR_STORE,      /* *(ptr=a) = b (width=size_bytes) */
+    LIR_CALL,       /* dst = callee(args...) */
+    LIR_TRAP,       /* runtime safety trap (ud2 / brk #0) */
+} ScLirOp;
+
+typedef struct ScLirInst {
+    ScLirOp op;
+    uint32_t dst;
+    uint32_t a;
+    uint32_t b;
+    int64_t imm;
+    uint8_t size_bytes; /* 1, 2, 4, 8 for LOAD/STORE */
+    bool is_dead;
+    ScSymId callee;
+    uint32_t *args;
+    size_t arg_count;
+} ScLirInst;
+
+typedef enum ScLirTermKind : uint8_t {
+    LIR_TERM_NONE = 0,
+    LIR_TERM_JMP,
+    LIR_TERM_JNZ,
+    LIR_TERM_RET,
+} ScLirTermKind;
+
+typedef struct ScLirTerm {
+    ScLirTermKind kind;
+    uint32_t cond;
+    uint32_t target;
+    uint32_t false_target;
+    uint32_t ret_val; /* SC_VREG_NONE for void */
+} ScLirTerm;
+
+typedef struct ScLirBlock {
+    uint32_t id;
+    ScLirInst *insts;
+    size_t inst_count;
+    size_t inst_cap;
+    ScLirTerm term;
+} ScLirBlock;
+
+typedef struct ScRegAllocResult {
+    int32_t *vreg_to_slot; /* Stack offset (negative from FP) for every vreg */
+    int32_t *alloca_slot;  /* Stack offset for LIR_ALLOCA vregs */
+    uint32_t frame_size;   /* 16-byte aligned frame size in bytes */
+} ScRegAllocResult;
+
+typedef struct ScLirFunc {
+    ScSymId name;
+    uint32_t param_count;
+    uint32_t vreg_count;
+
+    ScLirBlock *blocks;
+    uint32_t block_count;
+    uint32_t block_cap;
+
+    ScRegAllocResult ra;
+} ScLirFunc;
+
+typedef struct ScLirProgram {
+    ScLirFunc *funcs;
+    size_t func_count;
+} ScLirProgram;
+
+[[nodiscard]] bool sc_lir_lower(ScArena *arena,
+                                ScInterner *intern,
+                                ScDiagEngine *diag,
+                                const ScTargetInfo *target,
+                                const ScSemaContext *sema,
+                                const ScTranslationUnit *tu,
+                                ScLirProgram *out_prog);
+
+void sc_lir_optimize(ScLirProgram *prog);
+void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog);
+void sc_lir_destroy(ScLirProgram *prog);
+
+#endif /* SC_BACKEND_LIR_H */
