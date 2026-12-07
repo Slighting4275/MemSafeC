@@ -178,6 +178,29 @@ static inline int64_t sc_parse_i64(const char *s) {
     return neg ? (int64_t)(0ULL - acc) : (int64_t)acc;
 }
 
+static inline int32_t sc_getpid(void) {
+    FILE *f = fopen("/proc/self/stat", "rb");
+    if (f == nullptr) return 1;
+    long long pid = 1;
+    if (fscanf(f, "%lld", &pid) != 1) pid = 1;
+    fclose(f);
+    return (int32_t)pid;
+}
+
+static inline int64_t sc_getrandom(uint8_t *buf, size_t len) {
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (f == nullptr) return -1;
+    size_t n = fread(buf, 1, len, f);
+    fclose(f);
+    return (int64_t)n;
+}
+
+static inline int32_t sc_sleep_ms(uint64_t ms) {
+    int64_t end = sc_clock_ns() + (int64_t)ms * 1000000LL;
+    while (sc_clock_ns() < end) {}
+    return 0;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

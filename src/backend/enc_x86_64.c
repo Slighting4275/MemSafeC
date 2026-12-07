@@ -735,6 +735,32 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
+                    case LIR_SYSCALL_GETPID: {
+                        /* Linux x86-64 SYS_getpid(39) */
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 39);
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_SYSCALL_GETRANDOM: {
+                        /* Linux x86-64 SYS_getrandom(318): rdi=buf, rsi=len, rdx=0 */
+                        x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
+                        x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
+                        sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xD2); /* xor edx, edx */
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 318);
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_SYSCALL_NANOSLEEP: {
+                        /* Linux x86-64 SYS_nanosleep(35): rdi=&ts, rsi=NULL */
+                        x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
+                        sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xF6); /* xor esi, esi */
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 35);
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
                     case LIR_CKD_ADD:
                     case LIR_CKD_SUB:
                     case LIR_CKD_MUL: {

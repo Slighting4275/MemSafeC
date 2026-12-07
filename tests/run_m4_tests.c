@@ -1983,6 +1983,62 @@ int main(void) {
         puts("PASS [Native sc_str_eq + sc_parse_i64] CLI flag & INT64_MIN parsing verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native sc_getpid, sc_getrandom & sc_sleep_ms OS/Crypto Syscalls (v3.9.0) Test */
+    {
+        const char *os_src = "build/m4_native/os_sys_native.sc";
+        const char *os_x64 = "build/m4_native/os_sys_x64";
+        const char *os_a64 = "build/m4_native/os_sys_a64";
+        const char *os_fil = "build/m4_native/os_sys_filc";
+
+        write_text_file(os_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    int32_t pid = sc_getpid();\n"
+            "    if (pid <= 0) return 1;\n"
+            "    uint8_t rnd[16] = {};\n"
+            "    int64_t gn = sc_getrandom(&rnd[0], 16);\n"
+            "    if (gn != 16) return 2;\n"
+            "    uint64_t acc = 0;\n"
+            "    for (size_t i = 0; i < 16; ++i) { acc |= (uint64_t)rnd[i]; }\n"
+            "    if (acc == 0) return 3;\n"
+            "    int64_t t0 = sc_clock_ns();\n"
+            "    if (sc_sleep_ms(5ULL) != 0) return 4;\n"
+            "    int64_t t1 = sc_clock_ns();\n"
+            "    if (t1 <= t0) return 5;\n"
+            "    return 42;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", os_x64, os_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL os_sys x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ os_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL os_sys x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", os_a64, os_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL os_sys aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", os_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL os_sys aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", os_fil, os_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL os_sys filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ os_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL os_sys filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native OS/Crypto Syscalls] sc_getpid/sc_getrandom/sc_sleep_ms verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.9.0] - 2026-12-06: Native `sc_getpid`, `sc_getrandom` & `sc_sleep_ms` OS/Crypto Syscalls
+
+### Added
+- **Direct OS & Cryptographic Randomness Syscalls (`include/safec23.h`, `typeck.c`, `lir.h`, `lir.c`, `opt.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `sc_getpid()`, `sc_getrandom(uint8_t *, size_t)`, and `sc_sleep_ms(uint64_t)` lowered directly to Linux `SYS_getpid` (#39 x86-64 / #172 AArch64), `SYS_getrandom` (#318 / #278), and `SYS_nanosleep` (#35 / #101) in Native Backend B with portable ISO C23 implementations in `include/safec23.h`, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.8.0] - 2026-12-06: Built-in `sc_str_eq` & `sc_parse_i64` CLI String/Integer Parsing Intrinsics
 
 ### Added

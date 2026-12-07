@@ -1320,6 +1320,29 @@ bool sc_typecheck(ScArena *arena,
         fpi64->func.params = sc_arena_alloc_array(arena, ScType *, 1);
         fpi64->func.params[0] = cstr_ptr;
         sc_push_sym(&tc, sc_intern(intern, "sc_parse_i64"), fpi64, true);
+
+        ScType *fgpid = sc_arena_alloc(arena, ScType);
+        fgpid->kind = SC_TY_FUNC;
+        fgpid->func.ret = out_ctx->ty_i32;
+        fgpid->func.param_count = 0;
+        sc_push_sym(&tc, sc_intern(intern, "sc_getpid"), fgpid, true);
+
+        ScType *fgrnd = sc_arena_alloc(arena, ScType);
+        fgrnd->kind = SC_TY_FUNC;
+        fgrnd->func.ret = out_ctx->ty_i64;
+        fgrnd->func.param_count = 2;
+        fgrnd->func.params = sc_arena_alloc_array(arena, ScType *, 2);
+        fgrnd->func.params[0] = u8_ptr;
+        fgrnd->func.params[1] = out_ctx->ty_usize;
+        sc_push_sym(&tc, sc_intern(intern, "sc_getrandom"), fgrnd, true);
+
+        ScType *fslp = sc_arena_alloc(arena, ScType);
+        fslp->kind = SC_TY_FUNC;
+        fslp->func.ret = out_ctx->ty_i32;
+        fslp->func.param_count = 1;
+        fslp->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        fslp->func.params[0] = out_ctx->ty_u64;
+        sc_push_sym(&tc, sc_intern(intern, "sc_sleep_ms"), fslp, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];

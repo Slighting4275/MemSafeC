@@ -75,6 +75,9 @@ typedef enum ScLirOp : uint8_t {
     LIR_SYSCALL_READ_FD,  /* dst = read(a=fd, b=buf, args[0]=len) */
     LIR_SYSCALL_WRITE_FD, /* dst = write(a=fd, b=buf, args[0]=len) */
     LIR_SYSCALL_CLOSE,    /* dst = close(a=fd) */
+    LIR_SYSCALL_GETPID,   /* dst = getpid() */
+    LIR_SYSCALL_GETRANDOM,/* dst = getrandom(a=buf, b=len, 0) */
+    LIR_SYSCALL_NANOSLEEP,/* dst = nanosleep(a=&timespec, NULL) */
     LIR_CKD_ADD,    /* dst = ovf, dst2 = a + b */
     LIR_CKD_SUB,    /* dst = ovf, dst2 = a - b */
     LIR_CKD_MUL,    /* dst = ovf, dst2 = a * b */

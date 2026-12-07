@@ -1554,6 +1554,36 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
         if (e->call.arg_count == 1 && strcmp(cs, "sc_parse_i64") == 0) {
             return lir_emit_parse_i64(lc, args[0]);
         }
+        if (e->call.arg_count == 0 && strcmp(cs, "sc_getpid") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_GETPID, .dst = r });
+            return r;
+        }
+        if (e->call.arg_count == 2 && strcmp(cs, "sc_getrandom") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_GETRANDOM, .dst = r, .a = args[0], .b = args[1] });
+            return r;
+        }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_sleep_ms") == 0) {
+            uint32_t c1000 = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c1000, .imm = 1000 });
+            uint32_t c1m = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c1m, .imm = 1000000 });
+            uint32_t sec = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_UDIV, .dst = sec, .a = args[0], .b = c1000 });
+            uint32_t rem = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_UREM, .dst = rem, .a = args[0], .b = c1000 });
+            uint32_t nsec = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_MUL, .dst = nsec, .a = rem, .b = c1m });
+            uint32_t ts = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = ts, .imm = 16 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = ts, .b = sec, .size_bytes = 8 });
+            uint32_t c8 = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = c8, .imm = 8 });
+            uint32_t ts8 = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = ts8, .a = ts, .b = c8 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = ts8, .b = nsec, .size_bytes = 8 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_NANOSLEEP, .dst = r, .a = ts });
+            return r;
+        }
         if (e->call.arg_count == 1 && strcmp(cs, "sc_popcount64") == 0) {
             /* Branchless O(1) SWAR 64-bit popcount */
             uint32_t x = args[0];

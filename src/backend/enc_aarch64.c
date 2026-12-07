@@ -537,6 +537,29 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0xD4000001U); /* svc #0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 0);
                         break;
+                    case LIR_SYSCALL_GETPID:
+                        /* Linux AArch64 SYS_getpid(172) */
+                        a64_emit(out_obj, 0xD2800008U | (172U << 5)); /* movz x8, #172 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    case LIR_SYSCALL_GETRANDOM:
+                        /* Linux AArch64 SYS_getrandom(278): x0=buf, x1=len, x2=0 */
+                        a64_load_vreg(out_obj, fn, 0, ins->a);
+                        a64_load_vreg(out_obj, fn, 1, ins->b);
+                        a64_emit(out_obj, 0xD2800002U); /* movz x2, #0 */
+                        a64_emit(out_obj, 0xD2800008U | (278U << 5)); /* movz x8, #278 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    case LIR_SYSCALL_NANOSLEEP:
+                        /* Linux AArch64 SYS_nanosleep(101): x0=&ts, x1=0 */
+                        a64_load_vreg(out_obj, fn, 0, ins->a);
+                        a64_emit(out_obj, 0xD2800001U); /* movz x1, #0 */
+                        a64_emit(out_obj, 0xD2800008U | (101U << 5)); /* movz x8, #101 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
                     case LIR_CKD_ADD:
                     case LIR_CKD_SUB:
                     case LIR_CKD_MUL:
