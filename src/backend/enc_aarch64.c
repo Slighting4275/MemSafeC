@@ -366,6 +366,9 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_BL26, (uint32_t)out_obj->code_len, ins->callee);
                         a64_emit(out_obj, 0x94000000U); /* bl 0 (patched) */
                         a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        if (ins->dst2 != SC_VREG_NONE && ins->dst2 < fn->vreg_count) {
+                            a64_store_vreg(out_obj, fn, ins->dst2, 1);
+                        }
                         break;
                     case LIR_STR_ADDR:
                         sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_RODATA_ADR,
@@ -448,6 +451,9 @@ bool sc_encode_aarch64(const ScInterner *intern,
             } else if (bb->term.kind == LIR_TERM_RET) {
                 if (bb->term.ret_val != SC_VREG_NONE) {
                     a64_load_vreg(out_obj, fn, 0, bb->term.ret_val);
+                }
+                if (bb->term.ret_val2 != SC_VREG_NONE && bb->term.ret_val2 < fn->vreg_count) {
+                    a64_load_vreg(out_obj, fn, 1, bb->term.ret_val2);
                 }
                 int32_t rest_off = -8;
                 for (int r = 0; r < 8; ++r) {

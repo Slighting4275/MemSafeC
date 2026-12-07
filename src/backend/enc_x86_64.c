@@ -506,6 +506,9 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, ins->callee);
                         sc_codeobj_emit_u32(out_obj, 0);
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        if (ins->dst2 != SC_VREG_NONE && ins->dst2 < fn->vreg_count) {
+                            x64_store_vreg(out_obj, fn, ins->dst2, X64_RDX);
+                        }
                         break;
                     }
                     case LIR_STR_ADDR: {
@@ -599,6 +602,9 @@ bool sc_encode_x86_64(const ScInterner *intern,
             } else if (bb->term.kind == LIR_TERM_RET) {
                 if (bb->term.ret_val != SC_VREG_NONE) {
                     x64_load_vreg(out_obj, fn, X64_RAX, bb->term.ret_val);
+                }
+                if (bb->term.ret_val2 != SC_VREG_NONE && bb->term.ret_val2 < fn->vreg_count) {
+                    x64_load_vreg(out_obj, fn, X64_RDX, bb->term.ret_val2);
                 }
                 /* Restore saved callee-saved registers */
                 int32_t rest_off = 0;

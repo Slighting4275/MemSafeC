@@ -36,6 +36,9 @@ static void sc_opt_func(ScLirFunc *fn) {
             if (!ins->is_dead && ins->dst < n) {
                 defs[ins->dst]++;
             }
+            if (!ins->is_dead && ins->op == LIR_CALL && ins->dst2 < n) {
+                defs[ins->dst2]++;
+            }
         }
     }
 
@@ -157,6 +160,9 @@ static void sc_opt_func(ScLirFunc *fn) {
         if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val < n) {
             bb->term.ret_val = opt_resolve_copy(bb->term.ret_val, copy_of, n);
         }
+        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val2 < n) {
+            bb->term.ret_val2 = opt_resolve_copy(bb->term.ret_val2, copy_of, n);
+        }
     }
 
     /* Pass 3: Use counting + DCE on pure instructions */
@@ -173,6 +179,7 @@ static void sc_opt_func(ScLirFunc *fn) {
         }
         if (bb->term.kind == LIR_TERM_JNZ && bb->term.cond < n) uses[bb->term.cond]++;
         if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val < n) uses[bb->term.ret_val]++;
+        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val2 < n) uses[bb->term.ret_val2]++;
     }
 
     for (uint32_t b = 0; b < fn->block_count; ++b) {

@@ -60,6 +60,10 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int num_regs) {
                 if (start[ins->dst] == UINT32_MAX) start[ins->dst] = pos;
                 if (pos > end[ins->dst]) end[ins->dst] = pos;
             }
+            if (ins->op == LIR_CALL && ins->dst2 < n) {
+                if (start[ins->dst2] == UINT32_MAX) start[ins->dst2] = pos;
+                if (pos > end[ins->dst2]) end[ins->dst2] = pos;
+            }
             if (ins->a < n) {
                 if (start[ins->a] == UINT32_MAX) start[ins->a] = pos;
                 if (pos > end[ins->a]) end[ins->a] = pos;
@@ -81,6 +85,9 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int num_regs) {
         }
         if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val < n && pos > end[bb->term.ret_val]) {
             end[bb->term.ret_val] = pos;
+        }
+        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val2 < n && pos > end[bb->term.ret_val2]) {
+            end[bb->term.ret_val2] = pos;
         }
         bb_end[b] = pos;
     }

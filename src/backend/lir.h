@@ -71,6 +71,7 @@ typedef enum ScLirOp : uint8_t {
 typedef struct ScLirInst {
     ScLirOp op;
     uint32_t dst;
+    uint32_t dst2;      /* Optional 2nd return register (rdx / x1) for LIR_CALL returning slice */
     uint32_t a;
     uint32_t b;
     int64_t imm;
@@ -95,7 +96,8 @@ typedef struct ScLirTerm {
     uint32_t cond;
     uint32_t target;
     uint32_t false_target;
-    uint32_t ret_val; /* SC_VREG_NONE for void */
+    uint32_t ret_val;  /* SC_VREG_NONE for void */
+    uint32_t ret_val2; /* SC_VREG_NONE for scalar; 2nd reg (rdx / x1) for slice */
 } ScLirTerm;
 
 typedef struct ScLirBlock {

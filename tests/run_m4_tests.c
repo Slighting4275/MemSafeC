@@ -998,6 +998,60 @@ int main(void) {
         puts("PASS [Native Slice Params] T[_Slice] 2-reg ABI parameter passing verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native First-Class T[_Slice] Return Values (rax:rdx & x0:x1 2-reg ABI) Test */
+    {
+        const char *sr_src = "build/m4_native/slice_ret.sc";
+        const char *sr_x64 = "build/m4_native/slice_ret_x64";
+        const char *sr_a64 = "build/m4_native/slice_ret_a64";
+        const char *sr_fil = "build/m4_native/slice_ret_filc";
+
+        write_text_file(sr_src,
+            "#include <stddef.h>\n"
+            "static const int[_Slice] tail_slice(const int[_Slice] s) {\n"
+            "    return s[1..s.len];\n"
+            "}\n"
+            "static int sum_slice(const int[_Slice] s) {\n"
+            "    int acc = 0;\n"
+            "    for (size_t i = 0; i < s.len; ++i) { acc += s[i]; }\n"
+            "    return acc;\n"
+            "}\n"
+            "int main(void) {\n"
+            "    int arr[5] = { 99, 10, 12, 20, 0 };\n"
+            "    const int[_Slice] t1 = tail_slice(arr[0..4]);\n" /* {10, 12, 20} -> sum = 42 */
+            "    return sum_slice(t1);\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", sr_x64, sr_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_ret x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sr_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_ret x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", sr_a64, sr_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_ret aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", sr_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_ret aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", sr_fil, sr_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_ret filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ sr_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_ret filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Slice Return] T[_Slice] 2-reg ABI return values verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

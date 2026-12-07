@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.1.0] - 2026-12-06: Native First-Class `T[_Slice]` Return Values (`rax:rdx` & `x0:x1`)
+
+### Added
+- **Native 2-Register Slice Return ABI (`lir.h`, `lir.c`, `opt.c`, `regalloc.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `dst2` on `LIR_CALL` and `ret_val2` on `LIR_TERM_RET` plus unified `lir_lower_slice_pair`, enabling functions to return `T[_Slice]` values in `rax:rdx` (SysV AMD64) and `x0:x1` (AAPCS64) and chain slice-returning calls across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.0.0] - 2026-12-06: Native First-Class `T[_Slice]` Parameter Passing & Complete Native Feature Parity
 
 ### Added
