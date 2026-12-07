@@ -23,8 +23,11 @@ typedef enum ScLirOp : uint8_t {
     LIR_MUL,        /* dst = a * b */
     LIR_SDIV,       /* dst = a / b (signed) */
     LIR_SREM,       /* dst = a % b (signed) */
+    LIR_UDIV,       /* dst = a / b (unsigned) */
+    LIR_UREM,       /* dst = a % b (unsigned) */
     LIR_SHL,        /* dst = a << b */
     LIR_SAR,        /* dst = a >> b (arithmetic) */
+    LIR_SHR,        /* dst = a >> b (logical) */
     LIR_AND,        /* dst = a & b */
     LIR_OR,         /* dst = a | b */
     LIR_XOR,        /* dst = a ^ b */
@@ -36,6 +39,10 @@ typedef enum ScLirOp : uint8_t {
     LIR_CMP_LE,
     LIR_CMP_GT,
     LIR_CMP_GE,
+    LIR_UCMP_LT,
+    LIR_UCMP_LE,
+    LIR_UCMP_GT,
+    LIR_UCMP_GE,
     LIR_FADD,       /* dst = (double)a + (double)b */
     LIR_FSUB,       /* dst = (double)a - (double)b */
     LIR_FMUL,       /* dst = (double)a * (double)b */
@@ -68,6 +75,7 @@ typedef struct ScLirInst {
     uint32_t b;
     int64_t imm;
     uint8_t size_bytes; /* 1, 2, 4, 8 for LOAD/STORE */
+    bool is_unsigned;   /* Zero-extend on LOAD for unsigned types */
     bool is_dead;
     ScSymId callee;
     uint32_t *args;

@@ -2,6 +2,13 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [1.7.0] - 2026-12-06: Native Unsigned Arithmetic, Zero-Extending Loads, and `_Take`
+
+### Added
+- **Unsigned Native Operations (`src/backend/lir.h`, `lir.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `LIR_UDIV`, `LIR_UREM`, `LIR_SHR` (logical right shift), `LIR_UCMP_LT/LE/GT/GE`, and zero-extending `LIR_LOAD` (`movzx`/`mov eax` on x86-64, `ldrb`/`ldrh`/`ldr w9` on AArch64) so unsigned integers (`uint8_t`, `uint16_t`, `uint32_t`, `uint64_t`, `size_t`) never sign-extend.
+- **Native `_Take(place)` Lowering (`src/backend/lir.c`):** Atomically loads an owned pointer slot and zeroes the source place in Native Backend B.
+- **Cross-Architecture Verification (`tests/run_m4_tests.c`):** Verified high-bit `uint8_t`, unsigned division/modulo, 64-bit logical right-shift, and unsigned comparisons across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [1.6.0] - 2026-12-06: Native `sc_write_stderr` / `sc_read_stdin` & Constant-Branch Folding
 
 ### Added

@@ -804,6 +804,58 @@ int main(void) {
         puts("PASS [Native stderr + branch folding] sc_write_stderr & const-branch folding verified on x86_64 + aarch64 + filcc!");
     }
 
+    /* Native Unsigned Arithmetic (zero-extending loads, udiv/urem/lsr/ucmp) Test */
+    {
+        const char *u_src = "build/m4_native/unsigned_native.sc";
+        const char *u_x64 = "build/m4_native/unsigned_x64";
+        const char *u_a64 = "build/m4_native/unsigned_a64";
+        const char *u_fil = "build/m4_native/unsigned_filc";
+
+        write_text_file(u_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    uint8_t b = 210;\n"      /* high bit set: must zero-extend to 210, NOT -46! */
+            "    uint64_t q = (uint64_t)b / 5U;\n" /* 42 */
+            "    uint64_t r = (uint64_t)b % 5U;\n" /* 0 */
+            "    uint64_t hi = 0x8000000000000000ULL;\n"
+            "    uint64_t sh = hi >> 63U;\n"       /* logical shr: 1, NOT -1! */
+            "    if (b > 100U && hi > 1U && sh == 1U && r == 0U) {\n"
+            "        return (int)q;\n"             /* 42 */
+            "    }\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", u_x64, u_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL unsigned x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ u_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL unsigned x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", u_a64, u_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL unsigned aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", u_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL unsigned aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", u_fil, u_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL unsigned filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ u_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL unsigned filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Unsigned Ops] zero-ext loads, udiv/urem/lsr/ucmp verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

@@ -164,9 +164,9 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         break;
                     case LIR_LOAD:
                         a64_load_vreg(out_obj, fn, 10, ins->a);
-                        if (ins->size_bytes == 1)      a64_emit(out_obj, 0x39800149U); /* ldrsb x9, [x10] */
-                        else if (ins->size_bytes == 2) a64_emit(out_obj, 0x79800149U); /* ldrsh x9, [x10] */
-                        else if (ins->size_bytes == 4) a64_emit(out_obj, 0xB9800149U); /* ldrsw x9, [x10] */
+                        if (ins->size_bytes == 1)      a64_emit(out_obj, ins->is_unsigned ? 0x39400149U : 0x39800149U); /* ldrb / ldrsb */
+                        else if (ins->size_bytes == 2) a64_emit(out_obj, ins->is_unsigned ? 0x79400149U : 0x79800149U); /* ldrh / ldrsh */
+                        else if (ins->size_bytes == 4) a64_emit(out_obj, ins->is_unsigned ? 0xB9400149U : 0xB9800149U); /* ldr w9 / ldrsw */
                         else                           a64_emit(out_obj, 0xF9400149U); /* ldr x9, [x10] */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
@@ -209,6 +209,19 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0x9B0AA569U); /* msub x9, x11, x10, x9 */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
+                    case LIR_UDIV:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        a64_emit(out_obj, 0x9ACA0929U); /* udiv x9, x9, x10 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_UREM:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        a64_emit(out_obj, 0x9ACA092BU); /* udiv x11, x9, x10 */
+                        a64_emit(out_obj, 0x9B0AA569U); /* msub x9, x11, x10, x9 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
                     case LIR_AND:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);
@@ -239,6 +252,12 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0x9ACA2929U); /* asrv x9, x9, x10 */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
+                    case LIR_SHR:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        a64_emit(out_obj, 0x9ACA2529U); /* lsrv x9, x9, x10 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
                     case LIR_NEG:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_emit(out_obj, 0xCB0903E9U); /* neg x9, x9 */
@@ -251,17 +270,22 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     case LIR_CMP_EQ: case LIR_CMP_NE: case LIR_CMP_LT:
-                    case LIR_CMP_LE: case LIR_CMP_GT: case LIR_CMP_GE: {
+                    case LIR_CMP_LE: case LIR_CMP_GT: case LIR_CMP_GE:
+                    case LIR_UCMP_LT: case LIR_UCMP_LE: case LIR_UCMP_GT: case LIR_UCMP_GE: {
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);
                         a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
                         /* cset x9, cond uses inverted condition bit 0 */
                         uint32_t inv_cond = 0x1; /* EQ -> inv NE */
-                        if (ins->op == LIR_CMP_NE)      inv_cond = 0x0; /* EQ */
-                        else if (ins->op == LIR_CMP_LT) inv_cond = 0xA; /* GE */
-                        else if (ins->op == LIR_CMP_LE) inv_cond = 0xC; /* GT */
-                        else if (ins->op == LIR_CMP_GT) inv_cond = 0xD; /* LE */
-                        else if (ins->op == LIR_CMP_GE) inv_cond = 0xB; /* LT */
+                        if (ins->op == LIR_CMP_NE)       inv_cond = 0x0; /* EQ */
+                        else if (ins->op == LIR_CMP_LT)  inv_cond = 0xA; /* GE */
+                        else if (ins->op == LIR_CMP_LE)  inv_cond = 0xC; /* GT */
+                        else if (ins->op == LIR_CMP_GT)  inv_cond = 0xD; /* LE */
+                        else if (ins->op == LIR_CMP_GE)  inv_cond = 0xB; /* LT */
+                        else if (ins->op == LIR_UCMP_LT) inv_cond = 0x2; /* HS (inv of LO) */
+                        else if (ins->op == LIR_UCMP_LE) inv_cond = 0x8; /* HI (inv of LS) */
+                        else if (ins->op == LIR_UCMP_GT) inv_cond = 0x9; /* LS (inv of HI) */
+                        else if (ins->op == LIR_UCMP_GE) inv_cond = 0x3; /* LO (inv of HS) */
                         a64_emit(out_obj, 0x9A9F07E9U | (inv_cond << 12));
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;

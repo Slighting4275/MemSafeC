@@ -176,6 +176,24 @@ static bool lir_is_float(const ScType *ty) {
            (ty->prim == SC_PRIM_F32 || ty->prim == SC_PRIM_F64);
 }
 
+static bool lir_is_unsigned(const ScType *ty) {
+    if (ty == nullptr) return false;
+    if (ty->kind == SC_TY_PTR) return true;
+    if (ty->kind != SC_TY_PRIM) return false;
+    switch (ty->prim) {
+        case SC_PRIM_BOOL:
+        case SC_PRIM_U8:
+        case SC_PRIM_U16:
+        case SC_PRIM_U32:
+        case SC_PRIM_ULONG:
+        case SC_PRIM_U64:
+        case SC_PRIM_USIZE:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static uint32_t lir_coerce(ScLirLower *lc, uint32_t v, const ScType *from, const ScType *to) {
     bool ff = lir_is_float(from);
     bool tf = lir_is_float(to);
@@ -341,7 +359,10 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 return r;
             }
             uint32_t r = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = r, .a = v->slot_vreg, .size_bytes = v->size_bytes });
+            lir_emit(lc, (ScLirInst){
+                .op = LIR_LOAD, .dst = r, .a = v->slot_vreg,
+                .size_bytes = v->size_bytes, .is_unsigned = lir_is_unsigned(e->ty),
+            });
             return r;
         }
         case SC_EXPR_UNARY: {
@@ -351,7 +372,11 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
             if (e->unary.op == SC_TOK_STAR) {
                 uint32_t ptr = lir_lower_expr(lc, e->unary.operand);
                 uint32_t r = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = r, .a = ptr, .size_bytes = lir_scalar_size(lc->target, e->ty) });
+                lir_emit(lc, (ScLirInst){
+                    .op = LIR_LOAD, .dst = r, .a = ptr,
+                    .size_bytes = lir_scalar_size(lc->target, e->ty),
+                    .is_unsigned = lir_is_unsigned(e->ty),
+                });
                 return r;
             }
             if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
@@ -429,18 +454,19 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                     lc->cur_bb = ok_bb;
                 }
                 uint32_t res = lir_new_vreg(lc->fn);
+                bool is_u = lir_is_unsigned(e->binary.lhs->ty);
                 ScLirOp aop = LIR_ADD;
                 switch (e->binary.op) {
                     case SC_TOK_PLUS_EQ:    aop = is_f ? LIR_FADD : LIR_ADD; break;
                     case SC_TOK_MINUS_EQ:   aop = is_f ? LIR_FSUB : LIR_SUB; break;
                     case SC_TOK_STAR_EQ:    aop = is_f ? LIR_FMUL : LIR_MUL; break;
-                    case SC_TOK_SLASH_EQ:   aop = is_f ? LIR_FDIV : LIR_SDIV; break;
-                    case SC_TOK_PERCENT_EQ: aop = LIR_SREM; break;
+                    case SC_TOK_SLASH_EQ:   aop = is_f ? LIR_FDIV : (is_u ? LIR_UDIV : LIR_SDIV); break;
+                    case SC_TOK_PERCENT_EQ: aop = is_u ? LIR_UREM : LIR_SREM; break;
                     case SC_TOK_AMP_EQ:     aop = LIR_AND; break;
                     case SC_TOK_PIPE_EQ:    aop = LIR_OR; break;
                     case SC_TOK_CARET_EQ:   aop = LIR_XOR; break;
                     case SC_TOK_LSHIFT_EQ:  aop = LIR_SHL; break;
-                    case SC_TOK_RSHIFT_EQ:  aop = LIR_SAR; break;
+                    case SC_TOK_RSHIFT_EQ:  aop = is_u ? LIR_SHR : LIR_SAR; break;
                     default: break;
                 }
                 lir_emit(lc, (ScLirInst){ .op = aop, .dst = res, .a = cur, .b = rhs });
@@ -548,24 +574,25 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 lc->cur_bb = ok_bb;
             }
             uint32_t r = lir_new_vreg(lc->fn);
+            bool is_u = lir_is_unsigned(e->binary.lhs->ty) || lir_is_unsigned(e->binary.rhs->ty);
             ScLirOp op = LIR_ADD;
             switch (e->binary.op) {
                 case SC_TOK_PLUS:    op = LIR_ADD; break;
                 case SC_TOK_MINUS:   op = LIR_SUB; break;
                 case SC_TOK_STAR:    op = LIR_MUL; break;
-                case SC_TOK_SLASH:   op = LIR_SDIV; break;
-                case SC_TOK_PERCENT: op = LIR_SREM; break;
+                case SC_TOK_SLASH:   op = is_u ? LIR_UDIV : LIR_SDIV; break;
+                case SC_TOK_PERCENT: op = is_u ? LIR_UREM : LIR_SREM; break;
                 case SC_TOK_LSHIFT:  op = LIR_SHL; break;
-                case SC_TOK_RSHIFT:  op = LIR_SAR; break;
+                case SC_TOK_RSHIFT:  op = is_u ? LIR_SHR : LIR_SAR; break;
                 case SC_TOK_AMP:     op = LIR_AND; break;
                 case SC_TOK_PIPE:    op = LIR_OR; break;
                 case SC_TOK_CARET:   op = LIR_XOR; break;
                 case SC_TOK_EQEQ:    op = LIR_CMP_EQ; break;
                 case SC_TOK_BANG_EQ: op = LIR_CMP_NE; break;
-                case SC_TOK_LT:      op = LIR_CMP_LT; break;
-                case SC_TOK_LT_EQ:   op = LIR_CMP_LE; break;
-                case SC_TOK_GT:      op = LIR_CMP_GT; break;
-                case SC_TOK_GT_EQ:   op = LIR_CMP_GE; break;
+                case SC_TOK_LT:      op = is_u ? LIR_UCMP_LT : LIR_CMP_LT; break;
+                case SC_TOK_LT_EQ:   op = is_u ? LIR_UCMP_LE : LIR_CMP_LE; break;
+                case SC_TOK_GT:      op = is_u ? LIR_UCMP_GT : LIR_CMP_GT; break;
+                case SC_TOK_GT_EQ:   op = is_u ? LIR_UCMP_GE : LIR_CMP_GE; break;
                 case SC_TOK_AMPAMP:  op = LIR_AND; break;
                 case SC_TOK_PIPEPIPE:op = LIR_OR; break;
                 default: break;
@@ -577,8 +604,21 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
         case SC_EXPR_MEMBER: {
             uint32_t addr = lir_lower_lvalue_addr(lc, e);
             uint32_t r = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = r, .a = addr, .size_bytes = lir_scalar_size(lc->target, e->ty) });
+            lir_emit(lc, (ScLirInst){
+                .op = LIR_LOAD, .dst = r, .a = addr,
+                .size_bytes = lir_scalar_size(lc->target, e->ty),
+                .is_unsigned = lir_is_unsigned(e->ty),
+            });
             return r;
+        }
+        case SC_EXPR_TAKE: {
+            uint32_t addr = lir_lower_lvalue_addr(lc, e->take.place);
+            uint32_t old_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = old_v, .a = addr, .size_bytes = 8, .is_unsigned = true });
+            uint32_t zero = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = zero, .imm = 0 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = zero, .size_bytes = 8 });
+            return old_v;
         }
         case SC_EXPR_CALL: {
             uint32_t *args = nullptr;
