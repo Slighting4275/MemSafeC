@@ -157,6 +157,7 @@ static bool sc_is_banned_unsafe_libc(const char *name) {
 }
 
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
+static const ScStructField *sc_expr_bitfield(const ScExpr *e);
 
 static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
     if (at == nullptr) return tc->ctx->ty_error;
@@ -386,6 +387,9 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             ScType *op_ty = sc_check_expr(tc, e->unary.operand);
             if (e->unary.op == SC_TOK_AMP) {
                 ScType *inner = op_ty;
+                if (sc_expr_bitfield(e->unary.operand) != nullptr) {
+                    sc_diag_error(tc->ctx->diag, "SC0224", e->span, "cannot take the address of a bitfield member");
+                }
                 e->ty = sc_make_ptr(a, inner, false, false);
                 return e->ty;
             }
@@ -774,6 +778,82 @@ static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out) 
     }
 }
 
+/* M5b: bit width of an integer type usable as a C23 bitfield base, or 0 if not allowed. */
+static uint32_t sc_bitfield_type_bits(const ScTargetInfo *t, const ScType *ty) {
+    if (ty == nullptr) return 0;
+    if (ty->kind == SC_TY_BITINT) return ty->bitint.bits;
+    if (ty->kind != SC_TY_PRIM) return 0;
+    switch (ty->prim) {
+        case SC_PRIM_BOOL: return 1;
+        case SC_PRIM_CHAR:
+        case SC_PRIM_I8:  case SC_PRIM_U8:
+        case SC_PRIM_I16: case SC_PRIM_U16:
+        case SC_PRIM_I32: case SC_PRIM_U32:
+        case SC_PRIM_I64: case SC_PRIM_U64:
+        case SC_PRIM_LONG: case SC_PRIM_ULONG:
+        case SC_PRIM_LLONG: case SC_PRIM_ULLONG:
+        case SC_PRIM_ISIZE: case SC_PRIM_USIZE:
+            return (uint32_t)sc_layout_prim(t, ty->prim).size * 8U;
+        default:
+            return 0;
+    }
+}
+
+/* M5b: validate `T name : N;` and record the width (layout assigns bit_offset). */
+static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, ScStructField *sf,
+                                   const ScFieldDecl *fd) {
+    ScDiagEngine *diag = tc->ctx->diag;
+    sf->is_bitfield = true;
+    sf->bit_width = 0;
+    if (fd->is_union_variant || si->is_tagged_union || si->is_union) {
+        sc_diag_error(diag, "SC0223", fd->span, "bitfields are not allowed in unions or tagged-union records");
+        return;
+    }
+    if (si->is_packed) {
+        sc_diag_error(diag, "SC0223", fd->span, "bitfields in [[sc::packed]] records are not supported");
+        return;
+    }
+    uint32_t type_bits = sc_bitfield_type_bits(tc->ctx->target, sf->type);
+    if (type_bits == 0 || type_bits > 64) {
+        sc_diag_error(diag, "SC0223", fd->span,
+                      "bitfield type must be bool, an integer type, or _BitInt(N) with N <= 64");
+        return;
+    }
+    int64_t w = 0;
+    if (!sc_eval_const_int(tc, fd->bit_width, &w)) {
+        sc_diag_error(diag, "SC0223", fd->span, "bitfield width must be an integer constant expression");
+        return;
+    }
+    if (w < 0 || (uint64_t)w > type_bits) {
+        sc_diag_error(diag, "SC0223", fd->span, "bitfield width is negative or exceeds the width of its type");
+        return;
+    }
+    if (w == 0 && fd->name != SC_SYM_NONE) {
+        sc_diag_error(diag, "SC0223", fd->span, "a zero-width bitfield must be unnamed");
+        return;
+    }
+    if (sc_type_is_owned(sf->type)) {
+        sc_diag_error(diag, "SC0223", fd->span, "bitfield type must not be owned");
+        return;
+    }
+    sf->bit_width = (uint8_t)w;
+}
+
+/* M5b: the bitfield member a `s.f` / `p->f` expression names, or nullptr. */
+static const ScStructField *sc_expr_bitfield(const ScExpr *e) {
+    if (e == nullptr || e->kind != SC_EXPR_MEMBER) return nullptr;
+    const ScType *bt = e->member.base->ty;
+    if (bt == nullptr) return nullptr;
+    if (e->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+    if (bt == nullptr || bt->kind != SC_TY_STRUCT) return nullptr;
+    for (size_t i = 0; i < bt->record->field_count; ++i) {
+        if (bt->record->fields[i].name == e->member.field) {
+            return bt->record->fields[i].is_bitfield ? &bt->record->fields[i] : nullptr;
+        }
+    }
+    return nullptr;
+}
+
 static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
     if (s == nullptr) return;
     switch (s->kind) {
@@ -1103,6 +1183,9 @@ bool sc_typecheck(ScArena *arena,
                         .is_count_locked = (d->record.fields[f].counted_by != SC_SYM_NONE ||
                                             d->record.fields[f].sized_by != SC_SYM_NONE),
                     };
+                    if (d->record.fields[f].bit_width != nullptr) {
+                        sc_check_bitfield_decl(&tc, si, &si->fields[f], &d->record.fields[f]);
+                    }
                     if (si->is_tagged_union && d->record.fields[f].name == si->tagged_by) {
                         si->tag_field_idx = (uint32_t)f;
                     }

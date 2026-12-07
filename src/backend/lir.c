@@ -176,6 +176,33 @@ static void lir_write_le(uint8_t *dst, uint64_t val, uint8_t sz) {
 
 static uint8_t lir_scalar_size(const ScTargetInfo *target, ScType *ty);
 
+/* Field targeted by init-list item k: a designator names it directly, otherwise
+ * positional items skip unnamed bitfields (C23 6.7.10). */
+static size_t lir_init_field(const ScStructInfo *si, const ScInitItem *items, size_t k) {
+    if (items[k].field_name != SC_SYM_NONE) {
+        for (size_t f = 0; f < si->field_count; ++f) {
+            if (si->fields[f].name == items[k].field_name) return f;
+        }
+        return si->field_count;
+    }
+    size_t named = 0;
+    for (size_t f = 0; f < si->field_count; ++f) {
+        if (si->fields[f].is_bitfield && si->fields[f].name == SC_SYM_NONE) continue;
+        if (named == k) return f;
+        named++;
+    }
+    return si->field_count;
+}
+
+static void lir_write_bits_le(uint8_t *dst, uint32_t bit_off, uint32_t width, uint64_t val) {
+    for (uint32_t i = 0; i < width; ++i) {
+        uint32_t b = bit_off + i;
+        uint8_t m = (uint8_t)(1U << (b % 8));
+        if ((val >> i) & 1U) dst[b / 8] |= m;
+        else dst[b / 8] &= (uint8_t)~m;
+    }
+}
+
 static void lir_populate_static_init(const ScTargetInfo *target, uint8_t *dst, ScType *ty, const ScExpr *init) {
     if (init == nullptr || ty == nullptr) return;
     uint64_t bits = 0;
@@ -190,13 +217,15 @@ static void lir_populate_static_init(const ScTargetInfo *target, uint8_t *dst, S
         const ScStructInfo *si = ty->record;
         for (size_t k = 0; k < init->init_list.count; ++k) {
             const ScInitItem *it = &init->init_list.items[k];
-            size_t fi2 = k;
-            if (it->field_name != SC_SYM_NONE) {
-                for (size_t f = 0; f < si->field_count; ++f) {
-                    if (si->fields[f].name == it->field_name) { fi2 = f; break; }
+            size_t fi2 = lir_init_field(si, init->init_list.items, k);
+            (void)it;
+            if (fi2 < si->field_count && si->fields[fi2].is_bitfield) {
+                if (lir_eval_const_for_type(it->value, si->fields[fi2].type, &bits)) {
+                    const ScType *bft = si->fields[fi2].type;
+                    if (bft->kind == SC_TY_PRIM && bft->prim == SC_PRIM_BOOL) bits = bits != 0;
+                    lir_write_bits_le(dst, si->fields[fi2].bit_offset, si->fields[fi2].bit_width, bits);
                 }
-            }
-            if (fi2 < si->field_count && lir_eval_const_for_type(it->value, si->fields[fi2].type, &bits)) {
+            } else if (fi2 < si->field_count && lir_eval_const_for_type(it->value, si->fields[fi2].type, &bits)) {
                 uint8_t fsz = lir_scalar_size(target, si->fields[fi2].type);
                 lir_write_le(dst + si->fields[fi2].byte_offset, bits, fsz);
             }
@@ -436,9 +465,142 @@ static void lir_emit_copy_bytes(ScLirLower *lc, uint32_t dst_addr, uint32_t src_
     }
 }
 
+/* ---------------------------------------------------------------------------
+ * M5b: C23 bitfield access.
+ *
+ * A bitfield is read and written through exactly the bytes its bits occupy
+ * ([bit_offset / 8, (bit_offset + width - 1) / 8]), assembled little-endian from
+ * 4/2/1-byte pieces. Neighbouring non-bitfield members never share those bytes,
+ * so a read-modify-write can never touch them.
+ * ------------------------------------------------------------------------- */
+
+static uint32_t lir_addr_off(ScLirLower *lc, uint32_t base, uint64_t off);
+
+static const ScStructField *lir_bitfield_of(const ScExpr *e) {
+    if (e == nullptr || e->kind != SC_EXPR_MEMBER) return nullptr;
+    const ScType *bt = e->member.base->ty;
+    if (bt == nullptr) return nullptr;
+    if (e->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+    if (bt == nullptr || bt->kind != SC_TY_STRUCT) return nullptr;
+    for (size_t i = 0; i < bt->record->field_count; ++i) {
+        if (bt->record->fields[i].name == e->member.field) {
+            return bt->record->fields[i].is_bitfield ? &bt->record->fields[i] : nullptr;
+        }
+    }
+    return nullptr;
+}
+
+static bool lir_bf_is_signed(const ScTargetInfo *t, const ScType *ty) {
+    if (ty == nullptr) return false;
+    if (ty->kind == SC_TY_BITINT) return !ty->bitint.is_unsigned;
+    if (ty->kind != SC_TY_PRIM) return false;
+    switch (ty->prim) {
+        case SC_PRIM_CHAR:  return t->char_is_signed;
+        case SC_PRIM_I8:    case SC_PRIM_I16: case SC_PRIM_I32: case SC_PRIM_I64:
+        case SC_PRIM_LONG:  case SC_PRIM_LLONG: case SC_PRIM_ISIZE:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static uint32_t lir_k(ScLirLower *lc, int64_t v) {
+    uint32_t r = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = v });
+    return r;
+}
+
+static uint32_t lir_op2(ScLirLower *lc, ScLirOp op, uint32_t a, uint32_t b) {
+    uint32_t r = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b });
+    return r;
+}
+
+static uint8_t lir_bf_piece(uint32_t remaining) {
+    return remaining >= 8 ? 8 : (remaining >= 4 ? 4 : (remaining >= 2 ? 2 : 1));
+}
+
+static void lir_bf_span(const ScStructField *sf, uint64_t *byte_lo, uint32_t *span, uint32_t *shift) {
+    *byte_lo = sf->bit_offset / 8;
+    *shift = sf->bit_offset % 8;
+    *span = (uint32_t)((sf->bit_offset + sf->bit_width - 1) / 8 - *byte_lo + 1);
+}
+
+static uint32_t lir_bf_load_word(ScLirLower *lc, uint32_t base, uint64_t byte_lo, uint32_t span) {
+    uint32_t acc = SC_VREG_NONE;
+    for (uint32_t pos = 0; pos < span;) {
+        uint8_t piece = lir_bf_piece(span - pos);
+        uint32_t addr = lir_addr_off(lc, base, byte_lo + pos);
+        uint32_t v = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = v, .a = addr, .size_bytes = piece, .is_unsigned = true });
+        if (pos > 0) v = lir_op2(lc, LIR_SHL, v, lir_k(lc, (int64_t)pos * 8));
+        acc = (acc == SC_VREG_NONE) ? v : lir_op2(lc, LIR_OR, acc, v);
+        pos += piece;
+    }
+    return acc;
+}
+
+static void lir_bf_store_word(ScLirLower *lc, uint32_t base, uint64_t byte_lo, uint32_t span, uint32_t word) {
+    for (uint32_t pos = 0; pos < span;) {
+        uint8_t piece = lir_bf_piece(span - pos);
+        uint32_t addr = lir_addr_off(lc, base, byte_lo + pos);
+        uint32_t v = pos > 0 ? lir_op2(lc, LIR_SHR, word, lir_k(lc, (int64_t)pos * 8)) : word;
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = v, .size_bytes = piece });
+        pos += piece;
+    }
+}
+
+/* Sign- or zero-extend the low `width` bits of v (after shifting right by `shift`). */
+static uint32_t lir_bf_extract(ScLirLower *lc, uint32_t v, uint32_t shift, uint32_t width, bool is_signed) {
+    if (is_signed) {
+        uint32_t up = 64 - shift - width;
+        if (up > 0) v = lir_op2(lc, LIR_SHL, v, lir_k(lc, up));
+        if (width < 64) v = lir_op2(lc, LIR_SAR, v, lir_k(lc, 64 - width));
+        return v;
+    }
+    if (shift > 0) v = lir_op2(lc, LIR_SHR, v, lir_k(lc, shift));
+    if (width < 64) v = lir_op2(lc, LIR_AND, v, lir_k(lc, (int64_t)((UINT64_C(1) << width) - 1)));
+    return v;
+}
+
+static uint32_t lir_bf_read(ScLirLower *lc, uint32_t base, const ScStructField *sf) {
+    uint64_t byte_lo = 0;
+    uint32_t span = 0, shift = 0;
+    lir_bf_span(sf, &byte_lo, &span, &shift);
+    uint32_t word = lir_bf_load_word(lc, base, byte_lo, span);
+    return lir_bf_extract(lc, word, shift, sf->bit_width, lir_bf_is_signed(lc->target, sf->type));
+}
+
+/* Store `val` into the bitfield; returns the value the bitfield now holds. */
+static uint32_t lir_bf_write(ScLirLower *lc, uint32_t base, const ScStructField *sf, uint32_t val) {
+    if (sf->type != nullptr && sf->type->kind == SC_TY_PRIM && sf->type->prim == SC_PRIM_BOOL) {
+        val = lir_op2(lc, LIR_CMP_NE, val, lir_k(lc, 0));
+    }
+    uint64_t byte_lo = 0;
+    uint32_t span = 0, shift = 0;
+    lir_bf_span(sf, &byte_lo, &span, &shift);
+    uint32_t w = sf->bit_width;
+    uint64_t mask = w >= 64 ? ~UINT64_C(0) : ((UINT64_C(1) << w) - 1);
+    uint32_t word = lir_bf_load_word(lc, base, byte_lo, span);
+    uint32_t kept = lir_op2(lc, LIR_AND, word, lir_k(lc, (int64_t)~(mask << shift)));
+    uint32_t bits = lir_op2(lc, LIR_AND, val, lir_k(lc, (int64_t)mask));
+    if (shift > 0) bits = lir_op2(lc, LIR_SHL, bits, lir_k(lc, shift));
+    lir_bf_store_word(lc, base, byte_lo, span, lir_op2(lc, LIR_OR, kept, bits));
+    return lir_bf_extract(lc, val, 0, w, lir_bf_is_signed(lc->target, sf->type));
+}
+
+/* Address of the struct a bitfield member expression lives in. */
+static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e);
+static uint32_t lir_bf_base(ScLirLower *lc, const ScExpr *member);
+
 static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e);
 static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_dst2);
 static void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *e, uint32_t *out_ptr, uint32_t *out_len);
+
+static uint32_t lir_bf_base(ScLirLower *lc, const ScExpr *member) {
+    return member->member.is_arrow ? lir_lower_expr(lc, member->member.base)
+                                   : lir_lower_lvalue_addr(lc, member->member.base);
+}
 
 static uint32_t lir_scale_index(ScLirLower *lc, uint32_t idx, uint64_t elem_sz) {
     if (elem_sz == 1) return idx;
@@ -669,6 +831,14 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 return r;
             }
             if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
+                const ScStructField *bf = lir_bitfield_of(e->unary.operand);
+                if (bf != nullptr) {
+                    uint32_t base = lir_bf_base(lc, e->unary.operand);
+                    uint32_t old_v = lir_bf_read(lc, base, bf);
+                    uint32_t nw = lir_op2(lc, e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB, old_v, lir_k(lc, 1));
+                    nw = lir_bf_write(lc, base, bf, nw);
+                    return e->unary.is_postfix ? old_v : nw;
+                }
                 uint32_t addr = lir_lower_lvalue_addr(lc, e->unary.operand);
                 uint8_t sz = lir_scalar_size(lc->target, e->ty);
                 uint32_t old_v = lir_new_vreg(lc->fn);
@@ -738,6 +908,10 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 }
                 uint32_t val = lir_lower_expr(lc, e->binary.rhs);
                 val = lir_coerce(lc, val, e->binary.rhs->ty, e->binary.lhs->ty);
+                const ScStructField *bf = lir_bitfield_of(e->binary.lhs);
+                if (bf != nullptr) {
+                    return lir_bf_write(lc, lir_bf_base(lc, e->binary.lhs), bf, val);
+                }
                 uint32_t addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
                 if (addr != SC_VREG_NONE) {
                     lir_emit(lc, (ScLirInst){
@@ -752,12 +926,19 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                 e->binary.op == SC_TOK_PERCENT_EQ || e->binary.op == SC_TOK_AMP_EQ ||
                 e->binary.op == SC_TOK_PIPE_EQ || e->binary.op == SC_TOK_CARET_EQ ||
                 e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ) {
-                uint32_t addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
+                const ScStructField *bf = lir_bitfield_of(e->binary.lhs);
+                uint32_t addr = bf != nullptr ? lir_bf_base(lc, e->binary.lhs)
+                                              : lir_lower_lvalue_addr(lc, e->binary.lhs);
                 uint32_t rhs = lir_lower_expr(lc, e->binary.rhs);
                 rhs = lir_coerce(lc, rhs, e->binary.rhs->ty, e->binary.lhs->ty);
                 uint8_t sz = lir_scalar_size(lc->target, e->binary.lhs->ty);
-                uint32_t cur = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur, .a = addr, .size_bytes = sz, .is_f32 = lir_is_f32(e->binary.lhs->ty) });
+                uint32_t cur = SC_VREG_NONE;
+                if (bf != nullptr) {
+                    cur = lir_bf_read(lc, addr, bf);
+                } else {
+                    cur = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur, .a = addr, .size_bytes = sz, .is_f32 = lir_is_f32(e->binary.lhs->ty) });
+                }
                 bool is_f = lir_is_float(e->binary.lhs->ty);
                 if (!is_f && (e->binary.op == SC_TOK_SLASH_EQ || e->binary.op == SC_TOK_PERCENT_EQ)) {
                     uint32_t zero = lir_new_vreg(lc->fn);
@@ -789,6 +970,9 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
                     default: break;
                 }
                 lir_emit(lc, (ScLirInst){ .op = aop, .dst = res, .a = cur, .b = rhs });
+                if (bf != nullptr) {
+                    return lir_bf_write(lc, addr, bf, res);
+                }
                 lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = res, .size_bytes = sz, .is_f32 = lir_is_f32(e->binary.lhs->ty) });
                 return res;
             }
@@ -923,6 +1107,10 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
         }
         case SC_EXPR_INDEX:
         case SC_EXPR_MEMBER: {
+            const ScStructField *bf = lir_bitfield_of(e);
+            if (bf != nullptr) {
+                return lir_bf_read(lc, lir_bf_base(lc, e), bf);
+            }
             uint32_t addr = lir_lower_lvalue_addr(lc, e);
             uint32_t r = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){
@@ -2233,20 +2421,21 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
                     }
                 } else if (s->var.init->kind == SC_EXPR_INIT_LIST && s->var.resolved_type->kind == SC_TY_STRUCT) {
                     const ScStructInfo *si = s->var.resolved_type->record;
-                    if (s->var.init->init_list.count < si->field_count) {
+                    bool has_bf = false;
+                    for (size_t k = 0; k < si->field_count; ++k) has_bf = has_bf || si->fields[k].is_bitfield;
+                    if (has_bf || s->var.init->init_list.count < si->field_count) {
                         lir_emit_zero_bytes(lc, slot, sz);
                     }
                     for (size_t i = 0; i < s->var.init->init_list.count; ++i) {
                         const ScInitItem *it = &s->var.init->init_list.items[i];
-                        size_t fi = i;
-                        if (it->field_name != SC_SYM_NONE) {
-                            for (size_t k = 0; k < si->field_count; ++k) {
-                                if (si->fields[k].name == it->field_name) { fi = k; break; }
-                            }
-                        }
+                        size_t fi = lir_init_field(si, s->var.init->init_list.items, i);
                         if (fi >= si->field_count) continue;
                         uint32_t v = lir_lower_expr(lc, it->value);
                         v = lir_coerce(lc, v, it->value->ty, si->fields[fi].type);
+                        if (si->fields[fi].is_bitfield) {
+                            (void)lir_bf_write(lc, slot, &si->fields[fi], v);
+                            continue;
+                        }
                         uint64_t off = si->fields[fi].byte_offset;
                         uint8_t fsz = lir_scalar_size(lc->target, si->fields[fi].type);
                         uint32_t dst_ptr = slot;

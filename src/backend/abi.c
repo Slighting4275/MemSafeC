@@ -54,7 +54,21 @@ static void abi_walk(ScLeafWalk *w, const ScType *ty, uint64_t off) {
             const ScStructInfo *si = ty->record;
             if (si->is_packed) w->unaligned = true;
             for (size_t f = 0; f < si->field_count; ++f) {
-                abi_walk(w, si->fields[f].type, off + si->fields[f].byte_offset);
+                const ScStructField *sf = &si->fields[f];
+                if (sf->is_bitfield) {
+                    /* M5b: a non-zero bitfield is INTEGER data over the bytes it covers and
+                     * disqualifies an HFA; unnamed bitfields carry no data (Clang/GCC skip
+                     * them when classifying eightbytes). Zero-width ones are ignored. */
+                    if (sf->bit_width == 0) continue;
+                    w->hfa_kind = -1;
+                    if (sf->name == SC_SYM_NONE) continue;
+                    uint64_t lo = sf->bit_offset / 8;
+                    uint64_t hi = (sf->bit_offset + sf->bit_width - 1) / 8;
+                    abi_merge_eb(w, off + lo, hi - lo + 1, EB_INT);
+                    w->leaf_count++;
+                    continue;
+                }
+                abi_walk(w, sf->type, off + sf->byte_offset);
             }
             return;
         }

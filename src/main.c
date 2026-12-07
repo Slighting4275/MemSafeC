@@ -11,6 +11,7 @@
 #include "front/parse.h"
 #include "front/pp.h"
 #include "mir/lower.h"
+#include "sema/layout.h"
 #include "sema/typeck.h"
 #include "tools/bindgen.h"
 
@@ -18,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static constexpr char SC_VERSION[] = "5.0.0";
+static constexpr char SC_VERSION[] = "5.1.0";
 
 typedef enum ScCommand : uint8_t {
     SC_CMD_NONE = 0,
@@ -53,6 +54,7 @@ static void sc_print_usage(FILE *out) {
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
             "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
+            "  --dump-layouts       Print computed struct layouts (bit offsets for bitfields)\n"
             "  --Werror             Treat warnings as errors\n"
             "  -h, --help           Show this help message\n"
             "  -V, --version        Print compiler version\n",
@@ -104,6 +106,7 @@ int main(int argc, char **argv) {
     size_t inc_count = 0;
     bool trap_overflow = false;
     bool werror = false;
+    bool dump_layouts = false;
     const char *link_objs[16] = {};
     size_t link_obj_count = 0;
 
@@ -131,6 +134,8 @@ int main(int argc, char **argv) {
             link_objs[link_obj_count++] = arg + 11;
         } else if (strcmp(arg, "--trap-overflow") == 0) {
             trap_overflow = true;
+        } else if (strcmp(arg, "--dump-layouts") == 0) {
+            dump_layouts = true;
         } else if (strcmp(arg, "--Werror") == 0) {
             werror = true;
         } else if (arg[0] == '-') {
@@ -230,6 +235,25 @@ int main(int argc, char **argv) {
 
     if (!sc_typecheck(&arena, &intern, &diag, &target, &tu, &sema)) {
         goto cleanup;
+    }
+
+    if (dump_layouts) {
+        /* M5b: record layouts for differential checks against clang -fdump-record-layouts */
+        for (size_t si_i = 0; si_i < sema.struct_count; ++si_i) {
+            ScStructInfo *si = sema.structs[si_i];
+            sc_layout_compute_struct(&target, si);
+            printf("struct %s size=%llu align=%u\n", sc_intern_str(&intern, si->name),
+                   (unsigned long long)si->byte_size, si->byte_align);
+            for (size_t f = 0; f < si->field_count; ++f) {
+                const ScStructField *sf = &si->fields[f];
+                const char *fname = sf->name == SC_SYM_NONE ? "<anon>" : sc_intern_str(&intern, sf->name);
+                if (sf->is_bitfield) {
+                    printf("  field %s bit=%u width=%u\n", fname, sf->bit_offset, sf->bit_width);
+                } else {
+                    printf("  field %s byte=%llu\n", fname, (unsigned long long)sf->byte_offset);
+                }
+            }
+        }
     }
 
     bool ok_vrp = sc_run_vrp(&diag, &tu);

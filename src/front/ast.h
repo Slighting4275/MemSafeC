@@ -310,6 +310,7 @@ typedef struct ScFieldDecl {
     ScSymId when_variant;   /* [[sc::when(ENUM_VAL)]] */
     ScSymId counted_by;     /* [[sc::counted_by(field)]] */
     ScSymId sized_by;       /* [[sc::sized_by(field)]] */
+    ScExpr *bit_width;      /* C23 bitfield width (`T name : N;`), nullptr if none (M5b) */
 } ScFieldDecl;
 
 typedef struct ScEnumVariant {

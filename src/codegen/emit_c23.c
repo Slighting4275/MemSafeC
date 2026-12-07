@@ -899,7 +899,11 @@ bool sc_emit_c23(const ScInterner *intern,
                 in_union = false;
             }
             fputs(in_union ? "        " : "    ", out);
-            sc_emit_type(&em, si->fields[f].type, sc_intern_str(intern, si->fields[f].name), false);
+            const char *fname = si->fields[f].name == SC_SYM_NONE ? "" : sc_intern_str(intern, si->fields[f].name);
+            sc_emit_type(&em, si->fields[f].type, fname, false);
+            if (si->fields[f].is_bitfield) {
+                fprintf(out, " : %u", (unsigned)si->fields[f].bit_width);
+            }
             fputs(";\n", out);
         }
         if (in_union) {

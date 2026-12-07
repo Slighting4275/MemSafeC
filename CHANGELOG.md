@@ -2,6 +2,23 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [5.1.0] - 2026-12-06: M5b C23 Bitfields (SysV, AAPCS64 and Microsoft x64 Layout)
+
+### Added
+- **Bitfield declarations (`parse.c`, `ast.h`, `type.h`, `typeck.c`):** `T name : N;` and unnamed `T : N;` / `T : 0;` members for `bool`, every integer type and `_BitInt(N)` (N <= 64), with width checking (`SC0223`).
+- **Target-exact layout (`src/sema/layout.c`):** Itanium/SysV x86-64 and AAPCS64 allocation (including AArch64 Linux's alignment rule for unnamed bitfields and Apple arm64's exception), and Microsoft x64 allocation, where a change in the declared type's size starts a new storage unit and zero-width bitfields only act after a non-zero bitfield.
+- **`--dump-layouts`:** prints each record's size, alignment, byte offsets and bitfield bit offsets.
+- **Native codegen (`lir.c`):** bitfield reads and writes touch exactly the bytes the bits occupy (shift, mask, sign-extend), covering assignment, compound assignment, `++`/`--`, and runtime and static initializers. Positional initializers skip unnamed bitfields.
+- **ABI (`abi.c`):** structs with bitfields pass and return by value exactly as Clang/GCC do (bitfields are INTEGER data and disqualify an HFA; unnamed bitfields are ignored).
+- **`--emit-c23`** emits bitfield declarations for Backend A.
+- **`tests/run_m5b_bitfield_tests.c`:** 30 records:
+  - layout diff against `clang -fdump-record-layouts-simple` on x86_64-linux-gnu, aarch64-linux-gnu, x86_64-windows-msvc, aarch64-macos and x86_64-macos;
+  - a 7-step native/C runtime exchange against Clang and GCC on x86-64, under `qemu-aarch64`, under `wine`, and under `--verify-filc`;
+  - 10 negative tests.
+
+### Safety
+- Taking the address of a bitfield is rejected (`SC0224`); records with bitfields are never valid `sc_bit_cast` operands; bitfields are rejected in unions, tagged unions and `[[sc::packed]]` records.
+
 ## [5.0.0] - 2026-12-06: M5a Full Struct-by-Value C ABI & Foreign Object Linking
 
 Major version bump: Native Backend B's calling convention changed. Earlier native binaries used a private convention (doubles in GPRs, Win64 structs over 8 bytes split across two registers, no Win64 shadow space) and could not call or be called by C code compiled elsewhere.

@@ -1435,7 +1435,12 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
         ScSymId fname = SC_SYM_NONE;
         ScAstType *fty = sc_parse_type_with_declarator(p, &fname);
         if (fty == nullptr) { free(fields); return nullptr; }
-        if (fname == SC_SYM_NONE) {
+        ScExpr *bw = nullptr;
+        if (!is_union && sc_match(p, SC_TOK_COLON)) {
+            bw = sc_parse_assign(p);
+            if (bw == nullptr) { free(fields); return nullptr; }
+        }
+        if (fname == SC_SYM_NONE && bw == nullptr) {
             sc_diag_error(p->diag, "SC0119", sc_peek(p).span, "expected field name");
             free(fields);
             return nullptr;
@@ -1454,6 +1459,7 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
             .span = sc_span_merge(fstart, semi.span),
             .counted_by = fattr.counted_by,
             .sized_by = fattr.sized_by,
+            .bit_width = bw,
         };
     }
     ScToken rb = sc_peek(p);
@@ -1597,6 +1603,11 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
                     ScSymId fname = SC_SYM_NONE;
                     ScAstType *fty = sc_parse_type_with_declarator(p, &fname);
                     if (fty == nullptr) { free(fields); return nullptr; }
+                    ScExpr *bw = nullptr;
+                    if (!is_union && sc_match(p, SC_TOK_COLON)) {
+                        bw = sc_parse_assign(p);
+                        if (bw == nullptr) { free(fields); return nullptr; }
+                    }
                     if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after field")) { free(fields); return nullptr; }
                     if (count >= cap) {
                         cap = cap == 0 ? 8 : cap * 2;
@@ -1604,7 +1615,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
                         if (nf == nullptr) abort();
                         fields = nf;
                     }
-                    fields[count++] = (ScFieldDecl){ .name = fname, .type = fty, .span = fstart };
+                    fields[count++] = (ScFieldDecl){ .name = fname, .type = fty, .span = fstart, .bit_width = bw };
                 }
                 if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) { free(fields); return nullptr; }
                 if (sc_peek(p).kind != SC_TOK_IDENT) {

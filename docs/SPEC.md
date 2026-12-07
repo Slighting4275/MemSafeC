@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 to M4c complete (v0.1.0 to v0.4.0); M5 hardening in progress: M5a complete (current release v5.0.0).
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 to M4c complete (v0.1.0 to v0.4.0); M5 hardening in progress: M5a and M5b complete (current release v5.1.0).
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -131,7 +131,7 @@
 - OS primitives (`sync.h`, `arena.h`) in `stdlib/` are isolated behind thin `_WIN32` / `__APPLE__` / `__linux__` shims.
 
 ### Q17 — Target-Driven Struct Layout Engine (`src/sema/layout.c`)
-- Computes exact target-specific `size`, `align`, field byte offsets, and `has_padding` for every type and struct (supporting `alignas(N)` and `[[sc::packed]]`; C bitfields deferred to **M5b**).
+- Computes exact target-specific `size`, `align`, field byte offsets, and `has_padding` for every type and struct (supporting `alignas(N)` and `[[sc::packed]]`, plus C23 bitfields since v5.1.0 (M5b): Itanium/SysV and AAPCS64 allocation, Apple arm64, and Microsoft x64 allocation).
 - `has_padding` checks **interior alignment gaps**, **trailing tail padding**, AND **recursive field padding**, making `sc_bit_cast` soundness airtight across all 5 targets.
 
 ### Q18 — M4a/M4b SSA LIR, Direct Encoders & Calling-Convention Staging
@@ -216,6 +216,12 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
   - **Lowering (MIR, LIR, native encoders, `--emit-c23`):** read via load + shift + mask, with sign-extension for signed bitfields; write via read-modify-write with masking. `_BitInt` and `bool` bitfields supported per C23.
   - **Safe-mode rules:** taking the address of a bitfield is rejected; `sc_bit_cast` is forbidden on any struct that (transitively) contains a bitfield; borrows of a bitfield member borrow the whole containing storage unit.
   - **Verification:** layout (`offsetof` of neighbours, `sizeof`, bit patterns via `--emit-c23` round trips) compared against host Clang/GCC for each target triple, plus native read/write tests on x86-64, `qemu-aarch64`, `wine`, and `--verify-filc`.
+  - **Status: DONE (v5.1.0).**
+    - **Layout:** Itanium/SysV x86-64 and AAPCS64 allocation (a bitfield moves to the next `T`-aligned unit only when it would straddle one; on AArch64 Linux unnamed and zero-width bitfields raise record alignment, while x86-64 and Apple arm64 ignore them) and Microsoft x64 allocation (a unit is reused only when the previous field was a non-zero bitfield whose declared type has the *same size* and enough bits remain, so `int : 5` and `long : 5` share a unit on Win64; a zero-width bitfield matters only after a non-zero bitfield and then raises record alignment). `safec23 check --dump-layouts` prints every record's size, alignment and bit offsets.
+    - **Codegen:** native LIR reads and writes exactly the bytes a bitfield's bits occupy, using 4/2/1-byte pieces plus shift, mask and sign-extension. Bitfield storage never shares bytes with non-bitfield members, so a read-modify-write cannot touch them. Assignment, compound assignment, `++`/`--`, runtime and static initializers (positional initializers skip unnamed bitfields), and the by-value ABI classifier (non-zero bitfields are INTEGER data and disqualify an HFA; unnamed ones are skipped as Clang does) are all bitfield-aware. `--emit-c23` emits `T name : N;`.
+    - **Safety:** because `&s.bf` is rejected (`SC0224`, in safe and `__unsafe` code alike, as in ISO C), no borrow of a bitfield can exist, so the "borrow the containing unit" rule reduces to that rejection plus the non-overlap guarantee above. Bitfield records are never `sc_bit_cast`-valid. Invalid declarations (`SC0223`): width negative, non-constant or wider than the type, a named zero-width bitfield, a non-integer, pointer or owned type, or a bitfield in a union, a tagged union or an `[[sc::packed]]` record (packed bitfields are not supported).
+    - **Gate:** `tests/run_m5b_bitfield_tests.c` covers 30 records. Layouts match `clang -fdump-record-layouts-simple` on all five triples. 27 of the records also run a 7-step native/C exchange: fill, read, byte-exact comparison, by-value argument, by-value return, `sizeof`, and callback. That exchange passes against Clang and GCC on x86-64 Linux, under `qemu-aarch64`, under `wine`, and under `--verify-filc`. The gate also has 10 negative tests. A mutation that breaks the MSVC same-size rule is caught by both the layout diff and the `wine` run.
+    - **Known limitations:** integer promotion of narrow unsigned bitfields in arithmetic follows the native backend's 64-bit evaluation rather than C's `int` promotion; char bitfields are layout-tested only (their signedness differs per target).
 - **M5c: v0.5.0 to v4.7.0 Drift & Soundness Audit.**
   - Review every addition listed in 4.2. For each one, record a verdict in this spec: **Keep** (documented, with its safety argument), **Gate** (moved behind `__unsafe`), or **Remove**.
   - Every Keep item must pass Polonius `borrowck`, VRP bounds reasoning and `--verify-filc` with no soundness holes, and must have at least one negative test that proves misuse is rejected.
