@@ -1,0 +1,4 @@
+# Safe C23 source files (.sc) are C23 dialect files, not SuperCollider/Scala
+*.sc linguist-language=C
+Makefile linguist-detectable=false
+*.bin binary linguist-generated=true
