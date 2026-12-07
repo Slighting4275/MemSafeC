@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [4.7.0] - 2026-12-06: Native Branchless Integer Intrinsics (`sc_min_i64`, `sc_max_i64`, `sc_clamp_i64`, `sc_abs_i64`)
+
+### Added
+- **Branchless Signed Min/Max/Clamp/Abs (`include/safec23.h`, `typeck.c`, `lir.h`, `lir.c`, `opt.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `LIR_MIN_I64`, `LIR_MAX_I64`, and `LIR_ABS_I64` lowered to branchless `cmp` + `cmovg`/`cmovl` and `neg` + `cmovns` on x86-64, and `cmp` + `csel lt`/`gt` and `csneg` on AArch64. `sc_clamp_i64(x, lo, hi)` lowers to `min(max(x, lo), hi)`. `sc_abs_i64(INT64_MIN)` wraps to `INT64_MIN` without undefined behavior. The LIR optimizer constant-folds all three ops. Backend A / Fil-C use inline ISO C23 definitions in `include/safec23.h`. Verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [4.6.0] - 2026-12-06: Native Filesystem Lifecycle Syscalls (`sc_rename`, `sc_unlink`)
 
 ### Added

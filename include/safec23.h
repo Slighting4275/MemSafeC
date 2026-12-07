@@ -240,6 +240,15 @@ static inline int32_t sc_rename(const char *old_path, const char *new_path) {
     return rename(old_path, new_path) == 0 ? 0 : -1;
 }
 
+static inline int64_t sc_min_i64(int64_t a, int64_t b) { return a < b ? a : b; }
+static inline int64_t sc_max_i64(int64_t a, int64_t b) { return a > b ? a : b; }
+static inline int64_t sc_clamp_i64(int64_t x, int64_t lo, int64_t hi) {
+    return sc_min_i64(sc_max_i64(x, lo), hi);
+}
+static inline int64_t sc_abs_i64(int64_t x) {
+    return x < 0 ? (int64_t)(0ULL - (uint64_t)x) : x;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

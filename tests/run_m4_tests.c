@@ -2371,6 +2371,61 @@ int main(void) {
         puts("PASS [Native FS Lifecycle] sc_rename + sc_unlink verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native Branchless sc_min_i64, sc_max_i64, sc_clamp_i64 & sc_abs_i64 (v4.7.0) Test */
+    {
+        const char *cm_src = "build/m4_native/cmov_ops_native.sc";
+        const char *cm_x64 = "build/m4_native/cmov_ops_x64";
+        const char *cm_a64 = "build/m4_native/cmov_ops_a64";
+        const char *cm_fil = "build/m4_native/cmov_ops_filc";
+
+        write_text_file(cm_src,
+            "#include <stdint.h>\n"
+            "static int64_t check_all(int64_t a, int64_t b, int64_t neg) {\n"
+            "    if (sc_min_i64(a, b) != -10) return 1;\n"
+            "    if (sc_max_i64(a, b) != 50) return 2;\n"
+            "    if (sc_clamp_i64(neg, 0, 42) != 0) return 3;\n"
+            "    if (sc_clamp_i64(b, 0, 42) != 42) return 4;\n"
+            "    if (sc_clamp_i64(25, 0, 42) != 25) return 5;\n"
+            "    if (sc_abs_i64(neg) != 42) return 6;\n"
+            "    if (sc_abs_i64(42) != 42) return 7;\n"
+            "    if (sc_abs_i64(0) != 0) return 8;\n"
+            "    return sc_abs_i64(neg);\n"
+            "}\n"
+            "int main(void) {\n"
+            "    return (int)check_all(-10, 50, -42);\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", cm_x64, cm_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL cmov_ops x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ cm_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL cmov_ops x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", cm_a64, cm_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL cmov_ops aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", cm_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL cmov_ops aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", cm_fil, cm_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL cmov_ops filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ cm_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL cmov_ops filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Branchless cmov/csel] sc_min/max/clamp/abs_i64 verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

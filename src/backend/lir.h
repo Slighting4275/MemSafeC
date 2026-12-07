@@ -89,6 +89,9 @@ typedef enum ScLirOp : uint8_t {
     LIR_BSWAP64,    /* dst = byte-swapped 64-bit a */
     LIR_ROTL64,     /* dst = rotl64(a, b) */
     LIR_ROTR64,     /* dst = rotr64(a, b) */
+    LIR_MIN_I64,    /* dst = min(a, b) (signed branchless) */
+    LIR_MAX_I64,    /* dst = max(a, b) (signed branchless) */
+    LIR_ABS_I64,    /* dst = abs(a) (signed branchless) */
     LIR_TRAP,       /* runtime safety trap (ud2 / brk #0) */
 } ScLirOp;
 

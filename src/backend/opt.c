@@ -84,6 +84,7 @@ static void sc_opt_func(ScLirFunc *fn) {
                     case LIR_CLZ64:   r = (ua == 0ULL) ? 64 : (int64_t)__builtin_clzll(ua); break;
                     case LIR_CTZ64:   r = (ua == 0ULL) ? 64 : (int64_t)__builtin_ctzll(ua); break;
                     case LIR_BSWAP64: r = (int64_t)__builtin_bswap64(ua); break;
+                    case LIR_ABS_I64: r = (cval[ins->a] < 0) ? (int64_t)(0ULL - ua) : cval[ins->a]; break;
                     default:          ufolded = false; break;
                 }
                 if (ufolded) {
@@ -150,6 +151,8 @@ static void sc_opt_func(ScLirFunc *fn) {
                     case LIR_UCMP_LE: r = (ua <= ub) ? 1 : 0; break;
                     case LIR_UCMP_GT: r = (ua > ub) ? 1 : 0; break;
                     case LIR_UCMP_GE: r = (ua >= ub) ? 1 : 0; break;
+                    case LIR_MIN_I64: r = (va < vb) ? va : vb; break;
+                    case LIR_MAX_I64: r = (va > vb) ? va : vb; break;
                     default:         folded = false; break;
                 }
                 if (folded) {

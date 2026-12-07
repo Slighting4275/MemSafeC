@@ -1389,6 +1389,34 @@ bool sc_typecheck(ScArena *arena,
         fren->func.params[0] = cstr_ptr;
         fren->func.params[1] = cstr_ptr;
         sc_push_sym(&tc, sc_intern(intern, "sc_rename"), fren, true);
+
+        ScType *fi64_1 = sc_arena_alloc(arena, ScType);
+        fi64_1->kind = SC_TY_FUNC;
+        fi64_1->func.ret = out_ctx->ty_i64;
+        fi64_1->func.param_count = 1;
+        fi64_1->func.params = sc_arena_alloc_array(arena, ScType *, 1);
+        fi64_1->func.params[0] = out_ctx->ty_i64;
+        sc_push_sym(&tc, sc_intern(intern, "sc_abs_i64"), fi64_1, true);
+
+        ScType *fi64_2 = sc_arena_alloc(arena, ScType);
+        fi64_2->kind = SC_TY_FUNC;
+        fi64_2->func.ret = out_ctx->ty_i64;
+        fi64_2->func.param_count = 2;
+        fi64_2->func.params = sc_arena_alloc_array(arena, ScType *, 2);
+        fi64_2->func.params[0] = out_ctx->ty_i64;
+        fi64_2->func.params[1] = out_ctx->ty_i64;
+        sc_push_sym(&tc, sc_intern(intern, "sc_min_i64"), fi64_2, true);
+        sc_push_sym(&tc, sc_intern(intern, "sc_max_i64"), fi64_2, true);
+
+        ScType *fi64_3 = sc_arena_alloc(arena, ScType);
+        fi64_3->kind = SC_TY_FUNC;
+        fi64_3->func.ret = out_ctx->ty_i64;
+        fi64_3->func.param_count = 3;
+        fi64_3->func.params = sc_arena_alloc_array(arena, ScType *, 3);
+        fi64_3->func.params[0] = out_ctx->ty_i64;
+        fi64_3->func.params[1] = out_ctx->ty_i64;
+        fi64_3->func.params[2] = out_ctx->ty_i64;
+        sc_push_sym(&tc, sc_intern(intern, "sc_clamp_i64"), fi64_3, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];

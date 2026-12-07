@@ -1818,6 +1818,24 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_emit(lc, (ScLirInst){ .op = LIR_ROTR64, .dst = r, .a = args[0], .b = args[1] });
             return r;
         }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_abs_i64") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_ABS_I64, .dst = r, .a = args[0] });
+            return r;
+        }
+        if (e->call.arg_count == 2 && strcmp(cs, "sc_min_i64") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_MIN_I64, .dst = r, .a = args[0], .b = args[1] });
+            return r;
+        }
+        if (e->call.arg_count == 2 && strcmp(cs, "sc_max_i64") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_MAX_I64, .dst = r, .a = args[0], .b = args[1] });
+            return r;
+        }
+        if (e->call.arg_count == 3 && strcmp(cs, "sc_clamp_i64") == 0) {
+            uint32_t hi_v = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_MAX_I64, .dst = hi_v, .a = args[0], .b = args[1] });
+            lir_emit(lc, (ScLirInst){ .op = LIR_MIN_I64, .dst = r, .a = hi_v, .b = args[2] });
+            return r;
+        }
         if (e->call.arg_count == 2 && strcmp(cs, "sc_fnv1a64") == 0) {
             uint32_t i_slot = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = i_slot, .imm = 8 });

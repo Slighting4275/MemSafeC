@@ -636,6 +636,26 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0x9ACA2D29U); /* rorv x9, x9, x10 */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
+                    case LIR_MIN_I64:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
+                        a64_emit(out_obj, 0x9A8AB129U); /* csel x9, x9, x10, lt */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_MAX_I64:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
+                        a64_emit(out_obj, 0x9A8AC129U); /* csel x9, x9, x10, gt */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_ABS_I64:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0xF100013FU); /* cmp x9, #0 */
+                        a64_emit(out_obj, 0xDA89A529U); /* csneg x9, x9, x9, ge (cneg lt) */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
                     case LIR_TRAP:
                         a64_emit(out_obj, 0xD4200000U); /* brk #0 */
                         break;
