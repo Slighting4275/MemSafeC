@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [4.5.0] - 2026-12-06: Expanded LIR Optimizer (Unary/Div/Bit Constant Folding & Identity Peepholes)
+
+### Added
+- **LIR Optimizer Expansion (`src/backend/opt.c`):** Added constant folding for unary ops (`LIR_NEG`, `LIR_NOT`, `LIR_CLZ64`, `LIR_CTZ64`, `LIR_BSWAP64`) and binary ops (`LIR_SDIV`, `LIR_SREM`, `LIR_UDIV`, `LIR_UREM`, `LIR_SAR`, `LIR_ROTL64`, `LIR_ROTR64` with `INT64_MIN / -1` and div-by-zero guards), plus algebraic & self-identity peepholes (`x|0`, `x^0`, `x<<0`, `x>>0`, `x/1`, `x%1`, `x-x`, `x^x`, `x&x`, `x|x`, `x==x`, `x!=x`).
+
 ## [4.4.0] - 2026-12-06: Native Hardware Bit Rotations (`sc_rotl64`, `sc_rotr64`) & `sc_fnv1a64` Hashing
 
 ### Added

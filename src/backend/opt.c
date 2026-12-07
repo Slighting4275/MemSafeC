@@ -73,30 +73,83 @@ static void sc_opt_func(ScLirFunc *fn) {
             bool a_c = ins->a < n && is_const[ins->a];
             bool b_c = ins->b < n && is_const[ins->b];
 
+            /* Unary constant folding */
+            if (a_c) {
+                bool ufolded = true;
+                int64_t r = 0;
+                uint64_t ua = (uint64_t)cval[ins->a];
+                switch (ins->op) {
+                    case LIR_NEG:     r = (int64_t)(0ULL - ua); break;
+                    case LIR_NOT:     r = (ua == 0ULL) ? 1 : 0; break;
+                    case LIR_CLZ64:   r = (ua == 0ULL) ? 64 : (int64_t)__builtin_clzll(ua); break;
+                    case LIR_CTZ64:   r = (ua == 0ULL) ? 64 : (int64_t)__builtin_ctzll(ua); break;
+                    case LIR_BSWAP64: r = (int64_t)__builtin_bswap64(ua); break;
+                    default:          ufolded = false; break;
+                }
+                if (ufolded) {
+                    ins->op = LIR_CONST;
+                    ins->imm = r;
+                    ins->a = SC_VREG_NONE;
+                    ins->b = SC_VREG_NONE;
+                    is_const[ins->dst] = true;
+                    cval[ins->dst] = r;
+                    continue;
+                }
+            }
+
             if (a_c && b_c) {
                 bool folded = true;
                 int64_t r = 0;
                 int64_t va = cval[ins->a];
                 int64_t vb = cval[ins->b];
+                uint64_t ua = (uint64_t)va;
+                uint64_t ub = (uint64_t)vb;
                 switch (ins->op) {
-                    case LIR_ADD:    r = (int64_t)((uint64_t)va + (uint64_t)vb); break;
-                    case LIR_SUB:    r = (int64_t)((uint64_t)va - (uint64_t)vb); break;
-                    case LIR_MUL:    r = (int64_t)((uint64_t)va * (uint64_t)vb); break;
+                    case LIR_ADD:    r = (int64_t)(ua + ub); break;
+                    case LIR_SUB:    r = (int64_t)(ua - ub); break;
+                    case LIR_MUL:    r = (int64_t)(ua * ub); break;
+                    case LIR_SDIV:
+                        if (vb != 0 && !(va == INT64_MIN && vb == -1)) r = va / vb;
+                        else folded = false;
+                        break;
+                    case LIR_SREM:
+                        if (vb != 0 && !(va == INT64_MIN && vb == -1)) r = va % vb;
+                        else folded = false;
+                        break;
+                    case LIR_UDIV:
+                        if (ub != 0ULL) r = (int64_t)(ua / ub);
+                        else folded = false;
+                        break;
+                    case LIR_UREM:
+                        if (ub != 0ULL) r = (int64_t)(ua % ub);
+                        else folded = false;
+                        break;
                     case LIR_AND:    r = va & vb; break;
                     case LIR_OR:     r = va | vb; break;
                     case LIR_XOR:    r = va ^ vb; break;
-                    case LIR_SHL:    r = (vb >= 0 && vb < 64) ? (int64_t)((uint64_t)va << (uint64_t)vb) : 0; break;
-                    case LIR_SHR:    r = (vb >= 0 && vb < 64) ? (int64_t)((uint64_t)va >> (uint64_t)vb) : 0; break;
+                    case LIR_SHL:    r = (vb >= 0 && vb < 64) ? (int64_t)(ua << ub) : 0; break;
+                    case LIR_SHR:    r = (vb >= 0 && vb < 64) ? (int64_t)(ua >> ub) : 0; break;
+                    case LIR_SAR:    r = (vb >= 0 && vb < 64) ? (va >> vb) : 0; break;
+                    case LIR_ROTL64: {
+                        uint64_t s = ub & 63ULL;
+                        r = (int64_t)(s == 0 ? ua : ((ua << s) | (ua >> (64ULL - s))));
+                        break;
+                    }
+                    case LIR_ROTR64: {
+                        uint64_t s = ub & 63ULL;
+                        r = (int64_t)(s == 0 ? ua : ((ua >> s) | (ua << (64ULL - s))));
+                        break;
+                    }
                     case LIR_CMP_EQ: r = (va == vb) ? 1 : 0; break;
                     case LIR_CMP_NE: r = (va != vb) ? 1 : 0; break;
                     case LIR_CMP_LT: r = (va < vb) ? 1 : 0; break;
                     case LIR_CMP_LE: r = (va <= vb) ? 1 : 0; break;
                     case LIR_CMP_GT: r = (va > vb) ? 1 : 0; break;
                     case LIR_CMP_GE: r = (va >= vb) ? 1 : 0; break;
-                    case LIR_UCMP_LT: r = ((uint64_t)va < (uint64_t)vb) ? 1 : 0; break;
-                    case LIR_UCMP_LE: r = ((uint64_t)va <= (uint64_t)vb) ? 1 : 0; break;
-                    case LIR_UCMP_GT: r = ((uint64_t)va > (uint64_t)vb) ? 1 : 0; break;
-                    case LIR_UCMP_GE: r = ((uint64_t)va >= (uint64_t)vb) ? 1 : 0; break;
+                    case LIR_UCMP_LT: r = (ua < ub) ? 1 : 0; break;
+                    case LIR_UCMP_LE: r = (ua <= ub) ? 1 : 0; break;
+                    case LIR_UCMP_GT: r = (ua > ub) ? 1 : 0; break;
+                    case LIR_UCMP_GE: r = (ua >= ub) ? 1 : 0; break;
                     default:         folded = false; break;
                 }
                 if (folded) {
@@ -110,21 +163,26 @@ static void sc_opt_func(ScLirFunc *fn) {
                 }
             }
 
-            /* Algebraic peepholes */
-            if (ins->op == LIR_ADD && b_c && cval[ins->b] == 0 && ins->a < n) {
+            /* Algebraic & identity peepholes */
+            if ((ins->op == LIR_ADD || ins->op == LIR_OR || ins->op == LIR_XOR) &&
+                b_c && cval[ins->b] == 0 && ins->a < n) {
                 ins->op = LIR_COPY;
                 ins->b = SC_VREG_NONE;
                 if (defs[ins->a] == 1) copy_of[ins->dst] = ins->a;
-            } else if (ins->op == LIR_ADD && a_c && cval[ins->a] == 0 && ins->b < n) {
+            } else if ((ins->op == LIR_ADD || ins->op == LIR_OR || ins->op == LIR_XOR) &&
+                       a_c && cval[ins->a] == 0 && ins->b < n) {
                 ins->op = LIR_COPY;
                 ins->a = ins->b;
                 ins->b = SC_VREG_NONE;
                 if (defs[ins->a] == 1) copy_of[ins->dst] = ins->a;
-            } else if (ins->op == LIR_SUB && b_c && cval[ins->b] == 0 && ins->a < n) {
+            } else if ((ins->op == LIR_SUB || ins->op == LIR_SHL || ins->op == LIR_SHR ||
+                        ins->op == LIR_SAR || ins->op == LIR_ROTL64 || ins->op == LIR_ROTR64) &&
+                       b_c && cval[ins->b] == 0 && ins->a < n) {
                 ins->op = LIR_COPY;
                 ins->b = SC_VREG_NONE;
                 if (defs[ins->a] == 1) copy_of[ins->dst] = ins->a;
-            } else if (ins->op == LIR_MUL && b_c && cval[ins->b] == 1 && ins->a < n) {
+            } else if ((ins->op == LIR_MUL || ins->op == LIR_SDIV || ins->op == LIR_UDIV) &&
+                       b_c && cval[ins->b] == 1 && ins->a < n) {
                 ins->op = LIR_COPY;
                 ins->b = SC_VREG_NONE;
                 if (defs[ins->a] == 1) copy_of[ins->dst] = ins->a;
@@ -133,14 +191,38 @@ static void sc_opt_func(ScLirFunc *fn) {
                 ins->a = ins->b;
                 ins->b = SC_VREG_NONE;
                 if (defs[ins->a] == 1) copy_of[ins->dst] = ins->a;
-            } else if ((ins->op == LIR_MUL || ins->op == LIR_AND) &&
-                       ((a_c && cval[ins->a] == 0) || (b_c && cval[ins->b] == 0))) {
+            } else if (((ins->op == LIR_MUL || ins->op == LIR_AND) &&
+                        ((a_c && cval[ins->a] == 0) || (b_c && cval[ins->b] == 0))) ||
+                       ((ins->op == LIR_SREM || ins->op == LIR_UREM) && b_c && cval[ins->b] == 1)) {
                 ins->op = LIR_CONST;
                 ins->imm = 0;
                 ins->a = SC_VREG_NONE;
                 ins->b = SC_VREG_NONE;
                 is_const[ins->dst] = true;
                 cval[ins->dst] = 0;
+            } else if (ins->a < n && ins->a == ins->b && defs[ins->a] == 1) {
+                if (ins->op == LIR_SUB || ins->op == LIR_XOR || ins->op == LIR_CMP_NE ||
+                    ins->op == LIR_CMP_LT || ins->op == LIR_CMP_GT ||
+                    ins->op == LIR_UCMP_LT || ins->op == LIR_UCMP_GT) {
+                    ins->op = LIR_CONST;
+                    ins->imm = 0;
+                    ins->a = SC_VREG_NONE;
+                    ins->b = SC_VREG_NONE;
+                    is_const[ins->dst] = true;
+                    cval[ins->dst] = 0;
+                } else if (ins->op == LIR_CMP_EQ || ins->op == LIR_CMP_LE || ins->op == LIR_CMP_GE ||
+                           ins->op == LIR_UCMP_LE || ins->op == LIR_UCMP_GE) {
+                    ins->op = LIR_CONST;
+                    ins->imm = 1;
+                    ins->a = SC_VREG_NONE;
+                    ins->b = SC_VREG_NONE;
+                    is_const[ins->dst] = true;
+                    cval[ins->dst] = 1;
+                } else if (ins->op == LIR_AND || ins->op == LIR_OR) {
+                    ins->op = LIR_COPY;
+                    ins->b = SC_VREG_NONE;
+                    copy_of[ins->dst] = ins->a;
+                }
             }
         }
     }
