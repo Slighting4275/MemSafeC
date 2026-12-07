@@ -114,7 +114,7 @@ int main(void) {
     /* 2. Build MemSafeC Backend A (emit-c -> cc -O3 -fwrapv) */
     const char *e2[] = { "./build/safec23", "emit-c", "-o", emitted_c, safec_sc, nullptr };
     if (run_sync(e2) != 0) { fputs("FAIL: safec23 emit-c\n", stderr); return 1; }
-    const char *b2[] = { "cc", "-std=c23", "-O3", "-fwrapv", "-Iinclude", "-Istdlib",
+    const char *b2[] = { "cc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
                          "-o", bin_safec, emitted_c, nullptr };
     if (run_sync(b2) != 0) { fputs("FAIL: safec23 emitted C build\n", stderr); return 1; }
 

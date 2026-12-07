@@ -356,11 +356,13 @@ static inline int64_t sc_abs_i64(int64_t x) {
  */
 #define SC_DIV_CHECK(a, b)                                                       \
     do {                                                                         \
-        if ((b) == 0) SC_TRAP();                                                 \
-        if ((__typeof__((a) / (b)))-1 < 0 && (b) == -1) {                        \
-            __typeof__((a) / (b)) _sc_neg;                                       \
-            if (ckd_sub(&_sc_neg, (__typeof__((a) / (b)))0,                     \
-                        (__typeof__((a) / (b)))(a)))                             \
+        __typeof__((a) / (b)) _sc_divisor = (b);                                  \
+        if (_sc_divisor == 0) SC_TRAP();                                          \
+        if ((__typeof__(_sc_divisor))-1 < (__typeof__(_sc_divisor))1 &&            \
+            _sc_divisor == (__typeof__(_sc_divisor))-1) {                          \
+            __typeof__(_sc_divisor) _sc_neg;                                      \
+            if (ckd_sub(&_sc_neg, (__typeof__(_sc_divisor))0,                      \
+                        (__typeof__(_sc_divisor))(a)))                            \
                 SC_TRAP();                                                       \
         }                                                                        \
     } while (0)
@@ -381,7 +383,7 @@ static inline int64_t sc_abs_i64(int64_t x) {
         auto _sc_oa = +(a);                                                      \
         auto _sc_ob = +(b);                                                      \
         __typeof__(_sc_oa op _sc_ob) _sc_or;                                     \
-        if (ckd(&_sc_or, _sc_oa, _sc_ob) && (__typeof__(_sc_or))-1 < 0)          \
+        if (ckd(&_sc_or, _sc_oa, _sc_ob) && (__typeof__(_sc_or))-1 < (__typeof__(_sc_or))1) \
             SC_TRAP();                                                           \
         _sc_or;                                                                  \
     })

@@ -157,6 +157,8 @@ $(NATIVE_COVERAGE_DIR)/$(1)/%.o: tests/native_coverage/%.c
 endef
 $(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$(target))))
 
+test bench: export SC_BACKEND_WERROR := 1
+
 test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(NATIVE_COVERAGE_OBJECTS)
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version

@@ -29,6 +29,7 @@ typedef struct ScEmitter {
     int indent;
     bool in_unsafe;
     bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
+    bool static_init;
 
     ScDropEntry *drops;
     size_t drop_count;
@@ -446,6 +447,31 @@ static bool sc_emit_is_ovf_int(const ScType *ty) {
     return sc_emit_is_int(ty) && ty->kind != SC_TY_BITINT;
 }
 
+static bool sc_emit_is_comparison(ScTokKind op) {
+    return op == SC_TOK_EQEQ || op == SC_TOK_BANG_EQ || op == SC_TOK_LT ||
+           op == SC_TOK_LT_EQ || op == SC_TOK_GT || op == SC_TOK_GT_EQ;
+}
+
+static bool sc_emit_is_bool(const ScType *ty) {
+    return ty != nullptr && ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL;
+}
+
+static const char *sc_compound_c(ScTokKind op) {
+    switch (op) {
+        case SC_TOK_PLUS_EQ:    return "+";
+        case SC_TOK_MINUS_EQ:   return "-";
+        case SC_TOK_STAR_EQ:    return "*";
+        case SC_TOK_SLASH_EQ:   return "/";
+        case SC_TOK_PERCENT_EQ: return "%";
+        case SC_TOK_AMP_EQ:     return "&";
+        case SC_TOK_PIPE_EQ:    return "|";
+        case SC_TOK_CARET_EQ:   return "^";
+        case SC_TOK_LSHIFT_EQ:  return "<<";
+        case SC_TOK_RSHIFT_EQ:  return ">>";
+        default: return nullptr;
+    }
+}
+
 /* M5c: opens `({` and binds `_sc_s` to the record that holds bitfield member `m`,
  * so the record expression is evaluated exactly once. */
 static void sc_emit_pin_record(ScEmitter *em, const ScExpr *m) {
@@ -479,6 +505,59 @@ static void sc_emit_lvalue(ScEmitter *em, const ScExpr *e) {
     em->lvalue_ctx = true;
     sc_emit_expr(em, e, false, nullptr);
     em->lvalue_ctx = lv;
+}
+
+static void sc_emit_condition(ScEmitter *em, const ScExpr *e) {
+    fputc('(', em->out);
+    sc_emit_expr(em, e, false, nullptr);
+    fputs(") != 0", em->out);
+}
+
+static void sc_emit_bitwise_operand(ScEmitter *em, const ScExpr *e) {
+    if (sc_emit_is_bool(e->ty)) {
+        fputs("+(", em->out);
+        sc_emit_expr(em, e, false, nullptr);
+        fputc(')', em->out);
+    } else {
+        sc_emit_expr(em, e, false, nullptr);
+    }
+}
+
+/* Pin each operand once. The C compiler supplies the actual common type,
+ * including integer promotions, enum and bitfield types, and target ranks. */
+static void sc_emit_int_compare(ScEmitter *em, const ScExpr *e) {
+    fputs("({ auto _sc_cmp_a = +(", em->out);
+    sc_emit_expr(em, e->binary.lhs, false, nullptr);
+    fputs("); auto _sc_cmp_b = +(", em->out);
+    sc_emit_expr(em, e->binary.rhs, false, nullptr);
+    fprintf(em->out, "); typeof(_sc_cmp_a + _sc_cmp_b) _sc_cmp_x = _sc_cmp_a, _sc_cmp_y = _sc_cmp_b; "
+            "_sc_cmp_x %s _sc_cmp_y; })", sc_binop_c(e->binary.op));
+}
+
+static void sc_emit_int_compound(ScEmitter *em, const ScExpr *e, const char *op,
+                                 const char *check, const char *overflow) {
+    const ScExpr *lhs = e->binary.lhs;
+    const char *place = "(*_sc_p)";
+    char bf_place[512];
+    if (sc_emit_is_bitfield(lhs)) {
+        sc_emit_pin_record(em, lhs);
+        snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, lhs->member.field));
+        place = bf_place;
+    } else {
+        fputs("({ auto _sc_p = &(", em->out);
+        sc_emit_lvalue(em, lhs);
+        fputs("); ", em->out);
+    }
+    fputs("auto _sc_b = +(", em->out);
+    sc_emit_expr(em, e->binary.rhs, false, nullptr);
+    fputs("); ", em->out);
+    if (check != nullptr) fprintf(em->out, "%s(%s, _sc_b); ", check, place);
+    fprintf(em->out, "%s = (", place);
+    sc_emit_type(em, lhs->ty, nullptr, false);
+    fputs(")(", em->out);
+    if (overflow != nullptr) fprintf(em->out, "%s(%s, _sc_b)", overflow, place);
+    else fprintf(em->out, "%s %s _sc_b", place, op);
+    fputs("); })", em->out);
 }
 
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
@@ -533,7 +612,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         case SC_EXPR_TERNARY:
             fputs("((", em->out);
-            sc_emit_expr(em, e->ternary.cond, false, nullptr);
+            sc_emit_condition(em, e->ternary.cond);
             fputs(") ? (", em->out);
             sc_emit_expr(em, e->ternary.then_expr, is_move_pos, target_ty);
             fputs(") : (", em->out);
@@ -551,7 +630,11 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             fputs("((", em->out);
             sc_emit_type(em, e->ty, nullptr, false);
             fputs(")(", em->out);
-            sc_emit_expr(em, e->cast.expr, is_move_pos, nullptr);
+            if (sc_emit_is_bool(e->ty) && sc_emit_is_int(e->cast.expr->ty)) {
+                sc_emit_condition(em, e->cast.expr);
+            } else {
+                sc_emit_expr(em, e->cast.expr, is_move_pos, nullptr);
+            }
             fputs("))", em->out);
             break;
         case SC_EXPR_SIZEOF_TYPE:
@@ -593,8 +676,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                     sc_emit_expr(em, pl, false, nullptr);
                     fputs("); ", em->out);
                 }
-                fprintf(em->out, "auto _sc_old = +%s; %s = %s(_sc_old, 1); %s; })",
-                        place, place, mac, e->unary.is_postfix ? "_sc_old" : place);
+                fprintf(em->out, "auto _sc_old = +%s; %s = (", place, place);
+                sc_emit_type(em, pl->ty, nullptr, false);
+                fprintf(em->out, ")%s(_sc_old, 1); %s; })", mac, e->unary.is_postfix ? "_sc_old" : place);
                 break;
             }
             const char *op = "";
@@ -617,7 +701,19 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             } else {
                 fprintf(em->out, "(%s", op);
                 if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) sc_emit_lvalue(em, e->unary.operand);
-                else sc_emit_expr(em, e->unary.operand, false, nullptr);
+                else if (e->unary.op == SC_TOK_TILDE && sc_emit_is_bool(e->unary.operand->ty)) {
+                    if (em->static_init) {
+                        fputs("((typeof(+(", em->out);
+                        sc_emit_expr(em, e->unary.operand, false, nullptr);
+                        fputs(")))0 + (", em->out);
+                        sc_emit_expr(em, e->unary.operand, false, nullptr);
+                        fputs("))", em->out);
+                    } else {
+                        fputs("({ auto _sc_bits = ", em->out);
+                        sc_emit_bitwise_operand(em, e->unary.operand);
+                        fputs("; _sc_bits; })", em->out);
+                    }
+                } else sc_emit_expr(em, e->unary.operand, false, nullptr);
                 fputc(')', em->out);
             }
             break;
@@ -642,32 +738,18 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 case SC_TOK_STAR_EQ:  ovf_mac = "SC_OVF_MUL"; ovf_compound = true; break;
                 default: break;
             }
-            if (ovf_ints && ovf_mac != nullptr && !ovf_compound) {
+            const char *compound = int_operands ? sc_compound_c(op) : nullptr;
+            if (compound != nullptr) {
+                const char *check = em->in_unsafe ? nullptr : is_cdiv ? "SC_DIV_CHECK" :
+                                    is_cshift ? "SC_SHIFT_CHECK" : nullptr;
+                sc_emit_int_compound(em, e, compound, check, ovf_ints && ovf_compound ? ovf_mac : nullptr);
+            } else if (ovf_ints && ovf_mac != nullptr && !ovf_compound) {
                 /* M5c: --trap-overflow, binary + - * */
                 fprintf(em->out, "%s(", ovf_mac);
                 sc_emit_expr(em, e->binary.lhs, false, nullptr);
                 fputs(", ", em->out);
                 sc_emit_expr(em, e->binary.rhs, false, nullptr);
                 fputc(')', em->out);
-            } else if (ovf_ints && ovf_compound) {
-                /* M5c: --trap-overflow, x op= y is x = (T)(x op y); the place is evaluated once */
-                const ScExpr *lhs = e->binary.lhs;
-                char bf_place[512];
-                const char *place = "(*_sc_p)";
-                if (sc_emit_is_bitfield(lhs)) {
-                    sc_emit_pin_record(em, lhs);
-                    snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, lhs->member.field));
-                    place = bf_place;
-                } else {
-                    fputs("({ __typeof__(", em->out);
-                    sc_emit_expr(em, lhs, false, nullptr);
-                    fputs(") *_sc_p = &(", em->out);
-                    sc_emit_expr(em, lhs, false, nullptr);
-                    fputs("); ", em->out);
-                }
-                fputs("auto _sc_b = (", em->out);
-                sc_emit_expr(em, e->binary.rhs, false, nullptr);
-                fprintf(em->out, "); %s = %s(%s, _sc_b); %s; })", place, ovf_mac, place, place);
             } else if (!em->in_unsafe && int_operands && (is_div || is_shift)) {
                 /* Q13 / M5c: integer division traps on zero and MIN / -1; shifts trap on
                  * counts outside [0, promoted width). Same rules as native LIR. */
@@ -679,36 +761,22 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                       em->out);
                 fputs(sc_binop_c(op), em->out);
                 fputs(" _sc_b; })", em->out);
-            } else if (!em->in_unsafe && int_operands && (is_cdiv || is_cshift)) {
-                /* M5c: compound forms get the same checks; the place is evaluated once. */
-                const ScExpr *lhs = e->binary.lhs;
-                bool bf = sc_emit_is_bitfield(lhs);
-                if (bf) {
-                    /* A bitfield has no address: pin the containing record instead. */
-                    sc_emit_pin_record(em, lhs);
-                    fprintf(em->out, "auto _sc_b = (");
-                    sc_emit_expr(em, e->binary.rhs, false, nullptr);
-                    fprintf(em->out, "); %s(_sc_s->%s, _sc_b); _sc_s->%s %s _sc_b; })",
-                            is_cdiv ? "SC_DIV_CHECK" : "SC_SHIFT_CHECK",
-                            sc_intern_str(em->intern, lhs->member.field),
-                            sc_intern_str(em->intern, lhs->member.field), sc_binop_c(op));
-                } else {
-                    fputs("({ __typeof__(", em->out);
-                    sc_emit_expr(em, lhs, false, nullptr);
-                    fputs(") *_sc_p = &(", em->out);
-                    sc_emit_expr(em, lhs, false, nullptr);
-                    fputs("); auto _sc_b = (", em->out);
-                    sc_emit_expr(em, e->binary.rhs, false, nullptr);
-                    fprintf(em->out, "); %s(*_sc_p, _sc_b); *_sc_p %s _sc_b; })",
-                            is_cdiv ? "SC_DIV_CHECK" : "SC_SHIFT_CHECK", sc_binop_c(op));
-                }
+            } else if (int_operands && sc_emit_is_comparison(op) && !em->static_init) {
+                sc_emit_int_compare(em, e);
             } else {
                 bool rhs_move = (op == SC_TOK_EQ);
+                bool bitwise = op == SC_TOK_AMP || op == SC_TOK_PIPE || op == SC_TOK_CARET;
                 fputc('(', em->out);
                 if (sc_emit_is_assign_op(op)) sc_emit_lvalue(em, e->binary.lhs);
+                else if (bitwise) sc_emit_bitwise_operand(em, e->binary.lhs);
                 else sc_emit_expr(em, e->binary.lhs, false, nullptr);
                 fprintf(em->out, " %s ", sc_binop_c(op));
-                sc_emit_expr(em, e->binary.rhs, rhs_move, rhs_move ? e->binary.lhs->ty : nullptr);
+                if (rhs_move && int_operands && e->binary.lhs->kind == SC_EXPR_IDENT &&
+                    e->binary.rhs->kind == SC_EXPR_IDENT && e->binary.lhs->ident == e->binary.rhs->ident) {
+                    fputc('+', em->out);
+                }
+                if (bitwise) sc_emit_bitwise_operand(em, e->binary.rhs);
+                else sc_emit_expr(em, e->binary.rhs, rhs_move, rhs_move ? e->binary.lhs->ty : nullptr);
                 fputc(')', em->out);
             }
             break;
@@ -870,7 +938,9 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             sc_emit_type(em, s->var.resolved_type, sc_intern_str(em->intern, s->var.name), false);
             if (s->var.init != nullptr) {
                 fputs(" = ", em->out);
+                em->static_init = s->var.is_static;
                 sc_emit_expr(em, s->var.init, true, s->var.resolved_type);
+                em->static_init = false;
             } else if (sc_type_is_owned(s->var.resolved_type)) {
                 fputs(" = nullptr", em->out);
             }
@@ -880,13 +950,14 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
         }
         case SC_STMT_EXPR:
             sc_indent(em);
+            fputs("(void)(", em->out);
             sc_emit_expr(em, s->expr.expr, false, nullptr);
-            fputs(";\n", em->out);
+            fputs(");\n", em->out);
             break;
         case SC_STMT_IF:
             sc_indent(em);
             fputs("if (", em->out);
-            sc_emit_expr(em, s->if_s.cond, false, nullptr);
+            sc_emit_condition(em, s->if_s.cond);
             fputs(")\n", em->out);
             sc_emit_stmt(em, s->if_s.then_br);
             if (s->if_s.else_br != nullptr) {
@@ -901,13 +972,13 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             sc_emit_stmt(em, s->while_s.body);
             sc_indent(em);
             fputs("while (", em->out);
-            sc_emit_expr(em, s->while_s.cond, false, nullptr);
+            sc_emit_condition(em, s->while_s.cond);
             fputs(");\n", em->out);
             break;
         case SC_STMT_WHILE:
             sc_indent(em);
             fputs("while (", em->out);
-            sc_emit_expr(em, s->while_s.cond, false, nullptr);
+            sc_emit_condition(em, s->while_s.cond);
             fputs(")\n", em->out);
             sc_emit_stmt(em, s->while_s.body);
             break;
@@ -927,7 +998,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 }
             }
             fputs("; ", em->out);
-            if (s->for_s.cond != nullptr) sc_emit_expr(em, s->for_s.cond, false, nullptr);
+            if (s->for_s.cond != nullptr) sc_emit_condition(em, s->for_s.cond);
             fputs("; ", em->out);
             if (s->for_s.step != nullptr) sc_emit_expr(em, s->for_s.step, false, nullptr);
             fputs(")\n", em->out);
@@ -1121,12 +1192,14 @@ bool sc_emit_c23(const ScInterner *intern,
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_GLOBAL) {
-            if (d->global.is_static) fputs("static ", out);
+            if (d->global.is_static) fputs("[[maybe_unused]] static ", out);
             if (d->global.is_thread_local) fputs("thread_local ", out);
             sc_emit_type(&em, d->global.resolved_type, sc_intern_str(intern, d->name), false);
             if (d->global.init != nullptr) {
                 fputs(" = ", out);
+                em.static_init = true;
                 sc_emit_expr(&em, d->global.init, false, d->global.resolved_type);
+                em.static_init = false;
             }
             fputs(";\n\n", out);
         } else if (d->kind == SC_DECL_FUNC) {
@@ -1142,6 +1215,7 @@ bool sc_emit_c23(const ScInterner *intern,
                     const char *pname = d->func.params[p].name != SC_SYM_NONE
                                             ? sc_intern_str(intern, d->func.params[p].name)
                                             : "";
+                    if (d->func.body != nullptr && pname[0] != '\0') fputs("[[maybe_unused]] ", out);
                     sc_emit_type(&em, d->func.params[p].resolved_type, pname, true);
                 }
                 if (d->func.is_variadic) {

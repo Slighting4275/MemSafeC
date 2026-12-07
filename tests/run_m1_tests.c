@@ -223,6 +223,15 @@ static void test_pass_suite(void) {
         }
         free(code);
 
+        const char *gcc_argv[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror",
+                                   "-Iinclude", "-Istdlib", "-fsyntax-only", c_out, nullptr };
+        r = run_cmd(gcc_argv);
+        if (r.exit_code != 0) {
+            fprintf(stderr, "FAIL [GCC Backend A] %s:\n%s\n", f, r.stderr_buf);
+            exit(1);
+        }
+        sc_proc_free(&r);
+
         /* 3. Native build & run */
         char nat_bin[256] = {};
         snprintf(nat_bin, sizeof(nat_bin), "%s/%s_native", OUT_DIR, base);
@@ -355,7 +364,7 @@ static void test_vrp_reassignment_traps(void) {
             exit(1);
         }
         sc_proc_free(&r);
-        const char *cc[] = { "cc", "-std=c23", "-O3", "-fwrapv", "-Iinclude", "-Istdlib",
+        const char *cc[] = { "cc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
                              "-o", bin, emitted, nullptr };
         r = run_cmd(cc);
         if (r.exit_code != 0) {
@@ -449,9 +458,9 @@ static void test_vrp_cfg(void) {
     const char *trap = "build/m1_tests/cfg_checked_gcc";
     const char *build_native[] = { SC_BIN, "build", "--backend=native", "-o", native, positive, nullptr };
     const char *build_oracle[] = { SC_BIN, "verify-filc", "-o", oracle, positive, nullptr };
-    const char *build_gcc[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Iinclude", "-Istdlib",
+    const char *build_gcc[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
                                 "-o", gcc, positive_c, nullptr };
-    const char *build_trap[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Iinclude", "-Istdlib",
+    const char *build_trap[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
                                  "-o", trap, checked_c, nullptr };
     expect_command_result(build_native, 0, 0, "native build");
     expect_command_result(build_oracle, 0, 0, "Fil-C build");

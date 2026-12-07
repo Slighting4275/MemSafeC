@@ -463,6 +463,12 @@ int main(int argc, char **argv) {
         cc_argv[ca++] = (char *)"-std=c23";
         cc_argv[ca++] = (char *)"-O2";
         cc_argv[ca++] = (char *)ovf_flag;
+        const char *strict_backend = getenv("SC_BACKEND_WERROR");
+        if (strict_backend != nullptr && strcmp(strict_backend, "1") == 0) {
+            cc_argv[ca++] = (char *)"-Wall";
+            cc_argv[ca++] = (char *)"-Wextra";
+            cc_argv[ca++] = (char *)"-Werror";
+        }
         cc_argv[ca++] = inc_rt;
         cc_argv[ca++] = inc_std;
         for (size_t ii = 0; ii < inc_count; ++ii) {
