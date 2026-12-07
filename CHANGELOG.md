@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [4.1.0] - 2026-12-06: Cross-Target `.data` Globals in PE32+ (Windows x64) & Mach-O 64 (macOS)
+
+### Added
+- **PE32+ `.data` Section (`src/backend/link_pe.c`):** Added writable `.data` (`0xC0000040`, adjusting `SizeOfHeaders` to `0x400` for 4 sections) and `SC_RELOC_X64_DATA_RIP32` relocation patching for `x86_64-windows-msvc`.
+- **Mach-O 64 `__DATA,__data` Segment (`src/backend/link_macho.c`):** Added RW `LC_SEGMENT_64 __DATA` + `__data` section and `SC_RELOC_X64_DATA_RIP32` / `SC_RELOC_ARM64_DATA_ADR` relocation patching prior to FIPS 180-4 SHA-256 `LC_CODE_SIGNATURE` page hashing, verified on `aarch64-macos` (16 KB pages) and `x86_64-macos` (4 KB pages).
+
 ## [4.0.0] - 2026-12-06: Native W^X RW `.data` Segment & Mutable/Initialized Global Variables
 
 ### Added

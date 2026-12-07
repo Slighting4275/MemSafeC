@@ -2102,6 +2102,46 @@ int main(void) {
         puts("PASS [Native .data Globals] W^X RW scalar/array+slice/struct globals verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Cross-Target .data Globals in PE32+ (Windows x64) & Mach-O 64 (macOS arm64 + x64, v4.1.0) Test */
+    {
+        const char *gd_src = "build/m4_native/globals_data_native.sc";
+        const char *gd_pe  = "build/m4_native/globals_data_win64.exe";
+        const char *gd_m64 = "build/m4_native/globals_data_macos_arm64";
+        const char *gd_mx64 = "build/m4_native/globals_data_macos_x64";
+
+        const char *bw[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-windows-msvc",
+                             "-o", gd_pe, gd_src, nullptr };
+        ScProcResult r = run_cmd(bw);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data pe32+ build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+
+        FILE *pef = fopen(gd_pe, "rb");
+        uint8_t pe_hdr[0x90] = {};
+        if (pef == nullptr || fread(pe_hdr, 1, sizeof(pe_hdr), pef) != sizeof(pe_hdr) ||
+            pe_hdr[0] != 'M' || pe_hdr[1] != 'Z' || pe_hdr[0x80 + 6] != 4) {
+            fprintf(stderr, "FAIL globals_data pe32+ expected 4 sections (.text/.rdata/.pdata/.data)\n");
+            if (pef != nullptr) fclose(pef);
+            return 1;
+        }
+        fclose(pef);
+
+        const char *bm[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-macos",
+                             "-o", gd_m64, gd_src, nullptr };
+        r = run_cmd(bm);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data macos arm64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        verify_macho_code_signature(gd_m64, 16384);
+
+        const char *bmx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-macos",
+                              "-o", gd_mx64, gd_src, nullptr };
+        r = run_cmd(bmx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data macos x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        verify_macho_code_signature(gd_mx64, 4096);
+
+        puts("PASS [Cross-Target .data Globals] PE32+ .data & Mach-O 64 __DATA,__data + SHA-256 signatures verified!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

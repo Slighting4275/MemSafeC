@@ -45,10 +45,11 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     static constexpr uint32_t SECT_ALIGN = 0x1000U;
     static constexpr uint32_t FILE_ALIGN = 0x200U;
 
+    bool has_data = (obj->data_len > 0 && obj->data != nullptr);
     uint32_t text_raw_sz = pe_align((uint32_t)(obj->code_len > 0 ? obj->code_len : 16), FILE_ALIGN);
     uint32_t text_vsz = (uint32_t)(obj->code_len > 0 ? obj->code_len : 16);
     uint32_t text_rva = 0x1000U;
-    uint32_t text_file_off = 0x200U;
+    uint32_t text_file_off = has_data ? 0x400U : 0x200U;
 
     static constexpr uint32_t OFF_RODATA = 0x200U;
     uint32_t rdata_rva = text_rva + pe_align(text_vsz, SECT_ALIGN);
@@ -62,8 +63,14 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     if (pdata_vsz == 0) pdata_vsz = 12;
     uint32_t pdata_raw_sz = pe_align(pdata_vsz, FILE_ALIGN);
 
-    uint32_t size_of_image = pdata_rva + pe_align(pdata_vsz, SECT_ALIGN);
-    uint32_t total_file_sz = pdata_file_off + pdata_raw_sz;
+    uint32_t data_rva = pdata_rva + pe_align(pdata_vsz, SECT_ALIGN);
+    uint32_t data_file_off = pdata_file_off + pdata_raw_sz;
+    uint32_t data_vsz = has_data ? (uint32_t)obj->data_len : 0U;
+    uint32_t data_raw_sz = has_data ? pe_align(data_vsz, FILE_ALIGN) : 0U;
+
+    uint32_t size_of_image = has_data ? (data_rva + pe_align(data_vsz, SECT_ALIGN))
+                                      : (pdata_rva + pe_align(pdata_vsz, SECT_ALIGN));
+    uint32_t total_file_sz = data_file_off + data_raw_sz;
 
     uint8_t *img = calloc(1, total_file_sz);
     if (img == nullptr) return false;
@@ -77,7 +84,7 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     pe[0] = 'P'; pe[1] = 'E'; pe[2] = 0; pe[3] = 0;
     uint8_t *coff = pe + 4;
     pe_u16(coff + 0, 0x8664); /* IMAGE_FILE_MACHINE_AMD64 */
-    pe_u16(coff + 2, 3);      /* NumberOfSections: .text, .rdata, .pdata */
+    pe_u16(coff + 2, has_data ? 4 : 3); /* NumberOfSections: .text, .rdata, .pdata [, .data] */
     pe_u16(coff + 16, 240);   /* SizeOfOptionalHeader */
     pe_u16(coff + 18, 0x0022);/* EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE */
 
@@ -107,7 +114,7 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     pe_u16(opt + 0, 0x020B); /* PE32+ */
     opt[2] = 14; opt[3] = 0; /* Linker version */
     pe_u32(opt + 4, text_raw_sz);
-    pe_u32(opt + 8, rdata_raw_sz + pdata_raw_sz);
+    pe_u32(opt + 8, rdata_raw_sz + pdata_raw_sz + data_raw_sz);
     pe_u32(opt + 16, text_rva + obj->entry_offset); /* AddressOfEntryPoint */
     pe_u32(opt + 20, text_rva);                     /* BaseOfCode */
     pe_u64(opt + 24, IMAGE_BASE);
@@ -165,6 +172,16 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     pe_u32(sh + 20, pdata_file_off);
     pe_u32(sh + 36, 0x40000040U); /* INITIALIZED_DATA | READ */
 
+    if (has_data) {
+        sh += 40;
+        memcpy(sh + 0, ".data", 5);
+        pe_u32(sh + 8, data_vsz);
+        pe_u32(sh + 12, data_rva);
+        pe_u32(sh + 16, data_raw_sz);
+        pe_u32(sh + 20, data_file_off);
+        pe_u32(sh + 36, 0xC0000040U); /* INITIALIZED_DATA | READ | WRITE */
+    }
+
     /* 5. Copy .text and patch ExitProcess IAT RIP-relative call */
     if (obj->code_len > 0) {
         memcpy(img + text_file_off, obj->code, obj->code_len);
@@ -177,6 +194,11 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
             pe_u32(img + text_file_off + obj->relocs[r].offset, (uint32_t)disp);
         } else if (obj->relocs[r].kind == SC_RELOC_X64_RODATA_RIP32) {
             uint32_t target_rva = rdata_rva + OFF_RODATA + obj->relocs[r].addend;
+            uint32_t reloc_rva = text_rva + obj->relocs[r].offset;
+            int32_t disp = (int32_t)target_rva - (int32_t)(reloc_rva + 4);
+            pe_u32(img + text_file_off + obj->relocs[r].offset, (uint32_t)disp);
+        } else if (obj->relocs[r].kind == SC_RELOC_X64_DATA_RIP32 && has_data) {
+            uint32_t target_rva = data_rva + obj->relocs[r].addend;
             uint32_t reloc_rva = text_rva + obj->relocs[r].offset;
             int32_t disp = (int32_t)target_rva - (int32_t)(reloc_rva + 4);
             pe_u32(img + text_file_off + obj->relocs[r].offset, (uint32_t)disp);
@@ -234,6 +256,10 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
         pe_u32(pd + i * 12 + 0, text_rva + obj->funcs[i].start_off);
         pe_u32(pd + i * 12 + 4, text_rva + obj->funcs[i].end_off);
         pe_u32(pd + i * 12 + 8, rdata_rva + OFF_XDATA);
+    }
+
+    if (has_data) {
+        memcpy(img + data_file_off, obj->data, obj->data_len);
     }
 
     FILE *fp = fopen(out_path, "wb");

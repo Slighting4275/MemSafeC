@@ -63,7 +63,17 @@ bool sc_link_macho64(const ScTargetInfo *target,
         text_seg_sz += page_sz;
     }
 
-    uint32_t linkedit_off = text_seg_sz;
+    bool has_data = (obj->data_len > 0 && obj->data != nullptr);
+    uint32_t data_seg_off = text_seg_sz;
+    uint32_t data_seg_sz = 0;
+    if (has_data) {
+        data_seg_sz = page_sz;
+        while (obj->data_len > data_seg_sz) {
+            data_seg_sz += page_sz;
+        }
+    }
+
+    uint32_t linkedit_off = text_seg_sz + data_seg_sz;
 
     /* Layout inside __LINKEDIT:
      *   +0x00: dyld_chained_fixups_header (32 bytes)
@@ -98,7 +108,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
     mo_u32(img + 4, target->arch == SC_ARCH_AARCH64 ? 0x0100000CU : 0x01000007U); /* ARM64 / X86_64 */
     mo_u32(img + 8, target->arch == SC_ARCH_AARCH64 ? 0U : 3U); /* ALL / X86_64_ALL */
     mo_u32(img + 12, 2); /* MH_EXECUTE */
-    mo_u32(img + 16, 10); /* ncmds */
+    mo_u32(img + 16, has_data ? 11 : 10); /* ncmds */
     /* sizeofcmds written after emitting all 10 load commands */
     mo_u32(img + 24, 0x00200085U); /* MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE */
 
@@ -147,12 +157,36 @@ bool sc_link_macho64(const ScTargetInfo *target,
         lc_pos += 232;
     }
 
+    /* Optional LC: LC_SEGMENT_64 __DATA + __data section (72 + 80 = 152 bytes) */
+    if (has_data) {
+        uint8_t *lc = img + lc_pos;
+        mo_u32(lc + 0, 0x19); mo_u32(lc + 4, 152);
+        strcpy((char *)(lc + 8), "__DATA");
+        mo_u64(lc + 24, PAGEZERO_SZ + data_seg_off);
+        mo_u64(lc + 32, data_seg_sz);
+        mo_u64(lc + 40, data_seg_off);
+        mo_u64(lc + 48, data_seg_sz);
+        mo_u32(lc + 56, 3); /* maxprot = RW */
+        mo_u32(lc + 60, 3); /* initprot = RW */
+        mo_u32(lc + 64, 1); /* nsects */
+
+        uint8_t *sec = lc + 72;
+        strcpy((char *)(sec + 0), "__data");
+        strcpy((char *)(sec + 16), "__DATA");
+        mo_u64(sec + 32, PAGEZERO_SZ + data_seg_off);
+        mo_u64(sec + 40, obj->data_len);
+        mo_u32(sec + 48, data_seg_off);
+        mo_u32(sec + 52, 4); /* align = 2^4 = 16 */
+        mo_u32(sec + 64, 0); /* S_REGULAR */
+        lc_pos += 152;
+    }
+
     /* LC 3: LC_SEGMENT_64 __LINKEDIT (72 bytes) */
     {
         uint8_t *lc = img + lc_pos;
         mo_u32(lc + 0, 0x19); mo_u32(lc + 4, 72);
         strcpy((char *)(lc + 8), "__LINKEDIT");
-        mo_u64(lc + 24, PAGEZERO_SZ + text_seg_sz);
+        mo_u64(lc + 24, PAGEZERO_SZ + linkedit_off);
         mo_u64(lc + 32, linkedit_vm_sz);
         mo_u64(lc + 40, linkedit_off);
         mo_u64(lc + 48, linkedit_file_sz);
@@ -235,13 +269,19 @@ bool sc_link_macho64(const ScTargetInfo *target,
     if (obj->rodata_len > 0 && obj->rodata != nullptr) {
         memcpy(img + rodata_off, obj->rodata, obj->rodata_len);
     }
+    if (has_data) {
+        memcpy(img + data_seg_off, obj->data, obj->data_len);
+    }
     for (size_t r = 0; r < obj->reloc_count; ++r) {
-        if (obj->relocs[r].kind == SC_RELOC_X64_RODATA_RIP32) {
-            int64_t target_off = (int64_t)(rodata_off + obj->relocs[r].addend);
+        ScRelocKind rk = obj->relocs[r].kind;
+        if (rk == SC_RELOC_X64_RODATA_RIP32 || (rk == SC_RELOC_X64_DATA_RIP32 && has_data)) {
+            uint32_t base = (rk == SC_RELOC_X64_DATA_RIP32) ? data_seg_off : rodata_off;
+            int64_t target_off = (int64_t)(base + obj->relocs[r].addend);
             int64_t rip_off = (int64_t)(TEXT_CODE_OFF + obj->relocs[r].offset + 4);
             mo_u32(img + TEXT_CODE_OFF + obj->relocs[r].offset, (uint32_t)(int32_t)(target_off - rip_off));
-        } else if (obj->relocs[r].kind == SC_RELOC_ARM64_RODATA_ADR) {
-            int64_t target_off = (int64_t)(rodata_off + obj->relocs[r].addend);
+        } else if (rk == SC_RELOC_ARM64_RODATA_ADR || (rk == SC_RELOC_ARM64_DATA_ADR && has_data)) {
+            uint32_t base = (rk == SC_RELOC_ARM64_DATA_ADR) ? data_seg_off : rodata_off;
+            int64_t target_off = (int64_t)(base + obj->relocs[r].addend);
             int64_t pc_off = (int64_t)(TEXT_CODE_OFF + obj->relocs[r].offset);
             int32_t delta = (int32_t)(target_off - pc_off);
             uint32_t immlo = ((uint32_t)delta & 0x3U) << 29;
