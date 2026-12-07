@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.5.0] - 2026-12-06: Native Hardware Bit-Manipulation Intrinsics (`sc_clz64`, `sc_ctz64`, `sc_popcount64`, `sc_bswap64`)
+
+### Added
+- **Hardware Bit Intrinsics (`include/safec23.h`, `typeck.c`, `lir.h`, `lir.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added zero-UB `sc_clz64` (returns `64` for `0`), `sc_ctz64` (returns `64` for `0`), `sc_popcount64` (branchless O(1) SWAR in Native Backend B), and `sc_bswap64` lowered directly to baseline `bsr`/`bsf`/`bswap` on x86-64 and `clz`/`rbit`+`clz`/`rev` on AArch64, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [3.4.0] - 2026-12-06: Native File I/O Syscalls (`sc_open_read`, `sc_open_write`, `sc_read_fd`, `sc_write_fd`, `sc_close_fd`)
 
 ### Added

@@ -128,6 +128,24 @@ static inline int32_t sc_close_fd(int32_t fd) {
     return rc == 0 ? 0 : -1;
 }
 
+static inline uint64_t sc_clz64(uint64_t x) {
+    if (x == 0) return 64;
+    return (uint64_t)__builtin_clzll(x);
+}
+
+static inline uint64_t sc_ctz64(uint64_t x) {
+    if (x == 0) return 64;
+    return (uint64_t)__builtin_ctzll(x);
+}
+
+static inline uint64_t sc_popcount64(uint64_t x) {
+    return (uint64_t)__builtin_popcountll(x);
+}
+
+static inline uint64_t sc_bswap64(uint64_t x) {
+    return __builtin_bswap64(x);
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */

@@ -726,6 +726,36 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RDX);
                         break;
                     }
+                    case LIR_CLZ64: {
+                        /* Baseline x86-64: test rax,rax; jnz +7; mov eax,64; jmp +8; bsr rax,rax; xor rax,63 */
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x85); sc_codeobj_emit_u8(out_obj, 0xC0);
+                        sc_codeobj_emit_u8(out_obj, 0x75); sc_codeobj_emit_u8(out_obj, 0x07);
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 64);
+                        sc_codeobj_emit_u8(out_obj, 0xEB); sc_codeobj_emit_u8(out_obj, 0x08);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xBD); sc_codeobj_emit_u8(out_obj, 0xC0);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83); sc_codeobj_emit_u8(out_obj, 0xF0); sc_codeobj_emit_u8(out_obj, 0x3F);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_CTZ64: {
+                        /* Baseline x86-64: test rax,rax; jnz +7; mov eax,64; jmp +4; bsf rax,rax */
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x85); sc_codeobj_emit_u8(out_obj, 0xC0);
+                        sc_codeobj_emit_u8(out_obj, 0x75); sc_codeobj_emit_u8(out_obj, 0x07);
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 64);
+                        sc_codeobj_emit_u8(out_obj, 0xEB); sc_codeobj_emit_u8(out_obj, 0x04);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xBC); sc_codeobj_emit_u8(out_obj, 0xC0);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
+                    case LIR_BSWAP64: {
+                        /* bswap rax (48 0F C8) */
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xC8);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
                     case LIR_TRAP:
                         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
                         break;

@@ -76,6 +76,9 @@ typedef enum ScLirOp : uint8_t {
     LIR_CKD_ADD,    /* dst = ovf, dst2 = a + b */
     LIR_CKD_SUB,    /* dst = ovf, dst2 = a - b */
     LIR_CKD_MUL,    /* dst = ovf, dst2 = a * b */
+    LIR_CLZ64,      /* dst = leading zeros of 64-bit a (64 if a == 0) */
+    LIR_CTZ64,      /* dst = trailing zeros of 64-bit a (64 if a == 0) */
+    LIR_BSWAP64,    /* dst = byte-swapped 64-bit a */
     LIR_TRAP,       /* runtime safety trap (ud2 / brk #0) */
 } ScLirOp;
 

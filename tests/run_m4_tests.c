@@ -1760,6 +1760,60 @@ int main(void) {
         puts("PASS [Native File I/O] openat/read/write/close roundtrip verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native Hardware Bit-Manipulation Intrinsics (sc_clz64/ctz64/popcount64/bswap64, v3.5.0) Test */
+    {
+        const char *bm_src = "build/m4_native/bitops_native.sc";
+        const char *bm_x64 = "build/m4_native/bitops_x64";
+        const char *bm_a64 = "build/m4_native/bitops_a64";
+        const char *bm_fil = "build/m4_native/bitops_filc";
+
+        write_text_file(bm_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    if (sc_clz64(0ULL) != 64ULL) return 1;\n"
+            "    if (sc_ctz64(0ULL) != 64ULL) return 2;\n"
+            "    if (sc_clz64(1ULL) != 63ULL) return 3;\n"
+            "    if (sc_ctz64(0x8000000000000000ULL) != 63ULL) return 4;\n"
+            "    if (sc_clz64(0x00FF000000000000ULL) != 8ULL) return 5;\n"
+            "    if (sc_ctz64(0x0000000000010000ULL) != 16ULL) return 6;\n"
+            "    if (sc_popcount64(0ULL) != 0ULL) return 7;\n"
+            "    if (sc_popcount64(0xFFFFFFFFFFFFFFFFULL) != 64ULL) return 8;\n"
+            "    if (sc_popcount64(0x0123456789ABCDEFULL) != 32ULL) return 9;\n"
+            "    if (sc_bswap64(0x0123456789ABCDEFULL) != 0xEFCDAB8967452301ULL) return 10;\n"
+            "    return 42;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", bm_x64, bm_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL bitops x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ bm_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL bitops x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", bm_a64, bm_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL bitops aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", bm_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL bitops aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", bm_fil, bm_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL bitops filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ bm_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL bitops filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native Bit Intrinsics] sc_clz64/ctz64/popcount64/bswap64 verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

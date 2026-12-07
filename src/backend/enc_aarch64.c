@@ -541,6 +541,22 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_store_vreg(out_obj, fn, ins->dst2, 9);
                         a64_store_vreg(out_obj, fn, ins->dst, 11);
                         break;
+                    case LIR_CLZ64:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0xDAC01129U); /* clz x9, x9 (returns 64 for 0) */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_CTZ64:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0xDAC00129U); /* rbit x9, x9 */
+                        a64_emit(out_obj, 0xDAC01129U); /* clz x9, x9 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_BSWAP64:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0xDAC00D29U); /* rev x9, x9 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
                     case LIR_TRAP:
                         a64_emit(out_obj, 0xD4200000U); /* brk #0 */
                         break;
