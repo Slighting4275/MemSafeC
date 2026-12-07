@@ -510,18 +510,25 @@ static void test_native_loops(void) {
     expect_command_result(run_a64, 0, 0, "AArch64 loops");
     expect_command_result(run_filc, 0, 0, "Fil-C loops");
 
-    const char *bounds[] = { x64, "bounds", nullptr };
-    const char *divide[] = { x64, "divide", "by-zero", nullptr };
-    const char *const *const traps[] = { bounds, divide };
+    const struct {
+        const char *label;
+        int signal;
+        const char *cmd[5];
+    } traps[] = {
+        { "x86-64 bounds", SIGILL, { x64, "bounds", nullptr } },
+        { "x86-64 division", SIGILL, { x64, "divide", "by-zero", nullptr } },
+        { "AArch64 bounds", SIGTRAP, { "qemu-aarch64", a64, "bounds", nullptr } },
+        { "AArch64 division", SIGTRAP, { "qemu-aarch64", a64, "divide", "by-zero", nullptr } },
+    };
     for (size_t i = 0; i < sizeof traps / sizeof traps[0]; ++i) {
-        ScProcResult r = run_cmd(traps[i]);
-        if (r.term_sig != SIGILL || strcmp(r.stdout_buf, "loop entered\n") != 0) {
-            fprintf(stderr, "FAIL [native loop trap order]: signal %d, output %s\n", r.term_sig, r.stdout_buf);
+        ScProcResult r = run_cmd(traps[i].cmd);
+        if (r.term_sig != traps[i].signal || strcmp(r.stdout_buf, "loop entered\n") != 0) {
+            fprintf(stderr, "FAIL [%s loop trap order]: signal %d, output %s\n", traps[i].label, r.term_sig, r.stdout_buf);
             exit(1);
         }
         sc_proc_free(&r);
     }
-    puts("PASS [M6b native loops] zero trips, aliasing writes, bounds and division trap order");
+    puts("PASS [M6b native loops] zero trips, aliasing writes, bounds and division trap order on x86-64 and AArch64");
 }
 
 static void test_target_abi_bit_cast(void) {

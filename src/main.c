@@ -383,7 +383,7 @@ int main(int argc, char **argv) {
         if (!sc_lir_lower(&arena, &intern, &diag, &target, &sema, &tu, &lir)) {
             goto native_fail;
         }
-        sc_lir_optimize(&lir);
+        sc_lir_optimize(&lir, &target);
         sc_lir_regalloc(&arena, &target, &lir);
 
         bool enc_ok = (target.arch == SC_ARCH_AARCH64)

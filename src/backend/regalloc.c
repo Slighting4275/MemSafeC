@@ -46,6 +46,7 @@ static void ra_compute_liveness(ScArena *arena, const ScLirFunc *fn, const ScLir
             if (ins->is_dead) continue;
             ra_block_use(state, ins->a);
             ra_block_use(state, ins->b);
+            if (ins->a64_form == SC_A64_INDEXED) ra_block_use(state, ins->a64_index);
             for (size_t j = 0; j < ins->arg_count; ++j) ra_block_use(state, ins->args[j]);
             if (ins->dst != SC_VREG_NONE) sc_bitset_set(&state->def, ins->dst);
             if (ins->dst2 != SC_VREG_NONE) sc_bitset_set(&state->def, ins->dst2);
@@ -137,6 +138,17 @@ static bool ra_leaf_scratch_ok(ScLirOp op) {
     return op <= LIR_STORE || op == LIR_TRAP;
 }
 
+/* x12-x15 are disjoint from the encoder's scratch and ABI argument registers. */
+static void ra_a64_across_call(ScRegNode *nodes, const ScBitSet *live) {
+    for (uint32_t w = 0; w < live->num_words; ++w) {
+        uint64_t bits = live->words[w];
+        while (bits != 0) {
+            nodes[w * 64u + (uint32_t)__builtin_ctzll(bits)].no_caller = true;
+            bits &= bits - 1;
+        }
+    }
+}
+
 static int ra_compare_priority(const void *a, const void *b) {
     const ScRegOrder *x = a, *y = b;
     if (x->weight != y->weight) return x->weight > y->weight ? -1 : 1;
@@ -159,7 +171,7 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
     ScRegNode *nodes = sc_arena_alloc_array(&scratch, ScRegNode, n);
     for (uint32_t v = 0; v < n; ++v) nodes[v].prefer = SC_VREG_NONE;
     ScBitSet live = sc_bitset_new(&scratch, n);
-    bool allow_callers = x64;
+    bool x64_leaf = x64;
 
     for (uint32_t k = 0; k < cfg.reachable; ++k) {
         uint32_t b = cfg.rpo[k];
@@ -175,13 +187,13 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
         for (size_t j = block->inst_count; j > 0; --j) {
             const ScLirInst *ins = &block->insts[j - 1];
             if (ins->is_dead) continue;
-            allow_callers &= ra_leaf_scratch_ok(ins->op);
+            if (x64) x64_leaf &= ra_leaf_scratch_ok(ins->op);
             uint32_t copy = ins->op == LIR_COPY ? ins->a : SC_VREG_NONE;
             if (copy != SC_VREG_NONE) {
                 nodes[ins->dst].prefer = copy;
                 if (nodes[copy].prefer == SC_VREG_NONE) nodes[copy].prefer = ins->dst;
             }
-            if (ins->op == LIR_ARG) nodes[ins->dst].no_caller = true;
+            if (x64 && ins->op == LIR_ARG) nodes[ins->dst].no_caller = true;
             if (ins->dst != SC_VREG_NONE) {
                 ++nodes[ins->dst].defs;
                 nodes[ins->dst].definition = ins;
@@ -190,19 +202,26 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
             if (ins->dst != SC_VREG_NONE && ins->dst2 != SC_VREG_NONE) ra_interfere(nodes, ins->dst, ins->dst2);
             ra_def(nodes, &live, ins->dst, copy, weight);
             ra_def(nodes, &live, ins->dst2, SC_VREG_NONE, weight);
+            if (!x64 && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
+                         (ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
+                ra_a64_across_call(nodes, &live);
+            }
             ra_use(nodes, &live, ins->a, weight);
             ra_use(nodes, &live, ins->b, weight);
+            if (ins->a64_form == SC_A64_INDEXED) ra_use(nodes, &live, ins->a64_index, weight);
             for (size_t a = 0; a < ins->arg_count; ++a) ra_use(nodes, &live, ins->args[a], weight);
         }
     }
 
     ScRegOrder *priority = sc_arena_alloc_array(&scratch, ScRegOrder, n);
     size_t count = 0;
-    if (x64) fn->ra.remat = sc_arena_alloc_array(arena, ScRematConstant, n);
+    fn->ra.remat = sc_arena_alloc_array(arena, ScRematConstant, n);
+    int32_t remat_min = x64 ? INT32_MIN : -65536;
+    int32_t remat_max = x64 ? INT32_MAX : 65535;
     for (uint32_t v = 0; v < n; ++v) {
         const ScLirInst *def = nodes[v].definition;
-        if (x64 && nodes[v].defs == 1 && def != nullptr && def->op == LIR_CONST &&
-            def->imm >= INT32_MIN && def->imm <= INT32_MAX) {
+        if (nodes[v].defs == 1 && def != nullptr && def->op == LIR_CONST &&
+            (x64 || !def->mutable_def) && def->imm >= remat_min && def->imm <= remat_max) {
             fn->ra.remat[v] = (ScRematConstant){ .value = (int32_t)def->imm, .active = true };
             continue;
         }
@@ -214,7 +233,8 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
     for (size_t k = 0; k < count; ++k) {
         uint32_t v = priority[k].vreg;
         const ScRegNode *node = &nodes[v];
-        int limit = allow_callers && !node->no_caller ? preserved + 4 : preserved;
+        int callers = x64 ? (x64_leaf ? 4 : 0) : SC_A64_CALLER_REGS;
+        int limit = node->no_caller ? preserved : preserved + callers;
         uint16_t forbidden = 0;
         for (size_t j = 0; j < node->count; ++j) {
             int r = fn->ra.vreg_to_reg[node->neighbors[j]];
@@ -225,7 +245,9 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
         if (preferred >= 0 && preferred < limit && !(forbidden & (1u << preferred))) {
             reg = preferred;
         } else {
-            for (int r = 0; r < limit; ++r) {
+            /* On AArch64, use an available volatile register before paying to save a callee register. */
+            for (int k = 0; k < limit; ++k) {
+                int r = !x64 && limit > preserved ? (k + preserved) % limit : k;
                 if (!(forbidden & (1u << r))) { reg = r; break; }
             }
         }
@@ -248,7 +270,7 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
 
         int num_regs = 0;
         if (target->arch == SC_ARCH_X86_64)       num_regs = 5;
-        else if (target->arch == SC_ARCH_AARCH64) num_regs = 8;
+        else if (target->arch == SC_ARCH_AARCH64) num_regs = SC_A64_CALLEE_REGS;
 
         if (num_regs > 0) {
             ra_assign_regs(arena, fn, num_regs, target->arch == SC_ARCH_X86_64);

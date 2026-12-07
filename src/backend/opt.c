@@ -15,6 +15,66 @@ static uint32_t opt_resolve_copy(uint32_t v, const uint32_t *copy_of, uint32_t n
     return v;
 }
 
+static void sc_count_uses(const ScLirFunc *fn, uint32_t *uses) {
+    uint32_t n = fn->vreg_count;
+    for (uint32_t v = 0; v < n; ++v) uses[v] = 0;
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        const ScLirBlock *bb = &fn->blocks[b];
+        for (size_t i = 0; i < bb->inst_count; ++i) {
+            const ScLirInst *ins = &bb->insts[i];
+            if (ins->is_dead) continue;
+            if (ins->a < n) uses[ins->a]++;
+            if (ins->b < n) uses[ins->b]++;
+            if (ins->a64_form == SC_A64_INDEXED) uses[ins->a64_index]++;
+            for (size_t k = 0; k < ins->arg_count; ++k) {
+                if (ins->args[k] < n) uses[ins->args[k]]++;
+            }
+        }
+        if (bb->term.kind == LIR_TERM_JNZ && bb->term.cond < n) uses[bb->term.cond]++;
+        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val < n) uses[bb->term.ret_val]++;
+        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val2 < n) uses[bb->term.ret_val2]++;
+    }
+}
+
+static bool sc_eliminate_unused(ScLirFunc *fn, const uint32_t *uses) {
+    uint32_t n = fn->vreg_count;
+    bool changed = false;
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        ScLirBlock *bb = &fn->blocks[b];
+        for (size_t i = 0; i < bb->inst_count; ++i) {
+            ScLirInst *ins = &bb->insts[i];
+            if (ins->is_dead) continue;
+            bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_LOAD ||
+                                    ins->op == LIR_SDIV || ins->op == LIR_SREM ||
+                                    ins->op == LIR_UDIV || ins->op == LIR_UREM || ins->op == LIR_CALL ||
+                                    ins->op == LIR_CALL_INDIRECT ||
+                                    ins->op == LIR_SYSCALL_WRITE ||
+                                    ins->op == LIR_SYSCALL_READ ||
+                                    ins->op == LIR_SYSCALL_MMAP ||
+                                    ins->op == LIR_SYSCALL_MUNMAP ||
+                                    ins->op == LIR_SYSCALL_EXIT ||
+                                    ins->op == LIR_SYSCALL_CLOCK_NS ||
+                                    ins->op == LIR_SYSCALL_OPENAT ||
+                                    ins->op == LIR_SYSCALL_READ_FD ||
+                                    ins->op == LIR_SYSCALL_WRITE_FD ||
+                                    ins->op == LIR_SYSCALL_CLOSE ||
+                                    ins->op == LIR_SYSCALL_GETPID ||
+                                    ins->op == LIR_SYSCALL_GETRANDOM ||
+                                    ins->op == LIR_SYSCALL_NANOSLEEP ||
+                                    ins->op == LIR_SYSCALL_UNLINKAT ||
+                                    ins->op == LIR_SYSCALL_RENAMEAT2 ||
+                                    ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL ||
+                                    ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA ||
+                                    ins->trap_ovf);
+            if (!has_side_effect && ins->dst < n && uses[ins->dst] == 0) {
+                ins->is_dead = true;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 static void sc_opt_func(ScLirFunc *fn) {
     uint32_t n = fn->vreg_count;
     if (n == 0) return;
@@ -299,55 +359,8 @@ static void sc_opt_func(ScLirFunc *fn) {
         free(q);
     }
 
-    /* Pass 3: Use counting + DCE on pure instructions */
-    for (uint32_t b = 0; b < fn->block_count; ++b) {
-        const ScLirBlock *bb = &fn->blocks[b];
-        for (size_t i = 0; i < bb->inst_count; ++i) {
-            const ScLirInst *ins = &bb->insts[i];
-            if (ins->is_dead) continue;
-            if (ins->a < n) uses[ins->a]++;
-            if (ins->b < n) uses[ins->b]++;
-            for (size_t k = 0; k < ins->arg_count; ++k) {
-                if (ins->args[k] < n) uses[ins->args[k]]++;
-            }
-        }
-        if (bb->term.kind == LIR_TERM_JNZ && bb->term.cond < n) uses[bb->term.cond]++;
-        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val < n) uses[bb->term.ret_val]++;
-        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val2 < n) uses[bb->term.ret_val2]++;
-    }
-
-    for (uint32_t b = 0; b < fn->block_count; ++b) {
-        ScLirBlock *bb = &fn->blocks[b];
-        for (size_t i = 0; i < bb->inst_count; ++i) {
-            ScLirInst *ins = &bb->insts[i];
-            if (ins->is_dead) continue;
-            bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_LOAD ||
-                                    ins->op == LIR_SDIV || ins->op == LIR_SREM ||
-                                    ins->op == LIR_UDIV || ins->op == LIR_UREM || ins->op == LIR_CALL ||
-                                    ins->op == LIR_CALL_INDIRECT ||
-                                    ins->op == LIR_SYSCALL_WRITE ||
-                                    ins->op == LIR_SYSCALL_READ ||
-                                    ins->op == LIR_SYSCALL_MMAP ||
-                                    ins->op == LIR_SYSCALL_MUNMAP ||
-                                    ins->op == LIR_SYSCALL_EXIT ||
-                                    ins->op == LIR_SYSCALL_CLOCK_NS ||
-                                    ins->op == LIR_SYSCALL_OPENAT ||
-                                    ins->op == LIR_SYSCALL_READ_FD ||
-                                    ins->op == LIR_SYSCALL_WRITE_FD ||
-                                    ins->op == LIR_SYSCALL_CLOSE ||
-                                    ins->op == LIR_SYSCALL_GETPID ||
-                                    ins->op == LIR_SYSCALL_GETRANDOM ||
-                                    ins->op == LIR_SYSCALL_NANOSLEEP ||
-                                    ins->op == LIR_SYSCALL_UNLINKAT ||
-                                    ins->op == LIR_SYSCALL_RENAMEAT2 ||
-                                    ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL ||
-                                    ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA ||
-                                    ins->trap_ovf);
-            if (!has_side_effect && ins->dst < n && uses[ins->dst] == 0) {
-                ins->is_dead = true;
-            }
-        }
-    }
+    sc_count_uses(fn, uses);
+    (void)sc_eliminate_unused(fn, uses);
 
     free(defs);
     free(is_const);
@@ -356,7 +369,257 @@ static void sc_opt_func(ScLirFunc *fn) {
     free(uses);
 }
 
-void sc_lir_optimize(ScLirProgram *prog) {
+typedef struct ScA64Value {
+    uint32_t defs;
+    const ScLirInst *literal;
+    const ScLirBlock *block;
+    size_t index;
+} ScA64Value;
+
+static bool a64_constant(const ScA64Value *values, uint32_t v, int64_t *value) {
+    if (v == SC_VREG_NONE || values[v].defs != 1 || values[v].literal == nullptr) return false;
+    *value = values[v].literal->imm;
+    return true;
+}
+
+static bool a64_arithmetic_imm(int64_t value) {
+    return value >= 0 && (value <= 4095 || (value <= 0xfff000 && (value & 4095) == 0));
+}
+
+/* Logical immediates are a repeated power-of-two element containing a rotated run of ones. */
+static bool a64_logical_imm(uint64_t value, int64_t *encoding) {
+    if (value == 0 || value == UINT64_MAX) return false;
+    for (unsigned width = 2; width <= 64; width *= 2) {
+        uint64_t mask = UINT64_MAX >> (64 - width);
+        uint64_t element = value & mask;
+        uint64_t repeated = element;
+        for (unsigned bits = width; bits < 64; bits *= 2) repeated |= repeated << bits;
+        if (repeated != value) continue;
+        unsigned ones = (unsigned)__builtin_popcountll(element);
+        for (unsigned rotation = 0; rotation < width; ++rotation) {
+            uint64_t run = ((element << rotation) | (element >> ((width - rotation) % width))) & mask;
+            if ((run & (run + 1)) != 0) continue;
+            unsigned imms = ((~(width * 2 - 1u)) | (ones - 1u)) & 63u;
+            *encoding = (int64_t)(((width == 64 ? 1u : 0u) << 12) | (rotation << 6) | imms);
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+/* A folded expression must see the same inputs at the consumer as at its
+ * definition. Promoted loop locals can be assigned more than once. */
+static const ScLirInst *a64_local_def(const ScA64Value *values, const ScLirBlock *block, uint32_t v) {
+    if (v == SC_VREG_NONE || values[v].block != block) return nullptr;
+    size_t at = values[v].index;
+    const ScLirInst *def = &block->insts[at];
+    if (def->dst != v || def->trap_ovf) return nullptr;
+    uint32_t inputs[] = { def->a, def->b };
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i) {
+        uint32_t input = inputs[i];
+        if (input != SC_VREG_NONE && values[input].block == block && values[input].index >= at) return nullptr;
+    }
+    return def;
+}
+
+static const ScLirInst *a64_shift_def(const ScA64Value *values, const ScLirBlock *block,
+                                    const ScLirBlock *pred, uint32_t v) {
+    const ScLirInst *def = a64_local_def(values, block, v);
+    if (def == nullptr && pred != nullptr && v != SC_VREG_NONE &&
+        values[v].defs == 1 && values[v].block == pred) {
+        size_t at = values[v].index;
+        def = &pred->insts[at];
+        if (def->op != LIR_SHL || def->dst != v || def->a64_form != SC_A64_IMMEDIATE ||
+            def->trap_ovf || values[def->a].block == block) return nullptr;
+        /* A bounds-check edge can separate a pure shift from the byte load
+         * and its consumer. Keep the check and load in their original order. */
+        for (size_t i = at + 1; i < pred->inst_count; ++i) {
+            const ScLirInst *next = &pred->insts[i];
+            if (!next->is_dead && (next->dst == def->a || next->dst2 == def->a)) return nullptr;
+        }
+    }
+    return def != nullptr && def->op == LIR_SHL && def->a64_form == SC_A64_IMMEDIATE ? def : nullptr;
+}
+
+static bool a64_trap_only(const ScLirBlock *block) {
+    bool trap = false;
+    if (block->term.kind != LIR_TERM_JMP) return false;
+    for (size_t i = 0; i < block->inst_count; ++i) {
+        const ScLirInst *ins = &block->insts[i];
+        if (ins->is_dead) continue;
+        if (ins->op != LIR_TRAP) return false;
+        trap = true;
+    }
+    return trap;
+}
+
+/* A generated check has two CFG paths to the load because the trap block
+ * carries a synthetic jump. Both paths must originate at the same block. */
+static const ScLirBlock *a64_fold_predecessor(const ScLirFunc *fn, const ScLirCfg *cfg, uint32_t b) {
+    uint32_t first = cfg->pred_start[b], count = cfg->pred_start[b + 1] - first;
+    if (b == 0 || count == 0 || count > 2) return nullptr;
+    uint32_t pred = cfg->preds[first];
+    if (count == 2) {
+        uint32_t other = cfg->preds[first + 1];
+        if (a64_trap_only(&fn->blocks[pred])) {
+            uint32_t swap = pred;
+            pred = other;
+            other = swap;
+        }
+        uint32_t via = cfg->pred_start[other];
+        if (!a64_trap_only(&fn->blocks[other]) || cfg->pred_start[other + 1] != via + 1 ||
+            cfg->preds[via] != pred) return nullptr;
+    }
+    return pred == b ? nullptr : &fn->blocks[pred];
+}
+
+static void a64_select_memory(ScLirInst *ins, const ScLirInst *address) {
+    if (address == nullptr || (address->op != LIR_ADD && address->op != LIR_SUB)) return;
+    unsigned width = ins->size_bytes == 0 ? 8 : ins->size_bytes;
+    if (address->a64_form == SC_A64_IMMEDIATE) {
+        int64_t offset = address->op == LIR_ADD ? address->imm : -address->imm;
+        if (!((offset >= -256 && offset <= 255) ||
+              (offset >= 0 && offset % width == 0 && offset / width <= 4095))) return;
+        ins->a64_form = SC_A64_IMMEDIATE;
+        ins->imm = offset;
+    } else if (address->op == LIR_ADD &&
+               (address->a64_form == SC_A64_DEFAULT ||
+                (address->a64_form == SC_A64_LSL && (UINT64_C(1) << address->imm) == width))) {
+        ins->a64_form = SC_A64_INDEXED;
+        ins->a64_index = address->b;
+        ins->imm = address->a64_form == SC_A64_LSL ? address->imm : 0;
+    } else {
+        return;
+    }
+    ins->a = address->a;
+}
+
+static bool a64_commutative(ScLirOp op) {
+    return op == LIR_ADD || op == LIR_MUL || op == LIR_AND || op == LIR_OR || op == LIR_XOR ||
+           op == LIR_CMP_EQ || op == LIR_CMP_NE;
+}
+
+static void a64_select_inst(ScLirInst *ins, const ScLirBlock *block, const ScLirBlock *pred,
+                            const ScA64Value *values) {
+    if (ins->op == LIR_LOAD || ins->op == LIR_STORE) {
+        a64_select_memory(ins, a64_local_def(values, block, ins->a));
+        return;
+    }
+
+    int64_t imm;
+    bool constant = a64_constant(values, ins->b, &imm);
+    if (!constant && a64_commutative(ins->op) && a64_constant(values, ins->a, &imm)) {
+        uint32_t swap = ins->a;
+        ins->a = ins->b;
+        ins->b = swap;
+        constant = true;
+    }
+    if (constant) {
+        bool immediate = false;
+        switch (ins->op) {
+            case LIR_ADD: case LIR_SUB:
+            case LIR_CMP_EQ: case LIR_CMP_NE: case LIR_CMP_LT: case LIR_CMP_LE:
+            case LIR_CMP_GT: case LIR_CMP_GE: case LIR_UCMP_LT: case LIR_UCMP_LE:
+            case LIR_UCMP_GT: case LIR_UCMP_GE:
+                immediate = a64_arithmetic_imm(imm);
+                break;
+            case LIR_AND: case LIR_OR: case LIR_XOR:
+                immediate = a64_logical_imm((uint64_t)imm, &imm);
+                break;
+            case LIR_SHL: case LIR_SHR: case LIR_SAR:
+                immediate = imm >= 0 && imm < 64;
+                break;
+            case LIR_MUL:
+                if (!ins->trap_ovf && imm > 2 && ((imm - 1) & (imm - 2)) == 0) {
+                    ins->op = LIR_ADD;
+                    ins->b = ins->a;
+                    ins->a64_form = SC_A64_LSL;
+                    ins->imm = __builtin_ctzll((uint64_t)(imm - 1));
+                }
+                return;
+            default:
+                break;
+        }
+        if (immediate) {
+            ins->a64_form = SC_A64_IMMEDIATE;
+            ins->imm = imm;
+            ins->b = SC_VREG_NONE;
+            return;
+        }
+    }
+
+    if (ins->op != LIR_ADD && ins->op != LIR_OR) return;
+    uint32_t plain = ins->a;
+    const ScLirInst *shift = a64_shift_def(values, block, pred, ins->b);
+    if (shift == nullptr) {
+        plain = ins->b;
+        shift = a64_shift_def(values, block, pred, ins->a);
+        if (shift == nullptr) return;
+    }
+    ins->a = plain;
+    ins->b = shift->a;
+    ins->a64_form = SC_A64_LSL;
+    ins->imm = shift->imm;
+}
+
+static void sc_select_aarch64(ScLirFunc *fn) {
+    if (fn->vreg_count == 0) return;
+    ScArena arena;
+    sc_arena_init(&arena, 0);
+    ScLirCfg cfg = sc_lir_build_cfg(&arena, fn);
+    ScA64Value *values = sc_arena_alloc_array(&arena, ScA64Value, fn->vreg_count);
+    uint32_t *uses = sc_arena_alloc_array(&arena, uint32_t, fn->vreg_count);
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        const ScLirBlock *block = &fn->blocks[b];
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            const ScLirInst *ins = &block->insts[i];
+            if (ins->is_dead) continue;
+            if (ins->dst != SC_VREG_NONE) {
+                values[ins->dst].defs += ins->mutable_def ? 2u : 1u;
+                if (ins->op == LIR_CONST) values[ins->dst].literal = ins;
+            }
+            if (ins->dst2 != SC_VREG_NONE) values[ins->dst2].defs++;
+        }
+    }
+
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        ScLirBlock *block = &fn->blocks[b];
+        const ScLirBlock *pred = a64_fold_predecessor(fn, &cfg, b);
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            ScLirInst *ins = &block->insts[i];
+            if (ins->is_dead) continue;
+            a64_select_inst(ins, block, pred, values);
+            uint32_t outputs[] = { ins->dst, ins->dst2 };
+            for (size_t j = 0; j < sizeof(outputs) / sizeof(outputs[0]); ++j) {
+                if (outputs[j] == SC_VREG_NONE) continue;
+                values[outputs[j]].block = block;
+                values[outputs[j]].index = i;
+            }
+        }
+    }
+
+    do {
+        sc_count_uses(fn, uses);
+    } while (sc_eliminate_unused(fn, uses));
+
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        ScLirBlock *block = &fn->blocks[b];
+        uint32_t cond = block->term.cond;
+        if (block->term.kind != LIR_TERM_JNZ || cond >= fn->vreg_count ||
+            values[cond].defs != 1 || uses[cond] != 1) continue;
+        for (size_t i = block->inst_count; i > 0; --i) {
+            ScLirInst *last = &block->insts[i - 1];
+            if (last->is_dead) continue;
+            last->a64_flags_only = last->dst == cond && last->op >= LIR_CMP_EQ && last->op <= LIR_UCMP_GE;
+            break;
+        }
+    }
+
+    sc_arena_destroy(&arena);
+}
+
+void sc_lir_optimize(ScLirProgram *prog, const ScTargetInfo *target) {
     for (size_t i = 0; i < prog->func_count; ++i) {
         ScLirFunc *fn = &prog->funcs[i];
         sc_opt_func(fn);
@@ -365,5 +628,6 @@ void sc_lir_optimize(ScLirProgram *prog) {
         sc_lir_hoist_loops(fn);
         sc_opt_func(fn);
         sc_lir_rotate_loops(fn);
+        if (target->arch == SC_ARCH_AARCH64) sc_select_aarch64(fn);
     }
 }

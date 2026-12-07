@@ -130,6 +130,9 @@ typedef struct ScLirInst {
     bool is_dead;
     bool mutable_def;  /* A promoted store may define a new value on later loop entries. */
     bool is_f32;        /* LOAD/STORE of a 4-byte IEEE-754 float (vregs always hold double bits) */
+    enum : uint8_t { SC_A64_DEFAULT, SC_A64_IMMEDIATE, SC_A64_LSL, SC_A64_INDEXED } a64_form;
+    uint32_t a64_index;  /* Only SC_A64_INDEXED. The scale is in imm. */
+    bool a64_flags_only; /* A comparison used only by the immediately following branch. */
     ScSymId callee;
     uint32_t *args;
     size_t arg_count;
@@ -172,10 +175,12 @@ typedef struct ScRegAllocResult {
     int32_t *vreg_to_slot;    /* Stack offset (negative from FP) for every vreg */
     int8_t *vreg_to_reg;      /* Physical register index, or -1 if spilled */
     int32_t *alloca_slot;     /* Stack offset for LIR_ALLOCA vregs */
-    struct ScRematConstant *remat; /* x86-64 small constants recreated at each use */
+    struct ScRematConstant *remat; /* Small constants recreated at each use */
     uint32_t frame_size;      /* 16-byte aligned frame size in bytes */
-    uint16_t used_callee_regs;/* Bitmask of used callee-saved regs (x86-64: 0..4, AArch64: 0..7) */
+    uint16_t used_callee_regs;/* Bitmask of used callee-saved regs */
 } ScRegAllocResult;
+
+enum { SC_A64_CALLEE_REGS = 10, SC_A64_CALLER_REGS = 4 };
 
 typedef struct ScRematConstant {
     int32_t value;
@@ -214,7 +219,7 @@ typedef struct ScLirProgram {
                                 const ScTranslationUnit *tu,
                                 ScLirProgram *out_prog);
 
-void sc_lir_optimize(ScLirProgram *prog);
+void sc_lir_optimize(ScLirProgram *prog, const ScTargetInfo *target);
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog);
 void sc_lir_destroy(ScLirProgram *prog);
 
