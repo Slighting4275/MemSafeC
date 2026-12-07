@@ -28,7 +28,7 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 1. **Backend A: Optimizing C23 Emitter (`--backend=cc` / `--backend=filcc` / `emit-c` / `verify-filc`):**
    Emits clean ISO C23 with automatic `restrict` on exclusive mutable borrows (never on interior-mutable types), VRP-elided bounds checks, deterministic drop glue, and seamless differential verification under Fil-C (`filcc`).
 2. **Backend B: Native From-Scratch Cross-Compiler (`--backend=native`):**
-   Compact SSA LIR with constant folding, constant-branch folding, CFG unreachable-block pruning, algebraic peepholes, shift-scaled power-of-two indexing, copy propagation, DCE, loop-aware linear-scan register allocation (`x86_64`: `rbx, r12..r15`; `aarch64`: `x19..x26`), safe function pointers & indirect calls (`call r11` / `blr x11`), ABI stack-passed function arguments (>6 x86-64 / >4 Win64 / >8 AArch64), first-class `T[_Slice]` (locals, sub-slices, parameters, 2-register return values, and re-assignment), multi-byte `struct` copy/assignment, C23 bitfields with target-exact SysV, AAPCS64 and MSVC layout (M5b), full C-ABI by-value `struct` parameters/returns of any size (SysV AMD64 eightbyte classification, Win64, AAPCS64 HFA; M5a), `--link-obj` merging of freestanding host Clang/GCC objects, C-ABI tagged-union overlay layout, C23 `{}` zero-initialization, `mmap`-backed lexical `arena A` + `arena_alloc(A, T)`, `sizeof`, IEEE-754 double floating-point (SSE2 & ARMv8-A FP/SIMD, including `sc_sqrt`/`sc_fabs`), unsigned arithmetic & zero-extending loads, `<stdckdint.h>` (`ckd_add`/`ckd_sub`/`ckd_mul`), hardware bit intrinsics (`sc_clz64`/`sc_ctz64`/`sc_popcount64`/`sc_bswap64`/`sc_rotl64`/`sc_rotr64`), branchless `sc_min_i64`/`sc_max_i64`/`sc_clamp_i64`/`sc_abs_i64` (`cmov` / `csel`), `sc_fnv1a64` hashing, `--trap-overflow`, `do-while`, ternary `?:`, short-circuit `&&`/`||`, LIFO `defer`, `goto`/`label`, `enum` / `constexpr` globals, `.data` globals and `static` locals, `.rodata` string literals, built-in `sc_print` / `sc_print_i64` / `sc_print_u64` / `sc_print_hex64` / `sc_print_f64` / `sc_strlen` / `sc_str_eq` / `sc_parse_i64` / `sc_memcpy` / `sc_memset` / `sc_memcmp` / `sc_write_stdout` / `sc_write_stderr` / `sc_read_stdin` / `sc_open_read` / `sc_open_write` / `sc_read_fd` / `sc_write_fd` / `sc_close_fd` / `sc_rename` / `sc_unlink` / `sc_alloc_pages` / `sc_free_pages` / `sc_clock_ns` / `sc_getpid` / `sc_getrandom` / `sc_sleep_ms` / `sc_exit`, direct machine-code encoders (`x86_64`, `aarch64`), and three built-in cross-linkers:
+   Compact SSA LIR with constant folding, constant-branch folding, CFG unreachable-block pruning, algebraic peepholes, shift-scaled power-of-two indexing, copy propagation, DCE, loop-weighted register allocation with CFG liveness and copy coalescing (`x86_64` uses `rbx`, `r12`–`r15`, plus `r8`–`r11` in eligible leaf functions, and AArch64 uses `x19`–`x28` plus `x12`–`x15` for values that do not live across calls), safe function pointers & indirect calls (`call r11` / `blr x11`), ABI stack-passed function arguments (>6 x86-64 / >4 Win64 / >8 AArch64), first-class `T[_Slice]` (locals, sub-slices, parameters, 2-register return values, and re-assignment), multi-byte `struct` copy/assignment, C23 bitfields with target-exact SysV, AAPCS64 and MSVC layout (M5b), full C-ABI by-value `struct` parameters/returns of any size (SysV AMD64 eightbyte classification, Win64, AAPCS64 HFA; M5a), `--link-obj` merging of freestanding host Clang/GCC objects, C-ABI tagged-union overlay layout, C23 `{}` zero-initialization, `mmap`-backed lexical `arena A` + `arena_alloc(A, T)`, `sizeof`, IEEE-754 double floating-point (SSE2 & ARMv8-A FP/SIMD, including `sc_sqrt`/`sc_fabs`), unsigned arithmetic & zero-extending loads, `<stdckdint.h>` (`ckd_add`/`ckd_sub`/`ckd_mul`), hardware bit intrinsics (`sc_clz64`/`sc_ctz64`/`sc_popcount64`/`sc_bswap64`/`sc_rotl64`/`sc_rotr64`), branchless `sc_min_i64`/`sc_max_i64`/`sc_clamp_i64`/`sc_abs_i64` (`cmov` / `csel`), `sc_fnv1a64` hashing, `--trap-overflow`, `do-while`, ternary `?:`, short-circuit `&&`/`||`, LIFO `defer`, `goto`/`label`, `enum` / `constexpr` globals, `.data` globals and `static` locals, `.rodata` string literals, built-in `sc_print` / `sc_print_i64` / `sc_print_u64` / `sc_print_hex64` / `sc_print_f64` / `sc_strlen` / `sc_str_eq` / `sc_parse_i64` / `sc_memcpy` / `sc_memset` / `sc_memcmp` / `sc_write_stdout` / `sc_write_stderr` / `sc_read_stdin` / `sc_open_read` / `sc_open_write` / `sc_read_fd` / `sc_write_fd` / `sc_close_fd` / `sc_rename` / `sc_unlink` / `sc_alloc_pages` / `sc_free_pages` / `sc_clock_ns` / `sc_getpid` / `sc_getrandom` / `sc_sleep_ms` / `sc_exit`, direct machine-code encoders (`x86_64`, `aarch64`), and three built-in cross-linkers:
    - **`x86_64-linux-gnu` / `aarch64-linux-gnu`:** ELF64 executable linker (`.text` + `.rodata` + W^X RW `.data` globals, `--static-syscall` Linux CRT with `main(argc, argv)` and direct Linux syscalls)
    - **`x86_64-windows-msvc`:** PE32+ `.exe` linker with `.idata` (`kernel32.dll` + `ucrtbase.dll`), `.rdata` string literals, `.data` globals, `.pdata`/`.xdata` unwind info, and inline 4 KB `__chkstk` stack probes
    - **`aarch64-macos` / `x86_64-macos`:** Mach-O 64-bit PIE linker (`__TEXT,__text` + `__TEXT,__cstring` + `__DATA,__data`) with `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`, and a built-in FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE` signer
@@ -42,19 +42,38 @@ Requires Fil-C (`/opt/fil/bin/filcc`) on Linux `x86_64`.
 ```sh
 make          # Build release compiler (filcc -std=c23 -O2 -g -Wall -Wextra -Werror)
 make debug    # Build debug compiler   (filcc -std=c23 -O0 -g -fno-inline)
-make test     # Run unit, pass/fail, Fil-C oracle, cross-compilation, C-ABI, bitfield and M5c audit gates
+make test     # Run the full compiler and cross-target verification suite
 make bench    # Run Fil-C C23 performance benchmark vs plain C (-O3) and Fil-C
 make fuzz     # Run 2,000-iteration Fil-C mutation fuzzer over the full pipeline
 SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer differential with another program set
 ```
 
-### Measured Performance (`make bench`: 51.2M slice ops, Linux `x86_64`)
+### Install and package
 
-| Build | Time | Relative |
+`make install` defaults to `PREFIX=/usr/local`. It installs `bin/safec23` and the runtime headers in `share/safec23/include/` and `share/safec23/stdlib/` under that prefix. The compiler locates these headers relative to the installed binary, so you can build from another directory. `verify-filc` uses `/opt/fil/bin/filcc`.
+
+```sh
+make install PREFIX="$HOME/.local"
+make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
+```
+
+`make dist` packages the committed source tree into `build/safec23-<commit>.tar.gz`. It uses Git, GNU tar, and gzip. The archive uses sorted paths, numeric UID and GID `0:0`, one timestamp, and `gzip -n`. `DIST_REV` defaults to `HEAD`. The timestamp defaults to the selected commit's committer time. Set `SOURCE_DATE_EPOCH` to override it in seconds since the Unix epoch.
+
+```sh
+make dist
+make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
+```
+
+### Linux x86-64 performance
+
+Seven M8b `make bench` runs measured 51.2 million slice operations each. Ratios are medians of the paired comparisons against Plain C `-O3`.
+
+| Build | Median time | Median paired ratio |
 |---|---:|---:|
-| Plain C (`cc -O3`) | `6.13 ms` | `1.00x` baseline |
-| **MemSafeC Backend A (`emit-c` -> `cc -O3`, VRP elided)** | **`6.17 ms`** | **`1.01x`** |
-| MemSafeC Fil-C Hardened (`verify-filc`) | `52.09 ms` | `8.50x` |
+| Plain C `-O3` | 6.18 ms | 1.00× |
+| Backend A `-O3` with VRP | 6.05 ms | 0.98× |
+| `verify-filc` | 54.11 ms | 8.88× |
+| Native x86-64 | 28.24 ms | 4.58× |
 
 ### CLI Usage
 
@@ -81,6 +100,34 @@ SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer diffe
 ./build/safec23 bindgen path/to/header.h
 ```
 
+## `sc_inspect` binary inspector
+
+`sc_inspect` is a multi-file Safe C23 CLI that reads ELF64, PE32+, and Mach-O headers and computes a streaming FNV-1a checksum. Its report includes the format, selected header fields, file size, and checksum. To verify an expected checksum, pass 16 hexadecimal digits as the second argument, optionally prefixed with `0x`. [Inspector source](tools/sc_inspect/)
+
+```sh
+make
+./build/safec23 build --backend=native --target=x86_64-linux-gnu --static-syscall \
+  -o build/sc_inspect tools/sc_inspect/report.sc tools/sc_inspect/elf64.sc \
+  tools/sc_inspect/pe32plus.sc tools/sc_inspect/macho64.sc tools/sc_inspect/main.sc
+./build/sc_inspect ./build/sc_inspect
+```
+
+### Verified target matrix
+
+`make test` combines native format and ABI checks with the `sc_inspect` parity suite. Run `python3 tests/sc_inspect_parity.py` after `make` to reproduce the 135 inspector runs. The runner compares stdout, stderr, and exit status against golden results for 27 cases in each of five execution configurations, including malformed files and checksum mismatches. It writes the results to `build/sc-inspect-parity/results.tsv`.
+
+| Target or backend | Execution or structural verification |
+|---|---|
+| `x86_64-linux-gnu` | Direct native execution and inspector parity. `readelf -h -l -S` checks ELF headers, segments, and sections. |
+| `aarch64-linux-gnu` | `qemu-aarch64` runs the native binaries and inspector parity. `llvm-readobj -h -l` checks the ELF headers and segments. |
+| `x86_64-windows-msvc` | `timeout -k 5 90 env WINEDEBUG=-all firejail --quiet --deterministic-exit-code /usr/bin/wine` runs the inspector parity cases. `llvm-readobj --coff-imports --unwind` checks DLL imports and PE32+ unwind records. |
+| `aarch64-macos` | Structural checks on Linux. `llvm-readobj -h --macho-segment` checks `__PAGEZERO`, `__TEXT`, and `__LINKEDIT`. `llvm-objdump --macho --private-headers` checks `LC_DYLD_CHAINED_FIXUPS` and `LC_CODE_SIGNATURE`. The signature verifier recomputes SHA-256 code hashes over 16 KiB pages. |
+| `x86_64-macos` | The same Mach-O structural checks, with SHA-256 code hashes recomputed over 4 KiB pages. |
+| Backend A `-Werror` | `safec23 emit-c` generates C23. The parity runner compiles it with `gcc -std=c23 -O3 -fwrapv -Wall -Wextra -Werror -Iinclude -Istdlib` and executes the result directly. |
+| `verify-filc` | `SC_BACKEND_WERROR=1 safec23 verify-filc` compiles through `/opt/fil/bin/filcc`. The parity runner executes the Fil-C binary directly. |
+
+The two Mach-O binaries are inputs to the inspector parity runs. The macOS checks cover generated images on Linux. The full `sc_inspect` CLI uses checked CRT arguments available on the three native execution targets above. [Inspector parity runner](tests/sc_inspect_parity.py) · [Native format checks](tests/run_m4_tests.c) · [Stress and signature checks](tests/run_m5d_stress_tests.c)
+
 ---
 
 ## Repository Layout
@@ -99,7 +146,8 @@ SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer diffe
 │   ├── codegen/               # Backend A: Optimizing C23 emitter
 │   ├── backend/               # Backend B: SSA LIR, opt, regalloc, x86_64/aarch64 encoders, ELF/PE/Mach-O linkers, SHA-256
 │   └── tools/                 # sc-bindgen header contract generator
-├── tests/                     # Unit tests, pass/, fail/, filc_oracle/, fuzz_m3.c, Fil-C C23 M1-M4 runners, bench/
+├── tests/                     # Unit, integration, parity, fuzz, and benchmark suites
+├── tools/sc_inspect/          # Multi-file binary inspector and checksum verifier
 └── docs/                      # SPEC.md & DIAGNOSTICS.md
 ```
 

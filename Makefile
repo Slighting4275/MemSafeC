@@ -4,6 +4,9 @@
 # which may be mounted noexec).
 
 FILCC ?= /opt/fil/bin/filcc
+PREFIX ?= /usr/local
+DESTDIR ?=
+DIST_REV ?= HEAD
 STD   := -std=c23
 WARN  := -Wall -Wextra -Werror
 INC   := -Isrc -Iinclude
@@ -81,13 +84,44 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug test bench fuzz fuzz-replay clean
+.PHONY: all release debug install dist test bench fuzz fuzz-replay clean
 
 all: release
 
 release: $(BIN_RELEASE)
 
 debug: $(BIN_DEBUG)
+
+install: private export PREFIX := $(PREFIX)
+install: private export DESTDIR := $(DESTDIR)
+install: $(BIN_RELEASE)
+	install -d -- "$$DESTDIR$$PREFIX/bin" "$$DESTDIR$$PREFIX/share/safec23/include" "$$DESTDIR$$PREFIX/share/safec23/stdlib"
+	install -m 644 -- include/safec23.h "$$DESTDIR$$PREFIX/share/safec23/include/"
+	install -m 644 -- stdlib/*.h "$$DESTDIR$$PREFIX/share/safec23/stdlib/"
+	install -m 755 -- "$(BIN_RELEASE)" "$$DESTDIR$$PREFIX/bin/safec23"
+
+# Archive the committed tree rather than any local edits or build artifacts.
+dist: private export DIST_REV := $(DIST_REV)
+dist:
+	@set -eu; \
+	export LC_ALL=C; \
+	unset TAR_OPTIONS GZIP; \
+	rev=$$(git rev-parse --verify --end-of-options "$$DIST_REV^{commit}"); \
+	epoch=$${SOURCE_DATE_EPOCH:-$$(git show -s --format=%ct "$$rev")}; \
+	case "$$epoch" in *[!0-9]*) echo 'SOURCE_DATE_EPOCH must be a nonnegative integer' >&2; exit 2;; esac; \
+	name=safec23-$$rev; \
+	archive="$(BUILD_DIR)/$$name.tar.gz"; \
+	mkdir -p -- "$(BUILD_DIR)"; \
+	work=$$(mktemp -d "$(BUILD_DIR)/.dist.XXXXXX"); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	trap 'exit 1' HUP INT TERM; \
+	git -c tar.umask=0022 archive --format=tar --prefix="$$name/" "$$rev" > "$$work/tree.tar"; \
+	tar -xf "$$work/tree.tar" -C "$$work" --no-same-owner --same-permissions; \
+	tar --format=gnu --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$$epoch" \
+	  -C "$$work" -cf "$$work/dist.tar" -- "$$name"; \
+	gzip -n -9 -c "$$work/dist.tar" > "$$work/dist.tar.gz"; \
+	mv -f -- "$$work/dist.tar.gz" "$$archive"; \
+	printf '%s\n' "$$archive"
 
 $(BIN_RELEASE): $(REL_OBJS)
 	@mkdir -p $(dir $@)
