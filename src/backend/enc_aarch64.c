@@ -567,6 +567,26 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0xD4000001U); /* svc #0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 0);
                         break;
+                    case LIR_SYSCALL_UNLINKAT:
+                        /* Linux AArch64 SYS_unlinkat(35): x0=-100 (AT_FDCWD), x1=path, x2=0 */
+                        a64_load_vreg(out_obj, fn, 1, ins->a);
+                        a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
+                        a64_emit(out_obj, 0xD2800002U); /* movz x2, #0 */
+                        a64_emit(out_obj, 0xD2800008U | (35U << 5)); /* movz x8, #35 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
+                    case LIR_SYSCALL_RENAMEAT2:
+                        /* Linux AArch64 SYS_renameat2(276): x0=-100, x1=old, x2=-100, x3=new, x4=0 */
+                        a64_load_vreg(out_obj, fn, 1, ins->a);
+                        a64_load_vreg(out_obj, fn, 3, ins->b);
+                        a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
+                        a64_emit(out_obj, 0x92800002U | (99U << 5)); /* movn x2, #99 (-100) */
+                        a64_emit(out_obj, 0xD2800004U); /* movz x4, #0 */
+                        a64_emit(out_obj, 0xD2800008U | (276U << 5)); /* movz x8, #276 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        break;
                     case LIR_CKD_ADD:
                     case LIR_CKD_SUB:
                     case LIR_CKD_MUL:

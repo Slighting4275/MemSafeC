@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [4.6.0] - 2026-12-06: Native Filesystem Lifecycle Syscalls (`sc_rename`, `sc_unlink`)
+
+### Added
+- **Atomic File Rename & Unlink (`include/safec23.h`, `typeck.c`, `lir.h`, `lir.c`, `opt.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `sc_rename(const char *, const char *)` and `sc_unlink(const char *)` lowered directly to Linux `SYS_renameat2` (#316 x86-64 / #276 AArch64) and `SYS_unlinkat` (#263 / #35) in Native Backend B and backed by ISO C23 `<stdio.h>` `rename`/`remove` in `include/safec23.h`, verified with a full create -> write -> rename -> read -> unlink roundtrip across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [4.5.0] - 2026-12-06: Expanded LIR Optimizer (Unary/Div/Bit Constant Folding & Identity Peepholes)
 
 ### Added

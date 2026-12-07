@@ -2313,6 +2313,64 @@ int main(void) {
         puts("PASS [Native Rotations + FNV-1a] hardware rol/ror/rorv & sc_fnv1a64 verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native Filesystem Lifecycle (sc_open_write -> sc_rename -> sc_open_read -> sc_unlink, v4.6.0) Test */
+    {
+        const char *fs_src = "build/m4_native/fs_life_native.sc";
+        const char *fs_x64 = "build/m4_native/fs_life_x64";
+        const char *fs_a64 = "build/m4_native/fs_life_a64";
+        const char *fs_fil = "build/m4_native/fs_life_filc";
+
+        write_text_file(fs_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    const char *p1 = \"build/m4_native/fs_life_tmp1.bin\";\n"
+            "    const char *p2 = \"build/m4_native/fs_life_tmp2.bin\";\n"
+            "    uint8_t out_b[4] = { 1, 2, 42, 4 };\n"
+            "    int32_t wfd = sc_open_write(p1);\n"
+            "    if (wfd < 0) return 1;\n"
+            "    if (sc_write_fd(wfd, &out_b[0], 4) != 4 || sc_close_fd(wfd) != 0) return 2;\n"
+            "    if (sc_rename(p1, p2) != 0) return 3;\n"
+            "    if (sc_open_read(p1) >= 0) return 4;\n"
+            "    uint8_t in_b[4] = {};\n"
+            "    int32_t rfd = sc_open_read(p2);\n"
+            "    if (rfd < 0) return 5;\n"
+            "    if (sc_read_fd(rfd, &in_b[0], 4) != 4 || sc_close_fd(rfd) != 0) return 6;\n"
+            "    if (sc_unlink(p2) != 0) return 7;\n"
+            "    if (sc_open_read(p2) >= 0) return 8;\n"
+            "    return (int)in_b[2]; /* 42 */\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", fs_x64, fs_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fs_life x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fs_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL fs_life x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", fs_a64, fs_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fs_life aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", fs_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL fs_life aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", fs_fil, fs_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fs_life filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fs_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL fs_life filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native FS Lifecycle] sc_rename + sc_unlink verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

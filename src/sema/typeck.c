@@ -1378,6 +1378,17 @@ bool sc_typecheck(ScArena *arena,
         ffnv->func.params[0] = cu8_ptr;
         ffnv->func.params[1] = out_ctx->ty_usize;
         sc_push_sym(&tc, sc_intern(intern, "sc_fnv1a64"), ffnv, true);
+
+        sc_push_sym(&tc, sc_intern(intern, "sc_unlink"), fopen_fn, true);
+
+        ScType *fren = sc_arena_alloc(arena, ScType);
+        fren->kind = SC_TY_FUNC;
+        fren->func.ret = out_ctx->ty_i32;
+        fren->func.param_count = 2;
+        fren->func.params = sc_arena_alloc_array(arena, ScType *, 2);
+        fren->func.params[0] = cstr_ptr;
+        fren->func.params[1] = cstr_ptr;
+        sc_push_sym(&tc, sc_intern(intern, "sc_rename"), fren, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];

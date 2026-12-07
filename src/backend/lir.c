@@ -1790,6 +1790,14 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_CLOSE, .dst = r, .a = args[0] });
             return r;
         }
+        if (e->call.arg_count == 1 && strcmp(cs, "sc_unlink") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_UNLINKAT, .dst = r, .a = args[0] });
+            return r;
+        }
+        if (e->call.arg_count == 2 && strcmp(cs, "sc_rename") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_RENAMEAT2, .dst = r, .a = args[0], .b = args[1] });
+            return r;
+        }
         if (e->call.arg_count == 1 && strcmp(cs, "sc_clz64") == 0) {
             lir_emit(lc, (ScLirInst){ .op = LIR_CLZ64, .dst = r, .a = args[0] });
             return r;

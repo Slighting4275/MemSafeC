@@ -232,6 +232,14 @@ static inline uint64_t sc_fnv1a64(const uint8_t *data, size_t len) {
     return h;
 }
 
+static inline int32_t sc_unlink(const char *path) {
+    return remove(path) == 0 ? 0 : -1;
+}
+
+static inline int32_t sc_rename(const char *old_path, const char *new_path) {
+    return rename(old_path, new_path) == 0 ? 0 : -1;
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */
