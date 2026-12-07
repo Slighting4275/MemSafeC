@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M6d complete. Current release v6.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M7d complete. Current release v7.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -321,31 +321,47 @@ Seven `make bench` runs measured 51.2M slice operations each. Ratios are medians
 | `--verify-filc` | 41.02 ms | 0.8011 | 8.55x |
 | Native x86-64 | 22.94 ms | 0.4480 | 4.60x |
 
-### 4.5 M7 — Real-World Dogfooding
+### 4.5 M7 — Real-World Dogfooding (COMPLETE in v7.0.0)
 
-Use a standalone Safe C23 tool to exercise the compiler across backends and targets. Keep the freeze on new `sc_*` built-ins and intrinsics active throughout M7. Consider an exception only if M7b documents a blocker, including a minimal reproducer and why the existing language and APIs cannot meet the requirement.
+The standalone `sc_inspect` tool exercised Safe C23 across backends and targets. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M7.
 
 #### M7a — Backend A `-Werror` Hygiene
 
-- Fix the GCC narrowing-conversion warning in C23 emitted by Backend A while preserving the intended conversion semantics. Compile the Backend A programs exercised by the full test suite with `-Wall -Wextra -Werror` and require warning-free builds.
-- Fix warnings in the emitted C23 itself. `-Wno-*` flags and warning-suppression pragmas are prohibited.
+- Backend A emits warning-free C23 across the test suite under `-Wall -Wextra -Werror`, without `-Wno-*` flags or diagnostic pragmas. The emitter preserves C23's arithmetic conversions and the conversion back to the destination type on compound assignment.
+- Regression probes cover mixed-width division and single evaluation of a compound-assignment target.
 
 #### M7b — Multi-TU Safe C23 Dogfooding CLI (`tools/sc_inspect/`)
 
-- Build a standalone, multi-file binary inspector and FNV-1a file verifier entirely in Safe C23, without C helper workarounds. Parse ELF64, PE32+, and Mach-O 64 headers using slices, arenas, bitfields, and tagged unions. Use Safe C23 file I/O and CLI arguments for input paths and expected checksums.
+- `tools/sc_inspect/` is a standalone binary inspector and FNV-1a file verifier written entirely in Safe C23. `main.sc` handles CLI arguments, streamed file reads, and arena-backed state. `elf64.sc`, `pe32plus.sc`, and `macho64.sc` validate headers using slices and bitfields. `report.sc` formats the tagged-union report and computes the checksum.
 - In Linux and Win64 CRT entry points, safe `argv[i]` has bound `argc` and produces a read-only, NUL-terminated string. VRP can prove the bound or the generated code checks it at runtime. This proof requires the original `argc` and `argv` bindings, and Safe C23 code cannot call a `main` that relies on this CRT guarantee directly.
-- Run the same input files and arguments through Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64, native Linux AArch64 under QEMU, native Win64 under Wine, and `--verify-filc`. Require byte-identical stdout and stderr and matching exit status, including checksum mismatches and truncated headers.
+- Native Win64 file I/O uses `kernel32.dll` imports for `CreateFileA`, `ReadFile`, `WriteFile`, and `CloseHandle`. The native runtime stores full-width handles behind the existing integer descriptor interface.
+- All 135 runs matched stdout, stderr, and exit status across Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64, native Linux AArch64 under QEMU, native Win64 under Wine, and `--verify-filc`. The 27 cases include checksum mismatches and truncated headers.
 
 #### M7c — Ergonomics & Defect Closure
 
-- Log every compiler, borrow-checker, diagnostic, or native-backend issue encountered while writing `tools/sc_inspect/`. Fix each issue and add a minimized regression for each root cause to `make test`.
-- The CRT also accepts `char *argv[]` as an entry parameter. Checked argument strings retain NUL provenance through read-only character-pointer copies when none of the source bindings is reassigned or address-taken. Checked byte indexing on these copies uses the same string bound as direct `argv` access.
+- Array-form `char *argv[]` uses the same CRT bounds as `char **argv`. Stable local copies retain NUL provenance for path built-ins and support checked byte indexing. The checker rejects provenance through a reassigned or address-taken source binding.
+- Backend A distinguishes read errors from EOF. Native Win64 reserves a descriptor slot before opening or truncating a file, then releases the slot if the open fails.
+- `make test` includes positive and negative regressions for all four defects. The [friction log](../tools/sc_inspect/FRICTION.md) records the reproducers and fixes.
 
 #### M7d — M7 Gate
 
-- Integrate `tools/sc_inspect/` into `make test` and use it to inspect the native ELF64, PE32+, and Mach-O 64 files built by `safec23` itself. Require the full `make test` suite to pass.
-- Run repeated `make bench` measurements on the same host. Require median paired ratios of at most **1.00x** for Backend A and **5.00x** for native x86-64 relative to Plain C `-O3`.
-- Run the extended randomized suite under Fil-C with at least 10,020 inputs per target across `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`. Require zero compiler or harness traps, crashes, or Fil-C panics.
+- `make test` passed all M0–M7d checks. It now runs `sc_inspect` on freshly built Linux x86-64 and AArch64 ELF64, Win64 PE32+, and x86-64 and arm64 Mach-O binaries as part of the 135/135 cross-backend parity runs.
+- The extended Fil-C randomized suite used seed `0` and ran 10,020 mutations plus 20 corpus seeds per target. The compiler and harness completed with zero traps, crashes, or Fil-C panics. Replay resolved 99 external `main` cases and eight allocator cases per target.
+
+| Target | Checked | Machine-encoded | Calls resolved initially | Dependency replay resolved | Calls resolved after replay |
+|---|---:|---:|---:|---:|---:|
+| `x86_64-linux-gnu` | 304 | 304 | 197 | 107/107 | 304/304 |
+| `aarch64-linux-gnu` | 304 | 304 | 197 | 107/107 | 304/304 |
+| `x86_64-windows-msvc` | 304 | 304 | 197 | 107/107 | 304/304 |
+
+Seven sequential `make bench` runs on the same host measured 51.2M slice operations per run. Median paired ratios met the **1.00x** Backend A and **5.00x** native x86-64 gates against Plain C `-O3`.
+
+| Configuration | Median wall time | Median ns/op | Median paired ratio |
+|---|---:|---:|---:|
+| Plain C `-O3` | 5.00 ms | 0.0977 | 1.00x |
+| Backend A `-O3` with VRP | 4.78 ms | 0.0933 | 0.95x |
+| `--verify-filc` | 44.21 ms | 0.8635 | 8.69x |
+| Native x86-64 | 22.97 ms | 0.4487 | 4.60x |
 
 ---
 

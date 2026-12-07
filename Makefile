@@ -200,6 +200,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	sh tests/native_coverage/run_tests.sh "./$(BIN_RELEASE)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 	@echo "==> Running M7 CRT argument and file-I/O regressions"
 	sh tests/cli_io/run_tests.sh "./$(BIN_RELEASE)"
+	@echo "==> Running M7d sc_inspect native image and cross-backend parity gate"
+	python3 tests/sc_inspect_parity.py
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

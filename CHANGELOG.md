@@ -2,6 +2,28 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [7.0.0] - 2026-12-07 — M7 Real-World Dogfooding Complete
+
+- **M7a — Backend A warnings.** Emitted C23 builds cleanly under `-Wall -Wextra -Werror` without `-Wno-*` flags or diagnostic pragmas. Regression probes cover mixed-width division and single evaluation of a compound-assignment target.
+- **M7b — `sc_inspect`.** The standalone Safe C23 inspector and FNV-1a verifier spans `main.sc`, `elf64.sc`, `pe32plus.sc`, `macho64.sc`, and `report.sc` in `tools/sc_inspect/`. It uses checked CRT `argv` bounds and NUL provenance. Native Win64 file I/O uses `kernel32.dll` imports for `CreateFileA`, `ReadFile`, `WriteFile`, and `CloseHandle`. All 135 runs matched stdout, stderr, and exit status across Backend A (`-O3 -Wall -Wextra -Werror`), native x86-64, AArch64 under QEMU, Win64 under Wine, and `--verify-filc`.
+- **M7c — Defect closure.** Positive and negative regressions cover all four fixes. Array-form `char *argv[]` uses CRT bounds. Stable local path copies retain NUL provenance. Backend A distinguishes read errors from EOF, and Win64 reserves a descriptor slot before opening or truncating files. Named CRT string copies support checked byte indexing.
+- **M7d — Verification.** `make test` passed M0–M7d, including live inspection of freshly built Linux x86-64 and AArch64 ELF64, Win64 PE32+, and x86-64 and arm64 Mach-O binaries in the 135/135 cross-backend parity runs.
+
+The extended Fil-C randomized suite used seed `0` and ran 10,020 mutations plus 20 corpus seeds per target with zero compiler or harness traps, crashes, or Fil-C panics. On each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, all 304 checked cases reached machine encoding and call resolution. Of those, 197 resolved initially and all 107 replayed successfully, covering 99 external `main` cases and eight allocator cases.
+
+The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M7. [M7 specification and verification record](docs/SPEC.md#45-m7--real-world-dogfooding-complete-in-v700)
+
+### Benchmarks
+
+Seven sequential `make bench` runs on the same host measured 51.2M slice operations each. Ratios are medians of the per-run comparisons against Plain C `-O3`.
+
+| Configuration | Median wall time | Median ns/op | Median paired ratio |
+|---|---:|---:|---:|
+| Plain C `-O3` | 5.00 ms | 0.0977 | 1.00x |
+| Backend A `-O3` with VRP | 4.78 ms | 0.0933 | 0.95x |
+| `--verify-filc` | 44.21 ms | 0.8635 | 8.69x |
+| Native x86-64 | 22.97 ms | 0.4487 | 4.60x |
+
 ## [6.0.0] - 2026-12-07 — M6 Range Analysis, Native Optimization & Coverage Complete
 
 - **M6a — Range analysis.** Full control-flow graph (CFG) value range propagation tracks numeric intervals and symbolic relations. Reassignments and writes through aliases invalidate affected facts. Safe code accepts dynamic `(ptr, len)` arguments when it can prove the accesses fit the live objects' remaining byte extents.
