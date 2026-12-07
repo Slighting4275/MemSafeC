@@ -231,6 +231,7 @@ static void sc_parse_lifetime_params(ScParser *p, ScSymId **out_list, size_t *ou
 static ScAstType *sc_parse_base_type(ScParser *p) {
     ScSpan start = sc_peek(p).span;
     bool is_const = false;
+    bool is_volatile = false;
     bool saw_unsigned = false;
     bool saw_signed = false;
     bool saw_short = false;
@@ -251,6 +252,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->kind = SC_AST_TY_AUTO;
             at->span = t.span;
             at->is_const = is_const;
+            at->is_volatile = is_volatile;
             return at;
         } else if (t.kind == SC_TOK_KW_TYPEOF || t.kind == SC_TOK_KW_TYPEOF_UNQUAL) {
             bool unqual = (t.kind == SC_TOK_KW_TYPEOF_UNQUAL);
@@ -260,6 +262,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->kind = SC_AST_TY_TYPEOF;
             at->span = t.span;
             at->is_const = is_const && !unqual;
+            at->is_volatile = is_volatile;
             at->typeof_t.unqual = unqual;
             if (sc_starts_type(p)) {
                 at->typeof_t.type = sc_parse_type_with_declarator(p, nullptr);
@@ -281,13 +284,17 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->kind = SC_AST_TY_BITINT;
             at->span = sc_span_merge(start, t.span);
             at->is_const = is_const;
+            at->is_volatile = is_volatile;
             at->bitint.bits = bits;
             at->bitint.is_unsigned = saw_unsigned;
             return at;
         } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
             is_const = true;
             sc_advance(p);
-        } else if (t.kind == SC_TOK_KW_VOLATILE || t.kind == SC_TOK_KW_RESTRICT) {
+        } else if (t.kind == SC_TOK_KW_VOLATILE) {
+            is_volatile = true;
+            sc_advance(p);
+        } else if (t.kind == SC_TOK_KW_RESTRICT) {
             sc_advance(p);
         } else if (t.kind == SC_TOK_KW_UNSIGNED) {
             saw_unsigned = true;
@@ -364,12 +371,15 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
         }
     }
 
-    if (sc_match(p, SC_TOK_KW_CONST)) {
-        is_const = true;
+    while (true) {
+        if (sc_match(p, SC_TOK_KW_CONST)) is_const = true;
+        else if (sc_match(p, SC_TOK_KW_VOLATILE)) is_volatile = true;
+        else break;
     }
 
     if (named != nullptr) {
         named->is_const = is_const;
+        named->is_volatile = is_volatile;
         return named;
     }
 
@@ -377,6 +387,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
     ty->kind = SC_AST_TY_PRIM;
     ty->span = start;
     ty->is_const = is_const;
+    ty->is_volatile = is_volatile;
 
     if (saw_void)        ty->prim = SC_PRIM_VOID;
     else if (saw_bool)   ty->prim = SC_PRIM_BOOL;

@@ -95,6 +95,11 @@ typedef enum ScLirOp : uint8_t {
     LIR_F64_TO_F32, /* dst = IEEE-754 single bits (zero-extended) of (float)(double)a */
     LIR_F32_TO_F64, /* dst = double bits of (double)(single bits in low 32 of a) */
     LIR_TRAP,       /* runtime safety trap (ud2 / brk #0) */
+    LIR_VSPLAT,     /* dst = a replicated across the lanes */
+    LIR_VLOAD,      /* dst = consecutive elements at a, extended to lane width (element alignment) */
+    LIR_VSTORE,     /* store consecutive lanes of b at a (element alignment) */
+    LIR_VBINARY,    /* dst = lane-wise integer operation (scalar opcode in imm) */
+    LIR_VSUM,       /* scalar dst = zero-extended lane-width sum of a */
 } ScLirOp;
 
 /*
@@ -124,7 +129,9 @@ typedef struct ScLirInst {
     uint32_t a;
     uint32_t b;
     int64_t imm;
-    uint8_t size_bytes; /* 1, 2, 4, 8 for LOAD/STORE */
+    uint8_t size_bytes; /* Element width for scalar and vector LOAD/STORE */
+    uint8_t vector_lanes;
+    uint8_t lane_bytes; /* Logical lanes can span multiple SIMD registers after widening. */
     bool is_unsigned;   /* Zero-extend on LOAD for unsigned types */
     bool trap_ovf;      /* Trap on signed 64-bit overflow (--trap-overflow) */
     bool is_dead;
@@ -195,6 +202,7 @@ typedef struct ScLirFunc {
     ScLirBlock *blocks;
     uint32_t block_count;
     uint32_t block_cap;
+    bool has_vectors;
 
     ScRegAllocResult ra;
 } ScLirFunc;
@@ -220,6 +228,7 @@ typedef struct ScLirProgram {
                                 ScLirProgram *out_prog);
 
 void sc_lir_optimize(ScLirProgram *prog, const ScTargetInfo *target);
+void sc_lir_legalize_vectors(ScLirFunc *fn);
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog);
 void sc_lir_destroy(ScLirProgram *prog);
 

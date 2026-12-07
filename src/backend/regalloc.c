@@ -262,6 +262,8 @@ static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x6
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog) {
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         ScLirFunc *fn = &prog->funcs[fi];
+        /* The unoptimized native path also uses the scalar encoders. */
+        sc_lir_legalize_vectors(fn);
         uint32_t n = fn->vreg_count;
         fn->ra.vreg_to_slot = n > 0 ? sc_arena_alloc_array(arena, int32_t, n) : nullptr;
         fn->ra.alloca_slot = n > 0 ? sc_arena_alloc_array(arena, int32_t, n) : nullptr;

@@ -100,6 +100,14 @@ static ScType *sc_clone_with_const(ScArena *a, const ScType *t, bool is_const) {
     return c;
 }
 
+static ScType *sc_qualify_volatile(ScArena *a, ScType *type) {
+    if (type == nullptr || type->is_volatile) return type;
+    ScType *qualified = sc_arena_alloc(a, ScType);
+    *qualified = *type;
+    qualified->is_volatile = true;
+    return qualified;
+}
+
 static void sc_push_sym(ScTypeChecker *tc, ScSymId name, ScType *type, bool is_const) {
     if (tc->sym_count >= tc->sym_cap) {
         size_t nc = tc->sym_cap == 0 ? 64 : tc->sym_cap * 2;
@@ -314,6 +322,7 @@ static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
     ScDiagEngine *diag = tc->ctx->diag;
     if (!sc_recursion_enter(diag, at->span)) return tc->ctx->ty_error;
     ScType *result = sc_resolve_type_impl(tc, at);
+    if (at->is_volatile) result = sc_qualify_volatile(tc->ctx->arena, result);
     sc_recursion_leave(diag);
     return sc_check_resolved_type(tc, result, at->span);
 }
@@ -395,7 +404,11 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
                             ? sc_resolve_type(tc, at->typeof_t.type)
                             : sc_check_expr(tc, at->typeof_t.expr);
             if (t == nullptr) return tc->ctx->ty_error;
-            if (at->typeof_t.unqual) return sc_clone_with_const(a, t, false);
+            if (at->typeof_t.unqual) {
+                ScType *unqualified = sc_clone_with_const(a, t, false);
+                unqualified->is_volatile = false;
+                return unqualified;
+            }
             return at->is_const ? sc_clone_with_const(a, t, true) : t;
         }
         case SC_AST_TY_BITINT: {
@@ -1463,6 +1476,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 if (ty == nullptr) {
                     /* C23 `auto x = expr;` type inference */
                     ty = s->var.is_const ? sc_clone_with_const(tc->ctx->arena, ity, true) : ity;
+                    if (s->var.type->is_volatile) ty = sc_qualify_volatile(tc->ctx->arena, ty);
                 }
                 s->var.resolved_type = ty;
                 if (!tc->in_unsafe && !sc_is_assignable(ty, ity)) {

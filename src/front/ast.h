@@ -51,6 +51,7 @@ struct ScAstType {
     ScAstTypeKind kind;
     ScSpan span;
     bool is_const;
+    bool is_volatile;
     bool is_owned;
     bool is_nullable;
     bool is_noescape;

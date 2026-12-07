@@ -82,6 +82,7 @@ static inline size_t sc_init_field(const ScStructInfo *record, ScSymId name, siz
 struct ScType {
     ScTypeKind kind;
     bool is_const;
+    bool is_volatile;
     uint32_t nesting_depth;
 
     union {

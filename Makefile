@@ -60,6 +60,7 @@ CODEGEN_SRCS := \
 BACKEND_SRCS := \
 	src/backend/abi.c \
 	src/backend/lir.c \
+	src/backend/vector.c \
 	src/backend/cfg.c \
 	src/backend/loop.c \
 	src/backend/opt.c \
@@ -182,6 +183,10 @@ $(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
+$(TEST_DIR)/run_m9a_tests: tests/run_m9a_tests.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
 define native_coverage_rule
 $(NATIVE_COVERAGE_DIR)/$(1)/%.o: tests/native_coverage/%.c
 	@mkdir -p $$(dir $$@)
@@ -193,7 +198,7 @@ $(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$
 
 test bench: export SC_BACKEND_WERROR := 1
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(NATIVE_COVERAGE_OBJECTS)
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(NATIVE_COVERAGE_OBJECTS)
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -236,6 +241,10 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	sh tests/cli_io/run_tests.sh "./$(BIN_RELEASE)"
 	@echo "==> Running M7d sc_inspect native image and cross-backend parity gate"
 	python3 tests/sc_inspect_parity.py
+	@echo "==> Running M9a vector loop legality and lowering regressions"
+	./$(TEST_DIR)/run_m9a_tests
+	./$(BIN_RELEASE) build --backend=native -o $(TEST_DIR)/m9a_vector_loops tests/m9a/vector_loops.sc
+	./$(TEST_DIR)/m9a_vector_loops
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

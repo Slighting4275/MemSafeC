@@ -622,6 +622,7 @@ static void sc_select_aarch64(ScLirFunc *fn) {
 void sc_lir_optimize(ScLirProgram *prog, const ScTargetInfo *target) {
     for (size_t i = 0; i < prog->func_count; ++i) {
         ScLirFunc *fn = &prog->funcs[i];
+        sc_lir_legalize_vectors(fn);
         sc_opt_func(fn);
         sc_lir_promote_stack(fn);
         sc_opt_func(fn);
