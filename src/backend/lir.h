@@ -128,6 +128,7 @@ typedef struct ScLirInst {
     bool is_unsigned;   /* Zero-extend on LOAD for unsigned types */
     bool trap_ovf;      /* Trap on signed 64-bit overflow (--trap-overflow) */
     bool is_dead;
+    bool mutable_def;  /* A promoted store may define a new value on later loop entries. */
     bool is_f32;        /* LOAD/STORE of a 4-byte IEEE-754 float (vregs always hold double bits) */
     ScSymId callee;
     uint32_t *args;
@@ -169,11 +170,17 @@ typedef struct ScLirBlock {
 
 typedef struct ScRegAllocResult {
     int32_t *vreg_to_slot;    /* Stack offset (negative from FP) for every vreg */
-    int8_t *vreg_to_reg;      /* Physical callee-saved reg index (0..7) or -1 if spilled */
+    int8_t *vreg_to_reg;      /* Physical register index, or -1 if spilled */
     int32_t *alloca_slot;     /* Stack offset for LIR_ALLOCA vregs */
+    struct ScRematConstant *remat; /* x86-64 small constants recreated at each use */
     uint32_t frame_size;      /* 16-byte aligned frame size in bytes */
     uint16_t used_callee_regs;/* Bitmask of used callee-saved regs (x86-64: 0..4, AArch64: 0..7) */
 } ScRegAllocResult;
+
+typedef struct ScRematConstant {
+    int32_t value;
+    bool active;
+} ScRematConstant;
 
 typedef struct ScLirFunc {
     ScSymId name;

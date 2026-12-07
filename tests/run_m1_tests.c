@@ -397,10 +397,10 @@ static void test_vrp_address_taken(void) {
     puts("PASS [VRP mutable borrow] both loops retain bounds checks");
 }
 
-static void expect_vrp_command(const char *const argv[], int exit_code, int signal, const char *name) {
+static void expect_command_result(const char *const argv[], int exit_code, int signal, const char *name) {
     ScProcResult r = run_cmd(argv);
     if (r.exit_code != exit_code || r.term_sig != signal) {
-        fprintf(stderr, "FAIL [M6a %s]: exit %d, signal %d\n%s\n", name, r.exit_code, r.term_sig, r.stderr_buf);
+        fprintf(stderr, "FAIL [%s]: exit %d, signal %d\n%s\n", name, r.exit_code, r.term_sig, r.stderr_buf);
         exit(1);
     }
     sc_proc_free(&r);
@@ -413,8 +413,8 @@ static void test_vrp_cfg(void) {
     const char *checked_c = "build/m1_tests/cfg_checked.c";
     const char *emit_pos[] = { SC_BIN, "emit-c", "-o", positive_c, positive, nullptr };
     const char *emit_checked[] = { SC_BIN, "emit-c", "-o", checked_c, checked, nullptr };
-    expect_vrp_command(emit_pos, 0, 0, "emit proven indices");
-    expect_vrp_command(emit_checked, 0, 0, "emit retained checks");
+    expect_command_result(emit_pos, 0, 0, "emit proven indices");
+    expect_command_result(emit_checked, 0, 0, "emit retained checks");
 
     char *text = read_file_text(positive_c);
     char *main_fn = text != nullptr ? strstr(text, " main(") : nullptr;
@@ -453,17 +453,17 @@ static void test_vrp_cfg(void) {
                                 "-o", gcc, positive_c, nullptr };
     const char *build_trap[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Iinclude", "-Istdlib",
                                  "-o", trap, checked_c, nullptr };
-    expect_vrp_command(build_native, 0, 0, "native build");
-    expect_vrp_command(build_oracle, 0, 0, "Fil-C build");
-    expect_vrp_command(build_gcc, 0, 0, "GCC build");
-    expect_vrp_command(build_trap, 0, 0, "GCC build with retained checks");
+    expect_command_result(build_native, 0, 0, "native build");
+    expect_command_result(build_oracle, 0, 0, "Fil-C build");
+    expect_command_result(build_gcc, 0, 0, "GCC build");
+    expect_command_result(build_trap, 0, 0, "GCC build with retained checks");
     const char *const bins[] = { native, oracle, gcc };
     for (size_t i = 0; i < sizeof bins / sizeof bins[0]; ++i) {
         const char *run[] = { bins[i], nullptr };
-        expect_vrp_command(run, 0, 0, bins[i]);
+        expect_command_result(run, 0, 0, bins[i]);
     }
     const char *run_trap[] = { trap, nullptr };
-    expect_vrp_command(run_trap, -SIGILL, SIGILL, "bounds trap after an aliasing write");
+    expect_command_result(run_trap, -SIGILL, SIGILL, "bounds trap after an aliasing write");
 
     const char *invalid[] = { SC_BIN, "check", "tests/vrp/invalid_extent.sc", nullptr };
     ScProcResult r = run_cmd(invalid);
@@ -480,6 +480,39 @@ static void test_vrp_cfg(void) {
     }
     sc_proc_free(&r);
     puts("PASS [M6a CFG VRP] joins, loops, aliases, conversions and dynamic C buffer extents");
+}
+
+static void test_native_loops(void) {
+    const char *src = "tests/native_loops.sc";
+    const char *x64 = "build/m1_tests/native_loops_x64";
+    const char *a64 = "build/m1_tests/native_loops_a64";
+    const char *filc = "build/m1_tests/native_loops_filc";
+    const char *build_x64[] = { SC_BIN, "build", "--backend=native", "-o", x64, src, nullptr };
+    const char *build_a64[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                                "--static-syscall", "-o", a64, src, nullptr };
+    const char *build_filc[] = { SC_BIN, "verify-filc", "-o", filc, src, nullptr };
+    const char *run_x64[] = { x64, nullptr };
+    const char *run_a64[] = { "qemu-aarch64", a64, nullptr };
+    const char *run_filc[] = { filc, nullptr };
+    expect_command_result(build_x64, 0, 0, "x86-64 loop build");
+    expect_command_result(build_a64, 0, 0, "AArch64 loop build");
+    expect_command_result(build_filc, 0, 0, "Fil-C loop build");
+    expect_command_result(run_x64, 0, 0, "x86-64 loops");
+    expect_command_result(run_a64, 0, 0, "AArch64 loops");
+    expect_command_result(run_filc, 0, 0, "Fil-C loops");
+
+    const char *bounds[] = { x64, "bounds", nullptr };
+    const char *divide[] = { x64, "divide", "by-zero", nullptr };
+    const char *const *const traps[] = { bounds, divide };
+    for (size_t i = 0; i < sizeof traps / sizeof traps[0]; ++i) {
+        ScProcResult r = run_cmd(traps[i]);
+        if (r.term_sig != SIGILL || strcmp(r.stdout_buf, "loop entered\n") != 0) {
+            fprintf(stderr, "FAIL [native loop trap order]: signal %d, output %s\n", r.term_sig, r.stdout_buf);
+            exit(1);
+        }
+        sc_proc_free(&r);
+    }
+    puts("PASS [M6b native loops] zero trips, aliasing writes, bounds and division trap order");
 }
 
 static void test_target_abi_bit_cast(void) {
@@ -646,6 +679,7 @@ int main(void) {
     test_vrp_reassignment_traps();
     test_vrp_address_taken();
     test_vrp_cfg();
+    test_native_loops();
     test_target_abi_bit_cast();
     test_bindgen();
     test_recursion_limits();

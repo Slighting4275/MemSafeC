@@ -53,6 +53,8 @@ CODEGEN_SRCS := \
 BACKEND_SRCS := \
 	src/backend/abi.c \
 	src/backend/lir.c \
+	src/backend/cfg.c \
+	src/backend/loop.c \
 	src/backend/opt.c \
 	src/backend/regalloc.c \
 	src/backend/enc_x86_64.c \

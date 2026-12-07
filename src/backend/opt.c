@@ -1,4 +1,4 @@
-#include "backend/lir.h"
+#include "backend/cfg.h"
 
 #include <stdlib.h>
 
@@ -34,7 +34,7 @@ static void sc_opt_func(ScLirFunc *fn) {
         for (size_t i = 0; i < bb->inst_count; ++i) {
             const ScLirInst *ins = &bb->insts[i];
             if (!ins->is_dead && ins->dst < n) {
-                defs[ins->dst]++;
+                defs[ins->dst] += ins->mutable_def ? 2u : 1u;
             }
             if (!ins->is_dead &&
                 (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
@@ -321,7 +321,9 @@ static void sc_opt_func(ScLirFunc *fn) {
         for (size_t i = 0; i < bb->inst_count; ++i) {
             ScLirInst *ins = &bb->insts[i];
             if (ins->is_dead) continue;
-            bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_CALL ||
+            bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_LOAD ||
+                                    ins->op == LIR_SDIV || ins->op == LIR_SREM ||
+                                    ins->op == LIR_UDIV || ins->op == LIR_UREM || ins->op == LIR_CALL ||
                                     ins->op == LIR_CALL_INDIRECT ||
                                     ins->op == LIR_SYSCALL_WRITE ||
                                     ins->op == LIR_SYSCALL_READ ||
@@ -356,6 +358,12 @@ static void sc_opt_func(ScLirFunc *fn) {
 
 void sc_lir_optimize(ScLirProgram *prog) {
     for (size_t i = 0; i < prog->func_count; ++i) {
-        sc_opt_func(&prog->funcs[i]);
+        ScLirFunc *fn = &prog->funcs[i];
+        sc_opt_func(fn);
+        sc_lir_promote_stack(fn);
+        sc_opt_func(fn);
+        sc_lir_hoist_loops(fn);
+        sc_opt_func(fn);
+        sc_lir_rotate_loops(fn);
     }
 }

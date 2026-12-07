@@ -1,4 +1,5 @@
 #include "backend/lir.h"
+#include "backend/cfg.h"
 #include "backend/abi.h"
 #include "sema/layout.h"
 
@@ -236,16 +237,7 @@ static void lir_populate_static_init(const ScTargetInfo *target, uint8_t *dst, S
 }
 
 static uint32_t lir_add_bb(ScLirFunc *fn) {
-    if (fn->block_count >= fn->block_cap) {
-        uint32_t nc = fn->block_cap == 0 ? 16 : fn->block_cap * 2;
-        ScLirBlock *nb = realloc(fn->blocks, nc * sizeof(ScLirBlock));
-        if (nb == nullptr) abort();
-        fn->blocks = nb;
-        fn->block_cap = nc;
-    }
-    uint32_t id = fn->block_count++;
-    fn->blocks[id] = (ScLirBlock){ .id = id };
-    return id;
+    return sc_lir_add_block(fn);
 }
 
 static uint32_t lir_new_vreg(ScLirFunc *fn) {
@@ -262,17 +254,51 @@ static uint32_t lir_get_label_bb(ScLirLower *lc, ScSymId name) {
     return label->block;
 }
 
+/* Zero-initialized instruction literals leave irrelevant operand fields
+ * unset. Normalize them here so analyses only see real vreg uses and defs. */
 static void lir_emit(ScLirLower *lc, ScLirInst ins) {
     ScLirBlock *bb = &lc->fn->blocks[lc->cur_bb];
     if (bb->term.kind != LIR_TERM_NONE) return;
-    if (bb->inst_count >= bb->inst_cap) {
-        size_t nc = bb->inst_cap == 0 ? 16 : bb->inst_cap * 2;
-        ScLirInst *ni = realloc(bb->insts, nc * sizeof(ScLirInst));
-        if (ni == nullptr) abort();
-        bb->insts = ni;
-        bb->inst_cap = nc;
+    switch (ins.op) {
+        case LIR_NOP: case LIR_TRAP: case LIR_STORE:
+            ins.dst = SC_VREG_NONE;
+            break;
+        default:
+            break;
     }
-    bb->insts[bb->inst_count++] = ins;
+    switch (ins.op) {
+        case LIR_NOP: case LIR_CONST: case LIR_ARG: case LIR_ALLOCA: case LIR_CALL:
+        case LIR_FUNC_ADDR: case LIR_STR_ADDR: case LIR_DATA_ADDR:
+        case LIR_SYSCALL_CLOCK_NS: case LIR_SYSCALL_GETPID: case LIR_TRAP:
+            ins.a = SC_VREG_NONE;
+            break;
+        default:
+            break;
+    }
+    switch (ins.op) {
+        case LIR_ADD: case LIR_SUB: case LIR_MUL: case LIR_SDIV: case LIR_SREM:
+        case LIR_UDIV: case LIR_UREM: case LIR_SHL: case LIR_SAR: case LIR_SHR:
+        case LIR_AND: case LIR_OR: case LIR_XOR:
+        case LIR_CMP_EQ: case LIR_CMP_NE: case LIR_CMP_LT: case LIR_CMP_LE:
+        case LIR_CMP_GT: case LIR_CMP_GE: case LIR_UCMP_LT: case LIR_UCMP_LE:
+        case LIR_UCMP_GT: case LIR_UCMP_GE: case LIR_FADD: case LIR_FSUB:
+        case LIR_FMUL: case LIR_FDIV: case LIR_FCMP_EQ: case LIR_FCMP_NE:
+        case LIR_FCMP_LT: case LIR_FCMP_LE: case LIR_FCMP_GT: case LIR_FCMP_GE:
+        case LIR_STORE: case LIR_SYSCALL_WRITE: case LIR_SYSCALL_READ:
+        case LIR_SYSCALL_MUNMAP: case LIR_SYSCALL_READ_FD: case LIR_SYSCALL_WRITE_FD:
+        case LIR_SYSCALL_GETRANDOM: case LIR_SYSCALL_RENAMEAT2:
+        case LIR_CKD_ADD: case LIR_CKD_SUB: case LIR_CKD_MUL:
+        case LIR_ROTL64: case LIR_ROTR64: case LIR_MIN_I64: case LIR_MAX_I64:
+            break;
+        default:
+            ins.b = SC_VREG_NONE;
+            break;
+    }
+    if (ins.op != LIR_CALL && ins.op != LIR_CALL_INDIRECT &&
+        ins.op != LIR_CKD_ADD && ins.op != LIR_CKD_SUB && ins.op != LIR_CKD_MUL) {
+        ins.dst2 = SC_VREG_NONE;
+    }
+    sc_lir_append(bb, ins);
 }
 
 static void lir_jmp(ScLirLower *lc, uint32_t target) {
@@ -987,6 +1013,20 @@ static uint32_t lir_scale_index(ScLirLower *lc, uint32_t idx, uint64_t elem_sz) 
     return off_v;
 }
 
+/* M6a provides the bounds_elided fact on the typed index. Both array
+ * and slice lowering call this only when the proof is absent. */
+static void lir_emit_index_check(ScLirLower *lc, uint32_t idx, uint32_t len) {
+    uint32_t ok = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_LT, .dst = ok, .a = idx, .b = len });
+    uint32_t success = lir_add_bb(lc->fn);
+    uint32_t trap = lir_add_bb(lc->fn);
+    lir_jnz(lc, ok, success, trap);
+    lc->cur_bb = trap;
+    lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+    lir_jmp(lc, success);
+    lc->cur_bb = success;
+}
+
 static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e);
 
 static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
@@ -1074,15 +1114,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
                 lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = len_addr, .a = sl_addr, .b = eight });
                 uint32_t len_v = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = len_v, .a = len_addr, .size_bytes = 8, .is_unsigned = true });
-                uint32_t ok_v = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_LT, .dst = ok_v, .a = idx, .b = len_v });
-                uint32_t ok_bb = lir_add_bb(lc->fn);
-                uint32_t trap_bb = lir_add_bb(lc->fn);
-                lir_jnz(lc, ok_v, ok_bb, trap_bb);
-                lc->cur_bb = trap_bb;
-                lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
-                lir_jmp(lc, ok_bb);
-                lc->cur_bb = ok_bb;
+                lir_emit_index_check(lc, idx, len_v);
             }
             uint64_t elem_sz = sc_layout_of(lc->target, e->index.base->ty->slice.elem).size;
             uint32_t off_v = lir_scale_index(lc, idx, elem_sz);
@@ -1096,15 +1128,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
                 /* Emit runtime unsigned bounds trap: if ((uint64_t)idx >= len) trap */
                 uint32_t len_v = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = len_v, .imm = (int64_t)e->index.base->ty->array.len });
-                uint32_t ok_v = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_LT, .dst = ok_v, .a = idx, .b = len_v });
-                uint32_t ok_bb = lir_add_bb(lc->fn);
-                uint32_t trap_bb = lir_add_bb(lc->fn);
-                lir_jnz(lc, ok_v, ok_bb, trap_bb);
-                lc->cur_bb = trap_bb;
-                lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
-                lir_jmp(lc, ok_bb);
-                lc->cur_bb = ok_bb;
+                lir_emit_index_check(lc, idx, len_v);
             }
             uint64_t elem_sz = sc_layout_of(lc->target, e->index.base->ty->array.elem).size;
             uint32_t off_v = lir_scale_index(lc, idx, elem_sz);

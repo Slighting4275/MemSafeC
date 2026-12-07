@@ -1,164 +1,249 @@
-#include "backend/lir.h"
+#include "backend/cfg.h"
 
 #include <stdlib.h>
-
-/*
- * M4a Loop-Aware Linear-Scan Register & Stack Frame Allocator
- *
- * Computes live intervals [start, end] for every virtual register, extends
- * intervals across all backward loop edges, sorts intervals by start point,
- * and allocates callee-saved physical registers via linear scan:
- *   - x86-64:  5 regs (rbx, r12..r15)
- *   - AArch64: 8 regs (x19..x26)
- * Spilling remaining vregs to 16-byte-aligned negative FP slots.
- */
-
-static constexpr int SC_MAX_CALLEE_REGS = 8;
 
 static uint32_t ra_align_up(uint32_t v, uint32_t a) {
     uint32_t rem = v % a;
     return rem == 0 ? v : v + (a - rem);
 }
 
-typedef struct RaInterval {
-    uint32_t vreg;
-    uint32_t start;
-    uint32_t end;
-} RaInterval;
+typedef struct ScLiveBlock {
+    ScBitSet use, def, in, out;
+} ScLiveBlock;
 
-static int cmp_interval(const void *a, const void *b) {
-    const RaInterval *ia = a;
-    const RaInterval *ib = b;
-    if (ia->start != ib->start) return ia->start < ib->start ? -1 : 1;
-    return ia->end < ib->end ? -1 : (ia->end > ib->end ? 1 : 0);
+typedef struct ScRegNode {
+    uint32_t *neighbors;
+    size_t count, cap;
+    uint32_t prefer;
+    uint64_t weight;
+    bool no_caller;
+    uint32_t defs;
+    const ScLirInst *definition;
+} ScRegNode;
+
+typedef struct ScRegOrder {
+    uint32_t vreg;
+    uint64_t weight;
+    size_t degree;
+} ScRegOrder;
+
+static void ra_block_use(ScLiveBlock *b, uint32_t v) {
+    if (v != SC_VREG_NONE && !sc_bitset_test(&b->def, v)) sc_bitset_set(&b->use, v);
 }
 
-static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int num_regs) {
+static void ra_compute_liveness(ScArena *arena, const ScLirFunc *fn, const ScLirCfg *cfg,
+                                ScLiveBlock *blocks) {
     uint32_t n = fn->vreg_count;
-    fn->ra.vreg_to_reg = n > 0 ? sc_arena_alloc_array(arena, int8_t, n) : nullptr;
-    for (uint32_t v = 0; v < n; ++v) {
-        fn->ra.vreg_to_reg[v] = -1;
+    ScBitSet scratch = sc_bitset_new(arena, n);
+    for (uint32_t k = 0; k < cfg->reachable; ++k) {
+        uint32_t b = cfg->rpo[k];
+        ScLiveBlock *state = &blocks[b];
+        const ScLirBlock *block = &fn->blocks[b];
+        *state = (ScLiveBlock){ .use = sc_bitset_new(arena, n), .def = sc_bitset_new(arena, n),
+                                .in = sc_bitset_new(arena, n), .out = sc_bitset_new(arena, n) };
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            const ScLirInst *ins = &block->insts[i];
+            if (ins->is_dead) continue;
+            ra_block_use(state, ins->a);
+            ra_block_use(state, ins->b);
+            for (size_t j = 0; j < ins->arg_count; ++j) ra_block_use(state, ins->args[j]);
+            if (ins->dst != SC_VREG_NONE) sc_bitset_set(&state->def, ins->dst);
+            if (ins->dst2 != SC_VREG_NONE) sc_bitset_set(&state->def, ins->dst2);
+        }
+        if (block->term.kind == LIR_TERM_JNZ) ra_block_use(state, block->term.cond);
+        if (block->term.kind == LIR_TERM_RET) {
+            ra_block_use(state, block->term.ret_val);
+            ra_block_use(state, block->term.ret_val2);
+        }
     }
+
+    bool changed;
+    do {
+        changed = false;
+        for (uint32_t k = cfg->reachable; k > 0; --k) {
+            uint32_t b = cfg->rpo[k - 1], edges[2];
+            ScLiveBlock *state = &blocks[b];
+            size_t count = sc_lir_successors(&fn->blocks[b].term, edges);
+            for (size_t j = 0; j < count; ++j) (void)sc_bitset_union_with(&state->out, &blocks[edges[j]].in);
+            sc_bitset_clear_all(&scratch);
+            (void)sc_bitset_union_with(&scratch, &state->out);
+            (void)sc_bitset_diff_with(&scratch, &state->def);
+            (void)sc_bitset_union_with(&scratch, &state->use);
+            changed |= sc_bitset_union_with(&state->in, &scratch);
+        }
+    } while (changed);
+}
+
+static void ra_list_append(ScRegNode *node, uint32_t v) {
+    if (node->count == node->cap) {
+        size_t cap = node->cap == 0 ? 8 : node->cap * 2;
+        uint32_t *p = realloc(node->neighbors, cap * sizeof(*p));
+        if (p == nullptr) abort();
+        node->neighbors = p;
+        node->cap = cap;
+    }
+    node->neighbors[node->count++] = v;
+}
+
+static void ra_interfere(ScRegNode *nodes, uint32_t a, uint32_t b) {
+    if (a == b) return;
+    const ScRegNode *small = nodes[a].count < nodes[b].count ? &nodes[a] : &nodes[b];
+    uint32_t other = small == &nodes[a] ? b : a;
+    for (size_t j = 0; j < small->count; ++j) {
+        if (small->neighbors[j] == other) return;
+    }
+    ra_list_append(&nodes[a], b);
+    ra_list_append(&nodes[b], a);
+}
+
+static void ra_def(ScRegNode *nodes, ScBitSet *live, uint32_t v, uint32_t copy, uint64_t weight) {
+    if (v == SC_VREG_NONE) return;
+    nodes[v].weight += weight;
+    for (uint32_t w = 0; w < live->num_words; ++w) {
+        uint64_t bits = live->words[w];
+        while (bits != 0) {
+            uint32_t other = w * 64u + (uint32_t)__builtin_ctzll(bits);
+            if (other != copy) ra_interfere(nodes, v, other);
+            bits &= bits - 1;
+        }
+    }
+    sc_bitset_clear(live, v);
+}
+
+static void ra_use(ScRegNode *nodes, ScBitSet *live, uint32_t v, uint64_t weight) {
+    if (v == SC_VREG_NONE) return;
+    nodes[v].weight += weight;
+    sc_bitset_set(live, v);
+}
+
+static uint64_t *ra_loop_weights(ScArena *arena, const ScLirCfg *cfg) {
+    uint64_t *weights = sc_arena_alloc_array(arena, uint64_t, cfg->count);
+    for (uint32_t b = 0; b < cfg->count; ++b) weights[b] = 1;
+    ScBitSet loop = sc_bitset_new(arena, cfg->count);
+    uint32_t *work = sc_arena_alloc_array(arena, uint32_t, cfg->count);
+    for (uint32_t i = 0; i < cfg->reachable; ++i) {
+        if (!sc_lir_natural_loop(cfg, cfg->rpo[i], &loop, work)) continue;
+        for (uint32_t b = 0; b < cfg->count; ++b) {
+            if (weights[b] < 4096 && sc_bitset_test(&loop, b)) weights[b] *= 8;
+        }
+    }
+    return weights;
+}
+
+/* These operations use rax/rcx/rdx or vector scratch registers on x86-64.
+ * Keeping the whitelist local to the allocator prevents a future ABI call
+ * or intrinsic from silently clobbering persistent values in r8-r11. */
+static bool ra_leaf_scratch_ok(ScLirOp op) {
+    return op <= LIR_STORE || op == LIR_TRAP;
+}
+
+static int ra_compare_priority(const void *a, const void *b) {
+    const ScRegOrder *x = a, *y = b;
+    if (x->weight != y->weight) return x->weight > y->weight ? -1 : 1;
+    if (x->degree != y->degree) return x->degree > y->degree ? -1 : 1;
+    return (x->vreg > y->vreg) - (x->vreg < y->vreg);
+}
+
+static void ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, bool x64) {
+    uint32_t n = fn->vreg_count;
+    fn->ra.vreg_to_reg = sc_arena_alloc_array(arena, int8_t, n);
+    for (uint32_t v = 0; v < n; ++v) fn->ra.vreg_to_reg[v] = -1;
     if (n == 0 || fn->block_count == 0) return;
 
-    uint32_t *start = malloc(n * sizeof(uint32_t));
-    uint32_t *end = calloc(n, sizeof(uint32_t));
-    uint32_t *bb_start = calloc(fn->block_count, sizeof(uint32_t));
-    uint32_t *bb_end = calloc(fn->block_count, sizeof(uint32_t));
-    if (start == nullptr || end == nullptr || bb_start == nullptr || bb_end == nullptr) abort();
-    for (uint32_t v = 0; v < n; ++v) start[v] = UINT32_MAX;
+    ScArena scratch;
+    sc_arena_init(&scratch, 0);
+    ScLirCfg cfg = sc_lir_build_cfg(&scratch, fn);
+    ScLiveBlock *blocks = sc_arena_alloc_array(&scratch, ScLiveBlock, cfg.count);
+    ra_compute_liveness(&scratch, fn, &cfg, blocks);
+    uint64_t *weights = ra_loop_weights(&scratch, &cfg);
+    ScRegNode *nodes = sc_arena_alloc_array(&scratch, ScRegNode, n);
+    for (uint32_t v = 0; v < n; ++v) nodes[v].prefer = SC_VREG_NONE;
+    ScBitSet live = sc_bitset_new(&scratch, n);
+    bool allow_callers = x64;
 
-    uint32_t pos = 0;
-    for (uint32_t b = 0; b < fn->block_count; ++b) {
-        bb_start[b] = pos + 1;
-        const ScLirBlock *bb = &fn->blocks[b];
-        for (size_t i = 0; i < bb->inst_count; ++i) {
-            const ScLirInst *ins = &bb->insts[i];
+    for (uint32_t k = 0; k < cfg.reachable; ++k) {
+        uint32_t b = cfg.rpo[k];
+        const ScLirBlock *block = &fn->blocks[b];
+        uint64_t weight = weights[b];
+        sc_bitset_clear_all(&live);
+        (void)sc_bitset_union_with(&live, &blocks[b].out);
+        if (block->term.kind == LIR_TERM_JNZ) ra_use(nodes, &live, block->term.cond, weight);
+        if (block->term.kind == LIR_TERM_RET) {
+            ra_use(nodes, &live, block->term.ret_val, weight);
+            ra_use(nodes, &live, block->term.ret_val2, weight);
+        }
+        for (size_t j = block->inst_count; j > 0; --j) {
+            const ScLirInst *ins = &block->insts[j - 1];
             if (ins->is_dead) continue;
-            pos++;
-            if (ins->dst < n) {
-                if (start[ins->dst] == UINT32_MAX) start[ins->dst] = pos;
-                if (pos > end[ins->dst]) end[ins->dst] = pos;
+            allow_callers &= ra_leaf_scratch_ok(ins->op);
+            uint32_t copy = ins->op == LIR_COPY ? ins->a : SC_VREG_NONE;
+            if (copy != SC_VREG_NONE) {
+                nodes[ins->dst].prefer = copy;
+                if (nodes[copy].prefer == SC_VREG_NONE) nodes[copy].prefer = ins->dst;
             }
-            if ((ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
-                 ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL) &&
-                ins->dst2 < n) {
-                if (start[ins->dst2] == UINT32_MAX) start[ins->dst2] = pos;
-                if (pos > end[ins->dst2]) end[ins->dst2] = pos;
+            if (ins->op == LIR_ARG) nodes[ins->dst].no_caller = true;
+            if (ins->dst != SC_VREG_NONE) {
+                ++nodes[ins->dst].defs;
+                nodes[ins->dst].definition = ins;
             }
-            if (ins->a < n) {
-                if (start[ins->a] == UINT32_MAX) start[ins->a] = pos;
-                if (pos > end[ins->a]) end[ins->a] = pos;
-            }
-            if (ins->b < n) {
-                if (start[ins->b] == UINT32_MAX) start[ins->b] = pos;
-                if (pos > end[ins->b]) end[ins->b] = pos;
-            }
-            for (size_t k = 0; k < ins->arg_count; ++k) {
-                if (ins->args[k] < n) {
-                    if (start[ins->args[k]] == UINT32_MAX) start[ins->args[k]] = pos;
-                    if (pos > end[ins->args[k]]) end[ins->args[k]] = pos;
-                }
-            }
-        }
-        pos++;
-        if (bb->term.kind == LIR_TERM_JNZ && bb->term.cond < n && pos > end[bb->term.cond]) {
-            end[bb->term.cond] = pos;
-        }
-        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val < n && pos > end[bb->term.ret_val]) {
-            end[bb->term.ret_val] = pos;
-        }
-        if (bb->term.kind == LIR_TERM_RET && bb->term.ret_val2 < n && pos > end[bb->term.ret_val2]) {
-            end[bb->term.ret_val2] = pos;
-        }
-        bb_end[b] = pos;
-    }
-
-    /* Extend live intervals across all backward loop edges (fixed-point) */
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (uint32_t b = 0; b < fn->block_count; ++b) {
-            const ScLirTerm t = fn->blocks[b].term;
-            uint32_t targets[2] = { UINT32_MAX, UINT32_MAX };
-            if (t.kind == LIR_TERM_JMP) {
-                targets[0] = t.target;
-            } else if (t.kind == LIR_TERM_JNZ) {
-                targets[0] = t.target;
-                targets[1] = t.false_target;
-            }
-            for (int ti = 0; ti < 2; ++ti) {
-                uint32_t hdr = targets[ti];
-                if (hdr == UINT32_MAX || hdr > b || hdr >= fn->block_count) continue;
-                uint32_t loop_s = bb_start[hdr];
-                uint32_t loop_e = bb_end[b];
-                for (uint32_t v = 0; v < n; ++v) {
-                    if (start[v] < loop_s && end[v] >= loop_s && end[v] < loop_e) {
-                        end[v] = loop_e;
-                        changed = true;
-                    }
-                }
-            }
+            if (ins->dst2 != SC_VREG_NONE) ++nodes[ins->dst2].defs;
+            if (ins->dst != SC_VREG_NONE && ins->dst2 != SC_VREG_NONE) ra_interfere(nodes, ins->dst, ins->dst2);
+            ra_def(nodes, &live, ins->dst, copy, weight);
+            ra_def(nodes, &live, ins->dst2, SC_VREG_NONE, weight);
+            ra_use(nodes, &live, ins->a, weight);
+            ra_use(nodes, &live, ins->b, weight);
+            for (size_t a = 0; a < ins->arg_count; ++a) ra_use(nodes, &live, ins->args[a], weight);
         }
     }
 
-    RaInterval *ivs = malloc(n * sizeof(RaInterval));
-    if (ivs == nullptr) abort();
-    uint32_t iv_count = 0;
+    ScRegOrder *priority = sc_arena_alloc_array(&scratch, ScRegOrder, n);
+    size_t count = 0;
+    if (x64) fn->ra.remat = sc_arena_alloc_array(arena, ScRematConstant, n);
     for (uint32_t v = 0; v < n; ++v) {
-        if (start[v] != UINT32_MAX) {
-            ivs[iv_count++] = (RaInterval){ .vreg = v, .start = start[v], .end = end[v] };
+        const ScLirInst *def = nodes[v].definition;
+        if (x64 && nodes[v].defs == 1 && def != nullptr && def->op == LIR_CONST &&
+            def->imm >= INT32_MIN && def->imm <= INT32_MAX) {
+            fn->ra.remat[v] = (ScRematConstant){ .value = (int32_t)def->imm, .active = true };
+            continue;
+        }
+        if (nodes[v].weight != 0) {
+            priority[count++] = (ScRegOrder){ .vreg = v, .weight = nodes[v].weight, .degree = nodes[v].count };
         }
     }
-    if (iv_count > 1) {
-        qsort(ivs, iv_count, sizeof(RaInterval), cmp_interval);
-    }
-
-    uint32_t reg_free_at[SC_MAX_CALLEE_REGS] = {};
-    for (uint32_t i = 0; i < iv_count; ++i) {
-        for (int r = 0; r < num_regs; ++r) {
-            if (reg_free_at[r] <= ivs[i].start) {
-                fn->ra.vreg_to_reg[ivs[i].vreg] = (int8_t)r;
-                fn->ra.used_callee_regs |= (uint16_t)(1U << r);
-                reg_free_at[r] = ivs[i].end + 1;
-                break;
+    qsort(priority, count, sizeof(*priority), ra_compare_priority);
+    for (size_t k = 0; k < count; ++k) {
+        uint32_t v = priority[k].vreg;
+        const ScRegNode *node = &nodes[v];
+        int limit = allow_callers && !node->no_caller ? preserved + 4 : preserved;
+        uint16_t forbidden = 0;
+        for (size_t j = 0; j < node->count; ++j) {
+            int r = fn->ra.vreg_to_reg[node->neighbors[j]];
+            if (r >= 0) forbidden |= (uint16_t)(1u << r);
+        }
+        int preferred = node->prefer == SC_VREG_NONE ? -1 : fn->ra.vreg_to_reg[node->prefer];
+        int reg = -1;
+        if (preferred >= 0 && preferred < limit && !(forbidden & (1u << preferred))) {
+            reg = preferred;
+        } else {
+            for (int r = 0; r < limit; ++r) {
+                if (!(forbidden & (1u << r))) { reg = r; break; }
             }
         }
+        if (reg < 0) continue;
+        fn->ra.vreg_to_reg[v] = (int8_t)reg;
+        if (reg < preserved) fn->ra.used_callee_regs |= (uint16_t)(1u << reg);
     }
 
-    free(ivs);
-    free(start);
-    free(end);
-    free(bb_start);
-    free(bb_end);
+    for (uint32_t v = 0; v < n; ++v) free(nodes[v].neighbors);
+    sc_arena_destroy(&scratch);
 }
-
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog) {
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         ScLirFunc *fn = &prog->funcs[fi];
         uint32_t n = fn->vreg_count;
         fn->ra.vreg_to_slot = n > 0 ? sc_arena_alloc_array(arena, int32_t, n) : nullptr;
         fn->ra.alloca_slot = n > 0 ? sc_arena_alloc_array(arena, int32_t, n) : nullptr;
+        fn->ra.remat = nullptr;
         fn->ra.used_callee_regs = 0;
 
         int num_regs = 0;
@@ -166,7 +251,7 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
         else if (target->arch == SC_ARCH_AARCH64) num_regs = 8;
 
         if (num_regs > 0) {
-            ra_assign_regs(arena, fn, num_regs);
+            ra_assign_regs(arena, fn, num_regs, target->arch == SC_ARCH_X86_64);
         }
 
         uint32_t cur_off = 0;
@@ -195,7 +280,8 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
 
         /* Assign 8-byte home slots only for spilled vregs */
         for (uint32_t v = 0; v < n; ++v) {
-            if (fn->ra.vreg_to_reg != nullptr && fn->ra.vreg_to_reg[v] >= 0) {
+            if ((fn->ra.vreg_to_reg != nullptr && fn->ra.vreg_to_reg[v] >= 0) ||
+                (fn->ra.remat != nullptr && fn->ra.remat[v].active)) {
                 fn->ra.vreg_to_slot[v] = 0;
             } else {
                 cur_off += 8;
