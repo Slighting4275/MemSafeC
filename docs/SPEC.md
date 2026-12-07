@@ -164,7 +164,7 @@
 
 ---
 
-## 4. Execution Roadmap (M0 to M6)
+## 4. Execution Roadmap (M0 to M7)
 
 ### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
 
@@ -320,6 +320,30 @@ Seven `make bench` runs measured 51.2M slice operations each. Ratios are medians
 | Backend A `-O3` with VRP | 4.82 ms | 0.0941 | 0.98x |
 | `--verify-filc` | 41.02 ms | 0.8011 | 8.55x |
 | Native x86-64 | 22.94 ms | 0.4480 | 4.60x |
+
+### 4.5 M7 — Real-World Dogfooding
+
+Use a standalone Safe C23 tool to exercise the compiler across backends and targets. Keep the freeze on new `sc_*` built-ins and intrinsics active throughout M7. Consider an exception only if M7b documents a blocker, including a minimal reproducer and why the existing language and APIs cannot meet the requirement.
+
+#### M7a — Backend A `-Werror` Hygiene
+
+- Fix the GCC narrowing-conversion warning in C23 emitted by Backend A while preserving the intended conversion semantics. Compile the Backend A programs exercised by the full test suite with `-Wall -Wextra -Werror` and require warning-free builds.
+- Fix warnings in the emitted C23 itself. `-Wno-*` flags and warning-suppression pragmas are prohibited.
+
+#### M7b — Multi-TU Safe C23 Dogfooding CLI (`tools/sc_inspect/`)
+
+- Build a standalone, multi-file binary inspector and FNV-1a file verifier entirely in Safe C23, without C helper workarounds. Parse ELF64, PE32+, and Mach-O 64 headers using slices, arenas, bitfields, and tagged unions. Use Safe C23 file I/O and CLI arguments for input paths and expected checksums.
+- Run the same input files and arguments through Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64, native Linux AArch64 under QEMU, native Win64 under Wine, and `--verify-filc`. Require byte-identical stdout and stderr and matching exit status, including checksum mismatches and truncated headers.
+
+#### M7c — Ergonomics & Defect Closure
+
+- Log every compiler, borrow-checker, diagnostic, or native-backend issue encountered while writing `tools/sc_inspect/`. Fix each issue and add a minimized regression for each root cause to `make test`.
+
+#### M7d — M7 Gate
+
+- Integrate `tools/sc_inspect/` into `make test` and use it to inspect the native ELF64, PE32+, and Mach-O 64 files built by `safec23` itself. Require the full `make test` suite to pass.
+- Run repeated `make bench` measurements on the same host. Require median paired ratios of at most **1.00x** for Backend A and **5.00x** for native x86-64 relative to Plain C `-O3`.
+- Run the extended randomized suite under Fil-C with at least 10,020 inputs per target across `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`. Require zero compiler or harness traps, crashes, or Fil-C panics.
 
 ---
 
