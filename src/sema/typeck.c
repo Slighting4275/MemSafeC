@@ -247,6 +247,25 @@ static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
             t->bitint.is_unsigned = at->bitint.is_unsigned;
             return t;
         }
+        case SC_AST_TY_FUNC_PTR: {
+            ScType *fn = sc_arena_alloc(a, ScType);
+            fn->kind = SC_TY_FUNC;
+            fn->func.ret = sc_resolve_type(tc, at->func_ptr.ret);
+            fn->func.param_count = at->func_ptr.param_count;
+            if (at->func_ptr.param_count > 0) {
+                fn->func.params = sc_arena_alloc_array(a, ScType *, at->func_ptr.param_count);
+                for (size_t i = 0; i < at->func_ptr.param_count; ++i) {
+                    fn->func.params[i] = sc_resolve_type(tc, at->func_ptr.params[i]);
+                }
+            }
+            ScType *ptr = sc_arena_alloc(a, ScType);
+            ptr->kind = SC_TY_PTR;
+            ptr->is_const = at->is_const;
+            ptr->ptr.inner = fn;
+            ptr->ptr.is_nullable = at->is_nullable;
+            ptr->ptr.is_noescape = at->is_noescape;
+            return ptr;
+        }
     }
     return tc->ctx->ty_error;
 }
@@ -263,6 +282,14 @@ static bool sc_types_equal(const ScType *a, const ScType *b) {
         case SC_TY_PTR:    return sc_types_equal(a->ptr.inner, b->ptr.inner);
         case SC_TY_ARRAY:  return a->array.len == b->array.len && sc_types_equal(a->array.elem, b->array.elem);
         case SC_TY_SLICE:  return sc_types_equal(a->slice.elem, b->slice.elem);
+        case SC_TY_FUNC: {
+            if (!sc_types_equal(a->func.ret, b->func.ret)) return false;
+            if (a->func.param_count != b->func.param_count) return false;
+            for (size_t i = 0; i < a->func.param_count; ++i) {
+                if (!sc_types_equal(a->func.params[i], b->func.params[i])) return false;
+            }
+            return true;
+        }
         default:           return true;
     }
 }
@@ -272,6 +299,9 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
     if (dst->kind == SC_TY_ERROR || src->kind == SC_TY_ERROR) return true;
     if (dst->kind == SC_TY_PTR && src->kind == SC_TY_NULLPTR) {
         return dst->ptr.is_nullable;
+    }
+    if (dst->kind == SC_TY_PTR && dst->ptr.inner->kind == SC_TY_FUNC && src->kind == SC_TY_FUNC) {
+        return sc_types_equal(dst->ptr.inner, src);
     }
     if (dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR) {
         /* Cannot assign nullable pointer into non-null pointer without narrowing */
@@ -461,16 +491,18 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 (void)sc_check_expr(tc, e->call.args[i]);
             }
-            if (cty->kind == SC_TY_FUNC) {
-                if (cty->func.is_unsafe && !tc->in_unsafe) {
+            if (cty->kind == SC_TY_FUNC ||
+                (cty->kind == SC_TY_PTR && cty->ptr.inner->kind == SC_TY_FUNC)) {
+                const ScType *fty = (cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
+                if (fty->func.is_unsafe && !tc->in_unsafe) {
                     sc_diag_error(tc->ctx->diag, "SC0204", e->span,
                                   "calling __unsafe function requires an __unsafe block");
                 }
-                if (cty->func.is_variadic && !tc->in_unsafe) {
+                if (fty->func.is_variadic && !tc->in_unsafe) {
                     sc_diag_error(tc->ctx->diag, "SC0205", e->span,
                                   "calling C variadic function is forbidden in safe mode");
                 }
-                e->ty = cty->func.ret;
+                e->ty = fty->func.ret;
                 return e->ty;
             }
             e->ty = tc->ctx->ty_error;

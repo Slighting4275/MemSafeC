@@ -1477,6 +1477,58 @@ int main(void) {
         puts("PASS [Native sc_strlen + sc_print] dynamic-length stdout verified on x86_64 + aarch64 + filcc!");
     }
 
+    /* End-to-End Safe Function Pointers & Native Indirect Calls (v3.0.0) Test */
+    {
+        const char *fp_src = "build/m4_native/fnptr_native.sc";
+        const char *fp_x64 = "build/m4_native/fnptr_x64";
+        const char *fp_a64 = "build/m4_native/fnptr_a64";
+        const char *fp_fil = "build/m4_native/fnptr_filc";
+
+        write_text_file(fp_src,
+            "static int add(int a, int b) { return a + b; }\n"
+            "static int mul(int a, int b) { return a * b; }\n"
+            "static int apply(int (*cb)(int, int), int x, int y) {\n"
+            "    return cb(x, y);\n"
+            "}\n"
+            "int main(void) {\n"
+            "    int (*op)(int, int) = add;\n"
+            "    int r1 = op(10, 2);       /* 12 */\n"
+            "    op = &mul;\n"
+            "    int r2 = apply(op, 5, 6); /* 30 */\n"
+            "    return r1 + r2;           /* 42 */\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", fp_x64, fp_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fnptr x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fp_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL fnptr x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", fp_a64, fp_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fnptr aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", fp_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL fnptr aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", fp_fil, fp_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL fnptr filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ fp_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL fnptr filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Safe Function Pointers] indirect calls & callbacks verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

@@ -2,6 +2,12 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [3.0.0] - 2026-12-06: End-to-End Safe Function Pointers & Native Indirect Calls
+
+### Added
+- **Safe Function Pointers (`ast.h`, `parse.c`, `typeck.c`, `emit_c23.c`):** Added full parsing, semantic type-checking (including implicit function-to-pointer decay, `&fn`, strict signature equality, and callback parameters `Ret (*name)(Params...)`), and ISO C23 code generation for function pointers without invalid `restrict` qualifiers.
+- **Native Indirect Calls (`lir.h`, `lir.c`, `opt.c`, `regalloc.c`, `enc.h`, `enc_x86_64.c`, `enc_aarch64.c`):** Added `LIR_FUNC_ADDR` (`lea rax, [rip+rel32]` on x86-64; `adr x9, #delta` via `SC_RELOC_ARM64_FUNC_ADR` on AArch64) and `LIR_CALL_INDIRECT` (`call r11` on x86-64; `blr x11` on AArch64, with full ABI stack-arg and 2-register slice-return support), verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.9.0] - 2026-12-06: Built-in `sc_strlen` & `sc_print` Intrinsics
 
 ### Added

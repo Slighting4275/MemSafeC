@@ -388,6 +388,37 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         }
                         break;
                     }
+                    case LIR_CALL_INDIRECT: {
+                        uint32_t stack_sz = 0;
+                        if (ins->arg_count > 8) {
+                            uint32_t extra = (uint32_t)(ins->arg_count - 8);
+                            stack_sz = (extra * 8U + 15U) & ~15U;
+                            a64_emit(out_obj, 0xD10003FFU | (stack_sz << 10)); /* sub sp, sp, #stack_sz */
+                            for (size_t k = 8; k < ins->arg_count; ++k) {
+                                a64_load_vreg(out_obj, fn, 9, ins->args[k]);
+                                a64_emit(out_obj, 0xF90003E9U | ((uint32_t)(k - 8) << 10));
+                            }
+                        }
+                        for (size_t k = 0; k < ins->arg_count && k < 8; ++k) {
+                            a64_load_vreg(out_obj, fn, (uint32_t)k, ins->args[k]);
+                        }
+                        a64_load_vreg(out_obj, fn, 11, ins->a);
+                        a64_emit(out_obj, 0xD63F0160U); /* blr x11 */
+                        if (stack_sz > 0) {
+                            a64_emit(out_obj, 0x910003FFU | (stack_sz << 10)); /* add sp, sp, #stack_sz */
+                        }
+                        a64_store_vreg(out_obj, fn, ins->dst, 0);
+                        if (ins->dst2 != SC_VREG_NONE && ins->dst2 < fn->vreg_count) {
+                            a64_store_vreg(out_obj, fn, ins->dst2, 1);
+                        }
+                        break;
+                    }
+                    case LIR_FUNC_ADDR:
+                        sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_FUNC_ADR,
+                                             (uint32_t)out_obj->code_len, ins->callee);
+                        a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched) */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
                     case LIR_STR_ADDR:
                         sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_RODATA_ADR,
                                                     (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
@@ -543,14 +574,23 @@ bool sc_encode_aarch64(const ScInterner *intern,
         sc_codeobj_add_func(out_obj, fn->name, fn_start, (uint32_t)out_obj->code_len, fn->ra.frame_size);
     }
 
-    /* Patch internal BL relocations */
+    /* Patch internal BL and ADR function relocations */
     for (size_t r = 0; r < out_obj->reloc_count; ++r) {
-        if (out_obj->relocs[r].kind != SC_RELOC_ARM64_BL26) continue;
+        ScRelocKind rk = out_obj->relocs[r].kind;
+        if (rk != SC_RELOC_ARM64_BL26 && rk != SC_RELOC_ARM64_FUNC_ADR) continue;
         for (size_t f = 0; f < out_obj->func_count; ++f) {
             if (out_obj->funcs[f].name == out_obj->relocs[r].target_sym) {
-                int32_t delta = ((int32_t)out_obj->funcs[f].start_off - (int32_t)out_obj->relocs[r].offset) / 4;
-                uint32_t imm26 = (uint32_t)delta & 0x3FFFFFFU;
-                a64_patch_u32(out_obj, out_obj->relocs[r].offset, 0x94000000U | imm26);
+                if (rk == SC_RELOC_ARM64_BL26) {
+                    int32_t delta = ((int32_t)out_obj->funcs[f].start_off - (int32_t)out_obj->relocs[r].offset) / 4;
+                    uint32_t imm26 = (uint32_t)delta & 0x3FFFFFFU;
+                    a64_patch_u32(out_obj, out_obj->relocs[r].offset, 0x94000000U | imm26);
+                } else {
+                    int32_t delta = (int32_t)out_obj->funcs[f].start_off - (int32_t)out_obj->relocs[r].offset;
+                    uint32_t immlo = (uint32_t)delta & 0x3U;
+                    uint32_t immhi = ((uint32_t)delta >> 2) & 0x7FFFFU;
+                    a64_patch_u32(out_obj, out_obj->relocs[r].offset,
+                                  0x10000009U | (immlo << 29) | (immhi << 5));
+                }
                 break;
             }
         }

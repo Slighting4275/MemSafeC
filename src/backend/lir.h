@@ -60,6 +60,8 @@ typedef enum ScLirOp : uint8_t {
     LIR_LOAD,       /* dst = *(ptr=a) (width=size_bytes) */
     LIR_STORE,      /* *(ptr=a) = b (width=size_bytes) */
     LIR_CALL,       /* dst = callee(args...) */
+    LIR_CALL_INDIRECT, /* dst = (*a)(args...) */
+    LIR_FUNC_ADDR,  /* dst = &callee */
     LIR_STR_ADDR,   /* dst = &rodata[imm] */
     LIR_SYSCALL_WRITE, /* dst = write(imm=fd, a=buf, b=len) */
     LIR_SYSCALL_READ,  /* dst = read(0, a=buf, b=len) */

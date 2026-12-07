@@ -537,6 +537,59 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         }
                         break;
                     }
+                    case LIR_CALL_INDIRECT: {
+                        static const uint8_t SYSV_ARGS[6] = {
+                            X64_RDI, X64_RSI, X64_RDX, X64_RCX, X64_R8, X64_R9
+                        };
+                        static const uint8_t WIN64_ARGS[4] = {
+                            X64_RCX, X64_RDX, X64_R8, X64_R9
+                        };
+                        const uint8_t *arg_regs = is_win ? WIN64_ARGS : SYSV_ARGS;
+                        size_t max_arg_regs = is_win ? 4 : 6;
+                        uint32_t stack_alloc = 0;
+                        if (ins->arg_count > max_arg_regs || target->shadow_space > 0) {
+                            uint32_t extra = ins->arg_count > max_arg_regs
+                                                 ? (uint32_t)(ins->arg_count - max_arg_regs)
+                                                 : 0U;
+                            stack_alloc = (target->shadow_space + extra * 8U + 15U) & ~15U;
+                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x81);
+                            sc_codeobj_emit_u8(out_obj, 0xEC); sc_codeobj_emit_u32(out_obj, stack_alloc);
+                            for (size_t k = max_arg_regs; k < ins->arg_count; ++k) {
+                                x64_load_vreg(out_obj, fn, X64_RAX, ins->args[k]);
+                                uint32_t off = target->shadow_space + (uint32_t)(k - max_arg_regs) * 8U;
+                                sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x89);
+                                sc_codeobj_emit_u8(out_obj, 0x84); sc_codeobj_emit_u8(out_obj, 0x24);
+                                sc_codeobj_emit_u32(out_obj, off);
+                            }
+                        }
+                        for (size_t k = 0; k < ins->arg_count && k < max_arg_regs; ++k) {
+                            x64_load_vreg(out_obj, fn, arg_regs[k], ins->args[k]);
+                        }
+                        x64_load_vreg(out_obj, fn, X64_R11, ins->a);
+                        /* call r11 (41 FF D3) */
+                        sc_codeobj_emit_u8(out_obj, 0x41);
+                        sc_codeobj_emit_u8(out_obj, 0xFF);
+                        sc_codeobj_emit_u8(out_obj, 0xD3);
+                        if (stack_alloc > 0) {
+                            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x81);
+                            sc_codeobj_emit_u8(out_obj, 0xC4); sc_codeobj_emit_u32(out_obj, stack_alloc);
+                        }
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        if (ins->dst2 != SC_VREG_NONE && ins->dst2 < fn->vreg_count) {
+                            x64_store_vreg(out_obj, fn, ins->dst2, X64_RDX);
+                        }
+                        break;
+                    }
+                    case LIR_FUNC_ADDR: {
+                        /* lea rax, [rip + rel32] */
+                        sc_codeobj_emit_u8(out_obj, 0x48);
+                        sc_codeobj_emit_u8(out_obj, 0x8D);
+                        sc_codeobj_emit_u8(out_obj, 0x05);
+                        sc_codeobj_add_reloc(out_obj, SC_RELOC_X64_CALL_REL32, (uint32_t)out_obj->code_len, ins->callee);
+                        sc_codeobj_emit_u32(out_obj, 0);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
                     case LIR_STR_ADDR: {
                         /* lea rax, [rip + disp32] */
                         sc_codeobj_emit_u8(out_obj, 0x48);

@@ -215,6 +215,24 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
         case SC_TY_PTR: {
+            if (ty->ptr.inner != nullptr && ty->ptr.inner->kind == SC_TY_FUNC) {
+                const ScType *ft = ty->ptr.inner;
+                sc_emit_type(em, ft->func.ret, nullptr, false);
+                fputs(" (*", em->out);
+                if (ty->is_const) fputs("const ", em->out);
+                if (decl_name != nullptr && decl_name[0] != '\0') fputs(decl_name, em->out);
+                fputs(")(", em->out);
+                if (ft->func.param_count == 0) {
+                    fputs("void", em->out);
+                } else {
+                    for (size_t pi = 0; pi < ft->func.param_count; ++pi) {
+                        if (pi > 0) fputs(", ", em->out);
+                        sc_emit_type(em, ft->func.params[pi], nullptr, false);
+                    }
+                }
+                fputc(')', em->out);
+                break;
+            }
             sc_emit_type(em, ty->ptr.inner, nullptr, false);
             fputs(" *", em->out);
             /* Q4 & Q7: emit restrict on exclusive mutable borrows, NEVER on interior-mutable types */

@@ -37,7 +37,8 @@ static void sc_opt_func(ScLirFunc *fn) {
                 defs[ins->dst]++;
             }
             if (!ins->is_dead &&
-                (ins->op == LIR_CALL || ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL) &&
+                (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
+                 ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL) &&
                 ins->dst2 < n) {
                 defs[ins->dst2]++;
             }
@@ -236,6 +237,7 @@ static void sc_opt_func(ScLirFunc *fn) {
             ScLirInst *ins = &bb->insts[i];
             if (ins->is_dead) continue;
             bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_CALL ||
+                                    ins->op == LIR_CALL_INDIRECT ||
                                     ins->op == LIR_SYSCALL_WRITE ||
                                     ins->op == LIR_SYSCALL_READ ||
                                     ins->op == LIR_SYSCALL_MMAP ||

@@ -439,6 +439,72 @@ static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name) 
         ty = ptr;
     }
 
+    /* Function pointer declarator: `Ret (*[quals] [name])(ParamTypes...)` */
+    if (sc_peek(p).kind == SC_TOK_LPAREN && sc_peek_at(p, 1).kind == SC_TOK_STAR) {
+        sc_advance(p); /* ( */
+        sc_advance(p); /* * */
+        bool fp_const = false;
+        bool fp_nullable = false;
+        bool fp_noescape = false;
+        while (true) {
+            if (sc_match(p, SC_TOK_KW_CONST))         fp_const = true;
+            else if (sc_match(p, SC_TOK_KW_NULLABLE)) fp_nullable = true;
+            else if (sc_match(p, SC_TOK_KW_NOESCAPE)) fp_noescape = true;
+            else break;
+        }
+        if (out_name != nullptr) {
+            *out_name = SC_SYM_NONE;
+            if (sc_peek(p).kind == SC_TOK_IDENT) {
+                *out_name = sc_advance(p).sym;
+            }
+        }
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' in function pointer declarator")) {
+            return nullptr;
+        }
+        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' for function pointer parameters")) {
+            return nullptr;
+        }
+        ScAstType **params = nullptr;
+        size_t pcount = 0;
+        size_t pcap = 0;
+        if (sc_peek(p).kind == SC_TOK_KW_VOID && sc_peek_at(p, 1).kind == SC_TOK_RPAREN) {
+            sc_advance(p);
+        } else if (sc_peek(p).kind != SC_TOK_RPAREN) {
+            while (sc_peek(p).kind != SC_TOK_RPAREN && sc_peek(p).kind != SC_TOK_EOF) {
+                ScSymId dummy_name = SC_SYM_NONE;
+                ScAstType *pt = sc_parse_type_with_declarator(p, &dummy_name);
+                if (pt == nullptr) { free(params); return nullptr; }
+                if (pcount >= pcap) {
+                    pcap = pcap == 0 ? 4 : pcap * 2;
+                    ScAstType **np = realloc(params, pcap * sizeof(ScAstType *));
+                    if (np == nullptr) abort();
+                    params = np;
+                }
+                params[pcount++] = pt;
+                if (!sc_match(p, SC_TOK_COMMA)) break;
+            }
+        }
+        ScToken rp = sc_peek(p);
+        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after function pointer parameters")) {
+            free(params);
+            return nullptr;
+        }
+        ScAstType *fp = sc_arena_alloc(p->arena, ScAstType);
+        fp->kind = SC_AST_TY_FUNC_PTR;
+        fp->span = sc_span_merge(ty->span, rp.span);
+        fp->is_const = fp_const;
+        fp->is_nullable = fp_nullable;
+        fp->is_noescape = fp_noescape;
+        fp->func_ptr.ret = ty;
+        fp->func_ptr.param_count = pcount;
+        if (pcount > 0) {
+            fp->func_ptr.params = sc_arena_alloc_array(p->arena, ScAstType *, pcount);
+            memcpy(fp->func_ptr.params, params, pcount * sizeof(ScAstType *));
+        }
+        free(params);
+        return fp;
+    }
+
     if (out_name != nullptr) {
         *out_name = SC_SYM_NONE;
         if (sc_peek(p).kind == SC_TOK_IDENT) {

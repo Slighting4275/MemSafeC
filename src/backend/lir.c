@@ -450,6 +450,11 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
         case SC_EXPR_IDENT: {
             const ScLirVar *v = lir_lookup_var(lc, e->ident);
             if (v == nullptr) {
+                if (e->ty != nullptr && e->ty->kind == SC_TY_FUNC) {
+                    uint32_t r = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_FUNC_ADDR, .dst = r, .callee = e->ident });
+                    return r;
+                }
                 int64_t cval = 0;
                 for (size_t gi = 0; gi < lc->global_count; ++gi) {
                     if (lc->globals[gi].name == e->ident) {
@@ -470,6 +475,12 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
         }
         case SC_EXPR_UNARY: {
             if (e->unary.op == SC_TOK_AMP) {
+                if (e->unary.operand->kind == SC_EXPR_IDENT &&
+                    e->unary.operand->ty != nullptr && e->unary.operand->ty->kind == SC_TY_FUNC) {
+                    uint32_t r = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = LIR_FUNC_ADDR, .dst = r, .callee = e->unary.operand->ident });
+                    return r;
+                }
                 return lir_lower_lvalue_addr(lc, e->unary.operand);
             }
             if (e->unary.op == SC_TOK_STAR) {
@@ -1017,6 +1028,19 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = args[0], .b = res_v, .size_bytes = sz });
             return r;
         }
+    }
+    if (e->call.callee->ty != nullptr && e->call.callee->ty->kind == SC_TY_PTR &&
+        e->call.callee->ty->ptr.inner != nullptr && e->call.callee->ty->ptr.inner->kind == SC_TY_FUNC) {
+        uint32_t fn_ptr = lir_lower_expr(lc, e->call.callee);
+        lir_emit(lc, (ScLirInst){
+            .op = LIR_CALL_INDIRECT,
+            .dst = r,
+            .dst2 = r2,
+            .a = fn_ptr,
+            .args = args,
+            .arg_count = ai,
+        });
+        return r;
     }
     lir_emit(lc, (ScLirInst){
         .op = LIR_CALL,
