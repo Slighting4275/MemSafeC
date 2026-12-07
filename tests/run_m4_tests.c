@@ -1419,6 +1419,64 @@ int main(void) {
         puts("PASS [Native <stdckdint.h>] ckd_add/ckd_sub/ckd_mul verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Native sc_strlen & sc_print (zero-hardcoded-length stdout) Test */
+    {
+        const char *pr_src = "build/m4_native/print_native.sc";
+        const char *pr_x64 = "build/m4_native/print_x64";
+        const char *pr_a64 = "build/m4_native/print_a64";
+        const char *pr_fil = "build/m4_native/print_filc";
+
+        write_text_file(pr_src,
+            "#include <stddef.h>\n"
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    const char *msg = \"MemSafeC v2.9.0!\\n\";\n"
+            "    size_t len = sc_strlen(msg);\n"
+            "    int64_t written = sc_print(msg);\n"
+            "    if (len == 17 && written == 17) return 0;\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", pr_x64, pr_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL print x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ pr_x64, nullptr });
+        if (r.exit_code != 0 || strcmp(r.stdout_buf, "MemSafeC v2.9.0!\n") != 0) {
+            fprintf(stderr, "FAIL print x64 rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", pr_a64, pr_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL print aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", pr_a64, nullptr });
+            if (r.exit_code != 0 || strcmp(r.stdout_buf, "MemSafeC v2.9.0!\n") != 0) {
+                fprintf(stderr, "FAIL print aarch64 rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+                return 1;
+            }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", pr_fil, pr_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL print filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ pr_fil, nullptr });
+        if (r.exit_code != 0 || strcmp(r.stdout_buf, "MemSafeC v2.9.0!\n") != 0) {
+            fprintf(stderr, "FAIL print filc rc=%d out='%s'\n", r.exit_code, r.stdout_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+
+        puts("PASS [Native sc_strlen + sc_print] dynamic-length stdout verified on x86_64 + aarch64 + filcc!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

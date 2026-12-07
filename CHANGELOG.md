@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.9.0] - 2026-12-06: Built-in `sc_strlen` & `sc_print` Intrinsics
+
+### Added
+- **Built-in `sc_strlen(const char *s)` & `sc_print(const char *s)` (`include/safec23.h`, `typeck.c`, `lir.c`):** Added NUL-terminated string length and direct stdout printing intrinsics lowered inline in Native Backend B and backed by `strlen`/`fwrite` in Backend A / Fil-C, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.8.0] - 2026-12-06: Native ISO C23 `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`)
 
 ### Added

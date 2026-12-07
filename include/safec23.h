@@ -51,6 +51,14 @@ static inline int64_t sc_clock_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 }
 
+static inline size_t sc_strlen(const char *s) {
+    return strlen(s);
+}
+
+static inline int64_t sc_print(const char *s) {
+    return sc_write_stdout(s, strlen(s));
+}
+
 /* --------------------------------------------------------------------------
  * Portability shims for C23 runtime helpers and optimization hints
  * -------------------------------------------------------------------------- */
