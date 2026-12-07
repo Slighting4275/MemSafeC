@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M7d complete. Current release v7.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M7d complete. M8 is approved. Current release v7.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -164,7 +164,7 @@
 
 ---
 
-## 4. Execution Roadmap (M0 to M7)
+## 4. Execution Roadmap (M0 to M8)
 
 ### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
 
@@ -362,6 +362,33 @@ Seven sequential `make bench` runs on the same host measured 51.2M slice operati
 | Backend A `-O3` with VRP | 4.78 ms | 0.0933 | 0.95x |
 | `--verify-filc` | 44.21 ms | 0.8635 | 8.69x |
 | Native x86-64 | 22.97 ms | 0.4487 | 4.60x |
+
+### 4.6 M8 — AArch64 Native Optimization Parity & Release Hygiene
+
+The freeze on new `sc_*` built-ins and intrinsics remains active throughout M8.
+
+#### M8a — AArch64 Codegen Audit
+
+- Starting at v7.0.0 (`3d23eed`), disassemble the native code generated for the slice kernel used by `tests/bench/bench_suite.c` and for hot loops in `tools/sc_inspect/` on both `aarch64-linux-gnu` and `aarch64-macos`. Record the inner-loop instruction counts, spills and reloads, and missed shifted-register addressing modes for each loop and target.
+- Record baseline timings for the Linux AArch64 workloads under `qemu-aarch64`. Capture the host and QEMU version, build and run commands, inputs, expected results, and median wall times so M8d can repeat the measurements.
+
+#### M8b — AArch64 Backend Optimization
+
+- Bring AArch64 to parity with M6b's x86-64 backend in register allocation, loop-invariant code motion, and instruction selection. Keep hot loop values in registers and hoist invariants while preserving memory effects, trap order, and zero-iteration behavior. Use shifted-register addressing for indexed loads, shifted-register operands for adds, and three-operand forms where legal.
+- Verify in both AArch64 targets' disassembly that the `bench_suite.c` inner loop has zero spills or reloads and zero branches to bounds traps. Verify that unproven accesses still trap when exercised out of bounds.
+
+#### M8c — Packaging & Showcase Polish
+
+- Add `make install` with configurable `PREFIX` and staging via `DESTDIR`. Verify the staged layout under `DESTDIR` and smoke-test the installed compiler.
+- Add reproducible release archives. Verify that independent builds from the same revision and inputs produce byte-identical archives.
+- Document how to build and run `tools/sc_inspect/` in `README.md`. Include the verified target matrix and the execution or structural checks used for each target.
+
+#### M8d — M8 Gate
+
+- Pass the full `make test` suite from M0 through M8c, including AArch64 Linux under QEMU, Win64 under Wine, Mach-O SHA-256 signature verification, and 135/135 `sc_inspect` parity runs.
+- Hold the `make bench` gates against Plain C `-O3` using median paired ratios. Backend A must be **≤ 1.00x** and native x86-64 must be **≤ 5.00x**.
+- Recheck the AArch64 inner-loop disassembly for both targets against M8a and verify the M8b spill, reload, and bounds-trap criteria. Repeat the QEMU measurements under matching conditions, verify a benchmark speedup against M8a, and report the timings and matching workload results.
+- Pass the 10,020-input Fil-C randomized suite with seed `0` across `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
 
 ---
 
