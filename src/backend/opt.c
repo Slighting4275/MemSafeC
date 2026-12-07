@@ -239,6 +239,7 @@ static void sc_opt_func(ScLirFunc *fn) {
                                     ins->op == LIR_SYSCALL_MMAP ||
                                     ins->op == LIR_SYSCALL_MUNMAP ||
                                     ins->op == LIR_SYSCALL_EXIT ||
+                                    ins->op == LIR_SYSCALL_CLOCK_NS ||
                                     ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA ||
                                     ins->trap_ovf);
             if (!has_side_effect && ins->dst < n && uses[ins->dst] == 0) {

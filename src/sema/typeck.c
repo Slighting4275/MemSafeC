@@ -1144,6 +1144,12 @@ bool sc_typecheck(ScArena *arena,
         fe->func.params = sc_arena_alloc_array(arena, ScType *, 1);
         fe->func.params[0] = out_ctx->ty_i32;
         sc_push_sym(&tc, sc_intern(intern, "sc_exit"), fe, true);
+
+        ScType *fc = sc_arena_alloc(arena, ScType);
+        fc->kind = SC_TY_FUNC;
+        fc->func.ret = out_ctx->ty_i64;
+        fc->func.param_count = 0;
+        sc_push_sym(&tc, sc_intern(intern, "sc_clock_ns"), fc, true);
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         ScDecl *d = tu->decls[i];

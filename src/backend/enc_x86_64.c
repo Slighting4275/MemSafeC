@@ -572,6 +572,21 @@ bool sc_encode_x86_64(const ScInterner *intern,
                         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
                         break;
                     }
+                    case LIR_SYSCALL_CLOCK_NS: {
+                        /* Linux x86-64 SYS_clock_gettime(CLOCK_MONOTONIC=1, rsp) -> sec*1e9 + nsec */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83); sc_codeobj_emit_u8(out_obj, 0xEC); sc_codeobj_emit_u8(out_obj, 0x10); /* sub rsp, 16 */
+                        sc_codeobj_emit_u8(out_obj, 0xBF); sc_codeobj_emit_u32(out_obj, 1);   /* mov edi, 1 */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x89); sc_codeobj_emit_u8(out_obj, 0xE6); /* mov rsi, rsp */
+                        sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 228); /* mov eax, 228 */
+                        sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x8B); sc_codeobj_emit_u8(out_obj, 0x04); sc_codeobj_emit_u8(out_obj, 0x24); /* mov rax, [rsp] */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xB9); sc_codeobj_emit_u64(out_obj, 1000000000ULL); /* mov rcx, 1e9 */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xAF); sc_codeobj_emit_u8(out_obj, 0xC1); /* imul rax, rcx */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x03); sc_codeobj_emit_u8(out_obj, 0x44); sc_codeobj_emit_u8(out_obj, 0x24); sc_codeobj_emit_u8(out_obj, 0x08); /* add rax, [rsp+8] */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83); sc_codeobj_emit_u8(out_obj, 0xC4); sc_codeobj_emit_u8(out_obj, 0x10); /* add rsp, 16 */
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    }
                     case LIR_TRAP:
                         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
                         break;

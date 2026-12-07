@@ -422,6 +422,21 @@ bool sc_encode_aarch64(const ScInterner *intern,
                         a64_emit(out_obj, 0xD2800BC8U); /* movz x8, #94 */
                         a64_emit(out_obj, 0xD4000001U); /* svc #0 */
                         break;
+                    case LIR_SYSCALL_CLOCK_NS:
+                        /* Linux AArch64 SYS_clock_gettime (113): x0=1, x1=sp, x8=113 */
+                        a64_emit(out_obj, 0xD10043FFU); /* sub sp, sp, #16 */
+                        a64_emit(out_obj, 0xD2800020U); /* movz x0, #1 */
+                        a64_emit(out_obj, 0x910003E1U); /* mov x1, sp */
+                        a64_emit(out_obj, 0xD2800008U | (113U << 5)); /* movz x8, #113 */
+                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+                        a64_emit(out_obj, 0xF94003E9U); /* ldr x9, [sp] */
+                        a64_emit(out_obj, 0xF94007EAU); /* ldr x10, [sp, #8] */
+                        a64_emit(out_obj, 0x910043FFU); /* add sp, sp, #16 */
+                        a64_mov_imm64(out_obj, 11, 1000000000ULL);
+                        a64_emit(out_obj, 0x9B0B7D29U); /* mul x9, x9, x11 */
+                        a64_emit(out_obj, 0x8B0A0129U); /* add x9, x9, x10 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
                     case LIR_TRAP:
                         a64_emit(out_obj, 0xD4200000U); /* brk #0 */
                         break;

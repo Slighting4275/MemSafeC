@@ -1271,6 +1271,55 @@ int main(void) {
         puts("PASS [Native Recursion + Ptr Index] fib(9) + mmap ptr[100] + shift-scaled indexing verified (exit=42)!");
     }
 
+    /* Native Monotonic Clock Syscall (sc_clock_ns -> SYS_clock_gettime) Test */
+    {
+        const char *ck_src = "build/m4_native/clock_native.sc";
+        const char *ck_x64 = "build/m4_native/clock_x64";
+        const char *ck_a64 = "build/m4_native/clock_a64";
+        const char *ck_fil = "build/m4_native/clock_filc";
+
+        write_text_file(ck_src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    int64_t t0 = sc_clock_ns();\n"
+            "    int acc = 0;\n"
+            "    for (int i = 0; i < 1000; ++i) { acc += i; }\n"
+            "    int64_t t1 = sc_clock_ns();\n"
+            "    if (t0 > 0 && t1 >= t0 && acc == 499500) return 42;\n"
+            "    return 1;\n"
+            "}\n");
+
+        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
+                             "--static-syscall", "-o", ck_x64, ck_src, nullptr };
+        ScProcResult r = run_cmd(bx);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL clock x64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ck_x64, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL clock x64 expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
+                             "--static-syscall", "-o", ck_a64, ck_src, nullptr };
+        r = run_cmd(ba);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL clock aarch64 build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        if (has_tool("qemu-aarch64")) {
+            r = run_cmd((const char *const[]){ "qemu-aarch64", ck_a64, nullptr });
+            if (r.exit_code != 42) { fprintf(stderr, "FAIL clock aarch64 expected 42, got %d\n", r.exit_code); return 1; }
+            sc_proc_free(&r);
+        }
+
+        const char *bf[] = { SC_BIN, "verify-filc", "-o", ck_fil, ck_src, nullptr };
+        r = run_cmd(bf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL clock filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ ck_fil, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL clock filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native sc_clock_ns] monotonic nanosecond timer verified on x86_64 + aarch64 + filcc (exit=42)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

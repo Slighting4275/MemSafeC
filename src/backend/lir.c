@@ -957,6 +957,10 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
             lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_EXIT, .dst = r, .a = args[0] });
             return r;
         }
+        if (e->call.arg_count == 0 && strcmp(cs, "sc_clock_ns") == 0) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_CLOCK_NS, .dst = r });
+            return r;
+        }
     }
     lir_emit(lc, (ScLirInst){
         .op = LIR_CALL,

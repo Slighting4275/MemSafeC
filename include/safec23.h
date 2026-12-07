@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static inline int64_t sc_write_stdout(const char *buf, size_t len) {
     return (int64_t)fwrite(buf, 1, len, stdout);
@@ -42,6 +43,12 @@ static inline int64_t sc_free_pages(uint8_t *ptr, size_t len) {
 
 static inline void sc_exit(int32_t code) {
     exit(code);
+}
+
+static inline int64_t sc_clock_ns(void) {
+    struct timespec ts = {};
+    (void)timespec_get(&ts, TIME_UTC);
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
 }
 
 /* --------------------------------------------------------------------------

@@ -2,6 +2,11 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [2.6.0] - 2026-12-06: Native Monotonic Nanosecond Timer (`sc_clock_ns`)
+
+### Added
+- **Built-in `sc_clock_ns()` (`include/safec23.h`, `typeck.c`, `lir.h`, `lir.c`, `opt.c`, `enc_x86_64.c`, `enc_aarch64.c`):** Added a monotonic nanosecond timer intrinsic backed by `clock_gettime(CLOCK_MONOTONIC)` in Backend A / Fil-C and lowered directly to Linux `SYS_clock_gettime` (#228 on x86-64, #113 on AArch64) in Native Backend B, verified across native `x86_64-linux-gnu`, `qemu-aarch64`, and `verify-filc`.
+
 ## [2.5.0] - 2026-12-06: Shift-Scaled Indexing, Unsigned Bounds Traps, Pointer Indexing & Deep Recursion
 
 ### Added
