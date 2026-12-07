@@ -85,6 +85,12 @@ make fuzz     # Run 2,000-iteration Fil-C mutation fuzzer over the full pipeline
 │   ├── codegen/               # Backend A: Optimizing C23 emitter
 │   ├── backend/               # Backend B: SSA LIR, opt, regalloc, x86_64/aarch64 encoders, ELF/PE/Mach-O linkers, SHA-256
 │   └── tools/                 # sc-bindgen header contract generator
-├── tests/                     # Unit tests, pass/, fail/, filc_oracle/, fuzz_m3.c, M1-M4 runners
+├── tests/                     # Unit tests, pass/, fail/, filc_oracle/, fuzz_m3.c, Fil-C C23 M1-M4 runners
 └── docs/                      # SPEC.md & DIAGNOSTICS.md
 ```
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE).
