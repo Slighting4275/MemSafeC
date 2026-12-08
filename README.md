@@ -8,13 +8,15 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
+The current release, **v12.0.0**, completes M12 lifetime and escape hardening. [M12 guide on GitHub](https://github.com/Slighting4275/MemSafeC/wiki/M12-Lifetime-and-Escape-Hardening) · [M12 guide on GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/M12-Lifetime-and-Escape-Hardening)
+
 ---
 
 ## Core Safety Guarantees
 
 - **Ownership & Deterministic Destruction:** `T *_Owned` destructive moves, `_Take(place)`, `[[sc::drop(fn)]]`, `[[sc::drop_ptr(fn)]]`, LIFO `defer`, and automatic scope-exit drop glue (`SC0301`–`SC0305`).
 - **Rule-Based Forward Polonius Borrow Checker:** Aliasing XOR Mutability (AXM) with full Non-Lexical Lifetimes (NLL), field-level path splitting (`&pt.x` disjoint from `&pt.y`), implicit reborrowing, strict left-to-right call argument evaluation, two-phase borrows, dangling-return rejection, and explicit lifetime return verification (`SC0401`–`SC0404`).
-- **Lexical Arena Regions & Interior Mutability:** Scoped `arena A { ... }` with `arena_alloc(A, T)` O(1) bulk deallocation and compile-time escape checking (`SC0403`), plus `[[sc::cell]]` interior mutability that prevents codegen from emitting `restrict` or `noalias`.
+- **Lexical Arena Regions & Interior Mutability:** Scoped `arena A { ... }` with `arena_alloc(A, T)` provides bulk cleanup at scope exit and compile-time escape checking (`SC0403`). `[[sc::cell]]` interior mutability prevents codegen from emitting `restrict` or `noalias`.
 - **Spatial & Arithmetic Safety:** First-class slices (`T[_Slice]`, `const T[_Slice]`, `s[lo..hi]`), symmetric `[[sc::counted_by(n)]]`/`[[sc::sized_by(n)]]` locks (`SC0503`), VRP interval/symbolic bounds-check elimination (`SC0601`), C23 integer semantics identical in every backend (promotions, usual arithmetic conversions, literal typing; signed overflow wraps, or traps everywhere under `--trap-overflow`), traps on division by zero, `MIN / -1` and out-of-range shift counts, and target-aware zero-padding `sc_bit_cast` (`SC0209`).
 - **Nullability & C-ABI Tagged Unions:** Non-null pointers by default with flow-sensitive `_Nullable` narrowing (`SC0501`), plus C-ABI transparent `[[sc::tagged_by(tag)]]` and `[[sc::when(ENUM_VAL)]]` tagged unions verified across `switch`/`if` branches (`SC0502`, `SC0504`).
 - **Concurrency Safety:** Structural `Send`/`Sync` checking (`SC0702` rejects non-`Sync` `const` globals such as `[[sc::cell]]`), and `[[sc::guarded_by(mtx)]]` / `[[sc::requires_lock(mtx)]]` (`SC0703`).
@@ -33,9 +35,19 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
    - **`x86_64-windows-msvc`:** PE32+ `.exe` linker with `.idata` (`kernel32.dll` + `ucrtbase.dll`), `.rdata` string literals, `.data` globals, `.pdata`/`.xdata` unwind info, and inline 4 KB `__chkstk` stack probes
    - **`aarch64-macos` / `x86_64-macos`:** Mach-O 64-bit PIE linker (`__TEXT,__text` + `__TEXT,__cstring` + `__DATA,__data`) with `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`, and a built-in FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE` signer
 
-v11.0.0 completes M11 with native Linux unwind tables and opt-in DWARF 4. Source locations survive nested inlining, SIMD bodies, scalar tails, and traps. GDB can show inline and ordinary frames and inspect typed parameters, locals, and slices. The freeze on new built-ins and intrinsics stayed active throughout M11. [M11 specification](docs/SPEC.md#49-m11--native-dwarf--g-debuginfo--eh_frame-unwind)
+v11.0.0 completed M11 with native Linux unwind tables and opt-in DWARF 4. Source locations survive nested inlining, SIMD bodies, scalar tails, and traps. GDB can show inline and ordinary frames and inspect typed parameters, locals, and slices. The freeze on new built-ins and intrinsics stayed active throughout M11. [M11 specification](docs/SPEC.md#49-m11--native-dwarf--g-debuginfo--eh_frame-unwind)
 
 M10 introduced cost-bounded small-function inlining, SIMD for VRP-proven unit-stride elementwise operations and widening dot products, and opt-in AVX2. Multi-slice writes use byte-range guards when read and write slices may overlap. Bounds and overflow traps keep their scalar behavior. [M10 specification](docs/SPEC.md#48-m10--general-purpose-native-optimization-inlining-multi-slice-simd--feature-gated-avx2)
+
+---
+
+## M12 lifetime and escape checks
+
+`safec23 check` tracks backing storage through sub-slices, nested struct fields, and calls across supplied source files. Stack-backed returns report `SC0402`, lexical arena escapes report `SC0403`, and stores into longer-lived storage report `SC0405`. A struct can contain references with different lifetimes, and you can extract a longer-lived field on its own.
+
+Inside an arena block, `arena reset A;` invalidates existing references and keeps `A` open for fresh allocations. `arena free A;` also closes the binding until the next time execution enters its arena block. Using a stale reference reports `SC0406`. Allocating, resetting, or freeing an already closed binding reports `SC0407`. The built-in freeze stayed active throughout M12. [M12 specification](docs/SPEC.md#410-m12--compile-time-lifetime--escape-hardening)
+
+`make test` passed through M12c at the M12d checkpoint, including 135/135 `sc_inspect` runs in each of the baseline and `-g` matrices. [M12d verification and benchmarks](CHANGELOG.md#m12d-verification)
 
 ---
 
@@ -65,22 +77,23 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
+make dist DIST_REV=v12.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-### v11.0.0 performance
+### v12.0.0 performance
 
-On an AVX2 Linux x86-64 host, run `SC_BENCH_AVX2=1 make bench` to compare both native SIMD modes against the same Plain C build. At M11d (`4d67014`), two sequential seven-run blocks pinned to logical CPU 1 measured 51.2 million slice operations per build and verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
+On an AVX2 Linux x86-64 host, run `SC_BENCH_AVX2=1 make bench` to compare both native SIMD modes against the same Plain C build. At M12d (`c6b64fb`), two sequential seven-run blocks pinned to logical CPU 1 measured 51.2 million slice operations per build and verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
 
 | Configuration | First block wall time | First block ns/op | First block paired ratio | Repeat wall time | Repeat ns/op | Repeat paired ratio |
 |---|---:|---:|---:|---:|---:|---:|
-| Plain C `-O3` | 3.83 ms | 0.0748 | 1.0000× | 3.91 ms | 0.0765 | 1.0000× |
-| Backend A `-O3` | 3.83 ms | 0.0748 | 1.0039× | 3.82 ms | 0.0747 | 0.9961× |
-| `verify-filc` | 29.52 ms | 0.5766 | 7.6772× | 29.21 ms | 0.5705 | 7.5442× |
-| Native x86-64 SSE2 | 5.32 ms | 0.1039 | 1.3890× | 5.26 ms | 0.1027 | 1.3701× |
-| Native x86-64 AVX2 | 2.42 ms | 0.0473 | 0.6476× | 2.40 ms | 0.0468 | 0.6182× |
+| Plain C `-O3` | 5.93 ms | 0.1157 | 1.0000× | 5.94 ms | 0.1161 | 1.0000× |
+| Backend A `-O3` | 5.99 ms | 0.1170 | 1.0026× | 5.85 ms | 0.1142 | 0.9974× |
+| `verify-filc` | 44.04 ms | 0.8601 | 7.4415× | 43.06 ms | 0.8411 | 7.3587× |
+| Native x86-64 SSE2 | 8.14 ms | 0.1590 | 1.3373× | 7.68 ms | 0.1500 | 1.3213× |
+| Native x86-64 AVX2 | 3.71 ms | 0.0726 | 0.6229× | 3.60 ms | 0.0704 | 0.6160× |
 
-Both blocks met the native limits of **1.50×** for SSE2 and **1.00×** for AVX2. Backend A measured **1.0039×** in the first block and cleared its **1.00×** limit at **0.9961×** on repeat. Its pooled median rounded to **1.0000×**, and its emitted C and compiled benchmark `.text` matched v10.0.0 byte-for-byte. [M11 verification results](docs/SPEC.md#m11d--m11-gate)
+Both blocks met the native limits of **1.50×** for SSE2 and **1.00×** for AVX2. Backend A measured **1.0026×** in the first block and cleared its **1.00×** limit at **0.9974×** on repeat. Its emitted benchmark C and compiled `.text` matched v11.0.0 byte-for-byte. [M12 verification results](docs/SPEC.md#m12d--m12-gate)
 
 ### CLI Usage
 

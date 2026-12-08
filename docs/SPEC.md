@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M11d complete. Current release v11.0.0. M12 approved.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M12d complete. Current release v12.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -561,32 +561,51 @@ The extended Fil-C randomized suite used seed `0` with 10,020 mutations and 20 c
 
 ### 4.10 M12 — Compile-Time Lifetime & Escape Hardening
 
-The freeze on new `sc_*` built-ins and intrinsics remains active throughout M12a–M12d.
+M12a–M12d are complete in v12.0.0. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M12.
 
 #### M12a — Region & Slice Escape Analysis
 
-- Track the backing storage of slices and pointers as `static`, `arena` (by region), `param` (by parameter), or lexical `local` (by scope and depth). Preserve that provenance through slice creation, sub-slicing, conditionals, assignments, and writes through out-parameters. At control-flow joins, account for every reachable backing region.
-- Reject returning slices or pointers backed by the current function’s stack. Reject stores into variables or out-parameters that can outlive the referenced storage. Report deterministic `SCxxxx` diagnostics with accurate source spans for the offending return or store.
+- The checker tracks slices and pointers backed by `static` storage, individual arenas and parameters, and lexical `local` storage by scope and depth. It preserves provenance through slice creation, sub-slicing, conditionals, and assignments. Definite overwrites replace the previous provenance. Branch and loop back-edge joins combine the possible backing regions.
+- Indirect stores receive the same outlives checks as direct stores. `SC0405` diagnoses stores into longer-lived storage alongside `SC0402` for stack-backed returns and `SC0403` for lexical arena escapes. All 23 exact-span compile-fail and 16 compile-pass regressions passed.
 
 #### M12b — Struct-Field Provenance & Arena Lifetime Safety
 
-- Preserve provenance through struct initialization, field writes, copies, and nested aggregates. Apply escape checks to each reference-bearing field so a struct holding slices cannot outlive its backing buffer or arena scope.
-- Reject provable uses of references invalidated by an arena reset or free, including references held in nested fields or aliases. Accept valid arena reuse, including fresh allocations after a reset.
+- Struct initialization, field writes, and copies preserve the provenance of each reference-bearing field, including fields in nested aggregates. Escape checks apply to every field in a struct that is returned or stored. Extracting a longer-lived field uses that field’s provenance independently.
+- `SC0406` diagnoses references invalidated by an arena reset or free, including aliases and nested fields. `SC0407` diagnoses operations on an already freed arena. Assignments of fresh references after reset restore valid use.
 - `arena reset A;` invalidates references to existing allocations and leaves the lexical arena `A` open for new allocations. `arena free A;` also closes it until the next entry into its arena block. Both statements operate on the nearest enclosing arena with the given name.
+- All 25 exact-span compile-fail and 17 compile-pass regressions passed. Arena reuse matched expected results on Backend A, native SSE2, QEMU AArch64, Wine Win64, and `verify-filc`.
 
 #### M12c — Interprocedural Lifetime Rules & Compile-Fail / Fil-C Verification Suite
 
-- Track which slice or arena arguments can back a function’s returned slice and carry their caller-side provenance through the call. Apply the same lifetime rules to writes through out-parameters. Preserve valid Safe C23 programs, including `tools/sc_inspect/` and the M0–M11 tests.
-- Solve summaries to a fixed point over all function bodies supplied to the compiler, including separate input files. Substitute the evaluated arguments into returned reference fields and out-parameter writes. A conditional write preserves the previous value on paths that skip the write. With a declaration alone, account for possible input aliases and writes through mutable parameters, subject to declared `_Static` and `_Noescape` qualifiers.
-- Check inferred outlives requirements at visible direct calls. Address-taken functions and exported functions without a visible caller must establish the relationship in their own signature.
-- Add compile-fail regressions covering escape paths, aggregate fields, arena invalidation, and calls. Assert the exact `SCxxxx` code and line and column span for each expected diagnostic.
-- Verify positive cases against their expected runtime results on Backend A (`-O3 -Wall -Wextra -Werror`), native x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`.
+- Summaries reach a fixed point across supplied function bodies, including recursion and separate input files. At each call, the checker substitutes the evaluated arguments’ stack scopes and arena generations into returned references, struct fields, and out-parameter writes. A conditional write preserves the previous value on paths that skip it.
+- Calls with only declarations use conservative aliasing and mutable-parameter write rules, subject to declared `_Static` and `_Noescape` qualifiers. The checker applies inferred outlives requirements at visible direct calls. Address-taken functions and exported functions without a visible caller establish the relationship in their signatures.
+- All 28 compile-fail cases matched the expected diagnostic code, file, line, column, and span width. Four compile-pass cases passed. The single-file and multi-file runtime programs matched output and exit status on Backend A (`-O3 -Wall -Wextra -Werror`), native x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `verify-filc`, for 12/12 executions.
 
 #### M12d — M12 Gate
 
-- Pass full `make test` for M0–M12c, including 135/135 `sc_inspect` parity runs in each of the baseline and `-g` matrices, DWARF and GDB checks, and Mach-O SHA-256 signature verification.
-- Verify byte-identical `.text` and `.eh_frame` against v11.0.0 (`d4d54af`) for the existing native benchmarks with matching targets and build options. Pass `SC_BENCH_AVX2=1 make bench` with median paired ratios against Plain C `-O3` of **≤ 1.00×** for Backend A, **≤ 1.50×** for native SSE2, and **≤ 1.00×** for native AVX2.
-- Pass the 10,020-input Fil-C randomized suite with seed `0` on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
+The gate ran at `c6b64fb`. Full `make test` passed M0–M12c with Backend A under `-Wall -Wextra -Werror`, automated DWARF, `.eh_frame`, and GDB checks, QEMU AArch64, Wine Win64, Mach-O SHA-256 signature verification, and 135/135 `sc_inspect` parity runs in each of the baseline and `-g` matrices. The x86-64 GDB checks passed with QEMU because the host blocked native ptrace.
+
+All 18 native comparisons against v11.0.0 (`d4d54af`) matched `.text` and `.eh_frame` byte-for-byte across SSE2, AVX2, and AArch64 NEON, with and without `-g`. Backend A’s emitted benchmark C and compiled `.text` also matched v11.0.0 byte-for-byte.
+
+Two blocks of seven sequential `SC_BENCH_AVX2=1 make bench` runs on logical CPU 1 verified checksum exit `76` on every execution. The table gives median wall time, median ns/op, and median paired ratios against Plain C `-O3`.
+
+| Configuration | First wall time | First ns/op | First paired ratio | Repeat wall time | Repeat ns/op | Repeat paired ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain C `-O3` | 5.93 ms | 0.1157 | 1.0000× | 5.94 ms | 0.1161 | 1.0000× |
+| Backend A `-O3` | 5.99 ms | 0.1170 | 1.0026× | 5.85 ms | 0.1142 | 0.9974× |
+| `verify-filc` | 44.04 ms | 0.8601 | 7.4415× | 43.06 ms | 0.8411 | 7.3587× |
+| Native x86-64 SSE2 | 8.14 ms | 0.1590 | 1.3373× | 7.68 ms | 0.1500 | 1.3213× |
+| Native x86-64 AVX2 | 3.71 ms | 0.0726 | 0.6229× | 3.60 ms | 0.0704 | 0.6160× |
+
+SSE2 and AVX2 met the **1.50×** and **1.00×** limits in both blocks. Backend A exceeded **1.00×** in the first block and met it on repeat at **0.9974×**. Release review accepted the repeat result and the byte-identity check against v11.0.0.
+
+The seed-0 extended Fil-C suite completed 10,020 mutations plus 20 corpus seeds per target with zero compiler or harness traps, crashes, or Fil-C panics. `make fuzz-replay` resolved all 321 external-dependency cases.
+
+| Target | Checked | Machine-encoded | Calls resolved initially | External cases resolved on replay | Calls resolved after replay |
+|---|---:|---:|---:|---:|---:|
+| `x86_64-linux-gnu` | 304/304 | 304/304 | 197 | 107/107 | 304/304 |
+| `aarch64-linux-gnu` | 304/304 | 304/304 | 197 | 107/107 | 304/304 |
+| `x86_64-windows-msvc` | 304/304 | 304/304 | 197 | 107/107 | 304/304 |
 
 ---
 

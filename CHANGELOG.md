@@ -2,6 +2,34 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [12.0.0] - 2026-12-07 — M12 Compile-Time Lifetime and Escape Hardening Complete
+
+M12a–M12d are complete in v12.0.0. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M12.
+
+- **M12a — Region and slice escapes.** Tracks static storage, individual arenas and parameters, and lexical locals by scope and depth. Definite overwrites replace provenance. Branch and loop back-edge joins keep all possible origins. Indirect stores receive the same outlives checks as direct stores. `SC0405` diagnoses stores into longer-lived storage alongside `SC0402` for stack-backed returns and `SC0403` for arena escapes. All 23 exact-span compile-fail and 16 compile-pass cases passed.
+- **M12b — Struct fields and arena lifetimes.** Tracks each reference-bearing field through nested initializers, field assignments, and whole-struct copies. A longer-lived field can be extracted independently. `arena reset A;` invalidates existing references and permits fresh allocation. `arena free A;` also closes the binding until the next entry into its block. `SC0406` diagnoses stale references and `SC0407` diagnoses operations on closed arenas. All 25 exact-span compile-fail and 17 compile-pass cases passed, along with arena reuse on five backend configurations.
+- **M12c — Lifetime summaries across calls.** Computes a fixed point across recursive calls and bodies supplied in separate input files. Returns and out-parameter writes use the caller’s stack scope and arena generation. Conditional writes preserve the prior value on paths that skip the write, and declaration-only calls use conservative signature rules. All 28 exact-span compile-fail and four compile-pass cases passed. Both runtime programs matched expected output and exit status on all six configurations, for 12/12 executions.
+
+### M12d verification
+
+The gate ran at `c6b64fb`. Full `make test` passed M0–M12c with Backend A under `-Wall -Wextra -Werror`, automated DWARF, `.eh_frame`, and GDB checks, QEMU AArch64, Wine Win64, and Mach-O SHA-256 signature verification. Both baseline and `-g` `sc_inspect` matrices passed 135/135. The x86-64 GDB tests passed using QEMU because the host blocked native ptrace.
+
+All 18 native comparisons against v11.0.0 (`d4d54af`) matched `.text` and `.eh_frame` byte-for-byte across SSE2, AVX2, and AArch64 NEON, with and without `-g`. Backend A’s emitted benchmark C and compiled `.text` also matched v11.0.0 byte-for-byte. [M12 gate specification](docs/SPEC.md#m12d--m12-gate)
+
+Two seven-run blocks of `SC_BENCH_AVX2=1 make bench` ran sequentially on logical CPU 1. Every execution returned checksum status `76`. Ratios are medians of the paired comparisons against Plain C `-O3`, calculated from the benchmark’s reported ns/op.
+
+| Configuration | First wall time | First ns/op | First paired ratio | Repeat wall time | Repeat ns/op | Repeat paired ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain C `-O3` | 5.93 ms | 0.1157 | 1.0000× | 5.94 ms | 0.1161 | 1.0000× |
+| Backend A `-O3` | 5.99 ms | 0.1170 | 1.0026× | 5.85 ms | 0.1142 | 0.9974× |
+| `verify-filc` | 44.04 ms | 0.8601 | 7.4415× | 43.06 ms | 0.8411 | 7.3587× |
+| Native x86-64 SSE2 | 8.14 ms | 0.1590 | 1.3373× | 7.68 ms | 0.1500 | 1.3213× |
+| Native x86-64 AVX2 | 3.71 ms | 0.0726 | 0.6229× | 3.60 ms | 0.0704 | 0.6160× |
+
+SSE2 and AVX2 met their 1.50× and 1.00× limits in both blocks. Backend A exceeded its 1.00× limit in the first block and met it on repeat at 0.9974×. Release review accepted the repeat result and the byte-identity check against v11.0.0.
+
+The seed-0 Fil-C suite completed 10,020 mutations and 20 corpus seeds per target with zero compiler or harness traps, crashes, or Fil-C panics. All 304 checked inputs reached machine encoding on each of Linux x86-64, Linux AArch64, and Win64. Each target resolved 197 calls initially and 107 on replay, for 304/304 resolved per target and 321/321 external-dependency cases resolved overall.
+
 ## [11.0.0] - 2026-12-07 — M11 Native DWARF Debuginfo and Unwind Complete
 
 The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M11.
