@@ -232,7 +232,7 @@ static FuzzStage run_native(ScArena *arena, ScInterner *intern, ScDiagEngine *di
     sc_codeobj_init(&obj);
     FuzzStage stage = FUZZ_LOWERING_FAILED;
     if (sc_lir_lower(arena, intern, diag, target, sema, tu, &lir)) {
-        sc_lir_optimize(&lir, target);
+        sc_lir_optimize(arena, &lir, target);
         sc_lir_regalloc(arena, target, &lir);
         if (!fuzz_encode(target, intern, &lir, &obj)) {
             stage = FUZZ_ENCODING_FAILED;

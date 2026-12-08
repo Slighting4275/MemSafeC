@@ -21,6 +21,7 @@ bool sc_lir_natural_loop(const ScLirCfg *cfg, uint32_t header, ScBitSet *members
 uint32_t sc_lir_add_block(ScLirFunc *fn);
 void sc_lir_append(ScLirBlock *block, ScLirInst inst);
 void sc_lir_promote_stack(ScLirFunc *fn);
+void sc_lir_inline(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target, bool *changed);
 void sc_lir_hoist_loops(ScLirFunc *fn);
 void sc_lir_rotate_loops(ScLirFunc *fn);
 

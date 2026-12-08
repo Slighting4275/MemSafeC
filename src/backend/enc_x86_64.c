@@ -973,6 +973,27 @@ static void x64_integer_alu(ScCodeObj *o, const ScLirFunc *fn, const X64Value *v
     x64_store_vreg(o, fn, ins->dst, dst);
 }
 
+static void x64_integer_mul(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint8_t dst = x64_phys(fn, ins->dst, X64_RAX);
+    uint32_t lhs = ins->a, rhs = ins->b;
+    if (x64_phys(fn, rhs, X64_RCX) == dst) {
+        lhs = ins->b;
+        rhs = ins->a;
+    }
+    x64_load_vreg(o, fn, dst, lhs);
+    if (fn->ra.vreg_to_reg[rhs] < 0 && !fn->ra.remat[rhs].active) {
+        x64_mem(o, true, true, 0xAF, dst, X64_RBP, UINT8_MAX, 0, fn->ra.vreg_to_slot[rhs]);
+    } else {
+        uint8_t src = x64_operand(o, fn, rhs, X64_RCX);
+        sc_codeobj_emit_u8(o, x64_rex(true, dst, src));
+        sc_codeobj_emit_u8(o, 0x0F);
+        sc_codeobj_emit_u8(o, 0xAF);
+        sc_codeobj_emit_u8(o, (uint8_t)(0xC0 | ((dst & 7) << 3) | (src & 7)));
+    }
+    if (ins->trap_ovf) x64_overflow_trap(o);
+    x64_store_vreg(o, fn, ins->dst, dst);
+}
+
 bool sc_encode_x86_64(ScInterner *intern,
                       const ScTargetInfo *target,
                       const ScLirProgram *prog,
@@ -1183,16 +1204,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         x64_integer_alu(out_obj, fn, values, ins);
                         break;
                     case LIR_MUL:
-                        if (x64_fold_multiply_add(out_obj, fn, bb, values, &i)) break;
-                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
-                        x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
-                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F);
-                        sc_codeobj_emit_u8(out_obj, 0xAF); sc_codeobj_emit_u8(out_obj, 0xC1);
-                        if (ins->trap_ovf) {
-                            sc_codeobj_emit_u8(out_obj, 0x71); sc_codeobj_emit_u8(out_obj, 0x02); /* jno +2 */
-                            sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
-                        }
-                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        if (!x64_fold_multiply_add(out_obj, fn, bb, values, &i)) x64_integer_mul(out_obj, fn, ins);
                         break;
                     case LIR_SDIV:
                     case LIR_SREM:

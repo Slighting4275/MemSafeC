@@ -649,15 +649,28 @@ static void sc_select_aarch64(ScLirFunc *fn) {
     sc_arena_destroy(&arena);
 }
 
-void sc_lir_optimize(ScLirProgram *prog, const ScTargetInfo *target) {
+void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target) {
     for (size_t i = 0; i < prog->func_count; ++i) {
         ScLirFunc *fn = &prog->funcs[i];
         sc_opt_func(fn);
         sc_lir_promote_stack(fn);
         sc_opt_func(fn);
+    }
+
+    bool *inlined = calloc(prog->func_count == 0 ? 1 : prog->func_count, sizeof(*inlined));
+    if (inlined == nullptr) abort();
+    sc_lir_inline(arena, prog, target, inlined);
+    for (size_t i = 0; i < prog->func_count; ++i) {
+        ScLirFunc *fn = &prog->funcs[i];
+        if (inlined[i]) {
+            sc_opt_func(fn);
+            sc_lir_promote_stack(fn);
+            sc_opt_func(fn);
+        }
         sc_lir_hoist_loops(fn);
         sc_opt_func(fn);
         sc_lir_rotate_loops(fn);
         if (target->arch == SC_ARCH_AARCH64) sc_select_aarch64(fn);
     }
+    free(inlined);
 }

@@ -164,7 +164,7 @@ static bool inspect_program(ScArena *arena, ScInterner *intern, ScDiagEngine *di
         }
     }
     if (ok && check_allocation) {
-        sc_lir_optimize(&program, sema->target);
+        sc_lir_optimize(arena, &program, sema->target);
         sc_lir_regalloc(arena, sema->target, &program);
         for (size_t i = 0; i < fixture->count; ++i) {
             const Expected *expected = &fixture->cases[i];

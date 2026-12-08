@@ -1032,8 +1032,18 @@ static void lir_emit_index_check(ScLirLower *lc, uint32_t idx, uint32_t len) {
 
 static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e);
 
+static void lir_note_volatile(ScLirFunc *fn, const ScExpr *e) {
+    if (e->ty != nullptr && e->ty->is_volatile) fn->has_volatile_access = true;
+    if (e->kind == SC_EXPR_MEMBER) {
+        const ScType *base = e->member.base->ty;
+        if (e->member.is_arrow && base != nullptr && base->kind == SC_TY_PTR) base = base->ptr.inner;
+        if (base != nullptr && base->is_volatile) fn->has_volatile_access = true;
+    }
+}
+
 static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
+    lir_note_volatile(lc->fn, e);
     uint32_t result = lir_lower_lvalue_addr_impl(lc, e);
     sc_recursion_leave(lc->diag);
     return result;
@@ -1159,6 +1169,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e);
 
 static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
+    lir_note_volatile(lc->fn, e);
     uint32_t result = lir_lower_expr_impl(lc, e);
     sc_recursion_leave(lc->diag);
     return result;
@@ -3329,6 +3340,7 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             break;
         }
         case SC_STMT_VAR: {
+            if (s->var.resolved_type->is_volatile) lc->fn->has_volatile_access = true;
             ScLayout lay = sc_layout_of(lc->target, s->var.resolved_type);
             uint64_t sz = lay.size > 0 ? lay.size : 8;
             uint8_t scalar_sz = lir_scalar_size(lc->target, s->var.resolved_type);
@@ -3680,6 +3692,7 @@ bool sc_lir_lower(ScArena *arena,
         lc.ret_ty = d->func.resolved_ret_type;
         lc.sret_slot = SC_VREG_NONE;
         sc_abi_compute_sig(arena, target, d->func.resolved_ret_type, ptys, np, &lc.sig);
+        fn->inline_scalar_return = !d->func.is_variadic && !lc.sig.has_sret && !lc.sig.ret.is_aggregate;
 
         uint32_t sret_in = SC_VREG_NONE;
         if (lc.sig.has_sret) {

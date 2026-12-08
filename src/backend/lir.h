@@ -208,6 +208,8 @@ typedef struct ScLirFunc {
     uint32_t block_count;
     uint32_t block_cap;
     bool has_vectors;
+    bool inline_scalar_return; /* Fixed signature returning a scalar or void. */
+    bool has_volatile_access;
 
     ScRegAllocResult ra;
 } ScLirFunc;
@@ -232,7 +234,7 @@ typedef struct ScLirProgram {
                                 const ScTranslationUnit *tu,
                                 ScLirProgram *out_prog);
 
-void sc_lir_optimize(ScLirProgram *prog, const ScTargetInfo *target);
+void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target);
 uint8_t sc_lir_simd_width(const ScLirInst *ins);
 void sc_lir_disable_vectors(ScArena *arena, ScLirFunc *fn);
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog);

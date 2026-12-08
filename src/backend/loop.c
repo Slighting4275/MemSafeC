@@ -288,6 +288,7 @@ void sc_lir_hoist_loops(ScLirFunc *fn) {
     sc_arena_init(&outer, 0);
     ScLirCfg initial = sc_lir_build_cfg(&outer, fn);
     uint32_t *headers = sc_arena_alloc_array(&outer, uint32_t, initial.reachable);
+    ScBitSet hoisted = sc_bitset_new(&outer, fn->vreg_count);
     size_t count = 0;
     for (uint32_t i = initial.reachable; i > 1; --i) {
         uint32_t h = initial.rpo[i - 1];
@@ -307,6 +308,18 @@ void sc_lir_hoist_loops(ScLirFunc *fn) {
         ScBitSet loop = sc_bitset_new(&arena, cfg.count);
         uint32_t *work = sc_arena_alloc_array(&arena, uint32_t, cfg.count);
         (void)sc_lir_natural_loop(&cfg, h, &loop, work);
+        bool has_call = false;
+        for (uint32_t b = 0; b < cfg.count && !has_call; ++b) {
+            if (!sc_bitset_test(&loop, b)) continue;
+            for (size_t j = 0; j < fn->blocks[b].inst_count; ++j) {
+                const ScLirInst *ins = &fn->blocks[b].insts[j];
+                if (!ins->is_dead && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
+                    (ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
+                    has_call = true;
+                    break;
+                }
+            }
+        }
         ScLirDef *defs = sc_find_defs(&arena, fn);
         ScBitSet moved = sc_bitset_new(&arena, fn->vreg_count);
         uint32_t pre = SC_VREG_NONE;
@@ -320,10 +333,13 @@ void sc_lir_hoist_loops(ScLirFunc *fn) {
                 for (size_t j = 0; j < fn->blocks[b].inst_count; ++j) {
                     ScLirInst *ins = &fn->blocks[b].insts[j];
                     if (ins->is_dead || ins->dst == SC_VREG_NONE || defs[ins->dst].count != 1 ||
+                        (has_call && sc_bitset_test(&hoisted, ins->dst)) ||
                         !sc_can_speculate(ins) || !sc_loop_invariant(&cfg, &loop, defs, &moved, ins->a, h) ||
                         !sc_loop_invariant(&cfg, &loop, defs, &moved, ins->b, h)) continue;
+                    /* Keep inner-loop invariants out of the outer loop's call live range. */
                     if (pre == SC_VREG_NONE) pre = sc_loop_preheader(fn, &cfg, &loop, h);
                     sc_lir_append(&fn->blocks[pre], *ins);
+                    sc_bitset_set(&hoisted, ins->dst);
                     sc_bitset_set(&moved, ins->dst);
                     ins->is_dead = true;
                     changed = true;

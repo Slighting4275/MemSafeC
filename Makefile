@@ -63,6 +63,7 @@ BACKEND_SRCS := \
 	src/backend/vector.c \
 	src/backend/cfg.c \
 	src/backend/loop.c \
+	src/backend/inline.c \
 	src/backend/opt.c \
 	src/backend/regalloc.c \
 	src/backend/enc_x86_64.c \
@@ -187,6 +188,10 @@ $(TEST_DIR)/run_m9a_tests: tests/run_m9a_tests.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
+$(TEST_DIR)/run_m10a_tests: tests/run_m10a_tests.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
 define native_coverage_rule
 $(NATIVE_COVERAGE_DIR)/$(1)/%.o: tests/native_coverage/%.c
 	@mkdir -p $$(dir $$@)
@@ -198,7 +203,7 @@ $(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$
 
 test bench: export SC_BACKEND_WERROR := 1
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(NATIVE_COVERAGE_OBJECTS)
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(NATIVE_COVERAGE_OBJECTS)
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -253,6 +258,9 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	@echo "==> Running M9c SIMD edge cases and cross-backend trap regressions"
 	./$(TEST_DIR)/run_m9a_tests --m9c
 	python3 tests/run_m9c_tests.py
+	@echo "==> Running M10a inliner legality and trap-order regressions"
+	./$(TEST_DIR)/run_m10a_tests
+	python3 -B tests/run_m10a_runtime.py
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
