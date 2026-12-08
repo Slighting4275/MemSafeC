@@ -8,7 +8,7 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-The current release, **v12.0.0**, completes M12 lifetime and escape hardening. [M12 guide on GitHub](https://github.com/Slighting4275/MemSafeC/wiki/M12-Lifetime-and-Escape-Hardening) · [M12 guide on GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/M12-Lifetime-and-Escape-Hardening)
+The current release, **v13.0.0**, completes M13 floating-point SIMD auto-vectorization. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M13a–M13d. [M13 guide on GitHub](https://github.com/Slighting4275/MemSafeC/wiki/M13-Floating-Point-SIMD) · [M13 guide on GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/M13-Floating-Point-SIMD)
 
 ---
 
@@ -51,6 +51,16 @@ Inside an arena block, `arena reset A;` invalidates existing references and keep
 
 ---
 
+## M13 floating-point SIMD
+
+Native builds auto-vectorize elementwise `+`, `-`, `*`, and `/` over one or more `float` or `double` slices when the loop has unit stride and proven bounds. SSE2 and NEON use 128-bit vectors. `--cpu-features=avx2` enables 256-bit vectors on x86-64 with verified `vzeroupper` transitions. M10b's full byte-range guard sends overlap or address wrap through the original scalar loop. Scalar and packed `float` both round to binary32. At the M13a checkpoint, 33 inspected bodies had zero inner-loop spills, reloads, or bounds-trap branches and 11/11 Linux/macOS NEON pairs matched byte-for-byte.
+
+Sums and dot products keep scalar source order by default. Native `build --fp-reassociate` enables deterministic lane-order SIMD sums and dot products on SSE2, AVX2, and NEON. Extra accumulator lanes start with `-0.0`. Dot products use separate rounded multiplies and adds, without FMA contraction. Invalid or duplicate flag uses report `SC0014`. [M13 specification](docs/SPEC.md#411-m13--floating-point-floatdouble-simd-auto-vectorization)
+
+One Fil-C-compiled C23 runner in `make test` covers lengths 0–33 across eight element offsets, with `-0.0`, `±Inf`, quiet and signaling NaNs, subnormals, and cancellation. Each of six configurations passed 3,264 bit-exact elementwise and 8,840 strict sum/dot comparisons, along with 32 overlap cases, two adjacent-range controls, and bounds-trap checks. SSE2, AVX2, and NEON each passed another 8,840 opt-in comparisons. The runner passed 66 range-guard probes overall and verified exact DWARF spans and `-g` byte-identity on all three ISAs.
+
+At M13d (`2bcd440`), full `make -j4 test` passed through M13c, including 135/135 `sc_inspect` runs each with and without `-g`. All 18 integer image pairs matched v12.0.0 in `.text` and `.eh_frame`. The seed-0 Fil-C run completed 10,020 mutations plus 20 corpus seeds per target, and replay resolved all 321 external-dependency cases. [M13d verification](CHANGELOG.md#m13d-verification)
+
 ## Building & Testing
 
 Requires Fil-C (`/opt/fil/bin/filcc`) on Linux `x86_64`.
@@ -77,27 +87,31 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v12.0.0
+make dist DIST_REV=v13.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-### v12.0.0 performance
+### v13.0.0 performance
 
-On an AVX2 Linux x86-64 host, run `SC_BENCH_AVX2=1 make bench` to compare both native SIMD modes against the same Plain C build. At M12d (`c6b64fb`), two sequential seven-run blocks pinned to logical CPU 1 measured 51.2 million slice operations per build and verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
+On an AVX2 Linux x86-64 host, `SC_BENCH_AVX2=1 make bench` compares both native SIMD modes against the same Plain C build. At M13d (`2bcd440`), two sequential seven-run blocks pinned to logical CPU 1 verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
 
 | Configuration | First block wall time | First block ns/op | First block paired ratio | Repeat wall time | Repeat ns/op | Repeat paired ratio |
 |---|---:|---:|---:|---:|---:|---:|
-| Plain C `-O3` | 5.93 ms | 0.1157 | 1.0000× | 5.94 ms | 0.1161 | 1.0000× |
-| Backend A `-O3` | 5.99 ms | 0.1170 | 1.0026× | 5.85 ms | 0.1142 | 0.9974× |
-| `verify-filc` | 44.04 ms | 0.8601 | 7.4415× | 43.06 ms | 0.8411 | 7.3587× |
-| Native x86-64 SSE2 | 8.14 ms | 0.1590 | 1.3373× | 7.68 ms | 0.1500 | 1.3213× |
-| Native x86-64 AVX2 | 3.71 ms | 0.0726 | 0.6229× | 3.60 ms | 0.0704 | 0.6160× |
+| Plain C `-O3` | 7.27 ms | 0.1420 | 1.0000× | 7.80 ms | 0.1523 | 1.0000× |
+| Backend A `-O3` | 7.34 ms | 0.1434 | 1.0056× | 7.99 ms | 0.1561 | 1.0334× |
+| `--verify-filc` | 53.98 ms | 1.0542 | 7.2977× | 56.22 ms | 1.0981 | 7.2101× |
+| Native x86-64 SSE2 | 9.85 ms | 0.1925 | 1.3418× | 10.15 ms | 0.1982 | 1.2845× |
+| Native x86-64 AVX2 | 4.52 ms | 0.0883 | 0.6031× | 4.79 ms | 0.0935 | 0.6228× |
 
-Both blocks met the native limits of **1.50×** for SSE2 and **1.00×** for AVX2. Backend A measured **1.0026×** in the first block and cleared its **1.00×** limit at **0.9974×** on repeat. Its emitted benchmark C and compiled `.text` matched v11.0.0 byte-for-byte. [M12 verification results](docs/SPEC.md#m12d--m12-gate)
+Both blocks met the native limits of 1.50× for SSE2 and 1.00× for AVX2. Backend A exceeded its 1.00× limit in both blocks. Release review granted a host clock/load jitter waiver based on byte-identical emitted benchmark C and compiled `.text` against v12.0.0.
+
+Paired FP tests measured 2.636×–173.845× speedups on native x86-64 and up to 3.5004× under QEMU AArch64. The two-lane QEMU NEON `double` dot product was effectively neutral at 0.9974× across 22 pairs. [Paired FP results and benchmark protocol](CHANGELOG.md#m13d-paired-fp-benchmarks)
 
 ### CLI Usage
 
 Native x86-64 builds accept `--cpu-features=sse2` and `--cpu-features=avx2`. SSE2 is the default. Use AVX2 when the deployment CPU supports it and the OS supports AVX register state.
+
+`build --backend=native --fp-reassociate` opts in to a different floating-point accumulation order for eligible sums and dot products. The flag takes no value and may appear once.
 
 `build -g` emits DWARF 4 on native Linux x86-64 and AArch64. Backend A forwards `-g` to the C compiler. Other commands and native targets report `SC0013` when given `-g`.
 

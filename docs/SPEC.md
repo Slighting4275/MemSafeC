@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M12d complete. M13 approved. Current release v12.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M13d complete. Current release v13.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -609,31 +609,36 @@ The seed-0 extended Fil-C suite completed 10,020 mutations plus 20 corpus seeds 
 
 ### 4.11 M13 — Floating-Point (`float`/`double`) SIMD Auto-Vectorization
 
-The freeze on new `sc_*` built-ins and intrinsics remains active throughout M13a–M13d.
+M13a–M13d are complete in v13.0.0. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M13.
 
 #### M13a — FP Vector Legality & Elementwise SSE2/NEON Codegen
 
-- Extend M9/M10 vector legality and LIR lowering to single- and multi-slice `float` and `double` elementwise `+`, `-`, `*`, and `/` in unit-stride loops with proven bounds. Use M10b's static non-overlap proof or runtime guard over the full accessed byte ranges where reads and writes may alias. Overlap or wrapping range arithmetic selects the original scalar loop. Unproven bounds retain scalar checks and traps.
-- Emit portable 128-bit SSE2 on x86-64 and 128-bit NEON with byte-identical loop bodies on `aarch64-linux-gnu` and `aarch64-macos`. Verify zero inner-loop spills, reloads, or bounds-trap branches. Preserve zero-trip behavior, scalar tails, and bit-exact IEEE-754 results against scalar execution on each target.
+- M9/M10 legality and vector LIR cover single- and multi-slice `float` and `double` elementwise `+`, `-`, `*`, and `/` in unit-stride loops with M6a-proven bounds. The compiler uses M10b's static non-overlap proof or a runtime guard over the full accessed byte ranges. Overlap or wrapping range arithmetic enters the original scalar loop at index zero. Unproven bounds retain scalar checks and traps.
+- The compiler emits portable 128-bit SSE2 on x86-64 and 128-bit NEON on AArch64. Scalar and packed `float` operations both round to binary32. Zero-trip behavior, scalar tails, and target-local IEEE-754 bit patterns match scalar execution. At the M13a checkpoint, all 33 inspected loop bodies had zero inner-loop spills, reloads, or bounds-trap branches, and all 11 Linux/macOS NEON loop pairs matched byte-for-byte.
 
 #### M13b — Feature-Gated AVX2 FP Codegen & Opt-In FP Reductions/Dot Products
 
-- Extend `--cpu-features=avx2` to emit 256-bit elementwise FP loops with eight `float` or four `double` lanes. Verify `vzeroupper` at vector exits, direct and indirect calls, and returns as required by the M10c discipline.
-- Keep `float` and `double` reductions and dot products scalar and bit-exact by default. `build --backend=native --fp-reassociate` permits reassociated SIMD accumulation for proven-bounds, unit-stride FP sums and dot products on SSE2, AVX2, and NEON. The switch takes no value and may appear once. Invalid uses report `SC0014`. Each dot-product multiply rounds before its add. The switch changes only the accumulation order and leaves FP contraction disabled in these kernels.
-- Seed lane zero with the original accumulator and fill the extra lanes with `-0.0`. Accumulate full vectors by lane. AVX2 adds corresponding lanes across the two 128-bit halves first. The 128-bit horizontal sum then adds adjacent pairs, followed by a final pair sum for `float`. Continue in source order through the scalar tail. Trips shorter than one vector use the original scalar loop with the original seed.
+- `--cpu-features=avx2` enables 256-bit elementwise FP loops with eight `float` or four `double` lanes. The M10c `vzeroupper` discipline was verified at vector exits and before direct calls, indirect calls, and returns in functions that use YMM registers.
+- `float` and `double` reductions and dot products use scalar source order and preserve exact results by default. `build --backend=native --fp-reassociate` permits SIMD accumulation for proven-bounds, unit-stride sums and dot products on SSE2, AVX2, and NEON. The switch takes no value and may appear once. Invalid uses report `SC0014`. Each dot-product multiply rounds separately from the add, with FMA contraction disabled.
+- Lane zero starts with the original accumulator and extra lanes start with `-0.0`, preserving the signed-zero identity. Accumulation proceeds by lane. AVX2 first adds corresponding lanes across its two 128-bit halves. The 128-bit horizontal sum adds adjacent pairs, followed by a final pair sum for `float`. The scalar tail continues in source order. Trips shorter than one vector use the original scalar loop and seed.
 
 #### M13c — IEEE-754 Edge-Case & Cross-Backend Differential Suite
 
-- Exercise both FP types at every length from 0 through 33 with element-aligned offsets that yield SIMD-unaligned addresses. Cover overlap fallback, unproven-bounds traps, and IEEE-754 edge values (`-0.0`, `±Inf`, `NaN`, and subnormals). Compare elementwise results and default reductions and dot products bit-for-bit with scalar execution. Verify opt-in reductions and dot products against references that use the selected SIMD accumulation order.
-- Run the suite on Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64 SSE2 and AVX2, Linux AArch64 under QEMU, Win64 under Wine, and `--verify-filc`.
-- Verify native DWARF line and source-span tracking with `-g` for the vector body, scalar tail, and retained scalar traps. Compare `.text` and `.eh_frame` byte-for-byte for the same vectorized FP kernels compiled with and without `-g`.
+- A single Fil-C-compiled C23 runner in `make test` exercises both FP types at every length from 0 through 33 across eight element offsets, including SIMD-unaligned addresses. It covers `-0.0`, `±Inf`, quiet and signaling NaNs, subnormals, and cancellation.
+- Each configuration passed 3,264 bit-exact elementwise and 8,840 strict sum/dot comparisons against scalar execution. Each also passed 32 overlap cases, two adjacent-range controls, and unproven-bounds trap tests. The six configurations are Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64 SSE2 and AVX2, QEMU Linux AArch64, Wine Win64, and `--verify-filc`. SSE2, AVX2, and NEON each passed another 8,840 opt-in lane-order comparisons against deterministic references. The three ISAs passed 66 range-guard probes in total, including byte-count and address-endpoint wrap.
+- `readelf` and `llvm-dwarfdump --verify` passed on SSE2, AVX2, and NEON. The DWARF line tables map vector instructions, scalar tails, horizontal reductions, and retained bounds traps to their exact source lines and columns. FP elementwise, sum, and dot kernels have byte-identical `.text` and `.eh_frame` with and without `-g` on all three ISAs.
 
 #### M13d — M13 Gate
 
-- Pass full `make test` covering M0–M13c, including 135/135 `sc_inspect` parity runs in each of the baseline and `-g` matrices, automated DWARF and GDB checks, and Mach-O SHA-256 signature verification.
-- Confirm byte-identical `.text` and `.eh_frame` against v12.0.0 (`01bb948`) on the existing native integer benchmarks.
-- Pass `SC_BENCH_AVX2=1 make bench` with median paired ratios against Plain C `-O3` of at most **1.00×** for Backend A, **1.50×** for native SSE2, and **1.00×** for native AVX2. Verify measurable native x86-64 and QEMU AArch64 speedups on FP kernels against scalar execution of the same kernels on each target.
-- Pass the extended Fil-C randomized suite with seed `0` and 10,020 randomized inputs per target on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
+The gate ran at `2bcd440`. Full `make -j4 test` passed M0–M13c with warning-free Backend A under `-Wall -Wextra -Werror`, automated DWARF, `.eh_frame`, and GDB checks, QEMU AArch64, Wine Win64, and Mach-O SHA-256 signature verification. Both baseline and `-g` `sc_inspect` matrices passed 135/135. The x86-64 GDB checks ran successfully under QEMU because the host blocked native ptrace.
+
+All 18 native integer image pairs matched v12.0.0 (`01bb948`) byte-for-byte in `.text` and `.eh_frame` across SSE2, AVX2, and NEON, with and without `-g`. FP elementwise, sum, and dot kernels passed `-g` byte-identity on all three ISAs. Backend A's emitted benchmark C and compiled `.text` matched v12.0.0 byte-for-byte.
+
+Two blocks of seven sequential `SC_BENCH_AVX2=1 make bench` runs on logical CPU 1 verified checksum exit `76` on every execution. SSE2 met its 1.50× limit and AVX2 met its 1.00× limit in both blocks. Backend A measured 1.0056× and 1.0334× against its 1.00× limit. Release review granted a host clock/load jitter waiver based on the byte-identical Backend A output. [Integer benchmark results](../CHANGELOG.md#m13d-integer-benchmarks)
+
+FP benchmarks used 11 alternating pairs per target and kernel on CPU 1, with verified outputs and checksums over 4,099 elements and 4,096 iterations. Relative to scalar execution of the same kernels, native x86-64 speedups ranged from 2.636× to 173.845×, and QEMU AArch64 reached 3.5004×. The two-lane QEMU NEON `double` dot product measured 0.9974× pooled over 22 pairs, effectively neutral in this TCG workload. [Paired FP benchmark results](../CHANGELOG.md#m13d-paired-fp-benchmarks)
+
+The extended Fil-C suite used seed 0 and completed 10,020 mutations plus 20 corpus seeds per target, with zero compiler or harness traps, crashes, or Fil-C panics. On each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, all 304 checked cases reached machine encoding. Calls resolved in 197 cases initially and in the remaining 107/107 on replay, for 304/304 per target. `make fuzz-replay` resolved all 321 external-dependency cases.
 
 ---
 
