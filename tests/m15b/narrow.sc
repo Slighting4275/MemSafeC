@@ -39,6 +39,16 @@ static int32_t signed_word(uint8_t lo, uint8_t hi) {
     return word;
 }
 
+static void serialize_big_endian(char[_Slice] output, const int16_t[_Slice] input) {
+    size_t complete = output.len / 2;
+    if (input.len > complete) return;
+    for (size_t i = 0; i < input.len; ++i) {
+        uint16_t word = (uint16_t)input[i];
+        output[i * 2] = (char)(uint8_t)(word >> 8);
+        output[i * 2 + 1] = (char)(uint8_t)word;
+    }
+}
+
 static void matrix(void) {
     uint8_t bytes[INPUT_BYTES] = {};
     uint32_t bits[WINDOW] = {};
@@ -91,6 +101,26 @@ static void matrix(void) {
             compare(got_right, expected_right, sizeof(got_right), "stereo right", n, off);
             quantize_pcm16(packed[off..off+n], fp[src..src+n]);
             compare(packed, reference, sizeof(packed), "pack", n, off);
+            char serialized[INPUT_BYTES] = {};
+            char expected_bytes[INPUT_BYTES] = {};
+            for (size_t i = 0; i < INPUT_BYTES; ++i) {
+                serialized[i] = 'X'; expected_bytes[i] = 'X';
+            }
+            for (size_t i = 0; i < n; ++i) {
+                uint16_t word = (uint16_t)reference[off + i];
+                expected_bytes[src + 2 * i] = (char)(uint8_t)word;
+                expected_bytes[src + 2 * i + 1] = (char)(uint8_t)(word >> 8);
+            }
+            serialize_pcm16(serialized[src..src+2*n], packed[off..off+n]);
+            compare(serialized, expected_bytes, sizeof(serialized), "serialize", n, off);
+            for (size_t i = 0; i < n; ++i) {
+                size_t pos = src + 2 * i;
+                char lo = expected_bytes[pos];
+                expected_bytes[pos] = expected_bytes[pos + 1];
+                expected_bytes[pos + 1] = lo;
+            }
+            serialize_big_endian(serialized[src..src+2*n], packed[off..off+n]);
+            compare(serialized, expected_bytes, sizeof(serialized), "big-endian serialize", n, off);
             if (peak_pcm16(packed[off..off+n], 0) != peak ||
                 peak_pcm16(packed[off..off+n], 0xf0000000U) != 0xf0000000U ||
                 sum_squares(packed[off..off+n]) != squares) sc_exit(3);
@@ -151,21 +181,69 @@ static void decode_unproven(float[_Slice] out, const uint8_t[_Slice] in) {
     }
 }
 
+#define OVERLAP_WORDS 66U
+#define OVERLAP_BYTES 132U
+#define OVERLAP_SRC 32U
+#define OVERLAP_LENGTH 33U
+
+struct PcmBuffer { int16_t words[OVERLAP_WORDS]; };
+struct CharBuffer { char bytes[OVERLAP_BYTES]; };
+
+static void serialize_overlap(void) {
+    struct PcmBuffer got = {};
+    char expected[OVERLAP_BYTES] = {};
+    /* Exercise exact alias and both directions at every offset of 1..31 bytes. */
+    for (size_t off = 1; off < 2 * OVERLAP_SRC; ++off) {
+        for (size_t i = 0; i < OVERLAP_WORDS; ++i) {
+            uint16_t word = words[i & 7U];
+            got.words[i] = (int16_t)word;
+            expected[i * 2] = (char)(uint8_t)word;
+            expected[i * 2 + 1] = (char)(uint8_t)(word >> 8);
+        }
+        for (size_t i = 0; i < OVERLAP_LENGTH; ++i) {
+            char lo = expected[OVERLAP_SRC + i * 2];
+            char hi = expected[OVERLAP_SRC + i * 2 + 1];
+            expected[off + i * 2] = lo;
+            expected[off + i * 2 + 1] = hi;
+        }
+        __unsafe {
+            struct CharBuffer *alias = (struct CharBuffer *)&got;
+            serialize_pcm16(alias->bytes[off..off+2*OVERLAP_LENGTH],
+                            got.words[OVERLAP_SRC/2..OVERLAP_SRC/2+OVERLAP_LENGTH]);
+        }
+        compare(got.words, expected, sizeof(expected), "serialize overlap", OVERLAP_LENGTH, off);
+    }
+}
+
+static void serialize_unproven(char[_Slice] out, const int16_t[_Slice] in) {
+    for (size_t i = 0; i < in.len; ++i) {
+        uint16_t word = (uint16_t)in[i];
+        out[i * 2] = (char)(uint8_t)word;
+        out[i * 2 + 1] = (char)(uint8_t)(word >> 8);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 1) {
         matrix();
         overlap();
+        serialize_overlap();
         sc_print("narrow matrix and overlap passed\n");
         return 0;
     }
     const uint8_t one[1] = { 7 };
     float output[17] = {};
+    const int16_t samples[17] = { -32768 };
+    char serialized[1] = { 'X' };
     if (argv[1][0] == 'z') {
         decode_unproven(output[0..0], one[0..1]);
-        return 0;
+        serialize_unproven(serialized[0..0], samples[0..0]);
+        serialize_pcm16(serialized[0..1], samples[0..17]);
+        return serialized[0] == 'X' ? 0 : 1;
     }
     sc_print("before\n");
-    decode_unproven(output[0..17], one[0..1]);
+    if (argv[1][0] == 's') serialize_unproven(serialized[0..1], samples[0..17]);
+    else decode_unproven(output[0..17], one[0..1]);
     sc_print("after\n");
     return 0;
 }

@@ -36,6 +36,16 @@ static void quantize_pcm16(int16_t[_Slice] output, const float[_Slice] input) {
     }
 }
 
+static void serialize_pcm16(char[_Slice] output, const int16_t[_Slice] input) {
+    size_t complete = output.len / 2;
+    if (input.len > complete) return;
+    for (size_t i = 0; i < input.len; ++i) {
+        uint16_t word = (uint16_t)input[i];
+        output[i * 2] = (char)(uint8_t)word;
+        output[i * 2 + 1] = (char)(uint8_t)(word >> 8);
+    }
+}
+
 static uint32_t peak_pcm16(const int16_t[_Slice] input, uint32_t peak) {
     for (size_t i = 0; i < input.len; ++i) {
         int32_t sample = (int32_t)input[i];
@@ -128,12 +138,8 @@ void wav_process_block(const uint8_t[_Slice] bytes, char[_Slice] output, struct 
     } else {
         size_t complete = output.len / 2;
         if (left_pcm.len <= complete) {
-            for (; i < left_pcm.len; ++i) {
-                size_t pos = 2 * i;
-                uint16_t left = (uint16_t)left_pcm[i];
-                output[pos] = (char)(uint8_t)left;
-                output[pos + 1] = (char)(uint8_t)(left >> 8);
-            }
+            serialize_pcm16(output, left_pcm);
+            i = left_pcm.len;
         }
     }
     for (; i < left_pcm.len; ++i) {

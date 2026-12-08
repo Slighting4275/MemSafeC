@@ -413,7 +413,9 @@ static void check_narrow_differential(const Configuration *config, FILE *log) {
     check_probe(log, config, "narrow", binary, nullptr, "narrow matrix and overlap passed\n", 0);
     check_probe(log, config, "narrow", binary, "z", "", 0);
     check_probe(log, config, "narrow", binary, "t", "before\n", config->trap);
-    printf("PASS [M15b] %s 272 length/alignment cases, 15 overlap controls, zero trip and unproven trap\n", config->name);
+    check_probe(log, config, "serialize", binary, "s", "before\n", config->trap);
+    printf("PASS [M15c] %s 272 length/alignment cases including swapped bytes, 78 overlap controls, "
+           "zero trip and two unproven traps\n", config->name);
 }
 
 int main(int argc, char **argv) {
@@ -449,7 +451,7 @@ int main(int argc, char **argv) {
     }
     if (narrow_only) {
         check_narrow_wav();
-        FILE *log = fopen(FP_WORK "/m15b-results.tsv", "wb");
+        FILE *log = fopen(FP_WORK "/m15c-results.tsv", "wb");
         REQUIRE(log != nullptr);
         fputs("configuration\tmode\tcase\texit\n", log);
         for (size_t i = 0; i < sizeof configs / sizeof *configs; ++i) check_narrow_differential(&configs[i], log);

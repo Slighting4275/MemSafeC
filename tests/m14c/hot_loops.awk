@@ -175,7 +175,7 @@ END {
             high[functions] = hex($3)
             check_ymm_function($1, low[functions], high[functions])
         }
-        if (functions != 6) fail("expected six DWARF function ranges")
+        if (functions != 7) fail("expected seven DWARF function ranges")
         for (i = 1; i <= count; ++i) {
             if (operand[i] !~ /%ymm/) continue
             inside = 0

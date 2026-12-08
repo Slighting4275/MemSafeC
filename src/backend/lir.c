@@ -3487,14 +3487,11 @@ static const ScExpr *lir_narrow_initializer(ScLirLower *lc, const ScStmt *s, Lir
     return s->var.init;
 }
 
-static const ScExpr *lir_pcm_byte(ScLirLower *lc, const ScExpr *e, const ScVrpBinding *iv,
-                                  unsigned stride_bytes, unsigned offset) {
-    const ScExpr *word = lir_narrow_cast(lc, e, LIR_C_INT, 32, true);
-    if (word == nullptr) word = lir_narrow_cast(lc, e, LIR_C_INT, 32, false);
-    if (word == nullptr) word = e;
-    if (word->kind != SC_EXPR_INDEX || !word->index.bounds_elided || !lir_vector_slice(word->index.base) ||
-        !lir_narrow_type(lc, word->ty, LIR_C_INT, 8, true)) return nullptr;
-    const ScExpr *pos = word->index.index;
+static const ScExpr *lir_pcm_index(const ScExpr *index, const ScVrpBinding *iv,
+                                   unsigned stride_bytes, unsigned offset) {
+    if (index->kind != SC_EXPR_INDEX || !index->index.bounds_elided ||
+        !lir_vector_slice(index->index.base)) return nullptr;
+    const ScExpr *pos = index->index.index;
     if (offset != 0) {
         pos = lir_narrow_binary(pos, SC_TOK_PLUS);
         if (pos == nullptr || !lir_narrow_int(pos->binary.rhs, offset)) return nullptr;
@@ -3504,7 +3501,16 @@ static const ScExpr *lir_pcm_byte(ScLirLower *lc, const ScExpr *e, const ScVrpBi
     if (stride == nullptr ||
         !((lir_uses_binding(stride->binary.lhs, iv) && lir_narrow_int(stride->binary.rhs, stride_bytes)) ||
           (lir_uses_binding(stride->binary.rhs, iv) && lir_narrow_int(stride->binary.lhs, stride_bytes)))) return nullptr;
-    return word->index.base;
+    return index->index.base;
+}
+
+static const ScExpr *lir_pcm_byte(ScLirLower *lc, const ScExpr *e, const ScVrpBinding *iv,
+                                  unsigned stride_bytes, unsigned offset) {
+    const ScExpr *byte = lir_narrow_cast(lc, e, LIR_C_INT, 32, true);
+    if (byte == nullptr) byte = lir_narrow_cast(lc, e, LIR_C_INT, 32, false);
+    if (byte == nullptr) byte = e;
+    if (!lir_narrow_type(lc, byte->ty, LIR_C_INT, 8, true)) return nullptr;
+    return lir_pcm_index(byte, iv, stride_bytes, offset);
 }
 
 static ScNarrowLoop lir_analyze_pcm_decode(ScLirLower *lc, const ScStmt *statement, const ScVrpBinding *iv,
@@ -3584,6 +3590,42 @@ static ScNarrowLoop lir_analyze_pcm_peak(ScLirLower *lc, ScStmt *const *s, const
     return (ScNarrowLoop){ .op = LIR_VPEAK_ACCUM, .source = input->index.base, .peak = peak, .span = assign->span };
 }
 
+static const ScExpr *lir_pcm_store_byte(ScLirLower *lc, const ScStmt *stmt, const ScVrpBinding *iv,
+                                        const ScVrpBinding *sample, unsigned offset) {
+    const ScExpr *assign = lir_narrow_assignment(stmt);
+    if (assign == nullptr) return nullptr;
+    const ScExpr *lhs = assign->binary.lhs;
+    const ScExpr *byte = assign->binary.rhs;
+    if (lhs->ty->kind != SC_TY_PRIM) return nullptr;
+    if (lhs->ty->prim == SC_PRIM_CHAR) {
+        if (byte->kind != SC_EXPR_CAST || byte->ty->kind != SC_TY_PRIM ||
+            byte->ty->prim != SC_PRIM_CHAR) return nullptr;
+        byte = byte->cast.expr;
+    } else if (!lir_narrow_type(lc, lhs->ty, LIR_C_INT, 8, true)) {
+        return nullptr;
+    }
+    const ScExpr *value = lir_narrow_cast(lc, byte, LIR_C_INT, 8, true);
+    if (offset != 0) {
+        value = lir_narrow_binary(value, SC_TOK_RSHIFT);
+        if (value == nullptr || !lir_narrow_int(value->binary.rhs, 8)) return nullptr;
+        value = value->binary.lhs;
+    }
+    if (!lir_uses_binding(value, sample)) return nullptr;
+    return lir_pcm_index(lhs, iv, 2, offset);
+}
+
+static ScNarrowLoop lir_analyze_pcm_serialize(ScLirLower *lc, ScStmt *const *s, const ScVrpBinding *iv) {
+    const ScExpr *word = lir_narrow_initializer(lc, s[0], LIR_C_INT, 16, true);
+    const ScExpr *input = lir_narrow_cast(lc, word, LIR_C_INT, 16, true);
+    if (input == nullptr || !lir_vector_index(input, iv) ||
+        !lir_narrow_type(lc, input->ty, LIR_C_INT, 16, false)) return (ScNarrowLoop){};
+    const ScExpr *lo = lir_pcm_store_byte(lc, s[1], iv, s[0]->var.vrp_binding, 0);
+    const ScExpr *hi = lir_pcm_store_byte(lc, s[2], iv, s[0]->var.vrp_binding, 1);
+    if (lo == nullptr || hi == nullptr || lo->vrp_binding != hi->vrp_binding) return (ScNarrowLoop){};
+    return (ScNarrowLoop){ .op = LIR_VSTORE, .source = input->index.base, .destination = lo,
+                           .span = s[1]->span };
+}
+
 static ScNarrowLoop lir_analyze_narrow_loop(ScLirLower *lc, const ScStmt *stmt) {
     const ScVrpBinding *iv = lir_vector_induction(lc, stmt);
     const ScStmt *body = stmt->for_s.body;
@@ -3599,7 +3641,10 @@ static ScNarrowLoop lir_analyze_narrow_loop(ScLirLower *lc, const ScStmt *stmt) 
             left.right = right.destination;
             return left;
         }
-        case 3: return lir_analyze_pcm_peak(lc, body->block.stmts, iv);
+        case 3: {
+            ScNarrowLoop copy = lir_analyze_pcm_serialize(lc, body->block.stmts, iv);
+            return copy.op == LIR_VSTORE ? copy : lir_analyze_pcm_peak(lc, body->block.stmts, iv);
+        }
         case 4: return lir_analyze_pcm_pack(lc, body->block.stmts, iv);
         default: return (ScNarrowLoop){};
     }
@@ -3738,7 +3783,8 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     bool stereo = plan.op == LIR_VPCM_STEREO;
     uint8_t lanes = sc_lir_vector_bytes(lc->target) / (peak || stereo ? 4 : 2);
     ScVectorSlice src = { .expr = plan.source, .bytes = stereo || plan.op == LIR_VPCM_PACK ? 4 : 2 };
-    ScVectorSlice dst = { .expr = plan.destination, .bytes = plan.op == LIR_VPCM_PACK ? 2 : 4 };
+    bool serialize = plan.op == LIR_VSTORE;
+    ScVectorSlice dst = { .expr = plan.destination, .bytes = plan.op == LIR_VPCM_PACK || serialize ? 2 : 4 };
     ScVectorSlice right = { .expr = plan.right, .bytes = 4 };
     const ScExpr *cond = stmt->for_s.cond;
     uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
@@ -3752,7 +3798,7 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     lc->cur_bb = guard;
     src.base = lir_vector_base(lc, &src);
     uint32_t src_end = lir_narrow_end(lc, src.base, count, src.bytes);
-    uint32_t max_count = lir_k(lc, (int64_t)(UINT64_MAX / (peak ? 2 : 4)));
+    uint32_t max_count = lir_k(lc, (int64_t)(UINT64_MAX / (peak || serialize ? 2 : 4)));
     uint32_t no_wrap = lir_op2(lc, LIR_UCMP_LE, count, max_count);
     uint32_t ok = lir_op2(lc, LIR_AND, no_wrap, lir_op2(lc, LIR_UCMP_GE, src_end, src.base));
     if (!peak) {
@@ -3789,17 +3835,31 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     lir_jmp(lc, body);
     lc->cur_bb = body;
     uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
-    uint32_t input = lir_vector_address(lc, &src, iv);
-    uint32_t output = peak ? SC_VREG_NONE : lir_vector_address(lc, &dst, iv);
-    uint32_t *args = thresholds;
-    if (stereo) {
-        args = sc_arena_alloc_array(lc->arena, uint32_t, 1);
-        args[0] = lir_vector_address(lc, &right, iv);
+    if (serialize) {
+        /* All native targets are little-endian. The two ordered byte stores
+         * reproduce the loaded representation when the full ranges are disjoint. */
+        uint32_t words = lir_new_vreg(lc->fn);
+        ScLirInst move = { .op = LIR_VLOAD, .dst = words, .a = lir_vector_address(lc, &src, iv), .size_bytes = 2,
+                           .lane_bytes = 2, .vector_lanes = lanes, .location.span = plan.source->span };
+        lir_emit(lc, move);
+        move.op = LIR_VSTORE;
+        move.a = lir_vector_address(lc, &dst, iv);
+        move.b = words;
+        move.location.span = plan.span;
+        lir_emit(lc, move);
+    } else {
+        uint32_t input = lir_vector_address(lc, &src, iv);
+        uint32_t output = peak ? SC_VREG_NONE : lir_vector_address(lc, &dst, iv);
+        uint32_t *args = thresholds;
+        if (stereo) {
+            args = sc_arena_alloc_array(lc->arena, uint32_t, 1);
+            args[0] = lir_vector_address(lc, &right, iv);
+        }
+        lir_emit(lc, (ScLirInst){ .op = plan.op, .dst = acc, .a = peak ? acc : input, .b = peak ? input : output,
+                                  .args = args, .arg_count = stereo ? 1 : thresholds != nullptr ? 2 : 0,
+                                  .lane_bytes = 4, .vector_lanes = lanes, .mutable_def = peak,
+                                  .location.span = plan.span });
     }
-    lir_emit(lc, (ScLirInst){ .op = plan.op, .dst = acc, .a = peak ? acc : input, .b = peak ? input : output,
-                              .args = args, .arg_count = stereo ? 1 : thresholds != nullptr ? 2 : 0,
-                              .lane_bytes = 4, .vector_lanes = lanes, .mutable_def = peak,
-                              .location.span = plan.span });
     uint32_t next = lir_op2(lc, LIR_ADD, iv, lir_k(lc, lanes));
     uint32_t index_slot = lir_lower_lvalue_addr(lc, cond->binary.lhs);
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = index_slot, .b = next, .size_bytes = 8 });
