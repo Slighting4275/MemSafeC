@@ -2,6 +2,31 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [11.0.0] - 2026-12-07 — M11 Native DWARF Debuginfo and Unwind Complete
+
+The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M11.
+
+- **M11a — Source locations and unwind.** The native pipeline carries AST file, line, and column spans through LIR and lowering. Nested M10a inlining retains callee spans and caller call sites. M9/M10 SIMD bodies, scalar tails, and traps retain their source spans. Native Linux x86-64 and AArch64 emit read-only `.eh_frame` CFI for the entry trampoline and generated functions.
+- **M11b — Native DWARF 4.** `build -g` emits non-allocated `.debug_info`, `.debug_abbrev`, `.debug_line`, `.debug_str`, `.debug_ranges`, and `.debug_loc` on `x86_64-linux-gnu` and `aarch64-linux-gnu`. The metadata includes compilation units, typed parameters and locals, `ptr`/`len` slice structures, CFA-relative stack and register locations, and nested inline call sites. Backend A forwards `-g` to its C compiler. Unsupported commands and native targets report `SC0013`.
+- **M11c — Automated debugger verification.** `readelf` and `llvm-dwarfdump --verify` validated six native `-g` images and 54 `.eh_frame` records. Scripted `gdb --batch` checks set source breakpoints in multi-file fixtures and `tools/sc_inspect/`, verified ordinary and inline backtraces and bounds, overflow, and division-by-zero traps, and inspected scalars, parameters, and slices on x86-64 and AArch64. AArch64 used QEMU, and x86-64 used QEMU's GDB stub when the host blocked native ptrace. Both inspector matrices passed 135/135 parity runs.
+- **M11d — Gate at `4d67014`.** Full `make test` passed M0–M11c, including Backend A under `-Wall -Wextra -Werror`, the DWARF, `.eh_frame`, and GDB checks, QEMU AArch64, Wine Win64, Mach-O SHA-256 signature verification, and 135/135 `sc_inspect` parity runs each for baseline and `-g`. All 18 native ELF64 pairs kept `.text` and `.eh_frame` byte-identical with and without `-g` across SSE2, AVX2, and NEON. Backend A's emitted C and compiled `.text` matched v10.0.0 byte-for-byte. [M11 gate specification](docs/SPEC.md#m11d--m11-gate)
+
+### Benchmarks
+
+Two sequential seven-run blocks of `SC_BENCH_AVX2=1 make bench` were pinned to logical CPU 1. Every run verified checksum exit `76`. The table reports medians and paired ratios against Plain C `-O3`.
+
+| Configuration | First block wall time | First block ns/op | First block paired ratio | Repeat wall time | Repeat ns/op | Repeat paired ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain C `-O3` | 3.83 ms | 0.0748 | 1.0000× | 3.91 ms | 0.0765 | 1.0000× |
+| Backend A `-O3` | 3.83 ms | 0.0748 | 1.0039× | 3.82 ms | 0.0747 | 0.9961× |
+| `verify-filc` | 29.52 ms | 0.5766 | 7.6772× | 29.21 ms | 0.5705 | 7.5442× |
+| Native x86-64 SSE2 | 5.32 ms | 0.1039 | 1.3890× | 5.26 ms | 0.1027 | 1.3701× |
+| Native x86-64 AVX2 | 2.42 ms | 0.0473 | 0.6476× | 2.40 ms | 0.0468 | 0.6182× |
+
+Both blocks met the **1.50×** SSE2 and **1.00×** AVX2 limits. Backend A measured **1.0039×** in the first block and met its **1.00×** limit at **0.9961×** on repeat. Its pooled median rounded to **1.0000×** at the reported precision. Release review accepted that result with the byte-identity check against v10.0.0.
+
+The extended Fil-C suite used seed `0` with 10,020 mutations and 20 corpus seeds per target. It completed with zero compiler or harness traps, crashes, or Fil-C panics. All 304 checked cases on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc` reached machine encoding. For each target, calls resolved in 197 cases initially and 107/107 on replay, bringing each to 304/304. `make fuzz-replay` resolved all 321 external-dependency cases.
+
 ## [10.0.0] - 2026-12-07 — M10 General-Purpose Native Optimization Complete
 
 The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M10.

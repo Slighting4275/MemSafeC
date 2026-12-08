@@ -29,11 +29,13 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
    Emits clean ISO C23 with automatic `restrict` on exclusive mutable borrows (never on interior-mutable types), VRP-elided bounds checks, deterministic drop glue, and seamless differential verification under Fil-C (`filcc`).
 2. **Backend B: Native From-Scratch Cross-Compiler (`--backend=native`):**
    Compact SSA LIR with constant folding, constant-branch folding, CFG unreachable-block pruning, algebraic peepholes, shift-scaled power-of-two indexing, copy propagation, DCE, loop-weighted register allocation with CFG liveness and copy coalescing (`x86_64` uses `rbx`, `r12`–`r15`, plus `r8`–`r11` in eligible leaf functions, and AArch64 uses `x19`–`x28` plus `x12`–`x15` for values that do not live across calls), safe function pointers & indirect calls (`call r11` / `blr x11`), ABI stack-passed function arguments (>6 x86-64 / >4 Win64 / >8 AArch64), first-class `T[_Slice]` (locals, sub-slices, parameters, 2-register return values, and re-assignment), multi-byte `struct` copy/assignment, C23 bitfields with target-exact SysV, AAPCS64 and MSVC layout (M5b), full C-ABI by-value `struct` parameters/returns of any size (SysV AMD64 eightbyte classification, Win64, AAPCS64 HFA; M5a), `--link-obj` merging of freestanding host Clang/GCC objects, C-ABI tagged-union overlay layout, C23 `{}` zero-initialization, `mmap`-backed lexical `arena A` + `arena_alloc(A, T)`, `sizeof`, IEEE-754 double floating-point (SSE2 & ARMv8-A FP/SIMD, including `sc_sqrt`/`sc_fabs`), unsigned arithmetic & zero-extending loads, `<stdckdint.h>` (`ckd_add`/`ckd_sub`/`ckd_mul`), hardware bit intrinsics (`sc_clz64`/`sc_ctz64`/`sc_popcount64`/`sc_bswap64`/`sc_rotl64`/`sc_rotr64`), branchless `sc_min_i64`/`sc_max_i64`/`sc_clamp_i64`/`sc_abs_i64` (`cmov` / `csel`), `sc_fnv1a64` hashing, `--trap-overflow`, `do-while`, ternary `?:`, short-circuit `&&`/`||`, LIFO `defer`, `goto`/`label`, `enum` / `constexpr` globals, `.data` globals and `static` locals, `.rodata` string literals, built-in `sc_print` / `sc_print_i64` / `sc_print_u64` / `sc_print_hex64` / `sc_print_f64` / `sc_strlen` / `sc_str_eq` / `sc_parse_i64` / `sc_memcpy` / `sc_memset` / `sc_memcmp` / `sc_write_stdout` / `sc_write_stderr` / `sc_read_stdin` / `sc_open_read` / `sc_open_write` / `sc_read_fd` / `sc_write_fd` / `sc_close_fd` / `sc_rename` / `sc_unlink` / `sc_alloc_pages` / `sc_free_pages` / `sc_clock_ns` / `sc_getpid` / `sc_getrandom` / `sc_sleep_ms` / `sc_exit`, direct machine-code encoders (`x86_64`, `aarch64`), and three built-in cross-linkers:
-   - **`x86_64-linux-gnu` / `aarch64-linux-gnu`:** ELF64 executable linker (`.text` + `.rodata` + W^X RW `.data` globals, `--static-syscall` Linux CRT with `main(argc, argv)` and direct Linux syscalls)
+   - **`x86_64-linux-gnu` / `aarch64-linux-gnu`:** ELF64 executable linker (`.text` + `.rodata` + W^X RW `.data` globals, read-only `.eh_frame` unwind tables, optional DWARF 4, `--static-syscall` Linux CRT with `main(argc, argv)` and direct Linux syscalls)
    - **`x86_64-windows-msvc`:** PE32+ `.exe` linker with `.idata` (`kernel32.dll` + `ucrtbase.dll`), `.rdata` string literals, `.data` globals, `.pdata`/`.xdata` unwind info, and inline 4 KB `__chkstk` stack probes
    - **`aarch64-macos` / `x86_64-macos`:** Mach-O 64-bit PIE linker (`__TEXT,__text` + `__TEXT,__cstring` + `__DATA,__data`) with `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`, and a built-in FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE` signer
 
-v10.0.0 adds cost-bounded small-function inlining, SIMD for VRP-proven unit-stride elementwise operations and widening dot products, and optional AVX2 code generation. Multi-slice writes use byte-range guards when read and write slices may overlap. Bounds and overflow traps keep their scalar behavior. The freeze on new built-ins and intrinsics stayed active throughout M10. [M10 specification](docs/SPEC.md#48-m10--general-purpose-native-optimization-inlining-multi-slice-simd--feature-gated-avx2)
+v11.0.0 completes M11 with native Linux unwind tables and opt-in DWARF 4. Source locations survive nested inlining, SIMD bodies, scalar tails, and traps. GDB can show inline and ordinary frames and inspect typed parameters, locals, and slices. The freeze on new built-ins and intrinsics stayed active throughout M11. [M11 specification](docs/SPEC.md#49-m11--native-dwarf--g-debuginfo--eh_frame-unwind)
+
+M10 introduced cost-bounded small-function inlining, SIMD for VRP-proven unit-stride elementwise operations and widening dot products, and opt-in AVX2. Multi-slice writes use byte-range guards when read and write slices may overlap. Bounds and overflow traps keep their scalar behavior. [M10 specification](docs/SPEC.md#48-m10--general-purpose-native-optimization-inlining-multi-slice-simd--feature-gated-avx2)
 
 ---
 
@@ -66,23 +68,25 @@ make dist
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-### v10.0.0 performance
+### v11.0.0 performance
 
-On an AVX2 Linux x86-64 host, run `SC_BENCH_AVX2=1 make bench` to compare both native SIMD modes against the same Plain C build. Seven runs at M10d (`435c253`) pinned to logical CPU 1 measured 51.2 million slice operations per build and verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
+On an AVX2 Linux x86-64 host, run `SC_BENCH_AVX2=1 make bench` to compare both native SIMD modes against the same Plain C build. At M11d (`4d67014`), two sequential seven-run blocks pinned to logical CPU 1 measured 51.2 million slice operations per build and verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
 
-| Build | Median time | Median ns/op | Median paired ratio |
-|---|---:|---:|---:|
-| Plain C `-O3` | 5.87 ms | 0.1146 | 1.0000× |
-| Backend A `-O3` with VRP | 5.85 ms | 0.1142 | 0.9991× |
-| `verify-filc` | 43.69 ms | 0.8533 | 7.4380× |
-| Native x86-64 SSE2 | 7.97 ms | 0.1556 | 1.3451× |
-| Native x86-64 AVX2 | 3.64 ms | 0.0711 | 0.6231× |
+| Configuration | First block wall time | First block ns/op | First block paired ratio | Repeat wall time | Repeat ns/op | Repeat paired ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain C `-O3` | 3.83 ms | 0.0748 | 1.0000× | 3.91 ms | 0.0765 | 1.0000× |
+| Backend A `-O3` | 3.83 ms | 0.0748 | 1.0039× | 3.82 ms | 0.0747 | 0.9961× |
+| `verify-filc` | 29.52 ms | 0.5766 | 7.6772× | 29.21 ms | 0.5705 | 7.5442× |
+| Native x86-64 SSE2 | 5.32 ms | 0.1039 | 1.3890× | 5.26 ms | 0.1027 | 1.3701× |
+| Native x86-64 AVX2 | 2.42 ms | 0.0473 | 0.6476× | 2.40 ms | 0.0468 | 0.6182× |
 
-Under QEMU AArch64 11.1.4, `sc_inspect` ran **1.85–1.91× faster** on 1 MiB ELF64, PE32+, and Mach-O files than it did at v9.0.0. Signed and unsigned widening dots ran **4.47–4.53× faster**. Each workload used 11 back-to-back pairs with verified outputs on CPU 1. [M10 verification results](docs/SPEC.md#m10d--m10-gate)
+Both blocks met the native limits of **1.50×** for SSE2 and **1.00×** for AVX2. Backend A measured **1.0039×** in the first block and cleared its **1.00×** limit at **0.9961×** on repeat. Its pooled median rounded to **1.0000×**, and its emitted C and compiled benchmark `.text` matched v10.0.0 byte-for-byte. [M11 verification results](docs/SPEC.md#m11d--m11-gate)
 
 ### CLI Usage
 
 Native x86-64 builds accept `--cpu-features=sse2` and `--cpu-features=avx2`. SSE2 is the default. Use AVX2 when the deployment CPU supports it and the OS supports AVX register state.
+
+`build -g` emits DWARF 4 on native Linux x86-64 and AArch64. Backend A forwards `-g` to the C compiler. Other commands and native targets report `SC0013` when given `-g`.
 
 ```sh
 # Static safety verification (typeck, VRP, threadck, moveck, Polonius borrowck, flowck)
@@ -100,6 +104,10 @@ Native x86-64 builds accept `--cpu-features=sse2` and `--cpu-features=avx2`. SSE
 ./build/safec23 build --backend=native --target=aarch64-linux-gnu --static-syscall -o build/app_arm64 program.sc
 ./build/safec23 build --backend=native --target=x86_64-windows-msvc -o build/app_win64.exe program.sc
 ./build/safec23 build --backend=native --target=aarch64-macos -o build/app_macos_arm64 program.sc
+
+# Native Linux ELF64 with source-level debugging
+./build/safec23 build -g --backend=native --target=x86_64-linux-gnu -o build/app_debug program.sc
+gdb ./build/app_debug
 
 # Multi-file whole-program compilation
 ./build/safec23 build --backend=native -o build/app lib.sc main.sc
@@ -122,7 +130,7 @@ make
 
 ### Verified target matrix
 
-`make test` combines native format and ABI checks with the `sc_inspect` parity suite. Run `python3 tests/sc_inspect_parity.py` after `make` to reproduce the 135 inspector runs. The runner compares stdout, stderr, and exit status against golden results for 27 cases in each of five execution configurations, including malformed files and checksum mismatches. It writes the results to `build/sc-inspect-parity/results.tsv`.
+`make test` combines native format and ABI checks with two `sc_inspect` parity matrices that each pass 135/135 runs. The runner compares stdout, stderr, and exit status against golden results for 27 cases in each of five execution configurations, including malformed files and checksum mismatches. Run `python3 tests/sc_inspect_parity.py` after `make` for baseline, or add `--debug` to enable `-g` for native ELF64 and Backend A. Results go to `build/sc-inspect-parity/results.tsv` and `build/sc-inspect-parity-debug/results.tsv` respectively.
 
 | Target or backend | Execution or structural verification |
 |---|---|
@@ -135,6 +143,8 @@ make
 | `verify-filc` | `SC_BACKEND_WERROR=1 safec23 verify-filc` compiles through `/opt/fil/bin/filcc`. The parity runner executes the Fil-C binary directly. |
 
 The two Mach-O binaries are inputs to the inspector parity runs. The macOS checks cover generated images on Linux. The full `sc_inspect` CLI uses checked CRT arguments available on the three native execution targets above. [Inspector parity runner](tests/sc_inspect_parity.py) · [Native format checks](tests/run_m4_tests.c) · [Stress and signature checks](tests/run_m5d_stress_tests.c)
+
+The M11 verification suite checks DWARF and `.eh_frame` with `readelf` and `llvm-dwarfdump`. Scripted GDB tests check source breakpoints, backtraces, trap locations, and scalar and slice inspection on both Linux architectures. All 18 release-gate pairs had identical `.text` and `.eh_frame` with and without `-g`. [Debugger suite](tests/run_m11c_tests.py) · [Release changelog](CHANGELOG.md)
 
 The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend A, Linux x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `verify-filc`. It compares wraparound and overlapping-slice results against a scalar reference and verifies the expected `--trap-overflow` and unproven-bounds traps.
 

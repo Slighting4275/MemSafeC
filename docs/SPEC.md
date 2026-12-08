@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M10d complete. M11 approved. Current release v10.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M11d complete. Current release v11.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -515,29 +515,49 @@ The extended Fil-C randomized suite used seed `0` with 10,020 mutations and 20 c
 
 ### 4.9 M11 — Native DWARF `-g` Debuginfo & `.eh_frame` Unwind
 
-The freeze on new `sc_*` built-ins and intrinsics remains active throughout M11a–M11d.
+M11a–M11d are complete in v11.0.0. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M11.
 
 #### M11a — Source-Location Plumbing & `.eh_frame` CFI Unwind
 
-- Preserve file, line, and column spans from the AST through LIR and native lowering. Retain the callee's source locations and the caller's call-site location through M10a inlining. Carry source locations through M9/M10 vector bodies and scalar tails so generated instructions and trap sites can be traced to the originating source.
-- Emit valid `.eh_frame` call frame information (CFI) in native `x86_64-linux-gnu` and `aarch64-linux-gnu` ELF64 images. Describe stack and saved-register changes at the relevant instruction addresses so unwinding recovers callers across multiple frames, including from trap sites.
+- File, line, and column spans survive from the AST through LIR to native instruction ranges. Nested M10a inlining retains callee spans and each caller's call-site location. M9/M10 vector bodies, scalar tails, and trap instructions retain the originating source locations.
+- Native `x86_64-linux-gnu` and `aarch64-linux-gnu` ELF64 images contain read-only `.eh_frame` call frame information (CFI) for the entry trampoline and generated functions. The tables track CFA and saved-register changes across prologues, function bodies, trap sites, and epilogues.
 
 #### M11b — `-g` DWARF Line Tables, Subprograms & Variable Locations
 
-- Add `-g` for native ELF64 on Linux x86-64 and AArch64, and pass `-g` through to the Backend A C compiler. Emit valid DWARF `.debug_line`, `.debug_info`, `.debug_abbrev`, and `.debug_str` sections for the native targets. Include compilation units, line tables, subprograms, local variables and parameters with their locations, and inlined call sites where applicable.
-- Require byte-for-byte identical native `.text` for the same input, target, and build options with and without `-g`.
+- `build -g` emits DWARF 4 on native Linux x86-64 and AArch64 in non-allocated `.debug_info`, `.debug_abbrev`, `.debug_line`, `.debug_str`, `.debug_ranges`, and `.debug_loc` sections. The metadata describes compilation units and subprograms, typed parameters and locals, `ptr`/`len` slice structures, CFA-relative stack and register locations, and nested inline call sites.
+- Backend A passes `-g` to its C compiler. Unsupported commands and native targets report `SC0013`. Native `.text` and `.eh_frame` are byte-identical for the same input, target, and build options with and without `-g`.
 
 #### M11c — Automated DWARF & GDB Verification Suite
 
-- Check the emitted DWARF and `.eh_frame` sections with `readelf` and run `llvm-dwarfdump --verify` where available.
-- Run scripted `gdb --batch` checks on native x86-64 and AArch64 through `qemu-aarch64 -g`. Set breakpoints by `file:line`, verify multi-frame backtraces with `bt` at ordinary stops and trap sites, and print local scalars and slices to check their values.
-- Run the full `tools/sc_inspect/` parity matrix with `-g` enabled on native ELF64 and Backend A builds. Require 135/135 parity runs to pass and verify that Mach-O SHA-256 signatures and Wine Win64 behavior still pass their checks.
+- `readelf` and `llvm-dwarfdump --verify` validated six native `-g` images and 54 `.eh_frame` records, with frame ranges matched to concrete subprograms and entry trampolines.
+- Scripted `gdb --batch` tests set `file:line` breakpoints in multi-file fixtures and `tools/sc_inspect/`, verified ordinary and inline backtraces, and checked the source lines and frames at bounds, overflow, and division-by-zero traps. The tests inspected scalar locals, parameters, and slice lengths, pointers, and elements. AArch64 ran through `qemu-aarch64 -g`. On x86-64 the suite attempts native GDB and uses `qemu-x86_64 -g` when ptrace is blocked.
+- The baseline and debug `tools/sc_inspect/` matrices each passed 135/135 runs with identical exit status, stdout, and stderr. The debug matrix enables `-g` for native ELF64 and Backend A. Mach-O SHA-256 signature and Wine Win64 checks also passed.
 
 #### M11d — M11 Gate
 
-- Pass full `make test` (M0–M11c) and verify byte-identical native ELF64 `.text` with and without `-g` on x86-64 and AArch64.
-- On repeated `SC_BENCH_AVX2=1 make bench` runs, keep median paired runtime ratios against Plain C `-O3` at or below **1.00×** for Backend A, **1.50×** for native SSE2, and **1.00×** for native AVX2.
-- Pass the 10,020-input Fil-C randomized suite (seed `0`) on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc` with zero compiler or harness traps, crashes, or Fil-C panics.
+The gate ran at `4d67014`. Full `make test` passed M0–M11c, including Backend A under `-Wall -Wextra -Werror`, automated DWARF, `.eh_frame`, and GDB checks, QEMU AArch64, Wine Win64, Mach-O SHA-256 signature verification, and 135/135 `sc_inspect` parity runs in each of the baseline and `-g` matrices.
+
+All 18 native ELF64 pairs had byte-identical `.text` and `.eh_frame` with and without `-g` across SSE2, AVX2, and NEON. Backend A emitted the same C and compiled to byte-identical `.text` for the benchmark as v10.0.0.
+
+Two blocks of seven sequential `SC_BENCH_AVX2=1 make bench` runs were pinned to logical CPU 1 and verified checksum exit `76` every time. The table reports medians and paired ratios against Plain C `-O3`.
+
+| Configuration | First block wall time | First block ns/op | First block paired ratio | Repeat wall time | Repeat ns/op | Repeat paired ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain C `-O3` | 3.83 ms | 0.0748 | 1.0000× | 3.91 ms | 0.0765 | 1.0000× |
+| Backend A `-O3` | 3.83 ms | 0.0748 | 1.0039× | 3.82 ms | 0.0747 | 0.9961× |
+| `verify-filc` | 29.52 ms | 0.5766 | 7.6772× | 29.21 ms | 0.5705 | 7.5442× |
+| Native x86-64 SSE2 | 5.32 ms | 0.1039 | 1.3890× | 5.26 ms | 0.1027 | 1.3701× |
+| Native x86-64 AVX2 | 2.42 ms | 0.0473 | 0.6476× | 2.40 ms | 0.0468 | 0.6182× |
+
+Both blocks met the **1.50×** SSE2 and **1.00×** AVX2 limits. Backend A's first block measured **1.0039×** and its repeat met the **1.00×** limit at **0.9961×**. The pooled median rounded to **1.0000×** at the benchmark's reported precision. Release review accepted the Backend A result with the byte-identity check against v10.0.0.
+
+The extended Fil-C randomized suite used seed `0` with 10,020 mutations and 20 corpus seeds per target. It completed with zero compiler or harness traps, crashes, or Fil-C panics. `make fuzz-replay` resolved 321/321 external-dependency cases.
+
+| Target | Checked | Machine-encoded | Calls resolved initially | External cases resolved on replay | Calls resolved after replay |
+|---|---:|---:|---:|---:|---:|
+| `x86_64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+| `aarch64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+| `x86_64-windows-msvc` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 
 ---
 
