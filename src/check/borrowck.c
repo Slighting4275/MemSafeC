@@ -200,7 +200,7 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                 break;
             }
             case SC_MIR_COPY_BORROW: {
-                if (s->dst.local < n_locals && s->src.local < n_locals) {
+                if (s->dst.local < n_locals && s->src.local < n_locals && s->dst.local != s->src.local) {
                     sc_bitset_clear_all(&st->loans[s->dst.local]);
                     (void)sc_bitset_union_with(&st->loans[s->dst.local], &st->loans[s->src.local]);
                     st->invalid[s->dst.local] = st->invalid[s->src.local];
@@ -276,30 +276,6 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
             case SC_MIR_RETURN_VAL: {
                 uint32_t ret = s->src.local;
                 sc_report_if_invalid(diag, st, loans, n_loans, ret, n_locals, s->span);
-                if (diag != nullptr && ret < n_locals) {
-                    for (uint32_t k = 0; k < n_loans; ++k) {
-                        if (!sc_bitset_test(&st->loans[ret], k)) continue;
-                        if (loans[k].arena_region != nullptr) {
-                            sc_diag_error(diag, "SC0403", s->span,
-                                          "cannot return pointer tied to a local arena region");
-                            break;
-                        }
-                        uint32_t owner = loans[k].place.local;
-                        if (owner < n_locals && !fn->locals[owner].is_param) {
-                            ScDiagLabel lbl = {
-                                .span = fn->locals[owner].span,
-                                .message = "local variable declared here",
-                                .is_primary = false,
-                            };
-                            sc_diag_emit(diag, SC_DIAG_ERROR, "SC0402", s->span,
-                                         "cannot return borrow referencing local variable",
-                                         &lbl, 1,
-                                         "local variable is destroyed when this function returns",
-                                         "return an _Owned value or borrow from a parameter instead");
-                            break;
-                        }
-                    }
-                }
                 break;
             }
             default:
@@ -388,8 +364,9 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
 }
 
 bool sc_check_borrows(ScArena *arena, ScDiagEngine *diag, const ScMirProgram *prog) {
+    bool regions_ok = sc_check_regions(diag, prog);
     for (size_t i = 0; i < prog->func_count; ++i) {
         sc_check_borrows_func(arena, diag, &prog->funcs[i]);
     }
-    return !sc_diag_has_errors(diag);
+    return regions_ok && !sc_diag_has_errors(diag);
 }

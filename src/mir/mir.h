@@ -11,6 +11,7 @@
 static constexpr uint8_t SC_MAX_PLACE_DEPTH = 8;
 static constexpr uint32_t SC_LOCAL_NONE = UINT32_MAX;
 static constexpr uint32_t SC_BLOCK_NONE = UINT32_MAX;
+static constexpr uint32_t SC_STORAGE_UNKNOWN = UINT32_MAX - 1;
 
 typedef struct ScMirPlace {
     uint32_t local;
@@ -66,7 +67,20 @@ typedef enum ScMirStmtKind : uint8_t {
     SC_MIR_CALL,              /* Function call (L-to-R args, two-phase activation) */
     SC_MIR_DROP,              /* Deterministic scope-exit drop of local `dst` */
     SC_MIR_RETURN_VAL,        /* Return value (checks dangling borrow escape!) */
+    SC_MIR_REF,               /* Reference flow for lexical lifetime checking */
 } ScMirStmtKind;
+
+typedef enum ScMirRefKind : uint8_t {
+    SC_REF_COPY,              /* Copy a reference value to a temporary */
+    SC_REF_ADDRESS,           /* Form a reference to a place */
+    SC_REF_LOAD,              /* Load a reference value from a place */
+    SC_REF_STORE,             /* Store a reference value in a place */
+} ScMirRefKind;
+
+typedef struct ScMirScope {
+    const struct ScMirScope *parent;
+    uint32_t depth;
+} ScMirScope;
 
 typedef struct ScMirStmt {
     ScMirStmtKind kind;
@@ -77,10 +91,12 @@ typedef struct ScMirStmt {
     bool is_two_phase;        /* For BORROW (two-phase call argument) */
     bool in_unsafe;
     const ScStmt *arena_region; /* For ARENA_ENTER/EXIT and arena BORROW */
+    const ScMirScope *arena_scope; /* Lexical scope enclosing ARENA_ENTER */
     int64_t tag_val;          /* For ASSUME_TAG and TAG_CHECK */
     ScSymId callee_name;      /* For CALL */
     uint32_t *call_args;      /* Local IDs of call args */
     size_t call_arg_count;
+    ScMirRefKind ref_kind;
 } ScMirStmt;
 
 typedef enum ScMirTermKind : uint8_t {
@@ -117,7 +133,9 @@ typedef struct ScMirLocal {
     ScSpan span;
     bool is_param;
     bool is_temp;
-    uint32_t scope_depth;
+    bool is_static;
+    const ScMirScope *scope;
+    const ScStmt *arena_region;
 } ScMirLocal;
 
 typedef struct ScMirFunc {

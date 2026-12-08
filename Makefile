@@ -50,6 +50,7 @@ MIR_SRCS := \
 CHECK_SRCS := \
 	src/check/moveck.c \
 	src/check/borrowck.c \
+	src/check/regionck.c \
 	src/check/flowck.c \
 	src/check/vrp.c \
 	src/check/threadck.c
@@ -281,6 +282,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	python3 -B tests/sc_inspect_parity.py --debug
 	@echo "==> Running M11c multi-file DWARF, unwind and GDB verification"
 	python3 -B tests/run_m11c_tests.py "./$(BIN_RELEASE)"
+	@echo "==> Running M12a lexical lifetime and escape regressions"
+	python3 -B tests/run_m12a_tests.py "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

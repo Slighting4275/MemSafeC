@@ -126,6 +126,7 @@ static void sc_transfer_block(const ScMirFunc *fn, const ScMirBlock *bb,
             case SC_MIR_ARENA_EXIT:
             case SC_MIR_BOUNDS_CHECK:
             case SC_MIR_RETURN_VAL:
+            case SC_MIR_REF:
                 break;
         }
     }

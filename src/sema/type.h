@@ -179,6 +179,11 @@ static inline bool sc_type_is_copy(const ScType *t) {
     return !sc_type_is_owned(t);
 }
 
+static inline bool sc_type_is_reference(const ScType *t) {
+    return t != nullptr && (t->kind == SC_TY_PTR || t->kind == SC_TY_SLICE) &&
+           !sc_type_is_owned(t);
+}
+
 static inline bool sc_type_is_mut_borrow(const ScType *t) {
     if (t == nullptr) return false;
     if (t->kind == SC_TY_PTR) {

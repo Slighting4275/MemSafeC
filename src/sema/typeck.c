@@ -1602,6 +1602,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             break;
         case SC_STMT_SWITCH:
             (void)sc_check_expr(tc, s->switch_s.cond);
+            tc->scope_depth++;
             for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
                 ScSwitchCase *c = &s->switch_s.cases[ci];
                 if (!c->is_default && c->has_sym) {
@@ -1617,6 +1618,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                     sc_check_stmt(tc, c->stmts[si]);
                 }
             }
+            sc_pop_scope(tc);
             break;
         case SC_STMT_STATIC_ASSERT: {
             (void)sc_check_expr(tc, s->static_assert_s.cond);
