@@ -1,4 +1,5 @@
 #include "backend/cfi.h"
+#include "common/bitset.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,8 +103,25 @@ void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t 
     };
 }
 
-void sc_codeobj_add_location(ScCodeObj *obj, uint32_t start, ScLirLocation source) {
-    if (start == obj->code_len || source.span.file_id == SC_FILE_NONE) return;
+void sc_codeobj_add_location(ScCodeObj *obj, ScArena *arena, uint32_t start, ScLirLocation source,
+                            const ScBitSet *debug_live) {
+    const ScBitSet *pending = obj->debug_pending;
+    if (debug_live == nullptr) {
+        debug_live = pending;
+    } else if (pending != nullptr && !sc_bitset_equals(debug_live, pending)) {
+        ScBitSet *merged = sc_arena_alloc(arena, ScBitSet);
+        *merged = sc_bitset_clone(arena, debug_live);
+        (void)sc_bitset_union_with(merged, pending);
+        debug_live = merged;
+    }
+    if (start == obj->code_len) {
+        /* A coalesced copy can end a virtual lifetime without changing the
+         * register contents. Keep its location at the shared machine PC. */
+        obj->debug_pending = debug_live;
+        return;
+    }
+    obj->debug_pending = nullptr;
+    if (source.span.file_id == SC_FILE_NONE) return;
     if (obj->location_count == obj->location_cap) {
         size_t cap = obj->location_cap == 0 ? 128 : obj->location_cap * 2;
         ScCodeLocation *locations = realloc(obj->locations, cap * sizeof(*locations));
@@ -112,7 +130,7 @@ void sc_codeobj_add_location(ScCodeObj *obj, uint32_t start, ScLirLocation sourc
         obj->location_cap = cap;
     }
     obj->locations[obj->location_count++] = (ScCodeLocation){
-        .start_off = start, .end_off = (uint32_t)obj->code_len, .source = source,
+        .start_off = start, .end_off = (uint32_t)obj->code_len, .source = source, .debug_live = debug_live,
     };
 }
 
@@ -1306,7 +1324,8 @@ bool sc_encode_x86_64(ScInterner *intern,
                 sc_cfi_rule(out_obj, SC_CFI_SAVE, X64_ALLOC_REGS[r], (uint32_t)(16 - save_off));
             }
         }
-        sc_codeobj_add_location(out_obj, fn_start, (ScLirLocation){ .span = fn->span });
+        out_obj->debug_pending = nullptr;
+        sc_codeobj_add_location(out_obj, intern->arena, fn_start, (ScLirLocation){ .span = fn->span }, nullptr);
 
         X64Value *values = x64_select_values(fn);
         uint32_t *bb_offs = calloc(fn->block_count, sizeof(uint32_t));
@@ -1315,6 +1334,7 @@ bool sc_encode_x86_64(ScInterner *intern,
         if (bb_offs == nullptr) abort();
 
         for (uint32_t b = 0; b < fn->block_count; ++b) {
+            out_obj->debug_pending = nullptr;
             bb_offs[b] = (uint32_t)out_obj->code_len;
             const ScLirBlock *bb = &fn->blocks[b];
             uint8_t branch_cc = UINT8_MAX;
@@ -1897,7 +1917,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         break;
                 }
                 /* A folded address or multiply emits the consuming operation. */
-                sc_codeobj_add_location(out_obj, ins_start, bb->insts[i].location);
+                sc_codeobj_add_location(out_obj, intern->arena, ins_start, bb->insts[i].location, ins->debug_live);
             }
 
             /* Use the next physical block as fallthrough when possible. */
@@ -1914,7 +1934,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         sc_codeobj_emit_u8(out_obj, 0xE9);
                         x64_jump_fixup(out_obj, &fixups, &fix_count, &fix_cap, taken);
                     }
-                    sc_codeobj_add_location(out_obj, term_start, bb->term.location);
+                    sc_codeobj_add_location(out_obj, intern->arena, term_start, bb->term.location, bb->term.debug_live);
                     continue;
                 }
                 if (branch_cc == UINT8_MAX) {
@@ -1973,7 +1993,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                 sc_codeobj_emit_u8(out_obj, 0xC3);
                 sc_cfi_rule(out_obj, SC_CFI_RESTORE_STATE, 0, 0);
             }
-            sc_codeobj_add_location(out_obj, term_start, bb->term.location);
+            sc_codeobj_add_location(out_obj, intern->arena, term_start, bb->term.location, bb->term.debug_live);
         }
 
         for (size_t k = 0; k < fix_count; ++k) {

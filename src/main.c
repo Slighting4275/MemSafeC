@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "backend/enc.h"
+#include "backend/dwarf.h"
 #include "backend/lir.h"
 #include "check/check.h"
 #include "codegen/emit_c23.h"
@@ -118,6 +119,7 @@ static void sc_print_usage(FILE *out) {
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
             "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
+            "  -g                   Build with debug info (native Linux ELF64 or C backend)\n"
             "  --recursion-limit=N  Limit compiler nesting (1-%u, default %u)\n"
             "  --dump-layouts       Print computed struct layouts (bit offsets for bitfields)\n"
             "  --Werror             Treat warnings as errors\n"
@@ -171,6 +173,7 @@ int main(int argc, char **argv) {
     const char *inc_dirs[32] = {};
     size_t inc_count = 0;
     bool trap_overflow = false;
+    bool debug_info = false;
     bool werror = false;
     bool dump_layouts = false;
     uint32_t recursion_limit = SC_DEFAULT_RECURSION_LIMIT;
@@ -212,6 +215,8 @@ int main(int argc, char **argv) {
                 return 2;
             }
             link_objs[link_obj_count++] = arg + 11;
+        } else if (strcmp(arg, "-g") == 0) {
+            debug_info = true;
         } else if (strcmp(arg, "--trap-overflow") == 0) {
             trap_overflow = true;
         } else if (strcmp(arg, "--dump-layouts") == 0) {
@@ -246,6 +251,12 @@ int main(int argc, char **argv) {
             return 2;
         }
         target.x86_avx2 = strcmp(cpu_features, "avx2") == 0;
+    }
+
+    if (debug_info && (cmd != SC_CMD_BUILD ||
+        (strcmp(backend, "native") == 0 && target.obj_fmt != SC_OBJ_ELF64))) {
+        fputs("error[SC0013]: -g requires build with the C backend or native Linux ELF64\n", stderr);
+        return 2;
     }
 
     if (input_count == 0) {
@@ -399,7 +410,7 @@ int main(int argc, char **argv) {
 
     if (cmd == SC_CMD_BUILD && strcmp(backend, "native") == 0) {
         const char *out_bin = output_path != nullptr ? output_path : "build/a.out";
-        ScLirProgram lir = { .trap_overflow = trap_overflow };
+        ScLirProgram lir = { .trap_overflow = trap_overflow, .debug_info = debug_info };
         ScCodeObj obj = {};
         sc_codeobj_init(&obj);
 
@@ -434,7 +445,8 @@ int main(int argc, char **argv) {
 
         bool link_ok = false;
         if (target.obj_fmt == SC_OBJ_ELF64) {
-            link_ok = sc_link_elf64(&target, &obj, out_bin);
+            ScDwarfInput debug = { .program = &lir, .intern = &intern, .sources = &srcmgr };
+            link_ok = sc_link_elf64(&target, &obj, debug_info ? &debug : nullptr, out_bin);
         } else if (target.obj_fmt == SC_OBJ_PE32PLUS) {
             link_ok = sc_link_pe32plus(&target, &obj, out_bin);
         } else if (target.obj_fmt == SC_OBJ_MACHO64) {
@@ -486,6 +498,7 @@ int main(int argc, char **argv) {
         cc_argv[ca++] = (char *)"-std=c23";
         cc_argv[ca++] = (char *)"-O2";
         cc_argv[ca++] = (char *)ovf_flag;
+        if (debug_info) cc_argv[ca++] = (char *)"-g";
         const char *strict_backend = getenv("SC_BACKEND_WERROR");
         if (strict_backend != nullptr && strcmp(strict_backend, "1") == 0) {
             cc_argv[ca++] = (char *)"-Wall";

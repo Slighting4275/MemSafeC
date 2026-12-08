@@ -129,10 +129,10 @@ def debugger_commands(gdb, binary, normal_pc, run_commands):
     return cmd + ["-ex", "set debug frame 1", "-ex", "continue", "-ex", "bt", binary]
 
 
-def remote_trace(gdb, qemu, binary, normal_pc):
+def run_remote(qemu, binary, inferior_args, debugger):
     with tempfile.TemporaryDirectory(prefix="sc-m11a-") as directory:
         endpoint = Path(directory) / "gdb.sock"
-        args = [qemu, "-g", str(endpoint), binary] + (["trap"] if normal_pc is None else [])
+        args = [qemu, "-g", str(endpoint), binary, *inferior_args]
         process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
             for _ in range(100):
@@ -142,11 +142,16 @@ def remote_trace(gdb, qemu, binary, normal_pc):
                     raise RuntimeError(process.stderr.read())
                 time.sleep(0.05)
             assert endpoint.exists(), args
-            return capture(debugger_commands(gdb, binary, normal_pc, [f"target remote {endpoint}"]))
+            return capture(debugger(f"target remote {endpoint}"))
         finally:
             if process.poll() is None:
                 process.kill()
             process.communicate(timeout=5)
+
+
+def remote_trace(gdb, qemu, binary, normal_pc):
+    args = ["trap"] if normal_pc is None else []
+    return run_remote(qemu, binary, args, lambda connect: debugger_commands(gdb, binary, normal_pc, [connect]))
 
 
 def verify_unwind(binary, text_pc, functions, normal_pc, trap, arm):

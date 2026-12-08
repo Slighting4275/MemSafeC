@@ -136,6 +136,31 @@ typedef struct ScLirLocation {
     const ScInlineSite *inline_site; /* Innermost site, owned by the LIR arena. */
 } ScLirLocation;
 
+typedef struct ScLirDebugScope {
+    ScSpan span;
+    struct ScLirDebugScope *children, *next;
+} ScLirDebugScope;
+
+typedef struct ScLirDebugValue {
+    uint32_t vreg;
+    bool is_constant;
+    int64_t constant;
+} ScLirDebugValue;
+
+typedef struct ScLirDebugVar {
+    ScSymId name;
+    ScType *type;
+    ScSpan decl;
+    const ScLirDebugScope *scope;
+    uint32_t slot;
+    uint32_t live_index;
+    uint32_t data_offset;
+    uint8_t value_count;
+    bool parameter, in_data;
+    ScLirDebugValue values[2];
+    struct ScLirDebugVar *next;
+} ScLirDebugVar;
+
 typedef struct ScLirInst {
     ScLirOp op;
     uint32_t dst;
@@ -165,6 +190,7 @@ typedef struct ScLirInst {
     uint8_t ret_count;  /* rets[0] with !from_mem stores into dst; from_mem rets store into the RETBUF arg */
     uint8_t fpr_used;   /* SysV: vector registers used (loaded into al before the call) */
     ScLirLocation location;
+    const struct ScBitSet *debug_live; /* Named promoted values live at entry. */
 } ScLirInst;
 
 typedef enum ScLirTermKind : uint8_t {
@@ -184,6 +210,7 @@ typedef struct ScLirTerm {
     ScLirAbiLoc ret_locs[4];
     uint8_t ret_loc_count;
     ScLirLocation location;
+    const struct ScBitSet *debug_live;
 } ScLirTerm;
 
 typedef struct ScLirBlock {
@@ -227,6 +254,11 @@ typedef struct ScLirFunc {
     bool inline_scalar_return; /* Fixed signature returning a scalar or void. */
     bool has_volatile_access;
 
+    ScLirDebugScope *debug_scope;
+    ScLirDebugVar *debug_vars;
+    ScType *debug_return_type;
+    uint32_t debug_value_count;
+
     ScRegAllocResult ra;
 } ScLirFunc;
 
@@ -240,6 +272,7 @@ typedef struct ScLirProgram {
     size_t data_len;
     size_t data_cap;
     bool trap_overflow;
+    bool debug_info;
 } ScLirProgram;
 
 [[nodiscard]] bool sc_lir_lower(ScArena *arena,

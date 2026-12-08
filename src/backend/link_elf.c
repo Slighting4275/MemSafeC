@@ -1,4 +1,5 @@
 #include "backend/cfi.h"
+#include "backend/dwarf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,11 +31,13 @@ static void wr_u64(uint8_t *p, uint64_t v) {
 
 bool sc_link_elf64(const ScTargetInfo *target,
                    const ScCodeObj *obj,
+                   const ScDwarfInput *debug,
                    const char *out_path) {
     static constexpr uint64_t BASE_VADDR = 0x400000ULL;
     static constexpr uint64_t TEXT_OFF = 0x1000ULL;
-    static const char SHSTRTAB[] = "\0.text\0.rodata\0.data\0.shstrtab\0.eh_frame\0";
-    static constexpr size_t SHSTRTAB_LEN = sizeof(SHSTRTAB);
+    static const char SHSTRTAB[] = "\0.text\0.rodata\0.data\0.shstrtab\0.eh_frame\0"
+        ".debug_info\0.debug_abbrev\0.debug_line\0.debug_str\0.debug_ranges\0.debug_loc\0";
+    static constexpr size_t debug_names = sizeof "\0.text\0.rodata\0.data\0.shstrtab\0.eh_frame";
 
     uint64_t text_size = obj->code_len;
     uint64_t rodata_off = TEXT_OFF + ((text_size + 15ULL) & ~15ULL);
@@ -56,12 +59,24 @@ bool sc_link_elf64(const ScTargetInfo *target,
         if (eh_addr % eh_align != 0) eh_addr += eh_align;
     }
     uint64_t eh_size = obj->eh_frame.len + 4ULL;
-    uint64_t shstr_off = (eh_off + eh_size + 15ULL) & ~15ULL;
-    uint64_t shdr_off = (shstr_off + SHSTRTAB_LEN + 7ULL) & ~7ULL;
-    uint64_t total_size = shdr_off + 6ULL * 64ULL; /* 6 Elf64_Shdr entries */
+    /* Debug sections follow the last mapped byte and never change load segments. */
+    ScDwarfBuffer sections[SC_DEBUG_COUNT] = {};
+    uint64_t debug_end = eh_off + eh_size;
+    if (debug != nullptr) {
+        sc_dwarf_build(debug, obj, target, BASE_VADDR + TEXT_OFF, BASE_VADDR + data_off, sections);
+        for (size_t i = 0; i < SC_DEBUG_COUNT; ++i) debug_end += sections[i].size;
+    }
+    uint64_t shstr_len = debug != nullptr ? sizeof(SHSTRTAB) : debug_names + 1;
+    uint64_t shstr_off = (debug_end + 15ULL) & ~15ULL;
+    uint64_t shdr_off = (shstr_off + shstr_len + 7ULL) & ~7ULL;
+    uint16_t shnum = debug != nullptr ? 6 + SC_DEBUG_COUNT : 6;
+    uint64_t total_size = shdr_off + shnum * 64ULL;
 
     uint8_t *img = calloc(1, total_size);
-    if (img == nullptr) return false;
+    if (img == nullptr) {
+        for (size_t i = 0; i < SC_DEBUG_COUNT; ++i) free(sections[i].data);
+        return false;
+    }
 
     /* ELF64 Header (64 bytes) */
     img[0] = 0x7F; img[1] = 'E'; img[2] = 'L'; img[3] = 'F';
@@ -80,7 +95,7 @@ bool sc_link_elf64(const ScTargetInfo *target,
     wr_u16(img + 54, 56);       /* e_phentsize */
     wr_u16(img + 56, has_data ? 3 : 2); /* e_phnum */
     wr_u16(img + 58, 64);       /* e_shentsize */
-    wr_u16(img + 60, 6);        /* e_shnum */
+    wr_u16(img + 60, shnum);    /* e_shnum */
     wr_u16(img + 62, 4);        /* e_shstrndx = .shstrtab */
 
     /* Program Header 0: PT_LOAD (RX, covers headers + .text + .rodata) */
@@ -150,7 +165,8 @@ bool sc_link_elf64(const ScTargetInfo *target,
     }
 
     /* Copy .shstrtab */
-    memcpy(img + shstr_off, SHSTRTAB, SHSTRTAB_LEN);
+    memcpy(img + shstr_off, SHSTRTAB, shstr_len);
+    if (debug == nullptr) img[shstr_off + debug_names] = 0;
 
     /* Section Header 1: .text */
     uint8_t *sh1 = img + shdr_off + 64;
@@ -187,7 +203,7 @@ bool sc_link_elf64(const ScTargetInfo *target,
     wr_u32(sh4 + 0, 21);                 /* sh_name = ".shstrtab" */
     wr_u32(sh4 + 4, 3);                  /* SHT_STRTAB */
     wr_u64(sh4 + 24, shstr_off);
-    wr_u64(sh4 + 32, SHSTRTAB_LEN);
+    wr_u64(sh4 + 32, shstr_len);
     wr_u64(sh4 + 48, 1);
 
     /* Section Header 5: .eh_frame */
@@ -199,6 +215,23 @@ bool sc_link_elf64(const ScTargetInfo *target,
     wr_u64(sh5 + 24, eh_off);
     wr_u64(sh5 + 32, eh_size);
     wr_u64(sh5 + 48, 8);
+
+    if (debug != nullptr) {
+        uint64_t off = eh_off + eh_size;
+        uint32_t name = debug_names;
+        for (size_t i = 0; i < SC_DEBUG_COUNT; ++i) {
+            uint8_t *sh = img + shdr_off + (6 + i) * 64;
+            wr_u32(sh + 0, name);
+            wr_u32(sh + 4, 1); /* SHT_PROGBITS. Debug sections have no allocation flags. */
+            wr_u64(sh + 24, off);
+            wr_u64(sh + 32, sections[i].size);
+            wr_u64(sh + 48, 1);
+            if (sections[i].size != 0) memcpy(img + off, sections[i].data, sections[i].size);
+            free(sections[i].data);
+            off += sections[i].size;
+            name += (uint32_t)strlen(SHSTRTAB + name) + 1;
+        }
+    }
 
     FILE *fp = fopen(out_path, "wb");
     if (fp == nullptr) {

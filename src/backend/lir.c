@@ -66,6 +66,9 @@ typedef struct ScLirLower {
     ScLirProgram *prog;
     ScLirFunc *fn;
     ScSpan span;
+    ScLirDebugScope *debug_scope;
+    ScLirDebugVar **next_debug_var;
+    const ScStmt *function_body;
     uint32_t cur_bb;
     uint32_t scope_depth;
     bool in_unsafe;
@@ -364,6 +367,22 @@ static void lir_push_var(ScLirLower *lc, ScSymId name, uint32_t slot, uint8_t sz
         .size_bytes = sz,
         .scope_depth = lc->scope_depth,
     };
+}
+
+static void lir_debug_var(ScLirLower *lc, ScSymId name, ScType *type, ScSpan decl,
+                          uint32_t slot, bool parameter, bool in_data, uint32_t data_offset) {
+    if (lc->debug_scope == nullptr || name == SC_SYM_NONE) return;
+    ScLirDebugVar *var = sc_arena_alloc(lc->arena, ScLirDebugVar);
+    uint8_t count = sc_layout_of(lc->target, type).size == 16 ? 2 : 1;
+    *var = (ScLirDebugVar){
+        .name = name, .type = type, .decl = decl, .scope = lc->debug_scope, .slot = slot,
+        .live_index = lc->fn->debug_value_count, .data_offset = data_offset, .value_count = count,
+        .parameter = parameter, .in_data = in_data,
+        .values = { { .vreg = SC_VREG_NONE }, { .vreg = SC_VREG_NONE } },
+    };
+    lc->fn->debug_value_count += count;
+    *lc->next_debug_var = var;
+    lc->next_debug_var = &var->next;
 }
 
 static const ScLirVar *lir_lookup_var(const ScLirLower *lc, ScSymId name) {
@@ -2948,7 +2967,15 @@ static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
     if (s == nullptr || !sc_recursion_enter(lc->diag, s->span)) return;
     ScSpan saved = lc->span;
     if (s->span.file_id != SC_FILE_NONE) lc->span = s->span;
+    ScLirDebugScope *scope = lc->debug_scope;
+    if (scope != nullptr && s != lc->function_body && (s->kind == SC_STMT_BLOCK || s->kind == SC_STMT_FOR)) {
+        ScLirDebugScope *child = sc_arena_alloc(lc->arena, ScLirDebugScope);
+        *child = (ScLirDebugScope){ .span = s->span, .next = scope->children };
+        scope->children = child;
+        lc->debug_scope = child;
+    }
     lir_lower_stmt_impl(lc, s);
+    lc->debug_scope = scope;
     lc->span = saved;
     sc_recursion_leave(lc->diag);
 }
@@ -3485,12 +3512,14 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                 uint32_t slot = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_DATA_ADDR, .dst = slot, .imm = (int64_t)off });
                 lir_push_var(lc, s->var.name, slot, scalar_sz);
+                lir_debug_var(lc, s->var.name, s->var.resolved_type, s->span, slot, false, true, off);
                 lc->vars[lc->var_count - 1].is_f32 = lir_is_f32(s->var.resolved_type);
                 break;
             }
             uint32_t slot = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)sz });
             lir_push_var(lc, s->var.name, slot, scalar_sz);
+            lir_debug_var(lc, s->var.name, s->var.resolved_type, s->span, slot, false, false, 0);
             lc->vars[lc->var_count - 1].is_f32 = lir_is_f32(s->var.resolved_type);
             if (s->var.init != nullptr) {
                 if (s->var.init->kind == SC_EXPR_INIT_LIST &&
@@ -3801,6 +3830,11 @@ bool sc_lir_lower(ScArena *arena,
         fn->name = d->name;
         fn->span = d->span;
         fn->param_count = (uint32_t)d->func.param_count;
+        if (out_prog->debug_info) {
+            fn->debug_scope = sc_arena_alloc(arena, ScLirDebugScope);
+            *fn->debug_scope = (ScLirDebugScope){ .span = d->func.body->span };
+            fn->debug_return_type = d->func.resolved_ret_type;
+        }
 
         ScLirLower lc = {
             .arena = arena,
@@ -3811,6 +3845,9 @@ bool sc_lir_lower(ScArena *arena,
             .prog = out_prog,
             .fn = fn,
             .span = d->span,
+            .debug_scope = fn->debug_scope,
+            .next_debug_var = &fn->debug_vars,
+            .function_body = d->func.body,
             .cur_bb = lir_add_bb(fn),
             .scope_depth = 1,
             .globals = gconsts,
@@ -3870,6 +3907,7 @@ bool sc_lir_lower(ScArena *arena,
                     }
                 }
                 if (pname != SC_SYM_NONE) lir_push_var(&lc, pname, slot, 8);
+                lir_debug_var(&lc, pname, pt, d->func.params[p].span, slot, true, false, 0);
             } else {
                 uint8_t sz = lir_scalar_size(target, pt);
                 uint32_t slot = lir_alloca(&lc, 8);
@@ -3879,6 +3917,7 @@ bool sc_lir_lower(ScArena *arena,
                     lir_push_var(&lc, pname, slot, sz);
                     lc.vars[lc.var_count - 1].is_f32 = lir_is_f32(pt);
                 }
+                lir_debug_var(&lc, pname, pt, d->func.params[p].span, slot, true, false, 0);
             }
         }
 

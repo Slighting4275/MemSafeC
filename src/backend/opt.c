@@ -291,6 +291,19 @@ static void sc_opt_func(ScLirFunc *fn) {
         }
     }
 
+    for (ScLirDebugVar *var = fn->debug_vars; var != nullptr; var = var->next) {
+        for (uint8_t j = 0; j < var->value_count; ++j) {
+            ScLirDebugValue *value = &var->values[j];
+            if (value->is_constant || value->vreg >= n) continue;
+            uint32_t v = opt_resolve_copy(value->vreg, copy_of, n);
+            value->vreg = v;
+            if (defs[v] == 1 && is_const[v]) {
+                value->is_constant = true;
+                value->constant = cval[v];
+            }
+        }
+    }
+
     /* Pass 2: Copy propagation */
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         ScLirBlock *bb = &fn->blocks[b];

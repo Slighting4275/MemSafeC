@@ -485,7 +485,8 @@ bool sc_encode_aarch64(ScInterner *intern,
                 save_off -= 8;
             }
         }
-        sc_codeobj_add_location(out_obj, fn_start, (ScLirLocation){ .span = fn->span });
+        out_obj->debug_pending = nullptr;
+        sc_codeobj_add_location(out_obj, intern->arena, fn_start, (ScLirLocation){ .span = fn->span }, nullptr);
 
         uint32_t *bb_offs = calloc(fn->block_count, sizeof(uint32_t));
         A64Fixup *fixups = nullptr;
@@ -493,6 +494,7 @@ bool sc_encode_aarch64(ScInterner *intern,
         if (bb_offs == nullptr) abort();
 
         for (uint32_t b = 0; b < fn->block_count; ++b) {
+            out_obj->debug_pending = nullptr;
             bb_offs[b] = (uint32_t)out_obj->code_len;
             const ScLirBlock *bb = &fn->blocks[b];
             uint32_t branch_condition = 16; /* A condition code is in 0..15. */
@@ -924,7 +926,7 @@ bool sc_encode_aarch64(ScInterner *intern,
                     default:
                         break;
                 }
-                sc_codeobj_add_location(out_obj, ins_start, ins->location);
+                sc_codeobj_add_location(out_obj, intern->arena, ins_start, ins->location, ins->debug_live);
             }
 
             uint32_t term_start = (uint32_t)out_obj->code_len;
@@ -993,7 +995,7 @@ bool sc_encode_aarch64(ScInterner *intern,
                 a64_emit(out_obj, 0xD65F03C0U); /* ret */
                 sc_cfi_rule(out_obj, SC_CFI_RESTORE_STATE, 0, 0);
             }
-            sc_codeobj_add_location(out_obj, term_start, bb->term.location);
+            sc_codeobj_add_location(out_obj, intern->arena, term_start, bb->term.location, bb->term.debug_live);
         }
 
         for (size_t k = 0; k < fix_count; ++k) {

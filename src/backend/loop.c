@@ -204,6 +204,11 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
         slots[v].first_vreg = fn->vreg_count;
         fn->vreg_count += slots[v].words;
     }
+    for (ScLirDebugVar *var = fn->debug_vars; var != nullptr; var = var->next) {
+        ScStackSlot slot = slots[var->slot];
+        if (slot.first_vreg == SC_VREG_NONE || slot.escapes || slot.words < var->value_count) continue;
+        for (uint8_t j = 0; j < var->value_count; ++j) var->values[j].vreg = slot.first_vreg + j;
+    }
 
     /* The new virtual registers have ordinary reaching definitions on every
      * path, including back edges. They deliberately retain multiple defs

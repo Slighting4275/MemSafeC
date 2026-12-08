@@ -76,6 +76,65 @@ static void ra_compute_liveness(ScArena *arena, const ScLirFunc *fn, const ScLir
     } while (changed);
 }
 
+static const ScBitSet *ra_debug_live(ScArena *arena, const ScLirFunc *fn, const ScBitSet *live) {
+    ScBitSet *named = nullptr;
+    for (const ScLirDebugVar *var = fn->debug_vars; var != nullptr; var = var->next) {
+        for (uint8_t i = 0; i < var->value_count; ++i) {
+            uint32_t v = var->values[i].vreg;
+            if (var->values[i].is_constant || v == SC_VREG_NONE || !sc_bitset_test(live, v)) continue;
+            if (named == nullptr) {
+                named = sc_arena_alloc(arena, ScBitSet);
+                *named = sc_bitset_new(arena, fn->debug_value_count);
+            }
+            sc_bitset_set(named, var->live_index + i);
+        }
+    }
+    return named;
+}
+
+static void ra_debug_use(ScBitSet *live, uint32_t vreg) {
+    if (vreg != SC_VREG_NONE) sc_bitset_set(live, vreg);
+}
+
+static void ra_record_debug_liveness(ScArena *arena, ScLirFunc *fn) {
+    bool promoted = false;
+    for (const ScLirDebugVar *var = fn->debug_vars; var != nullptr; var = var->next) {
+        for (uint8_t i = 0; i < var->value_count; ++i) {
+            promoted |= var->values[i].vreg != SC_VREG_NONE && !var->values[i].is_constant;
+        }
+    }
+    if (!promoted) return;
+
+    ScArena scratch;
+    sc_arena_init(&scratch, 0);
+    ScLirCfg cfg = sc_lir_build_cfg(&scratch, fn);
+    ScLiveBlock *blocks = sc_arena_alloc_array(&scratch, ScLiveBlock, cfg.count);
+    ra_compute_liveness(&scratch, fn, &cfg, blocks);
+    for (uint32_t k = 0; k < cfg.reachable; ++k) {
+        uint32_t b = cfg.rpo[k];
+        ScLirBlock *block = &fn->blocks[b];
+        ScBitSet *live = &blocks[b].out;
+        if (block->term.kind == LIR_TERM_JNZ) ra_debug_use(live, block->term.cond);
+        if (block->term.kind == LIR_TERM_RET) {
+            ra_debug_use(live, block->term.ret_val);
+            ra_debug_use(live, block->term.ret_val2);
+        }
+        block->term.debug_live = ra_debug_live(arena, fn, live);
+        for (size_t i = block->inst_count; i > 0; --i) {
+            ScLirInst *ins = &block->insts[i - 1];
+            if (ins->is_dead) continue;
+            if (ins->dst != SC_VREG_NONE) sc_bitset_clear(live, ins->dst);
+            if (ins->dst2 != SC_VREG_NONE) sc_bitset_clear(live, ins->dst2);
+            ra_debug_use(live, ins->a);
+            ra_debug_use(live, ins->b);
+            if (ins->a64_form == SC_A64_INDEXED) ra_debug_use(live, ins->a64_index);
+            for (size_t j = 0; j < ins->arg_count; ++j) ra_debug_use(live, ins->args[j]);
+            ins->debug_live = ra_debug_live(arena, fn, live);
+        }
+    }
+    sc_arena_destroy(&scratch);
+}
+
 static void ra_list_append(ScRegNode *node, uint32_t v) {
     if (node->count == node->cap) {
         size_t cap = node->cap == 0 ? 8 : node->cap * 2;
@@ -411,5 +470,6 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
         /* Add Win64 32-byte shadow space and align frame to 16 bytes */
         cur_off += target->shadow_space;
         fn->ra.frame_size = ra_align_up(cur_off, 16);
+        if (fn->debug_vars != nullptr) ra_record_debug_liveness(arena, fn);
     }
 }

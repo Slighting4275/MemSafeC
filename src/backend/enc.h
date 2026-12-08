@@ -63,6 +63,7 @@ typedef struct ScCodeLocation {
     uint32_t start_off;
     uint32_t end_off;
     ScLirLocation source; /* Inlining provenance borrows the LIR arena. */
+    const struct ScBitSet *debug_live;
 } ScCodeLocation;
 
 typedef struct ScEhFrame {
@@ -84,6 +85,7 @@ typedef struct ScCodeObj {
     size_t func_cap;
     ScCodeLocation *locations;
     size_t location_count, location_cap;
+    const struct ScBitSet *debug_pending;
     ScEhFrame eh_frame;
 
     ScReloc *relocs;
@@ -112,7 +114,8 @@ void sc_codeobj_add_reloc_addend(ScCodeObj *obj, ScRelocKind kind, uint32_t offs
 void sc_codeobj_set_rodata(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_set_data(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame);
-void sc_codeobj_add_location(ScCodeObj *obj, uint32_t start, ScLirLocation source);
+void sc_codeobj_add_location(ScCodeObj *obj, ScArena *arena, uint32_t start, ScLirLocation source,
+                            const struct ScBitSet *debug_live);
 
 [[nodiscard]] bool sc_encode_x86_64(ScInterner *intern,
                                     const ScTargetInfo *target,
@@ -125,8 +128,10 @@ void sc_codeobj_add_location(ScCodeObj *obj, uint32_t start, ScLirLocation sourc
                                      ScCodeObj *out_obj);
 
 /* Three concrete cross-linkers (M4c) */
+struct ScDwarfInput;
 [[nodiscard]] bool sc_link_elf64(const ScTargetInfo *target,
                                  const ScCodeObj *obj,
+                                 const struct ScDwarfInput *debug,
                                  const char *out_path);
 
 [[nodiscard]] bool sc_link_pe32plus(const ScTargetInfo *target,

@@ -69,6 +69,7 @@ BACKEND_SRCS := \
 	src/backend/enc_x86_64.c \
 	src/backend/enc_aarch64.c \
 	src/backend/cfi.c \
+	src/backend/dwarf.c \
 	src/backend/sha256.c \
 	src/backend/link_elf.c \
 	src/backend/link_pe.c \
@@ -274,6 +275,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	python3 -B tests/run_m10c_tests.py
 	@echo "==> Running M11a native source location, CFI and backtrace regressions"
 	python3 -B tests/run_m11a_tests.py "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m11a_locations"
+	@echo "==> Running M11b DWARF, debugger and code byte-identity regressions"
+	python3 -B tests/run_m11b_tests.py "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m11a_locations"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

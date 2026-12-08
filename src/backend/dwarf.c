@@ -1,0 +1,761 @@
+#include "backend/dwarf.h"
+#include "common/bitset.h"
+#include "sema/layout.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* The DWARF 4 encodings used by the native ELF writer. */
+enum {
+    DW_TAG_array_type = 0x01, DW_TAG_formal_parameter = 0x05, DW_TAG_lexical_block = 0x0b,
+    DW_TAG_member = 0x0d, DW_TAG_pointer_type = 0x0f, DW_TAG_compile_unit = 0x11,
+    DW_TAG_structure_type = 0x13, DW_TAG_union_type = 0x17, DW_TAG_inlined_subroutine = 0x1d,
+    DW_TAG_subrange_type = 0x21, DW_TAG_base_type = 0x24, DW_TAG_subprogram = 0x2e,
+    DW_TAG_variable = 0x34, DW_TAG_unspecified_type = 0x3b,
+    DW_AT_location = 0x02, DW_AT_name = 0x03, DW_AT_byte_size = 0x0b, DW_AT_bit_size = 0x0d,
+    DW_AT_stmt_list = 0x10, DW_AT_low_pc = 0x11, DW_AT_high_pc = 0x12, DW_AT_language = 0x13,
+    DW_AT_producer = 0x25, DW_AT_inline = 0x20, DW_AT_abstract_origin = 0x31, DW_AT_count = 0x37,
+    DW_AT_data_member_location = 0x38, DW_AT_decl_column = 0x39, DW_AT_decl_file = 0x3a,
+    DW_AT_decl_line = 0x3b, DW_AT_encoding = 0x3e, DW_AT_frame_base = 0x40, DW_AT_type = 0x49,
+    DW_AT_ranges = 0x55, DW_AT_call_column = 0x57, DW_AT_call_file = 0x58, DW_AT_call_line = 0x59,
+    DW_AT_data_bit_offset = 0x6b,
+    DW_FORM_addr = 0x01, DW_FORM_data4 = 0x06, DW_FORM_data1 = 0x0b, DW_FORM_strp = 0x0e,
+    DW_FORM_udata = 0x0f, DW_FORM_ref4 = 0x13, DW_FORM_sec_offset = 0x17, DW_FORM_exprloc = 0x18,
+    DW_ATE_boolean = 0x02, DW_ATE_float = 0x04, DW_ATE_signed = 0x05, DW_ATE_signed_char = 0x06,
+    DW_ATE_unsigned = 0x07, DW_ATE_unsigned_char = 0x08,
+    DW_OP_addr = 0x03, DW_OP_consts = 0x11, DW_OP_reg0 = 0x50, DW_OP_fbreg = 0x91,
+    DW_OP_piece = 0x93, DW_OP_call_frame_cfa = 0x9c, DW_OP_stack_value = 0x9f,
+    DW_LNS_copy = 1, DW_LNS_advance_pc = 2, DW_LNS_advance_line = 3, DW_LNS_set_file = 4,
+    DW_LNS_set_column = 5, DW_LNS_set_prologue_end = 10,
+    DW_LNE_end_sequence = 1, DW_LNE_set_address = 2,
+    DW_LANG_C11 = 0x1d, DW_INL_inlined = 1,
+};
+
+typedef enum ScAbbrev {
+    AB_END, AB_CU, AB_EMPTY_CU, AB_BASE, AB_UNSPEC, AB_POINTER, AB_STRUCT, AB_UNION, AB_FIELD,
+    AB_BIT_FIELD, AB_ARRAY, AB_SUBRANGE, AB_FUNCTION, AB_ABSTRACT, AB_LOCAL, AB_PARAM,
+    AB_LOCAL_NOLOC, AB_PARAM_NOLOC, AB_LEXICAL, AB_INLINE, AB_INLINE_LEAF, AB_FUNCTION_EMPTY,
+} ScAbbrev;
+
+typedef struct ScAbbrevAttribute {
+    uint8_t name, form;
+} ScAbbrevAttribute;
+
+#define STRING(attr) { DW_AT_##attr, DW_FORM_strp }
+#define NUMBER(attr) { DW_AT_##attr, DW_FORM_udata }
+#define REFERENCE(attr) { DW_AT_##attr, DW_FORM_ref4 }
+#define OFFSET(attr) { DW_AT_##attr, DW_FORM_sec_offset }
+#define DECL NUMBER(decl_file), NUMBER(decl_line), NUMBER(decl_column)
+#define PC_RANGE { DW_AT_low_pc, DW_FORM_addr }, { DW_AT_high_pc, DW_FORM_data4 }
+
+static const struct {
+    uint8_t tag, children;
+    ScAbbrevAttribute attributes[10];
+} ABBREVS[] = {
+    [AB_CU] = { DW_TAG_compile_unit, 1, { STRING(producer), NUMBER(language), STRING(name),
+                                         OFFSET(stmt_list), PC_RANGE } },
+    [AB_EMPTY_CU] = { DW_TAG_compile_unit, 0, { STRING(producer), NUMBER(language), STRING(name),
+                                               OFFSET(stmt_list) } },
+    [AB_BASE] = { DW_TAG_base_type, 0, { STRING(name), NUMBER(byte_size), NUMBER(encoding) } },
+    [AB_UNSPEC] = { DW_TAG_unspecified_type, 0, { STRING(name) } },
+    [AB_POINTER] = { DW_TAG_pointer_type, 0, { REFERENCE(type), NUMBER(byte_size) } },
+    [AB_STRUCT] = { DW_TAG_structure_type, 1, { STRING(name), NUMBER(byte_size) } },
+    [AB_UNION] = { DW_TAG_union_type, 1, { STRING(name), NUMBER(byte_size) } },
+    [AB_FIELD] = { DW_TAG_member, 0, { STRING(name), REFERENCE(type), NUMBER(data_member_location) } },
+    [AB_BIT_FIELD] = { DW_TAG_member, 0, { STRING(name), REFERENCE(type), NUMBER(bit_size),
+                                          NUMBER(data_bit_offset) } },
+    [AB_ARRAY] = { DW_TAG_array_type, 1, { REFERENCE(type) } },
+    [AB_SUBRANGE] = { DW_TAG_subrange_type, 0, { REFERENCE(type), NUMBER(count) } },
+    [AB_FUNCTION] = { DW_TAG_subprogram, 1, { STRING(name), DECL, REFERENCE(type), PC_RANGE,
+                                             { DW_AT_frame_base, DW_FORM_exprloc } } },
+    [AB_FUNCTION_EMPTY] = { DW_TAG_subprogram, 0, { STRING(name), DECL, REFERENCE(type), PC_RANGE,
+                                                   { DW_AT_frame_base, DW_FORM_exprloc } } },
+    [AB_ABSTRACT] = { DW_TAG_subprogram, 0, { STRING(name), DECL, REFERENCE(type), NUMBER(inline) } },
+    [AB_LOCAL] = { DW_TAG_variable, 0, { STRING(name), DECL, REFERENCE(type), OFFSET(location) } },
+    [AB_PARAM] = { DW_TAG_formal_parameter, 0, { STRING(name), DECL, REFERENCE(type), OFFSET(location) } },
+    [AB_LOCAL_NOLOC] = { DW_TAG_variable, 0, { STRING(name), DECL, REFERENCE(type) } },
+    [AB_PARAM_NOLOC] = { DW_TAG_formal_parameter, 0, { STRING(name), DECL, REFERENCE(type) } },
+    [AB_LEXICAL] = { DW_TAG_lexical_block, 1, { OFFSET(ranges) } },
+    [AB_INLINE] = { DW_TAG_inlined_subroutine, 1, { REFERENCE(abstract_origin), OFFSET(ranges),
+                                                  NUMBER(call_file), NUMBER(call_line), NUMBER(call_column) } },
+    [AB_INLINE_LEAF] = { DW_TAG_inlined_subroutine, 0, { REFERENCE(abstract_origin), OFFSET(ranges),
+                                                       NUMBER(call_file), NUMBER(call_line), NUMBER(call_column) } },
+};
+
+#undef STRING
+#undef NUMBER
+#undef REFERENCE
+#undef OFFSET
+#undef DECL
+#undef PC_RANGE
+
+typedef struct ScDwarfType {
+    ScType *source;
+    uint32_t offset;
+    size_t inner;
+} ScDwarfType;
+
+typedef struct ScDwarfTypeRef {
+    size_t offset, type;
+} ScDwarfTypeRef;
+
+typedef struct ScDwarf {
+    const ScDwarfInput *input;
+    const ScCodeObj *code;
+    const ScTargetInfo *target;
+    uint64_t text, data;
+    ScDwarfBuffer *sections;
+    ScArena arena;
+    ScDwarfType *types;
+    size_t type_count, type_cap;
+    ScDwarfTypeRef *refs;
+    size_t ref_count, ref_cap;
+    uint32_t *abstracts;
+} ScDwarf;
+
+typedef struct ScDwarfFunction {
+    const ScLirFunc *lir;
+    const ScFuncSpan *code;
+    const ScCodeLocation *locations;
+    size_t location_count;
+} ScDwarfFunction;
+
+static void *dwarf_grow(void *old, size_t *cap, size_t need, size_t width) {
+    if (need <= *cap) return old;
+    size_t next = *cap == 0 ? 32 : *cap;
+    while (next < need) next *= 2;
+    void *p = realloc(old, next * width);
+    if (p == nullptr) abort();
+    *cap = next;
+    return p;
+}
+
+static void dwarf_append(ScDwarfBuffer *b, const void *src, size_t len) {
+    if (len == 0) return;
+    b->data = dwarf_grow(b->data, &b->cap, b->size + len, 1);
+    memcpy(b->data + b->size, src, len);
+    b->size += len;
+}
+
+static void dwarf_uint(ScDwarfBuffer *b, uint64_t n, unsigned width) {
+    uint8_t bytes[8];
+    for (unsigned i = 0; i < width; ++i) bytes[i] = (uint8_t)(n >> (8 * i));
+    dwarf_append(b, bytes, width);
+}
+
+static void dwarf_byte(ScDwarfBuffer *b, uint8_t n) { dwarf_uint(b, n, 1); }
+
+static void dwarf_patch32(ScDwarfBuffer *b, size_t offset, uint32_t n) {
+    for (unsigned i = 0; i < 4; ++i) b->data[offset + i] = (uint8_t)(n >> (8 * i));
+}
+
+static void dwarf_uleb(ScDwarfBuffer *b, uint64_t n) {
+    while (n >= 128) {
+        dwarf_byte(b, (uint8_t)(n | 128));
+        n >>= 7;
+    }
+    dwarf_byte(b, (uint8_t)n);
+}
+
+static void dwarf_sleb(ScDwarfBuffer *b, int64_t n) {
+    for (;;) {
+        uint8_t byte = (uint8_t)n & 127;
+        n >>= 7;
+        if ((n == 0 && (byte & 64) == 0) || (n == -1 && (byte & 64) != 0)) {
+            dwarf_byte(b, byte);
+            return;
+        }
+        dwarf_byte(b, byte | 128);
+    }
+}
+
+static void dwarf_cstring(ScDwarfBuffer *b, const char *s) {
+    dwarf_append(b, s, strlen(s) + 1);
+}
+
+static void dwarf_string(ScDwarf *d, const char *s) {
+    ScDwarfBuffer *strings = &d->sections[SC_DEBUG_STR];
+    dwarf_uint(&d->sections[SC_DEBUG_INFO], strings->size, 4);
+    dwarf_cstring(strings, s);
+}
+
+static void dwarf_symbol(ScDwarf *d, ScSymId sym) {
+    dwarf_string(d, sc_intern_str(d->input->intern, sym));
+}
+
+static void dwarf_decl(ScDwarf *d, ScSpan span) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    ScLineCol lc = sc_srcmgr_line_col(d->input->sources, span);
+    dwarf_uleb(info, span.file_id);
+    dwarf_uleb(info, lc.line);
+    dwarf_uleb(info, lc.col);
+}
+
+static void dwarf_abbrevs(ScDwarfBuffer *out) {
+    for (size_t i = 1; i < sizeof ABBREVS / sizeof *ABBREVS; ++i) {
+        dwarf_uleb(out, i);
+        dwarf_uleb(out, ABBREVS[i].tag);
+        dwarf_byte(out, ABBREVS[i].children);
+        for (const ScAbbrevAttribute *attr = ABBREVS[i].attributes; attr->name != 0; ++attr) {
+            dwarf_uleb(out, attr->name);
+            dwarf_uleb(out, attr->form);
+        }
+        dwarf_uint(out, 0, 2);
+    }
+    dwarf_byte(out, 0);
+}
+
+static ScType VOID_TYPE = { .kind = SC_TY_PRIM, .prim = SC_PRIM_VOID };
+static ScType SIZE_TYPE = { .kind = SC_TY_PRIM, .prim = SC_PRIM_USIZE };
+
+static size_t dwarf_type(ScDwarf *d, ScType *type) {
+    if (type == nullptr) type = &VOID_TYPE;
+    for (size_t i = 0; i < d->type_count; ++i) {
+        if (d->types[i].source == type) return i;
+    }
+    size_t id = d->type_count++;
+    d->types = dwarf_grow(d->types, &d->type_cap, d->type_count, sizeof(*d->types));
+    d->types[id] = (ScDwarfType){ .source = type };
+    if (type->kind == SC_TY_SLICE) {
+        ScType *pointer = sc_arena_alloc(&d->arena, ScType);
+        *pointer = (ScType){ .kind = SC_TY_PTR, .ptr.inner = type->slice.elem };
+        size_t inner = dwarf_type(d, pointer);
+        d->types[id].inner = inner;
+        (void)dwarf_type(d, &SIZE_TYPE);
+    } else if (type->kind == SC_TY_PTR || type->kind == SC_TY_ARRAY || type->kind == SC_TY_NULLPTR) {
+        ScType *elem = type->kind == SC_TY_ARRAY ? type->array.elem :
+                             type->kind == SC_TY_PTR ? type->ptr.inner : &VOID_TYPE;
+        size_t inner = dwarf_type(d, elem);
+        d->types[id].inner = inner;
+        if (type->kind == SC_TY_ARRAY) (void)dwarf_type(d, &SIZE_TYPE);
+    } else if (type->kind == SC_TY_STRUCT) {
+        for (size_t i = 0; i < type->record->field_count; ++i) {
+            (void)dwarf_type(d, type->record->fields[i].type);
+        }
+    }
+    return id;
+}
+
+static void dwarf_type_ref(ScDwarf *d, size_t id) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    d->refs = dwarf_grow(d->refs, &d->ref_cap, d->ref_count + 1, sizeof(*d->refs));
+    d->refs[d->ref_count++] = (ScDwarfTypeRef){ .offset = info->size, .type = id };
+    dwarf_uint(info, 0, 4);
+}
+
+static const char *const PRIMITIVES[] = {
+    [SC_PRIM_VOID] = "void", [SC_PRIM_BOOL] = "bool", [SC_PRIM_CHAR] = "char",
+    [SC_PRIM_I8] = "int8_t", [SC_PRIM_U8] = "uint8_t",
+    [SC_PRIM_I16] = "int16_t", [SC_PRIM_U16] = "uint16_t",
+    [SC_PRIM_I32] = "int32_t", [SC_PRIM_U32] = "uint32_t",
+    [SC_PRIM_LONG] = "long", [SC_PRIM_ULONG] = "unsigned long",
+    [SC_PRIM_LLONG] = "long long", [SC_PRIM_ULLONG] = "unsigned long long",
+    [SC_PRIM_I64] = "int64_t", [SC_PRIM_U64] = "uint64_t",
+    [SC_PRIM_ISIZE] = "ptrdiff_t", [SC_PRIM_USIZE] = "size_t",
+    [SC_PRIM_F32] = "float", [SC_PRIM_F64] = "double",
+};
+
+static uint8_t dwarf_primitive_encoding(ScPrimKind prim, const ScTargetInfo *target) {
+    if (prim == SC_PRIM_BOOL) return DW_ATE_boolean;
+    if (prim == SC_PRIM_CHAR) return target->char_is_signed ? DW_ATE_signed_char : DW_ATE_unsigned_char;
+    if (prim == SC_PRIM_F32 || prim == SC_PRIM_F64) return DW_ATE_float;
+    ScType type = { .kind = SC_TY_PRIM, .prim = prim };
+    return sc_type_is_unsigned_int(&type) ? DW_ATE_unsigned : DW_ATE_signed;
+}
+
+static void dwarf_field(ScDwarf *d, const char *name, size_t type, uint64_t off) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    dwarf_uleb(info, AB_FIELD);
+    dwarf_string(d, name);
+    dwarf_type_ref(d, type);
+    dwarf_uleb(info, off);
+}
+
+static void dwarf_emit_type(ScDwarf *d, size_t id) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    const ScDwarfType entry = d->types[id];
+    ScType *type = entry.source;
+    d->types[id].offset = (uint32_t)info->size;
+    ScLayout layout = sc_layout_of(d->target, type);
+    switch (type->kind) {
+        case SC_TY_PTR: case SC_TY_NULLPTR:
+            dwarf_uleb(info, AB_POINTER);
+            dwarf_type_ref(d, entry.inner);
+            dwarf_uleb(info, d->target->ptr_size);
+            return;
+        case SC_TY_SLICE:
+            dwarf_uleb(info, AB_STRUCT);
+            dwarf_string(d, "slice");
+            dwarf_uleb(info, layout.size);
+            dwarf_field(d, "ptr", entry.inner, 0);
+            dwarf_field(d, "len", dwarf_type(d, &SIZE_TYPE), d->target->ptr_size);
+            dwarf_uleb(info, AB_END);
+            return;
+        case SC_TY_ARRAY:
+            dwarf_uleb(info, AB_ARRAY);
+            dwarf_type_ref(d, entry.inner);
+            dwarf_uleb(info, AB_SUBRANGE);
+            dwarf_type_ref(d, dwarf_type(d, &SIZE_TYPE));
+            dwarf_uleb(info, type->array.len);
+            dwarf_uleb(info, AB_END);
+            return;
+        case SC_TY_STRUCT:
+            dwarf_uleb(info, type->record->is_union ? AB_UNION : AB_STRUCT);
+            dwarf_symbol(d, type->record->name);
+            dwarf_uleb(info, layout.size);
+            for (size_t i = 0; i < type->record->field_count; ++i) {
+                const ScStructField *field = &type->record->fields[i];
+                const char *name = sc_intern_str(d->input->intern, field->name);
+                size_t field_type = dwarf_type(d, field->type);
+                if (field->is_bitfield) {
+                    if (field->bit_width == 0) continue;
+                    dwarf_uleb(info, AB_BIT_FIELD);
+                    dwarf_string(d, name);
+                    dwarf_type_ref(d, field_type);
+                    dwarf_uleb(info, field->bit_width);
+                    dwarf_uleb(info, field->bit_offset);
+                } else {
+                    dwarf_field(d, name, field_type, field->byte_offset);
+                }
+            }
+            dwarf_uleb(info, AB_END);
+            return;
+        case SC_TY_PRIM:
+            if (type->prim == SC_PRIM_VOID) break;
+            dwarf_uleb(info, AB_BASE);
+            dwarf_string(d, PRIMITIVES[type->prim]);
+            dwarf_uleb(info, layout.size);
+            dwarf_uleb(info, dwarf_primitive_encoding(type->prim, d->target));
+            return;
+        case SC_TY_ENUM:
+            dwarf_uleb(info, AB_BASE);
+            dwarf_symbol(d, type->enum_info->name);
+            dwarf_uleb(info, layout.size);
+            dwarf_uleb(info, dwarf_primitive_encoding(type->enum_info->underlying, d->target));
+            return;
+        case SC_TY_BITINT:
+            dwarf_uleb(info, AB_BASE);
+            dwarf_string(d, type->bitint.is_unsigned ? "unsigned _BitInt" : "_BitInt");
+            dwarf_uleb(info, layout.size);
+            dwarf_uleb(info, type->bitint.is_unsigned ? DW_ATE_unsigned : DW_ATE_signed);
+            return;
+        default:
+            break;
+    }
+    dwarf_uleb(info, AB_UNSPEC);
+    dwarf_string(d, type->kind == SC_TY_PRIM ? "void" : "unspecified");
+}
+
+static void dwarf_line_header(ScDwarf *d) {
+    ScDwarfBuffer *line = &d->sections[SC_DEBUG_LINE];
+    dwarf_uint(line, 0, 4); /* Unit length. */
+    dwarf_uint(line, 4, 2);
+    dwarf_uint(line, 0, 4); /* Prologue length. */
+    static const uint8_t prologue[] = {
+        1, 1, 1, (uint8_t)-5, 14, 13, /* Min instruction, max ops, default stmt, line base/range, opcode base. */
+        0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, /* Standard opcode operand counts. */
+        0, /* Directory table terminator. Paths are in the file table. */
+    };
+    dwarf_append(line, prologue, sizeof prologue);
+    const ScSourceManager *sources = d->input->sources;
+    for (ScFileId id = 1; id <= sources->count; ++id) {
+        dwarf_cstring(line, sc_srcmgr_get(sources, id)->path);
+        dwarf_uint(line, 0, 3); /* Directory index, mtime, size. */
+    }
+    dwarf_byte(line, 0);
+    dwarf_patch32(line, 6, (uint32_t)line->size - 10);
+}
+
+static void dwarf_line_operand(ScDwarfBuffer *line, uint8_t op, uint32_t operand) {
+    dwarf_byte(line, op);
+    dwarf_uleb(line, operand);
+}
+
+static void dwarf_line_function(ScDwarf *d, const ScDwarfFunction *fn) {
+    if (fn->location_count == 0) return;
+    ScDwarfBuffer *line = &d->sections[SC_DEBUG_LINE];
+    uint32_t pc = fn->code->start_off;
+    dwarf_byte(line, 0);
+    dwarf_uleb(line, 9);
+    dwarf_byte(line, DW_LNE_set_address);
+    dwarf_uint(line, d->text + pc, 8);
+
+    const ScSourceManager *sources = d->input->sources;
+    ScFileId file = 1;
+    uint32_t row = 1, col = 0;
+    bool prologue = true;
+    for (size_t i = 0; i < fn->location_count; ++i) {
+        const ScCodeLocation *loc = &fn->locations[i];
+        ScSpan span = loc->source.span;
+        ScLineCol lc = sc_srcmgr_line_col(sources, span);
+        if (lc.line == 0) continue;
+        if (pc != loc->start_off) {
+            dwarf_line_operand(line, DW_LNS_advance_pc, loc->start_off - pc);
+            pc = loc->start_off;
+        }
+        if (file != span.file_id) {
+            file = span.file_id;
+            dwarf_line_operand(line, DW_LNS_set_file, file);
+        }
+        if (row != lc.line) {
+            dwarf_byte(line, DW_LNS_advance_line);
+            dwarf_sleb(line, (int64_t)lc.line - row);
+            row = lc.line;
+        }
+        if (col != lc.col) {
+            col = lc.col;
+            dwarf_line_operand(line, DW_LNS_set_column, col);
+        }
+        if (prologue && (file != fn->lir->span.file_id || span.offset != fn->lir->span.offset)) {
+            dwarf_byte(line, DW_LNS_set_prologue_end);
+            prologue = false;
+        }
+        dwarf_byte(line, DW_LNS_copy);
+    }
+    if (pc != fn->code->end_off) dwarf_line_operand(line, DW_LNS_advance_pc, fn->code->end_off - pc);
+    dwarf_byte(line, 0);
+    dwarf_uleb(line, 1);
+    dwarf_byte(line, DW_LNE_end_sequence);
+}
+
+static bool dwarf_span_contains(ScSpan scope, ScSpan pos) {
+    return scope.file_id != SC_FILE_NONE && scope.file_id == pos.file_id &&
+           pos.offset >= scope.offset && pos.offset - scope.offset < scope.len;
+}
+
+static ScSpan dwarf_physical_span(ScLirLocation loc) {
+    ScSpan span = loc.span;
+    for (const ScInlineSite *site = loc.inline_site; site != nullptr; site = site->parent) span = site->call_site;
+    return span;
+}
+
+static void dwarf_address_pair(ScDwarfBuffer *out, uint64_t begin, uint64_t end) {
+    dwarf_uint(out, begin, 8);
+    dwarf_uint(out, end, 8);
+}
+
+static bool dwarf_range_match(const ScCodeLocation *loc, const ScLirDebugScope *scope,
+                               const ScInlineSite *wanted) {
+    if (scope != nullptr) return dwarf_span_contains(scope->span, dwarf_physical_span(loc->source));
+    for (const ScInlineSite *site = loc->source.inline_site; site != nullptr; site = site->parent) {
+        if (site == wanted) return true;
+    }
+    return false;
+}
+
+static uint32_t dwarf_ranges(ScDwarf *d, const ScDwarfFunction *fn, const ScLirDebugScope *scope,
+                             const ScInlineSite *site) {
+    ScDwarfBuffer *out = &d->sections[SC_DEBUG_RANGES];
+    uint32_t offset = (uint32_t)out->size;
+    uint32_t start = 0, end = 0;
+    for (size_t i = 0; i < fn->location_count; ++i) {
+        const ScCodeLocation *loc = &fn->locations[i];
+        if (!dwarf_range_match(loc, scope, site)) continue;
+        if (end == 0) {
+            dwarf_address_pair(out, UINT64_MAX, d->text);
+            start = loc->start_off;
+        } else if (end != loc->start_off) {
+            dwarf_address_pair(out, start, end);
+            start = loc->start_off;
+        }
+        end = loc->end_off;
+    }
+    if (end == 0) return UINT32_MAX;
+    dwarf_address_pair(out, start, end);
+    dwarf_address_pair(out, 0, 0);
+    return offset;
+}
+
+static unsigned dwarf_alloc_register(const ScDwarf *d, int alloc) {
+    /* The x86-64 allocator order is RBX, R12–R15, then R8–R11. These
+     * registers use the same numbers in DWARF and the native encodings. */
+    static const uint8_t x86[] = { 3, 12, 13, 14, 15, 8, 9, 10, 11 };
+    if (d->target->arch == SC_ARCH_X86_64) return x86[alloc];
+    return (unsigned)(alloc < SC_A64_CALLEE_REGS ? 19 + alloc : 12 + alloc - SC_A64_CALLEE_REGS);
+}
+
+static void dwarf_fbreg(ScDwarfBuffer *expr, int32_t offset) {
+    dwarf_byte(expr, DW_OP_fbreg);
+    dwarf_sleb(expr, (int64_t)offset - 16); /* Both native ABIs use CFA = FP + 16 in the body. */
+}
+
+static bool dwarf_value_expr(ScDwarf *d, const ScLirFunc *fn, ScLirDebugValue value, ScDwarfBuffer *expr,
+                             bool *needs_live) {
+    if (value.vreg == SC_VREG_NONE) return false;
+    bool remat = fn->ra.remat != nullptr && fn->ra.remat[value.vreg].active;
+    if (value.is_constant || remat) {
+        dwarf_byte(expr, DW_OP_consts);
+        dwarf_sleb(expr, value.is_constant ? value.constant : fn->ra.remat[value.vreg].value);
+        dwarf_byte(expr, DW_OP_stack_value);
+        return true;
+    }
+    int reg = fn->ra.vreg_to_reg[value.vreg];
+    if (reg >= 0) {
+        dwarf_byte(expr, (uint8_t)(DW_OP_reg0 + dwarf_alloc_register(d, reg)));
+    } else {
+        int32_t slot = fn->ra.vreg_to_slot[value.vreg];
+        if (slot == 0) return false;
+        dwarf_fbreg(expr, slot);
+    }
+    *needs_live = true;
+    return true;
+}
+
+static void dwarf_loc_entry(ScDwarfBuffer *out, uint32_t start, uint32_t end, const ScDwarfBuffer *expr) {
+    dwarf_address_pair(out, start, end);
+    dwarf_uint(out, expr->size, 2);
+    dwarf_append(out, expr->data, expr->size);
+}
+
+static bool dwarf_var_visible(const ScLirDebugVar *var, const ScCodeLocation *loc) {
+    ScSpan span = dwarf_physical_span(loc->source);
+    if (!dwarf_span_contains(var->scope->span, span)) return false;
+    return var->parameter || span.file_id != var->decl.file_id ||
+           (uint64_t)span.offset >= (uint64_t)var->decl.offset + var->decl.len;
+}
+
+static uint32_t dwarf_var_location(ScDwarf *d, const ScDwarfFunction *fn, const ScLirDebugVar *var) {
+    ScDwarfBuffer expr = {};
+    bool needs_live[2] = {};
+    if (var->in_data) {
+        dwarf_byte(&expr, DW_OP_addr);
+        dwarf_uint(&expr, d->data + var->data_offset, 8);
+    } else if (fn->lir->ra.alloca_slot[var->slot] != 0) {
+        dwarf_fbreg(&expr, fn->lir->ra.alloca_slot[var->slot]);
+    } else {
+        for (uint8_t i = 0; i < var->value_count; ++i) {
+            if (!dwarf_value_expr(d, fn->lir, var->values[i], &expr, &needs_live[i])) {
+                free(expr.data);
+                return UINT32_MAX;
+            }
+            if (var->value_count > 1) {
+                dwarf_byte(&expr, DW_OP_piece);
+                dwarf_uleb(&expr, 8);
+            }
+        }
+    }
+
+    ScDwarfBuffer *out = &d->sections[SC_DEBUG_LOC];
+    uint32_t offset = (uint32_t)out->size;
+    uint32_t start = 0, end = 0;
+    for (size_t i = 0; i < fn->location_count; ++i) {
+        const ScCodeLocation *loc = &fn->locations[i];
+        if (!dwarf_var_visible(var, loc)) continue;
+        const ScBitSet *live = loc->debug_live;
+        if ((needs_live[0] && (live == nullptr || !sc_bitset_test(live, var->live_index))) ||
+            (needs_live[1] && (live == nullptr || !sc_bitset_test(live, var->live_index + 1)))) continue;
+        if (end == 0) {
+            dwarf_address_pair(out, UINT64_MAX, d->text);
+            start = loc->start_off;
+        } else if (end != loc->start_off) {
+            dwarf_loc_entry(out, start, end, &expr);
+            start = loc->start_off;
+        }
+        /* An instruction expansion can reuse a register after its last use.
+         * Liveness here describes the first PC, before any such reuse. */
+        end = needs_live[0] || needs_live[1] ? loc->start_off + 1 : loc->end_off;
+    }
+    if (end != 0) {
+        dwarf_loc_entry(out, start, end, &expr);
+        dwarf_address_pair(out, 0, 0);
+    }
+    free(expr.data);
+    return end != 0 ? offset : UINT32_MAX;
+}
+
+static void dwarf_emit_variable(ScDwarf *d, const ScDwarfFunction *fn, const ScLirDebugVar *var) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    uint32_t offset = dwarf_var_location(d, fn, var);
+    ScAbbrev abbrev = var->parameter ? AB_PARAM : AB_LOCAL;
+    if (offset == UINT32_MAX) abbrev = var->parameter ? AB_PARAM_NOLOC : AB_LOCAL_NOLOC;
+    dwarf_uleb(info, abbrev);
+    dwarf_symbol(d, var->name);
+    dwarf_decl(d, var->decl);
+    dwarf_type_ref(d, dwarf_type(d, var->type));
+    if (offset != UINT32_MAX) dwarf_uint(info, offset, 4);
+}
+
+static size_t dwarf_find_function(const ScDwarf *d, ScSymId name) {
+    const ScLirProgram *prog = d->input->program;
+    for (size_t i = 0; i < prog->func_count; ++i) {
+        if (prog->funcs[i].name == name) return i;
+    }
+    return prog->func_count;
+}
+
+static const ScLirDebugScope *dwarf_call_scope(const ScLirDebugScope *scope, ScSpan call) {
+    for (const ScLirDebugScope *child = scope->children; child != nullptr; child = child->next) {
+        if (dwarf_span_contains(child->span, call)) return dwarf_call_scope(child, call);
+    }
+    return scope;
+}
+
+typedef struct ScDwarfSites {
+    const ScInlineSite **items;
+    size_t count, cap;
+} ScDwarfSites;
+
+static void dwarf_emit_inline(ScDwarf *d, const ScDwarfFunction *fn, const ScDwarfSites *sites,
+                              const ScInlineSite *site) {
+    uint32_t ranges = dwarf_ranges(d, fn, nullptr, site);
+    size_t callee = dwarf_find_function(d, site->callee);
+    if (ranges == UINT32_MAX || callee >= d->input->program->func_count) return;
+
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    size_t entry = info->size;
+    dwarf_uleb(info, AB_INLINE);
+    dwarf_uint(info, d->abstracts[callee], 4);
+    dwarf_uint(info, ranges, 4);
+    dwarf_decl(d, site->call_site);
+    size_t children = info->size;
+    for (size_t i = 0; i < sites->count; ++i) {
+        if (sites->items[i]->parent == site) dwarf_emit_inline(d, fn, sites, sites->items[i]);
+    }
+    if (children == info->size) info->data[entry] = AB_INLINE_LEAF;
+    else dwarf_uleb(info, AB_END);
+}
+
+static void dwarf_emit_scope(ScDwarf *d, const ScDwarfFunction *fn, const ScDwarfSites *sites,
+                             const ScLirDebugScope *scope) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    size_t entry = info->size;
+    size_t first_range = d->sections[SC_DEBUG_RANGES].size;
+    bool root = scope == fn->lir->debug_scope;
+    if (!root) {
+        uint32_t ranges = dwarf_ranges(d, fn, scope, nullptr);
+        if (ranges == UINT32_MAX) return;
+        dwarf_uleb(info, AB_LEXICAL);
+        dwarf_uint(info, ranges, 4);
+    }
+    size_t children = info->size;
+    for (const ScLirDebugVar *var = fn->lir->debug_vars; var != nullptr; var = var->next) {
+        if (var->scope == scope) dwarf_emit_variable(d, fn, var);
+    }
+    for (const ScLirDebugScope *child = scope->children; child != nullptr; child = child->next) {
+        dwarf_emit_scope(d, fn, sites, child);
+    }
+    for (size_t i = 0; i < sites->count; ++i) {
+        const ScInlineSite *site = sites->items[i];
+        if (site->parent == nullptr && dwarf_call_scope(fn->lir->debug_scope, site->call_site) == scope) {
+            dwarf_emit_inline(d, fn, sites, site);
+        }
+    }
+    if (root) return;
+    if (children == info->size) {
+        info->size = entry;
+        d->sections[SC_DEBUG_RANGES].size = first_range;
+    } else {
+        dwarf_uleb(info, AB_END);
+    }
+}
+
+static void dwarf_note_site(ScDwarfSites *sites, const ScInlineSite *site) {
+    for (size_t i = 0; i < sites->count; ++i) {
+        if (sites->items[i] == site) return;
+    }
+    sites->items = dwarf_grow(sites->items, &sites->cap, sites->count + 1, sizeof(*sites->items));
+    sites->items[sites->count++] = site;
+}
+
+static void dwarf_emit_function(ScDwarf *d, const ScDwarfFunction *fn) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    size_t entry = info->size;
+    dwarf_uleb(info, AB_FUNCTION);
+    dwarf_symbol(d, fn->lir->name);
+    dwarf_decl(d, fn->lir->span);
+    dwarf_type_ref(d, dwarf_type(d, fn->lir->debug_return_type));
+    dwarf_uint(info, d->text + fn->code->start_off, 8);
+    dwarf_uint(info, fn->code->end_off - fn->code->start_off, 4);
+    dwarf_uleb(info, 1);
+    dwarf_byte(info, DW_OP_call_frame_cfa);
+    size_t children = info->size;
+    ScDwarfSites sites = {};
+    for (size_t i = 0; i < fn->location_count; ++i) {
+        for (const ScInlineSite *site = fn->locations[i].source.inline_site; site != nullptr; site = site->parent) {
+            dwarf_note_site(&sites, site);
+        }
+    }
+    dwarf_emit_scope(d, fn, &sites, fn->lir->debug_scope);
+    if (children == info->size) info->data[entry] = AB_FUNCTION_EMPTY;
+    else dwarf_uleb(info, AB_END);
+    free(sites.items);
+    dwarf_line_function(d, fn);
+}
+
+static void dwarf_emit_abstracts(ScDwarf *d) {
+    const ScLirProgram *prog = d->input->program;
+    for (size_t i = 0; i < d->code->location_count; ++i) {
+        for (const ScInlineSite *site = d->code->locations[i].source.inline_site; site != nullptr; site = site->parent) {
+            size_t callee = dwarf_find_function(d, site->callee);
+            if (callee < prog->func_count) d->abstracts[callee] = 1;
+        }
+    }
+
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    for (size_t i = 0; i < prog->func_count; ++i) {
+        if (d->abstracts[i] == 0) continue;
+        const ScLirFunc *fn = &prog->funcs[i];
+        d->abstracts[i] = (uint32_t)info->size;
+        dwarf_uleb(info, AB_ABSTRACT);
+        dwarf_symbol(d, fn->name);
+        dwarf_decl(d, fn->span);
+        dwarf_type_ref(d, dwarf_type(d, fn->debug_return_type));
+        dwarf_uleb(info, DW_INL_inlined);
+    }
+}
+
+void sc_dwarf_build(const ScDwarfInput *input, const ScCodeObj *code, const ScTargetInfo *target,
+                    uint64_t text, uint64_t data, ScDwarfBuffer sections[SC_DEBUG_COUNT]) {
+    ScDwarf d = { .input = input, .code = code, .target = target, .text = text, .data = data,
+                  .sections = sections };
+    const ScLirProgram *prog = input->program;
+    sc_arena_init(&d.arena, 0);
+    d.abstracts = sc_arena_alloc_array(&d.arena, uint32_t, prog->func_count + 1);
+    dwarf_abbrevs(&sections[SC_DEBUG_ABBREV]);
+    dwarf_line_header(&d);
+    dwarf_byte(&sections[SC_DEBUG_STR], 0);
+
+    ScDwarfBuffer *info = &sections[SC_DEBUG_INFO];
+    dwarf_uint(info, 0, 4);
+    dwarf_uint(info, 4, 2);
+    dwarf_uint(info, 0, 4); /* Abbreviation section offset. */
+    dwarf_byte(info, 8);    /* Address size. */
+    dwarf_uleb(info, prog->func_count != 0 ? AB_CU : AB_EMPTY_CU);
+    dwarf_string(&d, "MemSafeC");
+    dwarf_uleb(info, DW_LANG_C11);
+    const ScSourceFile *primary = sc_srcmgr_get(input->sources, 1);
+    dwarf_string(&d, primary != nullptr ? primary->path : "<native>");
+    dwarf_uint(info, 0, 4); /* DW_AT_stmt_list. */
+    if (prog->func_count != 0) {
+        uint32_t start = code->funcs[0].start_off;
+        dwarf_uint(info, text + start, 8);
+        dwarf_uint(info, code->funcs[prog->func_count - 1].end_off - start, 4);
+    }
+
+    for (size_t i = 0; i < prog->func_count; ++i) {
+        const ScLirFunc *fn = &prog->funcs[i];
+        (void)dwarf_type(&d, fn->debug_return_type);
+        for (const ScLirDebugVar *v = fn->debug_vars; v != nullptr; v = v->next) (void)dwarf_type(&d, v->type);
+    }
+    for (size_t i = 0; i < d.type_count; ++i) dwarf_emit_type(&d, i);
+    dwarf_emit_abstracts(&d);
+    size_t next = 0;
+    for (size_t i = 0; i < prog->func_count; ++i) {
+        const ScFuncSpan *machine = &code->funcs[i];
+        size_t first = next;
+        while (next < code->location_count && code->locations[next].start_off < machine->end_off) ++next;
+        ScDwarfFunction fn = { .lir = &prog->funcs[i], .code = machine, .locations = code->locations + first,
+                               .location_count = next - first };
+        dwarf_emit_function(&d, &fn);
+    }
+    if (prog->func_count != 0) dwarf_uleb(info, AB_END);
+    for (size_t i = 0; i < d.ref_count; ++i) {
+        ScDwarfTypeRef ref = d.refs[i];
+        dwarf_patch32(info, ref.offset, d.types[ref.type].offset);
+    }
+    dwarf_patch32(info, 0, (uint32_t)info->size - 4);
+    dwarf_patch32(&sections[SC_DEBUG_LINE], 0, (uint32_t)sections[SC_DEBUG_LINE].size - 4);
+    free(d.refs);
+    free(d.types);
+    sc_arena_destroy(&d.arena);
+}
