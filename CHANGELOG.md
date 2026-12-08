@@ -2,6 +2,18 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [16.0.0] - 2026-12-08 — M16 Stereo PCM16 and Streaming Image SIMD
+
+The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M16.
+
+- **M16a** adds guarded stereo PCM16 interleaving on SSE2, AVX2 and NEON. The regression matrix covers channel order, shared read-only sources, unaligned offsets, overlap and scalar tails.
+- **M16b** adds [`sc_img`](tools/sc_img/), a multi-TU Safe C23 CLI and Plain C reference for binary P6 PPM and uncompressed 24/32-bit TGA.
+- **M16c** adds packed RGB/BGRA widening, planar binary32 transforms and clamp-before-conversion byte packing. Range, wrap and overlap checks preserve scalar execution for ineligible ranges.
+- **M16c2** vectorizes the image tool's original truncate-before-clamp packing and unsigned byte metrics. Exceptional packets restart in the scalar path with the completed vector prefix accounted for. The matrix checks exceptional values in the first, middle and final full packets across all six backends.
+- The compiler, test and benchmark runners, fuzz harness and archive packager build with Fil-C C23. Plain C and foreign ABI fixtures provide independent references.
+
+The M16d release gate passed `make -j4 test`, both 135/135 `sc_inspect` matrices, 174/174 `sc_wav` runs, and the full `sc_img` matrix, including 720 exceptional cases across six backends. All 18 integer benchmark pairs and 32 FP kernel bodies per ISA matched v15.0.0. The seed-0 Fil-C run completed 10,020 mutations and 20 fixed seeds across three targets. [Benchmarks, verification and archive policy](docs/RELEASE-v16.0.0.md)
+
 ## [15.0.0] - 2026-12-08 — M15 Profile-Driven Scalar Loops and Narrow-Width SIMD
 
 M15 improves native PCM16 processing in [`sc_wav`](tools/sc_wav/) with ordinary Safe C23 code. It adds no `sc_*` built-ins or intrinsics.

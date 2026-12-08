@@ -8,7 +8,7 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**v15.0.0** brings profile-driven scalar loop hardening and narrow-width SIMD for PCM16 processing. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M15. [M15 release verification](CHANGELOG.md#m15d-verification) · [GitHub wiki guide](https://github.com/Slighting4275/MemSafeC/wiki/M15-Scalar-Loops-and-Narrow-Width-SIMD) · [GitLab wiki guide](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/M15-Scalar-Loops-and-Narrow-Width-SIMD)
+**v16.0.0** adds native SIMD for stereo PCM16 interleaving and introduces `sc_img`, a streaming P6 and TGA image tool. Its hot loops exercise packed-byte widening, planar binary32 transforms, saturating byte conversion, and integer metrics. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M16. [M16 specification](docs/SPEC.md#414-m16--stereo-pcm16-and-streaming-image-simd) · [v16.0.0 release notes](docs/RELEASE-v16.0.0.md)
 
 ---
 
@@ -61,21 +61,21 @@ One Fil-C-compiled C23 runner in `make test` covers lengths 0–33 across eight 
 
 At M13d (`2bcd440`), full `make -j4 test` passed through M13c, including 135/135 `sc_inspect` runs each with and without `-g`. All 18 integer image pairs matched v12.0.0 in `.text` and `.eh_frame`. The seed-0 Fil-C run completed 10,020 mutations plus 20 corpus seeds per target, and replay resolved all 321 external-dependency cases. [M13d verification](CHANGELOG.md#m13d-verification) · [M13 paired FP benchmarks](CHANGELOG.md#m13d-paired-fp-benchmarks)
 
-## M14 flagship WAV tool
+## Streaming WAV tool
 
 [`sc_wav`](tools/sc_wav/) is a portable Safe C23 CLI for Linux x86-64, Linux AArch64, and Win64. Its three translation units (`main.sc`, `riff.sc`, and `dsp.sc`) stream mono or stereo PCM16 in 1,024-frame blocks. The tool uses M12 arenas and cross-TU slice returns, M10a helper inlining, M13 binary32 gain SIMD, and M9/M10 widening integer SIMD for per-channel sum of squares. [Build and usage guide](tools/sc_wav/README.md)
 
 `make test` checks WAV SHA-256, stderr, stdout, and exit status in 174/174 parity executions across Backend A with `-O3 -Wall -Wextra -Werror`, native SSE2 and AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`. DWARF 4 and GDB check `riff.sc` and the inlined `pcm16_sample` helper. `.text` and `.eh_frame` match with and without `-g` across SSE2, AVX2, and NEON. Dogfooding led to three compiler fixes with targeted regressions for shared record and enum declarations and DWARF file indices (`SC0227`), proven byte extents on audited I/O (`SC0225`), and disjoint array fields through arena pointers. [Compiler fixes](tools/sc_wav/FRICTION.md)
 
-The SIMD audit verified all 12 production vector bodies with one sample-vector load each and zero spills, reloads, or bounds-trap branches. The gain and sum-of-squares loops use 6 and 10 instructions on AVX2 and 7 each on NEON. All three Linux/macOS NEON loop pairs matched byte-for-byte, and AVX2 `vzeroupper` transitions passed. `make bench-sc-wav` verified WAV checksums and stderr metrics in all 66 pairs on approximately 16 MiB PCM16 workloads against Plain C `-O3`.
-
-| `sc_wav` configuration | Mono speedup | Stereo speedup |
-|---|---:|---:|
-| Native x86-64 SSE2 | 6.2135× | 4.8961× |
-| Native x86-64 AVX2 | 6.1837× | 4.9201× |
-| QEMU AArch64 NEON | 2.6233× | 1.9323× |
+M16 vectorizes little-endian stereo PCM16 interleaving on SSE2, AVX2 and NEON. Full-range guards preserve scalar execution for output overlap and address wrap. `make bench-sc-wav` checks WAV SHA-256 and stderr in 66 alternating pairs against Plain C `-O3` on approximately 16 MiB PCM16 workloads. [M16 benchmarks and verification](docs/RELEASE-v16.0.0.md)
 
 M14d (`d357b7e`) passed full `make -j4 test` through M14c, including both 135/135 `sc_inspect` matrices and Mach-O SHA-256 verification. All 18 integer and six FP benchmark image pairs matched v13.0.0 (`4d68d11`) in `.text` and `.eh_frame` with and without `-g`. The Fil-C seed-0 suite ran 10,020 mutations and 20 corpus seeds per target with zero traps, crashes, or panics. All 303 checked cases per target reached machine encoding and call resolution, and replay resolved 321/321 external-dependency cases. M14b's duplicate `IntView` rejection accounts for the one-case drop per target. [M14d verification and per-target counts](CHANGELOG.md#m14d-verification)
+
+## M16 streaming image tool
+
+[`sc_img`](tools/sc_img/) reads binary P6 PPM and uncompressed 24/32-bit TGA. It processes bounded scanline tiles and writes image bytes to stdout and pixel count, peak luma, and luma sum to stderr. The three Safe C23 translation units cover format handling, the CLI, and the pixel pipeline. [Build and usage guide](tools/sc_img/README.md)
+
+Native SSE2, AVX2 and NEON builds vectorize RGB/BGRA unpacking, planar color transforms, guarded byte packing, and luma metrics. An exceptional conversion returns control to the scalar loop at the first pixel of its packet, after merging the completed vector prefix into the scalar metrics. `make bench-sc-img` pairs image runs against a Plain C `-O3` reference and verifies output SHA-256 and stderr on each pair. [Benchmarks and verification](docs/RELEASE-v16.0.0.md)
 
 ## Building & Testing
 
@@ -105,11 +105,11 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v15.0.0
+make dist DIST_REV=v16.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-The canonical v15.0.0 `make dist` archive and its `.sha256` checksum are byte-identical on both hosts and supersede the automatically generated source snapshots. [GitHub v15.0.0 release](https://github.com/Slighting4275/MemSafeC/releases/tag/v15.0.0) · [GitLab v15.0.0 release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v15.0.0)
+Use the canonical `make dist` asset and its matching `.sha256` checksum on the release pages. GitHub and GitLab publish the same bytes. These assets are authoritative and supersede the hosts' auto-generated source tarballs. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v16.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v16.0.0)
 
 ### v14.0.0 integer benchmarks
 

@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M15d complete. Current release v15.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M16d complete. Current release v16.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -702,6 +702,30 @@ Keep the freeze on new `sc_*` built-ins and intrinsics active throughout M15. Us
 - Pass the seed-0 Fil-C suite on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc` with zero compiler or harness traps, crashes, or Fil-C panics. Match M14d's 10,020 randomized inputs plus 20 fixed corpus seeds per target.
 
 The release timings label QEMU AArch64 measurements as TCG-emulated and directional. GDB verification used QEMU because the host's ptrace policy blocked native launch. [M15 release verification](../CHANGELOG.md#m15d-verification)
+
+### 4.14 M16 — Stereo PCM16 and Streaming Image SIMD
+
+M16 retains the freeze on new `sc_*` built-ins and intrinsics. The compiler, test and benchmark runners, and archive packager build with Fil-C C23.
+
+#### M16a — Stereo PCM16 byte interleaving
+
+Match ordered little-endian stores that interleave two adjacent PCM16 channel slices. The SSE2 and AVX2 paths use word unpacks, with AVX2 lane permutations restoring frame order. NEON uses interleaving stores. Whole-range guards check lengths, address wrap and output overlap. Two identical read-only inputs may feed both channels. Swapped byte order, mismatched strides and possible output overlap preserve scalar execution.
+
+#### M16b — Streaming image tool and baseline
+
+The three translation units in `tools/sc_img` stream binary P6 PPM and uncompressed 24/32-bit TGA through bounded scanline tiles. A Plain C `-O3` reference provides a binary and stderr metrics oracle. The differential suite covers odd widths, short tiles, alpha boundaries, malformed or truncated headers, and checked slice traps. [Image tool](../tools/sc_img/README.md)
+
+#### M16c — Packed-byte widening and planar binary32 transforms
+
+Recognize RGB and BGRA byte layouts, unsigned widening to binary32, and packed byte stores from ordinary Safe C23. Specialize stable color transform predicates outside the vector loops and preserve pointwise binary32 operation order. Full-range and overlap guards keep unchecked accesses on the proven path. Out-of-range slices, unsafe arithmetic and partial packets retain scalar checks and tails.
+
+#### M16c2 — Truncate-before-clamp packing and integer metrics
+
+Match binary32 conversion to signed `int32_t` followed by clamping to `[0,255]`. Classify every lane before converting or storing. NaN, infinity and magnitudes at or beyond the signed 32-bit endpoints use the backend's scalar conversion. On mid-loop bailout, merge the completed vector sums and extrema into their original unsigned accumulators and resume at the first pixel of the rejected packet. Vectorize unsigned byte min, max and sum, as well as the bounded integer luma expression used by the unmodified image tool.
+
+#### M16d — Release gate
+
+The full Fil-C-hosted test suite passed. The seed-0 mutation and corpus runs passed on three targets, and replay resolved all 321 cases with external definitions. Integer and FP benchmark sections matched v15.0.0. The release audit verified AVX2 upper-lane cleanup, ELF/Mach-O NEON loop identity, DWARF 4, and native code and unwind parity with and without `-g`. The WAV and image benchmarks used checksum-verified alternating pairs on CPU 1. Independent checkouts reproduced the canonical release archive. [Release notes and results](RELEASE-v16.0.0.md)
 
 ---
 
