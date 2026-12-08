@@ -892,7 +892,7 @@ static void x64_avx2_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
         x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3 | X64_VEX_256, 0x6f, dst, base, index, scale, 0); /* vmovdqu */
         return;
     }
-    uint8_t op = ins->is_unsigned ? 0x35 : 0x25; /* vpmovzxdq/vpmovsxdq */
+    uint8_t op = ins->size_bytes == 2 ? 0x23 : ins->is_unsigned ? 0x35 : 0x25;
     for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
         x64_vex_mem(o, X64_VEX_0F38, X64_VEX_66 | X64_VEX_256, op, (uint8_t)(dst + half),
                     base, index, scale, 16 * half);
@@ -1031,6 +1031,11 @@ static void x64_sse2_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     sc_codeobj_emit_u8(o, 0xf3);  /* movdqu for a full register, movq for exactly eight bytes */
     x64_mem(o, false, true, full ? 0x6f : 0x7e, dst, base, index, scale, 0);
     if (ins->size_bytes == ins->lane_bytes) return;
+    if (ins->size_bytes == 2) {
+        x64_sse2_rr(o, 0x61, dst, dst); /* punpcklwd */
+        x64_sse2_shift(o, 0x72, 4, dst, 16);
+        return;
+    }
 
     if (ins->is_unsigned) {
         x64_sse2_rr(o, 0xef, 0, 0);  /* pxor */
@@ -1068,6 +1073,144 @@ static void x64_vector_store(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst 
     }
     sc_codeobj_emit_u8(o, 0xf3); /* movdqu */
     x64_mem(o, false, true, 0x7f, src, base, index, scale, 0);
+}
+
+static void x64_pcm_extend(ScCodeObj *o, uint8_t reg, bool high) {
+    x64_sse2_rr(o, high ? 0x69 : 0x61, reg, reg); /* punpckhwd/punpcklwd */
+    x64_sse2_shift(o, 0x72, 4, reg, 16); /* psrad */
+}
+
+static void x64_pcm_decode(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
+    uint8_t src = x64_operand(o, fn, ins->a, X64_RAX);
+    uint8_t dst = x64_operand(o, fn, ins->b, X64_RCX);
+    if (avx2) {
+        for (uint8_t half = 0; half < 2; ++half) {
+            x64_vex_mem(o, X64_VEX_0F38, X64_VEX_66 | X64_VEX_256, 0x23, 0, src, UINT8_MAX, 0,
+                        16 * half); /* vpmovsxwd */
+            x64_vex_rr(o, X64_VEX_0F, X64_VEX_256, 0x5b, 0, 0, 0); /* vcvtdq2ps */
+            x64_vex_mem(o, X64_VEX_0F, X64_VEX_256, 0x11, 0, dst, UINT8_MAX, 0, 32 * half);
+        }
+    } else {
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x6f, 0, src, UINT8_MAX, 0, 0); /* movdqu */
+        x64_sse2_copy(o, 1, 0);
+        for (uint8_t half = 0; half < 2; ++half) {
+            x64_pcm_extend(o, half, half != 0);
+            x64_simd_rr(o, 0, 0x5b, half, half); /* cvtdq2ps */
+            x64_mem(o, false, true, 0x11, half, dst, UINT8_MAX, 0, 16 * half);
+        }
+    }
+}
+
+static void x64_pcm_stereo(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
+    uint8_t src = x64_operand(o, fn, ins->a, X64_RAX);
+    uint8_t left = x64_operand(o, fn, ins->b, X64_RCX);
+    uint8_t right = x64_operand(o, fn, ins->args[0], X64_RDX);
+    if (avx2) {
+        uint8_t packed = X64_VEX_66 | X64_VEX_256;
+        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3 | X64_VEX_256, 0x6f, 0, src, UINT8_MAX, 0, 0);
+        x64_vex_rr(o, X64_VEX_0F, packed, 0x72, 6, 1, 0); /* vpslld left, interleaved, 16 */
+        sc_codeobj_emit_u8(o, 16);
+        for (uint8_t reg = 0; reg < 2; ++reg) {
+            x64_vex_rr(o, X64_VEX_0F, packed, 0x72, 4, reg, reg); /* vpsrad */
+            sc_codeobj_emit_u8(o, 16);
+            x64_vex_rr(o, X64_VEX_0F, X64_VEX_256, 0x5b, reg, 0, reg); /* vcvtdq2ps */
+            x64_vex_mem(o, X64_VEX_0F, X64_VEX_256, 0x11, reg, reg == 0 ? right : left, UINT8_MAX, 0, 0);
+        }
+    } else {
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x6f, 0, src, UINT8_MAX, 0, 0);
+        x64_sse2_copy(o, 1, 0);
+        x64_sse2_shift(o, 0x72, 6, 0, 16); /* pslld */
+        for (uint8_t reg = 0; reg < 2; ++reg) {
+            x64_sse2_shift(o, 0x72, 4, reg, 16);
+            x64_simd_rr(o, 0, 0x5b, reg, reg);
+            x64_mem(o, false, true, 0x11, reg, reg == 0 ? left : right, UINT8_MAX, 0, 0);
+        }
+    }
+}
+
+static void x64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
+    uint8_t src = x64_operand(o, fn, ins->a, X64_RAX);
+    uint8_t dst = x64_operand(o, fn, ins->b, X64_RCX);
+    uint8_t low = x64_simd_reg(fn, ins->args[0], 0);
+    uint8_t high = x64_simd_reg(fn, ins->args[1], 0);
+    for (uint8_t half = 0; half < 2; ++half) {
+        if (avx2) {
+            x64_vex_mem(o, X64_VEX_0F, X64_VEX_256, 0x10, half, src, UINT8_MAX, 0, 32 * half);
+            /* The second operand supplies the result for unordered inputs. */
+            x64_vex_rr(o, X64_VEX_0F, X64_VEX_256, 0x5f, half, half, low);
+            x64_vex_rr(o, X64_VEX_0F, X64_VEX_256, 0x5d, half, half, high);
+            x64_vex_rr(o, X64_VEX_0F, X64_VEX_F3 | X64_VEX_256, 0x5b, half, 0, half); /* vcvttps2dq */
+        } else {
+            x64_mem(o, false, true, 0x10, half, src, UINT8_MAX, 0, 16 * half);
+            x64_simd_rr(o, 0, 0x5f, half, low);
+            x64_simd_rr(o, 0, 0x5d, half, high);
+            x64_simd_rr(o, 0xf3, 0x5b, half, half); /* cvttps2dq */
+        }
+    }
+    if (avx2) {
+        x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | X64_VEX_256, 0x6b, 0, 0, 1); /* vpackssdw */
+        x64_vex_rr(o, X64_VEX_0F3A, X64_VEX_66 | X64_VEX_256 | X64_VEX_W, 0x00, 0, 0, 0);
+        sc_codeobj_emit_u8(o, 0xd8); /* vpermq restores the order across the two 128-bit halves. */
+        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3 | X64_VEX_256, 0x7f, 0, dst, UINT8_MAX, 0, 0);
+    } else {
+        x64_sse2_rr(o, 0x6b, 0, 1); /* packssdw */
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x7f, 0, dst, UINT8_MAX, 0, 0);
+    }
+}
+
+/* value and xmm1 are scratch. Select with XOR and the signed comparison mask. */
+static void x64_sse2_peak_max(ScCodeObj *o, uint8_t acc, uint8_t value) {
+    x64_sse2_copy(o, 1, value);
+    x64_sse2_rr(o, 0x66, 1, acc); /* pcmpgtd */
+    x64_sse2_rr(o, 0xef, value, acc);
+    x64_sse2_rr(o, 0xdb, value, 1);
+    x64_sse2_rr(o, 0xef, acc, value);
+}
+
+static void x64_pcm_peak(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
+    uint8_t src = x64_operand(o, fn, ins->b, X64_RAX);
+    uint8_t acc = x64_simd_reg(fn, ins->a, 0);
+    if (avx2) {
+        x64_vex_mem(o, X64_VEX_0F38, X64_VEX_66 | X64_VEX_256, 0x23, 0, src, UINT8_MAX, 0, 0);
+        x64_vex_rr(o, X64_VEX_0F38, X64_VEX_66 | X64_VEX_256, 0x1e, 0, 0, 0); /* vpabsd */
+        x64_vex_rr(o, X64_VEX_0F38, X64_VEX_66 | X64_VEX_256, 0x3d, acc, acc, 0); /* vpmaxsd */
+    } else {
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x7e, 0, src, UINT8_MAX, 0, 0); /* movq, four packed words */
+        x64_pcm_extend(o, 0, false);
+        x64_sse2_copy(o, 1, 0);
+        x64_sse2_shift(o, 0x72, 4, 1, 31);
+        x64_sse2_rr(o, 0xef, 0, 1);
+        x64_sse2_rr(o, 0xfa, 0, 1); /* abs(x) = (x xor sign) - sign */
+        x64_sse2_peak_max(o, acc, 0);
+    }
+}
+
+static void x64_pcm_peak_finish(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
+    uint8_t acc = x64_simd_reg(fn, ins->a, 0);
+    if (avx2) {
+        x64_vex_rr(o, X64_VEX_0F3A, X64_VEX_66 | X64_VEX_256, 0x39, acc, 0, 1);
+        sc_codeobj_emit_u8(o, 1); /* vextracti128 */
+        x64_vex_rr(o, X64_VEX_0F38, X64_VEX_66, 0x3d, 0, acc, 1);
+        const uint8_t swaps[] = { 0x4e, 0xb1 };
+        for (size_t i = 0; i < sizeof swaps; ++i) {
+            x64_vex_rr(o, X64_VEX_0F, X64_VEX_66, 0x70, 1, 0, 0);
+            sc_codeobj_emit_u8(o, swaps[i]);
+            x64_vex_rr(o, X64_VEX_0F38, X64_VEX_66, 0x3d, 0, 0, 1);
+        }
+        acc = 0;
+    } else {
+        x64_sse2_shuffle(o, 0, acc, 0x4e);
+        x64_sse2_peak_max(o, acc, 0);
+        x64_sse2_shuffle(o, 0, acc, 0xb1);
+        x64_sse2_peak_max(o, acc, 0);
+    }
+    uint8_t dst = x64_phys(fn, ins->dst, X64_RAX);
+    x64_mov_gpr_xmm(o, dst, acc, 4);
+    x64_store_vreg(o, fn, ins->dst, dst);
 }
 
 /* SSE2 only multiplies the even dwords. The 32-bit case interleaves the
@@ -2006,6 +2149,21 @@ bool sc_encode_x86_64(ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
+                    case LIR_VPCM_DECODE:
+                        x64_pcm_decode(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VPCM_STEREO:
+                        x64_pcm_stereo(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VPCM_PACK:
+                        x64_pcm_pack(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VPEAK_ACCUM:
+                        x64_pcm_peak(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VPEAK_MAX:
+                        x64_pcm_peak_finish(out_obj, fn, ins, uses_ymm);
+                        break;
                     case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
                         x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RCX, ins->b);

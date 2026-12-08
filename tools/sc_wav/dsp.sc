@@ -1,6 +1,6 @@
 #include "wav.h"
 
-struct WaveChannel wav_channel(float[_Slice] scaled, int32_t[_Slice] pcm, size_t frames) {
+struct WaveChannel wav_channel(float[_Slice] scaled, int16_t[_Slice] pcm, size_t frames) {
     return (struct WaveChannel){ scaled[0..frames], pcm[0..frames] };
 }
 
@@ -9,9 +9,40 @@ static int32_t pcm16_sample(uint8_t low, uint8_t high) {
     return (int16_t)bits;
 }
 
-static int32_t quantize(float sample) {
-    float bounded = sample < (float)-32768 ? (float)-32768 : sample;
-    return (int32_t)(bounded > (float)32767 ? (float)32767 : bounded);
+static void decode_pcm16(float[_Slice] output, const uint8_t[_Slice] input) {
+    size_t complete = input.len / 2;
+    if (output.len > complete) return;
+    for (size_t i = 0; i < output.len; ++i) {
+        output[i] = (float)(int16_t)((uint32_t)input[i * 2] | ((uint32_t)input[i * 2 + 1] << 8));
+    }
+}
+
+static void decode_stereo_pcm16(float[_Slice] left, float[_Slice] right, const uint8_t[_Slice] input) {
+    size_t complete = input.len / 4;
+    if (left.len > complete || left.len > right.len) return;
+    for (size_t i = 0; i < left.len; ++i) {
+        left[i] = (float)(int16_t)((uint32_t)input[i * 4] | ((uint32_t)input[i * 4 + 1] << 8));
+        right[i] = (float)(int16_t)((uint32_t)input[i * 4 + 2] | ((uint32_t)input[i * 4 + 3] << 8));
+    }
+}
+
+static void quantize_pcm16(int16_t[_Slice] output, const float[_Slice] input) {
+    if (output.len > input.len) return;
+    for (size_t i = 0; i < output.len; ++i) {
+        float sample = input[i];
+        float lower = sample > (float)-32768 ? sample : (float)-32768;
+        float bounded = lower < (float)32767 ? lower : (float)32767;
+        output[i] = (int16_t)(int32_t)bounded;
+    }
+}
+
+static uint32_t peak_pcm16(const int16_t[_Slice] input, uint32_t peak) {
+    for (size_t i = 0; i < input.len; ++i) {
+        int32_t sample = (int32_t)input[i];
+        uint32_t magnitude = (uint32_t)(sample < 0 ? -sample : sample);
+        peak = magnitude > peak ? magnitude : peak;
+    }
+    return peak;
 }
 
 static void apply_gain(float[_Slice] samples, int gain) {
@@ -22,7 +53,7 @@ static void apply_gain(float[_Slice] samples, int gain) {
     }
 }
 
-static uint64_t sum_squares(const int32_t[_Slice] pcm) {
+static uint64_t sum_squares(const int16_t[_Slice] pcm) {
     int64_t sum = 0;
     for (size_t i = 0; i < pcm.len; ++i) sum += (int64_t)pcm[i] * (int64_t)pcm[i];
     return (uint64_t)sum;
@@ -32,15 +63,9 @@ static void finish_channel(struct WaveChannel *channel, int gain,
                            struct ChannelReport *report) {
     apply_gain(channel->scaled, gain);
     float[_Slice] scaled = channel->scaled;
-    int32_t[_Slice] pcm = channel->pcm;
-    uint32_t peak = report->peak;
-    for (size_t i = 0; i < scaled.len; ++i) {
-        int32_t sample = quantize(scaled[i]);
-        pcm[i] = sample;
-        uint32_t magnitude = (uint32_t)(sample < 0 ? -sample : sample);
-        peak = magnitude > peak ? magnitude : peak;
-    }
-    report->peak = peak;
+    int16_t[_Slice] pcm = channel->pcm;
+    quantize_pcm16(pcm, scaled);
+    report->peak = peak_pcm16(pcm, report->peak);
     report->squares += sum_squares(pcm);
 }
 
@@ -54,19 +79,23 @@ void wav_process_block(const uint8_t[_Slice] bytes, char[_Slice] output, struct 
             float[_Slice] right = block->right.scaled;
             size_t complete = bytes.len / 4;
             if (left.len <= complete && left.len <= right.len) {
-                for (; i < left.len; ++i) {
-                    size_t pos = 4 * i;
-                    left[i] = (float)pcm16_sample(bytes[pos], bytes[pos + 1]);
-                    right[i] = (float)pcm16_sample(bytes[pos + 2], bytes[pos + 3]);
+                /* A short block can use its scalar loop without setting up three ranges. */
+                if (left.len >= 16) {
+                    decode_stereo_pcm16(left, right, bytes);
+                    i = left.len;
+                } else {
+                    for (; i < left.len; ++i) {
+                        size_t pos = 4 * i;
+                        left[i] = (float)pcm16_sample(bytes[pos], bytes[pos + 1]);
+                        right[i] = (float)pcm16_sample(bytes[pos + 2], bytes[pos + 3]);
+                    }
                 }
             }
         } else {
             size_t complete = bytes.len / 2;
             if (left.len <= complete) {
-                for (; i < left.len; ++i) {
-                    size_t pos = 2 * i;
-                    left[i] = (float)pcm16_sample(bytes[pos], bytes[pos + 1]);
-                }
+                decode_pcm16(left, bytes);
+                i = left.len;
             }
         }
         /* An incomplete frame still takes the original checked access path. */
@@ -79,10 +108,10 @@ void wav_process_block(const uint8_t[_Slice] bytes, char[_Slice] output, struct 
     finish_channel(&block->left, gain, &report->left);
     if (stereo) finish_channel(&block->right, gain, &report->right);
 
-    const int32_t[_Slice] left_pcm = block->left.pcm;
+    const int16_t[_Slice] left_pcm = block->left.pcm;
     size_t i = 0;
     if (stereo) {
-        const int32_t[_Slice] right_pcm = block->right.pcm;
+        const int16_t[_Slice] right_pcm = block->right.pcm;
         size_t complete = output.len / 4;
         if (left_pcm.len <= complete && left_pcm.len <= right_pcm.len) {
             for (; i < left_pcm.len; ++i) {

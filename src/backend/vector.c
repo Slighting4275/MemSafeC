@@ -5,7 +5,8 @@ uint8_t sc_lir_vector_bytes(const ScTargetInfo *target) {
 }
 
 uint8_t sc_lir_simd_width(const ScLirInst *ins, uint8_t vector_bytes) {
-    if (ins->op == LIR_VSPLAT || ins->op == LIR_VINSERT_LOW || ins->op == LIR_VPAIR_ACCUM) return 1;
+    if (ins->op == LIR_VSPLAT || ins->op == LIR_VINSERT_LOW || ins->op == LIR_VPAIR_ACCUM ||
+        ins->op == LIR_VPEAK_ACCUM) return 1;
     if (ins->op != LIR_VLOAD && ins->op != LIR_VBINARY && ins->op != LIR_VDOT_ACCUM) return 0;
     return ins->vector_lanes * ins->lane_bytes > vector_bytes ? 2 : 1;
 }

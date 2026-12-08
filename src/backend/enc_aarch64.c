@@ -181,10 +181,62 @@ static void a64_neon_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *
         a64_mem_offset(o, op, data, base, width, ins->a64_form == SC_A64_IMMEDIATE ? (int32_t)ins->imm : 0);
     }
     if (widen) {
-        uint32_t extend = ins->is_unsigned ? 0x2f20a400u : 0x0f20a400u; /* uxtl/sxtl */
+        uint32_t extend = ins->size_bytes == 2 ? 0x0f10a400u
+                          : ins->is_unsigned ? 0x2f20a400u : 0x0f20a400u; /* uxtl/sxtl */
         a64_emit(o, extend | (data << 5) | reg);
         if (width == 16) a64_emit(o, (extend | 0x40000000u) | (data << 5) | data); /* uxtl2/sxtl2 */
     }
+}
+
+static void a64_pcm_decode(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint32_t src = a64_operand(o, fn, ins->a, 10);
+    uint32_t dst = a64_operand(o, fn, ins->b, 11);
+    a64_mem_offset(o, 0x3dc00000u, 0, src, 16, 0);
+    a64_emit(o, 0x0f10a401u); /* sxtl v1.4s, v0.4h */
+    a64_emit(o, 0x4f10a400u); /* sxtl2 v0.4s, v0.8h */
+    a64_emit(o, 0x4e21d821u); /* scvtf v1.4s, v1.4s */
+    a64_emit(o, 0x4e21d800u); /* scvtf v0.4s, v0.4s */
+    a64_mem_offset(o, 0x3d800000u, 1, dst, 16, 0);
+    a64_mem_offset(o, 0x3d800000u, 0, dst, 16, 16);
+}
+
+static void a64_pcm_stereo(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint32_t src = a64_operand(o, fn, ins->a, 10);
+    uint32_t left = a64_operand(o, fn, ins->b, 11);
+    uint32_t right = a64_operand(o, fn, ins->args[0], 9);
+    a64_emit(o, 0x0c408400u | (src << 5)); /* ld2 {v0.4h, v1.4h}, [src] */
+    for (uint32_t reg = 0; reg < 2; ++reg) {
+        a64_emit(o, 0x0f10a400u | (reg << 5) | reg);
+        a64_emit(o, 0x4e21d800u | (reg << 5) | reg);
+        a64_mem_offset(o, 0x3d800000u, reg, reg == 0 ? left : right, 16, 0);
+    }
+}
+
+static void a64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint32_t src = a64_operand(o, fn, ins->a, 10);
+    uint32_t dst = a64_operand(o, fn, ins->b, 11);
+    uint32_t low = a64_simd_reg(fn, ins->args[0], 0);
+    uint32_t high = a64_simd_reg(fn, ins->args[1], 0);
+    for (uint32_t half = 0; half < 2; ++half) {
+        a64_mem_offset(o, 0x3dc00000u, half, src, 16, (int32_t)(16 * half));
+        /* Ordered comparison picks the finite lower bound for both kinds of NaN. */
+        a64_three_regs(o, 0x6ea0e400u, 2, half, low); /* fcmgt */
+        a64_three_regs(o, 0x6e601c00u, 2, half, low); /* bsl */
+        a64_three_regs(o, 0x4ea0c400u, half, 2, high); /* fminnm */
+        a64_emit(o, 0x4ea1b800u | (half << 5) | half); /* fcvtzs */
+    }
+    a64_emit(o, 0x0e614800u); /* sqxtn v0.4h, v0.4s */
+    a64_emit(o, 0x4e614820u); /* sqxtn2 v0.8h, v1.4s */
+    a64_mem_offset(o, 0x3d800000u, 0, dst, 16, 0);
+}
+
+static void a64_pcm_peak(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint32_t src = a64_operand(o, fn, ins->b, 10);
+    uint32_t acc = a64_simd_reg(fn, ins->a, 0);
+    a64_mem_offset(o, 0xfd400000u, 0, src, 8, 0);
+    a64_emit(o, 0x0f10a400u); /* sxtl v0.4s, v0.4h */
+    a64_emit(o, 0x4ea0b800u); /* abs v0.4s, v0.4s */
+    a64_three_regs(o, 0x6ea06400u, acc, acc, 0); /* umax */
 }
 
 static void a64_neon_multiply_qwords(ScCodeObj *o, uint32_t dst, uint32_t a, uint32_t b) {
@@ -942,6 +994,26 @@ bool sc_encode_aarch64(ScInterner *intern,
                         a64_emit(out_obj, 0xDA89A529U); /* csneg x9, x9, x9, ge (cneg lt) */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
+                    case LIR_VPCM_DECODE:
+                        a64_pcm_decode(out_obj, fn, ins);
+                        break;
+                    case LIR_VPCM_STEREO:
+                        a64_pcm_stereo(out_obj, fn, ins);
+                        break;
+                    case LIR_VPCM_PACK:
+                        a64_pcm_pack(out_obj, fn, ins);
+                        break;
+                    case LIR_VPEAK_ACCUM:
+                        a64_pcm_peak(out_obj, fn, ins);
+                        break;
+                    case LIR_VPEAK_MAX: {
+                        uint32_t acc = a64_simd_reg(fn, ins->a, 0);
+                        uint32_t dst = a64_register(fn, ins->dst, 9);
+                        a64_emit(out_obj, 0x6eb0aa00u | (acc << 5)); /* umaxv s0, Vacc.4s */
+                        a64_emit(out_obj, 0x1e260000u | dst); /* fmov Wd, s0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, dst);
+                        break;
+                    }
                     case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);

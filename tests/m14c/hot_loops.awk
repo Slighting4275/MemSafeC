@@ -50,11 +50,12 @@ function check_loop(first, last, tag, gain,    i, loads, stores, code, memory) {
             op[i] ~ /^(ud2|brk|int3)$/ || (i < last && branch(i))) {
             fail("inner-loop stack access, trap, or intermediate branch: " line[i])
         }
-        if (memory && isa ~ /^neon/ && operand[i] ~ /^q[0-9]+, /) {
+        if (memory && isa ~ /^neon/ && (operand[i] ~ /^q[0-9]+, / || (!gain && operand[i] ~ /^d[0-9]+, /))) {
             if (op[i] == "ldr") ++loads
             else if (op[i] == "str") ++stores
             else fail("unexpected NEON memory operation: " line[i])
-        } else if (memory && isa !~ /^neon/ && op[i] ~ /^v?mov(ups|dqu)$/) {
+        } else if (memory && isa !~ /^neon/ && (op[i] ~ /^v?mov(ups|dqu)$/ ||
+                   (!gain && op[i] ~ /^(movq|vpmovsxwd)$/))) {
             if (isa == "avx2" ? operand[i] !~ /%ymm/ : operand[i] !~ /%xmm/)
                 fail("unexpected vector register width: " line[i])
             if (operand[i] ~ /^%/) ++stores
@@ -174,11 +175,12 @@ END {
             high[functions] = hex($3)
             check_ymm_function($1, low[functions], high[functions])
         }
-        if (functions != 2) fail("expected two DWARF function ranges")
+        if (functions != 6) fail("expected six DWARF function ranges")
         for (i = 1; i <= count; ++i) {
             if (operand[i] !~ /%ymm/) continue
-            if (!(pc[i] >= low[1] && pc[i] < high[1]) && !(pc[i] >= low[2] && pc[i] < high[2]))
-                fail("YMM instruction outside the audited functions: " line[i])
+            inside = 0
+            for (j = 1; j <= functions; ++j) inside += pc[i] >= low[j] && pc[i] < high[j]
+            if (!inside) fail("YMM instruction outside the audited functions: " line[i])
         }
     }
     exit failed

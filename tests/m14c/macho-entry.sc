@@ -6,8 +6,8 @@ int main(void) {
     char output[18] = {};
     float left[9] = {};
     float right[1] = {};
-    int32_t left_pcm[9] = {};
-    int32_t right_pcm[1] = {};
+    int16_t left_pcm[9] = {};
+    int16_t right_pcm[1] = {};
     input[1] = 128;
     struct WaveBlock block = {
         wav_channel(left[0..9], left_pcm[0..9], 9),

@@ -18,7 +18,8 @@ for isa in sse2 avx2 neon-linux neon-macos; do
     "$compiler" build --backend=native -o "$image" "$@"
     llvm-objdump -d --print-imm-hex "$image" > "$image.dis"
     if [ "$isa" = avx2 ]; then
-        llvm-dwarfdump --name=apply_gain --name=sum_squares "$image" > "$image.dwarf"
+        llvm-dwarfdump --name=apply_gain --name=sum_squares --name=decode_pcm16 --name=decode_stereo_pcm16 \
+            --name=quantize_pcm16 --name=peak_pcm16 "$image" > "$image.dwarf"
         awk '
             /DW_AT_name/ { name = $2; gsub(/["()]/, "", name) }
             /DW_AT_low_pc/ { start = $2; gsub(/[()]/, "", start) }

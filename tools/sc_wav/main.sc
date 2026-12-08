@@ -2,7 +2,7 @@
 
 struct ChannelScratch {
     float scaled[WAV_BLOCK_FRAMES];
-    int32_t pcm[WAV_BLOCK_FRAMES];
+    int16_t pcm[WAV_BLOCK_FRAMES];
 };
 
 struct WaveScratch {

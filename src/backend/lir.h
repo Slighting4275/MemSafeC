@@ -107,6 +107,11 @@ typedef enum ScLirOp : uint8_t {
     LIR_FMIN_SELECT, /* dst = a < b ? a : b, with the FP width in size_bytes */
     LIR_FMAX_SELECT, /* dst = a > b ? a : b, with the FP width in size_bytes */
     LIR_FABS_IF_NEG, /* dst = a < 0 ? -a : a, including negative zero and NaNs */
+    LIR_VPCM_DECODE, /* Decode packed little-endian s16 at a to binary32 at b. */
+    LIR_VPCM_STEREO, /* Decode and split interleaved s16 at a to b and args[0]. */
+    LIR_VPCM_PACK,   /* Clamp binary32 at a with args[0..1], truncate and pack to s16 at b. */
+    LIR_VPEAK_ACCUM, /* dst == a, max with widened abs of the s16 samples at b. */
+    LIR_VPEAK_MAX,   /* Horizontal maximum of the nonnegative dwords in a. */
 } ScLirOp;
 
 /*

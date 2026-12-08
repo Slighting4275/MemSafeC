@@ -406,6 +406,16 @@ static void check_scalar_hardening(const Configuration *config, FILE *log) {
     printf("PASS [M15a] %s affine, zero-trip, wrap, overflow and scalar selection cases\n", config->name);
 }
 
+static void check_narrow_differential(const Configuration *config, FILE *log) {
+    char binary[FP_PATH_SIZE];
+    snprintf(binary, sizeof binary, FP_WORK "/narrow-%s.exe", config->name);
+    build_fixture(config, "tests/m15b/narrow.sc", binary, false, false);
+    check_probe(log, config, "narrow", binary, nullptr, "narrow matrix and overlap passed\n", 0);
+    check_probe(log, config, "narrow", binary, "z", "", 0);
+    check_probe(log, config, "narrow", binary, "t", "before\n", config->trap);
+    printf("PASS [M15b] %s 272 length/alignment cases, 15 overlap controls, zero trip and unproven trap\n", config->name);
+}
+
 int main(int argc, char **argv) {
     REQUIRE(argc == 3 || argc == 4);
     compiler = argv[1];
@@ -414,7 +424,8 @@ int main(int argc, char **argv) {
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
     setvbuf(stdout, nullptr, _IOLBF, 0);
     bool scalar_only = argc == 4 && strcmp(argv[3], "--m15a") == 0;
-    if (argc == 4 && !scalar_only) {
+    bool narrow_only = argc == 4 && strcmp(argv[3], "--m15b") == 0;
+    if (argc == 4 && !scalar_only && !narrow_only) {
         check_integer_baseline(argv[3]);
         return 0;
     }
@@ -433,6 +444,15 @@ int main(int argc, char **argv) {
         REQUIRE(log != nullptr);
         fputs("configuration\tmode\tcase\texit\n", log);
         for (size_t i = 0; i < sizeof configs / sizeof *configs; ++i) check_scalar_hardening(&configs[i], log);
+        REQUIRE(fclose(log) == 0);
+        return 0;
+    }
+    if (narrow_only) {
+        check_narrow_wav();
+        FILE *log = fopen(FP_WORK "/m15b-results.tsv", "wb");
+        REQUIRE(log != nullptr);
+        fputs("configuration\tmode\tcase\texit\n", log);
+        for (size_t i = 0; i < sizeof configs / sizeof *configs; ++i) check_narrow_differential(&configs[i], log);
         REQUIRE(fclose(log) == 0);
         return 0;
     }

@@ -41,5 +41,6 @@ void check_encodings(void);
 void check_avx_boundaries(const char *binary);
 void check_fp_debug(void);
 void check_integer_baseline(const char *baseline);
+void check_narrow_wav(void);
 
 #endif

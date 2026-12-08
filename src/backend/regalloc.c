@@ -251,6 +251,9 @@ static bool ra_simd_body_fits(const ScLirFunc *fn) {
             if (ins->op == LIR_LOAD || ins->op == LIR_STORE || ra_spilled(fn, ins->a) ||
                 ra_spilled(fn, ins->b) || ra_spilled(fn, ins->dst) ||
                 (ins->a64_form == SC_A64_INDEXED && ra_spilled(fn, ins->a64_index))) return false;
+            for (size_t k = 0; k < ins->arg_count; ++k) {
+                if (ra_spilled(fn, ins->args[k])) return false;
+            }
         }
         if (ra_spilled(fn, block->term.cond)) return false;
     }

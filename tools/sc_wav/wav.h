@@ -19,7 +19,7 @@ struct WaveInput {
 
 struct WaveChannel {
     float[_Slice] scaled;
-    int32_t[_Slice] pcm;
+    int16_t[_Slice] pcm;
 };
 
 struct WaveBlock {
@@ -48,7 +48,7 @@ int wav_read_header(int fd, struct WaveInput *input);
 int wav_read_trailer(int fd, uint32_t remaining);
 bool wav_write_header(const struct WaveInput *input);
 
-struct WaveChannel wav_channel(float[_Slice] scaled, int32_t[_Slice] pcm, size_t frames);
+struct WaveChannel wav_channel(float[_Slice] scaled, int16_t[_Slice] pcm, size_t frames);
 void wav_process_block(const uint8_t[_Slice] bytes, char[_Slice] output, struct WaveBlock *block, bool stereo,
                        int gain, struct WaveReport *report);
 
