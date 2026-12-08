@@ -200,8 +200,10 @@ int main(int argc, char **argv) {
         REQUIRE(fchdir(root) == 0 && close(root) == 0 && rmdir(empty) == 0);
         require_result("missing fuzz corpus", result, 1, nullptr, "FAIL [fuzz corpus] cannot open tests/pass");
     } else if (strncmp(mode, "m12", 3) == 0) lifetime_tests(mode);
-    else if (strncmp(mode, "m11", 3) == 0 || strcmp(mode, "wav-debug") == 0 || strcmp(mode, "stereo-debug") == 0)
+    else if (strncmp(mode, "m11", 3) == 0 || strcmp(mode, "wav-debug") == 0 ||
+             strcmp(mode, "stereo-debug") == 0 || strcmp(mode, "img-debug") == 0)
         debug_workflow(mode, argc > 3 ? argv[3] : nullptr);
+    else if (strncmp(mode, "img-", 4) == 0) img_workflow(mode, argc - 3, argv + 3);
     else if (strcmp(mode, "inspect") == 0 || strcmp(mode, "inspect-debug") == 0)
         inspector_workflow(strcmp(mode, "inspect-debug") == 0);
     else if (strcmp(mode, "wav-audit") == 0) wav_audit();

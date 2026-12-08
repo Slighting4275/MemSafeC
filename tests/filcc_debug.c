@@ -906,8 +906,10 @@ static void wav_debug(const char *generator) {
     printf("M14b sc_wav debug logs: %s\n", work);
 }
 
-static uint64_t stereo_vector_load(const char *binary, bool arm, bool avx) {
-    Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", "--name=serialize_stereo_pcm16", binary, nullptr });
+static uint64_t interleave_vector_load(const char *binary, const char *function, bool arm, bool avx) {
+    Path name;
+    path_format(name, "--name=%s", function);
+    Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", name, binary, nullptr });
     const char *low = strstr(dwarf.data, "DW_AT_low_pc"), *high = strstr(dwarf.data, "DW_AT_high_pc");
     uint64_t start, end;
     REQUIRE(low != nullptr && high != nullptr && sscanf(low, "DW_AT_low_pc (%" SCNx64, &start) == 1 &&
@@ -952,7 +954,7 @@ static void stereo_debug(void) {
         Blob dwarf = verify_dwarf(image, executable);
         free(dwarf.data);
         free(executable.data);
-        path_format(breakpoint, "break *0x%" PRIx64, stereo_vector_load(image, arm, avx));
+        path_format(breakpoint, "break *0x%" PRIx64, interleave_vector_load(image, "serialize_stereo_pcm16", arm, avx));
         Debugger d = debugger(arm, avx);
         REQUIRE(tool_available(d.gdb));
         for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; ++mode) {
@@ -973,6 +975,69 @@ static void stereo_debug(void) {
     printf("M16a GDB logs: %s\n", work);
 }
 
+static void img_debug(void) {
+    const char *const sources[] = {
+        "tools/sc_img/main.sc", "tools/sc_img/codec.sc", "tools/sc_img/pixels.sc", nullptr,
+    };
+    Path work, input, header, unpack, header_break, unpack_break, run;
+    work_dir(work, "build/tests", "m16b-gdb");
+    path_format(input, "%s/fixture.ppm", work);
+    const char data[] = "P6\n3 2\n255\n" "\x00\xff\x01\x0a\x23\xfe\x20\x88\x80"
+                        "\x23\x01\xfe\x02\x08\x80\x7f\x13\x00";
+    put_blob(input, (Blob){ (char *)data, sizeof data - 1 });
+    source_location(header, sources[1], "int status = img_read_exact(fd, header[0..2]);");
+    source_location(unpack, sources[2], "if (!info->tga) {");
+    path_format(run, "run %s gray", input);
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, image, log;
+        path_format(plain, "%s/%s-plain", work, isa_names[i]);
+        path_format(image, "%s/%s", work, isa_names[i]);
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], image, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, image);
+        Blob executable = read_file(image);
+        Blob dwarf = verify_dwarf(image, executable);
+        Frames frames = read_frames(image, executable, i == 2);
+        verify_subprogram_ranges(dwarf, &frames, section(executable, ".text"));
+        free(frames.dump.data);
+        free(dwarf.data);
+        free(executable.data);
+        Path lookup;
+        path_format(lookup, "--lookup=0x%" PRIx64, interleave_vector_load(image, "serialize_bgra", i == 2, i == 1));
+        Blob span = command_output((const char *const[]){ "llvm-dwarfdump", lookup, image, nullptr });
+        REQUIRE(has(span, "Line info: file 'tools/sc_img/pixels.sc', line "));
+        free(span.data);
+
+        Args setup = {}, after = {};
+        add_break(&setup, header_break, header);
+        gdb_mark(&after, "echo M11C image-header\n");
+        add_break(&after, unpack_break, unpack);
+        gdb_actions(&after, (const char *const[]){ "continue", nullptr });
+        gdb_mark(&after, "echo M11C image-unpack\n");
+        gdb_actions(&after, (const char *const[]){
+            "printf \"image width=%u height=%u channels=%u bytes=%u\\n\", info->width, info->height, info->channels, input.len",
+            "continue", nullptr,
+        });
+        Debugger d = debugger(i == 2, i == 1);
+        REQUIRE(tool_available(d.gdb));
+        Result r = debug_result(&d, image, (const char *const[]){ input, "gray", nullptr }, run, setup.items, after.items);
+        path_format(log, "%s/%s.log", work, isa_names[i]);
+        put_blob(log, r.out);
+        check_gdb_status("M16b sc_img", r);
+        check_frames(stop_output(r.out, "image-header"), (const Trace[]){
+            { "img_read_header", header }, { "main", "tools/sc_img/main.sc:" },
+        }, 2);
+        check_frames(stop_output(r.out, "image-unpack"), (const Trace[]){
+            { "img_unpack", unpack }, { "filter", "tools/sc_img/main.sc:" }, { "main", "tools/sc_img/main.sc:" },
+        }, 3);
+        REQUIRE(has(r.out, "image width=3 height=2 channels=3 bytes=9") && has(r.out, "exited normally"));
+        free_result(r);
+        printf("PASS [M16b] %s DWARF 4, BGRA SIMD span, byte-identical code/unwind and codec/pixel GDB checks (%s)\n",
+               isa_names[i], d.remote ? d.emulator : "native x86-64");
+    }
+    printf("M16b GDB logs: %s\n", work);
+}
+
 void debug_workflow(const char *mode, const char *extra) {
     make_dir("build/tests");
     if (strcmp(mode, "m11a") == 0 && extra != nullptr) m11a(extra);
@@ -980,5 +1045,6 @@ void debug_workflow(const char *mode, const char *extra) {
     else if (strcmp(mode, "m11c") == 0) m11c();
     else if (strcmp(mode, "wav-debug") == 0 && extra != nullptr) wav_debug(extra);
     else if (strcmp(mode, "stereo-debug") == 0) stereo_debug();
+    else if (strcmp(mode, "img-debug") == 0) img_debug();
     else REQUIRE(false);
 }

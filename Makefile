@@ -89,7 +89,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug install dist test bench bench-sc-wav fuzz fuzz-replay clean
+.PHONY: all release debug install dist test bench bench-sc-wav bench-sc-img fuzz fuzz-replay clean
 
 all: release
 
@@ -193,7 +193,7 @@ $(TEST_DIR)/m14a_wave_fixtures: tests/m14a/fixtures.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
-WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_process.c tests/filcc_io.c tests/filcc_simd.c \
+WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_simd.c \
                  tests/filcc_inspector.c tests/filcc_lifetime.c tests/filcc_debug.c tests/filcc_audit.c
 
 $(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc $(OBJ_REL_DIR)/backend/sha256.o
@@ -293,6 +293,9 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m15b
 	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m16a
 	./$(TEST_DIR)/filcc_workflows stereo-debug "./$(BIN_RELEASE)"
+	@echo "==> Running M16b sc_img format, pixel and debugger checks"
+	./$(TEST_DIR)/filcc_workflows img-parity "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows img-debug "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
@@ -307,6 +310,9 @@ $(TEST_DIR)/bench_sc_wav: tests/bench/sc_wav_pairs.c $(OBJ_REL_DIR)/backend/sha2
 
 bench-sc-wav: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m14a_wave_fixtures $(TEST_DIR)/bench_sc_wav
 	./$(TEST_DIR)/filcc_workflows wav-bench "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures" "./$(TEST_DIR)/bench_sc_wav"
+
+bench-sc-img: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows
+	taskset -c 1 ./$(TEST_DIR)/filcc_workflows img-bench "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
