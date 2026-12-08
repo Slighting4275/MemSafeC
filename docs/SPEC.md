@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M13d complete. M14 approved. Current release v13.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M14d complete. Current release v14.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -642,31 +642,33 @@ The extended Fil-C suite used seed 0 and completed 10,020 mutations plus 20 corp
 
 ### 4.12 M14 — Flagship Multi-TU Dogfooding & End-to-End Hardening
 
-The freeze on new `sc_*` built-ins and intrinsics stays active throughout M14a–M14d.
+M14a–M14d are complete in v14.0.0. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M14.
 
-#### M14a — Flagship Multi-TU Safe C23 Tool (`tools/`)
+#### M14a — Flagship Multi-TU Safe C23 Tool (`tools/sc_wav/`)
 
-- Build `tools/sc_wav/`, a multi-TU Safe C23 CLI that streams little-endian RIFF/WAVE files containing mono or stereo signed 16-bit PCM. Decode samples in bounded blocks, apply half, unity, or double gain in binary32, and clamp and truncate toward zero when writing PCM16. Report the output frame count and each channel's peak magnitude and sum of squares.
-- Put CLI and file I/O, RIFF parsing and writing, and DSP in separate translation units. Use M12 arenas for reusable block scratch storage, nested structs to carry sample slices, and cross-TU lifetime summaries for functions that return sub-slices or populate out-parameters containing slices. Exercise M10a inlining with small helpers on the DSP path, M13 SIMD with the gain kernel, and M9/M10 SIMD with widening integer accumulation for sum of squares.
-- Use one portable Safe C23 implementation and the existing runtime interfaces across Linux x86-64, Linux AArch64, and Win64.
+- `tools/sc_wav/` streams little-endian RIFF/WAVE mono or stereo PCM16 in 1,024-frame blocks on Linux x86-64, Linux AArch64, and Win64. The portable Safe C23 implementation uses the existing runtime interfaces. It applies half, unity, or double gain in binary32, then clamps and truncates toward zero when writing PCM16. It reports the output frame count, per-channel peak magnitude after widening to `int32_t`, and per-channel 64-bit sum of squares.
+- `main.sc` handles CLI and I/O, `riff.sc` handles RIFF parsing and writing, and `dsp.sc` handles signal processing. M12 arenas hold reusable scratch storage, nested structs carry the sample slices, and cross-TU lifetime summaries track returned sub-slices and slice-bearing out-parameters. DSP exercises M10a helper inlining, M13 gain SIMD, and M9/M10 widening integer SIMD for sum of squares. [Tool guide](../tools/sc_wav/README.md)
 
 #### M14b — Cross-Backend Parity, `-g` Debugging & Compiler Friction Fixes
 
-- Add an automated matrix to `make test` that compares exit status, stdout, stderr, and output-file checksums across Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`. Cover empty data, block and SIMD tails, both channel counts, and clipping. Require consistent rejection of malformed input, including truncated chunks, invalid lengths or frame sizes, and unsupported formats, without traps or crashes.
-- Verify native Linux DWARF 4 with `readelf` and `llvm-dwarfdump --verify` on SSE2, AVX2, and AArch64 NEON builds. Script GDB breakpoints, backtraces, and variable inspection across parser and DSP translation units, including an inlined helper. Compare `.text` and `.eh_frame` byte-for-byte with and without `-g`.
-- Fix frontend, lifetime-checker, or codegen defects found while implementing the tool. Add a targeted regression for each fix that exercises the construct which exposed it.
+- The `make test` matrix passed 174/174 executions across Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`. It compares exit status, stdout, stderr, and output WAV SHA-256, and covers empty data, SIMD and block tails, mono and stereo, and clipping. Each configuration rejected 21 malformed inputs without traps or crashes.
+- `readelf` and `llvm-dwarfdump --verify` passed for native Linux DWARF 4 on SSE2, AVX2, and NEON. Scripted GDB checks cover breakpoints, backtraces, local scalars, and slices across `riff.sc` and DSP, including `pcm16_sample` inlined into its caller. `.text` and `.eh_frame` match byte-for-byte with and without `-g` on all three ISAs.
+- Targeted regressions cover three compiler fixes. Cross-TU record and enum declarations merge with deduplicated DWARF file indices, with `SC0227` for conflicting duplicates. Audited I/O built-ins accept proven byte extents and retain `SC0225` for unproven extents. MIR recognizes disjoint array-field projections through arena pointers. [Compiler fixes](../tools/sc_wav/FRICTION.md)
 
 #### M14c — End-to-End Performance & Hot-Loop Disassembly Audit
 
-- Disassemble the production SIMD hot loops on SSE2, AVX2, and AArch64 NEON. Verify zero inner-loop spills, reloads, or bounds-trap branches and check the AVX2 `vzeroupper` discipline at vector exits and before calls and returns.
-- Benchmark the complete tool against a Plain C `-O3` reference with the same WAV, gain, and reporting semantics. Use alternating paired runs pinned to CPU 1 on native Linux x86-64 SSE2 and AVX2 and under QEMU AArch64, with the reference running on the same target as each native build. Verify output checksums in every pair and report median wall times and median paired ratios.
+- Widening sum of squares reuses one sample-vector load. All 12 production SIMD bodies on SSE2, AVX2, and Linux and macOS NEON passed with zero inner-loop spills, reloads, or bounds-trap branches. The gain and sum-of-squares loops use 6 and 10 instructions on AVX2 and 7 each on NEON. All three Linux/macOS NEON loop pairs are byte-identical. The AVX2 audit checked `vzeroupper` at vector exits and upper-lane cleanup on paths to calls and returns.
+- `make bench-sc-wav` ran 11 alternating pairs per target and workload pinned to CPU 1, comparing approximately 16 MiB PCM16 workloads against a Plain C `-O3` reference built for the same target. WAV SHA-256 and stderr metrics matched in all 66 pairs. Median paired mono/stereo speedups were 6.2135×/4.8961× for native SSE2, 6.1837×/4.9201× for native AVX2, and 2.6233×/1.9323× for QEMU AArch64 NEON. [Benchmark protocol](../tools/sc_wav/README.md)
 
 #### M14d — M14 Gate
 
-- Pass full `make -j4 test` through M14c, including 135/135 `sc_inspect` runs in each of the baseline and `-g` matrices, flagship-tool parity, automated DWARF, `.eh_frame`, and GDB checks, and Mach-O SHA-256 signature verification.
-- Compare `.text` and `.eh_frame` byte-for-byte against v13.0.0 (`4d68d11`) on existing native benchmarks, with and without `-g`. If an explicit M14b bug fix changes either section, identify the affected images and explain the expected difference and the regression that verifies it.
-- Hold the `SC_BENCH_AVX2=1 make bench` median paired-ratio gates against Plain C `-O3` of at most **1.00×** for Backend A, **1.50×** for native SSE2, and **1.00×** for native AVX2.
-- Pass the seed-0 Fil-C randomized suite with 10,020 mutations plus 20 corpus seeds per target on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
+The gate ran at `d357b7e`. Full `make -j4 test` passed M0–M14c with warning-free Backend A (`-Wall -Wextra -Werror`), 135/135 `sc_inspect` runs in each of the baseline and `-g` matrices, 174/174 `sc_wav` parity executions, DWARF, `.eh_frame`, and GDB checks, QEMU AArch64, Wine Win64, and Mach-O SHA-256 signature verification.
+
+All 18 integer and six FP benchmark image pairs matched v13.0.0 (`4d68d11`) byte-for-byte in `.text` and `.eh_frame` across SSE2, AVX2, and NEON, with and without `-g`. `sc_wav` passed `-g` byte identity on all three ISAs. Backend A's emitted benchmark C and compiled `.text` matched v13.0.0 in both blocks.
+
+Two blocks of seven sequential `SC_BENCH_AVX2=1 make bench` runs pinned to logical CPU 1 verified checksum exit `76` on every run. Median paired ratios against Plain C `-O3` were 1.3601× and 1.3439× for SSE2 (limit 1.50×) and 0.6142× and 0.6244× for AVX2 (limit 1.00×). Backend A measured 1.0226× and 1.0040× against its 1.00× limit. Release review granted a host timer jitter waiver based on the byte-identical Backend A output. [All five configurations and timing results](../CHANGELOG.md#m14d-integer-benchmarks)
+
+Seed 0 ran 10,020 Fil-C mutations plus 20 corpus seeds per target on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics. All 303 checked inputs reached machine encoding per target. Each target resolved 196 initially and 107/107 on replay, for 303/303 per target and 321/321 external-dependency cases overall. Each target accepted one fewer input than v13.0.0 because M14b rejects a duplicate `IntView` tag with `SC0227`. [Fil-C results](../CHANGELOG.md#m14d-fil-c-randomized-suite)
 
 ---
 

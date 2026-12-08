@@ -8,7 +8,7 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-The current release, **v13.0.0**, completes M13 floating-point SIMD auto-vectorization. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M13a–M13d. [M13 guide on GitHub](https://github.com/Slighting4275/MemSafeC/wiki/M13-Floating-Point-SIMD) · [M13 guide on GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/M13-Floating-Point-SIMD)
+The current release, **v14.0.0**, completes M14 flagship multi-TU dogfooding and end-to-end hardening. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M14a–M14d. [M14 guide on GitHub](https://github.com/Slighting4275/MemSafeC/wiki/M14-Flagship-Multi-TU-Dogfooding) · [M14 guide on GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/M14-Flagship-Multi-TU-Dogfooding)
 
 ---
 
@@ -59,7 +59,23 @@ Sums and dot products keep scalar source order by default. Native `build --fp-re
 
 One Fil-C-compiled C23 runner in `make test` covers lengths 0–33 across eight element offsets, with `-0.0`, `±Inf`, quiet and signaling NaNs, subnormals, and cancellation. Each of six configurations passed 3,264 bit-exact elementwise and 8,840 strict sum/dot comparisons, along with 32 overlap cases, two adjacent-range controls, and bounds-trap checks. SSE2, AVX2, and NEON each passed another 8,840 opt-in comparisons. The runner passed 66 range-guard probes overall and verified exact DWARF spans and `-g` byte-identity on all three ISAs.
 
-At M13d (`2bcd440`), full `make -j4 test` passed through M13c, including 135/135 `sc_inspect` runs each with and without `-g`. All 18 integer image pairs matched v12.0.0 in `.text` and `.eh_frame`. The seed-0 Fil-C run completed 10,020 mutations plus 20 corpus seeds per target, and replay resolved all 321 external-dependency cases. [M13d verification](CHANGELOG.md#m13d-verification)
+At M13d (`2bcd440`), full `make -j4 test` passed through M13c, including 135/135 `sc_inspect` runs each with and without `-g`. All 18 integer image pairs matched v12.0.0 in `.text` and `.eh_frame`. The seed-0 Fil-C run completed 10,020 mutations plus 20 corpus seeds per target, and replay resolved all 321 external-dependency cases. [M13d verification](CHANGELOG.md#m13d-verification) · [M13 paired FP benchmarks](CHANGELOG.md#m13d-paired-fp-benchmarks)
+
+## M14 flagship WAV tool
+
+[`sc_wav`](tools/sc_wav/) is a portable Safe C23 CLI for Linux x86-64, Linux AArch64, and Win64. Its three translation units (`main.sc`, `riff.sc`, and `dsp.sc`) stream mono or stereo PCM16 in 1,024-frame blocks. The tool uses M12 arenas and cross-TU slice returns, M10a helper inlining, M13 binary32 gain SIMD, and M9/M10 widening integer SIMD for per-channel sum of squares. [Build and usage guide](tools/sc_wav/README.md)
+
+`make test` checks WAV SHA-256, stderr, stdout, and exit status in 174/174 parity executions across Backend A with `-O3 -Wall -Wextra -Werror`, native SSE2 and AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`. DWARF 4 and GDB check `riff.sc` and the inlined `pcm16_sample` helper. `.text` and `.eh_frame` match with and without `-g` across SSE2, AVX2, and NEON. Dogfooding led to three compiler fixes with targeted regressions for shared record and enum declarations and DWARF file indices (`SC0227`), proven byte extents on audited I/O (`SC0225`), and disjoint array fields through arena pointers. [Compiler fixes](tools/sc_wav/FRICTION.md)
+
+The SIMD audit verified all 12 production vector bodies with one sample-vector load each and zero spills, reloads, or bounds-trap branches. The gain and sum-of-squares loops use 6 and 10 instructions on AVX2 and 7 each on NEON. All three Linux/macOS NEON loop pairs matched byte-for-byte, and AVX2 `vzeroupper` transitions passed. `make bench-sc-wav` verified WAV checksums and stderr metrics in all 66 pairs on approximately 16 MiB PCM16 workloads against Plain C `-O3`.
+
+| `sc_wav` configuration | Mono speedup | Stereo speedup |
+|---|---:|---:|
+| Native x86-64 SSE2 | 6.2135× | 4.8961× |
+| Native x86-64 AVX2 | 6.1837× | 4.9201× |
+| QEMU AArch64 NEON | 2.6233× | 1.9323× |
+
+M14d (`d357b7e`) passed full `make -j4 test` through M14c, including both 135/135 `sc_inspect` matrices and Mach-O SHA-256 verification. All 18 integer and six FP benchmark image pairs matched v13.0.0 (`4d68d11`) in `.text` and `.eh_frame` with and without `-g`. The Fil-C seed-0 suite ran 10,020 mutations and 20 corpus seeds per target with zero traps, crashes, or panics. All 303 checked cases per target reached machine encoding and call resolution, and replay resolved 321/321 external-dependency cases. M14b's duplicate `IntView` rejection accounts for the one-case drop per target. [M14d verification and per-target counts](CHANGELOG.md#m14d-verification)
 
 ## Building & Testing
 
@@ -87,25 +103,23 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v13.0.0
+make dist DIST_REV=v14.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-### v13.0.0 performance
+### v14.0.0 integer benchmarks
 
-On an AVX2 Linux x86-64 host, `SC_BENCH_AVX2=1 make bench` compares both native SIMD modes against the same Plain C build. At M13d (`2bcd440`), two sequential seven-run blocks pinned to logical CPU 1 verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
+On an AVX2 Linux x86-64 host, `SC_BENCH_AVX2=1 make bench` compares both native SIMD modes against the same Plain C build. At M14d (`d357b7e`), two sequential seven-run blocks pinned to logical CPU 1 verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
 
 | Configuration | First block wall time | First block ns/op | First block paired ratio | Repeat wall time | Repeat ns/op | Repeat paired ratio |
 |---|---:|---:|---:|---:|---:|---:|
-| Plain C `-O3` | 7.27 ms | 0.1420 | 1.0000× | 7.80 ms | 0.1523 | 1.0000× |
-| Backend A `-O3` | 7.34 ms | 0.1434 | 1.0056× | 7.99 ms | 0.1561 | 1.0334× |
-| `--verify-filc` | 53.98 ms | 1.0542 | 7.2977× | 56.22 ms | 1.0981 | 7.2101× |
-| Native x86-64 SSE2 | 9.85 ms | 0.1925 | 1.3418× | 10.15 ms | 0.1982 | 1.2845× |
-| Native x86-64 AVX2 | 4.52 ms | 0.0883 | 0.6031× | 4.79 ms | 0.0935 | 0.6228× |
+| Plain C `-O3` | 6.39 ms | 0.1248 | 1.0000× | 6.30 ms | 0.1230 | 1.0000× |
+| Backend A `-O3` | 6.49 ms | 0.1267 | 1.0226× | 6.37 ms | 0.1245 | 1.0040× |
+| `--verify-filc` | 47.22 ms | 0.9222 | 7.3866× | 47.40 ms | 0.9258 | 7.4694× |
+| Native x86-64 SSE2 | 8.47 ms | 0.1654 | 1.3601× | 8.36 ms | 0.1633 | 1.3439× |
+| Native x86-64 AVX2 | 3.91 ms | 0.0763 | 0.6142× | 3.90 ms | 0.0763 | 0.6244× |
 
-Both blocks met the native limits of 1.50× for SSE2 and 1.00× for AVX2. Backend A exceeded its 1.00× limit in both blocks. Release review granted a host clock/load jitter waiver based on byte-identical emitted benchmark C and compiled `.text` against v12.0.0.
-
-Paired FP tests measured 2.636×–173.845× speedups on native x86-64 and up to 3.5004× under QEMU AArch64. The two-lane QEMU NEON `double` dot product was effectively neutral at 0.9974× across 22 pairs. [Paired FP results and benchmark protocol](CHANGELOG.md#m13d-paired-fp-benchmarks)
+Both blocks met the native limits of 1.50× for SSE2 and 1.00× for AVX2. Backend A exceeded its 1.00× limit in both blocks. Release review granted a host timer jitter waiver based on byte-identical emitted benchmark C and compiled `.text` against v13.0.0.
 
 ### CLI Usage
 

@@ -83,7 +83,7 @@ static int sc_run_argv(char *const argv[]) {
     return -1;
 }
 
-static constexpr char SC_VERSION[] = "13.0.0";
+static constexpr char SC_VERSION[] = "14.0.0";
 
 typedef enum ScCommand : uint8_t {
     SC_CMD_NONE = 0,
