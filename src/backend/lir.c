@@ -3005,6 +3005,14 @@ static void lir_free_arena_chain(ScLirLower *lc, const ScLirArenaRegion *region)
     lc->cur_bb = done_bb;
 }
 
+static void lir_reset_arena(ScLirLower *lc, const ScLirArenaRegion *region) {
+    lir_free_arena_chain(lc, region);
+    /* The next allocation grows the empty chain and maps zeroed storage. */
+    uint32_t zero = lir_k(lc, 0);
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = region->off_slot, .b = zero, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = region->cap_slot, .b = zero, .size_bytes = 8 });
+}
+
 static void lir_lower_defer(ScLirLower *lc) {
     const ScLirDefer *defer = lc->defers;
     lc->defers = defer->prev;
@@ -3498,6 +3506,17 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lir_lower_stmt(lc, s->arena_s.body);
             lir_free_arena_chain(lc, &region);
             lc->arena_region = region.prev;
+            break;
+        }
+        case SC_STMT_ARENA_RESET:
+        case SC_STMT_ARENA_FREE: {
+            const ScLirArenaRegion *region = lc->arena_region;
+            while (region->stmt != s->arena_op.region) region = region->prev;
+            if (s->kind == SC_STMT_ARENA_RESET) {
+                lir_reset_arena(lc, region);
+            } else {
+                lir_free_arena_chain(lc, region);
+            }
             break;
         }
         case SC_STMT_VAR: {

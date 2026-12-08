@@ -1178,6 +1178,20 @@ static ScStmt *sc_parse_stmt_impl(ScParser *p) {
             return nullptr;
         }
         ScToken aname = sc_advance(p);
+        if (sc_peek(p).kind == SC_TOK_IDENT) {
+            const char *op = sc_intern_str(p->intern, aname.sym);
+            bool reset = strcmp(op, "reset") == 0;
+            if (reset || strcmp(op, "free") == 0) {
+                ScToken name = sc_advance(p);
+                ScToken end = sc_peek(p);
+                if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after arena operation")) return nullptr;
+                ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
+                s->kind = reset ? SC_STMT_ARENA_RESET : SC_STMT_ARENA_FREE;
+                s->span = sc_span_merge(t.span, end.span);
+                s->arena_op.name = name.sym;
+                return s;
+            }
+        }
         ScStmt *body = sc_parse_block(p, false);
         if (body == nullptr) return nullptr;
         ScStmt *s = sc_arena_alloc(p->arena, ScStmt);

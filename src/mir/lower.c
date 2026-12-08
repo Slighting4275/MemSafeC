@@ -380,6 +380,28 @@ static void sc_mir_ref(ScLowerCtx *lc, ScMirRefKind kind, ScSpan span,
                                .span = span, .dst = dst, .src = src });
 }
 
+static ScMirPlace sc_ref_project(ScLowerCtx *lc, ScMirPlace place, uint32_t field) {
+    ScMirFieldPath *path = sc_arena_alloc(lc->arena, ScMirFieldPath);
+    *path = (ScMirFieldPath){ .field = field, .parent = place.ref_path };
+    place.ref_path = path;
+    place.has_index |= field == SC_FIELD_ELEMENT;
+    return place;
+}
+
+static ScMirPlace sc_ref_member(ScLowerCtx *lc, ScMirPlace place, const ScExpr *e) {
+    const ScType *type = e->member.base->ty;
+    if (e->member.is_arrow) type = type->ptr.inner;
+    if (type->kind != SC_TY_STRUCT) return place;
+    for (uint32_t i = 0; i < type->record->field_count; ++i) {
+        if (type->record->fields[i].name == e->member.field) return sc_ref_project(lc, place, i);
+    }
+    return place;
+}
+
+static void sc_ref_use(ScLowerCtx *lc, uint32_t local, ScSpan span) {
+    sc_mir_ref(lc, SC_REF_USE, span, sc_place_local(SC_LOCAL_NONE), sc_place_local(local));
+}
+
 static uint32_t sc_ref_snapshot(ScLowerCtx *lc, uint32_t local, ScSpan span) {
     if (local >= lc->fn->local_count) return local;
     const ScMirLocal *src = &lc->fn->locals[local];
@@ -426,20 +448,19 @@ static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e) {
             ScMirPlace place = base->ty->kind == SC_TY_ARRAY
                 ? sc_ref_array(lc, base) : sc_ref_indirect(lc, base);
             (void)sc_lower_expr(lc, e->index.index, nullptr, false);
-            place.has_index = true;
-            return place;
+            return sc_ref_project(lc, place, SC_FIELD_ELEMENT);
         }
         case SC_EXPR_MEMBER: {
             ScMirPlace place = e->member.is_arrow
                 ? sc_ref_indirect(lc, e->member.base)
                 : sc_ref_place(lc, e->member.base);
-            if (place.field_depth < SC_MAX_PLACE_DEPTH) ++place.field_depth;
-            return place;
+            return sc_ref_member(lc, place, e);
         }
         default:
             break;
     }
-    (void)sc_lower_expr(lc, e, nullptr, false);
+    uint32_t value = sc_lower_expr(lc, e, nullptr, false);
+    if (e->ty != nullptr && e->ty->kind == SC_TY_STRUCT) return sc_place_local(value);
     return sc_place_local(SC_STORAGE_UNKNOWN);
 }
 
@@ -482,6 +503,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), sc_place_local(SC_LOCAL_NONE));
                 return tmp;
             }
+            if (ty->kind != SC_TY_ARRAY && sc_type_contains_reference(ty)) sc_ref_use(lc, id, e->span);
             if (allow_move && sc_type_is_owned(lc->fn->locals[id].type)) {
                 /* Reading an _Owned variable in a move position transfers ownership */
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
@@ -568,8 +590,9 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     .span = e->span,
                     .dst = sc_place_local(tmp),
                 });
-                if (sc_type_is_reference(ty)) {
+                if (sc_type_contains_reference(ty)) {
                     sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), sc_ref_pointee(lc, ptr_loc));
+                    sc_ref_use(lc, tmp, e->span);
                 }
                 return tmp;
             }
@@ -598,9 +621,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         }
         case SC_EXPR_BINARY: {
             if (e->binary.op == SC_TOK_EQ) {
-                bool is_ref = sc_type_is_reference(e->binary.lhs->ty);
-                ScMirPlace storage = {};
-                if (is_ref) storage = sc_ref_place(lc, e->binary.lhs);
+                bool is_ref = sc_type_contains_reference(e->binary.lhs->ty);
+                ScMirPlace storage = sc_ref_place(lc, e->binary.lhs);
                 uint32_t rhs_loc = sc_lower_expr(lc, e->binary.rhs, e->binary.lhs->ty, true);
                 ScMirPlace lhs_pl = {};
                 if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
@@ -630,7 +652,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                                 .dst = lhs_pl,
                             });
                         }
-                        if (rhs_loc != SC_LOCAL_NONE &&
+                        if (rhs_loc != SC_LOCAL_NONE && lhs_pl.field_depth == 0 && !lhs_pl.has_index &&
                             (sc_type_is_mut_borrow(lc->fn->locals[rhs_loc].type) ||
                              sc_type_is_shared_borrow(lc->fn->locals[rhs_loc].type))) {
                             sc_mir_emit(lc, (ScMirStmt){
@@ -665,6 +687,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             if (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ ||
                 e->binary.op == SC_TOK_STAR_EQ || e->binary.op == SC_TOK_SLASH_EQ ||
                 e->binary.op == SC_TOK_PERCENT_EQ) {
+                (void)sc_ref_place(lc, e->binary.lhs);
                 (void)sc_lower_expr(lc, e->binary.rhs, nullptr, false);
                 ScMirPlace lhs_pl = {};
                 if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
@@ -689,8 +712,11 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         }
         case SC_EXPR_MEMBER: {
             uint32_t base_loc = SC_LOCAL_NONE;
+            ScMirPlace storage = {};
+            bool slice_member = e->member.base->ty->kind == SC_TY_SLICE;
             if (e->member.is_arrow) {
                 base_loc = sc_lower_expr(lc, e->member.base, nullptr, false);
+                storage = sc_ref_pointee(lc, base_loc);
                 if (base_loc != SC_LOCAL_NONE) {
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = SC_MIR_NULL_CHECK,
@@ -703,7 +729,10 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         .src = sc_place_local(base_loc),
                     });
                 }
+            } else if (slice_member) {
+                base_loc = sc_lower_expr(lc, e->member.base, nullptr, false);
             } else {
+                storage = sc_ref_place(lc, e->member.base);
                 ScMirPlace pl = {};
                 if (sc_extract_place(lc, e, &pl)) {
                     /* Tagged-union variant check on field access */
@@ -731,22 +760,18 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             }
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
-            if (sc_type_is_reference(ty)) {
-                if (e->member.base->ty->kind == SC_TY_SLICE) {
-                    base_loc = sc_lower_expr(lc, e->member.base, nullptr, false);
+            if (sc_type_contains_reference(ty)) {
+                if (slice_member) {
                     sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), sc_ref_pointee(lc, base_loc));
                 } else {
-                    ScMirPlace storage = e->member.is_arrow
-                        ? sc_ref_pointee(lc, base_loc) : sc_ref_place(lc, e->member.base);
-                    storage.field_depth = 1;
-                    sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), storage);
+                    sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), sc_ref_member(lc, storage, e));
+                    sc_ref_use(lc, tmp, e->span);
                 }
             }
             return tmp;
         }
         case SC_EXPR_INDEX: {
             ScMirPlace base_pl = {};
-            uint32_t base_loc = SC_LOCAL_NONE;
             bool has_base = sc_extract_place(lc, e->index.base, &base_pl);
             if (has_base) {
                 sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->index.base->span, .src = base_pl });
@@ -754,21 +779,15 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = base_pl });
                 }
             }
-            if (sc_type_is_reference(ty) && e->index.base->ty->kind == SC_TY_ARRAY) {
-                base_pl = sc_ref_array(lc, e->index.base);
-            } else if (sc_type_is_reference(ty) || !has_base) {
-                base_loc = sc_lower_expr(lc, e->index.base, nullptr, false);
-                if (sc_type_is_reference(ty)) base_loc = sc_ref_snapshot(lc, base_loc, e->index.base->span);
-            }
+            ScMirPlace storage = e->index.base->ty->kind == SC_TY_ARRAY
+                ? sc_ref_array(lc, e->index.base) : sc_ref_indirect(lc, e->index.base);
             (void)sc_lower_expr(lc, e->index.index, nullptr, false);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
-            if (sc_type_is_reference(ty)) {
-                ScMirPlace storage = e->index.base->ty->kind == SC_TY_ARRAY
-                    ? base_pl : sc_ref_pointee(lc, base_loc);
-                storage.has_index = true;
-                sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), storage);
+            if (sc_type_contains_reference(ty)) {
+                sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), sc_ref_project(lc, storage, SC_FIELD_ELEMENT));
+                sc_ref_use(lc, tmp, e->span);
             }
             return tmp;
         }
@@ -804,6 +823,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         case SC_EXPR_TERNARY: {
             (void)sc_lower_expr(lc, e->ternary.cond, nullptr, false);
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
+            lc->fn->locals[tmp].is_array_view = ty->kind == SC_TY_ARRAY;
             uint32_t then_bb = sc_mir_add_block(lc->fn);
             uint32_t else_bb = sc_mir_add_block(lc->fn);
             uint32_t join_bb = sc_mir_add_block(lc->fn);
@@ -821,7 +841,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 }
                 sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = branches[i]->span,
                                             .dst = sc_place_local(tmp), .src = sc_place_local(value) });
-                if (sc_type_is_reference(ty)) {
+                if (ty->kind != SC_TY_ARRAY && sc_type_contains_reference(ty)) {
                     sc_mir_ref(lc, SC_REF_COPY, branches[i]->span, sc_place_local(tmp), sc_place_local(value));
                 } else if (ty->kind == SC_TY_ARRAY) {
                     sc_mir_ref(lc, SC_REF_ADDRESS, branches[i]->span, sc_place_local(tmp), storage);
@@ -908,11 +928,31 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             return tmp;
         }
         case SC_EXPR_INIT_LIST: {
-            for (size_t i = 0; i < e->init_list.count; ++i) {
-                (void)sc_lower_expr(lc, e->init_list.items[i].value, nullptr, true);
-            }
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            ScMirPlace place = sc_place_local(tmp);
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = place });
+            if (sc_type_contains_reference(ty)) {
+                sc_mir_ref(lc, SC_REF_ZERO, e->span, place, sc_place_local(SC_LOCAL_NONE));
+            }
+            size_t next = 0;
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                const ScInitItem *item = &e->init_list.items[i];
+                ScMirPlace member = place;
+                ScType *item_type = ty;
+                if (ty->kind == SC_TY_STRUCT) {
+                    size_t field = sc_init_field(ty->record, item->field_name, &next);
+                    if (field >= ty->record->field_count) continue;
+                    item_type = ty->record->fields[field].type;
+                    member = sc_ref_project(lc, place, (uint32_t)field);
+                } else if (ty->kind == SC_TY_ARRAY) {
+                    item_type = ty->array.elem;
+                    member = sc_ref_project(lc, place, SC_FIELD_ELEMENT);
+                }
+                uint32_t value = sc_lower_expr(lc, item->value, item_type, true);
+                if (sc_type_contains_reference(item_type)) {
+                    sc_mir_ref(lc, SC_REF_STORE, item->span, member, sc_place_local(value));
+                }
+            }
             return tmp;
         }
         case SC_EXPR_ARENA_ALLOC: {
@@ -982,7 +1022,7 @@ static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
                         });
                     }
                 }
-                if (sc_type_is_reference(ty)) {
+                if (sc_type_contains_reference(ty)) {
                     sc_mir_ref(lc, SC_REF_STORE, s->span, sc_place_local(id), sc_place_local(rhs));
                 }
             }
@@ -1182,6 +1222,14 @@ static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
             sc_lower_stmt(lc, s->arena_s.body);
             sc_mir_exit_arenas(lc, s->arena_s.parent_arena, s->span);
             lc->arena_region = s->arena_s.parent_arena;
+            break;
+        case SC_STMT_ARENA_RESET:
+        case SC_STMT_ARENA_FREE:
+            sc_mir_emit(lc, (ScMirStmt){
+                .kind = s->kind == SC_STMT_ARENA_RESET ? SC_MIR_ARENA_RESET : SC_MIR_ARENA_FREE,
+                .span = s->span,
+                .arena_region = s->arena_op.region,
+            });
             break;
         case SC_STMT_SWITCH: {
             (void)sc_lower_expr(lc, s->switch_s.cond, nullptr, false);

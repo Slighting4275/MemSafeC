@@ -254,6 +254,8 @@ typedef enum ScStmtKind : uint8_t {
     SC_STMT_SWITCH,
     SC_STMT_DEFER,
     SC_STMT_ARENA,
+    SC_STMT_ARENA_RESET,
+    SC_STMT_ARENA_FREE,
     SC_STMT_STATIC_ASSERT,
 } ScStmtKind;
 
@@ -319,6 +321,10 @@ struct ScStmt {
             ScStmt *body;
             const ScStmt *parent_arena;
         } arena_s;
+        struct {
+            ScSymId name;
+            const ScStmt *region;
+        } arena_op;
         struct {
             ScExpr *cond;
             ScSymId msg;

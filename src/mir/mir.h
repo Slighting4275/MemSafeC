@@ -12,6 +12,12 @@ static constexpr uint8_t SC_MAX_PLACE_DEPTH = 8;
 static constexpr uint32_t SC_LOCAL_NONE = UINT32_MAX;
 static constexpr uint32_t SC_BLOCK_NONE = UINT32_MAX;
 static constexpr uint32_t SC_STORAGE_UNKNOWN = UINT32_MAX - 1;
+static constexpr uint32_t SC_FIELD_ELEMENT = UINT32_MAX;
+
+typedef struct ScMirFieldPath {
+    const struct ScMirFieldPath *parent;
+    uint32_t field;
+} ScMirFieldPath;
 
 typedef struct ScMirPlace {
     uint32_t local;
@@ -19,6 +25,7 @@ typedef struct ScMirPlace {
     uint8_t field_depth;
     bool has_deref;
     bool has_index;
+    const ScMirFieldPath *ref_path; /* Full projection for region analysis */
 } ScMirPlace;
 
 static inline ScMirPlace sc_place_local(uint32_t local) {
@@ -63,6 +70,8 @@ typedef enum ScMirStmtKind : uint8_t {
     SC_MIR_RESET_TAG,         /* Reset known tag on local `dst` */
     SC_MIR_ARENA_ENTER,       /* Enter lexical arena region */
     SC_MIR_ARENA_EXIT,        /* Exit lexical arena region and invalidate its loans */
+    SC_MIR_ARENA_RESET,
+    SC_MIR_ARENA_FREE,
     SC_MIR_BOUNDS_CHECK,      /* Spatial bounds check */
     SC_MIR_CALL,              /* Function call (L-to-R args, two-phase activation) */
     SC_MIR_DROP,              /* Deterministic scope-exit drop of local `dst` */
@@ -75,6 +84,8 @@ typedef enum ScMirRefKind : uint8_t {
     SC_REF_ADDRESS,           /* Form a reference to a place */
     SC_REF_LOAD,              /* Load a reference value from a place */
     SC_REF_STORE,             /* Store a reference value in a place */
+    SC_REF_USE,               /* Consume the value of a place */
+    SC_REF_ZERO,              /* Default-initialize the reference fields */
 } ScMirRefKind;
 
 typedef struct ScMirScope {
@@ -134,6 +145,7 @@ typedef struct ScMirLocal {
     bool is_param;
     bool is_temp;
     bool is_static;
+    bool is_array_view;
     const ScMirScope *scope;
     const ScStmt *arena_region;
 } ScMirLocal;

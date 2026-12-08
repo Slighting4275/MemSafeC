@@ -30,6 +30,7 @@ typedef struct ScEmitter {
     bool in_unsafe;
     bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
     bool static_init;
+    const ScType *return_type;
 
     ScDropEntry *drops;
     size_t drop_count;
@@ -90,6 +91,9 @@ static void sc_format_slice_name(const ScInterner *intern, const ScType *sl, cha
 }
 
 static void sc_register_slice(ScEmitter *em, const ScType *sl) {
+    while (sl != nullptr && (sl->kind == SC_TY_PTR || sl->kind == SC_TY_ARRAY)) {
+        sl = sl->kind == SC_TY_PTR ? sl->ptr.inner : sl->array.elem;
+    }
     if (sl == nullptr || sl->kind != SC_TY_SLICE) return;
     char sname[128] = {};
     sc_format_slice_name(em->intern, sl, sname, sizeof(sname));
@@ -182,6 +186,8 @@ static void sc_collect_slices_stmt(ScEmitter *em, const ScStmt *s) {
         case SC_STMT_RETURN: sc_collect_slices_expr(em, s->ret.expr); break;
         case SC_STMT_LABEL: sc_collect_slices_stmt(em, s->label_s.stmt); break;
         case SC_STMT_STATIC_ASSERT:
+        case SC_STMT_ARENA_RESET:
+        case SC_STMT_ARENA_FREE:
             break;
         case SC_STMT_DEFER: sc_collect_slices_stmt(em, s->defer_s.body); break;
         case SC_STMT_ARENA: sc_collect_slices_stmt(em, s->arena_s.body); break;
@@ -495,7 +501,17 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
 static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
     bool lv = em->lvalue_ctx;
     if (e != nullptr && e->kind != SC_EXPR_MEMBER) em->lvalue_ctx = false;
-    sc_emit_expr_inner(em, e, is_move_pos, target_ty);
+    if (target_ty != nullptr && target_ty->kind == SC_TY_SLICE && target_ty->slice.is_const_elem &&
+        e != nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE && !e->ty->slice.is_const_elem &&
+        e->kind != SC_EXPR_SUBSLICE && e->kind != SC_EXPR_TERNARY) {
+        char name[128];
+        sc_format_slice_name(em->intern, target_ty, name, sizeof(name));
+        fputs("({ auto _sc_view = (", em->out);
+        sc_emit_expr_inner(em, e, is_move_pos, nullptr);
+        fprintf(em->out, "); (%s){ .ptr = _sc_view.ptr, .len = _sc_view.len }; })", name);
+    } else {
+        sc_emit_expr_inner(em, e, is_move_pos, target_ty);
+    }
     em->lvalue_ctx = lv;
 }
 
@@ -899,12 +915,22 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 fputc(')', em->out);
             }
             fputs("{ ", em->out);
+            const ScType *type = e->ty;
+            size_t next = 0;
             for (size_t i = 0; i < e->init_list.count; ++i) {
                 if (i > 0) fputs(", ", em->out);
-                if (e->init_list.items[i].field_name != SC_SYM_NONE) {
-                    fprintf(em->out, ".%s = ", sc_intern_str(em->intern, e->init_list.items[i].field_name));
+                const ScInitItem *item = &e->init_list.items[i];
+                if (item->field_name != SC_SYM_NONE) {
+                    fprintf(em->out, ".%s = ", sc_intern_str(em->intern, item->field_name));
                 }
-                sc_emit_expr(em, e->init_list.items[i].value, true, nullptr);
+                const ScType *member = type;
+                if (type != nullptr && type->kind == SC_TY_STRUCT) {
+                    size_t field = sc_init_field(type->record, item->field_name, &next);
+                    member = field < type->record->field_count ? type->record->fields[field].type : nullptr;
+                } else if (type != nullptr && type->kind == SC_TY_ARRAY) {
+                    member = type->array.elem;
+                }
+                sc_emit_expr(em, item->value, true, member);
             }
             fputs(" }", em->out);
             break;
@@ -1037,7 +1063,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 if (em->drop_count > 0 || em->defer_count > 0) {
                     sc_indent(em);
                     fputs("{ auto _sc_ret = ", em->out);
-                    sc_emit_expr(em, s->ret.expr, true, nullptr);
+                    sc_emit_expr(em, s->ret.expr, true, em->return_type);
                     fputs(";\n", em->out);
                     em->indent++;
                     sc_emit_drops_from(em, 1, skip);
@@ -1049,7 +1075,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 } else {
                     sc_indent(em);
                     fputs("return ", em->out);
-                    sc_emit_expr(em, s->ret.expr, true, nullptr);
+                    sc_emit_expr(em, s->ret.expr, true, em->return_type);
                     fputs(";\n", em->out);
                 }
             } else {
@@ -1095,6 +1121,12 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             fputs("}\n", em->out);
             break;
         }
+        case SC_STMT_ARENA_RESET:
+        case SC_STMT_ARENA_FREE:
+            /* Free empties the chain and preserves the allocation size for a reset. */
+            sc_indent(em);
+            fprintf(em->out, "sc_rt_arena_free(&_sc_arena_%s);\n", sc_intern_str(em->intern, s->arena_op.name));
+            break;
         case SC_STMT_SWITCH: {
             sc_indent(em);
             fputs("switch (", em->out);
@@ -1138,6 +1170,10 @@ bool sc_emit_c23(const ScInterner *intern,
     };
 
     /* Collect all slice types across the TU so we can emit their C structs first */
+    for (size_t i = 0; i < sema->struct_count; ++i) {
+        const ScStructInfo *record = sema->structs[i];
+        for (size_t f = 0; f < record->field_count; ++f) sc_register_slice(&em, record->fields[f].type);
+    }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_FUNC) {
@@ -1146,6 +1182,9 @@ bool sc_emit_c23(const ScInterner *intern,
                 sc_register_slice(&em, d->func.params[p].resolved_type);
             }
             sc_collect_slices_stmt(&em, d->func.body);
+        } else if (d->kind == SC_DECL_GLOBAL) {
+            sc_register_slice(&em, d->global.resolved_type);
+            sc_collect_slices_expr(&em, d->global.init);
         }
     }
 
@@ -1174,6 +1213,20 @@ bool sc_emit_c23(const ScInterner *intern,
         fputs("};\n\n", out);
     }
 
+    /* Emit generated slice struct definitions */
+    for (size_t i = 0; i < em.slice_count; ++i) {
+        const ScSliceTypeReg *sr = &em.slices[i];
+        fprintf(out, "typedef struct %s { ", sr->name);
+        if (sr->is_const_elem && !sr->elem->is_const) {
+            fputs("const ", out);
+        }
+        sc_emit_type(&em, sr->elem, nullptr, false);
+        fprintf(out, " *ptr; size_t len; } %s;\n", sr->name);
+    }
+    if (em.slice_count > 0) {
+        fputc('\n', out);
+    }
+
     /* Emit struct definitions (including C-ABI transparent tagged unions) */
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
@@ -1199,20 +1252,6 @@ bool sc_emit_c23(const ScInterner *intern,
             fputs("    };\n", out);
         }
         fputs("};\n\n", out);
-    }
-
-    /* Emit generated slice struct definitions */
-    for (size_t i = 0; i < em.slice_count; ++i) {
-        const ScSliceTypeReg *sr = &em.slices[i];
-        fprintf(out, "typedef struct %s { ", sr->name);
-        if (sr->is_const_elem && !sr->elem->is_const) {
-            fputs("const ", out);
-        }
-        sc_emit_type(&em, sr->elem, nullptr, false);
-        fprintf(out, " *ptr; size_t len; } %s;\n", sr->name);
-    }
-    if (em.slice_count > 0) {
-        fputc('\n', out);
     }
 
     /* Emit globals and functions */
@@ -1255,6 +1294,7 @@ bool sc_emit_c23(const ScInterner *intern,
                 fputs(";\n\n", out);
             } else {
                 fputc('\n', out);
+                em.return_type = d->func.resolved_ret_type;
                 em.drop_count = 0;
                 em.defer_count = 0;
                 em.scope_depth = 1;

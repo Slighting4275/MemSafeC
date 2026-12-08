@@ -572,6 +572,7 @@ The freeze on new `sc_*` built-ins and intrinsics remains active throughout M12a
 
 - Preserve provenance through struct initialization, field writes, copies, and nested aggregates. Apply escape checks to each reference-bearing field so a struct holding slices cannot outlive its backing buffer or arena scope.
 - Reject provable uses of references invalidated by an arena reset or free, including references held in nested fields or aliases. Accept valid arena reuse, including fresh allocations after a reset.
+- `arena reset A;` invalidates references to existing allocations and leaves the lexical arena `A` open for new allocations. `arena free A;` also closes it until the next entry into its arena block. Both statements operate on the nearest enclosing arena with the given name.
 
 #### M12c — Interprocedural Lifetime Rules & Compile-Fail / Fil-C Verification Suite
 

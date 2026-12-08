@@ -57,6 +57,7 @@ typedef struct ScStructInfo {
     ScSymId tagged_by;
     uint32_t tag_field_idx;
     bool has_owned_fields;
+    bool has_reference_fields;
     bool is_interior_mutable;
     ScSymId drop_fn;
     ScSymId drop_ptr_fn;
@@ -182,6 +183,13 @@ static inline bool sc_type_is_copy(const ScType *t) {
 static inline bool sc_type_is_reference(const ScType *t) {
     return t != nullptr && (t->kind == SC_TY_PTR || t->kind == SC_TY_SLICE) &&
            !sc_type_is_owned(t);
+}
+
+static inline bool sc_type_contains_reference(const ScType *t) {
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_ARRAY) return sc_type_contains_reference(t->array.elem);
+    if (t->kind == SC_TY_STRUCT) return t->record->has_reference_fields;
+    return sc_type_is_reference(t);
 }
 
 static inline bool sc_type_is_mut_borrow(const ScType *t) {

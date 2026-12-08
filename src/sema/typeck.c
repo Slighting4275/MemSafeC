@@ -514,6 +514,13 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
     return sc_types_equal(dst, src);
 }
 
+static const ScStmt *sc_lookup_arena(const ScTypeChecker *tc, ScSymId name) {
+    for (const ScStmt *arena = tc->current_arena; arena != nullptr; arena = arena->arena_s.parent_arena) {
+        if (arena->arena_s.name == name) return arena;
+    }
+    return nullptr;
+}
+
 static bool sc_is_lvalue(const ScExpr *e) {
     while (e->kind == SC_EXPR_MEMBER) {
         if (e->member.is_arrow) return true;
@@ -1157,13 +1164,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return type != nullptr ? type : tc->ctx->ty_void;
         }
         case SC_EXPR_ARENA_ALLOC: {
-            for (const ScStmt *arena = tc->current_arena; arena != nullptr;
-                 arena = arena->arena_s.parent_arena) {
-                if (arena->arena_s.name == e->arena_alloc.arena_name) {
-                    e->arena_alloc.region = arena;
-                    break;
-                }
-            }
+            e->arena_alloc.region = sc_lookup_arena(tc, e->arena_alloc.arena_name);
             if (e->arena_alloc.region == nullptr) {
                 sc_diag_error(tc->ctx->diag, "SC0403", e->span,
                               "arena_alloc references an arena region that is not active in this scope");
@@ -1600,6 +1601,14 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             sc_check_stmt(tc, s->arena_s.body);
             tc->current_arena = s->arena_s.parent_arena;
             break;
+        case SC_STMT_ARENA_RESET:
+        case SC_STMT_ARENA_FREE:
+            s->arena_op.region = sc_lookup_arena(tc, s->arena_op.name);
+            if (s->arena_op.region == nullptr) {
+                sc_diag_error(tc->ctx->diag, "SC0403", s->span,
+                              "arena operation requires a lexically enclosing arena");
+            }
+            break;
         case SC_STMT_SWITCH:
             (void)sc_check_expr(tc, s->switch_s.cond);
             tc->scope_depth++;
@@ -1833,6 +1842,7 @@ bool sc_typecheck(ScArena *arena,
                     if (sc_type_is_owned(ft)) {
                         si->has_owned_fields = true;
                     }
+                    si->has_reference_fields |= sc_type_contains_reference(ft);
                     if (sc_type_is_interior_mutable(ft)) {
                         si->is_interior_mutable = true;
                     }

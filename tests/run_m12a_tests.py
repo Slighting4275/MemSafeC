@@ -335,12 +335,11 @@ def check(compiler, path, source):
     return subprocess.run([compiler, "check", str(path)], capture_output=True, text=True, timeout=20)
 
 
-def main():
-    compiler = sys.argv[1]
+def verify_regressions(compiler, milestone, rejected, accepted):
     output_dir = Path("build/tests")
     output_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="m12a-", dir=output_dir) as tmp:
-        for name, (code, fixture) in FAIL.items():
+    with tempfile.TemporaryDirectory(prefix=f"{milestone.lower()}-", dir=output_dir) as tmp:
+        for name, (code, fixture) in rejected.items():
             before, rest = textwrap.dedent(fixture).lstrip("\n").split("«")
             marked, after = rest.split("»")
             line = before.count("\n") + 1
@@ -357,12 +356,13 @@ def main():
             if (result.returncode != 1 or diagnostic is None or diagnostic.groups() != expected
                     or errors != [code]):
                 raise SystemExit(f"FAIL {name}: expected {expected}, exit {result.returncode}\n{result.stderr}")
-        for name, fixture in PASS.items():
+        for name, fixture in accepted.items():
             result = check(compiler, Path(tmp) / f"{name}.sc", textwrap.dedent(fixture))
             if result.returncode != 0 or result.stderr:
                 raise SystemExit(f"FAIL {name}: exit {result.returncode}\n{result.stderr}")
-    print(f"M12a: {len(FAIL)}/{len(FAIL)} compile-fail cases and {len(PASS)}/{len(PASS)} compile-pass cases")
+    print(f"{milestone}: {len(rejected)}/{len(rejected)} compile-fail cases "
+          f"and {len(accepted)}/{len(accepted)} compile-pass cases")
 
 
 if __name__ == "__main__":
-    main()
+    verify_regressions(sys.argv[1], "M12a", FAIL, PASS)

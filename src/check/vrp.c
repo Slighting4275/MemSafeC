@@ -1020,6 +1020,8 @@ static size_t sc_build_cfg_impl(ScVrp *v, const ScStmt *s, size_t next, ScVrpTar
         case SC_STMT_ARENA:
             return sc_build_cfg(v, s->arena_s.body, next, targets);
         case SC_STMT_STATIC_ASSERT:
+        case SC_STMT_ARENA_RESET:
+        case SC_STMT_ARENA_FREE:
             return next;
     }
     return sc_add_block(v, block);
