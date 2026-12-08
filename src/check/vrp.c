@@ -373,11 +373,54 @@ static ScRange sc_bound_range(const ScVrp *v, const ScVrpState *s, ScBound b) {
                        : (ScRange){ x.hi * b.scale + b.offset, x.lo * b.scale + b.offset };
 }
 
+/* Substitute a known integer upper bound into a monotone affine term.
+ * A strict step contributes one unit before scaling: i < n implies
+ * 2*i + 1 <= 2*n - 1. These are mathematical bounds, independent of the
+ * source arithmetic, whose non-wrapping range is checked in sc_arithmetic. */
+static ScBound sc_affine_upper(ScBound term, ScRelation relation) {
+    ScBound from = relation.lhs;
+    if (term.binding == nullptr || term.binding != from.binding || term.scale <= 0 ||
+        from.scale <= 0 || term.scale % from.scale != 0) return (ScBound){};
+    ScVrpInt scale = term.scale / from.scale;
+    ScVrpInt offset = term.offset - scale * (from.offset + relation.strict);
+    if (offset < -(ScVrpInt)UINT64_MAX || offset > (ScVrpInt)UINT64_MAX) return (ScBound){};
+    return sc_bound_transform(relation.rhs, scale, offset);
+}
+
+static bool sc_affine_at_most(ScBound a, ScBound b, bool strict) {
+    return a.valid && a.binding == b.binding && a.scale == b.scale &&
+           (strict ? a.offset < b.offset : a.offset <= b.offset);
+}
+
+static bool sc_proves_affine(const ScVrpState *s, ScBound term, ScBound limit, bool strict,
+                             unsigned remaining, uint32_t used) {
+    if (sc_affine_at_most(term, limit, strict)) return true;
+    if (remaining == 0) return false;
+    for (size_t i = 0; i < s->relation_count; ++i) {
+        uint32_t bit = UINT32_C(1) << i;
+        if (used & bit) continue;
+        ScBound upper = sc_affine_upper(term, s->relations[i]);
+        if (upper.valid && sc_proves_affine(s, upper, limit, strict, remaining - 1, used | bit)) return true;
+    }
+    return false;
+}
+
 static bool sc_proves_order(const ScVrp *v, const ScVrpState *s, ScValue a, ScValue b, bool strict) {
     if (a.type.bits == 0 || b.type.bits == 0) return false;
     if (a.range.hi < b.range.lo || (!strict && a.range.hi == b.range.lo)) return true;
     if (!a.bound.valid || !b.bound.valid) return false;
     if (!strict && sc_bound_equal(a.bound, b.bound)) return true;
+
+    /* A stride can require the loop test, a preheader guard on the trip
+     * count, and the relation from dividing the slice length. */
+    if (a.bound.scale > 1 && sc_proves_affine(s, a.bound, b.bound, strict, 3, 0)) return true;
+    if (a.bound.scale == 1) {
+        for (size_t i = 0; i < s->relation_count; ++i) {
+            ScBound upper = sc_affine_upper(a.bound, s->relations[i]);
+            if (upper.valid && upper.scale > 1 &&
+                sc_proves_affine(s, upper, b.bound, strict, 3, UINT32_C(1) << i)) return true;
+        }
+    }
 
     /* Follow relational edges, keeping whether a strict step has occurred. */
     bool weak[SC_VRP_MAX_RELATIONS] = {};
@@ -844,13 +887,33 @@ static ScValue sc_slice_value(const ScVrp *v, const ScVrpState *s, const ScExpr 
     return sc_unknown_value(t);
 }
 
+static ScRelation sc_quotient_relation(const ScVrp *v, const ScVrpState *s, const ScVrpBinding *binding,
+                                       const ScExpr *e, ScValue value) {
+    if (!sc_tracks(v, binding) || e == nullptr || e->kind != SC_EXPR_BINARY ||
+        e->binary.op != SC_TOK_SLASH || !sc_in_range(value.range, sc_type_range(sc_binding_type(v, binding)))) {
+        return (ScRelation){};
+    }
+    ScValue numerator = sc_value(v, s, e->binary.lhs);
+    ScValue divisor = sc_value(v, s, e->binary.rhs);
+    ScIntType type = sc_common_type(numerator.type, divisor.type);
+    numerator = sc_convert(numerator, type);
+    divisor = sc_convert(divisor, type);
+    if (!numerator.bound.valid || numerator.bound.binding == binding || numerator.range.lo < 0 ||
+        divisor.range.lo != divisor.range.hi || divisor.range.lo <= 1) return (ScRelation){};
+    ScBound product = sc_bound_transform(sc_binding_bound(binding), divisor.range.lo, 0);
+    return (ScRelation){ .lhs = product, .rhs = numerator.bound };
+}
+
 static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, bool check) {
     ScExpr *e = bb->expr;
     if (bb->decl != nullptr) {
-        (void)sc_effects(v, s, e);
+        bool effects = sc_effects(v, s, e);
         if (check) sc_visit(v, s, e);
-        ScValue val = bb->decl->type->kind == SC_TY_SLICE ? sc_slice_value(v, s, e) : sc_value(v, s, e);
+        bool slice = bb->decl->type->kind == SC_TY_SLICE;
+        ScValue val = slice ? sc_slice_value(v, s, e) : sc_value(v, s, e);
+        ScRelation quotient = effects || slice ? (ScRelation){} : sc_quotient_relation(v, s, bb->decl, e, val);
         sc_store(v, s, bb->decl, val);
+        sc_add_relation(s, quotient.lhs, quotient.rhs, false);
         return false;
     }
     if (!bb->branch && e != nullptr && e->kind == SC_EXPR_BINARY &&
@@ -863,7 +926,10 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
         if (!effects && binding->type->kind == SC_TY_SLICE && e->binary.op == SC_TOK_EQ) {
             sc_store(v, s, binding, sc_slice_value(v, s, rhs));
         } else if (e->binary.op == SC_TOK_EQ && binding->type->kind != SC_TY_SLICE) {
-            sc_store(v, s, binding, sc_value(v, s, rhs));
+            ScValue value = sc_value(v, s, rhs);
+            ScRelation quotient = effects ? (ScRelation){} : sc_quotient_relation(v, s, binding, rhs, value);
+            sc_store(v, s, binding, value);
+            sc_add_relation(s, quotient.lhs, quotient.rhs, false);
         } else if (!effects && (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ)) {
             ScTokKind op = e->binary.op == SC_TOK_PLUS_EQ ? SC_TOK_PLUS : SC_TOK_MINUS;
             sc_store(v, s, binding, sc_arithmetic(op, sc_binding_value(v, s, binding), sc_value(v, s, rhs)));

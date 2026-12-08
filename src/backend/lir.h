@@ -104,6 +104,9 @@ typedef enum ScLirOp : uint8_t {
     LIR_VPAIR_ACCUM, /* dst = a plus adjacent widened dword pairs from b (NEON) */
     LIR_VDOT_ACCUM, /* dst = a plus widening dword products from b and args[0] */
     LIR_VZEROUPPER, /* AVX2 vector region has ended. Upper halves are no longer live. */
+    LIR_FMIN_SELECT, /* dst = a < b ? a : b, with the FP width in size_bytes */
+    LIR_FMAX_SELECT, /* dst = a > b ? a : b, with the FP width in size_bytes */
+    LIR_FABS_IF_NEG, /* dst = a < 0 ? -a : a, including negative zero and NaNs */
 } ScLirOp;
 
 /*
@@ -177,6 +180,7 @@ typedef struct ScLirInst {
     bool trap_ovf;      /* Trap on signed 64-bit overflow (--trap-overflow) */
     bool is_dead;
     bool mutable_def;  /* A promoted store may define a new value on later loop entries. */
+    bool slice_descriptor; /* A local slice slot, or a promoted store to one of its words. */
     bool is_f32;        /* Widen a float LOAD to double or narrow a double for a float STORE. */
     enum : uint8_t { SC_A64_DEFAULT, SC_A64_IMMEDIATE, SC_A64_LSL, SC_A64_INDEXED } a64_form;
     uint32_t a64_index;  /* Only SC_A64_INDEXED. The scale is in imm. */

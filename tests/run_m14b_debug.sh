@@ -20,7 +20,7 @@ source_line() {
     riff=tools/sc_wav/riff.sc
     dsp=tools/sc_wav/dsp.sc
     printf 'tbreak %s:%s\n' "$riff" "$(source_line "$riff" 'input->channels = channels;')"
-    printf 'tbreak %s:%s\n' "$dsp" "$(source_line "$dsp" 'return bits >= 32768')"
+    printf 'tbreak %s:%s\n' "$dsp" "$(source_line "$dsp" 'return (int16_t)bits;')"
     printf 'tbreak %s:%s\n' "$dsp" "$(source_line "$dsp" 'apply_gain(channel->scaled, gain);')"
 } > "$work/breakpoints.gdb"
 

@@ -212,8 +212,8 @@ static void sc_opt_func(ScLirFunc *fn) {
                     case LIR_UCMP_LE: r = (ua <= ub) ? 1 : 0; break;
                     case LIR_UCMP_GT: r = (ua > ub) ? 1 : 0; break;
                     case LIR_UCMP_GE: r = (ua >= ub) ? 1 : 0; break;
-                    case LIR_MIN_I64: r = (va < vb) ? va : vb; break;
-                    case LIR_MAX_I64: r = (va > vb) ? va : vb; break;
+                    case LIR_MIN_I64: r = (ins->is_unsigned ? ua < ub : va < vb) ? va : vb; break;
+                    case LIR_MAX_I64: r = (ins->is_unsigned ? ua > ub : va > vb) ? va : vb; break;
                     default:         folded = false; break;
                 }
                 if (folded) {

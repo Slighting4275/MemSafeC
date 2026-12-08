@@ -1984,7 +1984,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
                         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x39); sc_codeobj_emit_u8(out_obj, 0xC8);
-                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x4F); sc_codeobj_emit_u8(out_obj, 0xC1);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, ins->is_unsigned ? 0x47 : 0x4F); sc_codeobj_emit_u8(out_obj, 0xC1);
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
@@ -1993,7 +1993,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                         x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
                         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x39); sc_codeobj_emit_u8(out_obj, 0xC8);
-                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x4C); sc_codeobj_emit_u8(out_obj, 0xC1);
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, ins->is_unsigned ? 0x42 : 0x4C); sc_codeobj_emit_u8(out_obj, 0xC1);
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
@@ -2006,6 +2006,31 @@ bool sc_encode_x86_64(ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     }
+                    case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
+                        x64_mov_xmm_gpr(out_obj, 0, X64_RAX, 4);
+                        x64_mov_xmm_gpr(out_obj, 1, X64_RCX, 4);
+                        /* minss/maxss xmm0, xmm1 select xmm1 on ties and unordered input. */
+                        sc_codeobj_emit_u8(out_obj, 0xF3); sc_codeobj_emit_u8(out_obj, 0x0F);
+                        sc_codeobj_emit_u8(out_obj, ins->op == LIR_FMIN_SELECT ? 0x5D : 0x5F);
+                        sc_codeobj_emit_u8(out_obj, 0xC1);
+                        x64_mov_gpr_xmm(out_obj, X64_RAX, 0, 4);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
+                    case LIR_FABS_IF_NEG:
+                        x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+                        x64_mov_rr(out_obj, X64_RCX, X64_RAX);
+                        /* btc rcx, 63; pxor xmm0, xmm0; ucomisd xmm0, xmm1; cmova rax, rcx */
+                        sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F);
+                        sc_codeobj_emit_u8(out_obj, 0xBA); sc_codeobj_emit_u8(out_obj, 0xF9);
+                        sc_codeobj_emit_u8(out_obj, 63);
+                        x64_mov_xmm_gpr(out_obj, 1, X64_RAX, 8);
+                        sc_codeobj_emit_u32(out_obj, 0xC0EF0F66U);
+                        sc_codeobj_emit_u32(out_obj, 0xC12E0F66U);
+                        sc_codeobj_emit_u32(out_obj, 0xC1470F48U);
+                        x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                        break;
                     case LIR_TRAP:
                         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
                         break;

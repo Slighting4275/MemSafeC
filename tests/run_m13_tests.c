@@ -125,15 +125,29 @@ typedef struct Configuration {
     unsigned vector_bits;
 } Configuration;
 
-static void build_fixture(const Configuration *config, const char *source, const char *output, bool opt_in) {
+static void build_fixture(const Configuration *config, const char *source, const char *output,
+                          bool opt_in, bool trap_overflow) {
     if (config->target != nullptr) {
-        native_build(output, source, config->target, opt_in, false);
+        if (!trap_overflow) {
+            native_build(output, source, config->target, opt_in, false);
+        } else {
+            const char *args[11] = { compiler, "build", "--backend=native", config->target->target };
+            size_t n = 4;
+            if (config->target->cpu != nullptr) args[n++] = config->target->cpu;
+            args[n++] = "--trap-overflow";
+            args[n++] = "-o";
+            args[n++] = output;
+            args[n] = source;
+            checked_command(args);
+        }
     } else if (strcmp(config->name, "filc") == 0) {
-        checked_command((const char *const[]){ compiler, "verify-filc", "-o", output, source, nullptr });
+        checked_command((const char *const[]){ compiler, "verify-filc", "-o", output, source,
+            trap_overflow ? "--trap-overflow" : nullptr, nullptr });
     } else {
         char c[FP_PATH_SIZE];
         REQUIRE(snprintf(c, sizeof c, "%s.c", output) < (int)sizeof c);
-        checked_command((const char *const[]){ compiler, "emit-c", "-o", c, source, nullptr });
+        checked_command((const char *const[]){ compiler, "emit-c", "-o", c, source,
+            trap_overflow ? "--trap-overflow" : nullptr, nullptr });
         checked_command((const char *const[]){ "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra",
              "-Werror", "-Iinclude", "-Istdlib", "-o", output, c, nullptr });
     }
@@ -325,7 +339,7 @@ static void check_probe(FILE *log, const Configuration *config, const char *mode
 static void check_differential(const Configuration *config, FILE *log) {
     char binary[FP_PATH_SIZE];
     snprintf(binary, sizeof binary, FP_WORK "/element-%s.exe", config->name);
-    build_fixture(config, ELEMENTS, binary, false);
+    build_fixture(config, ELEMENTS, binary, false, false);
     check_probe(log, config, "elementwise", binary, nullptr, "matrix and overlap passed\n", 0);
     check_probe(log, config, "elementwise", binary, "v", "entered\ndone\n", 0);
     check_probe(log, config, "elementwise", binary, "r", "entered\n", config->trap);
@@ -336,7 +350,7 @@ static void check_differential(const Configuration *config, FILE *log) {
     for (unsigned width = 0;; width = config->vector_bits) {
         const char *mode = width == 0 ? "strict" : "reassociate";
         snprintf(binary, sizeof binary, FP_WORK "/matrix-%s-%s.exe", config->name, mode);
-        build_fixture(config, MATRIX_SOURCE, binary, width != 0);
+        build_fixture(config, MATRIX_SOURCE, binary, width != 0, false);
         Result result = run_fixture(config->runner, binary, nullptr);
         REQUIRE(result.status == 0 && result.err.size == 0);
         verify_numeric_matrix(result.out.data, config, width);
@@ -346,7 +360,7 @@ static void check_differential(const Configuration *config, FILE *log) {
         check_probe(log, config, mode, binary, "d", "entered\n", config->trap);
         check_probe(log, config, mode, binary, "v", "entered\ndone\n", 0);
         snprintf(binary, sizeof binary, FP_WORK "/edges-%s-%s.exe", config->name, mode);
-        build_fixture(config, REDUCTION_EDGES, binary, width != 0);
+        build_fixture(config, REDUCTION_EDGES, binary, width != 0, false);
         check_probe(log, config, mode, binary, width == 0 ? "s" : width == 128 ? "n" : "a",
                     "FP reduction edge matrix passed\n", 0);
         printf("PASS [M13c] %s %s: %u numeric and %u IEEE edge sums/dots, "
@@ -356,6 +370,42 @@ static void check_differential(const Configuration *config, FILE *log) {
     }
 }
 
+static void check_affine_c(const char *binary) {
+    char path[FP_PATH_SIZE];
+    REQUIRE(snprintf(path, sizeof path, "%s.c", binary) < (int)sizeof path);
+    Blob generated = read_file(path);
+    const char *const names[] = { "uint32_t pair_sum(", "uint32_t complete_pairs(",
+                                 "uint32_t guarded_pairs(", "uint32_t checked_pair(" };
+    size_t count = sizeof names / sizeof *names;
+    for (size_t i = 0; i < count; ++i) {
+        const char *start = strstr(generated.data, names[i]);
+        REQUIRE(start != nullptr);
+        const char *end = strstr(start, "\n}\n");
+        REQUIRE(end != nullptr);
+        const char *guard = strstr(start, "if (_sc_i >= _sc_s.len)");
+        bool checked = guard != nullptr && guard < end;
+        REQUIRE(checked == (i == count - 1));
+    }
+    free(generated.data);
+}
+
+static void check_scalar_hardening(const Configuration *config, FILE *log) {
+    const char *fixture = "tests/m15a/scalar.sc";
+    char binary[FP_PATH_SIZE];
+    snprintf(binary, sizeof binary, FP_WORK "/scalar-%s.exe", config->name);
+    build_fixture(config, fixture, binary, false, false);
+    if (strcmp(config->name, "backend-a") == 0) check_affine_c(binary);
+    check_probe(log, config, "scalar", binary, nullptr, "scalar hardening passed\n", 0);
+    check_probe(log, config, "scalar", binary, "z", "", 0);
+    check_probe(log, config, "scalar", binary, "c", "before\nafter\n", 0);
+    check_probe(log, config, "scalar", binary, "u", "before\n", config->trap);
+    check_probe(log, config, "scalar", binary, "w", "before\n", config->trap);
+    snprintf(binary, sizeof binary, FP_WORK "/scalar-trap-%s.exe", config->name);
+    build_fixture(config, fixture, binary, false, true);
+    check_probe(log, config, "scalar", binary, "o", "before\n", config->trap);
+    printf("PASS [M15a] %s affine, zero-trip, wrap, overflow and scalar selection cases\n", config->name);
+}
+
 int main(int argc, char **argv) {
     REQUIRE(argc == 3 || argc == 4);
     compiler = argv[1];
@@ -363,7 +413,8 @@ int main(int argc, char **argv) {
     REQUIRE(setenv("LC_ALL", "C", 1) == 0 && setenv("SC_BACKEND_WERROR", "1", 1) == 0);
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    if (argc == 4) {
+    bool scalar_only = argc == 4 && strcmp(argv[3], "--m15a") == 0;
+    if (argc == 4 && !scalar_only) {
         check_integer_baseline(argv[3]);
         return 0;
     }
@@ -377,6 +428,14 @@ int main(int argc, char **argv) {
         { "native-win64", &win64, WINE, 29, "Unhandled illegal instruction", 0 },
         { "filc", nullptr, DIRECT, -SIGTRAP, "filc safety error: llvm trap intrinsic", 0 },
     };
+    if (scalar_only) {
+        FILE *log = fopen(FP_WORK "/m15a-results.tsv", "wb");
+        REQUIRE(log != nullptr);
+        fputs("configuration\tmode\tcase\texit\n", log);
+        for (size_t i = 0; i < sizeof configs / sizeof *configs; ++i) check_scalar_hardening(&configs[i], log);
+        REQUIRE(fclose(log) == 0);
+        return 0;
+    }
     make_matrix_source();
     check_cli();
     check_encodings();

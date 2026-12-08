@@ -306,6 +306,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	sh tests/run_m14b_debug.sh "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures"
 	@echo "==> Running M14c sc_wav production SIMD disassembly audit"
 	sh tests/run_m14c_audit.sh "./$(BIN_RELEASE)"
+	@echo "==> Running M15a scalar loop hardening and trap parity"
+	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m15a
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

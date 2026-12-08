@@ -926,20 +926,40 @@ bool sc_encode_aarch64(ScInterner *intern,
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);
                         a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
-                        a64_emit(out_obj, 0x9A8AB129U); /* csel x9, x9, x10, lt */
+                        a64_emit(out_obj, ins->is_unsigned ? 0x9A8A3129U : 0x9A8AB129U); /* csel lo/lt */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     case LIR_MAX_I64:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);
                         a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
-                        a64_emit(out_obj, 0x9A8AC129U); /* csel x9, x9, x10, gt */
+                        a64_emit(out_obj, ins->is_unsigned ? 0x9A8A8129U : 0x9A8AC129U); /* csel hi/gt */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     case LIR_ABS_I64:
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_emit(out_obj, 0xF100013FU); /* cmp x9, #0 */
                         a64_emit(out_obj, 0xDA89A529U); /* csneg x9, x9, x9, ge (cneg lt) */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_load_vreg(out_obj, fn, 10, ins->b);
+                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+                        a64_emit(out_obj, 0x9E670141U); /* fmov d1, x10 */
+                        a64_emit(out_obj, 0x1E612000U); /* fcmp d0, d1 */
+                        /* MI and GT both exclude unordered input and ties. */
+                        a64_emit(out_obj, ins->op == LIR_FMIN_SELECT ? 0x1E614C00U : 0x1E61CC00U);
+                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+                        a64_store_vreg(out_obj, fn, ins->dst, 9);
+                        break;
+                    case LIR_FABS_IF_NEG:
+                        a64_load_vreg(out_obj, fn, 9, ins->a);
+                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+                        a64_emit(out_obj, 0x1E614001U); /* fneg d1, d0 */
+                        a64_emit(out_obj, 0x1E602008U); /* fcmp d0, #0.0 */
+                        a64_emit(out_obj, 0x1E604C20U); /* fcsel d0, d1, d0, mi */
+                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     case LIR_TRAP:

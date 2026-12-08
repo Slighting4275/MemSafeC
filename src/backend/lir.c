@@ -296,6 +296,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
         case LIR_CKD_ADD: case LIR_CKD_SUB: case LIR_CKD_MUL:
         case LIR_ROTL64: case LIR_ROTR64: case LIR_MIN_I64: case LIR_MAX_I64:
         case LIR_VBINARY: case LIR_VSTORE: case LIR_VDOT_ACCUM: case LIR_VINSERT_LOW:
+        case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
             break;
         default:
             ins.b = SC_VREG_NONE;
@@ -1251,6 +1252,121 @@ static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
     return result;
 }
 
+/* Exact small integer casts provide binary32 constants without a runtime
+ * conversion, regardless of the active rounding mode. */
+static bool lir_f32_select_literal(const ScExpr *e, int32_t *value) {
+    if (e->kind != SC_EXPR_CAST || !lir_is_f32(e->ty)) return false;
+    const ScExpr *operand = e->cast.expr;
+    bool negative = operand->kind == SC_EXPR_UNARY && operand->unary.op == SC_TOK_MINUS;
+    if (negative) operand = operand->unary.operand;
+    if (operand->kind != SC_EXPR_INT || operand->int_lit.val > (UINT64_C(1) << 24) ||
+        (negative && operand->int_lit.is_unsigned)) return false;
+    *value = negative ? -(int32_t)operand->int_lit.val : (int32_t)operand->int_lit.val;
+    return true;
+}
+
+static bool lir_same_select_operand(const ScExpr *a, const ScExpr *b) {
+    if (a->kind != b->kind || a->ty == nullptr || b->ty == nullptr ||
+        a->ty->is_volatile || b->ty->is_volatile) return false;
+    switch (a->kind) {
+        case SC_EXPR_IDENT:
+            return a->vrp_binding != nullptr && a->vrp_binding == b->vrp_binding;
+        case SC_EXPR_INT:
+            return a->int_lit.val == b->int_lit.val && a->ty->kind == SC_TY_PRIM &&
+                   b->ty->kind == SC_TY_PRIM && a->ty->prim == b->ty->prim;
+        case SC_EXPR_FLOAT:
+            return a->ty->kind == SC_TY_PRIM && b->ty->kind == SC_TY_PRIM &&
+                   a->ty->prim == b->ty->prim && memcmp(&a->float_val, &b->float_val, sizeof(a->float_val)) == 0;
+        case SC_EXPR_CAST: {
+            int32_t x, y;
+            return lir_f32_select_literal(a, &x) && lir_f32_select_literal(b, &y) && x == y;
+        }
+        default:
+            return false;
+    }
+}
+
+static uint32_t lir_select_fp_operand(ScLirLower *lc, const ScExpr *e, bool narrow) {
+    int32_t literal;
+    if (lir_f32_select_literal(e, &literal)) {
+        if (narrow) {
+            float value = (float)literal;
+            uint32_t bits;
+            memcpy(&bits, &value, sizeof(bits));
+            return lir_k(lc, bits);
+        }
+        double value = (double)literal;
+        uint64_t bits;
+        memcpy(&bits, &value, sizeof(bits));
+        return lir_k(lc, (int64_t)bits);
+    }
+    if (!narrow) return lir_lower_expr(lc, e);
+    if (e->kind == SC_EXPR_IDENT) {
+        const ScLirVar *var = lir_lookup_var(lc, e->ident);
+        if (var != nullptr && var->is_f32) {
+            uint32_t out = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = out, .a = var->slot_vreg, .size_bytes = 4,
+                                      .is_unsigned = true, .location.span = e->span });
+            return out;
+        }
+    }
+    return lir_lower_f32_operand(lc, e);
+}
+
+static uint32_t lir_lower_scalar_select(ScLirLower *lc, const ScExpr *e) {
+    const ScExpr *cond = e->ternary.cond;
+    const ScExpr *yes = e->ternary.then_expr, *no = e->ternary.else_expr;
+    if (cond->kind != SC_EXPR_BINARY) return SC_VREG_NONE;
+    ScTokKind compare = cond->binary.op;
+    if (compare != SC_TOK_LT && compare != SC_TOK_GT) return SC_VREG_NONE;
+
+    const ScExpr *left = cond->binary.lhs, *right = cond->binary.rhs;
+    if (lir_same_select_operand(left, no) && lir_same_select_operand(right, yes)) {
+        const ScExpr *tmp = left;
+        left = right;
+        right = tmp;
+        compare = compare == SC_TOK_LT ? SC_TOK_GT : SC_TOK_LT;
+    }
+    LirCTy a = lir_cty(lc, left), b = lir_cty(lc, right);
+    if (lir_same_select_operand(left, yes) && lir_same_select_operand(right, no)) {
+        if (lir_both_f32(a, b)) {
+            /* x86 needs binary32 bits for minss/maxss. On AArch64 the
+             * comparison and selection can use the widened register values. */
+            bool narrow = lc->target->arch == SC_ARCH_X86_64;
+            uint32_t x = lir_select_fp_operand(lc, left, narrow);
+            uint32_t y = lir_select_fp_operand(lc, right, narrow);
+            uint32_t out = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = compare == SC_TOK_LT ? LIR_FMIN_SELECT : LIR_FMAX_SELECT,
+                                      .dst = out, .a = x, .b = y, .size_bytes = narrow ? 4 : 8 });
+            return narrow ? lir_f32_to_f64(lc, out) : out;
+        }
+        if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) {
+            LirCTy common = lir_cty_common(a, b);
+            uint32_t x = lir_to_common(lc, lir_lower_expr(lc, left), a, common);
+            uint32_t y = lir_to_common(lc, lir_lower_expr(lc, right), b, common);
+            uint32_t out = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = compare == SC_TOK_LT ? LIR_MIN_I64 : LIR_MAX_I64,
+                                      .dst = out, .a = x, .b = y, .is_unsigned = common.is_u });
+            return out;
+        }
+    }
+
+    bool zero = (right->kind == SC_EXPR_INT && right->int_lit.val == 0) ||
+                (right->kind == SC_EXPR_FLOAT && right->float_val == 0.0);
+    if (compare != SC_TOK_LT || !zero || yes->kind != SC_EXPR_UNARY || yes->unary.op != SC_TOK_MINUS ||
+        !lir_same_select_operand(left, no) || !lir_same_select_operand(left, yes->unary.operand)) {
+        return SC_VREG_NONE;
+    }
+    if (a.kind == LIR_C_FLOAT && a.bits == 32) {
+        return lir_op2(lc, LIR_FABS_IF_NEG, lir_lower_expr(lc, left), SC_VREG_NONE);
+    }
+    if (!lir_cty_arith_int(a) || !lir_cty_arith_int(b) || lc->prog->trap_overflow) return SC_VREG_NONE;
+    LirCTy result = lir_cty_promote(a);
+    if (lir_cty_common(a, b).is_u || result.is_u) return SC_VREG_NONE;
+    uint32_t out = lir_op2(lc, LIR_ABS_I64, lir_lower_expr(lc, left), SC_VREG_NONE);
+    return lir_canon_bits(lc, out, result.bits, false);
+}
+
 static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
     /* M5d: C 6.3.2.1p3 array-to-pointer decay. An array lvalue in rvalue
      * position is its address; loading from it read the first 8 elements as a
@@ -1686,6 +1802,8 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             return r;
         }
         case SC_EXPR_TERNARY: {
+            uint32_t selected = lir_lower_scalar_select(lc, e);
+            if (selected != SC_VREG_NONE) return selected;
             uint32_t res_slot = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = res_slot, .imm = 8 });
             uint32_t c = lir_lower_expr(lc, e->ternary.cond);
@@ -3631,7 +3749,8 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                 break;
             }
             uint32_t slot = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)sz });
+            lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)sz,
+                                      .slice_descriptor = s->var.resolved_type->kind == SC_TY_SLICE });
             lir_push_var(lc, s->var.name, slot, scalar_sz);
             lir_debug_var(lc, s->var.name, s->var.resolved_type, s->span, slot, false, false, 0);
             lc->vars[lc->var_count - 1].is_f32 = lir_is_f32(s->var.resolved_type);

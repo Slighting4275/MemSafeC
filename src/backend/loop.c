@@ -5,10 +5,13 @@
 typedef struct ScLirDef {
     uint32_t count, block;
     size_t index;
+    bool unique_slice_word;
 } ScLirDef;
 
-static void sc_note_def(ScLirDef *defs, uint32_t vreg, uint32_t block, size_t index, bool mutable_def) {
+static void sc_note_def(ScLirDef *defs, uint32_t vreg, uint32_t block, size_t index,
+                        bool mutable_def, bool slice_word) {
     if (vreg == SC_VREG_NONE) return;
+    defs[vreg].unique_slice_word = defs[vreg].count == 0 && slice_word;
     defs[vreg].count += mutable_def ? 2u : 1u;
     defs[vreg].block = block;
     defs[vreg].index = index;
@@ -21,8 +24,8 @@ static ScLirDef *sc_find_defs(ScArena *arena, const ScLirFunc *fn) {
         for (size_t i = 0; i < bb->inst_count; ++i) {
             const ScLirInst *ins = &bb->insts[i];
             if (ins->is_dead) continue;
-            sc_note_def(defs, ins->dst, b, i, ins->mutable_def);
-            sc_note_def(defs, ins->dst2, b, i, false);
+            sc_note_def(defs, ins->dst, b, i, ins->mutable_def, ins->slice_descriptor && ins->op == LIR_COPY);
+            sc_note_def(defs, ins->dst2, b, i, false, false);
         }
     }
     return defs;
@@ -41,6 +44,7 @@ typedef struct ScStackAddr {
 typedef struct ScStackSlot {
     uint8_t words;
     bool escapes;
+    bool slice_descriptor;
     uint32_t first_vreg;
 } ScStackSlot;
 
@@ -175,6 +179,7 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
         if (ins != nullptr && ins->op == LIR_ALLOCA && (ins->imm == 8 || ins->imm == 16)) {
             addr[v].root = v + 1;
             slots[v].words = (uint8_t)(ins->imm / 8);
+            slots[v].slice_descriptor = ins->slice_descriptor;
         }
     }
     bool changed;
@@ -227,6 +232,7 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
                 *ins = (ScLirInst){ .op = LIR_COPY, .dst = dst, .dst2 = SC_VREG_NONE,
                                     .a = src, .b = SC_VREG_NONE,
                                     .location = ins->location,
+                                    .slice_descriptor = !load && slots[root].slice_descriptor,
                                     .mutable_def = !load && (bb->id != 0 || cfg.pred_start[1] != 0) };
             } else if (ins->dst < n && addr[ins->dst].root != 0 &&
                        !slots[addr[ins->dst].root - 1].escapes) {
@@ -256,7 +262,9 @@ static bool sc_can_speculate(const ScLirInst *i) {
 static bool sc_loop_invariant(const ScLirCfg *cfg, const ScBitSet *loop, const ScLirDef *defs,
                               const ScBitSet *moved, uint32_t v, uint32_t header) {
     if (v == SC_VREG_NONE) return true;
-    if (defs[v].count != 1) return false;
+    /* Promoted slice words can be initialized again on an outer back edge.
+     * A single definition dominating this header is invariant in this loop. */
+    if (defs[v].count != 1 && !defs[v].unique_slice_word) return false;
     if (sc_bitset_test(moved, v)) return true;
     return !sc_bitset_test(loop, defs[v].block) && sc_lir_dominates(cfg, defs[v].block, header);
 }
