@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M12d complete. Current release v12.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M12d complete. M13 approved. Current release v12.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -164,7 +164,7 @@
 
 ---
 
-## 4. Execution Roadmap (M0 to M12)
+## 4. Execution Roadmap (M0 to M13)
 
 ### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
 
@@ -606,6 +606,33 @@ The seed-0 extended Fil-C suite completed 10,020 mutations plus 20 corpus seeds 
 | `x86_64-linux-gnu` | 304/304 | 304/304 | 197 | 107/107 | 304/304 |
 | `aarch64-linux-gnu` | 304/304 | 304/304 | 197 | 107/107 | 304/304 |
 | `x86_64-windows-msvc` | 304/304 | 304/304 | 197 | 107/107 | 304/304 |
+
+### 4.11 M13 — Floating-Point (`float`/`double`) SIMD Auto-Vectorization
+
+The freeze on new `sc_*` built-ins and intrinsics remains active throughout M13a–M13d.
+
+#### M13a — FP Vector Legality & Elementwise SSE2/NEON Codegen
+
+- Extend M9/M10 vector legality and LIR lowering to single- and multi-slice `float` and `double` elementwise `+`, `-`, `*`, and `/` in unit-stride loops with proven bounds. Use M10b's static non-overlap proof or runtime guard over the full accessed byte ranges where reads and writes may alias. Overlap or wrapping range arithmetic selects the original scalar loop. Unproven bounds retain scalar checks and traps.
+- Emit portable 128-bit SSE2 on x86-64 and 128-bit NEON with byte-identical loop bodies on `aarch64-linux-gnu` and `aarch64-macos`. Verify zero inner-loop spills, reloads, or bounds-trap branches. Preserve zero-trip behavior, scalar tails, and bit-exact IEEE-754 results against scalar execution on each target.
+
+#### M13b — Feature-Gated AVX2 FP Codegen & Opt-In FP Reductions/Dot Products
+
+- Extend `--cpu-features=avx2` to emit 256-bit elementwise FP loops with eight `float` or four `double` lanes. Verify `vzeroupper` at vector exits, direct and indirect calls, and returns as required by the M10c discipline.
+- Keep `float` and `double` reductions and dot products scalar and bit-exact by default. The `--fp-reassociate` CLI flag permits reassociated SIMD reductions and dot products on SSE2, AVX2, and NEON. With the flag enabled, the changed accumulation order may change the result bits. The flag applies only to reassociation in those reductions and dot products.
+
+#### M13c — IEEE-754 Edge-Case & Cross-Backend Differential Suite
+
+- Exercise both FP types at every length from 0 through 33 with element-aligned offsets that yield SIMD-unaligned addresses. Cover overlap fallback, unproven-bounds traps, and IEEE-754 edge values (`-0.0`, `±Inf`, `NaN`, and subnormals). Compare elementwise results and default reductions and dot products bit-for-bit with scalar execution. Verify opt-in reductions and dot products against references that use the selected SIMD accumulation order.
+- Run the suite on Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64 SSE2 and AVX2, Linux AArch64 under QEMU, Win64 under Wine, and `--verify-filc`.
+- Verify native DWARF line and source-span tracking with `-g` for the vector body, scalar tail, and retained scalar traps. Compare `.text` and `.eh_frame` byte-for-byte for the same vectorized FP kernels compiled with and without `-g`.
+
+#### M13d — M13 Gate
+
+- Pass full `make test` covering M0–M13c, including 135/135 `sc_inspect` parity runs in each of the baseline and `-g` matrices, automated DWARF and GDB checks, and Mach-O SHA-256 signature verification.
+- Confirm byte-identical `.text` and `.eh_frame` against v12.0.0 (`01bb948`) on the existing native integer benchmarks.
+- Pass `SC_BENCH_AVX2=1 make bench` with median paired ratios against Plain C `-O3` of at most **1.00×** for Backend A, **1.50×** for native SSE2, and **1.00×** for native AVX2. Verify measurable native x86-64 and QEMU AArch64 speedups on FP kernels against scalar execution of the same kernels on each target.
+- Pass the extended Fil-C randomized suite with seed `0` and 10,020 randomized inputs per target on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
 
 ---
 
