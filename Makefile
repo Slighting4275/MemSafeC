@@ -296,6 +296,10 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	@echo "==> Running M16b sc_img format, pixel and debugger checks"
 	./$(TEST_DIR)/filcc_workflows img-parity "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows img-debug "./$(BIN_RELEASE)"
+	@echo "==> Running M16c planar SIMD boundary, overlap, and trap checks"
+	./$(TEST_DIR)/filcc_workflows img-simd "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows img-audit "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows planar-debug "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

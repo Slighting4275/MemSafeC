@@ -63,6 +63,7 @@ typedef struct ScLirLower {
     ScInterner *intern;
     const ScTargetInfo *target;
     const ScSemaContext *sema;
+    const ScTranslationUnit *tu;
     ScLirProgram *prog;
     ScLirFunc *fn;
     ScSpan span;
@@ -72,6 +73,9 @@ typedef struct ScLirLower {
     uint32_t cur_bb;
     uint32_t scope_depth;
     bool in_unsafe;
+    bool in_guarded_pack;
+    const ScExpr *const *guarded_indices;
+    size_t guarded_index_count;
 
     ScLirVar *vars;
     size_t var_count;
@@ -268,6 +272,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
     switch (ins.op) {
         case LIR_NOP: case LIR_TRAP: case LIR_STORE: case LIR_VSTORE: case LIR_VZEROUPPER:
         case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_INTERLEAVE: case LIR_VPCM_PACK:
+        case LIR_VBYTE_WIDEN: case LIR_VBYTE_PACK:
             ins.dst = SC_VREG_NONE;
             break;
         default:
@@ -300,6 +305,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
         case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
         case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_INTERLEAVE:
         case LIR_VPCM_PACK: case LIR_VPEAK_ACCUM:
+        case LIR_VBYTE_WIDEN: case LIR_VBYTE_PACK:
             break;
         default:
             ins.b = SC_VREG_NONE;
@@ -1082,6 +1088,14 @@ static void lir_note_volatile(ScLirFunc *fn, const ScExpr *e) {
     }
 }
 
+static bool lir_slice_index_proven(const ScLirLower *lc, const ScExpr *e) {
+    if (e->index.bounds_elided) return true;
+    for (size_t i = 0; i < lc->guarded_index_count; ++i) {
+        if (lc->guarded_indices[i] == e) return true;
+    }
+    return false;
+}
+
 static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
     ScSpan saved = lc->span;
@@ -1164,7 +1178,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             uint32_t sl_addr = lir_lower_lvalue_addr(lc, e->index.base);
             uint32_t ptr_v = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = ptr_v, .a = sl_addr, .size_bytes = 8, .is_unsigned = true });
-            if (!e->index.bounds_elided) {
+            if (!lir_slice_index_proven(lc, e)) {
                 uint32_t eight = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
                 uint32_t len_addr = lir_new_vreg(lc->fn);
@@ -3917,8 +3931,12 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     return true;
 }
 
+#include "lir_planar.inc"
+
 static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t tail_bb) {
     if (lir_lower_narrow_loop(lc, stmt, tail_bb)) return;
+    if (lir_lower_byte_loop(lc, stmt, tail_bb)) return;
+    if (lir_lower_planar_transform(lc, stmt, tail_bb)) return;
     ScVectorLoop loop = {};
     const ScVectorExpr *plan = lir_analyze_vector_loop(lc, stmt, &loop);
     if (plan == nullptr) return;
@@ -4228,13 +4246,14 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             break;
         }
         case SC_STMT_FOR: {
+            if (!lc->in_guarded_pack && lir_lower_guarded_pack(lc, s)) break;
             lc->scope_depth++;
             if (s->for_s.init != nullptr) lir_lower_stmt(lc, s->for_s.init);
             uint32_t c_bb = lir_add_bb(lc->fn);
             uint32_t b_bb = lir_add_bb(lc->fn);
             uint32_t s_bb = lir_add_bb(lc->fn);
             uint32_t x_bb = lir_add_bb(lc->fn);
-            lir_lower_vector_loop(lc, s, c_bb);
+            if (lc->guarded_index_count == 0) lir_lower_vector_loop(lc, s, c_bb);
             lir_jmp(lc, c_bb);
 
             lc->cur_bb = c_bb;
@@ -4449,6 +4468,7 @@ bool sc_lir_lower(ScArena *arena,
             .intern = intern,
             .target = target,
             .sema = sema,
+            .tu = tu,
             .prog = out_prog,
             .fn = fn,
             .span = d->span,

@@ -113,6 +113,8 @@ typedef enum ScLirOp : uint8_t {
     LIR_VPCM_PACK,   /* Clamp binary32 at a with args[0..1], truncate and pack to s16 at b. */
     LIR_VPEAK_ACCUM, /* dst == a, max with widened abs of the s16 samples at b. */
     LIR_VPEAK_MAX,   /* Horizontal maximum of the nonnegative dwords in a. */
+    LIR_VBYTE_WIDEN, /* Convert packed u8 at a to planar binary32 at b and args. */
+    LIR_VBYTE_PACK,  /* Ordered clamp to [0, 255], truncate and pack binary32 at a to u8 at b. */
 } ScLirOp;
 
 /*
@@ -264,6 +266,7 @@ typedef struct ScLirFunc {
     uint32_t block_count;
     uint32_t block_cap;
     bool has_vectors;
+    bool has_planar_vectors;
     bool inline_scalar_return; /* Fixed signature returning a scalar or void. */
     bool has_volatile_access;
 

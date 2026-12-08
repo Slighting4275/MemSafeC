@@ -225,7 +225,36 @@ static void a64_pcm_interleave(ScCodeObj *o, const ScLirFunc *fn, const ScLirIns
     a64_emit(o, 0x4c008540u); /* st2 {v0.8h, v1.8h}, [x10] */
 }
 
+static void a64_byte_widen(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint32_t src = a64_operand(o, fn, ins->a, 9);
+    uint32_t pixel = a64_operand(o, fn, ins->args[0], 11);
+    uint8_t channels = (uint8_t)ins->imm;
+    if (channels == 3) {
+        a64_three_regs(o, 0x8b000400u, 10, pixel, pixel);
+        a64_three_regs(o, 0x8b000000u, 10, src, 10);
+    } else {
+        a64_three_regs(o, channels == 4 ? 0x8b000800u : 0x8b000000u, 10, src, pixel);
+    }
+    if (channels == 1) {
+        a64_mem_offset(o, 0xfd400000u, 0, 10, 8, 0);
+    } else {
+        a64_emit(o, channels == 3 ? 0x0c404140u : 0x0c400140u); /* ld3 / ld4 .8b */
+    }
+    for (uint32_t c = 0; c < channels; ++c) {
+        uint32_t dst = a64_operand(o, fn, c == 0 ? ins->b : ins->args[c], 9);
+        a64_three_regs(o, 0x8b000800u, 10, dst, pixel);
+        a64_emit(o, 0x2f08a404u | (c << 5)); /* uxtl v4.8h, Vc.8b */
+        a64_emit(o, 0x2f10a485u); /* uxtl v5.4s, v4.4h */
+        a64_emit(o, 0x6f10a484u); /* uxtl2 v4.4s, v4.8h */
+        a64_emit(o, 0x6e21d8a5u); /* ucvtf v5.4s, v5.4s */
+        a64_emit(o, 0x6e21d884u); /* ucvtf v4.4s, v4.4s */
+        a64_mem_offset(o, 0x3d800000u, 5, 10, 16, 0);
+        a64_mem_offset(o, 0x3d800000u, 4, 10, 16, 16);
+    }
+}
+
 static void a64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    bool bytes = ins->op == LIR_VBYTE_PACK;
     uint32_t src = a64_operand(o, fn, ins->a, 10);
     uint32_t dst = a64_operand(o, fn, ins->b, 11);
     uint32_t low = a64_simd_reg(fn, ins->args[0], 0);
@@ -236,11 +265,12 @@ static void a64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins
         a64_three_regs(o, 0x6ea0e400u, 2, half, low); /* fcmgt */
         a64_three_regs(o, 0x6e601c00u, 2, half, low); /* bsl */
         a64_three_regs(o, 0x4ea0c400u, half, 2, high); /* fminnm */
-        a64_emit(o, 0x4ea1b800u | (half << 5) | half); /* fcvtzs */
+        a64_emit(o, (bytes ? 0x6ea1b800u : 0x4ea1b800u) | (half << 5) | half); /* fcvtzu / fcvtzs */
     }
-    a64_emit(o, 0x0e614800u); /* sqxtn v0.4h, v0.4s */
-    a64_emit(o, 0x4e614820u); /* sqxtn2 v0.8h, v1.4s */
-    a64_mem_offset(o, 0x3d800000u, 0, dst, 16, 0);
+    a64_emit(o, bytes ? 0x2e614800u : 0x0e614800u); /* uqxtn / sqxtn */
+    a64_emit(o, bytes ? 0x6e614820u : 0x4e614820u); /* uqxtn2 / sqxtn2 */
+    if (bytes) a64_emit(o, 0x2e214800u); /* uqxtn v0.8b, v0.8h */
+    a64_mem_offset(o, bytes ? 0xfd000000u : 0x3d800000u, 0, dst, bytes ? 8 : 16, 0);
 }
 
 static void a64_pcm_peak(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
@@ -1016,7 +1046,10 @@ bool sc_encode_aarch64(ScInterner *intern,
                     case LIR_VPCM_INTERLEAVE:
                         a64_pcm_interleave(out_obj, fn, ins);
                         break;
-                    case LIR_VPCM_PACK:
+                    case LIR_VBYTE_WIDEN:
+                        a64_byte_widen(out_obj, fn, ins);
+                        break;
+                    case LIR_VPCM_PACK: case LIR_VBYTE_PACK:
                         a64_pcm_pack(out_obj, fn, ins);
                         break;
                     case LIR_VPEAK_ACCUM:

@@ -1166,7 +1166,93 @@ static void x64_pcm_interleave(ScCodeObj *o, const ScLirFunc *fn, const ScLirIns
     }
 }
 
+static void x64_byte_widen(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
+    uint8_t src = x64_operand(o, fn, ins->a, X64_RAX);
+    uint8_t pixel = x64_operand(o, fn, ins->args[0], X64_RDX);
+    uint8_t channels = (uint8_t)ins->imm;
+    uint8_t indexed = pixel;
+    uint8_t scale = channels == 4 ? 2 : 0;
+    uint8_t packed = X64_VEX_66 | X64_VEX_256;
+    if (channels == 3) {
+        x64_mem(o, true, false, 0x8d, X64_RCX, pixel, pixel, 1, 0); /* 3 * pixel */
+        indexed = X64_RCX;
+    }
+    if (channels == 1) {
+        if (avx2) {
+            x64_vex_mem(o, X64_VEX_0F38, packed, 0x31, 1, src, pixel, 0, 0); /* vpmovzxbd */
+        } else {
+            sc_codeobj_emit_u8(o, 0x66);
+            x64_mem(o, false, true, 0x6e, 1, src, pixel, 0, 0); /* movd */
+            x64_sse2_rr(o, 0xef, 0, 0); /* pxor */
+            x64_sse2_rr(o, 0x60, 1, 0); /* punpcklbw */
+            x64_sse2_rr(o, 0x61, 1, 0); /* punpcklwd */
+        }
+    } else if (avx2 && channels == 3) {
+        /* Two overlapping exact-width loads cover the 24 bytes. Align
+         * each group of four pixels at the start of its 128-bit lane. */
+        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3, 0x6f, 0, src, indexed, 0, 0);
+        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3, 0x6f, 1, src, indexed, 0, 8);
+        x64_vex_rr(o, X64_VEX_0F, X64_VEX_66, 0x73, 3, 1, 1); /* vpsrldq */
+        sc_codeobj_emit_u8(o, 4);
+        x64_vex_rr(o, X64_VEX_0F3A, packed, 0x38, 0, 0, 1); /* vinserti128 */
+        sc_codeobj_emit_u8(o, 1);
+    } else if (channels == 3) {
+        /* Read four overlapping dwords within the 12-byte group, moving the
+         * last pixel up from the end of the final dword. */
+        sc_codeobj_emit_u8(o, 0x66);
+        x64_mem(o, false, true, 0x6e, 0, src, indexed, 0, 6);
+        sc_codeobj_emit_u8(o, 0x66);
+        x64_mem(o, false, true, 0x6e, 1, src, indexed, 0, 8);
+        x64_sse2_shift(o, 0x72, 2, 1, 8);
+        x64_sse2_rr(o, 0x62, 0, 1);
+        x64_sse2_shift(o, 0x73, 7, 0, 8);
+        sc_codeobj_emit_u8(o, 0x66);
+        x64_mem(o, false, true, 0x6e, 1, src, indexed, 0, 3);
+        x64_sse2_shift(o, 0x73, 7, 1, 4);
+        x64_sse2_rr(o, 0xeb, 0, 1);
+        sc_codeobj_emit_u8(o, 0x66);
+        x64_mem(o, false, true, 0x6e, 1, src, indexed, 0, 0);
+        x64_sse2_rr(o, 0xeb, 0, 1);
+    } else if (avx2) {
+        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3 | X64_VEX_256, 0x6f, 0, src, indexed, scale, 0);
+    } else {
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x6f, 0, src, indexed, scale, 0);
+    }
+    for (uint8_t c = 0; c < channels; ++c) {
+        uint8_t dst = x64_operand(o, fn, c == 0 ? ins->b : ins->args[c], X64_RAX);
+        if (channels > 1) {
+            uint8_t mask = x64_simd_reg(fn, ins->args[channels], 0);
+            if (avx2 && channels == 3) {
+                if (c != 0) {
+                    x64_vex_rr(o, X64_VEX_0F, packed, 0x73, 3, 0, 0); /* vpsrldq */
+                    sc_codeobj_emit_u8(o, 1);
+                }
+                x64_vex_rr(o, X64_VEX_0F38, packed, 0x00, 1, 0, mask); /* vpshufb */
+            } else if (avx2) {
+                if (c != 0) {
+                    x64_vex_rr(o, X64_VEX_0F, packed, 0x72, 2, 0, 0); /* vpsrld */
+                    sc_codeobj_emit_u8(o, 8);
+                }
+                x64_vex_rr(o, X64_VEX_0F, packed, 0xdb, 1, 0, mask); /* vpand */
+            } else {
+                if (c != 0) x64_sse2_shift(o, 0x72, 2, 0, 8);
+                x64_sse2_copy(o, 1, 0);
+                x64_sse2_rr(o, 0xdb, 1, mask);
+            }
+        }
+        if (avx2) {
+            x64_vex_rr(o, X64_VEX_0F, X64_VEX_256, 0x5b, 1, 0, 1);
+            x64_vex_mem(o, X64_VEX_0F, X64_VEX_256, 0x11, 1, dst, pixel, 2, 0);
+        } else {
+            x64_simd_rr(o, 0, 0x5b, 1, 1);
+            x64_mem(o, false, true, 0x11, 1, dst, pixel, 2, 0);
+        }
+    }
+}
+
 static void x64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
+    bool bytes = ins->op == LIR_VBYTE_PACK;
     uint8_t src = x64_operand(o, fn, ins->a, X64_RAX);
     uint8_t dst = x64_operand(o, fn, ins->b, X64_RCX);
     uint8_t low = x64_simd_reg(fn, ins->args[0], 0);
@@ -1189,11 +1275,17 @@ static void x64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins
         x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | X64_VEX_256, 0x6b, 0, 0, 1); /* vpackssdw */
         x64_vex_rr(o, X64_VEX_0F3A, X64_VEX_66 | X64_VEX_256 | X64_VEX_W, 0x00, 0, 0, 0);
         sc_codeobj_emit_u8(o, 0xd8); /* vpermq restores the order across the two 128-bit halves. */
-        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3 | X64_VEX_256, 0x7f, 0, dst, UINT8_MAX, 0, 0);
+        if (bytes) {
+            x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | X64_VEX_256, 0x67, 0, 0, 0); /* vpackuswb */
+            x64_vex_rr(o, X64_VEX_0F3A, X64_VEX_66 | X64_VEX_256 | X64_VEX_W, 0x00, 0, 0, 0);
+            sc_codeobj_emit_u8(o, 0xd8); /* Join the two distinct qwords in the low lane. */
+        }
+        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3 | (bytes ? 0 : X64_VEX_256), 0x7f, 0, dst, UINT8_MAX, 0, 0);
     } else {
         x64_sse2_rr(o, 0x6b, 0, 1); /* packssdw */
-        sc_codeobj_emit_u8(o, 0xf3);
-        x64_mem(o, false, true, 0x7f, 0, dst, UINT8_MAX, 0, 0);
+        if (bytes) x64_sse2_rr(o, 0x67, 0, 0); /* packuswb */
+        sc_codeobj_emit_u8(o, bytes ? 0x66 : 0xf3);
+        x64_mem(o, false, true, bytes ? 0xd6 : 0x7f, 0, dst, UINT8_MAX, 0, 0);
     }
 }
 
@@ -2194,7 +2286,10 @@ bool sc_encode_x86_64(ScInterner *intern,
                     case LIR_VPCM_INTERLEAVE:
                         x64_pcm_interleave(out_obj, fn, ins, uses_ymm);
                         break;
-                    case LIR_VPCM_PACK:
+                    case LIR_VBYTE_WIDEN:
+                        x64_byte_widen(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VPCM_PACK: case LIR_VBYTE_PACK:
                         x64_pcm_pack(out_obj, fn, ins, uses_ymm);
                         break;
                     case LIR_VPEAK_ACCUM:

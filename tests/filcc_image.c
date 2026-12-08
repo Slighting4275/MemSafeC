@@ -308,25 +308,33 @@ static double middle(double values[IMG_PAIRS]) {
     return values[IMG_PAIRS / 2];
 }
 
-static void img_bench(void) {
+static void img_bench(const char *baseline) {
     REQUIRE(native_avx2());
     Path work, input, plain, native, path;
-    work_dir(work, "build/m16b", "bench");
+    work_dir(work, baseline == nullptr ? "build/m16b" : "build/m16c", "bench");
     printf("sc_img benchmark directory: %s\n", work);
     compile_reference(work, false);
     compile_reference(work, true);
     for (size_t i = 0; i < sizeof img_targets / sizeof img_targets[0]; ++i) {
-        path_format(native, "%s/%s", work, img_targets[i].name);
-        build_test(img_targets[i].backend, native, img_sources, nullptr);
+        const ImgTarget *target = &img_targets[i];
+        path_format(native, "%s/%s", work, target->name);
+        build_test(target->backend, native, img_sources, nullptr);
+        if (baseline != nullptr) {
+            path_format(path, "%s/baseline-%s", work, target->name);
+            const char *candidate = compiler;
+            compiler = baseline;
+            build_test(target->backend, path, img_sources, nullptr);
+            compiler = candidate;
+        }
     }
     path_format(path, "%s/pairs.tsv", work);
     FILE *log = fopen(path, "w");
     REQUIRE(log != nullptr);
-    fputs("target\tworkload\tpair\tfirst\tplain_ns\tnative_ns\tsha256\n", log);
+    fputs("target\tworkload\treference\tpair\tfirst\treference_ns\tnative_ns\tsha256\n", log);
     Capture capture;
     path_format(capture.output, "%s/captured.image", work);
     path_format(capture.report, "%s/captured.stderr", work);
-    puts("target\tworkload\tplain_ms\tnative_ms\tmedian_native_over_plain");
+    puts("target\tworkload\treference\treference_ms\tnative_ms\tmedian_native_over_reference");
     for (size_t w = 0; w < sizeof bench_rasters / sizeof bench_rasters[0]; ++w) {
         Raster raster = bench_rasters[w];
         path_format(input, "%s/%s.img", work, raster.name);
@@ -342,30 +350,34 @@ static void img_bench(void) {
             const ImgTarget *target = &img_targets[t];
             bool arm = target->backend == BACKEND_NEON;
             path_format(native, "%s/%s", work, target->name);
-            path_format(plain, "%s/%s", work, target->plain);
-            const char *const bins[] = { plain, native };
-            for (size_t b = 0; b < 2; ++b) {
-                (void)timed_image(&capture, bins[b], input, raster.mode, arm);
-                free(verify_image(&capture, &golden, false).data);
-            }
-            double plain_ms[IMG_PAIRS], native_ms[IMG_PAIRS], ratios[IMG_PAIRS];
-            for (size_t p = 0; p < IMG_PAIRS; ++p) {
-                uint64_t elapsed[2];
-                for (size_t j = 0; j < 2; ++j) {
-                    size_t b = (p + j) % 2;
-                    elapsed[b] = timed_image(&capture, bins[b], input, raster.mode, arm);
+            for (unsigned ref = 0; ref < (baseline == nullptr ? 1u : 2u); ++ref) {
+                const char *label = ref == 0 ? "plain" : "baseline";
+                if (ref == 0) path_format(plain, "%s/%s", work, target->plain);
+                else path_format(plain, "%s/baseline-%s", work, target->name);
+                const char *const bins[] = { plain, native };
+                for (size_t b = 0; b < 2; ++b) {
+                    (void)timed_image(&capture, bins[b], input, raster.mode, arm);
                     free(verify_image(&capture, &golden, false).data);
                 }
-                plain_ms[p] = (double)elapsed[0] / 1e6;
-                native_ms[p] = (double)elapsed[1] / 1e6;
-                ratios[p] = (double)elapsed[1] / (double)elapsed[0];
-                fprintf(log, "%s\t%s\t%zu\t%s\t%" PRIu64 "\t%" PRIu64 "\t%s\n",
-                        target->name, raster.name, p + 1, p % 2 == 0 ? "plain" : "native",
-                        elapsed[0], elapsed[1], golden.hash);
-                REQUIRE(fflush(log) == 0);
+                double plain_ms[IMG_PAIRS], native_ms[IMG_PAIRS], ratios[IMG_PAIRS];
+                for (size_t p = 0; p < IMG_PAIRS; ++p) {
+                    uint64_t elapsed[2];
+                    for (size_t j = 0; j < 2; ++j) {
+                        size_t b = (p + j) % 2;
+                        elapsed[b] = timed_image(&capture, bins[b], input, raster.mode, arm);
+                        free(verify_image(&capture, &golden, false).data);
+                    }
+                    plain_ms[p] = (double)elapsed[0] / 1e6;
+                    native_ms[p] = (double)elapsed[1] / 1e6;
+                    ratios[p] = (double)elapsed[1] / (double)elapsed[0];
+                    fprintf(log, "%s\t%s\t%s\t%zu\t%s\t%" PRIu64 "\t%" PRIu64 "\t%s\n",
+                            target->name, raster.name, label, p + 1, p % 2 == 0 ? label : "native",
+                            elapsed[0], elapsed[1], golden.hash);
+                    REQUIRE(fflush(log) == 0);
+                }
+                printf("%s\t%s\t%s\t%.3f\t%.3f\t%.4f\n", target->name, raster.name, label,
+                       middle(plain_ms), middle(native_ms), middle(ratios));
             }
-            printf("%s\t%s\t%.3f\t%.3f\t%.4f\n", target->name, raster.name,
-                   middle(plain_ms), middle(native_ms), middle(ratios));
         }
         free(golden.report.data);
     }
@@ -423,10 +435,36 @@ static void img_profile(const char *work, const char *profile, bool arm) {
     }
 }
 
+static void img_simd(void) {
+    Path work, binary;
+    work_dir(work, "build/m16c", "parity");
+    for (TestBackend b = 0; b < BACKEND_COUNT; ++b) {
+        REQUIRE(backend_available(b));
+        path_format(binary, "%s/%s", work, backend_names[b]);
+        build_test(b, binary, (const char *const[]){ "tests/m16c/planar.sc", nullptr }, nullptr);
+        require_result("planar boundary and overlap matrix", run_test(b, binary, nullptr),
+                       0, "planar matrix passed\n", nullptr);
+        static const char *const cases[] = { "c", "u", "p" };
+        for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+            require_result("planar short slice", run_test(b, binary, (const char *const[]){ cases[i], nullptr }),
+                           trap_status(b), "before\n", trap_message(b));
+        }
+        printf("PASS [M16c] %s: 272 width/offset cases, 317 alias cases, three checked-access traps\n",
+               backend_names[b]);
+    }
+}
+
 void img_workflow(const char *mode, int argc, char **argv) {
     make_dir("build/m16b");
     if (strcmp(mode, "img-parity") == 0 && argc == 0) img_parity();
-    else if (strcmp(mode, "img-bench") == 0 && argc == 0) img_bench();
+    else if (strcmp(mode, "img-simd") == 0 && argc == 0) {
+        make_dir("build/m16c");
+        img_simd();
+    }
+    else if (strcmp(mode, "img-bench") == 0 && argc <= 1) {
+        if (argc == 1) make_dir("build/m16c");
+        img_bench(argc == 0 ? nullptr : argv[0]);
+    }
     else if (strcmp(mode, "img-profile") == 0 && argc == 2) img_profile(argv[0], argv[1], false);
     else if (strcmp(mode, "img-profile-neon") == 0 && argc == 2) img_profile(argv[0], argv[1], true);
     else REQUIRE(false);

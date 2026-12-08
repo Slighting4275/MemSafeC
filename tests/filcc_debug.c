@@ -906,7 +906,7 @@ static void wav_debug(const char *generator) {
     printf("M14b sc_wav debug logs: %s\n", work);
 }
 
-static uint64_t interleave_vector_load(const char *binary, const char *function, bool arm, bool avx) {
+static uint64_t vector_load(const char *binary, const char *function, const char *mnemonic, bool arm) {
     Path name;
     path_format(name, "--name=%s", function);
     Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", name, binary, nullptr });
@@ -925,9 +925,9 @@ static uint64_t interleave_vector_load(const char *binary, const char *function,
         uint64_t pc;
         char op[24], operands[128];
         if (sscanf(p, " %" SCNx64 ": %23s %127[^\n]", &pc, op, operands) != 3) continue;
-        if (arm ? strcmp(op, "ldr") == 0 && operands[0] == 'q' :
-                  strcmp(op, avx ? "vmovdqu" : "movdqu") == 0 &&
-                  operands[0] != '%' && strchr(operands, '(') != nullptr) {
+        if (strcmp(op, mnemonic) == 0 &&
+            (arm ? operands[0] == 'q' || operands[0] == '{' :
+                   operands[0] != '%' && strchr(operands, '(') != nullptr)) {
             result = pc;
             break;
         }
@@ -935,6 +935,10 @@ static uint64_t interleave_vector_load(const char *binary, const char *function,
     free(dis.data);
     REQUIRE(result != 0);
     return result;
+}
+
+static uint64_t interleave_vector_load(const char *binary, const char *function, bool arm, bool avx) {
+    return vector_load(binary, function, arm ? "ldr" : avx ? "vmovdqu" : "movdqu", arm);
 }
 
 static void stereo_debug(void) {
@@ -1038,6 +1042,57 @@ static void img_debug(void) {
     printf("M16b GDB logs: %s\n", work);
 }
 
+static void planar_debug(void) {
+    Path work;
+    make_dir("build/m16c");
+    work_dir(work, "build/m16c", "gdb");
+    const char *const sources[] = { "tests/m16c/planar.sc", nullptr };
+    for (size_t i = 0; i < 3; ++i) {
+        bool arm = i == 2, avx = i == 1;
+        Path image, plain, log;
+        path_format(image, "%s/%s", work, isa_names[i]);
+        path_format(plain, "%s/%s-plain", work, isa_names[i]);
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], image, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, image);
+        Blob executable = read_file(image);
+        Blob dwarf = verify_dwarf(image, executable);
+        Frames frames = read_frames(image, executable, arm);
+        verify_subprogram_ranges(dwarf, &frames, section(executable, ".text"));
+        free(frames.dump.data);
+        free(dwarf.data);
+        free(executable.data);
+
+        Debugger d = debugger(arm, avx);
+        const char *const names[] = { "clamp_bytes", "wide4" };
+        const char *const mnemonics[] = { arm ? "ldr" : avx ? "vmovups" : "movups",
+                                         arm ? "ld4" : avx ? "vmovdqu" : "movdqu" };
+        for (size_t kernel = 0; kernel < sizeof names / sizeof *names; ++kernel) {
+            uint64_t address = vector_load(image, names[kernel], mnemonics[kernel], arm);
+            Path lookup, breakpoint;
+            path_format(lookup, "--lookup=0x%" PRIx64, address);
+            Blob span = command_output((const char *const[]){ "llvm-dwarfdump", lookup, image, nullptr });
+            REQUIRE(has(span, "Line info: file 'tests/m16c/kernels.sc', line "));
+            free(span.data);
+            path_format(breakpoint, "break *0x%" PRIx64, address);
+            for (size_t overlap = 0; overlap < 2; ++overlap) {
+                const char *mode = overlap ? "o" : "d";
+                const char *const after[] = { "-ex", "disable 1", "-ex", "continue", nullptr };
+                Result r = debug_result(&d, image, (const char *const[]){ mode, nullptr }, overlap ? "run o" : "run d",
+                                        (const char *const[]){ "-ex", breakpoint, nullptr }, overlap ? nullptr : after);
+                path_format(log, "%s/%s-%s-%s.log", work, isa_names[i], names[kernel], mode);
+                put_blob(log, r.out);
+                check_gdb_status("M16c vector load", r);
+                REQUIRE(has(r.out, "\nBreakpoint 1,") == !overlap && has(r.out, "exited normally"));
+                free_result(r);
+            }
+        }
+        printf("PASS [M16c] %s DWARF 4 and code/unwind identity. Both vector loads hit for disjoint inputs and bypassed for overlap (%s)\n",
+               isa_names[i], d.remote ? d.emulator : "native x86-64");
+    }
+    printf("M16c GDB logs: %s\n", work);
+}
+
 void debug_workflow(const char *mode, const char *extra) {
     make_dir("build/tests");
     if (strcmp(mode, "m11a") == 0 && extra != nullptr) m11a(extra);
@@ -1046,5 +1101,6 @@ void debug_workflow(const char *mode, const char *extra) {
     else if (strcmp(mode, "wav-debug") == 0 && extra != nullptr) wav_debug(extra);
     else if (strcmp(mode, "stereo-debug") == 0) stereo_debug();
     else if (strcmp(mode, "img-debug") == 0) img_debug();
+    else if (strcmp(mode, "planar-debug") == 0) planar_debug();
     else REQUIRE(false);
 }

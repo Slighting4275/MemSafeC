@@ -270,3 +270,144 @@ void wav_audit(void) {
     free(darwin.data);
     printf("PASS [M14c] 12 vector bodies and 3/3 identical ELF/Mach-O NEON bodies (%s)\n", work);
 }
+
+static void named_range(const char *image, const char *function, uint64_t *lo, uint64_t *hi) {
+    Path option;
+    path_format(option, "--name=%s", function);
+    Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", option, image, nullptr });
+    const char *low = strstr(dwarf.data, "DW_AT_low_pc"), *high = strstr(dwarf.data, "DW_AT_high_pc");
+    REQUIRE(low != nullptr && high != nullptr && sscanf(low, "DW_AT_low_pc (%" SCNx64, lo) == 1 &&
+            sscanf(high, "DW_AT_high_pc (%" SCNx64, hi) == 1 && *lo < *hi);
+    free(dwarf.data);
+}
+
+static bool planar_op(const Instruction *i, bool arm) {
+    if (arm) {
+        return prefix(i->op, "ld3") || prefix(i->op, "ld4") || prefix(i->op, "ucvtf.") ||
+               prefix(i->op, "fcvtzu.") || prefix(i->op, "fmul.4s") || prefix(i->op, "fadd.4s") ||
+               ((op_is(i, "ucvtf") || op_is(i, "fcvtzu") || op_is(i, "fmul") || op_is(i, "fadd")) &&
+                prefix(i->args, "v"));
+    }
+    return op_is(i, "cvtdq2ps") || op_is(i, "vcvtdq2ps") || op_is(i, "packuswb") ||
+           op_is(i, "vpackuswb") || op_is(i, "mulps") || op_is(i, "vmulps") ||
+           op_is(i, "addps") || op_is(i, "vaddps");
+}
+
+static void planar_loops(Assembly a, bool arm, unsigned wanted, FILE *bodies) {
+    unsigned count = 0;
+    for (size_t last = 0; last < a.count; ++last) {
+        if (!op_is(&a.ins[last], arm ? "b.lo" : "jb")) continue;
+        size_t first = destination(a, &a.ins[last]);
+        if (first >= last) continue;
+        bool planar = false;
+        for (size_t i = first; i < last; ++i) planar |= planar_op(&a.ins[i], arm);
+        if (!planar) continue;
+        size_t loads = 0, stores = 0;
+        for (size_t i = first; i <= last; ++i) {
+            const Instruction *ins = &a.ins[i];
+            REQUIRE(strstr(ins->args, "(%rbp") == nullptr && strstr(ins->args, "(%rsp") == nullptr &&
+                    strstr(ins->args, "[sp") == nullptr && strstr(ins->args, "[x29") == nullptr);
+            REQUIRE((i == last || !branch(ins)) && !op_is(ins, "brk") && !op_is(ins, "ud2") && !op_is(ins, "int3"));
+            if (strpbrk(ins->args, "[(") != nullptr && !prefix(ins->op, "lea")) {
+                if (arm) {
+                    bool load = prefix(ins->op, "ld"), store = prefix(ins->op, "st");
+                    REQUIRE(load || store);
+                    REQUIRE(ins->args[0] == 'q' || ins->args[0] == 'd' || ins->args[0] == '{');
+                    loads += load;
+                    stores += store;
+                } else {
+                    REQUIRE(strstr(ins->args, "%xmm") != nullptr || strstr(ins->args, "%ymm") != nullptr);
+                    loads += ins->args[0] != '%';
+                    stores += ins->args[0] == '%';
+                }
+            }
+            fputs(ins->bytes, bodies);
+        }
+        REQUIRE(loads != 0 && stores != 0);
+        fputc('\n', bodies);
+        printf("  body %u at 0x%" PRIx64 ": %zu instructions, %zu vector loads, %zu vector stores\n",
+               ++count, a.ins[first].pc, last - first + 1, loads, stores);
+    }
+    REQUIRE(count == wanted);
+}
+
+static void planar_negative(Assembly a, const char *image, bool arm) {
+    const char *const negatives[] = { "other_clamp", "signed_widen", "padded4" };
+    for (size_t i = 0; i < sizeof negatives / sizeof *negatives; ++i) {
+        uint64_t lo, hi;
+        named_range(image, negatives[i], &lo, &hi);
+        for (size_t j = locate(a, lo); j < locate(a, hi); ++j) {
+            const Instruction *ins = &a.ins[j];
+            REQUIRE(!planar_op(ins, arm) && strstr(ins->args, "%ymm") == nullptr);
+        }
+        printf("  %s stays scalar\n", negatives[i]);
+    }
+}
+
+static void planar_avx(Assembly a, const char *image, bool tool) {
+    const char *const production[] = { "img_unpack", "img_transform", "serialize_bgra", nullptr };
+    const char *const fixtures[] = { "clamp_bytes", "unsigned_widen", "wide4", "transform", nullptr };
+    const char *const *names = tool ? production : fixtures;
+    uint64_t low[4], high[4];
+    size_t count = 0;
+    for (; names[count] != nullptr; ++count) {
+        named_range(image, names[count], &low[count], &high[count]);
+        audit_function(a, names[count], low[count], high[count]);
+    }
+    for (size_t i = 0; i < a.count; ++i) {
+        if (strstr(a.ins[i].args, "%ymm") == nullptr) continue;
+        size_t matches = 0;
+        for (size_t j = 0; j < count; ++j) matches += low[j] <= a.ins[i].pc && a.ins[i].pc < high[j];
+        REQUIRE(matches == 1);
+    }
+}
+
+void img_audit(void) {
+    Path work;
+    make_dir("build/m16c");
+    work_dir(work, "build/m16c", "audit");
+    const char *const isa[] = { "sse2", "avx2", "neon-linux", "neon-macos" };
+    for (unsigned tool = 0; tool < 2; ++tool) {
+        for (size_t t = 0; t < sizeof isa / sizeof *isa; ++t) {
+            bool arm = t >= 2, darwin = t == 3;
+            Path image, path;
+            path_format(image, "%s/%s-%s", work, tool ? "img" : "planar", isa[t]);
+            Args args = {};
+            append_args(&args, (const char *const[]){ compiler, "build", "--backend=native",
+                darwin ? "--target=aarch64-macos" : arm ? "--target=aarch64-linux-gnu" : "--target=x86_64-linux-gnu",
+                "-o", image, nullptr });
+            if (!darwin) add_arg(&args, "-g");
+            if (t == 1) add_arg(&args, "--cpu-features=avx2");
+            if (tool != 0) {
+                if (darwin) add_arg(&args, "tests/m16c/macho-entry.sc");
+                else append_args(&args, (const char *const[]){ "tools/sc_img/main.sc", "tools/sc_img/codec.sc", nullptr });
+                add_arg(&args, "tools/sc_img/pixels.sc");
+            } else if (darwin) {
+                append_args(&args, (const char *const[]){ "tests/m16c/macho-entry.sc", "tests/m16c/kernels.sc", nullptr });
+            } else add_arg(&args, "tests/m16c/planar.sc");
+            command_ok(args.items);
+            Blob dump = command_output((const char *const[]){ "llvm-objdump", "-d", "--print-imm-hex", image, nullptr });
+            path_format(path, "%s.dis", image);
+            put_blob(path, dump);
+            Assembly a = instructions(dump);
+            free(dump.data);
+            printf("%s\n", image);
+            path_format(path, "%s.bodies", image);
+            FILE *body = fopen(path, "wb");
+            REQUIRE(body != nullptr);
+            planar_loops(a, arm, tool ? 7 : 5, body);
+            REQUIRE(fclose(body) == 0);
+            if (!tool && !darwin) planar_negative(a, image, arm);
+            if (t == 1) planar_avx(a, image, tool != 0);
+            free(a.ins);
+        }
+        Path elf, macho;
+        path_format(elf, "%s/%s-neon-linux.bodies", work, tool ? "img" : "planar");
+        path_format(macho, "%s/%s-neon-macos.bodies", work, tool ? "img" : "planar");
+        Blob linux = read_file(elf), darwin = read_file(macho);
+        REQUIRE(blob_equal(linux, darwin));
+        free(linux.data);
+        free(darwin.data);
+    }
+    printf("PASS [M16c] 48 vector bodies, 12 identical ELF/Mach-O NEON loops, scalar controls and AVX2 cold paths (%s)\n", work);
+}

@@ -310,7 +310,11 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
         for (size_t j = block->inst_count; j > 0; --j) {
             const ScLirInst *ins = &block->insts[j - 1];
             if (ins->is_dead) continue;
-            if (x64) x64_leaf &= ra_leaf_scratch_ok(ins->op);
+            if (x64) {
+                bool address = fn->has_planar_vectors &&
+                    (ins->op == LIR_STR_ADDR || ins->op == LIR_DATA_ADDR || ins->op == LIR_FUNC_ADDR);
+                x64_leaf &= address || ra_leaf_scratch_ok(ins->op);
+            }
             uint32_t copy = ins->op == LIR_COPY ? ins->a : SC_VREG_NONE;
             if (copy != SC_VREG_NONE) {
                 nodes[ins->dst].prefer = copy;
