@@ -195,7 +195,7 @@ static uint64_t *ra_loop_weights(ScArena *arena, const ScLirCfg *cfg) {
  * Keeping the whitelist local to the allocator prevents a future ABI call
  * or intrinsic from silently clobbering persistent values in r8-r11. */
 static bool ra_leaf_scratch_ok(ScLirOp op) {
-    return op <= LIR_STORE || op >= LIR_TRAP;
+    return op <= LIR_STORE || op >= LIR_F64_TO_F32;
 }
 
 /* x12-x15 are disjoint from the encoder's scratch and ABI argument registers. */

@@ -209,6 +209,10 @@ static void a64_neon_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *
         case LIR_OR:  op = 0x4ea01c00u; break;
         case LIR_XOR: op = 0x6e201c00u; break;
         case LIR_MUL: op = 0x4ea09c00u; break;
+        case LIR_FADD: op = wide ? 0x4e60d400u : 0x4e20d400u; break;
+        case LIR_FSUB: op = wide ? 0x4ee0d400u : 0x4ea0d400u; break;
+        case LIR_FMUL: op = wide ? 0x6e60dc00u : 0x6e20dc00u; break;
+        case LIR_FDIV: op = wide ? 0x6e60fc00u : 0x6e20fc00u; break;
         default: abort();
     }
     for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
@@ -628,13 +632,13 @@ bool sc_encode_aarch64(ScInterner *intern,
                     case LIR_FADD: case LIR_FSUB: case LIR_FMUL: case LIR_FDIV: {
                         a64_load_vreg(out_obj, fn, 9, ins->a);
                         a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x9E670141U); /* fmov d1, x10 */
-                        if (ins->op == LIR_FADD)      a64_emit(out_obj, 0x1E612800U); /* fadd d0, d0, d1 */
-                        else if (ins->op == LIR_FSUB) a64_emit(out_obj, 0x1E613800U); /* fsub d0, d0, d1 */
-                        else if (ins->op == LIR_FMUL) a64_emit(out_obj, 0x1E610800U); /* fmul d0, d0, d1 */
-                        else                          a64_emit(out_obj, 0x1E611800U); /* fdiv d0, d0, d1 */
-                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+                        bool single = ins->size_bytes == 4;
+                        a64_emit(out_obj, single ? 0x1e270120u : 0x9e670120u); /* fmov s0, w9 / d0, x9 */
+                        a64_emit(out_obj, single ? 0x1e270141u : 0x9e670141u); /* fmov s1, w10 / d1, x10 */
+                        uint32_t op = ins->op == LIR_FADD ? 0x1e212800u : ins->op == LIR_FSUB ? 0x1e213800u :
+                                      ins->op == LIR_FMUL ? 0x1e210800u : 0x1e211800u;
+                        a64_emit(out_obj, single ? op : op | 0x00400000u);
+                        a64_emit(out_obj, single ? 0x1e260009u : 0x9e660009u); /* fmov w9, s0 / x9, d0 */
                         a64_store_vreg(out_obj, fn, ins->dst, 9);
                         break;
                     }

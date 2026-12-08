@@ -457,7 +457,7 @@ typedef enum LirCKind { LIR_C_OTHER = 0, LIR_C_INT, LIR_C_BOOL, LIR_C_FLOAT } Li
 
 typedef struct LirCTy {
     LirCKind kind;
-    uint32_t bits; /* LIR_C_INT: width before promotion */
+    uint32_t bits; /* Width of the C type before promotion. */
     bool is_u;
 } LirCTy;
 
@@ -465,7 +465,7 @@ static bool lir_cty_arith_int(LirCTy c) { return c.kind == LIR_C_INT || c.kind =
 
 static LirCTy lir_cty_of_type(const ScTargetInfo *t, const ScType *ty) {
     if (ty == nullptr) return (LirCTy){ LIR_C_OTHER, 64, false };
-    if (lir_is_float(ty)) return (LirCTy){ LIR_C_FLOAT, 64, false };
+    if (lir_is_float(ty)) return (LirCTy){ LIR_C_FLOAT, lir_is_f32(ty) ? 32 : 64, false };
     if (ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL) return (LirCTy){ LIR_C_BOOL, 8, true };
     if (lir_is_int_like(ty)) {
         return (LirCTy){ LIR_C_INT, (uint32_t)lir_scalar_size(t, (ScType *)ty) * 8u, lir_is_unsigned(t, ty) };
@@ -499,6 +499,20 @@ static LirCTy lir_cty(ScLirLower *lc, const ScExpr *e) {
     return result;
 }
 
+static ScLirOp lir_fp_binary_op(ScTokKind op) {
+    switch (op) {
+        case SC_TOK_PLUS:  return LIR_FADD;
+        case SC_TOK_MINUS: return LIR_FSUB;
+        case SC_TOK_STAR:  return LIR_FMUL;
+        case SC_TOK_SLASH: return LIR_FDIV;
+        default:           return LIR_NOP;
+    }
+}
+
+static bool lir_both_f32(LirCTy a, LirCTy b) {
+    return a.kind == LIR_C_FLOAT && a.bits == 32 && b.kind == LIR_C_FLOAT && b.bits == 32;
+}
+
 static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e) {
     const ScTargetInfo *t = lc->target;
     if (e->kind == SC_EXPR_BINARY) {
@@ -510,6 +524,7 @@ static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e) {
             case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_STAR: case SC_TOK_SLASH:
             case SC_TOK_PERCENT: case SC_TOK_AMP: case SC_TOK_PIPE: case SC_TOK_CARET: {
                 LirCTy a = lir_cty(lc, e->binary.lhs), b = lir_cty(lc, e->binary.rhs);
+                if (lir_both_f32(a, b) && lir_fp_binary_op(op) != LIR_NOP) return a;
                 if (a.kind == LIR_C_FLOAT || b.kind == LIR_C_FLOAT) return (LirCTy){ LIR_C_FLOAT, 64, false };
                 if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) return lir_cty_common(a, b);
                 break;
@@ -1191,6 +1206,39 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
 }
 
 static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e);
+static uint32_t lir_f64_to_f32(ScLirLower *lc, uint32_t v);
+static uint32_t lir_f32_to_f64(ScLirLower *lc, uint32_t v);
+
+static ScLirOp lir_f32_binary_op(ScLirLower *lc, const ScExpr *e) {
+    if (e->kind != SC_EXPR_BINARY) return LIR_NOP;
+    ScLirOp op = lir_fp_binary_op(e->binary.op);
+    return op != LIR_NOP && lir_both_f32(lir_cty(lc, e->binary.lhs), lir_cty(lc, e->binary.rhs))
+           ? op : LIR_NOP;
+}
+
+/* Keep homogeneous arithmetic in binary32 between the load and store.
+ * Widening a signaling NaN at the load would quiet it before arithmetic. */
+static uint32_t lir_lower_f32_operand(ScLirLower *lc, const ScExpr *e) {
+    if (e->kind == SC_EXPR_INDEX) {
+        uint32_t addr = lir_lower_lvalue_addr(lc, e);
+        uint32_t bits = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = bits, .a = addr, .size_bytes = 4,
+                                  .is_unsigned = true, .location.span = e->span });
+        return bits;
+    }
+    ScLirOp op = lir_f32_binary_op(lc, e);
+    if (op != LIR_NOP) {
+        if (!sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
+        uint32_t a = lir_lower_f32_operand(lc, e->binary.lhs);
+        uint32_t b = lir_lower_f32_operand(lc, e->binary.rhs);
+        sc_recursion_leave(lc->diag);
+        if (lc->diag->recursion_limit_exceeded) return SC_VREG_NONE;
+        uint32_t r = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b, .size_bytes = 4, .location.span = e->span });
+        return r;
+    }
+    return lir_f64_to_f32(lc, lir_lower_expr(lc, e));
+}
 
 static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
@@ -1406,8 +1454,9 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                     }
                     return p_v;
                 }
-                uint32_t val = lir_lower_expr(lc, e->binary.rhs);
-                val = lir_coerce(lc, val, e->binary.rhs, e->binary.lhs->ty);
+                bool raw_f32 = lir_is_f32(e->binary.lhs->ty) && lir_f32_binary_op(lc, e->binary.rhs) != LIR_NOP;
+                uint32_t val = raw_f32 ? lir_lower_f32_operand(lc, e->binary.rhs) : lir_lower_expr(lc, e->binary.rhs);
+                if (!raw_f32) val = lir_coerce(lc, val, e->binary.rhs, e->binary.lhs->ty);
                 const ScStructField *bf = lir_bitfield_of(e->binary.lhs);
                 if (bf != nullptr) {
                     return lir_bf_write(lc, lir_bf_base(lc, e->binary.lhs), bf, val);
@@ -1416,10 +1465,11 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 if (addr != SC_VREG_NONE) {
                     lir_emit(lc, (ScLirInst){
                         .op = LIR_STORE, .a = addr, .b = val,
-                        .size_bytes = lir_scalar_size(lc->target, e->binary.lhs->ty), .is_f32 = lir_is_f32(e->binary.lhs->ty),
+                        .size_bytes = lir_scalar_size(lc->target, e->binary.lhs->ty),
+                        .is_f32 = !raw_f32 && lir_is_f32(e->binary.lhs->ty),
                     });
                 }
-                return val;
+                return raw_f32 ? lir_f32_to_f64(lc, val) : val;
             }
             if (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ ||
                 e->binary.op == SC_TOK_STAR_EQ || e->binary.op == SC_TOK_SLASH_EQ ||
@@ -1532,32 +1582,31 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = out, .a = res_slot, .size_bytes = 8 });
                 return out;
             }
-            uint32_t a = lir_lower_expr(lc, e->binary.lhs);
-            uint32_t b = lir_lower_expr(lc, e->binary.rhs);
-            if (lc->diag->recursion_limit_exceeded) return SC_VREG_NONE;
             /* M5c: operand C types (typeck records only the left operand's type for
              * arithmetic, so (i + 1.5) * 2 was lowered as integer arithmetic) */
             LirCTy at = lir_cty(lc, e->binary.lhs);
             LirCTy bt = lir_cty(lc, e->binary.rhs);
+            ScLirOp fop = lir_fp_binary_op(e->binary.op);
+            if (fop != LIR_NOP && lir_both_f32(at, bt)) {
+                return lir_f32_to_f64(lc, lir_lower_f32_operand(lc, e));
+            }
+            uint32_t a = lir_lower_expr(lc, e->binary.lhs);
+            uint32_t b = lir_lower_expr(lc, e->binary.rhs);
+            if (lc->diag->recursion_limit_exceeded) return SC_VREG_NONE;
             bool is_f = at.kind == LIR_C_FLOAT || bt.kind == LIR_C_FLOAT;
             if (is_f) {
                 LirCTy fty = { LIR_C_FLOAT, 64, false };
                 a = lir_convert(lc, a, at, fty);
                 b = lir_convert(lc, b, bt, fty);
                 uint32_t r = lir_new_vreg(lc->fn);
-                ScLirOp fop = LIR_FADD;
                 switch (e->binary.op) {
-                    case SC_TOK_PLUS:    fop = LIR_FADD; break;
-                    case SC_TOK_MINUS:   fop = LIR_FSUB; break;
-                    case SC_TOK_STAR:    fop = LIR_FMUL; break;
-                    case SC_TOK_SLASH:   fop = LIR_FDIV; break;
                     case SC_TOK_EQEQ:    fop = LIR_FCMP_EQ; break;
                     case SC_TOK_BANG_EQ: fop = LIR_FCMP_NE; break;
                     case SC_TOK_LT:      fop = LIR_FCMP_LT; break;
                     case SC_TOK_LT_EQ:   fop = LIR_FCMP_LE; break;
                     case SC_TOK_GT:      fop = LIR_FCMP_GT; break;
                     case SC_TOK_GT_EQ:   fop = LIR_FCMP_GE; break;
-                    default: break;
+                    default: if (fop == LIR_NOP) fop = LIR_FADD; break;
                 }
                 lir_emit(lc, (ScLirInst){ .op = fop, .dst = r, .a = a, .b = b });
                 return r;
@@ -3041,6 +3090,7 @@ typedef struct ScVectorSlice {
     const ScExpr *expr;
     struct ScVectorSlice *next;
     uint32_t base;
+    uint32_t fp_load;
     uint8_t bytes;
     bool indexed_by_bytes;
 } ScVectorSlice;
@@ -3062,6 +3112,7 @@ typedef struct ScVectorLoop {
     const ScExpr *accumulator;
     uint8_t lane_bytes;
     uint8_t element_bytes;
+    bool floating;
 } ScVectorLoop;
 
 static bool lir_uses_binding(const ScExpr *expr, const ScVrpBinding *binding) {
@@ -3078,7 +3129,7 @@ static bool lir_vector_slice(const ScExpr *expr) {
 static bool lir_vector_index(const ScExpr *expr, const ScVrpBinding *index) {
     return expr->kind == SC_EXPR_INDEX && expr->index.bounds_elided &&
            lir_vector_slice(expr->index.base) && lir_uses_binding(expr->index.index, index) &&
-           sc_type_is_integer(expr->ty) && expr->ty->kind == SC_TY_PRIM;
+           expr->ty->kind == SC_TY_PRIM && (sc_type_is_integer(expr->ty) || lir_is_float(expr->ty));
 }
 
 static ScVectorSlice *lir_vector_slice_plan(ScLirLower *lc, ScVectorLoop *loop,
@@ -3088,7 +3139,8 @@ static ScVectorSlice *lir_vector_slice_plan(ScLirLower *lc, ScVectorLoop *loop,
         if (slice->expr->vrp_binding == expr->vrp_binding) return slice;
     }
     ScVectorSlice *slice = sc_arena_alloc(lc->arena, ScVectorSlice);
-    *slice = (ScVectorSlice){ .expr = expr, .next = loop->slices, .base = SC_VREG_NONE, .bytes = bytes };
+    *slice = (ScVectorSlice){ .expr = expr, .next = loop->slices, .base = SC_VREG_NONE,
+                              .fp_load = SC_VREG_NONE, .bytes = bytes };
     loop->slices = slice;
     if (bytes > loop->element_bytes) loop->element_bytes = bytes;
     return slice;
@@ -3118,20 +3170,35 @@ static ScVectorExpr lir_vector_expr_plan(ScLirLower *lc, ScVectorLoop *loop, con
     const uint32_t lane_bits = loop->lane_bytes * 8u;
     switch (expr->kind) {
         case SC_EXPR_INT: {
+            if (loop->floating) break;
             LirCTy type = lir_cty(lc, expr);
             if (type.kind == LIR_C_INT && type.bits <= lane_bits) {
                 return (ScVectorExpr){ .op = LIR_VSPLAT, .type = type };
             }
             break;
         }
+        case SC_EXPR_FLOAT:
+            if (loop->floating && lane_bits == 64) {
+                return (ScVectorExpr){ .op = LIR_VSPLAT, .type = lir_cty(lc, expr) };
+            }
+            break;
         case SC_EXPR_INDEX: {
             if (!lir_vector_index(expr, loop->index)) break;
             LirCTy type = lir_cty(lc, expr);
+            if (type.kind != (loop->floating ? LIR_C_FLOAT : LIR_C_INT) ||
+                (loop->floating && type.bits != lane_bits)) break;
             if ((type.bits != 32 && type.bits != 64) || type.bits > lane_bits) break;
             ScVectorSlice *slice = lir_vector_slice_plan(lc, loop, expr, (uint8_t)(type.bits / 8));
             return (ScVectorExpr){ .op = LIR_VLOAD, .type = type, .slice = slice };
         }
         case SC_EXPR_CAST: {
+            if (loop->floating) {
+                LirCTy type = lir_cty_of_type(lc->target, expr->ty);
+                if (type.kind == LIR_C_FLOAT && type.bits == lane_bits && expr->cast.expr->kind == SC_EXPR_FLOAT) {
+                    return (ScVectorExpr){ .op = LIR_VSPLAT, .type = type };
+                }
+                break;
+            }
             if (!sc_type_is_integer(expr->ty) || expr->ty->kind != SC_TY_PRIM) break;
             LirCTy type = lir_cty_of_type(lc->target, expr->ty);
             if (type.bits != lane_bits) break;
@@ -3142,11 +3209,12 @@ static ScVectorExpr lir_vector_expr_plan(ScLirLower *lc, ScVectorLoop *loop, con
             return (ScVectorExpr){ .op = LIR_COPY, .type = type, .lhs = source };
         }
         case SC_EXPR_BINARY: {
-            ScLirOp op = lir_vector_binary_op(expr->binary.op);
+            ScLirOp op = loop->floating ? lir_fp_binary_op(expr->binary.op) : lir_vector_binary_op(expr->binary.op);
             if (op == LIR_NOP) break;
             const ScVectorExpr *lhs = lir_analyze_vector_expr(lc, loop, expr->binary.lhs);
             const ScVectorExpr *rhs = lir_analyze_vector_expr(lc, loop, expr->binary.rhs);
             if (lhs == nullptr || rhs == nullptr) break;
+            if (loop->floating) return (ScVectorExpr){ .op = op, .type = lhs->type, .lhs = lhs, .rhs = rhs };
             LirCTy type = lir_cty_common(lhs->type, rhs->type);
             /* A narrower intermediate may wrap before being widened. */
             if (type.bits != lane_bits || lir_vector_may_trap(lc, type, op)) break;
@@ -3198,13 +3266,17 @@ static const ScVectorExpr *lir_analyze_vector_loop(ScLirLower *lc, const ScStmt 
     loop->body_span = assign->span;
     const ScExpr *dst = assign->binary.lhs;
     const ScExpr *value = assign->binary.rhs;
-    if (!sc_type_is_integer(dst->ty) || dst->ty->kind != SC_TY_PRIM || dst->ty->is_volatile) return nullptr;
+    if (dst->ty->kind != SC_TY_PRIM || dst->ty->is_volatile) return nullptr;
     LirCTy type = lir_cty_of_type(lc->target, dst->ty);
+    loop->floating = type.kind == LIR_C_FLOAT;
+    if (loop->floating && lc->target->x86_avx2) return nullptr;
+    if (!loop->floating && !sc_type_is_integer(dst->ty)) return nullptr;
     if (type.bits != 32 && type.bits != 64) return nullptr;
     loop->lane_bytes = (uint8_t)(type.bits / 8);
     if (assign->binary.op == SC_TOK_EQ && lir_vector_index(dst, loop->index)) {
         loop->destination = lir_vector_slice_plan(lc, loop, dst, loop->lane_bytes);
     } else {
+        if (loop->floating) return nullptr; /* FP reductions keep their scalar accumulation order. */
         const ScVrpBinding *acc = dst->vrp_binding;
         if (!lir_uses_binding(dst, acc) || acc == loop->index || acc->address_taken) return nullptr;
         if (assign->binary.op == SC_TOK_EQ && value->kind == SC_EXPR_BINARY && value->binary.op == SC_TOK_PLUS &&
@@ -3217,7 +3289,7 @@ static const ScVectorExpr *lir_analyze_vector_loop(ScLirLower *lc, const ScStmt 
     }
 
     const ScVectorExpr *plan = lir_analyze_vector_expr(lc, loop, value);
-    if (plan == nullptr || loop->element_bytes == 0) return nullptr;
+    if (plan == nullptr || loop->element_bytes == 0 || (loop->floating && plan->lhs == nullptr)) return nullptr;
     if (loop->accumulator != nullptr && lir_vector_may_trap(lc, lir_cty_common(type, plan->type), LIR_ADD)) {
         return nullptr;
     }
@@ -3293,6 +3365,9 @@ static ScVectorAffine lir_vector_affine(const ScVectorExpr *plan) {
 static uint32_t lir_emit_vector_expr(ScLirLower *lc, const ScVectorExpr *plan, uint32_t iv,
                                      uint32_t setup_bb, ScLirInst shape) {
     if (plan->op == LIR_COPY) return lir_emit_vector_expr(lc, plan->lhs, iv, setup_bb, shape);
+    if (shape.vector_float && plan->op == LIR_VLOAD && plan->slice->fp_load != SC_VREG_NONE) {
+        return plan->slice->fp_load;
+    }
     shape.location.span = plan->expr->span;
     shape.dst = lir_new_vreg(lc->fn);
     if (plan->op == LIR_VLOAD) {
@@ -3300,11 +3375,13 @@ static uint32_t lir_emit_vector_expr(ScLirLower *lc, const ScVectorExpr *plan, u
         shape.size_bytes = (uint8_t)(plan->type.bits / 8);
         shape.is_unsigned = plan->type.is_u;
         shape.a = lir_vector_address(lc, plan->slice, iv);
+        if (shape.vector_float) plan->slice->fp_load = shape.dst;
     } else if (plan->op == LIR_VSPLAT) {
         uint32_t body_bb = lc->cur_bb;
         lc->cur_bb = setup_bb;
         shape.op = LIR_VSPLAT;
-        shape.a = lir_lower_expr(lc, plan->expr);
+        shape.a = shape.vector_float && shape.lane_bytes == 4
+                    ? lir_lower_f32_operand(lc, plan->expr) : lir_lower_expr(lc, plan->expr);
         lir_emit(lc, shape);
         lc->cur_bb = body_bb;
         return shape.dst;
@@ -3353,10 +3430,11 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     lc->fn->has_vectors = true;
     uint8_t vector_bytes = sc_lir_vector_bytes(lc->target);
     uint8_t lanes = vector_bytes / loop.element_bytes;
-    ScLirInst shape = { .vector_lanes = lanes, .lane_bytes = loop.lane_bytes };
+    ScLirInst shape = { .vector_lanes = lanes, .lane_bytes = loop.lane_bytes, .vector_float = loop.floating };
     bool multi_slice = loop.slices->next != nullptr;
     bool check_overlap = multi_slice && loop.destination != nullptr;
-    bool byte_offsets = multi_slice && lc->target->arch == SC_ARCH_AARCH64;
+    bool hoist_bases = multi_slice || loop.floating;
+    bool byte_offsets = hoist_bases && lc->target->arch == SC_ARCH_AARCH64;
     for (ScVectorSlice *slice = loop.slices; byte_offsets && slice != nullptr; slice = slice->next) {
         byte_offsets = slice->bytes == loop.element_bytes;
     }
@@ -3378,7 +3456,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     uint32_t limit = lir_op2(lc, LIR_AND, len, lir_k(lc, -(int64_t)lanes));
     lir_jnz(lc, limit, check_overlap ? overlap_bb : setup_bb, tail_bb);
 
-    if (multi_slice) {
+    if (hoist_bases) {
         lc->cur_bb = check_overlap ? overlap_bb : setup_bb;
         for (ScVectorSlice *slice = loop.slices; slice != nullptr; slice = slice->next) {
             slice->base = lir_vector_base(lc, slice);
@@ -3421,6 +3499,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         uint32_t addr = lir_vector_address(lc, loop.destination, address_iv);
         lir_emit(lc, (ScLirInst){ .op = LIR_VSTORE, .a = addr, .b = value, .size_bytes = loop.lane_bytes,
                                   .vector_lanes = lanes, .lane_bytes = loop.lane_bytes,
+                                  .vector_float = loop.floating,
                                   .location.span = loop.body_span });
     }
     if (byte_offsets) {

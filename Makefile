@@ -288,6 +288,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	python3 -B tests/run_m12b_tests.py "./$(BIN_RELEASE)"
 	@echo "==> Running M12c interprocedural lifetime and cross-backend regressions"
 	python3 -B tests/run_m12c_tests.py "./$(BIN_RELEASE)"
+	@echo "==> Running M13a floating-point SIMD encoding and differential regressions"
+	python3 -B tests/run_m13a_tests.py
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

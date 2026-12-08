@@ -43,10 +43,10 @@ typedef enum ScLirOp : uint8_t {
     LIR_UCMP_LE,
     LIR_UCMP_GT,
     LIR_UCMP_GE,
-    LIR_FADD,       /* dst = (double)a + (double)b */
-    LIR_FSUB,       /* dst = (double)a - (double)b */
-    LIR_FMUL,       /* dst = (double)a * (double)b */
-    LIR_FDIV,       /* dst = (double)a / (double)b */
+    LIR_FADD,       /* Binary64 arithmetic, or binary32 when size_bytes == 4. */
+    LIR_FSUB,
+    LIR_FMUL,
+    LIR_FDIV,
     LIR_FNEG,       /* dst = -(double)a */
     LIR_FSQRT,      /* dst = sqrt((double)a) */
     LIR_FABS,       /* dst = fabs((double)a) */
@@ -98,7 +98,7 @@ typedef enum ScLirOp : uint8_t {
     LIR_VSPLAT,     /* dst = a replicated across the lanes */
     LIR_VLOAD,      /* dst = consecutive elements at a, extended to lane width (element alignment) */
     LIR_VSTORE,     /* store consecutive lanes of b at a (element alignment) */
-    LIR_VBINARY,    /* dst = lane-wise integer operation (scalar opcode in imm) */
+    LIR_VBINARY,    /* dst = lane-wise operation (scalar opcode in imm) */
     LIR_VSUM,       /* scalar dst = zero-extended lane-width sum of a */
     LIR_VPAIR_ACCUM, /* dst = a plus adjacent widened dword pairs from b (NEON) */
     LIR_VDOT_ACCUM, /* dst = a plus widening dword products from b and args[0] */
@@ -168,14 +168,15 @@ typedef struct ScLirInst {
     uint32_t a;
     uint32_t b;
     int64_t imm;
-    uint8_t size_bytes; /* Element width for scalar and vector LOAD/STORE */
+    uint8_t size_bytes; /* Memory element width, or 4 for binary32 FP arithmetic. */
     uint8_t vector_lanes;
     uint8_t lane_bytes; /* Logical lanes can span multiple SIMD registers after widening. */
+    bool vector_float; /* Packed FP LOAD/STORE/BINARY with the lane's storage precision. */
     bool is_unsigned;   /* Zero-extend on LOAD for unsigned types */
     bool trap_ovf;      /* Trap on signed 64-bit overflow (--trap-overflow) */
     bool is_dead;
     bool mutable_def;  /* A promoted store may define a new value on later loop entries. */
-    bool is_f32;        /* LOAD/STORE of a 4-byte IEEE-754 float (vregs always hold double bits) */
+    bool is_f32;        /* Widen a float LOAD to double or narrow a double for a float STORE. */
     enum : uint8_t { SC_A64_DEFAULT, SC_A64_IMMEDIATE, SC_A64_LSL, SC_A64_INDEXED } a64_form;
     uint32_t a64_index;  /* Only SC_A64_INDEXED. The scale is in imm. */
     bool a64_flags_only; /* A comparison used only by the immediately following branch. */
