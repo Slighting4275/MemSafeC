@@ -261,6 +261,9 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	@echo "==> Running M10a inliner legality and trap-order regressions"
 	./$(TEST_DIR)/run_m10a_tests
 	python3 -B tests/run_m10a_runtime.py
+	@echo "==> Running M10b multi-slice SIMD legality and cross-backend regressions"
+	./$(TEST_DIR)/run_m9a_tests --m10b
+	python3 -B tests/run_m10b_tests.py
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

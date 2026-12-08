@@ -569,6 +569,15 @@ bool sc_encode_aarch64(ScInterner *intern,
                         a64_emit(out_obj, op | (src << 5) | dst); /* uadalp/sadalp */
                         break;
                     }
+                    case LIR_VDOT_ACCUM: {
+                        uint32_t dst = a64_simd_reg(fn, ins->dst, 0);
+                        uint32_t a = a64_simd_reg(fn, ins->b, 0);
+                        uint32_t b = a64_simd_reg(fn, ins->args[0], 0);
+                        uint32_t op = ins->is_unsigned ? 0x2ea08000u : 0x0ea08000u;
+                        a64_three_regs(out_obj, op, dst, a, b); /* umlal/smlal */
+                        a64_three_regs(out_obj, op | 0x40000000u, dst + 1, a, b); /* umlal2/smlal2 */
+                        break;
+                    }
                     case LIR_VSUM:
                         a64_neon_sum(out_obj, fn, ins);
                         break;

@@ -101,6 +101,7 @@ typedef enum ScLirOp : uint8_t {
     LIR_VBINARY,    /* dst = lane-wise integer operation (scalar opcode in imm) */
     LIR_VSUM,       /* scalar dst = zero-extended lane-width sum of a */
     LIR_VPAIR_ACCUM, /* dst = a plus adjacent widened dword pairs from b (NEON) */
+    LIR_VDOT_ACCUM, /* dst = a plus four widening dword products from b and args[0] */
 } ScLirOp;
 
 /*

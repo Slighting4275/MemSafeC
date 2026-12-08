@@ -15,6 +15,9 @@ typedef struct Expected {
     bool store;
     bool traps_on_overflow;
     bool scalar_trap;
+    uint8_t load_count;
+    uint8_t guard_reads;
+    bool widening_dot;
 } Expected;
 
 typedef struct Fixture {
@@ -24,12 +27,13 @@ typedef struct Fixture {
 } Fixture;
 
 static const Expected m9a_cases[] = {
-    { "widening", 4, 8, false, false, true, false },
-    { "unsigned_widening", 4, 8, true, false, false, false },
-    { "signed_sum", 4, 4, false, false, true, false },
-    { "ulong_sum", 8, 8, true, false, false, false },
-    { "inplace", 4, 4, true, true, false, false },
-    { .name = "possible_overlap" },
+    { .name = "widening", .load_bytes = 4, .lane_bytes = 8, .traps_on_overflow = true },
+    { .name = "unsigned_widening", .load_bytes = 4, .lane_bytes = 8, .unsigned_load = true },
+    { .name = "signed_sum", .load_bytes = 4, .lane_bytes = 4, .traps_on_overflow = true },
+    { .name = "ulong_sum", .load_bytes = 8, .lane_bytes = 8, .unsigned_load = true },
+    { .name = "inplace", .load_bytes = 4, .lane_bytes = 4, .unsigned_load = true, .store = true },
+    { .name = "possible_overlap", .load_bytes = 4, .lane_bytes = 4, .unsigned_load = true, .store = true,
+      .guard_reads = 1 },
     { .name = "escaped_accumulator" },
     { .name = "unproven", .scalar_trap = true },
     { .name = "strided" },
@@ -40,26 +44,45 @@ static const Expected m9a_cases[] = {
 };
 
 static const Expected edge_cases[] = {
-    { "sum_widen_i32", 4, 8, false, false, true, false },
-    { "sum_widen_u32", 4, 8, true, false, false, false },
-    { "sum_i32", 4, 4, false, false, true, false },
-    { "sum_u32", 4, 4, true, false, false, false },
-    { "sum_i64", 8, 8, false, false, true, false },
-    { "sum_u64", 8, 8, true, false, false, false },
-    { "update_i32", 4, 4, false, true, true, false },
-    { "update_u32", 4, 4, true, true, false, false },
-    { "update_i64", 8, 8, false, true, true, false },
-    { "update_u64", 8, 8, true, true, false, false },
+    { .name = "sum_widen_i32", .load_bytes = 4, .lane_bytes = 8, .traps_on_overflow = true },
+    { .name = "sum_widen_u32", .load_bytes = 4, .lane_bytes = 8, .unsigned_load = true },
+    { .name = "sum_i32", .load_bytes = 4, .lane_bytes = 4, .traps_on_overflow = true },
+    { .name = "sum_u32", .load_bytes = 4, .lane_bytes = 4, .unsigned_load = true },
+    { .name = "sum_i64", .load_bytes = 8, .lane_bytes = 8, .traps_on_overflow = true },
+    { .name = "sum_u64", .load_bytes = 8, .lane_bytes = 8, .unsigned_load = true },
+    { .name = "update_i32", .load_bytes = 4, .lane_bytes = 4, .store = true, .traps_on_overflow = true },
+    { .name = "update_u32", .load_bytes = 4, .lane_bytes = 4, .unsigned_load = true, .store = true },
+    { .name = "update_i64", .load_bytes = 8, .lane_bytes = 8, .store = true, .traps_on_overflow = true },
+    { .name = "update_u64", .load_bytes = 8, .lane_bytes = 8, .unsigned_load = true, .store = true },
     { .name = "dependent_overlap" },
 };
 
 static const Expected trap_cases[] = {
-    { "overflow_i32", 4, 4, false, false, true, false },
-    { "overflow_i64", 8, 8, false, false, true, false },
-    { "overflow_widen", 4, 8, false, false, true, false },
-    { "overflow_update", 4, 4, false, true, true, false },
-    { "unsigned_control", 8, 8, true, false, false, false },
+    { .name = "overflow_i32", .load_bytes = 4, .lane_bytes = 4, .traps_on_overflow = true },
+    { .name = "overflow_i64", .load_bytes = 8, .lane_bytes = 8, .traps_on_overflow = true },
+    { .name = "overflow_widen", .load_bytes = 4, .lane_bytes = 8, .traps_on_overflow = true },
+    { .name = "overflow_update", .load_bytes = 4, .lane_bytes = 4, .store = true, .traps_on_overflow = true },
+    { .name = "unsigned_control", .load_bytes = 8, .lane_bytes = 8, .unsigned_load = true },
     { .name = "unproven_bounds", .scalar_trap = true },
+};
+
+static const Expected multislice_cases[] = {
+    { .name = "add_u32", .load_bytes = 4, .lane_bytes = 4, .unsigned_load = true, .store = true,
+      .load_count = 2, .guard_reads = 2 },
+    { .name = "mul_i32", .load_bytes = 4, .lane_bytes = 4, .store = true, .traps_on_overflow = true,
+      .load_count = 2, .guard_reads = 2 },
+    { .name = "bits_u32", .load_bytes = 4, .lane_bytes = 4, .unsigned_load = true, .store = true,
+      .load_count = 4, .guard_reads = 2 },
+    { .name = "sub_i64", .load_bytes = 8, .lane_bytes = 8, .store = true, .traps_on_overflow = true,
+      .load_count = 2, .guard_reads = 2 },
+    { .name = "mul_u64", .load_bytes = 8, .lane_bytes = 8, .unsigned_load = true, .store = true,
+      .load_count = 2, .guard_reads = 2 },
+    { .name = "dot_i32", .load_bytes = 4, .lane_bytes = 4, .traps_on_overflow = true, .load_count = 2 },
+    { .name = "dot_widen_i32", .load_bytes = 4, .lane_bytes = 8, .traps_on_overflow = true,
+      .load_count = 2, .widening_dot = true },
+    { .name = "dot_widen_u32", .load_bytes = 4, .lane_bytes = 8, .unsigned_load = true,
+      .load_count = 2, .widening_dot = true },
+    { .name = "dot_unproven", .scalar_trap = true },
 };
 
 static bool expects_vectors(const Expected *expected, bool trap_overflow) {
@@ -74,7 +97,7 @@ static size_t count_ops(const ScLirBlock *block, ScLirOp op) {
 
 static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expected *expected) {
     if (body->term.kind != LIR_TERM_JNZ || body->term.target != body->id ||
-        count_ops(body, LIR_UCMP_LT) != 1) return false;
+        count_ops(body, LIR_UCMP_LT) != 1 || count_ops(body, LIR_TRAP) != 0) return false;
     const ScLirBlock *join = &fn->blocks[body->term.false_target];
     if (join->term.kind != LIR_TERM_JMP || count_ops(join, LIR_VSUM) != !expected->store) return false;
     const ScLirBlock *tail = &fn->blocks[join->term.target];
@@ -87,6 +110,13 @@ static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expec
         const ScLirBlock *guard = &fn->blocks[b];
         if (guard->term.kind != LIR_TERM_JNZ || guard->term.false_target != tail->id) continue;
         const ScLirBlock *setup = &fn->blocks[guard->term.target];
+        if (expected->guard_reads != 0) {
+            if (guard->simd_tail_plus_one != tail->id + 1 || setup->term.kind != LIR_TERM_JNZ ||
+                setup->term.false_target != tail->id || count_ops(setup, LIR_VLOAD) != 0 ||
+                count_ops(setup, LIR_UCMP_GE) != 1u + expected->guard_reads ||
+                count_ops(setup, LIR_UCMP_LE) != 1u + 2u * expected->guard_reads) continue;
+            setup = &fn->blocks[setup->term.target];
+        }
         if (setup->term.kind != LIR_TERM_JMP || setup->term.target != body->id) continue;
         for (size_t i = 0; i < guard->inst_count; ++i) {
             const ScLirInst *ins = &guard->insts[i];
@@ -105,7 +135,7 @@ static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool tra
     bool should_vectorize = expects_vectors(expected, trap_overflow);
     if (fn->has_vectors != should_vectorize) return false;
 
-    size_t loads = 0, stores = 0, traps = 0, overflow = 0;
+    size_t loads = 0, stores = 0, traps = 0, overflow = 0, dots = 0;
     const ScLirBlock *body = nullptr;
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         const ScLirBlock *block = &fn->blocks[b];
@@ -114,20 +144,28 @@ static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool tra
             traps += ins->op == LIR_TRAP;
             overflow += ins->trap_ovf;
             if (ins->vector_lanes == 0) continue;
+            uint8_t lane_bytes = expected->widening_dot && ins->op == LIR_VLOAD ?
+                expected->load_bytes : expected->lane_bytes;
             if (!should_vectorize || ins->vector_lanes != 16 / expected->load_bytes ||
-                ins->lane_bytes != expected->lane_bytes) return false;
+                ins->lane_bytes != lane_bytes) return false;
             if (ins->op == LIR_VLOAD) {
                 if (ins->size_bytes != expected->load_bytes || ins->is_unsigned != expected->unsigned_load) return false;
                 loads++;
                 body = block;
             }
             stores += ins->op == LIR_VSTORE;
+            if (ins->op == LIR_VDOT_ACCUM) {
+                if (ins->dst != ins->a || ins->arg_count != 1 || ins->is_unsigned != expected->unsigned_load) return false;
+                dots++;
+            }
         }
     }
 
     if (trap_overflow && expected->traps_on_overflow) return overflow != 0;
     if (!should_vectorize) return (traps != 0) == expected->scalar_trap;
-    return loads == 1 && stores == expected->store && traps == 0 && inspect_cfg(fn, body, expected);
+    size_t load_count = expected->load_count != 0 ? expected->load_count : 1;
+    return loads == load_count && stores == expected->store && dots == expected->widening_dot &&
+           traps == 0 && inspect_cfg(fn, body, expected);
 }
 
 static const ScLirFunc *find_function(ScInterner *intern, const ScLirProgram *program, const char *name) {
@@ -217,7 +255,22 @@ int main(int argc, char **argv) {
         printf("PASS [M9a] %zu functions checked with and without --trap-overflow\n", fixture.count);
         return 0;
     }
-    if (argc != 2 || strcmp(argv[1], "--m9c") != 0) return 2;
+    if (argc != 2) return 2;
+    if (strcmp(argv[1], "--m10b") == 0) {
+        const Fixture fixture = { "tests/m10b/kernels.sc", multislice_cases,
+                                  sizeof multislice_cases / sizeof *multislice_cases };
+        static const char *const triples[] = {
+            "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-msvc", "aarch64-macos",
+        };
+        for (size_t i = 0; i < sizeof triples / sizeof *triples; ++i) {
+            ScTargetInfo target = {};
+            if (!sc_target_parse(triples[i], &target) || !inspect_fixture(&fixture, &target, true)) return 1;
+            printf("PASS [M10b] %s: %zu SIMD legality, overlap guard and allocation checks in both overflow modes\n",
+                   triples[i], fixture.count);
+        }
+        return 0;
+    }
+    if (strcmp(argv[1], "--m9c") != 0) return 2;
     const Fixture edges = { "tests/m9c/vector_edges.sc", edge_cases, sizeof edge_cases / sizeof *edge_cases };
     const Fixture traps = { "tests/m9c/vector_traps.sc", trap_cases, sizeof trap_cases / sizeof *trap_cases };
     static const char *const triples[] = { "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-msvc" };

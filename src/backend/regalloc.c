@@ -270,6 +270,11 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
                     if (nodes[ins->b].simd_width == 1) ra_interfere(nodes, dst, ins->b);
                 }
             }
+            if (ins->op == LIR_VDOT_ACCUM) {
+                /* Both halves consume both packed inputs. */
+                ra_interfere(nodes, ins->dst, ins->b);
+                ra_interfere(nodes, ins->dst, ins->args[0]);
+            }
             ra_def(nodes, &live, ins->dst, copy, weight);
             ra_def(nodes, &live, ins->dst2, SC_VREG_NONE, weight);
             if ((!x64 || fn->has_vectors) && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||

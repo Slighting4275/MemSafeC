@@ -290,7 +290,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
         case LIR_SYSCALL_GETRANDOM: case LIR_SYSCALL_RENAMEAT2:
         case LIR_CKD_ADD: case LIR_CKD_SUB: case LIR_CKD_MUL:
         case LIR_ROTL64: case LIR_ROTR64: case LIR_MIN_I64: case LIR_MAX_I64:
-        case LIR_VBINARY: case LIR_VSTORE:
+        case LIR_VBINARY: case LIR_VSTORE: case LIR_VDOT_ACCUM:
             break;
         default:
             ins.b = SC_VREG_NONE;
@@ -2984,17 +2984,27 @@ static void lir_exit_arenas(ScLirLower *lc, const ScLirArenaRegion *keep, bool r
     lc->defers = saved_defers;
 }
 
+typedef struct ScVectorSlice {
+    const ScExpr *expr;
+    struct ScVectorSlice *next;
+    uint32_t base;
+    uint8_t bytes;
+    bool indexed_by_bytes;
+} ScVectorSlice;
+
 typedef struct ScVectorExpr {
     ScLirOp op;
     LirCTy type;
     const ScExpr *expr;
+    ScVectorSlice *slice;
     const struct ScVectorExpr *lhs;
     const struct ScVectorExpr *rhs;
 } ScVectorExpr;
 
 typedef struct ScVectorLoop {
     const ScVrpBinding *index;
-    const ScExpr *store_index; /* Null for a reduction. */
+    ScVectorSlice *slices;
+    ScVectorSlice *destination; /* Null for a reduction. */
     const ScExpr *accumulator;
     uint8_t lane_bytes;
     uint8_t element_bytes;
@@ -3015,6 +3025,19 @@ static bool lir_vector_index(const ScExpr *expr, const ScVrpBinding *index) {
     return expr->kind == SC_EXPR_INDEX && expr->index.bounds_elided &&
            lir_vector_slice(expr->index.base) && lir_uses_binding(expr->index.index, index) &&
            sc_type_is_integer(expr->ty) && expr->ty->kind == SC_TY_PRIM;
+}
+
+static ScVectorSlice *lir_vector_slice_plan(ScLirLower *lc, ScVectorLoop *loop,
+                                           const ScExpr *index, uint8_t bytes) {
+    const ScExpr *expr = index->index.base;
+    for (ScVectorSlice *slice = loop->slices; slice != nullptr; slice = slice->next) {
+        if (slice->expr->vrp_binding == expr->vrp_binding) return slice;
+    }
+    ScVectorSlice *slice = sc_arena_alloc(lc->arena, ScVectorSlice);
+    *slice = (ScVectorSlice){ .expr = expr, .next = loop->slices, .base = SC_VREG_NONE, .bytes = bytes };
+    loop->slices = slice;
+    if (bytes > loop->element_bytes) loop->element_bytes = bytes;
+    return slice;
 }
 
 static ScLirOp lir_vector_binary_op(ScTokKind op) {
@@ -3049,13 +3072,10 @@ static ScVectorExpr lir_vector_expr_plan(ScLirLower *lc, ScVectorLoop *loop, con
         }
         case SC_EXPR_INDEX: {
             if (!lir_vector_index(expr, loop->index)) break;
-            if (loop->store_index != nullptr && expr->index.base->vrp_binding !=
-                loop->store_index->index.base->vrp_binding) break;
             LirCTy type = lir_cty(lc, expr);
             if ((type.bits != 32 && type.bits != 64) || type.bits > lane_bits) break;
-            uint8_t bytes = (uint8_t)(type.bits / 8);
-            if (bytes > loop->element_bytes) loop->element_bytes = bytes;
-            return (ScVectorExpr){ .op = LIR_VLOAD, .type = type, .expr = expr };
+            ScVectorSlice *slice = lir_vector_slice_plan(lc, loop, expr, (uint8_t)(type.bits / 8));
+            return (ScVectorExpr){ .op = LIR_VLOAD, .type = type, .slice = slice };
         }
         case SC_EXPR_CAST: {
             if (!sc_type_is_integer(expr->ty) || expr->ty->kind != SC_TY_PRIM) break;
@@ -3127,8 +3147,7 @@ static const ScVectorExpr *lir_analyze_vector_loop(ScLirLower *lc, const ScStmt 
     if (type.bits != 32 && type.bits != 64) return nullptr;
     loop->lane_bytes = (uint8_t)(type.bits / 8);
     if (assign->binary.op == SC_TOK_EQ && lir_vector_index(dst, loop->index)) {
-        loop->store_index = dst;
-        loop->element_bytes = loop->lane_bytes;
+        loop->destination = lir_vector_slice_plan(lc, loop, dst, loop->lane_bytes);
     } else {
         const ScVrpBinding *acc = dst->vrp_binding;
         if (!lir_uses_binding(dst, acc) || acc == loop->index || acc->address_taken) return nullptr;
@@ -3149,11 +3168,37 @@ static const ScVectorExpr *lir_analyze_vector_loop(ScLirLower *lc, const ScStmt 
     return plan;
 }
 
-static uint32_t lir_vector_address(ScLirLower *lc, const ScExpr *index, uint32_t iv, uint8_t bytes) {
-    uint32_t slot = lir_lower_lvalue_addr(lc, index->index.base);
+static uint32_t lir_vector_base(ScLirLower *lc, const ScVectorSlice *slice) {
+    uint32_t slot = lir_lower_lvalue_addr(lc, slice->expr);
     uint32_t base = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = base, .a = slot, .size_bytes = 8, .is_unsigned = true });
-    return lir_op2(lc, LIR_ADD, base, lir_scale_index(lc, iv, bytes));
+    return base;
+}
+
+static uint32_t lir_vector_address(ScLirLower *lc, const ScVectorSlice *slice, uint32_t iv) {
+    uint32_t base = slice->base != SC_VREG_NONE ? slice->base : lir_vector_base(lc, slice);
+    uint32_t offset = slice->indexed_by_bytes ? iv : lir_scale_index(lc, iv, slice->bytes);
+    return lir_op2(lc, LIR_ADD, base, offset);
+}
+
+static uint32_t lir_vector_nonoverlap(ScLirLower *lc, const ScVectorLoop *loop, uint32_t len) {
+    const ScVectorSlice *dst = loop->destination;
+    uint32_t bytes4 = lir_scale_index(lc, len, 4), bytes8 = SC_VREG_NONE;
+    if (loop->element_bytes == 8) bytes8 = lir_scale_index(lc, len, 8);
+    uint32_t max_len = lir_k(lc, (int64_t)(UINT64_MAX / loop->element_bytes));
+    uint32_t ok = lir_op2(lc, LIR_UCMP_LE, len, max_len);
+    uint32_t dst_end = lir_op2(lc, LIR_ADD, dst->base, dst->bytes == 4 ? bytes4 : bytes8);
+    ok = lir_op2(lc, LIR_AND, ok, lir_op2(lc, LIR_UCMP_GE, dst_end, dst->base));
+    for (const ScVectorSlice *src = loop->slices; src != nullptr; src = src->next) {
+        if (src == dst) continue;
+        uint32_t src_end = lir_op2(lc, LIR_ADD, src->base, src->bytes == 4 ? bytes4 : bytes8);
+        uint32_t dst_first = lir_op2(lc, LIR_UCMP_LE, dst_end, src->base);
+        uint32_t src_first = lir_op2(lc, LIR_UCMP_LE, src_end, dst->base);
+        uint32_t apart = lir_op2(lc, LIR_OR, dst_first, src_first);
+        ok = lir_op2(lc, LIR_AND, ok, lir_op2(lc, LIR_UCMP_GE, src_end, src->base));
+        ok = lir_op2(lc, LIR_AND, ok, apart);
+    }
+    return ok;
 }
 
 typedef struct ScVectorAffine {
@@ -3197,7 +3242,7 @@ static uint32_t lir_emit_vector_expr(ScLirLower *lc, const ScVectorExpr *plan, u
         shape.op = LIR_VLOAD;
         shape.size_bytes = (uint8_t)(plan->type.bits / 8);
         shape.is_unsigned = plan->type.is_u;
-        shape.a = lir_vector_address(lc, plan->expr, iv, shape.size_bytes);
+        shape.a = lir_vector_address(lc, plan->slice, iv);
     } else if (plan->op == LIR_VSPLAT) {
         uint32_t body_bb = lc->cur_bb;
         lc->cur_bb = setup_bb;
@@ -3218,6 +3263,30 @@ static uint32_t lir_emit_vector_expr(ScLirLower *lc, const ScVectorExpr *plan, u
     return shape.dst;
 }
 
+static const ScVectorExpr *lir_vector_uncast(const ScVectorExpr *plan) {
+    while (plan->op == LIR_COPY) plan = plan->lhs;
+    return plan;
+}
+
+static bool lir_emit_widening_dot(ScLirLower *lc, const ScVectorExpr *plan, uint32_t iv,
+                                 uint32_t setup_bb, ScLirInst shape, uint32_t acc) {
+    plan = lir_vector_uncast(plan);
+    if (shape.lane_bytes != 8 || shape.vector_lanes != 4 || plan->op != LIR_MUL) return false;
+    const ScVectorExpr *lhs = lir_vector_uncast(plan->lhs);
+    const ScVectorExpr *rhs = lir_vector_uncast(plan->rhs);
+    if (lhs->op != LIR_VLOAD || rhs->op != LIR_VLOAD || lhs->type.bits != 32 || rhs->type.bits != 32 ||
+        lhs->type.is_u != rhs->type.is_u) return false;
+    ScLirInst load_shape = { .vector_lanes = 4, .lane_bytes = 4 };
+    uint32_t a = lir_emit_vector_expr(lc, lhs, iv, setup_bb, load_shape);
+    uint32_t b = lir_emit_vector_expr(lc, rhs, iv, setup_bb, load_shape);
+    uint32_t *args = sc_arena_alloc_array(lc->arena, uint32_t, 1);
+    args[0] = b;
+    lir_emit(lc, (ScLirInst){ .op = LIR_VDOT_ACCUM, .dst = acc, .a = acc, .b = a, .args = args,
+                              .arg_count = 1, .vector_lanes = 4, .lane_bytes = 8,
+                              .is_unsigned = lhs->type.is_u, .mutable_def = true });
+    return true;
+}
+
 static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t tail_bb) {
     ScVectorLoop loop = {};
     const ScVectorExpr *plan = lir_analyze_vector_loop(lc, stmt, &loop);
@@ -3225,6 +3294,13 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     lc->fn->has_vectors = true;
     const uint8_t lanes = 16 / loop.element_bytes;
     ScLirInst shape = { .vector_lanes = lanes, .lane_bytes = loop.lane_bytes };
+    bool multi_slice = loop.slices->next != nullptr;
+    bool check_overlap = multi_slice && loop.destination != nullptr;
+    bool byte_offsets = multi_slice && lc->target->arch == SC_ARCH_AARCH64;
+    for (ScVectorSlice *slice = loop.slices; byte_offsets && slice != nullptr; slice = slice->next) {
+        byte_offsets = slice->bytes == loop.element_bytes;
+    }
+    uint32_t overlap_bb = check_overlap ? lir_add_bb(lc->fn) : SC_VREG_NONE;
     uint32_t setup_bb = lir_add_bb(lc->fn);
     uint32_t body_bb = lir_add_bb(lc->fn);
     uint32_t join_bb = lir_add_bb(lc->fn);
@@ -3240,9 +3316,30 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     /* Rounding down cannot overflow, even when len is SIZE_MAX. The guard
      * skips all vector loads and accumulator updates on zero full vectors. */
     uint32_t limit = lir_op2(lc, LIR_AND, len, lir_k(lc, -(int64_t)lanes));
-    lir_jnz(lc, limit, setup_bb, tail_bb);
+    lir_jnz(lc, limit, check_overlap ? overlap_bb : setup_bb, tail_bb);
+
+    if (multi_slice) {
+        lc->cur_bb = check_overlap ? overlap_bb : setup_bb;
+        for (ScVectorSlice *slice = loop.slices; slice != nullptr; slice = slice->next) {
+            slice->base = lir_vector_base(lc, slice);
+            slice->indexed_by_bytes = byte_offsets;
+        }
+        if (check_overlap) {
+            /* Test the complete accessed intervals, including the tail. A
+             * wrapped byte count or endpoint also takes the scalar edge. */
+            uint32_t no_overlap = lir_vector_nonoverlap(lc, &loop, len);
+            lir_jnz(lc, no_overlap, setup_bb, tail_bb);
+        }
+    }
 
     lc->cur_bb = setup_bb;
+    /* NEON can share one byte offset across loads and stores. Keep the
+     * element counter for the loop bound and the scalar continuation. */
+    uint32_t byte_iv = SC_VREG_NONE;
+    if (byte_offsets) {
+        byte_iv = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_COPY, .dst = byte_iv, .a = lir_k(lc, 0), .mutable_def = true });
+    }
     uint32_t acc = SC_VREG_NONE;
     if (loop.accumulator != nullptr) {
         acc = lir_new_vreg(lc->fn);
@@ -3251,14 +3348,22 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     }
     lc->cur_bb = body_bb;
     uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
-    uint32_t value = lir_emit_vector_expr(lc, plan, iv, setup_bb, shape);
+    uint32_t address_iv = byte_offsets ? byte_iv : iv;
     if (loop.accumulator != nullptr) {
-        lir_emit(lc, (ScLirInst){ .op = LIR_VBINARY, .dst = acc, .a = acc, .b = value, .imm = LIR_ADD,
-                                  .vector_lanes = lanes, .lane_bytes = loop.lane_bytes, .mutable_def = true });
+        if (!lir_emit_widening_dot(lc, plan, address_iv, setup_bb, shape, acc)) {
+            uint32_t value = lir_emit_vector_expr(lc, plan, address_iv, setup_bb, shape);
+            lir_emit(lc, (ScLirInst){ .op = LIR_VBINARY, .dst = acc, .a = acc, .b = value, .imm = LIR_ADD,
+                                      .vector_lanes = lanes, .lane_bytes = loop.lane_bytes, .mutable_def = true });
+        }
     } else {
-        uint32_t addr = lir_vector_address(lc, loop.store_index, iv, loop.lane_bytes);
+        uint32_t value = lir_emit_vector_expr(lc, plan, address_iv, setup_bb, shape);
+        uint32_t addr = lir_vector_address(lc, loop.destination, address_iv);
         lir_emit(lc, (ScLirInst){ .op = LIR_VSTORE, .a = addr, .b = value, .size_bytes = loop.lane_bytes,
                                   .vector_lanes = lanes, .lane_bytes = loop.lane_bytes });
+    }
+    if (byte_offsets) {
+        uint32_t next_byte = lir_op2(lc, LIR_ADD, byte_iv, lir_k(lc, 16));
+        lir_emit(lc, (ScLirInst){ .op = LIR_COPY, .dst = byte_iv, .a = next_byte, .mutable_def = true });
     }
     uint32_t next = lir_op2(lc, LIR_ADD, iv, lir_k(lc, lanes));
     uint32_t index_slot = lir_lower_lvalue_addr(lc, cond->binary.lhs);

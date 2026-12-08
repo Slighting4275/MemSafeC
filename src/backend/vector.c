@@ -2,7 +2,7 @@
 
 uint8_t sc_lir_simd_width(const ScLirInst *ins) {
     if (ins->op == LIR_VSPLAT || ins->op == LIR_VPAIR_ACCUM) return 1;
-    if (ins->op != LIR_VLOAD && ins->op != LIR_VBINARY) return 0;
+    if (ins->op != LIR_VLOAD && ins->op != LIR_VBINARY && ins->op != LIR_VDOT_ACCUM) return 0;
     return ins->vector_lanes * ins->lane_bytes > 16 ? 2 : 1;
 }
 

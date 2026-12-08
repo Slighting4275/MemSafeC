@@ -806,6 +806,12 @@ static void x64_sse2_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     x64_sse2_rr(o, 0x62, dst, 0); /* punpckldq */
 }
 
+static void x64_sse2_store(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *store,
+                           uint8_t base, uint8_t index, uint8_t scale) {
+    sc_codeobj_emit_u8(o, 0xf3); /* movdqu */
+    x64_mem(o, false, true, 0x7f, x64_simd_reg(fn, store->b, 0), base, index, scale, 0);
+}
+
 /* SSE2 only multiplies the even dwords. The 32-bit case interleaves the
  * low halves. For 64-bit lanes only the two cross terms and low product
  * contribute to the result modulo 2^64. */
@@ -866,6 +872,37 @@ static void x64_sse2_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *
     }
 }
 
+static void x64_sse2_dot_accum(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint8_t even = x64_simd_reg(fn, ins->dst, 0), odd = x64_simd_reg(fn, ins->dst, 1);
+    uint8_t a = x64_simd_reg(fn, ins->b, 0), b = x64_simd_reg(fn, ins->args[0], 0);
+    x64_sse2_copy(o, 0, a);
+    x64_sse2_rr(o, 0xf4, 0, b); /* pmuludq: lanes 0 and 2 */
+    x64_sse2_rr(o, 0xd4, even, 0); /* paddq */
+    x64_sse2_copy(o, 0, a);
+    x64_sse2_copy(o, 1, b);
+    x64_sse2_shift(o, 0x73, 2, 0, 32); /* psrlq */
+    x64_sse2_shift(o, 0x73, 2, 1, 32);
+    x64_sse2_rr(o, 0xf4, 0, 1); /* pmuludq: lanes 1 and 3 */
+    x64_sse2_rr(o, 0xd4, odd, 0);
+
+    if (ins->is_unsigned) return;
+    /* Treat each signed dword as unsigned, then subtract 2^32 times
+     * the opposite operand for each set sign bit. The product of the
+     * two sign corrections vanishes modulo 2^64. */
+    x64_sse2_copy(o, 0, a);
+    x64_sse2_copy(o, 1, b);
+    x64_sse2_shift(o, 0x72, 4, 0, 31); /* psrad */
+    x64_sse2_shift(o, 0x72, 4, 1, 31);
+    x64_sse2_rr(o, 0xdb, 0, b); /* pand */
+    x64_sse2_rr(o, 0xdb, 1, a);
+    x64_sse2_rr(o, 0xfe, 0, 1); /* paddd */
+    x64_sse2_shuffle(o, 1, 0, 0xf5);
+    x64_sse2_shift(o, 0x73, 6, 0, 32); /* psllq */
+    x64_sse2_shift(o, 0x73, 6, 1, 32);
+    x64_sse2_rr(o, 0xfb, even, 0); /* psubq */
+    x64_sse2_rr(o, 0xfb, odd, 1);
+}
+
 static void x64_sse2_sum(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     bool wide = ins->lane_bytes == 8;
     uint8_t a = x64_simd_reg(fn, ins->a, 0);
@@ -894,10 +931,10 @@ static bool x64_single_use(const X64Value *values, uint32_t v) {
     return v != SC_VREG_NONE && values[v].uses == 1 && values[v].defs == 1;
 }
 
-/* Fold an adjacent scale, address and integer load. No memory operation is
+/* Fold an adjacent scale, address and integer load or vector store. No memory operation is
  * moved and the index/base registers are both live at the original address. */
-static bool x64_fold_index_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
-                                 const X64Value *values, size_t *at) {
+static bool x64_fold_index_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
+                                   const X64Value *values, size_t *at) {
     const ScLirInst *shift = &block->insts[*at];
     int32_t scale;
     if (shift->trap_ovf || !x64_single_use(values, shift->dst) || !x64_imm32(values, shift->b, &scale) ||
@@ -909,13 +946,15 @@ static bool x64_fold_index_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirBl
         (add->a != shift->dst && add->b != shift->dst)) return false;
     size_t load_at = x64_next_inst(block, add_at);
     if (load_at == block->inst_count) return false;
-    const ScLirInst *load = &block->insts[load_at];
-    if ((load->op != LIR_LOAD && load->op != LIR_VLOAD) || load->is_f32 || load->a != add->dst) return false;
+    const ScLirInst *mem = &block->insts[load_at];
+    if ((mem->op != LIR_LOAD && mem->op != LIR_VLOAD && mem->op != LIR_VSTORE) ||
+        mem->is_f32 || mem->a != add->dst) return false;
     uint32_t base_v = add->a == shift->dst ? add->b : add->a;
     uint8_t base = x64_operand(o, fn, base_v, X64_RCX);
     uint8_t index = x64_operand(o, fn, shift->a, X64_RAX);
-    if (load->op == LIR_VLOAD) x64_sse2_load(o, fn, load, base, index, (uint8_t)scale);
-    else x64_load_integer(o, fn, load, base, index, (uint8_t)scale);
+    if (mem->op == LIR_VSTORE) x64_sse2_store(o, fn, mem, base, index, (uint8_t)scale);
+    else if (mem->op == LIR_VLOAD) x64_sse2_load(o, fn, mem, base, index, (uint8_t)scale);
+    else x64_load_integer(o, fn, mem, base, index, (uint8_t)scale);
     *at = load_at;
     return true;
 }
@@ -1154,15 +1193,14 @@ bool sc_encode_x86_64(ScInterner *intern,
                     case LIR_VLOAD:
                         x64_sse2_load(out_obj, fn, ins, x64_operand(out_obj, fn, ins->a, X64_RCX), UINT8_MAX, 0);
                         break;
-                    case LIR_VSTORE: {
-                        uint8_t base = x64_operand(out_obj, fn, ins->a, X64_RCX);
-                        uint8_t src = x64_simd_reg(fn, ins->b, 0);
-                        sc_codeobj_emit_u8(out_obj, 0xf3); /* movdqu */
-                        x64_mem(out_obj, false, true, 0x7f, src, base, UINT8_MAX, 0, 0);
+                    case LIR_VSTORE:
+                        x64_sse2_store(out_obj, fn, ins, x64_operand(out_obj, fn, ins->a, X64_RCX), UINT8_MAX, 0);
                         break;
-                    }
                     case LIR_VBINARY:
                         x64_sse2_binary(out_obj, fn, ins);
+                        break;
+                    case LIR_VDOT_ACCUM:
+                        x64_sse2_dot_accum(out_obj, fn, ins);
                         break;
                     case LIR_VSUM:
                         x64_sse2_sum(out_obj, fn, ins);
@@ -1225,7 +1263,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                     case LIR_SHL:
                     case LIR_SAR:
                     case LIR_SHR:
-                        if (ins->op == LIR_SHL && x64_fold_index_load(out_obj, fn, bb, values, &i)) break;
+                        if (ins->op == LIR_SHL && x64_fold_index_memory(out_obj, fn, bb, values, &i)) break;
                         x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
                         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xD3);
