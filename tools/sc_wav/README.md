@@ -1,0 +1,23 @@
+# sc_wav
+
+`sc_wav` streams mono or stereo signed 16-bit PCM in a little-endian RIFF/WAVE container. It applies half, unity, or double gain, then writes a canonical PCM16 WAV on stdout and reports frame count, peak magnitude, and sum of squares for each output channel on stderr. Unity is the default. It uses binary32 for the gain step and clips and truncates toward zero when converting back to PCM16.
+
+```sh
+make
+./build/safec23 build --backend=native --target=x86_64-linux-gnu -o build/sc_wav \
+    tools/sc_wav/main.sc tools/sc_wav/riff.sc tools/sc_wav/dsp.sc
+./build/sc_wav input.wav half > filtered.wav
+```
+
+Use `--cpu-features=avx2` for AVX2-capable x86-64 systems. For Linux AArch64 use `--target=aarch64-linux-gnu`. For Win64 use `--target=x86_64-windows-msvc` and an `.exe` output. The same three translation units build with Backend A or `verify-filc`.
+
+The parser requires one PCM format chunk before one data chunk, validates frame size and byte rate, and skips ancillary chunks with their RIFF padding. The output retains the sample rate, channel count, and frame count. Exit status `2` indicates invalid CLI usage, `3` indicates an I/O error, and `4` indicates malformed or unsupported WAV input. Check the exit status before using a redirected WAV. A late read or format error can occur after output has already been streamed. [RIFF chunk layout](https://learn.microsoft.com/en-us/windows/win32/xaudio2/resource-interchange-file-format--riff-)
+
+- `main.sc` handles argument parsing, bounded file and stdout transfers, arena allocation, and reporting.
+- `riff.sc` validates RIFF/WAVE input and writes the canonical header.
+- `dsp.sc` decodes and quantizes PCM16, applies gain, measures peak and sum of squares, and interleaves the output.
+- `wav.h` supplies the shared declarations once through `main.sc` for the compiler's whole-program model.
+
+The arena holds one reusable set of buffers for blocks of up to 1,024 frames. The nested channel views borrow their storage for each block. `wav_channel` returns the two sub-slices across a translation-unit boundary. The gain loops and signed widening sum of squares use the existing native vectorizer. For `-32768`, the peak is computed after widening the sample to `int32_t`, so the result is 32,768.
+
+Run the cross-backend smoke checks with `make test`. The fixture generator is compiled with Fil-C and provides independently calculated expected WAV bytes, reports, and exit statuses. Each run stores output SHA-256 checksums under `build/m14a/smoke.*/results.tsv`. [Compiler friction](FRICTION.md)

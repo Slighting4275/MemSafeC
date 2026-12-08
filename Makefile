@@ -203,6 +203,10 @@ $(TEST_DIR)/run_m13_tests: tests/run_m13_tests.c tests/m13c/inspect.c tests/m13c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -ffp-contract=off -o $@ $(filter %.c,$^)
 
+$(TEST_DIR)/m14a_wave_fixtures: tests/m14a/fixtures.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+
 define native_coverage_rule
 $(NATIVE_COVERAGE_DIR)/$(1)/%.o: tests/native_coverage/%.c
 	@mkdir -p $$(dir $$@)
@@ -214,7 +218,7 @@ $(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$
 
 test bench: export SC_BACKEND_WERROR := 1
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(NATIVE_COVERAGE_OBJECTS)
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS)
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -294,6 +298,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	python3 -B tests/run_m12c_tests.py "./$(BIN_RELEASE)"
 	@echo "==> Running M13 floating-point SIMD codegen, IEEE-754 edge cases, and DWARF regressions"
 	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests"
+	@echo "==> Running M14a sc_wav cross-backend smoke tests"
+	sh tests/run_m14a_tests.sh "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
