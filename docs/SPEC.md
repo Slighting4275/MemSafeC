@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M14d complete. Current release v14.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M14d complete. M15 is active. Current release v14.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -164,7 +164,7 @@
 
 ---
 
-## 4. Execution Roadmap (M0 to M14)
+## 4. Execution Roadmap (M0 to M15)
 
 ### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
 
@@ -658,7 +658,7 @@ M14a–M14d are complete in v14.0.0. The freeze on new `sc_*` built-ins and intr
 #### M14c — End-to-End Performance & Hot-Loop Disassembly Audit
 
 - Widening sum of squares reuses one sample-vector load. All 12 production SIMD bodies on SSE2, AVX2, and Linux and macOS NEON passed with zero inner-loop spills, reloads, or bounds-trap branches. The gain and sum-of-squares loops use 6 and 10 instructions on AVX2 and 7 each on NEON. All three Linux/macOS NEON loop pairs are byte-identical. The AVX2 audit checked `vzeroupper` at vector exits and upper-lane cleanup on paths to calls and returns.
-- `make bench-sc-wav` ran 11 alternating pairs per target and workload pinned to CPU 1, comparing approximately 16 MiB PCM16 workloads against a Plain C `-O3` reference built for the same target. WAV SHA-256 and stderr metrics matched in all 66 pairs. Median paired mono/stereo speedups were 6.2135×/4.8961× for native SSE2, 6.1837×/4.9201× for native AVX2, and 2.6233×/1.9323× for QEMU AArch64 NEON. [Benchmark protocol](../tools/sc_wav/README.md)
+- `make bench-sc-wav` ran 11 alternating pairs per target and workload pinned to CPU 1, comparing approximately 16 MiB PCM16 workloads against a Plain C `-O3` reference built for the same target. WAV SHA-256 and stderr metrics matched in all 66 pairs. Median paired mono/stereo elapsed-time ratios (native divided by Plain C) were 6.2135×/4.8961× for native SSE2, 6.1837×/4.9201× for native AVX2, and 2.6233×/1.9323× for QEMU AArch64 NEON. [Benchmark protocol](../tools/sc_wav/README.md)
 
 #### M14d — M14 Gate
 
@@ -669,6 +669,36 @@ All 18 integer and six FP benchmark image pairs matched v13.0.0 (`4d68d11`) byte
 Two blocks of seven sequential `SC_BENCH_AVX2=1 make bench` runs pinned to logical CPU 1 verified checksum exit `76` on every run. Median paired ratios against Plain C `-O3` were 1.3601× and 1.3439× for SSE2 (limit 1.50×) and 0.6142× and 0.6244× for AVX2 (limit 1.00×). Backend A measured 1.0226× and 1.0040× against its 1.00× limit. Release review granted a host timer jitter waiver based on the byte-identical Backend A output. [All five configurations and timing results](../CHANGELOG.md#m14d-integer-benchmarks)
 
 Seed 0 ran 10,020 Fil-C mutations plus 20 corpus seeds per target on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics. All 303 checked inputs reached machine encoding per target. Each target resolved 196 initially and 107/107 on replay, for 303/303 per target and 321/321 external-dependency cases overall. Each target accepted one fewer input than v13.0.0 because M14b rejects a duplicate `IntView` tag with `SC0227`. [Fil-C results](../CHANGELOG.md#m14d-fil-c-randomized-suite)
+
+### 4.13 M15 — Profile-Driven Scalar Loop Hardening & Narrow-Width (`uint8_t`/`int16_t`) SIMD
+
+M15 targets the end-to-end `tools/sc_wav/` gap measured in M14c at v14.0.0 (`b063511`). Median elapsed time was 4.90×–6.21× the Plain C `-O3` reference on native x86-64 and 1.93×–2.62× under QEMU AArch64.
+
+Keep the freeze on new `sc_*` built-ins and intrinsics active throughout M15. Use strict C23 for all compiler and test-harness implementation code, including existing implementation that needs conversion, and build it with Fil-C (`/opt/fil/bin/filcc -std=c23 -Wall -Wextra -Werror`). Exercise the optimizations through ordinary Safe C23 source patterns in `tools/sc_wav/` and the regression kernels.
+
+#### M15a — `sc_wav` Profiling & Scalar Loop Hardening
+
+- Profile v14.0.0 on native x86-64 before optimizing. Use the M14c mono and stereo workloads to identify the dominant scalar loops and quantify process startup, syscall, and streaming I/O overhead. Record the profile and use it to prioritize optimizer work.
+- Extend value range propagation (VRP) to elide affine and strided bounds checks such as `2*i` and `2*i+1` when the proof covers the entire loop and the index arithmetic cannot wrap. Hoist loop-invariant slice bases and lengths when their values are stable. Preserve exact trap behavior for unproven accesses, including zero-trip behavior and side-effect ordering before a trap.
+- Lower scalar `min`, `max`, clamp, and absolute-value idioms to branchless instructions where source semantics permit. Use `cmov` on x86-64 and `csel` on AArch64 for integer idioms, and `minss`/`maxss` or `fminnm`/`fmaxnm` for eligible binary32 idioms. Preserve integer overflow behavior, NaN selection, and signed zero as required by the source expression.
+
+#### M15b — Narrow-Width (`uint8_t`/`int16_t`) Conversion, Clamp/Pack & Peak-Abs SIMD
+
+- Auto-vectorize contiguous little-endian PCM16 decode and signed widening to binary32, binary32 clamp and truncation toward zero followed by PCM16 packing, and widening `max(abs(x))` reductions. Widen before taking the absolute value so `INT16_MIN` contributes 32,768 to the peak.
+- Emit SSE2, AVX2 behind `--cpu-features=avx2`, and NEON with byte-identical Linux/macOS loop bodies. Verify `vzeroupper` at AVX2 vector exits and upper-lane cleanup on paths to calls and returns. Disassemble the production vector bodies and require zero inner-loop spills, reloads, or bounds-trap branches.
+- Require proven bounds and disjoint accessed byte ranges for vector execution, using a runtime overlap guard where needed. Preserve the original scalar path on overlap, range arithmetic overflow, or unproven bounds. Handle zero-length inputs and partial vectors with the original scalar semantics.
+
+#### M15c — Differential Edge-Case Suite, DWARF `-g` & `sc_wav` End-to-End Audit
+
+- Verify bit-exact parity against scalar execution for every length from 0 through 33, SIMD-unaligned offsets, clamp and truncation at and around `INT16_MIN` and `INT16_MAX`, widening peak magnitude, and overlap fallback. Verify exact traps for unproven bounds. Run the suite on Backend A (`-O3 -Wall -Wextra -Werror`), native SSE2, native AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`.
+- Verify DWARF 4 line-table spans for the new kernels and `sc_wav` on native Linux targets with `-g`, including vector instructions, scalar tails, reductions, and retained traps. Compare `.text` and `.eh_frame` byte-for-byte with and without `-g` on SSE2, AVX2, and NEON.
+- Re-run `make bench-sc-wav` on v14.0.0 and M15 under the same conditions. Each run uses 66 alternating pairs pinned to CPU 1, with 11 pairs per target and workload and verification of the WAV SHA-256 and stderr metrics. Report per-target and per-workload median paired ratios against Plain C `-O3` before and after M15, and the corresponding speedup against v14.0.0. [Benchmark protocol](../tools/sc_wav/README.md)
+
+#### M15d — M15 Gate
+
+- Pass `make -j4 test` through M15c, including 135/135 `sc_inspect` executions in each of the baseline and `-g` matrices, 174/174 `sc_wav` parity executions, DWARF and GDB checks, and Mach-O SHA-256 signature verification.
+- Compare `.text` and `.eh_frame` against v14.0.0 (`b063511`) on the existing integer and FP benchmarks across SSE2, AVX2, and NEON, with and without `-g`. Document any intentional code or unwind changes from M15a or M15b. Require `SC_BENCH_AVX2=1 make bench` median paired elapsed-time ratios against Plain C `-O3` of at most 1.00× for Backend A, 1.50× for SSE2, and 1.00× for AVX2. Confirm measurable `make bench-sc-wav` speedups against v14.0.0.
+- Pass the seed-0 Fil-C suite on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc` with zero compiler or harness traps, crashes, or Fil-C panics. Match M14d's 10,020 randomized inputs plus 20 fixed corpus seeds per target.
 
 ---
 
