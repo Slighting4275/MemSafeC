@@ -181,8 +181,8 @@ static void audit_function(Assembly a, const char *name, uint64_t lo, uint64_t h
 static void avx_functions(Assembly a, const char *image) {
     Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", "--name=apply_gain", "--name=sum_squares",
         "--name=decode_pcm16", "--name=decode_stereo_pcm16", "--name=quantize_pcm16", "--name=peak_pcm16",
-        "--name=serialize_pcm16", image, nullptr });
-    uint64_t low[7], high[7], lo = 0, hi;
+        "--name=serialize_pcm16", "--name=serialize_stereo_pcm16", image, nullptr });
+    uint64_t low[8], high[8], lo = 0, hi;
     size_t count = 0;
     char name[64] = {};
     char *state;
@@ -191,13 +191,13 @@ static void avx_functions(Assembly a, const char *image) {
         if (sscanf(p, "DW_AT_name (\"%63[^\"]", name) == 1) continue;
         if (sscanf(p, "DW_AT_low_pc (%" SCNx64 ")", &lo) == 1) continue;
         if (sscanf(p, "DW_AT_high_pc (%" SCNx64 ")", &hi) == 1) {
-            REQUIRE(count < 7 && lo < hi && name[0] != '\0');
+            REQUIRE(count < sizeof low / sizeof low[0] && lo < hi && name[0] != '\0');
             low[count] = lo;
             high[count++] = hi;
             audit_function(a, name, lo, hi);
         }
     }
-    REQUIRE(count == 7);
+    REQUIRE(count == sizeof low / sizeof low[0]);
     for (size_t i = 0; i < a.count; ++i) {
         if (strstr(a.ins[i].args, "%ymm") == nullptr) continue;
         size_t matches = 0;

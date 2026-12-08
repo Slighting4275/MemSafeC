@@ -212,6 +212,19 @@ static void a64_pcm_stereo(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *i
     }
 }
 
+static void a64_pcm_interleave(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint32_t frame = a64_operand(o, fn, ins->args[1], 11);
+    uint32_t left = a64_operand(o, fn, ins->a, 10);
+    a64_three_regs(o, 0x8b000400u, 10, left, frame); /* input + frame * 2 */
+    a64_mem_offset(o, 0x3dc00000u, 0, 10, 16, 0);
+    uint32_t right = a64_operand(o, fn, ins->args[0], 10);
+    a64_three_regs(o, 0x8b000400u, 10, right, frame);
+    a64_mem_offset(o, 0x3dc00000u, 1, 10, 16, 0);
+    uint32_t dst = a64_operand(o, fn, ins->b, 10);
+    a64_three_regs(o, 0x8b000800u, 10, dst, frame); /* output + frame * 4 */
+    a64_emit(o, 0x4c008540u); /* st2 {v0.8h, v1.8h}, [x10] */
+}
+
 static void a64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     uint32_t src = a64_operand(o, fn, ins->a, 10);
     uint32_t dst = a64_operand(o, fn, ins->b, 11);
@@ -999,6 +1012,9 @@ bool sc_encode_aarch64(ScInterner *intern,
                         break;
                     case LIR_VPCM_STEREO:
                         a64_pcm_stereo(out_obj, fn, ins);
+                        break;
+                    case LIR_VPCM_INTERLEAVE:
+                        a64_pcm_interleave(out_obj, fn, ins);
                         break;
                     case LIR_VPCM_PACK:
                         a64_pcm_pack(out_obj, fn, ins);

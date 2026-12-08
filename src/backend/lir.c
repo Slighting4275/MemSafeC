@@ -267,7 +267,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
     if (ins.location.span.file_id == SC_FILE_NONE) ins.location.span = lc->span;
     switch (ins.op) {
         case LIR_NOP: case LIR_TRAP: case LIR_STORE: case LIR_VSTORE: case LIR_VZEROUPPER:
-        case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_PACK:
+        case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_INTERLEAVE: case LIR_VPCM_PACK:
             ins.dst = SC_VREG_NONE;
             break;
         default:
@@ -298,7 +298,8 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
         case LIR_ROTL64: case LIR_ROTR64: case LIR_MIN_I64: case LIR_MAX_I64:
         case LIR_VBINARY: case LIR_VSTORE: case LIR_VDOT_ACCUM: case LIR_VINSERT_LOW:
         case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
-        case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_PACK: case LIR_VPEAK_ACCUM:
+        case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_INTERLEAVE:
+        case LIR_VPCM_PACK: case LIR_VPEAK_ACCUM:
             break;
         default:
             ins.b = SC_VREG_NONE;
@@ -3591,7 +3592,7 @@ static ScNarrowLoop lir_analyze_pcm_peak(ScLirLower *lc, ScStmt *const *s, const
 }
 
 static const ScExpr *lir_pcm_store_byte(ScLirLower *lc, const ScStmt *stmt, const ScVrpBinding *iv,
-                                        const ScVrpBinding *sample, unsigned offset) {
+                                        const ScVrpBinding *sample, unsigned stride, unsigned offset) {
     const ScExpr *assign = lir_narrow_assignment(stmt);
     if (assign == nullptr) return nullptr;
     const ScExpr *lhs = assign->binary.lhs;
@@ -3605,25 +3606,40 @@ static const ScExpr *lir_pcm_store_byte(ScLirLower *lc, const ScStmt *stmt, cons
         return nullptr;
     }
     const ScExpr *value = lir_narrow_cast(lc, byte, LIR_C_INT, 8, true);
-    if (offset != 0) {
+    if ((offset & 1u) != 0) {
         value = lir_narrow_binary(value, SC_TOK_RSHIFT);
         if (value == nullptr || !lir_narrow_int(value->binary.rhs, 8)) return nullptr;
         value = value->binary.lhs;
     }
     if (!lir_uses_binding(value, sample)) return nullptr;
-    return lir_pcm_index(lhs, iv, 2, offset);
+    return lir_pcm_index(lhs, iv, stride, offset);
 }
 
-static ScNarrowLoop lir_analyze_pcm_serialize(ScLirLower *lc, ScStmt *const *s, const ScVrpBinding *iv) {
-    const ScExpr *word = lir_narrow_initializer(lc, s[0], LIR_C_INT, 16, true);
+static const ScExpr *lir_pcm_serialized_word(ScLirLower *lc, const ScStmt *s, const ScVrpBinding *iv) {
+    const ScExpr *word = lir_narrow_initializer(lc, s, LIR_C_INT, 16, true);
     const ScExpr *input = lir_narrow_cast(lc, word, LIR_C_INT, 16, true);
     if (input == nullptr || !lir_vector_index(input, iv) ||
-        !lir_narrow_type(lc, input->ty, LIR_C_INT, 16, false)) return (ScNarrowLoop){};
-    const ScExpr *lo = lir_pcm_store_byte(lc, s[1], iv, s[0]->var.vrp_binding, 0);
-    const ScExpr *hi = lir_pcm_store_byte(lc, s[2], iv, s[0]->var.vrp_binding, 1);
-    if (lo == nullptr || hi == nullptr || lo->vrp_binding != hi->vrp_binding) return (ScNarrowLoop){};
-    return (ScNarrowLoop){ .op = LIR_VSTORE, .source = input->index.base, .destination = lo,
-                           .span = s[1]->span };
+        !lir_narrow_type(lc, input->ty, LIR_C_INT, 16, false)) return nullptr;
+    return input->index.base;
+}
+
+static ScNarrowLoop lir_analyze_pcm_serialize(ScLirLower *lc, ScStmt *const *s, const ScVrpBinding *iv,
+                                             bool stereo) {
+    const ScExpr *left = lir_pcm_serialized_word(lc, s[0], iv);
+    const ScExpr *right = stereo ? lir_pcm_serialized_word(lc, s[1], iv) : nullptr;
+    if (left == nullptr || (stereo && right == nullptr)) return (ScNarrowLoop){};
+    unsigned stride = stereo ? 4 : 2;
+    unsigned first_store = stereo ? 2 : 1;
+    const ScExpr *output = nullptr;
+    for (unsigned byte = 0; byte < stride; ++byte) {
+        const ScExpr *base = lir_pcm_store_byte(lc, s[first_store + byte], iv,
+                                               s[byte / 2]->var.vrp_binding, stride, byte);
+        if (base == nullptr || (output != nullptr && base->vrp_binding != output->vrp_binding))
+            return (ScNarrowLoop){};
+        output = base;
+    }
+    return (ScNarrowLoop){ .op = stereo ? LIR_VPCM_INTERLEAVE : LIR_VSTORE, .source = left,
+                           .right = right, .destination = output, .span = s[first_store]->span };
 }
 
 static ScNarrowLoop lir_analyze_narrow_loop(ScLirLower *lc, const ScStmt *stmt) {
@@ -3642,10 +3658,11 @@ static ScNarrowLoop lir_analyze_narrow_loop(ScLirLower *lc, const ScStmt *stmt) 
             return left;
         }
         case 3: {
-            ScNarrowLoop copy = lir_analyze_pcm_serialize(lc, body->block.stmts, iv);
+            ScNarrowLoop copy = lir_analyze_pcm_serialize(lc, body->block.stmts, iv, false);
             return copy.op == LIR_VSTORE ? copy : lir_analyze_pcm_peak(lc, body->block.stmts, iv);
         }
         case 4: return lir_analyze_pcm_pack(lc, body->block.stmts, iv);
+        case 6: return lir_analyze_pcm_serialize(lc, body->block.stmts, iv, true);
         default: return (ScNarrowLoop){};
     }
 }
@@ -3781,11 +3798,12 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     if (plan.op == LIR_NOP) return false;
     bool peak = plan.op == LIR_VPEAK_ACCUM;
     bool stereo = plan.op == LIR_VPCM_STEREO;
+    bool interleave = plan.op == LIR_VPCM_INTERLEAVE;
     uint8_t lanes = sc_lir_vector_bytes(lc->target) / (peak || stereo ? 4 : 2);
     ScVectorSlice src = { .expr = plan.source, .bytes = stereo || plan.op == LIR_VPCM_PACK ? 4 : 2 };
     bool serialize = plan.op == LIR_VSTORE;
     ScVectorSlice dst = { .expr = plan.destination, .bytes = plan.op == LIR_VPCM_PACK || serialize ? 2 : 4 };
-    ScVectorSlice right = { .expr = plan.right, .bytes = 4 };
+    ScVectorSlice right = { .expr = plan.right, .bytes = interleave ? 2 : 4 };
     const ScExpr *cond = stmt->for_s.cond;
     uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
     uint32_t limit = lir_op2(lc, LIR_AND, count, lir_k(lc, -(int64_t)lanes));
@@ -3807,7 +3825,7 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         uint32_t apart = lir_narrow_apart(lc, src.base, src_end, dst.base, dst_end);
         ok = lir_op2(lc, LIR_AND, ok, lir_op2(lc, LIR_UCMP_GE, dst_end, dst.base));
         ok = lir_op2(lc, LIR_AND, ok, apart);
-        if (stereo) {
+        if (stereo || interleave) {
             right.base = lir_vector_base(lc, &right);
             uint32_t right_end = lir_narrow_end(lc, right.base, count, right.bytes);
             ok = lir_op2(lc, LIR_AND, ok, lir_op2(lc, LIR_UCMP_GE, right_end, right.base));
@@ -3817,6 +3835,17 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     }
     lir_jnz(lc, ok, setup, tail);
     lc->cur_bb = setup;
+    if (interleave && lc->target->arch == SC_ARCH_X86_64) {
+        /* The ABI pins incoming argument vregs outside the caller-saved bank
+         * while they are received. Only their loop-local copies need to stay
+         * in registers, and an incoming stack slot is read here at most once. */
+        uint32_t *bases[] = { &src.base, &dst.base, &right.base };
+        for (size_t i = 0; i < sizeof bases / sizeof *bases; ++i) {
+            uint32_t copy = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_COPY, .dst = copy, .a = *bases[i], .keep_copy = true });
+            *bases[i] = copy;
+        }
+    }
     uint32_t acc = SC_VREG_NONE;
     uint32_t *thresholds = nullptr;
     if (peak) {
@@ -3847,6 +3876,15 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         move.b = words;
         move.location.span = plan.span;
         lir_emit(lc, move);
+    } else if (interleave) {
+        /* Keep the three bases and frame index in registers. The encoder can
+         * use scaled addresses without three additional live pointers. */
+        uint32_t *args = sc_arena_alloc_array(lc->arena, uint32_t, 2);
+        args[0] = right.base;
+        args[1] = iv;
+        lir_emit(lc, (ScLirInst){ .op = LIR_VPCM_INTERLEAVE, .a = src.base, .b = dst.base,
+                                  .args = args, .arg_count = 2, .lane_bytes = 2, .vector_lanes = lanes,
+                                  .location.span = plan.span });
     } else {
         uint32_t input = lir_vector_address(lc, &src, iv);
         uint32_t output = peak ? SC_VREG_NONE : lir_vector_address(lc, &dst, iv);

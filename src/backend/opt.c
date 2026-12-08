@@ -119,7 +119,7 @@ static void sc_opt_func(ScLirFunc *fn) {
                 continue;
             }
 
-            if (ins->op == LIR_COPY && ins->dst < n && ins->a < n &&
+            if (ins->op == LIR_COPY && !ins->keep_copy && ins->dst < n && ins->a < n &&
                 defs[ins->dst] == 1 && defs[ins->a] == 1) {
                 copy_of[ins->dst] = ins->a;
                 if (is_const[ins->a]) {

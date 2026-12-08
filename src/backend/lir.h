@@ -109,6 +109,7 @@ typedef enum ScLirOp : uint8_t {
     LIR_FABS_IF_NEG, /* dst = a < 0 ? -a : a, including negative zero and NaNs */
     LIR_VPCM_DECODE, /* Decode packed little-endian s16 at a to binary32 at b. */
     LIR_VPCM_STEREO, /* Decode and split interleaved s16 at a to b and args[0]. */
+    LIR_VPCM_INTERLEAVE, /* Interleave s16 slices a and args[0] into byte slice b at frame args[1]. */
     LIR_VPCM_PACK,   /* Clamp binary32 at a with args[0..1], truncate and pack to s16 at b. */
     LIR_VPEAK_ACCUM, /* dst == a, max with widened abs of the s16 samples at b. */
     LIR_VPEAK_MAX,   /* Horizontal maximum of the nonnegative dwords in a. */
@@ -185,6 +186,7 @@ typedef struct ScLirInst {
     bool trap_ovf;      /* Trap on signed 64-bit overflow (--trap-overflow) */
     bool is_dead;
     bool mutable_def;  /* A promoted store may define a new value on later loop entries. */
+    bool keep_copy;    /* Preserve the live-range split until register allocation. */
     bool slice_descriptor; /* A local slice slot, or a promoted store to one of its words. */
     bool is_f32;        /* Widen a float LOAD to double or narrow a double for a float STORE. */
     enum : uint8_t { SC_A64_DEFAULT, SC_A64_IMMEDIATE, SC_A64_LSL, SC_A64_INDEXED } a64_form;

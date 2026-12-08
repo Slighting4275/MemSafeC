@@ -706,7 +706,7 @@ void check_fp_debug(void) {
 }
 
 typedef enum NarrowKind {
-    NARROW_MONO, NARROW_STEREO, NARROW_PACK, NARROW_PEAK, NARROW_SERIALIZE, NARROW_COUNT
+    NARROW_MONO, NARROW_STEREO, NARROW_PACK, NARROW_PEAK, NARROW_SERIALIZE, NARROW_INTERLEAVE, NARROW_COUNT
 } NarrowKind;
 
 typedef struct NarrowBody {
@@ -750,34 +750,44 @@ static bool narrow_serialization_loop(Instructions fn, size_t first, size_t end,
     return load && store;
 }
 
-static void check_narrow_byte_order(const NativeTarget *target) {
-    char image[FP_PATH_SIZE];
-    snprintf(image, sizeof image, FP_WORK "/m15c-byte-order-%s", target->name);
-    native_build(image, "tests/m15b/narrow.sc", target, false, true);
-    Instructions all = disassemble(image, target->arm);
-    Function ranges[64] = {};
-    size_t count = dwarf_functions(image, ranges, ARRAY_LEN(ranges));
-    Instructions fn = function_instructions(all, ranges, count, "serialize_big_endian");
+static void check_scalar_byte_stores(Instructions fn, const NativeTarget *target, unsigned minimum) {
     const char *store = target->arm ? "strb" : "movb";
     size_t byte_stores = 0;
     for (size_t i = 0; i < fn.count; ++i) {
         const Insn *ins = &fn.items[i];
         byte_stores += strcmp(ins->op, store) == 0;
         if (target->arm) {
-            REQUIRE(ins->args[0] != 'q' && ins->args[0] != 'v');
+            REQUIRE(ins->args[0] != 'q' && ins->args[0] != 'v' && strncmp(ins->op, "st2", 3) != 0);
         } else {
             REQUIRE(strstr(ins->args, "%xmm") == nullptr && strstr(ins->args, "%ymm") == nullptr);
         }
     }
-    REQUIRE(byte_stores >= 2);
+    REQUIRE(byte_stores >= minimum);
+}
+
+static void check_narrow_byte_order(const NativeTarget *target, bool stereo) {
+    char image[FP_PATH_SIZE];
+    snprintf(image, sizeof image, FP_WORK "/%s-byte-order-%s", stereo ? "m16a" : "m15c", target->name);
+    native_build(image, stereo ? "tests/m16a/stereo.sc" : "tests/m15b/narrow.sc", target, false, true);
+    Instructions all = disassemble(image, target->arm);
+    Function ranges[64] = {};
+    size_t count = dwarf_functions(image, ranges, ARRAY_LEN(ranges));
+    if (stereo) {
+        const char *const names[] = { "big_endian", "crossed_channels", "padded_stride", "unproven" };
+        for (size_t i = 0; i < ARRAY_LEN(names); ++i)
+            check_scalar_byte_stores(function_instructions(all, ranges, count, names[i]), target, 4);
+        printf("PASS [M16a] %s big-endian, crossed-channel, padded-stride and unproven loops stay scalar\n", target->name);
+    } else {
+        check_scalar_byte_stores(function_instructions(all, ranges, count, "serialize_big_endian"), target, 2);
+        printf("PASS [M15c audit] %s swapped PCM16 stores stay scalar\n", target->name);
+    }
     free(all.items);
-    printf("PASS [M15c audit] %s swapped PCM16 stores stay scalar\n", target->name);
 }
 
 static void check_narrow_body(Instructions fn, Loop loop, NarrowKind kind,
                               const NativeTarget *target, FILE *log, NarrowBody *body) {
-    static const char *const names[] = { "decode", "stereo decode", "clamp and pack", "peak", "serialize" };
-    static const unsigned loads[] = { 1, 1, 2, 1, 1 }, stores[] = { 2, 2, 1, 0, 1 };
+    static const char *const names[] = { "decode", "stereo decode", "clamp and pack", "peak", "serialize", "stereo interleave" };
+    static const unsigned loads[] = { 1, 1, 2, 1, 1, 2 }, stores[] = { 2, 2, 1, 0, 1, 2 };
     static const char *const sse_ops[] = {
         "movq", "movdqu", "movdqa", "movups", "punpcklwd", "punpckhwd", "psrad", "pslld",
         "cvtdq2ps", "cvttps2dq", "maxps", "minps", "packssdw", "pxor", "psubd", "pcmpgtd", "pand",
@@ -798,11 +808,20 @@ static void check_narrow_body(Instructions fn, Loop loop, NarrowKind kind,
             REQUIRE(supported);
         }
         if (target->arm && strchr(ins->args, '[') != nullptr) {
-            if (strcmp(ins->op, "ldr") == 0 || strncmp(ins->op, "ld2", 3) == 0) ++reads;
+            if (kind == NARROW_INTERLEAVE) {
+                if (strcmp(ins->op, "ldr") == 0 && ins->args[0] == 'q') ++reads;
+                else {
+                    REQUIRE(strncmp(ins->op, "st2", 3) == 0 &&
+                            (strstr(ins->args, ".8h") != nullptr || strcmp(ins->op, "st2.8h") == 0));
+                    ++writes;
+                }
+            } else if (strcmp(ins->op, "ldr") == 0 || strncmp(ins->op, "ld2", 3) == 0) ++reads;
             else if (strcmp(ins->op, "str") == 0) ++writes;
             else REQUIRE(false);
         } else if (!target->arm && strchr(ins->args, '(') != nullptr) {
             REQUIRE(strstr(ins->args, target->avx ? "%ymm" : "%xmm") != nullptr);
+            if (kind == NARROW_INTERLEAVE)
+                REQUIRE(strcmp(ins->op, target->avx ? "vmovdqu" : "movdqu") == 0);
             if (ins->args[0] == '%') ++writes;
             else ++reads;
         }
@@ -810,7 +829,8 @@ static void check_narrow_body(Instructions fn, Loop loop, NarrowKind kind,
         memcpy(body->bytes + body->size, ins->bytes, ins->size);
         body->size += ins->size;
     }
-    REQUIRE(reads == loads[kind] + (kind == NARROW_MONO && target->avx) && writes == stores[kind]);
+    REQUIRE(reads == loads[kind] + (kind == NARROW_MONO && target->avx) &&
+            writes == stores[kind] - (kind == NARROW_INTERLEAVE && target->arm));
     size_t first = loop.first, end = loop.branch;
     if (kind == NARROW_MONO) {
         REQUIRE(has_op(fn, first, end, target->arm ? "sshll" : target->avx ? "vpmovsxwd" : "punpcklwd"));
@@ -821,6 +841,20 @@ static void check_narrow_body(Instructions fn, Loop loop, NarrowKind kind,
         REQUIRE(!target->avx || has_op(fn, first, end, "vpermq"));
     } else if (kind == NARROW_PEAK) {
         REQUIRE(has_op(fn, first, end, target->arm ? "umax" : target->avx ? "vpmaxsd" : "pcmpgtd"));
+    } else if (kind == NARROW_INTERLEAVE && !target->arm) {
+        REQUIRE(has_op(fn, first, end, target->avx ? "vpunpcklwd" : "punpcklwd"));
+        REQUIRE(has_op(fn, first, end, target->avx ? "vpunpckhwd" : "punpckhwd"));
+        if (target->avx) {
+            unsigned low = 0, high = 0;
+            for (size_t i = first; i < end; ++i) {
+                const Insn *ins = &fn.items[i];
+                if (strcmp(ins->op, "vperm2i128") != 0) continue;
+                unsigned imm = (unsigned)strtoul(ins->args + 1, nullptr, 0);
+                low += imm == 0x20;
+                high += imm == 0x31;
+            }
+            REQUIRE(low == 1 && high == 1);
+        }
     }
     if (target->avx) {
         bool clean = false;
@@ -832,18 +866,19 @@ static void check_narrow_body(Instructions fn, Loop loop, NarrowKind kind,
         }
         REQUIRE(clean);
     }
-    printf("PASS [M15c audit] %s %s, %zu instructions, %u loads, %u stores\n", target->name,
-           names[kind], loop.branch - loop.first + 1, reads, writes);
+    printf("PASS [%s audit] %s %s, %zu instructions, %u loads, %u stores\n",
+           kind == NARROW_INTERLEAVE ? "M16a" : "M15c", target->name, names[kind],
+           loop.branch - loop.first + 1, reads, writes);
 }
 
 void check_narrow_wav(void) {
-    FILE *log = fopen(FP_WORK "/m15c-disassembly.txt", "wb");
+    FILE *log = fopen(FP_WORK "/m16a-disassembly.txt", "wb");
     REQUIRE(log != nullptr);
     NarrowBody code[4][NARROW_COUNT] = {};
     for (size_t t = 0; t < ARRAY_LEN(targets); ++t) {
         const NativeTarget *target = &targets[t];
         char image[FP_PATH_SIZE];
-        snprintf(image, sizeof image, FP_WORK "/m15c-%s", target->name);
+        snprintf(image, sizeof image, FP_WORK "/m16a-%s", target->name);
         const char *args[13] = { compiler, "build", "--backend=native", target->target };
         size_t n = 4;
         if (target->cpu != nullptr) args[n++] = target->cpu;
@@ -871,6 +906,9 @@ void check_narrow_wav(void) {
                        has_op(fn, first, end, target->avx ? "vcvtdq2ps" : "cvtdq2ps")) {
                 kind = has_op(fn, first, end, target->arm ? "ld2" : target->avx ? "vpslld" : "pslld")
                      ? NARROW_STEREO : NARROW_MONO;
+            } else if (target->arm ? narrow_vector_op(fn, first, end, "st2") || has_op(fn, first, end, "st2") :
+                       has_op(fn, first, end, target->avx ? "vperm2i128" : "punpckhwd")) {
+                kind = NARROW_INTERLEAVE;
             } else if (narrow_serialization_loop(fn, first, end, target)) {
                 kind = NARROW_SERIALIZE;
             } else {
@@ -880,14 +918,17 @@ void check_narrow_wav(void) {
         }
         for (size_t k = 0; k < NARROW_COUNT; ++k) REQUIRE(code[t][k].size != 0);
         free(fn.items);
-        if (t < 3) check_narrow_byte_order(target);
+        if (t < 3) {
+            check_narrow_byte_order(target, false);
+            check_narrow_byte_order(target, true);
+        }
     }
     for (size_t k = 0; k < NARROW_COUNT; ++k) {
         REQUIRE(code[2][k].size == code[3][k].size);
         REQUIRE(memcmp(code[2][k].bytes, code[3][k].bytes, code[2][k].size) == 0);
     }
     REQUIRE(fclose(log) == 0);
-    puts("PASS [M15c audit] 20 narrow vector bodies, 5 byte-identical ELF/Mach-O pairs");
+    puts("PASS [M16a audit] 24 narrow vector bodies, 6 byte-identical ELF/Mach-O pairs");
 }
 
 void check_integer_baseline(const char *baseline) {

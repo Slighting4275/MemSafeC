@@ -46,6 +46,19 @@ static void serialize_pcm16(char[_Slice] output, const int16_t[_Slice] input) {
     }
 }
 
+static void serialize_stereo_pcm16(char[_Slice] output, const int16_t[_Slice] left, const int16_t[_Slice] right) {
+    size_t complete = output.len / 4;
+    if (left.len > complete || left.len > right.len) return;
+    for (size_t i = 0; i < left.len; ++i) {
+        uint16_t lword = (uint16_t)left[i];
+        uint16_t rword = (uint16_t)right[i];
+        output[i * 4] = (char)(uint8_t)lword;
+        output[i * 4 + 1] = (char)(uint8_t)(lword >> 8);
+        output[i * 4 + 2] = (char)(uint8_t)rword;
+        output[i * 4 + 3] = (char)(uint8_t)(rword >> 8);
+    }
+}
+
 static uint32_t peak_pcm16(const int16_t[_Slice] input, uint32_t peak) {
     for (size_t i = 0; i < input.len; ++i) {
         int32_t sample = (int32_t)input[i];
@@ -124,16 +137,8 @@ void wav_process_block(const uint8_t[_Slice] bytes, char[_Slice] output, struct 
         const int16_t[_Slice] right_pcm = block->right.pcm;
         size_t complete = output.len / 4;
         if (left_pcm.len <= complete && left_pcm.len <= right_pcm.len) {
-            for (; i < left_pcm.len; ++i) {
-                size_t pos = 4 * i;
-                uint16_t left = (uint16_t)left_pcm[i];
-                uint16_t right = (uint16_t)right_pcm[i];
-                output[pos] = (char)(uint8_t)left;
-                output[pos + 1] = (char)(uint8_t)(left >> 8);
-                size_t right_pos = 4 * i + 2;
-                output[right_pos] = (char)(uint8_t)right;
-                output[right_pos + 1] = (char)(uint8_t)(right >> 8);
-            }
+            serialize_stereo_pcm16(output, left_pcm, right_pcm);
+            i = left_pcm.len;
         }
     } else {
         size_t complete = output.len / 2;

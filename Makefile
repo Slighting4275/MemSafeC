@@ -289,8 +289,10 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	./$(TEST_DIR)/filcc_workflows wav-audit "./$(BIN_RELEASE)"
 	@echo "==> Running M15a scalar loop hardening and trap parity"
 	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m15a
-	@echo "==> Running M15b and M15c narrow PCM disassembly, differential and trap checks"
+	@echo "==> Running M15b through M16a narrow PCM disassembly, differential and trap checks"
 	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m15b
+	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m16a
+	./$(TEST_DIR)/filcc_workflows stereo-debug "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

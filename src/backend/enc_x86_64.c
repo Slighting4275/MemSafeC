@@ -1130,6 +1130,42 @@ static void x64_pcm_stereo(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *i
     }
 }
 
+static void x64_pcm_interleave(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
+    uint8_t frame = x64_operand(o, fn, ins->args[1], X64_RDX);
+    if (avx2) {
+        uint8_t packed = X64_VEX_66 | X64_VEX_256;
+        uint8_t unaligned = X64_VEX_F3 | X64_VEX_256;
+        uint8_t left = x64_operand(o, fn, ins->a, X64_RAX);
+        x64_vex_mem(o, X64_VEX_0F, unaligned, 0x6f, 0, left, frame, 1, 0);
+        uint8_t right = x64_operand(o, fn, ins->args[0], X64_RAX);
+        x64_vex_mem(o, X64_VEX_0F, unaligned, 0x6f, 1, right, frame, 1, 0);
+        x64_vex_rr(o, X64_VEX_0F, packed, 0x61, 2, 0, 1); /* frames 0..3 and 8..11 */
+        x64_vex_rr(o, X64_VEX_0F, packed, 0x69, 0, 0, 1); /* frames 4..7 and 12..15 */
+        x64_vex_rr(o, X64_VEX_0F3A, packed, 0x46, 1, 2, 0);
+        sc_codeobj_emit_u8(o, 0x20); /* vperm2i128: join the two low halves */
+        x64_vex_rr(o, X64_VEX_0F3A, packed, 0x46, 2, 2, 0);
+        sc_codeobj_emit_u8(o, 0x31); /* vperm2i128: join the two high halves */
+        uint8_t dst = x64_operand(o, fn, ins->b, X64_RAX);
+        x64_vex_mem(o, X64_VEX_0F, unaligned, 0x7f, 1, dst, frame, 2, 0);
+        x64_vex_mem(o, X64_VEX_0F, unaligned, 0x7f, 2, dst, frame, 2, 32);
+    } else {
+        uint8_t left = x64_operand(o, fn, ins->a, X64_RAX);
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x6f, 0, left, frame, 1, 0);
+        uint8_t right = x64_operand(o, fn, ins->args[0], X64_RAX);
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x6f, 1, right, frame, 1, 0);
+        x64_sse2_copy(o, 2, 0);
+        x64_sse2_rr(o, 0x61, 0, 1); /* punpcklwd */
+        x64_sse2_rr(o, 0x69, 2, 1); /* punpckhwd */
+        uint8_t dst = x64_operand(o, fn, ins->b, X64_RAX);
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x7f, 0, dst, frame, 2, 0);
+        sc_codeobj_emit_u8(o, 0xf3);
+        x64_mem(o, false, true, 0x7f, 2, dst, frame, 2, 16);
+    }
+}
+
 static void x64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, bool avx2) {
     uint8_t src = x64_operand(o, fn, ins->a, X64_RAX);
     uint8_t dst = x64_operand(o, fn, ins->b, X64_RCX);
@@ -2154,6 +2190,9 @@ bool sc_encode_x86_64(ScInterner *intern,
                         break;
                     case LIR_VPCM_STEREO:
                         x64_pcm_stereo(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VPCM_INTERLEAVE:
+                        x64_pcm_interleave(out_obj, fn, ins, uses_ymm);
                         break;
                     case LIR_VPCM_PACK:
                         x64_pcm_pack(out_obj, fn, ins, uses_ymm);

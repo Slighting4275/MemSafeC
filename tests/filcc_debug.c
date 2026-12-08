@@ -906,11 +906,79 @@ static void wav_debug(const char *generator) {
     printf("M14b sc_wav debug logs: %s\n", work);
 }
 
+static uint64_t stereo_vector_load(const char *binary, bool arm, bool avx) {
+    Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", "--name=serialize_stereo_pcm16", binary, nullptr });
+    const char *low = strstr(dwarf.data, "DW_AT_low_pc"), *high = strstr(dwarf.data, "DW_AT_high_pc");
+    uint64_t start, end;
+    REQUIRE(low != nullptr && high != nullptr && sscanf(low, "DW_AT_low_pc (%" SCNx64, &start) == 1 &&
+            sscanf(high, "DW_AT_high_pc (%" SCNx64, &end) == 1 && end > start);
+    free(dwarf.data);
+    Path from, to;
+    path_format(from, "--start-address=0x%" PRIx64, start);
+    path_format(to, "--stop-address=0x%" PRIx64, end);
+    Blob dis = command_output((const char *const[]){ "llvm-objdump", "-d", "--no-show-raw-insn", from, to, binary, nullptr });
+    uint64_t result = 0;
+    char *save;
+    for (char *p = strtok_r(dis.data, "\n", &save); p != nullptr; p = strtok_r(nullptr, "\n", &save)) {
+        uint64_t pc;
+        char op[24], operands[128];
+        if (sscanf(p, " %" SCNx64 ": %23s %127[^\n]", &pc, op, operands) != 3) continue;
+        if (arm ? strcmp(op, "ldr") == 0 && operands[0] == 'q' :
+                  strcmp(op, avx ? "vmovdqu" : "movdqu") == 0 &&
+                  operands[0] != '%' && strchr(operands, '(') != nullptr) {
+            result = pc;
+            break;
+        }
+    }
+    free(dis.data);
+    REQUIRE(result != 0);
+    return result;
+}
+
+static void stereo_debug(void) {
+    Path work;
+    work_dir(work, "build/tests", "m16a-gdb");
+    const char *source = "tests/m16a/stereo.sc";
+    const char *const modes[] = { "d", "o" };
+    for (size_t i = 0; i < 3; ++i) {
+        bool arm = i == 2, avx = i == 1;
+        Path image, plain, breakpoint;
+        path_format(image, "%s/%s", work, isa_names[i]);
+        path_format(plain, "%s/%s-plain", work, isa_names[i]);
+        build_test(isas[i], plain, (const char *const[]){ source, nullptr }, nullptr);
+        build_test(isas[i], image, (const char *const[]){ source, nullptr }, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, image);
+        Blob executable = read_file(image);
+        Blob dwarf = verify_dwarf(image, executable);
+        free(dwarf.data);
+        free(executable.data);
+        path_format(breakpoint, "break *0x%" PRIx64, stereo_vector_load(image, arm, avx));
+        Debugger d = debugger(arm, avx);
+        REQUIRE(tool_available(d.gdb));
+        for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; ++mode) {
+            Path run, log;
+            path_format(run, "run %s", modes[mode]);
+            const char *const after[] = { "-ex", "disable 1", "-ex", "continue", nullptr };
+            Result r = debug_result(&d, image, (const char *const[]){ modes[mode], nullptr }, run,
+                                     (const char *const[]){ "-ex", breakpoint, nullptr }, mode == 0 ? after : nullptr);
+            path_format(log, "%s/%s-%s.log", work, isa_names[i], modes[mode]);
+            put_blob(log, r.out);
+            check_gdb_status("M16a vector load", r);
+            REQUIRE(has(r.out, "\nBreakpoint 1,") == (mode == 0) && has(r.out, "exited normally"));
+            free_result(r);
+        }
+        printf("PASS [M16a] %s DWARF 4 and code/unwind identity. GDB (%s) hit the disjoint vector load and bypassed all 128 overlaps\n",
+               isa_names[i], d.remote ? d.emulator : "native x86-64");
+    }
+    printf("M16a GDB logs: %s\n", work);
+}
+
 void debug_workflow(const char *mode, const char *extra) {
     make_dir("build/tests");
     if (strcmp(mode, "m11a") == 0 && extra != nullptr) m11a(extra);
     else if (strcmp(mode, "m11b") == 0 && extra != nullptr) m11b(extra);
     else if (strcmp(mode, "m11c") == 0) m11c();
     else if (strcmp(mode, "wav-debug") == 0 && extra != nullptr) wav_debug(extra);
+    else if (strcmp(mode, "stereo-debug") == 0) stereo_debug();
     else REQUIRE(false);
 }

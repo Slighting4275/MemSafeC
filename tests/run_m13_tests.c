@@ -301,13 +301,10 @@ static void check_differential(const Configuration *config, FILE *log) {
     }
 }
 
-static void check_affine_c(const char *binary) {
+static void check_bounds_elision(const char *binary, const char *const names[], size_t count) {
     char path[FP_PATH_SIZE];
     REQUIRE(snprintf(path, sizeof path, "%s.c", binary) < (int)sizeof path);
     Blob generated = read_file(path);
-    const char *const names[] = { "uint32_t pair_sum(", "uint32_t complete_pairs(",
-                                 "uint32_t guarded_pairs(", "uint32_t checked_pair(" };
-    size_t count = sizeof names / sizeof *names;
     for (size_t i = 0; i < count; ++i) {
         const char *start = strstr(generated.data, names[i]);
         REQUIRE(start != nullptr);
@@ -325,7 +322,11 @@ static void check_scalar_hardening(const Configuration *config, FILE *log) {
     char binary[FP_PATH_SIZE];
     snprintf(binary, sizeof binary, FP_WORK "/scalar-%s.exe", config->name);
     build_fixture(config, fixture, binary, false, false);
-    if (strcmp(config->name, "backend-a") == 0) check_affine_c(binary);
+    if (strcmp(config->name, "backend-a") == 0) {
+        const char *const names[] = { "uint32_t pair_sum(", "uint32_t complete_pairs(",
+                                     "uint32_t guarded_pairs(", "uint32_t checked_pair(" };
+        check_bounds_elision(binary, names, sizeof names / sizeof *names);
+    }
     check_probe(log, config, "scalar", binary, nullptr, "scalar hardening passed\n", 0);
     check_probe(log, config, "scalar", binary, "z", "", 0);
     check_probe(log, config, "scalar", binary, "c", "before\nafter\n", 0);
@@ -349,6 +350,23 @@ static void check_narrow_differential(const Configuration *config, FILE *log) {
            "zero trip and two unproven traps\n", config->name);
 }
 
+static void check_stereo_differential(const Configuration *config, FILE *log) {
+    char binary[FP_PATH_SIZE];
+    snprintf(binary, sizeof binary, FP_WORK "/stereo-%s.exe", config->name);
+    build_fixture(config, "tests/m16a/stereo.sc", binary, false, false);
+    if (strcmp(config->name, "backend-a") == 0) {
+        const char *const names[] = { "void serialize_stereo_pcm16(", "void big_endian(",
+                                     "void crossed_channels(", "void padded_stride(", "void unproven(" };
+        check_bounds_elision(binary, names, sizeof names / sizeof *names);
+    }
+    check_probe(log, config, "stereo", binary, nullptr, "stereo matrix and overlap passed\n", 0);
+    check_probe(log, config, "stereo", binary, "z", "", 0);
+    check_probe(log, config, "stereo", binary, "s", "before\n", config->trap);
+    check_probe(log, config, "stereo", binary, "t", "before\n", config->trap);
+    printf("PASS [M16a] %s 272 length/offset cases in each of five layouts including shared input, 128 overlaps, "
+           "zero trip, short slices and two unproven traps\n", config->name);
+}
+
 int main(int argc, char **argv) {
     REQUIRE(argc == 3 || argc == 4);
     compiler = argv[1];
@@ -358,7 +376,8 @@ int main(int argc, char **argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     bool scalar_only = argc == 4 && strcmp(argv[3], "--m15a") == 0;
     bool narrow_only = argc == 4 && strcmp(argv[3], "--m15b") == 0;
-    if (argc == 4 && !scalar_only && !narrow_only) {
+    bool stereo_only = argc == 4 && strcmp(argv[3], "--m16a") == 0;
+    if (argc == 4 && !scalar_only && !narrow_only && !stereo_only) {
         check_integer_baseline(argv[3]);
         return 0;
     }
@@ -386,6 +405,14 @@ int main(int argc, char **argv) {
         REQUIRE(log != nullptr);
         fputs("configuration\tmode\tcase\texit\n", log);
         for (size_t i = 0; i < sizeof configs / sizeof *configs; ++i) check_narrow_differential(&configs[i], log);
+        REQUIRE(fclose(log) == 0);
+        return 0;
+    }
+    if (stereo_only) {
+        FILE *log = fopen(FP_WORK "/m16a-results.tsv", "wb");
+        REQUIRE(log != nullptr);
+        fputs("configuration\tmode\tcase\texit\n", log);
+        for (size_t i = 0; i < sizeof configs / sizeof *configs; ++i) check_stereo_differential(&configs[i], log);
         REQUIRE(fclose(log) == 0);
         return 0;
     }
