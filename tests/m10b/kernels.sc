@@ -26,6 +26,11 @@ void mul_u64(uint64_t[_Slice] dst, const uint64_t[_Slice] a, const uint64_t[_Sli
     for (size_t i = 0; i < dst.len; ++i) dst[i] = a[i] * b[i];
 }
 
+void add_mixed_i64(int64_t[_Slice] dst, const int32_t[_Slice] a, const int64_t[_Slice] b) {
+    if (dst.len > a.len || dst.len > b.len) return;
+    for (size_t i = 0; i < dst.len; ++i) dst[i] = (int64_t)a[i] + b[i];
+}
+
 int32_t dot_i32(const int32_t[_Slice] a, const int32_t[_Slice] b) {
     if (a.len > b.len) return 0;
     int32_t sum = 0;

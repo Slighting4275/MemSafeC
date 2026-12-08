@@ -5,7 +5,7 @@ from pathlib import Path
 import resource
 import subprocess
 
-from run_m9c_tests import CONFIGURATIONS, LENGTHS, OFFSETS, bits, build, word
+from run_m9c_tests import LENGTHS, OFFSETS, WINDOW, bits, build, simd_configurations, word
 
 
 U32 = (1 << 32) - 1
@@ -21,7 +21,7 @@ def signed32(value):
 
 
 def folded_update(pairs, operation, width, offset):
-    values = [170] * 24
+    values = [170] * WINDOW
     values[offset:offset + len(pairs)] = [bits(operation(a, b), width) for a, b in pairs]
     state = 0
     for value in values:
@@ -31,16 +31,19 @@ def folded_update(pairs, operation, width, offset):
 
 def matrix_output():
     rows = []
+    a32, b32, a64, b64 = (pattern * 6 for pattern in (A32, B32, A64, B64))
     for n in LENGTHS:
         for offset in OFFSETS:
-            a, b = (offset + 1) % 4, (offset + 2) % 4
-            pairs32 = list(zip((A32 * 3)[a:a+n], (B32 * 3)[b:b+n]))
-            pairs64 = list(zip((A64 * 3)[a:a+n], (B64 * 3)[b:b+n]))
+            a, b = (offset + 1) % len(OFFSETS), (offset + 2) % len(OFFSETS)
+            pairs32 = list(zip(a32[a:a+n], b32[b:b+n]))
+            pairs64 = list(zip(a64[a:a+n], b64[b:b+n]))
+            mixed = list(zip(map(signed32, a32[a:a+n]), b64[b:b+n]))
             row = [n, offset, folded_update(pairs32, add, 32, offset),
                    folded_update(pairs32, xor, 32, offset),
                    folded_update(pairs32, mul, 32, offset),
                    folded_update(pairs64, sub, 64, offset),
                    folded_update(pairs64, mul, 64, offset),
+                   folded_update(mixed, add, 64, offset),
                    bits(sum(x*y for x, y in pairs32), 32),
                    bits(sum(signed32(x)*signed32(y) for x, y in pairs32), 64),
                    bits(sum(x*y for x, y in pairs32), 64)]
@@ -73,7 +76,7 @@ def main():
     }
     with (work / "results.tsv").open("w") as log:
         print("configuration\tmode\tcase\texit", file=log)
-        for config, (target, runner, trap_exit, trap_message) in CONFIGURATIONS.items():
+        for config, (target, runner, trap_exit, trap_message) in simd_configurations().items():
             for checked in (False, True):
                 mode = "checked" if checked else "wrap"
                 binary = work / f"{config}-{mode}.exe"
@@ -98,7 +101,8 @@ def main():
                     if not ok:
                         raise SystemExit(f"FAIL [M10b] {config} {mode} {case}: "
                                          f"{(result.returncode, result.stdout, result.stderr)!r}")
-            print(f"PASS [M10b] {config}: 288 kernel cases, 3 alias checks, 5 wrap/control runs and 5 traps",
+            print(f"PASS [M10b] {config}: {len(LENGTHS) * len(OFFSETS) * 9} kernel cases, "
+                  "3 alias checks, 5 wrap/control runs and 5 traps",
                   flush=True)
 
 

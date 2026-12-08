@@ -4,6 +4,7 @@ from itertools import zip_longest
 import os
 from pathlib import Path
 import resource
+import shutil
 import signal
 import subprocess
 
@@ -11,8 +12,9 @@ import subprocess
 COMPILER = Path("build/safec23")
 FIXTURES = Path("tests/m9c")
 WORK = Path("build/m9c")
-LENGTHS = (0, 1, 3, 4, 7, 8, 15, 16, 17)
-OFFSETS = range(4)
+LENGTHS = range(34)
+OFFSETS = range(8)
+WINDOW = 42
 CONFIGURATIONS = {
     "backend-a": ([], [], -signal.SIGILL, b""),
     "native-x64": (["--target=x86_64-linux-gnu"], [], -signal.SIGILL, b""),
@@ -24,6 +26,21 @@ CONFIGURATIONS = {
                      29, b"Unhandled illegal instruction"),  # STATUS_ILLEGAL_INSTRUCTION (0xc000001d)
     "filc": ([], [], -signal.SIGTRAP, b"filc safety error: llvm trap intrinsic"),
 }
+
+
+def simd_configurations():
+    target = ["--target=x86_64-linux-gnu", "--cpu-features=avx2"]
+    cpuinfo = Path("/proc/cpuinfo")
+    flags = [line.split(":", 1)[1].split() for line in cpuinfo.read_text().splitlines()
+             if line.startswith("flags") and ":" in line] if cpuinfo.exists() else []
+    if flags and all("avx2" in cpu for cpu in flags):
+        avx2 = (target, [], -signal.SIGILL, b"")
+    elif shutil.which("qemu-x86_64"):
+        avx2 = (target, ["qemu-x86_64", "-cpu", "max"], -signal.SIGILL, b"uncaught target signal 4")
+    else:
+        print("SKIP AVX2 execution: neither host AVX2 nor qemu-x86_64 is available", flush=True)
+        return CONFIGURATIONS
+    return {**CONFIGURATIONS, "native-avx2": avx2}
 
 
 def build(configuration, target, source, output, trap_overflow=False):
@@ -57,17 +74,17 @@ def matrix_output():
         (i64_max, i64_min, -1, 0, 1, i64_max, (1 << 32) + 1, -9),
         (u64_max, 0, 1 << 63, 1, i64_max, u64_max - 1, (1 << 32) + 1, 9),
     )
+    windows = [tuple(pattern[i % len(pattern)] for i in range(WINDOW)) for pattern in patterns]
     rows = []
     for length in LENGTHS:
         for offset in OFFSETS:
             row = [length, offset]
             hi = offset + length
-            windows = [(pattern * 3)[:22] for pattern in patterns]
             totals = [sum(values[offset:hi]) for values in windows]
             reductions = ([bits(i64_max + 3 * totals[0] + length, 64), bits(i32_max + totals[0], 32)],
                           [bits(u64_max + totals[1], 64), bits(u32_max + totals[1], 32)],
                           [bits(i64_min + totals[2], 64)], [bits(u64_max + totals[3], 64)])
-            updates = (lambda x: x + 1, lambda x: (x ^ 3) + 5, lambda x: x - 1, lambda x: x + 1)
+            updates = (lambda x: x + 1, lambda x: (x ^ 3) + 5, lambda x: x - 1, lambda x: x + 0x100000001)
             for values, accumulators, update, width in zip(windows, reductions, updates, (32, 32, 64, 64)):
                 row.extend(accumulators)
                 row.extend(bits(update(value) if offset <= i < hi else value, width)
@@ -115,7 +132,7 @@ def main():
     }
     with (WORK / "results.tsv").open("w") as log:
         print("configuration\tcase\tmode\texit", file=log)
-        for configuration, (target, runner, trap_exit, trap_message) in CONFIGURATIONS.items():
+        for configuration, (target, runner, trap_exit, trap_message) in simd_configurations().items():
             matrix = WORK / f"{configuration}-matrix.exe"
             build(configuration, target, FIXTURES / "vector_edges.sc", matrix)
             result = subprocess.run([*runner, matrix], capture_output=True, timeout=90)

@@ -114,6 +114,7 @@ static void sc_print_usage(FILE *out) {
             "  -I <dir>             Add header include directory\n"
             "  --target=<triple>    Target ABI (%s)\n"
             "  --backend=<mode>     Backend: cc (default), filcc, or native (from-scratch cross-compiler)\n"
+            "  --cpu-features=<isa> Native x86-64 only: sse2 (default) or avx2 (requires AVX2 at runtime)\n"
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
             "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
@@ -165,6 +166,7 @@ int main(int argc, char **argv) {
     size_t input_count = 0;
     const char *output_path = nullptr;
     const char *backend = "cc";
+    const char *cpu_features = nullptr;
     ScTargetInfo target = sc_target_default();
     const char *inc_dirs[32] = {};
     size_t inc_count = 0;
@@ -189,6 +191,19 @@ int main(int argc, char **argv) {
             }
         } else if (strncmp(arg, "--backend=", 10) == 0) {
             backend = arg + 10;
+        } else if (strncmp(arg, "--cpu-features=", sizeof "--cpu-features=" - 1) == 0) {
+            if (cpu_features != nullptr) {
+                fputs("error[SC0012]: --cpu-features can only be specified once\n", stderr);
+                return 2;
+            }
+            cpu_features = arg + sizeof "--cpu-features=" - 1;
+            if (strcmp(cpu_features, "sse2") != 0 && strcmp(cpu_features, "avx2") != 0) {
+                fprintf(stderr, "error[SC0012]: unsupported CPU feature set '%s' (expected sse2 or avx2)\n", cpu_features);
+                return 2;
+            }
+        } else if (strcmp(arg, "--cpu-features") == 0) {
+            fputs("error[SC0012]: use --cpu-features=sse2 or --cpu-features=avx2\n", stderr);
+            return 2;
         } else if (strcmp(arg, "--static-syscall") == 0) {
             /* Default for native Linux ELF64 */
         } else if (strncmp(arg, "--link-obj=", 11) == 0) {
@@ -223,6 +238,14 @@ int main(int argc, char **argv) {
             fprintf(stderr, "error[SC0003]: too many input files (max 64)\n");
             return 2;
         }
+    }
+
+    if (cpu_features != nullptr) {
+        if (cmd != SC_CMD_BUILD || strcmp(backend, "native") != 0 || target.arch != SC_ARCH_X86_64) {
+            fputs("error[SC0012]: --cpu-features requires build --backend=native and an x86-64 target\n", stderr);
+            return 2;
+        }
+        target.x86_avx2 = strcmp(cpu_features, "avx2") == 0;
     }
 
     if (input_count == 0) {

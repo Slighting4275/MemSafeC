@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -55,7 +56,30 @@ static void write_file(const char *path, const char *text) {
     fclose(fp);
 }
 
+static bool host_has_avx2(void) {
+    FILE *cpuinfo = fopen("/proc/cpuinfo", "r");
+    if (cpuinfo == nullptr) return false;
+    char line[8192];
+    bool found = false;
+    while (fgets(line, sizeof line, cpuinfo) != nullptr) {
+        if (strncmp(line, "flags", 5) != 0) continue;
+        if (strstr(line, " avx2 ") == nullptr && strstr(line, " avx2\n") == nullptr) {
+            found = false;
+            break;
+        }
+        found = true;
+    }
+    fclose(cpuinfo);
+    return found;
+}
+
 int main(void) {
+    const char *avx2_setting = getenv("SC_BENCH_AVX2");
+    bool bench_avx2 = avx2_setting != nullptr && strcmp(avx2_setting, "1") == 0;
+    if (bench_avx2 && !host_has_avx2()) {
+        fputs("FAIL: SC_BENCH_AVX2=1 requires AVX2 on the Linux x86-64 benchmark host\n", stderr);
+        return 1;
+    }
     (void)mkdir("build", 0755);
     (void)mkdir("build/bench", 0755);
 
@@ -67,6 +91,7 @@ int main(void) {
     const char *bin_safec  = "build/bench/bin_safec_o3";
     const char *bin_filc   = "build/bench/bin_safec_filc";
     const char *bin_native = "build/bench/bin_safec_native";
+    const char *bin_avx2 = "build/bench/bin_safec_avx2";
 
     write_file(plain_c,
         "#include <stddef.h>\n"
@@ -125,6 +150,11 @@ int main(void) {
     /* 4. Build MemSafeC Backend B (native x86-64 encoder) */
     const char *b4[] = { "./build/safec23", "build", "--backend=native", "-o", bin_native, safec_sc, nullptr };
     if (run_sync(b4) != 0) { fputs("FAIL: safec23 native build\n", stderr); return 1; }
+    if (bench_avx2) {
+        const char *b5[] = { "./build/safec23", "build", "--backend=native", "--cpu-features=avx2",
+                             "-o", bin_avx2, safec_sc, nullptr };
+        if (run_sync(b5) != 0) { fputs("FAIL: safec23 native AVX2 build\n", stderr); return 1; }
+    }
 
     /* Each pass sums 2944, so the common checksum exits with 76. */
     const int expected_rc = 76;
@@ -132,11 +162,13 @@ int main(void) {
     (void)bench_binary(bin_safec, expected_rc);
     (void)bench_binary(bin_filc, expected_rc);
     (void)bench_binary(bin_native, expected_rc);
+    if (bench_avx2) (void)bench_binary(bin_avx2, expected_rc);
 
     double ms_plain  = bench_binary(bin_plain, expected_rc);
     double ms_safec  = bench_binary(bin_safec, expected_rc);
     double ms_filc   = bench_binary(bin_filc, expected_rc);
     double ms_native = bench_binary(bin_native, expected_rc);
+    double ms_avx2 = bench_avx2 ? bench_binary(bin_avx2, expected_rc) : 0.0;
     static constexpr double NS_PER_MS_PER_OP = 1e6 / (200000 * 256);
     puts("=== MemSafeC Performance Benchmark (51.2M slice ops per build) ===");
     printf("  Plain C (-O3):                 %8.2f ms  %7.4f ns/op  (1.00x baseline)\n",
@@ -145,7 +177,11 @@ int main(void) {
            ms_safec, ms_safec * NS_PER_MS_PER_OP, ms_safec / ms_plain);
     printf("  MemSafeC Fil-C (verify-filc):  %8.2f ms  %7.4f ns/op  (%.2fx vs plain C)\n",
            ms_filc, ms_filc * NS_PER_MS_PER_OP, ms_filc / ms_plain);
-    printf("  MemSafeC native x86-64:       %8.2f ms  %7.4f ns/op  (%.2fx vs plain C)\n",
+    printf("  MemSafeC native x86-64 SSE2:  %8.2f ms  %7.4f ns/op  (%.2fx vs plain C)\n",
            ms_native, ms_native * NS_PER_MS_PER_OP, ms_native / ms_plain);
+    if (bench_avx2) {
+        printf("  MemSafeC native x86-64 AVX2:  %8.2f ms  %7.4f ns/op  (%.2fx vs plain C)\n",
+               ms_avx2, ms_avx2 * NS_PER_MS_PER_OP, ms_avx2 / ms_plain);
+    }
     return 0;
 }

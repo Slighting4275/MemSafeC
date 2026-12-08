@@ -1,5 +1,7 @@
 #include "kernels.sc"
 
+#define WINDOW 42U
+
 static void word(uint64_t bits) { sc_print_hex64(bits); sc_print(" "); }
 
 static uint64_t fold(uint64_t state, uint64_t value) {
@@ -13,37 +15,35 @@ static void matrix(void) {
                                     0, 1, 3, 0x8000000000000001ULL, 7};
     const uint64_t pattern64b[8] = {0xffffffffffffffffULL, 2, 0x8000000000000000ULL,
                                     0x7fffffffffffffffULL, 0, 0x8000000200000001ULL, 5, 11};
-    const size_t lengths[9] = {0, 1, 3, 4, 7, 8, 15, 16, 17};
-    uint32_t a32[24] = {};
-    uint32_t b32[24] = {};
-    uint32_t out32[24] = {};
-    int32_t sa32[24] = {};
-    int32_t sb32[24] = {};
-    int32_t sout32[24] = {};
-    uint64_t a64[24] = {};
-    uint64_t b64[24] = {};
-    uint64_t out64[24] = {};
-    int64_t sa64[24] = {};
-    int64_t sb64[24] = {};
-    int64_t sout64[24] = {};
-    for (size_t i = 0; i < 24; ++i) {
+    uint32_t a32[WINDOW] = {};
+    uint32_t b32[WINDOW] = {};
+    uint32_t out32[WINDOW] = {};
+    int32_t sa32[WINDOW] = {};
+    int32_t sb32[WINDOW] = {};
+    int32_t sout32[WINDOW] = {};
+    uint64_t a64[WINDOW] = {};
+    uint64_t b64[WINDOW] = {};
+    uint64_t out64[WINDOW] = {};
+    int64_t sa64[WINDOW] = {};
+    int64_t sb64[WINDOW] = {};
+    int64_t sout64[WINDOW] = {};
+    for (size_t i = 0; i < WINDOW; ++i) {
         a32[i] = pattern32a[i & 7]; b32[i] = pattern32b[i & 7];
         sa32[i] = (int32_t)a32[i]; sb32[i] = (int32_t)b32[i];
         a64[i] = pattern64a[i & 7]; b64[i] = pattern64b[i & 7];
         sa64[i] = (int64_t)a64[i]; sb64[i] = (int64_t)b64[i];
     }
-    for (size_t l = 0; l < 9; ++l) {
-        size_t n = lengths[l];
-        for (size_t d = 0; d < 4; ++d) {
-            size_t a = (d + 1U) & 3U;
-            size_t b = (d + 2U) & 3U;
-            for (size_t i = 0; i < 24; ++i) {
+    for (size_t n = 0; n <= 33; ++n) {
+        for (size_t d = 0; d < 8; ++d) {
+            size_t a = (d + 1U) & 7U;
+            size_t b = (d + 2U) & 7U;
+            for (size_t i = 0; i < WINDOW; ++i) {
                 out32[i] = 170; sout32[i] = 170; out64[i] = 170; sout64[i] = 170;
             }
             word(n); word(d);
             add_u32(out32[d..d+n], a32[a..a+n], b32[b..b+n]);
             uint64_t sum = 0;
-            for (size_t i = 0; i < 24; ++i) sum = fold(sum, out32[i]);
+            for (size_t i = 0; i < WINDOW; ++i) sum = fold(sum, out32[i]);
             word(sum);
             bits_u32(out32[d..d+n], a32[a..a+n], b32[b..b+n]);
             mul_i32(sout32[d..d+n], sa32[a..a+n], sb32[b..b+n]);
@@ -53,11 +53,15 @@ static void matrix(void) {
             uint64_t mul32 = 0;
             uint64_t sub64 = 0;
             uint64_t mul64 = 0;
-            for (size_t i = 0; i < 24; ++i) {
+            for (size_t i = 0; i < WINDOW; ++i) {
                 bits = fold(bits, out32[i]); mul32 = fold(mul32, (uint32_t)sout32[i]);
                 sub64 = fold(sub64, (uint64_t)sout64[i]); mul64 = fold(mul64, out64[i]);
             }
             word(bits); word(mul32); word(sub64); word(mul64);
+            add_mixed_i64(sout64[d..d+n], sa32[a..a+n], sb64[b..b+n]);
+            uint64_t mixed = 0;
+            for (size_t i = 0; i < WINDOW; ++i) mixed = fold(mixed, (uint64_t)sout64[i]);
+            word(mixed);
             word((uint32_t)dot_i32(sa32[a..a+n], sb32[b..b+n]));
             word((uint64_t)dot_widen_i32(sa32[a..a+n], sb32[b..b+n]));
             word(dot_widen_u32(a32[a..a+n], b32[b..b+n]));

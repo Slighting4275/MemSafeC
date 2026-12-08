@@ -18,6 +18,7 @@ typedef struct Expected {
     uint8_t load_count;
     uint8_t guard_reads;
     bool widening_dot;
+    uint8_t narrow_load_bytes;
 } Expected;
 
 typedef struct Fixture {
@@ -77,6 +78,8 @@ static const Expected multislice_cases[] = {
       .load_count = 2, .guard_reads = 2 },
     { .name = "mul_u64", .load_bytes = 8, .lane_bytes = 8, .unsigned_load = true, .store = true,
       .load_count = 2, .guard_reads = 2 },
+    { .name = "add_mixed_i64", .load_bytes = 8, .lane_bytes = 8, .store = true, .traps_on_overflow = true,
+      .load_count = 2, .guard_reads = 2, .narrow_load_bytes = 4 },
     { .name = "dot_i32", .load_bytes = 4, .lane_bytes = 4, .traps_on_overflow = true, .load_count = 2 },
     { .name = "dot_widen_i32", .load_bytes = 4, .lane_bytes = 8, .traps_on_overflow = true,
       .load_count = 2, .widening_dot = true },
@@ -95,7 +98,8 @@ static size_t count_ops(const ScLirBlock *block, ScLirOp op) {
     return count;
 }
 
-static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expected *expected) {
+static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expected *expected,
+                        uint8_t vector_bytes) {
     if (body->term.kind != LIR_TERM_JNZ || body->term.target != body->id ||
         count_ops(body, LIR_UCMP_LT) != 1 || count_ops(body, LIR_TRAP) != 0) return false;
     const ScLirBlock *join = &fn->blocks[body->term.false_target];
@@ -124,18 +128,20 @@ static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expec
             for (size_t k = 0; k < i; ++k) {
                 const ScLirInst *mask = &guard->insts[k];
                 if (mask->dst == ins->b && mask->op == LIR_CONST &&
-                    mask->imm == -(16 / expected->load_bytes)) return true;
+                    mask->imm == -(vector_bytes / expected->load_bytes)) return true;
             }
         }
     }
     return false;
 }
 
-static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool trap_overflow) {
+static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool trap_overflow,
+                         const ScTargetInfo *target) {
     bool should_vectorize = expects_vectors(expected, trap_overflow);
     if (fn->has_vectors != should_vectorize) return false;
 
-    size_t loads = 0, stores = 0, traps = 0, overflow = 0, dots = 0;
+    size_t loads = 0, narrow_loads = 0, stores = 0, traps = 0, overflow = 0, dots = 0, cleanups = 0;
+    uint8_t vector_bytes = sc_lir_vector_bytes(target);
     const ScLirBlock *body = nullptr;
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         const ScLirBlock *block = &fn->blocks[b];
@@ -143,14 +149,17 @@ static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool tra
             const ScLirInst *ins = &block->insts[i];
             traps += ins->op == LIR_TRAP;
             overflow += ins->trap_ovf;
+            cleanups += ins->op == LIR_VZEROUPPER;
             if (ins->vector_lanes == 0) continue;
             uint8_t lane_bytes = expected->widening_dot && ins->op == LIR_VLOAD ?
                 expected->load_bytes : expected->lane_bytes;
-            if (!should_vectorize || ins->vector_lanes != 16 / expected->load_bytes ||
+            if (!should_vectorize || ins->vector_lanes != vector_bytes / expected->load_bytes ||
                 ins->lane_bytes != lane_bytes) return false;
             if (ins->op == LIR_VLOAD) {
-                if (ins->size_bytes != expected->load_bytes || ins->is_unsigned != expected->unsigned_load) return false;
+                if ((ins->size_bytes != expected->load_bytes && ins->size_bytes != expected->narrow_load_bytes) ||
+                    ins->is_unsigned != expected->unsigned_load) return false;
                 loads++;
+                narrow_loads += ins->size_bytes == expected->narrow_load_bytes;
                 body = block;
             }
             stores += ins->op == LIR_VSTORE;
@@ -164,8 +173,9 @@ static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool tra
     if (trap_overflow && expected->traps_on_overflow) return overflow != 0;
     if (!should_vectorize) return (traps != 0) == expected->scalar_trap;
     size_t load_count = expected->load_count != 0 ? expected->load_count : 1;
-    return loads == load_count && stores == expected->store && dots == expected->widening_dot &&
-           traps == 0 && inspect_cfg(fn, body, expected);
+    return loads == load_count && narrow_loads == (expected->narrow_load_bytes != 0) &&
+           stores == expected->store && dots == expected->widening_dot && cleanups == target->x86_avx2 &&
+           traps == 0 && inspect_cfg(fn, body, expected, vector_bytes);
 }
 
 static const ScLirFunc *find_function(ScInterner *intern, const ScLirProgram *program, const char *name) {
@@ -195,7 +205,7 @@ static bool inspect_program(ScArena *arena, ScInterner *intern, ScDiagEngine *di
     for (size_t i = 0; ok && i < fixture->count; ++i) {
         const Expected *expected = &fixture->cases[i];
         const ScLirFunc *fn = find_function(intern, &program, expected->name);
-        if (fn == nullptr || !inspect_case(fn, expected, trap_overflow)) {
+        if (fn == nullptr || !inspect_case(fn, expected, trap_overflow, sema->target)) {
             fprintf(stderr, "FAIL %s: unexpected LIR for %s on %s (trap-overflow=%d)\n",
                     fixture->path, expected->name, sema->target->triple, trap_overflow);
             ok = false;
@@ -256,6 +266,27 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc != 2) return 2;
+    if (strcmp(argv[1], "--m10c") == 0) {
+        const Fixture fixtures[] = {
+            { "tests/m9c/vector_edges.sc", edge_cases, sizeof edge_cases / sizeof *edge_cases },
+            { "tests/m9c/vector_traps.sc", trap_cases, sizeof trap_cases / sizeof *trap_cases },
+            { "tests/m10b/kernels.sc", multislice_cases, sizeof multislice_cases / sizeof *multislice_cases },
+        };
+        static const char *const triples[] = { "x86_64-linux-gnu", "x86_64-windows-msvc" };
+        for (size_t i = 0; i < sizeof triples / sizeof *triples; ++i) {
+            ScTargetInfo target = {};
+            if (!sc_target_parse(triples[i], &target)) return 1;
+            target.x86_avx2 = true;
+            size_t count = 0;
+            for (size_t j = 0; j < sizeof fixtures / sizeof *fixtures; ++j) {
+                if (!inspect_fixture(&fixtures[j], &target, true)) return 1;
+                count += fixtures[j].count;
+            }
+            printf("PASS [M10c] %s: %zu AVX2 eligibility and allocation checks in both overflow modes\n",
+                   triples[i], count);
+        }
+        return 0;
+    }
     if (strcmp(argv[1], "--m10b") == 0) {
         const Fixture fixture = { "tests/m10b/kernels.sc", multislice_cases,
                                   sizeof multislice_cases / sizeof *multislice_cases };

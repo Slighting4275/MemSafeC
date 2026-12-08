@@ -727,16 +727,11 @@ static void x64_overflow_trap(ScCodeObj *o) {
 }
 
 /* An address is base + index * 2^scale + displacement. UINT8_MAX means no index. */
-static void x64_mem(ScCodeObj *o, bool wide, bool escape, uint8_t op, uint8_t reg,
-                    uint8_t base, uint8_t index, uint8_t scale, int32_t displacement) {
+static void x64_mem_address(ScCodeObj *o, uint8_t reg, uint8_t base, uint8_t index,
+                            uint8_t scale, int32_t displacement) {
     bool sib = index != UINT8_MAX || (base & 7) == 4;
     uint8_t mod = displacement == 0 && (base & 7) != 5 ? 0 :
                   (displacement >= INT8_MIN && displacement <= INT8_MAX ? 1 : 2);
-    uint8_t rex = x64_rex(wide, reg, base);
-    if (index != UINT8_MAX) rex |= (uint8_t)((index >> 3) << 1);
-    sc_codeobj_emit_u8(o, rex);
-    if (escape) sc_codeobj_emit_u8(o, 0x0F);
-    sc_codeobj_emit_u8(o, op);
     sc_codeobj_emit_u8(o, (uint8_t)((mod << 6) | ((reg & 7) << 3) | (sib ? 4 : base & 7)));
     if (sib) {
         uint8_t ix = index == UINT8_MAX ? 4 : index & 7;
@@ -744,6 +739,16 @@ static void x64_mem(ScCodeObj *o, bool wide, bool escape, uint8_t op, uint8_t re
     }
     if (mod == 1) sc_codeobj_emit_u8(o, (uint8_t)displacement);
     else if (mod == 2) sc_codeobj_emit_u32(o, (uint32_t)displacement);
+}
+
+static void x64_mem(ScCodeObj *o, bool wide, bool escape, uint8_t op, uint8_t reg,
+                    uint8_t base, uint8_t index, uint8_t scale, int32_t displacement) {
+    uint8_t rex = x64_rex(wide, reg, base);
+    if (index != UINT8_MAX) rex |= (uint8_t)((index >> 3) << 1);
+    sc_codeobj_emit_u8(o, rex);
+    if (escape) sc_codeobj_emit_u8(o, 0x0F);
+    sc_codeobj_emit_u8(o, op);
+    x64_mem_address(o, reg, base, index, scale, displacement);
 }
 
 static void x64_load_integer(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *load,
@@ -784,6 +789,133 @@ static uint8_t x64_simd_reg(const ScLirFunc *fn, uint32_t v, uint8_t half) {
     return (uint8_t)(fn->ra.vreg_to_simd[v] + (fn->ra.simd_width[v] == 2 ? half : 0));
 }
 
+enum {
+    X64_VEX_0F = 1, X64_VEX_0F38 = 2, X64_VEX_0F3A = 3,
+    X64_VEX_66 = 1, X64_VEX_F3 = 2, X64_VEX_256 = 4, X64_VEX_W = 128,
+};
+
+static void x64_vex_prefix(ScCodeObj *o, uint8_t map, uint8_t flags, uint8_t reg,
+                           uint8_t vsrc, uint8_t rm, uint8_t index) {
+    uint8_t r = reg < 8 ? 0x80 : 0;
+    uint8_t x = index < 8 || index == UINT8_MAX ? 0x40 : 0;
+    uint8_t b = rm < 8 ? 0x20 : 0;
+    uint8_t ext = (uint8_t)(((vsrc ^ 15) << 3) | flags);
+    if (map == X64_VEX_0F && (flags & X64_VEX_W) == 0 && x && b) {
+        sc_codeobj_emit_u8(o, 0xc5);
+        sc_codeobj_emit_u8(o, r | ext);
+    } else {
+        sc_codeobj_emit_u8(o, 0xc4);
+        sc_codeobj_emit_u8(o, r | x | b | map);
+        sc_codeobj_emit_u8(o, ext);
+    }
+}
+
+/* vsrc=0 encodes the reserved VEX.vvvv field for two-operand forms. */
+static void x64_vex_rr(ScCodeObj *o, uint8_t map, uint8_t flags, uint8_t op,
+                       uint8_t reg, uint8_t vsrc, uint8_t rm) {
+    x64_vex_prefix(o, map, flags, reg, vsrc, rm, UINT8_MAX);
+    sc_codeobj_emit_u8(o, op);
+    sc_codeobj_emit_u8(o, (uint8_t)(0xc0 | ((reg & 7) << 3) | (rm & 7)));
+}
+
+static void x64_vex_mem(ScCodeObj *o, uint8_t map, uint8_t flags, uint8_t op, uint8_t reg,
+                        uint8_t base, uint8_t index, uint8_t scale, int32_t displacement) {
+    x64_vex_prefix(o, map, flags, reg, 0, base, index);
+    sc_codeobj_emit_u8(o, op);
+    x64_mem_address(o, reg, base, index, scale, displacement);
+}
+
+static void x64_vzeroupper(ScCodeObj *o) {
+    static const uint8_t bytes[] = { 0xc5, 0xf8, 0x77 };
+    x64_emit_bytes(o, bytes, sizeof bytes);
+}
+
+static void x64_avx2_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins,
+                          uint8_t base, uint8_t index, uint8_t scale) {
+    uint8_t dst = x64_simd_reg(fn, ins->dst, 0);
+    if (ins->size_bytes == ins->lane_bytes) {
+        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3 | X64_VEX_256, 0x6f, dst, base, index, scale, 0); /* vmovdqu */
+        return;
+    }
+    uint8_t op = ins->is_unsigned ? 0x35 : 0x25; /* vpmovzxdq/vpmovsxdq */
+    for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
+        x64_vex_mem(o, X64_VEX_0F38, X64_VEX_66 | X64_VEX_256, op, (uint8_t)(dst + half),
+                    base, index, scale, 16 * half);
+    }
+}
+
+static void x64_avx2_splat(ScCodeObj *o, const ScLirFunc *fn, const X64Value *values, const ScLirInst *ins) {
+    uint8_t dst = x64_simd_reg(fn, ins->dst, 0);
+    int32_t value;
+    if (x64_imm32(values, ins->a, &value) && value == 0) {
+        x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | X64_VEX_256, 0xef, dst, dst, dst); /* vpxor */
+    } else {
+        bool wide = ins->lane_bytes == 8;
+        uint8_t src = x64_operand(o, fn, ins->a, X64_RAX);
+        x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | (wide ? X64_VEX_W : 0), 0x6e, dst, 0, src); /* vmovd/q */
+        x64_vex_rr(o, X64_VEX_0F38, X64_VEX_66 | X64_VEX_256, wide ? 0x59 : 0x58, dst, 0, dst);
+    }
+    if (fn->ra.simd_width[ins->dst] == 2) {
+        x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | X64_VEX_256, 0x6f, (uint8_t)(dst + 1), 0, dst); /* vmovdqa */
+    }
+}
+
+static void x64_avx2_shiftq(ScCodeObj *o, uint8_t dst, uint8_t src, uint8_t group) {
+    /* For immediate shifts, VEX.vvvv names the destination. */
+    x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | X64_VEX_256, 0x73, group, dst, src);
+    sc_codeobj_emit_u8(o, 32);
+}
+
+static void x64_avx2_multiply_qwords(ScCodeObj *o, uint8_t dst, uint8_t a, uint8_t b) {
+    uint8_t flags = X64_VEX_66 | X64_VEX_256;
+    x64_avx2_shiftq(o, 0, a, 2); /* vpsrlq */
+    x64_avx2_shiftq(o, 1, b, 2);
+    x64_vex_rr(o, X64_VEX_0F, flags, 0xf4, 0, 0, b); /* vpmuludq */
+    x64_vex_rr(o, X64_VEX_0F, flags, 0xf4, 1, 1, a);
+    x64_vex_rr(o, X64_VEX_0F, flags, 0xd4, 0, 0, 1); /* vpaddq */
+    x64_avx2_shiftq(o, 0, 0, 6); /* vpsllq */
+    x64_vex_rr(o, X64_VEX_0F, flags, 0xf4, dst, a, b);
+    x64_vex_rr(o, X64_VEX_0F, flags, 0xd4, dst, dst, 0);
+}
+
+static void x64_avx2_dot_accum(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    uint8_t even = x64_simd_reg(fn, ins->dst, 0), odd = x64_simd_reg(fn, ins->dst, 1);
+    uint8_t a = x64_simd_reg(fn, ins->b, 0), b = x64_simd_reg(fn, ins->args[0], 0);
+    uint8_t flags = X64_VEX_66 | X64_VEX_256;
+    uint8_t map = ins->is_unsigned ? X64_VEX_0F : X64_VEX_0F38;
+    uint8_t op = ins->is_unsigned ? 0xf4 : 0x28; /* vpmuludq/vpmuldq */
+    x64_vex_rr(o, map, flags, op, 0, a, b);
+    x64_vex_rr(o, X64_VEX_0F, flags, 0xd4, even, even, 0);
+    x64_avx2_shiftq(o, 0, a, 2);
+    x64_avx2_shiftq(o, 1, b, 2);
+    x64_vex_rr(o, map, flags, op, 0, 0, 1);
+    x64_vex_rr(o, X64_VEX_0F, flags, 0xd4, odd, odd, 0);
+}
+
+static void x64_avx2_sum(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    bool wide = ins->lane_bytes == 8;
+    uint8_t op = wide ? 0xd4 : 0xfe;
+    uint8_t a = x64_simd_reg(fn, ins->a, 0);
+    if (fn->ra.simd_width[ins->a] == 2) {
+        x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | X64_VEX_256, op, 0, a, (uint8_t)(a + 1));
+        a = 0;
+    }
+    x64_vex_rr(o, X64_VEX_0F3A, X64_VEX_66 | X64_VEX_256, 0x39, a, 0, 1); /* vextracti128 */
+    sc_codeobj_emit_u8(o, 1);
+    x64_vex_rr(o, X64_VEX_0F, X64_VEX_66, op, 0, a, 1);
+    x64_vex_rr(o, X64_VEX_0F, X64_VEX_66, 0x70, 1, 0, 0); /* vpshufd */
+    sc_codeobj_emit_u8(o, 0x4e);
+    x64_vex_rr(o, X64_VEX_0F, X64_VEX_66, op, 0, 0, 1);
+    if (!wide) {
+        x64_vex_rr(o, X64_VEX_0F, X64_VEX_66, 0x70, 1, 0, 0);
+        sc_codeobj_emit_u8(o, 0xb1);
+        x64_vex_rr(o, X64_VEX_0F, X64_VEX_66, op, 0, 0, 1);
+    }
+    uint8_t dst = x64_phys(fn, ins->dst, X64_RAX);
+    x64_vex_rr(o, X64_VEX_0F, X64_VEX_66 | (wide ? X64_VEX_W : 0), 0x7e, 0, 0, dst); /* vmovd/q */
+    x64_store_vreg(o, fn, ins->dst, dst);
+}
+
 static void x64_sse2_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins,
                           uint8_t base, uint8_t index, uint8_t scale) {
     uint8_t dst = x64_simd_reg(fn, ins->dst, 0);
@@ -806,10 +938,21 @@ static void x64_sse2_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     x64_sse2_rr(o, 0x62, dst, 0); /* punpckldq */
 }
 
-static void x64_sse2_store(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *store,
-                           uint8_t base, uint8_t index, uint8_t scale) {
+static void x64_vector_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *load,
+                            uint8_t base, uint8_t index, uint8_t scale, bool avx2) {
+    if (avx2) x64_avx2_load(o, fn, load, base, index, scale);
+    else x64_sse2_load(o, fn, load, base, index, scale);
+}
+
+static void x64_vector_store(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *store,
+                             uint8_t base, uint8_t index, uint8_t scale, bool avx2) {
+    uint8_t src = x64_simd_reg(fn, store->b, 0);
+    if (avx2) {
+        x64_vex_mem(o, X64_VEX_0F, X64_VEX_F3 | X64_VEX_256, 0x7f, src, base, index, scale, 0);
+        return;
+    }
     sc_codeobj_emit_u8(o, 0xf3); /* movdqu */
-    x64_mem(o, false, true, 0x7f, x64_simd_reg(fn, store->b, 0), base, index, scale, 0);
+    x64_mem(o, false, true, 0x7f, src, base, index, scale, 0);
 }
 
 /* SSE2 only multiplies the even dwords. The 32-bit case interleaves the
@@ -839,6 +982,32 @@ static void x64_sse2_multiply(ScCodeObj *o, uint8_t dst, uint8_t a, uint8_t b, b
     }
 }
 
+static uint8_t x64_vector_binary_opcode(ScLirOp op, bool wide) {
+    switch (op) {
+        case LIR_ADD: return wide ? 0xd4 : 0xfe; /* paddq/paddd */
+        case LIR_SUB: return wide ? 0xfb : 0xfa; /* psubq/psubd */
+        case LIR_AND: return 0xdb;
+        case LIR_OR:  return 0xeb;
+        case LIR_XOR: return 0xef;
+        default: abort();
+    }
+}
+
+static void x64_avx2_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
+    bool wide = ins->lane_bytes == 8;
+    for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
+        uint8_t dst = x64_simd_reg(fn, ins->dst, half);
+        uint8_t a = x64_simd_reg(fn, ins->a, half), b = x64_simd_reg(fn, ins->b, half);
+        if (ins->imm == LIR_MUL && wide) {
+            x64_avx2_multiply_qwords(o, dst, a, b);
+        } else {
+            bool mul = ins->imm == LIR_MUL;
+            uint8_t op = mul ? 0x40 : x64_vector_binary_opcode((ScLirOp)ins->imm, wide); /* vpmulld */
+            x64_vex_rr(o, mul ? X64_VEX_0F38 : X64_VEX_0F, X64_VEX_66 | X64_VEX_256, op, dst, a, b);
+        }
+    }
+}
+
 static void x64_sse2_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     bool wide = ins->lane_bytes == 8;
     for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
@@ -848,15 +1017,7 @@ static void x64_sse2_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *
             x64_sse2_multiply(o, dst, a, b, wide);
             continue;
         }
-        uint8_t op;
-        switch (ins->imm) {
-            case LIR_ADD: op = wide ? 0xd4 : 0xfe; break; /* paddq/paddd */
-            case LIR_SUB: op = wide ? 0xfb : 0xfa; break; /* psubq/psubd */
-            case LIR_AND: op = 0xdb; break;
-            case LIR_OR:  op = 0xeb; break;
-            case LIR_XOR: op = 0xef; break;
-            default: abort();
-        }
+        uint8_t op = x64_vector_binary_opcode((ScLirOp)ins->imm, wide);
         if (dst == b && dst != a) {
             if (ins->imm == LIR_SUB) {
                 x64_sse2_copy(o, 0, a);
@@ -934,7 +1095,7 @@ static bool x64_single_use(const X64Value *values, uint32_t v) {
 /* Fold an adjacent scale, address and integer load or vector store. No memory operation is
  * moved and the index/base registers are both live at the original address. */
 static bool x64_fold_index_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
-                                   const X64Value *values, size_t *at) {
+                                   const X64Value *values, size_t *at, bool avx2) {
     const ScLirInst *shift = &block->insts[*at];
     int32_t scale;
     if (shift->trap_ovf || !x64_single_use(values, shift->dst) || !x64_imm32(values, shift->b, &scale) ||
@@ -952,8 +1113,8 @@ static bool x64_fold_index_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLir
     uint32_t base_v = add->a == shift->dst ? add->b : add->a;
     uint8_t base = x64_operand(o, fn, base_v, X64_RCX);
     uint8_t index = x64_operand(o, fn, shift->a, X64_RAX);
-    if (mem->op == LIR_VSTORE) x64_sse2_store(o, fn, mem, base, index, (uint8_t)scale);
-    else if (mem->op == LIR_VLOAD) x64_sse2_load(o, fn, mem, base, index, (uint8_t)scale);
+    if (mem->op == LIR_VSTORE) x64_vector_store(o, fn, mem, base, index, (uint8_t)scale, avx2);
+    else if (mem->op == LIR_VLOAD) x64_vector_load(o, fn, mem, base, index, (uint8_t)scale, avx2);
     else x64_load_integer(o, fn, mem, base, index, (uint8_t)scale);
     *at = load_at;
     return true;
@@ -1091,6 +1252,7 @@ bool sc_encode_x86_64(ScInterner *intern,
 
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         const ScLirFunc *fn = &prog->funcs[fi];
+        bool uses_ymm = target->x86_avx2 && fn->has_vectors;
         /* 16-byte align function start */
         while ((out_obj->code_len & 15) != 0) {
             sc_codeobj_emit_u8(out_obj, 0x90);
@@ -1131,6 +1293,10 @@ bool sc_encode_x86_64(ScInterner *intern,
             for (size_t i = 0; i < bb->inst_count; ++i) {
                 const ScLirInst *ins = &bb->insts[i];
                 if (ins->is_dead) continue;
+                if (uses_ymm && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
+                    (is_win && ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
+                    x64_vzeroupper(out_obj);
+                }
                 switch (ins->op) {
                     case LIR_CONST:
                         if (fn->ra.remat != nullptr && fn->ra.remat[ins->dst].active) break;
@@ -1178,6 +1344,10 @@ bool sc_encode_x86_64(ScInterner *intern,
                         x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         break;
                     case LIR_VSPLAT: {
+                        if (uses_ymm) {
+                            x64_avx2_splat(out_obj, fn, values, ins);
+                            break;
+                        }
                         uint8_t dst = x64_simd_reg(fn, ins->dst, 0);
                         int32_t value;
                         if (x64_imm32(values, ins->a, &value) && value == 0) {
@@ -1191,19 +1361,27 @@ bool sc_encode_x86_64(ScInterner *intern,
                         break;
                     }
                     case LIR_VLOAD:
-                        x64_sse2_load(out_obj, fn, ins, x64_operand(out_obj, fn, ins->a, X64_RCX), UINT8_MAX, 0);
+                        x64_vector_load(out_obj, fn, ins, x64_operand(out_obj, fn, ins->a, X64_RCX),
+                                        UINT8_MAX, 0, uses_ymm);
                         break;
                     case LIR_VSTORE:
-                        x64_sse2_store(out_obj, fn, ins, x64_operand(out_obj, fn, ins->a, X64_RCX), UINT8_MAX, 0);
+                        x64_vector_store(out_obj, fn, ins, x64_operand(out_obj, fn, ins->a, X64_RCX),
+                                         UINT8_MAX, 0, uses_ymm);
                         break;
                     case LIR_VBINARY:
-                        x64_sse2_binary(out_obj, fn, ins);
+                        if (uses_ymm) x64_avx2_binary(out_obj, fn, ins);
+                        else x64_sse2_binary(out_obj, fn, ins);
                         break;
                     case LIR_VDOT_ACCUM:
-                        x64_sse2_dot_accum(out_obj, fn, ins);
+                        if (uses_ymm) x64_avx2_dot_accum(out_obj, fn, ins);
+                        else x64_sse2_dot_accum(out_obj, fn, ins);
                         break;
                     case LIR_VSUM:
-                        x64_sse2_sum(out_obj, fn, ins);
+                        if (uses_ymm) x64_avx2_sum(out_obj, fn, ins);
+                        else x64_sse2_sum(out_obj, fn, ins);
+                        break;
+                    case LIR_VZEROUPPER:
+                        if (uses_ymm) x64_vzeroupper(out_obj);
                         break;
                     case LIR_LOAD:
                         if (ins->is_f32) {
@@ -1263,7 +1441,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                     case LIR_SHL:
                     case LIR_SAR:
                     case LIR_SHR:
-                        if (ins->op == LIR_SHL && x64_fold_index_memory(out_obj, fn, bb, values, &i)) break;
+                        if (ins->op == LIR_SHL && x64_fold_index_memory(out_obj, fn, bb, values, &i, uses_ymm)) break;
                         x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
                         x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
                         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xD3);
@@ -1727,6 +1905,7 @@ bool sc_encode_x86_64(ScInterner *intern,
                 }
             } else if (bb->term.kind == LIR_TERM_RET) {
                 const ScLirTerm *t = &bb->term;
+                if (uses_ymm) x64_vzeroupper(out_obj);
                 if (t->ret_val != SC_VREG_NONE && t->ret_loc_count > 0 && t->ret_locs[0].from_mem) {
                     /* M5a aggregate return: load each part from the value buffer */
                     x64_load_vreg(out_obj, fn, X64_R11, t->ret_val);

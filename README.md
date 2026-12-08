@@ -79,6 +79,8 @@ On Linux AArch64 under QEMU, the NEON slice kernel had a median paired speedup o
 
 ### CLI Usage
 
+Native x86-64 builds default to SSE2. Use `--cpu-features=avx2` only when the deployment CPU and OS support AVX2. On an AVX2 Linux x86-64 host, `SC_BENCH_AVX2=1 make bench` measures both ISA choices against the same Plain C build.
+
 ```sh
 # Static safety verification (typeck, VRP, threadck, moveck, Polonius borrowck, flowck)
 ./build/safec23 check program.sc

@@ -7,8 +7,8 @@
 #define I64_MIN (-9223372036854775807LL - 1)
 #define I64_MAX 9223372036854775807LL
 #define U64_MAX 18446744073709551615ULL
-#define WINDOW 22
-#define CAPACITY 26
+#define WINDOW 42
+#define CAPACITY 50
 
 static int64_t sum_widen_i32(const int32_t[_Slice] s) {
     int64_t sum = I64_MAX;
@@ -59,7 +59,7 @@ static void update_i64(int64_t[_Slice] s) {
 }
 
 static void update_u64(uint64_t[_Slice] s) {
-    for (size_t i = 0; i < s.len; ++i) s[i] = s[i] + 1U;
+    for (size_t i = 0; i < s.len; ++i) s[i] = s[i] + 0x100000001ULL;
 }
 
 static void dependent_overlap(uint32_t[_Slice] s) {
@@ -74,15 +74,15 @@ static void word(uint64_t bits) {
 }
 
 static size_t aligned_origin(uintptr_t address, size_t element_size) {
-    return (((uintptr_t)0 - address) & 15U) / element_size;
+    return (((uintptr_t)0 - address) & 31U) / element_size;
 }
 
 /* Check the actual address in addition to selecting the offset. */
 static void check_base(uintptr_t address, size_t offset, size_t element_size) {
-    if ((address & 15U) != ((offset * element_size) & 15U)) sc_exit(91);
+    if ((address & 31U) != ((offset * element_size) & 31U)) sc_exit(91);
 }
 
-/* Four extra slots allow for alignment padding before the initialized window. */
+/* Extra slots allow for 32-byte alignment before the initialized window. */
 static void check_i32(size_t length, size_t offset) {
     int32_t data[CAPACITY] = {};
     const int32_t pattern[8] = {I32_MAX, I32_MIN, -1, 0, 1, I32_MAX, 7, -9};
@@ -166,10 +166,8 @@ static void check_u64(size_t length, size_t offset) {
 }
 
 int main(void) {
-    const size_t lengths[9] = {0, 1, 3, 4, 7, 8, 15, 16, 17};
-    for (size_t j = 0; j < 9; ++j) {
-        for (size_t offset = 0; offset < 4; ++offset) {
-            size_t length = lengths[j];
+    for (size_t length = 0; length <= 33; ++length) {
+        for (size_t offset = 0; offset < 8; ++offset) {
             word(length);
             word(offset);
             check_i32(length, offset);

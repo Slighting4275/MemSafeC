@@ -473,7 +473,7 @@ The freeze on new `sc_*` built-ins and intrinsics remains active throughout M10a
 
 #### M10c — Target CPU Feature Gates & x86-64 AVX2 Codegen
 
-- Add an explicit CPU feature-gate CLI option. Keep SSE2 as the portable x86-64 default and enable 256-bit AVX2 when requested. Support eight 32-bit lanes and four 64-bit lanes per vector, including widening reductions, and emit `vzeroupper` at transitions to legacy SSE code.
+- Use `--cpu-features=sse2` or `--cpu-features=avx2` with `build --backend=native` on x86-64. SSE2 is the default. An AVX2 build requires AVX2 and OS AVX state support at runtime. Support eight 32-bit lanes and four 64-bit lanes per vector, including widening reductions, and emit `vzeroupper` at transitions to legacy SSE code.
 - Add differential regressions for every slice length from 0 through 33, SIMD-unaligned element offsets, signed and unsigned wraparound, overlap fallback, `--trap-overflow`, and unproven-bounds traps. Run them on Backend A (`-O3 -Wall -Wextra -Werror`), native x86-64 in SSE2 and AVX2 configurations, Linux AArch64 under QEMU, Win64 under Wine, and `--verify-filc`.
 
 #### M10d — M10 Gate

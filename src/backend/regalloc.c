@@ -200,6 +200,7 @@ static bool ra_simd_body_fits(const ScLirFunc *fn) {
 
 static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const ScTargetInfo *target) {
     bool x64 = target->arch == SC_ARCH_X86_64;
+    uint8_t vector_bytes = sc_lir_vector_bytes(target);
     uint32_t n = fn->vreg_count;
     fn->ra.vreg_to_reg = sc_arena_alloc_array(arena, int8_t, n);
     for (uint32_t v = 0; v < n; ++v) fn->ra.vreg_to_reg[v] = -1;
@@ -222,7 +223,7 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
             for (size_t i = 0; i < block->inst_count; ++i) {
                 const ScLirInst *ins = &block->insts[i];
                 if (ins->is_dead) continue;
-                uint8_t width = sc_lir_simd_width(ins);
+                uint8_t width = sc_lir_simd_width(ins, vector_bytes);
                 if (width != 0 && width > nodes[ins->dst].simd_width) {
                     nodes[ins->dst].simd_width = width;
                     fn->ra.simd_width[ins->dst] = width;

@@ -261,7 +261,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
     ScLirBlock *bb = &lc->fn->blocks[lc->cur_bb];
     if (bb->term.kind != LIR_TERM_NONE) return;
     switch (ins.op) {
-        case LIR_NOP: case LIR_TRAP: case LIR_STORE: case LIR_VSTORE:
+        case LIR_NOP: case LIR_TRAP: case LIR_STORE: case LIR_VSTORE: case LIR_VZEROUPPER:
             ins.dst = SC_VREG_NONE;
             break;
         default:
@@ -270,7 +270,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
     switch (ins.op) {
         case LIR_NOP: case LIR_CONST: case LIR_ARG: case LIR_ALLOCA: case LIR_CALL:
         case LIR_FUNC_ADDR: case LIR_STR_ADDR: case LIR_DATA_ADDR:
-        case LIR_SYSCALL_CLOCK_NS: case LIR_SYSCALL_GETPID: case LIR_TRAP:
+        case LIR_SYSCALL_CLOCK_NS: case LIR_SYSCALL_GETPID: case LIR_TRAP: case LIR_VZEROUPPER:
             ins.a = SC_VREG_NONE;
             break;
         default:
@@ -3271,18 +3271,19 @@ static const ScVectorExpr *lir_vector_uncast(const ScVectorExpr *plan) {
 static bool lir_emit_widening_dot(ScLirLower *lc, const ScVectorExpr *plan, uint32_t iv,
                                  uint32_t setup_bb, ScLirInst shape, uint32_t acc) {
     plan = lir_vector_uncast(plan);
-    if (shape.lane_bytes != 8 || shape.vector_lanes != 4 || plan->op != LIR_MUL) return false;
+    if (shape.lane_bytes != 8 || shape.vector_lanes != sc_lir_vector_bytes(lc->target) / 4 ||
+        plan->op != LIR_MUL) return false;
     const ScVectorExpr *lhs = lir_vector_uncast(plan->lhs);
     const ScVectorExpr *rhs = lir_vector_uncast(plan->rhs);
     if (lhs->op != LIR_VLOAD || rhs->op != LIR_VLOAD || lhs->type.bits != 32 || rhs->type.bits != 32 ||
         lhs->type.is_u != rhs->type.is_u) return false;
-    ScLirInst load_shape = { .vector_lanes = 4, .lane_bytes = 4 };
+    ScLirInst load_shape = { .vector_lanes = shape.vector_lanes, .lane_bytes = 4 };
     uint32_t a = lir_emit_vector_expr(lc, lhs, iv, setup_bb, load_shape);
     uint32_t b = lir_emit_vector_expr(lc, rhs, iv, setup_bb, load_shape);
     uint32_t *args = sc_arena_alloc_array(lc->arena, uint32_t, 1);
     args[0] = b;
     lir_emit(lc, (ScLirInst){ .op = LIR_VDOT_ACCUM, .dst = acc, .a = acc, .b = a, .args = args,
-                              .arg_count = 1, .vector_lanes = 4, .lane_bytes = 8,
+                              .arg_count = 1, .vector_lanes = shape.vector_lanes, .lane_bytes = 8,
                               .is_unsigned = lhs->type.is_u, .mutable_def = true });
     return true;
 }
@@ -3292,7 +3293,8 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     const ScVectorExpr *plan = lir_analyze_vector_loop(lc, stmt, &loop);
     if (plan == nullptr) return;
     lc->fn->has_vectors = true;
-    const uint8_t lanes = 16 / loop.element_bytes;
+    uint8_t vector_bytes = sc_lir_vector_bytes(lc->target);
+    uint8_t lanes = vector_bytes / loop.element_bytes;
     ScLirInst shape = { .vector_lanes = lanes, .lane_bytes = loop.lane_bytes };
     bool multi_slice = loop.slices->next != nullptr;
     bool check_overlap = multi_slice && loop.destination != nullptr;
@@ -3362,7 +3364,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
                                   .vector_lanes = lanes, .lane_bytes = loop.lane_bytes });
     }
     if (byte_offsets) {
-        uint32_t next_byte = lir_op2(lc, LIR_ADD, byte_iv, lir_k(lc, 16));
+        uint32_t next_byte = lir_op2(lc, LIR_ADD, byte_iv, lir_k(lc, vector_bytes));
         lir_emit(lc, (ScLirInst){ .op = LIR_COPY, .dst = byte_iv, .a = next_byte, .mutable_def = true });
     }
     uint32_t next = lir_op2(lc, LIR_ADD, iv, lir_k(lc, lanes));
@@ -3388,6 +3390,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         uint32_t addr = lir_lower_lvalue_addr(lc, loop.accumulator);
         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = result, .size_bytes = loop.lane_bytes });
     }
+    if (lc->target->x86_avx2) lir_emit(lc, (ScLirInst){ .op = LIR_VZEROUPPER });
     lir_jmp(lc, tail_bb);
 }
 

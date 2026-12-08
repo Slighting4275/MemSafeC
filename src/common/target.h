@@ -48,6 +48,7 @@ typedef struct ScTargetInfo {
     bool char_is_signed;           /* false on aarch64-linux-gnu, true elsewhere */
     bool pie_mandatory;            /* true on macOS */
     bool slice_uses_hidden_ptr;    /* true on Win64 (structs > 8B use sret) */
+    bool x86_avx2;                  /* Explicit opt-in to the x86-64 AVX2 ISA. */
 } ScTargetInfo;
 
 [[nodiscard]] ScTargetInfo sc_target_default(void);

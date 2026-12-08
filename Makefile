@@ -257,13 +257,16 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	qemu-aarch64 ./$(TEST_DIR)/m9b_simd_a64
 	@echo "==> Running M9c SIMD edge cases and cross-backend trap regressions"
 	./$(TEST_DIR)/run_m9a_tests --m9c
-	python3 tests/run_m9c_tests.py
+	python3 -B tests/run_m9c_tests.py
 	@echo "==> Running M10a inliner legality and trap-order regressions"
 	./$(TEST_DIR)/run_m10a_tests
 	python3 -B tests/run_m10a_runtime.py
 	@echo "==> Running M10b multi-slice SIMD legality and cross-backend regressions"
 	./$(TEST_DIR)/run_m9a_tests --m10b
 	python3 -B tests/run_m10b_tests.py
+	@echo "==> Running M10c AVX2 target, LIR width and call-boundary regressions"
+	./$(TEST_DIR)/run_m9a_tests --m10c
+	python3 -B tests/run_m10c_tests.py
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

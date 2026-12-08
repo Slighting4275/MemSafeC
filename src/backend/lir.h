@@ -101,7 +101,8 @@ typedef enum ScLirOp : uint8_t {
     LIR_VBINARY,    /* dst = lane-wise integer operation (scalar opcode in imm) */
     LIR_VSUM,       /* scalar dst = zero-extended lane-width sum of a */
     LIR_VPAIR_ACCUM, /* dst = a plus adjacent widened dword pairs from b (NEON) */
-    LIR_VDOT_ACCUM, /* dst = a plus four widening dword products from b and args[0] */
+    LIR_VDOT_ACCUM, /* dst = a plus widening dword products from b and args[0] */
+    LIR_VZEROUPPER, /* AVX2 vector region has ended. Upper halves are no longer live. */
 } ScLirOp;
 
 /*
@@ -236,7 +237,8 @@ typedef struct ScLirProgram {
                                 ScLirProgram *out_prog);
 
 void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target);
-uint8_t sc_lir_simd_width(const ScLirInst *ins);
+uint8_t sc_lir_vector_bytes(const ScTargetInfo *target);
+uint8_t sc_lir_simd_width(const ScLirInst *ins, uint8_t vector_bytes);
 void sc_lir_disable_vectors(ScArena *arena, ScLirFunc *fn);
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog);
 void sc_lir_destroy(ScLirProgram *prog);
