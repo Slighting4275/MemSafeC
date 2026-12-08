@@ -1,4 +1,4 @@
-#include "backend/enc.h"
+#include "backend/cfi.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,8 +8,7 @@
 /*
  * Built-in ELF64 Cross-Linker (`x86_64-linux-gnu` & `aarch64-linux-gnu`)
  *
- * Emits a self-contained, readelf-clean ELF64 executable with PT_LOAD RX
- * segment + section headers (.text, .shstrtab) and sets mode 0755.
+ * Emits a self-contained ELF64 executable with a read-only unwind segment.
  */
 
 static void wr_u16(uint8_t *p, uint16_t v) {
@@ -34,7 +33,7 @@ bool sc_link_elf64(const ScTargetInfo *target,
                    const char *out_path) {
     static constexpr uint64_t BASE_VADDR = 0x400000ULL;
     static constexpr uint64_t TEXT_OFF = 0x1000ULL;
-    static const char SHSTRTAB[] = "\0.text\0.rodata\0.data\0.shstrtab\0";
+    static const char SHSTRTAB[] = "\0.text\0.rodata\0.data\0.shstrtab\0.eh_frame\0";
     static constexpr size_t SHSTRTAB_LEN = sizeof(SHSTRTAB);
 
     uint64_t text_size = obj->code_len;
@@ -46,9 +45,20 @@ bool sc_link_elf64(const ScTargetInfo *target,
     uint64_t data_off = has_data ? ((seg_end + page_sz - 1ULL) & ~(page_sz - 1ULL)) : seg_end;
     uint64_t data_size = has_data ? obj->data_len : 0ULL;
     uint64_t after_data = data_off + data_size;
-    uint64_t shstr_off = (after_data + 15ULL) & ~15ULL;
+    /* Keep existing section addresses so .text relocations are unchanged. */
+    uint64_t eh_off = (after_data + page_sz - 1ULL) & ~(page_sz - 1ULL);
+    uint64_t eh_addr = BASE_VADDR + eh_off;
+    uint64_t eh_align = page_sz;
+    if (target->arch == SC_ARCH_AARCH64) {
+        /* AArch64 Linux can map 64 KiB pages. Give the R segment a separate
+         * virtual page without padding the file to that page size. */
+        eh_align = 0x10000ULL;
+        if (eh_addr % eh_align != 0) eh_addr += eh_align;
+    }
+    uint64_t eh_size = obj->eh_frame.len + 4ULL;
+    uint64_t shstr_off = (eh_off + eh_size + 15ULL) & ~15ULL;
     uint64_t shdr_off = (shstr_off + SHSTRTAB_LEN + 7ULL) & ~7ULL;
-    uint64_t total_size = shdr_off + 5ULL * 64ULL; /* 5 Elf64_Shdr entries */
+    uint64_t total_size = shdr_off + 6ULL * 64ULL; /* 6 Elf64_Shdr entries */
 
     uint8_t *img = calloc(1, total_size);
     if (img == nullptr) return false;
@@ -68,9 +78,9 @@ bool sc_link_elf64(const ScTargetInfo *target,
     wr_u32(img + 48, 0);        /* e_flags */
     wr_u16(img + 52, 64);       /* e_ehsize */
     wr_u16(img + 54, 56);       /* e_phentsize */
-    wr_u16(img + 56, has_data ? 2 : 1); /* e_phnum */
+    wr_u16(img + 56, has_data ? 3 : 2); /* e_phnum */
     wr_u16(img + 58, 64);       /* e_shentsize */
-    wr_u16(img + 60, 5);        /* e_shnum */
+    wr_u16(img + 60, 6);        /* e_shnum */
     wr_u16(img + 62, 4);        /* e_shstrndx = .shstrtab */
 
     /* Program Header 0: PT_LOAD (RX, covers headers + .text + .rodata) */
@@ -96,6 +106,18 @@ bool sc_link_elf64(const ScTargetInfo *target,
         wr_u64(ph1 + 40, data_size);         /* p_memsz */
         wr_u64(ph1 + 48, page_sz);           /* p_align */
     }
+
+    /* The unwind section follows the original load segments and has its own R mapping. */
+    uint8_t *eh_ph = ph + (has_data ? 2 : 1) * 56;
+    wr_u32(eh_ph + 0, 1); /* PT_LOAD */
+    wr_u32(eh_ph + 4, 4); /* PF_R */
+    wr_u64(eh_ph + 8, eh_off);
+    wr_u64(eh_ph + 16, eh_addr);
+    wr_u64(eh_ph + 24, eh_addr);
+    wr_u64(eh_ph + 32, eh_size);
+    wr_u64(eh_ph + 40, eh_size);
+    wr_u64(eh_ph + 48, eh_align);
+    sc_cfi_write(&obj->eh_frame, BASE_VADDR + TEXT_OFF, img + eh_off);
 
     /* Copy .text, .rodata, and .data */
     if (obj->code_len > 0) {
@@ -167,6 +189,16 @@ bool sc_link_elf64(const ScTargetInfo *target,
     wr_u64(sh4 + 24, shstr_off);
     wr_u64(sh4 + 32, SHSTRTAB_LEN);
     wr_u64(sh4 + 48, 1);
+
+    /* Section Header 5: .eh_frame */
+    uint8_t *sh5 = img + shdr_off + 320;
+    wr_u32(sh5 + 0, 31);                 /* sh_name = ".eh_frame" */
+    wr_u32(sh5 + 4, 1);                  /* SHT_PROGBITS */
+    wr_u64(sh5 + 8, 2);                  /* SHF_ALLOC */
+    wr_u64(sh5 + 16, eh_addr);
+    wr_u64(sh5 + 24, eh_off);
+    wr_u64(sh5 + 32, eh_size);
+    wr_u64(sh5 + 48, 8);
 
     FILE *fp = fopen(out_path, "wb");
     if (fp == nullptr) {

@@ -65,6 +65,7 @@ typedef struct ScLirLower {
     const ScSemaContext *sema;
     ScLirProgram *prog;
     ScLirFunc *fn;
+    ScSpan span;
     uint32_t cur_bb;
     uint32_t scope_depth;
     bool in_unsafe;
@@ -260,6 +261,7 @@ static uint32_t lir_get_label_bb(ScLirLower *lc, ScSymId name) {
 static void lir_emit(ScLirLower *lc, ScLirInst ins) {
     ScLirBlock *bb = &lc->fn->blocks[lc->cur_bb];
     if (bb->term.kind != LIR_TERM_NONE) return;
+    if (ins.location.span.file_id == SC_FILE_NONE) ins.location.span = lc->span;
     switch (ins.op) {
         case LIR_NOP: case LIR_TRAP: case LIR_STORE: case LIR_VSTORE: case LIR_VZEROUPPER:
             ins.dst = SC_VREG_NONE;
@@ -306,14 +308,15 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
 static void lir_jmp(ScLirLower *lc, uint32_t target) {
     ScLirBlock *bb = &lc->fn->blocks[lc->cur_bb];
     if (bb->term.kind == LIR_TERM_NONE) {
-        bb->term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = target };
+        bb->term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = target, .location.span = lc->span };
     }
 }
 
 static void lir_jnz(ScLirLower *lc, uint32_t cond, uint32_t t_bb, uint32_t f_bb) {
     ScLirBlock *bb = &lc->fn->blocks[lc->cur_bb];
     if (bb->term.kind == LIR_TERM_NONE) {
-        bb->term = (ScLirTerm){ .kind = LIR_TERM_JNZ, .cond = cond, .target = t_bb, .false_target = f_bb };
+        bb->term = (ScLirTerm){ .kind = LIR_TERM_JNZ, .cond = cond, .target = t_bb, .false_target = f_bb,
+                                .location.span = lc->span };
     }
 }
 
@@ -321,7 +324,7 @@ static void lir_jnz(ScLirLower *lc, uint32_t cond, uint32_t t_bb, uint32_t f_bb)
 static void lir_ret(ScLirLower *lc, uint32_t val) {
     ScLirBlock *bb = &lc->fn->blocks[lc->cur_bb];
     if (bb->term.kind != LIR_TERM_NONE) return;
-    ScLirTerm t = { .kind = LIR_TERM_RET, .ret_val = val, .ret_val2 = SC_VREG_NONE };
+    ScLirTerm t = { .kind = LIR_TERM_RET, .ret_val = val, .ret_val2 = SC_VREG_NONE, .location.span = lc->span };
     if (val != SC_VREG_NONE) {
         if (lc->sig.ret.pass == SC_PASS_DIRECT && !lc->sig.ret.is_aggregate && lc->sig.ret_loc_count == 1) {
             t.ret_locs[0] = lc->sig.ret_locs[0];
@@ -341,7 +344,7 @@ static void lir_ret(ScLirLower *lc, uint32_t val) {
 static void lir_ret_mem(ScLirLower *lc, uint32_t buf) {
     ScLirBlock *bb = &lc->fn->blocks[lc->cur_bb];
     if (bb->term.kind != LIR_TERM_NONE) return;
-    ScLirTerm t = { .kind = LIR_TERM_RET, .ret_val = buf, .ret_val2 = SC_VREG_NONE };
+    ScLirTerm t = { .kind = LIR_TERM_RET, .ret_val = buf, .ret_val2 = SC_VREG_NONE, .location.span = lc->span };
     t.ret_loc_count = lc->sig.ret_loc_count;
     for (uint8_t p = 0; p < lc->sig.ret_loc_count; ++p) t.ret_locs[p] = lc->sig.ret_locs[p];
     bb->term = t;
@@ -1043,8 +1046,11 @@ static void lir_note_volatile(ScLirFunc *fn, const ScExpr *e) {
 
 static uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
+    ScSpan saved = lc->span;
+    if (e->span.file_id != SC_FILE_NONE) lc->span = e->span;
     lir_note_volatile(lc->fn, e);
     uint32_t result = lir_lower_lvalue_addr_impl(lc, e);
+    lc->span = saved;
     sc_recursion_leave(lc->diag);
     return result;
 }
@@ -1169,8 +1175,11 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e);
 
 static uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
+    ScSpan saved = lc->span;
+    if (e->span.file_id != SC_FILE_NONE) lc->span = e->span;
     lir_note_volatile(lc->fn, e);
     uint32_t result = lir_lower_expr_impl(lc, e);
+    lc->span = saved;
     sc_recursion_leave(lc->diag);
     return result;
 }
@@ -1743,7 +1752,10 @@ static void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *ae, uint32_t *out
         *out_len = SC_VREG_NONE;
         return;
     }
+    ScSpan saved = lc->span;
+    if (ae->span.file_id != SC_FILE_NONE) lc->span = ae->span;
     lir_lower_slice_pair_impl(lc, ae, out_ptr, out_len);
+    lc->span = saved;
     sc_recursion_leave(lc->diag);
 }
 
@@ -2613,7 +2625,10 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
         if (out_dst2 != nullptr) *out_dst2 = SC_VREG_NONE;
         return SC_VREG_NONE;
     }
+    ScSpan saved = lc->span;
+    if (e->span.file_id != SC_FILE_NONE) lc->span = e->span;
     uint32_t result = lir_lower_call_impl(lc, e, out_dst2);
+    lc->span = saved;
     sc_recursion_leave(lc->diag);
     return result;
 }
@@ -2931,7 +2946,10 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s);
 
 static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
     if (s == nullptr || !sc_recursion_enter(lc->diag, s->span)) return;
+    ScSpan saved = lc->span;
+    if (s->span.file_id != SC_FILE_NONE) lc->span = s->span;
     lir_lower_stmt_impl(lc, s);
+    lc->span = saved;
     sc_recursion_leave(lc->diag);
 }
 
@@ -3002,6 +3020,7 @@ typedef struct ScVectorExpr {
 } ScVectorExpr;
 
 typedef struct ScVectorLoop {
+    ScSpan body_span;
     const ScVrpBinding *index;
     ScVectorSlice *slices;
     ScVectorSlice *destination; /* Null for a reduction. */
@@ -3066,7 +3085,7 @@ static ScVectorExpr lir_vector_expr_plan(ScLirLower *lc, ScVectorLoop *loop, con
         case SC_EXPR_INT: {
             LirCTy type = lir_cty(lc, expr);
             if (type.kind == LIR_C_INT && type.bits <= lane_bits) {
-                return (ScVectorExpr){ .op = LIR_VSPLAT, .type = type, .expr = expr };
+                return (ScVectorExpr){ .op = LIR_VSPLAT, .type = type };
             }
             break;
         }
@@ -3109,6 +3128,7 @@ static const ScVectorExpr *lir_analyze_vector_expr(ScLirLower *lc, ScVectorLoop 
     ScVectorExpr plan = lir_vector_expr_plan(lc, loop, expr);
     sc_recursion_leave(lc->diag);
     if (plan.op == LIR_NOP) return nullptr;
+    plan.expr = expr;
     ScVectorExpr *result = sc_arena_alloc(lc->arena, ScVectorExpr);
     *result = plan;
     return result;
@@ -3140,6 +3160,7 @@ static const ScVectorExpr *lir_analyze_vector_loop(ScLirLower *lc, const ScStmt 
     if (body->kind == SC_STMT_BLOCK && !body->block.is_unsafe && body->block.count == 1) body = body->block.stmts[0];
     if (body->kind != SC_STMT_EXPR || body->expr.expr->kind != SC_EXPR_BINARY) return nullptr;
     const ScExpr *assign = body->expr.expr;
+    loop->body_span = assign->span;
     const ScExpr *dst = assign->binary.lhs;
     const ScExpr *value = assign->binary.rhs;
     if (!sc_type_is_integer(dst->ty) || dst->ty->kind != SC_TY_PRIM || dst->ty->is_volatile) return nullptr;
@@ -3237,6 +3258,7 @@ static ScVectorAffine lir_vector_affine(const ScVectorExpr *plan) {
 static uint32_t lir_emit_vector_expr(ScLirLower *lc, const ScVectorExpr *plan, uint32_t iv,
                                      uint32_t setup_bb, ScLirInst shape) {
     if (plan->op == LIR_COPY) return lir_emit_vector_expr(lc, plan->lhs, iv, setup_bb, shape);
+    shape.location.span = plan->expr->span;
     shape.dst = lir_new_vreg(lc->fn);
     if (plan->op == LIR_VLOAD) {
         shape.op = LIR_VLOAD;
@@ -3284,7 +3306,8 @@ static bool lir_emit_widening_dot(ScLirLower *lc, const ScVectorExpr *plan, uint
     args[0] = b;
     lir_emit(lc, (ScLirInst){ .op = LIR_VDOT_ACCUM, .dst = acc, .a = acc, .b = a, .args = args,
                               .arg_count = 1, .vector_lanes = shape.vector_lanes, .lane_bytes = 8,
-                              .is_unsigned = lhs->type.is_u, .mutable_def = true });
+                              .is_unsigned = lhs->type.is_u, .mutable_def = true,
+                              .location.span = plan->expr->span });
     return true;
 }
 
@@ -3355,13 +3378,15 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         if (!lir_emit_widening_dot(lc, plan, address_iv, setup_bb, shape, acc)) {
             uint32_t value = lir_emit_vector_expr(lc, plan, address_iv, setup_bb, shape);
             lir_emit(lc, (ScLirInst){ .op = LIR_VBINARY, .dst = acc, .a = acc, .b = value, .imm = LIR_ADD,
-                                      .vector_lanes = lanes, .lane_bytes = loop.lane_bytes, .mutable_def = true });
+                                      .vector_lanes = lanes, .lane_bytes = loop.lane_bytes, .mutable_def = true,
+                                      .location.span = loop.body_span });
         }
     } else {
         uint32_t value = lir_emit_vector_expr(lc, plan, address_iv, setup_bb, shape);
         uint32_t addr = lir_vector_address(lc, loop.destination, address_iv);
         lir_emit(lc, (ScLirInst){ .op = LIR_VSTORE, .a = addr, .b = value, .size_bytes = loop.lane_bytes,
-                                  .vector_lanes = lanes, .lane_bytes = loop.lane_bytes });
+                                  .vector_lanes = lanes, .lane_bytes = loop.lane_bytes,
+                                  .location.span = loop.body_span });
     }
     if (byte_offsets) {
         uint32_t next_byte = lir_op2(lc, LIR_ADD, byte_iv, lir_k(lc, vector_bytes));
@@ -3378,7 +3403,8 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     if (loop.accumulator != nullptr) {
         uint32_t sum = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_VSUM, .dst = sum, .a = acc,
-                                  .vector_lanes = lanes, .lane_bytes = loop.lane_bytes });
+                                  .vector_lanes = lanes, .lane_bytes = loop.lane_bytes,
+                                  .location.span = loop.body_span });
         if (affine.load != nullptr && affine.multiplier != 1) {
             sum = lir_op2(lc, LIR_MUL, sum, lir_k(lc, (int64_t)affine.multiplier));
         }
@@ -3773,6 +3799,7 @@ bool sc_lir_lower(ScArena *arena,
 
         ScLirFunc *fn = &out_prog->funcs[fi++];
         fn->name = d->name;
+        fn->span = d->span;
         fn->param_count = (uint32_t)d->func.param_count;
 
         ScLirLower lc = {
@@ -3783,6 +3810,7 @@ bool sc_lir_lower(ScArena *arena,
             .sema = sema,
             .prog = out_prog,
             .fn = fn,
+            .span = d->span,
             .cur_bb = lir_add_bb(fn),
             .scope_depth = 1,
             .globals = gconsts,

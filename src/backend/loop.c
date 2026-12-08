@@ -221,6 +221,7 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
                 uint32_t src = load ? reg : ins->b;
                 *ins = (ScLirInst){ .op = LIR_COPY, .dst = dst, .dst2 = SC_VREG_NONE,
                                     .a = src, .b = SC_VREG_NONE,
+                                    .location = ins->location,
                                     .mutable_def = !load && (bb->id != 0 || cfg.pred_start[1] != 0) };
             } else if (ins->dst < n && addr[ins->dst].root != 0 &&
                        !slots[addr[ins->dst].root - 1].escapes) {
@@ -268,7 +269,8 @@ static uint32_t sc_loop_preheader(ScLirFunc *fn, const ScLirCfg *cfg, const ScBi
     }
     if (!simd_tail && count == 1 && fn->blocks[single].term.kind == LIR_TERM_JMP) return single;
     uint32_t pre = sc_lir_add_block(fn);
-    fn->blocks[pre].term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = header };
+    fn->blocks[pre].term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = header,
+                                       .location = fn->blocks[header].term.location };
     for (uint32_t b = 0; simd_tail && b < pre; ++b) {
         if (fn->blocks[b].simd_tail_plus_one == header + 1) fn->blocks[b].simd_tail_plus_one = pre + 1;
     }

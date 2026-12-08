@@ -16,7 +16,8 @@ void sc_lir_disable_vectors(ScArena *arena, ScLirFunc *fn) {
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         ScLirBlock *block = &fn->blocks[b];
         if (block->simd_tail_plus_one == 0 || block->term.kind == LIR_TERM_NONE) continue;
-        block->term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = block->simd_tail_plus_one - 1 };
+        block->term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = block->simd_tail_plus_one - 1,
+                                   .location = block->term.location };
         block->simd_tail_plus_one = 0;
     }
     ScLirCfg cfg = sc_lir_build_cfg(arena, fn);

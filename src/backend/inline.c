@@ -217,11 +217,12 @@ static void inline_bind_args(ScLirFunc *fn, ScLirBlock *block, const ScLirBlock 
     }
 }
 
-static void inline_inst(ScArena *arena, ScLirBlock *dst, ScLirInst ins, uint32_t base) {
+static void inline_inst(ScArena *arena, ScLirBlock *dst, ScLirInst ins, uint32_t base, const ScInlineSite *site) {
     ins.dst = inline_vreg(base, ins.dst);
     ins.dst2 = inline_vreg(base, ins.dst2);
     ins.a = inline_vreg(base, ins.a);
     ins.b = inline_vreg(base, ins.b);
+    ins.location.inline_site = site;
     if (ins.arg_count != 0) {
         uint32_t *args = sc_arena_alloc_array(arena, uint32_t, ins.arg_count);
         for (size_t i = 0; i < ins.arg_count; ++i) args[i] = inline_vreg(base, ins.args[i]);
@@ -231,10 +232,14 @@ static void inline_inst(ScArena *arena, ScLirBlock *dst, ScLirInst ins, uint32_t
 }
 
 static void inline_result(ScLirFunc *fn, ScLirBlock *dst, const ScLirInst *call,
-                          const ScLirTerm *term, uint32_t base) {
+                          const ScLirTerm *term, uint32_t base, const ScInlineSite *site) {
     if (call->ret_count == 1) {
         uint8_t width = call->rets[0].file == SC_ABI_FPR ? call->rets[0].width : 8;
+        size_t first = dst->inst_count;
         inline_move(fn, dst, call->dst, inline_vreg(base, term->ret_val), width);
+        for (size_t i = first; i < dst->inst_count; ++i) {
+            dst->insts[i].location = (ScLirLocation){ .span = term->location.span, .inline_site = site };
+        }
     }
 }
 
@@ -243,21 +248,25 @@ static void inline_site(ScArena *arena, ScLirFunc *fn, uint32_t b, size_t at,
     ScLirBlock original = fn->blocks[b];
     const ScLirInst *call = &original.insts[at];
     const ScLirFunc *body = &entry->template;
+    ScInlineSite *site = sc_arena_alloc(arena, ScInlineSite);
+    *site = (ScInlineSite){ .call_site = call->location.span, .callee = call->callee,
+                            .parent = call->location.inline_site };
     uint32_t base = fn->vreg_count;
     fn->vreg_count += body->vreg_count;
 
     ScLirBlock prefix = { .id = b };
     for (size_t i = 0; i < at; ++i) sc_lir_append(&prefix, original.insts[i]);
     inline_bind_args(fn, &prefix, &body->blocks[0], call, base, target);
+    for (size_t i = at; i < prefix.inst_count; ++i) prefix.insts[i].location = call->location;
 
     uint32_t resume = b;
     fn->blocks[b] = prefix;
     if (entry->live_blocks == 1) {
         const ScLirBlock *src = &body->blocks[0];
         for (size_t i = entry->arg_count; i < src->inst_count; ++i) {
-            inline_inst(arena, &fn->blocks[b], src->insts[i], base);
+            inline_inst(arena, &fn->blocks[b], src->insts[i], base, site);
         }
-        inline_result(fn, &fn->blocks[b], call, &src->term, base);
+        inline_result(fn, &fn->blocks[b], call, &src->term, base, site);
     } else {
         uint32_t ids[INLINE_MAX_BLOCKS] = { b };
         uint32_t last = b, old_next = next[b];
@@ -276,11 +285,11 @@ static void inline_site(ScArena *arena, ScLirFunc *fn, uint32_t b, size_t at,
             if (term.kind == LIR_TERM_NONE) continue;
             ScLirBlock *dst = &fn->blocks[ids[j]];
             for (size_t i = j == 0 ? entry->arg_count : 0; i < src->inst_count; ++i) {
-                inline_inst(arena, dst, src->insts[i], base);
+                inline_inst(arena, dst, src->insts[i], base, site);
             }
             if (term.kind == LIR_TERM_RET) {
-                inline_result(fn, dst, call, &src->term, base);
-                term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = resume };
+                inline_result(fn, dst, call, &src->term, base, site);
+                term = (ScLirTerm){ .kind = LIR_TERM_JMP, .target = resume, .location = term.location };
             } else {
                 term.target = ids[term.target];
                 if (term.kind == LIR_TERM_JNZ) {
@@ -288,6 +297,7 @@ static void inline_site(ScArena *arena, ScLirFunc *fn, uint32_t b, size_t at,
                     term.false_target = ids[term.false_target];
                 }
             }
+            term.location.inline_site = site;
             dst->term = term;
         }
     }

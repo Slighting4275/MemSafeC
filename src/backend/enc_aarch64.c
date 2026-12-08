@@ -1,4 +1,4 @@
-#include "backend/enc.h"
+#include "backend/cfi.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -443,6 +443,8 @@ bool sc_encode_aarch64(ScInterner *intern,
     sc_codeobj_set_data(out_obj, prog->data, prog->data_len);
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
+        sc_cfi_begin(out_obj, SC_ARCH_AARCH64);
+        sc_cfi_rule(out_obj, SC_CFI_UNDEFINED, 30, 0);
         /* _start: ldr x0, [sp]; add x1, sp, #8; bl main; mov x8, #94 (SYS_exit_group); svc #0; brk #0 */
         a64_emit(out_obj, 0xF94003E0U); /* ldr x0, [sp] (argc) */
         a64_emit(out_obj, 0x910023E1U); /* add x1, sp, #8 (argv) */
@@ -451,15 +453,21 @@ bool sc_encode_aarch64(ScInterner *intern,
         a64_emit(out_obj, 0xD2800BC8U); /* movz x8, #94 */
         a64_emit(out_obj, 0xD4000001U); /* svc #0 */
         a64_emit(out_obj, 0xD4200000U); /* brk #0 */
+        sc_cfi_end(out_obj);
     }
 
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         const ScLirFunc *fn = &prog->funcs[fi];
         uint32_t fn_start = (uint32_t)out_obj->code_len;
+        if (target->os == SC_OS_LINUX) sc_cfi_begin(out_obj, SC_ARCH_AARCH64);
 
         /* Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #frame */
         a64_emit(out_obj, 0xA9BF7BFDU); /* stp x29, x30, [sp, #-16]! */
+        sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 16);
+        sc_cfi_rule(out_obj, SC_CFI_SAVE, 29, 16);
+        sc_cfi_rule(out_obj, SC_CFI_SAVE, 30, 8);
         a64_emit(out_obj, 0x910003FDU); /* mov x29, sp */
+        sc_cfi_rule(out_obj, SC_CFI_CFA, 29, 16);
         if (fn->ra.frame_size > 0) {
             if (fn->ra.frame_size < 4096) {
                 a64_emit(out_obj, 0xD10003FFU | (fn->ra.frame_size << 10)); /* sub sp, sp, #frame */
@@ -473,9 +481,11 @@ bool sc_encode_aarch64(ScInterner *intern,
         for (int r = 0; r < SC_A64_CALLEE_REGS; ++r) {
             if (fn->ra.used_callee_regs & (1U << r)) {
                 a64_store_slot(out_obj, save_off, (uint32_t)(19 + r));
+                sc_cfi_rule(out_obj, SC_CFI_SAVE, (uint8_t)(19 + r), (uint32_t)(16 - save_off));
                 save_off -= 8;
             }
         }
+        sc_codeobj_add_location(out_obj, fn_start, (ScLirLocation){ .span = fn->span });
 
         uint32_t *bb_offs = calloc(fn->block_count, sizeof(uint32_t));
         A64Fixup *fixups = nullptr;
@@ -489,6 +499,7 @@ bool sc_encode_aarch64(ScInterner *intern,
             for (size_t i = 0; i < bb->inst_count; ++i) {
                 const ScLirInst *ins = &bb->insts[i];
                 if (ins->is_dead) continue;
+                uint32_t ins_start = (uint32_t)out_obj->code_len;
                 switch (ins->op) {
                     case LIR_CONST: {
                         if (ins->dst < fn->vreg_count && fn->ra.remat != nullptr && fn->ra.remat[ins->dst].active) break;
@@ -913,8 +924,10 @@ bool sc_encode_aarch64(ScInterner *intern,
                     default:
                         break;
                 }
+                sc_codeobj_add_location(out_obj, ins_start, ins->location);
             }
 
+            uint32_t term_start = (uint32_t)out_obj->code_len;
             if (bb->term.kind == LIR_TERM_JMP || bb->term.kind == LIR_TERM_JNZ) {
                 if (fix_count + 2 >= fix_cap) {
                     fix_cap = fix_cap == 0 ? 16 : fix_cap * 2;
@@ -962,17 +975,25 @@ bool sc_encode_aarch64(ScInterner *intern,
                     uint32_t r = t->ret_loc_count > 0 ? t->ret_locs[0].reg : 0;
                     a64_load_vreg(out_obj, fn, r, t->ret_val);
                 }
+                sc_cfi_rule(out_obj, SC_CFI_REMEMBER, 0, 0);
                 int32_t rest_off = -8;
                 for (int r = 0; r < SC_A64_CALLEE_REGS; ++r) {
                     if (fn->ra.used_callee_regs & (1U << r)) {
                         a64_load_slot(out_obj, (uint32_t)(19 + r), rest_off);
+                        sc_cfi_rule(out_obj, SC_CFI_RESTORE, (uint8_t)(19 + r), 0);
                         rest_off -= 8;
                     }
                 }
                 a64_emit(out_obj, 0x910003BFU); /* mov sp, x29 */
+                sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 16);
                 a64_emit(out_obj, 0xA8C17BFDU); /* ldp x29, x30, [sp], #16 */
+                sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 0);
+                sc_cfi_rule(out_obj, SC_CFI_RESTORE, 29, 0);
+                sc_cfi_rule(out_obj, SC_CFI_RESTORE, 30, 0);
                 a64_emit(out_obj, 0xD65F03C0U); /* ret */
+                sc_cfi_rule(out_obj, SC_CFI_RESTORE_STATE, 0, 0);
             }
+            sc_codeobj_add_location(out_obj, term_start, bb->term.location);
         }
 
         for (size_t k = 0; k < fix_count; ++k) {
@@ -988,7 +1009,9 @@ bool sc_encode_aarch64(ScInterner *intern,
         free(fixups);
         free(bb_offs);
 
+        sc_cfi_end(out_obj);
         sc_codeobj_add_func(out_obj, fn->name, fn_start, (uint32_t)out_obj->code_len, fn->ra.frame_size);
+        out_obj->funcs[out_obj->func_count - 1].source = fn->span;
     }
 
     /* BL and ADR function relocations are patched by sc_codeobj_resolve_calls()

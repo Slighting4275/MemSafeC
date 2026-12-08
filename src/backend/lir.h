@@ -125,6 +125,17 @@ typedef struct ScLirAbiLoc {
     uint32_t stack_off; /* STACK: byte offset from the start of the argument area (after shadow space) */
 } ScLirAbiLoc;
 
+typedef struct ScInlineSite {
+    ScSpan call_site;
+    ScSymId callee;
+    const struct ScInlineSite *parent;
+} ScInlineSite;
+
+typedef struct ScLirLocation {
+    ScSpan span;
+    const ScInlineSite *inline_site; /* Innermost site, owned by the LIR arena. */
+} ScLirLocation;
+
 typedef struct ScLirInst {
     ScLirOp op;
     uint32_t dst;
@@ -153,6 +164,7 @@ typedef struct ScLirInst {
     ScLirAbiLoc rets[4];
     uint8_t ret_count;  /* rets[0] with !from_mem stores into dst; from_mem rets store into the RETBUF arg */
     uint8_t fpr_used;   /* SysV: vector registers used (loaded into al before the call) */
+    ScLirLocation location;
 } ScLirInst;
 
 typedef enum ScLirTermKind : uint8_t {
@@ -171,6 +183,7 @@ typedef struct ScLirTerm {
     uint32_t ret_val2; /* unused since M5a (kept SC_VREG_NONE) */
     ScLirAbiLoc ret_locs[4];
     uint8_t ret_loc_count;
+    ScLirLocation location;
 } ScLirTerm;
 
 typedef struct ScLirBlock {
@@ -203,6 +216,7 @@ typedef struct ScRematConstant {
 
 typedef struct ScLirFunc {
     ScSymId name;
+    ScSpan span;
     uint32_t param_count;
     uint32_t vreg_count;
 

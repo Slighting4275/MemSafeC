@@ -68,6 +68,7 @@ BACKEND_SRCS := \
 	src/backend/regalloc.c \
 	src/backend/enc_x86_64.c \
 	src/backend/enc_aarch64.c \
+	src/backend/cfi.c \
 	src/backend/sha256.c \
 	src/backend/link_elf.c \
 	src/backend/link_pe.c \
@@ -192,6 +193,10 @@ $(TEST_DIR)/run_m10a_tests: tests/run_m10a_tests.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
+$(TEST_DIR)/run_m11a_locations: tests/run_m11a_locations.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
 define native_coverage_rule
 $(NATIVE_COVERAGE_DIR)/$(1)/%.o: tests/native_coverage/%.c
 	@mkdir -p $$(dir $$@)
@@ -203,7 +208,7 @@ $(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$
 
 test bench: export SC_BACKEND_WERROR := 1
 
-test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(NATIVE_COVERAGE_OBJECTS)
+test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(NATIVE_COVERAGE_OBJECTS)
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
@@ -267,6 +272,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	@echo "==> Running M10c AVX2 target, LIR width and call-boundary regressions"
 	./$(TEST_DIR)/run_m9a_tests --m10c
 	python3 -B tests/run_m10c_tests.py
+	@echo "==> Running M11a native source location, CFI and backtrace regressions"
+	python3 -B tests/run_m11a_tests.py "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m11a_locations"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

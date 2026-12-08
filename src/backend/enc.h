@@ -51,12 +51,28 @@ typedef struct ScReloc {
 
 typedef struct ScFuncSpan {
     ScSymId name;
+    ScSpan source;
     uint32_t start_off;
     uint32_t end_off;
     uint32_t frame_size;
     bool is_foreign; /* M5a: merged from a --link-obj object (no native unwind info) */
     bool is_foreign_data; /* Exported symbol in a non-executable input section. */
 } ScFuncSpan;
+
+typedef struct ScCodeLocation {
+    uint32_t start_off;
+    uint32_t end_off;
+    ScLirLocation source; /* Inlining provenance borrows the LIR arena. */
+} ScCodeLocation;
+
+typedef struct ScEhFrame {
+    uint8_t *bytes;
+    size_t len, cap;
+    size_t fde;
+    size_t last_remember;
+    size_t final_restore;
+    uint32_t start, pc;
+} ScEhFrame;
 
 typedef struct ScCodeObj {
     uint8_t *code;
@@ -66,6 +82,9 @@ typedef struct ScCodeObj {
     ScFuncSpan *funcs;
     size_t func_count;
     size_t func_cap;
+    ScCodeLocation *locations;
+    size_t location_count, location_cap;
+    ScEhFrame eh_frame;
 
     ScReloc *relocs;
     size_t reloc_count;
@@ -93,6 +112,7 @@ void sc_codeobj_add_reloc_addend(ScCodeObj *obj, ScRelocKind kind, uint32_t offs
 void sc_codeobj_set_rodata(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_set_data(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame);
+void sc_codeobj_add_location(ScCodeObj *obj, uint32_t start, ScLirLocation source);
 
 [[nodiscard]] bool sc_encode_x86_64(ScInterner *intern,
                                     const ScTargetInfo *target,
