@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M10d complete. Current release v10.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M10d complete. M11 approved. Current release v10.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -164,7 +164,7 @@
 
 ---
 
-## 4. Execution Roadmap (M0 to M10)
+## 4. Execution Roadmap (M0 to M11)
 
 ### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
 
@@ -512,6 +512,32 @@ The extended Fil-C randomized suite used seed `0` with 10,020 mutations and 20 c
 | `x86_64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 | `aarch64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 | `x86_64-windows-msvc` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+
+### 4.9 M11 — Native DWARF `-g` Debuginfo & `.eh_frame` Unwind
+
+The freeze on new `sc_*` built-ins and intrinsics remains active throughout M11a–M11d.
+
+#### M11a — Source-Location Plumbing & `.eh_frame` CFI Unwind
+
+- Preserve file, line, and column spans from the AST through LIR and native lowering. Retain the callee's source locations and the caller's call-site location through M10a inlining. Carry source locations through M9/M10 vector bodies and scalar tails so generated instructions and trap sites can be traced to the originating source.
+- Emit valid `.eh_frame` call frame information (CFI) in native `x86_64-linux-gnu` and `aarch64-linux-gnu` ELF64 images. Describe stack and saved-register changes at the relevant instruction addresses so unwinding recovers callers across multiple frames, including from trap sites.
+
+#### M11b — `-g` DWARF Line Tables, Subprograms & Variable Locations
+
+- Add `-g` for native ELF64 on Linux x86-64 and AArch64, and pass `-g` through to the Backend A C compiler. Emit valid DWARF `.debug_line`, `.debug_info`, `.debug_abbrev`, and `.debug_str` sections for the native targets. Include compilation units, line tables, subprograms, local variables and parameters with their locations, and inlined call sites where applicable.
+- Require byte-for-byte identical native `.text` for the same input, target, and build options with and without `-g`.
+
+#### M11c — Automated DWARF & GDB Verification Suite
+
+- Check the emitted DWARF and `.eh_frame` sections with `readelf` and run `llvm-dwarfdump --verify` where available.
+- Run scripted `gdb --batch` checks on native x86-64 and AArch64 through `qemu-aarch64 -g`. Set breakpoints by `file:line`, verify multi-frame backtraces with `bt` at ordinary stops and trap sites, and print local scalars and slices to check their values.
+- Run the full `tools/sc_inspect/` parity matrix with `-g` enabled on native ELF64 and Backend A builds. Require 135/135 parity runs to pass and verify that Mach-O SHA-256 signatures and Wine Win64 behavior still pass their checks.
+
+#### M11d — M11 Gate
+
+- Pass full `make test` (M0–M11c) and verify byte-identical native ELF64 `.text` with and without `-g` on x86-64 and AArch64.
+- On repeated `SC_BENCH_AVX2=1 make bench` runs, keep median paired runtime ratios against Plain C `-O3` at or below **1.00×** for Backend A, **1.50×** for native SSE2, and **1.00×** for native AVX2.
+- Pass the 10,020-input Fil-C randomized suite (seed `0`) on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc` with zero compiler or harness traps, crashes, or Fil-C panics.
 
 ---
 
