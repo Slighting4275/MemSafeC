@@ -1289,6 +1289,8 @@ static void x64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins
     }
 }
 
+#include "enc_x86_64_pack.inc"
+
 /* value and xmm1 are scratch. Select with XOR and the signed comparison mask. */
 static void x64_sse2_peak_max(ScCodeObj *o, uint8_t acc, uint8_t value) {
     x64_sse2_copy(o, 1, value);
@@ -2291,6 +2293,28 @@ bool sc_encode_x86_64(ScInterner *intern,
                         break;
                     case LIR_VPCM_PACK: case LIR_VBYTE_PACK:
                         x64_pcm_pack(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VF32_OUTSIDE_I32:
+                        x64_f32_outside_i32(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VF32_INDEX_LOAD:
+                        x64_vector_load(out_obj, fn, ins, x64_operand(out_obj, fn, ins->a, X64_RCX),
+                                        x64_operand(out_obj, fn, ins->b, X64_RDX), 2, uses_ymm);
+                        break;
+                    case LIR_VTRUNC_BYTE:
+                        x64_trunc_byte(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VPIXEL_STORE:
+                        x64_pixel_store(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VBYTE_WEIGHTED:
+                        x64_byte_weighted(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VBYTE_SUM_ACC: case LIR_VBYTE_EXTREME:
+                        x64_byte_accumulate(out_obj, fn, ins, uses_ymm);
+                        break;
+                    case LIR_VBYTE_EXTREME_FINISH:
+                        x64_byte_finish(out_obj, fn, ins, uses_ymm);
                         break;
                     case LIR_VPEAK_ACCUM:
                         x64_pcm_peak(out_obj, fn, ins, uses_ymm);

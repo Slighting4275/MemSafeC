@@ -300,6 +300,10 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	./$(TEST_DIR)/filcc_workflows img-simd "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows img-audit "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows planar-debug "./$(BIN_RELEASE)"
+	@echo "==> Running M16c2 post-truncation pack and unsigned byte metrics checks"
+	./$(TEST_DIR)/filcc_workflows img-metrics "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows img-metrics-audit "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows metrics-debug "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

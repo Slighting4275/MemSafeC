@@ -42,5 +42,6 @@ void debug_workflow(const char *mode, const char *location_probe);
 void inspector_workflow(bool debug);
 void wav_audit(void);
 void img_audit(void);
+void img_metrics_audit(void);
 
 #endif

@@ -308,10 +308,11 @@ static double middle(double values[IMG_PAIRS]) {
     return values[IMG_PAIRS / 2];
 }
 
-static void img_bench(const char *baseline) {
+static void img_bench(const char *const *baseline, size_t baseline_count) {
     REQUIRE(native_avx2());
     Path work, input, plain, native, path;
-    work_dir(work, baseline == nullptr ? "build/m16b" : "build/m16c", "bench");
+    const char *const labels[] = { "plain", baseline_count == 1 ? "baseline" : "baseline1", "baseline2" };
+    work_dir(work, baseline_count == 0 ? "build/m16b" : baseline_count == 1 ? "build/m16c" : "build/m16c2", "bench");
     printf("sc_img benchmark directory: %s\n", work);
     compile_reference(work, false);
     compile_reference(work, true);
@@ -319,10 +320,10 @@ static void img_bench(const char *baseline) {
         const ImgTarget *target = &img_targets[i];
         path_format(native, "%s/%s", work, target->name);
         build_test(target->backend, native, img_sources, nullptr);
-        if (baseline != nullptr) {
-            path_format(path, "%s/baseline-%s", work, target->name);
+        for (size_t b = 0; b < baseline_count; ++b) {
+            path_format(path, "%s/%s-%s", work, labels[b + 1], target->name);
             const char *candidate = compiler;
-            compiler = baseline;
+            compiler = baseline[b];
             build_test(target->backend, path, img_sources, nullptr);
             compiler = candidate;
         }
@@ -350,10 +351,10 @@ static void img_bench(const char *baseline) {
             const ImgTarget *target = &img_targets[t];
             bool arm = target->backend == BACKEND_NEON;
             path_format(native, "%s/%s", work, target->name);
-            for (unsigned ref = 0; ref < (baseline == nullptr ? 1u : 2u); ++ref) {
-                const char *label = ref == 0 ? "plain" : "baseline";
+            for (size_t ref = 0; ref <= baseline_count; ++ref) {
+                const char *label = labels[ref];
                 if (ref == 0) path_format(plain, "%s/%s", work, target->plain);
-                else path_format(plain, "%s/baseline-%s", work, target->name);
+                else path_format(plain, "%s/%s-%s", work, label, target->name);
                 const char *const bins[] = { plain, native };
                 for (size_t b = 0; b < 2; ++b) {
                     (void)timed_image(&capture, bins[b], input, raster.mode, arm);
@@ -454,6 +455,39 @@ static void img_simd(void) {
     }
 }
 
+static void img_metrics(void) {
+    Path work, binary;
+    make_dir("build/m16c2");
+    work_dir(work, "build/m16c2", "parity");
+    for (TestBackend b = 0; b < BACKEND_COUNT; ++b) {
+        REQUIRE(backend_available(b));
+        path_format(binary, "%s/%s", work, backend_names[b]);
+        build_test(b, binary, (const char *const[]){ "tests/m16c2/metrics.sc", "tools/sc_img/pixels.sc", nullptr }, nullptr);
+        require_result("byte metrics matrix", run_test(b, binary, nullptr), 0, "byte metrics matrix passed\n", nullptr);
+        require_result("short truncation input", run_test(b, binary, (const char *const[]){ "s", nullptr }),
+                       trap_status(b), "before\n", trap_message(b));
+        const char *const modes[][2] = { { "v", "r" }, { "p", "q" } };
+        for (size_t i = 0; i < sizeof modes / sizeof *modes; ++i) {
+            Result tuned = run_test(b, binary, (const char *const[]){ modes[i][0], "*", nullptr });
+            Result scalar = run_test(b, binary, (const char *const[]){ modes[i][1], "*", nullptr });
+            if (tuned.status != 0 || scalar.status != 0 || tuned.err.size != 0 || scalar.err.size != 0 ||
+                !blob_equal(tuned.out, scalar.out)) {
+                fprintf(stderr, "FAIL %s exceptional pack mode %s: vector %d scalar %d\n%s%s",
+                        backend_names[b], modes[i][0], tuned.status, scalar.status, tuned.err.data, scalar.err.data);
+                exit(1);
+            }
+            size_t trials = 0;
+            const char *marker = tuned.out.data;
+            while ((marker = strstr(marker, "before\n")) != nullptr) { ++trials; marker += 7; }
+            REQUIRE(trials == 30);
+            free_result(tuned);
+            free_result(scalar);
+        }
+        printf("PASS [M16c2] %s: 272 width/offset cases, 256 overlaps, one bounds trap, 30 exceptional conversions and 90 image pack/metrics fallback cases (first, middle and final packets)\n",
+               backend_names[b]);
+    }
+}
+
 void img_workflow(const char *mode, int argc, char **argv) {
     make_dir("build/m16b");
     if (strcmp(mode, "img-parity") == 0 && argc == 0) img_parity();
@@ -461,9 +495,11 @@ void img_workflow(const char *mode, int argc, char **argv) {
         make_dir("build/m16c");
         img_simd();
     }
-    else if (strcmp(mode, "img-bench") == 0 && argc <= 1) {
+    else if (strcmp(mode, "img-metrics") == 0 && argc == 0) img_metrics();
+    else if (strcmp(mode, "img-bench") == 0 && argc <= 2) {
         if (argc == 1) make_dir("build/m16c");
-        img_bench(argc == 0 ? nullptr : argv[0]);
+        if (argc == 2) make_dir("build/m16c2");
+        img_bench((const char *const *)argv, (size_t)argc);
     }
     else if (strcmp(mode, "img-profile") == 0 && argc == 2) img_profile(argv[0], argv[1], false);
     else if (strcmp(mode, "img-profile-neon") == 0 && argc == 2) img_profile(argv[0], argv[1], true);

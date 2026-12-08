@@ -70,8 +70,15 @@ static size_t locate(Assembly a, uint64_t address) {
 }
 
 static size_t destination(Assembly a, const Instruction *ins) {
-    if (!prefix(ins->args, "0x")) return a.count;
-    uint64_t address = strtoull(ins->args, nullptr, 16);
+    const char *operand = ins->args;
+    if (prefix(ins->op, "cb") || prefix(ins->op, "tb")) {
+        operand = strrchr(operand, ',');
+        if (operand == nullptr) return a.count;
+        ++operand;
+        operand += strspn(operand, " \t");
+    }
+    if (!prefix(operand, "0x")) return a.count;
+    uint64_t address = strtoull(operand, nullptr, 16);
     size_t i = locate(a, address);
     return i < a.count && a.ins[i].pc == address ? i : a.count;
 }
@@ -293,15 +300,22 @@ static bool planar_op(const Instruction *i, bool arm) {
            op_is(i, "addps") || op_is(i, "vaddps");
 }
 
+static bool pack_range_test(const Instruction *i, bool arm) {
+    return arm ? prefix(i->op, "cmhi") : op_is(i, "movmskps") || op_is(i, "vmovmskps");
+}
+
 static void planar_loops(Assembly a, bool arm, unsigned wanted, FILE *bodies) {
     unsigned count = 0;
     for (size_t last = 0; last < a.count; ++last) {
         if (!op_is(&a.ins[last], arm ? "b.lo" : "jb")) continue;
         size_t first = destination(a, &a.ins[last]);
         if (first >= last) continue;
-        bool planar = false;
-        for (size_t i = first; i < last; ++i) planar |= planar_op(&a.ins[i], arm);
-        if (!planar) continue;
+        bool planar = false, truncates = false;
+        for (size_t i = first; i < last; ++i) {
+            planar |= planar_op(&a.ins[i], arm);
+            truncates |= pack_range_test(&a.ins[i], arm);
+        }
+        if (!planar || truncates) continue;
         size_t loads = 0, stores = 0;
         for (size_t i = first; i <= last; ++i) {
             const Instruction *ins = &a.ins[i];
@@ -345,7 +359,7 @@ static void planar_negative(Assembly a, const char *image, bool arm) {
 }
 
 static void planar_avx(Assembly a, const char *image, bool tool) {
-    const char *const production[] = { "img_unpack", "img_transform", "serialize_bgra", nullptr };
+    const char *const production[] = { "img_unpack", "img_transform", "serialize_bgra", "img_pack", nullptr };
     const char *const fixtures[] = { "clamp_bytes", "unsigned_widen", "wide4", "transform", nullptr };
     const char *const *names = tool ? production : fixtures;
     uint64_t low[4], high[4];
@@ -410,4 +424,141 @@ void img_audit(void) {
         free(darwin.data);
     }
     printf("PASS [M16c] 48 vector bodies, 12 identical ELF/Mach-O NEON loops, scalar controls and AVX2 cold paths (%s)\n", work);
+}
+
+static void metrics_loops(Assembly a, bool arm, unsigned wanted, FILE *bodies) {
+    unsigned count = 0;
+    for (size_t last = 0; last < a.count; ++last) {
+        if (!op_is(&a.ins[last], arm ? "b.lo" : "jb")) continue;
+        size_t first = destination(a, &a.ins[last]);
+        if (first >= last) continue;
+        bool range = false, reduce = false;
+        for (size_t i = first; i < last; ++i) {
+            range |= pack_range_test(&a.ins[i], arm);
+            reduce |= arm ? prefix(a.ins[i].op, "uadalp") : op_is(&a.ins[i], "psadbw") || op_is(&a.ins[i], "vpsadbw");
+        }
+        if (!range && !reduce) continue;
+        size_t loads = 0, stores = 0, cold = 0;
+        bool tested_range = false, stored = false;
+        for (size_t i = first; i <= last; ++i) {
+            const Instruction *ins = &a.ins[i];
+            REQUIRE(strstr(ins->args, "(%rbp") == nullptr && strstr(ins->args, "(%rsp") == nullptr &&
+                    strstr(ins->args, "[sp") == nullptr && strstr(ins->args, "[x29") == nullptr);
+            REQUIRE(!op_is(ins, "brk") && !op_is(ins, "ud2") && !op_is(ins, "int3"));
+            tested_range |= pack_range_test(ins, arm);
+            if (i != last && branch(ins)) {
+                /* Only the exceptional conversion edge leaves the vector
+                 * body. All descriptor checks precede the first load. */
+                size_t target = destination(a, ins);
+                REQUIRE(tested_range && !stored && !prefix(ins->op, "call") && !prefix(ins->op, "bl") &&
+                        target > last && target < a.count && !op_is(&a.ins[target], "ud2") &&
+                        !op_is(&a.ins[target], "brk"));
+                ++cold;
+            }
+            if (strpbrk(ins->args, "[(") != nullptr && !prefix(ins->op, "lea")) {
+                if (arm) {
+                    bool store = prefix(ins->op, "st"), load = prefix(ins->op, "ld");
+                    REQUIRE((store || load) && (ins->args[0] == 'q' || ins->args[0] == 'd' ||
+                            ins->args[0] == 's' || ins->args[0] == '{'));
+                    loads += load;
+                    stores += store;
+                    stored |= store;
+                } else {
+                    REQUIRE(strstr(ins->args, "%xmm") != nullptr || strstr(ins->args, "%ymm") != nullptr);
+                    loads += ins->args[0] != '%';
+                    stores += ins->args[0] == '%';
+                    stored |= ins->args[0] == '%';
+                }
+            }
+            fputs(ins->bytes, bodies);
+        }
+        fputc('\n', bodies);
+        REQUIRE(loads != 0 && (stores != 0) == range && cold == (range ? 1u : 0u));
+        printf("  body %u at 0x%" PRIx64 ": %zu instructions, %zu loads, %zu stores, %zu conversion exits\n",
+               ++count, a.ins[first].pc, last - first + 1, loads, stores, cold);
+    }
+    REQUIRE(count == wanted);
+}
+
+static void metrics_avx(Assembly a, const char *image) {
+    const char *const names[] = { "trunc_bytes", "trunc_with_call", "byte_stats",
+                                 "img_unpack", "img_transform", "serialize_bgra", "img_pack" };
+    uint64_t lows[7], highs[7];
+    for (size_t j = 0; j < sizeof names / sizeof *names; ++j) {
+        named_range(image, names[j], &lows[j], &highs[j]);
+        audit_function(a, names[j], lows[j], highs[j]);
+        if (j == 1) {
+            bool direct = false, indirect = false, vector = false;
+            for (size_t i = locate(a, lows[j]); i < locate(a, highs[j]); ++i) {
+                const Instruction *ins = &a.ins[i];
+                vector |= strstr(ins->args, "%ymm") != nullptr;
+                direct |= prefix(ins->op, "call") && prefix(ins->args, "0x");
+                indirect |= prefix(ins->op, "call") && prefix(ins->args, "*");
+            }
+            REQUIRE(direct && indirect && vector);
+        }
+    }
+    for (size_t i = 0; i < a.count; ++i) {
+        if (strstr(a.ins[i].args, "%ymm") == nullptr) continue;
+        size_t found = 0;
+        for (size_t j = 0; j < sizeof names / sizeof *names; ++j) found += lows[j] <= a.ins[i].pc && a.ins[i].pc < highs[j];
+        REQUIRE(found == 1);
+    }
+}
+
+static void metrics_negative(Assembly a, const char *image, bool arm) {
+    const char *const names[] = { "trunc_other_bound", "trunc_unsigned", "weighted_stats", "index_step_peak" };
+    for (size_t j = 0; j < sizeof names / sizeof *names; ++j) {
+        uint64_t lo, hi;
+        named_range(image, names[j], &lo, &hi);
+        for (size_t i = locate(a, lo); i < locate(a, hi); ++i) {
+            const Instruction *ins = &a.ins[i];
+            REQUIRE(!pack_range_test(ins, arm) && !planar_op(ins, arm) && !prefix(ins->op, "uadalp") &&
+                    !op_is(ins, "psadbw") && !op_is(ins, "vpsadbw") && strstr(ins->args, "%ymm") == nullptr);
+        }
+        printf("  %s stays scalar\n", names[j]);
+    }
+}
+
+void img_metrics_audit(void) {
+    Path work;
+    make_dir("build/m16c2");
+    work_dir(work, "build/m16c2", "audit");
+    const char *const isa[] = { "sse2", "avx2", "neon-linux", "neon-macos" };
+    for (size_t t = 0; t < sizeof isa / sizeof *isa; ++t) {
+        bool arm = t >= 2, darwin = t == 3;
+        Path image, path;
+        path_format(image, "%s/%s", work, isa[t]);
+        Args args = {};
+        append_args(&args, (const char *const[]){ compiler, "build", "--backend=native",
+            darwin ? "--target=aarch64-macos" : arm ? "--target=aarch64-linux-gnu" : "--target=x86_64-linux-gnu",
+            "-o", image, nullptr });
+        if (darwin) append_args(&args, (const char *const[]){ "tests/m16c2/macho-entry.sc", "tests/m16c2/kernels.sc", nullptr });
+        else append_args(&args, (const char *const[]){ "-g", "tests/m16c2/metrics.sc", nullptr });
+        if (t == 1) add_arg(&args, "--cpu-features=avx2");
+        add_arg(&args, "tools/sc_img/pixels.sc");
+        command_ok(args.items);
+        Blob dump = command_output((const char *const[]){ "llvm-objdump", "-d", "--print-imm-hex", image, nullptr });
+        path_format(path, "%s.dis", image);
+        put_blob(path, dump);
+        Assembly a = instructions(dump);
+        free(dump.data);
+        printf("%s\n", image);
+        path_format(path, "%s.bodies", image);
+        FILE *body = fopen(path, "wb");
+        REQUIRE(body != nullptr);
+        metrics_loops(a, arm, 6, body);
+        REQUIRE(fclose(body) == 0);
+        if (!darwin) metrics_negative(a, image, arm);
+        if (t == 1) metrics_avx(a, image);
+        free(a.ins);
+    }
+    Path linux_path, macho_path;
+    path_format(linux_path, "%s/neon-linux.bodies", work);
+    path_format(macho_path, "%s/neon-macos.bodies", work);
+    Blob linux = read_file(linux_path), macho = read_file(macho_path);
+    REQUIRE(blob_equal(linux, macho));
+    free(linux.data);
+    free(macho.data);
+    printf("PASS [M16c2] 24 vector bodies, six identical ELF/Mach-O pairs, scalar negatives and AVX2 direct/indirect cold paths (%s)\n", work);
 }

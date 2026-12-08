@@ -300,6 +300,9 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
         uint32_t b = cfg.rpo[k];
         const ScLirBlock *block = &fn->blocks[b];
         uint64_t weight = weights[b];
+        /* Keeping a loop's operands in registers takes precedence over
+         * values only needed in its checked scalar continuation. */
+        if (fn->has_byte_metrics && block->simd_body) weight *= 32;
         sc_bitset_clear_all(&live);
         (void)sc_bitset_union_with(&live, &blocks[b].out);
         if (block->term.kind == LIR_TERM_JNZ) ra_use(nodes, &live, block->term.cond, weight);
@@ -310,10 +313,22 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
         for (size_t j = block->inst_count; j > 0; --j) {
             const ScLirInst *ins = &block->insts[j - 1];
             if (ins->is_dead) continue;
+            bool call = ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT;
             if (x64) {
                 bool address = fn->has_planar_vectors &&
                     (ins->op == LIR_STR_ADDR || ins->op == LIR_DATA_ADDR || ins->op == LIR_FUNC_ADDR);
-                x64_leaf &= address || ra_leaf_scratch_ok(ins->op);
+                bool planar_call = call && fn->has_byte_metrics;
+                /* Call setup itself overwrites r8-r11 before all operands
+                 * have been consumed. Keep its inputs and live-through
+                 * values out of those registers, even on a cold edge. */
+                if (planar_call) {
+                    if (ins->a != SC_VREG_NONE) nodes[ins->a].no_caller = true;
+                    for (size_t k = 0; k < ins->arg_count; ++k) {
+                        if (ins->args[k] != SC_VREG_NONE) nodes[ins->args[k]].no_caller = true;
+                    }
+                }
+                bool select = fn->has_byte_metrics && (ins->op == LIR_MIN_I64 || ins->op == LIR_MAX_I64);
+                x64_leaf &= address || planar_call || select || ra_leaf_scratch_ok(ins->op);
             }
             uint32_t copy = ins->op == LIR_COPY ? ins->a : SC_VREG_NONE;
             if (copy != SC_VREG_NONE) {
@@ -344,7 +359,7 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
             }
             ra_def(nodes, &live, ins->dst, copy, weight);
             ra_def(nodes, &live, ins->dst2, SC_VREG_NONE, weight);
-            if ((!x64 || fn->has_vectors) && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
+            if ((!x64 || fn->has_vectors) && (call ||
                          (ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
                 ra_across_call(nodes, &live);
             }

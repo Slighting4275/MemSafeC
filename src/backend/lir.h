@@ -115,6 +115,14 @@ typedef enum ScLirOp : uint8_t {
     LIR_VPEAK_MAX,   /* Horizontal maximum of the nonnegative dwords in a. */
     LIR_VBYTE_WIDEN, /* Convert packed u8 at a to planar binary32 at b and args. */
     LIR_VBYTE_PACK,  /* Ordered clamp to [0, 255], truncate and pack binary32 at a to u8 at b. */
+    LIR_VF32_OUTSIDE_I32, /* Nonzero if any input lane is outside (-2^31, 2^31) or unordered. */
+    LIR_VF32_INDEX_LOAD, /* Load a binary32 packet from slice base a at element b. */
+    LIR_VTRUNC_BYTE, /* Truncate proven binary32 lanes to signed dwords and saturate to packed bytes. */
+    LIR_VPIXEL_STORE, /* Store packed bytes as one channel, interleaved RGB, or two BG and RA word planes. */
+    LIR_VBYTE_WEIGHTED, /* Three unsigned byte planes and word coefficients produce rounded weighted bytes. */
+    LIR_VBYTE_SUM_ACC, /* Add unsigned byte sums to qword lanes in a. */
+    LIR_VBYTE_EXTREME, /* Lane-wise unsigned byte minimum or maximum in a. */
+    LIR_VBYTE_EXTREME_FINISH, /* Horizontal unsigned byte minimum or maximum of a. */
 } ScLirOp;
 
 /*
@@ -267,6 +275,7 @@ typedef struct ScLirFunc {
     uint32_t block_cap;
     bool has_vectors;
     bool has_planar_vectors;
+    bool has_byte_metrics;
     bool inline_scalar_return; /* Fixed signature returning a scalar or void. */
     bool has_volatile_access;
 

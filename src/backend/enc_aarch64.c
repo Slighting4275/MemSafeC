@@ -273,6 +273,8 @@ static void a64_pcm_pack(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins
     a64_mem_offset(o, bytes ? 0xfd000000u : 0x3d800000u, 0, dst, bytes ? 8 : 16, 0);
 }
 
+#include "enc_aarch64_pack.inc"
+
 static void a64_pcm_peak(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     uint32_t src = a64_operand(o, fn, ins->b, 10);
     uint32_t acc = a64_simd_reg(fn, ins->a, 0);
@@ -1051,6 +1053,31 @@ bool sc_encode_aarch64(ScInterner *intern,
                         break;
                     case LIR_VPCM_PACK: case LIR_VBYTE_PACK:
                         a64_pcm_pack(out_obj, fn, ins);
+                        break;
+                    case LIR_VF32_OUTSIDE_I32:
+                        a64_f32_outside_i32(out_obj, fn, ins);
+                        break;
+                    case LIR_VF32_INDEX_LOAD: {
+                        uint32_t base = a64_operand(out_obj, fn, ins->a, 9);
+                        uint32_t iv = a64_operand(out_obj, fn, ins->b, 11);
+                        a64_three_regs(out_obj, 0x8b000800u, 10, base, iv);
+                        a64_mem_offset(out_obj, 0x3dc00000u, a64_simd_reg(fn, ins->dst, 0), 10, 16, 0);
+                        break;
+                    }
+                    case LIR_VTRUNC_BYTE:
+                        a64_trunc_byte(out_obj, fn, ins);
+                        break;
+                    case LIR_VPIXEL_STORE:
+                        a64_pixel_store(out_obj, fn, ins);
+                        break;
+                    case LIR_VBYTE_WEIGHTED:
+                        a64_byte_weighted(out_obj, fn, ins);
+                        break;
+                    case LIR_VBYTE_SUM_ACC: case LIR_VBYTE_EXTREME:
+                        a64_byte_accumulate(out_obj, fn, ins);
+                        break;
+                    case LIR_VBYTE_EXTREME_FINISH:
+                        a64_byte_finish(out_obj, fn, ins);
                         break;
                     case LIR_VPEAK_ACCUM:
                         a64_pcm_peak(out_obj, fn, ins);

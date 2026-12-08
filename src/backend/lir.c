@@ -273,6 +273,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
         case LIR_NOP: case LIR_TRAP: case LIR_STORE: case LIR_VSTORE: case LIR_VZEROUPPER:
         case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_INTERLEAVE: case LIR_VPCM_PACK:
         case LIR_VBYTE_WIDEN: case LIR_VBYTE_PACK:
+        case LIR_VPIXEL_STORE:
             ins.dst = SC_VREG_NONE;
             break;
         default:
@@ -306,6 +307,8 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
         case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_INTERLEAVE:
         case LIR_VPCM_PACK: case LIR_VPEAK_ACCUM:
         case LIR_VBYTE_WIDEN: case LIR_VBYTE_PACK:
+        case LIR_VF32_OUTSIDE_I32: case LIR_VF32_INDEX_LOAD: case LIR_VTRUNC_BYTE: case LIR_VPIXEL_STORE:
+        case LIR_VBYTE_WEIGHTED: case LIR_VBYTE_SUM_ACC: case LIR_VBYTE_EXTREME:
             break;
         default:
             ins.b = SC_VREG_NONE;
@@ -3932,10 +3935,12 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
 }
 
 #include "lir_planar.inc"
+#include "lir_byte_metrics.inc"
 
 static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t tail_bb) {
     if (lir_lower_narrow_loop(lc, stmt, tail_bb)) return;
     if (lir_lower_byte_loop(lc, stmt, tail_bb)) return;
+    if (lir_lower_byte_metrics(lc, stmt, tail_bb)) return;
     if (lir_lower_planar_transform(lc, stmt, tail_bb)) return;
     ScVectorLoop loop = {};
     const ScVectorExpr *plan = lir_analyze_vector_loop(lc, stmt, &loop);
@@ -4246,14 +4251,16 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             break;
         }
         case SC_STMT_FOR: {
-            if (!lc->in_guarded_pack && lir_lower_guarded_pack(lc, s)) break;
+            ScTruncLoop trunc = lir_analyze_trunc_loop(lc, s);
+            if (trunc.colors == 0 && !lc->in_guarded_pack && lir_lower_guarded_pack(lc, s)) break;
             lc->scope_depth++;
             if (s->for_s.init != nullptr) lir_lower_stmt(lc, s->for_s.init);
             uint32_t c_bb = lir_add_bb(lc->fn);
             uint32_t b_bb = lir_add_bb(lc->fn);
             uint32_t s_bb = lir_add_bb(lc->fn);
             uint32_t x_bb = lir_add_bb(lc->fn);
-            if (lc->guarded_index_count == 0) lir_lower_vector_loop(lc, s, c_bb);
+            if (trunc.colors != 0) lir_lower_trunc_loop(lc, &trunc, s, c_bb);
+            else if (lc->guarded_index_count == 0) lir_lower_vector_loop(lc, s, c_bb);
             lir_jmp(lc, c_bb);
 
             lc->cur_bb = c_bb;
