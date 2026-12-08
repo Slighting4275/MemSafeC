@@ -33,6 +33,8 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
    - **`x86_64-windows-msvc`:** PE32+ `.exe` linker with `.idata` (`kernel32.dll` + `ucrtbase.dll`), `.rdata` string literals, `.data` globals, `.pdata`/`.xdata` unwind info, and inline 4 KB `__chkstk` stack probes
    - **`aarch64-macos` / `x86_64-macos`:** Mach-O 64-bit PIE linker (`__TEXT,__text` + `__TEXT,__cstring` + `__DATA,__data`) with `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_EXPORTS_TRIE`, and a built-in FIPS 180-4 SHA-256 ad-hoc `LC_CODE_SIGNATURE` signer
 
+v10.0.0 adds cost-bounded small-function inlining, SIMD for VRP-proven unit-stride elementwise operations and widening dot products, and optional AVX2 code generation. Multi-slice writes use byte-range guards when read and write slices may overlap. Bounds and overflow traps keep their scalar behavior. The freeze on new built-ins and intrinsics stayed active throughout M10. [M10 specification](docs/SPEC.md#48-m10--general-purpose-native-optimization-inlining-multi-slice-simd--feature-gated-avx2)
+
 ---
 
 ## Building & Testing
@@ -64,22 +66,23 @@ make dist
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-### Linux x86-64 performance
+### v10.0.0 performance
 
-Seven v9.0.0 `make bench` runs pinned to logical CPU 1 measured 51.2 million slice operations each. Every run verified checksum exit status `76`. Ratios are medians of the paired comparisons against Plain C `-O3`.
+On an AVX2 Linux x86-64 host, run `SC_BENCH_AVX2=1 make bench` to compare both native SIMD modes against the same Plain C build. Seven runs at M10d (`435c253`) pinned to logical CPU 1 measured 51.2 million slice operations per build and verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.
 
 | Build | Median time | Median ns/op | Median paired ratio |
 |---|---:|---:|---:|
-| Plain C `-O3` | 6.19 ms | 0.1210 | 1.0000× |
-| Backend A `-O3` with VRP | 6.10 ms | 0.1191 | 0.9895× |
-| `verify-filc` | 44.55 ms | 0.8701 | 7.2798× |
-| Native x86-64 SSE2 | 7.95 ms | 0.1552 | 1.2884× |
+| Plain C `-O3` | 5.87 ms | 0.1146 | 1.0000× |
+| Backend A `-O3` with VRP | 5.85 ms | 0.1142 | 0.9991× |
+| `verify-filc` | 43.69 ms | 0.8533 | 7.4380× |
+| Native x86-64 SSE2 | 7.97 ms | 0.1556 | 1.3451× |
+| Native x86-64 AVX2 | 3.64 ms | 0.0711 | 0.6231× |
 
-On Linux AArch64 under QEMU, the NEON slice kernel had a median paired speedup of **2.268×** over v8.0.0. [M9 verification results](docs/SPEC.md#m9d--m9-gate)
+Under QEMU AArch64 11.1.4, `sc_inspect` ran **1.85–1.91× faster** on 1 MiB ELF64, PE32+, and Mach-O files than it did at v9.0.0. Signed and unsigned widening dots ran **4.47–4.53× faster**. Each workload used 11 back-to-back pairs with verified outputs on CPU 1. [M10 verification results](docs/SPEC.md#m10d--m10-gate)
 
 ### CLI Usage
 
-Native x86-64 builds default to SSE2. Use `--cpu-features=avx2` only when the deployment CPU and OS support AVX2. On an AVX2 Linux x86-64 host, `SC_BENCH_AVX2=1 make bench` measures both ISA choices against the same Plain C build.
+Native x86-64 builds accept `--cpu-features=sse2` and `--cpu-features=avx2`. SSE2 is the default. Use AVX2 when the deployment CPU supports it and the OS supports AVX register state.
 
 ```sh
 # Static safety verification (typeck, VRP, threadck, moveck, Polonius borrowck, flowck)
@@ -93,6 +96,7 @@ Native x86-64 builds default to SSE2. Use `--cpu-features=avx2` only when the de
 
 # Native from-scratch cross-compilation (no LLVM / zig cc / MinGW / osxcross)
 ./build/safec23 build --backend=native --target=x86_64-linux-gnu --static-syscall -o build/app_x64 program.sc
+./build/safec23 build --backend=native --target=x86_64-linux-gnu --cpu-features=avx2 -o build/app_x64_avx2 program.sc
 ./build/safec23 build --backend=native --target=aarch64-linux-gnu --static-syscall -o build/app_arm64 program.sc
 ./build/safec23 build --backend=native --target=x86_64-windows-msvc -o build/app_win64.exe program.sc
 ./build/safec23 build --backend=native --target=aarch64-macos -o build/app_macos_arm64 program.sc
@@ -131,6 +135,8 @@ make
 | `verify-filc` | `SC_BACKEND_WERROR=1 safec23 verify-filc` compiles through `/opt/fil/bin/filcc`. The parity runner executes the Fil-C binary directly. |
 
 The two Mach-O binaries are inputs to the inspector parity runs. The macOS checks cover generated images on Linux. The full `sc_inspect` CLI uses checked CRT arguments available on the three native execution targets above. [Inspector parity runner](tests/sc_inspect_parity.py) · [Native format checks](tests/run_m4_tests.c) · [Stress and signature checks](tests/run_m5d_stress_tests.c)
+
+The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend A, Linux x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `verify-filc`. It compares wraparound and overlapping-slice results against a scalar reference and verifies the expected `--trap-overflow` and unproven-bounds traps.
 
 ---
 

@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M9d complete. M10 approved. Current release v9.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M10d complete. Current release v10.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -459,28 +459,59 @@ The extended Fil-C randomized suite used seed `0` with 10,020 mutations plus 20 
 
 ### 4.8 M10 — General-Purpose Native Optimization (Inlining, Multi-Slice SIMD & Feature-Gated AVX2)
 
-The freeze on new `sc_*` built-ins and intrinsics remains active throughout M10a–M10d.
+M10a–M10d are complete in v10.0.0. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M10.
 
 #### M10a — Cost-Bounded Small-Function Inlining
 
-- Implement an LIR inliner for small, non-recursive functions with an explicit cost bound on code growth. Preserve trap order and memory effects. Carry M6a VRP bounds facts into the inlined code where their premises still hold.
-- Verify lower instruction counts and improved native and QEMU AArch64 timings on `tools/sc_inspect/` hot paths. Run full `make test` and verify zero regressions.
+- The LIR inliner handles eligible direct calls to small, non-recursive leaf and near-leaf functions. Growth is capped at 64 weighted LIR units and 128 added stack bytes per site, and 240 units and 256 bytes per caller. Recursive, external, unresolved, and over-budget calls stay out of line.
+- Inlining preserves calling-convention and return semantics, side effects, and the order of bounds, overflow, and division-by-zero traps. M6a VRP bounds proofs continue to apply where their premises hold.
+- All 114 LIR checks and 15/15 runtime trap-order probes passed. The `sc_inspect` hot paths use fewer instructions and calls. M10d records their QEMU AArch64 performance against v9.0.0.
 
 #### M10b — Multi-Slice SIMD Auto-Vectorization
 
-- Extend M9's vector legality analysis and SSE2/NEON lowering to multi-slice elementwise operations such as `dst[i] = a[i] op b[i]` and integer dot products such as `acc += a[i] * b[i]`. Preserve the scalar arithmetic and widening semantics.
-- Establish non-overlap of the accessed slice ranges either statically or with a runtime guard, including for slices passed as function parameters. A runtime guard enters the vector path only when it establishes non-overlap and dispatches to the scalar path otherwise. Preserve scalar fallback for operations that can trap under `--trap-overflow` and retain bounds checks and traps for unproven accesses.
+- M9's auto-vectorizer supports unit-stride, VRP-proven slice accesses in 32- and 64-bit elementwise integer operations such as `dst[i] = a[i] op b[i]`, and in 32-bit and signed or unsigned 32-to-64-bit widening dot products such as `acc += a[i] * b[i]`. Vector lowering preserves the scalar arithmetic and widening semantics.
+- A static non-overlap proof or a runtime guard on the full accessed byte ranges establishes that multi-slice stores can use the vector path. The runtime guard also supports function-parameter slices. Overlap or wrapping range arithmetic dispatches to the original scalar loop. Operations that can trap under `--trap-overflow` and accesses with unproven bounds retain their scalar checks and traps.
+- The x86-64 baseline uses pure SSE2 multiplication with `pmuludq` and shuffles. The 128-bit AArch64 NEON widening dot loops use `smlal`/`smlal2` and `umlal`/`umlal2` with horizontal `addp` reductions. The loop bytes match on `aarch64-linux-gnu` and `aarch64-macos`.
 
 #### M10c — Target CPU Feature Gates & x86-64 AVX2 Codegen
 
-- Use `--cpu-features=sse2` or `--cpu-features=avx2` with `build --backend=native` on x86-64. SSE2 is the default. An AVX2 build requires AVX2 and OS AVX state support at runtime. Support eight 32-bit lanes and four 64-bit lanes per vector, including widening reductions, and emit `vzeroupper` at transitions to legacy SSE code.
-- Add differential regressions for every slice length from 0 through 33, SIMD-unaligned element offsets, signed and unsigned wraparound, overlap fallback, `--trap-overflow`, and unproven-bounds traps. Run them on Backend A (`-O3 -Wall -Wextra -Werror`), native x86-64 in SSE2 and AVX2 configurations, Linux AArch64 under QEMU, Win64 under Wine, and `--verify-filc`.
+- Native x86-64 builds accept `--cpu-features=sse2` and `--cpu-features=avx2`. The portable default is byte-identical to explicit SSE2. An AVX2 build requires AVX2 and OS AVX register-state support at runtime. Invalid and incompatible feature selections produce a CLI diagnostic.
+- The 256-bit AVX2 lowering handles eight 32-bit or four 64-bit lanes per vector with `vpmovsxdq`, `vpmovzxdq`, `vpmulld`, and `vpmuldq`/`vpmuludq`. It reduces the vector accumulators horizontally, hands remaining elements to the scalar tail, and emits `vzeroupper` at vector exits, calls, and returns.
+- Each of six configurations passed 5,168 differential kernel cases spanning lengths 0–33 and eight element offsets, four overlap or alias checks, 15 wrap or control probes, and 11 expected traps. Coverage includes signed and unsigned wraparound, overlapping slices, `--trap-overflow` fallback, and unproven-bounds traps. The configurations were Backend A (`-O3 -Wall -Wextra -Werror`), native Linux x86-64 SSE2 and AVX2, Linux AArch64 under QEMU, Win64 under Wine, and `--verify-filc`.
 
 #### M10d — M10 Gate
 
-- Pass full `make test` (M0–M10c), including 135/135 `sc_inspect` parity and Mach-O SHA-256 signature verification.
-- On repeated `make bench` runs, require median paired runtime ratios against Plain C `-O3` of at most **1.00×** for Backend A, **1.50×** for native x86-64 baseline SSE2, and **1.00×** for native x86-64 with AVX2 explicitly enabled. Verify QEMU AArch64 speedups on `tools/sc_inspect/` and multi-slice kernels using matching workloads and verified outputs in the baseline and optimized runs.
-- Pass the 10,020-input Fil-C randomized suite (seed `0`) on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
+The gate passed on `435c253`. Full `make test` covered M0–M10c, including warning-free Backend A (`-Wall -Wextra -Werror`), QEMU AArch64, Wine Win64, Mach-O SHA-256 signature verification, and 135/135 `sc_inspect` parity runs.
+
+Disassembly verified 40 vector loop bodies across SSE2, AVX2, Linux NEON, and Mach-O NEON. The slice kernel used 11 SSE2, 7 AVX2, and 6 NEON instructions. All 40 bodies had zero spills, reloads, or bounds-trap branches. All 10 Linux and Mach-O NEON pairs matched byte-for-byte. The AVX2 checks verified `vzeroupper` at vector exits, direct and indirect calls, and returns.
+
+Seven sequential `SC_BENCH_AVX2=1 make bench` runs pinned to logical CPU 1 measured 51.2 million slice operations per build and verified checksum exit `76` on every run. Median paired ratios met the gates of **1.00×** for Backend A, **1.50×** for native SSE2, and **1.00×** for native AVX2.
+
+| Configuration | Median wall time | Median ns/op | Median paired ratio vs Plain C `-O3` |
+|---|---:|---:|---:|
+| Plain C `-O3` | 5.87 ms | 0.1146 | 1.0000× |
+| Backend A `-O3` | 5.85 ms | 0.1142 | 0.9991× |
+| `verify-filc` | 43.69 ms | 0.8533 | 7.4380× |
+| Native x86-64 SSE2 | 7.97 ms | 0.1556 | 1.3451× |
+| Native x86-64 AVX2 | 3.64 ms | 0.0711 | 0.6231× |
+
+Eleven alternating pairs under QEMU AArch64 11.1.4 pinned to logical CPU 1 compared M10d against v9.0.0 (`bd4c85c`) on the same host. Both builds matched expected output, exit status, and checksums. The `sc_inspect` inputs were 1 MiB each. The dot workloads ran 4,096 passes over 4,097 elements each.
+
+| Workload | v9.0.0 median | M10d median | Median paired speedup | Verified checksum |
+|---|---:|---:|---:|---|
+| `sc_inspect` ELF64 | 43.885 ms | 23.162 ms | 1.9024× | `0x7412730fcb2d7749` |
+| `sc_inspect` PE32+ | 47.837 ms | 25.858 ms | 1.8491× | `0xd671c1a43ca040ce` |
+| `sc_inspect` Mach-O | 43.827 ms | 23.006 ms | 1.9050× | `0x764b79fe80963a2c` |
+| Signed widening dot | 131.768 ms | 29.652 ms | 4.4673× | `0x00000153d5602000` |
+| Unsigned widening dot | 131.550 ms | 29.000 ms | 4.5324× | `0x7fa03153d5602000` |
+
+The extended Fil-C randomized suite used seed `0` with 10,020 mutations and 20 corpus seeds per target, with zero compiler or harness traps, crashes, or Fil-C panics. `make fuzz-replay` resolved 321/321 external-dependency cases.
+
+| Target | Checked | Machine-encoded | Calls resolved initially | External cases resolved on replay | Calls resolved after replay |
+|---|---:|---:|---:|---:|---:|
+| `x86_64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+| `aarch64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+| `x86_64-windows-msvc` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 
 ---
 

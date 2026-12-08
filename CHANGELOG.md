@@ -2,6 +2,39 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [10.0.0] - 2026-12-07 — M10 General-Purpose Native Optimization Complete
+
+The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M10.
+
+- **M10a — Small-function inlining.** The native LIR inliner caps growth at 64 weighted LIR units and 128 added stack bytes per site, and 240 units and 256 bytes per caller. It preserves ABI argument and return semantics, the order of side effects and traps, and M6a VRP bounds proofs. All 114 LIR checks and 15 runtime trap-order probes passed.
+- **M10b — Multi-slice SIMD.** SSE2 and NEON handle 32- and 64-bit elementwise integer operations, 32-bit dot products, and signed and unsigned 32-to-64-bit widening dot products. The vector path requires unit stride, VRP-proven bounds, and either a static non-overlap proof or a runtime guard on the full accessed byte ranges. Overlap or range arithmetic wrap routes execution to the original scalar loop. Arithmetic that can trap under `--trap-overflow` and accesses with unproven bounds retain their scalar checks. SSE2 uses `pmuludq` and shuffles. Linux and Mach-O NEON widening dot loops use `smlal`/`smlal2` and `umlal`/`umlal2` and match byte-for-byte.
+- **M10c — Target features and AVX2.** Native x86-64 accepts `--cpu-features=sse2|avx2`. The portable default matches explicit SSE2 byte-for-byte. AVX2 uses eight 32-bit or four 64-bit lanes per YMM register, with `vpmovsxdq`, `vpmovzxdq`, `vpmulld`, and `vpmuldq`/`vpmuludq`. It preserves scalar tails and emits `vzeroupper` at vector exits, calls, and returns. Each of six configurations passed 5,168 differential kernel cases at lengths 0–33 and eight offsets, four overlap or alias checks, 15 wrap or control probes, and 11 expected traps.
+- **M10d — Gate at `435c253`.** Full `make test` passed through M10c, including Backend A with `-Wall -Wextra -Werror`, QEMU AArch64, Wine Win64, Mach-O SHA-256 signature verification, and 135/135 `sc_inspect` parity runs. Disassembly confirmed zero spills, reloads, or bounds-trap branches inside 40 vector bodies. The slice kernel used 11 SSE2, 7 AVX2, and 6 NEON instructions. All ten Linux and Mach-O NEON body pairs matched byte-for-byte, and the AVX2 checks verified `vzeroupper` at each transition. [M10 gate specification](docs/SPEC.md#m10d--m10-gate)
+
+### Benchmarks
+
+Seven sequential `SC_BENCH_AVX2=1 make bench` runs on logical CPU 1 measured 51.2 million slice operations per build. Every run verified checksum exit `76`. Median paired ratios met the gates of 1.00× for Backend A, 1.50× for native SSE2, and 1.00× for native AVX2.
+
+| Configuration | Median wall time | Median ns/op | Median paired ratio vs Plain C `-O3` |
+|---|---:|---:|---:|
+| Plain C `-O3` | 5.87 ms | 0.1146 | 1.0000× |
+| Backend A `-O3` | 5.85 ms | 0.1142 | 0.9991× |
+| `verify-filc` | 43.69 ms | 0.8533 | 7.4380× |
+| Native x86-64 SSE2 | 7.97 ms | 0.1556 | 1.3451× |
+| Native x86-64 AVX2 | 3.64 ms | 0.0711 | 0.6231× |
+
+Eleven alternating pairs per workload compared M10d to v9.0.0 (`bd4c85c`) under QEMU AArch64 11.1.4 on CPU 1. Both builds matched expected checksums, output, and exit status. The inspector read 1 MiB inputs. Each dot benchmark performed 4,096 passes over 4,097 elements.
+
+| Workload | v9.0.0 median | M10d median | Median paired speedup | Verified checksum |
+|---|---:|---:|---:|---|
+| `sc_inspect` ELF64 | 43.885 ms | 23.162 ms | 1.9024× | `0x7412730fcb2d7749` |
+| `sc_inspect` PE32+ | 47.837 ms | 25.858 ms | 1.8491× | `0xd671c1a43ca040ce` |
+| `sc_inspect` Mach-O | 43.827 ms | 23.006 ms | 1.9050× | `0x764b79fe80963a2c` |
+| Signed widening dot | 131.768 ms | 29.652 ms | 4.4673× | `0x00000153d5602000` |
+| Unsigned widening dot | 131.550 ms | 29.000 ms | 4.5324× | `0x7fa03153d5602000` |
+
+The seed-0 Fil-C suite ran 10,020 mutations plus 20 corpus seeds per target with zero compiler or harness traps, crashes, or Fil-C panics. On each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, all 304 checked cases reached machine encoding and call resolution. Calls resolved for 197 cases initially and 107/107 on replay. `make fuzz-replay` resolved all 321 external-dependency cases, including 99 external `main` and eight allocator cases per target.
+
 ## [9.0.0] - 2026-12-07 — M9 Native SIMD Auto-Vectorization Complete
 
 The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M9. AVX2 remains deferred pending a target feature gate.
