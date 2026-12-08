@@ -89,7 +89,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug install dist test bench fuzz fuzz-replay clean
+.PHONY: all release debug install dist test bench bench-sc-wav fuzz fuzz-replay clean
 
 all: release
 
@@ -304,6 +304,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	sh tests/run_m14b_friction.sh "./$(BIN_RELEASE)"
 	@echo "==> Running M14b sc_wav DWARF, unwind byte identity, and GDB checks"
 	sh tests/run_m14b_debug.sh "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures"
+	@echo "==> Running M14c sc_wav production SIMD disassembly audit"
+	sh tests/run_m14c_audit.sh "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
@@ -311,6 +313,13 @@ $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 
 bench: $(BIN_RELEASE) $(TEST_DIR)/bench_suite
 	./$(TEST_DIR)/bench_suite
+
+$(TEST_DIR)/bench_sc_wav: tests/bench/sc_wav_pairs.c $(OBJ_REL_DIR)/backend/sha256.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
+bench-sc-wav: $(BIN_RELEASE) $(TEST_DIR)/m14a_wave_fixtures $(TEST_DIR)/bench_sc_wav
+	sh tests/bench/run_sc_wav.sh "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures" "./$(TEST_DIR)/bench_sc_wav"
 
 $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)

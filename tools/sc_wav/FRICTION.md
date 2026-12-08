@@ -10,4 +10,4 @@ M14b fixed three compiler issues uncovered while building `sc_wav`. The built-in
 
 `make test` exercises shared tags, incompatible header expansions and same-input duplicates, valid and oversized slice extents, and disjoint, overlapping, and nullable array projections. It also verifies `sc_wav` DWARF and GDB behavior across SSE2, AVX2, and AArch64 NEON. [Targeted fixtures](../../tests/m14b/)
 
-The tool still uses literal-sized storage macros and integer status values within the existing frontend's array-declarator and enum rules. The widening sum-of-squares expression still produces two loads from the same sample vector, which is a vectorization efficiency question for the hot-loop audit.
+The tool still uses literal-sized storage macros and integer status values within the existing frontend's array-declarator and enum rules. M14c made the widening dot-product lowerer reuse a single vector load when both operands refer to the same non-volatile slice at the same index. The production sum-of-squares audit checks for one sample-vector load in each loop body.

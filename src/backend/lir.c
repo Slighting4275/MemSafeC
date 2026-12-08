@@ -3414,7 +3414,9 @@ static bool lir_emit_widening_dot(ScLirLower *lc, const ScVectorExpr *plan, uint
         lhs->type.is_u != rhs->type.is_u) return false;
     ScLirInst load_shape = { .vector_lanes = shape.vector_lanes, .lane_bytes = 4 };
     uint32_t a = lir_emit_vector_expr(lc, lhs, iv, setup_bb, load_shape);
-    uint32_t b = lir_emit_vector_expr(lc, rhs, iv, setup_bb, load_shape);
+    /* Both loads use this iteration's index. A self-product of a
+     * non-volatile slice needs just one copy of its samples. */
+    uint32_t b = lhs->slice == rhs->slice ? a : lir_emit_vector_expr(lc, rhs, iv, setup_bb, load_shape);
     uint32_t *args = sc_arena_alloc_array(lc->arena, uint32_t, 1);
     args[0] = b;
     lir_emit(lc, (ScLirInst){ .op = LIR_VDOT_ACCUM, .dst = acc, .a = acc, .b = a, .args = args,
