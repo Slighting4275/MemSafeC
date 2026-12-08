@@ -16,8 +16,8 @@ The parser requires one PCM format chunk before one data chunk, validates frame 
 - `main.sc` handles argument parsing, bounded file and stdout transfers, arena allocation, and reporting.
 - `riff.sc` validates RIFF/WAVE input and writes the canonical header.
 - `dsp.sc` decodes and quantizes PCM16, applies gain, measures peak and sum of squares, and interleaves the output.
-- `wav.h` supplies the shared declarations once through `main.sc` for the compiler's whole-program model.
+- `wav.h` supplies shared declarations to all three translation units.
 
 The arena holds one reusable set of buffers for blocks of up to 1,024 frames. The nested channel views borrow their storage for each block. `wav_channel` returns the two sub-slices across a translation-unit boundary. The gain loops and signed widening sum of squares use the existing native vectorizer. For `-32768`, the peak is computed after widening the sample to `int32_t`, so the result is 32,768.
 
-Run the cross-backend smoke checks with `make test`. The fixture generator is compiled with Fil-C and provides independently calculated expected WAV bytes, reports, and exit statuses. Each run stores output SHA-256 checksums under `build/m14a/smoke.*/results.tsv`. [Compiler friction](FRICTION.md)
+Run `make test` for six-backend parity and native Linux DWARF/GDB verification. The Fil-C-compiled fixture generator provides independently calculated WAV bytes, reports, and exit statuses. The parity runner records output SHA-256 checksums under `build/m14b/parity.*/results.tsv`. The debugger checks record readelf, LLVM DWARF, and GDB results under `build/m14b/debug.*/`. [Compiler friction](FRICTION.md)

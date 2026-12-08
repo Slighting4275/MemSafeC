@@ -1892,10 +1892,19 @@ bool sc_parse(ScArena *arena,
     bool ok = true;
 
     while (sc_peek(&p).kind != SC_TOK_EOF) {
+        size_t start = p.pos;
         ScDecl *d = sc_parse_top_decl(&p);
         if (d == nullptr || diag->recursion_limit_exceeded) {
             ok = false;
             break;
+        }
+        if (d->kind == SC_DECL_STRUCT || d->kind == SC_DECL_ENUM) {
+            size_t length = p.pos - start;
+            ScToken *definition = sc_arena_alloc_array(arena, ScToken, length);
+            memcpy(definition, p.toks + start, length * sizeof(*definition));
+            d->tag_tokens = definition;
+            d->tag_token_count = length;
+            d->tag_input = p.toks[p.len - 1].span.file_id;
         }
         if (count >= cap) {
             cap = cap == 0 ? 16 : cap * 2;

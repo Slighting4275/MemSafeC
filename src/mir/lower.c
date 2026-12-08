@@ -414,6 +414,7 @@ static uint32_t sc_ref_snapshot(ScLowerCtx *lc, uint32_t local, ScSpan span) {
 /* Lower the address of an lvalue. A dereferenced place names the value that
  * supplies its backing storage, even when that value is itself an expression. */
 static ScMirPlace sc_ref_place(ScLowerCtx *lc, const ScExpr *e);
+static ScMirPlace sc_ref_projected_place(ScLowerCtx *lc, const ScExpr *e, const ScMirPlace *array);
 
 static ScMirPlace sc_ref_pointee(const ScLowerCtx *lc, uint32_t local) {
     if (local >= lc->fn->local_count) return sc_place_local(SC_STORAGE_UNKNOWN);
@@ -432,7 +433,7 @@ static ScMirPlace sc_ref_array(ScLowerCtx *lc, const ScExpr *e) {
     return sc_ref_place(lc, e);
 }
 
-static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e) {
+static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e, const ScMirPlace *array) {
     switch (e->kind) {
         case SC_EXPR_IDENT:
             return sc_place_local(sc_lookup_var(lc, e->ident));
@@ -451,9 +452,29 @@ static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e) {
             return sc_ref_project(lc, place, SC_FIELD_ELEMENT);
         }
         case SC_EXPR_MEMBER: {
-            ScMirPlace place = e->member.is_arrow
-                ? sc_ref_indirect(lc, e->member.base)
-                : sc_ref_place(lc, e->member.base);
+            if (array != nullptr) {
+                const ScType *record = e->member.base->ty;
+                if (e->member.is_arrow) record = record->ptr.inner;
+                if (record->kind != SC_TY_STRUCT || record->record->is_union || record->record->is_tagged_union) {
+                    array = nullptr;
+                }
+            }
+            ScMirPlace place;
+            if (!e->member.is_arrow) {
+                place = sc_ref_projected_place(lc, e->member.base, array);
+            } else if (array != nullptr && e->member.base->kind == SC_EXPR_IDENT) {
+                /* Computing a subslice reads this array field, not the whole
+                 * pointee. Keep the pointer use for lifetime checks and the
+                 * projected read for overlap and move checks. */
+                sc_ref_use(lc, array->local, e->member.base->span);
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK,
+                    .span = e->span, .src = sc_place_local(array->local) });
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE,
+                    .span = e->span, .src = *array });
+                place = sc_ref_pointee(lc, sc_ref_snapshot(lc, array->local, e->span));
+            } else {
+                place = sc_ref_indirect(lc, e->member.base);
+            }
             return sc_ref_member(lc, place, e);
         }
         default:
@@ -464,11 +485,15 @@ static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e) {
     return sc_place_local(SC_STORAGE_UNKNOWN);
 }
 
-static ScMirPlace sc_ref_place(ScLowerCtx *lc, const ScExpr *e) {
+static ScMirPlace sc_ref_projected_place(ScLowerCtx *lc, const ScExpr *e, const ScMirPlace *array) {
     if (!sc_recursion_enter(lc->diag, e->span)) return sc_place_local(SC_STORAGE_UNKNOWN);
-    ScMirPlace place = sc_ref_place_impl(lc, e);
+    ScMirPlace place = sc_ref_place_impl(lc, e, array);
     sc_recursion_leave(lc->diag);
     return place;
+}
+
+static ScMirPlace sc_ref_place(ScLowerCtx *lc, const ScExpr *e) {
+    return sc_ref_projected_place(lc, e, nullptr);
 }
 
 static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
@@ -793,10 +818,16 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         }
         case SC_EXPR_SUBSLICE: {
             const ScExpr *base = e->subslice.base;
-            ScMirPlace storage = base->ty->kind == SC_TY_ARRAY
-                ? sc_ref_array(lc, base) : sc_ref_indirect(lc, base);
             ScMirPlace base_pl = {};
-            bool has_pl = sc_extract_place(lc, e->subslice.base, &base_pl);
+            bool has_pl = sc_extract_place(lc, base, &base_pl);
+            ScMirPlace storage;
+            if (base->ty->kind != SC_TY_ARRAY) {
+                storage = sc_ref_indirect(lc, base);
+            } else if (has_pl && base_pl.has_deref && !base_pl.has_index && base->kind == SC_EXPR_MEMBER) {
+                storage = sc_ref_projected_place(lc, base, &base_pl);
+            } else {
+                storage = sc_ref_array(lc, base);
+            }
             (void)sc_lower_expr(lc, e->subslice.lo, nullptr, false);
             (void)sc_lower_expr(lc, e->subslice.hi, nullptr, false);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });

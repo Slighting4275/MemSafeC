@@ -1,5 +1,4 @@
-#include <stddef.h>
-#include <stdint.h>
+#include "wav.h"
 
 struct WaveChannel wav_channel(float[_Slice] scaled, int32_t[_Slice] pcm, size_t frames) {
     return (struct WaveChannel){ scaled[0..frames], pcm[0..frames] };

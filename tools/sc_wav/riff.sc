@@ -1,5 +1,4 @@
-#include <stddef.h>
-#include <stdint.h>
+#include "wav.h"
 
 static bool fourcc(const uint8_t[_Slice] bytes, uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
     return bytes[0] == a && bytes[1] == b && bytes[2] == c && bytes[3] == d;
@@ -23,7 +22,7 @@ static void write_u32(char[_Slice] bytes, size_t pos, uint32_t value) {
 static int skip_bytes(int fd, struct WaveInputBytes *scratch, uint32_t length) {
     while (length != 0) {
         size_t count = length < sizeof(scratch->data) ? length : sizeof(scratch->data);
-        int status = wav_read_exact(fd, scratch, count);
+        int status = wav_read_exact(fd, scratch->data[0..count]);
         if (status != WAV_OK) return status;
         length -= (uint32_t)count;
     }
@@ -32,7 +31,7 @@ static int skip_bytes(int fd, struct WaveInputBytes *scratch, uint32_t length) {
 
 static int read_format(int fd, struct WaveInputBytes *scratch, uint32_t length, struct WaveInput *input) {
     if (length < 16 || length == 17) return WAV_INVALID;
-    int status = wav_read_exact(fd, scratch, 16);
+    int status = wav_read_exact(fd, scratch->data[0..16]);
     if (status != WAV_OK) return status;
 
     const uint8_t[_Slice] format = scratch->data[0..16];
@@ -49,7 +48,7 @@ static int read_format(int fd, struct WaveInputBytes *scratch, uint32_t length, 
     input->sample_rate = rate;
     if (length == 16) return WAV_OK;
 
-    status = wav_read_exact(fd, scratch, 2);
+    status = wav_read_exact(fd, scratch->data[0..2]);
     if (status != WAV_OK) return status;
     if (read_u16(scratch->data[0..2], 0) != length - 18) return WAV_INVALID;
     return skip_bytes(fd, scratch, length - 18 + (length & 1));
@@ -57,7 +56,7 @@ static int read_format(int fd, struct WaveInputBytes *scratch, uint32_t length, 
 
 int wav_read_header(int fd, struct WaveInput *input) {
     struct WaveInputBytes scratch = {};
-    int status = wav_read_exact(fd, &scratch, 12);
+    int status = wav_read_exact(fd, scratch.data[0..12]);
     if (status != WAV_OK) return status;
     if (!fourcc(scratch.data[0..4], 'R', 'I', 'F', 'F') ||
         !fourcc(scratch.data[8..12], 'W', 'A', 'V', 'E')) return WAV_INVALID;
@@ -66,7 +65,7 @@ int wav_read_header(int fd, struct WaveInput *input) {
     remaining -= 4;
 
     while (remaining >= 8) {
-        status = wav_read_exact(fd, &scratch, 8);
+        status = wav_read_exact(fd, scratch.data[0..8]);
         if (status != WAV_OK) return status;
         remaining -= 8;
         uint32_t length = read_u32(scratch.data[0..8], 4);
@@ -95,7 +94,7 @@ int wav_read_trailer(int fd, uint32_t remaining) {
     struct WaveInputBytes chunk = {};
     while (remaining != 0) {
         if (remaining < 8) return WAV_INVALID;
-        int status = wav_read_exact(fd, &chunk, 8);
+        int status = wav_read_exact(fd, chunk.data[0..8]);
         if (status != WAV_OK) return status;
         remaining -= 8;
         uint32_t length = read_u32(chunk.data[0..8], 4);
@@ -124,5 +123,5 @@ bool wav_write_header(const struct WaveInput *input) {
     write_u32(header.data[0..44], 24, input->sample_rate);
     write_u32(header.data[0..44], 28, input->sample_rate * input->channels * 2);
     write_u32(header.data[0..44], 40, input->data_bytes);
-    return wav_write_exact(&header, 44);
+    return wav_write_exact(header.data[0..44]);
 }

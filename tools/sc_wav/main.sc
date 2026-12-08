@@ -1,30 +1,36 @@
 #include "wav.h"
 
-struct WaveFloatBlock { float samples[WAV_BLOCK_FRAMES]; };
-struct WavePcmBlock { int32_t samples[WAV_BLOCK_FRAMES]; };
+struct ChannelScratch {
+    float scaled[WAV_BLOCK_FRAMES];
+    int32_t pcm[WAV_BLOCK_FRAMES];
+};
 
-int wav_read_exact(int fd, struct WaveInputBytes *dst, size_t length) {
-    if (length > sizeof(dst->data)) return WAV_INVALID;
+struct WaveScratch {
+    struct WaveInputBytes bytes;
+    struct WaveOutputBytes output;
+    struct ChannelScratch left;
+    struct ChannelScratch right;
+};
+
+int wav_read_exact(int fd, uint8_t[_Slice] dst) {
     size_t offset = 0;
-    while (offset < length) {
-        size_t remaining = length - offset;
-        if (offset >= sizeof(dst->data) || remaining > sizeof(dst->data) - offset) return WAV_INVALID;
-        int64_t n = sc_read_fd(fd, &dst->data[offset], remaining);
-        if (n < 0 || (uint64_t)n > remaining) return WAV_IO_ERROR;
+    while (offset < dst.len) {
+        uint8_t[_Slice] rest = dst[offset..dst.len];
+        size_t length = rest.len;
+        int64_t n = sc_read_fd(fd, &rest[0], length);
+        if (n < 0 || (uint64_t)n > length) return WAV_IO_ERROR;
         if (n == 0) return WAV_INVALID;
         offset += (size_t)n;
     }
     return WAV_OK;
 }
 
-bool wav_write_exact(const struct WaveOutputBytes *src, size_t length) {
-    if (length > sizeof(src->data)) return false;
+bool wav_write_exact(const char[_Slice] src) {
     size_t offset = 0;
-    while (offset < length) {
-        size_t remaining = length - offset;
-        if (offset >= sizeof(src->data) || remaining > sizeof(src->data) - offset) return false;
-        int64_t n = sc_write_stdout(&src->data[offset], remaining);
-        if (n <= 0 || (uint64_t)n > remaining) return false;
+    while (offset < src.len) {
+        const char[_Slice] rest = src[offset..src.len];
+        int64_t n = sc_write_stdout(&rest[0], rest.len);
+        if (n <= 0 || (uint64_t)n > rest.len) return false;
         offset += (size_t)n;
     }
     return true;
@@ -39,25 +45,21 @@ static int filter(int fd, const struct WaveInput *input, int gain,
     uint32_t remaining = input->data_bytes;
 
     arena Scratch {
-        struct WaveInputBytes *bytes = arena_alloc(Scratch, struct WaveInputBytes);
-        struct WaveOutputBytes *output = arena_alloc(Scratch, struct WaveOutputBytes);
-        struct WaveFloatBlock *left_fp = arena_alloc(Scratch, struct WaveFloatBlock);
-        struct WaveFloatBlock *right_fp = arena_alloc(Scratch, struct WaveFloatBlock);
-        struct WavePcmBlock *left_pcm = arena_alloc(Scratch, struct WavePcmBlock);
-        struct WavePcmBlock *right_pcm = arena_alloc(Scratch, struct WavePcmBlock);
+        struct WaveScratch *scratch = arena_alloc(Scratch, struct WaveScratch);
         while (remaining != 0) {
             size_t count = remaining < block_bytes ? remaining : block_bytes;
-            int status = wav_read_exact(fd, bytes, count);
+            int status = wav_read_exact(fd, scratch->bytes.data[0..count]);
             if (status != WAV_OK) return status;
             size_t frames = count / frame_bytes;
             struct WaveBlock block = {
-                wav_channel(left_fp->samples[0..WAV_BLOCK_FRAMES],
-                            left_pcm->samples[0..WAV_BLOCK_FRAMES], frames),
-                wav_channel(right_fp->samples[0..WAV_BLOCK_FRAMES],
-                            right_pcm->samples[0..WAV_BLOCK_FRAMES], stereo ? frames : 0)
+                wav_channel(scratch->left.scaled[0..WAV_BLOCK_FRAMES],
+                            scratch->left.pcm[0..WAV_BLOCK_FRAMES], frames),
+                wav_channel(scratch->right.scaled[0..WAV_BLOCK_FRAMES],
+                            scratch->right.pcm[0..WAV_BLOCK_FRAMES], stereo ? frames : 0)
             };
-            wav_process_block(bytes->data[0..count], output->data[0..count], &block, stereo, gain, report);
-            if (!wav_write_exact(output, count)) return WAV_IO_ERROR;
+            wav_process_block(scratch->bytes.data[0..count], scratch->output.data[0..count],
+                              &block, stereo, gain, report);
+            if (!wav_write_exact(scratch->output.data[0..count])) return WAV_IO_ERROR;
             remaining -= (uint32_t)count;
         }
     }

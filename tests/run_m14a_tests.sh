@@ -3,8 +3,8 @@ set -eu
 
 compiler=$1
 fixtures=$2
-mkdir -p build/m14a
-work=$(mktemp -d build/m14a/smoke.XXXXXX)
+mkdir -p build/m14b
+work=$(mktemp -d build/m14b/parity.XXXXXX)
 "$fixtures" "$work" > "$work/cases"
 
 set -- tools/sc_wav/main.sc tools/sc_wav/riff.sc tools/sc_wav/dsp.sc
@@ -43,10 +43,23 @@ for target in backend-a sse2 avx2 neon win64 filc; do
         if [ "$gain" != default ]; then set -- "$@" "$gain"; fi
         status=0
         run "$@" > "$work/$target.stdout" 2> "$work/$target.stderr" || status=$?
+        # Wine or its wrapper can time out after the guest has written both
+        # streams. Preserve that attempt and require an exact exit on retry.
+        if [ "$target" = win64 ] && [ "$status" -eq 124 ] &&
+            cmp -s "$work/$name.stdout" "$work/$target.stdout" &&
+            cmp -s "$work/$name.stderr" "$work/$target.stderr"; then
+            mv "$work/$target.stdout" "$work/$name.first-wine.stdout"
+            mv "$work/$target.stderr" "$work/$name.first-wine.stderr"
+            printf 'INFO [M14b] Wine timed out after matching both streams for %s, retrying once (%s)\n' \
+                "$name" "$work" >&2
+            status=0
+            run "$@" > "$work/$target.stdout" 2> "$work/$target.stderr" || status=$?
+        fi
         if [ "$status" != "$expected" ] ||
             ! cmp -s "$work/$name.stdout" "$work/$target.stdout" ||
             ! cmp -s "$work/$name.stderr" "$work/$target.stderr"; then
-            printf 'FAIL [M14a] %s %s: exit %s (expected %s)\n' "$target" "$name" "$status" "$expected" >&2
+            printf 'FAIL [M14b] %s %s: exit %s (expected %s), logs in %s\n' \
+                "$target" "$name" "$status" "$expected" "$work" >&2
             diff -u "$work/$name.stderr" "$work/$target.stderr" >&2 || true
             cmp "$work/$name.stdout" "$work/$target.stdout" >&2 || true
             exit 1
@@ -55,6 +68,8 @@ for target in backend-a sse2 avx2 neon win64 filc; do
         printf '%s\t%s\t%s\t%s\n' "$target" "$name" "$status" "${checksum%% *}" >> "$work/results.tsv"
         if [ "$expected" -eq 0 ]; then valid=$((valid + 1)); else rejected=$((rejected + 1)); fi
     done < "$work/cases"
-    printf 'PASS [M14a] %s: %d WAV outputs and reports, %d rejected cases\n' "$target" "$valid" "$rejected"
+    mode=$target
+    if [ "$target" = avx2 ]; then mode="avx2 ($avx2)"; fi
+    printf 'PASS [M14b] %s: %d WAV outputs and reports, %d rejected cases\n' "$mode" "$valid" "$rejected"
 done
-printf 'M14a results and output SHA-256 checksums: %s/results.tsv\n' "$work"
+printf 'M14b parity results and output SHA-256 checksums: %s/results.tsv\n' "$work"

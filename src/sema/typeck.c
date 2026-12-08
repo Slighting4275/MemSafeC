@@ -1697,6 +1697,52 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     sc_push_sym(tc, sc_intern(in, "printf"), printf_ty, true);
 }
 
+static bool sc_same_tag_definition(const ScDecl *a, const ScDecl *b) {
+    if (a->tag_token_count == 0 || a->tag_token_count != b->tag_token_count) return false;
+    for (size_t i = 0; i < a->tag_token_count; ++i) {
+        const ScToken *x = &a->tag_tokens[i], *y = &b->tag_tokens[i];
+        if (x->kind != y->kind || x->sym != y->sym || x->int_val != y->int_val ||
+            x->int_is_unsigned != y->int_is_unsigned || x->int_is_long != y->int_is_long ||
+            x->int_is_decimal != y->int_is_decimal || x->float_val != y->float_val) return false;
+    }
+    return true;
+}
+
+/* Each input preprocesses headers independently. In the whole-program type
+ * namespace identical tag definitions from distinct inputs share one layout.
+ * Compare expanded tokens so a different header macro cannot change a layout
+ * after references to it have already been resolved. */
+static bool sc_merge_tags(ScDiagEngine *diag, ScTranslationUnit *tu) {
+    bool *repeated = nullptr;
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *decl = tu->decls[i];
+        if (decl->kind != SC_DECL_STRUCT && decl->kind != SC_DECL_ENUM) continue;
+        for (size_t j = 0; j < i; ++j) {
+            const ScDecl *prior = tu->decls[j];
+            if (prior->kind != decl->kind || prior->name != decl->name) continue;
+            if (prior->tag_input == decl->tag_input || !sc_same_tag_definition(prior, decl)) {
+                sc_diag_error(diag, "SC0227", decl->span, "conflicting or repeated tag definition");
+                free(repeated);
+                return false;
+            }
+            if (repeated == nullptr) {
+                repeated = calloc(tu->decl_count, sizeof(*repeated));
+                if (repeated == nullptr) abort();
+            }
+            repeated[i] = true;
+        }
+    }
+    if (repeated != nullptr) {
+        size_t count = 0;
+        for (size_t i = 0; i < tu->decl_count; ++i) {
+            if (!repeated[i]) tu->decls[count++] = tu->decls[i];
+        }
+        tu->decl_count = count;
+        free(repeated);
+    }
+    return true;
+}
+
 bool sc_typecheck(ScArena *arena,
                   ScInterner *intern,
                   ScDiagEngine *diag,
@@ -1708,6 +1754,7 @@ bool sc_typecheck(ScArena *arena,
     out_ctx->intern = intern;
     out_ctx->diag = diag;
     out_ctx->target = target;
+    if (!sc_merge_tags(diag, tu)) return false;
 
     out_ctx->ty_void = sc_make_prim(arena, SC_PRIM_VOID, false);
     out_ctx->ty_bool = sc_make_prim(arena, SC_PRIM_BOOL, false);

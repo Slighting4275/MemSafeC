@@ -41,8 +41,8 @@ struct WaveReport {
 struct WaveInputBytes { uint8_t data[WAV_BLOCK_BYTES]; };
 struct WaveOutputBytes { char data[WAV_BLOCK_BYTES]; };
 
-int wav_read_exact(int fd, struct WaveInputBytes *dst, size_t length);
-bool wav_write_exact(const struct WaveOutputBytes *src, size_t length);
+int wav_read_exact(int fd, uint8_t[_Slice] dst);
+bool wav_write_exact(const char[_Slice] src);
 
 int wav_read_header(int fd, struct WaveInput *input);
 int wav_read_trailer(int fd, uint32_t remaining);

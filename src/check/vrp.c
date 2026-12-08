@@ -674,13 +674,21 @@ static ScValue sc_extent(const ScVrp *v, const ScVrpState *s, const ScExpr *ptr)
         if (sc_is_array_param_place(place)) return sc_unknown_value((ScIntType){});
         if (place->kind == SC_EXPR_INDEX) {
             ScType *array = place->index.base->ty;
-            if (sc_fixed_array(place->index.base) && sc_object_bytes(v, array, &bytes)) {
-                ScValue idx = sc_value(v, s, place->index.index);
-                if (idx.type.bits != 0 && idx.range.lo >= 0 && idx.range.hi <= array->array.len &&
-                    array->array.len != 0) {
-                    ScValue unit = sc_constant_value(size_type, bytes / array->array.len);
-                    ScValue offset = sc_arithmetic(SC_TOK_STAR, sc_convert(idx, size_type), unit);
-                    return sc_arithmetic(SC_TOK_MINUS, sc_constant_value(size_type, bytes), offset);
+            ScValue idx = sc_value(v, s, place->index.index);
+            if (idx.type.bits == 0 || idx.range.lo < 0) return sc_unknown_value((ScIntType){});
+            if (sc_fixed_array(place->index.base) && sc_object_bytes(v, array, &bytes) &&
+                idx.range.hi <= array->array.len && array->array.len != 0) {
+                ScValue unit = sc_constant_value(size_type, bytes / array->array.len);
+                ScValue offset = sc_arithmetic(SC_TOK_STAR, sc_convert(idx, size_type), unit);
+                return sc_arithmetic(SC_TOK_MINUS, sc_constant_value(size_type, bytes), offset);
+            }
+            if (array != nullptr && array->kind == SC_TY_SLICE && place->index.base->vrp_binding != nullptr &&
+                sc_object_bytes(v, array->slice.elem, &bytes)) {
+                ScValue length = sc_binding_value(v, s, place->index.base->vrp_binding);
+                idx = sc_convert(idx, size_type);
+                if (sc_proves_order(v, s, idx, length, false)) {
+                    ScValue remaining = sc_arithmetic(SC_TOK_MINUS, length, idx);
+                    return sc_arithmetic(SC_TOK_STAR, remaining, sc_constant_value(size_type, bytes));
                 }
             }
         } else if ((place->kind == SC_EXPR_IDENT || place->kind == SC_EXPR_MEMBER) &&

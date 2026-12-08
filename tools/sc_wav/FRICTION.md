@@ -1,11 +1,13 @@
-# M14a compiler friction
+# M14 compiler friction
 
-The implementation uses the existing compiler and runtime interfaces.
+M14b fixed three compiler issues uncovered while building `sc_wav`. The built-in freeze stayed active. The tool continues to use the existing runtime interfaces.
 
-| Construct | Result | Approach in `sc_wav` |
+| Construct | Issue and fix | Result in `sc_wav` |
 |---|---|---|
-| A guarded header defining records included in each input translation unit | Whole-program merging registered duplicate records. Backend A emitted empty redefinitions, and native lowering used incorrect field offsets in the initial multi-include build. | Include `wav.h` once through `main.sc`, following the whole-program declaration model. |
-| `sc_read_fd(fd, &view[offset], remaining)` and the corresponding write from a slice | `SC0225` proves byte extents for fixed arrays, but cannot derive the remaining byte extent from this slice expression. The bounded array path also needs an explicit remaining-extent guard. | Anchor I/O on fixed-size array fields and check the offset and remaining extent before each transfer. Pass slices through the parser and DSP. |
-| Creating two mutable array slices through separate fields of the same arena pointer in one call | `SC0401` treated the second field access as a read of the root pointer while its first field was mutably borrowed. | Allocate planar float and PCM backing buffers separately in the same arena. Return the shortened slices through the shared channel record. |
-| Array bounds computed from an arithmetic expression and enum constants returned through enum-typed functions | The declaration reported `SC0206` for the computed array bound. Returning the enum constant reported `SC0232`. | Use literal-sized macros for storage and integer status values. |
-| Widening sum of squares | The vectorizer emits both operand loads for the self-product. They address the same sample vector, with no stack spill or reload inside the SIMD loop. | Keep the direct widening-dot expression so the current vectorizer recognizes it. |
+| A shared header defining records and enums | Independent preprocessing registered the same tags multiple times in the whole-program namespace. Backend A emitted duplicate definitions and native field offsets could be incorrect. The compiler now merges identical expanded tag definitions across inputs and diagnoses repeated definitions within one input or conflicting definitions across inputs with `SC0227`. The source manager also reuses the file index for identical loads of a path, which eliminates duplicate DWARF line-table entries. | All three translation units include `wav.h`. |
+| Passing pointers into slices to audited I/O built-ins | `SC0225` could prove a fixed-array extent but had no extent for an indexed slice. The checker now computes the remaining byte extent from a tracked slice length and a proven index. It still requires the requested byte count to fit and retains the element bounds check when needed. | The transfer helpers take slices and pass each remaining sub-slice to the existing built-ins. A mutable read evaluates the length before borrowing its data. |
+| Taking mutable slices from disjoint fields through an arena pointer | MIR represented a projected array read as a read of the entire root pointer, invalidating the earlier field borrow. Array subslice lowering now records disjoint struct fields while retaining the pointer's lifetime and nullability checks. Overlapping fields and tagged-union alternatives still report `SC0401`, and unproven nullable dereferences report `SC0501`. | Both channel pairs and I/O buffers live in one arena-backed scratch record. Nested slice views still cross the DSP translation-unit boundary. |
+
+`make test` exercises shared tags, incompatible header expansions and same-input duplicates, valid and oversized slice extents, and disjoint, overlapping, and nullable array projections. It also verifies `sc_wav` DWARF and GDB behavior across SSE2, AVX2, and AArch64 NEON. [Targeted fixtures](../../tests/m14b/)
+
+The tool still uses literal-sized storage macros and integer status values within the existing frontend's array-declarator and enum rules. The widening sum-of-squares expression still produces two loads from the same sample vector, which is a vectorization efficiency question for the hot-loop audit.

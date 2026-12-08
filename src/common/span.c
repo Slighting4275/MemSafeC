@@ -114,6 +114,16 @@ ScFileId sc_srcmgr_load_file(ScSourceManager *sm, const char *path) {
     fclose(fp);
     buf[nread] = '\0';
 
+    /* Repeated includes of the same file share its diagnostic and DWARF file
+     * index. The preprocessor still expands that source for each input. */
+    for (ScFileId id = 1; id <= sm->count; ++id) {
+        const ScSourceFile *file = &sm->files[id];
+        if (file->len == nread && strcmp(file->path, path) == 0 &&
+            memcmp(file->content, buf, nread) == 0) {
+            free(buf);
+            return id;
+        }
+    }
     ScFileId id = sc_srcmgr_add_buffer(sm, path, buf, nread);
     free(buf);
     return id;

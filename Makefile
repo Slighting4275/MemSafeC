@@ -298,8 +298,12 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	python3 -B tests/run_m12c_tests.py "./$(BIN_RELEASE)"
 	@echo "==> Running M13 floating-point SIMD codegen, IEEE-754 edge cases, and DWARF regressions"
 	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests"
-	@echo "==> Running M14a sc_wav cross-backend smoke tests"
+	@echo "==> Running M14b sc_wav cross-backend parity"
 	sh tests/run_m14a_tests.sh "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures"
+	@echo "==> Running M14b multi-input tags, slice extent, and field borrow regressions"
+	sh tests/run_m14b_friction.sh "./$(BIN_RELEASE)"
+	@echo "==> Running M14b sc_wav DWARF, unwind byte identity, and GDB checks"
+	sh tests/run_m14b_debug.sh "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

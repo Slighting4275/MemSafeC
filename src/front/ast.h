@@ -369,6 +369,10 @@ typedef struct ScDecl {
     ScDeclKind kind;
     ScSymId name;
     ScSpan span;
+    /* Expanded definition and root source for whole-program tag merging. */
+    const ScToken *tag_tokens;
+    size_t tag_token_count;
+    ScFileId tag_input;
 
     union {
         struct {
