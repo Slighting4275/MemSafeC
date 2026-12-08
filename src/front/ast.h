@@ -386,6 +386,7 @@ typedef struct ScDecl {
             size_t vrp_binding_count;
             ScSymId requires_lock; /* [[sc::requires_lock(mtx)]] */
             ScSymId ffi_contract;  /* [[sc::ffi_contract("...")]] review status (M5c) */
+            ScType *resolved_signature;
         } func;
         struct {
             ScFieldDecl *fields;

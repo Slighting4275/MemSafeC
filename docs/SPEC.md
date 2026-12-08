@@ -577,6 +577,8 @@ The freeze on new `sc_*` built-ins and intrinsics remains active throughout M12a
 #### M12c — Interprocedural Lifetime Rules & Compile-Fail / Fil-C Verification Suite
 
 - Track which slice or arena arguments can back a function’s returned slice and carry their caller-side provenance through the call. Apply the same lifetime rules to writes through out-parameters. Preserve valid Safe C23 programs, including `tools/sc_inspect/` and the M0–M11 tests.
+- Solve summaries to a fixed point over all function bodies supplied to the compiler, including separate input files. Substitute the evaluated arguments into returned reference fields and out-parameter writes. A conditional write preserves the previous value on paths that skip the write. With a declaration alone, account for possible input aliases and writes through mutable parameters, subject to declared `_Static` and `_Noescape` qualifiers.
+- Check inferred outlives requirements at visible direct calls. Address-taken functions and exported functions without a visible caller must establish the relationship in their own signature.
 - Add compile-fail regressions covering escape paths, aggregate fields, arena invalidation, and calls. Assert the exact `SCxxxx` code and line and column span for each expected diagnostic.
 - Verify positive cases against their expected runtime results on Backend A (`-O3 -Wall -Wextra -Werror`), native x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`.
 

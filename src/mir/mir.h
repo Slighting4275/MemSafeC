@@ -105,7 +105,9 @@ typedef struct ScMirStmt {
     const ScMirScope *arena_scope; /* Lexical scope enclosing ARENA_ENTER */
     int64_t tag_val;          /* For ASSUME_TAG and TAG_CHECK */
     ScSymId callee_name;      /* For CALL */
+    const ScType *callee_type; /* Resolved function signature, including indirect calls */
     uint32_t *call_args;      /* Local IDs of call args */
+    uint32_t *ref_args;       /* Argument values at their evaluation points */
     size_t call_arg_count;
     ScMirRefKind ref_kind;
 } ScMirStmt;
@@ -155,6 +157,8 @@ typedef struct ScMirFunc {
     ScSpan span;
     ScType *ret_type;
     bool is_unsafe;
+    bool is_static;
+    bool address_taken;
 
     ScMirLocal *locals;
     uint32_t local_count;

@@ -118,6 +118,7 @@ struct ScType {
             bool is_unsafe;
             bool is_ffi_unreviewed; /* M5c: foreign function without a reviewed [[sc::ffi_contract]] */
             bool is_variadic;
+            bool address_taken;
         } func;
     };
 };

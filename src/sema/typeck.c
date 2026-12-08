@@ -749,6 +749,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
             e->ty = sym->type;
+            if (e->ty->kind == SC_TY_FUNC && !tc->checking_callee) e->ty->func.address_taken = true;
             e->vrp_binding = sym->vrp_binding;
             e->is_array_param = sym->is_array_param;
             if (tc->crt_argc != nullptr && sym->decl_id == tc->crt_argv_decl &&
@@ -2165,6 +2166,7 @@ bool sc_typecheck(ScArena *arena,
             ScType *ft = sc_arena_alloc(arena, ScType);
             ft->kind = SC_TY_FUNC;
             ft->func.ret = sc_resolve_type(&tc, d->func.ret_type);
+            d->func.resolved_signature = ft;
             d->func.resolved_ret_type = ft->func.ret;
             ft->func.param_count = d->func.param_count;
             ft->func.is_unsafe = d->func.is_unsafe;

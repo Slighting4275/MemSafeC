@@ -330,12 +330,12 @@ PASS = {
 }
 
 
-def check(compiler, path, source):
+def check(compiler, path, source, other_sources=()):
     path.write_text(source, encoding="utf-8")
-    return subprocess.run([compiler, "check", str(path)], capture_output=True, text=True, timeout=20)
+    return subprocess.run([compiler, "check", path, *other_sources], capture_output=True, text=True, timeout=20)
 
 
-def verify_regressions(compiler, milestone, rejected, accepted):
+def verify_regressions(compiler, milestone, rejected, accepted, other_sources=None):
     output_dir = Path("build/tests")
     output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"{milestone.lower()}-", dir=output_dir) as tmp:
@@ -345,7 +345,8 @@ def verify_regressions(compiler, milestone, rejected, accepted):
             line = before.count("\n") + 1
             column = len(before.rsplit("\n", 1)[-1]) + 1
             path = Path(tmp) / f"{name}.sc"
-            result = check(compiler, path, before + marked + after)
+            inputs = other_sources.get(name, ()) if other_sources is not None else ()
+            result = check(compiler, path, before + marked + after, inputs)
             diagnostic = re.search(
                 r"^error\[(SC\d{4})\]:[^\n]+\n  --> (.+):(\d+):(\d+)\n"
                 r"   \|\n *\d+ \| [^\n]*\n   \| +([\^]+)$",

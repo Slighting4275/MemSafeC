@@ -405,7 +405,7 @@ static void sc_ref_use(ScLowerCtx *lc, uint32_t local, ScSpan span) {
 static uint32_t sc_ref_snapshot(ScLowerCtx *lc, uint32_t local, ScSpan span) {
     if (local >= lc->fn->local_count) return local;
     const ScMirLocal *src = &lc->fn->locals[local];
-    if (src->is_temp || !sc_type_is_reference(src->type)) return local;
+    if (src->is_temp || !sc_type_contains_reference(src->type)) return local;
     uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, src->type, span, false, true);
     sc_mir_ref(lc, SC_REF_COPY, span, sc_place_local(tmp), sc_place_local(local));
     return tmp;
@@ -854,10 +854,17 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         case SC_EXPR_CALL: {
             /* Strict left-to-right argument evaluation */
             uint32_t *arg_locs = nullptr;
+            uint32_t *ref_args = nullptr;
             if (e->call.arg_count > 0) {
                 arg_locs = sc_arena_alloc_array(lc->arena, uint32_t, e->call.arg_count);
+                ref_args = sc_arena_alloc_array(lc->arena, uint32_t, e->call.arg_count);
             }
             ScType *callee_ty = e->call.callee->ty;
+            bool direct = callee_ty != nullptr && callee_ty->kind == SC_TY_FUNC && e->call.callee->kind == SC_EXPR_IDENT;
+            if (callee_ty != nullptr && callee_ty->kind == SC_TY_PTR) {
+                (void)sc_lower_expr(lc, e->call.callee, nullptr, false);
+                callee_ty = callee_ty->ptr.inner;
+            }
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 ScType *param_ty = nullptr;
                 if (callee_ty != nullptr && callee_ty->kind == SC_TY_FUNC &&
@@ -887,19 +894,41 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         tmp = sc_lower_expr(lc, e->call.args[i], param_ty, false);
                     }
                     arg_locs[i] = tmp;
+                    ref_args[i] = tmp;
                 } else {
-                    bool arg_moves = (param_ty == nullptr) || sc_type_is_owned(param_ty);
-                    arg_locs[i] = sc_lower_expr(lc, e->call.args[i], param_ty, arg_moves);
+                    const ScExpr *arg = e->call.args[i];
+                    if (arg->ty->kind == SC_TY_ARRAY && param_ty != nullptr &&
+                        (param_ty->kind == SC_TY_PTR || param_ty->kind == SC_TY_ARRAY)) {
+                        ScType *ptr = sc_arena_alloc(lc->arena, ScType);
+                        *ptr = (ScType){ .kind = SC_TY_PTR, .ptr.inner = arg->ty->array.elem };
+                        ScMirPlace storage = sc_ref_array(lc, arg);
+                        uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ptr, arg->span, false, true);
+                        sc_mir_ref(lc, SC_REF_ADDRESS, arg->span, sc_place_local(tmp), storage);
+                        ref_args[i] = tmp;
+                        ScMirPlace array;
+                        arg_locs[i] = SC_LOCAL_NONE;
+                        if (sc_extract_place(lc, arg, &array)) {
+                            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = arg->span, .src = array });
+                            arg_locs[i] = array.local;
+                        }
+                    } else {
+                        bool arg_moves = (param_ty == nullptr) || sc_type_is_owned(param_ty);
+                        uint32_t value = sc_lower_expr(lc, arg, param_ty, arg_moves);
+                        arg_locs[i] = value;
+                        ref_args[i] = sc_ref_snapshot(lc, value, arg->span);
+                    }
                 }
             }
             uint32_t ret_tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-            ScSymId cname = (e->call.callee->kind == SC_EXPR_IDENT) ? e->call.callee->ident : SC_SYM_NONE;
+            ScSymId cname = direct ? e->call.callee->ident : SC_SYM_NONE;
             sc_mir_emit(lc, (ScMirStmt){
                 .kind = SC_MIR_CALL,
                 .span = e->span,
                 .dst = sc_place_local(ret_tmp),
                 .callee_name = cname,
+                .callee_type = callee_ty,
                 .call_args = arg_locs,
+                .ref_args = ref_args,
                 .call_arg_count = e->call.arg_count,
             });
             return ret_tmp;
@@ -1352,6 +1381,12 @@ bool sc_lower_to_mir(ScArena *arena,
         fn->span = d->span;
         fn->ret_type = d->func.resolved_ret_type;
         fn->is_unsafe = d->func.is_unsafe;
+        fn->is_static = d->func.is_static;
+        for (size_t i = 0; i < tu->decl_count; ++i) {
+            const ScDecl *decl = tu->decls[i];
+            if (decl->kind == SC_DECL_FUNC && decl->name == fn->name && decl->func.resolved_signature != nullptr &&
+                decl->func.resolved_signature->func.address_taken) fn->address_taken = true;
+        }
 
         ScLowerCtx lc = {
             .arena = arena,
