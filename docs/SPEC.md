@@ -619,7 +619,8 @@ The freeze on new `sc_*` built-ins and intrinsics remains active throughout M13a
 #### M13b — Feature-Gated AVX2 FP Codegen & Opt-In FP Reductions/Dot Products
 
 - Extend `--cpu-features=avx2` to emit 256-bit elementwise FP loops with eight `float` or four `double` lanes. Verify `vzeroupper` at vector exits, direct and indirect calls, and returns as required by the M10c discipline.
-- Keep `float` and `double` reductions and dot products scalar and bit-exact by default. The `--fp-reassociate` CLI flag permits reassociated SIMD reductions and dot products on SSE2, AVX2, and NEON. With the flag enabled, the changed accumulation order may change the result bits. The flag applies only to reassociation in those reductions and dot products.
+- Keep `float` and `double` reductions and dot products scalar and bit-exact by default. `build --backend=native --fp-reassociate` permits reassociated SIMD accumulation for proven-bounds, unit-stride FP sums and dot products on SSE2, AVX2, and NEON. The switch takes no value and may appear once. Invalid uses report `SC0014`. Each dot-product multiply rounds before its add. The switch changes only the accumulation order and leaves FP contraction disabled in these kernels.
+- Seed lane zero with the original accumulator and fill the extra lanes with `-0.0`. Accumulate full vectors by lane. AVX2 adds corresponding lanes across the two 128-bit halves first. The 128-bit horizontal sum then adds adjacent pairs, followed by a final pair sum for `float`. Continue in source order through the scalar tail. Trips shorter than one vector use the original scalar loop with the original seed.
 
 #### M13c — IEEE-754 Edge-Case & Cross-Backend Differential Suite
 

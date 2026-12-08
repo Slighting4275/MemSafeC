@@ -290,6 +290,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	python3 -B tests/run_m12c_tests.py "./$(BIN_RELEASE)"
 	@echo "==> Running M13a floating-point SIMD encoding and differential regressions"
 	python3 -B tests/run_m13a_tests.py
+	@echo "==> Running M13b AVX2 floating-point and reassociated reduction regressions"
+	python3 -B tests/run_m13b_tests.py
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

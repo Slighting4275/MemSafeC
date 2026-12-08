@@ -226,6 +226,18 @@ static void a64_neon_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *
 static void a64_neon_sum(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     uint32_t a = a64_simd_reg(fn, ins->a, 0);
     uint32_t dst = a64_register(fn, ins->dst, 9);
+    if (ins->vector_float) {
+        if (ins->lane_bytes == 8) {
+            a64_emit(o, 0x7e70d800u | (a << 5)); /* faddp d0, Va.2d */
+            a64_emit(o, 0x9e660000u | dst);      /* fmov Xd, d0 */
+        } else {
+            a64_three_regs(o, 0x6e20d400u, 0, a, a); /* faddp v0.4s, Va.4s, Va.4s */
+            a64_emit(o, 0x7e30d800u);                /* faddp s0, v0.2s */
+            a64_emit(o, 0x1e260000u | dst);          /* fmov Wd, s0 */
+        }
+        a64_store_vreg(o, fn, ins->dst, dst);
+        return;
+    }
     if (ins->lane_bytes == 8) {
         if (fn->ra.simd_width[ins->a] == 2) {
             a64_three_regs(o, 0x4ee08400u, 0, a, a + 1);
@@ -576,6 +588,12 @@ bool sc_encode_aarch64(ScInterner *intern,
                     case LIR_VLOAD: case LIR_VSTORE:
                         a64_neon_memory(out_obj, fn, ins);
                         break;
+                    case LIR_VINSERT_LOW: {
+                        uint32_t src = a64_operand(out_obj, fn, ins->b, 9);
+                        uint32_t op = ins->lane_bytes == 8 ? 0x4e081c00u : 0x4e041c00u;
+                        a64_emit(out_obj, op | (src << 5) | a64_simd_reg(fn, ins->dst, 0));
+                        break;
+                    }
                     case LIR_VBINARY:
                         a64_neon_binary(out_obj, fn, ins);
                         break;

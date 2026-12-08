@@ -22,7 +22,7 @@ EXPECTED_LOOPS = [
 
 
 def packed_op(mnemonic, operands):
-    x86 = re.fullmatch(r"(add|sub|mul|div)p([sd])", mnemonic)
+    x86 = re.fullmatch(r"v?(add|sub|mul|div)p([sd])", mnemonic)
     if x86:
         return x86[1] + {"s": "32", "d": "64"}[x86[2]]
     arm = re.fullmatch(r"f(add|sub|mul|div)(?:\.(4s|2d))?", mnemonic)
@@ -34,7 +34,7 @@ def packed_op(mnemonic, operands):
     return None
 
 
-def loop_bodies(binary, x86):
+def decode_instructions(binary, x86):
     disassembly = subprocess.check_output(["llvm-objdump", "-d", binary], text=True)
     binary.with_suffix(".disasm").write_text(disassembly)
     instruction = re.compile(r"\s*([0-9a-f]+):\s+((?:[0-9a-f]{2}\s+)+|[0-9a-f]{8}\s+)([\w.]+)\s*(.*)")
@@ -43,6 +43,20 @@ def loop_bodies(binary, x86):
         if match := instruction.fullmatch(line):
             code = bytes.fromhex(match[2]) if x86 else int(match[2], 16).to_bytes(4, "little")
             decoded.append((int(match[1], 16), code, match[3], match[4]))
+    return decoded
+
+
+def write_excerpts(path, parts):
+    with path.open("w") as out:
+        for label, instructions in parts:
+            print(label, file=out)
+            for pc, code, mnemonic, operands in instructions:
+                print(f"  {pc:x}: {code.hex(' '):24} {mnemonic:8} {operands}", file=out)
+            print(file=out)
+
+
+def loop_bodies(binary, x86, avx=False):
+    decoded = decode_instructions(binary, x86)
     heads = {row[0]: i for i, row in enumerate(decoded)}
     backedge = "jb" if x86 else "b.lo"
     loops = {}
@@ -65,25 +79,24 @@ def loop_bodies(binary, x86):
         memory = []
         for _, _, op, args in loop[:-1]:
             assert packed_op(op, args) or op in (
-                ("movups", "movupd", "movdqa", "addq", "cmpq") if x86
+                ("movups", "movupd", "vmovups", "vmovupd", "movdqa", "addq", "cmpq") if x86
                 else ("ldr", "str", "add", "cmp")
             ), (binary, op, args)
             if x86 and "(" in args:
-                assert op == ("movups" if signature[0].endswith("32") else "movupd"), (binary, op, args)
+                move = ("v" if avx else "") + ("movups" if signature[0].endswith("32") else "movupd")
+                assert op == move and ("%ymm" if avx else "%xmm") in args, (binary, op, args)
                 assert "%rsp" not in args and "%rbp" not in args, (binary, op, args)
                 memory.append("load" if args.startswith("(") or re.match(r"-?0x[\da-f]+\(", args) else "store")
             if not x86 and "[" in args:
                 assert op in ("ldr", "str") and re.match(r"q\d+, \[x(?!29\b)", args), (binary, op, args)
                 memory.append("load" if op == "ldr" else "store")
         assert memory == (["load"] * (2 if k < 9 else 1) + ["store"]), (binary, signature, memory)
+        if avx:
+            step = "$0x8," if signature[0].endswith("32") else "$0x4,"
+            assert any(op == "addq" and args.startswith(step) for _, _, op, args in loop), (binary, signature)
 
-    excerpts = binary.with_suffix(".loops.txt")
-    with excerpts.open("w") as out:
-        for signature, loop in zip(signatures, loops.values()):
-            print("/".join(signature), file=out)
-            for pc, code, mnemonic, operands in loop:
-                print(f"  {pc:x}: {code.hex(' '):24} {mnemonic:8} {operands}", file=out)
-            print(file=out)
+    write_excerpts(binary.with_suffix(".loops.txt"),
+                   [("/".join(signature), loop) for signature, loop in zip(signatures, loops.values())])
     return [b"".join(row[1] for row in loop) for loop in loops.values()]
 
 

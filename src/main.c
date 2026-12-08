@@ -116,6 +116,7 @@ static void sc_print_usage(FILE *out) {
             "  --target=<triple>    Target ABI (%s)\n"
             "  --backend=<mode>     Backend: cc (default), filcc, or native (from-scratch cross-compiler)\n"
             "  --cpu-features=<isa> Native x86-64 only: sse2 (default) or avx2 (requires AVX2 at runtime)\n"
+            "  --fp-reassociate    Permit reassociated FP sums and dot products (native build only)\n"
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
             "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
@@ -173,6 +174,7 @@ int main(int argc, char **argv) {
     const char *inc_dirs[32] = {};
     size_t inc_count = 0;
     bool trap_overflow = false;
+    bool fp_reassociate = false;
     bool debug_info = false;
     bool werror = false;
     bool dump_layouts = false;
@@ -206,6 +208,15 @@ int main(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--cpu-features") == 0) {
             fputs("error[SC0012]: use --cpu-features=sse2 or --cpu-features=avx2\n", stderr);
+            return 2;
+        } else if (strcmp(arg, "--fp-reassociate") == 0) {
+            if (fp_reassociate) {
+                fputs("error[SC0014]: --fp-reassociate can only be specified once\n", stderr);
+                return 2;
+            }
+            fp_reassociate = true;
+        } else if (strncmp(arg, "--fp-reassociate=", sizeof "--fp-reassociate=" - 1) == 0) {
+            fputs("error[SC0014]: --fp-reassociate does not take a value\n", stderr);
             return 2;
         } else if (strcmp(arg, "--static-syscall") == 0) {
             /* Default for native Linux ELF64 */
@@ -256,6 +267,11 @@ int main(int argc, char **argv) {
     if (debug_info && (cmd != SC_CMD_BUILD ||
         (strcmp(backend, "native") == 0 && target.obj_fmt != SC_OBJ_ELF64))) {
         fputs("error[SC0013]: -g requires build with the C backend or native Linux ELF64\n", stderr);
+        return 2;
+    }
+
+    if (fp_reassociate && (cmd != SC_CMD_BUILD || strcmp(backend, "native") != 0)) {
+        fputs("error[SC0014]: --fp-reassociate requires build --backend=native\n", stderr);
         return 2;
     }
 
@@ -410,7 +426,8 @@ int main(int argc, char **argv) {
 
     if (cmd == SC_CMD_BUILD && strcmp(backend, "native") == 0) {
         const char *out_bin = output_path != nullptr ? output_path : "build/a.out";
-        ScLirProgram lir = { .trap_overflow = trap_overflow, .debug_info = debug_info };
+        ScLirProgram lir = { .trap_overflow = trap_overflow, .debug_info = debug_info,
+                             .fp_reassociate = fp_reassociate };
         ScCodeObj obj = {};
         sc_codeobj_init(&obj);
 

@@ -96,10 +96,11 @@ typedef enum ScLirOp : uint8_t {
     LIR_F32_TO_F64, /* dst = double bits of (double)(single bits in low 32 of a) */
     LIR_TRAP,       /* runtime safety trap (ud2 / brk #0) */
     LIR_VSPLAT,     /* dst = a replicated across the lanes */
+    LIR_VINSERT_LOW, /* dst = a with lane zero replaced by b (dst == a) */
     LIR_VLOAD,      /* dst = consecutive elements at a, extended to lane width (element alignment) */
     LIR_VSTORE,     /* store consecutive lanes of b at a (element alignment) */
     LIR_VBINARY,    /* dst = lane-wise operation (scalar opcode in imm) */
-    LIR_VSUM,       /* scalar dst = zero-extended lane-width sum of a */
+    LIR_VSUM,       /* scalar dst = horizontal lane-width sum of a */
     LIR_VPAIR_ACCUM, /* dst = a plus adjacent widened dword pairs from b (NEON) */
     LIR_VDOT_ACCUM, /* dst = a plus widening dword products from b and args[0] */
     LIR_VZEROUPPER, /* AVX2 vector region has ended. Upper halves are no longer live. */
@@ -274,6 +275,7 @@ typedef struct ScLirProgram {
     size_t data_cap;
     bool trap_overflow;
     bool debug_info;
+    bool fp_reassociate;
 } ScLirProgram;
 
 [[nodiscard]] bool sc_lir_lower(ScArena *arena,

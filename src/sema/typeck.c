@@ -136,7 +136,8 @@ static void sc_push_sym(ScTypeChecker *tc, ScSymId name, ScType *type, bool is_c
 
 static ScVrpBinding *sc_record_vrp_binding(ScTypeChecker *tc, const ScType *type) {
     if (type == nullptr || (type->kind != SC_TY_SLICE &&
-        !(type->kind == SC_TY_PRIM && (sc_type_is_integer(type) || type->prim == SC_PRIM_BOOL)))) {
+        !(type->kind == SC_TY_PRIM && (sc_type_is_integer(type) || type->prim == SC_PRIM_BOOL ||
+                                      type->prim == SC_PRIM_F32 || type->prim == SC_PRIM_F64)))) {
         return nullptr;
     }
     ScVrpBinding *binding = sc_arena_alloc(tc->ctx->arena, ScVrpBinding);

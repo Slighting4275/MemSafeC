@@ -142,7 +142,8 @@ static ScValue sc_convert(ScValue x, ScIntType t) {
 }
 
 static bool sc_tracks(const ScVrp *v, const ScVrpBinding *b) {
-    return b != nullptr && !b->written_in_defer && !(v->has_defer && b->address_taken);
+    return b != nullptr && sc_binding_type(v, b).bits != 0 &&
+           !b->written_in_defer && !(v->has_defer && b->address_taken);
 }
 
 static ScValue sc_binding_value(const ScVrp *v, const ScVrpState *s, const ScVrpBinding *b) {
@@ -845,7 +846,8 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
         return false;
     }
     if (!bb->branch && e != nullptr && e->kind == SC_EXPR_BINARY &&
-        e->binary.lhs->vrp_binding != nullptr && sc_is_assign(e->binary.op)) {
+        e->binary.lhs->vrp_binding != nullptr && sc_is_assign(e->binary.op) &&
+        sc_binding_type(v, e->binary.lhs->vrp_binding).bits != 0) {
         ScExpr *rhs = e->binary.rhs;
         const ScVrpBinding *binding = e->binary.lhs->vrp_binding;
         bool effects = sc_effects(v, s, rhs);

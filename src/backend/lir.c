@@ -295,7 +295,7 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
         case LIR_SYSCALL_GETRANDOM: case LIR_SYSCALL_RENAMEAT2:
         case LIR_CKD_ADD: case LIR_CKD_SUB: case LIR_CKD_MUL:
         case LIR_ROTL64: case LIR_ROTR64: case LIR_MIN_I64: case LIR_MAX_I64:
-        case LIR_VBINARY: case LIR_VSTORE: case LIR_VDOT_ACCUM:
+        case LIR_VBINARY: case LIR_VSTORE: case LIR_VDOT_ACCUM: case LIR_VINSERT_LOW:
             break;
         default:
             ins.b = SC_VREG_NONE;
@@ -3269,14 +3269,13 @@ static const ScVectorExpr *lir_analyze_vector_loop(ScLirLower *lc, const ScStmt 
     if (dst->ty->kind != SC_TY_PRIM || dst->ty->is_volatile) return nullptr;
     LirCTy type = lir_cty_of_type(lc->target, dst->ty);
     loop->floating = type.kind == LIR_C_FLOAT;
-    if (loop->floating && lc->target->x86_avx2) return nullptr;
     if (!loop->floating && !sc_type_is_integer(dst->ty)) return nullptr;
     if (type.bits != 32 && type.bits != 64) return nullptr;
     loop->lane_bytes = (uint8_t)(type.bits / 8);
     if (assign->binary.op == SC_TOK_EQ && lir_vector_index(dst, loop->index)) {
         loop->destination = lir_vector_slice_plan(lc, loop, dst, loop->lane_bytes);
     } else {
-        if (loop->floating) return nullptr; /* FP reductions keep their scalar accumulation order. */
+        if (loop->floating && !lc->prog->fp_reassociate) return nullptr;
         const ScVrpBinding *acc = dst->vrp_binding;
         if (!lir_uses_binding(dst, acc) || acc == loop->index || acc->address_taken) return nullptr;
         if (assign->binary.op == SC_TOK_EQ && value->kind == SC_EXPR_BINARY && value->binary.op == SC_TOK_PLUS &&
@@ -3289,8 +3288,10 @@ static const ScVectorExpr *lir_analyze_vector_loop(ScLirLower *lc, const ScStmt 
     }
 
     const ScVectorExpr *plan = lir_analyze_vector_expr(lc, loop, value);
-    if (plan == nullptr || loop->element_bytes == 0 || (loop->floating && plan->lhs == nullptr)) return nullptr;
-    if (loop->accumulator != nullptr && lir_vector_may_trap(lc, lir_cty_common(type, plan->type), LIR_ADD)) {
+    if (plan == nullptr || loop->element_bytes == 0 ||
+        (loop->floating && loop->destination != nullptr && plan->lhs == nullptr)) return nullptr;
+    if (loop->accumulator != nullptr && !loop->floating &&
+        lir_vector_may_trap(lc, lir_cty_common(type, plan->type), LIR_ADD)) {
         return nullptr;
     }
     return plan;
@@ -3446,7 +3447,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     lc->fn->blocks[body_bb].simd_body = true;
 
     ScVectorAffine affine = {};
-    if (loop.accumulator != nullptr) affine = lir_vector_affine(plan);
+    if (loop.accumulator != nullptr && !loop.floating) affine = lir_vector_affine(plan);
     if (affine.load != nullptr) plan = affine.load;
 
     const ScExpr *cond = stmt->for_s.cond;
@@ -3481,16 +3482,28 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     uint32_t acc = SC_VREG_NONE;
     if (loop.accumulator != nullptr) {
         acc = lir_new_vreg(lc->fn);
-        lir_emit(lc, (ScLirInst){ .op = LIR_VSPLAT, .dst = acc, .a = lir_k(lc, 0),
+        int64_t identity = loop.floating ? (loop.lane_bytes == 4 ? INT64_C(0x80000000) : INT64_MIN) : 0;
+        lir_emit(lc, (ScLirInst){ .op = LIR_VSPLAT, .dst = acc, .a = lir_k(lc, identity),
                                   .vector_lanes = lanes, .lane_bytes = loop.lane_bytes });
+        if (loop.floating) {
+            /* The seed participates in lane zero. Negative zero in the
+             * extra lanes preserves an all-negative-zero sum. */
+            uint32_t addr = lir_lower_lvalue_addr(lc, loop.accumulator);
+            uint32_t seed = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = seed, .a = addr,
+                                      .size_bytes = loop.lane_bytes, .is_unsigned = true });
+            lir_emit(lc, (ScLirInst){ .op = LIR_VINSERT_LOW, .dst = acc, .a = acc, .b = seed,
+                                      .lane_bytes = loop.lane_bytes, .mutable_def = true });
+        }
     }
     lc->cur_bb = body_bb;
     uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
     uint32_t address_iv = byte_offsets ? byte_iv : iv;
     if (loop.accumulator != nullptr) {
-        if (!lir_emit_widening_dot(lc, plan, address_iv, setup_bb, shape, acc)) {
+        if (loop.floating || !lir_emit_widening_dot(lc, plan, address_iv, setup_bb, shape, acc)) {
             uint32_t value = lir_emit_vector_expr(lc, plan, address_iv, setup_bb, shape);
-            lir_emit(lc, (ScLirInst){ .op = LIR_VBINARY, .dst = acc, .a = acc, .b = value, .imm = LIR_ADD,
+            lir_emit(lc, (ScLirInst){ .op = LIR_VBINARY, .dst = acc, .a = acc, .b = value,
+                                      .imm = loop.floating ? LIR_FADD : LIR_ADD, .vector_float = loop.floating,
                                       .vector_lanes = lanes, .lane_bytes = loop.lane_bytes, .mutable_def = true,
                                       .location.span = loop.body_span });
         }
@@ -3518,6 +3531,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         uint32_t sum = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_VSUM, .dst = sum, .a = acc,
                                   .vector_lanes = lanes, .lane_bytes = loop.lane_bytes,
+                                  .vector_float = loop.floating,
                                   .location.span = loop.body_span });
         if (affine.load != nullptr && affine.multiplier != 1) {
             sum = lir_op2(lc, LIR_MUL, sum, lir_k(lc, (int64_t)affine.multiplier));
@@ -3526,7 +3540,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
             uint32_t bias = lir_op2(lc, LIR_MUL, limit, lir_k(lc, (int64_t)affine.constant));
             sum = lir_op2(lc, LIR_ADD, sum, bias);
         }
-        uint32_t result = lir_op2(lc, LIR_ADD, lir_lower_expr(lc, loop.accumulator), sum);
+        uint32_t result = loop.floating ? sum : lir_op2(lc, LIR_ADD, lir_lower_expr(lc, loop.accumulator), sum);
         uint32_t addr = lir_lower_lvalue_addr(lc, loop.accumulator);
         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = result, .size_bytes = loop.lane_bytes });
     }

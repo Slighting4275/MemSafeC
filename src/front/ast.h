@@ -125,7 +125,7 @@ typedef struct ScInitItem {
     ScSpan span;
 } ScInitItem;
 
-/* Range-analysis identity for an automatic integer or slice declaration. */
+/* Declaration identity and aliasing facts for automatic scalars and slices. */
 typedef struct ScVrpBinding {
     size_t id;
     const ScType *type;
