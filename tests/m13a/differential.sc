@@ -109,6 +109,11 @@ static void matrix(void) {
             chained_f32_scalar(want32[d..d+n], fa[a..a+n], fb[b..b+n]);
             compare(got32, want32, sizeof(got32), "chained_f32", n, d);
 
+            zero_bytes(got64, sizeof(got64)); zero_bytes(want64, sizeof(want64));
+            chained_f64(got64[d..d+n], da[a..a+n], db[b..b+n]);
+            chained_f64_scalar(want64[d..d+n], da[a..a+n], db[b..b+n]);
+            compare(got64, want64, sizeof(got64), "chained_f64", n, d);
+
             copy_bytes(got32, fa, sizeof(got32)); copy_bytes(want32, fa, sizeof(want32));
             scale_f32(got32[d..d+n]); scale_f32_scalar(want32[d..d+n]);
             compare(got32, want32, sizeof(got32), "scale_f32", n, d);
@@ -162,6 +167,14 @@ int main(int argc, char **argv) {
         chained_f32(out[0..5], a[0..5], b[0..5]);
         for (size_t i = 0; i < 5; ++i) {
             if (out[i] != 16777215.0) return 4;
+        }
+        const double big[5] = {9007199254740992.0, 9007199254740992.0, 9007199254740992.0,
+                               9007199254740992.0, 9007199254740992.0};
+        const double one[5] = {1.0, 1.0, 1.0, 1.0, 1.0};
+        double rounded[5] = {};
+        chained_f64(rounded[0..5], big[0..5], one[0..5]);
+        for (size_t i = 0; i < 5; ++i) {
+            if (rounded[i] != 0.0) return 5;
         }
         sc_print("matrix and overlap passed\n");
         return 0;

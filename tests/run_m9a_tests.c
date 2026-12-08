@@ -19,6 +19,7 @@ typedef struct Expected {
     uint8_t guard_reads;
     bool widening_dot;
     uint8_t narrow_load_bytes;
+    bool check_fp_ranges;
 } Expected;
 
 typedef struct Fixture {
@@ -88,6 +89,88 @@ static const Expected multislice_cases[] = {
     { .name = "dot_unproven", .scalar_trap = true },
 };
 
+static const Expected fp_range_cases[] = {
+    { .name = "add_f32", .load_bytes = 4, .lane_bytes = 4, .store = true,
+      .load_count = 2, .guard_reads = 2, .check_fp_ranges = true },
+    { .name = "add_f64", .load_bytes = 8, .lane_bytes = 8, .store = true,
+      .load_count = 2, .guard_reads = 2, .check_fp_ranges = true },
+};
+
+typedef struct RangeCase {
+    const char *name;
+    uint64_t len;
+    uint64_t bases[3]; /* The reverse slice collection order is b, a, dst. */
+    bool enters_vectors;
+} RangeCase;
+
+static bool evaluate_range_guard(const ScLirBlock *guard, uint32_t len_vreg,
+                                 const RangeCase *test, uint64_t *values, bool *defined) {
+    size_t base = 0;
+    values[len_vreg] = test->len;
+    defined[len_vreg] = true;
+    /* Interpret only integer guard arithmetic. LOAD supplies a test integer
+     * for each slice base. No test integer is converted to a pointer. */
+    for (size_t i = 0; i < guard->inst_count; ++i) {
+        const ScLirInst *ins = &guard->insts[i];
+        uint64_t value;
+        if (ins->op == LIR_CONST) {
+            value = (uint64_t)ins->imm;
+        } else if (ins->op == LIR_LOAD && ins->size_bytes == 8 && base < 3) {
+            value = test->bases[base++];
+        } else {
+            if (ins->a == SC_VREG_NONE || ins->b == SC_VREG_NONE ||
+                !defined[ins->a] || !defined[ins->b]) return false;
+            uint64_t a = values[ins->a], b = values[ins->b];
+            switch (ins->op) {
+                case LIR_SHL: if (b >= 64) return false; value = a << b; break;
+                case LIR_ADD: value = a + b; break;
+                case LIR_UCMP_LE: value = a <= b; break;
+                case LIR_UCMP_GE: value = a >= b; break;
+                case LIR_AND: value = a & b; break;
+                case LIR_OR: value = a | b; break;
+                default: return false;
+            }
+        }
+        if (ins->dst == SC_VREG_NONE) return false;
+        values[ins->dst] = value;
+        defined[ins->dst] = true;
+    }
+    return base == 3 && defined[guard->term.cond] &&
+           (values[guard->term.cond] != 0) == test->enters_vectors;
+}
+
+static bool check_fp_ranges(const ScLirFunc *fn, const ScLirBlock *guard, uint32_t len_vreg, uint8_t width) {
+    uint64_t near_end = UINT64_MAX - 4u * width + 1u;
+    const RangeCase cases[] = {
+        { "disjoint", 17, {0x1000, 0x2000, 0x3000}, true },
+        { "touches before", 17, {0x1000, 0x3000 + 17u * width, 0x3000}, true },
+        { "touches after", 17, {0x1000, 0x3000 - 17u * width, 0x3000}, true },
+        { "read aliases read", 17, {0x1000, 0x1000, 0x3000}, true },
+        { "destination aliases first read", 17, {0x1000, 0x3000, 0x3000}, false },
+        { "destination aliases second read", 17, {0x3000, 0x1000, 0x3000}, false },
+        { "tail-only overlap", 17, {0x1000, 0x3000 - 16u * width, 0x3000}, false },
+        { "byte count wraps", UINT64_MAX / width + 9u, {0x1000, 0x2000, 0x3000}, false },
+        { "first read endpoint wraps", 17, {0x1000, near_end, 0x3000}, false },
+        { "second read endpoint wraps", 17, {near_end, 0x1000, 0x3000}, false },
+        { "destination endpoint wraps", 17, {0x1000, 0x2000, near_end}, false },
+    };
+    uint64_t *values = calloc(fn->vreg_count, sizeof(*values));
+    bool *defined = calloc(fn->vreg_count, sizeof(*defined));
+    if (values == nullptr || defined == nullptr) abort();
+    bool ok = true;
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        memset(defined, 0, fn->vreg_count * sizeof(*defined));
+        if (!evaluate_range_guard(guard, len_vreg, &cases[i], values, defined)) {
+            fprintf(stderr, "FAIL FP range guard (%u-byte lane): %s\n", width, cases[i].name);
+            ok = false;
+            break;
+        }
+    }
+    free(values);
+    free(defined);
+    return ok;
+}
+
 static bool expects_vectors(const Expected *expected, bool trap_overflow) {
     return expected->load_bytes != 0 && !(trap_overflow && expected->traps_on_overflow);
 }
@@ -114,6 +197,7 @@ static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expec
         const ScLirBlock *guard = &fn->blocks[b];
         if (guard->term.kind != LIR_TERM_JNZ || guard->term.false_target != tail->id) continue;
         const ScLirBlock *setup = &fn->blocks[guard->term.target];
+        const ScLirBlock *ranges = setup;
         if (expected->guard_reads != 0) {
             if (guard->simd_tail_plus_one != tail->id + 1 || setup->term.kind != LIR_TERM_JNZ ||
                 setup->term.false_target != tail->id || count_ops(setup, LIR_VLOAD) != 0 ||
@@ -128,7 +212,9 @@ static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expec
             for (size_t k = 0; k < i; ++k) {
                 const ScLirInst *mask = &guard->insts[k];
                 if (mask->dst == ins->b && mask->op == LIR_CONST &&
-                    mask->imm == -(vector_bytes / expected->load_bytes)) return true;
+                    mask->imm == -(vector_bytes / expected->load_bytes)) {
+                    return !expected->check_fp_ranges || check_fp_ranges(fn, ranges, ins->a, expected->lane_bytes);
+                }
             }
         }
     }
@@ -266,6 +352,17 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc != 2) return 2;
+    if (strcmp(argv[1], "--m13c") == 0) {
+        const Fixture fixture = { "tests/m13a/kernels.sc", fp_range_cases, sizeof fp_range_cases / sizeof *fp_range_cases };
+        for (size_t i = 0; i < 3; ++i) {
+            ScTargetInfo target = {};
+            if (!sc_target_parse(i == 2 ? "aarch64-linux-gnu" : "x86_64-linux-gnu", &target)) return 1;
+            target.x86_avx2 = i == 1;
+            if (!inspect_fixture(&fixture, &target, true)) return 1;
+        }
+        puts("PASS [M13c] 66 FP range-guard cases across SSE2, AVX2 and NEON, including count and endpoint wrap");
+        return 0;
+    }
     if (strcmp(argv[1], "--m10c") == 0) {
         const Fixture fixtures[] = {
             { "tests/m9c/vector_edges.sc", edge_cases, sizeof edge_cases / sizeof *edge_cases },

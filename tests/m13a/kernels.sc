@@ -93,6 +93,16 @@ void chained_f32_scalar(float[_Slice] dst, const float[_Slice] a, const float[_S
     for (volatile size_t i = 0; i < dst.len; i = i + 1) dst[i] = (a[i] + b[i]) - b[i];
 }
 
+void chained_f64(double[_Slice] dst, const double[_Slice] a, const double[_Slice] b) {
+    if (dst.len > a.len || dst.len > b.len) return;
+    for (size_t i = 0; i < dst.len; ++i) dst[i] = (a[i] + b[i]) - a[i];
+}
+
+void chained_f64_scalar(double[_Slice] dst, const double[_Slice] a, const double[_Slice] b) {
+    if (dst.len > a.len || dst.len > b.len) return;
+    for (volatile size_t i = 0; i < dst.len; i = i + 1) dst[i] = (a[i] + b[i]) - a[i];
+}
+
 void scale_f32(float[_Slice] dst) {
     for (size_t i = 0; i < dst.len; ++i) dst[i] = dst[i] * (float)0.5;
 }
