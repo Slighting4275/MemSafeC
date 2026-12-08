@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M11d complete. Current release v11.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M11d complete. Current release v11.0.0. M12 approved.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -164,7 +164,7 @@
 
 ---
 
-## 4. Execution Roadmap (M0 to M11)
+## 4. Execution Roadmap (M0 to M12)
 
 ### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
 
@@ -558,6 +558,32 @@ The extended Fil-C randomized suite used seed `0` with 10,020 mutations and 20 c
 | `x86_64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 | `aarch64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 | `x86_64-windows-msvc` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+
+### 4.10 M12 — Compile-Time Lifetime & Escape Hardening
+
+The freeze on new `sc_*` built-ins and intrinsics remains active throughout M12a–M12d.
+
+#### M12a — Region & Slice Escape Analysis
+
+- Track the backing storage of slices and pointers as `static`, `arena` (by region), `param` (by parameter), or lexical `local` (by scope and depth). Preserve that provenance through slice creation, sub-slicing, conditionals, assignments, and writes through out-parameters. At control-flow joins, account for every reachable backing region.
+- Reject returning slices or pointers backed by the current function’s stack. Reject stores into variables or out-parameters that can outlive the referenced storage. Report deterministic `SCxxxx` diagnostics with accurate source spans for the offending return or store.
+
+#### M12b — Struct-Field Provenance & Arena Lifetime Safety
+
+- Preserve provenance through struct initialization, field writes, copies, and nested aggregates. Apply escape checks to each reference-bearing field so a struct holding slices cannot outlive its backing buffer or arena scope.
+- Reject provable uses of references invalidated by an arena reset or free, including references held in nested fields or aliases. Accept valid arena reuse, including fresh allocations after a reset.
+
+#### M12c — Interprocedural Lifetime Rules & Compile-Fail / Fil-C Verification Suite
+
+- Track which slice or arena arguments can back a function’s returned slice and carry their caller-side provenance through the call. Apply the same lifetime rules to writes through out-parameters. Preserve valid Safe C23 programs, including `tools/sc_inspect/` and the M0–M11 tests.
+- Add compile-fail regressions covering escape paths, aggregate fields, arena invalidation, and calls. Assert the exact `SCxxxx` code and line and column span for each expected diagnostic.
+- Verify positive cases against their expected runtime results on Backend A (`-O3 -Wall -Wextra -Werror`), native x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`.
+
+#### M12d — M12 Gate
+
+- Pass full `make test` for M0–M12c, including 135/135 `sc_inspect` parity runs in each of the baseline and `-g` matrices, DWARF and GDB checks, and Mach-O SHA-256 signature verification.
+- Verify byte-identical `.text` and `.eh_frame` against v11.0.0 (`d4d54af`) for the existing native benchmarks with matching targets and build options. Pass `SC_BENCH_AVX2=1 make bench` with median paired ratios against Plain C `-O3` of **≤ 1.00×** for Backend A, **≤ 1.50×** for native SSE2, and **≤ 1.00×** for native AVX2.
+- Pass the 10,020-input Fil-C randomized suite with seed `0` on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
 
 ---
 
