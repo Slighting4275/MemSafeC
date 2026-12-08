@@ -2,6 +2,56 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [15.0.0] - 2026-12-08 — M15 Profile-Driven Scalar Loops and Narrow-Width SIMD
+
+M15 improves native PCM16 processing in [`sc_wav`](tools/sc_wav/) with ordinary Safe C23 code. It adds no `sc_*` built-ins or intrinsics.
+
+- **M15a** extends native loop proofs to affine and strided slice accesses, hoists stable slice bases and lengths, and lowers eligible integer and binary32 selections to branchless instructions. These optimizations preserve zero-trip behavior, the order of side effects and unproven-bounds traps, NaN selection, and signed zero.
+- **M15b** vectorizes little-endian PCM16 decode, signed widening to binary32, clamp and truncation to PCM16, and widened peak magnitude on SSE2, opt-in AVX2, and NEON. The peak for `INT16_MIN` is 32,768. AVX2 clears upper lanes at vector exits and before calls and returns.
+- **M15c** uses unaligned vector loads and stores for proven little-endian Mono serialization. Full-range guards keep overlap and wrap on the scalar path. Differential tests cover lengths 0–33, unaligned output, byte order, and overlapping destinations at every displacement from −31 through +31 bytes. Linux and macOS NEON bodies match byte-for-byte.
+
+### M15d verification
+
+`make -j4 test` passed through M15c. The baseline and `-g` `sc_inspect` matrices each passed 135/135, and `sc_wav` passed 174/174 across Backend A, native SSE2 and AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`. Mach-O SHA-256 signatures passed verification on x86-64 and AArch64.
+
+The release keeps the v14.0.0 built-in interface. All 18 native integer benchmark image pairs match v14.0.0 in `.text` and `.eh_frame`. All 32 FP kernel bodies match on each ISA. The six FP images retain M15a's driver and unwind changes. Their driver `.text` grew by 16 bytes on SSE2 and AVX2 and 216 bytes on AArch64.
+
+Native Linux `-g` uses DWARF 4, with byte-identical `.text` and `.eh_frame` for `sc_wav` and the narrow-kernel fixtures. GDB verification ran under QEMU because host `ptrace` policy blocked native launch.
+
+Seed 0 completed 10,020 randomized inputs and 20 corpus seeds per target under Fil-C across Linux x86-64, Linux AArch64, and Windows x86-64 with zero compiler or harness traps, crashes, or Fil-C panics. Replay resolved all 321 external-dependency cases.
+
+#### M15d integer benchmarks
+
+Two blocks of seven `SC_BENCH_AVX2=1 make bench` runs pinned to logical CPU 1 verified checksum exit 76. Ratios are medians of paired times against Plain C `-O3`.
+
+| Configuration | First block | Repeat block | Pooled median | Limit |
+|---|---:|---:|---:|---:|
+| Backend A `-O3` | 1.0085× | 0.9870× | 0.9915× | 1.00× |
+| `--verify-filc` | 7.5529× | 7.5052× | 7.5087× | |
+| Native SSE2 | 1.4425× | 1.3682× | 1.3699× | 1.50× |
+| Native AVX2 | 0.6528× | 0.6433× | 0.6495× | 1.00× |
+
+Backend A exceeded the limit in the first block. A separate 101-pair run with alternating order measured 0.9961×. Its emitted C and compiled `.text` are byte-identical to v14.0.0.
+
+#### M15d `sc_wav` benchmarks
+
+Each comparison used 66 alternating pairs pinned to logical CPU 1, with 11 pairs per target and workload. Each pair verified WAV SHA-256 and stderr metrics. The workloads streamed about 16 MiB of PCM16, using half gain for mono and double gain for stereo. The columns report median paired elapsed-time ratios.
+
+| Target | Workload | v14.0.0 / Plain C `-O3` | v15.0.0 / Plain C `-O3` | v15.0.0 / v14.0.0 |
+|---|---|---:|---:|---:|
+| Native SSE2 | Mono | 6.1583× | 0.8783× | 0.1490× |
+| Native SSE2 | Stereo | 5.0343× | 0.9614× | 0.1937× |
+| Native AVX2 | Mono | 6.1744× | 0.8389× | 0.1342× |
+| Native AVX2 | Stereo | 5.0733× | 0.9376× | 0.1888× |
+| QEMU AArch64 NEON, TCG-emulated | Mono | 2.5819× | 1.5447× | 0.5908× |
+| QEMU AArch64 NEON, TCG-emulated | Stereo | 1.9179× | 1.4494× | 0.7398× |
+
+All four native x86-64 measurements beat Plain C `-O3`. QEMU AArch64 NEON benchmark numbers are TCG-emulated and directional. The direct v14.0.0 comparison ran in its own block. [Benchmark protocol](tools/sc_wav/README.md)
+
+### Canonical release archive
+
+The canonical `make dist` tarball and its matching `.sha256` file are published byte-for-byte on GitHub and GitLab. They are the authoritative archive and checksum for v15.0.0 and supersede the hosts' auto-generated source tarballs.
+
 ## [14.0.0] - 2026-12-08 — M14 Flagship Multi-TU Dogfooding and End-to-End Hardening Complete
 
 M14a–M14d are complete in v14.0.0. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M14.

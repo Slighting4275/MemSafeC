@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M14d complete. M15 is active. Current release v14.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M15d complete. Current release v15.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -690,6 +690,7 @@ Keep the freeze on new `sc_*` built-ins and intrinsics active throughout M15. Us
 
 #### M15c — Differential Edge-Case Suite, DWARF `-g` & `sc_wav` End-to-End Audit
 
+- Lower proven Mono PCM16 little-endian byte-pair serialization to unaligned vector loads and stores on SSE2, AVX2, and NEON. Guard the full source and destination ranges for overlap and wrap. Keep swapped byte order on the scalar path.
 - Verify bit-exact parity against scalar execution for every length from 0 through 33, SIMD-unaligned offsets, clamp and truncation at and around `INT16_MIN` and `INT16_MAX`, widening peak magnitude, and overlap fallback. Verify exact traps for unproven bounds. Run the suite on Backend A (`-O3 -Wall -Wextra -Werror`), native SSE2, native AVX2, QEMU AArch64, Wine Win64, and `--verify-filc`.
 - Verify DWARF 4 line-table spans for the new kernels and `sc_wav` on native Linux targets with `-g`, including vector instructions, scalar tails, reductions, and retained traps. Compare `.text` and `.eh_frame` byte-for-byte with and without `-g` on SSE2, AVX2, and NEON.
 - Re-run `make bench-sc-wav` on v14.0.0 and M15 under the same conditions. Each run uses 66 alternating pairs pinned to CPU 1, with 11 pairs per target and workload and verification of the WAV SHA-256 and stderr metrics. Report per-target and per-workload median paired ratios against Plain C `-O3` before and after M15, and the corresponding speedup against v14.0.0. [Benchmark protocol](../tools/sc_wav/README.md)
@@ -699,6 +700,8 @@ Keep the freeze on new `sc_*` built-ins and intrinsics active throughout M15. Us
 - Pass `make -j4 test` through M15c, including 135/135 `sc_inspect` executions in each of the baseline and `-g` matrices, 174/174 `sc_wav` parity executions, DWARF and GDB checks, and Mach-O SHA-256 signature verification.
 - Compare `.text` and `.eh_frame` against v14.0.0 (`b063511`) on the existing integer and FP benchmarks across SSE2, AVX2, and NEON, with and without `-g`. Document any intentional code or unwind changes from M15a or M15b. Require `SC_BENCH_AVX2=1 make bench` median paired elapsed-time ratios against Plain C `-O3` of at most 1.00× for Backend A, 1.50× for SSE2, and 1.00× for AVX2. Confirm measurable `make bench-sc-wav` speedups against v14.0.0.
 - Pass the seed-0 Fil-C suite on `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc` with zero compiler or harness traps, crashes, or Fil-C panics. Match M14d's 10,020 randomized inputs plus 20 fixed corpus seeds per target.
+
+The release timings label QEMU AArch64 measurements as TCG-emulated and directional. GDB verification used QEMU because the host's ptrace policy blocked native launch. [M15 release verification](../CHANGELOG.md#m15d-verification)
 
 ---
 

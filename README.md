@@ -8,7 +8,7 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-The current release, **v14.0.0**, completes M14 flagship multi-TU dogfooding and end-to-end hardening. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M14a–M14d. [M14 guide on GitHub](https://github.com/Slighting4275/MemSafeC/wiki/M14-Flagship-Multi-TU-Dogfooding) · [M14 guide on GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/M14-Flagship-Multi-TU-Dogfooding)
+**v15.0.0** brings profile-driven scalar loop hardening and narrow-width SIMD for PCM16 processing. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M15. [M15 release verification](CHANGELOG.md#m15d-verification) · [GitHub wiki guide](https://github.com/Slighting4275/MemSafeC/wiki/M15-Scalar-Loops-and-Narrow-Width-SIMD) · [GitLab wiki guide](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/M15-Scalar-Loops-and-Narrow-Width-SIMD)
 
 ---
 
@@ -103,9 +103,11 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v14.0.0
+make dist DIST_REV=v15.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
+
+The canonical v15.0.0 `make dist` archive and its `.sha256` checksum are byte-identical on both hosts and supersede the automatically generated source snapshots. [GitHub v15.0.0 release](https://github.com/Slighting4275/MemSafeC/releases/tag/v15.0.0) · [GitLab v15.0.0 release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v15.0.0)
 
 ### v14.0.0 integer benchmarks
 
