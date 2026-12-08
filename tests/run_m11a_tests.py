@@ -65,7 +65,7 @@ def verify_locations(output, text, arm):
     return functions, nested[0][0], traps[0]
 
 
-def verify_frames(binary, headers, image, text_pc, functions, trap, arm):
+def read_frame_records(binary, headers, image, arm):
     frame_pc, frame, flags = section(image, headers, ".eh_frame")
     assert flags == "A" and frame_pc % 8 == 0 and frame.endswith(bytes(4))
     segments = [line.split() for line in headers.splitlines() if line.strip().startswith("LOAD ")]
@@ -85,7 +85,21 @@ def verify_frames(binary, headers, image, text_pc, functions, trap, arm):
     records = {}
     for i in range(1, len(entries), 3):
         start, end, rows = entries[i:i + 3]
-        records[int(start, 16), int(end, 16)] = rows
+        pc_range = (int(start, 16), int(end, 16))
+        assert pc_range not in records, (binary, pc_range)
+        records[pc_range] = rows
+    assert records and len(re.findall(r"\bFDE\b", frames)) == len(records), frames
+    return records
+
+
+def verify_llvm_frames(binary, llvm, count):
+    if llvm:
+        dump = inspect([llvm, "--eh-frame", binary])
+        assert ".eh_frame contents:" in dump and len(re.findall(r"\bFDE\b", dump)) == count, dump
+
+
+def verify_frames(binary, headers, image, text_pc, functions, trap, arm):
+    records = read_frame_records(binary, headers, image, arm)
     expected = {(text_pc + start, text_pc + end) for start, end, _ in functions.values()}
     assert len(records) == len(expected) + 1 and expected <= records.keys(), records
     entry = next(addresses for addresses in records if addresses not in expected)
@@ -114,8 +128,7 @@ def verify_frames(binary, headers, image, text_pc, functions, trap, arm):
 
     llvm = shutil.which("llvm-dwarfdump")
     if llvm:
-        dump = inspect([llvm, "--eh-frame", binary])
-        assert ".eh_frame contents:" in dump and len(re.findall(r"\bFDE\b", dump)) == len(records), dump
+        verify_llvm_frames(binary, llvm, len(records))
         print(f"PASS [M11a] llvm-dwarfdump: {len(records)} FDEs, zero parse errors")
 
 

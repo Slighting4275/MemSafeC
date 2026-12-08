@@ -277,6 +277,10 @@ test: $(BIN_RELEASE) $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_t
 	python3 -B tests/run_m11a_tests.py "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m11a_locations"
 	@echo "==> Running M11b DWARF, debugger and code byte-identity regressions"
 	python3 -B tests/run_m11b_tests.py "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m11a_locations"
+	@echo "==> Running M11c sc_inspect parity with debug info"
+	python3 -B tests/sc_inspect_parity.py --debug
+	@echo "==> Running M11c multi-file DWARF, unwind and GDB verification"
+	python3 -B tests/run_m11c_tests.py "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

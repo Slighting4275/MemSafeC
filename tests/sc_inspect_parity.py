@@ -1,5 +1,6 @@
 """Build the standalone inspector and compare five configurations with golden results."""
 
+import argparse
 import os
 from pathlib import Path
 import struct
@@ -8,6 +9,7 @@ import subprocess
 
 COMPILER = "./build/safec23"
 WORK = Path("build/sc-inspect-parity")
+DEBUG_WORK = Path("build/sc-inspect-parity-debug")
 TOOL = Path("tools/sc_inspect")
 SOURCES = [TOOL / name for name in ("report.sc", "elf64.sc", "pe32plus.sc", "macho64.sc", "main.sc")]
 NATIVE_TARGETS = {
@@ -21,8 +23,12 @@ def build(*command, env=None):
     subprocess.run(command, check=True, env=env)
 
 
-def build_native(source, target, output):
-    build(COMPILER, "build", "--backend=native", f"--target={target}", "-o", output, *source)
+def build_native(source, target, output, *flags):
+    build(COMPILER, "build", "--backend=native", f"--target={target}", *flags, "-o", output, *source)
+
+
+def inspector_path(work, target):
+    return work / f"inspect-{target}.exe"
 
 
 def fnv1a(data):
@@ -77,12 +83,12 @@ def late_pe_header(data):
     return result
 
 
-def make_cases():
-    tiny = WORK / "fixture.sc"
+def make_cases(work):
+    tiny = work / "fixture.sc"
     tiny.write_text("int main(void) { return 0; }\n")
     fixtures = {}
     for key, target in {**NATIVE_TARGETS, "mac-x64": "x86_64-macos", "mac-a64": "aarch64-macos"}.items():
-        path = WORK / f"fixture-{key}.bin"
+        path = work / f"fixture-{key}.bin"
         build_native([tiny], target, path)
         fixtures[key] = path
 
@@ -97,11 +103,11 @@ def make_cases():
     elf = fixtures["linux-x64"].read_bytes()
     pe = fixtures["win64"].read_bytes()
     macho = fixtures["mac-a64"].read_bytes()
-    late = WORK / "late-pe.bin"
+    late = work / "late-pe.bin"
     data = late_pe_header(pe)
     late.write_bytes(data)
     cases.append(("pe-header-crosses-chunk", [late], (0, binary_report(data), b"")))
-    spaced = WORK / "fixture with spaces.bin"
+    spaced = work / "fixture with spaces.bin"
     spaced.write_bytes(elf)
     cases.append(("path-with-spaces", [spaced], (0, binary_report(elf), b"")))
     pe_offset = struct.unpack_from("<I", pe, 60)[0]
@@ -116,7 +122,7 @@ def make_cases():
         "unknown-format": b"This is a text file.\n",
     }
     for name, data in malformed.items():
-        path = WORK / f"{name}.bin"
+        path = work / f"{name}.bin"
         path.write_bytes(data)
         cases.append((name, [path], (4, b"", b"invalid or unsupported binary header\n")))
 
@@ -126,7 +132,7 @@ def make_cases():
     cases.extend([
         ("checksum-mismatch", [elf_path, "0000000000000000"],
          (5, binary_report(elf), b"FNV-1a checksum mismatch\n")),
-        ("missing-file", [WORK / "never-created.bin"], (3, b"", b"cannot open input file\n")),
+        ("missing-file", [work / "never-created.bin"], (3, b"", b"cannot open input file\n")),
         ("no-arguments", [], usage),
         ("empty-path", [""], usage),
         ("too-many-arguments", [elf_path, "0000000000000000", "extra"], usage),
@@ -137,17 +143,22 @@ def make_cases():
 
 
 def main():
-    WORK.mkdir(parents=True, exist_ok=True)
-    c_source = WORK / "inspect.c"
-    gcc = WORK / "inspect-gcc"
-    filc = WORK / "inspect-filc"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--debug", action="store_true", help="use -g for Backend A and native Linux ELF64")
+    debug = parser.parse_args().debug
+    work = DEBUG_WORK if debug else WORK
+    work.mkdir(parents=True, exist_ok=True)
+    c_source = work / "inspect.c"
+    gcc = work / "inspect-gcc"
+    filc = work / "inspect-filc"
+    debug_flags = ("-g",) if debug else ()
     build(COMPILER, "emit-c", "-o", c_source, *SOURCES)
-    build("gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror",
+    build("gcc", "-std=c23", "-O3", *debug_flags, "-fwrapv", "-Wall", "-Wextra", "-Werror",
           "-Iinclude", "-Istdlib", "-o", gcc, c_source)
     build(COMPILER, "verify-filc", "-o", filc, *SOURCES, env={**os.environ, "SC_BACKEND_WERROR": "1"})
-    paths = {key: WORK / f"inspect-{key}.exe" for key in NATIVE_TARGETS}
+    paths = {key: inspector_path(work, key) for key in NATIVE_TARGETS}
     for key, target in NATIVE_TARGETS.items():
-        build_native(SOURCES, target, paths[key])
+        build_native(SOURCES, target, paths[key], *(debug_flags if key.startswith("linux-") else ()))
 
     runners = {
         "gcc": [gcc],
@@ -157,8 +168,8 @@ def main():
                          "--deterministic-exit-code", "/usr/bin/wine", paths["win64"]],
         "filc": [filc],
     }
-    cases = make_cases()
-    log = WORK / "results.tsv"
+    cases = make_cases(work)
+    log = work / "results.tsv"
     with log.open("w") as table:
         print("case\tconfiguration\texit\tstdout\tstderr", file=table)
         for name, args, expected in cases:
@@ -169,7 +180,8 @@ def main():
                 if actual != expected:
                     raise SystemExit(f"FAIL {name} / {configuration}\nexpected {expected!r}\nactual   {actual!r}")
             print(f"PASS {name} on all five configurations", flush=True)
-    print(f"PASS {len(cases)} cases, {len(cases) * len(runners)} runs")
+    mode = " (Backend A and native ELF64 with -g)" if debug else ""
+    print(f"PASS {len(cases)} cases, {len(cases) * len(runners)} runs{mode}")
 
 
 if __name__ == "__main__":

@@ -55,6 +55,12 @@ def verify_lines(binary, target, location_probe, text_pc, llvm):
     return count
 
 
+def verify_llvm_dwarf(binary, llvm):
+    if llvm:
+        verification = inspect([llvm, "--verify", binary])
+        assert "No errors." in verification and "warning:" not in verification, verification
+
+
 def gdb_commands(gdb, binary, connection, actions):
     args = [gdb, "-q", "-nx", "--batch", "-iex", "set debuginfod enabled off",
             "-ex", "set disable-randomization off"]
@@ -135,15 +141,14 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     verify_cli(compiler)
     llvm = shutil.which("llvm-dwarfdump")
-    inputs = {"variables": [VARIABLES], "unwind": [UNWIND],
-              "inspect": sorted(Path("tools/sc_inspect").glob("*.sc"))}
+    inputs = {"variables": VARIABLES, "unwind": UNWIND}
     for config, (target, cpu) in CONFIGS.items():
         binaries = {}
-        for name, sources in inputs.items():
+        for name, source in inputs.items():
             native = [compiler, "build", "--backend=native", f"--target={target}", cpu]
             regular, debug = WORK / f"{config}-{name}", WORK / f"{config}-{name}-g"
-            capture([*native, "-o", regular, *sources])
-            capture([*native, "-g", "-o", debug, *sources])
+            capture([*native, "-o", regular, source])
+            capture([*native, "-g", "-o", debug, source])
             binaries[name] = str(debug)
             headers, dump = verify_sections(debug)
             regular_headers = inspect(["readelf", "-SWl", regular])
@@ -151,9 +156,7 @@ def main():
             for section_name in (".text", ".eh_frame"):
                 assert section(regular.read_bytes(), regular_headers, section_name) == section(
                     debug.read_bytes(), headers, section_name), (config, name, section_name)
-            if llvm:
-                verification = inspect([llvm, "--verify", debug])
-                assert "No errors." in verification and "warning:" not in verification, verification
+            verify_llvm_dwarf(debug, llvm)
             if name == "variables":
                 for op in ("DW_OP_fbreg", "DW_OP_reg", "DW_OP_piece", "DW_TAG_lexical_block"):
                     assert op in dump, (op, debug)
@@ -164,7 +167,7 @@ def main():
                     text_pc = section(debug.read_bytes(), headers, ".text")[0]
                     count = verify_lines(debug, target, location_probe, text_pc, llvm)
                     print(f"PASS [M11b] {config}: {count} exact native line/column rows, including SIMD and traps")
-        print(f"PASS [M11b] {config}: three .text/.eh_frame byte-identical pairs and clean DWARF reads")
+        print(f"PASS [M11b] {config}: {len(inputs)} .text/.eh_frame byte-identical pairs and clean DWARF reads")
         if config != "avx2":
             verify_debugger(binaries["variables"], binaries["unwind"], config)
 
