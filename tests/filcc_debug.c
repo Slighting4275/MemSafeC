@@ -1,0 +1,916 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "filcc_workflows.h"
+
+#include <ctype.h>
+#include <elf.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <regex.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef struct Section {
+    Elf64_Shdr header;
+    Blob data;
+} Section;
+
+typedef struct Frame {
+    uint64_t start, end;
+    const char *row;
+} Frame;
+
+typedef struct Frames {
+    Blob dump;
+    Frame entries[512];
+    size_t count;
+} Frames;
+
+static const char variables[] = "tests/m11b/variables.sc";
+static const char unwind[] = "tests/m11a/unwind.sc";
+static const char caller[] = "tests/m11c/caller.sc";
+static const char checks[] = "tests/m11c/checks.sc";
+static const TestBackend isas[] = { BACKEND_SSE2, BACKEND_AVX2, BACKEND_NEON };
+static const char *const isa_names[] = { "sse2", "avx2", "neon" };
+
+static bool has(Blob text, const char *str) { return strstr(text.data, str) != nullptr; }
+static bool matches(const char *text, const char *pattern) {
+    regex_t regex;
+    REQUIRE(regcomp(&regex, pattern, REG_EXTENDED | REG_NEWLINE | REG_NOSUB) == 0);
+    int result = regexec(&regex, text, 0, nullptr, 0);
+    regfree(&regex);
+    return result == 0;
+}
+
+static const void *image_at(Blob image, uint64_t off, uint64_t size) {
+    REQUIRE(off <= image.size && size <= image.size - off);
+    return image.data + off;
+}
+
+static Elf64_Ehdr elf_header(Blob image) {
+    Elf64_Ehdr head;
+    memcpy(&head, image_at(image, 0, sizeof head), sizeof head);
+    REQUIRE(memcmp(head.e_ident, ELFMAG, SELFMAG) == 0 && head.e_ident[EI_CLASS] == ELFCLASS64 &&
+            head.e_ident[EI_DATA] == ELFDATA2LSB && head.e_shentsize == sizeof(Elf64_Shdr));
+    return head;
+}
+
+static Elf64_Shdr section_header(Blob image, Elf64_Ehdr head, unsigned index) {
+    Elf64_Shdr sh;
+    REQUIRE(index < head.e_shnum);
+    memcpy(&sh, image_at(image, head.e_shoff + (uint64_t)index * head.e_shentsize, sizeof sh), sizeof sh);
+    return sh;
+}
+
+static Section section(Blob image, const char *name) {
+    Elf64_Ehdr head = elf_header(image);
+    Elf64_Shdr names = section_header(image, head, head.e_shstrndx);
+    const char *strings = image_at(image, names.sh_offset, names.sh_size);
+    for (unsigned i = 0; i < head.e_shnum; ++i) {
+        Elf64_Shdr sh = section_header(image, head, i);
+        REQUIRE(sh.sh_name < names.sh_size);
+        REQUIRE(memchr(strings + sh.sh_name, '\0', names.sh_size - sh.sh_name) != nullptr);
+        if (strcmp(strings + sh.sh_name, name) == 0) {
+            REQUIRE(sh.sh_type == SHT_PROGBITS && sh.sh_size != 0);
+            return (Section){ sh, { (char *)image_at(image, sh.sh_offset, sh.sh_size), sh.sh_size } };
+        }
+    }
+    return (Section){};
+}
+
+static void sections_equal(Blob a, Blob b, const char *name) {
+    Section x = section(a, name), y = section(b, name);
+    REQUIRE(x.data.size != 0 && x.header.sh_addr == y.header.sh_addr &&
+            x.header.sh_flags == y.header.sh_flags && blob_equal(x.data, y.data));
+}
+
+static Blob verify_dwarf(const char *binary, Blob image) {
+    static const char *const names[] = { ".debug_info", ".debug_abbrev", ".debug_line", ".debug_str",
+        ".debug_ranges", ".debug_loc" };
+    for (size_t i = 0; i < 6; ++i) {
+        Section dwarf = section(image, names[i]);
+        REQUIRE(dwarf.data.size != 0 && dwarf.header.sh_addr == 0 && dwarf.header.sh_flags == 0 &&
+                dwarf.header.sh_link == 0 && dwarf.header.sh_info == 0 && dwarf.header.sh_addralign == 1);
+    }
+    Blob dump = command_output((const char *const[]){ "readelf", "--debug-dump=info,abbrev,line,str,loc,ranges",
+        binary, nullptr });
+    static const char *const required[] = { "DW_TAG_compile_unit", "DW_AT_stmt_list", "DW_AT_low_pc",
+        "DW_AT_high_pc", "DW_TAG_subprogram", "DW_OP_call_frame_cfa", "DW_TAG_formal_parameter",
+        "DW_TAG_variable", "DW_TAG_base_type", "DW_TAG_structure_type" };
+    for (size_t i = 0; i < sizeof required / sizeof required[0]; ++i) REQUIRE(has(dump, required[i]));
+    REQUIRE(matches(dump.data, "^ *Version: +4$"));
+    if (tool_available("llvm-dwarfdump")) {
+        Blob verify = command_output((const char *const[]){ "llvm-dwarfdump", "--verify", binary, nullptr });
+        REQUIRE(has(verify, "No errors.") && !has(verify, "warning:"));
+        free(verify.data);
+    }
+    return dump;
+}
+
+static void same_debug_code(const char *plain, const char *debug) {
+    Blob a = read_file(plain), b = read_file(debug);
+    REQUIRE(section(a, ".debug_info").data.size == 0);
+    sections_equal(a, b, ".text");
+    sections_equal(a, b, ".eh_frame");
+    free(a.data);
+    free(b.data);
+}
+
+static size_t count_word(const char *text, const char *value) {
+    size_t n = 0, len = strlen(value);
+    for (const char *p = strstr(text, value); p != nullptr; p = strstr(p + len, value)) ++n;
+    return n;
+}
+
+static Frames read_frames(const char *binary, Blob image, bool arm) {
+    Section frame = section(image, ".eh_frame");
+    REQUIRE(frame.data.size >= 4 && frame.header.sh_flags == SHF_ALLOC && frame.header.sh_addr % 8 == 0);
+    unsigned char terminator[4] = {};
+    REQUIRE(memcmp(frame.data.data + frame.data.size - 4, terminator, 4) == 0);
+    Elf64_Ehdr head = elf_header(image);
+    REQUIRE(head.e_phentsize == sizeof(Elf64_Phdr));
+    unsigned loads = 0;
+    Elf64_Phdr final = {};
+    uint64_t page = arm ? 0x10000 : 0x1000;
+    for (unsigned i = 0; i < head.e_phnum; ++i) {
+        Elf64_Phdr ph;
+        memcpy(&ph, image_at(image, head.e_phoff + (uint64_t)i * head.e_phentsize, sizeof ph), sizeof ph);
+        if (ph.p_type != PT_LOAD) continue;
+        if (loads != 0) REQUIRE(final.p_memsz != 0 &&
+            (final.p_vaddr + final.p_memsz - 1) / page < frame.header.sh_addr / page);
+        ++loads;
+        final = ph;
+    }
+    REQUIRE(loads > 1 && final.p_vaddr == frame.header.sh_addr && final.p_memsz == frame.data.size &&
+            final.p_flags == PF_R && final.p_vaddr % page == final.p_offset % page);
+    Blob raw = command_output((const char *const[]){ "readelf", "--debug-dump=frames", binary, nullptr });
+    REQUIRE(matches(raw.data, "^00000000 [0-9a-f]+ 00000000 CIE$") &&
+            has(raw, arm ? "Return address column: 30" : "Return address column: 16") &&
+            has(raw, "ZERO terminator"));
+    Frames frames = { .dump = command_output((const char *const[]){ "readelf", "--debug-dump=frames-interp", binary, nullptr }) };
+    for (const char *p = frames.dump.data; *p != '\0'; ) {
+        uint64_t lo, hi;
+        const char *next = strchr(p, '\n');
+        if (isxdigit((unsigned char)*p) &&
+            sscanf(p, "%*x %*x %*x FDE cie=00000000 pc=%" SCNx64 "..%" SCNx64, &lo, &hi) == 2) {
+            REQUIRE(next != nullptr && lo < hi && frames.count < sizeof frames.entries / sizeof frames.entries[0]);
+            if (frames.count != 0) REQUIRE(frames.entries[frames.count - 1].end <= lo);
+            frames.entries[frames.count++] = (Frame){ lo, hi, next + 1 };
+        }
+        if (next == nullptr) break;
+        p = next + 1;
+    }
+    REQUIRE(frames.count != 0 && frames.count == count_word(raw.data, " FDE "));
+    free(raw.data);
+    if (tool_available("llvm-dwarfdump")) {
+        Blob dump = command_output((const char *const[]){ "llvm-dwarfdump", "--eh-frame", binary, nullptr });
+        REQUIRE(has(dump, ".eh_frame contents:") && count_word(dump.data, " FDE ") == frames.count);
+        free(dump.data);
+    }
+    return frames;
+}
+
+static bool frame_matches(const Frames *frames, uint64_t start, uint64_t end) {
+    size_t found = 0;
+    for (size_t i = 0; i < frames->count; ++i)
+        found += frames->entries[i].start == start && frames->entries[i].end == end;
+    return found == 1;
+}
+
+static void verify_subprogram_ranges(Blob dwarf, const Frames *frames, Section text) {
+    size_t count = 0;
+    bool procedure = false, low = false;
+    uint64_t start = 0;
+    char *state;
+    for (char *row = strtok_r(dwarf.data, "\n", &state); row != nullptr; row = strtok_r(nullptr, "\n", &state)) {
+        const char *p = row + strspn(row, " \t");
+        const char *die = *p == '<' ? strchr(p, '>') : nullptr;
+        if (die != nullptr && die[1] == '<') {
+            REQUIRE(!low);
+            procedure = strstr(p, "(DW_TAG_subprogram)") != nullptr;
+        }
+        if (!procedure) continue;
+        const char *colon = strchr(p, ':');
+        uint64_t number;
+        if (colon == nullptr || sscanf(colon + 1, " 0x%" SCNx64, &number) != 1) continue;
+        if (strstr(p, "DW_AT_low_pc") != nullptr) { start = number; low = true; }
+        if (strstr(p, "DW_AT_high_pc") != nullptr) {
+            REQUIRE(low && frame_matches(frames, start, start + number));
+            low = false;
+            ++count;
+        }
+    }
+    REQUIRE(!low && count + 1 == frames->count && frames->entries[0].start == text.header.sh_addr &&
+            frames->entries[frames->count - 1].end == text.header.sh_addr + text.data.size);
+}
+
+static void source_location(Path out, const char *source, const char *marker) {
+    FILE *file = fopen(source, "r");
+    REQUIRE(file != nullptr);
+    char *row = nullptr;
+    size_t cap = 0;
+    unsigned lineno = 0, match = 0;
+    while (getline(&row, &cap, file) >= 0) {
+        ++lineno;
+        if (strstr(row, marker) != nullptr) {
+            REQUIRE(match == 0);
+            match = lineno;
+        }
+    }
+    free(row);
+    REQUIRE(fclose(file) == 0 && match != 0);
+    path_format(out, "%s:%u", source, match);
+}
+
+typedef struct Debugger {
+    const char *gdb, *emulator;
+    bool remote, avx;
+} Debugger;
+
+static Debugger debugger(bool arm, bool avx) {
+    return (Debugger){ arm && tool_available("gdb-multiarch") ? "gdb-multiarch" : "gdb",
+                       arm ? "qemu-aarch64" : "qemu-x86_64", arm || (avx && !native_avx2()), avx };
+}
+
+static Result debug_result(Debugger *d, const char *binary, const char *const inferior[],
+                           const char *native_run, const char *const setup[], const char *const after[]) {
+    Path work = "/tmp/safec23-gdb.XXXXXX", socket_path, connection;
+    pid_t guest = 0;
+    if (d->remote) {
+        REQUIRE(tool_available(d->emulator) && mkdtemp(work) != nullptr);
+        path_format(socket_path, "%s/socket", work);
+        path_format(connection, "target remote %s", socket_path);
+        Args guest_args = {};
+        add_arg(&guest_args, d->emulator);
+        if (d->avx) append_args(&guest_args, (const char *const[]){ "-cpu", "max", nullptr });
+        append_args(&guest_args, (const char *const[]){ "-g", socket_path, binary, nullptr });
+        append_args(&guest_args, inferior);
+        guest = fork();
+        REQUIRE(guest >= 0);
+        if (guest == 0) {
+            int null = open("/dev/null", O_RDWR);
+            if (null < 0 || dup2(null, 1) < 0 || dup2(null, 2) < 0) _exit(126);
+            close(null);
+            execvp(guest_args.items[0], (char *const *)guest_args.items);
+            _exit(127);
+        }
+        struct stat info;
+        bool ready = false;
+        for (unsigned tries = 0; tries < 100; ++tries) {
+            if (stat(socket_path, &info) == 0 && S_ISSOCK(info.st_mode)) { ready = true; break; }
+            nanosleep(&(struct timespec){ .tv_nsec = 50000000 }, nullptr);
+        }
+        if (!ready) kill(guest, SIGKILL);
+        REQUIRE(ready);
+    }
+    Args args = {};
+    append_args(&args, (const char *const[]){ "timeout", "-k", "5", "30", d->gdb, "-q", "-nx", "--batch",
+        "-iex", "set debuginfod enabled off", "-ex", "set disable-randomization off", nullptr });
+    if (guest != 0) append_args(&args, (const char *const[]){ "-ex", connection, nullptr });
+    append_args(&args, setup);
+    append_args(&args, (const char *const[]){ "-ex", guest != 0 ? "continue" : native_run, nullptr });
+    append_args(&args, after);
+    add_arg(&args, binary);
+    Result r = run_command(args.items);
+    if (guest != 0) {
+        kill(guest, SIGKILL);
+        while (waitpid(guest, nullptr, 0) < 0 && errno == EINTR) {}
+        if (unlink(socket_path) < 0) REQUIRE(errno == ENOENT);
+        REQUIRE(rmdir(work) == 0);
+    } else if (has(r.err, "ptrace: Operation not permitted") || has(r.out, "ptrace: Operation not permitted")) {
+        free_result(r);
+        d->remote = true;
+        return debug_result(d, binary, inferior, native_run, setup, after);
+    }
+    return r;
+}
+
+static void add_break(Args *args, Path command, const char *location) {
+    path_format(command, "tbreak %s", location);
+    append_args(args, (const char *const[]){ "-ex", command, nullptr });
+}
+
+static void check_gdb_status(const char *name, Result r) {
+    if (r.status != 0 || r.err.size != 0) {
+        fprintf(stderr, "FAIL %s GDB exited %d\n%s%s", name, r.status, r.out.data, r.err.data);
+        exit(1);
+    }
+}
+
+static size_t m11b_lines(const char *binary, const char *probe, const char *target, uint64_t text_pc) {
+    Blob table = command_output((const char *const[]){ "llvm-dwarfdump", "--debug-line", binary, nullptr });
+    Blob located = command_output((const char *const[]){ probe, target, nullptr });
+    char names[32][64] = {};
+    unsigned last_file = 0;
+    char *state;
+    /* Keep LLVM's original rows for address lookup, including repeated PCs. */
+    char *file_table = strdup(table.data);
+    REQUIRE(file_table != nullptr);
+    for (char *p = strtok_r(file_table, "\n", &state); p != nullptr; p = strtok_r(nullptr, "\n", &state)) {
+        unsigned file;
+        char raw[256];
+        if (sscanf(p, "file_names[ %u]", &file) == 1) {
+            REQUIRE(file < 32);
+            last_file = file;
+        } else if (sscanf(p, " name: \"%255[^\"]", raw) == 1) {
+            const char *name = strrchr(raw, '/');
+            name = name == nullptr ? raw : name + 1;
+            REQUIRE(strlen(name) < sizeof names[0]);
+            strcpy(names[last_file], name);
+        }
+    }
+    free(file_table);
+    size_t count = 0;
+    for (char *p = strtok_r(located.data, "\n", &state); p != nullptr; p = strtok_r(nullptr, "\n", &state)) {
+        uint64_t start;
+        unsigned line, column;
+        char filename[64];
+        if (sscanf(p, "location %" SCNx64 " %*x %63[^:]:%u:%u", &start, filename, &line, &column) != 4) continue;
+        Path key;
+        path_format(key, "\n0x%016" PRIx64, text_pc + start);
+        const char *row = strstr(table.data, key);
+        while (row != nullptr) {
+            const char *end = strchr(row + 1, '\n');
+            const char *seq = strstr(row + 1, "end_sequence");
+            if (seq == nullptr || (end != nullptr && seq > end)) break;
+            row = strstr(row + 1, key);
+        }
+        unsigned actual_line = 0, actual_column = 0, actual_file = 0;
+        REQUIRE(row != nullptr && sscanf(row + strlen(key), "%u %u %u", &actual_line, &actual_column, &actual_file) == 3);
+        REQUIRE(actual_file < 32 && strcmp(names[actual_file], filename) == 0 &&
+                actual_line == line && actual_column == column);
+        ++count;
+    }
+    free(table.data);
+    free(located.data);
+    REQUIRE(count > 100);
+    return count;
+}
+
+static void m11b_debugger(TestBackend isa, const char *var_image, const char *unwind_image) {
+    Debugger d = debugger(isa == BACKEND_NEON, false);
+    if (!tool_available(d.gdb) || (d.remote && !tool_available(d.emulator))) return;
+    Path file, stop, message;
+    source_location(file, variables, "DWARF_BREAK");
+    path_format(stop, "break %s", file);
+    const char *colon = strrchr(file, ':');
+    REQUIRE(colon != nullptr);
+    path_format(message, "file %s, line %s", variables, colon + 1);
+    const char *const setup[] = { "-ex", stop, nullptr };
+    const char *const after[] = { "-ex", "print scalar", "-ex", "print narrow", "-ex", "print view",
+        "-ex", "print view.ptr[0]", "-ex", "print input", "-ex", "print inner", "-ex", "continue", nullptr };
+    Result result = debug_result(&d, var_image, nullptr, "run", setup, after);
+    check_gdb_status("M11b variables", result);
+    REQUIRE(has(result.out, message) && has(result.out, "exited normally"));
+    static const char *const values[] = { "^[$]1 = 41$", "^[$]2 = 41$",
+        "^[$]3 = [{]ptr = 0x[0-9a-f]+, len = 4[}]$", "^[$]4 = 20$",
+        "^[$]5 = [{]ptr = 0x[0-9a-f]+, len = 5[}]$", "^[$]6 = 42$" };
+    for (size_t i = 0; i < sizeof values / sizeof values[0]; ++i) REQUIRE(matches(result.out.data, values[i]));
+    free_result(result);
+    Result trap = debug_result(&d, unwind_image, (const char *const[]){ "trap", nullptr }, "run trap",
+                               nullptr, (const char *const[]){ "-ex", "bt", nullptr });
+    check_gdb_status("M11b unwind", trap);
+    REQUIRE(has(trap.out, "Program received signal SIG") && has(trap.out, "#0  read_at () at tests/m11a/leaf.inc:2") &&
+            has(trap.out, "#1  forward () at tests/m11a/unwind.sc:14") &&
+            has(trap.out, "#2  recurse") && has(trap.out, " in main "));
+    free_result(trap);
+    printf("PASS [M11b] GDB %s source breakpoint, values and inline trap\n", d.remote ? d.emulator : "native x86-64");
+}
+
+static void m11b(const char *probe) {
+    const char *work = "build/tests/m11b";
+    make_dir(work);
+    Path test;
+    path_format(test, "%s/backend-a", work);
+    command_ok((const char *const[]){ compiler, "build", "--backend=cc", "-g", "-o", test, variables, nullptr });
+    command_ok((const char *const[]){ test, nullptr });
+    Blob c = read_file(test);
+    REQUIRE(section(c, ".debug_info").data.size != 0);
+    free(c.data);
+    static const char *const bad[][4] = {
+        { "check" }, { "emit-c" }, { "verify-filc" },
+        { "build", "--backend=native", "--target=x86_64-windows-msvc" },
+        { "build", "--backend=native", "--target=aarch64-macos" },
+        { "build", "--backend=native", "--target=x86_64-macos" },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        path_format(test, "%s/rejected", work);
+        Args args = {};
+        add_arg(&args, compiler);
+        append_args(&args, bad[i]);
+        append_args(&args, (const char *const[]){ "-g", "-o", test, variables, nullptr });
+        require_result("unsupported -g", run_command(args.items), 2, "", "SC0013");
+        REQUIRE(access(test, F_OK) != 0);
+    }
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, images[2];
+        const char *const source[] = { variables, unwind };
+        for (size_t j = 0; j < 2; ++j) {
+            path_format(plain, "%s/%s-%zu", work, isa_names[i], j);
+            path_format(images[j], "%s-g", plain);
+            build_test(isas[i], plain, (const char *const[]){ source[j], nullptr }, nullptr);
+            build_test(isas[i], images[j], (const char *const[]){ source[j], nullptr }, (const char *const[]){ "-g", nullptr });
+            same_debug_code(plain, images[j]);
+            Blob image = read_file(images[j]);
+            Blob dwarf = verify_dwarf(images[j], image);
+            if (j == 0)
+                REQUIRE(has(dwarf, "DW_OP_fbreg") && has(dwarf, "DW_OP_reg") && has(dwarf, "DW_OP_piece") &&
+                        has(dwarf, "DW_TAG_lexical_block"));
+            else {
+                REQUIRE(has(dwarf, "DW_TAG_inlined_subroutine") && has(dwarf, "DW_AT_abstract_origin") &&
+                        has(dwarf, "DW_AT_call_file") && has(dwarf, "DW_AT_call_line"));
+                if (i != 1 && tool_available("llvm-dwarfdump")) {
+                    size_t n = m11b_lines(images[j], probe, i == 2 ? "aarch64-linux-gnu" : "x86_64-linux-gnu",
+                                           section(image, ".text").header.sh_addr);
+                    printf("PASS [M11b] %s: %zu exact line/column rows\n", isa_names[i], n);
+                }
+            }
+            free(dwarf.data);
+            free(image.data);
+        }
+        printf("PASS [M11b] %s: 2 .text/.eh_frame byte-identical pairs and clean DWARF reads\n", isa_names[i]);
+        if (i != 1) m11b_debugger(isas[i], images[0], images[1]);
+    }
+}
+
+typedef struct LocationFunction {
+    char name[32], span[64];
+    uint64_t start, end;
+} LocationFunction;
+
+typedef struct Locations {
+    LocationFunction function[32];
+    size_t count;
+    uint64_t normal, trap;
+} Locations;
+
+static Locations check_locations(const char *probe, const char *target, Section code, bool arm) {
+    Blob raw = command_output((const char *const[]){ probe, target, nullptr });
+    Locations out = {};
+    bool vector = false, scalar = false, trapped = false, nested = false;
+    uint64_t previous_end = 0;
+    char *state;
+    for (char *p = strtok_r(raw.data, "\n", &state); p != nullptr; p = strtok_r(nullptr, "\n", &state)) {
+        if (strncmp(p, "function ", 9) == 0) {
+            REQUIRE(out.count < sizeof out.function / sizeof out.function[0]);
+            LocationFunction *f = &out.function[out.count++];
+            REQUIRE(sscanf(p, "function %31s %" SCNx64 " %" SCNx64 " %63s", f->name, &f->start, &f->end, f->span) == 4);
+            continue;
+        }
+        uint64_t lo, hi;
+        char span[192];
+        if (sscanf(p, "location %" SCNx64 " %" SCNx64 " %191[^\n]", &lo, &hi, span) != 3) continue;
+        REQUIRE(lo >= previous_end && lo < hi && hi <= code.data.size);
+        previous_end = hi;
+        const uint8_t *bytes = (const uint8_t *)code.data.data + lo;
+        size_t size = (size_t)(hi - lo);
+        if (strcmp(span, "unwind.sc:8:26") == 0) {
+            if (arm && size >= 4) {
+                uint32_t op = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
+                              ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+                vector |= (op & 0xffc00000U) == 0x3dc00000U;
+                scalar |= (op & 0xffe00c00U) == 0xb8600800U;
+            } else if (!arm) {
+                size_t i = (bytes[0] & 0xf0U) == 0x40U;
+                scalar |= size > i && bytes[i] == 0x8b;
+                if (size > 1 && bytes[0] == 0xf3) {
+                    i = 1 + ((bytes[1] & 0xf0U) == 0x40U);
+                    vector |= size > i + 1 && bytes[i] == 0x0f && bytes[i + 1] == 0x6f;
+                }
+            }
+        }
+        if (strcmp(span, "leaf.inc:2:12 read_at unwind.sc:14:12 forward unwind.sc:18:28") == 0) {
+            if (!nested) out.normal = lo;
+            nested = true;
+            if (size == (arm ? 4u : 2u) && memcmp(bytes, arm ? "\0\0\x20\xd4" : "\x0f\x0b", size) == 0) {
+                REQUIRE(!trapped);
+                trapped = true;
+                out.trap = lo;
+            }
+        }
+    }
+    REQUIRE(vector && scalar && trapped && nested);
+    free(raw.data);
+    return out;
+}
+
+static const LocationFunction *function_at(const Locations *locations, const char *name) {
+    for (size_t i = 0; i < locations->count; ++i)
+        if (strcmp(locations->function[i].name, name) == 0) return &locations->function[i];
+    REQUIRE(false);
+}
+
+static void rule_checks(const Frames *frames, uint64_t pc, const Locations *locations, bool arm) {
+    REQUIRE(frames->count == locations->count + 1 && frames->entries[0].start == pc);
+    const char *trampoline = strchr(frames->entries[0].row, '\n');
+    REQUIRE(trampoline != nullptr);
+    const char *trampoline_end = strchr(trampoline + 1, '\n');
+    REQUIRE(trampoline_end != nullptr);
+    while (trampoline_end > trampoline + 1 && isblank((unsigned char)trampoline_end[-1])) --trampoline_end;
+    REQUIRE(trampoline_end > trampoline + 2 && trampoline_end[-1] == 'u' &&
+            isblank((unsigned char)trampoline_end[-2]));
+    for (size_t i = 0; i < locations->count; ++i)
+        REQUIRE(frame_matches(frames, pc + locations->function[i].start, pc + locations->function[i].end));
+    const LocationFunction *recurse = function_at(locations, "recurse");
+    const Frame *frame = nullptr;
+    for (size_t i = 0; i < frames->count; ++i)
+        if (frames->entries[i].start == pc + recurse->start) frame = &frames->entries[i];
+    REQUIRE(frame != nullptr);
+    char columns[256];
+    REQUIRE(sscanf(frame->row, "%255[^\n]", columns) == 1);
+    char *state;
+    size_t field = 0, saved = 99, fp = 99, ra = 99;
+    for (char *token = strtok_r(columns, " \t", &state); token != nullptr; token = strtok_r(nullptr, " \t", &state)) {
+        if (strcmp(token, arm ? "x19" : "rbx") == 0) saved = field;
+        if (strcmp(token, arm ? "x29" : "rbp") == 0) fp = field;
+        if (strcmp(token, "ra") == 0) ra = field;
+        ++field;
+    }
+    REQUIRE(saved < field && fp < field && ra < field && field <= 32);
+    const char *row = strchr(frame->row, '\n');
+    size_t restored = 0;
+    bool spilled = false, trap_valid = false, have_first = false, have_second = false, have_entry = false;
+    const char *entry_rule = arm ? "sp+0" : "rsp+8";
+    while (row != nullptr && row[1] != '\n') {
+        ++row;
+        char copy[256];
+        int read = 0;
+        if (sscanf(row, "%255[^\n]%n", copy, &read) != 1) break;
+        row += read;
+        char *tokens[32], *save;
+        size_t n = 0;
+        for (char *t = strtok_r(copy, " \t", &save); t != nullptr && n < 32; t = strtok_r(nullptr, " \t", &save))
+            tokens[n++] = t;
+        if (n != field) break;
+        uint64_t at = strtoull(tokens[0], nullptr, 16) - pc;
+        if (at == recurse->start) { REQUIRE(strcmp(tokens[1], entry_rule) == 0); have_entry = true; }
+        if (at == recurse->start + (arm ? 4 : 1)) {
+            REQUIRE(strcmp(tokens[1], arm ? "sp+16" : "rsp+16") == 0 && strcmp(tokens[fp], "c-16") == 0);
+            have_first = true;
+        }
+        if (at == recurse->start + (arm ? 8 : 4)) {
+            REQUIRE(strcmp(tokens[1], arm ? "x29+16" : "rbp+16") == 0);
+            have_second = true;
+        }
+        if (strcmp(tokens[1], entry_rule) == 0) {
+            REQUIRE(strcmp(tokens[fp], "s") == 0 && strcmp(tokens[saved], "s") == 0);
+            ++restored;
+        }
+        spilled |= strcmp(tokens[saved], "c-24") == 0;
+        if (at <= locations->trap)
+            trap_valid = strcmp(tokens[1], arm ? "x29+16" : "rbp+16") == 0 &&
+                         strcmp(tokens[fp], "c-16") == 0 && strcmp(tokens[saved], "c-24") == 0 &&
+                         strcmp(tokens[ra], "c-8") == 0;
+    }
+    REQUIRE(have_entry && have_first && have_second && restored >= 3 && spilled && trap_valid);
+}
+
+static void m11a(const char *probe) {
+    const char *work = "build/tests/m11a";
+    make_dir(work);
+    for (size_t arch = 0; arch < 2; ++arch) {
+        bool arm = arch != 0;
+        Path image;
+        path_format(image, "%s/%s", work, arm ? "aarch64" : "x86_64");
+        build_test(arm ? BACKEND_NEON : BACKEND_SSE2, image, (const char *const[]){ unwind, nullptr }, nullptr);
+        Blob exe = read_file(image);
+        Section code = section(exe, ".text");
+        Locations l = check_locations(probe, arm ? "aarch64-linux-gnu" : "x86_64-linux-gnu", code, arm);
+        REQUIRE(strcmp(function_at(&l, "read_at")->span, "leaf.inc:1:1") == 0 &&
+                strcmp(function_at(&l, "recurse")->span, "unwind.sc:17:1") == 0);
+        Frames frames = read_frames(image, exe, arm);
+        rule_checks(&frames, code.header.sh_addr, &l, arm);
+        free(frames.dump.data);
+        Debugger d = debugger(arm, false);
+        if (tool_available(d.gdb) && (!d.remote || tool_available(d.emulator))) {
+            const LocationFunction *recurse = function_at(&l, "recurse"), *main = function_at(&l, "main");
+            for (unsigned trap = 0; trap < 2; ++trap) {
+                uint64_t base = code.header.sh_addr, pc = base + (trap ? l.trap : l.normal);
+                Path stop;
+                path_format(stop, "tbreak *0x%" PRIx64, pc);
+                Args setup = {}, after = {};
+                if (!trap) append_args(&setup, (const char *const[]){ "-ex", stop, nullptr });
+                append_args(&setup, (const char *const[]){ "-ex", "set debug frame 1", nullptr });
+                append_args(&after, (const char *const[]){ "-ex", "bt", nullptr });
+                Result r = debug_result(&d, image, (const char *const[]){ trap ? "trap" : nullptr, nullptr },
+                                        trap ? "run trap" : "run", setup.items, after.items);
+                REQUIRE(r.status == 0 && (has(r.err, "unwinder=\"dwarf2\"") || has(r.out, "unwinder=\"dwarf2\"") ||
+                        has(r.err, "unwinder \"dwarf2\" accepted") || has(r.out, "unwinder \"dwarf2\" accepted")));
+                if (trap) REQUIRE(has(r.out, arm ? "SIGTRAP" : "SIGILL"));
+                uint64_t pcs[5];
+                size_t count = 0;
+                char *state;
+                for (char *row = strtok_r(r.out.data, "\n", &state); row != nullptr; row = strtok_r(nullptr, "\n", &state)) {
+                    uint64_t addr;
+                    if (sscanf(row, "#%*u 0x%" SCNx64, &addr) != 1) continue;
+                    REQUIRE(count < 5);
+                    pcs[count++] = addr;
+                }
+                REQUIRE(count == 5 && pcs[0] == pc);
+                for (size_t j = 0; j < 3; ++j)
+                    REQUIRE(pcs[j] >= base + recurse->start && pcs[j] < base + recurse->end);
+                REQUIRE(pcs[3] >= base + main->start && pcs[3] < base + main->end &&
+                        pcs[4] >= base && pcs[4] < base + function_at(&l, "read_at")->start);
+                free_result(r);
+            }
+        }
+        free(exe.data);
+        printf("PASS [M11a] %s locations, nested inlining, CFI rules and GDB unwinding\n", arm ? "AArch64" : "x86-64");
+    }
+}
+
+typedef struct Trace {
+    const char *function;
+    const char *location;
+} Trace;
+
+static void check_frames(const char *output, const Trace *frames, size_t count) {
+    const char *row = output;
+    for (size_t i = 0; i < count; ++i) {
+        Path label;
+        path_format(label, "#%zu ", i);
+        for (;;) {
+            REQUIRE(row != nullptr);
+            if (strncmp(row, label, strlen(label)) == 0) break;
+            row = strchr(row, '\n');
+            if (row != nullptr) ++row;
+        }
+        const char *end = strchr(row, '\n');
+        const char *name = strstr(row, frames[i].function);
+        const char *at = strstr(row, " at ");
+        REQUIRE(end != nullptr && name != nullptr && name < end && at != nullptr && at < end &&
+                strncmp(at + 4, frames[i].location, strlen(frames[i].location)) == 0);
+        row = end + 1;
+    }
+}
+
+static const char *stop_output(Blob output, const char *name) {
+    Path marker;
+    path_format(marker, "\nM11C %s\n", name);
+    const char *body = strstr(output.data, marker);
+    REQUIRE(body != nullptr);
+    return body + strlen(marker);
+}
+
+static void values_equal(const char *p, const uint64_t *values, size_t n, uint64_t *pointers) {
+    size_t seen = 0, extra = pointers != nullptr ? 2 : 0;
+    while (p != nullptr && strncmp(p, "M11C ", 5) != 0) {
+        unsigned index;
+        int size = 0;
+        if (sscanf(p, "$%u = %n", &index, &size) == 1 && size > 0) {
+            char *end;
+            uint64_t value = strtoull(p + size, &end, 0);
+            REQUIRE(end != p + size && *end == '\n' && seen < n + extra);
+            if (seen < n) REQUIRE(value == values[seen]);
+            else pointers[seen - n] = value;
+            ++seen;
+        }
+        p = strchr(p, '\n');
+        if (p != nullptr) ++p;
+    }
+    REQUIRE(seen == n + extra);
+}
+
+static void gdb_mark(Args *args, const char *command) {
+    append_args(args, (const char *const[]){ "-ex", command, "-ex", "bt", nullptr });
+}
+
+static void gdb_actions(Args *args, const char *const commands[]) {
+    for (size_t i = 0; commands[i] != nullptr; ++i)
+        append_args(args, (const char *const[]){ "-ex", commands[i], nullptr });
+}
+
+static void m11c_fixture(Debugger *d, const char *image, bool arm) {
+    Path entry, dispatch, read, relay, call, values, entry_break, read_break, values_break;
+    source_location(entry, caller, "GDB_ENTRY");
+    source_location(dispatch, caller, "GDB_DISPATCH");
+    source_location(read, checks, "GDB_BOUNDS");
+    source_location(relay, checks, "GDB_RELAY");
+    source_location(call, checks, "GDB_INLINE_CALL");
+    source_location(values, checks, "GDB_VALUES");
+    const Trace entry_trace[] = { { "main", entry } };
+    const Trace read_trace[] = { { "read_element", read }, { "relay", relay }, { "checked_probe", call },
+        { "dispatch", dispatch }, { "main", entry } };
+    const Trace values_trace[] = { { "checked_probe", values }, { "dispatch", dispatch }, { "main", entry } };
+    Args setup = {}, after = {};
+    add_break(&setup, entry_break, entry);
+    gdb_mark(&after, "echo M11C entry\n");
+    gdb_actions(&after, (const char *const[]){ "print argc", nullptr });
+    add_break(&after, read_break, read);
+    add_arg(&after, "-ex"); add_arg(&after, "continue");
+    gdb_mark(&after, "echo M11C inline\n");
+    gdb_actions(&after, (const char *const[]){ "frame 1", "print index", "frame 0", nullptr });
+    add_break(&after, values_break, values);
+    add_arg(&after, "-ex"); add_arg(&after, "continue");
+    gdb_mark(&after, "echo M11C values\n");
+    gdb_actions(&after, (const char *const[]){ "print scalar", "print quotient", "print saved",
+        "print input.len", "print input.ptr[0]", "print view.len", "print view.ptr - input.ptr",
+        "print view.ptr[0]", "print/x input.ptr", "print/x view.ptr", "continue", nullptr });
+    Result r = debug_result(d, image, nullptr, "run", setup.items, after.items);
+    check_gdb_status("M11c fixture", r);
+    Path log;
+    path_format(log, "build/tests/m11c/%s-fixture.gdb.log", arm ? "neon" : "x86-64");
+    put_blob(log, r.out);
+    const char *first = stop_output(r.out, "entry"), *inlined = stop_output(r.out, "inline"),
+               *locals = stop_output(r.out, "values");
+    check_frames(first, entry_trace, 1);
+    check_frames(inlined, read_trace, 5);
+    check_frames(locals, values_trace, 3);
+    values_equal(first, (const uint64_t[]){ 1 }, 1, nullptr);
+    values_equal(inlined, (const uint64_t[]){ 1 }, 1, nullptr);
+    uint64_t pointers[2];
+    values_equal(locals, (const uint64_t[]){ 30, 10, 20, 4, 7, 3, 1, 20 }, 8, pointers);
+    REQUIRE(pointers[0] != 0 && pointers[1] == pointers[0] + 4 && has(r.out, "exited normally"));
+    free_result(r);
+    const char *const modes[] = { "b", "o", "d" };
+    const char *const labels[] = { "bounds", "overflow", "division-by-zero" };
+    const char *const markers[] = { "", "GDB_OVERFLOW", "GDB_DIVZERO" };
+    for (size_t i = 0; i < 3; ++i) {
+        Path activate, location;
+        path_format(activate, "run %s", modes[i]);
+        r = debug_result(d, image, (const char *const[]){ modes[i], nullptr }, activate,
+                         nullptr, (const char *const[]){ "-ex", "bt", nullptr });
+        check_gdb_status(labels[i], r);
+        REQUIRE(has(r.out, arm ? "Program received signal SIGTRAP," : "Program received signal SIGILL,"));
+        if (!i) check_frames(r.out.data, read_trace, 5);
+        else {
+            source_location(location, checks, markers[i]);
+            check_frames(r.out.data, (const Trace[]){ { "checked_probe", location }, { "dispatch", dispatch },
+                { "main", entry } }, 3);
+        }
+        path_format(log, "build/tests/m11c/%s-%s.gdb.log", arm ? "neon" : "x86-64", labels[i]);
+        put_blob(log, r.out);
+        free_result(r);
+    }
+}
+
+static uint64_t debug_fnv(Blob data) {
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    for (size_t i = 0; i < data.size; ++i) hash = (hash ^ (uint8_t)data.data[i]) * UINT64_C(0x100000001b3);
+    return hash;
+}
+
+static void m11c_inspector(Debugger *d, const char *image, bool arm) {
+    const char *input = "build/sc-inspect-parity-debug/fixture-linux-x64.bin";
+    Path main, elf, report, call_elf, inspect_call, report_call;
+    source_location(main, "tools/sc_inspect/main.sc", "bool read_ok = read_headers(");
+    source_location(elf, "tools/sc_inspect/elf64.sc", "if (header.len < 64");
+    source_location(report, "tools/sc_inspect/report.sc", "sc_print_u64(bytes)");
+    source_location(call_elf, "tools/sc_inspect/main.sc", "return inspect_elf64(");
+    source_location(inspect_call, "tools/sc_inspect/main.sc", "if (!inspect_headers(");
+    source_location(report_call, "tools/sc_inspect/main.sc", "inspect_print(report,");
+    Path a, b, c, run, log;
+    Args setup = {}, after = {};
+    add_break(&setup, a, main);
+    gdb_mark(&after, "echo M11C main\n");
+    gdb_actions(&after, (const char *const[]){ "print argc", nullptr });
+    add_break(&after, b, elf);
+    gdb_actions(&after, (const char *const[]){ "continue", nullptr });
+    gdb_mark(&after, "echo M11C elf\n");
+    gdb_actions(&after, (const char *const[]){ "print header.len", "print (unsigned int)header.ptr[0]", "print size", nullptr });
+    add_break(&after, c, report);
+    gdb_actions(&after, (const char *const[]){ "continue", nullptr });
+    gdb_mark(&after, "echo M11C report\n");
+    gdb_actions(&after, (const char *const[]){ "print bytes", "print/x digest", "continue", nullptr });
+    path_format(run, "run %s", input);
+    Result r = debug_result(d, image, (const char *const[]){ input, nullptr }, run, setup.items, after.items);
+    check_gdb_status("M11c sc_inspect", r);
+    path_format(log, "build/tests/m11c/%s-sc-inspect.gdb.log", arm ? "neon" : "x86-64");
+    put_blob(log, r.out);
+    const char *begin = stop_output(r.out, "main"), *header = stop_output(r.out, "elf"),
+               *finish = stop_output(r.out, "report");
+    check_frames(begin, (const Trace[]){ { "main", main } }, 1);
+    check_frames(header, (const Trace[]){ { "inspect_elf64", elf }, { "inspect_headers", call_elf },
+        { "main", inspect_call } }, 3);
+    check_frames(finish, (const Trace[]){ { "inspect_print", report }, { "main", report_call } }, 2);
+    Blob data = read_file(input);
+    values_equal(begin, (const uint64_t[]){ 2 }, 1, nullptr);
+    values_equal(header, (const uint64_t[]){ 64, 127, data.size }, 3, nullptr);
+    values_equal(finish, (const uint64_t[]){ data.size, debug_fnv(data) }, 2, nullptr);
+    REQUIRE(has(r.out, "exited normally"));
+    free(data.data);
+    free_result(r);
+}
+
+static void m11c(void) {
+    const char *work = "build/tests/m11c";
+    const char *parity_work = "build/sc-inspect-parity-debug";
+    make_dir(work);
+    Path reference;
+    path_format(reference, "%s/inspect-%s.exe", parity_work, backend_names[BACKEND_CC]);
+    Blob gcc_image = read_file(reference);
+    REQUIRE(section(gcc_image, ".debug_info").data.size > 0);
+    free(gcc_image.data);
+    const char *const tool[] = { "tools/sc_inspect/report.sc", "tools/sc_inspect/elf64.sc", "tools/sc_inspect/pe32plus.sc",
+        "tools/sc_inspect/macho64.sc", "tools/sc_inspect/main.sc", nullptr };
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug[2];
+        for (size_t j = 0; j < 2; ++j) {
+            const char *const fixture[] = { caller, checks, nullptr };
+            const char *const *sources = j == 0 ? tool : fixture;
+            path_format(plain, "%s/%s-%zu", work, isa_names[i], j);
+            build_test(isas[i], plain, sources, (const char *const[]){ j ? "--trap-overflow" : nullptr, nullptr });
+            if (j == 0 && i != 1)
+                path_format(debug[j], "%s/inspect-%s.exe", parity_work, backend_names[isas[i]]);
+            else {
+                path_format(debug[j], "%s-g", plain);
+                build_test(isas[i], debug[j], sources, (const char *const[]){ "-g", j ? "--trap-overflow" : nullptr, nullptr });
+            }
+            same_debug_code(plain, debug[j]);
+            Blob image = read_file(debug[j]);
+            Blob dwarf = verify_dwarf(debug[j], image);
+            Frames frames = read_frames(debug[j], image, i == 2);
+            verify_subprogram_ranges(dwarf, &frames, section(image, ".text"));
+            printf("PASS [M11c] %s: %zu complete FDE ranges and byte-identical code and unwind\n", debug[j], frames.count);
+            free(frames.dump.data);
+            free(dwarf.data);
+            free(image.data);
+        }
+        Debugger d = debugger(i == 2, false);
+        if (i != 1 && tool_available(d.gdb) && (!d.remote || tool_available(d.emulator))) {
+            m11c_fixture(&d, debug[1], i == 2);
+            m11c_inspector(&d, debug[0], i == 2);
+            printf("PASS [M11c] %s locals, inline traces, three traps and sc_inspect\n",
+                   d.remote ? d.emulator : "native x86-64");
+        }
+    }
+}
+
+static void wav_debug(const char *generator) {
+    const char *const sources[] = { "tools/sc_wav/main.sc", "tools/sc_wav/riff.sc", "tools/sc_wav/dsp.sc", nullptr };
+    Path work, fixture, location[3];
+    work_dir(work, "build/m14b", "debug");
+    Blob manifest = command_output((const char *const[]){ generator, work, nullptr });
+    Path manifest_path;
+    path_format(manifest_path, "%s/fixtures", work);
+    put_blob(manifest_path, manifest);
+    free(manifest.data);
+    path_format(fixture, "%s/stereo-double-clipping.in", work);
+    source_location(location[0], "tools/sc_wav/riff.sc", "input->channels = channels;");
+    source_location(location[1], "tools/sc_wav/dsp.sc", "return (int16_t)bits;");
+    source_location(location[2], "tools/sc_wav/dsp.sc", "apply_gain(channel->scaled, gain);");
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug, log, run;
+        path_format(plain, "%s/%s", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], debug, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        Blob image = read_file(debug);
+        Blob dump = verify_dwarf(debug, image);
+        Frames frames = read_frames(debug, image, i == 2);
+        free(frames.dump.data);
+        REQUIRE(has(dump, "riff.sc") && has(dump, "dsp.sc"));
+        free(dump.data);
+        free(image.data);
+        Debugger d = debugger(i == 2, i == 1);
+        REQUIRE(tool_available(d.gdb));
+        Args setup = {}, after = {};
+        Path breaks[3];
+        for (size_t j = 0; j < 3; ++j) add_break(&setup, breaks[j], location[j]);
+        gdb_mark(&after, "echo M11C parser\n");
+        gdb_actions(&after, (const char *const[]){
+            "printf \"parser channels=%u rate=%u frame_bytes=%u\\n\", channels, rate, frame_bytes", "continue", nullptr });
+        gdb_mark(&after, "echo M11C decode\n");
+        gdb_actions(&after, (const char *const[]){ "up", "print bytes",
+            "printf \"decode ptr=%p len=%lu frame_bytes=%lu first=%u,%u\\n\", bytes.ptr, bytes.len, frame_bytes, bytes.ptr[0], bytes.ptr[1]",
+            "continue", nullptr });
+        gdb_mark(&after, "echo M11C finish\n");
+        gdb_actions(&after, (const char *const[]){ "print channel->scaled",
+            "printf \"finish gain=%d ptr=%p len=%lu first=%.0f\\n\", gain, channel->scaled.ptr, channel->scaled.len, channel->scaled.ptr[0]",
+            nullptr });
+        path_format(run, "run %s double > /dev/null", fixture);
+        Result r = debug_result(&d, debug, (const char *const[]){ fixture, "double", nullptr }, run, setup.items, after.items);
+        check_gdb_status("M14b WAV debug", r);
+        path_format(log, "%s.gdb", debug);
+        put_blob(log, r.out);
+        check_frames(stop_output(r.out, "parser"), (const Trace[]){ { "read_format", location[0] },
+            { "wav_read_header", "tools/sc_wav/riff.sc:" }, { "main", "tools/sc_wav/main.sc:" } }, 3);
+        check_frames(stop_output(r.out, "decode"), (const Trace[]){ { "pcm16_sample", location[1] },
+            { "wav_process_block", "tools/sc_wav/dsp.sc:" }, { "filter", "tools/sc_wav/main.sc:" },
+            { "main", "tools/sc_wav/main.sc:" } }, 4);
+        check_frames(stop_output(r.out, "finish"), (const Trace[]){ { "finish_channel", location[2] } }, 1);
+        REQUIRE(matches(r.out.data, "^parser channels=2 rate=44100 frame_bytes=4$") &&
+                matches(r.out.data, "^decode ptr=0x[1-9a-f][0-9a-f]* len=36 frame_bytes=4 first=0,128$") &&
+                matches(r.out.data, "^finish gain=2 ptr=0x[1-9a-f][0-9a-f]* len=9 first=-32768$"));
+        free_result(r);
+        printf("PASS [M14b] %s DWARF 4, unwind identity and GDB (%s)\n",
+               isa_names[i], d.remote ? d.emulator : "native x86-64");
+    }
+    printf("M14b sc_wav debug logs: %s\n", work);
+}
+
+void debug_workflow(const char *mode, const char *extra) {
+    make_dir("build/tests");
+    if (strcmp(mode, "m11a") == 0 && extra != nullptr) m11a(extra);
+    else if (strcmp(mode, "m11b") == 0 && extra != nullptr) m11b(extra);
+    else if (strcmp(mode, "m11c") == 0) m11c();
+    else if (strcmp(mode, "wav-debug") == 0 && extra != nullptr) wav_debug(extra);
+    else REQUIRE(false);
+}

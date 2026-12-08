@@ -33,6 +33,7 @@ extern const char *compiler;
 Blob read_file(const char *path);
 void write_file(const char *path, const char *text);
 Result run_command(const char *const argv[]);
+Result run_command_timeout(const char *const argv[], unsigned seconds);
 void free_result(Result result);
 Blob command_output(const char *const argv[]);
 void native_build(const char *output, const char *source, const NativeTarget *target,

@@ -232,21 +232,21 @@ static void test_pass_suite(void) {
         }
         sc_proc_free(&r);
 
-        /* 3. Native build & run */
-        char nat_bin[256] = {};
-        snprintf(nat_bin, sizeof(nat_bin), "%s/%s_native", OUT_DIR, base);
-        const char *nat_argv[] = { SC_BIN, "build", "-o", nat_bin, f, nullptr };
-        r = run_cmd(nat_argv);
+        /* 3. Build and run through the default CLI backend. */
+        char default_bin[256] = {};
+        snprintf(default_bin, sizeof(default_bin), "%s/%s_default", OUT_DIR, base);
+        const char *default_argv[] = { SC_BIN, "build", "-o", default_bin, f, nullptr };
+        r = run_cmd(default_argv);
         if (r.exit_code != 0) {
-            fprintf(stderr, "FAIL [build native] %s:\n%s\n", f, r.stderr_buf);
+            fprintf(stderr, "FAIL [default build] %s:\n%s\n", f, r.stderr_buf);
             exit(1);
         }
         sc_proc_free(&r);
 
-        const char *run_nat[] = { nat_bin, nullptr };
-        r = run_cmd(run_nat);
+        const char *run_default[] = { default_bin, nullptr };
+        r = run_cmd(run_default);
         if (r.exit_code != 0) {
-            fprintf(stderr, "FAIL [run native] %s: exit %d\n%s\n", f, r.exit_code, r.stderr_buf);
+            fprintf(stderr, "FAIL [run default build] %s: exit %d\n%s\n", f, r.exit_code, r.stderr_buf);
             exit(1);
         }
         sc_proc_free(&r);
@@ -270,7 +270,7 @@ static void test_pass_suite(void) {
         }
         sc_proc_free(&r);
 
-        printf("PASS [pass + native + filc] %s\n", f);
+        printf("PASS [GCC + default build + verify-filc] %s\n", f);
         free(files[i]);
     }
     free(files);

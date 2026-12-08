@@ -493,7 +493,7 @@ int main(void) {
     snprintf(lk_a, sizeof lk_a, "--link-obj=%s", obj_a);
     snprintf(lk_w, sizeof lk_w, "--link-obj=%s", obj_w);
     Config cfgs[] = {
-        { "Backend A (cc) + ffi_impl.c",       "build",       nullptr,            nullptr,                         lk_impl, "build/m5d_gate/st_cc",      0 },
+        { "Backend A (cc) + ffi_impl.c",       "build",       "--backend=cc",     nullptr,                         lk_impl, "build/m5d_gate/st_cc",      0 },
         { "native x86-64 + ELF object",        "build",       "--backend=native", nullptr,                         lk_x,    "build/m5d_gate/st_x64",     0 },
         { "native AArch64 (qemu) + ELF object","build",       "--backend=native", "--target=aarch64-linux-gnu",    lk_a,    "build/m5d_gate/st_a64",     1 },
         { "native PE32+ (wine) + COFF object", "build",       "--backend=native", "--target=x86_64-windows-msvc",  lk_w,    "build/m5d_gate/st_win.exe", 2 },

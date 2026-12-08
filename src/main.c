@@ -114,7 +114,7 @@ static void sc_print_usage(FILE *out) {
             "  -o <path>            Output file path\n"
             "  -I <dir>             Add header include directory\n"
             "  --target=<triple>    Target ABI (%s)\n"
-            "  --backend=<mode>     Backend: cc (default), filcc, or native (from-scratch cross-compiler)\n"
+            "  --backend=<mode>     Backend: filcc (default), cc, or native (from-scratch cross-compiler)\n"
             "  --cpu-features=<isa> Native x86-64 only: sse2 (default) or avx2 (requires AVX2 at runtime)\n"
             "  --fp-reassociate    Permit reassociated FP sums and dot products (native build only)\n"
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
@@ -168,7 +168,7 @@ int main(int argc, char **argv) {
     const char *input_paths[64] = {};
     size_t input_count = 0;
     const char *output_path = nullptr;
-    const char *backend = "cc";
+    const char *backend = "filcc";
     const char *cpu_features = nullptr;
     ScTargetInfo target = sc_target_default();
     const char *inc_dirs[32] = {};
@@ -483,9 +483,8 @@ int main(int argc, char **argv) {
     }
 
     if (cmd == SC_CMD_BUILD || cmd == SC_CMD_VERIFY_FILC) {
-        const char *cc = (cmd == SC_CMD_VERIFY_FILC || strcmp(backend, "filcc") == 0)
-                             ? "/opt/fil/bin/filcc"
-                             : backend;
+        bool filc = cmd == SC_CMD_VERIFY_FILC || strcmp(backend, "filcc") == 0;
+        const char *cc = filc ? "/opt/fil/bin/filcc" : backend;
         const char *out_bin = output_path != nullptr ? output_path : "build/a.out";
         char c_path[512] = {};
         snprintf(c_path, sizeof(c_path), "%s.c", out_bin);
@@ -517,7 +516,7 @@ int main(int argc, char **argv) {
         cc_argv[ca++] = (char *)ovf_flag;
         if (debug_info) cc_argv[ca++] = (char *)"-g";
         const char *strict_backend = getenv("SC_BACKEND_WERROR");
-        if (strict_backend != nullptr && strcmp(strict_backend, "1") == 0) {
+        if (filc || (strict_backend != nullptr && strcmp(strict_backend, "1") == 0)) {
             cc_argv[ca++] = (char *)"-Wall";
             cc_argv[ca++] = (char *)"-Wextra";
             cc_argv[ca++] = (char *)"-Werror";

@@ -1,0 +1,272 @@
+#define _POSIX_C_SOURCE 200809L
+#include "filcc_workflows.h"
+
+#include <inttypes.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Instruction {
+    uint64_t pc;
+    char op[24], args[160], bytes[40];
+} Instruction;
+typedef struct Assembly {
+    Instruction *ins;
+    size_t count;
+} Assembly;
+
+static bool prefix(const char *s, const char *p) { return strncmp(s, p, strlen(p)) == 0; }
+static bool op_is(const Instruction *ins, const char *op) { return strcmp(ins->op, op) == 0; }
+
+static Assembly instructions(Blob dump) {
+    size_t count = 0;
+    for (const char *p = dump.data; *p != '\0'; ++p) count += *p == '\n';
+    Assembly code = { calloc(count + 1, sizeof(Instruction)), 0 };
+    REQUIRE(code.ins != nullptr);
+    char *state;
+    for (char *line = strtok_r(dump.data, "\n", &state); line != nullptr; line = strtok_r(nullptr, "\n", &state)) {
+        char *end;
+        uint64_t pc = strtoull(line, &end, 16);
+        if (end == line || *end != ':') continue;
+        Instruction ins = { .pc = pc };
+        const char *p = end + 1;
+        size_t bytes = 0;
+        int n;
+        for (;;) {
+            char field[32];
+            REQUIRE(sscanf(p, " %31s%n", field, &n) == 1);
+            size_t width = strlen(field);
+            if ((width != 2 && width != 8) || strspn(field, "0123456789abcdef") != width) {
+                REQUIRE(width < sizeof ins.op);
+                strcpy(ins.op, field);
+                p += n;
+                break;
+            }
+            REQUIRE(bytes + width < sizeof ins.bytes);
+            memcpy(ins.bytes + bytes, field, width);
+            bytes += width;
+            p += n;
+        }
+        REQUIRE(bytes != 0);
+        p += strspn(p, " \t");
+        const char *comment = strstr(p, " #");
+        if (comment == nullptr) comment = strstr(p, " //");
+        size_t len = comment == nullptr ? strlen(p) : (size_t)(comment - p);
+        REQUIRE(len < sizeof ins.args);
+        memcpy(ins.args, p, len);
+        code.ins[code.count++] = ins;
+    }
+    REQUIRE(code.count != 0);
+    return code;
+}
+
+static size_t locate(Assembly a, uint64_t address) {
+    size_t lo = 0, hi = a.count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (a.ins[mid].pc < address) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+static size_t destination(Assembly a, const Instruction *ins) {
+    if (!prefix(ins->args, "0x")) return a.count;
+    uint64_t address = strtoull(ins->args, nullptr, 16);
+    size_t i = locate(a, address);
+    return i < a.count && a.ins[i].pc == address ? i : a.count;
+}
+
+static bool branch(const Instruction *ins) {
+    const char *op = ins->op;
+    return op[0] == 'j' || prefix(op, "call") || prefix(op, "ret") || prefix(op, "b.") ||
+           prefix(op, "bl") || prefix(op, "cb") || prefix(op, "tb") || op_is(ins, "b") || op_is(ins, "br");
+}
+
+static void check_loop(Assembly a, size_t first, size_t last, bool arm, bool avx, bool gain,
+                       unsigned number, FILE *body) {
+    unsigned loads = 0, stores = 0;
+    const char *kind = gain ? "gain" : "squares";
+    fprintf(body, "%s%u\t", kind, number);
+    for (size_t i = first; i <= last; ++i) {
+        const Instruction *ins = &a.ins[i];
+        const char *args = ins->args;
+        REQUIRE(strstr(args, "(%rbp") == nullptr && strstr(args, "(%rsp") == nullptr &&
+                strstr(args, "[sp") == nullptr && strstr(args, "[x29") == nullptr);
+        REQUIRE((i == last || !branch(ins)) && !op_is(ins, "ud2") && !op_is(ins, "brk") && !op_is(ins, "int3"));
+        if (strpbrk(args, "[(") != nullptr) {
+            if (arm) {
+                REQUIRE(args[0] == 'q' || (!gain && args[0] == 'd'));
+                REQUIRE(op_is(ins, "ldr") || op_is(ins, "str"));
+                loads += op_is(ins, "ldr");
+                stores += op_is(ins, "str");
+            } else {
+                REQUIRE(op_is(ins, "movups") || op_is(ins, "vmovups") ||
+                        op_is(ins, "movdqu") || op_is(ins, "vmovdqu") ||
+                        (!gain && (op_is(ins, "movq") || op_is(ins, "vpmovsxwd"))));
+                REQUIRE(strstr(args, avx ? "%ymm" : "%xmm") != nullptr);
+                stores += args[0] == '%';
+                loads += args[0] != '%';
+            }
+        }
+        fputs(ins->bytes, body);
+        printf("  %" PRIx64 "  %s %s\n", ins->pc, ins->op, args);
+    }
+    fputc('\n', body);
+    REQUIRE(loads == 1 && stores == (unsigned)gain);
+    printf("PASS %s%u: %zu instructions, %u loads, %u stores\n", kind, number, last - first + 1, loads, stores);
+    if (avx) {
+        bool clean = false, exit_seen = false;
+        for (size_t i = last + 1; i < a.count && i <= last + 20; ++i) {
+            const Instruction *ins = &a.ins[i];
+            if (op_is(ins, "vzeroupper")) clean = true;
+            else if (strstr(ins->args, "%ymm") != nullptr) clean = false;
+            else if (branch(ins)) { REQUIRE(clean); exit_seen = true; break; }
+        }
+        REQUIRE(exit_seen);
+    }
+}
+
+typedef struct FlowState { size_t index; bool dirty; } FlowState;
+typedef struct Flow {
+    size_t first, end, count;
+    bool *seen;
+    FlowState *queue;
+} Flow;
+
+static void push_state(Flow *flow, size_t index, bool dirty) {
+    REQUIRE(index >= flow->first && index < flow->end);
+    size_t key = 2 * (index - flow->first) + dirty;
+    if (flow->seen[key]) return;
+    flow->seen[key] = true;
+    flow->queue[flow->count++] = (FlowState){ index, dirty };
+}
+
+static void audit_function(Assembly a, const char *name, uint64_t lo, uint64_t hi) {
+    size_t first = locate(a, lo), end = locate(a, hi);
+    REQUIRE(first < end && a.ins[first].pc == lo);
+    size_t states = 2 * (end - first);
+    Flow flow = { first, end, 0, calloc(states, sizeof(bool)), calloc(states, sizeof(FlowState)) };
+    REQUIRE(flow.seen != nullptr && flow.queue != nullptr);
+    push_state(&flow, first, true);
+    size_t calls = 0, returns = 0;
+    for (size_t j = 0; j < flow.count; ++j) {
+        FlowState state = flow.queue[j];
+        const Instruction *ins = &a.ins[state.index];
+        bool dirty = state.dirty;
+        if (op_is(ins, "vzeroupper")) dirty = false;
+        else if (strstr(ins->args, "%ymm") != nullptr) dirty = true;
+        if (prefix(ins->op, "ret")) {
+            REQUIRE(!dirty);
+            ++returns;
+            continue;
+        }
+        if (prefix(ins->op, "call")) {
+            REQUIRE(!dirty);
+            ++calls;
+            dirty = true;
+        }
+        if (op_is(ins, "ud2")) continue;
+        if (ins->op[0] == 'j') {
+            push_state(&flow, destination(a, ins), dirty);
+            if (prefix(ins->op, "jmp")) continue;
+        }
+        push_state(&flow, state.index + 1, dirty);
+    }
+    REQUIRE(returns != 0);
+    printf("avx2 %s: %zu call sites and %zu returns checked for clean upper lanes\n", name, calls, returns);
+    free(flow.seen);
+    free(flow.queue);
+}
+
+static void avx_functions(Assembly a, const char *image) {
+    Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", "--name=apply_gain", "--name=sum_squares",
+        "--name=decode_pcm16", "--name=decode_stereo_pcm16", "--name=quantize_pcm16", "--name=peak_pcm16",
+        "--name=serialize_pcm16", image, nullptr });
+    uint64_t low[7], high[7], lo = 0, hi;
+    size_t count = 0;
+    char name[64] = {};
+    char *state;
+    for (char *line = strtok_r(dwarf.data, "\n", &state); line != nullptr; line = strtok_r(nullptr, "\n", &state)) {
+        char *p = line + strspn(line, " \t");
+        if (sscanf(p, "DW_AT_name (\"%63[^\"]", name) == 1) continue;
+        if (sscanf(p, "DW_AT_low_pc (%" SCNx64 ")", &lo) == 1) continue;
+        if (sscanf(p, "DW_AT_high_pc (%" SCNx64 ")", &hi) == 1) {
+            REQUIRE(count < 7 && lo < hi && name[0] != '\0');
+            low[count] = lo;
+            high[count++] = hi;
+            audit_function(a, name, lo, hi);
+        }
+    }
+    REQUIRE(count == 7);
+    for (size_t i = 0; i < a.count; ++i) {
+        if (strstr(a.ins[i].args, "%ymm") == nullptr) continue;
+        size_t matches = 0;
+        for (size_t j = 0; j < count; ++j) matches += low[j] <= a.ins[i].pc && a.ins[i].pc < high[j];
+        REQUIRE(matches == 1);
+    }
+    free(dwarf.data);
+}
+
+void wav_audit(void) {
+    Path work, image, path;
+    work_dir(work, "build/m14c", "audit");
+    static const struct { const char *isa, *arch, *feature; } targets[] = {
+        { "sse2", "--target=x86_64-linux-gnu", "--cpu-features=sse2" },
+        { "avx2", "--target=x86_64-linux-gnu", "--cpu-features=avx2" },
+        { "neon-linux", "--target=aarch64-linux-gnu", nullptr },
+        { "neon-macos", "--target=aarch64-macos", nullptr },
+    };
+    for (size_t t = 0; t < 4; ++t) {
+        bool arm = t >= 2, avx = t == 1;
+        path_format(image, "%s/%s", work, targets[t].isa);
+        Args args = {};
+        append_args(&args, (const char *const[]){ compiler, "build", "--backend=native", targets[t].arch,
+            "-o", image, nullptr });
+        if (!arm) append_args(&args, (const char *const[]){ targets[t].feature, "-g", nullptr });
+        if (t == 3) add_arg(&args, "tests/m14c/macho-entry.sc");
+        else append_args(&args, (const char *const[]){ "tools/sc_wav/main.sc", "tools/sc_wav/riff.sc", nullptr });
+        add_arg(&args, "tools/sc_wav/dsp.sc");
+        command_ok(args.items);
+        Blob dump = command_output((const char *const[]){ "llvm-objdump", "-d", "--print-imm-hex", image, nullptr });
+        path_format(path, "%s.dis", image);
+        put_blob(path, dump);
+        Assembly a = instructions(dump);
+        free(dump.data);
+        path_format(path, "%s.bodies", image);
+        FILE *body = fopen(path, "wb");
+        REQUIRE(body != nullptr);
+        unsigned gains = 0, dots = 0;
+        for (size_t last = 0; last < a.count; ++last) {
+            if (!op_is(&a.ins[last], arm ? "b.lo" : "jb")) continue;
+            size_t first = destination(a, &a.ins[last]);
+            if (first >= last) continue;
+            unsigned gain = 0, dot = 0;
+            for (size_t i = first; i < last; ++i) {
+                const Instruction *ins = &a.ins[i];
+                gain += arm ? op_is(ins, "fmul.4s") || (op_is(ins, "fmul") && strstr(ins->args, ".4s") != nullptr)
+                            : op_is(ins, avx ? "vmulps" : "mulps") && strstr(ins->args, avx ? "%ymm" : "%xmm") != nullptr;
+                dot += arm ? op_is(ins, "smlal") || prefix(ins->op, "smlal.")
+                           : op_is(ins, avx ? "vpmuldq" : "pmuludq") && strstr(ins->args, avx ? "%ymm" : "%xmm") != nullptr;
+            }
+            if (gain != 0) {
+                REQUIRE(gain == 1 && dot == 0);
+                check_loop(a, first, last, arm, avx, true, ++gains, body);
+            }
+            if (dot != 0) {
+                REQUIRE(dot == (arm ? 1u : 2u));
+                check_loop(a, first, last, arm, avx, false, ++dots, body);
+            }
+        }
+        REQUIRE(gains == 2 && dots == 1 && fclose(body) == 0);
+        if (avx) avx_functions(a, image);
+        free(a.ins);
+    }
+    Path linux_path, darwin_path;
+    path_format(linux_path, "%s/neon-linux.bodies", work);
+    path_format(darwin_path, "%s/neon-macos.bodies", work);
+    Blob linux = read_file(linux_path), darwin = read_file(darwin_path);
+    REQUIRE(blob_equal(linux, darwin));
+    free(linux.data);
+    free(darwin.data);
+    printf("PASS [M14c] 12 vector bodies and 3/3 identical ELF/Mach-O NEON bodies (%s)\n", work);
+}

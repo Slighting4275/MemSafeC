@@ -88,7 +88,7 @@ The pre-fix outputs are in `build/m7b-probes/file-io-result.tsv`. The corrected 
 - `elf64.sc`, `pe32plus.sc`, and `macho64.sc` decode and validate their header formats. The PE parser exercises bitfields when checking COFF flags.
 - `report.sc` defines and prints the tagged-union report and folds the FNV-1a checksum over each chunk.
 
-`make test` runs the inspector parity gate. To run it on its own, use `python3 tests/sc_inspect_parity.py` from the repository root after `make`. The runner writes the compiled inspectors and per-case stdout, stderr, and exit status to `build/sc-inspect-parity/`. The CLI accepts `sc_inspect FILE [FNV1A64]`. The optional checksum is exactly 16 hexadecimal digits with an optional `0x` prefix.
+`make test` runs the inspector parity gate. To run it on its own, build `make build/tests/filcc_workflows` and run `build/tests/filcc_workflows inspect ./build/safec23` from the repository root. The runner writes the compiled inspectors and per-case results to `build/sc-inspect-parity/`. The CLI accepts `sc_inspect FILE [FNV1A64]`. The optional checksum is exactly 16 hexadecimal digits with an optional `0x` prefix.
 
 All 27 cases matched independently generated expected output and status on each of the five configurations (135 runs). Cases include compiler-produced x86-64 and AArch64 ELF64 and Mach-O files, PE32+, a PE header split across read chunks, a path containing spaces, valid and mismatched checksums, truncation and corruption in each format, missing files, and invalid CLI arguments.
 

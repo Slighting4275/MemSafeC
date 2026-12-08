@@ -216,7 +216,7 @@ static int build_for(const Backend *b, const char *src_path, const char *out_pat
         argv[n++] = "verify-filc";
     } else {
         argv[n++] = "build";
-        if (b->kind != BK_CC) argv[n++] = "--backend=native";
+        argv[n++] = b->kind == BK_CC ? "--backend=cc" : "--backend=native";
         if (b->kind == BK_NATIVE_A64) argv[n++] = "--target=aarch64-linux-gnu";
     }
     if (trap_ovf) argv[n++] = "--trap-overflow";

@@ -81,6 +81,8 @@ M14d (`d357b7e`) passed full `make -j4 test` through M14c, including both 135/13
 
 Requires Fil-C (`/opt/fil/bin/filcc`) on Linux `x86_64`.
 
+The compiler, test and benchmark runners, and archive packager build with Fil-C C23. The test suite also uses GCC and Clang for independent references and foreign ABI objects. The `.sc` files are Safe C23 programs compiled by `safec23` during those tests.
+
 ```sh
 make          # Build release compiler (filcc -std=c23 -O2 -g -Wall -Wextra -Werror)
 make debug    # Build debug compiler   (filcc -std=c23 -O0 -g -fno-inline)
@@ -124,6 +126,8 @@ On an AVX2 Linux x86-64 host, `SC_BENCH_AVX2=1 make bench` compares both native 
 Both blocks met the native limits of 1.50× for SSE2 and 1.00× for AVX2. Backend A exceeded its 1.00× limit in both blocks. Release review granted a host timer jitter waiver based on byte-identical emitted benchmark C and compiled `.text` against v13.0.0.
 
 ### CLI Usage
+
+`build` and `verify-filc` compile generated C23 with `/opt/fil/bin/filcc -std=c23 -Wall -Wextra -Werror` by default. Select `--backend=cc` for the external C compiler or `--backend=native` for direct native code generation.
 
 Native x86-64 builds accept `--cpu-features=sse2` and `--cpu-features=avx2`. SSE2 is the default. Use AVX2 when the deployment CPU supports it and the OS supports AVX register state.
 
@@ -173,7 +177,7 @@ make
 
 ### Verified target matrix
 
-`make test` combines native format and ABI checks with two `sc_inspect` parity matrices that each pass 135/135 runs. The runner compares stdout, stderr, and exit status against golden results for 27 cases in each of five execution configurations, including malformed files and checksum mismatches. Run `python3 tests/sc_inspect_parity.py` after `make` for baseline, or add `--debug` to enable `-g` for native ELF64 and Backend A. Results go to `build/sc-inspect-parity/results.tsv` and `build/sc-inspect-parity-debug/results.tsv` respectively.
+`make test` combines native format and ABI checks with two `sc_inspect` parity matrices that each pass 135/135 runs. The Fil-C runner compares stdout, stderr, and exit status against golden results for 27 cases in each of five execution configurations, including malformed files and checksum mismatches. After `make release build/tests/filcc_workflows`, run `build/tests/filcc_workflows inspect ./build/safec23` for baseline or use `inspect-debug` to enable `-g` for native ELF64 and Backend A. Results go to `build/sc-inspect-parity/results.tsv` and `build/sc-inspect-parity-debug/results.tsv` respectively.
 
 | Target or backend | Execution or structural verification |
 |---|---|
@@ -185,9 +189,9 @@ make
 | Backend A `-Werror` | `safec23 emit-c` generates C23. The parity runner compiles it with `gcc -std=c23 -O3 -fwrapv -Wall -Wextra -Werror -Iinclude -Istdlib` and executes the result directly. |
 | `verify-filc` | `SC_BACKEND_WERROR=1 safec23 verify-filc` compiles through `/opt/fil/bin/filcc`. The parity runner executes the Fil-C binary directly. |
 
-The two Mach-O binaries are inputs to the inspector parity runs. The macOS checks cover generated images on Linux. The full `sc_inspect` CLI uses checked CRT arguments available on the three native execution targets above. [Inspector parity runner](tests/sc_inspect_parity.py) · [Native format checks](tests/run_m4_tests.c) · [Stress and signature checks](tests/run_m5d_stress_tests.c)
+The two Mach-O binaries are inputs to the inspector parity runs. The macOS checks cover generated images on Linux. The full `sc_inspect` CLI uses checked CRT arguments available on the three native execution targets above. [Inspector parity runner](tests/filcc_inspector.c) · [Native format checks](tests/run_m4_tests.c) · [Stress and signature checks](tests/run_m5d_stress_tests.c)
 
-The M11 verification suite checks DWARF and `.eh_frame` with `readelf` and `llvm-dwarfdump`. Scripted GDB tests check source breakpoints, backtraces, trap locations, and scalar and slice inspection on both Linux architectures. All 18 release-gate pairs had identical `.text` and `.eh_frame` with and without `-g`. [Debugger suite](tests/run_m11c_tests.py) · [Release changelog](CHANGELOG.md)
+The M11 verification suite checks DWARF and `.eh_frame` with `readelf` and `llvm-dwarfdump`. The GDB tests check source breakpoints, backtraces, trap locations, and scalar and slice inspection on both Linux architectures. All 18 release-gate pairs had identical `.text` and `.eh_frame` with and without `-g`. [Debugger suite](tests/filcc_debug.c) · [Release changelog](CHANGELOG.md)
 
 The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend A, Linux x86-64 SSE2 and AVX2, QEMU AArch64, Wine Win64, and `verify-filc`. It compares wraparound and overlapping-slice results against a scalar reference and verifies the expected `--trap-overflow` and unproven-bounds traps.
 
