@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M9d complete. Current release v9.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M9d complete. M10 approved. Current release v9.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -164,7 +164,7 @@
 
 ---
 
-## 4. Execution Roadmap (M0 to M9)
+## 4. Execution Roadmap (M0 to M10)
 
 ### 4.1 Completed Milestones (v0.1.0 to v0.4.0)
 
@@ -456,6 +456,31 @@ The extended Fil-C randomized suite used seed `0` with 10,020 mutations plus 20 
 | `x86_64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 | `aarch64-linux-gnu` | 304 | 304/304 | 197 | 107/107 | 304/304 |
 | `x86_64-windows-msvc` | 304 | 304/304 | 197 | 107/107 | 304/304 |
+
+### 4.8 M10 — General-Purpose Native Optimization (Inlining, Multi-Slice SIMD & Feature-Gated AVX2)
+
+The freeze on new `sc_*` built-ins and intrinsics remains active throughout M10a–M10d.
+
+#### M10a — Cost-Bounded Small-Function Inlining
+
+- Implement an LIR inliner for small, non-recursive functions with an explicit cost bound on code growth. Preserve trap order and memory effects. Carry M6a VRP bounds facts into the inlined code where their premises still hold.
+- Verify lower instruction counts and improved native and QEMU AArch64 timings on `tools/sc_inspect/` hot paths. Run full `make test` and verify zero regressions.
+
+#### M10b — Multi-Slice SIMD Auto-Vectorization
+
+- Extend M9's vector legality analysis and SSE2/NEON lowering to multi-slice elementwise operations such as `dst[i] = a[i] op b[i]` and integer dot products such as `acc += a[i] * b[i]`. Preserve the scalar arithmetic and widening semantics.
+- Establish non-overlap of the accessed slice ranges either statically or with a runtime guard, including for slices passed as function parameters. A runtime guard enters the vector path only when it establishes non-overlap and dispatches to the scalar path otherwise. Preserve scalar fallback for operations that can trap under `--trap-overflow` and retain bounds checks and traps for unproven accesses.
+
+#### M10c — Target CPU Feature Gates & x86-64 AVX2 Codegen
+
+- Add an explicit CPU feature-gate CLI option. Keep SSE2 as the portable x86-64 default and enable 256-bit AVX2 when requested. Support eight 32-bit lanes and four 64-bit lanes per vector, including widening reductions, and emit `vzeroupper` at transitions to legacy SSE code.
+- Add differential regressions for every slice length from 0 through 33, SIMD-unaligned element offsets, signed and unsigned wraparound, overlap fallback, `--trap-overflow`, and unproven-bounds traps. Run them on Backend A (`-O3 -Wall -Wextra -Werror`), native x86-64 in SSE2 and AVX2 configurations, Linux AArch64 under QEMU, Win64 under Wine, and `--verify-filc`.
+
+#### M10d — M10 Gate
+
+- Pass full `make test` (M0–M10c), including 135/135 `sc_inspect` parity and Mach-O SHA-256 signature verification.
+- On repeated `make bench` runs, require median paired runtime ratios against Plain C `-O3` of at most **1.00×** for Backend A, **1.50×** for native x86-64 baseline SSE2, and **1.00×** for native x86-64 with AVX2 explicitly enabled. Verify QEMU AArch64 speedups on `tools/sc_inspect/` and multi-slice kernels using matching workloads and verified outputs in the baseline and optimized runs.
+- Pass the 10,020-input Fil-C randomized suite (seed `0`) on each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `x86_64-windows-msvc`, with zero compiler or harness traps, crashes, or Fil-C panics.
 
 ---
 
