@@ -4166,6 +4166,10 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             }
             uint32_t slot = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)sz,
+                                      .size_bytes = scalar_sz,
+                                      .narrow_slot = scalar_sz < 8 && !s->var.resolved_type->is_volatile &&
+                                                     sc_type_is_integer(s->var.resolved_type),
+                                      .is_unsigned = lir_is_unsigned(lc->target, s->var.resolved_type),
                                       .slice_descriptor = s->var.resolved_type->kind == SC_TY_SLICE });
             lir_push_var(lc, s->var.name, slot, scalar_sz);
             lir_debug_var(lc, s->var.name, s->var.resolved_type, s->span, slot, false, false, 0, s->var.init != nullptr);
@@ -4563,7 +4567,10 @@ bool sc_lir_lower(ScArena *arena,
                 lir_debug_var(&lc, pname, pt, d->func.params[p].span, slot, true, false, 0, true);
             } else {
                 uint8_t sz = lir_scalar_size(target, pt);
-                uint32_t slot = lir_alloca(&lc, 8);
+                uint32_t slot = lir_new_vreg(fn);
+                lir_emit(&lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = 8, .size_bytes = sz,
+                                           .narrow_slot = sz < 8 && !pt->is_volatile && sc_type_is_integer(pt),
+                                           .is_unsigned = lir_is_unsigned(target, pt) });
                 /* float params arrive as single bits: a raw 4-byte store is the in-memory float */
                 lir_emit(&lc, (ScLirInst){ .op = LIR_STORE, .a = slot, .b = pvals[p][0], .size_bytes = sz });
                 if (pname != SC_SYM_NONE) {

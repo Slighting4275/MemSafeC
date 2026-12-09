@@ -37,13 +37,21 @@ typedef struct ScRelation {
     bool strict;
 } ScRelation;
 
+typedef struct ScWindow {
+    ScBound increment, start, end;
+    bool strict;
+} ScWindow;
+
 static constexpr size_t SC_VRP_MAX_RELATIONS = 24;
+static constexpr size_t SC_VRP_MAX_WINDOWS = 8;
 static constexpr size_t SC_VRP_EXIT = SIZE_MAX;
 
 typedef struct ScVrpState {
     ScRange *ranges;
     ScRelation relations[SC_VRP_MAX_RELATIONS];
     size_t relation_count;
+    ScWindow windows[SC_VRP_MAX_WINDOWS];
+    size_t window_count;
     bool reachable;
 } ScVrpState;
 
@@ -166,7 +174,19 @@ static ScBound sc_bound_transform(ScBound b, ScVrpInt scale, ScVrpInt offset) {
     return (ScBound){ .binding = b.binding, .scale = (int64_t)factor, .offset = bias, .valid = true };
 }
 
+static ScValue sc_right_shift(ScValue a, ScValue b) {
+    ScIntType t = sc_promote(a.type);
+    a = sc_convert(a, t);
+    if (t.bits == 0 || b.type.bits == 0 || b.range.lo != b.range.hi ||
+        b.range.lo < 0 || b.range.lo >= t.bits || a.range.lo < 0) return sc_unknown_value(t);
+    unsigned shift = (unsigned)b.range.lo;
+    ScRange r = { a.range.lo >> shift, a.range.hi >> shift };
+    if (r.lo == r.hi) return sc_constant_value(t, r.lo);
+    return (ScValue){ .type = t, .range = r };
+}
+
 static ScValue sc_arithmetic(ScTokKind op, ScValue a, ScValue b) {
+    if (op == SC_TOK_RSHIFT) return sc_right_shift(a, b);
     ScIntType t = sc_common_type(a.type, b.type);
     if (t.bits == 0) return sc_unknown_value(t);
     a = sc_convert(a, t);
@@ -209,8 +229,9 @@ static ScValue sc_arithmetic(ScTokKind op, ScValue a, ScValue b) {
             } else r = (ScRange){ 0, b.range.lo - 1 };
             break;
         case SC_TOK_AMP:
-            if (!b_const || b.range.lo < 0) return sc_unknown_value(t);
-            r = (ScRange){ 0, b.range.lo };
+            if (a.range.lo < 0 && b.range.lo < 0) return sc_unknown_value(t);
+            r = (ScRange){ 0, a.range.lo >= 0 && (b.range.lo < 0 || a.range.hi < b.range.hi)
+                                  ? a.range.hi : b.range.hi };
             break;
         default:
             return sc_unknown_value(t);
@@ -219,6 +240,9 @@ static ScValue sc_arithmetic(ScTokKind op, ScValue a, ScValue b) {
     if (r.lo == r.hi) term = sc_constant_bound(r.lo);
     return (ScValue){ .type = t, .range = r, .bound = term };
 }
+
+static ScValue sc_arithmetic_on_path(const ScVrp *v, const ScVrpState *s, ScTokKind op,
+                                      ScValue a, ScValue b);
 
 static bool sc_slice_len(const ScVrp *v, const ScExpr *e) {
     return e->kind == SC_EXPR_MEMBER && !e->member.is_arrow && e->member.base->ty != nullptr &&
@@ -321,8 +345,8 @@ static ScValue sc_value_impl(const ScVrp *v, const ScVrpState *s, const ScExpr *
                 case SC_TOK_GT: case SC_TOK_GT_EQ: case SC_TOK_AMPAMP: case SC_TOK_PIPEPIPE:
                     return sc_unknown_value((ScIntType){ 1, true });
                 default:
-                    return sc_arithmetic(e->binary.op, sc_value(v, s, e->binary.lhs),
-                                         sc_value(v, s, e->binary.rhs));
+                    return sc_arithmetic_on_path(v, s, e->binary.op, sc_value(v, s, e->binary.lhs),
+                                                 sc_value(v, s, e->binary.rhs));
             }
         case SC_EXPR_INDEX:
         case SC_EXPR_CALL:
@@ -342,6 +366,12 @@ static void sc_invalidate(const ScVrp *v, ScVrpState *s, const ScVrpBinding *b) 
         if (r.lhs.binding != b && r.rhs.binding != b) s->relations[kept++] = r;
     }
     s->relation_count = kept;
+    kept = 0;
+    for (size_t i = 0; i < s->window_count; ++i) {
+        ScWindow w = s->windows[i];
+        if (w.increment.binding != b && w.start.binding != b && w.end.binding != b) s->windows[kept++] = w;
+    }
+    s->window_count = kept;
 }
 
 static void sc_invalidate_aliases(const ScVrp *v, ScVrpState *s) {
@@ -366,11 +396,24 @@ static void sc_add_relation(ScVrpState *s, ScBound a, ScBound b, bool strict) {
     if (!sc_relation_in(s, r)) s->relations[s->relation_count++] = r;
 }
 
+static bool sc_window_in(const ScVrpState *s, ScWindow w) {
+    for (size_t i = 0; i < s->window_count; ++i) {
+        ScWindow other = s->windows[i];
+        if ((!w.strict || other.strict) && sc_bound_equal(w.start, other.start) &&
+            sc_bound_equal(w.increment, other.increment) && sc_bound_equal(w.end, other.end)) return true;
+    }
+    return false;
+}
+
 static ScRange sc_bound_range(const ScVrp *v, const ScVrpState *s, ScBound b) {
     if (b.binding == nullptr) return (ScRange){ b.offset, b.offset };
     ScRange x = sc_binding_value(v, s, b.binding).range;
     return b.scale > 0 ? (ScRange){ x.lo * b.scale + b.offset, x.hi * b.scale + b.offset }
                        : (ScRange){ x.hi * b.scale + b.offset, x.lo * b.scale + b.offset };
+}
+
+static ScValue sc_affine_value(const ScVrp *v, const ScVrpState *s, ScBound b, ScIntType type) {
+    return (ScValue){ .type = type, .range = sc_bound_range(v, s, b), .bound = b };
 }
 
 /* Substitute a known integer upper bound into a monotone affine term.
@@ -392,15 +435,19 @@ static bool sc_affine_at_most(ScBound a, ScBound b, bool strict) {
            (strict ? a.offset < b.offset : a.offset <= b.offset);
 }
 
-static bool sc_proves_affine(const ScVrpState *s, ScBound term, ScBound limit, bool strict,
+static bool sc_proves_affine(const ScVrp *v, const ScVrpState *s, ScBound term, ScBound limit, bool strict,
                              unsigned remaining, uint32_t used) {
     if (sc_affine_at_most(term, limit, strict)) return true;
+    if (limit.binding == nullptr) {
+        ScRange range = sc_bound_range(v, s, term);
+        if (range.hi < limit.offset || (!strict && range.hi == limit.offset)) return true;
+    }
     if (remaining == 0) return false;
     for (size_t i = 0; i < s->relation_count; ++i) {
         uint32_t bit = UINT32_C(1) << i;
         if (used & bit) continue;
         ScBound upper = sc_affine_upper(term, s->relations[i]);
-        if (upper.valid && sc_proves_affine(s, upper, limit, strict, remaining - 1, used | bit)) return true;
+        if (upper.valid && sc_proves_affine(v, s, upper, limit, strict, remaining - 1, used | bit)) return true;
     }
     return false;
 }
@@ -413,12 +460,14 @@ static bool sc_proves_order(const ScVrp *v, const ScVrpState *s, ScValue a, ScVa
 
     /* A stride can require the loop test, a preheader guard on the trip
      * count, and the relation from dividing the slice length. */
-    if (a.bound.scale > 1 && sc_proves_affine(s, a.bound, b.bound, strict, 3, 0)) return true;
+    if (a.bound.scale > 0 && (a.bound.scale > 1 || a.bound.offset != 0 || b.bound.offset != 0 ||
+                              b.bound.binding == nullptr) &&
+        sc_proves_affine(v, s, a.bound, b.bound, strict, 3, 0)) return true;
     if (a.bound.scale == 1) {
         for (size_t i = 0; i < s->relation_count; ++i) {
             ScBound upper = sc_affine_upper(a.bound, s->relations[i]);
             if (upper.valid && upper.scale > 1 &&
-                sc_proves_affine(s, upper, b.bound, strict, 3, UINT32_C(1) << i)) return true;
+                sc_proves_affine(v, s, upper, b.bound, strict, 3, UINT32_C(1) << i)) return true;
         }
     }
 
@@ -453,6 +502,60 @@ static bool sc_proves_order(const ScVrp *v, const ScVrpState *s, ScValue a, ScVa
         }
     } while (changed);
     return false;
+}
+
+static ScValue sc_arithmetic_on_path(const ScVrp *v, const ScVrpState *s, ScTokKind op,
+                                      ScValue a, ScValue b) {
+    ScValue result = sc_arithmetic(op, a, b);
+    if (result.bound.valid || result.type.bits == 0 || (op != SC_TOK_PLUS && op != SC_TOK_MINUS)) return result;
+    ScIntType type = result.type;
+    a = sc_convert(a, type);
+    b = sc_convert(b, type);
+    if (op == SC_TOK_PLUS && a.range.lo == a.range.hi) {
+        ScValue swap = a;
+        a = b;
+        b = swap;
+    }
+    if (!a.bound.valid || b.range.lo != b.range.hi) return result;
+    ScVrpInt offset = op == SC_TOK_PLUS ? b.range.lo : -b.range.lo;
+    ScRange range = sc_type_range(type);
+    if (offset > 0) {
+        if (!sc_proves_order(v, s, a, sc_constant_value(type, range.hi - offset), false)) return result;
+    } else if (!sc_proves_order(v, s, sc_constant_value(type, range.lo - offset), a, false)) {
+        return result;
+    }
+    ScRange shifted = { a.range.lo + offset, a.range.hi + offset };
+    if (shifted.lo > range.lo) range.lo = shifted.lo;
+    if (shifted.hi < range.hi) range.hi = shifted.hi;
+    return (ScValue){ .type = type, .range = range, .bound = sc_bound_transform(a.bound, 1, offset) };
+}
+
+/* A nonnegative sum bounded by an in-range slice length cannot wrap. Each
+ * operand may use a smaller cursor, including an earlier match source. */
+static bool sc_window_proves(const ScVrp *v, const ScVrpState *s, ScValue start,
+                              ScValue increment, ScValue end, bool strict) {
+    for (size_t i = 0; i < s->window_count; ++i) {
+        ScWindow w = s->windows[i];
+        if (!sc_proves_order(v, s, sc_affine_value(v, s, w.end, end.type), end, false)) continue;
+        ScValue base = sc_affine_value(v, s, w.start, end.type);
+        ScValue count = sc_affine_value(v, s, w.increment, end.type);
+        if (sc_proves_order(v, s, start, base, false) &&
+            sc_proves_order(v, s, increment, count, strict && !w.strict)) return true;
+    }
+    return false;
+}
+
+static bool sc_index_window_proves(const ScVrp *v, const ScVrpState *s, const ScExpr *index, ScValue end) {
+    if (s->window_count == 0 || end.type.bits == 0 ||
+        index->kind != SC_EXPR_BINARY || index->binary.op != SC_TOK_PLUS) return false;
+    ScValue a = sc_value(v, s, index->binary.lhs);
+    ScValue b = sc_value(v, s, index->binary.rhs);
+    ScIntType t = sc_common_type(a.type, b.type);
+    a = sc_convert(a, t);
+    b = sc_convert(b, t);
+    if (t.bits == 0 || a.range.lo < 0 || b.range.lo < 0 ||
+        end.range.hi > sc_type_range(t).hi) return false;
+    return sc_window_proves(v, s, a, b, end, true) || sc_window_proves(v, s, b, a, end, true);
 }
 
 static ScVrpState sc_clone_state(const ScVrp *v, const ScVrpState *s) {
@@ -498,6 +601,17 @@ static bool sc_join(const ScVrp *v, ScVrpState *to, const ScVrpState *from, bool
         } else changed = true;
     }
     to->relation_count = kept;
+    kept = 0;
+    for (size_t i = 0; i < to->window_count; ++i) {
+        ScWindow w = to->windows[i];
+        if (sc_window_in(from, w)) to->windows[kept++] = w;
+        else {
+            changed = true;
+            w.strict = false;
+            if (to->windows[i].strict && sc_window_in(from, w)) to->windows[kept++] = w;
+        }
+    }
+    to->window_count = kept;
     return changed;
 }
 
@@ -519,6 +633,31 @@ static void sc_assume_order(ScVrpState *s, ScValue a, ScValue b, bool strict) {
     sc_narrow_bound(s, a.bound, b.range.hi - gap, true);
     sc_narrow_bound(s, b.bound, a.range.lo + gap, false);
     sc_add_relation(s, a.bound, b.bound, strict);
+}
+
+/* N <= end - start implies start + N <= end only when the subtraction
+ * has already been shown to be non-wrapping on this edge. */
+static void sc_assume_remaining(const ScVrp *v, ScVrpState *s, ScValue minimum,
+                                const ScExpr *remaining, bool strict) {
+    if (!s->reachable || minimum.range.lo < 0 ||
+        remaining->kind != SC_EXPR_BINARY || remaining->binary.op != SC_TOK_MINUS) return;
+    ScValue end = sc_value(v, s, remaining->binary.lhs);
+    ScValue start = sc_value(v, s, remaining->binary.rhs);
+    ScIntType t = sc_common_type(end.type, start.type);
+    ScIntType comparison = sc_common_type(t, minimum.type);
+    if (!t.is_unsigned || !comparison.is_unsigned || comparison.bits < t.bits) return;
+    start = sc_convert(start, t);
+    end = sc_convert(end, t);
+    if (!sc_proves_order(v, s, start, end, false)) return;
+    if (minimum.range.lo == minimum.range.hi) {
+        ScBound required = sc_bound_transform(start.bound, 1, minimum.range.lo);
+        sc_add_relation(s, required, end.bound, strict);
+    } else if (minimum.bound.valid && start.bound.valid && end.bound.valid) {
+        ScWindow window = { .increment = minimum.bound, .start = start.bound, .end = end.bound, .strict = strict };
+        if (s->window_count < SC_VRP_MAX_WINDOWS && !sc_window_in(s, window)) {
+            s->windows[s->window_count++] = window;
+        }
+    }
 }
 
 /* Truth edges only refine expressions whose evaluation cannot change a
@@ -564,21 +703,15 @@ static void sc_assume_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool 
     b = sc_convert(b, common);
     switch (op) {
         case SC_TOK_LT:
-            if (truth) sc_assume_order(s, a, b, true);
-            else sc_assume_order(s, b, a, false);
-            break;
         case SC_TOK_LT_EQ:
-            if (truth) sc_assume_order(s, a, b, false);
-            else sc_assume_order(s, b, a, true);
-            break;
         case SC_TOK_GT:
-            if (truth) sc_assume_order(s, b, a, true);
-            else sc_assume_order(s, a, b, false);
+        case SC_TOK_GT_EQ: {
+            bool forward = truth == (op == SC_TOK_LT || op == SC_TOK_LT_EQ);
+            bool strict = truth == (op == SC_TOK_LT || op == SC_TOK_GT);
+            sc_assume_order(s, forward ? a : b, forward ? b : a, strict);
+            sc_assume_remaining(v, s, forward ? a : b, forward ? rhs : lhs, strict);
             break;
-        case SC_TOK_GT_EQ:
-            if (truth) sc_assume_order(s, b, a, false);
-            else sc_assume_order(s, a, b, true);
-            break;
+        }
         case SC_TOK_EQEQ:
         case SC_TOK_BANG_EQ:
             if ((op == SC_TOK_EQEQ) == truth) {
@@ -833,7 +966,8 @@ static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
                 len = sc_binding_value(v, s, base->vrp_binding);
             }
             ScValue i = sc_value(v, s, idx);
-            e->index.bounds_elided = i.range.lo >= 0 && sc_proves_order(v, s, i, len, true);
+            e->index.bounds_elided = (i.range.lo >= 0 && sc_proves_order(v, s, i, len, true)) ||
+                                     sc_index_window_proves(v, s, idx, len);
             break;
         }
         case SC_EXPR_SUBSLICE: {
@@ -904,6 +1038,21 @@ static ScRelation sc_quotient_relation(const ScVrp *v, const ScVrpState *s, cons
     return (ScRelation){ .lhs = product, .rhs = numerator.bound };
 }
 
+/* A direct slice load that returned successfully establishes a fact for
+ * subsequent statements. Exclude aliases and expressions with side effects. */
+static void sc_after_slice_read(const ScVrp *v, ScVrpState *s, const ScExpr *e) {
+    if (e == nullptr || e->kind != SC_EXPR_INDEX) return;
+    const ScVrpBinding *slice = e->index.base->vrp_binding;
+    if (slice == nullptr || slice->type->kind != SC_TY_SLICE || slice->address_taken ||
+        slice->type->is_volatile || e->ty->is_volatile) return;
+    ScValue index = sc_value(v, s, e->index.index);
+    ScValue length = sc_binding_value(v, s, slice);
+    if (index.range.lo >= 0 && index.bound.valid &&
+        (index.bound.binding == nullptr || !index.bound.binding->address_taken)) {
+        sc_assume_order(s, index, length, true);
+    }
+}
+
 static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, bool check) {
     ScExpr *e = bb->expr;
     if (bb->decl != nullptr) {
@@ -912,6 +1061,7 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
         bool slice = bb->decl->type->kind == SC_TY_SLICE;
         ScValue val = slice ? sc_slice_value(v, s, e) : sc_value(v, s, e);
         ScRelation quotient = effects || slice ? (ScRelation){} : sc_quotient_relation(v, s, bb->decl, e, val);
+        if (!effects) sc_after_slice_read(v, s, e);
         sc_store(v, s, bb->decl, val);
         sc_add_relation(s, quotient.lhs, quotient.rhs, false);
         return false;
@@ -1198,6 +1348,9 @@ static bool sc_covers(const ScVrp *v, const ScVrpState *cover, const ScVrpState 
     }
     for (size_t i = 0; i < cover->relation_count; ++i) {
         if (!sc_relation_in(incoming, cover->relations[i])) return false;
+    }
+    for (size_t i = 0; i < cover->window_count; ++i) {
+        if (!sc_window_in(incoming, cover->windows[i])) return false;
     }
     return true;
 }

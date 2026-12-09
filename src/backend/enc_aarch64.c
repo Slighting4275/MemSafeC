@@ -682,6 +682,15 @@ bool sc_encode_aarch64(ScInterner *intern,
                         }
                         break;
                     }
+                    case LIR_EXTEND: {
+                        uint32_t dst = a64_register(fn, ins->dst, 9);
+                        uint32_t src = a64_operand(out_obj, fn, ins->a, 9);
+                        uint32_t mask = (uint32_t)ins->size_bytes * 8 - 1;
+                        uint32_t op = ins->is_unsigned ? 0xd3400000u : 0x93400000u;
+                        a64_emit(out_obj, op | (mask << 10) | (src << 5) | dst);
+                        a64_store_vreg(out_obj, fn, ins->dst, dst);
+                        break;
+                    }
                     case LIR_ALLOCA: {
                         uint32_t rd = a64_register(fn, ins->dst, 9);
                         a64_addr_fp(out_obj, rd, fn->ra.alloca_slot[ins->dst]);

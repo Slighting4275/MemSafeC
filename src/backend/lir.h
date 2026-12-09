@@ -18,6 +18,7 @@ typedef enum ScLirOp : uint8_t {
     LIR_CONST,      /* dst = imm */
     LIR_ARG,        /* dst = incoming arg[imm] */
     LIR_COPY,       /* dst = a */
+    LIR_EXTEND,     /* Canonicalize the low size_bytes of a as an integer. */
     LIR_ADD,        /* dst = a + b */
     LIR_SUB,        /* dst = a - b */
     LIR_MUL,        /* dst = a * b */
@@ -203,6 +204,7 @@ typedef struct ScLirInst {
     bool mutable_def;  /* A promoted store may define a new value on later loop entries. */
     bool keep_copy;    /* Preserve the live-range split until register allocation. */
     bool slice_descriptor; /* A local slice slot, or a promoted store to one of its words. */
+    bool narrow_slot; /* Nonvolatile integer allocation with a 1-, 2-, or 4-byte value. */
     bool is_f32;        /* Widen a float LOAD to double or narrow a double for a float STORE. */
     enum : uint8_t { SC_A64_DEFAULT, SC_A64_IMMEDIATE, SC_A64_LSL, SC_A64_INDEXED } a64_form;
     uint32_t a64_index;  /* Only SC_A64_INDEXED. The scale is in imm. */
@@ -260,6 +262,7 @@ typedef struct ScRegAllocResult {
     struct ScRematConstant *remat; /* Small constants recreated at each use */
     uint32_t frame_size;      /* 16-byte aligned frame size in bytes */
     uint16_t used_callee_regs;/* Bitmask of used callee-saved regs */
+    bool narrow_integer;      /* Function has explicit register width conversions. */
 } ScRegAllocResult;
 
 enum { SC_A64_CALLEE_REGS = 10, SC_A64_CALLER_REGS = 4 };

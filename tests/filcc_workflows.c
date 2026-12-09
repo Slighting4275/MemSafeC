@@ -207,7 +207,7 @@ int main(int argc, char **argv) {
     else if (strcmp(mode, "img-audit") == 0) img_audit();
     else if (strcmp(mode, "img-metrics-audit") == 0) img_metrics_audit();
     else if (strncmp(mode, "img-", 4) == 0) img_workflow(mode, argc - 3, argv + 3);
-    else if (strncmp(mode, "pack-", 5) == 0) pack_workflow(mode);
+    else if (strncmp(mode, "pack-", 5) == 0) pack_workflow(mode, argc > 3 ? argv[3] : nullptr);
     else if (strcmp(mode, "inspect") == 0 || strcmp(mode, "inspect-debug") == 0)
         inspector_workflow(strcmp(mode, "inspect-debug") == 0);
     else if (strcmp(mode, "wav-audit") == 0) wav_audit();

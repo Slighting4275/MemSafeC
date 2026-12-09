@@ -685,19 +685,20 @@ static void gdb_actions(Args *args, const char *const commands[]) {
 }
 
 static void m11c_fixture(Debugger *d, const char *image, bool arm) {
-    Path entry, dispatch, read, relay, call, values, entry_break, read_break, values_break;
+    Path argc, entry, dispatch, read, relay, call, values, entry_break, read_break, values_break;
+    source_location(argc, caller, "if (argc > 2)");
     source_location(entry, caller, "GDB_ENTRY");
     source_location(dispatch, caller, "GDB_DISPATCH");
     source_location(read, checks, "GDB_BOUNDS");
     source_location(relay, checks, "GDB_RELAY");
     source_location(call, checks, "GDB_INLINE_CALL");
     source_location(values, checks, "GDB_VALUES");
-    const Trace entry_trace[] = { { "main", entry } };
+    const Trace entry_trace[] = { { "main", argc } };
     const Trace read_trace[] = { { "read_element", read }, { "relay", relay }, { "checked_probe", call },
         { "dispatch", dispatch }, { "main", entry } };
     const Trace values_trace[] = { { "checked_probe", values }, { "dispatch", dispatch }, { "main", entry } };
     Args setup = {}, after = {};
-    add_break(&setup, entry_break, entry);
+    add_break(&setup, entry_break, argc);
     gdb_mark(&after, "echo M11C entry\n");
     gdb_actions(&after, (const char *const[]){ "print argc", nullptr });
     add_break(&after, read_break, read);
@@ -840,6 +841,8 @@ static void m11c(void) {
     }
 }
 
+static const char wav_frame_bytes_use[] = "if (read_u16(format, 12) != frame_bytes";
+
 static void wav_debug(const char *generator) {
     const char *const sources[] = { "tools/sc_wav/main.sc", "tools/sc_wav/riff.sc", "tools/sc_wav/dsp.sc", nullptr };
     Path work, fixture, location[3];
@@ -850,7 +853,7 @@ static void wav_debug(const char *generator) {
     put_blob(manifest_path, manifest);
     free(manifest.data);
     path_format(fixture, "%s/stereo-double-clipping.in", work);
-    source_location(location[0], "tools/sc_wav/riff.sc", "input->channels = channels;");
+    source_location(location[0], "tools/sc_wav/riff.sc", wav_frame_bytes_use);
     source_location(location[1], "tools/sc_wav/dsp.sc", "return (int16_t)bits;");
     source_location(location[2], "tools/sc_wav/dsp.sc", "apply_gain(channel->scaled, gain);");
     for (size_t i = 0; i < 3; ++i) {
@@ -1586,10 +1589,10 @@ static void m17c(void) {
               "bytes = 64", "digest = 1529703480225630010", "$10 = 2\n", nullptr }, nullptr },
     };
     const M17cStop audio[] = {
-        { "riff-format", "tools/sc_wav/riff.sc", "input->channels = channels;",
-          (const char *const[]){ "p channels", "p rate", "p frame_bytes", "p format", nullptr },
-          (const char *const[]){ "in wav_read_header (", "$1 = 2\n$2 = 44100\n$3 = 4\n",
-              "$4 = {ptr = <optimized out>, len = 16}", nullptr }, nullptr },
+        { "riff-format", "tools/sc_wav/riff.sc", wav_frame_bytes_use,
+          (const char *const[]){ "p channels", "p rate", "p frame_bytes", "p format.len", nullptr },
+          (const char *const[]){ "in wav_read_header (", "$1 = 2\n$2 = 44100\n$3 = 4\n$4 = 16\n",
+              "format = {ptr = 0x", nullptr }, nullptr },
         { "pcm-decode", "tools/sc_wav/dsp.sc", "size_t complete = input.len / 4;",
           (const char *const[]){ "p left.len", "frame 1", "info locals", "p gain", "frame 2", "p *input", "frame 0", nullptr },
           (const char *const[]){ "#0  decode_stereo_pcm16 (", "in wav_process_block (", "$5 = 33\n", "$6 = 2\n",
@@ -1664,8 +1667,41 @@ static void m17c(void) {
 }
 
 static void pack_debug(void) {
-    Path work;
-    work_dir(work, "build/tests", "m18a-dwarf");
+    Path work, raw, framed;
+    work_dir(work, "build/tests", "pack-dwarf");
+    path_format(raw, "%s/debug.raw", work);
+    path_format(framed, "%s/debug.scp", work);
+    put_blob(raw, (Blob){ "AAAAAAAAA", 9 });
+    /* Independent 9-byte fixture with one literal and one overlapping match. */
+    char frame[] = {
+        'S', 'C', 'P', 'K', 1, 0, 0, 0, 9, 0, 0, 0, 5, 0, 0, 0,
+        (char)0x89, (char)0xc0, 0x75, 0x33, 0, 'A', (char)0x84, 1, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, (char)0x89, (char)0xc0, 0x75, 0x33,
+    };
+    put_blob(framed, (Blob){ frame, sizeof frame });
+    const M17cStop compress[] = {
+        { "crc", "tools/sc_pack/crc.sc", "block = (block >> 8)",
+          (const char *const[]){ "p input.len", "p input.ptr[0]@input.len", nullptr },
+          (const char *const[]){ "pack_crc_block (", "byte = 65", "i = 0", "running = 4294967295",
+                                "block = 4294967295", "$1 = 9", "$2 = \"AAAAAAAAA\"", nullptr }, nullptr },
+        { "crc-updated", "tools/sc_pack/crc.sc", "running = (running >> 8)",
+          (const char *const[]){ "frame 1", "p raw", "p stats->framed_bytes", "frame 0", nullptr },
+          (const char *const[]){ "block = 740712820", "running = 4294967295", "in pack_compress",
+                                "$3 = 9", "$4 = 8", nullptr }, nullptr },
+        { "match", "tools/sc_pack/codec.sc", "while (length < limit",
+          (const char *const[]){ "p input.len", "p input.ptr[0]@input.len", nullptr },
+          (const char *const[]){ "pack_find_matches (", "length = 0", "limit = 8", "source = 0",
+                                "at = 1", "hash = <optimized out>", "$5 = 9", "$6 = \"AAAAAAAAA\"", nullptr }, nullptr },
+    };
+    const M17cStop decompress[] = {
+        { "decode", "tools/sc_pack/codec.sc", "if (distance == 0 || distance > written)",
+          (const char *const[]){ "p output.ptr[0]", "p input.len", "p /x input.ptr[0]@input.len", nullptr },
+          (const char *const[]){ "pack_decode_tokens (", "distance = 1", "length = 8", "written = 1",
+                                "read = 3", "$1 = 65", "$2 = 5", "$3 = {0x0, 0x41, 0x84, 0x1, 0x0}", nullptr }, nullptr },
+        { "decode-exit", "tools/sc_pack/codec.sc", "return written == output.len;",
+          (const char *const[]){ "p output.len", nullptr },
+          (const char *const[]){ "written = 9", "read = <optimized out>", "$4 = 9", nullptr }, nullptr },
+    };
     for (size_t i = 0; i < 3; ++i) {
         Path plain, debug, path;
         path_format(plain, "%s/%s", work, isa_names[i]);
@@ -1686,9 +1722,14 @@ static void pack_debug(void) {
         path_format(path, "%s.verify", debug);
         put_blob(path, verify);
         free(verify.data);
-        printf("PASS [M18a] %s sc_pack DWARF 4, clean verifier, and byte-identical .text/.eh_frame\n", isa_names[i]);
+        m17c_inspect_frames(debug, i, "compress", raw, compress, sizeof compress / sizeof *compress);
+        Path decoder;
+        path_format(decoder, "%s-decode", debug);
+        REQUIRE(link(debug, decoder) == 0);
+        m17c_inspect_frames(decoder, i, "decompress", framed, decompress, sizeof decompress / sizeof *decompress);
+        printf("PASS [M18b] %s sc_pack DWARF 4, section parity, and five optimized GDB stops\n", isa_names[i]);
     }
-    printf("M18a DWARF logs %s\n", work);
+    printf("sc_pack DWARF and GDB logs %s\n", work);
 }
 
 void debug_workflow(const char *mode, const char *extra) {

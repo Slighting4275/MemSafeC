@@ -43,7 +43,9 @@ typedef struct ScStackAddr {
 
 typedef struct ScStackSlot {
     uint8_t words;
+    uint8_t width;
     bool escapes;
+    bool is_unsigned;
     bool slice_descriptor;
     uint32_t first_vreg;
 } ScStackSlot;
@@ -70,9 +72,12 @@ static void sc_mark_escape(ScStackSlot *slots, const ScStackAddr *addr, uint32_t
 static bool sc_local_word(const ScLirInst *ins, const ScStackAddr *addr, const ScStackSlot *slots,
                           uint32_t *root, uint32_t *word) {
     if ((ins->op != LIR_LOAD && ins->op != LIR_STORE) || ins->a == SC_VREG_NONE ||
-        addr[ins->a].root == 0 || ins->size_bytes != 8 || ins->is_f32) return false;
+        addr[ins->a].root == 0 || ins->is_f32) return false;
     ScStackAddr mem = addr[ins->a];
     *root = mem.root - 1;
+    const ScStackSlot *slot = &slots[*root];
+    if (ins->size_bytes != slot->width ||
+        (slot->width < 8 && ins->op == LIR_LOAD && ins->is_unsigned != slot->is_unsigned)) return false;
     if (mem.offset < 0 || mem.offset % 8 != 0 || (uint64_t)mem.offset / 8 >= slots[*root].words) return false;
     *word = (uint32_t)mem.offset / 8;
     return true;
@@ -176,9 +181,17 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
     for (uint32_t v = 0; v < n; ++v) {
         const ScLirInst *ins = sc_single_def(fn, defs, v);
         slots[v].first_vreg = SC_VREG_NONE;
-        if (ins != nullptr && ins->op == LIR_ALLOCA && (ins->imm == 8 || ins->imm == 16)) {
+        /* The vector path and its scalar continuation share one allocation.
+         * Leave their established interference graph intact. */
+        if (ins != nullptr && ins->op == LIR_ALLOCA && ins->narrow_slot && !fn->has_vectors) {
+            addr[v].root = v + 1;
+            slots[v].words = 1;
+            slots[v].width = ins->size_bytes;
+            slots[v].is_unsigned = ins->is_unsigned;
+        } else if (ins != nullptr && ins->op == LIR_ALLOCA && (ins->imm == 8 || ins->imm == 16)) {
             addr[v].root = v + 1;
             slots[v].words = (uint8_t)(ins->imm / 8);
+            slots[v].width = 8;
             slots[v].slice_descriptor = ins->slice_descriptor;
         }
     }
@@ -229,8 +242,11 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
                 bool load = ins->op == LIR_LOAD;
                 uint32_t dst = load ? ins->dst : reg;
                 uint32_t src = load ? reg : ins->b;
-                *ins = (ScLirInst){ .op = LIR_COPY, .dst = dst, .dst2 = SC_VREG_NONE,
+                bool narrow = !load && slots[root].width < 8;
+                *ins = (ScLirInst){ .op = narrow ? LIR_EXTEND : LIR_COPY, .dst = dst, .dst2 = SC_VREG_NONE,
                                     .a = src, .b = SC_VREG_NONE,
+                                    .size_bytes = narrow ? slots[root].width : 0,
+                                    .is_unsigned = narrow && slots[root].is_unsigned,
                                     .location = ins->location,
                                     .slice_descriptor = !load && slots[root].slice_descriptor,
                                     .mutable_def = !load && (bb->id != 0 || cfg.pred_start[1] != 0) };
@@ -246,7 +262,7 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
 static bool sc_can_speculate(const ScLirInst *i) {
     if (i->trap_ovf) return false;
     switch (i->op) {
-        case LIR_CONST: case LIR_COPY: case LIR_FUNC_ADDR: case LIR_STR_ADDR: case LIR_DATA_ADDR:
+        case LIR_CONST: case LIR_COPY: case LIR_EXTEND: case LIR_FUNC_ADDR: case LIR_STR_ADDR: case LIR_DATA_ADDR:
         case LIR_ADD: case LIR_SUB: case LIR_MUL: case LIR_SHL: case LIR_SAR: case LIR_SHR:
         case LIR_AND: case LIR_OR: case LIR_XOR: case LIR_NEG: case LIR_NOT:
         case LIR_CMP_EQ: case LIR_CMP_NE: case LIR_CMP_LT: case LIR_CMP_LE:

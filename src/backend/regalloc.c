@@ -17,6 +17,7 @@ typedef struct ScRegNode {
     uint32_t prefer;
     uint64_t weight;
     bool no_caller;
+    uint16_t forbidden;
     uint8_t simd_width;
     uint32_t defs;
     const ScLirInst *definition;
@@ -383,11 +384,13 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
     }
     ScBitSet live = sc_bitset_new(&scratch, n);
     bool x64_leaf = x64;
+    fn->ra.narrow_integer = false;
 
     for (uint32_t k = 0; k < cfg.reachable; ++k) {
         uint32_t b = cfg.rpo[k];
         const ScLirBlock *block = &fn->blocks[b];
         uint64_t weight = weights[b];
+        uint16_t pending_args = 0;
         /* Keeping a loop's operands in registers takes precedence over
          * values only needed in its checked scalar continuation. */
         if (fn->has_byte_metrics && block->simd_body) weight *= 32;
@@ -423,7 +426,15 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
                 nodes[ins->dst].prefer = copy;
                 if (nodes[copy].prefer == SC_VREG_NONE) nodes[copy].prefer = ins->dst;
             }
-            if (x64 && ins->op == LIR_ARG) nodes[ins->dst].no_caller = true;
+            if (x64 && ins->op == LIR_ARG) {
+                /* Incoming r8/r9 may still be needed by later captures. Our
+                 * volatile allocation bank has r8-r11 at indices 5-8. */
+                nodes[ins->dst].forbidden |= pending_args;
+                if (ins->loc.file == SC_ABI_GPR && ins->loc.reg >= 8 && ins->loc.reg <= 11) {
+                    pending_args |= (uint16_t)(1u << (ins->loc.reg - 8 + preserved));
+                }
+            }
+            fn->ra.narrow_integer |= ins->op == LIR_EXTEND;
             if (ins->dst != SC_VREG_NONE) {
                 ++nodes[ins->dst].defs;
                 nodes[ins->dst].definition = ins;
@@ -489,8 +500,10 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
             continue;
         }
         int callers = x64 ? (x64_leaf ? 4 : 0) : SC_A64_CALLER_REGS;
-        int limit = node->no_caller ? preserved : preserved + callers;
-        uint16_t forbidden = 0;
+        bool fixed_capture = x64 && !fn->ra.narrow_integer && node->definition != nullptr &&
+                             node->definition->op == LIR_ARG;
+        int limit = node->no_caller || fixed_capture ? preserved : preserved + callers;
+        uint16_t forbidden = node->forbidden;
         for (size_t j = 0; j < node->count; ++j) {
             int r = fn->ra.vreg_to_reg[node->neighbors[j]];
             if (r >= 0) forbidden |= (uint16_t)(1u << r);

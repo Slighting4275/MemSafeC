@@ -76,6 +76,47 @@ static bool sc_eliminate_unused(ScLirFunc *fn, const uint32_t *uses) {
     return changed;
 }
 
+/* Scope the width-aware peepholes to functions with integer slot promotion.
+ * The general scalar and SIMD lowering paths otherwise keep their old forms. */
+static void sc_fold_narrow_shifts(ScLirFunc *fn, const uint32_t *defs) {
+    uint32_t n = fn->vreg_count;
+    const ScLirInst **unique = calloc(n, sizeof(*unique));
+    if (unique == nullptr) abort();
+    bool narrow = false;
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        ScLirBlock *block = &fn->blocks[b];
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            ScLirInst *ins = &block->insts[i];
+            if (ins->is_dead) continue;
+            narrow |= ins->op == LIR_EXTEND;
+            if (ins->dst < n && defs[ins->dst] == 1) unique[ins->dst] = ins;
+        }
+    }
+    if (narrow) {
+        for (uint32_t b = 0; b < fn->block_count; ++b) {
+            ScLirBlock *block = &fn->blocks[b];
+            for (size_t i = 0; i < block->inst_count; ++i) {
+                ScLirInst *ins = &block->insts[i];
+                if (ins->is_dead || (ins->op != LIR_SHR && ins->op != LIR_SAR) ||
+                    ins->a >= n || ins->b >= n) continue;
+                const ScLirInst *left = unique[ins->a], *shift = unique[ins->b];
+                if (left == nullptr || left->op != LIR_SHL || left->b >= n ||
+                    left->a >= n || defs[left->a] != 1 ||
+                    shift == nullptr || shift->op != LIR_CONST) continue;
+                const ScLirInst *left_shift = unique[left->b];
+                if (left_shift == nullptr || left_shift->op != LIR_CONST || left_shift->imm != shift->imm ||
+                    (shift->imm != 32 && shift->imm != 48 && shift->imm != 56)) continue;
+                ins->is_unsigned = ins->op == LIR_SHR;
+                ins->size_bytes = (uint8_t)((64 - shift->imm) / 8);
+                ins->op = LIR_EXTEND;
+                ins->a = left->a;
+                ins->b = SC_VREG_NONE;
+            }
+        }
+    }
+    free(unique);
+}
+
 static void sc_opt_func(ScLirFunc *fn) {
     uint32_t n = fn->vreg_count;
     if (n == 0) return;
@@ -105,6 +146,8 @@ static void sc_opt_func(ScLirFunc *fn) {
             }
         }
     }
+
+    sc_fold_narrow_shifts(fn, defs);
 
     /* Pass 1: Constant folding (arithmetic + comparisons) & algebraic peepholes */
     for (uint32_t b = 0; b < fn->block_count; ++b) {
@@ -142,6 +185,12 @@ static void sc_opt_func(ScLirFunc *fn) {
                 switch (ins->op) {
                     case LIR_NEG:     r = (int64_t)(0ULL - ua); break;
                     case LIR_NOT:     r = (ua == 0ULL) ? 1 : 0; break;
+                    case LIR_EXTEND: {
+                        unsigned shift = 64 - (unsigned)ins->size_bytes * 8;
+                        uint64_t low = ua << shift;
+                        r = ins->is_unsigned ? (int64_t)(low >> shift) : ((int64_t)low >> shift);
+                        break;
+                    }
                     case LIR_CLZ64:   r = (ua == 0ULL) ? 64 : (int64_t)__builtin_clzll(ua); break;
                     case LIR_CTZ64:   r = (ua == 0ULL) ? 64 : (int64_t)__builtin_ctzll(ua); break;
                     case LIR_BSWAP64: r = (int64_t)__builtin_bswap64(ua); break;

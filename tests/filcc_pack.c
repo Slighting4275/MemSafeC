@@ -306,6 +306,51 @@ static const struct PackTarget {
     TestBackend backend;
 } pack_targets[] = { { "sse2", BACKEND_SSE2 }, { "avx2", BACKEND_AVX2 }, { "neon-tcg", BACKEND_NEON } };
 
+static void check_scalar_guards(const char *binary) {
+    static const struct {
+        const char *signature;
+        bool checked;
+    } cases[] = {
+        { "uint8_t lookahead(", false }, { "uint8_t lookahead_add(", false },
+        { "uint8_t shifted_hash(", false }, { "uint8_t narrow_mask(", false },
+        { "void guarded_copy(", false }, { "void unchecked_copy(", true },
+        { "uint8_t unchecked_add(", true }, { "uint8_t unchecked_sub(", true },
+        { "uint8_t wide_mask(", true }, { "uint8_t signed_mask(", true },
+    };
+    Path path;
+    path_format(path, "%s.c", binary);
+    Blob generated = read_file(path);
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        const char *start = strstr(generated.data, cases[i].signature);
+        REQUIRE(start != nullptr);
+        const char *end = strstr(start, "\n}\n");
+        REQUIRE(end != nullptr);
+        const char *check = strstr(start, "SC_TRAP()");
+        REQUIRE((check != nullptr && check < end) == cases[i].checked);
+    }
+    free(generated.data);
+}
+
+static void pack_bounds(void) {
+    Path work, binary;
+    work_dir(work, "build/tests", "m18b-bounds");
+    const char *const sources[] = { "tests/m18b/scalar.sc", nullptr };
+    const char *const bad[] = { "x", "xx", "xxx", "xxxx", "xxxxx", "xxxxxxx" };
+    for (TestBackend b = 0; b < BACKEND_COUNT; ++b) {
+        path_format(binary, "%s/%s%s", work, backend_names[b], b == BACKEND_WIN64 ? ".exe" : "");
+        build_test(b, binary, sources, nullptr);
+        if (b == BACKEND_CC) check_scalar_guards(binary);
+        require_result("guarded lookahead, hash, overlap and narrow locals",
+                       run_test(b, binary, (const char *const[]){ "xxxxxx", nullptr }), 0, "", nullptr);
+        for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
+            require_result("unproven wrap, mask, cursor or shortened-slice bounds",
+                           run_test(b, binary, (const char *const[]){ bad[i], nullptr }),
+                           trap_status(b), "", trap_message(b));
+        }
+        printf("PASS [M18b] %s guarded operations and six retained bounds traps\n", backend_names[b]);
+    }
+}
+
 static void benchmark_input(const char *name) {
     FILE *file = fopen(name, "wb");
     REQUIRE(file != nullptr);
@@ -377,12 +422,13 @@ static double median(double data[PAIRS]) {
     return data[PAIRS / 2];
 }
 
-static void pack_bench(void) {
+static void pack_bench(const char *baseline) {
     cpu_set_t cpus;
     REQUIRE(sched_getaffinity(0, sizeof cpus, &cpus) == 0 && CPU_COUNT(&cpus) == 1 && CPU_ISSET(1, &cpus));
     REQUIRE(native_avx2());
-    Path work, plain[2], targets[3], raw, frame, output, report, path;
-    work_dir(work, "build/tests", "m18a-bench");
+    Path work, plain[2], targets[3], baseline_targets[3], raw, frame, output, report, path;
+    const char *base_name = baseline == nullptr ? "plain-c" : "baseline";
+    work_dir(work, "build/tests", "pack-bench");
     printf("sc_pack benchmark directory %s\n", work);
     path_format(raw, "%s/mixed.raw", work);
     path_format(frame, "%s/mixed.scp", work);
@@ -395,6 +441,13 @@ static void pack_bench(void) {
     for (size_t i = 0; i < 3; ++i) {
         path_format(targets[i], "%s/%s", work, pack_targets[i].name);
         build_test(pack_targets[i].backend, targets[i], pack_sources, nullptr);
+        if (baseline != nullptr) {
+            const char *candidate = compiler;
+            compiler = baseline;
+            path_format(baseline_targets[i], "%s/baseline-%s", work, pack_targets[i].name);
+            build_test(pack_targets[i].backend, baseline_targets[i], pack_sources, nullptr);
+            compiler = candidate;
+        }
     }
     benchmark_input(raw);
     (void)measure(plain[0], raw, "compress", false, frame, report);
@@ -415,16 +468,16 @@ static void pack_bench(void) {
     path_format(path, "%s/pairs.tsv", work);
     FILE *log = fopen(path, "w");
     REQUIRE(log != nullptr);
-    fputs("target\toperation\tpair\tfirst\tplain_ns\tsafec_ns\tsha256\n", log);
+    fprintf(log, "target\toperation\tpair\tfirst\t%s_ns\tsafec_ns\tsha256\n", base_name);
     const char *const mode[] = { "compress", "decompress" };
-    puts("target\toperation\tplain_ms\tsafec_ms\tmedian_safec_over_plain");
+    printf("target\toperation\t%s_ms\tsafec_ms\tmedian_safec_over_%s\n", base_name, base_name);
     for (size_t op = 0; op < 2; ++op) {
         path_format(path, "%s/%s.metrics", work, mode[op]);
         put_blob(path, expected[op]);
         const char *source = op == 0 ? raw : frame;
         for (size_t i = 0; i < 3; ++i) {
             bool arm = pack_targets[i].backend == BACKEND_NEON;
-            const char *const images[] = { plain[arm], targets[i] };
+            const char *const images[] = { baseline == nullptr ? plain[arm] : baseline_targets[i], targets[i] };
             for (size_t b = 0; b < 2; ++b) {
                 (void)measure(images[b], source, mode[op], arm, output, report);
                 verify_output(output, report, sha[op], expected[op]);
@@ -441,7 +494,7 @@ static void pack_bench(void) {
                 safe_ms[pair] = (double)elapsed[1] / 1e6;
                 ratios[pair] = (double)elapsed[1] / (double)elapsed[0];
                 fprintf(log, "%s\t%s\t%zu\t%s\t%" PRIu64 "\t%" PRIu64 "\t%s\n", pack_targets[i].name,
-                        mode[op], pair + 1, pair % 2 == 0 ? "plain" : "safec", elapsed[0], elapsed[1], sha[op]);
+                        mode[op], pair + 1, pair % 2 == 0 ? base_name : "safec", elapsed[0], elapsed[1], sha[op]);
                 REQUIRE(fflush(log) == 0);
             }
             printf("%s\t%s\t%.3f\t%.3f\t%.4f\n", pack_targets[i].name, mode[op], median(base_ms),
@@ -450,12 +503,13 @@ static void pack_bench(void) {
         free(expected[op].data);
     }
     REQUIRE(fclose(log) == 0);
-    printf("M18a CPU-1 pairs, checksums and stderr metrics %s\n", work);
+    printf("sc_pack CPU-1 pairs, checksums and stderr metrics %s\n", work);
 }
 
-void pack_workflow(const char *mode) {
+void pack_workflow(const char *mode, const char *baseline) {
     make_dir("build/tests");
     if (strcmp(mode, "pack-parity") == 0) pack_parity();
-    else if (strcmp(mode, "pack-bench") == 0) pack_bench();
+    else if (strcmp(mode, "pack-bounds") == 0) pack_bounds();
+    else if (strcmp(mode, "pack-bench") == 0) pack_bench(baseline);
     else REQUIRE(false);
 }

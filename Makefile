@@ -318,6 +318,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	@echo "==> Running M18a sc_pack differential, bounds, and DWARF checks"
 	./$(TEST_DIR)/filcc_workflows pack-parity "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows pack-debug "./$(BIN_RELEASE)"
+	@echo "==> Running M18b scalar narrowing, guarded bounds, and wraparound regressions"
+	./$(TEST_DIR)/filcc_workflows pack-bounds "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
