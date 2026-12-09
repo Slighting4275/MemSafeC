@@ -23,11 +23,9 @@ static void sc_count_uses(const ScLirFunc *fn, uint32_t *uses) {
         for (size_t i = 0; i < bb->inst_count; ++i) {
             const ScLirInst *ins = &bb->insts[i];
             if (ins->is_dead) continue;
-            if (ins->a < n) uses[ins->a]++;
-            if (ins->b < n) uses[ins->b]++;
-            if (ins->a64_form == SC_A64_INDEXED) uses[ins->a64_index]++;
-            for (size_t k = 0; k < ins->arg_count; ++k) {
-                if (ins->args[k] < n) uses[ins->args[k]]++;
+            for (size_t k = 0; k < sc_lir_use_count(ins); ++k) {
+                uint32_t v = sc_lir_use(ins, k);
+                if (v < n) uses[v]++;
             }
         }
         if (bb->term.kind == LIR_TERM_JNZ && bb->term.cond < n) uses[bb->term.cond]++;
@@ -44,29 +42,7 @@ static bool sc_eliminate_unused(ScLirFunc *fn, const uint32_t *uses) {
         for (size_t i = 0; i < bb->inst_count; ++i) {
             ScLirInst *ins = &bb->insts[i];
             if (ins->is_dead) continue;
-            bool has_side_effect = (ins->op == LIR_STORE || ins->op == LIR_LOAD ||
-                                    ins->op == LIR_VSTORE || ins->op == LIR_VLOAD ||
-                                    ins->op == LIR_SDIV || ins->op == LIR_SREM ||
-                                    ins->op == LIR_UDIV || ins->op == LIR_UREM || ins->op == LIR_CALL ||
-                                    ins->op == LIR_CALL_INDIRECT ||
-                                    ins->op == LIR_SYSCALL_WRITE ||
-                                    ins->op == LIR_SYSCALL_READ ||
-                                    ins->op == LIR_SYSCALL_MMAP ||
-                                    ins->op == LIR_SYSCALL_MUNMAP ||
-                                    ins->op == LIR_SYSCALL_EXIT ||
-                                    ins->op == LIR_SYSCALL_CLOCK_NS ||
-                                    ins->op == LIR_SYSCALL_OPENAT ||
-                                    ins->op == LIR_SYSCALL_READ_FD ||
-                                    ins->op == LIR_SYSCALL_WRITE_FD ||
-                                    ins->op == LIR_SYSCALL_CLOSE ||
-                                    ins->op == LIR_SYSCALL_GETPID ||
-                                    ins->op == LIR_SYSCALL_GETRANDOM ||
-                                    ins->op == LIR_SYSCALL_NANOSLEEP ||
-                                    ins->op == LIR_SYSCALL_UNLINKAT ||
-                                    ins->op == LIR_SYSCALL_RENAMEAT2 ||
-                                    ins->op == LIR_CKD_ADD || ins->op == LIR_CKD_SUB || ins->op == LIR_CKD_MUL ||
-                                    ins->op == LIR_TRAP || ins->op == LIR_ARG || ins->op == LIR_ALLOCA ||
-                                    ins->trap_ovf);
+            bool has_side_effect = sc_lir_op_is(ins->op, SC_OP_EFFECT) || ins->trap_ovf;
             if (!has_side_effect && ins->dst < n && uses[ins->dst] == 0) {
                 ins->is_dead = true;
                 changed = true;

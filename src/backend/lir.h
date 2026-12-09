@@ -126,6 +126,24 @@ typedef enum ScLirOp : uint8_t {
     LIR_VBYTE_EXTREME_FINISH, /* Horizontal unsigned byte minimum or maximum of a. */
 } ScLirOp;
 
+/* Add a row to sc_lir_op_rows in lir_op.c with every new op. */
+#define SC_LIR_OP_COUNT ((size_t)LIR_VBYTE_EXTREME_FINISH + 1)
+
+/* What passes ask about an op. lir_op.c holds the one row per op. */
+typedef enum ScLirOpFact : uint16_t {
+    SC_OP_NO_DST      = 1u << 0,  /* Never writes dst. */
+    SC_OP_NO_A        = 1u << 1,  /* Never reads a. */
+    SC_OP_READS_B     = 1u << 2,  /* Reads b. */
+    SC_OP_DST2        = 1u << 3,  /* May write dst2. */
+    SC_OP_EFFECT      = 1u << 4,  /* Kept even when its result is unused. */
+    SC_OP_CALL        = 1u << 5,  /* Calls a function. */
+    SC_OP_SYSCALL     = 1u << 6,  /* Enters the kernel. */
+    SC_OP_SPECULATE   = 1u << 7,  /* Pure scalar operation that may execute speculatively. */
+    SC_OP_INT_COMPARE = 1u << 8,  /* Integer comparison producing 0 or 1. */
+    SC_OP_SIMD_ONE    = 1u << 9,  /* Result occupies one SIMD register. */
+    SC_OP_SIMD_LANES  = 1u << 10, /* Result occupies one or two SIMD registers by lane count. */
+} ScLirOpFact;
+
 /*
  * C-ABI value locations (M5a). Produced by src/backend/abi.c and consumed
  * directly by the machine-code encoders.
@@ -320,6 +338,14 @@ typedef struct ScLirProgram {
 
 void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target);
 uint8_t sc_lir_vector_bytes(const ScTargetInfo *target);
+
+/* Op descriptions (lir_op.c). */
+bool sc_lir_op_is(ScLirOp op, ScLirOpFact fact);
+const char *sc_lir_op_name(ScLirOp op);
+/* Vregs an instruction reads, in order: a, b, the AArch64 index operand when
+ * indexed, then args. A slot may hold SC_VREG_NONE. */
+size_t sc_lir_use_count(const ScLirInst *ins);
+uint32_t sc_lir_use(const ScLirInst *ins, size_t k);
 uint8_t sc_lir_simd_width(const ScLirInst *ins, uint8_t vector_bytes);
 void sc_lir_disable_vectors(ScArena *arena, ScLirFunc *fn);
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog);

@@ -262,18 +262,7 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
 
 static bool sc_can_speculate(const ScLirInst *i) {
     if (i->trap_ovf) return false;
-    switch (i->op) {
-        case LIR_CONST: case LIR_COPY: case LIR_EXTEND: case LIR_FUNC_ADDR: case LIR_STR_ADDR: case LIR_DATA_ADDR:
-        case LIR_ADD: case LIR_SUB: case LIR_MUL: case LIR_SHL: case LIR_SAR: case LIR_SHR:
-        case LIR_AND: case LIR_OR: case LIR_XOR: case LIR_NEG: case LIR_NOT:
-        case LIR_CMP_EQ: case LIR_CMP_NE: case LIR_CMP_LT: case LIR_CMP_LE:
-        case LIR_CMP_GT: case LIR_CMP_GE: case LIR_UCMP_LT: case LIR_UCMP_LE:
-        case LIR_UCMP_GT: case LIR_UCMP_GE: case LIR_CLZ64: case LIR_CTZ64: case LIR_BSWAP64:
-        case LIR_ROTL64: case LIR_ROTR64: case LIR_MIN_I64: case LIR_MAX_I64: case LIR_ABS_I64:
-            return true;
-        default:
-            return false;
-    }
+    return sc_lir_op_is(i->op, SC_OP_SPECULATE);
 }
 
 static bool sc_loop_invariant(const ScLirCfg *cfg, const ScBitSet *loop, const ScLirDef *defs,
@@ -345,8 +334,7 @@ void sc_lir_hoist_loops(ScLirFunc *fn) {
             if (!sc_bitset_test(&loop, b)) continue;
             for (size_t j = 0; j < fn->blocks[b].inst_count; ++j) {
                 const ScLirInst *ins = &fn->blocks[b].insts[j];
-                if (!ins->is_dead && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
-                    (ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
+                if (!ins->is_dead && (sc_lir_op_is(ins->op, SC_OP_CALL) || sc_lir_op_is(ins->op, SC_OP_SYSCALL))) {
                     has_call = true;
                     break;
                 }
@@ -384,7 +372,7 @@ void sc_lir_hoist_loops(ScLirFunc *fn) {
 }
 
 static bool sc_rotation_test(const ScLirInst *ins) {
-    return ins->op >= LIR_CMP_EQ && ins->op <= LIR_UCMP_GE;
+    return sc_lir_op_is(ins->op, SC_OP_INT_COMPARE);
 }
 
 static bool sc_test_value(const ScLirDef *defs, uint32_t h, uint32_t v) {

@@ -46,10 +46,7 @@ static void ra_compute_liveness(ScArena *arena, const ScLirFunc *fn, const ScLir
         for (size_t i = 0; i < block->inst_count; ++i) {
             const ScLirInst *ins = &block->insts[i];
             if (ins->is_dead) continue;
-            ra_block_use(state, ins->a);
-            ra_block_use(state, ins->b);
-            if (ins->a64_form == SC_A64_INDEXED) ra_block_use(state, ins->a64_index);
-            for (size_t j = 0; j < ins->arg_count; ++j) ra_block_use(state, ins->args[j]);
+            for (size_t k = 0; k < sc_lir_use_count(ins); ++k) ra_block_use(state, sc_lir_use(ins, k));
             if (ins->dst != SC_VREG_NONE) sc_bitset_set(&state->def, ins->dst);
             if (ins->dst2 != SC_VREG_NONE) sc_bitset_set(&state->def, ins->dst2);
         }
@@ -214,10 +211,7 @@ static void ra_record_debug_liveness(ScArena *arena, ScLirFunc *fn) {
             /* Register allocation guarantees the homes of these live-through
              * operands survive the expansion, including calls. */
             ins->debug_live.through = ra_debug_live(arena, fn, live);
-            ra_debug_use(live, ins->a);
-            ra_debug_use(live, ins->b);
-            if (ins->a64_form == SC_A64_INDEXED) ra_debug_use(live, ins->a64_index);
-            for (size_t j = 0; j < ins->arg_count; ++j) ra_debug_use(live, ins->args[j]);
+            for (size_t k = 0; k < sc_lir_use_count(ins); ++k) ra_debug_use(live, sc_lir_use(ins, k));
             ins->debug_live.entry = ra_debug_live(arena, fn, live);
         }
     }
@@ -337,11 +331,9 @@ static bool ra_simd_body_fits(const ScLirFunc *fn) {
         for (size_t i = 0; i < block->inst_count; ++i) {
             const ScLirInst *ins = &block->insts[i];
             if (ins->is_dead) continue;
-            if (ins->op == LIR_LOAD || ins->op == LIR_STORE || ra_spilled(fn, ins->a) ||
-                ra_spilled(fn, ins->b) || ra_spilled(fn, ins->dst) ||
-                (ins->a64_form == SC_A64_INDEXED && ra_spilled(fn, ins->a64_index))) return false;
-            for (size_t k = 0; k < ins->arg_count; ++k) {
-                if (ra_spilled(fn, ins->args[k])) return false;
+            if (ins->op == LIR_LOAD || ins->op == LIR_STORE || ra_spilled(fn, ins->dst)) return false;
+            for (size_t k = 0; k < sc_lir_use_count(ins); ++k) {
+                if (ra_spilled(fn, sc_lir_use(ins, k))) return false;
             }
         }
         if (ra_spilled(fn, block->term.cond)) return false;
@@ -404,7 +396,7 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
         for (size_t j = block->inst_count; j > 0; --j) {
             const ScLirInst *ins = &block->insts[j - 1];
             if (ins->is_dead) continue;
-            bool call = ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT;
+            bool call = sc_lir_op_is(ins->op, SC_OP_CALL);
             if (x64) {
                 bool address = fn->has_planar_vectors &&
                     (ins->op == LIR_STR_ADDR || ins->op == LIR_DATA_ADDR || ins->op == LIR_FUNC_ADDR);
@@ -460,14 +452,10 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
             }
             ra_def(nodes, &live, ins->dst, copy, weight);
             ra_def(nodes, &live, ins->dst2, SC_VREG_NONE, weight);
-            if ((!x64 || fn->has_vectors) && (call ||
-                         (ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
+            if ((!x64 || fn->has_vectors) && (call || sc_lir_op_is(ins->op, SC_OP_SYSCALL))) {
                 ra_across_call(nodes, &live);
             }
-            ra_use(nodes, &live, ins->a, weight);
-            ra_use(nodes, &live, ins->b, weight);
-            if (ins->a64_form == SC_A64_INDEXED) ra_use(nodes, &live, ins->a64_index, weight);
-            for (size_t a = 0; a < ins->arg_count; ++a) ra_use(nodes, &live, ins->args[a], weight);
+            for (size_t k = 0; k < sc_lir_use_count(ins); ++k) ra_use(nodes, &live, sc_lir_use(ins, k), weight);
         }
     }
 

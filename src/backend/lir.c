@@ -272,55 +272,10 @@ static void lir_emit(ScLirLower *lc, ScLirInst ins) {
     ScLirBlock *bb = &lc->fn->blocks[lc->cur_bb];
     if (bb->term.kind != LIR_TERM_NONE) return;
     if (ins.location.span.file_id == SC_FILE_NONE) ins.location.span = lc->span;
-    switch (ins.op) {
-        case LIR_NOP: case LIR_TRAP: case LIR_STORE: case LIR_VSTORE: case LIR_VZEROUPPER:
-        case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_INTERLEAVE: case LIR_VPCM_PACK:
-        case LIR_VBYTE_WIDEN: case LIR_VBYTE_PACK:
-        case LIR_VPIXEL_STORE:
-            ins.dst = SC_VREG_NONE;
-            break;
-        default:
-            break;
-    }
-    switch (ins.op) {
-        case LIR_NOP: case LIR_CONST: case LIR_ARG: case LIR_ALLOCA: case LIR_CALL:
-        case LIR_FUNC_ADDR: case LIR_STR_ADDR: case LIR_DATA_ADDR:
-        case LIR_SYSCALL_CLOCK_NS: case LIR_SYSCALL_GETPID: case LIR_TRAP: case LIR_VZEROUPPER:
-            ins.a = SC_VREG_NONE;
-            break;
-        default:
-            break;
-    }
-    switch (ins.op) {
-        case LIR_ADD: case LIR_SUB: case LIR_MUL: case LIR_SDIV: case LIR_SREM:
-        case LIR_UDIV: case LIR_UREM: case LIR_SHL: case LIR_SAR: case LIR_SHR:
-        case LIR_AND: case LIR_OR: case LIR_XOR:
-        case LIR_CMP_EQ: case LIR_CMP_NE: case LIR_CMP_LT: case LIR_CMP_LE:
-        case LIR_CMP_GT: case LIR_CMP_GE: case LIR_UCMP_LT: case LIR_UCMP_LE:
-        case LIR_UCMP_GT: case LIR_UCMP_GE: case LIR_FADD: case LIR_FSUB:
-        case LIR_FMUL: case LIR_FDIV: case LIR_FCMP_EQ: case LIR_FCMP_NE:
-        case LIR_FCMP_LT: case LIR_FCMP_LE: case LIR_FCMP_GT: case LIR_FCMP_GE:
-        case LIR_STORE: case LIR_SYSCALL_WRITE: case LIR_SYSCALL_READ:
-        case LIR_SYSCALL_MUNMAP: case LIR_SYSCALL_READ_FD: case LIR_SYSCALL_WRITE_FD:
-        case LIR_SYSCALL_GETRANDOM: case LIR_SYSCALL_RENAMEAT2:
-        case LIR_CKD_ADD: case LIR_CKD_SUB: case LIR_CKD_MUL:
-        case LIR_ROTL64: case LIR_ROTR64: case LIR_MIN_I64: case LIR_MAX_I64:
-        case LIR_VBINARY: case LIR_VSTORE: case LIR_VDOT_ACCUM: case LIR_VINSERT_LOW:
-        case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
-        case LIR_VPCM_DECODE: case LIR_VPCM_STEREO: case LIR_VPCM_INTERLEAVE:
-        case LIR_VPCM_PACK: case LIR_VPEAK_ACCUM:
-        case LIR_VBYTE_WIDEN: case LIR_VBYTE_PACK:
-        case LIR_VF32_OUTSIDE_I32: case LIR_VF32_INDEX_LOAD: case LIR_VTRUNC_BYTE: case LIR_VPIXEL_STORE:
-        case LIR_VBYTE_WEIGHTED: case LIR_VBYTE_SUM_ACC: case LIR_VBYTE_EXTREME:
-            break;
-        default:
-            ins.b = SC_VREG_NONE;
-            break;
-    }
-    if (ins.op != LIR_CALL && ins.op != LIR_CALL_INDIRECT &&
-        ins.op != LIR_CKD_ADD && ins.op != LIR_CKD_SUB && ins.op != LIR_CKD_MUL) {
-        ins.dst2 = SC_VREG_NONE;
-    }
+    if (sc_lir_op_is(ins.op, SC_OP_NO_DST)) ins.dst = SC_VREG_NONE;
+    if (sc_lir_op_is(ins.op, SC_OP_NO_A)) ins.a = SC_VREG_NONE;
+    if (!sc_lir_op_is(ins.op, SC_OP_READS_B)) ins.b = SC_VREG_NONE;
+    if (!sc_lir_op_is(ins.op, SC_OP_DST2)) ins.dst2 = SC_VREG_NONE;
     sc_lir_append(bb, ins);
 }
 

@@ -4,15 +4,6 @@ uint8_t sc_lir_vector_bytes(const ScTargetInfo *target) {
     return target->x86_avx2 ? 32 : 16;
 }
 
-uint8_t sc_lir_simd_width(const ScLirInst *ins, uint8_t vector_bytes) {
-    if (ins->op == LIR_VSPLAT || ins->op == LIR_VINSERT_LOW || ins->op == LIR_VPAIR_ACCUM ||
-        ins->op == LIR_VPEAK_ACCUM || ins->op == LIR_VTRUNC_BYTE || ins->op == LIR_VF32_INDEX_LOAD ||
-        ins->op == LIR_VBYTE_WEIGHTED || ins->op == LIR_VBYTE_SUM_ACC ||
-        ins->op == LIR_VBYTE_EXTREME) return 1;
-    if (ins->op != LIR_VLOAD && ins->op != LIR_VBINARY && ins->op != LIR_VDOT_ACCUM) return 0;
-    return ins->vector_lanes * ins->lane_bytes > vector_bytes ? 2 : 1;
-}
-
 /* The scalar continuation already handles the whole trip count if entered
  * directly. Remove the SIMD edges before retrying register allocation. */
 void sc_lir_disable_vectors(ScArena *arena, ScLirFunc *fn) {

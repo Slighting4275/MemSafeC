@@ -61,6 +61,7 @@ CODEGEN_SRCS := \
 BACKEND_SRCS := \
 	src/backend/abi.c \
 	src/backend/lir.c \
+	src/backend/lir_op.c \
 	src/backend/vector.c \
 	src/backend/cfg.c \
 	src/backend/loop.c \
@@ -228,6 +229,10 @@ $(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$
 
 test bench pre-tag: export SC_BACKEND_WERROR := 1
 
+$(TEST_DIR)/lir_op_test: tests/lir_op_test.c $(OBJ_REL_DIR)/backend/lir_op.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
 $(TEST_DIR)/spec_limits: tests/spec_limits.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
@@ -246,9 +251,11 @@ pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows spec-limits
 	./$(TEST_DIR)/filcc_workflows pack-bounds "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows pack-windows "./$(BIN_RELEASE)"
 
-test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS) $(TEST_DIR)/spec_limits
+test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS) $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test
 	@echo "==> Checking approved coverage limits against the specification"
 	./$(TEST_DIR)/spec_limits docs/SPEC.md src tools
+	@echo "==> Checking that every LIR op is described"
+	./$(TEST_DIR)/lir_op_test
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null
