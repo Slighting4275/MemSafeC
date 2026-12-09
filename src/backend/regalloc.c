@@ -418,8 +418,10 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
                         if (ins->args[k] != SC_VREG_NONE) nodes[ins->args[k]].no_caller = true;
                     }
                 }
-                bool select = fn->has_byte_metrics && (ins->op == LIR_MIN_I64 || ins->op == LIR_MAX_I64);
-                x64_leaf &= address || planar_call || select || ra_leaf_scratch_ok(ins->op);
+                bool select = (fn->has_byte_metrics || fn->has_byte_windows) &&
+                              (ins->op == LIR_MIN_I64 || ins->op == LIR_MAX_I64);
+                bool trap = fn->has_byte_windows && ins->op == LIR_TRAP;
+                x64_leaf &= address || planar_call || select || trap || ra_leaf_scratch_ok(ins->op);
             }
             uint32_t copy = ins->op == LIR_COPY ? ins->a : SC_VREG_NONE;
             if (copy != SC_VREG_NONE) {

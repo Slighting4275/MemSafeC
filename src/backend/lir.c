@@ -70,6 +70,9 @@ typedef struct ScLirLower {
     ScLirDebugScope *debug_scope;
     ScLirDebugVar **next_debug_var;
     const ScStmt *function_body;
+    const ScStmt *preceding_statement;
+    const ScStmt *lookahead_body;
+    const ScExpr *lookahead_guard;
     uint32_t cur_bb;
     uint32_t scope_depth;
     bool in_unsafe;
@@ -4082,17 +4085,27 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     lir_jmp(lc, tail_bb);
 }
 
+#include "lir_byte_window.inc"
+
 static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
     switch (s->kind) {
         case SC_STMT_BLOCK: {
             bool was_unsafe = lc->in_unsafe;
             lc->in_unsafe |= s->block.is_unsafe;
             lc->scope_depth++;
+            const ScStmt *preceding = lc->preceding_statement;
             for (size_t i = 0; i < s->block.count; ++i) {
                 const ScStmt *stmt = s->block.stmts[i];
+                lc->preceding_statement = stmt->kind == SC_STMT_WHILE && i > 0 ? s->block.stmts[i - 1] : nullptr;
                 lir_debug_after_declaration(lc, stmt);
-                lir_lower_stmt(lc, stmt);
+                if (i == 0 && lc->lookahead_body == s) {
+                    lir_lower_lookahead(lc, stmt, lc->lookahead_guard, SC_TOK_GT_EQ);
+                } else {
+                    const ScExpr *guard = i == 0 ? nullptr : lir_lookahead_condition(lc, s->block.stmts[i - 1]);
+                    lir_lower_lookahead(lc, stmt, guard, SC_TOK_LT);
+                }
             }
+            lc->preceding_statement = preceding;
             while (lc->defers != nullptr && lc->defers->scope_depth == lc->scope_depth) {
                 lir_lower_defer(lc);
             }
@@ -4252,6 +4265,8 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             break;
         }
         case SC_STMT_WHILE: {
+            if (lir_lower_byte_window(lc, s)) break;
+            lc->preceding_statement = nullptr;
             uint32_t c_bb = lir_add_bb(lc->fn);
             uint32_t b_bb = lir_add_bb(lc->fn);
             uint32_t x_bb = lir_add_bb(lc->fn);
@@ -4266,7 +4281,13 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lc->break_target = (ScLirJumpTarget){ .block = x_bb, .arena = lc->arena_region };
             lc->continue_target = (ScLirJumpTarget){ .block = c_bb, .arena = lc->arena_region };
             lc->cur_bb = b_bb;
+            const ScStmt *outer_body = lc->lookahead_body;
+            const ScExpr *outer_guard = lc->lookahead_guard;
+            lc->lookahead_body = s->while_s.body;
+            lc->lookahead_guard = s->while_s.cond;
             lir_lower_stmt(lc, s->while_s.body);
+            lc->lookahead_body = outer_body;
+            lc->lookahead_guard = outer_guard;
             lir_jmp(lc, c_bb);
             lc->break_target = outer_break;
             lc->continue_target = outer_continue;
@@ -4274,6 +4295,7 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             break;
         }
         case SC_STMT_FOR: {
+            if (lir_lower_byte_window(lc, s)) break;
             ScTruncLoop trunc = lir_analyze_trunc_loop(lc, s);
             if (trunc.colors == 0 && !lc->in_guarded_pack && lir_lower_guarded_pack(lc, s)) break;
             lc->scope_depth++;

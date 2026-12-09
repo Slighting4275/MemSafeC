@@ -351,6 +351,25 @@ static void pack_bounds(void) {
     }
 }
 
+static void pack_windows(void) {
+    Path work, binary;
+    work_dir(work, "build/tests", "m18c-windows");
+    const char *const sources[] = { "tests/m18c/windows.sc", nullptr };
+    const char *const bad[] = { "x", "xx", "xxx", "xxxx", "xxxxx", "xxxxxx", "xxxxxxx" };
+    for (TestBackend b = 0; b < BACKEND_COUNT; ++b) {
+        path_format(binary, "%s/%s%s", work, backend_names[b], b == BACKEND_WIN64 ? ".exe" : "");
+        build_test(b, binary, sources, nullptr);
+        require_result("early mismatch, empty windows and valid overlapping copy",
+                       run_test(b, binary, (const char *const[]){ "xxxxxxxx", nullptr }), 0, "", nullptr);
+        for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
+            require_result("off-by-one, wrapped cursor or invalid copy distance",
+                           run_test(b, binary, (const char *const[]){ bad[i], nullptr }),
+                           trap_status(b), "", trap_message(b));
+        }
+        printf("PASS [M18c] %s early exit, zero trip, overlap and seven retained traps\n", backend_names[b]);
+    }
+}
+
 static void benchmark_input(const char *name) {
     FILE *file = fopen(name, "wb");
     REQUIRE(file != nullptr);
@@ -510,6 +529,7 @@ void pack_workflow(const char *mode, const char *baseline) {
     make_dir("build/tests");
     if (strcmp(mode, "pack-parity") == 0) pack_parity();
     else if (strcmp(mode, "pack-bounds") == 0) pack_bounds();
+    else if (strcmp(mode, "pack-windows") == 0) pack_windows();
     else if (strcmp(mode, "pack-bench") == 0) pack_bench(baseline);
     else REQUIRE(false);
 }

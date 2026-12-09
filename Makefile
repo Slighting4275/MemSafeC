@@ -320,6 +320,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	./$(TEST_DIR)/filcc_workflows pack-debug "./$(BIN_RELEASE)"
 	@echo "==> Running M18b scalar narrowing, guarded bounds, and wraparound regressions"
 	./$(TEST_DIR)/filcc_workflows pack-bounds "./$(BIN_RELEASE)"
+	@echo "==> Running M18c byte-window and trap-order regressions"
+	./$(TEST_DIR)/filcc_workflows pack-windows "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

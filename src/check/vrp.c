@@ -79,6 +79,8 @@ typedef struct ScVrp {
     const ScVrpBinding *bindings;
     size_t binding_count;
     bool has_defer;
+    ScRelation cursor_limits[16];
+    size_t cursor_limit_count;
 } ScVrp;
 
 static ScIntType sc_int_type(const ScVrp *v, const ScType *ty) {
@@ -466,6 +468,7 @@ static bool sc_proves_order(const ScVrp *v, const ScVrpState *s, ScValue a, ScVa
     if (a.bound.scale == 1) {
         for (size_t i = 0; i < s->relation_count; ++i) {
             ScBound upper = sc_affine_upper(a.bound, s->relations[i]);
+            if (s->relations[i].lhs.offset != 0 && sc_affine_at_most(upper, b.bound, strict)) return true;
             if (upper.valid && upper.scale > 1 &&
                 sc_proves_affine(v, s, upper, b.bound, strict, 3, UINT32_C(1) << i)) return true;
         }
@@ -997,16 +1000,49 @@ static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
     }
 }
 
+static uint32_t sc_cursor_limits(const ScVrp *v, const ScVrpState *s, const ScVrpBinding *binding,
+                                 ScValue value, ScValue increment) {
+    uint32_t proven = 0;
+    for (size_t i = 0; i < v->cursor_limit_count; ++i) {
+        ScRelation limit = v->cursor_limits[i];
+        if (limit.lhs.binding != binding || value.type.bits == 0 || value.range.lo < 0) continue;
+        ScValue end = sc_binding_value(v, s, limit.rhs.binding);
+        bool fits = increment.type.bits == 0 ? sc_proves_order(v, s, value, end, false) :
+                    increment.range.lo >= 0 && sc_window_proves(v, s, value, increment, end, false);
+        if (fits) proven |= UINT32_C(1) << i;
+    }
+    return proven;
+}
+
+static void sc_restore_cursor_limits(const ScVrp *v, ScVrpState *s, uint32_t proven) {
+    for (size_t i = 0; i < v->cursor_limit_count; ++i) {
+        if (proven & (UINT32_C(1) << i)) {
+            ScRelation limit = v->cursor_limits[i];
+            sc_add_relation(s, limit.lhs, limit.rhs, false);
+        }
+    }
+}
+
 static void sc_store(const ScVrp *v, ScVrpState *s, const ScVrpBinding *binding, ScValue val) {
+    val = sc_convert(val, sc_binding_type(v, binding));
+    uint32_t proven = sc_cursor_limits(v, s, binding, val, (ScValue){});
     sc_invalidate(v, s, binding);
     if (!sc_tracks(v, binding)) return;
-    val = sc_convert(val, sc_binding_type(v, binding));
     s->ranges[binding->id] = val.range;
     if (val.bound.binding != nullptr && val.bound.binding != binding) {
         ScBound dst = sc_binding_bound(binding);
         sc_add_relation(s, dst, val.bound, false);
         sc_add_relation(s, val.bound, dst, false);
     }
+    sc_restore_cursor_limits(v, s, proven);
+}
+
+static void sc_advance_cursor(const ScVrp *v, ScVrpState *s, const ScVrpBinding *binding, ScValue delta) {
+    ScValue start = sc_binding_value(v, s, binding);
+    delta = sc_convert(delta, start.type);
+    uint32_t proven = sc_cursor_limits(v, s, binding, start, delta);
+    sc_store(v, s, binding, sc_arithmetic_on_path(v, s, SC_TOK_PLUS, start, delta));
+    sc_restore_cursor_limits(v, s, proven);
 }
 
 static ScValue sc_slice_value(const ScVrp *v, const ScVrpState *s, const ScExpr *e) {
@@ -1053,9 +1089,34 @@ static void sc_after_slice_read(const ScVrp *v, ScVrpState *s, const ScExpr *e) 
     }
 }
 
+/* In a standalone slice initializer s[i++], the index is the old cursor.
+ * On return from its check, the new cursor is at most the slice length. */
+static bool sc_postincrement_read(const ScVrp *v, ScVrpState *s, ScExpr *e, bool check) {
+    if (e == nullptr || e->kind != SC_EXPR_INDEX || e->index.base->kind != SC_EXPR_IDENT) return false;
+    ScExpr *idx = e->index.index;
+    if (idx->kind != SC_EXPR_UNARY || idx->unary.op != SC_TOK_PLUSPLUS || !idx->unary.is_postfix ||
+        idx->unary.operand->kind != SC_EXPR_IDENT) return false;
+    const ScVrpBinding *slice = e->index.base->vrp_binding;
+    const ScVrpBinding *cursor = idx->unary.operand->vrp_binding;
+    if (!sc_tracks(v, slice) || !sc_tracks(v, cursor) || slice->type->kind != SC_TY_SLICE ||
+        slice->address_taken || cursor->address_taken || slice->type->is_volatile || cursor->type->is_volatile ||
+        e->ty->is_volatile) return false;
+    ScValue len = sc_binding_value(v, s, slice), index = sc_binding_value(v, s, cursor);
+    if (!index.type.is_unsigned || index.type.bits != len.type.bits) return false;
+    if (check) e->index.bounds_elided = sc_proves_order(v, s, index, len, true);
+    sc_assume_order(s, index, len, true);
+    sc_advance_cursor(v, s, cursor, sc_constant_value(index.type, 1));
+    sc_add_relation(s, sc_binding_bound(cursor), sc_binding_bound(slice), false);
+    return true;
+}
+
 static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, bool check) {
     ScExpr *e = bb->expr;
     if (bb->decl != nullptr) {
+        if (sc_postincrement_read(v, s, e, check)) {
+            sc_store(v, s, bb->decl, sc_unknown_value(sc_binding_type(v, bb->decl)));
+            return false;
+        }
         bool effects = sc_effects(v, s, e);
         if (check) sc_visit(v, s, e);
         bool slice = bb->decl->type->kind == SC_TY_SLICE;
@@ -1080,6 +1141,10 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
             ScRelation quotient = effects ? (ScRelation){} : sc_quotient_relation(v, s, binding, rhs, value);
             sc_store(v, s, binding, value);
             sc_add_relation(s, quotient.lhs, quotient.rhs, false);
+        } else if (!effects && e->binary.op == SC_TOK_PLUS_EQ &&
+                   sc_binding_type(v, binding).bits == sc_int_type(v, v->sema->ty_usize).bits &&
+                   sc_binding_type(v, binding).is_unsigned) {
+            sc_advance_cursor(v, s, binding, sc_value(v, s, rhs));
         } else if (!effects && (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ)) {
             ScTokKind op = e->binary.op == SC_TOK_PLUS_EQ ? SC_TOK_PLUS : SC_TOK_MINUS;
             sc_store(v, s, binding, sc_arithmetic(op, sc_binding_value(v, s, binding), sc_value(v, s, rhs)));
@@ -1098,6 +1163,35 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
     bool effects = sc_effects(v, s, e);
     if (check) sc_visit(v, s, e);
     return bb->branch && !effects;
+}
+
+/* Track a cursor/slice relationship only when a remaining-length expression
+ * in the function can use it. Other loops keep the existing relation budget. */
+static void sc_collect_cursors(ScVrp *v, const ScExpr *e) {
+    if (e == nullptr || e->kind != SC_EXPR_BINARY ||
+        v->cursor_limit_count == sizeof v->cursor_limits / sizeof *v->cursor_limits ||
+        !sc_recursion_enter(v->sema->diag, e->span)) return;
+    const ScExpr *left = e->binary.lhs, *right = e->binary.rhs;
+    if (e->binary.op == SC_TOK_MINUS && sc_slice_len(v, left) && right->kind == SC_EXPR_IDENT) {
+        const ScVrpBinding *slice = left->member.base->vrp_binding, *cursor = right->vrp_binding;
+        if (sc_tracks(v, slice) && sc_tracks(v, cursor) && !slice->address_taken && !cursor->address_taken &&
+            !slice->type->is_volatile && !cursor->type->is_volatile) {
+            ScIntType length = sc_binding_type(v, slice), pos = sc_binding_type(v, cursor);
+            if (pos.is_unsigned && pos.bits == length.bits) {
+                ScRelation pair = { sc_binding_bound(cursor), sc_binding_bound(slice), false };
+                bool seen = false;
+                for (size_t i = 0; i < v->cursor_limit_count; ++i) {
+                    seen |= sc_bound_equal(pair.lhs, v->cursor_limits[i].lhs) &&
+                            sc_bound_equal(pair.rhs, v->cursor_limits[i].rhs);
+                }
+                if (!seen) v->cursor_limits[v->cursor_limit_count++] = pair;
+            }
+        }
+    } else {
+        sc_collect_cursors(v, left);
+        sc_collect_cursors(v, right);
+    }
+    sc_recursion_leave(v->sema->diag);
 }
 
 /* The borrow-checking MIR abstracts away expression values and some source
@@ -1384,6 +1478,7 @@ static void sc_check_function(const ScSemaContext *sema, const ScDecl *d) {
     size_t entry = sc_build_cfg(&v, d->func.body, SC_VRP_EXIT,
                                 (ScVrpTargets){ SC_VRP_EXIT, SC_VRP_EXIT });
     if (entry != SC_VRP_EXIT) v.blocks[entry].entry = true;
+    for (size_t b = 0; b < v.block_count; ++b) sc_collect_cursors(&v, v.blocks[b].expr);
     if (v.block_count > 0) {
         ScVrpState initial = sc_initial_state(&v);
         ScVrpState *in = sc_alloc_states(&v);

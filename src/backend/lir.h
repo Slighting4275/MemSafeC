@@ -284,6 +284,7 @@ typedef struct ScLirFunc {
     bool has_vectors;
     bool has_planar_vectors;
     bool has_byte_metrics;
+    bool has_byte_windows;
     bool inline_scalar_return; /* Fixed signature returning a scalar or void. */
     bool has_volatile_access;
 

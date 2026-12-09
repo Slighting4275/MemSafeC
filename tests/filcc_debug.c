@@ -907,8 +907,8 @@ static void wav_debug(const char *generator) {
     printf("M14b sc_wav debug logs: %s\n", work);
 }
 
-static uint64_t vector_load(const char *binary, const char *function, const char *mnemonic, bool arm,
-                            unsigned skip) {
+static uint64_t debug_load(const char *binary, const char *function, const char *mnemonic, bool arm,
+                           unsigned skip, const char *location) {
     Path name;
     path_format(name, "--name=%s", function);
     Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", name, binary, nullptr });
@@ -920,15 +920,18 @@ static uint64_t vector_load(const char *binary, const char *function, const char
     Path from, to;
     path_format(from, "--start-address=0x%" PRIx64, start);
     path_format(to, "--stop-address=0x%" PRIx64, end);
-    Blob dis = command_output((const char *const[]){ "llvm-objdump", "-d", "--no-show-raw-insn", from, to, binary, nullptr });
+    Blob dis = command_output((const char *const[]){ "llvm-objdump", "-d", "--no-show-raw-insn",
+                                                    "--line-numbers", from, to, binary, nullptr });
     uint64_t result = 0;
     char *save;
+    bool at_location = location == nullptr;
     for (char *p = strtok_r(dis.data, "\n", &save); p != nullptr; p = strtok_r(nullptr, "\n", &save)) {
+        if (location != nullptr && strncmp(p, "; ", 2) == 0) at_location = strcmp(p + 2, location) == 0;
         uint64_t pc;
         char op[24], operands[128];
         if (sscanf(p, " %" SCNx64 ": %23s %127[^\n]", &pc, op, operands) != 3) continue;
-        if (strcmp(op, mnemonic) == 0 &&
-            (arm ? operands[0] == 'q' || operands[0] == '{' :
+        if (at_location && strcmp(op, mnemonic) == 0 &&
+            (arm ? location != nullptr || operands[0] == 'q' || operands[0] == '{' :
                    operands[0] != '%' && strchr(operands, '(') != nullptr)) {
             if (skip != 0) { --skip; continue; }
             result = pc;
@@ -938,6 +941,11 @@ static uint64_t vector_load(const char *binary, const char *function, const char
     free(dis.data);
     REQUIRE(result != 0);
     return result;
+}
+
+static uint64_t vector_load(const char *binary, const char *function, const char *mnemonic, bool arm,
+                            unsigned skip) {
+    return debug_load(binary, function, mnemonic, arm, skip, nullptr);
 }
 
 static uint64_t interleave_vector_load(const char *binary, const char *function, bool arm, bool avx) {
@@ -1679,6 +1687,9 @@ static void pack_debug(void) {
         0, 0, 0, 0, 0, 0, 0, 0, (char)0x89, (char)0xc0, 0x75, 0x33,
     };
     put_blob(framed, (Blob){ frame, sizeof frame });
+    Path match_pc, overlap_pc, match_line, overlap_line;
+    source_location(match_line, "tools/sc_pack/codec.sc", "while (length < limit");
+    source_location(overlap_line, "tools/sc_pack/codec.sc", "output[pos + i] = output[source + i]");
     const M17cStop compress[] = {
         { "crc", "tools/sc_pack/crc.sc", "block = (block >> 8)",
           (const char *const[]){ "p input.len", "p input.ptr[0]@input.len", nullptr },
@@ -1692,15 +1703,21 @@ static void pack_debug(void) {
           (const char *const[]){ "p input.len", "p input.ptr[0]@input.len", nullptr },
           (const char *const[]){ "pack_find_matches (", "length = 0", "limit = 8", "source = 0",
                                 "at = 1", "hash = <optimized out>", "$5 = 9", "$6 = \"AAAAAAAAA\"", nullptr }, nullptr },
+        { "match-byte", nullptr, match_pc,
+          (const char *const[]){ "x/i $pc", "p length", "p input.ptr[at]", nullptr },
+          (const char *const[]){ "pack_find_matches (", "=> ", "$7 = 0", "$8 = 65", nullptr }, nullptr },
     };
     const M17cStop decompress[] = {
         { "decode", "tools/sc_pack/codec.sc", "if (distance == 0 || distance > written)",
           (const char *const[]){ "p output.ptr[0]", "p input.len", "p /x input.ptr[0]@input.len", nullptr },
           (const char *const[]){ "pack_decode_tokens (", "distance = 1", "length = 8", "written = 1",
                                 "read = 3", "$1 = 65", "$2 = 5", "$3 = {0x0, 0x41, 0x84, 0x1, 0x0}", nullptr }, nullptr },
+        { "overlap-byte", nullptr, overlap_pc,
+          (const char *const[]){ "x/i $pc", "frame 1", "p written", "p output.ptr[0]", nullptr },
+          (const char *const[]){ "copy_match (", "pack_decode_tokens (input=", "=> ", "$4 = 1", "$5 = 65", nullptr }, nullptr },
         { "decode-exit", "tools/sc_pack/codec.sc", "return written == output.len;",
           (const char *const[]){ "p output.len", nullptr },
-          (const char *const[]){ "written = 9", "read = <optimized out>", "$4 = 9", nullptr }, nullptr },
+          (const char *const[]){ "written = 9", "read = <optimized out>", "$6 = 9", nullptr }, nullptr },
     };
     for (size_t i = 0; i < 3; ++i) {
         Path plain, debug, path;
@@ -1722,12 +1739,17 @@ static void pack_debug(void) {
         path_format(path, "%s.verify", debug);
         put_blob(path, verify);
         free(verify.data);
+        const char *byte_load = i == 2 ? "ldrb" : "movzbq";
+        path_format(match_pc, "*0x%" PRIx64,
+                    debug_load(debug, "pack_find_matches", byte_load, i == 2, 0, match_line));
+        path_format(overlap_pc, "*0x%" PRIx64,
+                    debug_load(debug, "pack_decode_tokens", byte_load, i == 2, 0, overlap_line));
         m17c_inspect_frames(debug, i, "compress", raw, compress, sizeof compress / sizeof *compress);
         Path decoder;
         path_format(decoder, "%s-decode", debug);
         REQUIRE(link(debug, decoder) == 0);
         m17c_inspect_frames(decoder, i, "decompress", framed, decompress, sizeof decompress / sizeof *decompress);
-        printf("PASS [M18b] %s sc_pack DWARF 4, section parity, and five optimized GDB stops\n", isa_names[i]);
+        printf("PASS [M18c] %s sc_pack DWARF 4, section parity, and seven optimized GDB stops\n", isa_names[i]);
     }
     printf("sc_pack DWARF and GDB logs %s\n", work);
 }

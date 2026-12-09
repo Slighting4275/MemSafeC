@@ -249,6 +249,7 @@ static void inline_site(ScArena *arena, ScLirFunc *fn, uint32_t b, size_t at,
     const ScLirInst *call = &original.insts[at];
     const ScLirFunc *body = &entry->template;
     ScInlineSite *site = sc_arena_alloc(arena, ScInlineSite);
+    fn->has_byte_windows |= body->has_byte_windows;
     *site = (ScInlineSite){ .call_site = call->location.span, .callee = call->callee,
                             .parent = call->location.inline_site };
     uint32_t base = fn->vreg_count;
