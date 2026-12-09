@@ -1127,6 +1127,28 @@ static uint32_t lir_lower_scalar_select(ScLirLower *lc, const ScExpr *e) {
     return lir_canon_bits(lc, out, result.bits, false);
 }
 
+/* The element size a pointer of type ty steps by (C23 6.5.6), or 0 when ty is
+ * not a pointer. A void or zero-sized pointee steps by bytes. */
+static uint64_t lir_ptr_step(ScLirLower *lc, const ScType *ty) {
+    if (ty == nullptr || ty->kind != SC_TY_PTR) return 0;
+    uint64_t size = ty->ptr.inner != nullptr ? sc_layout_of(lc->target, ty->ptr.inner).size : 1;
+    return size != 0 ? size : 1;
+}
+
+/* Pointer arithmetic in elements: p + n and p - n move by n elements (n + p
+ * as well), and p - q counts the elements between them. */
+static uint32_t lir_ptr_arith(ScLirLower *lc, ScTokKind op, uint32_t a, const ScType *at, uint32_t b,
+                              const ScType *bt) {
+    uint64_t a_step = lir_ptr_step(lc, at), b_step = lir_ptr_step(lc, bt);
+    if (a_step != 0 && b_step != 0) {
+        uint32_t bytes = lir_op2(lc, LIR_SUB, a, b);
+        return a_step == 1 ? bytes : lir_op2(lc, LIR_SDIV, bytes, lir_k(lc, (int64_t)a_step));
+    }
+    if (a_step != 0) return lir_op2(lc, op == SC_TOK_MINUS ? LIR_SUB : LIR_ADD, a, lir_scale_index(lc, b, a_step));
+    return lir_op2(lc, LIR_ADD, lir_scale_index(lc, a, b_step), b);
+}
+
+
 /*
  * An lvalue that an assignment reads and writes once: a scalar at an address,
  * or a bitfield through its record's address. Compound assignment and ++/--
@@ -1166,6 +1188,11 @@ static uint32_t lir_place_update(ScLirLower *lc, LirPlace p, ScTokKind op, uint3
     static constexpr ScCType c_double = { SC_C_FLOAT, 64, false, false };
     bool is_f = place_t.kind == SC_C_FLOAT || rhs_t.kind == SC_C_FLOAT;
     ScTokKind base = sc_arith_base_op(op);
+    uint64_t step = lir_ptr_step(lc, p.ty);
+    if (step != 0 && (base == SC_TOK_PLUS || base == SC_TOK_MINUS)) {
+        /* p += n, p++: n elements (C23 6.5.6) */
+        rhs = lir_scale_index(lc, rhs, step);
+    }
     bool is_shift = base == SC_TOK_LSHIFT || base == SC_TOK_RSHIFT;
     ScArithPlan plan = sc_arith_plan(op, place_t, rhs_t, lc->prog->trap_overflow);
     ScCType cty = sc_ctype_is_int(plan.type) ? plan.type : place_t;
@@ -1474,6 +1501,10 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             /* M5c: operate in C's common type. Shifts take the promoted left operand's
              * type; every other operator applies the usual arithmetic conversions
              * (before v5.2.0 "either operand unsigned" chose unsigned, so u8 < -1 held). */
+            if ((e->binary.op == SC_TOK_PLUS || e->binary.op == SC_TOK_MINUS) &&
+                (lir_ptr_step(lc, e->binary.lhs->ty) != 0 || lir_ptr_step(lc, e->binary.rhs->ty) != 0)) {
+                return lir_ptr_arith(lc, e->binary.op, a, e->binary.lhs->ty, b, e->binary.rhs->ty);
+            }
             ScArithPlan plan = sc_arith_plan(e->binary.op, at, bt, lc->prog->trap_overflow);
             bool is_shift = (e->binary.op == SC_TOK_LSHIFT || e->binary.op == SC_TOK_RSHIFT);
             if (sc_ctype_is_int(plan.type) && !is_shift) {

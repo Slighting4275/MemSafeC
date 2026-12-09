@@ -859,6 +859,17 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
 
+            /* C23 6.5.6: integer + pointer is the pointer, and pointer - pointer
+             * counts elements as a ptrdiff_t (64 bits on every target). */
+            if (op == SC_TOK_PLUS && rt->kind == SC_TY_PTR && lt->kind != SC_TY_PTR) {
+                e->ty = rt;
+                return e->ty;
+            }
+            if (op == SC_TOK_MINUS && lt->kind == SC_TY_PTR && rt->kind == SC_TY_PTR) {
+                e->ty = tc->ctx->ty_i64;
+                return e->ty;
+            }
+
             e->ty = lt;
             return e->ty;
         }
