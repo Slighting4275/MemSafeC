@@ -1492,6 +1492,76 @@ int main(void) {
         puts("PASS [Native Branchless cmov/csel] sc_min/max/clamp/abs_i64 verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
 
+    /* Regression: native lowering treated every _BitInt as a signed 64-bit
+     * value, so unsigned _BitInt loads sign-extended, a + b did not wrap at N
+     * bits, and /, >> and < were signed (exit mask 119 natively, 0 on Fil-C).
+     * _BitInt(N) is an N-bit type of its own signedness and is not promoted. */
+    {
+        const char *bi_src = "build/m4_native/bitint_native.sc";
+        const char *bi_stem = "build/m4_native/bitint";
+
+        write_text_file(bi_src,
+            "int main(void) {\n"
+            "    int bad = 0;\n"
+            "    unsigned _BitInt(8) x = 200;\n"
+            "    int y = x;\n"
+            "    if (y != 200) bad = bad | 1;\n"
+            "    unsigned _BitInt(16) w = 65000;\n"
+            "    long z = w;\n"
+            "    if (z != 65000) bad = bad | 2;\n"
+            "    unsigned _BitInt(8) a = 250;\n"
+            "    unsigned _BitInt(8) b = 251;\n"
+            "    unsigned _BitInt(8) s = a + b;\n"
+            "    if (s != 245) bad = bad | 4;\n"
+            "    _BitInt(8) n = -3;\n"
+            "    int m = n;\n"
+            "    if (m != -3) bad = bad | 8;\n"
+            "    unsigned _BitInt(8) d = 200;\n"
+            "    if (d / 3 != 66) bad = bad | 16;\n"
+            "    if ((d >> 1) != 100) bad = bad | 32;\n"
+            "    if (!(d > 100)) bad = bad | 64;\n"
+            "    unsigned _BitInt(13) u = 8191;\n"
+            "    unsigned _BitInt(13) one = 1;\n"
+            "    unsigned _BitInt(13) v = u + one;\n"
+            "    if (v != 0) bad = bad | 128;\n"
+            "    if ((n >> 1) != -2) bad = bad | 256;\n"
+            "    return bad == 0 ? 42 : bad;\n"
+            "}\n");
+
+        if (!nh_triple(SC_BIN, "bitint", bi_src, bi_stem, nullptr, 42)) return 1;
+
+        /* Native integers are one 64-bit register. A wider _BitInt used to
+         * compile to wrong code (a false trap, or the wrong value); native now
+         * refuses it with SC0806 and Backend A still builds it. */
+        const char *wide_src = "build/m4_native/bitint_wide.sc";
+        const char *wide_out = "build/m4_native/bitint_wide";
+        write_text_file(wide_src,
+            "int main(void) {\n"
+            "    _BitInt(128) x = 1;\n"
+            "    _BitInt(128) y = x << 70;\n"
+            "    _BitInt(128) z = y >> 70;\n"
+            "    return z == 1 ? 42 : 1;\n"
+            "}\n");
+        const char *wn[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu", "--static-syscall",
+                             "-o", wide_out, wide_src, nullptr };
+        ScProcResult r = run_cmd(wn);
+        if (r.exit_code != 1 || strstr(r.stderr_buf, "error[SC0806]") == nullptr) {
+            fprintf(stderr, "FAIL bitint_wide native: expected SC0806 and exit 1, got %d:\n%s\n", r.exit_code,
+                    r.stderr_buf);
+            return 1;
+        }
+        sc_proc_free(&r);
+        const char *wf[] = { SC_BIN, "verify-filc", "-o", wide_out, wide_src, nullptr };
+        r = run_cmd(wf);
+        if (r.exit_code != 0) { fprintf(stderr, "FAIL bitint_wide filc build:\n%s\n", r.stderr_buf); return 1; }
+        sc_proc_free(&r);
+        r = run_cmd((const char *const[]){ wide_out, nullptr });
+        if (r.exit_code != 42) { fprintf(stderr, "FAIL bitint_wide filc expected 42, got %d\n", r.exit_code); return 1; }
+        sc_proc_free(&r);
+
+        puts("PASS [Native _BitInt] unsigned loads, N-bit wraparound and unsigned /, >>, < on x86_64 + aarch64 + filcc (exit=42); wider than 64 bits refused natively (SC0806)!");
+    }
+
     puts("ALL M4 4-TIER NATIVE CROSS-COMPILATION TESTS PASSED (Fil-C C23 runner)!");
     return 0;
 }

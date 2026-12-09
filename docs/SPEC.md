@@ -261,7 +261,7 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
     Mutation checks were run by reverting the 32-bit re-wrap and the AArch64 `char` rule. The gate caught both: 28 failures for the first, and the `char` check for the second.
   - **Known limitations (tracked):**
     - Native `u64 -> double` conversion used signed `cvtsi2sd`/`scvtf` in v5.2.0, giving incorrect results at 2^63 and above. v5.3.0 fixes this and adds M5d regression coverage.
-    - `_BitInt(N)` arithmetic is outside the `--trap-overflow` and canonical-register rules: C23 `ckd_*` rejects bit-precise types.
+    - `_BitInt(N)` arithmetic is outside the `--trap-overflow` rules: C23 `ckd_*` rejects bit-precise types. Until the fix after v18.0.0 it was also outside the canonical-register rules: native lowering treated every `_BitInt` as a signed 64-bit value. It is now an N-bit value of its own signedness that is not promoted. The native backend holds an integer in one 64-bit register, so it refuses `_BitInt` wider than 64 bits with `SC0806`; Backend A builds such programs.
     - `(float)` casts keep excess precision until stored (from M5a).
     - Safe pointer/length built-ins required a compile-time constant length and a proven byte extent in v5.2.0. M6a adds support for proven dynamic lengths.
 - **M5d Real-World Stress Gate (DONE in v5.3.0).**

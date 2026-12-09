@@ -120,6 +120,7 @@ typedef struct ScLirLower {
     ScAbiSig sig;
     uint32_t sret_slot; /* ALLOCA holding the incoming hidden result pointer (SC_VREG_NONE if none) */
     const ScType *ret_ty;
+    bool unsupported; /* SC0806 reported in this function; lowering fails */
 } ScLirLower;
 
 /*
@@ -136,6 +137,7 @@ typedef struct LirCTy {
     LirCKind kind;
     uint32_t bits; /* Width of the C type before promotion. */
     bool is_u;
+    bool bit_precise; /* _BitInt(N): not promoted, and wraps at N bits. */
 } LirCTy;
 
 static inline bool lir_cty_arith_int(LirCTy c) { return c.kind == LIR_C_INT || c.kind == LIR_C_BOOL; }

@@ -280,13 +280,11 @@ bool lir_is_f32(const ScType *ty) {
     return ty != nullptr && ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_F32;
 }
 
-/* Pointers are unsigned addresses; every other type follows the shared C
- * rule (sema/ctype.c). _BitInt values are not yet given their own signedness
- * here (see the regression test for bit-precise loads). */
+/* Pointers are unsigned addresses; every other type, _BitInt included,
+ * follows the shared C rule (sema/ctype.c). */
 bool lir_is_unsigned(const ScTargetInfo *t, const ScType *ty) {
     if (ty == nullptr) return false;
     if (ty->kind == SC_TY_PTR) return true;
-    if (ty->kind == SC_TY_BITINT) return false;
     return sc_ctype_is_unsigned(t, ty);
 }
 
@@ -297,27 +295,30 @@ static const ScStructField *lir_bitfield_of(const ScExpr *e);
 /* M5c: integer (or enum) scalar whose register form is canonicalized. */
 static bool lir_is_int_like(const ScType *ty) {
     if (ty == nullptr) return false;
-    if (ty->kind == SC_TY_ENUM) return true;
+    if (ty->kind == SC_TY_ENUM || ty->kind == SC_TY_BITINT) return true;
     return ty->kind == SC_TY_PRIM && !lir_is_float(ty) && ty->prim != SC_PRIM_VOID;
 }
 
 
 LirCTy lir_cty_of_type(const ScTargetInfo *t, const ScType *ty) {
-    if (ty == nullptr) return (LirCTy){ LIR_C_OTHER, 64, false };
-    if (lir_is_float(ty)) return (LirCTy){ LIR_C_FLOAT, lir_is_f32(ty) ? 32 : 64, false };
-    if (ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL) return (LirCTy){ LIR_C_BOOL, 8, true };
-    if (lir_is_int_like(ty)) {
-        return (LirCTy){ LIR_C_INT, (uint32_t)lir_scalar_size(t, (ScType *)ty) * 8u, lir_is_unsigned(t, ty) };
+    if (ty == nullptr) return (LirCTy){ LIR_C_OTHER, 64, false, false };
+    if (lir_is_float(ty)) return (LirCTy){ LIR_C_FLOAT, lir_is_f32(ty) ? 32 : 64, false, false };
+    if (ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL) return (LirCTy){ LIR_C_BOOL, 8, true, false };
+    if (ty->kind == SC_TY_BITINT) {
+        return (LirCTy){ LIR_C_INT, ty->bitint.bits, ty->bitint.is_unsigned, true };
     }
-    return (LirCTy){ LIR_C_OTHER, 64, lir_is_unsigned(t, ty) };
+    if (lir_is_int_like(ty)) {
+        return (LirCTy){ LIR_C_INT, (uint32_t)lir_scalar_size(t, (ScType *)ty) * 8u, lir_is_unsigned(t, ty), false };
+    }
+    return (LirCTy){ LIR_C_OTHER, 64, lir_is_unsigned(t, ty), false };
 }
 
 static ScCInt lir_cint(LirCTy c) {
-    return (ScCInt){ .bits = c.bits, .is_unsigned = c.is_u };
+    return (ScCInt){ .bits = c.bits, .is_unsigned = c.is_u, .bit_precise = c.bit_precise };
 }
 
 static LirCTy lir_cty_from_cint(ScCInt c) {
-    return (LirCTy){ LIR_C_INT, c.bits, c.is_unsigned };
+    return (LirCTy){ LIR_C_INT, c.bits, c.is_unsigned, c.bit_precise };
 }
 
 /* Integer promotion (sema/ctype.c) for integer and bool values; other kinds pass through. */
@@ -335,7 +336,7 @@ LirCTy lir_cty_common(LirCTy a, LirCTy b) {
     }
     a = lir_cty_promote(a);
     b = lir_cty_promote(b);
-    if (a.bits == b.bits) return (LirCTy){ LIR_C_INT, a.bits, a.is_u || b.is_u };
+    if (a.bits == b.bits) return (LirCTy){ LIR_C_INT, a.bits, a.is_u || b.is_u, false };
     return a.bits > b.bits ? a : b;
 }
 
@@ -343,7 +344,7 @@ static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e);
 
 LirCTy lir_cty(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) {
-        return (LirCTy){ LIR_C_OTHER, 64, false };
+        return (LirCTy){ LIR_C_OTHER, 64, false, false };
     }
     LirCTy result = lir_cty_impl(lc, e);
     sc_recursion_leave(lc->diag);
@@ -371,12 +372,12 @@ static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e) {
         switch (op) {
             case SC_TOK_EQEQ: case SC_TOK_BANG_EQ: case SC_TOK_LT: case SC_TOK_LT_EQ:
             case SC_TOK_GT: case SC_TOK_GT_EQ: case SC_TOK_AMPAMP: case SC_TOK_PIPEPIPE:
-                return (LirCTy){ LIR_C_INT, 32, false };
+                return (LirCTy){ LIR_C_INT, 32, false, false };
             case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_STAR: case SC_TOK_SLASH:
             case SC_TOK_PERCENT: case SC_TOK_AMP: case SC_TOK_PIPE: case SC_TOK_CARET: {
                 LirCTy a = lir_cty(lc, e->binary.lhs), b = lir_cty(lc, e->binary.rhs);
                 if (lir_both_f32(a, b) && lir_fp_binary_op(op) != LIR_NOP) return a;
-                if (a.kind == LIR_C_FLOAT || b.kind == LIR_C_FLOAT) return (LirCTy){ LIR_C_FLOAT, 64, false };
+                if (a.kind == LIR_C_FLOAT || b.kind == LIR_C_FLOAT) return (LirCTy){ LIR_C_FLOAT, 64, false, false };
                 if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) return lir_cty_common(a, b);
                 break;
             }
@@ -393,7 +394,7 @@ static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_UNARY) {
         switch (e->unary.op) {
             case SC_TOK_BANG:
-                return (LirCTy){ LIR_C_INT, 32, false };
+                return (LirCTy){ LIR_C_INT, 32, false, false };
             case SC_TOK_MINUS: case SC_TOK_PLUS: case SC_TOK_TILDE: {
                 LirCTy a = lir_cty(lc, e->unary.operand);
                 if (lir_cty_arith_int(a)) return lir_cty_promote(a);
@@ -409,7 +410,7 @@ static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e) {
         LirCTy a = lir_cty(lc, e->ternary.then_expr), b = lir_cty(lc, e->ternary.else_expr);
         if ((a.kind == LIR_C_FLOAT && (b.kind == LIR_C_FLOAT || lir_cty_arith_int(b))) ||
             (b.kind == LIR_C_FLOAT && lir_cty_arith_int(a))) {
-            return (LirCTy){ LIR_C_FLOAT, 64, false };
+            return (LirCTy){ LIR_C_FLOAT, 64, false, false };
         }
         if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) return lir_cty_common(a, b);
         return lir_cty_of_type(t, e->ty);
@@ -422,7 +423,7 @@ static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e) {
          * Backend A casts such reads so GCC's width-typed arithmetic matches). */
         LirCTy d = lir_cty_of_type(t, e->ty);
         if (d.kind == LIR_C_INT && d.bits <= 32 && bf->bit_width < d.bits) {
-            return (LirCTy){ LIR_C_INT, bf->bit_width, d.is_u };
+            return (LirCTy){ LIR_C_INT, bf->bit_width, d.is_u, false };
         }
         return d;
     }
@@ -513,7 +514,7 @@ static uint32_t lir_convert(ScLirLower *lc, uint32_t v, LirCTy from, LirCTy to) 
         uint32_t r = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_F2I, .dst = r, .a = v });
         v = r;
-        from = (LirCTy){ LIR_C_INT, 64, false };
+        from = (LirCTy){ LIR_C_INT, 64, false, false };
     }
     if (to.kind != LIR_C_INT || to.bits >= 64) return v;
     if (lir_cty_fits(from, to)) return v;
@@ -522,7 +523,7 @@ static uint32_t lir_convert(ScLirLower *lc, uint32_t v, LirCTy from, LirCTy to) 
 
 /* Converts the value of expression `src` (nullptr: of unknown type) to `to`. */
 static uint32_t lir_coerce(ScLirLower *lc, uint32_t v, const ScExpr *src, const ScType *to) {
-    LirCTy from = src != nullptr ? lir_cty(lc, src) : (LirCTy){ LIR_C_OTHER, 64, false };
+    LirCTy from = src != nullptr ? lir_cty(lc, src) : (LirCTy){ LIR_C_OTHER, 64, false, false };
     return lir_convert(lc, v, from, lir_cty_of_type(lc->target, to));
 }
 
@@ -680,9 +681,14 @@ static uint32_t lir_canon_bits(ScLirLower *lc, uint32_t v, uint32_t bits, bool i
 }
 
 /* M5c: converts a canonical operand of C type `from` to the common type `c`.
- * Only (promoted) signed int -> unsigned int changes the register; every other
- * integer conversion to the common type keeps the canonical 64-bit form. */
+ * Only (promoted) signed int -> unsigned int, and a conversion to a narrower
+ * _BitInt common type, change the register; every other integer conversion
+ * to the common type keeps the canonical 64-bit form. */
 static uint32_t lir_to_common(ScLirLower *lc, uint32_t v, LirCTy from, LirCTy c) {
+    /* A narrow bit-precise common type holds its operands at its own width. */
+    if (c.bit_precise && c.bits < 64) {
+        return lir_cty_fits(from, c) ? v : lir_canon_bits(lc, v, c.bits, c.is_u);
+    }
     if (c.bits != 32 || !c.is_u || lir_cty_promote(from).is_u) return v;
     return lir_canon_bits(lc, v, 32, true);
 }
@@ -1083,6 +1089,12 @@ uint32_t lir_lower_f32_operand(ScLirLower *lc, const ScExpr *e) {
 
 uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
+    /* Native integers are one 64-bit register; wider _BitInt needs Backend A. */
+    if (!lc->unsupported && e->ty != nullptr && e->ty->kind == SC_TY_BITINT && e->ty->bitint.bits > 64) {
+        lc->unsupported = true;
+        sc_diag_error(lc->diag, "SC0806", e->span,
+                      "_BitInt wider than 64 bits is not supported by the native backend; build with the C backend");
+    }
     ScSpan saved = lc->span;
     if (e->span.file_id != SC_FILE_NONE) lc->span = e->span;
     lir_note_volatile(lc->fn, e);
@@ -1325,7 +1337,8 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = one, .imm = 1 });
                 uint32_t nw = lir_new_vreg(lc->fn);
                 bool int_ty = lir_is_int_like(e->ty);
-                bool ovf = int_ty && !lir_promoted_unsigned(lc->target, e->ty);
+                /* --trap-overflow excludes _BitInt, as Backend A does (C23 ckd_* rejects it). */
+                bool ovf = int_ty && e->ty->kind != SC_TY_BITINT && !lir_promoted_unsigned(lc->target, e->ty);
                 lir_emit(lc, (ScLirInst){
                     .op = e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB,
                     .dst = nw, .a = old_v, .b = one,
@@ -1347,7 +1360,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             uint32_t o_bits = o_int ? op_c.bits : 64;
             bool o_u = o_int && op_c.is_u;
             if (e->unary.op == SC_TOK_MINUS) {
-                if (lc->prog->trap_overflow && o_int && !o_u) {
+                if (lc->prog->trap_overflow && o_int && !o_u && !op_c.bit_precise) {
                     /* M5c: -x traps on overflow under --trap-overflow, as with -ftrapv */
                     lir_emit(lc, (ScLirInst){ .op = LIR_SUB, .dst = r, .a = lir_k(lc, 0), .b = v, .trap_ovf = true });
                     lir_trap_ovf_narrow(lc, r, o_bits);
@@ -1456,9 +1469,9 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 bool ints = lir_cty_arith_int(lc_t) && lir_cty_arith_int(rc_t);
                 LirCTy cty = lc_t;
                 if (is_f) {
-                    cur = lir_convert(lc, cur, lc_t, (LirCTy){ LIR_C_FLOAT, 64, false });
-                    rhs = lir_convert(lc, rhs, rc_t, (LirCTy){ LIR_C_FLOAT, 64, false });
-                    cty = (LirCTy){ LIR_C_FLOAT, 64, false };
+                    cur = lir_convert(lc, cur, lc_t, (LirCTy){ LIR_C_FLOAT, 64, false, false });
+                    rhs = lir_convert(lc, rhs, rc_t, (LirCTy){ LIR_C_FLOAT, 64, false, false });
+                    cty = (LirCTy){ LIR_C_FLOAT, 64, false, false };
                 } else if (ints && is_cshift) {
                     cty = lir_cty_promote(lc_t);
                 } else if (ints) {
@@ -1489,7 +1502,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                     case SC_TOK_RSHIFT_EQ:  aop = is_u ? LIR_SHR : LIR_SAR; break;
                     default: break;
                 }
-                bool c_trap = lc->prog->trap_overflow && ints && !is_u &&
+                bool c_trap = lc->prog->trap_overflow && ints && !is_u && !cty.bit_precise &&
                               (aop == LIR_ADD || aop == LIR_SUB || aop == LIR_MUL);
                 lir_emit(lc, (ScLirInst){ .op = aop, .dst = res, .a = cur, .b = rhs, .trap_ovf = c_trap });
                 if (c_trap) {
@@ -1552,7 +1565,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             if (lc->diag->recursion_limit_exceeded) return SC_VREG_NONE;
             bool is_f = at.kind == LIR_C_FLOAT || bt.kind == LIR_C_FLOAT;
             if (is_f) {
-                LirCTy fty = { LIR_C_FLOAT, 64, false };
+                LirCTy fty = { LIR_C_FLOAT, 64, false, false };
                 a = lir_convert(lc, a, at, fty);
                 b = lir_convert(lc, b, bt, fty);
                 uint32_t r = lir_new_vreg(lc->fn);
@@ -1575,14 +1588,17 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             bool ints = lir_cty_arith_int(at) && lir_cty_arith_int(bt);
             uint32_t cbits = 64;
             bool is_u = at.is_u || bt.is_u; /* pointers compare unsigned */
+            bool bit_precise = false;
             if (ints && is_shift) {
                 LirCTy p = lir_cty_promote(at);
                 cbits = p.bits;
                 is_u = p.is_u;
+                bit_precise = p.bit_precise;
             } else if (ints) {
                 LirCTy c = lir_cty_common(at, bt);
                 cbits = c.bits;
                 is_u = c.is_u;
+                bit_precise = c.bit_precise;
                 a = lir_to_common(lc, a, at, c);
                 b = lir_to_common(lc, b, bt, c);
             }
@@ -1616,7 +1632,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 case SC_TOK_PIPEPIPE:op = LIR_OR; break;
                 default: break;
             }
-            bool trap_ovf = lc->prog->trap_overflow && ints && !is_u &&
+            bool trap_ovf = lc->prog->trap_overflow && ints && !is_u && !bit_precise &&
                             (op == LIR_ADD || op == LIR_SUB || op == LIR_MUL);
             lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b, .trap_ovf = trap_ovf });
             if (trap_ovf) {
@@ -3548,7 +3564,7 @@ bool sc_lir_lower(ScArena *arena,
         }
 
         lir_lower_stmt(&lc, d->func.body);
-        if (diag->recursion_limit_exceeded) {
+        if (diag->recursion_limit_exceeded || lc.unsupported) {
             free(lc.vars);
             return false;
         }
