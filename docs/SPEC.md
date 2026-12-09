@@ -741,6 +741,10 @@ Native debug info uses the target's resolved types, final instruction ranges, an
 
 After register allocation, the compiler records named values live at entry, through and after each final LIR operation. The machine encoders supply PC ranges and register transfer points. Debug location lists use the assigned register or stack home, track emitted transfers, and stop when a value no longer has a known location. A split slice uses an eight-byte piece per member. Constants use `DW_OP_stack_value`, and a bare piece describes a field that is unavailable at that PC. Linux ELF and Mach-O dSYM use the same location emitter. [M17b implementation and verification](M17b-REVIEW.md)
 
+#### M17c — Optimized multi-TU debugger coverage
+
+The debugger workflow builds the complete `sc_inspect`, `sc_wav` and `sc_img` CLIs with native optimizations, checks DWARF structure and inspects real caller and vector-loop frames on Linux SSE2, AVX2 and AArch64. For a declaration in a compound statement, the local's lexical range begins after its declaration. The final control flow also has to reach that declaration before DWARF emits a stack location. This keeps scalar fallback stack slots unavailable at vector-loop PCs that share the scalar source line. [M17c implementation and verification](M17c-REVIEW.md)
+
 ---
 
 ## 5. Verified Host Environment Facts

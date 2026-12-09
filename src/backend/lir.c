@@ -3150,16 +3150,33 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
 
 static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s);
 
+static void lir_debug_child_scope(ScLirLower *lc, ScSpan span) {
+    ScLirDebugScope *parent = lc->debug_scope;
+    ScLirDebugScope *child = sc_arena_alloc(lc->arena, ScLirDebugScope);
+    *child = (ScLirDebugScope){ .span = span, .next = parent->children };
+    parent->children = child;
+    lc->debug_scope = child;
+}
+
+static void lir_debug_after_declaration(ScLirLower *lc, const ScStmt *stmt) {
+    if (lc->debug_scope == nullptr || stmt->kind != SC_STMT_VAR) return;
+    ScSpan scope = lc->debug_scope->span;
+    ScSpan decl = stmt->span;
+    uint64_t begin = (uint64_t)decl.offset + decl.len;
+    uint64_t end = (uint64_t)scope.offset + scope.len;
+    if (scope.file_id == decl.file_id && begin > scope.offset && begin < end && begin <= UINT32_MAX) {
+        /* A named local only enters the debugger's scope once its declaration ends. */
+        lir_debug_child_scope(lc, sc_span_make(scope.file_id, (uint32_t)begin, (uint32_t)(end - begin)));
+    }
+}
+
 static void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
     if (s == nullptr || !sc_recursion_enter(lc->diag, s->span)) return;
     ScSpan saved = lc->span;
     if (s->span.file_id != SC_FILE_NONE) lc->span = s->span;
     ScLirDebugScope *scope = lc->debug_scope;
     if (scope != nullptr && s != lc->function_body && (s->kind == SC_STMT_BLOCK || s->kind == SC_STMT_FOR)) {
-        ScLirDebugScope *child = sc_arena_alloc(lc->arena, ScLirDebugScope);
-        *child = (ScLirDebugScope){ .span = s->span, .next = scope->children };
-        scope->children = child;
-        lc->debug_scope = child;
+        lir_debug_child_scope(lc, s->span);
     }
     lir_lower_stmt_impl(lc, s);
     lc->debug_scope = scope;
@@ -4072,7 +4089,9 @@ static void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lc->in_unsafe |= s->block.is_unsafe;
             lc->scope_depth++;
             for (size_t i = 0; i < s->block.count; ++i) {
-                lir_lower_stmt(lc, s->block.stmts[i]);
+                const ScStmt *stmt = s->block.stmts[i];
+                lir_debug_after_declaration(lc, stmt);
+                lir_lower_stmt(lc, stmt);
             }
             while (lc->defers != nullptr && lc->defers->scope_depth == lc->scope_depth) {
                 lir_lower_defer(lc);

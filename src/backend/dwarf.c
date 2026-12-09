@@ -823,7 +823,8 @@ static uint32_t dwarf_var_location(ScDwarf *d, const ScDwarfFunction *fn, const 
         bool visible = dwarf_var_visible(var, loc);
         if (promoted && (visible || var->parameter)) {
             dwarf_promoted_ranges(d, &list, var, loc, homes);
-        } else if (visible) {
+        } else if (visible && (var->parameter || var->in_data ||
+                               dwarf_live(loc->debug_live.stack_scope, var->live_index))) {
             dwarf_loc_range(&list, d->text, loc->start_off, loc->end_off, homes);
         }
     }

@@ -309,6 +309,11 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	./$(TEST_DIR)/filcc_workflows m17a "./$(BIN_RELEASE)"
 	@echo "==> Running M17b DWARF live register and split slice checks"
 	./$(TEST_DIR)/filcc_workflows m17b "./$(BIN_RELEASE)"
+	@echo "==> Running M17c optimized multi-TU tool debugger checks"
+	./$(TEST_DIR)/filcc_workflows m17c "./$(BIN_RELEASE)"
+	@echo "==> Running M17c standalone lexical and SIMD stack location regressions"
+	./$(TEST_DIR)/filcc_workflows m17c-scope "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows m17c-simd-stack "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

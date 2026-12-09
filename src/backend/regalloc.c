@@ -147,18 +147,49 @@ static void ra_debug_constants(ScArena *arena, ScLirFunc *fn, const ScLirCfg *cf
     }
 }
 
+static void ra_debug_stack_scopes(ScArena *arena, ScArena *scratch, ScLirFunc *fn, const ScLirCfg *cfg) {
+    uint32_t *local_bits = sc_arena_alloc_array(scratch, uint32_t, fn->vreg_count);
+    for (const ScLirDebugVar *var = fn->debug_vars; var != nullptr; var = var->next) {
+        if (!var->parameter && !var->in_data && fn->ra.alloca_slot[var->slot] != 0)
+            local_bits[var->slot] = var->live_index + 1;
+    }
+    for (uint32_t k = 0; k < cfg->reachable; ++k) {
+        uint32_t b = cfg->rpo[k];
+        ScLirBlock *block = &fn->blocks[b];
+        /* Vectorized paths can inherit a scalar statement's source span without
+         * executing the declaration that owns its frame slot. In reverse
+         * postorder the immediate dominator has already recorded its slots. */
+        const ScBitSet *stack = b == 0 ? nullptr : fn->blocks[cfg->idom[b]].term.debug_live.stack_scope;
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            ScLirInst *ins = &block->insts[i];
+            if (ins->is_dead) continue;
+            ins->debug_live.stack_scope = stack;
+            if (ins->op == LIR_ALLOCA && local_bits[ins->dst] != 0) {
+                ScBitSet *after = sc_arena_alloc(arena, ScBitSet);
+                *after = stack == nullptr ? sc_bitset_new(arena, fn->debug_value_count) : sc_bitset_clone(arena, stack);
+                sc_bitset_set(after, local_bits[ins->dst] - 1);
+                stack = after;
+            }
+        }
+        block->term.debug_live.stack_scope = stack;
+    }
+}
+
 static void ra_record_debug_liveness(ScArena *arena, ScLirFunc *fn) {
+    ScArena scratch;
+    sc_arena_init(&scratch, 0);
+    ScLirCfg cfg = sc_lir_build_cfg(&scratch, fn);
+    ra_debug_stack_scopes(arena, &scratch, fn, &cfg);
     bool promoted = false;
     for (const ScLirDebugVar *var = fn->debug_vars; var != nullptr; var = var->next) {
         for (uint8_t i = 0; i < var->value_count; ++i) {
             promoted |= var->values[i].vreg != SC_VREG_NONE && !var->values[i].is_constant;
         }
     }
-    if (!promoted) return;
-
-    ScArena scratch;
-    sc_arena_init(&scratch, 0);
-    ScLirCfg cfg = sc_lir_build_cfg(&scratch, fn);
+    if (!promoted) {
+        sc_arena_destroy(&scratch);
+        return;
+    }
     ra_debug_constants(&scratch, fn, &cfg);
     ScLiveBlock *blocks = sc_arena_alloc_array(&scratch, ScLiveBlock, cfg.count);
     ra_compute_liveness(&scratch, fn, &cfg, blocks);

@@ -1441,6 +1441,228 @@ static void m17b(void) {
     printf("M17b GDB logs: %s\n", work);
 }
 
+typedef struct M17cStop {
+    const char *name, *source, *marker;
+    const char *const *commands;
+    const char *const *expected;
+    const char *absent;
+} M17cStop;
+
+static void m17c_fixtures(const char *work, Path elf, Path wav, Path tga) {
+    path_format(elf, "%s/header.elf", work);
+    path_format(wav, "%s/stereo.wav", work);
+    path_format(tga, "%s/color.tga", work);
+    uint8_t elf_header[64] = {
+        0x7f, 'E', 'L', 'F', 2, 1, 1, [16] = 2, [18] = 62, [20] = 1,
+        [24] = 0x20, [25] = 0x10, [26] = 0x40, [52] = 64, [54] = 56, [58] = 64,
+    };
+    uint8_t audio[44 + 33 * 4] = {
+        'R', 'I', 'F', 'F', 168, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ',
+        16, 0, 0, 0, 1, 0, 2, 0, 0x44, 0xac, 0, 0, 0x10, 0xb1, 2, 0,
+        4, 0, 16, 0, 'd', 'a', 't', 'a', 132, 0, 0, 0,
+    };
+    uint8_t pixels[18 + 33 * 4] = { [2] = 2, [12] = 33, [14] = 1, [16] = 32, [17] = 40 };
+    for (uint8_t i = 0; i < 33; ++i) {
+        /* Leave a scalar tail after processing the stereo and BGRA vector packets. */
+        audio[44 + 4 * i] = 100 + i;
+        audio[46 + 4 * i] = 200 + i;
+        memcpy(pixels + 18 + 4 * i, (const uint8_t[]){ 16, 32, 48, 255 }, 4);
+    }
+    put_blob(elf, (Blob){ (char *)elf_header, sizeof elf_header });
+    put_blob(wav, (Blob){ (char *)audio, sizeof audio });
+    put_blob(tga, (Blob){ (char *)pixels, sizeof pixels });
+}
+
+static void m17c_stop_checks(const char *image, const M17cStop *stops, size_t count, Blob output) {
+    for (size_t i = 0; i < count; ++i) {
+        const char *begin = stop_output(output, stops[i].name);
+        const char *end = strstr(begin + 1, "\nM11C ");
+        for (const char *const *value = stops[i].expected; *value != nullptr; ++value) {
+            const char *found = strstr(begin, *value);
+            if (found == nullptr || (end != nullptr && found >= end)) {
+                fprintf(stderr, "%s, stop %s expected %s\n%s", image, stops[i].name, *value, output.data);
+                REQUIRE(false);
+            }
+        }
+        if (stops[i].absent != nullptr) {
+            const char *found = strstr(begin, stops[i].absent);
+            if (found != nullptr && (end == nullptr || found < end)) {
+                fprintf(stderr, "%s, stop %s exposes %s outside its scope\n%s",
+                        image, stops[i].name, stops[i].absent, output.data);
+                REQUIRE(false);
+            }
+        }
+    }
+}
+
+static void m17c_inspect_frames(const char *image, size_t isa, const char *fixture, const char *mode,
+                               const M17cStop *stops, size_t count) {
+    Path log, script, source, run, breaks[5];
+    REQUIRE(count <= sizeof breaks / sizeof *breaks);
+    path_format(script, "%s.gdb-commands", image);
+    FILE *commands = fopen(script, "w");
+    REQUIRE(commands != nullptr);
+    Args setup = {};
+    for (size_t i = 0; i < count; ++i) {
+        Path where;
+        if (stops[i].source != nullptr) {
+            source_location(where, stops[i].source, stops[i].marker);
+        } else if (strcmp(stops[i].name, "vector-load") == 0) {
+            path_format(where, "*0x%" PRIx64, interleave_vector_load(image, stops[i].marker, isa == 2, isa == 1));
+        } else {
+            path_format(where, "%s", stops[i].marker);
+        }
+        add_break(&setup, breaks[i], where);
+        fprintf(commands, "echo M11C %s\\n\nbt\ninfo args\ninfo locals\n", stops[i].name);
+        for (const char *const *cmd = stops[i].commands; *cmd != nullptr; ++cmd) fprintf(commands, "%s\n", *cmd);
+        fputs("continue\n", commands);
+    }
+    REQUIRE(fclose(commands) == 0);
+    path_format(source, "source %s", script);
+    path_format(run, "run %s %s > /dev/null 2>/dev/null", fixture != nullptr ? fixture : "",
+                mode != nullptr ? mode : "");
+    Debugger d = debugger(isa == 2, isa == 1);
+    Result r = debug_result(&d, image, (const char *const[]){ fixture, mode, nullptr }, run,
+                             setup.items, (const char *const[]){ "-ex", source, nullptr });
+    path_format(log, "%s.gdb", image);
+    put_blob(log, r.out);
+    check_gdb_status("M17c frame inspection", r);
+    REQUIRE(has(r.out, "exited normally"));
+    m17c_stop_checks(image, stops, count, r.out);
+    free_result(r);
+}
+
+static void m17c_regression(bool simd) {
+    const char *name = simd ? "m17c-simd-stack" : "m17c-scope";
+    const char *const sources[] = { simd ? "tests/m17c/simd_stack.sc" : "tests/m17c/scope.sc", nullptr };
+    const M17cStop vectors[] = {
+        { "vector-load", nullptr, "serialize_stereo_pcm16",
+          (const char *const[]){ "p lword", "p rword", nullptr },
+          (const char *const[]){ "$1 = <optimized out>\n$2 = <optimized out>\n", nullptr }, nullptr },
+        { "scalar-tail", "tools/sc_wav/dsp.sc", "output[i * 4] = (char)(uint8_t)lword;",
+          (const char *const[]){ "p i", "p lword", "p rword", nullptr },
+          (const char *const[]){ "$3 = 32\n$4 = 264\n$5 = 464\n", nullptr }, nullptr },
+    };
+    const M17cStop lexical[] = {
+        { "before-declaration", sources[0], "M17C_BEFORE_DECLARATION",
+          (const char *const[]){ "p phase", nullptr },
+          (const char *const[]){ "$1 = 11\n", nullptr }, "later = " },
+        { "after-declaration", sources[0], "M17C_AFTER_DECLARATION",
+          (const char *const[]){ "p phase", "p later", nullptr },
+          (const char *const[]){ "$2 = 29\n$3 = 47\n", nullptr }, nullptr },
+    };
+    Path work;
+    work_dir(work, "build/tests", name);
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug;
+        path_format(plain, "%s/%s", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], debug, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        m17c_inspect_frames(debug, i, nullptr, nullptr, simd ? vectors : lexical,
+                            simd ? sizeof vectors / sizeof *vectors : sizeof lexical / sizeof *lexical);
+        printf("PASS [%s] %s standalone debugger regression and byte-identical code and unwind\n", name, isa_names[i]);
+    }
+    printf("%s GDB logs: %s\n", name, work);
+}
+
+static void m17c(void) {
+    Path work, elf, wav, tga;
+    work_dir(work, "build/tests", "m17c");
+    m17c_fixtures(work, elf, wav, tga);
+    const M17cStop inspect[] = {
+        { "elf-header", "tools/sc_inspect/elf64.sc", "if (header.len < 64",
+          (const char *const[]){ "p header", "p header.ptr", "p header.len", "p header.ptr[0]@header.len",
+              "frame 2", "p file->size", "frame 0", nullptr },
+          (const char *const[]){ "in inspect_headers (", "in main (", "$3 = 64\n",
+              "$4 = \"\\177ELF\\002\\001\\001", "$5 = 64\n", nullptr }, nullptr },
+        { "elf-fields", "tools/sc_inspect/elf64.sc", "*report =",
+          (const char *const[]){ "p phnum", "p shnum", "p little", nullptr },
+          (const char *const[]){ "$6 = 0\n$7 = 0\n$8 = true\n", "size = <optimized out>", nullptr }, nullptr },
+        { "inspect-report", "tools/sc_inspect/report.sc", "sc_print(\"ELF64 machine=",
+          (const char *const[]){ "p *report", "frame 1", "p argc", "frame 0", nullptr },
+          (const char *const[]){ "kind = IMAGE_ELF", "machine = 62, kind = 2, program_headers = 0, section_headers = 0, entry = 4198432",
+              "bytes = 64", "digest = 1529703480225630010", "$10 = 2\n", nullptr }, nullptr },
+    };
+    const M17cStop audio[] = {
+        { "riff-format", "tools/sc_wav/riff.sc", "input->channels = channels;",
+          (const char *const[]){ "p channels", "p rate", "p frame_bytes", "p format", nullptr },
+          (const char *const[]){ "in wav_read_header (", "$1 = 2\n$2 = 44100\n$3 = 4\n",
+              "$4 = {ptr = <optimized out>, len = 16}", nullptr }, nullptr },
+        { "pcm-decode", "tools/sc_wav/dsp.sc", "size_t complete = input.len / 4;",
+          (const char *const[]){ "p left.len", "frame 1", "info locals", "p gain", "frame 2", "p *input", "frame 0", nullptr },
+          (const char *const[]){ "#0  decode_stereo_pcm16 (", "in wav_process_block (", "$5 = 33\n", "$6 = 2\n",
+              "sample_rate = 44100, data_bytes = 132, after_data = 0, channels = 2", nullptr }, "left_pcm = " },
+        { "pcm-interleave", nullptr, "serialize_stereo_pcm16",
+          (const char *const[]){ "p left", "p left.ptr", "p left.len", "p left.ptr[0]@4", "p right.ptr[0]@4", nullptr },
+          (const char *const[]){ "in wav_process_block (", "$10 = 33\n$11 = {200, 202, 204, 206}\n$12 = {400, 402, 404, 406}\n",
+              nullptr }, nullptr },
+        { "vector-load", nullptr, "serialize_stereo_pcm16",
+          (const char *const[]){ "x/i $pc", "p left.ptr[0]@left.len", "p right", "p right.len", "p lword", "p rword", nullptr },
+          (const char *const[]){ "=> ", "$13 = {200, 202, 204, 206, 208, 210, 212, 214, 216, 218, 220, "
+              "222, 224, 226, 228, 230, 232, 234, 236, 238, 240, 242, 244, 246, 248, 250, 252, 254, 256, "
+              "258, 260, 262, 264}\n", "len = <optimized out>}",
+              "$15 = <optimized out>\n$16 = <optimized out>\n$17 = <optimized out>\n", nullptr }, nullptr },
+        { "pcm-tail", "tools/sc_wav/dsp.sc", "output[i * 4] = (char)(uint8_t)lword;",
+          (const char *const[]){ "p i", "p lword", "p rword", nullptr },
+          (const char *const[]){ "$18 = 32\n$19 = 264\n$20 = 464\n", nullptr }, nullptr },
+    };
+    const M17cStop image[] = {
+        { "tga-header", "tools/sc_img/codec.sc", "uint8_t attributes =",
+          (const char *const[]){ "p header", "p header.len", "p header.ptr[12]", "frame 1", "info args", "frame 0", nullptr },
+          (const char *const[]){ "in img_read_header (", "$2 = 18\n", "$3 = 33 '!'", nullptr }, nullptr },
+        { "pixels-unpack", "tools/sc_img/pixels.sc", "if (!info->tga) {",
+          (const char *const[]){ "p *info", "p input.ptr", "p input.len", "p input.ptr[0]@8", "frame 1", "p mode",
+              "frame 0", nullptr },
+          (const char *const[]){ "width = 33, height = 1, channels = 4, tga = true, alpha = true",
+              "$6 = 132\n", "$7 = \"\\020 0\\377\\020 0\\377\"", "$8 = 0\n", nullptr }, nullptr },
+        { "bgra-pack", "tools/sc_img/pixels.sc", "if (bg.len > complete",
+          (const char *const[]){ "p bg", "p bg.len", "p/x bg.ptr[0]@4", "p/x (unsigned short)ra.ptr[0]",
+              "frame 1", "p red", "frame 0", nullptr },
+          (const char *const[]){ "in img_pack (", "$10 = 33\n", "$11 = {0x1804, 0x1804, 0x1804, 0x1804}",
+              "$12 = 0xff2c\n", "$13 = {ptr = <optimized out>, len = 33}", nullptr }, nullptr },
+        { "vector-load", nullptr, "serialize_bgra",
+          (const char *const[]){ "x/i $pc", "p/x bg.ptr[0]@bg.len", "p ra", "p ra.len", nullptr },
+          (const char *const[]){ "=> ", "$14 = {0x1804 <repeats 33 times>}",
+              "len = <optimized out>}", "$16 = <optimized out>\n", nullptr }, nullptr },
+    };
+    const struct {
+        const char *name, *fixture, *mode;
+        const char *const *sources;
+        const M17cStop *stops;
+        size_t count;
+    } tools[] = {
+        { "sc_inspect", elf, nullptr, (const char *const[]){ "tools/sc_inspect/report.sc", "tools/sc_inspect/elf64.sc",
+            "tools/sc_inspect/pe32plus.sc", "tools/sc_inspect/macho64.sc", "tools/sc_inspect/main.sc", nullptr },
+            inspect, sizeof inspect / sizeof *inspect },
+        { "sc_wav", wav, "double", (const char *const[]){ "tools/sc_wav/main.sc", "tools/sc_wav/riff.sc",
+            "tools/sc_wav/dsp.sc", nullptr }, audio, sizeof audio / sizeof *audio },
+        { "sc_img", tga, "color", (const char *const[]){ "tools/sc_img/main.sc", "tools/sc_img/codec.sc",
+            "tools/sc_img/pixels.sc", nullptr }, image, sizeof image / sizeof *image },
+    };
+    for (size_t t = 0; t < sizeof tools / sizeof *tools; ++t) {
+        for (size_t i = 0; i < 3; ++i) {
+            Path plain, debug, log;
+            path_format(plain, "%s/%s-%s", work, tools[t].name, isa_names[i]);
+            path_format(debug, "%s-g", plain);
+            build_test(isas[i], plain, tools[t].sources, nullptr);
+            build_test(isas[i], debug, tools[t].sources, (const char *const[]){ "-g", nullptr });
+            same_debug_code(plain, debug);
+            Blob image_elf = read_file(debug);
+            Blob dwarf = verify_dwarf(debug, image_elf);
+            path_format(log, "%s.readelf", debug);
+            put_blob(log, dwarf);
+            free(dwarf.data);
+            free(image_elf.data);
+            m17c_inspect_frames(debug, i, tools[t].fixture, tools[t].mode, tools[t].stops, tools[t].count);
+            printf("PASS [M17c] %s %s live frames, clean DWARF, and byte-identical code and unwind\n",
+                   tools[t].name, isa_names[i]);
+        }
+    }
+    printf("M17c GDB and readelf logs: %s\n", work);
+}
+
 void debug_workflow(const char *mode, const char *extra) {
     make_dir("build/tests");
     if (strcmp(mode, "m11a") == 0 && extra != nullptr) m11a(extra);
@@ -1448,6 +1670,9 @@ void debug_workflow(const char *mode, const char *extra) {
     else if (strcmp(mode, "m11c") == 0) m11c();
     else if (strcmp(mode, "m17a") == 0) m17a();
     else if (strcmp(mode, "m17b") == 0) m17b();
+    else if (strcmp(mode, "m17c") == 0) m17c();
+    else if (strcmp(mode, "m17c-scope") == 0) m17c_regression(false);
+    else if (strcmp(mode, "m17c-simd-stack") == 0) m17c_regression(true);
     else if (strcmp(mode, "wav-debug") == 0 && extra != nullptr) wav_debug(extra);
     else if (strcmp(mode, "stereo-debug") == 0) stereo_debug();
     else if (strcmp(mode, "img-debug") == 0) img_debug();

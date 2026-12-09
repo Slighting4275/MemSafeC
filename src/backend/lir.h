@@ -183,6 +183,7 @@ typedef struct ScLirDebugVar {
 
 typedef struct ScLirDebugLive {
     const struct ScBitSet *entry, *through, *exit;
+    const struct ScBitSet *stack_scope;
 } ScLirDebugLive;
 
 typedef struct ScLirInst {
