@@ -1,4 +1,5 @@
 #include "codegen/emit_c23.h"
+#include "sema/checks.h"
 #include "sema/layout.h"
 
 #include <stdlib.h>
@@ -737,10 +738,6 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         case SC_EXPR_BINARY: {
             ScTokKind op = e->binary.op;
             bool int_operands = sc_emit_is_int(e->binary.lhs->ty) && sc_emit_is_int(e->binary.rhs->ty);
-            bool is_div = (op == SC_TOK_SLASH || op == SC_TOK_PERCENT);
-            bool is_shift = (op == SC_TOK_LSHIFT || op == SC_TOK_RSHIFT);
-            bool is_cdiv = (op == SC_TOK_SLASH_EQ || op == SC_TOK_PERCENT_EQ);
-            bool is_cshift = (op == SC_TOK_LSHIFT_EQ || op == SC_TOK_RSHIFT_EQ);
             bool ovf_ints = em->opts != nullptr && em->opts->trap_overflow &&
                             sc_emit_is_ovf_int(e->binary.lhs->ty) && sc_emit_is_ovf_int(e->binary.rhs->ty);
             const char *ovf_mac = nullptr;
@@ -756,8 +753,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             const char *compound = int_operands ? sc_compound_c(op) : nullptr;
             if (compound != nullptr) {
-                const char *check = em->in_unsafe ? nullptr : is_cdiv ? "SC_DIV_CHECK" :
-                                    is_cshift ? "SC_SHIFT_CHECK" : nullptr;
+                ScArithCheck arith = em->in_unsafe ? SC_ARITH_NONE : sc_arith_check(op);
+                const char *check = arith == SC_ARITH_DIVISOR ? "SC_DIV_CHECK" :
+                                    arith == SC_ARITH_SHIFT ? "SC_SHIFT_CHECK" : nullptr;
                 sc_emit_int_compound(em, e, compound, check, ovf_ints && ovf_compound ? ovf_mac : nullptr);
             } else if (ovf_ints && ovf_mac != nullptr && !ovf_compound) {
                 /* M5c: --trap-overflow, binary + - * */
@@ -766,14 +764,15 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 fputs(", ", em->out);
                 sc_emit_expr(em, e->binary.rhs, false, nullptr);
                 fputc(')', em->out);
-            } else if (!em->in_unsafe && int_operands && (is_div || is_shift)) {
+            } else if (!em->in_unsafe && int_operands && sc_arith_check(op) != SC_ARITH_NONE) {
                 /* Q13 / M5c: integer division traps on zero and MIN / -1; shifts trap on
                  * counts outside [0, promoted width). Same rules as native LIR. */
                 fputs("({ auto _sc_a = (", em->out);
                 sc_emit_expr(em, e->binary.lhs, false, nullptr);
                 fputs("); auto _sc_b = (", em->out);
                 sc_emit_expr(em, e->binary.rhs, false, nullptr);
-                fputs(is_div ? "); SC_DIV_CHECK(_sc_a, _sc_b); _sc_a " : "); SC_SHIFT_CHECK(_sc_a, _sc_b); _sc_a ",
+                fputs(sc_arith_check(op) == SC_ARITH_DIVISOR ? "); SC_DIV_CHECK(_sc_a, _sc_b); _sc_a "
+                                                             : "); SC_SHIFT_CHECK(_sc_a, _sc_b); _sc_a ",
                       em->out);
                 fputs(sc_binop_c(op), em->out);
                 fputs(" _sc_b; })", em->out);
@@ -833,14 +832,16 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         }
         case SC_EXPR_INDEX: {
             const ScType *bty = e->index.base->ty;
-            if (e->index.cstr_bytes) {
+            ScIndexCheck check = sc_index_check(e);
+            if (check == SC_INDEX_CSTR) {
                 fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fputs("); const char *_sc_argtext = ", em->out);
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs("; if (_sc_argi >= sc_strlen(_sc_argtext)) SC_TRAP(); _sc_argtext[_sc_argi]; })", em->out);
             } else if (e->index.crt_argc != nullptr) {
-                if (!e->index.bounds_elided) {
+                bool checked = check == SC_INDEX_ARGV;
+                if (checked) {
                     fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
                     sc_emit_expr(em, e->index.index, false, nullptr);
                     fputs("); if (_sc_argi >= (uint64_t)", em->out);
@@ -849,34 +850,29 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 } else fputc('(', em->out);
                 fputs("(const char *)", em->out);
                 sc_emit_expr(em, e->index.base, false, nullptr);
-                if (e->index.bounds_elided) {
+                if (!checked) {
                     fputc('[', em->out);
                     sc_emit_expr(em, e->index.index, false, nullptr);
                     fputs("])", em->out);
                 } else fputs("[_sc_argi]; })", em->out);
-            } else if (e->index.bounds_elided && bty != nullptr && bty->kind == SC_TY_ARRAY) {
-                sc_emit_expr(em, e->index.base, false, nullptr);
-                fputc('[', em->out);
-                sc_emit_expr(em, e->index.index, false, nullptr);
-                fputc(']', em->out);
-            } else if (e->index.bounds_elided && bty != nullptr && bty->kind == SC_TY_SLICE) {
-                sc_emit_expr(em, e->index.base, false, nullptr);
-                fputs(".ptr[", em->out);
-                sc_emit_expr(em, e->index.index, false, nullptr);
-                fputc(']', em->out);
-            } else if (!em->in_unsafe && bty != nullptr && bty->kind == SC_TY_ARRAY) {
+            } else if (check == SC_INDEX_ARRAY && !em->in_unsafe) {
                 fputs("(*({ size_t _sc_i = (size_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fprintf(em->out, "); if (_sc_i >= %lluU) SC_TRAP(); &(",
                         (unsigned long long)bty->array.len);
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs(")[_sc_i]; }))", em->out);
-            } else if (!em->in_unsafe && bty != nullptr && bty->kind == SC_TY_SLICE) {
+            } else if (check == SC_INDEX_SLICE && !em->in_unsafe) {
                 fputs("(*({ auto _sc_s = (", em->out);
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs("); size_t _sc_i = (size_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fputs("); if (_sc_i >= _sc_s.len) SC_TRAP(); &_sc_s.ptr[_sc_i]; }))", em->out);
+            } else if (check == SC_INDEX_NONE && bty != nullptr && bty->kind == SC_TY_SLICE) {
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                fputs(".ptr[", em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputc(']', em->out);
             } else {
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputc('[', em->out);

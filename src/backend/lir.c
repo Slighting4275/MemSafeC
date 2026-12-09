@@ -280,26 +280,14 @@ bool lir_is_f32(const ScType *ty) {
     return ty != nullptr && ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_F32;
 }
 
-/* M5c: plain char follows the target (unsigned on AArch64 Linux). */
+/* Pointers are unsigned addresses; every other type follows the shared C
+ * rule (sema/ctype.c). _BitInt values are not yet given their own signedness
+ * here (see the regression test for bit-precise loads). */
 bool lir_is_unsigned(const ScTargetInfo *t, const ScType *ty) {
     if (ty == nullptr) return false;
     if (ty->kind == SC_TY_PTR) return true;
-    if (ty->kind != SC_TY_PRIM) return false;
-    switch (ty->prim) {
-        case SC_PRIM_BOOL:
-        case SC_PRIM_U8:
-        case SC_PRIM_U16:
-        case SC_PRIM_U32:
-        case SC_PRIM_ULONG:
-        case SC_PRIM_ULLONG: /* M5c: was missing, so unsigned long long divided signed */
-        case SC_PRIM_U64:
-        case SC_PRIM_USIZE:
-            return true;
-        case SC_PRIM_CHAR:
-            return t != nullptr && !t->char_is_signed;
-        default:
-            return false;
-    }
+    if (ty->kind == SC_TY_BITINT) return false;
+    return sc_ctype_is_unsigned(t, ty);
 }
 
 static uint32_t lir_canon_bits(ScLirLower *lc, uint32_t v, uint32_t bits, bool is_u);
@@ -324,15 +312,27 @@ LirCTy lir_cty_of_type(const ScTargetInfo *t, const ScType *ty) {
     return (LirCTy){ LIR_C_OTHER, 64, lir_is_unsigned(t, ty) };
 }
 
-/* integer promotion: bool and every type narrower than int become int */
-static LirCTy lir_cty_promote(LirCTy c) {
-    if (c.kind == LIR_C_BOOL || (c.kind == LIR_C_INT && c.bits < 32)) return (LirCTy){ LIR_C_INT, 32, false };
-    return c;
+static ScCInt lir_cint(LirCTy c) {
+    return (ScCInt){ .bits = c.bits, .is_unsigned = c.is_u };
 }
 
-/* usual arithmetic conversions of two promoted integer types; a 64-bit signed
- * type represents every 32-bit value, so mixed widths keep the wider signedness */
+static LirCTy lir_cty_from_cint(ScCInt c) {
+    return (LirCTy){ LIR_C_INT, c.bits, c.is_unsigned };
+}
+
+/* Integer promotion (sema/ctype.c) for integer and bool values; other kinds pass through. */
+static LirCTy lir_cty_promote(LirCTy c) {
+    if (!lir_cty_arith_int(c)) return c;
+    return lir_cty_from_cint(sc_ctype_promote(lir_cint(c)));
+}
+
+/* The usual arithmetic conversions (sema/ctype.c) when both operands are
+ * integers or bool. With a non-integer operand no C conversion applies, and
+ * callers get the wider promoted operand. */
 LirCTy lir_cty_common(LirCTy a, LirCTy b) {
+    if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) {
+        return lir_cty_from_cint(sc_ctype_common(lir_cint(a), lir_cint(b)));
+    }
     a = lir_cty_promote(a);
     b = lir_cty_promote(b);
     if (a.bits == b.bits) return (LirCTy){ LIR_C_INT, a.bits, a.is_u || b.is_u };
@@ -625,17 +625,7 @@ static const ScStructField *lir_bitfield_of(const ScExpr *e) {
 }
 
 static bool lir_bf_is_signed(const ScTargetInfo *t, const ScType *ty) {
-    if (ty == nullptr) return false;
-    if (ty->kind == SC_TY_BITINT) return !ty->bitint.is_unsigned;
-    if (ty->kind != SC_TY_PRIM) return false;
-    switch (ty->prim) {
-        case SC_PRIM_CHAR:  return t->char_is_signed;
-        case SC_PRIM_I8:    case SC_PRIM_I16: case SC_PRIM_I32: case SC_PRIM_I64:
-        case SC_PRIM_LONG:  case SC_PRIM_LLONG: case SC_PRIM_ISIZE:
-            return true;
-        default:
-            return false;
-    }
+    return sc_type_is_integer(ty) && !sc_ctype_is_unsigned(t, ty);
 }
 
 uint32_t lir_k(ScLirLower *lc, int64_t v) {
@@ -929,10 +919,6 @@ static void lir_note_volatile(ScLirFunc *fn, const ScExpr *e) {
     }
 }
 
-static bool lir_slice_index_proven(const ScLirLower *lc, const ScExpr *e) {
-    return e->index.bounds_elided || lir_loop_index_proven(lc, e);
-}
-
 uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_VREG_NONE;
     ScSpan saved = lc->span;
@@ -1015,7 +1001,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             uint32_t sl_addr = lir_lower_lvalue_addr(lc, e->index.base);
             uint32_t ptr_v = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = ptr_v, .a = sl_addr, .size_bytes = 8, .is_unsigned = true });
-            if (!lir_slice_index_proven(lc, e)) {
+            if (sc_index_check(e) == SC_INDEX_SLICE && !lir_loop_index_proven(lc, e)) {
                 uint32_t eight = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
                 uint32_t len_addr = lir_new_vreg(lc->fn);
@@ -1032,7 +1018,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         }
         if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_ARRAY) {
             uint32_t base_addr = lir_lower_lvalue_addr(lc, e->index.base);
-            if (!e->index.bounds_elided) {
+            if (sc_index_check(e) == SC_INDEX_ARRAY) {
                 /* Emit runtime unsigned bounds trap: if ((uint64_t)idx >= len) trap */
                 uint32_t len_v = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = len_v, .imm = (int64_t)e->index.base->ty->array.len });
@@ -1045,11 +1031,11 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             return ptr_v;
         }
         if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_PTR) {
-            if (e->index.crt_argc != nullptr && !e->index.bounds_elided) {
+            if (sc_index_check(e) == SC_INDEX_ARGV) {
                 lir_emit_index_check(lc, idx, lir_lower_expr(lc, e->index.crt_argc));
             }
             uint32_t ptr_v = lir_lower_expr(lc, e->index.base);
-            if (e->index.cstr_bytes) lir_emit_index_check(lc, idx, lir_emit_strlen(lc, ptr_v));
+            if (sc_index_check(e) == SC_INDEX_CSTR) lir_emit_index_check(lc, idx, lir_emit_strlen(lc, ptr_v));
             uint64_t elem_sz = sc_layout_of(lc->target, e->index.base->ty->ptr.inner).size;
             uint32_t off_v = lir_scale_index(lc, idx, elem_sz > 0 ? elem_sz : 1);
             uint32_t elem_ptr = lir_new_vreg(lc->fn);
@@ -1482,9 +1468,10 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 }
                 uint32_t cbits = ints ? cty.bits : 64;
                 bool is_u = ints ? cty.is_u : (lir_is_unsigned(lc->target, e->binary.lhs->ty) || lir_is_unsigned(lc->target, e->binary.rhs->ty));
-                if (!is_f && (e->binary.op == SC_TOK_SLASH_EQ || e->binary.op == SC_TOK_PERCENT_EQ)) {
+                ScArithCheck arith = is_f ? SC_ARITH_NONE : sc_arith_check(e->binary.op);
+                if (arith == SC_ARITH_DIVISOR) {
                     lir_check_divisor(lc, cur, rhs, is_u, cbits);
-                } else if (!is_f && is_cshift) {
+                } else if (arith == SC_ARITH_SHIFT) {
                     lir_check_shift(lc, rhs, cbits);
                 }
                 uint32_t res = lir_new_vreg(lc->fn);
@@ -1600,9 +1587,10 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 b = lir_to_common(lc, b, bt, c);
             }
             /* Q13: Runtime trap on division/modulo by zero and out-of-range shifts in native LIR */
-            if (e->binary.op == SC_TOK_SLASH || e->binary.op == SC_TOK_PERCENT) {
+            ScArithCheck arith = sc_arith_check(e->binary.op);
+            if (arith == SC_ARITH_DIVISOR) {
                 lir_check_divisor(lc, a, b, is_u, cbits);
-            } else if (is_shift) {
+            } else if (arith == SC_ARITH_SHIFT) {
                 lir_check_shift(lc, b, cbits);
             }
             uint32_t r = lir_new_vreg(lc->fn);
@@ -2558,22 +2546,8 @@ static uint32_t lir_f32_to_f64(ScLirLower *lc, uint32_t v) {
     return r;
 }
 
-static const char *const SC_LIR_INTRINSICS[] = {
-    "ckd_add", "ckd_mul", "ckd_sub", "sc_abs_i64", "sc_alloc_pages", "sc_bswap64", "sc_clamp_i64",
-    "sc_clock_ns", "sc_close_fd", "sc_clz64", "sc_ctz64", "sc_exit", "sc_fabs", "sc_fnv1a64",
-    "sc_free_pages", "sc_getpid", "sc_getrandom", "sc_max_i64", "sc_memcmp", "sc_memcpy", "sc_memset",
-    "sc_min_i64", "sc_open_read", "sc_open_write", "sc_parse_i64", "sc_popcount64", "sc_print",
-    "sc_print_f64", "sc_print_hex64", "sc_print_i64", "sc_print_u64", "sc_read_fd", "sc_read_stdin",
-    "sc_rename", "sc_rotl64", "sc_rotr64", "sc_sleep_ms", "sc_sqrt", "sc_str_eq", "sc_strlen",
-    "sc_unlink", "sc_write_fd", "sc_write_stderr", "sc_write_stdout",
-};
-
-static bool lir_is_intrinsic_name(const char *cs) {
-    for (size_t i = 0; i < sizeof SC_LIR_INTRINSICS / sizeof SC_LIR_INTRINSICS[0]; ++i) {
-        if (strcmp(cs, SC_LIR_INTRINSICS[i]) == 0) return true;
-    }
-    return false;
-}
+/* Every built-in (sema/builtins.c) is an intrinsic native lowering expands itself. */
+static bool lir_is_intrinsic_name(const char *cs) { return sc_builtin_find(cs) != nullptr; }
 
 /*
  * M5a: lower a real function call (direct, extern/FFI, or through a function

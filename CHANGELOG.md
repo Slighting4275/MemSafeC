@@ -34,6 +34,9 @@ These changes do not change generated code. `make codegen-identity` compiled eve
 - The front end is one module, `src/driver/frontend.c`: `sc_frontend_run` loads the sources and runs the passes from one table (parse, type check, value ranges, threads, MIR lowering, moves, borrows and regions, flow) up to a requested stage, and can resume from there. The driver, the fuzzer, and the M9a, M10a, and M11a runners use it instead of their own copies of the pass sequence.
 - `src/driver/options.c` parses and validates every command-line option, and `src/driver/cbackend.c` builds and runs the Backend A compiler command. `main.c` is now 138 lines. `driver_test` checks the option rules and the exact compiler command in process, including a full argument array and the refusal of an over-long include path.
 - `sc_check_regions` is declared in the private `src/check/regionck.h` rather than the public checker header.
+- The C integer rules (signedness per target, integer promotion, and the usual arithmetic conversions) live once in `src/sema/ctype.c`. Value-range analysis and native lowering both use them; `ctype_test` checks them by table.
+- The `sc_*` built-ins are one table in `src/sema/builtins.c`: each row gives the name and its safe-mode contract. The type checker and native lowering both read it. `builtins_test` fails if a row has no definition in `include/safec23.h` or the header defines an `sc_*` function that is neither a built-in nor a listed helper.
+- `src/sema/checks.c` decides which runtime check an index, division, or shift needs. Backend A and native lowering both ask it, so they no longer keep separate copies of the rule.
 
 ## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
 

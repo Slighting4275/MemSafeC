@@ -1,4 +1,5 @@
 #include "sema/typeck.h"
+#include "sema/builtins.h"
 #include "sema/layout.h"
 
 #include <stdio.h>
@@ -1305,6 +1306,7 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
 
 /* ---------------------------------------------------------------------------
  * M5c: safe-mode contracts for the zero-libc sc_* built-ins.
+ * Each contract is a row of sema/builtins.c.
  *
  * - (ptr, len) built-ins need a proven byte extent for every pointer operand.
  *   Type checking records the obligation and CFG range analysis discharges it.
@@ -1315,48 +1317,15 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
  *   __unsafe; `arena A` is the safe allocator.
  * ------------------------------------------------------------------------- */
 
-typedef struct ScBuiltinRule {
-    const char *name;
-    int8_t str_args[2];  /* NUL-terminated string argument indices, -1 if none */
-    int8_t ptr_args[2];  /* pointer argument indices bounded by len_arg, -1 if none */
-    int8_t len_arg;
-    bool gated;          /* always requires __unsafe */
-} ScBuiltinRule;
-
-static const ScBuiltinRule SC_BUILTIN_RULES[] = {
-    { "sc_strlen",       {  0, -1 }, { -1, -1 }, -1, false },
-    { "sc_print",        {  0, -1 }, { -1, -1 }, -1, false },
-    { "sc_str_eq",       {  0,  1 }, { -1, -1 }, -1, false },
-    { "sc_parse_i64",    {  0, -1 }, { -1, -1 }, -1, false },
-    { "sc_open_read",    {  0, -1 }, { -1, -1 }, -1, false },
-    { "sc_open_write",   {  0, -1 }, { -1, -1 }, -1, false },
-    { "sc_unlink",       {  0, -1 }, { -1, -1 }, -1, false },
-    { "sc_rename",       {  0,  1 }, { -1, -1 }, -1, false },
-    { "sc_memcpy",       { -1, -1 }, {  0,  1 },  2, false },
-    { "sc_memset",       { -1, -1 }, {  0, -1 },  2, false },
-    { "sc_memcmp",       { -1, -1 }, {  0,  1 },  2, false },
-    { "sc_read_fd",      { -1, -1 }, {  1, -1 },  2, false },
-    { "sc_write_fd",     { -1, -1 }, {  1, -1 },  2, false },
-    { "sc_read_stdin",   { -1, -1 }, {  0, -1 },  1, false },
-    { "sc_write_stdout", { -1, -1 }, {  0, -1 },  1, false },
-    { "sc_write_stderr", { -1, -1 }, {  0, -1 },  1, false },
-    { "sc_getrandom",    { -1, -1 }, {  0, -1 },  1, false },
-    { "sc_fnv1a64",      { -1, -1 }, {  0, -1 },  1, false },
-    { "sc_alloc_pages",  { -1, -1 }, { -1, -1 }, -1, true },
-    { "sc_free_pages",   { -1, -1 }, { -1, -1 }, -1, true },
-};
-
 static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
     const char *fname = sc_intern_str(tc->ctx->intern, call->call.callee->ident);
     if (strncmp(fname, "sc_", 3) != 0) return;
     /* A user definition with the same name shadows the built-in. */
     const ScSymEntry *sym = sc_lookup_sym(tc, call->call.callee->ident);
     if (sym != nullptr && sym->scope_depth > 0) return;
-    const ScBuiltinRule *r = nullptr;
-    for (size_t i = 0; i < sizeof SC_BUILTIN_RULES / sizeof SC_BUILTIN_RULES[0]; ++i) {
-        if (strcmp(SC_BUILTIN_RULES[i].name, fname) == 0) { r = &SC_BUILTIN_RULES[i]; break; }
-    }
-    if (r == nullptr) return;
+    const ScBuiltin *builtin = sc_builtin_find(fname);
+    if (builtin == nullptr) return;
+    const ScBuiltinContract *r = &builtin->contract;
     ScDiagEngine *diag = tc->ctx->diag;
     char msg[256];
     if (r->gated) {

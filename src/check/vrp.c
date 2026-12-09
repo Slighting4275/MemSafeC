@@ -1,4 +1,5 @@
 #include "check/check.h"
+#include "sema/ctype.h"
 #include "sema/layout.h"
 
 #include <stdckdint.h>
@@ -87,9 +88,8 @@ static ScIntType sc_int_type(const ScVrp *v, const ScType *ty) {
     if (ty == nullptr) return (ScIntType){};
     if (ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL) return (ScIntType){ 1, true };
     if (ty->kind != SC_TY_PRIM || !sc_type_is_integer(ty)) return (ScIntType){};
-    bool is_unsigned = sc_type_is_unsigned_int(ty) ||
-                       (ty->prim == SC_PRIM_CHAR && !v->sema->target->char_is_signed);
-    return (ScIntType){ (uint8_t)(8 * sc_layout_prim(v->sema->target, ty->prim).size), is_unsigned };
+    return (ScIntType){ (uint8_t)(8 * sc_layout_prim(v->sema->target, ty->prim).size),
+                        sc_ctype_is_unsigned(v->sema->target, ty) };
 }
 
 static ScIntType sc_binding_type(const ScVrp *v, const ScVrpBinding *b) {
@@ -102,16 +102,16 @@ static ScRange sc_type_range(ScIntType t) {
     return t.is_unsigned ? (ScRange){ 0, 2 * half - 1 } : (ScRange){ -half, half - 1 };
 }
 
-static ScIntType sc_promote(ScIntType t) {
-    return t.bits > 0 && t.bits < 32 ? (ScIntType){ 32, false } : t;
-}
+static ScCInt sc_cint(ScIntType t) { return (ScCInt){ .bits = t.bits, .is_unsigned = t.is_unsigned }; }
+
+static ScIntType sc_int_from(ScCInt c) { return (ScIntType){ (uint8_t)c.bits, c.is_unsigned }; }
+
+/* Promotion and the usual arithmetic conversions are the shared C rules
+ * (sema/ctype.c): native lowering emits arithmetic under the same rules. */
+static ScIntType sc_promote(ScIntType t) { return sc_int_from(sc_ctype_promote(sc_cint(t))); }
 
 static ScIntType sc_common_type(ScIntType a, ScIntType b) {
-    if (a.bits == 0 || b.bits == 0) return (ScIntType){};
-    a = sc_promote(a);
-    b = sc_promote(b);
-    if (a.bits == b.bits) return (ScIntType){ a.bits, a.is_unsigned || b.is_unsigned };
-    return a.bits > b.bits ? a : b;
+    return sc_int_from(sc_ctype_common(sc_cint(a), sc_cint(b)));
 }
 
 static ScBound sc_constant_bound(ScVrpInt n) {

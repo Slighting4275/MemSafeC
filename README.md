@@ -233,7 +233,7 @@ The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend 
 │   ├── driver/                # Options, front-end pass pipeline, Backend A compiler command
 │   ├── common/                # Arena, interner, spans, diagnostics, bitsets, union-find, TargetInfo
 │   ├── front/                 # C23 lexer, standalone preprocessor, recursive-descent parser, AST
-│   ├── sema/                  # Target-driven struct layout engine & type/safe-mode checker
+│   ├── sema/                  # Layout engine, type/safe-mode checker, shared C integer rules, built-in table, runtime-check rules
 │   ├── mir/                   # CFG MIR & AST->MIR lowering
 │   ├── check/                 # moveck, Polonius borrowck, flowck, VRP, threadck
 │   ├── codegen/               # Backend A: Optimizing C23 emitter
