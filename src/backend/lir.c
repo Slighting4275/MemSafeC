@@ -1324,7 +1324,16 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 if (bf != nullptr) {
                     uint32_t base = lir_bf_base(lc, e->unary.operand);
                     uint32_t old_v = lir_bf_read(lc, base, bf);
-                    uint32_t nw = lir_op2(lc, e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB, old_v, lir_k(lc, 1));
+                    /* x++ is x + 1 in x's promoted type, so a bitfield as wide as
+                     * int traps there like any int (Q13). A narrower one cannot
+                     * overflow it, and lir_bf_write wraps it to the field. */
+                    LirCTy pt = lir_cty_promote(lir_cty(lc, e->unary.operand));
+                    bool trap = lc->prog->trap_overflow && lir_cty_arith_int(pt) && !pt.is_u && !pt.bit_precise;
+                    uint32_t one = lir_k(lc, 1);
+                    uint32_t nw = lir_new_vreg(lc->fn);
+                    lir_emit(lc, (ScLirInst){ .op = e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB,
+                                              .dst = nw, .a = old_v, .b = one, .trap_ovf = trap });
+                    if (trap) lir_trap_ovf_narrow(lc, nw, pt.bits);
                     nw = lir_bf_write(lc, base, bf, nw);
                     return e->unary.is_postfix ? old_v : nw;
                 }

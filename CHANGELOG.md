@@ -21,6 +21,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
   `SC_OVF_*` now uses `__builtin_*_overflow` and lets `_Generic` decide from the common type. The divisor check uses the builtin too. The emitter passes N to a new `SC_SHIFT_CHECK_WIDTH`.
 - The `run_m5c` trap matrix skipped the `--trap-overflow` build of every probe whose two expected exits match. That rested on a false premise: the flag changes the code built for any arithmetic, and the `(int32_t * _BitInt(40)) + int32_t` failure was in exactly such a probe. Every probe now runs in both modes. The integer differential now also generates `_BitInt(17)` and `_BitInt(40)` of both signednesses; that is how the bugs above were found. Seeds 0 to 30 pass.
+- Under `--trap-overflow`, native `++` and `--` on a bitfield as wide as `int` (`int32_t x : 32`) did not trap on overflow; Backend A did. Native lowering took a bitfield fast path that added 1 with no overflow check. It now checks in the promoted type, as `+=` already did. Three `run_m5c` probes cover it; the two overflow probes failed on native x86-64 and AArch64 before the fix. Plain-mode output is unchanged.
 - A 33rd `-I` option reports `error[SC0003]: too many -I include directories (max 32)`. It used to report `-I` as an unknown option.
 
 ### Release process
