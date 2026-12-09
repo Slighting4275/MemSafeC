@@ -25,6 +25,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "native_harness.h"
 #include "test_process.h"
 
 #include <fcntl.h>
@@ -45,18 +46,6 @@ static constexpr char SC_BIN[] = "./build/safec23";
 static constexpr char WORK[] = "build/m5d_gate";
 static constexpr char SD[] = "tests/stress";
 
-typedef struct ScProcResult {
-    int exit_code;
-    char *stdout_buf;
-    char *stderr_buf;
-} ScProcResult;
-
-static void sc_proc_free(ScProcResult *r) {
-    free(r->stdout_buf);
-    free(r->stderr_buf);
-    r->stdout_buf = nullptr;
-    r->stderr_buf = nullptr;
-}
 
 static char *read_all_fd(int fd) {
     size_t cap = 4096, len = 0;
@@ -83,15 +72,6 @@ static ScProcResult run_cmd_with_limit(const char *const argv[], rlim_t address_
 }
 
 static ScProcResult run_cmd(const char *const argv[]) { return run_cmd_with_limit(argv, 0); }
-
-
-static bool has_tool(const char *tool) {
-    const char *argv[] = { "which", tool, nullptr };
-    ScProcResult r = run_cmd(argv);
-    bool ok = (r.exit_code == 0);
-    sc_proc_free(&r);
-    return ok;
-}
 
 static char *read_file(const char *path) {
     int fd = open(path, O_RDONLY);
@@ -145,113 +125,6 @@ static bool check_run(const char *label, const char *const argv[], const char *w
     }
     sc_proc_free(&r);
     return ok;
-}
-
-/* ------------------------------------------------------------------------ */
-/* Mach-O LC_CODE_SIGNATURE verification (same checks as the M4 gate)        */
-/* ------------------------------------------------------------------------ */
-
-static uint32_t rd_le32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static uint32_t rd_be32(const uint8_t *p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
-}
-
-static const char *const MISSING_CODE_SLOTS = "CodeDirectory slots do not cover the signed code range";
-
-static const char *macho_code_directory_error(const uint8_t *data, uint32_t code_size,
-                                             const uint8_t *cd, uint32_t cd_capacity,
-                                             uint32_t page_size, uint32_t *pages_out) {
-    if (cd_capacity < 40) return "truncated CS_CodeDirectory";
-    uint32_t cd_size = rd_be32(cd + 4);
-    uint32_t hash_off = rd_be32(cd + 16);
-    uint32_t slots = rd_be32(cd + 28);
-    if (rd_be32(cd) != 0xFADE0C02U || (rd_be32(cd + 12) & 0x20002U) != 0x20002U ||
-        cd_size < 40 || cd_size > cd_capacity || cd[36] != 32 || cd[37] != 2 ||
-        cd[39] >= 32 || (1U << cd[39]) != page_size || rd_be32(cd + 32) != code_size) {
-        return "invalid CS_CodeDirectory metadata";
-    }
-    uint32_t required_slots = code_size / page_size + (code_size % page_size != 0);
-    if (slots != required_slots) return MISSING_CODE_SLOTS;
-    if (hash_off < 40 || hash_off > cd_size || slots > (cd_size - hash_off) / 32) {
-        return "truncated CodeDirectory hash table";
-    }
-    for (uint32_t slot = 0; slot < slots; ++slot) {
-        size_t p_start = (size_t)slot * page_size;
-        size_t left = code_size - p_start;
-        size_t chunk = left < page_size ? left : page_size;
-        uint8_t h[32] = {};
-        sc_sha256(data + p_start, chunk, h);
-        if (memcmp(h, cd + hash_off + (size_t)slot * 32, 32) != 0) return "SHA-256 page hash mismatch";
-    }
-    *pages_out = slots;
-    return nullptr;
-}
-
-static const char *macho_signature_error(const char *path, uint32_t page_size, uint32_t *pages_out) {
-    FILE *fp = fopen(path, "rb");
-    if (fp == nullptr) return "cannot open";
-    fseek(fp, 0, SEEK_END);
-    long sz_l = ftell(fp);
-    rewind(fp);
-    if (sz_l < 64) { fclose(fp); return "file too small"; }
-    size_t sz = (size_t)sz_l;
-    uint8_t *data = malloc(sz);
-    if (data == nullptr) abort();
-    bool read_ok = fread(data, 1, sz, fp) == sz;
-    fclose(fp);
-    const char *err = "short read";
-    if (!read_ok) goto done;
-
-    uint32_t ncmds = rd_le32(data + 16);
-    uint32_t command_size = rd_le32(data + 20);
-    err = "bad Mach-O header, load commands, or missing MH_PIE";
-    if (rd_le32(data) != 0xFEEDFACFU || (rd_le32(data + 24) & 0x00200000U) == 0 ||
-        command_size > sz - 32) goto done;
-
-    uint32_t sig_off = 0, sig_sz = 0;
-    size_t off = 32;
-    size_t commands_end = off + command_size;
-    for (uint32_t i = 0; i < ncmds; ++i) {
-        if (commands_end - off < 8) goto done;
-        uint32_t cmd = rd_le32(data + off);
-        uint32_t cmdsize = rd_le32(data + off + 4);
-        if (cmdsize < 8 || cmdsize > commands_end - off) goto done;
-        if (cmd == 0x1DU) {
-            if (cmdsize < 16 || sig_off != 0) goto done;
-            sig_off = rd_le32(data + off + 8);
-            sig_sz = rd_le32(data + off + 12);
-        }
-        off += cmdsize;
-    }
-    if (off != commands_end) goto done;
-
-    err = "missing or out-of-range LC_CODE_SIGNATURE";
-    if (sig_off < commands_end || sig_off > sz || sig_sz < 20 || sig_sz > sz - sig_off) goto done;
-    const uint8_t *signature = data + sig_off;
-    err = "invalid CS_SuperBlob";
-    if (rd_be32(signature) != 0xFADE0CC0U || rd_be32(signature + 4) != sig_sz ||
-        rd_be32(signature + 8) != 1 || rd_be32(signature + 12) != 0) goto done;
-    uint32_t cd_off = rd_be32(signature + 16);
-    if (cd_off < 20 || cd_off > sig_sz - 20) goto done;
-
-    uint8_t *cd = data + sig_off + cd_off;
-    err = macho_code_directory_error(data, sig_off, cd, sig_sz - cd_off, page_size, pages_out);
-    if (err == nullptr) {
-        /* Regression: removing the slots must fail even when all other
-         * metadata is valid. Only the in-memory test copy is changed. */
-        memset(cd + 28, 0, 4);
-        uint32_t ignored = 0;
-        if (macho_code_directory_error(data, sig_off, cd, sig_sz - cd_off, page_size, &ignored) !=
-            MISSING_CODE_SLOTS) {
-            err = "signature validator accepted missing hash slots";
-        }
-    }
-done:
-    free(data);
-    return err;
 }
 
 /* ------------------------------------------------------------------------ */

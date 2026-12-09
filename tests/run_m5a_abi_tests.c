@@ -22,6 +22,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "native_harness.h"
 #include "test_process.h"
 
 #include <stdarg.h>
@@ -37,78 +38,7 @@ static constexpr char SC_BIN[] = "./build/safec23";
 static constexpr char OUT_DIR[] = "build/m5a_abi";
 static constexpr int SUCCESS_CODE = 250;
 
-typedef struct ScProcResult {
-    int exit_code;
-    char *stdout_buf;
-    char *stderr_buf;
-} ScProcResult;
-
-static void sc_proc_free(ScProcResult *r) {
-    free(r->stdout_buf);
-    free(r->stderr_buf);
-    r->stdout_buf = nullptr;
-    r->stderr_buf = nullptr;
-}
-
-static ScProcResult proc_result(Result r) {
-    return (ScProcResult){ .exit_code = r.status, .stdout_buf = r.out.data, .stderr_buf = r.err.data };
-}
-
 static ScProcResult run_cmd(const char *const argv[]) { return proc_result(run_command(argv)); }
-
-static bool has_tool(const char *tool) {
-    const char *argv[] = { "which", tool, nullptr };
-    ScProcResult r = run_cmd(argv);
-    bool ok = (r.exit_code == 0);
-    sc_proc_free(&r);
-    return ok;
-}
-
-static bool file_exists(const char *p) {
-    struct stat st;
-    return stat(p, &st) == 0;
-}
-
-/* ---------------------------------------------------------------------------
- * Growable text buffer
- * ------------------------------------------------------------------------- */
-
-typedef struct Buf {
-    char *p;
-    size_t len, cap;
-} Buf;
-
-[[gnu::format(printf, 2, 3)]]
-static void bp(Buf *b, const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    va_list ap2;
-    va_copy(ap2, ap);
-    int n = vsnprintf(nullptr, 0, fmt, ap);
-    va_end(ap);
-    if (n < 0) abort();
-    if (b->len + (size_t)n + 1 > b->cap) {
-        size_t nc = b->cap ? b->cap * 2 : 8192;
-        while (nc < b->len + (size_t)n + 1) nc *= 2;
-        char *np = realloc(b->p, nc);
-        if (np == nullptr) abort();
-        b->p = np;
-        b->cap = nc;
-    }
-    vsnprintf(b->p + b->len, b->cap - b->len, fmt, ap2);
-    va_end(ap2);
-    b->len += (size_t)n;
-}
-
-static void write_buf(const char *path, const Buf *b) {
-    FILE *fp = fopen(path, "wb");
-    if (fp == nullptr) {
-        fprintf(stderr, "FAIL: cannot write %s\n", path);
-        exit(1);
-    }
-    fwrite(b->p, 1, b->len, fp);
-    fclose(fp);
-}
 
 /* ---------------------------------------------------------------------------
  * Case matrix

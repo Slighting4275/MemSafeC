@@ -32,6 +32,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "native_harness.h"
 #include "test_process.h"
 
 #include <fcntl.h>
@@ -48,19 +49,6 @@ static constexpr char SC_BIN[] = "./build/safec23";
 static constexpr char WORK[] = "build/m5c_gate";
 static constexpr int TRAP = -1000;
 
-typedef struct ScProcResult {
-    int exit_code;
-    char *stdout_buf;
-    char *stderr_buf;
-} ScProcResult;
-
-static void sc_proc_free(ScProcResult *r) {
-    free(r->stdout_buf);
-    free(r->stderr_buf);
-    r->stdout_buf = nullptr;
-    r->stderr_buf = nullptr;
-}
-
 /* Runs argv (in directory cwd when non-null), capturing stdout and stderr. */
 static ScProcResult run_cmd_in(const char *cwd, const char *const argv[]) {
     Result r = run_command_options(argv, (RunOptions){ .cwd = cwd, .null_stdin = true });
@@ -69,60 +57,12 @@ static ScProcResult run_cmd_in(const char *cwd, const char *const argv[]) {
 
 static ScProcResult run_cmd(const char *const argv[]) { return run_cmd_in(nullptr, argv); }
 
-static bool has_tool(const char *tool) {
-    const char *argv[] = { "which", tool, nullptr };
-    ScProcResult r = run_cmd(argv);
-    bool ok = (r.exit_code == 0);
-    sc_proc_free(&r);
-    return ok;
-}
-
-static bool file_exists(const char *p) {
-    struct stat st;
-    return stat(p, &st) == 0;
-}
-
-static void write_file(const char *path, const char *text) {
-    FILE *f = fopen(path, "wb");
-    if (f == nullptr) {
-        fprintf(stderr, "FAIL: cannot write %s\n", path);
-        exit(1);
-    }
-    fputs(text, f);
-    fclose(f);
-}
-
 /* A signal, or the shell-style 128+signal status of a trapped child (SIGILL,
  * SIGTRAP, SIGABRT, SIGFPE), counts as a trap. */
 static bool is_trap(int code) {
     return code < 0 || code == 132 || code == 133 || code == 134 || code == 136;
 }
 
-typedef struct Buf {
-    char *p;
-    size_t len, cap;
-} Buf;
-
-static void buf_printf(Buf *b, const char *fmt, ...) {
-    va_list ap;
-    while (true) {
-        va_start(ap, fmt);
-        size_t room = b->cap - b->len;
-        int n = vsnprintf(b->p == nullptr ? nullptr : b->p + b->len, room, fmt, ap);
-        va_end(ap);
-        if (n < 0) abort();
-        if (b->p != nullptr && (size_t)n < room) {
-            b->len += (size_t)n;
-            return;
-        }
-        size_t nc = (b->cap == 0 ? 4096 : b->cap * 2);
-        while (nc < b->len + (size_t)n + 1) nc *= 2;
-        char *np = realloc(b->p, nc);
-        if (np == nullptr) abort();
-        b->p = np;
-        b->cap = nc;
-    }
-}
 
 static int g_failures = 0;
 
@@ -260,7 +200,7 @@ static void run_static_cases(void) {
         const StaticCase *c = &STATIC_CASES[i];
         char path[256];
         snprintf(path, sizeof path, "%s/static_%02zu.sc", WORK, i);
-        write_file(path, c->src);
+        write_text_file(path, c->src);
         const char *argv[] = { SC_BIN, "check", path, nullptr };
         ScProcResult r = run_cmd(argv);
         bool ok;
@@ -345,7 +285,7 @@ static void run_trap_matrix(void) {
         const TrapCase *c = &TRAP_CASES[i];
         char src[256];
         snprintf(src, sizeof src, "%s/trap_%02zu.sc", WORK, i);
-        write_file(src, c->src);
+        write_text_file(src, c->src);
         for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
             const Backend *b = &g_backends[bi];
             if (!b->available) continue;
@@ -402,7 +342,7 @@ static constexpr uint32_t VARS_PER_TYPE = 2;
 
 static void gen_var(Buf *b) {
     uint32_t t = rn(N_INT_TYPES), k = rn(VARS_PER_TYPE);
-    buf_printf(b, "v%u_%u", t, k);
+    bp(b, "v%u_%u", t, k);
 }
 
 static void gen_expr(Buf *b, int depth) {
@@ -414,49 +354,49 @@ static void gen_expr(Buf *b, int depth) {
         case 2: {
             static const char *const LITS[] = { "0", "1", "7", "-1", "127", "128", "255", "256", "32767", "65535",
                                                 "2147483647", "4294967295u", "9223372036854775807", "18446744073709551615u" };
-            buf_printf(b, "((%s)%s)", INT_TYPES[rn(N_INT_TYPES - 1)], LITS[rn(sizeof LITS / sizeof LITS[0])]);
+            bp(b, "((%s)%s)", INT_TYPES[rn(N_INT_TYPES - 1)], LITS[rn(sizeof LITS / sizeof LITS[0])]);
             return;
         }
         case 3:
-            buf_printf(b, "((%s)(", INT_TYPES[rn(N_INT_TYPES)]);
+            bp(b, "((%s)(", INT_TYPES[rn(N_INT_TYPES)]);
             gen_expr(b, depth - 1);
-            buf_printf(b, "))");
+            bp(b, "))");
             return;
         case 4:
-            buf_printf(b, "(-");
+            bp(b, "(-");
             gen_expr(b, depth - 1);
-            buf_printf(b, ")");
+            bp(b, ")");
             return;
         case 5:
-            buf_printf(b, "(~");
+            bp(b, "(~");
             gen_expr(b, depth - 1);
-            buf_printf(b, ")");
+            bp(b, ")");
             return;
         case 6: case 7: {
             /* divisor in [1, 8]: never zero, never -1 */
-            buf_printf(b, "(");
+            bp(b, "(");
             gen_expr(b, depth - 1);
-            buf_printf(b, " %s ((", rn(2) ? "/" : "%");
+            bp(b, " %s ((", rn(2) ? "/" : "%");
             gen_expr(b, depth - 1);
-            buf_printf(b, " & 7) + 1))");
+            bp(b, " & 7) + 1))");
             return;
         }
         case 8: {
             /* shift count in [0, 15] */
-            buf_printf(b, "(");
+            bp(b, "(");
             gen_expr(b, depth - 1);
-            buf_printf(b, " %s (", rn(2) ? "<<" : ">>");
+            bp(b, " %s (", rn(2) ? "<<" : ">>");
             gen_expr(b, depth - 1);
-            buf_printf(b, " & 15))");
+            bp(b, " & 15))");
             return;
         }
         default: {
             static const char *const OPS[] = { "+", "-", "*", "&", "|", "^", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*" };
-            buf_printf(b, "(");
+            bp(b, "(");
             gen_expr(b, depth - 1);
-            buf_printf(b, " %s ", OPS[rn(sizeof OPS / sizeof OPS[0])]);
+            bp(b, " %s ", OPS[rn(sizeof OPS / sizeof OPS[0])]);
             gen_expr(b, depth - 1);
-            buf_printf(b, ")");
+            bp(b, ")");
             return;
         }
     }
@@ -464,7 +404,7 @@ static void gen_expr(Buf *b, int depth) {
 
 static char *gen_program(uint32_t stmts) {
     Buf b = {};
-    buf_printf(&b, HDR "int main(int argc, char **argv) {\n");
+    bp(&b, HDR "int main(int argc, char **argv) {\n");
     static const char *const INITS[] = { "0", "1", "-1", "100", "-100", "200", "-129", "40000", "-40000", "3000000000",
                                          "-3000000000", "123456789012345", "-9223372036854775807", "65535", "4294967295" };
     for (uint32_t t = 0; t < N_INT_TYPES; ++t) {
@@ -472,43 +412,43 @@ static char *gen_program(uint32_t stmts) {
             /* half the variables depend on argc so the optimizers cannot fold them */
             const char *init = INITS[rn(sizeof INITS / sizeof INITS[0])];
             if (rn(2)) {
-                buf_printf(&b, "    %s v%u_%u = (%s)((int64_t)%s * (int64_t)argc);\n", INT_TYPES[t], t, k, INT_TYPES[t], init);
+                bp(&b, "    %s v%u_%u = (%s)((int64_t)%s * (int64_t)argc);\n", INT_TYPES[t], t, k, INT_TYPES[t], init);
             } else {
-                buf_printf(&b, "    %s v%u_%u = (%s)((int64_t)%s);\n", INT_TYPES[t], t, k, INT_TYPES[t], init);
+                bp(&b, "    %s v%u_%u = (%s)((int64_t)%s);\n", INT_TYPES[t], t, k, INT_TYPES[t], init);
             }
         }
     }
     for (uint32_t s = 0; s < stmts; ++s) {
         uint32_t kind = rn(10);
         if (kind < 6) {
-            buf_printf(&b, "    sc_print_i64((int64_t)(");
+            bp(&b, "    sc_print_i64((int64_t)(");
             gen_expr(&b, 3);
-            buf_printf(&b, "));\n");
+            bp(&b, "));\n");
         } else {
             /* compound assignment / ++ / -- on a non-bool variable, then print it */
             uint32_t t = rn(N_INT_TYPES - 1), k = rn(VARS_PER_TYPE);
             uint32_t op = rn(12);
             if (op < 7) {
                 static const char *const COPS[] = { "+=", "-=", "*=", "&=", "|=", "^=", "+=" };
-                buf_printf(&b, "    v%u_%u %s ", t, k, COPS[op]);
+                bp(&b, "    v%u_%u %s ", t, k, COPS[op]);
                 gen_expr(&b, 2);
-                buf_printf(&b, ";\n");
+                bp(&b, ";\n");
             } else if (op < 9) {
-                buf_printf(&b, "    v%u_%u %s ((", t, k, op == 7 ? "/=" : "%=");
+                bp(&b, "    v%u_%u %s ((", t, k, op == 7 ? "/=" : "%=");
                 gen_expr(&b, 2);
-                buf_printf(&b, " & 7) + 1);\n");
+                bp(&b, " & 7) + 1);\n");
             } else if (op == 9) {
-                buf_printf(&b, "    v%u_%u %s (", t, k, rn(2) ? "<<=" : ">>=");
+                bp(&b, "    v%u_%u %s (", t, k, rn(2) ? "<<=" : ">>=");
                 gen_expr(&b, 2);
-                buf_printf(&b, " & 15);\n");
+                bp(&b, " & 15);\n");
             } else {
-                buf_printf(&b, "    %sv%u_%u%s;\n", op == 10 ? "++" : "", t, k, op == 11 ? "--" : "");
+                bp(&b, "    %sv%u_%u%s;\n", op == 10 ? "++" : "", t, k, op == 11 ? "--" : "");
             }
-            buf_printf(&b, "    sc_print_i64((int64_t)v%u_%u);\n", t, k);
+            bp(&b, "    sc_print_i64((int64_t)v%u_%u);\n", t, k);
         }
-        buf_printf(&b, "    sc_print(\"%s\");\n", (s % 8 == 7) ? "\\n" : " ");
+        bp(&b, "    sc_print(\"%s\");\n", (s % 8 == 7) ? "\\n" : " ");
     }
-    buf_printf(&b, "    sc_print(\"\\nend\\n\");\n    return 0;\n}\n");
+    bp(&b, "    sc_print(\"\\nend\\n\");\n    return 0;\n}\n");
     return b.p;
 }
 
@@ -520,7 +460,7 @@ static void run_int_differential(void) {
         char *src_text = gen_program(STMTS);
         char src[256];
         snprintf(src, sizeof src, "%s/intdiff_%u.sc", WORK, p);
-        write_file(src, src_text);
+        write_text_file(src, src_text);
         free(src_text);
         for (int mode = 0; mode < 2; ++mode) {
             char *ref_out = nullptr;
@@ -625,7 +565,7 @@ static const char EDGE_GOLDEN[] =
 static void run_edge_differential(void) {
     char src[256];
     snprintf(src, sizeof src, "%s/edge.sc", WORK);
-    write_file(src, EDGE_SRC);
+    write_text_file(src, EDGE_SRC);
     size_t runs = 0, pass = 0;
     for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
         const Backend *b = &g_backends[bi];
@@ -659,7 +599,7 @@ static void run_edge_differential(void) {
 static void run_driver_checks(void) {
     char src[256];
     snprintf(src, sizeof src, "%s/drv.sc", WORK);
-    write_file(src, HDR "int main(void) { return 42; }\n");
+    write_text_file(src, HDR "int main(void) { return 42; }\n");
 
     /* hostile output path: must be one argv element, never shell text (v5.1.0
      * ran `touch PWNED_M5C` in the working directory through system()) */
@@ -690,7 +630,7 @@ static void run_driver_checks(void) {
     mkdir(sub, 0755);
     char sub_src[400];
     snprintf(sub_src, sizeof sub_src, "%s/prog.sc", sub);
-    write_file(sub_src, HDR "int main(void) { sc_print(\"ok\\n\"); return 42; }\n");
+    write_text_file(sub_src, HDR "int main(void) { sc_print(\"ok\\n\"); return 42; }\n");
     const char *modes[][2] = { { "build", nullptr }, { "verify-filc", nullptr } };
     for (size_t m = 0; m < 2; ++m) {
         if (m == 1 && !g_backends[BK_FILC].available) continue;
@@ -747,8 +687,8 @@ static void run_ffi_extension(void) {
     char c_src[256], sc_src[256];
     snprintf(c_src, sizeof c_src, "%s/ffi_c.c", WORK);
     snprintf(sc_src, sizeof sc_src, "%s/ffi.sc", WORK);
-    write_file(c_src, FFI_C_SRC);
-    write_file(sc_src, FFI_SC_SRC);
+    write_text_file(c_src, FFI_C_SRC);
+    write_text_file(sc_src, FFI_SC_SRC);
     bool have_clang = has_tool("clang");
     size_t runs = 0, pass = 0;
     for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
@@ -827,8 +767,8 @@ static void run_target_char(void) {
     char sc_src[256], c_src[256];
     snprintf(sc_src, sizeof sc_src, "%s/chr.sc", WORK);
     snprintf(c_src, sizeof c_src, "%s/chr_ref.c", WORK);
-    write_file(sc_src, SC_PROG);
-    write_file(c_src, C_REF);
+    write_text_file(sc_src, SC_PROG);
+    write_text_file(c_src, C_REF);
     size_t runs = 0, pass = 0;
     for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
         const Backend *b = &g_backends[bi];

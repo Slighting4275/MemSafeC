@@ -37,6 +37,7 @@ These changes do not change generated code. `make codegen-identity` compiled eve
 - The C integer rules (signedness per target, integer promotion, and the usual arithmetic conversions) live once in `src/sema/ctype.c`. Value-range analysis and native lowering both use them; `ctype_test` checks them by table.
 - The `sc_*` built-ins are one table in `src/sema/builtins.c`: each row gives the name and its safe-mode contract. The type checker and native lowering both read it. `builtins_test` fails if a row has no definition in `include/safec23.h` or the header defines an `sc_*` function that is neither a built-in nor a listed helper.
 - `src/sema/checks.c` decides which runtime check an index, division, or shift needs. Backend A and native lowering both ask it, so they no longer keep separate copies of the rule.
+- `tests/native_harness.c` holds what the native runners shared: process results, tool detection, text buffers, the x86-64, AArch64, and Fil-C build-and-run triple, and the Mach-O code-signature check. `run_m4` and `run_m5a` to `run_m5d` drop their own copies; `run_m4` is 895 lines shorter. `run_m4` now uses the stricter signature check from `run_m5d`, which also rejects a CodeDirectory whose hash slots do not cover the signed range. The weaker copy accepted zero slots.
 
 ## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
 

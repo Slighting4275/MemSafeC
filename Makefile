@@ -183,23 +183,25 @@ $(TEST_DIR)/run_m1_tests: tests/run_m1_tests.c tests/test_process.c tests/test_p
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m4_tests: tests/run_m4_tests.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/backend/sha256.o
+NATIVE_HARNESS := tests/native_harness.c tests/native_harness.h tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/backend/sha256.o
+
+$(TEST_DIR)/run_m4_tests: tests/run_m4_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m5a_abi_tests: tests/run_m5a_abi_tests.c tests/test_process.c tests/test_process.h
+$(TEST_DIR)/run_m5a_abi_tests: tests/run_m5a_abi_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m5b_bitfield_tests: tests/run_m5b_bitfield_tests.c tests/test_process.c tests/test_process.h
+$(TEST_DIR)/run_m5b_bitfield_tests: tests/run_m5b_bitfield_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m5d_stress_tests: tests/run_m5d_stress_tests.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/run_m5d_stress_tests: tests/run_m5d_stress_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c tests/test_process.c tests/test_process.h
+$(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 

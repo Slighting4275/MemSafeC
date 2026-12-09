@@ -4,8 +4,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
-#include "backend/sha256.h"
-
+#include "native_harness.h"
 #include "test_process.h"
 
 #include <stdint.h>
@@ -19,127 +18,17 @@
 static constexpr char SC_BIN[] = "./build/safec23";
 static constexpr char OUT_DIR[] = "build/m4_native";
 
-typedef struct ScProcResult {
-    int exit_code;
-    char *stdout_buf;
-    char *stderr_buf;
-} ScProcResult;
-
-static void sc_proc_free(ScProcResult *r) {
-    free(r->stdout_buf);
-    free(r->stderr_buf);
-    r->stdout_buf = nullptr;
-    r->stderr_buf = nullptr;
-}
-
-static ScProcResult proc_result(Result r) {
-    return (ScProcResult){ .exit_code = r.status, .stdout_buf = r.out.data, .stderr_buf = r.err.data };
-}
-
 static ScProcResult run_cmd(const char *const argv[]) { return proc_result(run_command(argv)); }
 
-static void write_text_file(const char *path, const char *content) {
-    FILE *fp = fopen(path, "wb");
-    if (fp == nullptr) {
-        fprintf(stderr, "FAIL: cannot write %s\n", path);
-        exit(1);
-    }
-    fputs(content, fp);
-    fclose(fp);
-}
-
-static uint32_t rd_le32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static uint32_t rd_be32(const uint8_t *p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
-}
-
+/* Fails the gate unless path carries a valid ad-hoc code signature (see
+ * macho_signature_error), including one hash slot per signed page. */
 static void verify_macho_code_signature(const char *path, uint32_t expected_page_sz) {
-    FILE *fp = fopen(path, "rb");
-    if (fp == nullptr) { fprintf(stderr, "FAIL: cannot open %s\n", path); exit(1); }
-    fseek(fp, 0, SEEK_END);
-    long sz_l = ftell(fp);
-    rewind(fp);
-    if (sz_l < 64) { fclose(fp); fprintf(stderr, "FAIL: Mach-O too small\n"); exit(1); }
-    size_t sz = (size_t)sz_l;
-    uint8_t *data = malloc(sz);
-    if (data == nullptr) abort();
-    if (fread(data, 1, sz, fp) != sz) { fclose(fp); free(data); exit(1); }
-    fclose(fp);
-
-    uint32_t magic = rd_le32(data + 0);
-    uint32_t ncmds = rd_le32(data + 16);
-    uint32_t flags = rd_le32(data + 24);
-    if (magic != 0xFEEDFACFU || (flags & 0x00200000U) == 0) {
-        fprintf(stderr, "FAIL: bad Mach-O header/PIE flags in %s\n", path);
+    uint32_t pages = 0;
+    const char *err = macho_signature_error(path, expected_page_sz, &pages);
+    if (err != nullptr) {
+        fprintf(stderr, "FAIL: %s in %s\n", err, path);
         exit(1);
     }
-
-    uint32_t sig_off = 0, sig_sz = 0;
-    size_t off = 32;
-    for (uint32_t i = 0; i < ncmds; ++i) {
-        uint32_t cmd = rd_le32(data + off);
-        uint32_t cmdsize = rd_le32(data + off + 4);
-        if (cmd == 0x1DU) { /* LC_CODE_SIGNATURE */
-            sig_off = rd_le32(data + off + 8);
-            sig_sz = rd_le32(data + off + 12);
-        }
-        off += cmdsize;
-    }
-    if (sig_off == 0 || sig_sz == 0 || (size_t)sig_off + sig_sz > sz) {
-        fprintf(stderr, "FAIL: missing/invalid LC_CODE_SIGNATURE in %s\n", path);
-        exit(1);
-    }
-
-    uint32_t sb_magic = rd_be32(data + sig_off + 0);
-    uint32_t sb_len   = rd_be32(data + sig_off + 4);
-    uint32_t sb_count = rd_be32(data + sig_off + 8);
-    uint32_t cd_rel   = rd_be32(data + sig_off + 16);
-    if (sb_magic != 0xFADE0CC0U || sb_len != sig_sz || sb_count != 1) {
-        fprintf(stderr, "FAIL: invalid CS_SuperBlob in %s\n", path);
-        exit(1);
-    }
-
-    const uint8_t *cd = data + sig_off + cd_rel;
-    uint32_t cd_magic   = rd_be32(cd + 0);
-    uint32_t cd_flags   = rd_be32(cd + 12);
-    uint32_t hash_off   = rd_be32(cd + 16);
-    uint32_t n_code     = rd_be32(cd + 28);
-    uint32_t code_limit = rd_be32(cd + 32);
-    uint8_t  hash_size  = cd[36];
-    uint8_t  hash_type  = cd[37];
-    uint8_t  page_shift = cd[39];
-
-    if (cd_magic != 0xFADE0C02U || (cd_flags & 0x20002U) != 0x20002U ||
-        hash_size != 32 || hash_type != 2 ||
-        (1U << page_shift) != expected_page_sz || code_limit != sig_off) {
-        fprintf(stderr, "FAIL: invalid CS_CodeDirectory metadata in %s\n", path);
-        exit(1);
-    }
-
-    for (uint32_t slot = 0; slot < n_code; ++slot) {
-        uint32_t p_start = slot * expected_page_sz;
-        uint32_t chunk = (p_start + expected_page_sz <= code_limit)
-                             ? expected_page_sz
-                             : (code_limit - p_start);
-        uint8_t expected_hash[32] = {};
-        sc_sha256(data + p_start, chunk, expected_hash);
-        if (memcmp(expected_hash, cd + hash_off + slot * 32, 32) != 0) {
-            fprintf(stderr, "FAIL: SHA-256 page hash mismatch on slot %u in %s\n", slot, path);
-            exit(1);
-        }
-    }
-    free(data);
-}
-
-static bool has_tool(const char *tool) {
-    const char *argv[] = { "which", tool, nullptr };
-    ScProcResult r = run_cmd(argv);
-    bool ok = (r.exit_code == 0);
-    sc_proc_free(&r);
-    return ok;
 }
 
 int main(void) {
@@ -493,9 +382,7 @@ int main(void) {
     /* Native Short-Circuit &&/||, LIFO defer, enum & constexpr globals Test */
     {
         const char *sc_src = "build/m4_native/ctrl_native.sc";
-        const char *sc_x64 = "build/m4_native/ctrl_x64";
-        const char *sc_a64 = "build/m4_native/ctrl_a64";
-        const char *sc_fil = "build/m4_native/ctrl_filc";
+        const char *sc_stem = "build/m4_native/ctrl";
 
         write_text_file(sc_src,
             "#include <stddef.h>\n"
@@ -518,33 +405,7 @@ int main(void) {
             "    return total;\n" /* 30 + 10 + 2 = 42 */
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", sc_x64, sc_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ctrl x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sc_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL ctrl x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", sc_a64, sc_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ctrl aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", sc_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL ctrl aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", sc_fil, sc_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ctrl filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sc_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL ctrl filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "ctrl", sc_src, sc_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Control-Flow] short-circuit &&/||, LIFO defer, enum & constexpr globals verified (exit=42)!");
     }
@@ -552,9 +413,7 @@ int main(void) {
     /* Native Dynamic Page Allocation (Linux mmap/munmap syscalls) Test */
     {
         const char *mm_src = "build/m4_native/mmap_native.sc";
-        const char *mm_x64 = "build/m4_native/mmap_x64";
-        const char *mm_a64 = "build/m4_native/mmap_a64";
-        const char *mm_fil = "build/m4_native/mmap_filc";
+        const char *mm_stem = "build/m4_native/mmap";
 
         write_text_file(mm_src,
             "#include <stdint.h>\n"
@@ -571,33 +430,7 @@ int main(void) {
             "    return val;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", mm_x64, mm_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL mmap x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ mm_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL mmap x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", mm_a64, mm_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL mmap aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", mm_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL mmap aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", mm_fil, mm_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL mmap filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ mm_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL mmap filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "mmap", mm_src, mm_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native mmap/munmap] sc_alloc_pages/sc_free_pages verified on x86_64 native + aarch64 qemu + filcc (exit=42)!");
     }
@@ -605,9 +438,7 @@ int main(void) {
     /* Native Compound Assigns, Bitwise ~, and Structured goto/label Test */
     {
         const char *gt_src = "build/m4_native/ops_goto_native.sc";
-        const char *gt_x64 = "build/m4_native/ops_goto_x64";
-        const char *gt_a64 = "build/m4_native/ops_goto_a64";
-        const char *gt_fil = "build/m4_native/ops_goto_filc";
+        const char *gt_stem = "build/m4_native/ops_goto";
 
         write_text_file(gt_src,
             "int main(void) {\n"
@@ -623,33 +454,7 @@ int main(void) {
             "    return x;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", gt_x64, gt_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ops_goto x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ gt_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL ops_goto x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", gt_a64, gt_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ops_goto aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", gt_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL ops_goto aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", gt_fil, gt_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ops_goto filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ gt_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL ops_goto filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "ops_goto", gt_src, gt_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Ops + goto] compound assigns, bitwise ~, and structured goto verified (exit=42)!");
     }
@@ -657,9 +462,7 @@ int main(void) {
     /* Native sizeof(T)/sizeof(expr) & Lexical arena A { arena_alloc(A, T) } Test */
     {
         const char *ar_src = "build/m4_native/arena_native.sc";
-        const char *ar_x64 = "build/m4_native/arena_x64";
-        const char *ar_a64 = "build/m4_native/arena_a64";
-        const char *ar_fil = "build/m4_native/arena_filc";
+        const char *ar_stem = "build/m4_native/arena";
 
         write_text_file(ar_src,
             "#include <stddef.h>\n"
@@ -677,33 +480,7 @@ int main(void) {
             "    return total;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", ar_x64, ar_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL arena x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ ar_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL arena x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", ar_a64, ar_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL arena aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", ar_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL arena aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", ar_fil, ar_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL arena filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ ar_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL arena filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "arena", ar_src, ar_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native sizeof + arena] sizeof(T)/sizeof(expr) & mmap-backed lexical arena verified (exit=42)!");
     }
@@ -768,9 +545,7 @@ int main(void) {
     /* Native Unsigned Arithmetic (zero-extending loads, udiv/urem/lsr/ucmp) Test */
     {
         const char *u_src = "build/m4_native/unsigned_native.sc";
-        const char *u_x64 = "build/m4_native/unsigned_x64";
-        const char *u_a64 = "build/m4_native/unsigned_a64";
-        const char *u_fil = "build/m4_native/unsigned_filc";
+        const char *u_stem = "build/m4_native/unsigned";
 
         write_text_file(u_src,
             "#include <stdint.h>\n"
@@ -786,33 +561,7 @@ int main(void) {
             "    return 1;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", u_x64, u_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL unsigned x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ u_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL unsigned x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", u_a64, u_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL unsigned aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", u_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL unsigned aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", u_fil, u_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL unsigned filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ u_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL unsigned filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "unsigned", u_src, u_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Unsigned Ops] zero-ext loads, udiv/urem/lsr/ucmp verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -860,9 +609,7 @@ int main(void) {
     /* Full Pipeline do-while & Ternary ?: Test */
     {
         const char *dt_src = "build/m4_native/do_ternary.sc";
-        const char *dt_x64 = "build/m4_native/do_ternary_x64";
-        const char *dt_a64 = "build/m4_native/do_ternary_a64";
-        const char *dt_fil = "build/m4_native/do_ternary_filc";
+        const char *dt_stem = "build/m4_native/do_ternary";
 
         write_text_file(dt_src,
             "int main(void) {\n"
@@ -875,33 +622,7 @@ int main(void) {
             "    return acc == 42 ? 42 : 1;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", dt_x64, dt_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL do_ternary x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ dt_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL do_ternary x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", dt_a64, dt_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL do_ternary aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", dt_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL do_ternary aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", dt_fil, dt_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL do_ternary filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ dt_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL do_ternary filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "do_ternary", dt_src, dt_stem, nullptr, 42)) return 1;
 
         puts("PASS [C23 do-while + ternary ?:] verified end-to-end on x86_64 native + aarch64 qemu + filcc (exit=42)!");
     }
@@ -909,9 +630,7 @@ int main(void) {
     /* Native First-Class T[_Slice] Parameter Passing Test (SysV AMD64 & AAPCS64 2-reg ABI) */
     {
         const char *sp_src = "build/m4_native/slice_param.sc";
-        const char *sp_x64 = "build/m4_native/slice_param_x64";
-        const char *sp_a64 = "build/m4_native/slice_param_a64";
-        const char *sp_fil = "build/m4_native/slice_param_filc";
+        const char *sp_stem = "build/m4_native/slice_param";
 
         write_text_file(sp_src,
             "#include <stddef.h>\n"
@@ -928,33 +647,7 @@ int main(void) {
             "    return a + b;\n"                      /* 42 */
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", sp_x64, sp_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_param x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sp_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_param x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", sp_a64, sp_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_param aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", sp_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_param aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", sp_fil, sp_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_param filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sp_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_param filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "slice_param", sp_src, sp_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Slice Params] T[_Slice] 2-reg ABI parameter passing verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -962,9 +655,7 @@ int main(void) {
     /* Native First-Class T[_Slice] Return Values (rax:rdx & x0:x1 2-reg ABI) Test */
     {
         const char *sr_src = "build/m4_native/slice_ret.sc";
-        const char *sr_x64 = "build/m4_native/slice_ret_x64";
-        const char *sr_a64 = "build/m4_native/slice_ret_a64";
-        const char *sr_fil = "build/m4_native/slice_ret_filc";
+        const char *sr_stem = "build/m4_native/slice_ret";
 
         write_text_file(sr_src,
             "#include <stddef.h>\n"
@@ -982,33 +673,7 @@ int main(void) {
             "    return sum_slice(t1);\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", sr_x64, sr_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_ret x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sr_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_ret x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", sr_a64, sr_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_ret aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", sr_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_ret aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", sr_fil, sr_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL slice_ret filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sr_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL slice_ret filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "slice_ret", sr_src, sr_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Slice Return] T[_Slice] 2-reg ABI return values verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1016,9 +681,7 @@ int main(void) {
     /* Native Multi-Byte Struct Copy/Assign & Slice Re-Assignment Test */
     {
         const char *cp_src = "build/m4_native/struct_copy.sc";
-        const char *cp_x64 = "build/m4_native/struct_copy_x64";
-        const char *cp_a64 = "build/m4_native/struct_copy_a64";
-        const char *cp_fil = "build/m4_native/struct_copy_filc";
+        const char *cp_stem = "build/m4_native/struct_copy";
 
         write_text_file(cp_src,
             "#include <stddef.h>\n"
@@ -1035,33 +698,7 @@ int main(void) {
             "    return q3.a + q3.b + q3.c + q3.d;\n" /* 5+10+12+15 = 42 */
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", cp_x64, cp_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_copy x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ cp_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_copy x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", cp_a64, cp_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_copy aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", cp_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_copy aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", cp_fil, cp_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_copy filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ cp_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_copy filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "struct_copy", cp_src, cp_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Struct/Slice Copy] multi-byte struct copy/assign & slice re-assign verified (exit=42)!");
     }
@@ -1069,9 +706,7 @@ int main(void) {
     /* Native C23 {} Zero-Initialization & C-ABI Tagged Union Test */
     {
         const char *tu_src = "build/m4_native/tagged_zero.sc";
-        const char *tu_x64 = "build/m4_native/tagged_zero_x64";
-        const char *tu_a64 = "build/m4_native/tagged_zero_a64";
-        const char *tu_fil = "build/m4_native/tagged_zero_filc";
+        const char *tu_stem = "build/m4_native/tagged_zero";
 
         write_text_file(tu_src,
             "#include <stddef.h>\n"
@@ -1097,33 +732,7 @@ int main(void) {
             "    return out;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", tu_x64, tu_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL tagged_zero x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ tu_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL tagged_zero x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", tu_a64, tu_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL tagged_zero aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", tu_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL tagged_zero aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", tu_fil, tu_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL tagged_zero filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ tu_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL tagged_zero filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "tagged_zero", tu_src, tu_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native {} Zero-Init + Tagged Union] C-ABI overlay layout & zero-init verified (exit=42)!");
     }
@@ -1131,9 +740,7 @@ int main(void) {
     /* Native sc_exit & Unreachable-Block Pruning Test */
     {
         const char *ex_src = "build/m4_native/exit_prune.sc";
-        const char *ex_x64 = "build/m4_native/exit_prune_x64";
-        const char *ex_a64 = "build/m4_native/exit_prune_a64";
-        const char *ex_fil = "build/m4_native/exit_prune_filc";
+        const char *ex_stem = "build/m4_native/exit_prune";
 
         write_text_file(ex_src,
             "static void bail(int code) {\n"
@@ -1145,33 +752,7 @@ int main(void) {
             "    return 1;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", ex_x64, ex_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL exit_prune x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ ex_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL exit_prune x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", ex_a64, ex_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL exit_prune aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", ex_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL exit_prune aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", ex_fil, ex_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL exit_prune filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ ex_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL exit_prune filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "exit_prune", ex_src, ex_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native sc_exit + CFG Pruning] sc_exit & unreachable-block DCE verified (exit=42)!");
     }
@@ -1179,9 +760,7 @@ int main(void) {
     /* Native Deep Recursion & Pointer Indexing Strength-Reduction Test */
     {
         const char *rc_src = "build/m4_native/rec_ptr.sc";
-        const char *rc_x64 = "build/m4_native/rec_ptr_x64";
-        const char *rc_a64 = "build/m4_native/rec_ptr_a64";
-        const char *rc_fil = "build/m4_native/rec_ptr_filc";
+        const char *rc_stem = "build/m4_native/rec_ptr";
 
         write_text_file(rc_src,
             "#include <stdint.h>\n"
@@ -1201,33 +780,7 @@ int main(void) {
             "    return f9 + v;\n" /* 34 + 8 = 42 */
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", rc_x64, rc_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL rec_ptr x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ rc_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL rec_ptr x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", rc_a64, rc_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL rec_ptr aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", rc_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL rec_ptr aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", rc_fil, rc_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL rec_ptr filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ rc_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL rec_ptr filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "rec_ptr", rc_src, rc_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Recursion + Ptr Index] fib(9) + mmap ptr[100] + shift-scaled indexing verified (exit=42)!");
     }
@@ -1235,9 +788,7 @@ int main(void) {
     /* Native Monotonic Clock Syscall (sc_clock_ns -> SYS_clock_gettime) Test */
     {
         const char *ck_src = "build/m4_native/clock_native.sc";
-        const char *ck_x64 = "build/m4_native/clock_x64";
-        const char *ck_a64 = "build/m4_native/clock_a64";
-        const char *ck_fil = "build/m4_native/clock_filc";
+        const char *ck_stem = "build/m4_native/clock";
 
         write_text_file(ck_src,
             "#include <stdint.h>\n"
@@ -1250,33 +801,7 @@ int main(void) {
             "    return 1;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", ck_x64, ck_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL clock x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ ck_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL clock x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", ck_a64, ck_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL clock aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", ck_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL clock aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", ck_fil, ck_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL clock filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ ck_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL clock filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "clock", ck_src, ck_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native sc_clock_ns] monotonic nanosecond timer verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1284,9 +809,7 @@ int main(void) {
     /* Native Stack-Passed Arguments (>6 on SysV AMD64, >8 on AAPCS64) Test */
     {
         const char *sa_src = "build/m4_native/stack_args.sc";
-        const char *sa_x64 = "build/m4_native/stack_args_x64";
-        const char *sa_a64 = "build/m4_native/stack_args_a64";
-        const char *sa_fil = "build/m4_native/stack_args_filc";
+        const char *sa_stem = "build/m4_native/stack_args";
 
         write_text_file(sa_src,
             "static int sum10(int a0, int a1, int a2, int a3, int a4,\n"
@@ -1298,33 +821,7 @@ int main(void) {
             "    return sum10(1, 2, 3, 4, 5, 6, 7, 8, 3, 3);\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", sa_x64, sa_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL stack_args x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sa_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL stack_args x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", sa_a64, sa_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL stack_args aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", sa_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL stack_args aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", sa_fil, sa_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL stack_args filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sa_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL stack_args filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "stack_args", sa_src, sa_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Stack Args] 10-arg function call verified on x86_64 SysV + aarch64 AAPCS64 + filcc (exit=42)!");
     }
@@ -1332,9 +829,7 @@ int main(void) {
     /* Native ISO C23 <stdckdint.h> (ckd_add, ckd_sub, ckd_mul) Test */
     {
         const char *ck_src = "build/m4_native/ckdint_native.sc";
-        const char *ck_x64 = "build/m4_native/ckdint_x64";
-        const char *ck_a64 = "build/m4_native/ckdint_a64";
-        const char *ck_fil = "build/m4_native/ckdint_filc";
+        const char *ck_stem = "build/m4_native/ckdint";
 
         write_text_file(ck_src,
             "#include <stdckdint.h>\n"
@@ -1349,33 +844,7 @@ int main(void) {
             "    return 1;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", ck_x64, ck_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ckdint x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ ck_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL ckdint x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", ck_a64, ck_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ckdint aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", ck_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL ckdint aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", ck_fil, ck_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL ckdint filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ ck_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL ckdint filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "ckdint", ck_src, ck_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native <stdckdint.h>] ckd_add/ckd_sub/ckd_mul verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1441,9 +910,7 @@ int main(void) {
     /* End-to-End Safe Function Pointers & Native Indirect Calls (v3.0.0) Test */
     {
         const char *fp_src = "build/m4_native/fnptr_native.sc";
-        const char *fp_x64 = "build/m4_native/fnptr_x64";
-        const char *fp_a64 = "build/m4_native/fnptr_a64";
-        const char *fp_fil = "build/m4_native/fnptr_filc";
+        const char *fp_stem = "build/m4_native/fnptr";
 
         write_text_file(fp_src,
             "static int add(int a, int b) { return a + b; }\n"
@@ -1459,33 +926,7 @@ int main(void) {
             "    return r1 + r2;           /* 42 */\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", fp_x64, fp_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fnptr x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ fp_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL fnptr x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", fp_a64, fp_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fnptr aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", fp_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL fnptr aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", fp_fil, fp_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fnptr filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ fp_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL fnptr filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "fnptr", fp_src, fp_stem, nullptr, 42)) return 1;
 
         puts("PASS [Safe Function Pointers] indirect calls & callbacks verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1557,9 +998,7 @@ int main(void) {
     /* Native sc_memcpy, sc_memset & sc_memcmp (v3.2.0) Test */
     {
         const char *mm_src = "build/m4_native/memops_native.sc";
-        const char *mm_x64 = "build/m4_native/memops_x64";
-        const char *mm_a64 = "build/m4_native/memops_a64";
-        const char *mm_fil = "build/m4_native/memops_filc";
+        const char *mm_stem = "build/m4_native/memops";
 
         write_text_file(mm_src,
             "#include <stdint.h>\n"
@@ -1578,33 +1017,7 @@ int main(void) {
             "    return 1;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", mm_x64, mm_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL memops x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ mm_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL memops x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", mm_a64, mm_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL memops aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", mm_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL memops aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", mm_fil, mm_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL memops filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ mm_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL memops filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "memops", mm_src, mm_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native sc_memcpy/memset/memcmp] zero-libc memory intrinsics verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1612,9 +1025,7 @@ int main(void) {
     /* Native Struct By-Value Parameters & Returns (<= 16 bytes, 1- and 2-register ABI, v3.3.0) Test */
     {
         const char *sbv_src = "build/m4_native/struct_byval_native.sc";
-        const char *sbv_x64 = "build/m4_native/struct_byval_x64";
-        const char *sbv_a64 = "build/m4_native/struct_byval_a64";
-        const char *sbv_fil = "build/m4_native/struct_byval_filc";
+        const char *sbv_stem = "build/m4_native/struct_byval";
 
         write_text_file(sbv_src,
             "#include <stdint.h>\n"
@@ -1634,33 +1045,7 @@ int main(void) {
             "    return (int)(res.a + res.b); /* 15 + 27 = 42 */\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", sbv_x64, sbv_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_byval x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sbv_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_byval x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", sbv_a64, sbv_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_byval aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", sbv_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_byval aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", sbv_fil, sbv_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL struct_byval filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sbv_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL struct_byval filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "struct_byval", sbv_src, sbv_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Struct By-Value ABI] 8B & 16B struct params/returns verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1668,9 +1053,7 @@ int main(void) {
     /* Native File I/O Syscalls (sc_open_write/read/write_fd/read_fd/close_fd, v3.4.0) Test */
     {
         const char *fio_src = "build/m4_native/file_io_native.sc";
-        const char *fio_x64 = "build/m4_native/file_io_x64";
-        const char *fio_a64 = "build/m4_native/file_io_a64";
-        const char *fio_fil = "build/m4_native/file_io_filc";
+        const char *fio_stem = "build/m4_native/file_io";
 
         write_text_file(fio_src,
             "#include <stdint.h>\n"
@@ -1690,33 +1073,7 @@ int main(void) {
             "    return (int)rbuf[3]; /* 42 */\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", fio_x64, fio_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL file_io x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ fio_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL file_io x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", fio_a64, fio_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL file_io aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", fio_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL file_io aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", fio_fil, fio_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL file_io filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ fio_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL file_io filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "file_io", fio_src, fio_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native File I/O] openat/read/write/close roundtrip verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1724,9 +1081,7 @@ int main(void) {
     /* Native Hardware Bit-Manipulation Intrinsics (sc_clz64/ctz64/popcount64/bswap64, v3.5.0) Test */
     {
         const char *bm_src = "build/m4_native/bitops_native.sc";
-        const char *bm_x64 = "build/m4_native/bitops_x64";
-        const char *bm_a64 = "build/m4_native/bitops_a64";
-        const char *bm_fil = "build/m4_native/bitops_filc";
+        const char *bm_stem = "build/m4_native/bitops";
 
         write_text_file(bm_src,
             "#include <stdint.h>\n"
@@ -1744,33 +1099,7 @@ int main(void) {
             "    return 42;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", bm_x64, bm_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL bitops x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ bm_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL bitops x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", bm_a64, bm_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL bitops aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", bm_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL bitops aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", bm_fil, bm_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL bitops filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ bm_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL bitops filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "bitops", bm_src, bm_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Bit Intrinsics] sc_clz64/ctz64/popcount64/bswap64 verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1842,9 +1171,7 @@ int main(void) {
     /* Native Hardware IEEE-754 sc_sqrt & sc_fabs (v3.7.0) Test */
     {
         const char *fp2_src = "build/m4_native/fp_math_native.sc";
-        const char *fp2_x64 = "build/m4_native/fp_math_x64";
-        const char *fp2_a64 = "build/m4_native/fp_math_a64";
-        const char *fp2_fil = "build/m4_native/fp_math_filc";
+        const char *fp2_stem = "build/m4_native/fp_math";
 
         write_text_file(fp2_src,
             "int main(void) {\n"
@@ -1857,33 +1184,7 @@ int main(void) {
             "    return 1;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", fp2_x64, fp2_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp_math x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ fp2_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL fp_math x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", fp2_a64, fp2_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp_math aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", fp2_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL fp_math aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", fp2_fil, fp2_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fp_math filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ fp2_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL fp_math filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "fp_math", fp2_src, fp2_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native sc_sqrt + sc_fabs] hardware sqrtsd/fsqrt & fabs verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1891,9 +1192,7 @@ int main(void) {
     /* Native sc_str_eq & sc_parse_i64 CLI Parsing (v3.8.0) Test */
     {
         const char *sp_src = "build/m4_native/str_parse_native.sc";
-        const char *sp_x64 = "build/m4_native/str_parse_x64";
-        const char *sp_a64 = "build/m4_native/str_parse_a64";
-        const char *sp_fil = "build/m4_native/str_parse_filc";
+        const char *sp_stem = "build/m4_native/str_parse";
 
         write_text_file(sp_src,
             "#include <stdint.h>\n"
@@ -1913,33 +1212,7 @@ int main(void) {
             "    return 2;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", sp_x64, sp_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL str_parse x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sp_x64, "--val", "+42", nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL str_parse x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", sp_a64, sp_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL str_parse aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", sp_a64, "--val", "+42", nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL str_parse aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", sp_fil, sp_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL str_parse filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sp_fil, "--val", "+42", nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL str_parse filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "str_parse", sp_src, sp_stem, (const char *const[]){ "--val", "+42", nullptr }, 42)) return 1;
 
         puts("PASS [Native sc_str_eq + sc_parse_i64] CLI flag & INT64_MIN parsing verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -1947,9 +1220,7 @@ int main(void) {
     /* Native sc_getpid, sc_getrandom & sc_sleep_ms OS/Crypto Syscalls (v3.9.0) Test */
     {
         const char *os_src = "build/m4_native/os_sys_native.sc";
-        const char *os_x64 = "build/m4_native/os_sys_x64";
-        const char *os_a64 = "build/m4_native/os_sys_a64";
-        const char *os_fil = "build/m4_native/os_sys_filc";
+        const char *os_stem = "build/m4_native/os_sys";
 
         write_text_file(os_src,
             "#include <stdint.h>\n"
@@ -1969,33 +1240,7 @@ int main(void) {
             "    return 42;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", os_x64, os_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL os_sys x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ os_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL os_sys x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", os_a64, os_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL os_sys aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", os_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL os_sys aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", os_fil, os_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL os_sys filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ os_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL os_sys filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "os_sys", os_src, os_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native OS/Crypto Syscalls] sc_getpid/sc_getrandom/sc_sleep_ms verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -2003,9 +1248,7 @@ int main(void) {
     /* Native Mutable & Initialized .data Globals (scalar, array+slice, struct, v4.0.0) Test */
     {
         const char *gd_src = "build/m4_native/globals_data_native.sc";
-        const char *gd_x64 = "build/m4_native/globals_data_x64";
-        const char *gd_a64 = "build/m4_native/globals_data_a64";
-        const char *gd_fil = "build/m4_native/globals_data_filc";
+        const char *gd_stem = "build/m4_native/globals_data";
 
         write_text_file(gd_src,
             "#include <stdint.h>\n"
@@ -2032,33 +1275,7 @@ int main(void) {
             "    return (int)compute();\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", gd_x64, gd_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ gd_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL globals_data x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", gd_a64, gd_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", gd_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL globals_data aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", gd_fil, gd_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL globals_data filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ gd_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL globals_data filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "globals_data", gd_src, gd_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native .data Globals] W^X RW scalar/array+slice/struct globals verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -2106,9 +1323,7 @@ int main(void) {
     /* Native static Function-Local Variables (persistent across calls, v4.2.0) Test */
     {
         const char *sl_src = "build/m4_native/static_local_native.sc";
-        const char *sl_x64 = "build/m4_native/static_local_x64";
-        const char *sl_a64 = "build/m4_native/static_local_a64";
-        const char *sl_fil = "build/m4_native/static_local_filc";
+        const char *sl_stem = "build/m4_native/static_local";
 
         write_text_file(sl_src,
             "#include <stdint.h>\n"
@@ -2130,33 +1345,7 @@ int main(void) {
             "    return 1;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", sl_x64, sl_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL static_local x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sl_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL static_local x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", sl_a64, sl_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL static_local aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", sl_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL static_local aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", sl_fil, sl_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL static_local filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ sl_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL static_local filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "static_local", sl_src, sl_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native static Locals] persistent function-local .data storage verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -2224,9 +1413,7 @@ int main(void) {
     /* Native Hardware Bit Rotations (sc_rotl64/rotr64) & FNV-1a 64-bit Hash (v4.4.0) Test */
     {
         const char *rh_src = "build/m4_native/rot_hash_native.sc";
-        const char *rh_x64 = "build/m4_native/rot_hash_x64";
-        const char *rh_a64 = "build/m4_native/rot_hash_a64";
-        const char *rh_fil = "build/m4_native/rot_hash_filc";
+        const char *rh_stem = "build/m4_native/rot_hash";
 
         write_text_file(rh_src,
             "#include <stdint.h>\n"
@@ -2243,33 +1430,7 @@ int main(void) {
             "    return 42;\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", rh_x64, rh_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL rot_hash x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ rh_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL rot_hash x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", rh_a64, rh_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL rot_hash aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", rh_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL rot_hash aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", rh_fil, rh_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL rot_hash filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ rh_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL rot_hash filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "rot_hash", rh_src, rh_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Rotations + FNV-1a] hardware rol/ror/rorv & sc_fnv1a64 verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -2277,9 +1438,7 @@ int main(void) {
     /* Native Filesystem Lifecycle (sc_open_write -> sc_rename -> sc_open_read -> sc_unlink, v4.6.0) Test */
     {
         const char *fs_src = "build/m4_native/fs_life_native.sc";
-        const char *fs_x64 = "build/m4_native/fs_life_x64";
-        const char *fs_a64 = "build/m4_native/fs_life_a64";
-        const char *fs_fil = "build/m4_native/fs_life_filc";
+        const char *fs_stem = "build/m4_native/fs_life";
 
         write_text_file(fs_src,
             "#include <stdint.h>\n"
@@ -2301,33 +1460,7 @@ int main(void) {
             "    return (int)in_b[2]; /* 42 */\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", fs_x64, fs_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fs_life x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ fs_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL fs_life x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", fs_a64, fs_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fs_life aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", fs_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL fs_life aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", fs_fil, fs_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL fs_life filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ fs_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL fs_life filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "fs_life", fs_src, fs_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native FS Lifecycle] sc_rename + sc_unlink verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
@@ -2335,9 +1468,7 @@ int main(void) {
     /* Native Branchless sc_min_i64, sc_max_i64, sc_clamp_i64 & sc_abs_i64 (v4.7.0) Test */
     {
         const char *cm_src = "build/m4_native/cmov_ops_native.sc";
-        const char *cm_x64 = "build/m4_native/cmov_ops_x64";
-        const char *cm_a64 = "build/m4_native/cmov_ops_a64";
-        const char *cm_fil = "build/m4_native/cmov_ops_filc";
+        const char *cm_stem = "build/m4_native/cmov_ops";
 
         write_text_file(cm_src,
             "#include <stdint.h>\n"
@@ -2356,33 +1487,7 @@ int main(void) {
             "    return (int)check_all(-10, 50, -42);\n"
             "}\n");
 
-        const char *bx[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-linux-gnu",
-                             "--static-syscall", "-o", cm_x64, cm_src, nullptr };
-        ScProcResult r = run_cmd(bx);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL cmov_ops x64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ cm_x64, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL cmov_ops x64 expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
-
-        const char *ba[] = { SC_BIN, "build", "--backend=native", "--target=aarch64-linux-gnu",
-                             "--static-syscall", "-o", cm_a64, cm_src, nullptr };
-        r = run_cmd(ba);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL cmov_ops aarch64 build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        if (has_tool("qemu-aarch64")) {
-            r = run_cmd((const char *const[]){ "qemu-aarch64", cm_a64, nullptr });
-            if (r.exit_code != 42) { fprintf(stderr, "FAIL cmov_ops aarch64 expected 42, got %d\n", r.exit_code); return 1; }
-            sc_proc_free(&r);
-        }
-
-        const char *bf[] = { SC_BIN, "verify-filc", "-o", cm_fil, cm_src, nullptr };
-        r = run_cmd(bf);
-        if (r.exit_code != 0) { fprintf(stderr, "FAIL cmov_ops filc build:\n%s\n", r.stderr_buf); return 1; }
-        sc_proc_free(&r);
-        r = run_cmd((const char *const[]){ cm_fil, nullptr });
-        if (r.exit_code != 42) { fprintf(stderr, "FAIL cmov_ops filc expected 42, got %d\n", r.exit_code); return 1; }
-        sc_proc_free(&r);
+        if (!nh_triple(SC_BIN, "cmov_ops", cm_src, cm_stem, nullptr, 42)) return 1;
 
         puts("PASS [Native Branchless cmov/csel] sc_min/max/clamp/abs_i64 verified on x86_64 + aarch64 + filcc (exit=42)!");
     }
