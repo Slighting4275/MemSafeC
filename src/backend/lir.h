@@ -285,6 +285,34 @@ typedef struct ScRegAllocResult {
 
 enum { SC_A64_CALLEE_REGS = 10, SC_A64_CALLER_REGS = 4 };
 
+struct ScLirFunc;
+
+/* The register facts an encoder supplies to the target-neutral allocator.
+ * Allocatable GPR indices are [0, callee_regs) callee-saved, then caller_regs
+ * caller-saved registers. Each encoder file defines its own convention. */
+typedef struct ScLirRegConvention {
+    int callee_regs;
+    int caller_regs;
+    /* Caller-saved GPRs are usable only when every op in the function passes leaf_safe. */
+    bool (*leaf_safe)(const struct ScLirFunc *fn, const ScLirInst *ins);
+    /* Inputs to a call whose setup overwrites caller-saved GPRs before reading them. */
+    bool (*call_setup_clobbers_inputs)(const struct ScLirFunc *fn);
+    /* Calls and syscalls clobber caller-saved GPRs; otherwise only in vector functions. */
+    bool calls_clobber_caller_regs;
+    /* Try caller-saved GPRs before saving a callee-saved register. */
+    bool caller_regs_first;
+    /* Incoming arguments stay in callee-saved homes unless the function narrows integers. */
+    bool fixed_arg_captures;
+    /* The allocatable-bank bit of an incoming argument register that later captures still need, or 0. */
+    uint16_t (*pending_arg_bit)(const ScLirInst *arg, int callee_regs);
+    int32_t remat_min, remat_max;
+    bool remat_mutable_defs;    /* Rematerialize constants redefined on later loop entries. */
+    int simd_first, simd_limit; /* Allocatable SIMD registers [simd_first, simd_limit). */
+} ScLirRegConvention;
+
+void sc_x64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out);
+void sc_a64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out);
+
 typedef struct ScRematConstant {
     int32_t value;
     bool active;

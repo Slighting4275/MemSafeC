@@ -274,14 +274,7 @@ static uint64_t *ra_loop_weights(ScArena *arena, const ScLirCfg *cfg) {
     return weights;
 }
 
-/* These operations use rax/rcx/rdx or vector scratch registers on x86-64.
- * Keeping the whitelist local to the allocator prevents a future ABI call
- * or intrinsic from silently clobbering persistent values in r8-r11. */
-static bool ra_leaf_scratch_ok(ScLirOp op) {
-    return op <= LIR_STORE || op >= LIR_F64_TO_F32;
-}
-
-/* x12-x15 are disjoint from the encoder's scratch and ABI argument registers. */
+/* Values live across a call or syscall avoid caller-saved registers. */
 static void ra_across_call(ScRegNode *nodes, const ScBitSet *live) {
     for (uint32_t w = 0; w < live->num_words; ++w) {
         uint64_t bits = live->words[w];
@@ -341,8 +334,9 @@ static bool ra_simd_body_fits(const ScLirFunc *fn) {
     return true;
 }
 
-static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const ScTargetInfo *target) {
-    bool x64 = target->arch == SC_ARCH_X86_64;
+static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, const ScLirRegConvention *conv,
+                           const ScTargetInfo *target) {
+    int preserved = conv->callee_regs;
     uint8_t vector_bytes = sc_lir_vector_bytes(target);
     uint32_t n = fn->vreg_count;
     fn->ra.vreg_to_reg = sc_arena_alloc_array(arena, int8_t, n);
@@ -375,7 +369,7 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
         }
     }
     ScBitSet live = sc_bitset_new(&scratch, n);
-    bool x64_leaf = x64;
+    bool leaf = conv->leaf_safe != nullptr;
     fn->ra.narrow_integer = false;
 
     for (uint32_t k = 0; k < cfg.reachable; ++k) {
@@ -397,36 +391,26 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
             const ScLirInst *ins = &block->insts[j - 1];
             if (ins->is_dead) continue;
             bool call = sc_lir_op_is(ins->op, SC_OP_CALL);
-            if (x64) {
-                bool address = fn->has_planar_vectors &&
-                    (ins->op == LIR_STR_ADDR || ins->op == LIR_DATA_ADDR || ins->op == LIR_FUNC_ADDR);
-                bool planar_call = call && fn->has_byte_metrics;
-                /* Call setup itself overwrites r8-r11 before all operands
-                 * have been consumed. Keep its inputs and live-through
-                 * values out of those registers, even on a cold edge. */
-                if (planar_call) {
+            if (conv->leaf_safe != nullptr) {
+                bool clobbers_inputs = call && conv->call_setup_clobbers_inputs(fn);
+                /* Keep the call's inputs and live-through values out of
+                 * caller-saved registers, even on a cold edge. */
+                if (clobbers_inputs) {
                     if (ins->a != SC_VREG_NONE) nodes[ins->a].no_caller = true;
                     for (size_t k = 0; k < ins->arg_count; ++k) {
                         if (ins->args[k] != SC_VREG_NONE) nodes[ins->args[k]].no_caller = true;
                     }
                 }
-                bool select = (fn->has_byte_metrics || fn->has_byte_windows) &&
-                              (ins->op == LIR_MIN_I64 || ins->op == LIR_MAX_I64);
-                bool trap = fn->has_byte_windows && ins->op == LIR_TRAP;
-                x64_leaf &= address || planar_call || select || trap || ra_leaf_scratch_ok(ins->op);
+                leaf &= conv->leaf_safe(fn, ins);
             }
             uint32_t copy = ins->op == LIR_COPY ? ins->a : SC_VREG_NONE;
             if (copy != SC_VREG_NONE) {
                 nodes[ins->dst].prefer = copy;
                 if (nodes[copy].prefer == SC_VREG_NONE) nodes[copy].prefer = ins->dst;
             }
-            if (x64 && ins->op == LIR_ARG) {
-                /* Incoming r8/r9 may still be needed by later captures. Our
-                 * volatile allocation bank has r8-r11 at indices 5-8. */
+            if (conv->pending_arg_bit != nullptr && ins->op == LIR_ARG) {
                 nodes[ins->dst].forbidden |= pending_args;
-                if (ins->loc.file == SC_ABI_GPR && ins->loc.reg >= 8 && ins->loc.reg <= 11) {
-                    pending_args |= (uint16_t)(1u << (ins->loc.reg - 8 + preserved));
-                }
+                pending_args |= conv->pending_arg_bit(ins, preserved);
             }
             fn->ra.narrow_integer |= ins->op == LIR_EXTEND;
             if (ins->dst != SC_VREG_NONE) {
@@ -452,7 +436,8 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
             }
             ra_def(nodes, &live, ins->dst, copy, weight);
             ra_def(nodes, &live, ins->dst2, SC_VREG_NONE, weight);
-            if ((!x64 || fn->has_vectors) && (call || sc_lir_op_is(ins->op, SC_OP_SYSCALL))) {
+            if ((conv->calls_clobber_caller_regs || fn->has_vectors) &&
+                (call || sc_lir_op_is(ins->op, SC_OP_SYSCALL))) {
                 ra_across_call(nodes, &live);
             }
             for (size_t k = 0; k < sc_lir_use_count(ins); ++k) ra_use(nodes, &live, sc_lir_use(ins, k), weight);
@@ -462,12 +447,11 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
     ScRegOrder *priority = sc_arena_alloc_array(&scratch, ScRegOrder, n);
     size_t count = 0;
     fn->ra.remat = sc_arena_alloc_array(arena, ScRematConstant, n);
-    int32_t remat_min = x64 ? INT32_MIN : -65536;
-    int32_t remat_max = x64 ? INT32_MAX : 65535;
     for (uint32_t v = 0; v < n; ++v) {
         const ScLirInst *def = nodes[v].definition;
         if (nodes[v].defs == 1 && def != nullptr && def->op == LIR_CONST &&
-            (x64 || !def->mutable_def) && def->imm >= remat_min && def->imm <= remat_max) {
+            (conv->remat_mutable_defs || !def->mutable_def) && def->imm >= conv->remat_min &&
+            def->imm <= conv->remat_max) {
             fn->ra.remat[v] = (ScRematConstant){ .value = (int32_t)def->imm, .active = true };
             continue;
         }
@@ -481,16 +465,14 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
         uint32_t v = priority[k].vreg;
         const ScRegNode *node = &nodes[v];
         if (node->simd_width != 0) {
-            /* Win64 has six volatile XMM registers. All three ABIs leave the
-             * selected vector bank caller-saved. The encoders reserve 0 and 1. */
-            int limit = x64 ? (target->shadow_space == 0 ? 16 : 6) : 32;
-            int reg = ra_simd_register(fn, nodes, v, x64 ? 2 : 16, limit);
+            /* All three ABIs leave the selected vector bank caller-saved. */
+            int reg = ra_simd_register(fn, nodes, v, conv->simd_first, conv->simd_limit);
             fn->ra.vreg_to_simd[v] = (int8_t)reg;
             vectors_fit &= reg >= 0;
             continue;
         }
-        int callers = x64 ? (x64_leaf ? 4 : 0) : SC_A64_CALLER_REGS;
-        bool fixed_capture = x64 && !fn->ra.narrow_integer && node->definition != nullptr &&
+        int callers = conv->leaf_safe == nullptr || leaf ? conv->caller_regs : 0;
+        bool fixed_capture = conv->fixed_arg_captures && !fn->ra.narrow_integer && node->definition != nullptr &&
                              node->definition->op == LIR_ARG;
         int limit = node->no_caller || fixed_capture ? preserved : preserved + callers;
         uint16_t forbidden = node->forbidden;
@@ -503,9 +485,9 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, int preserved, const S
         if (preferred >= 0 && preferred < limit && !(forbidden & (1u << preferred))) {
             reg = preferred;
         } else {
-            /* On AArch64, use an available volatile register before paying to save a callee register. */
+            /* Some targets use an available volatile register before paying to save a callee register. */
             for (int k = 0; k < limit; ++k) {
-                int r = !x64 && limit > preserved ? (k + preserved) % limit : k;
+                int r = conv->caller_regs_first && limit > preserved ? (k + preserved) % limit : k;
                 if (!(forbidden & (1u << r))) { reg = r; break; }
             }
         }
@@ -527,12 +509,15 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
         fn->ra.remat = nullptr;
         fn->ra.used_callee_regs = 0;
 
-        int num_regs = 0;
-        if (target->arch == SC_ARCH_X86_64)       num_regs = 5;
-        else if (target->arch == SC_ARCH_AARCH64) num_regs = SC_A64_CALLEE_REGS;
+        ScLirRegConvention conv;
+        bool allocate = true;
+        if (target->arch == SC_ARCH_X86_64)       sc_x64_reg_convention(target, &conv);
+        else if (target->arch == SC_ARCH_AARCH64) sc_a64_reg_convention(target, &conv);
+        else allocate = false;
+        int num_regs = allocate ? conv.callee_regs : 0;
 
-        if (num_regs > 0) {
-            if (!ra_assign_regs(arena, fn, num_regs, target)) {
+        if (allocate) {
+            if (!ra_assign_regs(arena, fn, &conv, target)) {
                 ScArena scratch;
                 sc_arena_init(&scratch, 0);
                 sc_lir_disable_vectors(&scratch, fn);
@@ -540,7 +525,7 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
                 fn->ra.vreg_to_simd = nullptr;
                 fn->ra.simd_width = nullptr;
                 fn->ra.used_callee_regs = 0;
-                (void)ra_assign_regs(arena, fn, num_regs, target);
+                (void)ra_assign_regs(arena, fn, &conv, target);
             }
         }
 

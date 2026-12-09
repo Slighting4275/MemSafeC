@@ -2524,3 +2524,66 @@ bool sc_encode_x86_64(ScInterner *intern,
      * after any --link-obj objects are merged (M5a). */
     return !out_obj->bad_vreg; /* M5d: refuse to emit code with a missing operand */
 }
+
+/* ---------------------------------------------------------------------------
+ * Register convention supplied to the allocator.
+ * GPR bank: rbx r12-r15 callee-saved (0-4), then r8-r11 caller-saved (5-8).
+ * ------------------------------------------------------------------------- */
+
+/* Ops this encoder expands with rax/rcx/rdx, r8-r11 or a call sequence. */
+static bool x64_uses_scratch_gprs(ScLirOp op) {
+    if (sc_lir_op_is(op, SC_OP_CALL) || sc_lir_op_is(op, SC_OP_SYSCALL)) return true;
+    switch (op) {
+        case LIR_FUNC_ADDR: case LIR_STR_ADDR: case LIR_DATA_ADDR:
+        case LIR_CKD_ADD: case LIR_CKD_SUB: case LIR_CKD_MUL:
+        case LIR_CLZ64: case LIR_CTZ64: case LIR_BSWAP64: case LIR_ROTL64: case LIR_ROTR64:
+        case LIR_MIN_I64: case LIR_MAX_I64: case LIR_ABS_I64:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* r8-r11 may hold values across an op only if its expansion leaves them intact.
+ * The pattern functions use expansions that were audited to preserve them. */
+static bool x64_leaf_safe(const ScLirFunc *fn, const ScLirInst *ins) {
+    bool address = fn->has_planar_vectors &&
+        (ins->op == LIR_STR_ADDR || ins->op == LIR_DATA_ADDR || ins->op == LIR_FUNC_ADDR);
+    bool planar_call = sc_lir_op_is(ins->op, SC_OP_CALL) && fn->has_byte_metrics;
+    bool select = (fn->has_byte_metrics || fn->has_byte_windows) &&
+                  (ins->op == LIR_MIN_I64 || ins->op == LIR_MAX_I64);
+    bool trap = fn->has_byte_windows && ins->op == LIR_TRAP;
+    return address || planar_call || select || trap || !x64_uses_scratch_gprs(ins->op);
+}
+
+/* Call setup itself overwrites r8-r11 before all operands have been consumed. */
+static bool x64_call_setup_clobbers_inputs(const ScLirFunc *fn) {
+    return fn->has_byte_metrics;
+}
+
+/* Incoming r8/r9 may still be needed by later captures. r8-r11 sit at
+ * bank indices callee_regs..callee_regs+3. */
+static uint16_t x64_pending_arg_bit(const ScLirInst *arg, int callee_regs) {
+    if (arg->loc.file == SC_ABI_GPR && arg->loc.reg >= 8 && arg->loc.reg <= 11)
+        return (uint16_t)(1u << (arg->loc.reg - 8 + callee_regs));
+    return 0;
+}
+
+void sc_x64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out) {
+    *out = (ScLirRegConvention){
+        .callee_regs = 5,
+        .caller_regs = 4,
+        .leaf_safe = x64_leaf_safe,
+        .call_setup_clobbers_inputs = x64_call_setup_clobbers_inputs,
+        .calls_clobber_caller_regs = false,
+        .caller_regs_first = false,
+        .fixed_arg_captures = true,
+        .pending_arg_bit = x64_pending_arg_bit,
+        .remat_min = INT32_MIN,
+        .remat_max = INT32_MAX,
+        .remat_mutable_defs = true,
+        /* xmm0/xmm1 are encoder scratch. Win64 has six volatile XMM registers. */
+        .simd_first = 2,
+        .simd_limit = target->shadow_space == 0 ? 16 : 6,
+    };
+}

@@ -1239,3 +1239,28 @@ bool sc_encode_aarch64(ScInterner *intern,
      * after any --link-obj objects are merged (M5a). */
     return !out_obj->bad_vreg; /* M5d: refuse to emit code with a missing operand */
 }
+
+/* ---------------------------------------------------------------------------
+ * Register convention supplied to the allocator.
+ * GPR bank: x19-x28 callee-saved, then x12-x15 caller-saved, which are
+ * disjoint from this encoder's scratch and ABI argument registers.
+ * ------------------------------------------------------------------------- */
+void sc_a64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out) {
+    (void)target;
+    *out = (ScLirRegConvention){
+        .callee_regs = SC_A64_CALLEE_REGS,
+        .caller_regs = SC_A64_CALLER_REGS,
+        .leaf_safe = nullptr,
+        .call_setup_clobbers_inputs = nullptr,
+        .calls_clobber_caller_regs = true,
+        .caller_regs_first = true,
+        .fixed_arg_captures = false,
+        .pending_arg_bit = nullptr,
+        .remat_min = -65536,
+        .remat_max = 65535,
+        .remat_mutable_defs = false,
+        /* v0-v15 are encoder scratch and argument registers. */
+        .simd_first = 16,
+        .simd_limit = 32,
+    };
+}
