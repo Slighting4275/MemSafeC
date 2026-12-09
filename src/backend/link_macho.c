@@ -1,6 +1,8 @@
-#include "backend/enc.h"
+#include "backend/cfi.h"
+#include "backend/dwarf.h"
 #include "backend/sha256.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +23,7 @@
  *   - LC_LOAD_DYLIB (/usr/lib/libSystem.B.dylib)
  *   - LC_BUILD_VERSION (macOS 12.0)
  *   - LC_MAIN
+ *   - LC_UUID and a separate MH_DSYM companion when debugging is enabled
  */
 
 static void mo_u32(uint8_t *p, uint32_t v) {
@@ -48,8 +51,121 @@ static void mo_be64(uint8_t *p, uint64_t v) {
     mo_be32(p + 4, (uint32_t)(v & 0xFFFFFFFFULL));
 }
 
+static bool mo_directory(const char *path) {
+    if (mkdir(path, 0755) == 0) return true;
+    struct stat st;
+    return errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static bool mo_write(const char *path, const uint8_t *image, size_t size) {
+    FILE *fp = fopen(path, "wb");
+    if (fp == nullptr) return false;
+    bool ok = fwrite(image, 1, size, fp) == size;
+    return fclose(fp) == 0 && ok;
+}
+
+static bool mo_write_dsym_file(const char *out_path, const uint8_t *image, size_t size) {
+    const char *base = strrchr(out_path, '/');
+    base = base != nullptr ? base + 1 : out_path;
+    const char *const dirs[] = { ".dSYM", ".dSYM/Contents", ".dSYM/Contents/Resources",
+                                 ".dSYM/Contents/Resources/DWARF" };
+    size_t path_size = strlen(out_path) + strlen(dirs[3]) + 1 + strlen(base) + 1;
+    char *path = malloc(path_size);
+    if (path == nullptr) return false;
+    bool ok = true;
+    for (size_t i = 0; i < sizeof dirs / sizeof *dirs && ok; ++i) {
+        snprintf(path, path_size, "%s%s", out_path, dirs[i]);
+        ok = mo_directory(path);
+    }
+    if (ok) {
+        snprintf(path, path_size, "%s%s/%s", out_path, dirs[3], base);
+        ok = mo_write(path, image, size);
+    }
+    free(path);
+    return ok;
+}
+
+/* Preserve section virtual addresses in the companion for the debugger's
+ * address translation. The executable remains the source of their bytes. */
+static void mo_dsym_mirror(uint8_t *out, const uint8_t *segment, uint32_t nsects) {
+    memcpy(out, segment, 72 + 80 * nsects);
+    mo_u64(out + 40, 0);
+    mo_u64(out + 48, 0);
+    for (uint32_t i = 0; i < nsects; ++i) mo_u32(out + 72 + 80 * i + 48, 0);
+}
+
+static bool mo_write_dsym(const char *path, const uint8_t *exe, const uint8_t *text,
+                          const uint8_t *data, uint64_t dwarf_address, uint32_t page_size,
+                          const uint8_t *uuid, const ScDwarfBuffer sections[SC_DEBUG_COUNT + 1]) {
+    static const char names[][16] = {
+        [SC_DEBUG_INFO] = "__debug_info", [SC_DEBUG_ABBREV] = "__debug_abbrev",
+        [SC_DEBUG_LINE] = "__debug_line", [SC_DEBUG_STR] = "__debug_str",
+        [SC_DEBUG_RANGES] = "__debug_ranges", [SC_DEBUG_LOC] = "__debug_loc",
+        [SC_DEBUG_COUNT] = "__debug_frame",
+    };
+    uint32_t nsects = 0;
+    size_t file_size = 0;
+    size_t offsets[SC_DEBUG_COUNT + 1];
+    for (size_t i = 0; i <= SC_DEBUG_COUNT; ++i) {
+        if (sections[i].size == 0) continue;
+        if (i == SC_DEBUG_COUNT) file_size = (file_size + 7) & ~(size_t)7;
+        offsets[i] = file_size;
+        file_size += sections[i].size;
+        ++nsects;
+    }
+    uint32_t commands = 24 + 232 + (data != nullptr ? 152 : 0) + 72 + 80 * nsects;
+    size_t file_off = (32 + commands + 7) & ~(size_t)7;
+    if (file_size > UINT32_MAX - file_off) return false;
+    uint8_t *image = calloc(1, file_off + file_size);
+    if (image == nullptr) return false;
+
+    memcpy(image, exe, 12); /* Magic and CPU identity. */
+    mo_u32(image + 12, 0xA); /* MH_DSYM */
+    mo_u32(image + 16, data != nullptr ? 4 : 3);
+    mo_u32(image + 20, commands);
+    uint8_t *lc = image + 32;
+    mo_u32(lc, 0x1B); /* LC_UUID */
+    mo_u32(lc + 4, 24);
+    memcpy(lc + 8, uuid, 16);
+    lc += 24;
+    mo_dsym_mirror(lc, text, 2);
+    lc += 232;
+    if (data != nullptr) {
+        mo_dsym_mirror(lc, data, 1);
+        lc += 152;
+    }
+
+    mo_u32(lc, 0x19); /* LC_SEGMENT_64 */
+    mo_u32(lc + 4, 72 + 80 * nsects);
+    strcpy((char *)(lc + 8), "__DWARF");
+    mo_u64(lc + 24, dwarf_address);
+    mo_u64(lc + 32, (file_size + page_size - 1) & ~(uint64_t)(page_size - 1));
+    mo_u64(lc + 40, file_off);
+    mo_u64(lc + 48, file_size);
+    mo_u32(lc + 56, 1); /* Read-only companion data. */
+    mo_u32(lc + 60, 1);
+    mo_u32(lc + 64, nsects);
+    uint8_t *sec = lc + 72;
+    for (size_t i = 0; i <= SC_DEBUG_COUNT; ++i) {
+        if (sections[i].size == 0) continue;
+        strcpy((char *)sec, names[i]);
+        strcpy((char *)(sec + 16), "__DWARF");
+        mo_u64(sec + 32, dwarf_address + offsets[i]);
+        mo_u64(sec + 40, sections[i].size);
+        mo_u32(sec + 48, (uint32_t)(file_off + offsets[i]));
+        mo_u32(sec + 52, i == SC_DEBUG_COUNT ? 3 : 0);
+        mo_u32(sec + 64, 0x02000000U); /* S_ATTR_DEBUG | S_REGULAR */
+        memcpy(image + file_off + offsets[i], sections[i].data, sections[i].size);
+        sec += 80;
+    }
+    bool ok = mo_write_dsym_file(path, image, file_off + file_size);
+    free(image);
+    return ok;
+}
+
 bool sc_link_macho64(const ScTargetInfo *target,
                      const ScCodeObj *obj,
+                     const ScDwarfInput *debug,
                      const char *out_path) {
     uint32_t page_sz = target->page_size; /* 0x4000 on arm64, 0x1000 on x86_64 */
     uint8_t page_shift = (page_sz == 16384U) ? 14 : 12;
@@ -108,8 +224,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
     mo_u32(img + 4, target->arch == SC_ARCH_AARCH64 ? 0x0100000CU : 0x01000007U); /* ARM64 / X86_64 */
     mo_u32(img + 8, target->arch == SC_ARCH_AARCH64 ? 0U : 3U); /* ALL / X86_64_ALL */
     mo_u32(img + 12, 2); /* MH_EXECUTE */
-    mo_u32(img + 16, has_data ? 11 : 10); /* ncmds */
-    /* sizeofcmds written after emitting all 10 load commands */
+    mo_u32(img + 16, 10U + has_data + (debug != nullptr)); /* ncmds */
     mo_u32(img + 24, 0x00200085U); /* MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE */
 
     uint32_t lc_pos = 32;
@@ -124,6 +239,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
         lc_pos += 72;
     }
 
+    const uint8_t *text_command = img + lc_pos;
     /* LC 2: LC_SEGMENT_64 __TEXT + 2 sections (__text, __cstring) (72 + 160 = 232 bytes) */
     {
         uint8_t *lc = img + lc_pos;
@@ -157,6 +273,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
         lc_pos += 232;
     }
 
+    const uint8_t *data_command = has_data ? img + lc_pos : nullptr;
     /* Optional LC: LC_SEGMENT_64 __DATA + __data section (72 + 80 = 152 bytes) */
     if (has_data) {
         uint8_t *lc = img + lc_pos;
@@ -260,6 +377,13 @@ bool sc_link_macho64(const ScTargetInfo *target,
         lc_pos += 16;
     }
 
+    uint8_t *uuid = nullptr;
+    if (debug != nullptr) {
+        mo_u32(img + lc_pos, 0x1B); /* LC_UUID */
+        mo_u32(img + lc_pos + 4, 24);
+        uuid = img + lc_pos + 8;
+        lc_pos += 24;
+    }
     mo_u32(img + 20, lc_pos - 32); /* sizeofcmds */
 
     /* 2. Copy machine code into __TEXT,__text and string literals into __TEXT,__cstring */
@@ -287,6 +411,38 @@ bool sc_link_macho64(const ScTargetInfo *target,
             uint32_t immlo = ((uint32_t)delta & 0x3U) << 29;
             uint32_t immhi = (((uint32_t)delta >> 2) & 0x7FFFFU) << 5;
             mo_u32(img + TEXT_CODE_OFF + obj->relocs[r].offset, 0x10000009U | immlo | immhi);
+        }
+    }
+
+    if (debug != nullptr) {
+        ScDwarfBuffer sections[SC_DEBUG_COUNT + 1] = {};
+        uint64_t text_address = PAGEZERO_SZ + TEXT_CODE_OFF;
+        sc_dwarf_build(debug, obj, target, text_address, PAGEZERO_SZ + data_seg_off, sections);
+        if (obj->eh_frame.len != 0) {
+            ScDwarfBuffer *frame = &sections[SC_DEBUG_COUNT];
+            frame->size = obj->eh_frame.len;
+            frame->data = malloc(frame->size);
+            if (frame->data == nullptr) abort();
+            sc_cfi_write_debug_frame(&obj->eh_frame, text_address, frame->data);
+        }
+
+        /* Derive a reproducible identity from the linked image and all its
+         * debug data. The UUID is in place before computing code page hashes. */
+        uint8_t hashes[SC_DEBUG_COUNT + 2][32] = {}, digest[32];
+        sc_sha256(img, sig_off, hashes[0]);
+        for (size_t i = 0; i <= SC_DEBUG_COUNT; ++i) {
+            if (sections[i].size != 0) sc_sha256(sections[i].data, sections[i].size, hashes[i + 1]);
+        }
+        sc_sha256((const uint8_t *)hashes, sizeof hashes, digest);
+        digest[6] = (digest[6] & 0x0F) | 0x80; /* Custom UUID, RFC variant. */
+        digest[8] = (digest[8] & 0x3F) | 0x80;
+        memcpy(uuid, digest, 16);
+        bool ok = mo_write_dsym(out_path, img, text_command, data_command,
+                                PAGEZERO_SZ + linkedit_off + linkedit_vm_sz, page_sz, uuid, sections);
+        for (size_t i = 0; i <= SC_DEBUG_COUNT; ++i) free(sections[i].data);
+        if (!ok) {
+            free(img);
+            return false;
         }
     }
 
@@ -341,13 +497,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
         sc_sha256(img + off, chunk, cd + hash_off_in_cd + slot * 32);
     }
 
-    FILE *fp = fopen(out_path, "wb");
-    if (fp == nullptr) {
-        free(img);
-        return false;
-    }
-    bool ok = (fwrite(img, 1, total_file_sz, fp) == total_file_sz);
-    fclose(fp);
+    bool ok = mo_write(out_path, img, total_file_sz);
     free(img);
 
     if (ok) {

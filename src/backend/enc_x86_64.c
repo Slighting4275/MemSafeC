@@ -1668,7 +1668,8 @@ bool sc_encode_x86_64(ScInterner *intern,
             sc_codeobj_emit_u8(out_obj, 0x90);
         }
         uint32_t fn_start = (uint32_t)out_obj->code_len;
-        if (target->os == SC_OS_LINUX) sc_cfi_begin(out_obj, SC_ARCH_X86_64);
+        if (target->os == SC_OS_LINUX || (target->os == SC_OS_MACOS && prog->debug_info))
+            sc_cfi_begin(out_obj, SC_ARCH_X86_64);
 
         /* Prologue: push rbp; mov rbp, rsp; sub rsp, frame_size */
         sc_codeobj_emit_u8(out_obj, 0x55);

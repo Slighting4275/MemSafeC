@@ -120,7 +120,7 @@ static void sc_print_usage(FILE *out) {
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
             "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
-            "  -g                   Build with debug info (native Linux ELF64 or C backend)\n"
+            "  -g                   Build with debug info (native Linux ELF64, macOS, or C backend)\n"
             "  --recursion-limit=N  Limit compiler nesting (1-%u, default %u)\n"
             "  --dump-layouts       Print computed struct layouts (bit offsets for bitfields)\n"
             "  --Werror             Treat warnings as errors\n"
@@ -265,8 +265,8 @@ int main(int argc, char **argv) {
     }
 
     if (debug_info && (cmd != SC_CMD_BUILD ||
-        (strcmp(backend, "native") == 0 && target.obj_fmt != SC_OBJ_ELF64))) {
-        fputs("error[SC0013]: -g requires build with the C backend or native Linux ELF64\n", stderr);
+        (strcmp(backend, "native") == 0 && target.obj_fmt == SC_OBJ_PE32PLUS))) {
+        fputs("error[SC0013]: -g requires build with the C backend or native Linux ELF64 or macOS\n", stderr);
         return 2;
     }
 
@@ -461,13 +461,19 @@ int main(int argc, char **argv) {
         }
 
         bool link_ok = false;
+        char source_root[4096];
+        const char *debug_root = nullptr;
+        if (debug_info && target.obj_fmt == SC_OBJ_MACHO64 && getcwd(source_root, sizeof source_root) != nullptr)
+            debug_root = source_root;
+        const ScDwarfInput dwarf = { .program = &lir, .intern = &intern, .sources = &srcmgr,
+                                     .source_root = debug_root };
+        const ScDwarfInput *debug = debug_info ? &dwarf : nullptr;
         if (target.obj_fmt == SC_OBJ_ELF64) {
-            ScDwarfInput debug = { .program = &lir, .intern = &intern, .sources = &srcmgr };
-            link_ok = sc_link_elf64(&target, &obj, debug_info ? &debug : nullptr, out_bin);
+            link_ok = sc_link_elf64(&target, &obj, debug, out_bin);
         } else if (target.obj_fmt == SC_OBJ_PE32PLUS) {
             link_ok = sc_link_pe32plus(&target, &obj, out_bin);
         } else if (target.obj_fmt == SC_OBJ_MACHO64) {
-            link_ok = sc_link_macho64(&target, &obj, out_bin);
+            link_ok = sc_link_macho64(&target, &obj, debug, out_bin);
         }
         if (!link_ok) {
             sc_diag_error(&diag, "SC0803", sc_span_make(SC_FILE_NONE, 0, 0),

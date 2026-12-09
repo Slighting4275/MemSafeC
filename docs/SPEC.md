@@ -727,6 +727,16 @@ Match binary32 conversion to signed `int32_t` followed by clamping to `[0,255]`.
 
 The full Fil-C-hosted test suite passed. The seed-0 mutation and corpus runs passed on three targets, and replay resolved all 321 cases with external definitions. Integer and FP benchmark sections matched v15.0.0. The release audit verified AVX2 upper-lane cleanup, ELF/Mach-O NEON loop identity, DWARF 4, and native code and unwind parity with and without `-g`. The WAV and image benchmarks used checksum-verified alternating pairs on CPU 1. Independent checkouts reproduced the canonical release archive. [Release notes and results](RELEASE-v16.0.0.md)
 
+### 4.15 M17 — Native Debug Types and Variable Locations
+
+The freeze on new `sc_*` built-ins and intrinsics continues through M17. The `v17.0.0` tag is reserved for M17d.
+
+#### M17a — DWARF 4 type graph and stack homes
+
+Native debug info uses the target's resolved types, final instruction ranges, and existing frame offsets. Each linked image has one compile unit for the merged Safe C23 program. Variables keep their source declarations and lexical scope, including across source files. Linux uses the existing `.eh_frame` rules for `DW_OP_call_frame_cfa`. macOS writes a UUID-matched dSYM with `__DWARF` sections and debugger-only frame rules. A slice is a 16-byte record with `T *ptr` at offset 0 and `size_t len` at offset 8. Stack homes use `DW_OP_fbreg`, including scalar spills where liveness establishes a valid location.
+
+M17b owns register-resident live ranges and composite locations for split slices. [M17a implementation and verification](M17a-REVIEW.md)
+
 ---
 
 ## 5. Verified Host Environment Facts

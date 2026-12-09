@@ -541,33 +541,36 @@ int main(void) {
         { "--target=x86_64-macos", 4096 },
     };
     size_t mpass = 0;
-    for (size_t t = 0; t < 2; ++t) {
-        char exe[128];
-        snprintf(exe, sizeof exe, "%s/st_macho_%zu", WORK, t);
-        const char *argv[32];
-        size_t n = 0;
-        argv[n++] = SC_BIN;
-        argv[n++] = "build";
-        argv[n++] = "--backend=native";
-        argv[n++] = MACHO[t].triple;
-        argv[n++] = "-o";
-        argv[n++] = exe;
-        argv[n++] = stub;
-        for (size_t i = 0; i < N_MOD; ++i) argv[n++] = mod_path[i];
-        argv[n] = nullptr;
-        if (!step(MACHO[t].triple, argv)) continue;
-        uint32_t pages = 0;
-        const char *err = macho_signature_error(exe, MACHO[t].page, &pages);
-        if (err != nullptr) {
-            fail("[M5d macho] %s: %s", MACHO[t].triple, err);
-        } else {
-            printf("INFO [M5d macho] %-24s LC_CODE_SIGNATURE OK, %u pages of %u bytes re-hashed\n",
-                   MACHO[t].triple + 9, pages, MACHO[t].page);
-            ++mpass;
+    for (size_t t = 0; t < sizeof MACHO / sizeof *MACHO; ++t) {
+        for (unsigned debug = 0; debug < 2; ++debug) {
+            char exe[128];
+            snprintf(exe, sizeof exe, "%s/st_macho_%zu%s", WORK, t, debug ? "-g" : "");
+            const char *argv[32];
+            size_t n = 0;
+            argv[n++] = SC_BIN;
+            argv[n++] = "build";
+            argv[n++] = "--backend=native";
+            argv[n++] = MACHO[t].triple;
+            if (debug) argv[n++] = "-g";
+            argv[n++] = "-o";
+            argv[n++] = exe;
+            argv[n++] = stub;
+            for (size_t i = 0; i < N_MOD; ++i) argv[n++] = mod_path[i];
+            argv[n] = nullptr;
+            if (!step(MACHO[t].triple, argv)) continue;
+            uint32_t pages = 0;
+            const char *err = macho_signature_error(exe, MACHO[t].page, &pages);
+            if (err != nullptr) {
+                fail("[M5d macho] %s%s: %s", MACHO[t].triple, debug ? " -g" : "", err);
+            } else {
+                printf("INFO [M5d macho] %s%s LC_CODE_SIGNATURE OK, %u pages of %u bytes re-hashed\n",
+                       MACHO[t].triple + 9, debug ? " -g" : "", pages, MACHO[t].page);
+                ++mpass;
+            }
         }
     }
-    if (mpass == 2) {
-        printf("PASS [M5d macho] aarch64-macos and x86_64-macos suite images carry valid, re-verified code signatures\n");
+    if (mpass == 4) {
+        puts("PASS [M5d macho] both macOS targets carry valid, re-verified signatures with and without -g");
     }
 
     /* ---- 3. Regression probes ---- */

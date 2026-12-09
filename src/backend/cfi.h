@@ -23,4 +23,6 @@ void sc_cfi_end(ScCodeObj *obj);
  * text-relative addresses to their final ELF virtual addresses. */
 void sc_cfi_write(const ScEhFrame *frame, uint64_t text_address, uint8_t *out);
 
+void sc_cfi_write_debug_frame(const ScEhFrame *frame, uint64_t text_address, uint8_t *out);
+
 #endif

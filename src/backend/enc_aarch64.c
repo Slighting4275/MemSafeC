@@ -572,7 +572,8 @@ bool sc_encode_aarch64(ScInterner *intern,
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         const ScLirFunc *fn = &prog->funcs[fi];
         uint32_t fn_start = (uint32_t)out_obj->code_len;
-        if (target->os == SC_OS_LINUX) sc_cfi_begin(out_obj, SC_ARCH_AARCH64);
+        if (target->os == SC_OS_LINUX || (target->os == SC_OS_MACOS && prog->debug_info))
+            sc_cfi_begin(out_obj, SC_ARCH_AARCH64);
 
         /* Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #frame */
         a64_emit(out_obj, 0xA9BF7BFDU); /* stp x29, x30, [sp, #-16]! */

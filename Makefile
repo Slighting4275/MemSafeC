@@ -305,6 +305,9 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	./$(TEST_DIR)/filcc_workflows img-metrics-audit "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows metrics-debug "./$(BIN_RELEASE)"
 
+	@echo "==> Running M17a DWARF types, stack homes, and Mach-O dSYM checks"
+	./$(TEST_DIR)/filcc_workflows m17a "./$(BIN_RELEASE)"
+
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<

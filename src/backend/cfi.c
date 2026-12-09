@@ -91,7 +91,7 @@ void sc_cfi_begin(ScCodeObj *obj, ScArch arch) {
 
 void sc_cfi_rule(ScCodeObj *obj, ScCfiRule rule, uint8_t reg, uint32_t offset) {
     ScEhFrame *frame = &obj->eh_frame;
-    if (frame->bytes == nullptr) return; /* Non-ELF target */
+    if (frame->bytes == nullptr) return; /* No unwind recording on this target. */
     frame->final_restore = rule == SC_CFI_RESTORE_STATE ? frame->len : 0;
     uint32_t pc = (uint32_t)obj->code_len;
     uint32_t delta = pc - frame->pc;
@@ -128,5 +128,27 @@ void sc_cfi_write(const ScEhFrame *frame, uint64_t text_address, uint8_t *out) {
         uint8_t *pc = out + fde + 8;
         cfi_patch(pc, text_address + cfi_read_u32(pc), 8);
         fde += 4 + cfi_read_u32(out + fde);
+    }
+}
+
+/* Reuse the machine-PC CFI and translate only the record headers. The
+ * emitted CIE uses zR/absptr and every FDE has an empty augmentation. */
+void sc_cfi_write_debug_frame(const ScEhFrame *frame, uint64_t text_address, uint8_t *out) {
+    if (frame->len == 0) return;
+    sc_cfi_write(frame, text_address, out);
+    size_t cie_size = 4 + cfi_read_u32(out);
+    cfi_patch(out + 4, UINT32_MAX, 4); /* DWARF32 .debug_frame CIE ID */
+    out[9] = 0;                       /* Empty augmentation string */
+    memmove(out + 10, out + 12, 3);    /* Alignments and return column */
+    memmove(out + 13, out + 17, cie_size - 17);
+    memset(out + cie_size - 4, 0, 4); /* Preserve record alignment with DW_CFA_nop. */
+
+    for (size_t offset = cie_size; offset < frame->len;) {
+        uint8_t *fde = out + offset;
+        size_t size = 4 + cfi_read_u32(fde);
+        cfi_patch(fde + 4, 0, 4);     /* Section-relative CIE offset. */
+        memmove(fde + 24, fde + 25, size - 25);
+        fde[size - 1] = 0;
+        offset += size;
     }
 }

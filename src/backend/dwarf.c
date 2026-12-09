@@ -2,29 +2,32 @@
 #include "common/bitset.h"
 #include "sema/layout.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* The DWARF 4 encodings used by the native ELF writer. */
+/* The DWARF 4 encodings used by the native linkers. */
 enum {
-    DW_TAG_array_type = 0x01, DW_TAG_formal_parameter = 0x05, DW_TAG_lexical_block = 0x0b,
+    DW_TAG_array_type = 0x01, DW_TAG_enumeration_type = 0x04, DW_TAG_formal_parameter = 0x05,
+    DW_TAG_lexical_block = 0x0b,
     DW_TAG_member = 0x0d, DW_TAG_pointer_type = 0x0f, DW_TAG_compile_unit = 0x11,
     DW_TAG_structure_type = 0x13, DW_TAG_union_type = 0x17, DW_TAG_inlined_subroutine = 0x1d,
     DW_TAG_subrange_type = 0x21, DW_TAG_base_type = 0x24, DW_TAG_subprogram = 0x2e,
-    DW_TAG_variable = 0x34, DW_TAG_unspecified_type = 0x3b,
+    DW_TAG_const_type = 0x26, DW_TAG_enumerator = 0x28, DW_TAG_variable = 0x34,
+    DW_TAG_volatile_type = 0x35, DW_TAG_unspecified_type = 0x3b,
     DW_AT_location = 0x02, DW_AT_name = 0x03, DW_AT_byte_size = 0x0b, DW_AT_bit_size = 0x0d,
     DW_AT_stmt_list = 0x10, DW_AT_low_pc = 0x11, DW_AT_high_pc = 0x12, DW_AT_language = 0x13,
-    DW_AT_producer = 0x25, DW_AT_inline = 0x20, DW_AT_abstract_origin = 0x31, DW_AT_count = 0x37,
+    DW_AT_const_value = 0x1c, DW_AT_inline = 0x20, DW_AT_producer = 0x25, DW_AT_upper_bound = 0x2f,
+    DW_AT_abstract_origin = 0x31, DW_AT_count = 0x37,
     DW_AT_data_member_location = 0x38, DW_AT_decl_column = 0x39, DW_AT_decl_file = 0x3a,
     DW_AT_decl_line = 0x3b, DW_AT_encoding = 0x3e, DW_AT_frame_base = 0x40, DW_AT_type = 0x49,
     DW_AT_ranges = 0x55, DW_AT_call_column = 0x57, DW_AT_call_file = 0x58, DW_AT_call_line = 0x59,
     DW_AT_data_bit_offset = 0x6b,
-    DW_FORM_addr = 0x01, DW_FORM_data4 = 0x06, DW_FORM_data1 = 0x0b, DW_FORM_strp = 0x0e,
+    DW_FORM_addr = 0x01, DW_FORM_data4 = 0x06, DW_FORM_sdata = 0x0d, DW_FORM_strp = 0x0e,
     DW_FORM_udata = 0x0f, DW_FORM_ref4 = 0x13, DW_FORM_sec_offset = 0x17, DW_FORM_exprloc = 0x18,
     DW_ATE_boolean = 0x02, DW_ATE_float = 0x04, DW_ATE_signed = 0x05, DW_ATE_signed_char = 0x06,
     DW_ATE_unsigned = 0x07, DW_ATE_unsigned_char = 0x08,
-    DW_OP_addr = 0x03, DW_OP_consts = 0x11, DW_OP_reg0 = 0x50, DW_OP_fbreg = 0x91,
-    DW_OP_piece = 0x93, DW_OP_call_frame_cfa = 0x9c, DW_OP_stack_value = 0x9f,
+    DW_OP_addr = 0x03, DW_OP_fbreg = 0x91, DW_OP_call_frame_cfa = 0x9c,
     DW_LNS_copy = 1, DW_LNS_advance_pc = 2, DW_LNS_advance_line = 3, DW_LNS_set_file = 4,
     DW_LNS_set_column = 5, DW_LNS_set_prologue_end = 10,
     DW_LNE_end_sequence = 1, DW_LNE_set_address = 2,
@@ -35,6 +38,8 @@ typedef enum ScAbbrev {
     AB_END, AB_CU, AB_EMPTY_CU, AB_BASE, AB_UNSPEC, AB_POINTER, AB_STRUCT, AB_UNION, AB_FIELD,
     AB_BIT_FIELD, AB_ARRAY, AB_SUBRANGE, AB_FUNCTION, AB_ABSTRACT, AB_LOCAL, AB_PARAM,
     AB_LOCAL_NOLOC, AB_PARAM_NOLOC, AB_LEXICAL, AB_INLINE, AB_INLINE_LEAF, AB_FUNCTION_EMPTY,
+    AB_CONST, AB_VOLATILE, AB_ENUM, AB_ENUM_SIGNED, AB_ENUM_UNSIGNED, AB_SUBRANGE_EMPTY,
+    AB_STRUCT_EMPTY, AB_UNION_EMPTY, AB_ANON_UNION, AB_ANON_FIELD, AB_ENUM_EMPTY,
 } ScAbbrev;
 
 typedef struct ScAbbrevAttribute {
@@ -65,7 +70,18 @@ static const struct {
     [AB_BIT_FIELD] = { DW_TAG_member, 0, { STRING(name), REFERENCE(type), NUMBER(bit_size),
                                           NUMBER(data_bit_offset) } },
     [AB_ARRAY] = { DW_TAG_array_type, 1, { REFERENCE(type) } },
-    [AB_SUBRANGE] = { DW_TAG_subrange_type, 0, { REFERENCE(type), NUMBER(count) } },
+    [AB_SUBRANGE] = { DW_TAG_subrange_type, 0, { REFERENCE(type), NUMBER(upper_bound) } },
+    [AB_SUBRANGE_EMPTY] = { DW_TAG_subrange_type, 0, { REFERENCE(type), NUMBER(count) } },
+    [AB_CONST] = { DW_TAG_const_type, 0, { REFERENCE(type) } },
+    [AB_VOLATILE] = { DW_TAG_volatile_type, 0, { REFERENCE(type) } },
+    [AB_ENUM] = { DW_TAG_enumeration_type, 1, { STRING(name), NUMBER(byte_size), REFERENCE(type) } },
+    [AB_ENUM_EMPTY] = { DW_TAG_enumeration_type, 0, { STRING(name), NUMBER(byte_size), REFERENCE(type) } },
+    [AB_ENUM_SIGNED] = { DW_TAG_enumerator, 0, { STRING(name), { DW_AT_const_value, DW_FORM_sdata } } },
+    [AB_ENUM_UNSIGNED] = { DW_TAG_enumerator, 0, { STRING(name), NUMBER(const_value) } },
+    [AB_ANON_UNION] = { DW_TAG_union_type, 1, { NUMBER(byte_size) } },
+    [AB_ANON_FIELD] = { DW_TAG_member, 0, { REFERENCE(type), NUMBER(data_member_location) } },
+    [AB_STRUCT_EMPTY] = { DW_TAG_structure_type, 0, { STRING(name), NUMBER(byte_size) } },
+    [AB_UNION_EMPTY] = { DW_TAG_union_type, 0, { STRING(name), NUMBER(byte_size) } },
     [AB_FUNCTION] = { DW_TAG_subprogram, 1, { STRING(name), DECL, REFERENCE(type), PC_RANGE,
                                              { DW_AT_frame_base, DW_FORM_exprloc } } },
     [AB_FUNCTION_EMPTY] = { DW_TAG_subprogram, 0, { STRING(name), DECL, REFERENCE(type), PC_RANGE,
@@ -90,7 +106,7 @@ static const struct {
 #undef PC_RANGE
 
 typedef struct ScDwarfType {
-    ScType *source;
+    ScType source;
     uint32_t offset;
     size_t inner;
 } ScDwarfType;
@@ -106,6 +122,9 @@ typedef struct ScDwarf {
     uint64_t text, data;
     ScDwarfBuffer *sections;
     ScArena arena;
+    ScInterner strings;
+    uint32_t *string_offsets;
+    size_t string_cap;
     ScDwarfType *types;
     size_t type_count, type_cap;
     ScDwarfTypeRef *refs;
@@ -174,9 +193,21 @@ static void dwarf_cstring(ScDwarfBuffer *b, const char *s) {
 }
 
 static void dwarf_string(ScDwarf *d, const char *s) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    if (*s == '\0') {
+        dwarf_uint(info, 0, 4);
+        return;
+    }
     ScDwarfBuffer *strings = &d->sections[SC_DEBUG_STR];
-    dwarf_uint(&d->sections[SC_DEBUG_INFO], strings->size, 4);
-    dwarf_cstring(strings, s);
+    uint32_t count = d->strings.count;
+    ScSymId id = sc_intern(&d->strings, s);
+    if (id > count) {
+        d->string_offsets = dwarf_grow(d->string_offsets, &d->string_cap, (size_t)id + 1,
+                                       sizeof(*d->string_offsets));
+        d->string_offsets[id] = (uint32_t)strings->size;
+        dwarf_cstring(strings, s);
+    }
+    dwarf_uint(info, d->string_offsets[id], 4);
 }
 
 static void dwarf_symbol(ScDwarf *d, ScSymId sym) {
@@ -205,34 +236,79 @@ static void dwarf_abbrevs(ScDwarfBuffer *out) {
     dwarf_byte(out, 0);
 }
 
-static ScType VOID_TYPE = { .kind = SC_TY_PRIM, .prim = SC_PRIM_VOID };
-static ScType SIZE_TYPE = { .kind = SC_TY_PRIM, .prim = SC_PRIM_USIZE };
+static const ScType VOID_TYPE = { .kind = SC_TY_PRIM, .prim = SC_PRIM_VOID };
+static const ScType SIZE_TYPE = { .kind = SC_TY_PRIM, .prim = SC_PRIM_USIZE };
 
-static size_t dwarf_type(ScDwarf *d, ScType *type) {
+static ScType dwarf_slice_element(const ScType *slice) {
+    ScType elem = *slice->slice.elem;
+    elem.is_const |= slice->slice.is_const_elem;
+    return elem;
+}
+
+/* Compare the represented C types. Ownership, lifetime and nullability
+ * annotations do not change their DWARF representation. Records and enums
+ * have nominal identity, which also terminates cycles through pointers. */
+static bool dwarf_same_type(const ScType *a, const ScType *b) {
+    if (a == b) return true;
+    if (a->kind != b->kind || a->is_const != b->is_const || a->is_volatile != b->is_volatile) return false;
+    switch (a->kind) {
+        case SC_TY_PRIM: return a->prim == b->prim;
+        case SC_TY_STRUCT: return a->record == b->record;
+        case SC_TY_ENUM: return a->enum_info == b->enum_info;
+        case SC_TY_PTR: return dwarf_same_type(a->ptr.inner, b->ptr.inner);
+        case SC_TY_ARRAY: return a->array.len == b->array.len && dwarf_same_type(a->array.elem, b->array.elem);
+        case SC_TY_SLICE: {
+            ScType left = dwarf_slice_element(a), right = dwarf_slice_element(b);
+            return dwarf_same_type(&left, &right);
+        }
+        case SC_TY_BITINT: return a->bitint.bits == b->bitint.bits && a->bitint.is_unsigned == b->bitint.is_unsigned;
+        default: return true;
+    }
+}
+
+static size_t dwarf_type(ScDwarf *d, const ScType *type) {
     if (type == nullptr) type = &VOID_TYPE;
     for (size_t i = 0; i < d->type_count; ++i) {
-        if (d->types[i].source == type) return i;
+        if (dwarf_same_type(&d->types[i].source, type)) return i;
     }
     size_t id = d->type_count++;
     d->types = dwarf_grow(d->types, &d->type_cap, d->type_count, sizeof(*d->types));
-    d->types[id] = (ScDwarfType){ .source = type };
-    if (type->kind == SC_TY_SLICE) {
-        ScType *pointer = sc_arena_alloc(&d->arena, ScType);
-        *pointer = (ScType){ .kind = SC_TY_PTR, .ptr.inner = type->slice.elem };
-        size_t inner = dwarf_type(d, pointer);
-        d->types[id].inner = inner;
-        (void)dwarf_type(d, &SIZE_TYPE);
-    } else if (type->kind == SC_TY_PTR || type->kind == SC_TY_ARRAY || type->kind == SC_TY_NULLPTR) {
-        ScType *elem = type->kind == SC_TY_ARRAY ? type->array.elem :
-                             type->kind == SC_TY_PTR ? type->ptr.inner : &VOID_TYPE;
-        size_t inner = dwarf_type(d, elem);
-        d->types[id].inner = inner;
-        if (type->kind == SC_TY_ARRAY) (void)dwarf_type(d, &SIZE_TYPE);
-    } else if (type->kind == SC_TY_STRUCT) {
-        for (size_t i = 0; i < type->record->field_count; ++i) {
-            (void)dwarf_type(d, type->record->fields[i].type);
+    d->types[id] = (ScDwarfType){ .source = *type };
+    size_t inner = 0;
+    if (type->is_const || type->is_volatile) {
+        ScType unqualified = *type;
+        if (type->is_const) unqualified.is_const = false;
+        else unqualified.is_volatile = false;
+        inner = dwarf_type(d, &unqualified);
+    } else {
+        switch (type->kind) {
+            case SC_TY_SLICE: {
+                ScType *elem = sc_arena_alloc(&d->arena, ScType);
+                *elem = dwarf_slice_element(type);
+                ScType pointer = { .kind = SC_TY_PTR, .ptr.inner = elem };
+                inner = dwarf_type(d, &pointer);
+                (void)dwarf_type(d, &SIZE_TYPE);
+                break;
+            }
+            case SC_TY_PTR: inner = dwarf_type(d, type->ptr.inner); break;
+            case SC_TY_NULLPTR: inner = dwarf_type(d, &VOID_TYPE); break;
+            case SC_TY_ARRAY:
+                inner = dwarf_type(d, type->array.elem);
+                (void)dwarf_type(d, &SIZE_TYPE);
+                break;
+            case SC_TY_STRUCT:
+                for (size_t i = 0; i < type->record->field_count; ++i)
+                    (void)dwarf_type(d, type->record->fields[i].type);
+                break;
+            case SC_TY_ENUM: {
+                ScType base = { .kind = SC_TY_PRIM, .prim = type->enum_info->underlying };
+                inner = dwarf_type(d, &base);
+                break;
+            }
+            default: break;
         }
     }
+    d->types[id].inner = inner;
     return id;
 }
 
@@ -271,40 +347,124 @@ static void dwarf_field(ScDwarf *d, const char *name, size_t type, uint64_t off)
     dwarf_uleb(info, off);
 }
 
+/* Render the element spelling for the debugger's synthetic slice record name. */
+static void dwarf_type_name(ScDwarf *d, ScDwarfBuffer *name, const ScType *type) {
+    if (type->is_const) dwarf_append(name, "const ", 6);
+    if (type->is_volatile) dwarf_append(name, "volatile ", 9);
+    const char *base = nullptr;
+    char suffix[32];
+    switch (type->kind) {
+        case SC_TY_PRIM: base = PRIMITIVES[type->prim]; break;
+        case SC_TY_STRUCT: base = sc_intern_str(d->input->intern, type->record->name); break;
+        case SC_TY_ENUM: base = sc_intern_str(d->input->intern, type->enum_info->name); break;
+        case SC_TY_PTR:
+            dwarf_type_name(d, name, type->ptr.inner);
+            base = "*";
+            break;
+        case SC_TY_ARRAY:
+            dwarf_type_name(d, name, type->array.elem);
+            snprintf(suffix, sizeof suffix, "[%llu]", (unsigned long long)type->array.len);
+            base = suffix;
+            break;
+        case SC_TY_SLICE: {
+            ScType elem = dwarf_slice_element(type);
+            dwarf_type_name(d, name, &elem);
+            base = "[]";
+            break;
+        }
+        case SC_TY_BITINT:
+            snprintf(suffix, sizeof suffix, "%s_BitInt(%u)", type->bitint.is_unsigned ? "unsigned " : "",
+                     type->bitint.bits);
+            base = suffix;
+            break;
+        default: base = "unspecified"; break;
+    }
+    dwarf_append(name, base, strlen(base));
+}
+
+static uint64_t dwarf_byte_size(const ScTargetInfo *target, ScType type) {
+    if (type.kind == SC_TY_STRUCT) return type.record->byte_size;
+    if (type.kind == SC_TY_ARRAY) return type.array.len * dwarf_byte_size(target, *type.array.elem);
+    return sc_layout_of(target, &type).size;
+}
+
+static void dwarf_variant_union(ScDwarf *d, const ScStructInfo *record, uint64_t offset) {
+    ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
+    uint64_t size = 0;
+    for (size_t i = 0; i < record->field_count; ++i) {
+        const ScStructField *field = &record->fields[i];
+        if (!field->is_union_variant) continue;
+        uint64_t width = dwarf_byte_size(d->target, *field->type);
+        if (width > size) size = width;
+    }
+
+    uint32_t type_offset = (uint32_t)info->size;
+    dwarf_uleb(info, AB_ANON_UNION);
+    dwarf_uleb(info, size);
+    for (size_t i = 0; i < record->field_count; ++i) {
+        const ScStructField *field = &record->fields[i];
+        if (field->is_union_variant)
+            dwarf_field(d, sc_intern_str(d->input->intern, field->name), dwarf_type(d, field->type), 0);
+    }
+    dwarf_uleb(info, AB_END);
+    dwarf_uleb(info, AB_ANON_FIELD);
+    dwarf_uint(info, type_offset, 4);
+    dwarf_uleb(info, offset);
+}
+
 static void dwarf_emit_type(ScDwarf *d, size_t id) {
     ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
     const ScDwarfType entry = d->types[id];
-    ScType *type = entry.source;
+    const ScType *type = &entry.source;
     d->types[id].offset = (uint32_t)info->size;
-    ScLayout layout = sc_layout_of(d->target, type);
+    if (type->is_const || type->is_volatile) {
+        dwarf_uleb(info, type->is_const ? AB_CONST : AB_VOLATILE);
+        dwarf_type_ref(d, entry.inner);
+        return;
+    }
     switch (type->kind) {
         case SC_TY_PTR: case SC_TY_NULLPTR:
             dwarf_uleb(info, AB_POINTER);
             dwarf_type_ref(d, entry.inner);
             dwarf_uleb(info, d->target->ptr_size);
             return;
-        case SC_TY_SLICE:
+        case SC_TY_SLICE: {
+            ScDwarfBuffer name = {};
+            ScType elem = dwarf_slice_element(type);
+            dwarf_append(&name, "slice<", 6);
+            dwarf_type_name(d, &name, &elem);
+            dwarf_append(&name, ">", 2);
             dwarf_uleb(info, AB_STRUCT);
-            dwarf_string(d, "slice");
-            dwarf_uleb(info, layout.size);
+            dwarf_string(d, (const char *)name.data);
+            free(name.data);
+            dwarf_uleb(info, dwarf_byte_size(d->target, *type));
             dwarf_field(d, "ptr", entry.inner, 0);
             dwarf_field(d, "len", dwarf_type(d, &SIZE_TYPE), d->target->ptr_size);
             dwarf_uleb(info, AB_END);
             return;
+        }
         case SC_TY_ARRAY:
             dwarf_uleb(info, AB_ARRAY);
             dwarf_type_ref(d, entry.inner);
-            dwarf_uleb(info, AB_SUBRANGE);
+            dwarf_uleb(info, type->array.len != 0 ? AB_SUBRANGE : AB_SUBRANGE_EMPTY);
             dwarf_type_ref(d, dwarf_type(d, &SIZE_TYPE));
-            dwarf_uleb(info, type->array.len);
+            dwarf_uleb(info, type->array.len != 0 ? type->array.len - 1 : 0);
             dwarf_uleb(info, AB_END);
             return;
-        case SC_TY_STRUCT:
+        case SC_TY_STRUCT: {
+            size_t record = info->size;
             dwarf_uleb(info, type->record->is_union ? AB_UNION : AB_STRUCT);
             dwarf_symbol(d, type->record->name);
-            dwarf_uleb(info, layout.size);
+            dwarf_uleb(info, dwarf_byte_size(d->target, *type));
+            size_t children = info->size;
+            bool emitted_union = false;
             for (size_t i = 0; i < type->record->field_count; ++i) {
                 const ScStructField *field = &type->record->fields[i];
+                if (type->record->is_tagged_union && field->is_union_variant) {
+                    if (!emitted_union) dwarf_variant_union(d, type->record, field->byte_offset);
+                    emitted_union = true;
+                    continue;
+                }
                 const char *name = sc_intern_str(d->input->intern, field->name);
                 size_t field_type = dwarf_type(d, field->type);
                 if (field->is_bitfield) {
@@ -318,25 +478,39 @@ static void dwarf_emit_type(ScDwarf *d, size_t id) {
                     dwarf_field(d, name, field_type, field->byte_offset);
                 }
             }
-            dwarf_uleb(info, AB_END);
+            if (children == info->size) info->data[record] = type->record->is_union ? AB_UNION_EMPTY : AB_STRUCT_EMPTY;
+            else dwarf_uleb(info, AB_END);
             return;
+        }
         case SC_TY_PRIM:
             if (type->prim == SC_PRIM_VOID) break;
             dwarf_uleb(info, AB_BASE);
             dwarf_string(d, PRIMITIVES[type->prim]);
-            dwarf_uleb(info, layout.size);
+            dwarf_uleb(info, dwarf_byte_size(d->target, *type));
             dwarf_uleb(info, dwarf_primitive_encoding(type->prim, d->target));
             return;
-        case SC_TY_ENUM:
-            dwarf_uleb(info, AB_BASE);
-            dwarf_symbol(d, type->enum_info->name);
-            dwarf_uleb(info, layout.size);
-            dwarf_uleb(info, dwarf_primitive_encoding(type->enum_info->underlying, d->target));
+        case SC_TY_ENUM: {
+            const ScEnumInfo *enumeration = type->enum_info;
+            uint8_t encoding = dwarf_primitive_encoding(enumeration->underlying, d->target);
+            bool is_unsigned = encoding == DW_ATE_unsigned || encoding == DW_ATE_unsigned_char;
+            dwarf_uleb(info, enumeration->variant_count != 0 ? AB_ENUM : AB_ENUM_EMPTY);
+            dwarf_symbol(d, enumeration->name);
+            dwarf_uleb(info, dwarf_byte_size(d->target, *type));
+            dwarf_type_ref(d, entry.inner);
+            for (size_t i = 0; i < enumeration->variant_count; ++i) {
+                const ScEnumVariant *variant = &enumeration->variants[i];
+                dwarf_uleb(info, is_unsigned ? AB_ENUM_UNSIGNED : AB_ENUM_SIGNED);
+                dwarf_symbol(d, variant->name);
+                if (is_unsigned) dwarf_uleb(info, (uint64_t)variant->value);
+                else dwarf_sleb(info, variant->value);
+            }
+            if (enumeration->variant_count != 0) dwarf_uleb(info, AB_END);
             return;
+        }
         case SC_TY_BITINT:
             dwarf_uleb(info, AB_BASE);
             dwarf_string(d, type->bitint.is_unsigned ? "unsigned _BitInt" : "_BitInt");
-            dwarf_uleb(info, layout.size);
+            dwarf_uleb(info, dwarf_byte_size(d->target, *type));
             dwarf_uleb(info, type->bitint.is_unsigned ? DW_ATE_unsigned : DW_ATE_signed);
             return;
         default:
@@ -344,6 +518,21 @@ static void dwarf_emit_type(ScDwarf *d, size_t id) {
     }
     dwarf_uleb(info, AB_UNSPEC);
     dwarf_string(d, type->kind == SC_TY_PRIM ? "void" : "unspecified");
+}
+
+static const char *dwarf_source_path(const ScDwarf *d, const char *path) {
+    if (d->target->obj_fmt != SC_OBJ_MACHO64) return path;
+    const char *root = d->input->source_root;
+    if (*path == '/' && root != nullptr) {
+        size_t len = strlen(root);
+        if (len > 0 && root[len - 1] == '/') --len;
+        if (strncmp(path, root, len) == 0 && path[len] == '/')
+            path += len + 1;
+    }
+    /* External sources can be found by name without embedding their host root. */
+    if (*path == '/') path = strrchr(path, '/') + 1;
+    while (path[0] == '.' && path[1] == '/') path += 2;
+    return path;
 }
 
 static void dwarf_line_header(ScDwarf *d) {
@@ -359,7 +548,7 @@ static void dwarf_line_header(ScDwarf *d) {
     dwarf_append(line, prologue, sizeof prologue);
     const ScSourceManager *sources = d->input->sources;
     for (ScFileId id = 1; id <= sources->count; ++id) {
-        dwarf_cstring(line, sc_srcmgr_get(sources, id)->path);
+        dwarf_cstring(line, dwarf_source_path(d, sc_srcmgr_get(sources, id)->path));
         dwarf_uint(line, 0, 3); /* Directory index, mtime, size. */
     }
     dwarf_byte(line, 0);
@@ -466,39 +655,9 @@ static uint32_t dwarf_ranges(ScDwarf *d, const ScDwarfFunction *fn, const ScLirD
     return offset;
 }
 
-static unsigned dwarf_alloc_register(const ScDwarf *d, int alloc) {
-    /* The x86-64 allocator order is RBX, R12–R15, then R8–R11. These
-     * registers use the same numbers in DWARF and the native encodings. */
-    static const uint8_t x86[] = { 3, 12, 13, 14, 15, 8, 9, 10, 11 };
-    if (d->target->arch == SC_ARCH_X86_64) return x86[alloc];
-    return (unsigned)(alloc < SC_A64_CALLEE_REGS ? 19 + alloc : 12 + alloc - SC_A64_CALLEE_REGS);
-}
-
 static void dwarf_fbreg(ScDwarfBuffer *expr, int32_t offset) {
     dwarf_byte(expr, DW_OP_fbreg);
-    dwarf_sleb(expr, (int64_t)offset - 16); /* Both native ABIs use CFA = FP + 16 in the body. */
-}
-
-static bool dwarf_value_expr(ScDwarf *d, const ScLirFunc *fn, ScLirDebugValue value, ScDwarfBuffer *expr,
-                             bool *needs_live) {
-    if (value.vreg == SC_VREG_NONE) return false;
-    bool remat = fn->ra.remat != nullptr && fn->ra.remat[value.vreg].active;
-    if (value.is_constant || remat) {
-        dwarf_byte(expr, DW_OP_consts);
-        dwarf_sleb(expr, value.is_constant ? value.constant : fn->ra.remat[value.vreg].value);
-        dwarf_byte(expr, DW_OP_stack_value);
-        return true;
-    }
-    int reg = fn->ra.vreg_to_reg[value.vreg];
-    if (reg >= 0) {
-        dwarf_byte(expr, (uint8_t)(DW_OP_reg0 + dwarf_alloc_register(d, reg)));
-    } else {
-        int32_t slot = fn->ra.vreg_to_slot[value.vreg];
-        if (slot == 0) return false;
-        dwarf_fbreg(expr, slot);
-    }
-    *needs_live = true;
-    return true;
+    dwarf_sleb(expr, (int64_t)offset - 16); /* CFA = FP + 16 in the function body. */
 }
 
 static void dwarf_loc_entry(ScDwarfBuffer *out, uint32_t start, uint32_t end, const ScDwarfBuffer *expr) {
@@ -516,23 +675,23 @@ static bool dwarf_var_visible(const ScLirDebugVar *var, const ScCodeLocation *lo
 
 static uint32_t dwarf_var_location(ScDwarf *d, const ScDwarfFunction *fn, const ScLirDebugVar *var) {
     ScDwarfBuffer expr = {};
-    bool needs_live[2] = {};
+    bool spilled = false;
     if (var->in_data) {
         dwarf_byte(&expr, DW_OP_addr);
         dwarf_uint(&expr, d->data + var->data_offset, 8);
     } else if (fn->lir->ra.alloca_slot[var->slot] != 0) {
         dwarf_fbreg(&expr, fn->lir->ra.alloca_slot[var->slot]);
     } else {
-        for (uint8_t i = 0; i < var->value_count; ++i) {
-            if (!dwarf_value_expr(d, fn->lir, var->values[i], &expr, &needs_live[i])) {
-                free(expr.data);
-                return UINT32_MAX;
-            }
-            if (var->value_count > 1) {
-                dwarf_byte(&expr, DW_OP_piece);
-                dwarf_uleb(&expr, 8);
-            }
-        }
+        /* Only a single, live scalar spill has a usable home here. A pair of
+         * spills is not an ABI object, even if the slots happen to abut. */
+        ScLirDebugValue value = var->values[0];
+        if (var->value_count != 1 || value.vreg == SC_VREG_NONE || value.is_constant ||
+            var->type->kind == SC_TY_STRUCT || var->type->kind == SC_TY_ARRAY ||
+            var->type->kind == SC_TY_SLICE || dwarf_byte_size(d->target, *var->type) > 8 ||
+            fn->lir->ra.vreg_to_slot[value.vreg] == 0)
+            return UINT32_MAX;
+        dwarf_fbreg(&expr, fn->lir->ra.vreg_to_slot[value.vreg]);
+        spilled = true;
     }
 
     ScDwarfBuffer *out = &d->sections[SC_DEBUG_LOC];
@@ -541,9 +700,8 @@ static uint32_t dwarf_var_location(ScDwarf *d, const ScDwarfFunction *fn, const 
     for (size_t i = 0; i < fn->location_count; ++i) {
         const ScCodeLocation *loc = &fn->locations[i];
         if (!dwarf_var_visible(var, loc)) continue;
-        const ScBitSet *live = loc->debug_live;
-        if ((needs_live[0] && (live == nullptr || !sc_bitset_test(live, var->live_index))) ||
-            (needs_live[1] && (live == nullptr || !sc_bitset_test(live, var->live_index + 1)))) continue;
+        if (spilled && (loc->debug_live == nullptr || !sc_bitset_test(loc->debug_live, var->live_index)))
+            continue;
         if (end == 0) {
             dwarf_address_pair(out, UINT64_MAX, d->text);
             start = loc->start_off;
@@ -551,9 +709,8 @@ static uint32_t dwarf_var_location(ScDwarf *d, const ScDwarfFunction *fn, const 
             dwarf_loc_entry(out, start, end, &expr);
             start = loc->start_off;
         }
-        /* An instruction expansion can reuse a register after its last use.
-         * Liveness here describes the first PC, before any such reuse. */
-        end = needs_live[0] || needs_live[1] ? loc->start_off + 1 : loc->end_off;
+        /* Spill liveness describes the first PC of an instruction expansion. */
+        end = spilled ? loc->start_off + 1 : loc->end_off;
     }
     if (end != 0) {
         dwarf_loc_entry(out, start, end, &expr);
@@ -710,6 +867,7 @@ void sc_dwarf_build(const ScDwarfInput *input, const ScCodeObj *code, const ScTa
                   .sections = sections };
     const ScLirProgram *prog = input->program;
     sc_arena_init(&d.arena, 0);
+    sc_intern_init(&d.strings, &d.arena, 64);
     d.abstracts = sc_arena_alloc_array(&d.arena, uint32_t, prog->func_count + 1);
     dwarf_abbrevs(&sections[SC_DEBUG_ABBREV]);
     dwarf_line_header(&d);
@@ -724,7 +882,7 @@ void sc_dwarf_build(const ScDwarfInput *input, const ScCodeObj *code, const ScTa
     dwarf_string(&d, "MemSafeC");
     dwarf_uleb(info, DW_LANG_C11);
     const ScSourceFile *primary = sc_srcmgr_get(input->sources, 1);
-    dwarf_string(&d, primary != nullptr ? primary->path : "<native>");
+    dwarf_string(&d, primary != nullptr ? dwarf_source_path(&d, primary->path) : "<native>");
     dwarf_uint(info, 0, 4); /* DW_AT_stmt_list. */
     if (prog->func_count != 0) {
         uint32_t start = code->funcs[0].start_off;
@@ -755,6 +913,8 @@ void sc_dwarf_build(const ScDwarfInput *input, const ScCodeObj *code, const ScTa
     }
     dwarf_patch32(info, 0, (uint32_t)info->size - 4);
     dwarf_patch32(&sections[SC_DEBUG_LINE], 0, (uint32_t)sections[SC_DEBUG_LINE].size - 4);
+    free(d.string_offsets);
+    sc_intern_destroy(&d.strings);
     free(d.refs);
     free(d.types);
     sc_arena_destroy(&d.arena);

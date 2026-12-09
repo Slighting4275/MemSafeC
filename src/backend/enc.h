@@ -140,6 +140,7 @@ struct ScDwarfInput;
 
 [[nodiscard]] bool sc_link_macho64(const ScTargetInfo *target,
                                    const ScCodeObj *obj,
+                                   const struct ScDwarfInput *debug,
                                    const char *out_path);
 
 /* M5a: foreign object input (--link-obj) and final native call resolution */

@@ -7,6 +7,7 @@ typedef struct ScDwarfInput {
     const ScLirProgram *program;
     const ScInterner *intern;
     const ScSourceManager *sources;
+    const char *source_root; /* Build directory for reproducible Mach-O paths. */
 } ScDwarfInput;
 
 typedef struct ScDwarfBuffer {
