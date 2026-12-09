@@ -80,7 +80,19 @@ int main(int argc, char **argv) {
             fprintf(stderr, "FAIL [builtins] %s appears more than once\n", b->name);
             ++failures;
         }
+        if ((size_t)b->id != i) {
+            fprintf(stderr, "FAIL [builtins] %s: id %u is not its row %zu\n", b->name, (unsigned)b->id, i);
+            ++failures;
+        }
         const ScBuiltinContract *c = &b->contract;
+        int8_t arg_refs[5] = { c->str_args[0], c->str_args[1], c->ptr_args[0], c->ptr_args[1], c->len_arg };
+        for (int k = 0; k < 5; ++k) {
+            if (arg_refs[k] >= 0 && arg_refs[k] >= b->arity) {
+                fprintf(stderr, "FAIL [builtins] %s: contract names argument %d of %u\n",
+                        b->name, arg_refs[k], (unsigned)b->arity);
+                ++failures;
+            }
+        }
         for (int k = 0; k < 2; ++k) {
             if (c->ptr_args[k] >= 0 && c->len_arg < 0) {
                 fprintf(stderr, "FAIL [builtins] %s: pointer argument without a length argument\n", b->name);

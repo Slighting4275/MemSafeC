@@ -151,6 +151,7 @@ uint32_t lir_k(ScLirLower *lc, int64_t v);
 uint32_t lir_op2(ScLirLower *lc, ScLirOp op, uint32_t a, uint32_t b);
 void lir_trap_unless(ScLirLower *lc, uint32_t ok);
 uint32_t lir_scale_index(ScLirLower *lc, uint32_t idx, uint64_t elem_sz);
+uint32_t lir_addr_off(ScLirLower *lc, uint32_t base, uint64_t off);
 uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e);
 ScLirOp lir_f32_binary_op(ScLirLower *lc, const ScExpr *e);
 uint32_t lir_lower_f32_operand(ScLirLower *lc, const ScExpr *e);
@@ -158,6 +159,10 @@ uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e);
 bool lir_f32_select_literal(const ScExpr *e, int32_t *value);
 bool lir_same_select_operand(const ScExpr *a, const ScExpr *b);
 void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *ae, uint32_t *out_ptr, uint32_t *out_len);
+/* lir_builtins.c: an inline strlen loop, and the lowering of one built-in call
+ * whose row and arity match; `args` are the lowered arguments, `r` the result. */
+uint32_t lir_emit_strlen(ScLirLower *lc, uint32_t s_ptr);
+uint32_t lir_lower_builtin(ScLirLower *lc, const ScBuiltin *bi, const ScExpr *e, const uint32_t *args, uint32_t r);
 void lir_debug_after_declaration(ScLirLower *lc, const ScStmt *stmt);
 void lir_lower_stmt(ScLirLower *lc, const ScStmt *s);
 void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s);

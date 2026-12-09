@@ -24,8 +24,58 @@ typedef struct ScBuiltinContract {
     bool gated;         /* always requires __unsafe */
 } ScBuiltinContract;
 
+/* One id per row of SC_BUILTINS, in table order (builtins_test checks it). */
+typedef enum ScBuiltinId : uint8_t {
+    SC_BI_CKD_ADD,
+    SC_BI_CKD_MUL,
+    SC_BI_CKD_SUB,
+    SC_BI_ABS_I64,
+    SC_BI_ALLOC_PAGES,
+    SC_BI_BSWAP64,
+    SC_BI_CLAMP_I64,
+    SC_BI_CLOCK_NS,
+    SC_BI_CLOSE_FD,
+    SC_BI_CLZ64,
+    SC_BI_CTZ64,
+    SC_BI_EXIT,
+    SC_BI_FABS,
+    SC_BI_FNV1A64,
+    SC_BI_FREE_PAGES,
+    SC_BI_GETPID,
+    SC_BI_GETRANDOM,
+    SC_BI_MAX_I64,
+    SC_BI_MEMCMP,
+    SC_BI_MEMCPY,
+    SC_BI_MEMSET,
+    SC_BI_MIN_I64,
+    SC_BI_OPEN_READ,
+    SC_BI_OPEN_WRITE,
+    SC_BI_PARSE_I64,
+    SC_BI_POPCOUNT64,
+    SC_BI_PRINT,
+    SC_BI_PRINT_F64,
+    SC_BI_PRINT_HEX64,
+    SC_BI_PRINT_I64,
+    SC_BI_PRINT_U64,
+    SC_BI_READ_FD,
+    SC_BI_READ_STDIN,
+    SC_BI_RENAME,
+    SC_BI_ROTL64,
+    SC_BI_ROTR64,
+    SC_BI_SLEEP_MS,
+    SC_BI_SQRT,
+    SC_BI_STR_EQ,
+    SC_BI_STRLEN,
+    SC_BI_UNLINK,
+    SC_BI_WRITE_FD,
+    SC_BI_WRITE_STDERR,
+    SC_BI_WRITE_STDOUT,
+} ScBuiltinId;
+
 typedef struct ScBuiltin {
     const char *name;
+    ScBuiltinId id;
+    uint8_t arity;                /* argument count the type checker accepts */
     bool from_stdckdint;          /* ckd_*: declared by <stdckdint.h>, not include/safec23.h. */
     ScBuiltinContract contract;   /* All -1 and not gated: no contract. */
 } ScBuiltin;
