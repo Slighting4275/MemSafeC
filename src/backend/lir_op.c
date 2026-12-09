@@ -133,14 +133,14 @@ const char *sc_lir_op_name(ScLirOp op) {
 }
 
 size_t sc_lir_use_count(const ScLirInst *ins) {
-    return 2 + (ins->a64_form == SC_A64_INDEXED) + ins->arg_count;
+    return 2 + (ins->a64.form == SC_A64_INDEXED) + ins->arg_count;
 }
 
 uint32_t sc_lir_use(const ScLirInst *ins, size_t k) {
     if (k == 0) return ins->a;
     if (k == 1) return ins->b;
-    size_t indexed = ins->a64_form == SC_A64_INDEXED;
-    if (indexed && k == 2) return ins->a64_index;
+    size_t indexed = ins->a64.form == SC_A64_INDEXED;
+    if (indexed && k == 2) return ins->a64.index;
     return ins->args[k - 2 - indexed];
 }
 

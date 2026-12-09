@@ -21,7 +21,5 @@ void sc_lir_disable_vectors(ScArena *arena, ScLirFunc *fn) {
         for (size_t i = 0; i < block->inst_count; ++i) block->insts[i].is_dead = true;
         block->term.kind = LIR_TERM_NONE;
     }
-    fn->has_vectors = false;
-    fn->has_planar_vectors = false;
-    fn->has_byte_metrics = false;
+    fn->contents &= (uint8_t)~SC_LIR_VECTOR_PATTERNS;
 }

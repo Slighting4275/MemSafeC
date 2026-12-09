@@ -54,7 +54,7 @@ static void inline_count_calls(ScInlineTarget *target) {
 
 static void inline_prepare(ScArena *scratch, ScInlineTarget *entry, const ScInlineTarget *targets, size_t count) {
     const ScLirFunc *fn = entry->fn;
-    if (entry->duplicate || !fn->inline_scalar_return || fn->has_vectors || fn->has_volatile_access || fn->block_count == 0 ||
+    if (entry->duplicate || !fn->inline_scalar_return || sc_lir_has(fn, SC_LIR_VECTORS) || sc_lir_has(fn, SC_LIR_VOLATILE_ACCESS) || fn->block_count == 0 ||
         fn->block_count > INLINE_MAX_BLOCKS || fn->vreg_count > INLINE_MAX_VREGS || entry->calls > 1) return;
     if (entry->child != nullptr) {
         const ScLirInst *call = entry->child;
@@ -249,7 +249,7 @@ static void inline_site(ScArena *arena, ScLirFunc *fn, uint32_t b, size_t at,
     const ScLirInst *call = &original.insts[at];
     const ScLirFunc *body = &entry->template;
     ScInlineSite *site = sc_arena_alloc(arena, ScInlineSite);
-    fn->has_byte_windows |= body->has_byte_windows;
+    fn->contents |= body->contents & SC_LIR_BYTE_WINDOWS;
     *site = (ScInlineSite){ .call_site = call->location.span, .callee = call->callee,
                             .parent = call->location.inline_site };
     uint32_t base = fn->vreg_count;
@@ -338,7 +338,7 @@ static void inline_apply_layout(ScLirFunc *fn, const uint32_t *next) {
 static bool inline_calls(ScArena *arena, ScLirFunc *fn, const ScInlineTarget *targets, size_t count,
                          const ScTargetInfo *target) {
     /* Stack promotion after inlining can expose originally escaped memory. */
-    if (fn->has_volatile_access) return false;
+    if (sc_lir_has(fn, SC_LIR_VOLATILE_ACCESS)) return false;
     unsigned budget = INLINE_CALLER_COST, stack = INLINE_CALLER_STACK;
     uint32_t originals = fn->block_count;
     uint32_t *next = nullptr;

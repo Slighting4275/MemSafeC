@@ -469,7 +469,7 @@ static const ScLirInst *a64_shift_def(const ScA64Value *values, const ScLirBlock
         values[v].defs == 1 && values[v].block == pred) {
         size_t at = values[v].index;
         def = &pred->insts[at];
-        if (def->op != LIR_SHL || def->dst != v || def->a64_form != SC_A64_IMMEDIATE ||
+        if (def->op != LIR_SHL || def->dst != v || def->a64.form != SC_A64_IMMEDIATE ||
             def->trap_ovf || values[def->a].block == block) return nullptr;
         /* A bounds-check edge can separate a pure shift from the byte load
          * and its consumer. Keep the check and load in their original order. */
@@ -478,7 +478,7 @@ static const ScLirInst *a64_shift_def(const ScA64Value *values, const ScLirBlock
             if (!next->is_dead && (next->dst == def->a || next->dst2 == def->a)) return nullptr;
         }
     }
-    return def != nullptr && def->op == LIR_SHL && def->a64_form == SC_A64_IMMEDIATE ? def : nullptr;
+    return def != nullptr && def->op == LIR_SHL && def->a64.form == SC_A64_IMMEDIATE ? def : nullptr;
 }
 
 static bool a64_trap_only(const ScLirBlock *block) {
@@ -517,18 +517,18 @@ static void a64_select_memory(ScLirInst *ins, const ScLirInst *address) {
     if (address == nullptr || (address->op != LIR_ADD && address->op != LIR_SUB)) return;
     unsigned width = ins->size_bytes == 0 ? 8 : ins->size_bytes;
     if (ins->vector_lanes != 0) width *= ins->vector_lanes;
-    if (address->a64_form == SC_A64_IMMEDIATE) {
+    if (address->a64.form == SC_A64_IMMEDIATE) {
         int64_t offset = address->op == LIR_ADD ? address->imm : -address->imm;
         if (!((offset >= -256 && offset <= 255) ||
               (offset >= 0 && offset % width == 0 && offset / width <= 4095))) return;
-        ins->a64_form = SC_A64_IMMEDIATE;
+        ins->a64.form = SC_A64_IMMEDIATE;
         ins->imm = offset;
     } else if (address->op == LIR_ADD &&
-               (address->a64_form == SC_A64_DEFAULT ||
-                (address->a64_form == SC_A64_LSL && (UINT64_C(1) << address->imm) == width))) {
-        ins->a64_form = SC_A64_INDEXED;
-        ins->a64_index = address->b;
-        ins->imm = address->a64_form == SC_A64_LSL ? address->imm : 0;
+               (address->a64.form == SC_A64_DEFAULT ||
+                (address->a64.form == SC_A64_LSL && (UINT64_C(1) << address->imm) == width))) {
+        ins->a64.form = SC_A64_INDEXED;
+        ins->a64.index = address->b;
+        ins->imm = address->a64.form == SC_A64_LSL ? address->imm : 0;
     } else {
         return;
     }
@@ -574,7 +574,7 @@ static void a64_select_inst(ScLirInst *ins, const ScLirBlock *block, const ScLir
                 if (!ins->trap_ovf && imm > 2 && ((imm - 1) & (imm - 2)) == 0) {
                     ins->op = LIR_ADD;
                     ins->b = ins->a;
-                    ins->a64_form = SC_A64_LSL;
+                    ins->a64.form = SC_A64_LSL;
                     ins->imm = __builtin_ctzll((uint64_t)(imm - 1));
                 }
                 return;
@@ -582,7 +582,7 @@ static void a64_select_inst(ScLirInst *ins, const ScLirBlock *block, const ScLir
                 break;
         }
         if (immediate) {
-            ins->a64_form = SC_A64_IMMEDIATE;
+            ins->a64.form = SC_A64_IMMEDIATE;
             ins->imm = imm;
             ins->b = SC_VREG_NONE;
             return;
@@ -599,7 +599,7 @@ static void a64_select_inst(ScLirInst *ins, const ScLirBlock *block, const ScLir
     }
     ins->a = plain;
     ins->b = shift->a;
-    ins->a64_form = SC_A64_LSL;
+    ins->a64.form = SC_A64_LSL;
     ins->imm = shift->imm;
 }
 
@@ -610,7 +610,7 @@ static void sc_select_aarch64(ScLirFunc *fn) {
     ScLirCfg cfg = sc_lir_build_cfg(&arena, fn);
     ScA64Value *values = sc_arena_alloc_array(&arena, ScA64Value, fn->vreg_count);
     uint32_t *uses = sc_arena_alloc_array(&arena, uint32_t, fn->vreg_count);
-    bool *pairwise = fn->has_vectors ? sc_arena_alloc_array(&arena, bool, fn->vreg_count) : nullptr;
+    bool *pairwise = sc_lir_has(fn, SC_LIR_VECTORS) ? sc_arena_alloc_array(&arena, bool, fn->vreg_count) : nullptr;
     if (pairwise != nullptr) sc_count_uses(fn, uses);
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         const ScLirBlock *block = &fn->blocks[b];
@@ -679,7 +679,7 @@ static void sc_select_aarch64(ScLirFunc *fn) {
         for (size_t i = block->inst_count; i > 0; --i) {
             ScLirInst *last = &block->insts[i - 1];
             if (last->is_dead) continue;
-            last->a64_flags_only = last->dst == cond && last->op >= LIR_CMP_EQ && last->op <= LIR_UCMP_GE;
+            last->a64.flags_only = last->dst == cond && last->op >= LIR_CMP_EQ && last->op <= LIR_UCMP_GE;
             break;
         }
     }

@@ -613,7 +613,7 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     uint32_t limit = lir_op2(lc, LIR_AND, count, lir_k(lc, -(int64_t)lanes));
     uint32_t guard = lir_add_bb(lc->fn), setup = lir_add_bb(lc->fn);
     uint32_t body = lir_add_bb(lc->fn), exit = lir_add_bb(lc->fn);
-    lc->fn->has_vectors = true;
+    sc_lir_mark(lc->fn, SC_LIR_VECTORS);
     lc->fn->blocks[lc->cur_bb].simd_tail_plus_one = tail + 1;
     lc->fn->blocks[body].simd_body = true;
     lir_jnz(lc, limit, guard, tail);
@@ -785,8 +785,8 @@ static void lir_planar_guard(ScLirLower *lc, ScPlanarSlice *slices, size_t n, co
 static uint32_t lir_planar_entry(ScLirLower *lc, uint32_t count, uint8_t lanes, uint32_t tail) {
     uint32_t limit = lir_op2(lc, LIR_AND, count, lir_k(lc, -(int64_t)lanes));
     uint32_t guard = lir_add_bb(lc->fn);
-    lc->fn->has_vectors = true;
-    lc->fn->has_planar_vectors = true;
+    sc_lir_mark(lc->fn, SC_LIR_VECTORS);
+    sc_lir_mark(lc->fn, SC_LIR_PLANAR_VECTORS);
     lc->fn->blocks[lc->cur_bb].simd_tail_plus_one = tail + 1;
     lir_jnz(lc, limit, guard, tail);
     lc->cur_bb = guard;
@@ -1898,7 +1898,7 @@ static void lir_trunc_version(ScLirLower *lc, const ScTruncLoop *plan, const ScE
 }
 
 static void lir_lower_trunc_loop(ScLirLower *lc, const ScTruncLoop *plan, const ScStmt *stmt, uint32_t tail) {
-    lc->fn->has_byte_metrics = true;
+    sc_lir_mark(lc->fn, SC_LIR_BYTE_METRICS);
     const ScExpr *cond = stmt->for_s.cond;
     uint8_t lanes = sc_lir_vector_bytes(lc->target) / 4;
     uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
@@ -1947,7 +1947,7 @@ static bool lir_lower_byte_metrics(ScLirLower *lc, const ScStmt *stmt, uint32_t 
     }
 
     uint8_t lanes = sc_lir_vector_bytes(lc->target);
-    lc->fn->has_byte_metrics = true;
+    sc_lir_mark(lc->fn, SC_LIR_BYTE_METRICS);
     const ScExpr *cond = stmt->for_s.cond;
     uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
     uint32_t limit = lir_planar_entry(lc, count, lanes, tail);
@@ -1988,7 +1988,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     ScVectorLoop loop = {};
     const ScVectorExpr *plan = lir_analyze_vector_loop(lc, stmt, &loop);
     if (plan == nullptr) return;
-    lc->fn->has_vectors = true;
+    sc_lir_mark(lc->fn, SC_LIR_VECTORS);
     uint8_t vector_bytes = sc_lir_vector_bytes(lc->target);
     uint8_t lanes = vector_bytes / loop.element_bytes;
     ScLirInst shape = { .vector_lanes = lanes, .lane_bytes = loop.lane_bytes, .vector_float = loop.floating };
@@ -2241,7 +2241,7 @@ static uint32_t lir_window_load(ScLirLower *lc, uint32_t addr, ScSpan span) {
 static bool lir_lower_byte_window(ScLirLower *lc, const ScStmt *loop) {
     ScByteWindow plan = lir_find_byte_window(lc, loop);
     if (plan.count == nullptr) return false;
-    lc->fn->has_byte_windows = true;
+    sc_lir_mark(lc->fn, SC_LIR_BYTE_WINDOWS);
     if (plan.copy != nullptr) {
         ++lc->scope_depth;
         lir_lower_stmt(lc, loop->for_s.init);

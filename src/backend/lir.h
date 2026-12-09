@@ -224,9 +224,14 @@ typedef struct ScLirInst {
     bool slice_descriptor; /* A local slice slot, or a promoted store to one of its words. */
     bool narrow_slot; /* Nonvolatile integer allocation with a 1-, 2-, or 4-byte value. */
     bool is_f32;        /* Widen a float LOAD to double or narrow a double for a float STORE. */
-    enum : uint8_t { SC_A64_DEFAULT, SC_A64_IMMEDIATE, SC_A64_LSL, SC_A64_INDEXED } a64_form;
-    uint32_t a64_index;  /* Only SC_A64_INDEXED. The scale is in imm. */
-    bool a64_flags_only; /* A comparison used only by the immediately following branch. */
+    /* AArch64 operand forms. Only the AArch64 fusion pass in opt.c sets these;
+     * on other targets they stay zero. The operand iterator reports index as a
+     * use, so register allocation sees it on every target. */
+    struct {
+        enum : uint8_t { SC_A64_DEFAULT, SC_A64_IMMEDIATE, SC_A64_LSL, SC_A64_INDEXED } form;
+        bool flags_only; /* A comparison used only by the immediately following branch. */
+        uint32_t index;  /* Only SC_A64_INDEXED. The scale is in imm. */
+    } a64;
     ScSymId callee;
     uint32_t *args;
     size_t arg_count;
@@ -318,6 +323,34 @@ typedef struct ScRematConstant {
     bool active;
 } ScRematConstant;
 
+/*
+ * What lowering put in a function's body, beyond what its instructions say.
+ * Each bit is set where the code is emitted and is read by later passes that
+ * tune for it:
+ *   VECTORS          a SIMD loop: register allocation sizes SIMD values,
+ *                    optimize pairs them, inlining and slot narrowing skip it.
+ *   PLANAR_VECTORS   a planar SIMD transform: the x86-64 encoder keeps r8-r11
+ *                    live across its address loads.
+ *   BYTE_METRICS     a byte-metrics or truncation loop: weights its SIMD body
+ *                    in allocation and changes x86-64 call setup.
+ *   BYTE_WINDOWS     a byte-window loop: x86-64 min/max and traps keep r8-r11.
+ *   VOLATILE_ACCESS  a volatile load or store: the function is never inlined.
+ * These are facts about how a pattern was lowered, not instruction
+ * properties: deriving them from the instructions marks different functions
+ * and so changes register allocation and the generated code.
+ */
+enum ScLirContent : uint8_t {
+    SC_LIR_VECTORS = 1u << 0,
+    SC_LIR_PLANAR_VECTORS = 1u << 1,
+    SC_LIR_BYTE_METRICS = 1u << 2,
+    SC_LIR_BYTE_WINDOWS = 1u << 3,
+    SC_LIR_VOLATILE_ACCESS = 1u << 4,
+};
+
+/* The bits the SIMD loop patterns set; cleared together when the vector
+ * pass drops a function's vector code. */
+static constexpr uint8_t SC_LIR_VECTOR_PATTERNS = SC_LIR_VECTORS | SC_LIR_PLANAR_VECTORS | SC_LIR_BYTE_METRICS;
+
 typedef struct ScLirFunc {
     ScSymId name;
     ScSpan span;
@@ -327,12 +360,8 @@ typedef struct ScLirFunc {
     ScLirBlock *blocks;
     uint32_t block_count;
     uint32_t block_cap;
-    bool has_vectors;
-    bool has_planar_vectors;
-    bool has_byte_metrics;
-    bool has_byte_windows;
+    uint8_t contents; /* ScLirContent bits: what lowering put in the body. */
     bool inline_scalar_return; /* Fixed signature returning a scalar or void. */
-    bool has_volatile_access;
 
     ScLirDebugScope *debug_scope;
     ScLirDebugVar *debug_vars;
@@ -341,6 +370,14 @@ typedef struct ScLirFunc {
 
     ScRegAllocResult ra;
 } ScLirFunc;
+
+static inline bool sc_lir_has(const ScLirFunc *fn, enum ScLirContent content) {
+    return (fn->contents & content) != 0;
+}
+
+static inline void sc_lir_mark(ScLirFunc *fn, enum ScLirContent content) {
+    fn->contents |= content;
+}
 
 typedef struct ScLirProgram {
     ScLirFunc *funcs;

@@ -184,7 +184,7 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
         /* SPEC-LIMIT-M18B-SIMD-NARROW: the vector path and its scalar
          * continuation share one allocation. Leave their established
          * interference graph intact. */
-        if (ins != nullptr && ins->op == LIR_ALLOCA && ins->narrow_slot && !fn->has_vectors) {
+        if (ins != nullptr && ins->op == LIR_ALLOCA && ins->narrow_slot && !sc_lir_has(fn, SC_LIR_VECTORS)) {
             addr[v].root = v + 1;
             slots[v].words = 1;
             slots[v].width = ins->size_bytes;
@@ -283,7 +283,7 @@ static uint32_t sc_loop_preheader(ScLirFunc *fn, const ScLirCfg *cfg, const ScBi
         if (!sc_bitset_test(loop, p)) { single = p; ++count; }
     }
     bool simd_tail = false;
-    for (uint32_t b = 0; fn->has_vectors && b < fn->block_count; ++b) {
+    for (uint32_t b = 0; sc_lir_has(fn, SC_LIR_VECTORS) && b < fn->block_count; ++b) {
         simd_tail |= fn->blocks[b].simd_tail_plus_one == header + 1;
     }
     if (!simd_tail && count == 1 && fn->blocks[single].term.kind == LIR_TERM_JMP) return single;

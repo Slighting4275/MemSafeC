@@ -28,7 +28,8 @@ These changes do not change generated code. `make codegen-identity` compiled eve
 - `sc_native_compile` in `src/backend/native.c` runs lowering through call resolution, and `sc_native_write_executable` selects the linker. The driver, the fuzzer, and the M11a location runner share it.
 - `src/backend/enc_driver.c` walks functions, blocks, and source locations for both encoders. Each encoder supplies its prologue, instruction encoding, terminators, and branch patching. The code object moved to `src/backend/codeobj.c`.
 - `tests/test_plan.c` lists every `filcc_workflows` mode and every step of `make test`, `make pre-tag`, and `make fuzz`. A suite does not start if a mode is in no suite and is not a manual benchmark.
-- `run_m1`, `run_m4`, and `run_m5a` to `run_m5d` use the shared process runner in `tests/test_process.c`. Their pipe-based copies read all of stdout before stderr and could hang if a child filled the stderr pipe first.
+- `run_m1`, `run_m4`, and `run_m5a` to `run_m5d` use the shared process runner in `tests/test_process.c`. Their pipe-based copies read all of stdout before stderr and could hang if a child filled the stderr pipe first. `test_process_test` writes 65,537 bytes and 1 MiB to a child's stderr and fails if the runner hangs; the old logic hangs at 65,537 bytes.
+- The five flags on `ScLirFunc` that record what lowering put in a body (SIMD patterns and volatile access) are one `contents` bit set, queried with `sc_lir_has`. The AArch64 address and flag fields on `ScLirInst` sit in one `a64` member.
 
 ## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
 

@@ -224,7 +224,7 @@ static bool inspect_cfg(const ScLirFunc *fn, const ScLirBlock *body, const Expec
 static bool inspect_case(const ScLirFunc *fn, const Expected *expected, bool trap_overflow,
                          const ScTargetInfo *target) {
     bool should_vectorize = expects_vectors(expected, trap_overflow);
-    if (fn->has_vectors != should_vectorize) return false;
+    if (sc_lir_has(fn, SC_LIR_VECTORS) != should_vectorize) return false;
 
     size_t loads = 0, narrow_loads = 0, stores = 0, traps = 0, overflow = 0, dots = 0, cleanups = 0;
     uint8_t vector_bytes = sc_lir_vector_bytes(target);

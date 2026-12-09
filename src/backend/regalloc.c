@@ -351,7 +351,7 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, const ScLirRegConventi
     uint64_t *weights = ra_loop_weights(&scratch, &cfg);
     ScRegNode *nodes = sc_arena_alloc_array(&scratch, ScRegNode, n);
     for (uint32_t v = 0; v < n; ++v) nodes[v].prefer = SC_VREG_NONE;
-    if (fn->has_vectors) {
+    if (sc_lir_has(fn, SC_LIR_VECTORS)) {
         fn->ra.vreg_to_simd = sc_arena_alloc_array(arena, int8_t, n);
         fn->ra.simd_width = sc_arena_alloc_array(arena, uint8_t, n);
         for (uint32_t v = 0; v < n; ++v) fn->ra.vreg_to_simd[v] = -1;
@@ -379,7 +379,7 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, const ScLirRegConventi
         uint16_t pending_args = 0;
         /* Keeping a loop's operands in registers takes precedence over
          * values only needed in its checked scalar continuation. */
-        if (fn->has_byte_metrics && block->simd_body) weight *= 32;
+        if (sc_lir_has(fn, SC_LIR_BYTE_METRICS) && block->simd_body) weight *= 32;
         sc_bitset_clear_all(&live);
         (void)sc_bitset_union_with(&live, &blocks[b].out);
         if (block->term.kind == LIR_TERM_JNZ) ra_use(nodes, &live, block->term.cond, weight);
@@ -436,7 +436,7 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, const ScLirRegConventi
             }
             ra_def(nodes, &live, ins->dst, copy, weight);
             ra_def(nodes, &live, ins->dst2, SC_VREG_NONE, weight);
-            if ((conv->calls_clobber_caller_regs || fn->has_vectors) &&
+            if ((conv->calls_clobber_caller_regs || sc_lir_has(fn, SC_LIR_VECTORS)) &&
                 (call || sc_lir_op_is(ins->op, SC_OP_SYSCALL))) {
                 ra_across_call(nodes, &live);
             }
@@ -498,7 +498,7 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, const ScLirRegConventi
 
     for (uint32_t v = 0; v < n; ++v) free(nodes[v].neighbors);
     sc_arena_destroy(&scratch);
-    return vectors_fit && (!fn->has_vectors || ra_simd_body_fits(fn));
+    return vectors_fit && (!sc_lir_has(fn, SC_LIR_VECTORS) || ra_simd_body_fits(fn));
 }
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog) {
     for (size_t fi = 0; fi < prog->func_count; ++fi) {

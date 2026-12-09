@@ -921,11 +921,11 @@ static void lir_emit_index_check(ScLirLower *lc, uint32_t idx, uint32_t len) {
 static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e);
 
 static void lir_note_volatile(ScLirFunc *fn, const ScExpr *e) {
-    if (e->ty != nullptr && e->ty->is_volatile) fn->has_volatile_access = true;
+    if (e->ty != nullptr && e->ty->is_volatile) sc_lir_mark(fn, SC_LIR_VOLATILE_ACCESS);
     if (e->kind == SC_EXPR_MEMBER) {
         const ScType *base = e->member.base->ty;
         if (e->member.is_arrow && base != nullptr && base->kind == SC_TY_PTR) base = base->ptr.inner;
-        if (base != nullptr && base->is_volatile) fn->has_volatile_access = true;
+        if (base != nullptr && base->is_volatile) sc_lir_mark(fn, SC_LIR_VOLATILE_ACCESS);
     }
 }
 
@@ -3149,7 +3149,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             break;
         }
         case SC_STMT_VAR: {
-            if (s->var.resolved_type->is_volatile) lc->fn->has_volatile_access = true;
+            if (s->var.resolved_type->is_volatile) sc_lir_mark(lc->fn, SC_LIR_VOLATILE_ACCESS);
             ScLayout lay = sc_layout_of(lc->target, s->var.resolved_type);
             uint64_t sz = lay.size > 0 ? lay.size : 8;
             uint8_t scalar_sz = lir_scalar_size(lc->target, s->var.resolved_type);

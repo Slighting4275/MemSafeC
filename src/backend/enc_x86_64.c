@@ -1531,7 +1531,7 @@ static void x64_prologue(const ScEncFunction *f) {
 
 static void x64_begin_body(const ScEncFunction *f) {
     X64Encoder *e = f->state;
-    e->uses_ymm = f->target->x86_avx2 && f->fn->has_vectors;
+    e->uses_ymm = f->target->x86_avx2 && sc_lir_has(f->fn, SC_LIR_VECTORS);
     e->values = x64_select_values(f->fn);
     e->fixups = nullptr;
     e->fix_count = e->fix_cap = 0;
@@ -2410,18 +2410,18 @@ static bool x64_uses_scratch_gprs(ScLirOp op) {
 /* r8-r11 may hold values across an op only if its expansion leaves them intact.
  * The pattern functions use expansions that were audited to preserve them. */
 static bool x64_leaf_safe(const ScLirFunc *fn, const ScLirInst *ins) {
-    bool address = fn->has_planar_vectors &&
+    bool address = sc_lir_has(fn, SC_LIR_PLANAR_VECTORS) &&
         (ins->op == LIR_STR_ADDR || ins->op == LIR_DATA_ADDR || ins->op == LIR_FUNC_ADDR);
-    bool planar_call = sc_lir_op_is(ins->op, SC_OP_CALL) && fn->has_byte_metrics;
-    bool select = (fn->has_byte_metrics || fn->has_byte_windows) &&
+    bool planar_call = sc_lir_op_is(ins->op, SC_OP_CALL) && sc_lir_has(fn, SC_LIR_BYTE_METRICS);
+    bool select = (sc_lir_has(fn, SC_LIR_BYTE_METRICS) || sc_lir_has(fn, SC_LIR_BYTE_WINDOWS)) &&
                   (ins->op == LIR_MIN_I64 || ins->op == LIR_MAX_I64);
-    bool trap = fn->has_byte_windows && ins->op == LIR_TRAP;
+    bool trap = sc_lir_has(fn, SC_LIR_BYTE_WINDOWS) && ins->op == LIR_TRAP;
     return address || planar_call || select || trap || !x64_uses_scratch_gprs(ins->op);
 }
 
 /* Call setup itself overwrites r8-r11 before all operands have been consumed. */
 static bool x64_call_setup_clobbers_inputs(const ScLirFunc *fn) {
-    return fn->has_byte_metrics;
+    return sc_lir_has(fn, SC_LIR_BYTE_METRICS);
 }
 
 /* Incoming r8/r9 may still be needed by later captures. r8-r11 sit at
