@@ -1,4 +1,5 @@
 #include "backend/cfi.h"
+#include "backend/enc_driver.h"
 #include "common/bitset.h"
 
 #include <stdlib.h>
@@ -550,6 +551,674 @@ typedef struct A64Fixup {
     uint32_t opcode;
 } A64Fixup;
 
+/* ---------------------------------------------------------------------------
+ * AArch64 adapter for the shared encoder walk (enc_driver.c).
+ * ------------------------------------------------------------------------- */
+
+typedef struct A64Encoder {
+    A64Fixup *fixups;
+    size_t fix_count, fix_cap;
+    uint32_t branch_condition; /* left by a fused compare; 16 when none (a condition is in 0..15) */
+} A64Encoder;
+
+static void a64_prologue(const ScEncFunction *f) {
+    ScCodeObj *out_obj = f->obj;
+    const ScLirFunc *fn = f->fn;
+    /* Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #frame */
+    a64_emit(out_obj, 0xA9BF7BFDU); /* stp x29, x30, [sp, #-16]! */
+    sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 16);
+    sc_cfi_rule(out_obj, SC_CFI_SAVE, 29, 16);
+    sc_cfi_rule(out_obj, SC_CFI_SAVE, 30, 8);
+    a64_emit(out_obj, 0x910003FDU); /* mov x29, sp */
+    sc_cfi_rule(out_obj, SC_CFI_CFA, 29, 16);
+    if (fn->ra.frame_size > 0) {
+        if (fn->ra.frame_size < 4096) {
+            a64_emit(out_obj, 0xD10003FFU | (fn->ra.frame_size << 10)); /* sub sp, sp, #frame */
+        } else {
+            a64_mov_imm64(out_obj, 16, fn->ra.frame_size);
+            a64_emit(out_obj, 0xCB3063FFU); /* sub sp, sp, x16 */
+        }
+    }
+    /* Save used callee-saved registers x19..x28 at [x29 - 8, -16, ...] */
+    int32_t save_off = -8;
+    for (int r = 0; r < SC_A64_CALLEE_REGS; ++r) {
+        if (fn->ra.used_callee_regs & (1U << r)) {
+            a64_store_slot(out_obj, save_off, (uint32_t)(19 + r));
+            sc_cfi_rule(out_obj, SC_CFI_SAVE, (uint8_t)(19 + r), (uint32_t)(16 - save_off));
+            save_off -= 8;
+        }
+    }
+}
+
+static void a64_begin_body(const ScEncFunction *f) {
+    A64Encoder *e = f->state;
+    e->fixups = nullptr;
+    e->fix_count = e->fix_cap = 0;
+}
+
+static void a64_begin_block(const ScEncFunction *f, uint32_t) {
+    A64Encoder *e = f->state;
+    e->branch_condition = 16;
+}
+
+static size_t a64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size_t i) {
+    A64Encoder *e = f->state;
+    ScCodeObj *out_obj = f->obj;
+    const ScLirFunc *fn = f->fn;
+    const ScLirInst *ins = &bb->insts[i];
+    switch (ins->op) {
+        case LIR_CONST: {
+            if (ins->dst < fn->vreg_count && fn->ra.remat != nullptr && fn->ra.remat[ins->dst].active) break;
+            uint32_t rd = a64_register(fn, ins->dst, 9);
+            a64_mov_imm64(out_obj, rd, (uint64_t)ins->imm);
+            a64_store_vreg(out_obj, fn, ins->dst, rd);
+            break;
+        }
+        case LIR_ARG: {
+            /* M5a: incoming C-ABI location; stack args start at [x29 + 16] */
+            const ScLirAbiLoc *l = &ins->loc;
+            if (l->file == SC_ABI_GPR) {
+                a64_store_vreg(out_obj, fn, ins->dst, l->reg);
+            } else if (l->file == SC_ABI_FPR) {
+                uint32_t pc = (uint32_t)out_obj->code_len;
+                a64_fmov_from_fpr(out_obj, 9, l->reg, l->width);
+                sc_codeobj_debug_move(out_obj, pc, (uint32_t)out_obj->code_len, ins->dst,
+                                      (uint8_t)(64 + l->reg), true);
+                a64_store_vreg(out_obj, fn, ins->dst, 9);
+            } else {
+                a64_addr_fp(out_obj, 10, 16 + (int32_t)l->stack_off);
+                if (l->width == 1)      a64_emit(out_obj, 0x39400149U); /* ldrb w9, [x10] */
+                else if (l->width == 2) a64_emit(out_obj, 0x79400149U); /* ldrh w9, [x10] */
+                else if (l->width == 4) a64_emit(out_obj, 0xB9400149U); /* ldr w9, [x10] */
+                else                    a64_emit(out_obj, 0xF9400149U); /* ldr x9, [x10] */
+                a64_store_vreg(out_obj, fn, ins->dst, 9);
+            }
+            break;
+        }
+        case LIR_F64_TO_F32:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+            a64_emit(out_obj, 0x1E624000U); /* fcvt s0, d0 */
+            a64_emit(out_obj, 0x1E260009U); /* fmov w9, s0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_F32_TO_F64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0x1E270120U); /* fmov s0, w9 */
+            a64_emit(out_obj, 0x1E22C000U); /* fcvt d0, s0 */
+            a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_COPY: {
+            uint32_t rd = a64_register(fn, ins->dst, 31);
+            if (rd != 31) {
+                a64_load_vreg(out_obj, fn, rd, ins->a);
+            } else {
+                uint32_t rs = a64_operand(out_obj, fn, ins->a, 9);
+                a64_store_vreg(out_obj, fn, ins->dst, rs);
+            }
+            break;
+        }
+        case LIR_EXTEND: {
+            uint32_t dst = a64_register(fn, ins->dst, 9);
+            uint32_t src = a64_operand(out_obj, fn, ins->a, 9);
+            uint32_t mask = (uint32_t)ins->size_bytes * 8 - 1;
+            uint32_t op = ins->is_unsigned ? 0xd3400000u : 0x93400000u;
+            a64_emit(out_obj, op | (mask << 10) | (src << 5) | dst);
+            a64_store_vreg(out_obj, fn, ins->dst, dst);
+            break;
+        }
+        case LIR_ALLOCA: {
+            uint32_t rd = a64_register(fn, ins->dst, 9);
+            a64_addr_fp(out_obj, rd, fn->ra.alloca_slot[ins->dst]);
+            a64_store_vreg(out_obj, fn, ins->dst, rd);
+            break;
+        }
+        case LIR_LOAD: case LIR_STORE:
+            a64_memory(out_obj, fn, ins);
+            break;
+        case LIR_VSPLAT: {
+            uint32_t src = a64_operand(out_obj, fn, ins->a, 9);
+            uint32_t op = ins->lane_bytes == 8 ? 0x4e080c00u : 0x4e040c00u;
+            for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
+                a64_emit(out_obj, op | (src << 5) | a64_simd_reg(fn, ins->dst, half));
+            }
+            break;
+        }
+        case LIR_VLOAD: case LIR_VSTORE:
+            a64_neon_memory(out_obj, fn, ins);
+            break;
+        case LIR_VINSERT_LOW: {
+            uint32_t src = a64_operand(out_obj, fn, ins->b, 9);
+            uint32_t op = ins->lane_bytes == 8 ? 0x4e081c00u : 0x4e041c00u;
+            a64_emit(out_obj, op | (src << 5) | a64_simd_reg(fn, ins->dst, 0));
+            break;
+        }
+        case LIR_VBINARY:
+            a64_neon_binary(out_obj, fn, ins);
+            break;
+        case LIR_VPAIR_ACCUM: {
+            uint32_t dst = a64_simd_reg(fn, ins->dst, 0);
+            uint32_t src = a64_simd_reg(fn, ins->b, 0);
+            uint32_t op = ins->is_unsigned ? 0x6ea06800u : 0x4ea06800u;
+            a64_emit(out_obj, op | (src << 5) | dst); /* uadalp/sadalp */
+            break;
+        }
+        case LIR_VDOT_ACCUM: {
+            uint32_t dst = a64_simd_reg(fn, ins->dst, 0);
+            uint32_t a = a64_simd_reg(fn, ins->b, 0);
+            uint32_t b = a64_simd_reg(fn, ins->args[0], 0);
+            uint32_t op = ins->is_unsigned ? 0x2ea08000u : 0x0ea08000u;
+            a64_three_regs(out_obj, op, dst, a, b); /* umlal/smlal */
+            a64_three_regs(out_obj, op | 0x40000000u, dst + 1, a, b); /* umlal2/smlal2 */
+            break;
+        }
+        case LIR_VSUM:
+            a64_neon_sum(out_obj, fn, ins);
+            break;
+        case LIR_ADD: case LIR_SUB: case LIR_MUL:
+        case LIR_SDIV: case LIR_SREM: case LIR_UDIV: case LIR_UREM:
+        case LIR_AND: case LIR_OR: case LIR_XOR:
+        case LIR_SHL: case LIR_SAR: case LIR_SHR:
+            a64_binary(out_obj, fn, ins);
+            break;
+        case LIR_NEG: case LIR_NOT: {
+            uint32_t rn = a64_operand(out_obj, fn, ins->a, 9);
+            uint32_t rd = a64_register(fn, ins->dst, 9);
+            if (ins->op == LIR_NEG) {
+                a64_three_regs(out_obj, 0xcb000000u, rd, 31, rn); /* neg */
+            } else {
+                a64_emit(out_obj, 0xf100001fu | (rn << 5)); /* cmp Xn, #0 */
+                a64_emit(out_obj, 0x9a9f17e0u | rd); /* cset Xd, eq */
+            }
+            a64_store_vreg(out_obj, fn, ins->dst, rd);
+            break;
+        }
+        case LIR_CMP_EQ: case LIR_CMP_NE: case LIR_CMP_LT:
+        case LIR_CMP_LE: case LIR_CMP_GT: case LIR_CMP_GE:
+        case LIR_UCMP_LT: case LIR_UCMP_LE: case LIR_UCMP_GT: case LIR_UCMP_GE: {
+            uint32_t cond = a64_compare(out_obj, fn, ins);
+            if (ins->a64_flags_only) {
+                e->branch_condition = cond;
+                if (out_obj->debug_unmaterialized != nullptr)
+                    sc_bitset_set(out_obj->debug_unmaterialized, ins->dst);
+            } else {
+                uint32_t rd = a64_register(fn, ins->dst, 9);
+                a64_emit(out_obj, 0x9a9f07e0u | ((cond ^ 1u) << 12) | rd); /* cset Xd, cond */
+                a64_store_vreg(out_obj, fn, ins->dst, rd);
+            }
+            break;
+        }
+        case LIR_FADD: case LIR_FSUB: case LIR_FMUL: case LIR_FDIV: {
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_load_vreg(out_obj, fn, 10, ins->b);
+            bool single = ins->size_bytes == 4;
+            a64_emit(out_obj, single ? 0x1e270120u : 0x9e670120u); /* fmov s0, w9 / d0, x9 */
+            a64_emit(out_obj, single ? 0x1e270141u : 0x9e670141u); /* fmov s1, w10 / d1, x10 */
+            uint32_t op = ins->op == LIR_FADD ? 0x1e212800u : ins->op == LIR_FSUB ? 0x1e213800u :
+                          ins->op == LIR_FMUL ? 0x1e210800u : 0x1e211800u;
+            a64_emit(out_obj, single ? op : op | 0x00400000u);
+            a64_emit(out_obj, single ? 0x1e260009u : 0x9e660009u); /* fmov w9, s0 / x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        }
+        case LIR_FNEG:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+            a64_emit(out_obj, 0x1E614000U); /* fneg d0, d0 */
+            a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_FABS:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+            a64_emit(out_obj, 0x1E60C000U); /* fabs d0, d0 */
+            a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_FSQRT:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+            a64_emit(out_obj, 0x1E61C000U); /* fsqrt d0, d0 */
+            a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_I2F:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0x9E620120U); /* scvtf d0, x9 */
+            a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_F2I:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+            a64_emit(out_obj, 0x9E780009U); /* fcvtzs x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_FCMP_EQ: case LIR_FCMP_NE: case LIR_FCMP_LT:
+        case LIR_FCMP_LE: case LIR_FCMP_GT: case LIR_FCMP_GE: {
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_load_vreg(out_obj, fn, 10, ins->b);
+            a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+            a64_emit(out_obj, 0x9E670141U); /* fmov d1, x10 */
+            a64_emit(out_obj, 0x1E612000U); /* fcmp d0, d1 */
+            uint32_t inv_cond = 0x1; /* EQ -> inv NE */
+            if (ins->op == LIR_FCMP_NE)      inv_cond = 0x0; /* EQ */
+            else if (ins->op == LIR_FCMP_LT) inv_cond = 0x5; /* PL (inv of MI) */
+            else if (ins->op == LIR_FCMP_LE) inv_cond = 0x8; /* HI (inv of LS) */
+            else if (ins->op == LIR_FCMP_GT) inv_cond = 0xD; /* LE */
+            else if (ins->op == LIR_FCMP_GE) inv_cond = 0xB; /* LT */
+            a64_emit(out_obj, 0x9A9F07E9U | (inv_cond << 12));
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        }
+        case LIR_CALL:
+            a64_emit_abi_call(out_obj, fn, ins, false);
+            break;
+        case LIR_CALL_INDIRECT:
+            a64_emit_abi_call(out_obj, fn, ins, true);
+            break;
+        case LIR_FUNC_ADDR:
+            sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_FUNC_ADR,
+                                 (uint32_t)out_obj->code_len, ins->callee);
+            a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched) */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_STR_ADDR:
+            sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_RODATA_ADR,
+                                        (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
+            a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched by linker) */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_DATA_ADDR:
+            sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_DATA_ADR,
+                                        (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
+            a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched by linker) */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_SYSCALL_WRITE: {
+            /* Linux AArch64 SYS_write (64): x0=fd, x1=buf, x2=len, x8=64, svc #0 */
+            uint32_t fd = ins->imm > 0 ? (uint32_t)ins->imm : 1U;
+            a64_load_vreg(out_obj, fn, 1, ins->a);
+            a64_load_vreg(out_obj, fn, 2, ins->b);
+            a64_emit(out_obj, 0xD2800000U | ((fd & 0xFFFFU) << 5)); /* movz x0, #fd */
+            a64_emit(out_obj, 0xD2800808U); /* movz x8, #64 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        }
+        case LIR_SYSCALL_READ:
+            /* Linux AArch64 SYS_read (63): x0=0, x1=buf, x2=len, x8=63, svc #0 */
+            a64_load_vreg(out_obj, fn, 1, ins->a);
+            a64_load_vreg(out_obj, fn, 2, ins->b);
+            a64_emit(out_obj, 0xD2800000U); /* movz x0, #0 */
+            a64_emit(out_obj, 0xD2800008U | (63U << 5)); /* movz x8, #63 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_MMAP:
+            /* Linux AArch64 SYS_mmap (222): x0=0, x1=len, x2=3, x3=0x22, x4=-1, x5=0 */
+            a64_load_vreg(out_obj, fn, 1, ins->a);
+            a64_emit(out_obj, 0xD2800000U); /* movz x0, #0 */
+            a64_emit(out_obj, 0xD2800062U); /* movz x2, #3 */
+            a64_emit(out_obj, 0xD2800443U); /* movz x3, #0x22 */
+            a64_emit(out_obj, 0x92800004U); /* movn x4, #0 (-1) */
+            a64_emit(out_obj, 0xD2800005U); /* movz x5, #0 */
+            a64_emit(out_obj, 0xD2800008U | (222U << 5)); /* movz x8, #222 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_MUNMAP:
+            /* Linux AArch64 SYS_munmap (215): x0=ptr, x1=len, x8=215 */
+            a64_load_vreg(out_obj, fn, 0, ins->a);
+            a64_load_vreg(out_obj, fn, 1, ins->b);
+            a64_emit(out_obj, 0xD2800008U | (215U << 5)); /* movz x8, #215 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_EXIT:
+            /* Linux AArch64 SYS_exit_group (94): x0=code, x8=94 */
+            a64_load_vreg(out_obj, fn, 0, ins->a);
+            a64_emit(out_obj, 0xD2800BC8U); /* movz x8, #94 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            break;
+        case LIR_SYSCALL_CLOCK_NS:
+            /* Linux AArch64 SYS_clock_gettime (113): x0=1, x1=sp, x8=113 */
+            a64_emit(out_obj, 0xD10043FFU); /* sub sp, sp, #16 */
+            a64_emit(out_obj, 0xD2800020U); /* movz x0, #1 */
+            a64_emit(out_obj, 0x910003E1U); /* mov x1, sp */
+            a64_emit(out_obj, 0xD2800008U | (113U << 5)); /* movz x8, #113 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_emit(out_obj, 0xF94003E9U); /* ldr x9, [sp] */
+            a64_emit(out_obj, 0xF94007EAU); /* ldr x10, [sp, #8] */
+            a64_emit(out_obj, 0x910043FFU); /* add sp, sp, #16 */
+            a64_mov_imm64(out_obj, 11, 1000000000ULL);
+            a64_emit(out_obj, 0x9B0B7D29U); /* mul x9, x9, x11 */
+            a64_emit(out_obj, 0x8B0A0129U); /* add x9, x9, x10 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_SYSCALL_OPENAT:
+            /* Linux AArch64 SYS_openat(56): x0=-100 (AT_FDCWD), x1=path, x2=flags, x3=0644 */
+            a64_load_vreg(out_obj, fn, 1, ins->a);
+            a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
+            a64_emit(out_obj, 0xD2800002U | (((uint32_t)ins->imm & 0xFFFFU) << 5)); /* movz x2, #flags */
+            a64_emit(out_obj, 0xD2800003U | (0x1A4U << 5)); /* movz x3, #0644 */
+            a64_emit(out_obj, 0xD2800008U | (56U << 5)); /* movz x8, #56 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_READ_FD:
+            /* Linux AArch64 SYS_read(63): x0=fd, x1=buf, x2=len */
+            a64_load_vreg(out_obj, fn, 0, ins->a);
+            a64_load_vreg(out_obj, fn, 1, ins->b);
+            a64_load_vreg(out_obj, fn, 2, ins->args[0]);
+            a64_emit(out_obj, 0xD2800008U | (63U << 5)); /* movz x8, #63 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_WRITE_FD:
+            /* Linux AArch64 SYS_write(64): x0=fd, x1=buf, x2=len */
+            a64_load_vreg(out_obj, fn, 0, ins->a);
+            a64_load_vreg(out_obj, fn, 1, ins->b);
+            a64_load_vreg(out_obj, fn, 2, ins->args[0]);
+            a64_emit(out_obj, 0xD2800008U | (64U << 5)); /* movz x8, #64 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_CLOSE:
+            /* Linux AArch64 SYS_close(57): x0=fd */
+            a64_load_vreg(out_obj, fn, 0, ins->a);
+            a64_emit(out_obj, 0xD2800008U | (57U << 5)); /* movz x8, #57 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_GETPID:
+            /* Linux AArch64 SYS_getpid(172) */
+            a64_emit(out_obj, 0xD2800008U | (172U << 5)); /* movz x8, #172 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_GETRANDOM:
+            /* Linux AArch64 SYS_getrandom(278): x0=buf, x1=len, x2=0 */
+            a64_load_vreg(out_obj, fn, 0, ins->a);
+            a64_load_vreg(out_obj, fn, 1, ins->b);
+            a64_emit(out_obj, 0xD2800002U); /* movz x2, #0 */
+            a64_emit(out_obj, 0xD2800008U | (278U << 5)); /* movz x8, #278 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_NANOSLEEP:
+            /* Linux AArch64 SYS_nanosleep(101): x0=&ts, x1=0 */
+            a64_load_vreg(out_obj, fn, 0, ins->a);
+            a64_emit(out_obj, 0xD2800001U); /* movz x1, #0 */
+            a64_emit(out_obj, 0xD2800008U | (101U << 5)); /* movz x8, #101 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_UNLINKAT:
+            /* Linux AArch64 SYS_unlinkat(35): x0=-100 (AT_FDCWD), x1=path, x2=0 */
+            a64_load_vreg(out_obj, fn, 1, ins->a);
+            a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
+            a64_emit(out_obj, 0xD2800002U); /* movz x2, #0 */
+            a64_emit(out_obj, 0xD2800008U | (35U << 5)); /* movz x8, #35 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_SYSCALL_RENAMEAT2:
+            /* Linux AArch64 SYS_renameat2(276): x0=-100, x1=old, x2=-100, x3=new, x4=0 */
+            a64_load_vreg(out_obj, fn, 1, ins->a);
+            a64_load_vreg(out_obj, fn, 3, ins->b);
+            a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
+            a64_emit(out_obj, 0x92800002U | (99U << 5)); /* movn x2, #99 (-100) */
+            a64_emit(out_obj, 0xD2800004U); /* movz x4, #0 */
+            a64_emit(out_obj, 0xD2800008U | (276U << 5)); /* movz x8, #276 */
+            a64_emit(out_obj, 0xD4000001U); /* svc #0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 0);
+            break;
+        case LIR_CKD_ADD:
+        case LIR_CKD_SUB:
+        case LIR_CKD_MUL:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_load_vreg(out_obj, fn, 10, ins->b);
+            if (ins->op == LIR_CKD_ADD) {
+                a64_emit(out_obj, 0xAB0A0129U); /* adds x9, x9, x10 */
+                a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
+            } else if (ins->op == LIR_CKD_SUB) {
+                a64_emit(out_obj, 0xEB0A0129U); /* subs x9, x9, x10 */
+                a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
+            } else {
+                a64_emit(out_obj, 0x9B4A7D2BU); /* smulh x11, x9, x10 */
+                a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
+                a64_emit(out_obj, 0xEB89FD7FU); /* cmp x11, x9, asr #63 */
+                a64_emit(out_obj, 0x9A9F07EBU); /* cset x11, ne */
+            }
+            a64_store_vreg(out_obj, fn, ins->dst2, 9);
+            a64_store_vreg(out_obj, fn, ins->dst, 11);
+            break;
+        case LIR_CLZ64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0xDAC01129U); /* clz x9, x9 (returns 64 for 0) */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_CTZ64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0xDAC00129U); /* rbit x9, x9 */
+            a64_emit(out_obj, 0xDAC01129U); /* clz x9, x9 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_BSWAP64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0xDAC00D29U); /* rev x9, x9 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_ROTL64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_load_vreg(out_obj, fn, 10, ins->b);
+            a64_emit(out_obj, 0xCB0A03EAU); /* neg x10, x10 */
+            a64_emit(out_obj, 0x9ACA2D29U); /* rorv x9, x9, x10 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_ROTR64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_load_vreg(out_obj, fn, 10, ins->b);
+            a64_emit(out_obj, 0x9ACA2D29U); /* rorv x9, x9, x10 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_MIN_I64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_load_vreg(out_obj, fn, 10, ins->b);
+            a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
+            a64_emit(out_obj, ins->is_unsigned ? 0x9A8A3129U : 0x9A8AB129U); /* csel lo/lt */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_MAX_I64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_load_vreg(out_obj, fn, 10, ins->b);
+            a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
+            a64_emit(out_obj, ins->is_unsigned ? 0x9A8A8129U : 0x9A8AC129U); /* csel hi/gt */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_ABS_I64:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0xF100013FU); /* cmp x9, #0 */
+            a64_emit(out_obj, 0xDA89A529U); /* csneg x9, x9, x9, ge (cneg lt) */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_VPCM_DECODE:
+            a64_pcm_decode(out_obj, fn, ins);
+            break;
+        case LIR_VPCM_STEREO:
+            a64_pcm_stereo(out_obj, fn, ins);
+            break;
+        case LIR_VPCM_INTERLEAVE:
+            a64_pcm_interleave(out_obj, fn, ins);
+            break;
+        case LIR_VBYTE_WIDEN:
+            a64_byte_widen(out_obj, fn, ins);
+            break;
+        case LIR_VPCM_PACK: case LIR_VBYTE_PACK:
+            a64_pcm_pack(out_obj, fn, ins);
+            break;
+        case LIR_VF32_OUTSIDE_I32:
+            a64_f32_outside_i32(out_obj, fn, ins);
+            break;
+        case LIR_VF32_INDEX_LOAD: {
+            uint32_t base = a64_operand(out_obj, fn, ins->a, 9);
+            uint32_t iv = a64_operand(out_obj, fn, ins->b, 11);
+            a64_three_regs(out_obj, 0x8b000800u, 10, base, iv);
+            a64_mem_offset(out_obj, 0x3dc00000u, a64_simd_reg(fn, ins->dst, 0), 10, 16, 0);
+            break;
+        }
+        case LIR_VTRUNC_BYTE:
+            a64_trunc_byte(out_obj, fn, ins);
+            break;
+        case LIR_VPIXEL_STORE:
+            a64_pixel_store(out_obj, fn, ins);
+            break;
+        case LIR_VBYTE_WEIGHTED:
+            a64_byte_weighted(out_obj, fn, ins);
+            break;
+        case LIR_VBYTE_SUM_ACC: case LIR_VBYTE_EXTREME:
+            a64_byte_accumulate(out_obj, fn, ins);
+            break;
+        case LIR_VBYTE_EXTREME_FINISH:
+            a64_byte_finish(out_obj, fn, ins);
+            break;
+        case LIR_VPEAK_ACCUM:
+            a64_pcm_peak(out_obj, fn, ins);
+            break;
+        case LIR_VPEAK_MAX: {
+            uint32_t acc = a64_simd_reg(fn, ins->a, 0);
+            uint32_t dst = a64_register(fn, ins->dst, 9);
+            a64_emit(out_obj, 0x6eb0aa00u | (acc << 5)); /* umaxv s0, Vacc.4s */
+            a64_emit(out_obj, 0x1e260000u | dst); /* fmov Wd, s0 */
+            a64_store_vreg(out_obj, fn, ins->dst, dst);
+            break;
+        }
+        case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_load_vreg(out_obj, fn, 10, ins->b);
+            a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+            a64_emit(out_obj, 0x9E670141U); /* fmov d1, x10 */
+            a64_emit(out_obj, 0x1E612000U); /* fcmp d0, d1 */
+            /* MI and GT both exclude unordered input and ties. */
+            a64_emit(out_obj, ins->op == LIR_FMIN_SELECT ? 0x1E614C00U : 0x1E61CC00U);
+            a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_FABS_IF_NEG:
+            a64_load_vreg(out_obj, fn, 9, ins->a);
+            a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
+            a64_emit(out_obj, 0x1E614001U); /* fneg d1, d0 */
+            a64_emit(out_obj, 0x1E602008U); /* fcmp d0, #0.0 */
+            a64_emit(out_obj, 0x1E604C20U); /* fcsel d0, d1, d0, mi */
+            a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            a64_store_vreg(out_obj, fn, ins->dst, 9);
+            break;
+        case LIR_TRAP:
+            a64_emit(out_obj, 0xD4200000U); /* brk #0 */
+            break;
+        default:
+            break;
+    }
+    return i;
+}
+
+static void a64_terminator(const ScEncFunction *f, const ScLirBlock *bb, uint32_t b) {
+    A64Encoder *e = f->state;
+    ScCodeObj *out_obj = f->obj;
+    const ScLirFunc *fn = f->fn;
+    uint32_t branch_condition = e->branch_condition;
+    if (bb->term.kind == LIR_TERM_JMP || bb->term.kind == LIR_TERM_JNZ) {
+        if (e->fix_count + 2 >= e->fix_cap) {
+            e->fix_cap = e->fix_cap == 0 ? 16 : e->fix_cap * 2;
+            A64Fixup *grown = realloc(e->fixups, e->fix_cap * sizeof(A64Fixup));
+            if (grown == nullptr) abort();
+            e->fixups = grown;
+        }
+        uint32_t jump = bb->term.target;
+        if (bb->term.kind == LIR_TERM_JNZ) {
+            uint32_t opcode;
+            if (branch_condition < 16) {
+                opcode = 0x54000000u | branch_condition; /* b.cond */
+            } else {
+                uint32_t reg = a64_operand(out_obj, fn, bb->term.cond, 9);
+                opcode = 0xb5000000u | reg; /* cbnz */
+            }
+            e->fixups[e->fix_count++] = (A64Fixup){
+                .off = (uint32_t)out_obj->code_len, .target_bb = jump,
+                .conditional = true, .opcode = opcode,
+            };
+            a64_emit(out_obj, opcode);
+            jump = bb->term.false_target;
+        }
+        if (jump != b + 1) {
+            e->fixups[e->fix_count++] = (A64Fixup){
+                .off = (uint32_t)out_obj->code_len, .target_bb = jump,
+                .opcode = 0x14000000u,
+            };
+            a64_emit(out_obj, 0x14000000u); /* b */
+        }
+    } else if (bb->term.kind == LIR_TERM_RET) {
+        const ScLirTerm *t = &bb->term;
+        if (t->ret_val != SC_VREG_NONE && t->ret_loc_count > 0 && t->ret_locs[0].from_mem) {
+            /* M5a aggregate return: load each part from the value buffer */
+            a64_load_vreg(out_obj, fn, 10, t->ret_val);
+            for (uint8_t p = 0; p < t->ret_loc_count; ++p) {
+                const ScLirAbiLoc *l = &t->ret_locs[p];
+                char kind = l->file == SC_ABI_FPR ? (l->width == 4 ? 's' : 'd') : 'x';
+                a64_ldst_off(out_obj, true, kind, l->reg, 10, l->mem_off);
+            }
+        } else if (t->ret_val != SC_VREG_NONE && t->ret_loc_count > 0 && t->ret_locs[0].file == SC_ABI_FPR) {
+            a64_load_vreg(out_obj, fn, 9, t->ret_val);
+            a64_fmov_to_fpr(out_obj, t->ret_locs[0].reg, 9, t->ret_locs[0].width);
+        } else if (t->ret_val != SC_VREG_NONE) {
+            uint32_t r = t->ret_loc_count > 0 ? t->ret_locs[0].reg : 0;
+            a64_load_vreg(out_obj, fn, r, t->ret_val);
+        }
+        sc_cfi_rule(out_obj, SC_CFI_REMEMBER, 0, 0);
+        int32_t rest_off = -8;
+        for (int r = 0; r < SC_A64_CALLEE_REGS; ++r) {
+            if (fn->ra.used_callee_regs & (1U << r)) {
+                a64_load_slot(out_obj, (uint32_t)(19 + r), rest_off);
+                sc_cfi_rule(out_obj, SC_CFI_RESTORE, (uint8_t)(19 + r), 0);
+                rest_off -= 8;
+            }
+        }
+        a64_emit(out_obj, 0x910003BFU); /* mov sp, x29 */
+        sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 16);
+        a64_emit(out_obj, 0xA8C17BFDU); /* ldp x29, x30, [sp], #16 */
+        sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 0);
+        sc_cfi_rule(out_obj, SC_CFI_RESTORE, 29, 0);
+        sc_cfi_rule(out_obj, SC_CFI_RESTORE, 30, 0);
+        a64_emit(out_obj, 0xD65F03C0U); /* ret */
+        sc_cfi_rule(out_obj, SC_CFI_RESTORE_STATE, 0, 0);
+    }
+}
+
+static void a64_end_body(const ScEncFunction *f, const uint32_t *bb_offs) {
+    A64Encoder *e = f->state;
+    ScCodeObj *out_obj = f->obj;
+    const A64Fixup *fixups = e->fixups;
+    for (size_t k = 0; k < e->fix_count; ++k) {
+        int32_t delta = ((int32_t)bb_offs[fixups[k].target_bb] - (int32_t)fixups[k].off) / 4;
+        if (fixups[k].conditional) {
+            uint32_t imm19 = ((uint32_t)delta & 0x7FFFFU) << 5;
+            a64_patch_u32(out_obj, fixups[k].off, fixups[k].opcode | imm19);
+        } else {
+            uint32_t imm26 = (uint32_t)delta & 0x3FFFFFFU;
+            a64_patch_u32(out_obj, fixups[k].off, fixups[k].opcode | imm26);
+        }
+    }
+    free(e->fixups);
+}
+
+static const ScEncAdapter A64_ADAPTER = {
+    .cfi_arch = SC_ARCH_AARCH64,
+    .prologue = a64_prologue, .begin_body = a64_begin_body, .begin_block = a64_begin_block,
+    .instruction = a64_instruction, .terminator = a64_terminator, .end_body = a64_end_body,
+};
+
 bool sc_encode_aarch64(ScInterner *intern,
                        const ScTargetInfo *target,
                        const ScLirProgram *prog,
@@ -576,664 +1245,8 @@ bool sc_encode_aarch64(ScInterner *intern,
         sc_cfi_end(out_obj);
     }
 
-    for (size_t fi = 0; fi < prog->func_count; ++fi) {
-        const ScLirFunc *fn = &prog->funcs[fi];
-        uint32_t fn_start = (uint32_t)out_obj->code_len;
-        if (target->os == SC_OS_LINUX || (target->os == SC_OS_MACOS && prog->debug_info))
-            sc_cfi_begin(out_obj, SC_ARCH_AARCH64);
-
-        /* Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #frame */
-        a64_emit(out_obj, 0xA9BF7BFDU); /* stp x29, x30, [sp, #-16]! */
-        sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 16);
-        sc_cfi_rule(out_obj, SC_CFI_SAVE, 29, 16);
-        sc_cfi_rule(out_obj, SC_CFI_SAVE, 30, 8);
-        a64_emit(out_obj, 0x910003FDU); /* mov x29, sp */
-        sc_cfi_rule(out_obj, SC_CFI_CFA, 29, 16);
-        if (fn->ra.frame_size > 0) {
-            if (fn->ra.frame_size < 4096) {
-                a64_emit(out_obj, 0xD10003FFU | (fn->ra.frame_size << 10)); /* sub sp, sp, #frame */
-            } else {
-                a64_mov_imm64(out_obj, 16, fn->ra.frame_size);
-                a64_emit(out_obj, 0xCB3063FFU); /* sub sp, sp, x16 */
-            }
-        }
-        /* Save used callee-saved registers x19..x28 at [x29 - 8, -16, ...] */
-        int32_t save_off = -8;
-        for (int r = 0; r < SC_A64_CALLEE_REGS; ++r) {
-            if (fn->ra.used_callee_regs & (1U << r)) {
-                a64_store_slot(out_obj, save_off, (uint32_t)(19 + r));
-                sc_cfi_rule(out_obj, SC_CFI_SAVE, (uint8_t)(19 + r), (uint32_t)(16 - save_off));
-                save_off -= 8;
-            }
-        }
-        out_obj->debug_pending = nullptr;
-        out_obj->record_debug_moves = prog->debug_info;
-        out_obj->debug_unmaterialized = nullptr;
-        if (prog->debug_info) {
-            out_obj->debug_unmaterialized = sc_arena_alloc(intern->arena, ScBitSet);
-            *out_obj->debug_unmaterialized = sc_bitset_new(intern->arena, fn->vreg_count);
-        }
-        sc_codeobj_add_location(out_obj, intern->arena, fn_start, (ScLirLocation){ .span = fn->span }, (ScLirDebugLive){});
-
-        uint32_t *bb_offs = calloc(fn->block_count, sizeof(uint32_t));
-        A64Fixup *fixups = nullptr;
-        size_t fix_count = 0, fix_cap = 0;
-        if (bb_offs == nullptr) abort();
-
-        for (uint32_t b = 0; b < fn->block_count; ++b) {
-            out_obj->debug_pending = nullptr;
-            bb_offs[b] = (uint32_t)out_obj->code_len;
-            const ScLirBlock *bb = &fn->blocks[b];
-            uint32_t branch_condition = 16; /* A condition code is in 0..15. */
-            for (size_t i = 0; i < bb->inst_count; ++i) {
-                const ScLirInst *ins = &bb->insts[i];
-                if (ins->is_dead) continue;
-                uint32_t ins_start = (uint32_t)out_obj->code_len;
-                switch (ins->op) {
-                    case LIR_CONST: {
-                        if (ins->dst < fn->vreg_count && fn->ra.remat != nullptr && fn->ra.remat[ins->dst].active) break;
-                        uint32_t rd = a64_register(fn, ins->dst, 9);
-                        a64_mov_imm64(out_obj, rd, (uint64_t)ins->imm);
-                        a64_store_vreg(out_obj, fn, ins->dst, rd);
-                        break;
-                    }
-                    case LIR_ARG: {
-                        /* M5a: incoming C-ABI location; stack args start at [x29 + 16] */
-                        const ScLirAbiLoc *l = &ins->loc;
-                        if (l->file == SC_ABI_GPR) {
-                            a64_store_vreg(out_obj, fn, ins->dst, l->reg);
-                        } else if (l->file == SC_ABI_FPR) {
-                            uint32_t pc = (uint32_t)out_obj->code_len;
-                            a64_fmov_from_fpr(out_obj, 9, l->reg, l->width);
-                            sc_codeobj_debug_move(out_obj, pc, (uint32_t)out_obj->code_len, ins->dst,
-                                                  (uint8_t)(64 + l->reg), true);
-                            a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        } else {
-                            a64_addr_fp(out_obj, 10, 16 + (int32_t)l->stack_off);
-                            if (l->width == 1)      a64_emit(out_obj, 0x39400149U); /* ldrb w9, [x10] */
-                            else if (l->width == 2) a64_emit(out_obj, 0x79400149U); /* ldrh w9, [x10] */
-                            else if (l->width == 4) a64_emit(out_obj, 0xB9400149U); /* ldr w9, [x10] */
-                            else                    a64_emit(out_obj, 0xF9400149U); /* ldr x9, [x10] */
-                            a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        }
-                        break;
-                    }
-                    case LIR_F64_TO_F32:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x1E624000U); /* fcvt s0, d0 */
-                        a64_emit(out_obj, 0x1E260009U); /* fmov w9, s0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_F32_TO_F64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0x1E270120U); /* fmov s0, w9 */
-                        a64_emit(out_obj, 0x1E22C000U); /* fcvt d0, s0 */
-                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_COPY: {
-                        uint32_t rd = a64_register(fn, ins->dst, 31);
-                        if (rd != 31) {
-                            a64_load_vreg(out_obj, fn, rd, ins->a);
-                        } else {
-                            uint32_t rs = a64_operand(out_obj, fn, ins->a, 9);
-                            a64_store_vreg(out_obj, fn, ins->dst, rs);
-                        }
-                        break;
-                    }
-                    case LIR_EXTEND: {
-                        uint32_t dst = a64_register(fn, ins->dst, 9);
-                        uint32_t src = a64_operand(out_obj, fn, ins->a, 9);
-                        uint32_t mask = (uint32_t)ins->size_bytes * 8 - 1;
-                        uint32_t op = ins->is_unsigned ? 0xd3400000u : 0x93400000u;
-                        a64_emit(out_obj, op | (mask << 10) | (src << 5) | dst);
-                        a64_store_vreg(out_obj, fn, ins->dst, dst);
-                        break;
-                    }
-                    case LIR_ALLOCA: {
-                        uint32_t rd = a64_register(fn, ins->dst, 9);
-                        a64_addr_fp(out_obj, rd, fn->ra.alloca_slot[ins->dst]);
-                        a64_store_vreg(out_obj, fn, ins->dst, rd);
-                        break;
-                    }
-                    case LIR_LOAD: case LIR_STORE:
-                        a64_memory(out_obj, fn, ins);
-                        break;
-                    case LIR_VSPLAT: {
-                        uint32_t src = a64_operand(out_obj, fn, ins->a, 9);
-                        uint32_t op = ins->lane_bytes == 8 ? 0x4e080c00u : 0x4e040c00u;
-                        for (uint8_t half = 0; half < fn->ra.simd_width[ins->dst]; ++half) {
-                            a64_emit(out_obj, op | (src << 5) | a64_simd_reg(fn, ins->dst, half));
-                        }
-                        break;
-                    }
-                    case LIR_VLOAD: case LIR_VSTORE:
-                        a64_neon_memory(out_obj, fn, ins);
-                        break;
-                    case LIR_VINSERT_LOW: {
-                        uint32_t src = a64_operand(out_obj, fn, ins->b, 9);
-                        uint32_t op = ins->lane_bytes == 8 ? 0x4e081c00u : 0x4e041c00u;
-                        a64_emit(out_obj, op | (src << 5) | a64_simd_reg(fn, ins->dst, 0));
-                        break;
-                    }
-                    case LIR_VBINARY:
-                        a64_neon_binary(out_obj, fn, ins);
-                        break;
-                    case LIR_VPAIR_ACCUM: {
-                        uint32_t dst = a64_simd_reg(fn, ins->dst, 0);
-                        uint32_t src = a64_simd_reg(fn, ins->b, 0);
-                        uint32_t op = ins->is_unsigned ? 0x6ea06800u : 0x4ea06800u;
-                        a64_emit(out_obj, op | (src << 5) | dst); /* uadalp/sadalp */
-                        break;
-                    }
-                    case LIR_VDOT_ACCUM: {
-                        uint32_t dst = a64_simd_reg(fn, ins->dst, 0);
-                        uint32_t a = a64_simd_reg(fn, ins->b, 0);
-                        uint32_t b = a64_simd_reg(fn, ins->args[0], 0);
-                        uint32_t op = ins->is_unsigned ? 0x2ea08000u : 0x0ea08000u;
-                        a64_three_regs(out_obj, op, dst, a, b); /* umlal/smlal */
-                        a64_three_regs(out_obj, op | 0x40000000u, dst + 1, a, b); /* umlal2/smlal2 */
-                        break;
-                    }
-                    case LIR_VSUM:
-                        a64_neon_sum(out_obj, fn, ins);
-                        break;
-                    case LIR_ADD: case LIR_SUB: case LIR_MUL:
-                    case LIR_SDIV: case LIR_SREM: case LIR_UDIV: case LIR_UREM:
-                    case LIR_AND: case LIR_OR: case LIR_XOR:
-                    case LIR_SHL: case LIR_SAR: case LIR_SHR:
-                        a64_binary(out_obj, fn, ins);
-                        break;
-                    case LIR_NEG: case LIR_NOT: {
-                        uint32_t rn = a64_operand(out_obj, fn, ins->a, 9);
-                        uint32_t rd = a64_register(fn, ins->dst, 9);
-                        if (ins->op == LIR_NEG) {
-                            a64_three_regs(out_obj, 0xcb000000u, rd, 31, rn); /* neg */
-                        } else {
-                            a64_emit(out_obj, 0xf100001fu | (rn << 5)); /* cmp Xn, #0 */
-                            a64_emit(out_obj, 0x9a9f17e0u | rd); /* cset Xd, eq */
-                        }
-                        a64_store_vreg(out_obj, fn, ins->dst, rd);
-                        break;
-                    }
-                    case LIR_CMP_EQ: case LIR_CMP_NE: case LIR_CMP_LT:
-                    case LIR_CMP_LE: case LIR_CMP_GT: case LIR_CMP_GE:
-                    case LIR_UCMP_LT: case LIR_UCMP_LE: case LIR_UCMP_GT: case LIR_UCMP_GE: {
-                        uint32_t cond = a64_compare(out_obj, fn, ins);
-                        if (ins->a64_flags_only) {
-                            branch_condition = cond;
-                            if (out_obj->debug_unmaterialized != nullptr)
-                                sc_bitset_set(out_obj->debug_unmaterialized, ins->dst);
-                        } else {
-                            uint32_t rd = a64_register(fn, ins->dst, 9);
-                            a64_emit(out_obj, 0x9a9f07e0u | ((cond ^ 1u) << 12) | rd); /* cset Xd, cond */
-                            a64_store_vreg(out_obj, fn, ins->dst, rd);
-                        }
-                        break;
-                    }
-                    case LIR_FADD: case LIR_FSUB: case LIR_FMUL: case LIR_FDIV: {
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_load_vreg(out_obj, fn, 10, ins->b);
-                        bool single = ins->size_bytes == 4;
-                        a64_emit(out_obj, single ? 0x1e270120u : 0x9e670120u); /* fmov s0, w9 / d0, x9 */
-                        a64_emit(out_obj, single ? 0x1e270141u : 0x9e670141u); /* fmov s1, w10 / d1, x10 */
-                        uint32_t op = ins->op == LIR_FADD ? 0x1e212800u : ins->op == LIR_FSUB ? 0x1e213800u :
-                                      ins->op == LIR_FMUL ? 0x1e210800u : 0x1e211800u;
-                        a64_emit(out_obj, single ? op : op | 0x00400000u);
-                        a64_emit(out_obj, single ? 0x1e260009u : 0x9e660009u); /* fmov w9, s0 / x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    }
-                    case LIR_FNEG:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x1E614000U); /* fneg d0, d0 */
-                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_FABS:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x1E60C000U); /* fabs d0, d0 */
-                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_FSQRT:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x1E61C000U); /* fsqrt d0, d0 */
-                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_I2F:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0x9E620120U); /* scvtf d0, x9 */
-                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_F2I:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x9E780009U); /* fcvtzs x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_FCMP_EQ: case LIR_FCMP_NE: case LIR_FCMP_LT:
-                    case LIR_FCMP_LE: case LIR_FCMP_GT: case LIR_FCMP_GE: {
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x9E670141U); /* fmov d1, x10 */
-                        a64_emit(out_obj, 0x1E612000U); /* fcmp d0, d1 */
-                        uint32_t inv_cond = 0x1; /* EQ -> inv NE */
-                        if (ins->op == LIR_FCMP_NE)      inv_cond = 0x0; /* EQ */
-                        else if (ins->op == LIR_FCMP_LT) inv_cond = 0x5; /* PL (inv of MI) */
-                        else if (ins->op == LIR_FCMP_LE) inv_cond = 0x8; /* HI (inv of LS) */
-                        else if (ins->op == LIR_FCMP_GT) inv_cond = 0xD; /* LE */
-                        else if (ins->op == LIR_FCMP_GE) inv_cond = 0xB; /* LT */
-                        a64_emit(out_obj, 0x9A9F07E9U | (inv_cond << 12));
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    }
-                    case LIR_CALL:
-                        a64_emit_abi_call(out_obj, fn, ins, false);
-                        break;
-                    case LIR_CALL_INDIRECT:
-                        a64_emit_abi_call(out_obj, fn, ins, true);
-                        break;
-                    case LIR_FUNC_ADDR:
-                        sc_codeobj_add_reloc(out_obj, SC_RELOC_ARM64_FUNC_ADR,
-                                             (uint32_t)out_obj->code_len, ins->callee);
-                        a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched) */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_STR_ADDR:
-                        sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_RODATA_ADR,
-                                                    (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
-                        a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched by linker) */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_DATA_ADDR:
-                        sc_codeobj_add_reloc_addend(out_obj, SC_RELOC_ARM64_DATA_ADR,
-                                                    (uint32_t)out_obj->code_len, SC_SYM_NONE, (uint32_t)ins->imm);
-                        a64_emit(out_obj, 0x10000009U); /* adr x9, #0 (patched by linker) */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_SYSCALL_WRITE: {
-                        /* Linux AArch64 SYS_write (64): x0=fd, x1=buf, x2=len, x8=64, svc #0 */
-                        uint32_t fd = ins->imm > 0 ? (uint32_t)ins->imm : 1U;
-                        a64_load_vreg(out_obj, fn, 1, ins->a);
-                        a64_load_vreg(out_obj, fn, 2, ins->b);
-                        a64_emit(out_obj, 0xD2800000U | ((fd & 0xFFFFU) << 5)); /* movz x0, #fd */
-                        a64_emit(out_obj, 0xD2800808U); /* movz x8, #64 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    }
-                    case LIR_SYSCALL_READ:
-                        /* Linux AArch64 SYS_read (63): x0=0, x1=buf, x2=len, x8=63, svc #0 */
-                        a64_load_vreg(out_obj, fn, 1, ins->a);
-                        a64_load_vreg(out_obj, fn, 2, ins->b);
-                        a64_emit(out_obj, 0xD2800000U); /* movz x0, #0 */
-                        a64_emit(out_obj, 0xD2800008U | (63U << 5)); /* movz x8, #63 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_MMAP:
-                        /* Linux AArch64 SYS_mmap (222): x0=0, x1=len, x2=3, x3=0x22, x4=-1, x5=0 */
-                        a64_load_vreg(out_obj, fn, 1, ins->a);
-                        a64_emit(out_obj, 0xD2800000U); /* movz x0, #0 */
-                        a64_emit(out_obj, 0xD2800062U); /* movz x2, #3 */
-                        a64_emit(out_obj, 0xD2800443U); /* movz x3, #0x22 */
-                        a64_emit(out_obj, 0x92800004U); /* movn x4, #0 (-1) */
-                        a64_emit(out_obj, 0xD2800005U); /* movz x5, #0 */
-                        a64_emit(out_obj, 0xD2800008U | (222U << 5)); /* movz x8, #222 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_MUNMAP:
-                        /* Linux AArch64 SYS_munmap (215): x0=ptr, x1=len, x8=215 */
-                        a64_load_vreg(out_obj, fn, 0, ins->a);
-                        a64_load_vreg(out_obj, fn, 1, ins->b);
-                        a64_emit(out_obj, 0xD2800008U | (215U << 5)); /* movz x8, #215 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_EXIT:
-                        /* Linux AArch64 SYS_exit_group (94): x0=code, x8=94 */
-                        a64_load_vreg(out_obj, fn, 0, ins->a);
-                        a64_emit(out_obj, 0xD2800BC8U); /* movz x8, #94 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        break;
-                    case LIR_SYSCALL_CLOCK_NS:
-                        /* Linux AArch64 SYS_clock_gettime (113): x0=1, x1=sp, x8=113 */
-                        a64_emit(out_obj, 0xD10043FFU); /* sub sp, sp, #16 */
-                        a64_emit(out_obj, 0xD2800020U); /* movz x0, #1 */
-                        a64_emit(out_obj, 0x910003E1U); /* mov x1, sp */
-                        a64_emit(out_obj, 0xD2800008U | (113U << 5)); /* movz x8, #113 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_emit(out_obj, 0xF94003E9U); /* ldr x9, [sp] */
-                        a64_emit(out_obj, 0xF94007EAU); /* ldr x10, [sp, #8] */
-                        a64_emit(out_obj, 0x910043FFU); /* add sp, sp, #16 */
-                        a64_mov_imm64(out_obj, 11, 1000000000ULL);
-                        a64_emit(out_obj, 0x9B0B7D29U); /* mul x9, x9, x11 */
-                        a64_emit(out_obj, 0x8B0A0129U); /* add x9, x9, x10 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_SYSCALL_OPENAT:
-                        /* Linux AArch64 SYS_openat(56): x0=-100 (AT_FDCWD), x1=path, x2=flags, x3=0644 */
-                        a64_load_vreg(out_obj, fn, 1, ins->a);
-                        a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
-                        a64_emit(out_obj, 0xD2800002U | (((uint32_t)ins->imm & 0xFFFFU) << 5)); /* movz x2, #flags */
-                        a64_emit(out_obj, 0xD2800003U | (0x1A4U << 5)); /* movz x3, #0644 */
-                        a64_emit(out_obj, 0xD2800008U | (56U << 5)); /* movz x8, #56 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_READ_FD:
-                        /* Linux AArch64 SYS_read(63): x0=fd, x1=buf, x2=len */
-                        a64_load_vreg(out_obj, fn, 0, ins->a);
-                        a64_load_vreg(out_obj, fn, 1, ins->b);
-                        a64_load_vreg(out_obj, fn, 2, ins->args[0]);
-                        a64_emit(out_obj, 0xD2800008U | (63U << 5)); /* movz x8, #63 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_WRITE_FD:
-                        /* Linux AArch64 SYS_write(64): x0=fd, x1=buf, x2=len */
-                        a64_load_vreg(out_obj, fn, 0, ins->a);
-                        a64_load_vreg(out_obj, fn, 1, ins->b);
-                        a64_load_vreg(out_obj, fn, 2, ins->args[0]);
-                        a64_emit(out_obj, 0xD2800008U | (64U << 5)); /* movz x8, #64 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_CLOSE:
-                        /* Linux AArch64 SYS_close(57): x0=fd */
-                        a64_load_vreg(out_obj, fn, 0, ins->a);
-                        a64_emit(out_obj, 0xD2800008U | (57U << 5)); /* movz x8, #57 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_GETPID:
-                        /* Linux AArch64 SYS_getpid(172) */
-                        a64_emit(out_obj, 0xD2800008U | (172U << 5)); /* movz x8, #172 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_GETRANDOM:
-                        /* Linux AArch64 SYS_getrandom(278): x0=buf, x1=len, x2=0 */
-                        a64_load_vreg(out_obj, fn, 0, ins->a);
-                        a64_load_vreg(out_obj, fn, 1, ins->b);
-                        a64_emit(out_obj, 0xD2800002U); /* movz x2, #0 */
-                        a64_emit(out_obj, 0xD2800008U | (278U << 5)); /* movz x8, #278 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_NANOSLEEP:
-                        /* Linux AArch64 SYS_nanosleep(101): x0=&ts, x1=0 */
-                        a64_load_vreg(out_obj, fn, 0, ins->a);
-                        a64_emit(out_obj, 0xD2800001U); /* movz x1, #0 */
-                        a64_emit(out_obj, 0xD2800008U | (101U << 5)); /* movz x8, #101 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_UNLINKAT:
-                        /* Linux AArch64 SYS_unlinkat(35): x0=-100 (AT_FDCWD), x1=path, x2=0 */
-                        a64_load_vreg(out_obj, fn, 1, ins->a);
-                        a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
-                        a64_emit(out_obj, 0xD2800002U); /* movz x2, #0 */
-                        a64_emit(out_obj, 0xD2800008U | (35U << 5)); /* movz x8, #35 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_SYSCALL_RENAMEAT2:
-                        /* Linux AArch64 SYS_renameat2(276): x0=-100, x1=old, x2=-100, x3=new, x4=0 */
-                        a64_load_vreg(out_obj, fn, 1, ins->a);
-                        a64_load_vreg(out_obj, fn, 3, ins->b);
-                        a64_emit(out_obj, 0x92800000U | (99U << 5)); /* movn x0, #99 (-100) */
-                        a64_emit(out_obj, 0x92800002U | (99U << 5)); /* movn x2, #99 (-100) */
-                        a64_emit(out_obj, 0xD2800004U); /* movz x4, #0 */
-                        a64_emit(out_obj, 0xD2800008U | (276U << 5)); /* movz x8, #276 */
-                        a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 0);
-                        break;
-                    case LIR_CKD_ADD:
-                    case LIR_CKD_SUB:
-                    case LIR_CKD_MUL:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_load_vreg(out_obj, fn, 10, ins->b);
-                        if (ins->op == LIR_CKD_ADD) {
-                            a64_emit(out_obj, 0xAB0A0129U); /* adds x9, x9, x10 */
-                            a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
-                        } else if (ins->op == LIR_CKD_SUB) {
-                            a64_emit(out_obj, 0xEB0A0129U); /* subs x9, x9, x10 */
-                            a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
-                        } else {
-                            a64_emit(out_obj, 0x9B4A7D2BU); /* smulh x11, x9, x10 */
-                            a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
-                            a64_emit(out_obj, 0xEB89FD7FU); /* cmp x11, x9, asr #63 */
-                            a64_emit(out_obj, 0x9A9F07EBU); /* cset x11, ne */
-                        }
-                        a64_store_vreg(out_obj, fn, ins->dst2, 9);
-                        a64_store_vreg(out_obj, fn, ins->dst, 11);
-                        break;
-                    case LIR_CLZ64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0xDAC01129U); /* clz x9, x9 (returns 64 for 0) */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_CTZ64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0xDAC00129U); /* rbit x9, x9 */
-                        a64_emit(out_obj, 0xDAC01129U); /* clz x9, x9 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_BSWAP64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0xDAC00D29U); /* rev x9, x9 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_ROTL64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0xCB0A03EAU); /* neg x10, x10 */
-                        a64_emit(out_obj, 0x9ACA2D29U); /* rorv x9, x9, x10 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_ROTR64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0x9ACA2D29U); /* rorv x9, x9, x10 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_MIN_I64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
-                        a64_emit(out_obj, ins->is_unsigned ? 0x9A8A3129U : 0x9A8AB129U); /* csel lo/lt */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_MAX_I64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0xEB0A013FU); /* cmp x9, x10 */
-                        a64_emit(out_obj, ins->is_unsigned ? 0x9A8A8129U : 0x9A8AC129U); /* csel hi/gt */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_ABS_I64:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0xF100013FU); /* cmp x9, #0 */
-                        a64_emit(out_obj, 0xDA89A529U); /* csneg x9, x9, x9, ge (cneg lt) */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_VPCM_DECODE:
-                        a64_pcm_decode(out_obj, fn, ins);
-                        break;
-                    case LIR_VPCM_STEREO:
-                        a64_pcm_stereo(out_obj, fn, ins);
-                        break;
-                    case LIR_VPCM_INTERLEAVE:
-                        a64_pcm_interleave(out_obj, fn, ins);
-                        break;
-                    case LIR_VBYTE_WIDEN:
-                        a64_byte_widen(out_obj, fn, ins);
-                        break;
-                    case LIR_VPCM_PACK: case LIR_VBYTE_PACK:
-                        a64_pcm_pack(out_obj, fn, ins);
-                        break;
-                    case LIR_VF32_OUTSIDE_I32:
-                        a64_f32_outside_i32(out_obj, fn, ins);
-                        break;
-                    case LIR_VF32_INDEX_LOAD: {
-                        uint32_t base = a64_operand(out_obj, fn, ins->a, 9);
-                        uint32_t iv = a64_operand(out_obj, fn, ins->b, 11);
-                        a64_three_regs(out_obj, 0x8b000800u, 10, base, iv);
-                        a64_mem_offset(out_obj, 0x3dc00000u, a64_simd_reg(fn, ins->dst, 0), 10, 16, 0);
-                        break;
-                    }
-                    case LIR_VTRUNC_BYTE:
-                        a64_trunc_byte(out_obj, fn, ins);
-                        break;
-                    case LIR_VPIXEL_STORE:
-                        a64_pixel_store(out_obj, fn, ins);
-                        break;
-                    case LIR_VBYTE_WEIGHTED:
-                        a64_byte_weighted(out_obj, fn, ins);
-                        break;
-                    case LIR_VBYTE_SUM_ACC: case LIR_VBYTE_EXTREME:
-                        a64_byte_accumulate(out_obj, fn, ins);
-                        break;
-                    case LIR_VBYTE_EXTREME_FINISH:
-                        a64_byte_finish(out_obj, fn, ins);
-                        break;
-                    case LIR_VPEAK_ACCUM:
-                        a64_pcm_peak(out_obj, fn, ins);
-                        break;
-                    case LIR_VPEAK_MAX: {
-                        uint32_t acc = a64_simd_reg(fn, ins->a, 0);
-                        uint32_t dst = a64_register(fn, ins->dst, 9);
-                        a64_emit(out_obj, 0x6eb0aa00u | (acc << 5)); /* umaxv s0, Vacc.4s */
-                        a64_emit(out_obj, 0x1e260000u | dst); /* fmov Wd, s0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, dst);
-                        break;
-                    }
-                    case LIR_FMIN_SELECT: case LIR_FMAX_SELECT:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_load_vreg(out_obj, fn, 10, ins->b);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x9E670141U); /* fmov d1, x10 */
-                        a64_emit(out_obj, 0x1E612000U); /* fcmp d0, d1 */
-                        /* MI and GT both exclude unordered input and ties. */
-                        a64_emit(out_obj, ins->op == LIR_FMIN_SELECT ? 0x1E614C00U : 0x1E61CC00U);
-                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_FABS_IF_NEG:
-                        a64_load_vreg(out_obj, fn, 9, ins->a);
-                        a64_emit(out_obj, 0x9E670120U); /* fmov d0, x9 */
-                        a64_emit(out_obj, 0x1E614001U); /* fneg d1, d0 */
-                        a64_emit(out_obj, 0x1E602008U); /* fcmp d0, #0.0 */
-                        a64_emit(out_obj, 0x1E604C20U); /* fcsel d0, d1, d0, mi */
-                        a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
-                        a64_store_vreg(out_obj, fn, ins->dst, 9);
-                        break;
-                    case LIR_TRAP:
-                        a64_emit(out_obj, 0xD4200000U); /* brk #0 */
-                        break;
-                    default:
-                        break;
-                }
-                sc_codeobj_add_location(out_obj, intern->arena, ins_start, ins->location, ins->debug_live);
-            }
-
-            uint32_t term_start = (uint32_t)out_obj->code_len;
-            if (bb->term.kind == LIR_TERM_JMP || bb->term.kind == LIR_TERM_JNZ) {
-                if (fix_count + 2 >= fix_cap) {
-                    fix_cap = fix_cap == 0 ? 16 : fix_cap * 2;
-                    A64Fixup *grown = realloc(fixups, fix_cap * sizeof(A64Fixup));
-                    if (grown == nullptr) abort();
-                    fixups = grown;
-                }
-                uint32_t jump = bb->term.target;
-                if (bb->term.kind == LIR_TERM_JNZ) {
-                    uint32_t opcode;
-                    if (branch_condition < 16) {
-                        opcode = 0x54000000u | branch_condition; /* b.cond */
-                    } else {
-                        uint32_t reg = a64_operand(out_obj, fn, bb->term.cond, 9);
-                        opcode = 0xb5000000u | reg; /* cbnz */
-                    }
-                    fixups[fix_count++] = (A64Fixup){
-                        .off = (uint32_t)out_obj->code_len, .target_bb = jump,
-                        .conditional = true, .opcode = opcode,
-                    };
-                    a64_emit(out_obj, opcode);
-                    jump = bb->term.false_target;
-                }
-                if (jump != b + 1) {
-                    fixups[fix_count++] = (A64Fixup){
-                        .off = (uint32_t)out_obj->code_len, .target_bb = jump,
-                        .opcode = 0x14000000u,
-                    };
-                    a64_emit(out_obj, 0x14000000u); /* b */
-                }
-            } else if (bb->term.kind == LIR_TERM_RET) {
-                const ScLirTerm *t = &bb->term;
-                if (t->ret_val != SC_VREG_NONE && t->ret_loc_count > 0 && t->ret_locs[0].from_mem) {
-                    /* M5a aggregate return: load each part from the value buffer */
-                    a64_load_vreg(out_obj, fn, 10, t->ret_val);
-                    for (uint8_t p = 0; p < t->ret_loc_count; ++p) {
-                        const ScLirAbiLoc *l = &t->ret_locs[p];
-                        char kind = l->file == SC_ABI_FPR ? (l->width == 4 ? 's' : 'd') : 'x';
-                        a64_ldst_off(out_obj, true, kind, l->reg, 10, l->mem_off);
-                    }
-                } else if (t->ret_val != SC_VREG_NONE && t->ret_loc_count > 0 && t->ret_locs[0].file == SC_ABI_FPR) {
-                    a64_load_vreg(out_obj, fn, 9, t->ret_val);
-                    a64_fmov_to_fpr(out_obj, t->ret_locs[0].reg, 9, t->ret_locs[0].width);
-                } else if (t->ret_val != SC_VREG_NONE) {
-                    uint32_t r = t->ret_loc_count > 0 ? t->ret_locs[0].reg : 0;
-                    a64_load_vreg(out_obj, fn, r, t->ret_val);
-                }
-                sc_cfi_rule(out_obj, SC_CFI_REMEMBER, 0, 0);
-                int32_t rest_off = -8;
-                for (int r = 0; r < SC_A64_CALLEE_REGS; ++r) {
-                    if (fn->ra.used_callee_regs & (1U << r)) {
-                        a64_load_slot(out_obj, (uint32_t)(19 + r), rest_off);
-                        sc_cfi_rule(out_obj, SC_CFI_RESTORE, (uint8_t)(19 + r), 0);
-                        rest_off -= 8;
-                    }
-                }
-                a64_emit(out_obj, 0x910003BFU); /* mov sp, x29 */
-                sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 16);
-                a64_emit(out_obj, 0xA8C17BFDU); /* ldp x29, x30, [sp], #16 */
-                sc_cfi_rule(out_obj, SC_CFI_CFA, 31, 0);
-                sc_cfi_rule(out_obj, SC_CFI_RESTORE, 29, 0);
-                sc_cfi_rule(out_obj, SC_CFI_RESTORE, 30, 0);
-                a64_emit(out_obj, 0xD65F03C0U); /* ret */
-                sc_cfi_rule(out_obj, SC_CFI_RESTORE_STATE, 0, 0);
-            }
-            sc_codeobj_add_location(out_obj, intern->arena, term_start, bb->term.location, bb->term.debug_live);
-        }
-
-        for (size_t k = 0; k < fix_count; ++k) {
-            int32_t delta = ((int32_t)bb_offs[fixups[k].target_bb] - (int32_t)fixups[k].off) / 4;
-            if (fixups[k].conditional) {
-                uint32_t imm19 = ((uint32_t)delta & 0x7FFFFU) << 5;
-                a64_patch_u32(out_obj, fixups[k].off, fixups[k].opcode | imm19);
-            } else {
-                uint32_t imm26 = (uint32_t)delta & 0x3FFFFFFU;
-                a64_patch_u32(out_obj, fixups[k].off, fixups[k].opcode | imm26);
-            }
-        }
-        free(fixups);
-        free(bb_offs);
-
-        sc_cfi_end(out_obj);
-        sc_codeobj_add_func(out_obj, fn->name, fn_start, (uint32_t)out_obj->code_len, fn->ra.frame_size);
-        out_obj->funcs[out_obj->func_count - 1].source = fn->span;
-        out_obj->funcs[out_obj->func_count - 1].debug_unmaterialized = out_obj->debug_unmaterialized;
-    }
+    A64Encoder encoder = {};
+    sc_enc_functions(out_obj, intern, target, prog, &A64_ADAPTER, &encoder);
 
     /* BL and ADR function relocations are patched by sc_codeobj_resolve_calls()
      * after any --link-obj objects are merged (M5a). */
