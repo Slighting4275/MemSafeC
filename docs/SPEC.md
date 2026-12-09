@@ -1,6 +1,6 @@
 # Safe C23 Compiler — Formal Engineering Specification
 
-> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M16d complete. Current release v16.0.0.
+> **Status:** Architecture locked (Design Tree Q1–Q22 closed). Roadmap M0 through M17d complete in v17.0.0.
 > **Repository:** `~/src/safec23`
 > **Host Compiler:** Fil-C (`/opt/fil/bin/filcc`, `clang 20.1.8` / Fil-C `0.687`, `x86_64-unknown-linux-gnu`)
 > **Baseline Language:** ISO/IEC 9899:2024 (C23, `__STDC_VERSION__ == 202311L`)
@@ -729,7 +729,7 @@ The full Fil-C-hosted test suite passed. The seed-0 mutation and corpus runs pas
 
 ### 4.15 M17 — Native Debug Types and Variable Locations
 
-The freeze on new `sc_*` built-ins and intrinsics continues through M17. The `v17.0.0` tag is reserved for M17d.
+The freeze on new `sc_*` built-ins and intrinsics continued through M17. M17d is released as `v17.0.0`.
 
 #### M17a — DWARF 4 type graph and stack homes
 
@@ -744,6 +744,10 @@ After register allocation, the compiler records named values live at entry, thro
 #### M17c — Optimized multi-TU debugger coverage
 
 The debugger workflow builds the complete `sc_inspect`, `sc_wav` and `sc_img` CLIs with native optimizations, checks DWARF structure and inspects real caller and vector-loop frames on Linux SSE2, AVX2 and AArch64. For a declaration in a compound statement, the local's lexical range begins after its declaration. The final control flow also has to reach that declaration before DWARF emits a stack location. This keeps scalar fallback stack slots unavailable at vector-loop PCs that share the scalar source line. [M17c implementation and verification](M17c-REVIEW.md)
+
+#### M17d — Release verification
+
+The release gate checks DWARF and live values on Linux SSE2, AVX2 and AArch64, including split slices and caller frames. It checks Mach-O dSYM reproducibility and signatures on Linux, native code and unwind against v16.0.0, CPU-1 benchmarks, and independent `make dist` builds. [v17.0.0 release notes](RELEASE-v17.0.0.md)
 
 ---
 

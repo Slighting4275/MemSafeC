@@ -8,7 +8,7 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**v16.0.0** adds native SIMD for stereo PCM16 interleaving and introduces `sc_img`, a streaming P6 and TGA image tool. Its hot loops exercise packed-byte widening, planar binary32 transforms, saturating byte conversion, and integer metrics. The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M16. [M16 specification](docs/SPEC.md#414-m16--stereo-pcm16-and-streaming-image-simd) · [v16.0.0 release notes](docs/RELEASE-v16.0.0.md)
+**v17.0.0** adds typed parameters, locals, and Safe C23 slices to native DWARF 4. GDB can inspect values in registers, on the stack, and across caller frames. The built-in and intrinsic freeze continues through M17. [M17 specification](docs/SPEC.md#415-m17--native-debug-types-and-variable-locations) · [Release notes and benchmarks](docs/RELEASE-v17.0.0.md)
 
 ---
 
@@ -105,11 +105,11 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v16.0.0
+make dist DIST_REV=v17.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-Use the canonical `make dist` asset and its matching `.sha256` checksum on the release pages. GitHub and GitLab publish the same bytes. These assets are authoritative and supersede the hosts' auto-generated source tarballs. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v16.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v16.0.0)
+Use the canonical `make dist` asset and its matching `.sha256` checksum on the release pages. GitHub and GitLab publish the same bytes. These assets are authoritative and supersede the hosts' auto-generated source tarballs. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v17.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v17.0.0)
 
 ### v14.0.0 integer benchmarks
 
@@ -134,6 +134,8 @@ Native x86-64 builds accept `--cpu-features=sse2` and `--cpu-features=avx2`. SSE
 `build --backend=native --fp-reassociate` opts in to a different floating-point accumulation order for eligible sums and dot products. The flag takes no value and may appear once.
 
 `build -g` emits DWARF 4 on native Linux and macOS, on both x86-64 and AArch64. Linux executables contain the debug sections. Native macOS builds write a matching `<output>.dSYM` bundle alongside the signed executable. Backend A forwards `-g` to the C compiler. Native Win64 builds and commands other than `build` report `SC0013` when given `-g`.
+
+Use GDB's `info args` and `info locals` to inspect values in a frame, or `frame 1` to select its caller. A Safe C23 slice appears as a 16-byte record with `ptr` and `len`. Use `p view.len` for its extent and `p view.ptr[0]@view.len` to inspect its elements while both fields are available. A value or slice field with no valid location at the current PC reports `<optimized out>`. Native Linux `.text` and `.eh_frame` are byte-identical with and without `-g`.
 
 GDB can inspect parameters and locals with stack homes or live register locations, including array elements, struct fields, and slice descriptors. For a slice `s`, use `p s.len` and `p s.ptr[0]@s.len`. A split slice can show one field as `<optimized out>` while the other remains available.
 

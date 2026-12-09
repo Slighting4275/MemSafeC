@@ -2,6 +2,13 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [17.0.0] - 2026-12-08 — M17 Native DWARF 4 Types and Variable Locations
+
+- Native `-g` emits a DWARF 4 type graph, lexical blocks, formal parameters and local variables. Safe C23 slices expose `ptr` and `len` as ordinary fields in GDB. Frame-relative locations follow the existing unwind rules in caller frames.
+- Post-allocation location lists describe live registers, spills and constants. Split slices can retain one field when the other is optimized out. A local enters scope after its declaration, and stack locations require a path that executes that declaration.
+- The debugger suite covers the optimized multi-file `sc_inspect`, `sc_wav` and `sc_img` binaries plus standalone lexical and SIMD stack regressions. Native Linux code and unwind bytes match `v16.0.0` across debug modes. Mach-O emits a reproducible UUID-linked dSYM with relative source paths.
+- The release gate passed both 135/135 `sc_inspect` matrices, 174/174 `sc_wav` runs, the complete `sc_img` matrix, and the DWARF and GDB suites. The freeze on new `sc_*` built-ins and intrinsics continues. [Release notes, benchmarks and verification limits](docs/RELEASE-v17.0.0.md)
+
 ## [16.0.0] - 2026-12-08 — M16 Stereo PCM16 and Streaming Image SIMD
 
 The freeze on new `sc_*` built-ins and intrinsics stayed active throughout M16.
