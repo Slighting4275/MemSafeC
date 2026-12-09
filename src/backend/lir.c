@@ -291,12 +291,6 @@ bool lir_is_unsigned(const ScTargetInfo *t, const ScType *ty) {
 static uint32_t lir_canon_bits(ScLirLower *lc, uint32_t v, uint32_t bits, bool is_u);
 uint32_t lir_k(ScLirLower *lc, int64_t v);
 
-/* M5c: integer (or enum) scalar whose register form is canonicalized. */
-static bool lir_is_int_like(const ScType *ty) {
-    if (ty == nullptr) return false;
-    if (ty->kind == SC_TY_ENUM || ty->kind == SC_TY_BITINT) return true;
-    return ty->kind == SC_TY_PRIM && !lir_is_float(ty) && ty->prim != SC_PRIM_VOID;
-}
 
 ScCType lir_cty_common(ScCType a, ScCType b) {
     if (sc_ctype_is_int(a) && sc_ctype_is_int(b)) {
@@ -1133,6 +1127,68 @@ static uint32_t lir_lower_scalar_select(ScLirLower *lc, const ScExpr *e) {
     return lir_canon_bits(lc, out, result.bits, false);
 }
 
+/*
+ * An lvalue that an assignment reads and writes once: a scalar at an address,
+ * or a bitfield through its record's address. Compound assignment and ++/--
+ * both go through it, so they cannot disagree about how a place is updated.
+ */
+typedef struct LirPlace {
+    uint32_t addr;
+    const ScStructField *bf; /* nullptr for a scalar */
+    const ScType *ty;
+} LirPlace;
+
+static LirPlace lir_place(ScLirLower *lc, const ScExpr *e) {
+    const ScStructField *bf = sc_expr_bitfield(e);
+    return (LirPlace){ bf != nullptr ? lir_bf_base(lc, e) : lir_lower_lvalue_addr(lc, e), bf, e->ty };
+}
+
+static uint32_t lir_place_load(ScLirLower *lc, LirPlace p) {
+    if (p.bf != nullptr) return lir_bf_read(lc, p.addr, p.bf);
+    uint32_t r = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = r, .a = p.addr, .size_bytes = lir_scalar_size(lc->target, (ScType *)p.ty),
+                              .is_unsigned = lir_is_unsigned(lc->target, p.ty), .is_f32 = lir_is_f32(p.ty) });
+    return r;
+}
+
+/*
+ * `x op= y` with x already read as cur: computes cur op rhs as the plan says,
+ * converts the result to x's type, stores it and returns it (the expression's
+ * value). op is the compound operator, ++ or --. place_t and rhs_t are the C
+ * types of x and y; other_is_u picks unsigned forms when they are not both
+ * integers (pointers).
+ */
+static uint32_t lir_place_update(ScLirLower *lc, LirPlace p, ScTokKind op, uint32_t cur, ScCType place_t, uint32_t rhs,
+                                 ScCType rhs_t, bool other_is_u) {
+    /* M5c: `x op= y` is `x = (T)(x op y)` with x op y evaluated in C's common
+     * type of x and y (shifts: promoted x). Before v5.2.0 y was first narrowed
+     * to T, which broke / % and >>, and the stored value was not narrowed. */
+    static constexpr ScCType c_double = { SC_C_FLOAT, 64, false, false };
+    bool is_f = place_t.kind == SC_C_FLOAT || rhs_t.kind == SC_C_FLOAT;
+    ScTokKind base = sc_arith_base_op(op);
+    bool is_shift = base == SC_TOK_LSHIFT || base == SC_TOK_RSHIFT;
+    ScArithPlan plan = sc_arith_plan(op, place_t, rhs_t, lc->prog->trap_overflow);
+    ScCType cty = sc_ctype_is_int(plan.type) ? plan.type : place_t;
+    if (is_f) {
+        cur = lir_convert(lc, cur, place_t, c_double);
+        rhs = lir_convert(lc, rhs, rhs_t, c_double);
+        cty = c_double;
+    } else if (sc_ctype_is_int(plan.type) && !is_shift) {
+        cur = lir_to_common(lc, cur, place_t, cty);
+        rhs = lir_to_common(lc, rhs, rhs_t, cty);
+    }
+    /* Converting to a narrower x wraps the result again at x's width, which
+     * subsumes wrapping at the operation's. Otherwise the result wraps here:
+     * lir_convert skips a conversion to the same type. */
+    if (sc_ctype_is_int(place_t) && place_t.bits < cty.bits) plan.wraps = false;
+    uint32_t res = lir_arith(lc, plan, base, cur, rhs, is_f, other_is_u);
+    res = lir_convert(lc, res, cty, place_t);
+    if (p.bf != nullptr) return lir_bf_write(lc, p.addr, p.bf, res);
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = p.addr, .b = res, .size_bytes = lir_scalar_size(lc->target, (ScType *)p.ty),
+                              .is_f32 = lir_is_f32(p.ty) });
+    return res;
+}
+
 static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
     /* M5d: C 6.3.2.1p3 array-to-pointer decay. An array lvalue in rvalue
      * position is its address; loading from it read the first 8 elements as a
@@ -1234,43 +1290,18 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 return r;
             }
             if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
-                const ScStructField *bf = sc_expr_bitfield(e->unary.operand);
-                if (bf != nullptr) {
-                    uint32_t base = lir_bf_base(lc, e->unary.operand);
-                    uint32_t old_v = lir_bf_read(lc, base, bf);
-                    /* x++ is x + 1 in x's promoted type, so a bitfield as wide as
-                     * int traps there like any int (Q13). A narrower one cannot
-                     * overflow it, and lir_bf_write wraps it to the field. */
-                    ScArithPlan plan = sc_arith_plan_incdec(e->unary.op, lir_cty(lc, e->unary.operand), lc->prog->trap_overflow);
-                    bool trap = plan.trap_overflow;
-                    ScCType pt = plan.type;
-                    uint32_t one = lir_k(lc, 1);
-                    uint32_t nw = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB,
-                                              .dst = nw, .a = old_v, .b = one, .trap_ovf = trap });
-                    if (trap) lir_trap_ovf_narrow(lc, nw, pt.bits);
-                    nw = lir_bf_write(lc, base, bf, nw);
-                    return e->unary.is_postfix ? old_v : nw;
-                }
-                uint32_t addr = lir_lower_lvalue_addr(lc, e->unary.operand);
-                uint8_t sz = lir_scalar_size(lc->target, e->ty);
-                uint32_t old_v = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = old_v, .a = addr, .size_bytes = sz,
-                                          .is_unsigned = lir_is_unsigned(lc->target, e->ty) });
-                uint32_t one = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = one, .imm = 1 });
-                uint32_t nw = lir_new_vreg(lc->fn);
-                bool int_ty = lir_is_int_like(e->ty);
-                ScArithPlan plan = sc_arith_plan_incdec(e->unary.op, lir_cty(lc, e->unary.operand), lc->prog->trap_overflow);
-                lir_emit(lc, (ScLirInst){
-                    .op = e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB,
-                    .dst = nw, .a = old_v, .b = one,
-                    .trap_ovf = plan.trap_overflow,
-                });
-                if (plan.trap_overflow) lir_trap_ovf_narrow(lc, nw, plan.type.bits);
-                /* M5c: the result is the new value of the operand's type */
-                if (int_ty) nw = lir_coerce(lc, nw, nullptr, e->ty);
-                lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = nw, .size_bytes = sz });
+                /* x++ is x += 1, the 1 an int (C23 6.5.3.1): one path for every
+                 * type, so a float adds 1.0 and a bitfield traps like an int. */
+                LirPlace place = lir_place(lc, e->unary.operand);
+                uint32_t old_v = lir_place_load(lc, place);
+                uint32_t one = lir_k(lc, 1);
+                /* 1 fits every integer type, so it is given in the operation's type
+                 * (the plan is unchanged) and needs no conversion. */
+                ScCType place_t = lir_cty(lc, e->unary.operand);
+                ScCType one_t = sc_arith_plan_incdec(e->unary.op, place_t, false).type;
+                if (!sc_ctype_is_int(one_t)) one_t = (ScCType){ SC_C_INT, 32, false, false };
+                uint32_t nw = lir_place_update(lc, place, e->unary.op, old_v, place_t, one, one_t,
+                                               lir_is_unsigned(lc->target, e->unary.operand->ty));
                 return e->unary.is_postfix ? old_v : nw;
             }
             uint32_t v = lir_lower_expr(lc, e->unary.operand);
@@ -1366,49 +1397,14 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 e->binary.op == SC_TOK_PERCENT_EQ || e->binary.op == SC_TOK_AMP_EQ ||
                 e->binary.op == SC_TOK_PIPE_EQ || e->binary.op == SC_TOK_CARET_EQ ||
                 e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ) {
-                const ScStructField *bf = sc_expr_bitfield(e->binary.lhs);
-                uint32_t addr = bf != nullptr ? lir_bf_base(lc, e->binary.lhs)
-                                              : lir_lower_lvalue_addr(lc, e->binary.lhs);
+                /* The place is evaluated before the right operand, and read after it. */
+                LirPlace place = lir_place(lc, e->binary.lhs);
                 uint32_t rhs = lir_lower_expr(lc, e->binary.rhs);
-                uint8_t sz = lir_scalar_size(lc->target, e->binary.lhs->ty);
-                uint32_t cur = SC_VREG_NONE;
-                if (bf != nullptr) {
-                    cur = lir_bf_read(lc, addr, bf);
-                } else {
-                    cur = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur, .a = addr, .size_bytes = sz,
-                                              .is_unsigned = lir_is_unsigned(lc->target, e->binary.lhs->ty),
-                                              .is_f32 = lir_is_f32(e->binary.lhs->ty) });
-                }
-                /* M5c: `x op= y` is `x = (T)(x op y)` with x op y evaluated in C's common
-                 * type of x and y (shifts: promoted x). Before v5.2.0 y was first narrowed
-                 * to T, which broke / % and >>, and the stored value was not narrowed. */
-                ScCType lc_t = lir_cty(lc, e->binary.lhs); /* bitfield-aware */
-                ScCType rc_t = lir_cty(lc, e->binary.rhs);
-                bool is_f = lc_t.kind == SC_C_FLOAT || rc_t.kind == SC_C_FLOAT;
-                bool is_cshift = (e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ);
-                ScArithPlan plan = sc_arith_plan(e->binary.op, lc_t, rc_t, lc->prog->trap_overflow);
-                ScCType cty = sc_ctype_is_int(plan.type) ? plan.type : lc_t;
-                if (is_f) {
-                    cur = lir_convert(lc, cur, lc_t, (ScCType){ SC_C_FLOAT, 64, false, false });
-                    rhs = lir_convert(lc, rhs, rc_t, (ScCType){ SC_C_FLOAT, 64, false, false });
-                    cty = (ScCType){ SC_C_FLOAT, 64, false, false };
-                } else if (sc_ctype_is_int(plan.type) && !is_cshift) {
-                    cur = lir_to_common(lc, cur, lc_t, cty);
-                    rhs = lir_to_common(lc, rhs, rc_t, cty);
-                }
-                /* The result wraps at the operation's width, as in the binary form:
-                 * lir_convert below skips same-type conversions. */
-                uint32_t res = lir_arith(lc, plan, sc_arith_base_op(e->binary.op), cur, rhs, is_f,
-                                         lir_is_unsigned(lc->target, e->binary.lhs->ty) ||
-                                             lir_is_unsigned(lc->target, e->binary.rhs->ty));
-                /* M5c: the stored value and the expression's value have the lhs type */
-                res = lir_convert(lc, res, cty, lc_t);
-                if (bf != nullptr) {
-                    return lir_bf_write(lc, addr, bf, res);
-                }
-                lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = res, .size_bytes = sz, .is_f32 = lir_is_f32(e->binary.lhs->ty) });
-                return res;
+                uint32_t cur = lir_place_load(lc, place);
+                return lir_place_update(lc, place, e->binary.op, cur, lir_cty(lc, e->binary.lhs), rhs,
+                                        lir_cty(lc, e->binary.rhs),
+                                        lir_is_unsigned(lc->target, e->binary.lhs->ty) ||
+                                            lir_is_unsigned(lc->target, e->binary.rhs->ty));
             }
             /* True short-circuit && and || (never evaluates RHS when LHS decides) */
             if (e->binary.op == SC_TOK_AMPAMP || e->binary.op == SC_TOK_PIPEPIPE) {

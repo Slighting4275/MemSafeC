@@ -301,6 +301,10 @@ static const TrapCase TRAP_CASES[] = {
     { "bitfield i32:32 ++",   9,    TRAP, nullptr, HDR "struct S { int32_t x : 32; };\n" ARGS "struct S s = {}; s.x = 2147483647 + (argc - 1); s.x++; return s.x == -2147483648 ? 9 : 3; }\n" },
     { "bitfield i32:32 --x",  9,    TRAP, nullptr, HDR "struct S { int32_t x : 32; };\n" ARGS "struct S s = {}; s.x = -2147483647 - argc; int32_t r = --s.x; return r == 2147483647 ? 9 : 3; }\n" },
     { "bitfield i32:7 ++ wraps", 9, 9,   nullptr, HDR "struct S { int32_t x : 7; };\n" ARGS "struct S s = {}; s.x = 62 + argc; s.x++; return s.x == -64 ? 9 : 3; }\n" },
+    /* ++ and -- on a float add 1.0. Native lowering added integer 1 to the
+     * value's bit pattern, so 2.5 became 2.5000000000000004. */
+    { "double ++ and --",     9,    9,    nullptr, HDR ARGS "double x = 2.5 + (double)(argc - 1); x++; double y = x--; ++x; return (x == 3.5 && y == 3.5) ? 9 : 3; }\n" },
+    { "float ++ and --",      9,    9,    nullptr, HDR ARGS "float x = 1.5f + (float)(argc - 1); float y = ++x; x--; --x; return (x == 0.5f && y == 2.5f) ? 9 : 3; }\n" },
     { "u64 (ull) is unsigned", 9,   9,    nullptr, HDR ARGS "unsigned long long a = 18446744073709551615ULL; unsigned long long b = (unsigned long long)(argc + 1); return (a / b == 9223372036854775807ULL && a > b) ? 9 : 3; }\n" },
     { "bitfield promotion",   0,    0,    "-1 -4 4294967295 -1 -1 4294967295 1 -5\n",
       HDR "struct S { uint32_t a : 5; int32_t b : 7; uint32_t c : 32; uint64_t d : 5; uint64_t e : 40; uint16_t f : 3; };\n"

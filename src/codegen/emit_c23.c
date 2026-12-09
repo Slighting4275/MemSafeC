@@ -559,9 +559,13 @@ static void sc_emit_arith_check(ScEmitter *em, ScArithCheck check, const ScType 
     }
 }
 
-static void sc_emit_int_compound(ScEmitter *em, const ScExpr *e, const char *op,
-                                 ScArithCheck check, const char *overflow) {
-    const ScExpr *lhs = e->binary.lhs;
+/* `x op= y`, and x++ / x-- with rhs == nullptr (y is the int 1). The place is
+ * evaluated once: a bitfield pins its containing record, anything else its
+ * address. Runs the check, stores (T)(x op y), and yields the stored value,
+ * or with yield_old the value x had (postfix ++). overflow, if set, is the
+ * SC_OVF_* macro the arithmetic plan calls for. */
+static void sc_emit_place_update(ScEmitter *em, const ScExpr *lhs, const ScExpr *rhs, const char *op,
+                                 ScArithCheck check, const char *overflow, bool yield_old) {
     const char *place = "(*_sc_p)";
     char bf_place[512];
     if (sc_expr_bitfield(lhs) != nullptr) {
@@ -574,15 +578,17 @@ static void sc_emit_int_compound(ScEmitter *em, const ScExpr *e, const char *op,
         fputs("); ", em->out);
     }
     fputs("auto _sc_b = +(", em->out);
-    sc_emit_expr(em, e->binary.rhs, false, nullptr);
+    if (rhs != nullptr) sc_emit_expr(em, rhs, false, nullptr);
+    else fputc('1', em->out);
     fputs("); ", em->out);
+    if (yield_old) fprintf(em->out, "auto _sc_old = +%s; ", place);
     sc_emit_arith_check(em, check, lhs->ty, place, "_sc_b");
     fprintf(em->out, "%s = (", place);
     sc_emit_type(em, lhs->ty, nullptr, false);
     fputs(")(", em->out);
     if (overflow != nullptr) fprintf(em->out, "%s(%s, _sc_b)", overflow, place);
     else fprintf(em->out, "%s %s _sc_b", place, op);
-    fputs("); })", em->out);
+    fputs(yield_old ? "); _sc_old; })" : "); })", em->out);
 }
 
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
@@ -686,27 +692,11 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 break;
             }
             if (ovf_incdec) {
-                /* M5c: --trap-overflow: x++ / --x evaluate x + 1 in the promoted type,
-                 * then store it back (narrowing like C's own ++). The place is
-                 * evaluated once; a bitfield pins its containing record. */
-                const ScExpr *pl = e->unary.operand;
-                const char *mac = e->unary.op == SC_TOK_PLUSPLUS ? "SC_OVF_ADD" : "SC_OVF_SUB";
-                const char *place = "(*_sc_p)";
-                char bf_place[512];
-                if (sc_expr_bitfield(pl) != nullptr) {
-                    sc_emit_pin_record(em, pl);
-                    snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, pl->member.field));
-                    place = bf_place;
-                } else {
-                    fputs("({ __typeof__(", em->out);
-                    sc_emit_expr(em, pl, false, nullptr);
-                    fputs(") *_sc_p = &(", em->out);
-                    sc_emit_expr(em, pl, false, nullptr);
-                    fputs("); ", em->out);
-                }
-                fprintf(em->out, "auto _sc_old = +%s; %s = (", place, place);
-                sc_emit_type(em, pl->ty, nullptr, false);
-                fprintf(em->out, ")%s(_sc_old, 1); %s; })", mac, e->unary.is_postfix ? "_sc_old" : place);
+                /* M5c: --trap-overflow: x++ is x += 1, through the same place update
+                 * as compound assignment; a postfix form yields the old value. */
+                bool inc = e->unary.op == SC_TOK_PLUSPLUS;
+                sc_emit_place_update(em, e->unary.operand, nullptr, inc ? "+" : "-", SC_ARITH_NONE,
+                                     inc ? "SC_OVF_ADD" : "SC_OVF_SUB", e->unary.is_postfix);
                 break;
             }
             const char *op = "";
@@ -767,7 +757,8 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             const char *compound = int_operands ? sc_compound_c(op) : nullptr;
             if (compound != nullptr) {
-                sc_emit_int_compound(em, e, compound, sc_arith_check(op), ovf_ints && ovf_compound ? ovf_mac : nullptr);
+                sc_emit_place_update(em, e->binary.lhs, e->binary.rhs, compound, sc_arith_check(op),
+                                     ovf_ints && ovf_compound ? ovf_mac : nullptr, false);
             } else if (ovf_ints && ovf_mac != nullptr && !ovf_compound) {
                 /* M5c: --trap-overflow, binary + - * */
                 fprintf(em->out, "%s(", ovf_mac);
