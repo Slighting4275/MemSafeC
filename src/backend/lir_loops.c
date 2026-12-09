@@ -84,7 +84,7 @@ static ScLirOp lir_vector_binary_op(ScTokKind op) {
 }
 
 static bool lir_vector_may_trap(const ScLirLower *lc, ScCType type, ScLirOp op) {
-    return lc->prog->trap_overflow && !type.is_u &&
+    return sc_arith_traps(type, lc->prog->trap_overflow) &&
            (op == LIR_ADD || op == LIR_SUB || op == LIR_MUL);
 }
 

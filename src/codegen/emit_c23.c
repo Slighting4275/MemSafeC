@@ -437,10 +437,14 @@ static bool sc_emit_is_assign_op(ScTokKind op) {
     }
 }
 
-/* M5c: --trap-overflow applies to ordinary integer types (and enums). _BitInt is
- * excluded: C23 ckd_* does not accept bit-precise types. */
+/* M5c: an integer type that is not bit-precise (and enums). */
 static bool sc_emit_is_ovf_int(const ScType *ty) {
     return sc_emit_is_int(ty) && ty->kind != SC_TY_BITINT;
+}
+
+/* The C type of an expression (sema/ctype.h), which decides --trap-overflow. */
+static ScCType sc_emit_ctype(ScEmitter *em, const ScExpr *e) {
+    return sc_ctype_of_expr(em->sema->target, em->sema->diag, e);
 }
 
 static bool sc_emit_is_comparison(ScTokKind op) {
@@ -669,16 +673,19 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             fputc(')', em->out);
             break;
         case SC_EXPR_UNARY: {
-            bool ovf_int = em->opts != nullptr && em->opts->trap_overflow &&
-                           sc_emit_is_ovf_int(e->unary.operand->ty);
-            if (ovf_int && e->unary.op == SC_TOK_MINUS) {
+            bool trap = em->opts != nullptr && em->opts->trap_overflow;
+            ScCType operand_c = trap ? sc_emit_ctype(em, e->unary.operand) : (ScCType){};
+            bool ovf_neg = e->unary.op == SC_TOK_MINUS && sc_arith_plan_negate(operand_c, trap).trap_overflow;
+            bool ovf_incdec = (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) &&
+                              sc_arith_plan_incdec(e->unary.op, operand_c, trap).trap_overflow;
+            if (ovf_neg) {
                 /* M5c: --trap-overflow: -x is 0 - x in the promoted type */
                 fputs("SC_OVF_SUB(0, ", em->out);
                 sc_emit_expr(em, e->unary.operand, false, nullptr);
                 fputc(')', em->out);
                 break;
             }
-            if (ovf_int && (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS)) {
+            if (ovf_incdec) {
                 /* M5c: --trap-overflow: x++ / --x evaluate x + 1 in the promoted type,
                  * then store it back (narrowing like C's own ++). The place is
                  * evaluated once; a bitfield pins its containing record. */
@@ -742,10 +749,11 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         case SC_EXPR_BINARY: {
             ScTokKind op = e->binary.op;
             bool int_operands = sc_emit_is_int(e->binary.lhs->ty) && sc_emit_is_int(e->binary.rhs->ty);
-            /* A _BitInt operand does not decide: u17 * u16 is computed in int and
-             * is checked. SC_OVF_OP skips the check when the common type is
-             * bit-precise, which only the C compiler knows for nested operands. */
-            bool ovf_ints = em->opts != nullptr && em->opts->trap_overflow && int_operands;
+            /* The plan decides from C's types, not the recorded ones: u17 * u16 is
+             * int and checked; (i32 * bi40) + i32 is bit-precise and wraps. */
+            bool ovf_ints = em->opts != nullptr && em->opts->trap_overflow && int_operands &&
+                            sc_arith_plan(op, sc_emit_ctype(em, e->binary.lhs), sc_emit_ctype(em, e->binary.rhs),
+                                          true).trap_overflow;
             const char *ovf_mac = nullptr;
             bool ovf_compound = false;
             switch (op) {

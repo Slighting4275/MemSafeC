@@ -540,17 +540,6 @@ static uint32_t lir_arena_map(ScLirLower *lc, uint32_t len) {
     return base;
 }
 
-/* Width in bits of an integer operand after C integer promotion (int is 32 bits). */
-static uint32_t lir_promoted_bits(const ScTargetInfo *t, const ScType *ty) {
-    uint32_t sz = lir_scalar_size(t, (ScType *)ty);
-    return sz <= 4 ? 32 : sz * 8;
-}
-
-/* M5c: signedness after integer promotion (bool, u8 and u16 promote to int). */
-static bool lir_promoted_unsigned(const ScTargetInfo *t, const ScType *ty) {
-    return lir_is_unsigned(t, ty) && lir_scalar_size(t, (ScType *)ty) >= 4;
-}
-
 /* M5c: canonical register form of an N-bit value (sign- or zero-extended to 64). */
 static uint32_t lir_canon_bits(ScLirLower *lc, uint32_t v, uint32_t bits, bool is_u) {
     if (bits == 0 || bits >= 64) return v;
@@ -596,6 +585,53 @@ static void lir_trap_ovf_narrow(ScLirLower *lc, uint32_t r, uint32_t bits) {
 static void lir_check_shift(ScLirLower *lc, uint32_t b, uint32_t bits) {
     /* unsigned compare folds the negative case into the upper bound */
     lir_trap_unless(lc, lir_op2(lc, LIR_UCMP_LT, b, lir_k(lc, bits)));
+}
+
+/*
+ * `a op b` as the plan says: Q13's check, the operation, --trap-overflow's
+ * trap, and the wrap to the computation type's width. op is the base operator
+ * (+, not += or ++); a and b are already in plan.type. Floats (is_f) and
+ * operands that are not both integers compute in 64 bits; other_is_u then
+ * picks the unsigned forms, as pointers need.
+ */
+static uint32_t lir_arith(ScLirLower *lc, ScArithPlan plan, ScTokKind op, uint32_t a, uint32_t b, bool is_f,
+                          bool other_is_u) {
+    bool ints = sc_ctype_is_int(plan.type);
+    uint32_t cbits = ints ? plan.type.bits : 64;
+    bool is_u = ints ? plan.type.is_u : other_is_u;
+    if (plan.check == SC_ARITH_DIVISOR) {
+        lir_check_divisor(lc, a, b, is_u, cbits);
+    } else if (plan.check == SC_ARITH_SHIFT) {
+        lir_check_shift(lc, b, cbits);
+    }
+    uint32_t r = lir_new_vreg(lc->fn);
+    ScLirOp lop = LIR_ADD;
+    switch (op) {
+        case SC_TOK_PLUS:    lop = is_f ? LIR_FADD : LIR_ADD; break;
+        case SC_TOK_MINUS:   lop = is_f ? LIR_FSUB : LIR_SUB; break;
+        case SC_TOK_STAR:    lop = is_f ? LIR_FMUL : LIR_MUL; break;
+        case SC_TOK_SLASH:   lop = is_f ? LIR_FDIV : (is_u ? LIR_UDIV : LIR_SDIV); break;
+        case SC_TOK_PERCENT: lop = is_u ? LIR_UREM : LIR_SREM; break;
+        case SC_TOK_LSHIFT:  lop = LIR_SHL; break;
+        case SC_TOK_RSHIFT:  lop = is_u ? LIR_SHR : LIR_SAR; break;
+        case SC_TOK_AMP:     lop = LIR_AND; break;
+        case SC_TOK_PIPE:    lop = LIR_OR; break;
+        case SC_TOK_CARET:   lop = LIR_XOR; break;
+        case SC_TOK_EQEQ:    lop = LIR_CMP_EQ; break;
+        case SC_TOK_BANG_EQ: lop = LIR_CMP_NE; break;
+        case SC_TOK_LT:      lop = is_u ? LIR_UCMP_LT : LIR_CMP_LT; break;
+        case SC_TOK_LT_EQ:   lop = is_u ? LIR_UCMP_LE : LIR_CMP_LE; break;
+        case SC_TOK_GT:      lop = is_u ? LIR_UCMP_GT : LIR_CMP_GT; break;
+        case SC_TOK_GT_EQ:   lop = is_u ? LIR_UCMP_GE : LIR_CMP_GE; break;
+        case SC_TOK_AMPAMP:  lop = LIR_AND; break;
+        case SC_TOK_PIPEPIPE:lop = LIR_OR; break;
+        default: break;
+    }
+    lir_emit(lc, (ScLirInst){ .op = lop, .dst = r, .a = a, .b = b, .trap_ovf = plan.trap_overflow });
+    if (plan.trap_overflow) lir_trap_ovf_narrow(lc, r, cbits);
+    /* M5c: results narrower than 64 bits wrap (signed with -fwrapv semantics) */
+    if (plan.wraps) r = lir_canon_bits(lc, r, cbits, is_u);
+    return r;
 }
 
 static uint8_t lir_bf_piece(uint32_t remaining) {
@@ -1205,8 +1241,9 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                     /* x++ is x + 1 in x's promoted type, so a bitfield as wide as
                      * int traps there like any int (Q13). A narrower one cannot
                      * overflow it, and lir_bf_write wraps it to the field. */
-                    ScCType pt = sc_ctype_promote(lir_cty(lc, e->unary.operand));
-                    bool trap = lc->prog->trap_overflow && sc_ctype_is_int(pt) && !pt.is_u && !pt.bit_precise;
+                    ScArithPlan plan = sc_arith_plan_incdec(e->unary.op, lir_cty(lc, e->unary.operand), lc->prog->trap_overflow);
+                    bool trap = plan.trap_overflow;
+                    ScCType pt = plan.type;
                     uint32_t one = lir_k(lc, 1);
                     uint32_t nw = lir_new_vreg(lc->fn);
                     lir_emit(lc, (ScLirInst){ .op = e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB,
@@ -1224,16 +1261,13 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = one, .imm = 1 });
                 uint32_t nw = lir_new_vreg(lc->fn);
                 bool int_ty = lir_is_int_like(e->ty);
-                /* --trap-overflow excludes _BitInt, as Backend A does (C23 ckd_* rejects it). */
-                bool ovf = int_ty && e->ty->kind != SC_TY_BITINT && !lir_promoted_unsigned(lc->target, e->ty);
+                ScArithPlan plan = sc_arith_plan_incdec(e->unary.op, lir_cty(lc, e->unary.operand), lc->prog->trap_overflow);
                 lir_emit(lc, (ScLirInst){
                     .op = e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB,
                     .dst = nw, .a = old_v, .b = one,
-                    .trap_ovf = lc->prog->trap_overflow && ovf,
+                    .trap_ovf = plan.trap_overflow,
                 });
-                if (ovf) {
-                    lir_trap_ovf_narrow(lc, nw, lir_promoted_bits(lc->target, e->ty));
-                }
+                if (plan.trap_overflow) lir_trap_ovf_narrow(lc, nw, plan.type.bits);
                 /* M5c: the result is the new value of the operand's type */
                 if (int_ty) nw = lir_coerce(lc, nw, nullptr, e->ty);
                 lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = addr, .b = nw, .size_bytes = sz });
@@ -1247,7 +1281,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             uint32_t o_bits = o_int ? op_c.bits : 64;
             bool o_u = o_int && op_c.is_u;
             if (e->unary.op == SC_TOK_MINUS) {
-                if (lc->prog->trap_overflow && o_int && !o_u && !op_c.bit_precise) {
+                if (sc_arith_plan_negate(oc, lc->prog->trap_overflow).trap_overflow) {
                     /* M5c: -x traps on overflow under --trap-overflow, as with -ftrapv */
                     lir_emit(lc, (ScLirInst){ .op = LIR_SUB, .dst = r, .a = lir_k(lc, 0), .b = v, .trap_ovf = true });
                     lir_trap_ovf_narrow(lc, r, o_bits);
@@ -1353,55 +1387,21 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 ScCType rc_t = lir_cty(lc, e->binary.rhs);
                 bool is_f = lc_t.kind == SC_C_FLOAT || rc_t.kind == SC_C_FLOAT;
                 bool is_cshift = (e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ);
-                bool ints = sc_ctype_is_int(lc_t) && sc_ctype_is_int(rc_t);
-                ScCType cty = lc_t;
+                ScArithPlan plan = sc_arith_plan(e->binary.op, lc_t, rc_t, lc->prog->trap_overflow);
+                ScCType cty = sc_ctype_is_int(plan.type) ? plan.type : lc_t;
                 if (is_f) {
                     cur = lir_convert(lc, cur, lc_t, (ScCType){ SC_C_FLOAT, 64, false, false });
                     rhs = lir_convert(lc, rhs, rc_t, (ScCType){ SC_C_FLOAT, 64, false, false });
                     cty = (ScCType){ SC_C_FLOAT, 64, false, false };
-                } else if (ints && is_cshift) {
-                    cty = sc_ctype_promote(lc_t);
-                } else if (ints) {
-                    cty = lir_cty_common(lc_t, rc_t);
+                } else if (sc_ctype_is_int(plan.type) && !is_cshift) {
                     cur = lir_to_common(lc, cur, lc_t, cty);
                     rhs = lir_to_common(lc, rhs, rc_t, cty);
                 }
-                uint32_t cbits = ints ? cty.bits : 64;
-                bool is_u = ints ? cty.is_u : (lir_is_unsigned(lc->target, e->binary.lhs->ty) || lir_is_unsigned(lc->target, e->binary.rhs->ty));
-                ScArithCheck arith = is_f ? SC_ARITH_NONE : sc_arith_check(e->binary.op);
-                if (arith == SC_ARITH_DIVISOR) {
-                    lir_check_divisor(lc, cur, rhs, is_u, cbits);
-                } else if (arith == SC_ARITH_SHIFT) {
-                    lir_check_shift(lc, rhs, cbits);
-                }
-                uint32_t res = lir_new_vreg(lc->fn);
-                ScLirOp aop = LIR_ADD;
-                switch (e->binary.op) {
-                    case SC_TOK_PLUS_EQ:    aop = is_f ? LIR_FADD : LIR_ADD; break;
-                    case SC_TOK_MINUS_EQ:   aop = is_f ? LIR_FSUB : LIR_SUB; break;
-                    case SC_TOK_STAR_EQ:    aop = is_f ? LIR_FMUL : LIR_MUL; break;
-                    case SC_TOK_SLASH_EQ:   aop = is_f ? LIR_FDIV : (is_u ? LIR_UDIV : LIR_SDIV); break;
-                    case SC_TOK_PERCENT_EQ: aop = is_u ? LIR_UREM : LIR_SREM; break;
-                    case SC_TOK_AMP_EQ:     aop = LIR_AND; break;
-                    case SC_TOK_PIPE_EQ:    aop = LIR_OR; break;
-                    case SC_TOK_CARET_EQ:   aop = LIR_XOR; break;
-                    case SC_TOK_LSHIFT_EQ:  aop = LIR_SHL; break;
-                    case SC_TOK_RSHIFT_EQ:  aop = is_u ? LIR_SHR : LIR_SAR; break;
-                    default: break;
-                }
-                bool c_trap = lc->prog->trap_overflow && ints && !is_u && !cty.bit_precise &&
-                              (aop == LIR_ADD || aop == LIR_SUB || aop == LIR_MUL);
-                lir_emit(lc, (ScLirInst){ .op = aop, .dst = res, .a = cur, .b = rhs, .trap_ovf = c_trap });
-                if (c_trap) {
-                    lir_trap_ovf_narrow(lc, res, cbits);
-                }
-                /* The result wraps at the operation's width, as in the binary form.
-                 * lir_convert below skips same-type conversions, so without this an
-                 * int32 sum kept its carry in the expression's value, and a _BitInt
-                 * stored wider than its width (_BitInt(40) in 8 bytes) kept it in memory. */
-                if (ints && (aop == LIR_ADD || aop == LIR_SUB || aop == LIR_MUL || aop == LIR_SHL)) {
-                    res = lir_canon_bits(lc, res, cbits, is_u);
-                }
+                /* The result wraps at the operation's width, as in the binary form:
+                 * lir_convert below skips same-type conversions. */
+                uint32_t res = lir_arith(lc, plan, sc_arith_base_op(e->binary.op), cur, rhs, is_f,
+                                         lir_is_unsigned(lc->target, e->binary.lhs->ty) ||
+                                             lir_is_unsigned(lc->target, e->binary.rhs->ty));
                 /* M5c: the stored value and the expression's value have the lhs type */
                 res = lir_convert(lc, res, cty, lc_t);
                 if (bf != nullptr) {
@@ -1478,65 +1478,13 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             /* M5c: operate in C's common type. Shifts take the promoted left operand's
              * type; every other operator applies the usual arithmetic conversions
              * (before v5.2.0 "either operand unsigned" chose unsigned, so u8 < -1 held). */
+            ScArithPlan plan = sc_arith_plan(e->binary.op, at, bt, lc->prog->trap_overflow);
             bool is_shift = (e->binary.op == SC_TOK_LSHIFT || e->binary.op == SC_TOK_RSHIFT);
-            bool ints = sc_ctype_is_int(at) && sc_ctype_is_int(bt);
-            uint32_t cbits = 64;
-            bool is_u = at.is_u || bt.is_u; /* pointers compare unsigned */
-            bool bit_precise = false;
-            if (ints && is_shift) {
-                ScCType p = sc_ctype_promote(at);
-                cbits = p.bits;
-                is_u = p.is_u;
-                bit_precise = p.bit_precise;
-            } else if (ints) {
-                ScCType c = lir_cty_common(at, bt);
-                cbits = c.bits;
-                is_u = c.is_u;
-                bit_precise = c.bit_precise;
-                a = lir_to_common(lc, a, at, c);
-                b = lir_to_common(lc, b, bt, c);
+            if (sc_ctype_is_int(plan.type) && !is_shift) {
+                a = lir_to_common(lc, a, at, plan.type);
+                b = lir_to_common(lc, b, bt, plan.type);
             }
-            /* Q13: Runtime trap on division/modulo by zero and out-of-range shifts in native LIR */
-            ScArithCheck arith = sc_arith_check(e->binary.op);
-            if (arith == SC_ARITH_DIVISOR) {
-                lir_check_divisor(lc, a, b, is_u, cbits);
-            } else if (arith == SC_ARITH_SHIFT) {
-                lir_check_shift(lc, b, cbits);
-            }
-            uint32_t r = lir_new_vreg(lc->fn);
-            ScLirOp op = LIR_ADD;
-            switch (e->binary.op) {
-                case SC_TOK_PLUS:    op = LIR_ADD; break;
-                case SC_TOK_MINUS:   op = LIR_SUB; break;
-                case SC_TOK_STAR:    op = LIR_MUL; break;
-                case SC_TOK_SLASH:   op = is_u ? LIR_UDIV : LIR_SDIV; break;
-                case SC_TOK_PERCENT: op = is_u ? LIR_UREM : LIR_SREM; break;
-                case SC_TOK_LSHIFT:  op = LIR_SHL; break;
-                case SC_TOK_RSHIFT:  op = is_u ? LIR_SHR : LIR_SAR; break;
-                case SC_TOK_AMP:     op = LIR_AND; break;
-                case SC_TOK_PIPE:    op = LIR_OR; break;
-                case SC_TOK_CARET:   op = LIR_XOR; break;
-                case SC_TOK_EQEQ:    op = LIR_CMP_EQ; break;
-                case SC_TOK_BANG_EQ: op = LIR_CMP_NE; break;
-                case SC_TOK_LT:      op = is_u ? LIR_UCMP_LT : LIR_CMP_LT; break;
-                case SC_TOK_LT_EQ:   op = is_u ? LIR_UCMP_LE : LIR_CMP_LE; break;
-                case SC_TOK_GT:      op = is_u ? LIR_UCMP_GT : LIR_CMP_GT; break;
-                case SC_TOK_GT_EQ:   op = is_u ? LIR_UCMP_GE : LIR_CMP_GE; break;
-                case SC_TOK_AMPAMP:  op = LIR_AND; break;
-                case SC_TOK_PIPEPIPE:op = LIR_OR; break;
-                default: break;
-            }
-            bool trap_ovf = lc->prog->trap_overflow && ints && !is_u && !bit_precise &&
-                            (op == LIR_ADD || op == LIR_SUB || op == LIR_MUL);
-            lir_emit(lc, (ScLirInst){ .op = op, .dst = r, .a = a, .b = b, .trap_ovf = trap_ovf });
-            if (trap_ovf) {
-                lir_trap_ovf_narrow(lc, r, cbits);
-            }
-            /* M5c: 32-bit results wrap (signed with -fwrapv semantics, unsigned mod 2^32) */
-            if (ints && (op == LIR_ADD || op == LIR_SUB || op == LIR_MUL || op == LIR_SHL)) {
-                r = lir_canon_bits(lc, r, cbits, is_u);
-            }
-            return r;
+            return lir_arith(lc, plan, e->binary.op, a, b, false, at.is_u || bt.is_u /* pointers compare unsigned */);
         }
         case SC_EXPR_INDEX:
         case SC_EXPR_MEMBER: {

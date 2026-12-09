@@ -9,6 +9,7 @@
  */
 
 #include "front/ast.h"
+#include "sema/ctype.h"
 
 #include <stdint.h>
 
@@ -31,5 +32,36 @@ typedef enum ScArithCheck : uint8_t {
 
 /* The check an integer binary or compound-assignment operator needs. */
 ScArithCheck sc_arith_check(ScTokKind op);
+
+/*
+ * How an integer operation is computed, checked and wrapped. Native lowering
+ * and Backend A both follow the plan, so the C conversion rules, Q13's checks
+ * and --trap-overflow's rule are decided here and nowhere else.
+ */
+typedef struct ScArithPlan {
+    ScCType type;        /* The C type the operation computes in: the operands' common type, a
+                          * shift's promoted left operand. { SC_C_OTHER, 0 } unless both
+                          * operands are integers. */
+    ScArithCheck check;  /* SC_ARITH_NONE when an operand is a float. */
+    bool trap_overflow;  /* --trap-overflow: + - * in a signed type that is not bit-precise
+                          * traps when the result does not fit type. */
+    bool wraps;          /* Integer + - * <<: the result is reduced to type.bits. */
+} ScArithPlan;
+
+/* The operator a compound assignment, ++ or -- applies: + for +=, ++ and so on. */
+ScTokKind sc_arith_base_op(ScTokKind op);
+
+/* `x op y`, or `x op= y`, for operands of C types lhs and rhs (sc_ctype_of_expr). */
+ScArithPlan sc_arith_plan(ScTokKind op, ScCType lhs, ScCType rhs, bool trap_overflow);
+
+/* `x++`, `--x` and so on: x + 1 or x - 1, where 1 is an int (C23 6.5.3.1). */
+ScArithPlan sc_arith_plan_incdec(ScTokKind op, ScCType operand, bool trap_overflow);
+
+/* `-x`: 0 - x in x's promoted type. */
+ScArithPlan sc_arith_plan_negate(ScCType operand, bool trap_overflow);
+
+/* Whether --trap-overflow checks + - * computed in type: a signed integer
+ * that is not bit-precise (C23 ckd_* and native lowering exempt _BitInt). */
+bool sc_arith_traps(ScCType type, bool trap_overflow);
 
 #endif /* SC_SEMA_CHECKS_H */

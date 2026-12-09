@@ -377,19 +377,6 @@ static inline int64_t sc_abs_i64(int64_t x) {
         if ((unsigned long long)(b) >= (width)) SC_TRAP();                       \
     } while (0)
 
-/*
- * M5c: --trap-overflow. The operation runs in C's common type of the promoted
- * operands (the unary + promotes bool, char, short, enum and bitfields); a
- * signed result that does not fit traps, an unsigned one wraps. Emitted
- * explicitly so the guarantee does not depend on -ftrapv, which GCC skips for
- * some multiplications at -O2. Native Backend B applies the same rule.
- *
- * _BitInt is excluded: when the common type is bit-precise the operation runs
- * unchecked, as natively. The emitter cannot always tell, because a binary
- * expression records its left operand's type, so the C compiler decides with
- * _Generic. The builtins replace ckd_*, which C23 rejects for a bit-precise
- * operand even when the common type is standard (uint64_t * _BitInt(40)).
- */
 /* Without --trap-overflow signed arithmetic wraps (Backend A passes -fwrapv),
  * so a constant expression that wraps is defined. Clang (-Winteger-overflow)
  * and GCC (-Woverflow, on by default) still warn about it, which fails
@@ -399,21 +386,25 @@ static inline int64_t sc_abs_i64(int64_t x) {
 #elif defined(__GNUC__)
 #pragma GCC diagnostic ignored "-Woverflow"
 #endif
-#define SC_OVF_STANDARD_INT(x)                                                   \
-    _Generic((x), int: 1, unsigned int: 1, long: 1, unsigned long: 1,           \
-             long long: 1, unsigned long long: 1, default: 0)
+
+/*
+ * M5c: --trap-overflow. The operation runs in C's common type of the promoted
+ * operands (the unary + promotes bool, char, short, enum and bitfields) and
+ * traps when the result does not fit. Emitted explicitly so the guarantee does
+ * not depend on -ftrapv, which GCC skips for some multiplications at -O2.
+ *
+ * The emitter uses these only where the shared arithmetic plan
+ * (sema/checks.h) says the operation traps: a signed common type that is not
+ * bit-precise. Native Backend B follows the same plan. The builtins, unlike
+ * C23 ckd_*, accept a bit-precise operand whose common type is standard
+ * (_BitInt(40) * int64_t).
+ */
 #define SC_OVF_OP(builtin, op, a, b)                                             \
     ({                                                                           \
         auto _sc_oa = +(a);                                                      \
         auto _sc_ob = +(b);                                                      \
         __typeof__(_sc_oa op _sc_ob) _sc_or;                                     \
-        if (SC_OVF_STANDARD_INT(_sc_or)) {                                       \
-            if (builtin(_sc_oa, _sc_ob, &_sc_or) &&                              \
-                (__typeof__(_sc_or))-1 < (__typeof__(_sc_or))1)                  \
-                SC_TRAP();                                                       \
-        } else {                                                                 \
-            _sc_or = _sc_oa op _sc_ob;                                           \
-        }                                                                        \
+        if (builtin(_sc_oa, _sc_ob, &_sc_or)) SC_TRAP();                         \
         _sc_or;                                                                  \
     })
 #define SC_OVF_ADD(a, b) SC_OVF_OP(__builtin_add_overflow, +, a, b)

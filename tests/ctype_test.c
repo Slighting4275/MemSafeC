@@ -5,6 +5,7 @@
  * which bounds checks are elided and what arithmetic is emitted.
  */
 
+#include "sema/checks.h"
 #include "sema/ctype.h"
 
 #include <stdio.h>
@@ -153,11 +154,65 @@ static void test_expressions(void) {
     CHECK(diag.recursion_depth == 0);
 }
 
+/* The arithmetic plan both backends follow: type, Q13 check, --trap-overflow
+ * and wrapping. Each row would have caught one of the divergences the
+ * differential test found by chance. */
+static void test_arith_plan(void) {
+    const ScCType i8 = { SC_C_INT, 8, false, false }, u8 = { SC_C_INT, 8, true, false };
+    const ScCType u16 = { SC_C_INT, 16, true, false }, i32 = { SC_C_INT, 32, false, false };
+    const ScCType u32 = { SC_C_INT, 32, true, false }, i64 = { SC_C_INT, 64, false, false };
+    const ScCType s17 = { SC_C_INT, 17, false, true }, u17 = { SC_C_INT, 17, true, true };
+    const ScCType s40 = { SC_C_INT, 40, false, true }, u40 = { SC_C_INT, 40, true, true };
+    const ScCType f64 = { SC_C_FLOAT, 64, false, false }, none = {};
+    static const struct {
+        ScTokKind op;
+        ScCType a, b;
+        bool flag;
+        ScCType type;
+        ScArithCheck check;
+        bool trap, wraps;
+    } rows[] = {
+        { SC_TOK_PLUS, i32, i32, true, i32, SC_ARITH_NONE, true, true },
+        { SC_TOK_PLUS, i32, i32, false, i32, SC_ARITH_NONE, false, true },   /* flag off */
+        { SC_TOK_PLUS, u32, i32, true, u32, SC_ARITH_NONE, false, true },    /* unsigned wraps */
+        { SC_TOK_STAR, u17, u16, true, i32, SC_ARITH_NONE, true, true },     /* int, so checked */
+        { SC_TOK_STAR, u40, i64, true, i64, SC_ARITH_NONE, true, true },     /* int64_t, so checked */
+        { SC_TOK_PLUS, s40, i32, true, s40, SC_ARITH_NONE, false, true },    /* bit-precise wraps */
+        { SC_TOK_PLUS_EQ, i8, i32, true, i32, SC_ARITH_NONE, true, true },   /* x op= y is x op y */
+        { SC_TOK_SLASH, i32, i32, true, i32, SC_ARITH_DIVISOR, false, false },
+        { SC_TOK_PERCENT_EQ, u8, u8, true, i32, SC_ARITH_DIVISOR, false, false },
+        { SC_TOK_LSHIFT, u8, i64, true, i32, SC_ARITH_SHIFT, false, true },  /* promoted left operand */
+        { SC_TOK_RSHIFT_EQ, u17, i32, true, u17, SC_ARITH_SHIFT, false, false },
+        { SC_TOK_LT, i32, u32, true, u32, SC_ARITH_NONE, false, false },
+        { SC_TOK_PLUS, f64, i32, true, none, SC_ARITH_NONE, false, false },  /* floats: no plan */
+        { SC_TOK_SLASH, f64, f64, true, none, SC_ARITH_NONE, false, false },
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+        ScArithPlan p = sc_arith_plan(rows[i].op, rows[i].a, rows[i].b, rows[i].flag);
+        if (!same(p.type, rows[i].type) || p.check != rows[i].check || p.trap_overflow != rows[i].trap ||
+            p.wraps != rows[i].wraps) {
+            fprintf(stderr, "FAIL [ctype] arithmetic plan, row %zu\n", i);
+            ++failures;
+        }
+    }
+    /* x++ is x + 1 with an int 1; -x is 0 - x in x's promoted type. */
+    CHECK(sc_arith_plan_incdec(SC_TOK_PLUSPLUS, s17, true).trap_overflow);   /* int */
+    CHECK(same(sc_arith_plan_incdec(SC_TOK_PLUSPLUS, s17, true).type, i32));
+    CHECK(!sc_arith_plan_incdec(SC_TOK_MINUSMINUS, u32, true).trap_overflow);
+    CHECK(!sc_arith_plan_incdec(SC_TOK_PLUSPLUS, s40, true).trap_overflow);
+    CHECK(sc_arith_plan_negate(u8, true).trap_overflow);                      /* -u8 is int */
+    CHECK(!sc_arith_plan_negate(u32, true).trap_overflow);
+    CHECK(!sc_arith_plan_negate(s40, true).trap_overflow);                    /* not promoted */
+    CHECK(same(sc_arith_plan_negate(s17, true).type, s17));
+    CHECK(!sc_arith_traps(u40, true) && sc_arith_traps(i64, true) && !sc_arith_traps(i64, false));
+}
+
 int main(void) {
     test_signedness();
     test_conversions();
     test_expressions();
+    test_arith_plan();
     if (failures != 0) return 1;
-    printf("PASS [ctype] signedness, promotion, usual arithmetic conversions and expression types\n");
+    printf("PASS [ctype] signedness, promotion, usual arithmetic conversions, expression types and the arithmetic plan\n");
     return 0;
 }
