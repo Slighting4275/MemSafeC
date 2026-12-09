@@ -1,6 +1,7 @@
 #include "sema/typeck.h"
 #include "sema/builtins.h"
 #include "sema/layout.h"
+#include "sema/ctype.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -244,7 +245,6 @@ static bool sc_is_banned_unsafe_libc(const char *name) {
 }
 
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
-static const ScStructField *sc_expr_bitfield(const ScExpr *e);
 static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call);
 
 static bool sc_is_assign_tok(ScTokKind op) {
@@ -1194,66 +1194,201 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
     return e->ty;
 }
 
-static bool sc_eval_const_int_impl(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
+/* Integer constant folding with C23 semantics. Every value carries the C type
+ * it has in the program (sema/ctype); arithmetic happens in uint64_t and the
+ * result is reduced to that type's width (sign-extended when signed), so
+ * unsigned arithmetic wraps, signed arithmetic wraps as Safe C does without
+ * --trap-overflow, and comparisons use the usual arithmetic conversions.
+ * Anything whose value C leaves undefined (division by zero, INT_MIN / -1,
+ * a shift count outside the type) is not a constant: the folder never
+ * computes it. Types wider than 64 bits are not folded. */
+typedef struct ScConstVal {
+    uint64_t v;
+    ScCType t;
+} ScConstVal;
 
-static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out) {
-    if (e == nullptr) return false;
-    ScDiagEngine *diag = tc->ctx->diag;
-    if (!sc_recursion_enter(diag, e->span)) return false;
-    bool result = sc_eval_const_int_impl(tc, e, out);
-    sc_recursion_leave(diag);
-    return result;
+static constexpr ScCType sc_fold_int = { SC_C_INT, 32, false, false };
+
+/* The integer type a folded operand takes part in arithmetic as. */
+static ScCType sc_fold_type(ScCType t) {
+    if (t.kind == SC_C_BOOL) return sc_fold_int;
+    if (!sc_ctype_is_int(t) || t.bits == 0) return (ScCType){ SC_C_INT, 64, false, false };
+    return t;
 }
 
-static bool sc_eval_const_int_impl(ScTypeChecker *tc, const ScExpr *e, int64_t *out) {
+static uint64_t sc_fold_reduce(uint64_t v, ScCType t) {
+    if (t.kind == SC_C_BOOL) return v != 0;
+    if (t.bits >= 64) return v;
+    uint64_t mask = (UINT64_C(1) << t.bits) - 1U;
+    v &= mask;
+    if (!t.is_u && (v >> (t.bits - 1U)) != 0) v |= ~mask;
+    return v;
+}
+
+static ScConstVal sc_fold_conv(ScConstVal x, ScCType to) {
+    return (ScConstVal){ sc_fold_reduce(x.v, to), to };
+}
+
+static bool sc_fold_is_min(uint64_t v, ScCType t) {
+    return !t.is_u && v == (UINT64_MAX << (t.bits - 1U));
+}
+
+static bool sc_fold(ScTypeChecker *tc, const ScExpr *e, ScConstVal *out);
+
+static bool sc_fold_binary(ScTypeChecker *tc, const ScExpr *e, ScConstVal *out) {
+    ScTokKind op = e->binary.op;
+    ScConstVal a = {}, b = {};
+    if (!sc_fold(tc, e->binary.lhs, &a)) return false;
+    if (op == SC_TOK_AMPAMP || op == SC_TOK_PIPEPIPE) {
+        /* the right operand is evaluated only when it decides the result */
+        if ((op == SC_TOK_AMPAMP) == (a.v == 0)) {
+            *out = (ScConstVal){ op == SC_TOK_PIPEPIPE, sc_fold_int };
+            return true;
+        }
+        if (!sc_fold(tc, e->binary.rhs, &b)) return false;
+        *out = (ScConstVal){ b.v != 0, sc_fold_int };
+        return true;
+    }
+    if (!sc_fold(tc, e->binary.rhs, &b)) return false;
+    if (op == SC_TOK_LSHIFT || op == SC_TOK_RSHIFT) {
+        ScCType t = sc_ctype_promote(sc_fold_type(a.t));
+        if (t.bits > 64) return false;
+        a = sc_fold_conv(a, t);
+        bool neg = !b.t.is_u && (int64_t)b.v < 0;
+        if (neg || b.v >= t.bits) return false;
+        uint64_t r = 0;
+        if (op == SC_TOK_LSHIFT) r = a.v << b.v;
+        else if (t.is_u || (int64_t)a.v >= 0) r = a.v >> b.v;
+        else r = ~(~a.v >> b.v); /* arithmetic shift of a negative value */
+        *out = (ScConstVal){ sc_fold_reduce(r, t), t };
+        return true;
+    }
+    ScCType t = sc_ctype_common(sc_fold_type(a.t), sc_fold_type(b.t));
+    if (!sc_ctype_is_int(t) || t.bits > 64) return false;
+    a = sc_fold_conv(a, t);
+    b = sc_fold_conv(b, t);
+    int64_t sa = (int64_t)a.v, sb = (int64_t)b.v;
+    uint64_t r = 0;
+    switch (op) {
+        case SC_TOK_PLUS:  r = a.v + b.v; break;
+        case SC_TOK_MINUS: r = a.v - b.v; break;
+        case SC_TOK_STAR:  r = a.v * b.v; break;
+        case SC_TOK_AMP:   r = a.v & b.v; break;
+        case SC_TOK_PIPE:  r = a.v | b.v; break;
+        case SC_TOK_CARET: r = a.v ^ b.v; break;
+        case SC_TOK_SLASH:
+        case SC_TOK_PERCENT:
+            if (b.v == 0) return false;
+            if (t.is_u) {
+                r = op == SC_TOK_SLASH ? a.v / b.v : a.v % b.v;
+            } else {
+                if (sb == -1 && sc_fold_is_min(a.v, t)) return false; /* overflows */
+                r = (uint64_t)(op == SC_TOK_SLASH ? sa / sb : sa % sb);
+            }
+            break;
+        case SC_TOK_EQEQ: case SC_TOK_BANG_EQ: case SC_TOK_LT:
+        case SC_TOK_LT_EQ: case SC_TOK_GT: case SC_TOK_GT_EQ: {
+            int c = t.is_u ? (a.v > b.v) - (a.v < b.v) : (sa > sb) - (sa < sb);
+            bool v = op == SC_TOK_EQEQ  ? c == 0 : op == SC_TOK_BANG_EQ ? c != 0
+                   : op == SC_TOK_LT    ? c < 0  : op == SC_TOK_LT_EQ   ? c <= 0
+                   : op == SC_TOK_GT    ? c > 0  : c >= 0;
+            *out = (ScConstVal){ v, sc_fold_int };
+            return true;
+        }
+        default:
+            return false;
+    }
+    *out = (ScConstVal){ sc_fold_reduce(r, t), t };
+    return true;
+}
+
+static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScConstVal *out) {
+    const ScTargetInfo *target = tc->ctx->target;
+    ScCType et = sc_fold_type(sc_ctype_of_expr(target, tc->ctx->diag, e));
     switch (e->kind) {
-        case SC_EXPR_INT:  *out = (int64_t)e->int_lit.val; return true;
-        case SC_EXPR_BOOL: *out = e->bool_val ? 1 : 0; return true;
-        case SC_EXPR_CHAR: *out = (int64_t)e->char_val; return true;
+        case SC_EXPR_INT:
+            if (et.bits > 64) return false;
+            *out = (ScConstVal){ sc_fold_reduce(e->int_lit.val, et), et };
+            return true;
+        case SC_EXPR_BOOL:
+            *out = (ScConstVal){ e->bool_val ? 1U : 0U, sc_fold_int };
+            return true;
+        case SC_EXPR_CHAR:
+            *out = (ScConstVal){ sc_fold_reduce((uint64_t)(int64_t)e->char_val, et), et };
+            return true;
         case SC_EXPR_SIZEOF_TYPE: {
             ScType *t = sc_resolve_type(tc, e->sizeof_type.target_type);
-            *out = (int64_t)sc_layout_of(tc->ctx->target, t).size;
+            *out = (ScConstVal){ sc_layout_of(target, t).size, et };
             return true;
         }
         case SC_EXPR_SIZEOF_EXPR: {
             const ScType *t = e->sizeof_expr.expr != nullptr ? e->sizeof_expr.expr->ty : nullptr;
             if (t == nullptr || t->kind == SC_TY_ERROR) return false;
-            *out = (int64_t)sc_layout_of(tc->ctx->target, (ScType *)t).size;
+            *out = (ScConstVal){ sc_layout_of(target, (ScType *)t).size, et };
+            return true;
+        }
+        case SC_EXPR_CAST: {
+            ScCType to = sc_ctype_of_expr(target, tc->ctx->diag, e);
+            if (to.kind != SC_C_BOOL && (!sc_ctype_is_int(to) || to.bits > 64)) return false;
+            ScConstVal x = {};
+            if (!sc_fold(tc, e->cast.expr, &x)) return false;
+            *out = sc_fold_conv(x, to.kind == SC_C_BOOL ? (ScCType){ SC_C_BOOL, 1, true, false } : to);
+            if (to.kind == SC_C_BOOL) out->t = sc_fold_int;
             return true;
         }
         case SC_EXPR_UNARY: {
-            int64_t v = 0;
-            if (!sc_eval_const_int(tc, e->unary.operand, &v)) return false;
-            if (e->unary.op == SC_TOK_MINUS) { *out = -v; return true; }
-            if (e->unary.op == SC_TOK_BANG)  { *out = !v; return true; }
-            if (e->unary.op == SC_TOK_TILDE) { *out = ~v; return true; }
-            return false;
-        }
-        case SC_EXPR_BINARY: {
-            int64_t a = 0, b = 0;
-            if (!sc_eval_const_int(tc, e->binary.lhs, &a) ||
-                !sc_eval_const_int(tc, e->binary.rhs, &b)) return false;
-            switch (e->binary.op) {
-                case SC_TOK_PLUS:    *out = a + b; return true;
-                case SC_TOK_MINUS:   *out = a - b; return true;
-                case SC_TOK_STAR:    *out = a * b; return true;
-                case SC_TOK_SLASH:   if (b == 0) return false; *out = a / b; return true;
-                case SC_TOK_EQEQ:    *out = (a == b); return true;
-                case SC_TOK_BANG_EQ: *out = (a != b); return true;
-                case SC_TOK_LT:      *out = (a < b); return true;
-                case SC_TOK_LT_EQ:   *out = (a <= b); return true;
-                case SC_TOK_GT:      *out = (a > b); return true;
-                case SC_TOK_GT_EQ:   *out = (a >= b); return true;
-                case SC_TOK_AMPAMP:  *out = (a && b); return true;
-                case SC_TOK_PIPEPIPE:*out = (a || b); return true;
+            ScConstVal x = {};
+            if (!sc_fold(tc, e->unary.operand, &x)) return false;
+            if (e->unary.op == SC_TOK_BANG) {
+                *out = (ScConstVal){ x.v == 0, sc_fold_int };
+                return true;
+            }
+            ScCType t = sc_ctype_promote(sc_fold_type(x.t));
+            if (t.bits > 64) return false;
+            x = sc_fold_conv(x, t);
+            switch (e->unary.op) {
+                case SC_TOK_PLUS:  *out = x; return true;
+                case SC_TOK_MINUS: *out = (ScConstVal){ sc_fold_reduce(0U - x.v, t), t }; return true;
+                case SC_TOK_TILDE: *out = (ScConstVal){ sc_fold_reduce(~x.v, t), t }; return true;
                 default: return false;
             }
+        }
+        case SC_EXPR_BINARY:
+            return sc_fold_binary(tc, e, out);
+        case SC_EXPR_TERNARY: {
+            ScConstVal c = {}, x = {}, y = {};
+            if (!sc_fold(tc, e->ternary.cond, &c)) return false;
+            /* C evaluates only the chosen arm, but the result has the common type of both */
+            if (!sc_fold(tc, c.v != 0 ? e->ternary.then_expr : e->ternary.else_expr, &x)) return false;
+            const ScExpr *other = c.v != 0 ? e->ternary.else_expr : e->ternary.then_expr;
+            y.t = sc_fold_type(sc_ctype_of_expr(target, tc->ctx->diag, other));
+            ScCType t = sc_ctype_common(sc_fold_type(x.t), y.t);
+            if (!sc_ctype_is_int(t) || t.bits > 64) return false;
+            *out = sc_fold_conv(x, t);
+            return true;
         }
         default:
             return false;
     }
 }
 
+static bool sc_fold(ScTypeChecker *tc, const ScExpr *e, ScConstVal *out) {
+    if (e == nullptr) return false;
+    ScDiagEngine *diag = tc->ctx->diag;
+    if (!sc_recursion_enter(diag, e->span)) return false;
+    bool result = sc_fold_impl(tc, e, out);
+    sc_recursion_leave(diag);
+    return result;
+}
+
+/* The value of an integer constant expression, or false if `e` is not one.
+ * Unsigned values above INT64_MAX come back as their two's complement bits. */
+static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out) {
+    ScConstVal v = {};
+    if (!sc_fold(tc, e, &v)) return false;
+    *out = (int64_t)v.v;
+    return true;
+}
 /* M5b: bit width of an integer type usable as a C23 bitfield base, or 0 if not allowed. */
 static uint32_t sc_bitfield_type_bits(const ScTargetInfo *t, const ScType *ty) {
     if (ty == nullptr) return 0;
@@ -1377,21 +1512,6 @@ static void sc_flush_string_proofs(ScTypeChecker *tc) {
         }
     }
     tc->cstr_uses = nullptr;
-}
-
-/* M5b: the bitfield member a `s.f` / `p->f` expression names, or nullptr. */
-static const ScStructField *sc_expr_bitfield(const ScExpr *e) {
-    if (e == nullptr || e->kind != SC_EXPR_MEMBER) return nullptr;
-    const ScType *bt = e->member.base->ty;
-    if (bt == nullptr) return nullptr;
-    if (e->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
-    if (bt == nullptr || bt->kind != SC_TY_STRUCT) return nullptr;
-    for (size_t i = 0; i < bt->record->field_count; ++i) {
-        if (bt->record->fields[i].name == e->member.field) {
-            return bt->record->fields[i].is_bitfield ? &bt->record->fields[i] : nullptr;
-        }
-    }
-    return nullptr;
 }
 
 static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s);

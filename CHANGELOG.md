@@ -6,6 +6,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Fixed
 
+- `static_assert` and bitfield widths folded integer constants in signed 64-bit arithmetic with no C types, so they disagreed with the C they compile to. `static_assert(!(-1 < 0u))`, `4294967295u + 1u == 0`, `(uint8_t)300 == 44` and `2147483647 + 1 < 0` were all rejected, and `%`, shifts, `&`, `|`, `^`, casts and `?:` were not constant at all. The compiler also computed `INT64_MIN / -1` itself, which is undefined behaviour in the compiler. The folder now gives every value its C type (usual arithmetic conversions, unsigned wraparound, signed wrap as without `--trap-overflow`). It treats division by zero, `INT_MIN / -1` and out-of-range shift counts as non-constant. `tests/pass/12_const_fold_c_semantics.sc` and `tests/fail/19_const_div_overflow.sc` cover it; GCC agrees with every assertion.
 - `sc_pack` exits `3` with its I/O error and prints no success metrics when stdout cannot be flushed. Backend A's `sc_write_stdout` now returns a negative result when `fflush` fails. The `/dev/full` regression covers Backend A, native SSE2, Fil-C, and the Plain C reference.
 - Byte-window bounds traps report the failing operand's source line in GDB on SSE2, AVX2, and AArch64. Writes completed before the trap remain visible.
 - Local and parameter lowering share typed stack-slot metadata. The specification now states that M18b narrow promotion excludes functions with selected SIMD.
