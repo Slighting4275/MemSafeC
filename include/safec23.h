@@ -354,7 +354,8 @@ static inline int64_t sc_abs_i64(int64_t x) {
 /*
  * M5c (Q13): integer division/remainder and shift checks, shared by the binary
  * and compound forms. Widths and signedness follow C's usual arithmetic
- * conversions; MIN / -1 is detected with ckd_sub at the promoted type.
+ * conversions; MIN / -1 is detected by negating at the promoted type. The
+ * builtin is used rather than ckd_sub because C23 ckd_* rejects _BitInt.
  */
 #define SC_DIV_CHECK(a, b)                                                       \
     do {                                                                         \
@@ -363,14 +364,17 @@ static inline int64_t sc_abs_i64(int64_t x) {
         if ((__typeof__(_sc_divisor))-1 < (__typeof__(_sc_divisor))1 &&            \
             _sc_divisor == (__typeof__(_sc_divisor))-1) {                          \
             __typeof__(_sc_divisor) _sc_neg;                                      \
-            if (ckd_sub(&_sc_neg, (__typeof__(_sc_divisor))0,                      \
-                        (__typeof__(_sc_divisor))(a)))                            \
+            if (__builtin_sub_overflow((__typeof__(_sc_divisor))0,                 \
+                                       (__typeof__(_sc_divisor))(a), &_sc_neg))   \
                 SC_TRAP();                                                       \
         }                                                                        \
     } while (0)
-#define SC_SHIFT_CHECK(a, b)                                                     \
+/* The width of the promoted left operand; sizeof is right for every type but
+ * _BitInt, whose width the emitter passes to SC_SHIFT_CHECK_WIDTH. */
+#define SC_SHIFT_CHECK(a, b) SC_SHIFT_CHECK_WIDTH(b, sizeof(+(a)) * 8)
+#define SC_SHIFT_CHECK_WIDTH(b, width)                                           \
     do {                                                                         \
-        if ((unsigned long long)(b) >= sizeof(+(a)) * 8) SC_TRAP();              \
+        if ((unsigned long long)(b) >= (width)) SC_TRAP();                       \
     } while (0)
 
 /*
@@ -379,6 +383,12 @@ static inline int64_t sc_abs_i64(int64_t x) {
  * signed result that does not fit traps, an unsigned one wraps. Emitted
  * explicitly so the guarantee does not depend on -ftrapv, which GCC skips for
  * some multiplications at -O2. Native Backend B applies the same rule.
+ *
+ * _BitInt is excluded: when the common type is bit-precise the operation runs
+ * unchecked, as natively. The emitter cannot always tell, because a binary
+ * expression records its left operand's type, so the C compiler decides with
+ * _Generic. The builtins replace ckd_*, which C23 rejects for a bit-precise
+ * operand even when the common type is standard (uint64_t * _BitInt(40)).
  */
 /* Without --trap-overflow signed arithmetic wraps (Backend A passes -fwrapv),
  * so a constant expression that wraps is defined. Clang (-Winteger-overflow)
@@ -389,18 +399,26 @@ static inline int64_t sc_abs_i64(int64_t x) {
 #elif defined(__GNUC__)
 #pragma GCC diagnostic ignored "-Woverflow"
 #endif
-#define SC_OVF_OP(ckd, op, a, b)                                                 \
+#define SC_OVF_STANDARD_INT(x)                                                   \
+    _Generic((x), int: 1, unsigned int: 1, long: 1, unsigned long: 1,           \
+             long long: 1, unsigned long long: 1, default: 0)
+#define SC_OVF_OP(builtin, op, a, b)                                             \
     ({                                                                           \
         auto _sc_oa = +(a);                                                      \
         auto _sc_ob = +(b);                                                      \
         __typeof__(_sc_oa op _sc_ob) _sc_or;                                     \
-        if (ckd(&_sc_or, _sc_oa, _sc_ob) && (__typeof__(_sc_or))-1 < (__typeof__(_sc_or))1) \
-            SC_TRAP();                                                           \
+        if (SC_OVF_STANDARD_INT(_sc_or)) {                                       \
+            if (builtin(_sc_oa, _sc_ob, &_sc_or) &&                              \
+                (__typeof__(_sc_or))-1 < (__typeof__(_sc_or))1)                  \
+                SC_TRAP();                                                       \
+        } else {                                                                 \
+            _sc_or = _sc_oa op _sc_ob;                                           \
+        }                                                                        \
         _sc_or;                                                                  \
     })
-#define SC_OVF_ADD(a, b) SC_OVF_OP(ckd_add, +, a, b)
-#define SC_OVF_SUB(a, b) SC_OVF_OP(ckd_sub, -, a, b)
-#define SC_OVF_MUL(a, b) SC_OVF_OP(ckd_mul, *, a, b)
+#define SC_OVF_ADD(a, b) SC_OVF_OP(__builtin_add_overflow, +, a, b)
+#define SC_OVF_SUB(a, b) SC_OVF_OP(__builtin_sub_overflow, -, a, b)
+#define SC_OVF_MUL(a, b) SC_OVF_OP(__builtin_mul_overflow, *, a, b)
 
 /* Non-null parameter attribute hint */
 #if defined(__clang__) || defined(__GNUC__)

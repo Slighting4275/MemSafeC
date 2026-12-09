@@ -550,8 +550,23 @@ static void sc_emit_int_compare(ScEmitter *em, const ScExpr *e) {
             "_sc_cmp_x %s _sc_cmp_y; })", sc_binop_c(e->binary.op));
 }
 
+/* Emits the runtime check `check` for `a op b` (C expressions), followed by
+ * "; ". A shift checks the count against the promoted left operand's width:
+ * sizeof in the header for ordinary types, the declared N for _BitInt(N),
+ * which is not promoted and may be narrower than its storage. */
+static void sc_emit_arith_check(ScEmitter *em, ScArithCheck check, const ScType *lhs_ty, const char *a,
+                                const char *b) {
+    if (check == SC_ARITH_DIVISOR) {
+        fprintf(em->out, "SC_DIV_CHECK(%s, %s); ", a, b);
+    } else if (check == SC_ARITH_SHIFT && lhs_ty != nullptr && lhs_ty->kind == SC_TY_BITINT) {
+        fprintf(em->out, "SC_SHIFT_CHECK_WIDTH(%s, %uU); ", b, lhs_ty->bitint.bits);
+    } else if (check == SC_ARITH_SHIFT) {
+        fprintf(em->out, "SC_SHIFT_CHECK(%s, %s); ", a, b);
+    }
+}
+
 static void sc_emit_int_compound(ScEmitter *em, const ScExpr *e, const char *op,
-                                 const char *check, const char *overflow) {
+                                 ScArithCheck check, const char *overflow) {
     const ScExpr *lhs = e->binary.lhs;
     const char *place = "(*_sc_p)";
     char bf_place[512];
@@ -567,7 +582,7 @@ static void sc_emit_int_compound(ScEmitter *em, const ScExpr *e, const char *op,
     fputs("auto _sc_b = +(", em->out);
     sc_emit_expr(em, e->binary.rhs, false, nullptr);
     fputs("); ", em->out);
-    if (check != nullptr) fprintf(em->out, "%s(%s, _sc_b); ", check, place);
+    sc_emit_arith_check(em, check, lhs->ty, place, "_sc_b");
     fprintf(em->out, "%s = (", place);
     sc_emit_type(em, lhs->ty, nullptr, false);
     fputs(")(", em->out);
@@ -737,8 +752,10 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         case SC_EXPR_BINARY: {
             ScTokKind op = e->binary.op;
             bool int_operands = sc_emit_is_int(e->binary.lhs->ty) && sc_emit_is_int(e->binary.rhs->ty);
-            bool ovf_ints = em->opts != nullptr && em->opts->trap_overflow &&
-                            sc_emit_is_ovf_int(e->binary.lhs->ty) && sc_emit_is_ovf_int(e->binary.rhs->ty);
+            /* A _BitInt operand does not decide: u17 * u16 is computed in int and
+             * is checked. SC_OVF_OP skips the check when the common type is
+             * bit-precise, which only the C compiler knows for nested operands. */
+            bool ovf_ints = em->opts != nullptr && em->opts->trap_overflow && int_operands;
             const char *ovf_mac = nullptr;
             bool ovf_compound = false;
             switch (op) {
@@ -752,10 +769,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             const char *compound = int_operands ? sc_compound_c(op) : nullptr;
             if (compound != nullptr) {
-                ScArithCheck arith = sc_arith_check(op);
-                const char *check = arith == SC_ARITH_DIVISOR ? "SC_DIV_CHECK" :
-                                    arith == SC_ARITH_SHIFT ? "SC_SHIFT_CHECK" : nullptr;
-                sc_emit_int_compound(em, e, compound, check, ovf_ints && ovf_compound ? ovf_mac : nullptr);
+                sc_emit_int_compound(em, e, compound, sc_arith_check(op), ovf_ints && ovf_compound ? ovf_mac : nullptr);
             } else if (ovf_ints && ovf_mac != nullptr && !ovf_compound) {
                 /* M5c: --trap-overflow, binary + - * */
                 fprintf(em->out, "%s(", ovf_mac);
@@ -770,9 +784,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 sc_emit_expr(em, e->binary.lhs, false, nullptr);
                 fputs("); auto _sc_b = (", em->out);
                 sc_emit_expr(em, e->binary.rhs, false, nullptr);
-                fputs(sc_arith_check(op) == SC_ARITH_DIVISOR ? "); SC_DIV_CHECK(_sc_a, _sc_b); _sc_a "
-                                                             : "); SC_SHIFT_CHECK(_sc_a, _sc_b); _sc_a ",
-                      em->out);
+                fputs("); ", em->out);
+                sc_emit_arith_check(em, sc_arith_check(op), e->binary.lhs->ty, "_sc_a", "_sc_b");
+                fputs("_sc_a ", em->out);
                 fputs(sc_binop_c(op), em->out);
                 fputs(" _sc_b; })", em->out);
             } else if (int_operands && sc_emit_is_comparison(op) && !em->static_init) {

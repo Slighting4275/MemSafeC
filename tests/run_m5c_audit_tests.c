@@ -277,6 +277,22 @@ static const TrapCase TRAP_CASES[] = {
     { "u32 *= value wraps",   9,    9,    nullptr, HDR ARGS "uint32_t u = 4294967295u; int64_t s = (u *= (uint32_t)(argc + 1)); return s == 4294967294LL ? 9 : 3; }\n" },
     { "ubi40 += wraps",       9,    9,    nullptr, HDR ARGS "unsigned _BitInt(40) v = 4161535; int32_t m = -argc; v += m; return v == 4161534 ? 9 : 3; }\n" },
     { "ubi40 *= wraps",       9,    9,    nullptr, HDR ARGS "unsigned _BitInt(40) v = 4161535; v *= (unsigned _BitInt(40))(299999 + argc); return v == 148948872224 ? 9 : 3; }\n" },
+    /* _BitInt division and shift checks: Backend A's divisor check used ckd_sub,
+     * which C23 rejects for bit-precise types, and its shift check used the
+     * storage size (32 for _BitInt(17)) instead of the width. */
+    { "bi40 / 3",             9,    9,    nullptr, HDR ARGS "_BitInt(40) a = (_BitInt(40))(100 * argc); _BitInt(40) b = 3; return a / b == 33 ? 9 : 3; }\n" },
+    { "bi17 MIN / -1",        TRAP, TRAP, nullptr, HDR ARGS "_BitInt(17) a = (_BitInt(17))(-65536 * argc); _BitInt(17) d = -(_BitInt(17))argc; return (int)((a / d) & 1) + 5; }\n" },
+    { "bi17 << 20",           TRAP, TRAP, nullptr, HDR ARGS "_BitInt(17) x = 1; int32_t n = argc + 19; return (int)((x << n) & 1) + 5; }\n" },
+    { "ubi17 >>= 17",         TRAP, TRAP, nullptr, HDR ARGS "unsigned _BitInt(17) x = 1; int32_t n = argc + 16; x >>= n; return (int)x + 5; }\n" },
+    /* --trap-overflow with a _BitInt operand inside an expression whose recorded
+     * type is standard: Backend A passed it to ckd_*, which C23 rejects, and
+     * GCC trapped where the common type is bit-precise (excluded, as natively). */
+    { "u64 * (u32 / ubi40)",  9,    9,    nullptr, HDR ARGS "uint64_t x = (uint64_t)argc; unsigned _BitInt(40) y = 4; uint64_t r = x * ((uint32_t)8 / y); return r == 2 ? 9 : 3; }\n" },
+    { "(i32 * bi40) + i32 wraps", 9, 9,   nullptr, HDR ARGS "int32_t one = argc; _BitInt(40) mx = 549755813887; _BitInt(40) s = (one * mx) + one; return s == -549755813888 ? 9 : 3; }\n" },
+    /* The common type, not a _BitInt operand, decides --trap-overflow: u17 * u16
+     * is int and u40 * i64 is int64_t. Backend A skipped both checks. */
+    { "ubi17 * u16 is int",   6,    TRAP, nullptr, HDR ARGS "unsigned _BitInt(17) a = (unsigned _BitInt(17))(131070 + argc); uint16_t b = 65535; int64_t r = a * b; return (int)(r & 1) + 5; }\n" },
+    { "ubi40 * i64 is i64",   5,    TRAP, nullptr, HDR ARGS "unsigned _BitInt(40) a = (unsigned _BitInt(40))(1095216660479 + argc); int64_t b = 2147483647; int64_t r = a * b; return (int)(r & 1) + 5; }\n" },
     /* Plain mode wraps, so a wrapping constant expression is valid; Clang's
      * -Winteger-overflow and GCC's -Woverflow failed strict Backend A builds. */
     { "i32 constant wraps",   9,    TRAP, nullptr, HDR ARGS "int32_t r = ((int32_t)2147483647) + ((int32_t)argc - (int32_t)argc + (int32_t)1); int32_t k = ((int32_t)2147483647) + ((int32_t)1); return (r == -2147483648 && k == r) ? 9 : 3; }\n" },
@@ -305,9 +321,9 @@ static void run_trap_matrix(void) {
         for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
             const Backend *b = &g_backends[bi];
             if (!b->available) continue;
+            /* Every probe runs in both modes: --trap-overflow changes the code
+             * generated for any arithmetic, not only where the exits differ. */
             for (int mode = 0; mode < 2; ++mode) {
-                /* the flag only changes cases whose expectations differ */
-                if (mode == 1 && c->plain == c->ovf && i != 0) continue;
                 char exe[256];
                 snprintf(exe, sizeof exe, "%s/trap_%02zu_%d_%d", WORK, i, (int)bi, mode);
                 char *err = nullptr;
@@ -352,8 +368,11 @@ static uint64_t rng(void) {
 
 static uint32_t rn(uint32_t n) { return (uint32_t)(rng() % n); }
 
-static const char *const INT_TYPES[] = { "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t", "int64_t", "uint64_t", "bool" };
-static constexpr uint32_t N_INT_TYPES = 9;
+/* bool stays last: literals and compound assignments skip it. Bit-precise
+ * types are at least 16 bits wide because shift counts are masked to 15. */
+static const char *const INT_TYPES[] = { "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t", "int64_t", "uint64_t",
+                                         "_BitInt(17)", "unsigned _BitInt(17)", "_BitInt(40)", "unsigned _BitInt(40)", "bool" };
+static constexpr uint32_t N_INT_TYPES = 13;
 static constexpr uint32_t VARS_PER_TYPE = 2;
 
 static void gen_var(Buf *b) {
