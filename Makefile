@@ -89,7 +89,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug install dist test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-replay pre-tag spec-limits release-facts verify-release clean
+.PHONY: all release debug install dist test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-replay pre-tag spec-limits release-facts verify-release codegen-identity clean
 
 all: release
 
@@ -396,3 +396,14 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 -include $(DEPS)
+
+# Refactor guard: every unit under tests/ and tools/ must compile byte-identically
+# with IDENTITY_BASELINE across all targets, debug and code-generation modes.
+IDENTITY_BASELINE ?= $(BUILD_DIR)/arch/safec23-baseline
+
+$(TEST_DIR)/codegen_identity: tests/codegen_identity.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+
+codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
+	./$(TEST_DIR)/codegen_identity "$(IDENTITY_BASELINE)" "./$(BIN_RELEASE)" "$(BUILD_DIR)/codegen-identity"
