@@ -124,23 +124,11 @@ typedef struct ScLirLower {
 } ScLirLower;
 
 /*
- * M5c: the C type of a value, as native lowering needs it. Typeck records the
- * left operand's type for binary arithmetic and the operand's type for unary
- * - and ~, which is not the C type (u16 * u16 is int; i8 + u32 is unsigned
- * int), so lowering derives it structurally with the usual arithmetic
- * conversions. Integer registers are canonical: a value of an N-bit type,
- * N < 64, is held sign- or zero-extended to 64 bits per its signedness.
+ * C types come from sema/ctype.h: lir_cty is sc_ctype_of_expr for this
+ * function's target. Integer registers are canonical: a value of an N-bit
+ * type, N < 64, is held sign- or zero-extended to 64 bits per its signedness.
  */
-typedef enum LirCKind { LIR_C_OTHER = 0, LIR_C_INT, LIR_C_BOOL, LIR_C_FLOAT } LirCKind;
-
-typedef struct LirCTy {
-    LirCKind kind;
-    uint32_t bits; /* Width of the C type before promotion. */
-    bool is_u;
-    bool bit_precise; /* _BitInt(N): not promoted, and wraps at N bits. */
-} LirCTy;
-
-static inline bool lir_cty_arith_int(LirCTy c) { return c.kind == LIR_C_INT || c.kind == LIR_C_BOOL; }
+static inline ScCType lir_cty(ScLirLower *lc, const ScExpr *e) { return sc_ctype_of_expr(lc->target, lc->diag, e); }
 
 /* ---------------------------------------------------------------------------
  * Lowering helpers lir.c provides to the loop patterns.
@@ -157,9 +145,7 @@ uint8_t lir_scalar_size(const ScTargetInfo *target, ScType *ty);
 bool lir_is_float(const ScType *ty);
 bool lir_is_f32(const ScType *ty);
 bool lir_is_unsigned(const ScTargetInfo *t, const ScType *ty);
-LirCTy lir_cty_of_type(const ScTargetInfo *t, const ScType *ty);
-LirCTy lir_cty_common(LirCTy a, LirCTy b);
-LirCTy lir_cty(ScLirLower *lc, const ScExpr *e);
+ScCType lir_cty_common(ScCType a, ScCType b);
 ScLirOp lir_fp_binary_op(ScTokKind op);
 uint32_t lir_k(ScLirLower *lc, int64_t v);
 uint32_t lir_op2(ScLirLower *lc, ScLirOp op, uint32_t a, uint32_t b);

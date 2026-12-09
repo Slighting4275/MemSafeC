@@ -102,9 +102,9 @@ static ScRange sc_type_range(ScIntType t) {
     return t.is_unsigned ? (ScRange){ 0, 2 * half - 1 } : (ScRange){ -half, half - 1 };
 }
 
-static ScCInt sc_cint(ScIntType t) { return (ScCInt){ .bits = t.bits, .is_unsigned = t.is_unsigned }; }
+static ScCType sc_cint(ScIntType t) { return (ScCType){ t.bits ? SC_C_INT : SC_C_OTHER, t.bits, t.is_unsigned, false }; }
 
-static ScIntType sc_int_from(ScCInt c) { return (ScIntType){ (uint8_t)c.bits, c.is_unsigned }; }
+static ScIntType sc_int_from(ScCType c) { return (ScIntType){ (uint8_t)c.bits, c.is_u }; }
 
 /* Promotion and the usual arithmetic conversions are the shared C rules
  * (sema/ctype.c): native lowering emits arithmetic under the same rules. */
@@ -252,17 +252,6 @@ static bool sc_slice_len(const ScVrp *v, const ScExpr *e) {
            strcmp(sc_intern_str(v->sema->intern, e->member.field), "len") == 0;
 }
 
-static bool sc_member_is_bitfield(const ScExpr *e) {
-    const ScType *base = e->member.base->ty;
-    if (e->member.is_arrow && base != nullptr && base->kind == SC_TY_PTR) base = base->ptr.inner;
-    if (base == nullptr || base->kind != SC_TY_STRUCT) return false;
-    for (size_t i = 0; i < base->record->field_count; ++i) {
-        const ScStructField *field = &base->record->fields[i];
-        if (field->name == e->member.field) return field->is_bitfield;
-    }
-    return false;
-}
-
 static bool sc_is_array_param_place(const ScExpr *e) {
     switch (e->kind) {
         case SC_EXPR_IDENT: return e->is_array_param;
@@ -326,7 +315,7 @@ static ScValue sc_value_impl(const ScVrp *v, const ScVrpState *s, const ScExpr *
             }
             /* Bitfield promotions also depend on field width. An ordinary
              * type's signedness alone cannot justify refining either edge. */
-            if (sc_member_is_bitfield(e)) return sc_unknown_value((ScIntType){});
+            if (sc_expr_bitfield(e) != nullptr) return sc_unknown_value((ScIntType){});
             return sc_unknown_value(t);
         case SC_EXPR_CAST:
             return sc_convert(sc_value(v, s, e->cast.expr), t);

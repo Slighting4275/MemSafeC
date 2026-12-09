@@ -290,7 +290,6 @@ bool lir_is_unsigned(const ScTargetInfo *t, const ScType *ty) {
 
 static uint32_t lir_canon_bits(ScLirLower *lc, uint32_t v, uint32_t bits, bool is_u);
 uint32_t lir_k(ScLirLower *lc, int64_t v);
-static const ScStructField *lir_bitfield_of(const ScExpr *e);
 
 /* M5c: integer (or enum) scalar whose register form is canonicalized. */
 static bool lir_is_int_like(const ScType *ty) {
@@ -299,56 +298,14 @@ static bool lir_is_int_like(const ScType *ty) {
     return ty->kind == SC_TY_PRIM && !lir_is_float(ty) && ty->prim != SC_PRIM_VOID;
 }
 
-
-LirCTy lir_cty_of_type(const ScTargetInfo *t, const ScType *ty) {
-    if (ty == nullptr) return (LirCTy){ LIR_C_OTHER, 64, false, false };
-    if (lir_is_float(ty)) return (LirCTy){ LIR_C_FLOAT, lir_is_f32(ty) ? 32 : 64, false, false };
-    if (ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL) return (LirCTy){ LIR_C_BOOL, 8, true, false };
-    if (ty->kind == SC_TY_BITINT) {
-        return (LirCTy){ LIR_C_INT, ty->bitint.bits, ty->bitint.is_unsigned, true };
+ScCType lir_cty_common(ScCType a, ScCType b) {
+    if (sc_ctype_is_int(a) && sc_ctype_is_int(b)) {
+        return sc_ctype_common(a, b);
     }
-    if (lir_is_int_like(ty)) {
-        return (LirCTy){ LIR_C_INT, (uint32_t)lir_scalar_size(t, (ScType *)ty) * 8u, lir_is_unsigned(t, ty), false };
-    }
-    return (LirCTy){ LIR_C_OTHER, 64, lir_is_unsigned(t, ty), false };
-}
-
-static ScCInt lir_cint(LirCTy c) {
-    return (ScCInt){ .bits = c.bits, .is_unsigned = c.is_u, .bit_precise = c.bit_precise };
-}
-
-static LirCTy lir_cty_from_cint(ScCInt c) {
-    return (LirCTy){ LIR_C_INT, c.bits, c.is_unsigned, c.bit_precise };
-}
-
-/* Integer promotion (sema/ctype.c) for integer and bool values; other kinds pass through. */
-static LirCTy lir_cty_promote(LirCTy c) {
-    if (!lir_cty_arith_int(c)) return c;
-    return lir_cty_from_cint(sc_ctype_promote(lir_cint(c)));
-}
-
-/* The usual arithmetic conversions (sema/ctype.c) when both operands are
- * integers or bool. With a non-integer operand no C conversion applies, and
- * callers get the wider promoted operand. */
-LirCTy lir_cty_common(LirCTy a, LirCTy b) {
-    if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) {
-        return lir_cty_from_cint(sc_ctype_common(lir_cint(a), lir_cint(b)));
-    }
-    a = lir_cty_promote(a);
-    b = lir_cty_promote(b);
-    if (a.bits == b.bits) return (LirCTy){ LIR_C_INT, a.bits, a.is_u || b.is_u, false };
+    a = sc_ctype_promote(a);
+    b = sc_ctype_promote(b);
+    if (a.bits == b.bits) return (ScCType){ SC_C_INT, a.bits, a.is_u || b.is_u, false };
     return a.bits > b.bits ? a : b;
-}
-
-static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e);
-
-LirCTy lir_cty(ScLirLower *lc, const ScExpr *e) {
-    if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) {
-        return (LirCTy){ LIR_C_OTHER, 64, false, false };
-    }
-    LirCTy result = lir_cty_impl(lc, e);
-    sc_recursion_leave(lc->diag);
-    return result;
 }
 
 ScLirOp lir_fp_binary_op(ScTokKind op) {
@@ -361,79 +318,14 @@ ScLirOp lir_fp_binary_op(ScTokKind op) {
     }
 }
 
-static bool lir_both_f32(LirCTy a, LirCTy b) {
-    return a.kind == LIR_C_FLOAT && a.bits == 32 && b.kind == LIR_C_FLOAT && b.bits == 32;
-}
-
-static LirCTy lir_cty_impl(ScLirLower *lc, const ScExpr *e) {
-    const ScTargetInfo *t = lc->target;
-    if (e->kind == SC_EXPR_BINARY) {
-        ScTokKind op = e->binary.op;
-        switch (op) {
-            case SC_TOK_EQEQ: case SC_TOK_BANG_EQ: case SC_TOK_LT: case SC_TOK_LT_EQ:
-            case SC_TOK_GT: case SC_TOK_GT_EQ: case SC_TOK_AMPAMP: case SC_TOK_PIPEPIPE:
-                return (LirCTy){ LIR_C_INT, 32, false, false };
-            case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_STAR: case SC_TOK_SLASH:
-            case SC_TOK_PERCENT: case SC_TOK_AMP: case SC_TOK_PIPE: case SC_TOK_CARET: {
-                LirCTy a = lir_cty(lc, e->binary.lhs), b = lir_cty(lc, e->binary.rhs);
-                if (lir_both_f32(a, b) && lir_fp_binary_op(op) != LIR_NOP) return a;
-                if (a.kind == LIR_C_FLOAT || b.kind == LIR_C_FLOAT) return (LirCTy){ LIR_C_FLOAT, 64, false, false };
-                if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) return lir_cty_common(a, b);
-                break;
-            }
-            case SC_TOK_LSHIFT: case SC_TOK_RSHIFT: {
-                LirCTy a = lir_cty(lc, e->binary.lhs);
-                if (lir_cty_arith_int(a)) return lir_cty_promote(a);
-                break;
-            }
-            default:
-                break; /* assignments have the left operand's type */
-        }
-        return lir_cty_of_type(t, e->ty);
-    }
-    if (e->kind == SC_EXPR_UNARY) {
-        switch (e->unary.op) {
-            case SC_TOK_BANG:
-                return (LirCTy){ LIR_C_INT, 32, false, false };
-            case SC_TOK_MINUS: case SC_TOK_PLUS: case SC_TOK_TILDE: {
-                LirCTy a = lir_cty(lc, e->unary.operand);
-                if (lir_cty_arith_int(a)) return lir_cty_promote(a);
-                if (a.kind == LIR_C_FLOAT) return a;
-                break;
-            }
-            default:
-                break;
-        }
-        return lir_cty_of_type(t, e->ty);
-    }
-    if (e->kind == SC_EXPR_TERNARY) {
-        LirCTy a = lir_cty(lc, e->ternary.then_expr), b = lir_cty(lc, e->ternary.else_expr);
-        if ((a.kind == LIR_C_FLOAT && (b.kind == LIR_C_FLOAT || lir_cty_arith_int(b))) ||
-            (b.kind == LIR_C_FLOAT && lir_cty_arith_int(a))) {
-            return (LirCTy){ LIR_C_FLOAT, 64, false, false };
-        }
-        if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) return lir_cty_common(a, b);
-        return lir_cty_of_type(t, e->ty);
-    }
-    const ScStructField *bf = lir_bitfield_of(e);
-    if (bf != nullptr) {
-        /* M5c: a bitfield declared with a type of at most 32 bits is an N-bit
-         * value, so integer promotion turns `unsigned x : 5` into int (C23
-         * 6.3.1.1). Wider declared types keep the declared type (as Clang does;
-         * Backend A casts such reads so GCC's width-typed arithmetic matches). */
-        LirCTy d = lir_cty_of_type(t, e->ty);
-        if (d.kind == LIR_C_INT && d.bits <= 32 && bf->bit_width < d.bits) {
-            return (LirCTy){ LIR_C_INT, bf->bit_width, d.is_u, false };
-        }
-        return d;
-    }
-    return lir_cty_of_type(t, e->ty);
+static bool lir_both_f32(ScCType a, ScCType b) {
+    return a.kind == SC_C_FLOAT && a.bits == 32 && b.kind == SC_C_FLOAT && b.bits == 32;
 }
 
 /* every value of `from` is representable in `to` (so the register is unchanged) */
-static bool lir_cty_fits(LirCTy from, LirCTy to) {
-    if (from.kind == LIR_C_BOOL) return true;
-    if (from.kind != LIR_C_INT) return false;
+static bool lir_cty_fits(ScCType from, ScCType to) {
+    if (from.kind == SC_C_BOOL) return true;
+    if (from.kind != SC_C_INT) return false;
     if (from.bits < to.bits) return from.is_u || !to.is_u;
     return from.bits == to.bits && from.is_u == to.is_u;
 }
@@ -494,37 +386,37 @@ static uint32_t lir_f64_to_u64(ScLirLower *lc, uint32_t v) {
  * C conversion of a register value between C types. Before v5.2.0 integer
  * conversions were register no-ops, so `(uint8_t)x` kept the high bits.
  */
-static uint32_t lir_convert(ScLirLower *lc, uint32_t v, LirCTy from, LirCTy to) {
-    if (to.kind == LIR_C_FLOAT) {
-        if (from.kind == LIR_C_FLOAT) return v;
-        if (from.kind == LIR_C_INT && from.bits >= 64 && from.is_u) return lir_u64_to_f64(lc, v);
+static uint32_t lir_convert(ScLirLower *lc, uint32_t v, ScCType from, ScCType to) {
+    if (to.kind == SC_C_FLOAT) {
+        if (from.kind == SC_C_FLOAT) return v;
+        if (from.kind == SC_C_INT && from.bits >= 64 && from.is_u) return lir_u64_to_f64(lc, v);
         uint32_t r = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_I2F, .dst = r, .a = v });
         return r;
     }
-    if (to.kind == LIR_C_BOOL) {
-        if (from.kind == LIR_C_BOOL) return v;
+    if (to.kind == SC_C_BOOL) {
+        if (from.kind == SC_C_BOOL) return v;
         uint32_t r = lir_new_vreg(lc->fn);
-        lir_emit(lc, (ScLirInst){ .op = from.kind == LIR_C_FLOAT ? LIR_FCMP_NE : LIR_CMP_NE,
+        lir_emit(lc, (ScLirInst){ .op = from.kind == SC_C_FLOAT ? LIR_FCMP_NE : LIR_CMP_NE,
                                   .dst = r, .a = v, .b = lir_k(lc, 0) });
         return r;
     }
-    if (from.kind == LIR_C_FLOAT) {
-        if (to.kind == LIR_C_INT && to.bits >= 64 && to.is_u) return lir_f64_to_u64(lc, v);
+    if (from.kind == SC_C_FLOAT) {
+        if (to.kind == SC_C_INT && to.bits >= 64 && to.is_u) return lir_f64_to_u64(lc, v);
         uint32_t r = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_F2I, .dst = r, .a = v });
         v = r;
-        from = (LirCTy){ LIR_C_INT, 64, false, false };
+        from = (ScCType){ SC_C_INT, 64, false, false };
     }
-    if (to.kind != LIR_C_INT || to.bits >= 64) return v;
+    if (to.kind != SC_C_INT || to.bits >= 64) return v;
     if (lir_cty_fits(from, to)) return v;
     return lir_canon_bits(lc, v, to.bits, to.is_u);
 }
 
 /* Converts the value of expression `src` (nullptr: of unknown type) to `to`. */
 static uint32_t lir_coerce(ScLirLower *lc, uint32_t v, const ScExpr *src, const ScType *to) {
-    LirCTy from = src != nullptr ? lir_cty(lc, src) : (LirCTy){ LIR_C_OTHER, 64, false, false };
-    return lir_convert(lc, v, from, lir_cty_of_type(lc->target, to));
+    ScCType from = src != nullptr ? lir_cty(lc, src) : (ScCType){ SC_C_OTHER, 64, false, false };
+    return lir_convert(lc, v, from, sc_ctype_of_type(lc->target, to));
 }
 
 static void lir_emit_zero_bytes(ScLirLower *lc, uint32_t dst_addr, uint64_t byte_len) {
@@ -611,20 +503,6 @@ static void lir_emit_copy_bytes(ScLirLower *lc, uint32_t dst_addr, uint32_t src_
 
 static uint32_t lir_addr_off(ScLirLower *lc, uint32_t base, uint64_t off);
 
-static const ScStructField *lir_bitfield_of(const ScExpr *e) {
-    if (e == nullptr || e->kind != SC_EXPR_MEMBER) return nullptr;
-    const ScType *bt = e->member.base->ty;
-    if (bt == nullptr) return nullptr;
-    if (e->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
-    if (bt == nullptr || bt->kind != SC_TY_STRUCT) return nullptr;
-    for (size_t i = 0; i < bt->record->field_count; ++i) {
-        if (bt->record->fields[i].name == e->member.field) {
-            return bt->record->fields[i].is_bitfield ? &bt->record->fields[i] : nullptr;
-        }
-    }
-    return nullptr;
-}
-
 static bool lir_bf_is_signed(const ScTargetInfo *t, const ScType *ty) {
     return sc_type_is_integer(ty) && !sc_ctype_is_unsigned(t, ty);
 }
@@ -684,12 +562,12 @@ static uint32_t lir_canon_bits(ScLirLower *lc, uint32_t v, uint32_t bits, bool i
  * Only (promoted) signed int -> unsigned int, and a conversion to a narrower
  * _BitInt common type, change the register; every other integer conversion
  * to the common type keeps the canonical 64-bit form. */
-static uint32_t lir_to_common(ScLirLower *lc, uint32_t v, LirCTy from, LirCTy c) {
+static uint32_t lir_to_common(ScLirLower *lc, uint32_t v, ScCType from, ScCType c) {
     /* A narrow bit-precise common type holds its operands at its own width. */
     if (c.bit_precise && c.bits < 64) {
         return lir_cty_fits(from, c) ? v : lir_canon_bits(lc, v, c.bits, c.is_u);
     }
-    if (c.bits != 32 || !c.is_u || lir_cty_promote(from).is_u) return v;
+    if (c.bits != 32 || !c.is_u || sc_ctype_promote(from).is_u) return v;
     return lir_canon_bits(lc, v, 32, true);
 }
 
@@ -1179,7 +1057,7 @@ static uint32_t lir_lower_scalar_select(ScLirLower *lc, const ScExpr *e) {
         right = tmp;
         compare = compare == SC_TOK_LT ? SC_TOK_GT : SC_TOK_LT;
     }
-    LirCTy a = lir_cty(lc, left), b = lir_cty(lc, right);
+    ScCType a = lir_cty(lc, left), b = lir_cty(lc, right);
     if (lir_same_select_operand(left, yes) && lir_same_select_operand(right, no)) {
         if (lir_both_f32(a, b)) {
             /* x86 needs binary32 bits for minss/maxss. On AArch64 the
@@ -1192,8 +1070,8 @@ static uint32_t lir_lower_scalar_select(ScLirLower *lc, const ScExpr *e) {
                                       .dst = out, .a = x, .b = y, .size_bytes = narrow ? 4 : 8 });
             return narrow ? lir_f32_to_f64(lc, out) : out;
         }
-        if (lir_cty_arith_int(a) && lir_cty_arith_int(b)) {
-            LirCTy common = lir_cty_common(a, b);
+        if (sc_ctype_is_int(a) && sc_ctype_is_int(b)) {
+            ScCType common = lir_cty_common(a, b);
             uint32_t x = lir_to_common(lc, lir_lower_expr(lc, left), a, common);
             uint32_t y = lir_to_common(lc, lir_lower_expr(lc, right), b, common);
             uint32_t out = lir_new_vreg(lc->fn);
@@ -1209,11 +1087,11 @@ static uint32_t lir_lower_scalar_select(ScLirLower *lc, const ScExpr *e) {
         !lir_same_select_operand(left, no) || !lir_same_select_operand(left, yes->unary.operand)) {
         return SC_VREG_NONE;
     }
-    if (a.kind == LIR_C_FLOAT && a.bits == 32) {
+    if (a.kind == SC_C_FLOAT && a.bits == 32) {
         return lir_op2(lc, LIR_FABS_IF_NEG, lir_lower_expr(lc, left), SC_VREG_NONE);
     }
-    if (!lir_cty_arith_int(a) || !lir_cty_arith_int(b) || lc->prog->trap_overflow) return SC_VREG_NONE;
-    LirCTy result = lir_cty_promote(a);
+    if (!sc_ctype_is_int(a) || !sc_ctype_is_int(b) || lc->prog->trap_overflow) return SC_VREG_NONE;
+    ScCType result = sc_ctype_promote(a);
     if (lir_cty_common(a, b).is_u || result.is_u) return SC_VREG_NONE;
     uint32_t out = lir_op2(lc, LIR_ABS_I64, lir_lower_expr(lc, left), SC_VREG_NONE);
     return lir_canon_bits(lc, out, result.bits, false);
@@ -1320,15 +1198,15 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 return r;
             }
             if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
-                const ScStructField *bf = lir_bitfield_of(e->unary.operand);
+                const ScStructField *bf = sc_expr_bitfield(e->unary.operand);
                 if (bf != nullptr) {
                     uint32_t base = lir_bf_base(lc, e->unary.operand);
                     uint32_t old_v = lir_bf_read(lc, base, bf);
                     /* x++ is x + 1 in x's promoted type, so a bitfield as wide as
                      * int traps there like any int (Q13). A narrower one cannot
                      * overflow it, and lir_bf_write wraps it to the field. */
-                    LirCTy pt = lir_cty_promote(lir_cty(lc, e->unary.operand));
-                    bool trap = lc->prog->trap_overflow && lir_cty_arith_int(pt) && !pt.is_u && !pt.bit_precise;
+                    ScCType pt = sc_ctype_promote(lir_cty(lc, e->unary.operand));
+                    bool trap = lc->prog->trap_overflow && sc_ctype_is_int(pt) && !pt.is_u && !pt.bit_precise;
                     uint32_t one = lir_k(lc, 1);
                     uint32_t nw = lir_new_vreg(lc->fn);
                     lir_emit(lc, (ScLirInst){ .op = e->unary.op == SC_TOK_PLUSPLUS ? LIR_ADD : LIR_SUB,
@@ -1363,9 +1241,9 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             }
             uint32_t v = lir_lower_expr(lc, e->unary.operand);
             uint32_t r = lir_new_vreg(lc->fn);
-            LirCTy oc = lir_cty(lc, e->unary.operand);
-            bool o_int = lir_cty_arith_int(oc);
-            LirCTy op_c = lir_cty_promote(oc);
+            ScCType oc = lir_cty(lc, e->unary.operand);
+            bool o_int = sc_ctype_is_int(oc);
+            ScCType op_c = sc_ctype_promote(oc);
             uint32_t o_bits = o_int ? op_c.bits : 64;
             bool o_u = o_int && op_c.is_u;
             if (e->unary.op == SC_TOK_MINUS) {
@@ -1376,14 +1254,14 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                     return lir_canon_bits(lc, r, o_bits, o_u);
                 }
                 lir_emit(lc, (ScLirInst){
-                    .op = oc.kind == LIR_C_FLOAT ? LIR_FNEG : LIR_NEG,
+                    .op = oc.kind == SC_C_FLOAT ? LIR_FNEG : LIR_NEG,
                     .dst = r, .a = v,
                 });
                 /* M5c: -INT_MIN wraps at 32 bits; -(unsigned)x is reduced mod 2^32 */
                 return o_int ? lir_canon_bits(lc, r, o_bits, o_u) : r;
             }
             if (e->unary.op == SC_TOK_BANG) {
-                if (oc.kind == LIR_C_FLOAT) {
+                if (oc.kind == SC_C_FLOAT) {
                     /* M5c: !x compares with 0.0, so !-0.0 is 1 */
                     lir_emit(lc, (ScLirInst){ .op = LIR_FCMP_EQ, .dst = r, .a = v, .b = lir_k(lc, 0) });
                     return r;
@@ -1435,7 +1313,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 bool raw_f32 = lir_is_f32(e->binary.lhs->ty) && lir_f32_binary_op(lc, e->binary.rhs) != LIR_NOP;
                 uint32_t val = raw_f32 ? lir_lower_f32_operand(lc, e->binary.rhs) : lir_lower_expr(lc, e->binary.rhs);
                 if (!raw_f32) val = lir_coerce(lc, val, e->binary.rhs, e->binary.lhs->ty);
-                const ScStructField *bf = lir_bitfield_of(e->binary.lhs);
+                const ScStructField *bf = sc_expr_bitfield(e->binary.lhs);
                 if (bf != nullptr) {
                     return lir_bf_write(lc, lir_bf_base(lc, e->binary.lhs), bf, val);
                 }
@@ -1454,7 +1332,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 e->binary.op == SC_TOK_PERCENT_EQ || e->binary.op == SC_TOK_AMP_EQ ||
                 e->binary.op == SC_TOK_PIPE_EQ || e->binary.op == SC_TOK_CARET_EQ ||
                 e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ) {
-                const ScStructField *bf = lir_bitfield_of(e->binary.lhs);
+                const ScStructField *bf = sc_expr_bitfield(e->binary.lhs);
                 uint32_t addr = bf != nullptr ? lir_bf_base(lc, e->binary.lhs)
                                               : lir_lower_lvalue_addr(lc, e->binary.lhs);
                 uint32_t rhs = lir_lower_expr(lc, e->binary.rhs);
@@ -1471,18 +1349,18 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 /* M5c: `x op= y` is `x = (T)(x op y)` with x op y evaluated in C's common
                  * type of x and y (shifts: promoted x). Before v5.2.0 y was first narrowed
                  * to T, which broke / % and >>, and the stored value was not narrowed. */
-                LirCTy lc_t = lir_cty(lc, e->binary.lhs); /* bitfield-aware */
-                LirCTy rc_t = lir_cty(lc, e->binary.rhs);
-                bool is_f = lc_t.kind == LIR_C_FLOAT || rc_t.kind == LIR_C_FLOAT;
+                ScCType lc_t = lir_cty(lc, e->binary.lhs); /* bitfield-aware */
+                ScCType rc_t = lir_cty(lc, e->binary.rhs);
+                bool is_f = lc_t.kind == SC_C_FLOAT || rc_t.kind == SC_C_FLOAT;
                 bool is_cshift = (e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ);
-                bool ints = lir_cty_arith_int(lc_t) && lir_cty_arith_int(rc_t);
-                LirCTy cty = lc_t;
+                bool ints = sc_ctype_is_int(lc_t) && sc_ctype_is_int(rc_t);
+                ScCType cty = lc_t;
                 if (is_f) {
-                    cur = lir_convert(lc, cur, lc_t, (LirCTy){ LIR_C_FLOAT, 64, false, false });
-                    rhs = lir_convert(lc, rhs, rc_t, (LirCTy){ LIR_C_FLOAT, 64, false, false });
-                    cty = (LirCTy){ LIR_C_FLOAT, 64, false, false };
+                    cur = lir_convert(lc, cur, lc_t, (ScCType){ SC_C_FLOAT, 64, false, false });
+                    rhs = lir_convert(lc, rhs, rc_t, (ScCType){ SC_C_FLOAT, 64, false, false });
+                    cty = (ScCType){ SC_C_FLOAT, 64, false, false };
                 } else if (ints && is_cshift) {
-                    cty = lir_cty_promote(lc_t);
+                    cty = sc_ctype_promote(lc_t);
                 } else if (ints) {
                     cty = lir_cty_common(lc_t, rc_t);
                     cur = lir_to_common(lc, cur, lc_t, cty);
@@ -1570,8 +1448,8 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             }
             /* M5c: operand C types (typeck records only the left operand's type for
              * arithmetic, so (i + 1.5) * 2 was lowered as integer arithmetic) */
-            LirCTy at = lir_cty(lc, e->binary.lhs);
-            LirCTy bt = lir_cty(lc, e->binary.rhs);
+            ScCType at = lir_cty(lc, e->binary.lhs);
+            ScCType bt = lir_cty(lc, e->binary.rhs);
             ScLirOp fop = lir_fp_binary_op(e->binary.op);
             if (fop != LIR_NOP && lir_both_f32(at, bt)) {
                 return lir_f32_to_f64(lc, lir_lower_f32_operand(lc, e));
@@ -1579,9 +1457,9 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             uint32_t a = lir_lower_expr(lc, e->binary.lhs);
             uint32_t b = lir_lower_expr(lc, e->binary.rhs);
             if (lc->diag->recursion_limit_exceeded) return SC_VREG_NONE;
-            bool is_f = at.kind == LIR_C_FLOAT || bt.kind == LIR_C_FLOAT;
+            bool is_f = at.kind == SC_C_FLOAT || bt.kind == SC_C_FLOAT;
             if (is_f) {
-                LirCTy fty = { LIR_C_FLOAT, 64, false, false };
+                ScCType fty = { SC_C_FLOAT, 64, false, false };
                 a = lir_convert(lc, a, at, fty);
                 b = lir_convert(lc, b, bt, fty);
                 uint32_t r = lir_new_vreg(lc->fn);
@@ -1601,17 +1479,17 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
              * type; every other operator applies the usual arithmetic conversions
              * (before v5.2.0 "either operand unsigned" chose unsigned, so u8 < -1 held). */
             bool is_shift = (e->binary.op == SC_TOK_LSHIFT || e->binary.op == SC_TOK_RSHIFT);
-            bool ints = lir_cty_arith_int(at) && lir_cty_arith_int(bt);
+            bool ints = sc_ctype_is_int(at) && sc_ctype_is_int(bt);
             uint32_t cbits = 64;
             bool is_u = at.is_u || bt.is_u; /* pointers compare unsigned */
             bool bit_precise = false;
             if (ints && is_shift) {
-                LirCTy p = lir_cty_promote(at);
+                ScCType p = sc_ctype_promote(at);
                 cbits = p.bits;
                 is_u = p.is_u;
                 bit_precise = p.bit_precise;
             } else if (ints) {
-                LirCTy c = lir_cty_common(at, bt);
+                ScCType c = lir_cty_common(at, bt);
                 cbits = c.bits;
                 is_u = c.is_u;
                 bit_precise = c.bit_precise;
@@ -1662,7 +1540,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
         }
         case SC_EXPR_INDEX:
         case SC_EXPR_MEMBER: {
-            const ScStructField *bf = lir_bitfield_of(e);
+            const ScStructField *bf = sc_expr_bitfield(e);
             if (bf != nullptr) {
                 return lir_bf_read(lc, lir_bf_base(lc, e), bf);
             }
@@ -2667,8 +2545,8 @@ static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
     /* M5c: SysV and AAPCS64 leave the bits of a narrow integer return above its
      * width unspecified (Clang returns int32 -5 as 0x00000000fffffffb), so make
      * it canonical before native code compares or widens it. */
-    LirCTy rt = lir_cty_of_type(lc->target, e->ty);
-    if (rt.kind == LIR_C_INT || rt.kind == LIR_C_BOOL) {
+    ScCType rt = sc_ctype_of_type(lc->target, e->ty);
+    if (rt.kind == SC_C_INT || rt.kind == SC_C_BOOL) {
         return lir_canon_bits(lc, r, rt.bits, rt.is_u);
     }
     return r;

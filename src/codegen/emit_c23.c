@@ -1,5 +1,6 @@
 #include "codegen/emit_c23.h"
 #include "sema/checks.h"
+#include "sema/ctype.h"
 #include "sema/layout.h"
 
 #include <stdlib.h>
@@ -424,17 +425,6 @@ static bool sc_emit_is_int(const ScType *ty) {
     return ty->prim != SC_PRIM_F32 && ty->prim != SC_PRIM_F64 && ty->prim != SC_PRIM_VOID;
 }
 
-/* M5b/M5c: does a member expression name a bitfield? */
-static bool sc_emit_is_bitfield(const ScExpr *e) {
-    if (e == nullptr || e->kind != SC_EXPR_MEMBER) return false;
-    const ScType *bt = e->member.base->ty;
-    if (bt != nullptr && e->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
-    if (bt == nullptr || bt->kind != SC_TY_STRUCT) return false;
-    for (size_t i = 0; i < bt->record->field_count; ++i) {
-        if (bt->record->fields[i].name == e->member.field) return bt->record->fields[i].is_bitfield;
-    }
-    return false;
-}
 
 static bool sc_emit_is_assign_op(ScTokKind op) {
     switch (op) {
@@ -570,7 +560,7 @@ static void sc_emit_int_compound(ScEmitter *em, const ScExpr *e, const char *op,
     const ScExpr *lhs = e->binary.lhs;
     const char *place = "(*_sc_p)";
     char bf_place[512];
-    if (sc_emit_is_bitfield(lhs)) {
+    if (sc_expr_bitfield(lhs) != nullptr) {
         sc_emit_pin_record(em, lhs);
         snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, lhs->member.field));
         place = bf_place;
@@ -696,7 +686,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 const char *mac = e->unary.op == SC_TOK_PLUSPLUS ? "SC_OVF_ADD" : "SC_OVF_SUB";
                 const char *place = "(*_sc_p)";
                 char bf_place[512];
-                if (sc_emit_is_bitfield(pl)) {
+                if (sc_expr_bitfield(pl) != nullptr) {
                     sc_emit_pin_record(em, pl);
                     snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, pl->member.field));
                     place = bf_place;
@@ -828,7 +818,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
              * type. GCC otherwise evaluates `uint64_t x : 40` arithmetic modulo 2^40
              * while Clang/Fil-C and native use uint64_t. */
             bool lv = em->lvalue_ctx;
-            bool wide_bf = !lv && sc_emit_is_bitfield(e) && sc_emit_is_ovf_int(e->ty) &&
+            bool wide_bf = !lv && sc_expr_bitfield(e) != nullptr && sc_emit_is_ovf_int(e->ty) &&
                            sc_layout_of(em->sema->target, e->ty).size > 4;
             if (wide_bf) {
                 fputs("((", em->out);
