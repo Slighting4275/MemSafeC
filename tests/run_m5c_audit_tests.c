@@ -264,6 +264,12 @@ static const TrapCase TRAP_CASES[] = {
     { "narrow compound place evaluated once", 9, 9, nullptr, HDR ARGS "uint8_t a[2] = { 255, 7 }; size_t i = (size_t)(argc - 1); uint8_t r = (a[i++] += 2); return r == 1 && a[0] == 1 && i == 1 && a[1] == 7 ? 9 : 3; }\n" },
     { "u32 + wraps (no ovf)", 9,    9,    nullptr, HDR ARGS "uint32_t w = 4294967295u; uint64_t v = w + (uint32_t)argc; return v == 0 ? 9 : 3; }\n" },
     { "sc_exit skips defer",  3,    3,    "",      HDR "int main(void) { defer sc_print(\"x\"); sc_exit(3); return 0; }\n" },
+    /* __unsafe unlocks the Q8 ban list; it does not turn runtime checks off.
+     * Backend A used to drop these four inside __unsafe while native kept them. */
+    { "__unsafe array OOB",   TRAP, TRAP, nullptr, HDR ARGS "int r = 0; __unsafe { uint8_t a[4] = {}; size_t i = (size_t)argc + 10; r = a[i]; } return r; }\n" },
+    { "__unsafe slice OOB",   TRAP, TRAP, nullptr, HDR ARGS "int r = 0; __unsafe { uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4]; size_t i = (size_t)argc + 10; r = s[i]; } return r; }\n" },
+    { "__unsafe i32 / 0",     TRAP, TRAP, nullptr, HDR ARGS "int32_t r = 0; __unsafe { int32_t d = (int32_t)argc - 1; r = 100 / d; } return r; }\n" },
+    { "__unsafe i32 << 40",   TRAP, TRAP, nullptr, HDR ARGS "int64_t r = 0; __unsafe { int32_t n = (int32_t)argc + 39; r = 1 << n; } return (int)(r & 1) + 5; }\n" },
     { "u64 (ull) is unsigned", 9,   9,    nullptr, HDR ARGS "unsigned long long a = 18446744073709551615ULL; unsigned long long b = (unsigned long long)(argc + 1); return (a / b == 9223372036854775807ULL && a > b) ? 9 : 3; }\n" },
     { "bitfield promotion",   0,    0,    "-1 -4 4294967295 -1 -1 4294967295 1 -5\n",
       HDR "struct S { uint32_t a : 5; int32_t b : 7; uint32_t c : 32; uint64_t d : 5; uint64_t e : 40; uint16_t f : 3; };\n"

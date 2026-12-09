@@ -28,7 +28,6 @@ typedef struct ScEmitter {
     const ScEmitOptions *opts;
     FILE *out;
     int indent;
-    bool in_unsafe;
     bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
     bool static_init;
     const ScType *return_type;
@@ -753,7 +752,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             const char *compound = int_operands ? sc_compound_c(op) : nullptr;
             if (compound != nullptr) {
-                ScArithCheck arith = em->in_unsafe ? SC_ARITH_NONE : sc_arith_check(op);
+                ScArithCheck arith = sc_arith_check(op);
                 const char *check = arith == SC_ARITH_DIVISOR ? "SC_DIV_CHECK" :
                                     arith == SC_ARITH_SHIFT ? "SC_SHIFT_CHECK" : nullptr;
                 sc_emit_int_compound(em, e, compound, check, ovf_ints && ovf_compound ? ovf_mac : nullptr);
@@ -764,7 +763,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 fputs(", ", em->out);
                 sc_emit_expr(em, e->binary.rhs, false, nullptr);
                 fputc(')', em->out);
-            } else if (!em->in_unsafe && int_operands && sc_arith_check(op) != SC_ARITH_NONE) {
+            } else if (int_operands && sc_arith_check(op) != SC_ARITH_NONE) {
                 /* Q13 / M5c: integer division traps on zero and MIN / -1; shifts trap on
                  * counts outside [0, promoted width). Same rules as native LIR. */
                 fputs("({ auto _sc_a = (", em->out);
@@ -855,14 +854,14 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                     sc_emit_expr(em, e->index.index, false, nullptr);
                     fputs("])", em->out);
                 } else fputs("[_sc_argi]; })", em->out);
-            } else if (check == SC_INDEX_ARRAY && !em->in_unsafe) {
+            } else if (check == SC_INDEX_ARRAY) {
                 fputs("(*({ size_t _sc_i = (size_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fprintf(em->out, "); if (_sc_i >= %lluU) SC_TRAP(); &(",
                         (unsigned long long)bty->array.len);
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs(")[_sc_i]; }))", em->out);
-            } else if (check == SC_INDEX_SLICE && !em->in_unsafe) {
+            } else if (check == SC_INDEX_SLICE) {
                 fputs("(*({ auto _sc_s = (", em->out);
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs("); size_t _sc_i = (size_t)(", em->out);
@@ -952,8 +951,6 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
     if (s == nullptr) return;
     switch (s->kind) {
         case SC_STMT_BLOCK: {
-            bool prev_unsafe = em->in_unsafe;
-            if (s->block.is_unsafe) em->in_unsafe = true;
             sc_indent(em);
             fputs("{\n", em->out);
             em->indent++;
@@ -972,7 +969,6 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             em->indent--;
             sc_indent(em);
             fputs("}\n", em->out);
-            em->in_unsafe = prev_unsafe;
             break;
         }
         case SC_STMT_VAR: {
