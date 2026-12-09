@@ -51,6 +51,10 @@ These changes do not change generated code. `make codegen-identity` compiled eve
 - `src/sema/checks.c` decides which runtime check an index, division, or shift needs. Backend A and native lowering both ask it, so they no longer keep separate copies of the rule.
 - `tests/native_harness.c` holds what the native runners shared: process results, tool detection, text buffers, the x86-64, AArch64, and Fil-C build-and-run triple, and the Mach-O code-signature check. `run_m4` and `run_m5a` to `run_m5d` drop their own copies; `run_m4` is 895 lines shorter. `run_m4` now uses the stricter signature check from `run_m5d`, which also rejects a CodeDirectory whose hash slots do not cover the signed range. The weaker copy accepted zero slots.
 
+### Verification
+
+At commit 63a30d7, `make -j4 test` and `make fuzz` passed; `fuzz_m3` ran 2020 inputs under Fil-C with no crashes or panics. The `run_m5c` trap matrix passed 51 probes in 408 runs on Backend A (`cc`), native x86-64, native AArch64 under QEMU, and `--verify-filc`, each with and without `--trap-overflow`. The integer differential, which now includes `_BitInt(17)` and `_BitInt(40)`, gave identical output on every backend for seeds 0 to 30. `make codegen-identity` then matched the new baseline in all 117 units and 16 configurations. Before the fixes, every new probe failed on the backends its entry under **Fixed** names.
+
 ## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
 
 - Add [`sc_pack`](tools/sc_pack/), a streaming Safe C23 LZ77-style compressor and decompressor with independent 16 KiB blocks, IEEE CRC32, deterministic CLI metrics, and a Plain C reference. Its six-backend matrix covers round trips, overlap distances, malformed streams, and bounds traps.
