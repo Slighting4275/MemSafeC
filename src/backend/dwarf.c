@@ -27,7 +27,8 @@ enum {
     DW_FORM_udata = 0x0f, DW_FORM_ref4 = 0x13, DW_FORM_sec_offset = 0x17, DW_FORM_exprloc = 0x18,
     DW_ATE_boolean = 0x02, DW_ATE_float = 0x04, DW_ATE_signed = 0x05, DW_ATE_signed_char = 0x06,
     DW_ATE_unsigned = 0x07, DW_ATE_unsigned_char = 0x08,
-    DW_OP_addr = 0x03, DW_OP_fbreg = 0x91, DW_OP_call_frame_cfa = 0x9c,
+    DW_OP_addr = 0x03, DW_OP_consts = 0x11, DW_OP_reg0 = 0x50, DW_OP_regx = 0x90,
+    DW_OP_fbreg = 0x91, DW_OP_piece = 0x93, DW_OP_call_frame_cfa = 0x9c, DW_OP_stack_value = 0x9f,
     DW_LNS_copy = 1, DW_LNS_advance_pc = 2, DW_LNS_advance_line = 3, DW_LNS_set_file = 4,
     DW_LNS_set_column = 5, DW_LNS_set_prologue_end = 10,
     DW_LNE_end_sequence = 1, DW_LNE_set_address = 2,
@@ -673,51 +674,163 @@ static bool dwarf_var_visible(const ScLirDebugVar *var, const ScCodeLocation *lo
            (uint64_t)span.offset >= (uint64_t)var->decl.offset + var->decl.len;
 }
 
-static uint32_t dwarf_var_location(ScDwarf *d, const ScDwarfFunction *fn, const ScLirDebugVar *var) {
-    ScDwarfBuffer expr = {};
-    bool spilled = false;
-    if (var->in_data) {
-        dwarf_byte(&expr, DW_OP_addr);
-        dwarf_uint(&expr, d->data + var->data_offset, 8);
-    } else if (fn->lir->ra.alloca_slot[var->slot] != 0) {
-        dwarf_fbreg(&expr, fn->lir->ra.alloca_slot[var->slot]);
-    } else {
-        /* Only a single, live scalar spill has a usable home here. A pair of
-         * spills is not an ABI object, even if the slots happen to abut. */
-        ScLirDebugValue value = var->values[0];
-        if (var->value_count != 1 || value.vreg == SC_VREG_NONE || value.is_constant ||
-            var->type->kind == SC_TY_STRUCT || var->type->kind == SC_TY_ARRAY ||
-            var->type->kind == SC_TY_SLICE || dwarf_byte_size(d->target, *var->type) > 8 ||
-            fn->lir->ra.vreg_to_slot[value.vreg] == 0)
-            return UINT32_MAX;
-        dwarf_fbreg(&expr, fn->lir->ra.vreg_to_slot[value.vreg]);
-        spilled = true;
-    }
+typedef enum ScDwarfPlaceKind : uint8_t {
+    DWARF_UNAVAILABLE, DWARF_ADDRESS, DWARF_STACK, DWARF_REGISTER, DWARF_CONSTANT,
+} ScDwarfPlaceKind;
 
+typedef struct ScDwarfPlace {
+    ScDwarfPlaceKind kind;
+    int64_t value;
+} ScDwarfPlace;
+
+typedef struct ScDwarfLocList {
+    ScDwarfBuffer *out;
+    uint32_t offset, start, end;
+    ScDwarfPlace places[2];
+    uint8_t count;
+} ScDwarfLocList;
+
+static void dwarf_reg(ScDwarfBuffer *expr, unsigned reg) {
+    if (reg < 32) {
+        dwarf_byte(expr, (uint8_t)(DW_OP_reg0 + reg));
+    } else {
+        dwarf_byte(expr, DW_OP_regx);
+        dwarf_uleb(expr, reg);
+    }
+}
+
+static void dwarf_flush_location(ScDwarfLocList *list) {
+    ScDwarfBuffer expr = {};
+    for (uint8_t i = 0; i < list->count; ++i) {
+        ScDwarfPlace place = list->places[i];
+        switch (place.kind) {
+            case DWARF_UNAVAILABLE: break;
+            case DWARF_ADDRESS:
+                dwarf_byte(&expr, DW_OP_addr);
+                dwarf_uint(&expr, (uint64_t)place.value, 8);
+                break;
+            case DWARF_STACK: dwarf_fbreg(&expr, (int32_t)place.value); break;
+            case DWARF_REGISTER: dwarf_reg(&expr, (unsigned)place.value); break;
+            case DWARF_CONSTANT:
+                dwarf_byte(&expr, DW_OP_consts);
+                dwarf_sleb(&expr, place.value);
+                dwarf_byte(&expr, DW_OP_stack_value);
+                break;
+        }
+        if (list->count == 2) {
+            /* A bare piece marks an unavailable half of the ABI descriptor. */
+            dwarf_byte(&expr, DW_OP_piece);
+            dwarf_uleb(&expr, 8);
+        }
+    }
+    dwarf_loc_entry(list->out, list->start, list->end, &expr);
+    free(expr.data);
+}
+
+static void dwarf_loc_range(ScDwarfLocList *list, uint64_t text, uint32_t start, uint32_t end,
+                            const ScDwarfPlace places[2]) {
+    if (places[0].kind == DWARF_UNAVAILABLE && places[1].kind == DWARF_UNAVAILABLE) return;
+    if (list->end == start && list->end != 0 &&
+        list->places[0].kind == places[0].kind && list->places[0].value == places[0].value &&
+        list->places[1].kind == places[1].kind && list->places[1].value == places[1].value) {
+        list->end = end;
+        return;
+    }
+    if (list->end == 0) dwarf_address_pair(list->out, UINT64_MAX, text);
+    else dwarf_flush_location(list);
+    list->places[0] = places[0];
+    list->places[1] = places[1];
+    list->start = start;
+    list->end = end;
+}
+
+static ScDwarfPlace dwarf_value_home(const ScDwarf *d, const ScDwarfFunction *fn, ScLirDebugValue value) {
+    if (value.is_constant) return (ScDwarfPlace){ DWARF_CONSTANT, value.constant };
+    if (value.vreg == SC_VREG_NONE) return (ScDwarfPlace){};
+    if (fn->code->debug_unmaterialized != nullptr && sc_bitset_test(fn->code->debug_unmaterialized, value.vreg))
+        return (ScDwarfPlace){};
+    const ScRegAllocResult *ra = &fn->lir->ra;
+    if (ra->remat[value.vreg].active) return (ScDwarfPlace){ DWARF_CONSTANT, ra->remat[value.vreg].value };
+    int reg = ra->vreg_to_reg[value.vreg];
+    bool x64 = d->target->arch == SC_ARCH_X86_64;
+    if (reg >= 0) {
+        /* The x86-64 allocator only uses GPRs whose ISA and DWARF numbers agree. */
+        static const uint8_t x86[] = { 3, 12, 13, 14, 15, 8, 9, 10, 11 };
+        int dwarf_regnum = x64 ? x86[reg] : reg < SC_A64_CALLEE_REGS ? 19 + reg : 12 + reg - SC_A64_CALLEE_REGS;
+        return (ScDwarfPlace){ DWARF_REGISTER, dwarf_regnum };
+    }
+    if (ra->vreg_to_simd != nullptr && ra->vreg_to_simd[value.vreg] >= 0 && ra->simd_width[value.vreg] == 1)
+        return (ScDwarfPlace){ DWARF_REGISTER, (x64 ? 17 : 64) + ra->vreg_to_simd[value.vreg] };
+    if (ra->vreg_to_slot[value.vreg] != 0) return (ScDwarfPlace){ DWARF_STACK, ra->vreg_to_slot[value.vreg] };
+    return (ScDwarfPlace){};
+}
+
+static bool dwarf_live(const ScBitSet *set, uint32_t index) {
+    return set != nullptr && sc_bitset_test(set, index);
+}
+
+static void dwarf_promoted_ranges(ScDwarf *d, ScDwarfLocList *list, const ScLirDebugVar *var,
+                                  const ScCodeLocation *loc, const ScDwarfPlace homes[2]) {
+    uint32_t first_end = loc->start_off + 1;
+    for (uint32_t pc = loc->start_off; pc < loc->end_off;) {
+        bool entry = pc == loc->start_off;
+        uint32_t end = entry ? first_end : loc->end_off;
+        ScDwarfPlace places[2] = {};
+        for (uint8_t i = 0; i < list->count; ++i) {
+            uint32_t index = var->live_index + i;
+            if (var->values[i].is_constant ||
+                dwarf_live(entry ? loc->debug_live.entry : loc->debug_live.through, index))
+                places[i] = homes[i];
+
+            if (homes[i].kind != DWARF_STACK && homes[i].kind != DWARF_REGISTER) continue;
+            for (size_t j = 0; j < loc->debug_move_count; ++j) {
+                const ScDebugMove *move = &d->code->debug_moves[loc->first_debug_move + j];
+                if (move->vreg != var->values[i].vreg ||
+                    !dwarf_live(move->defines ? loc->debug_live.exit : loc->debug_live.entry, index))
+                    continue;
+                if (move->start > pc) {
+                    if (move->start < end) end = move->start;
+                } else if (move->end > pc) {
+                    places[i] = (ScDwarfPlace){ DWARF_REGISTER, move->reg };
+                    if (move->end < end) end = move->end;
+                }
+            }
+        }
+        dwarf_loc_range(list, d->text, pc, end, places);
+        pc = end;
+    }
+}
+
+static uint32_t dwarf_var_location(ScDwarf *d, const ScDwarfFunction *fn, const ScLirDebugVar *var) {
     ScDwarfBuffer *out = &d->sections[SC_DEBUG_LOC];
-    uint32_t offset = (uint32_t)out->size;
-    uint32_t start = 0, end = 0;
+    ScDwarfLocList list = { .out = out, .offset = (uint32_t)out->size, .count = 1 };
+    ScDwarfPlace homes[2] = {};
+    bool promoted = false;
+    if (var->in_data) {
+        homes[0] = (ScDwarfPlace){ DWARF_ADDRESS, (int64_t)(d->data + var->data_offset) };
+    } else if (fn->lir->ra.alloca_slot[var->slot] != 0) {
+        homes[0] = (ScDwarfPlace){ DWARF_STACK, fn->lir->ra.alloca_slot[var->slot] };
+    } else {
+        if (var->type->kind == SC_TY_STRUCT || var->type->kind == SC_TY_ARRAY) return UINT32_MAX;
+        list.count = var->type->kind == SC_TY_SLICE ? 2 : 1;
+        if (list.count == 1 && dwarf_byte_size(d->target, *var->type) > 8) return UINT32_MAX;
+        for (uint8_t i = 0; i < list.count; ++i) homes[i] = dwarf_value_home(d, fn, var->values[i]);
+        if (homes[0].kind == DWARF_UNAVAILABLE && homes[1].kind == DWARF_UNAVAILABLE) return UINT32_MAX;
+        promoted = true;
+    }
     for (size_t i = 0; i < fn->location_count; ++i) {
         const ScCodeLocation *loc = &fn->locations[i];
-        if (!dwarf_var_visible(var, loc)) continue;
-        if (spilled && (loc->debug_live == nullptr || !sc_bitset_test(loc->debug_live, var->live_index)))
-            continue;
-        if (end == 0) {
-            dwarf_address_pair(out, UINT64_MAX, d->text);
-            start = loc->start_off;
-        } else if (end != loc->start_off) {
-            dwarf_loc_entry(out, start, end, &expr);
-            start = loc->start_off;
+        bool visible = dwarf_var_visible(var, loc);
+        if (promoted && (visible || var->parameter)) {
+            dwarf_promoted_ranges(d, &list, var, loc, homes);
+        } else if (visible) {
+            dwarf_loc_range(&list, d->text, loc->start_off, loc->end_off, homes);
         }
-        /* Spill liveness describes the first PC of an instruction expansion. */
-        end = spilled ? loc->start_off + 1 : loc->end_off;
     }
-    if (end != 0) {
-        dwarf_loc_entry(out, start, end, &expr);
-        dwarf_address_pair(out, 0, 0);
-    }
-    free(expr.data);
-    return end != 0 ? offset : UINT32_MAX;
+    if (list.end == 0) return UINT32_MAX;
+    dwarf_flush_location(&list);
+    dwarf_address_pair(out, 0, 0);
+    return list.offset;
 }
 
 static void dwarf_emit_variable(ScDwarf *d, const ScDwarfFunction *fn, const ScLirDebugVar *var) {

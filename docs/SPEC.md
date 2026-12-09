@@ -735,7 +735,11 @@ The freeze on new `sc_*` built-ins and intrinsics continues through M17. The `v1
 
 Native debug info uses the target's resolved types, final instruction ranges, and existing frame offsets. Each linked image has one compile unit for the merged Safe C23 program. Variables keep their source declarations and lexical scope, including across source files. Linux uses the existing `.eh_frame` rules for `DW_OP_call_frame_cfa`. macOS writes a UUID-matched dSYM with `__DWARF` sections and debugger-only frame rules. A slice is a 16-byte record with `T *ptr` at offset 0 and `size_t len` at offset 8. Stack homes use `DW_OP_fbreg`, including scalar spills where liveness establishes a valid location.
 
-M17b owns register-resident live ranges and composite locations for split slices. [M17a implementation and verification](M17a-REVIEW.md)
+[M17a implementation and verification](M17a-REVIEW.md)
+
+#### M17b — Live register, spill and composite locations
+
+After register allocation, the compiler records named values live at entry, through and after each final LIR operation. The machine encoders supply PC ranges and register transfer points. Debug location lists use the assigned register or stack home, track emitted transfers, and stop when a value no longer has a known location. A split slice uses an eight-byte piece per member. Constants use `DW_OP_stack_value`, and a bare piece describes a field that is unavailable at that PC. Linux ELF and Mach-O dSYM use the same location emitter. [M17b implementation and verification](M17b-REVIEW.md)
 
 ---
 

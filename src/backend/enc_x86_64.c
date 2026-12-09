@@ -16,6 +16,7 @@ void sc_codeobj_destroy(ScCodeObj *obj) {
     free(obj->rodata);
     free(obj->data);
     free(obj->locations);
+    free(obj->debug_moves);
     free(obj->eh_frame.bytes);
     memset(obj, 0, sizeof(*obj));
 }
@@ -103,24 +104,37 @@ void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t 
     };
 }
 
+void sc_codeobj_debug_move(ScCodeObj *obj, uint32_t start, uint32_t end, uint32_t vreg, uint8_t reg, bool defines) {
+    if (!obj->record_debug_moves || start >= end) return;
+    if (obj->debug_move_count == obj->debug_move_cap) {
+        size_t cap = obj->debug_move_cap == 0 ? 128 : 2 * obj->debug_move_cap;
+        ScDebugMove *moves = realloc(obj->debug_moves, cap * sizeof(*moves));
+        if (moves == nullptr) abort();
+        obj->debug_moves = moves;
+        obj->debug_move_cap = cap;
+    }
+    obj->debug_moves[obj->debug_move_count++] = (ScDebugMove){ start, end, vreg, reg, defines };
+}
+
 void sc_codeobj_add_location(ScCodeObj *obj, ScArena *arena, uint32_t start, ScLirLocation source,
-                            const ScBitSet *debug_live) {
+                            ScLirDebugLive live) {
     const ScBitSet *pending = obj->debug_pending;
-    if (debug_live == nullptr) {
-        debug_live = pending;
-    } else if (pending != nullptr && !sc_bitset_equals(debug_live, pending)) {
+    if (live.entry == nullptr) {
+        live.entry = pending;
+    } else if (pending != nullptr && !sc_bitset_equals(live.entry, pending)) {
         ScBitSet *merged = sc_arena_alloc(arena, ScBitSet);
-        *merged = sc_bitset_clone(arena, debug_live);
+        *merged = sc_bitset_clone(arena, live.entry);
         (void)sc_bitset_union_with(merged, pending);
-        debug_live = merged;
+        live.entry = merged;
     }
     if (start == obj->code_len) {
-        /* A coalesced copy can end a virtual lifetime without changing the
-         * register contents. Keep its location at the shared machine PC. */
-        obj->debug_pending = debug_live;
+        /* Coalesced copies leave their input value at the same PC. */
+        obj->debug_pending = live.entry;
         return;
     }
     obj->debug_pending = nullptr;
+    size_t first_move = obj->next_debug_move;
+    obj->next_debug_move = obj->debug_move_count;
     if (source.span.file_id == SC_FILE_NONE) return;
     if (obj->location_count == obj->location_cap) {
         size_t cap = obj->location_cap == 0 ? 128 : obj->location_cap * 2;
@@ -130,7 +144,8 @@ void sc_codeobj_add_location(ScCodeObj *obj, ScArena *arena, uint32_t start, ScL
         obj->location_cap = cap;
     }
     obj->locations[obj->location_count++] = (ScCodeLocation){
-        .start_off = start, .end_off = (uint32_t)obj->code_len, .source = source, .debug_live = debug_live,
+        .start_off = start, .end_off = (uint32_t)obj->code_len, .source = source, .debug_live = live,
+        .first_debug_move = first_move, .debug_move_count = obj->debug_move_count - first_move,
     };
 }
 
@@ -146,6 +161,11 @@ static const uint8_t X64_ALLOC_REGS[] = { X64_RBX, X64_R12, X64_R13, X64_R14, X6
                                          X64_R8, X64_R9, X64_R10, X64_R11 };
 enum { X64_DWARF_RBP = 6, X64_DWARF_RSP = 7, X64_DWARF_RIP = 16 };
 /* RBX and R12–R15 have the same numbers in DWARF and machine operands. */
+
+static uint8_t x64_dwarf_reg(uint8_t reg) {
+    static const uint8_t dwarf[] = { 0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15 };
+    return dwarf[reg];
+}
 
 static uint8_t x64_rex(bool w, uint8_t reg, uint8_t rm) {
     return (uint8_t)(0x40 | (w ? 8 : 0) | ((reg >> 3) << 2) | (rm >> 3));
@@ -196,6 +216,8 @@ static void x64_load_vreg(ScCodeObj *o, const ScLirFunc *fn, uint8_t dst_reg, ui
         x64_mov_rr(o, dst_reg, X64_ALLOC_REGS[fn->ra.vreg_to_reg[vreg]]);
     } else {
         x64_load_slot(o, dst_reg, fn->ra.vreg_to_slot[vreg]);
+        uint32_t pc = (uint32_t)o->code_len;
+        sc_codeobj_debug_move(o, pc, pc + 1, vreg, x64_dwarf_reg(dst_reg), false);
     }
 }
 
@@ -203,9 +225,13 @@ static void x64_load_vreg(ScCodeObj *o, const ScLirFunc *fn, uint8_t dst_reg, ui
 static void x64_store_vreg(ScCodeObj *o, const ScLirFunc *fn, uint32_t vreg, uint8_t src_reg) {
     if (vreg >= fn->vreg_count) { o->bad_vreg = true; return; }
     if (fn->ra.vreg_to_reg != nullptr && fn->ra.vreg_to_reg[vreg] >= 0) {
+        uint32_t pc = (uint32_t)o->code_len;
         x64_mov_rr(o, X64_ALLOC_REGS[fn->ra.vreg_to_reg[vreg]], src_reg);
+        sc_codeobj_debug_move(o, pc, (uint32_t)o->code_len, vreg, x64_dwarf_reg(src_reg), true);
     } else {
+        uint32_t pc = (uint32_t)o->code_len;
         x64_store_slot(o, fn->ra.vreg_to_slot[vreg], src_reg);
+        sc_codeobj_debug_move(o, pc, (uint32_t)o->code_len, vreg, x64_dwarf_reg(src_reg), true);
     }
 }
 
@@ -1696,7 +1722,13 @@ bool sc_encode_x86_64(ScInterner *intern,
             }
         }
         out_obj->debug_pending = nullptr;
-        sc_codeobj_add_location(out_obj, intern->arena, fn_start, (ScLirLocation){ .span = fn->span }, nullptr);
+        out_obj->record_debug_moves = prog->debug_info;
+        out_obj->debug_unmaterialized = nullptr;
+        if (prog->debug_info) {
+            out_obj->debug_unmaterialized = sc_arena_alloc(intern->arena, ScBitSet);
+            *out_obj->debug_unmaterialized = sc_bitset_new(intern->arena, fn->vreg_count);
+        }
+        sc_codeobj_add_location(out_obj, intern->arena, fn_start, (ScLirLocation){ .span = fn->span }, (ScLirDebugLive){});
 
         X64Value *values = x64_select_values(fn);
         uint32_t *bb_offs = calloc(fn->block_count, sizeof(uint32_t));
@@ -1729,7 +1761,10 @@ bool sc_encode_x86_64(ScInterner *intern,
                         if (l->file == SC_ABI_GPR) {
                             x64_store_vreg(out_obj, fn, ins->dst, l->reg);
                         } else if (l->file == SC_ABI_FPR) {
+                            uint32_t pc = (uint32_t)out_obj->code_len;
                             x64_mov_gpr_xmm(out_obj, X64_RAX, l->reg, l->width);
+                            sc_codeobj_debug_move(out_obj, pc, (uint32_t)out_obj->code_len, ins->dst,
+                                                  (uint8_t)(17 + l->reg), true);
                             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
                         } else {
                             int32_t disp = 16 + (int32_t)target->shadow_space + (int32_t)l->stack_off;
@@ -1892,6 +1927,8 @@ bool sc_encode_x86_64(ScInterner *intern,
                         if (bb->term.kind == LIR_TERM_JNZ && bb->term.cond == ins->dst &&
                             x64_single_use(values, ins->dst) && x64_next_inst(bb, i) == bb->inst_count) {
                             branch_cc = cc;
+                            if (out_obj->debug_unmaterialized != nullptr)
+                                sc_bitset_set(out_obj->debug_unmaterialized, ins->dst);
                             break;
                         }
                         sc_codeobj_emit_u8(out_obj, 0x0F);
@@ -2354,8 +2391,16 @@ bool sc_encode_x86_64(ScInterner *intern,
                     default:
                         break;
                 }
-                /* A folded address or multiply emits the consuming operation. */
-                sc_codeobj_add_location(out_obj, intern->arena, ins_start, bb->insts[i].location, ins->debug_live);
+                ScLirDebugLive live = ins->debug_live;
+                if (ins != &bb->insts[i] && out_obj->debug_unmaterialized != nullptr) {
+                    /* No machine home was written for these folded intermediates. */
+                    for (const ScLirInst *folded = ins; folded < &bb->insts[i]; ++folded) {
+                        if (!folded->is_dead) sc_bitset_set(out_obj->debug_unmaterialized, folded->dst);
+                    }
+                    live.through = nullptr;
+                    live.exit = bb->insts[i].debug_live.exit;
+                }
+                sc_codeobj_add_location(out_obj, intern->arena, ins_start, bb->insts[i].location, live);
             }
 
             /* Use the next physical block as fallthrough when possible. */
@@ -2444,6 +2489,7 @@ bool sc_encode_x86_64(ScInterner *intern,
         sc_cfi_end(out_obj);
         sc_codeobj_add_func(out_obj, fn->name, fn_start, (uint32_t)out_obj->code_len, fn->ra.frame_size);
         out_obj->funcs[out_obj->func_count - 1].source = fn->span;
+        out_obj->funcs[out_obj->func_count - 1].debug_unmaterialized = out_obj->debug_unmaterialized;
     }
 
     /* Call and function-address relocations are patched by sc_codeobj_resolve_calls()

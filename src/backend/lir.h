@@ -176,10 +176,14 @@ typedef struct ScLirDebugVar {
     uint32_t live_index;
     uint32_t data_offset;
     uint8_t value_count;
-    bool parameter, in_data;
+    bool parameter, in_data, has_initializer;
     ScLirDebugValue values[2];
     struct ScLirDebugVar *next;
 } ScLirDebugVar;
+
+typedef struct ScLirDebugLive {
+    const struct ScBitSet *entry, *through, *exit;
+} ScLirDebugLive;
 
 typedef struct ScLirInst {
     ScLirOp op;
@@ -213,7 +217,7 @@ typedef struct ScLirInst {
     uint8_t ret_count;  /* rets[0] with !from_mem stores into dst; from_mem rets store into the RETBUF arg */
     uint8_t fpr_used;   /* SysV: vector registers used (loaded into al before the call) */
     ScLirLocation location;
-    const struct ScBitSet *debug_live; /* Named promoted values live at entry. */
+    ScLirDebugLive debug_live; /* Named values at the boundaries of this operation. */
 } ScLirInst;
 
 typedef enum ScLirTermKind : uint8_t {
@@ -233,7 +237,7 @@ typedef struct ScLirTerm {
     ScLirAbiLoc ret_locs[4];
     uint8_t ret_loc_count;
     ScLirLocation location;
-    const struct ScBitSet *debug_live;
+    ScLirDebugLive debug_live;
 } ScLirTerm;
 
 typedef struct ScLirBlock {

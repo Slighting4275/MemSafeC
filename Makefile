@@ -307,6 +307,8 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 
 	@echo "==> Running M17a DWARF types, stack homes, and Mach-O dSYM checks"
 	./$(TEST_DIR)/filcc_workflows m17a "./$(BIN_RELEASE)"
+	@echo "==> Running M17b DWARF live register and split slice checks"
+	./$(TEST_DIR)/filcc_workflows m17b "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)

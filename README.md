@@ -135,7 +135,7 @@ Native x86-64 builds accept `--cpu-features=sse2` and `--cpu-features=avx2`. SSE
 
 `build -g` emits DWARF 4 on native Linux and macOS, on both x86-64 and AArch64. Linux executables contain the debug sections. Native macOS builds write a matching `<output>.dSYM` bundle alongside the signed executable. Backend A forwards `-g` to the C compiler. Native Win64 builds and commands other than `build` report `SC0013` when given `-g`.
 
-GDB can inspect parameters and locals with stack homes, including array elements, struct fields, and slice descriptors. For a slice `s`, use `p s.len` and `p s.ptr[0]@s.len`. Register-resident values and split slices appear as `<optimized out>` in M17a.
+GDB can inspect parameters and locals with stack homes or live register locations, including array elements, struct fields, and slice descriptors. For a slice `s`, use `p s.len` and `p s.ptr[0]@s.len`. A split slice can show one field as `<optimized out>` while the other remains available.
 
 ```sh
 # Static safety verification (typeck, VRP, threadck, moveck, Polonius borrowck, flowck)

@@ -1,4 +1,5 @@
 #include "backend/cfi.h"
+#include "common/bitset.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -104,6 +105,8 @@ static void a64_load_vreg(ScCodeObj *o, const ScLirFunc *fn, uint32_t rd, uint32
         a64_mov_imm64(o, rd, (uint64_t)(int64_t)fn->ra.remat[vreg].value);
     } else {
         a64_load_slot(o, rd, fn->ra.vreg_to_slot[vreg]);
+        uint32_t pc = (uint32_t)o->code_len;
+        sc_codeobj_debug_move(o, pc, pc + 1, vreg, (uint8_t)rd, false);
     }
 }
 
@@ -117,9 +120,13 @@ static void a64_store_vreg(ScCodeObj *o, const ScLirFunc *fn, uint32_t vreg, uin
     if (vreg >= fn->vreg_count) { o->bad_vreg = true; return; }
     uint32_t reg = a64_register(fn, vreg, 31);
     if (reg != 31) {
+        uint32_t pc = (uint32_t)o->code_len;
         a64_mov_reg(o, reg, rs);
+        sc_codeobj_debug_move(o, pc, (uint32_t)o->code_len, vreg, (uint8_t)rs, true);
     } else {
+        uint32_t pc = (uint32_t)o->code_len;
         a64_store_slot(o, fn->ra.vreg_to_slot[vreg], rs);
+        sc_codeobj_debug_move(o, pc, (uint32_t)o->code_len, vreg, (uint8_t)rs, true);
     }
 }
 
@@ -600,7 +607,13 @@ bool sc_encode_aarch64(ScInterner *intern,
             }
         }
         out_obj->debug_pending = nullptr;
-        sc_codeobj_add_location(out_obj, intern->arena, fn_start, (ScLirLocation){ .span = fn->span }, nullptr);
+        out_obj->record_debug_moves = prog->debug_info;
+        out_obj->debug_unmaterialized = nullptr;
+        if (prog->debug_info) {
+            out_obj->debug_unmaterialized = sc_arena_alloc(intern->arena, ScBitSet);
+            *out_obj->debug_unmaterialized = sc_bitset_new(intern->arena, fn->vreg_count);
+        }
+        sc_codeobj_add_location(out_obj, intern->arena, fn_start, (ScLirLocation){ .span = fn->span }, (ScLirDebugLive){});
 
         uint32_t *bb_offs = calloc(fn->block_count, sizeof(uint32_t));
         A64Fixup *fixups = nullptr;
@@ -630,7 +643,10 @@ bool sc_encode_aarch64(ScInterner *intern,
                         if (l->file == SC_ABI_GPR) {
                             a64_store_vreg(out_obj, fn, ins->dst, l->reg);
                         } else if (l->file == SC_ABI_FPR) {
+                            uint32_t pc = (uint32_t)out_obj->code_len;
                             a64_fmov_from_fpr(out_obj, 9, l->reg, l->width);
+                            sc_codeobj_debug_move(out_obj, pc, (uint32_t)out_obj->code_len, ins->dst,
+                                                  (uint8_t)(64 + l->reg), true);
                             a64_store_vreg(out_obj, fn, ins->dst, 9);
                         } else {
                             a64_addr_fp(out_obj, 10, 16 + (int32_t)l->stack_off);
@@ -738,6 +754,8 @@ bool sc_encode_aarch64(ScInterner *intern,
                         uint32_t cond = a64_compare(out_obj, fn, ins);
                         if (ins->a64_flags_only) {
                             branch_condition = cond;
+                            if (out_obj->debug_unmaterialized != nullptr)
+                                sc_bitset_set(out_obj->debug_unmaterialized, ins->dst);
                         } else {
                             uint32_t rd = a64_register(fn, ins->dst, 9);
                             a64_emit(out_obj, 0x9a9f07e0u | ((cond ^ 1u) << 12) | rd); /* cset Xd, cond */
@@ -1205,6 +1223,7 @@ bool sc_encode_aarch64(ScInterner *intern,
         sc_cfi_end(out_obj);
         sc_codeobj_add_func(out_obj, fn->name, fn_start, (uint32_t)out_obj->code_len, fn->ra.frame_size);
         out_obj->funcs[out_obj->func_count - 1].source = fn->span;
+        out_obj->funcs[out_obj->func_count - 1].debug_unmaterialized = out_obj->debug_unmaterialized;
     }
 
     /* BL and ADR function relocations are patched by sc_codeobj_resolve_calls()

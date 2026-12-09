@@ -96,6 +96,57 @@ static void ra_debug_use(ScBitSet *live, uint32_t vreg) {
     if (vreg != SC_VREG_NONE) sc_bitset_set(live, vreg);
 }
 
+typedef struct ScDebugDefinition {
+    const ScLirInst *inst;
+    bool has_multiple;
+} ScDebugDefinition;
+
+static bool ra_debug_constant(const ScLirFunc *fn, const ScDebugDefinition *defs,
+                              uint32_t vreg, int64_t *constant) {
+    /* Single syntactic definitions that repeat on back edges still prove
+     * a constant when every execution copies the same literal. */
+    for (uint32_t i = 0; i < fn->vreg_count && vreg != SC_VREG_NONE; ++i) {
+        const ScDebugDefinition *def = &defs[vreg];
+        if (def->has_multiple || def->inst == nullptr) break;
+        if (def->inst->op == LIR_CONST) {
+            *constant = def->inst->imm;
+            return true;
+        }
+        if (def->inst->op != LIR_COPY) break;
+        vreg = def->inst->a;
+    }
+    return false;
+}
+
+static void ra_debug_constants(ScArena *arena, ScLirFunc *fn, const ScLirCfg *cfg) {
+    ScDebugDefinition *defs = sc_arena_alloc_array(arena, ScDebugDefinition, fn->vreg_count);
+    for (uint32_t k = 0; k < cfg->reachable; ++k) {
+        const ScLirBlock *block = &fn->blocks[cfg->rpo[k]];
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            const ScLirInst *ins = &block->insts[i];
+            if (ins->is_dead) continue;
+            if (ins->dst != SC_VREG_NONE) {
+                ScDebugDefinition *def = &defs[ins->dst];
+                def->has_multiple |= def->inst != nullptr;
+                def->inst = ins;
+            }
+            if (ins->dst2 != SC_VREG_NONE) defs[ins->dst2].has_multiple = true;
+        }
+    }
+    for (ScLirDebugVar *var = fn->debug_vars; var != nullptr; var = var->next) {
+        if (!var->has_initializer) continue;
+        for (uint8_t i = 0; i < var->value_count; ++i) {
+            ScLirDebugValue *value = &var->values[i];
+            if (value->is_constant || value->vreg == SC_VREG_NONE || defs[value->vreg].inst == nullptr)
+                continue;
+            ScSpan span = defs[value->vreg].inst->location.span;
+            if (span.file_id == var->decl.file_id && span.offset >= var->decl.offset &&
+                span.offset - var->decl.offset < var->decl.len)
+                value->is_constant = ra_debug_constant(fn, defs, value->vreg, &value->constant);
+        }
+    }
+}
+
 static void ra_record_debug_liveness(ScArena *arena, ScLirFunc *fn) {
     bool promoted = false;
     for (const ScLirDebugVar *var = fn->debug_vars; var != nullptr; var = var->next) {
@@ -108,28 +159,34 @@ static void ra_record_debug_liveness(ScArena *arena, ScLirFunc *fn) {
     ScArena scratch;
     sc_arena_init(&scratch, 0);
     ScLirCfg cfg = sc_lir_build_cfg(&scratch, fn);
+    ra_debug_constants(&scratch, fn, &cfg);
     ScLiveBlock *blocks = sc_arena_alloc_array(&scratch, ScLiveBlock, cfg.count);
     ra_compute_liveness(&scratch, fn, &cfg, blocks);
     for (uint32_t k = 0; k < cfg.reachable; ++k) {
         uint32_t b = cfg.rpo[k];
         ScLirBlock *block = &fn->blocks[b];
         ScBitSet *live = &blocks[b].out;
+        block->term.debug_live.through = ra_debug_live(arena, fn, live);
         if (block->term.kind == LIR_TERM_JNZ) ra_debug_use(live, block->term.cond);
         if (block->term.kind == LIR_TERM_RET) {
             ra_debug_use(live, block->term.ret_val);
             ra_debug_use(live, block->term.ret_val2);
         }
-        block->term.debug_live = ra_debug_live(arena, fn, live);
+        block->term.debug_live.entry = ra_debug_live(arena, fn, live);
         for (size_t i = block->inst_count; i > 0; --i) {
             ScLirInst *ins = &block->insts[i - 1];
             if (ins->is_dead) continue;
+            ins->debug_live.exit = ra_debug_live(arena, fn, live);
             if (ins->dst != SC_VREG_NONE) sc_bitset_clear(live, ins->dst);
             if (ins->dst2 != SC_VREG_NONE) sc_bitset_clear(live, ins->dst2);
+            /* Register allocation guarantees the homes of these live-through
+             * operands survive the expansion, including calls. */
+            ins->debug_live.through = ra_debug_live(arena, fn, live);
             ra_debug_use(live, ins->a);
             ra_debug_use(live, ins->b);
             if (ins->a64_form == SC_A64_INDEXED) ra_debug_use(live, ins->a64_index);
             for (size_t j = 0; j < ins->arg_count; ++j) ra_debug_use(live, ins->args[j]);
-            ins->debug_live = ra_debug_live(arena, fn, live);
+            ins->debug_live.entry = ra_debug_live(arena, fn, live);
         }
     }
     sc_arena_destroy(&scratch);

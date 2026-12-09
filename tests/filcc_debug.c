@@ -363,12 +363,15 @@ static void m11b_debugger(TestBackend isa, const char *var_image, const char *un
     REQUIRE(colon != nullptr);
     path_format(message, "file %s, line %s", variables, colon + 1);
     const char *const setup[] = { "-ex", stop, nullptr };
-    const char *const after[] = { "-ex", "print narrow", "-ex", "print view", "-ex", "print input",
-        "-ex", "continue", nullptr };
+    const char *const after[] = { "-ex", "print scalar", "-ex", "print narrow", "-ex", "print view",
+        "-ex", "print view.ptr[0]", "-ex", "print input", "-ex", "print inner", "-ex", "continue", nullptr };
     Result result = debug_result(&d, var_image, nullptr, "run", setup, after);
     check_gdb_status("M11b variables", result);
     REQUIRE(has(result.out, message) && has(result.out, "exited normally"));
-    REQUIRE(has(result.out, "$1 = 41\n$2 = <optimized out>\n$3 = <optimized out>\n"));
+    static const char *const values[] = { "^[$]1 = 41$", "^[$]2 = 41$",
+        "^[$]3 = [{]ptr = 0x[0-9a-f]+, len = 4[}]$", "^[$]4 = 20$",
+        "^[$]5 = [{]ptr = 0x[0-9a-f]+, len = 5[}]$", "^[$]6 = 42$" };
+    for (size_t i = 0; i < sizeof values / sizeof values[0]; ++i) REQUIRE(matches(result.out.data, values[i]));
     free_result(result);
     Result trap = debug_result(&d, unwind_image, (const char *const[]){ "trap", nullptr }, "run trap",
                                nullptr, (const char *const[]){ "-ex", "bt", nullptr });
@@ -415,7 +418,7 @@ static void m11b(const char *probe) {
             Blob image = read_file(images[j]);
             Blob dwarf = verify_dwarf(images[j], image);
             if (j == 0)
-                REQUIRE(has(dwarf, "DW_OP_fbreg") && !has(dwarf, "DW_OP_reg") && !has(dwarf, "DW_OP_piece") &&
+                REQUIRE(has(dwarf, "DW_OP_fbreg") && has(dwarf, "DW_OP_reg") && has(dwarf, "DW_OP_piece") &&
                         has(dwarf, "DW_TAG_lexical_block"));
             else {
                 REQUIRE(has(dwarf, "DW_TAG_inlined_subroutine") && has(dwarf, "DW_AT_abstract_origin") &&
@@ -653,6 +656,25 @@ static const char *stop_output(Blob output, const char *name) {
     return body + strlen(marker);
 }
 
+static void values_equal(const char *p, const uint64_t *values, size_t n, uint64_t *pointers) {
+    size_t seen = 0, extra = pointers != nullptr ? 2 : 0;
+    while (p != nullptr && strncmp(p, "M11C ", 5) != 0) {
+        unsigned index;
+        int size = 0;
+        if (sscanf(p, "$%u = %n", &index, &size) == 1 && size > 0) {
+            char *end;
+            uint64_t value = strtoull(p + size, &end, 0);
+            REQUIRE(end != p + size && *end == '\n' && seen < n + extra);
+            if (seen < n) REQUIRE(value == values[seen]);
+            else pointers[seen - n] = value;
+            ++seen;
+        }
+        p = strchr(p, '\n');
+        if (p != nullptr) ++p;
+    }
+    REQUIRE(seen == n + extra);
+}
+
 static void gdb_mark(Args *args, const char *command) {
     append_args(args, (const char *const[]){ "-ex", command, "-ex", "bt", nullptr });
 }
@@ -677,16 +699,17 @@ static void m11c_fixture(Debugger *d, const char *image, bool arm) {
     Args setup = {}, after = {};
     add_break(&setup, entry_break, entry);
     gdb_mark(&after, "echo M11C entry\n");
-    gdb_actions(&after, (const char *const[]){ "info args", nullptr });
+    gdb_actions(&after, (const char *const[]){ "print argc", nullptr });
     add_break(&after, read_break, read);
     add_arg(&after, "-ex"); add_arg(&after, "continue");
     gdb_mark(&after, "echo M11C inline\n");
-    gdb_actions(&after, (const char *const[]){ "frame 1", "info args", "frame 0", nullptr });
+    gdb_actions(&after, (const char *const[]){ "frame 1", "print index", "frame 0", nullptr });
     add_break(&after, values_break, values);
     add_arg(&after, "-ex"); add_arg(&after, "continue");
     gdb_mark(&after, "echo M11C values\n");
-    gdb_actions(&after, (const char *const[]){ "print saved", "print input", "print view",
-        "continue", nullptr });
+    gdb_actions(&after, (const char *const[]){ "print scalar", "print quotient", "print saved",
+        "print input.len", "print input.ptr[0]", "print view.len", "print view.ptr - input.ptr",
+        "print view.ptr[0]", "print/x input.ptr", "print/x view.ptr", "continue", nullptr });
     Result r = debug_result(d, image, nullptr, "run", setup.items, after.items);
     check_gdb_status("M11c fixture", r);
     Path log;
@@ -697,8 +720,11 @@ static void m11c_fixture(Debugger *d, const char *image, bool arm) {
     check_frames(first, entry_trace, 1);
     check_frames(inlined, read_trace, 5);
     check_frames(locals, values_trace, 3);
-    REQUIRE(has(r.out, "$1 = 20\n$2 = <optimized out>\n$3 = <optimized out>\n") &&
-            has(r.out, "exited normally"));
+    values_equal(first, (const uint64_t[]){ 1 }, 1, nullptr);
+    values_equal(inlined, (const uint64_t[]){ 1 }, 1, nullptr);
+    uint64_t pointers[2];
+    values_equal(locals, (const uint64_t[]){ 30, 10, 20, 4, 7, 3, 1, 20 }, 8, pointers);
+    REQUIRE(pointers[0] != 0 && pointers[1] == pointers[0] + 4 && has(r.out, "exited normally"));
     free_result(r);
     const char *const modes[] = { "b", "o", "d" };
     const char *const labels[] = { "bounds", "overflow", "division-by-zero" };
@@ -722,6 +748,12 @@ static void m11c_fixture(Debugger *d, const char *image, bool arm) {
     }
 }
 
+static uint64_t debug_fnv(Blob data) {
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    for (size_t i = 0; i < data.size; ++i) hash = (hash ^ (uint8_t)data.data[i]) * UINT64_C(0x100000001b3);
+    return hash;
+}
+
 static void m11c_inspector(Debugger *d, const char *image, bool arm) {
     const char *input = "build/sc-inspect-parity-debug/fixture-linux-x64.bin";
     Path main, elf, report, call_elf, inspect_call, report_call;
@@ -735,15 +767,15 @@ static void m11c_inspector(Debugger *d, const char *image, bool arm) {
     Args setup = {}, after = {};
     add_break(&setup, a, main);
     gdb_mark(&after, "echo M11C main\n");
-    gdb_actions(&after, (const char *const[]){ "info args", nullptr });
+    gdb_actions(&after, (const char *const[]){ "print argc", nullptr });
     add_break(&after, b, elf);
     gdb_actions(&after, (const char *const[]){ "continue", nullptr });
     gdb_mark(&after, "echo M11C elf\n");
-    gdb_actions(&after, (const char *const[]){ "print header", "info args", nullptr });
+    gdb_actions(&after, (const char *const[]){ "print header.len", "print (unsigned int)header.ptr[0]", "print size", nullptr });
     add_break(&after, c, report);
     gdb_actions(&after, (const char *const[]){ "continue", nullptr });
     gdb_mark(&after, "echo M11C report\n");
-    gdb_actions(&after, (const char *const[]){ "info args", "continue", nullptr });
+    gdb_actions(&after, (const char *const[]){ "print bytes", "print/x digest", "continue", nullptr });
     path_format(run, "run %s", input);
     Result r = debug_result(d, image, (const char *const[]){ input, nullptr }, run, setup.items, after.items);
     check_gdb_status("M11c sc_inspect", r);
@@ -755,7 +787,12 @@ static void m11c_inspector(Debugger *d, const char *image, bool arm) {
     check_frames(header, (const Trace[]){ { "inspect_elf64", elf }, { "inspect_headers", call_elf },
         { "main", inspect_call } }, 3);
     check_frames(finish, (const Trace[]){ { "inspect_print", report }, { "main", report_call } }, 2);
-    REQUIRE(has(r.out, "$1 = <optimized out>\n") && has(r.out, "exited normally"));
+    Blob data = read_file(input);
+    values_equal(begin, (const uint64_t[]){ 2 }, 1, nullptr);
+    values_equal(header, (const uint64_t[]){ 64, 127, data.size }, 3, nullptr);
+    values_equal(finish, (const uint64_t[]){ data.size, debug_fnv(data) }, 2, nullptr);
+    REQUIRE(has(r.out, "exited normally"));
+    free(data.data);
     free_result(r);
 }
 
@@ -839,9 +876,13 @@ static void wav_debug(const char *generator) {
         gdb_actions(&after, (const char *const[]){
             "printf \"parser channels=%u rate=%u frame_bytes=%u\\n\", channels, rate, frame_bytes", "continue", nullptr });
         gdb_mark(&after, "echo M11C decode\n");
-        gdb_actions(&after, (const char *const[]){ "up", "print bytes", "continue", nullptr });
+        gdb_actions(&after, (const char *const[]){ "up", "print bytes",
+            "printf \"decode ptr=%p len=%lu frame_bytes=%lu first=%u,%u\\n\", bytes.ptr, bytes.len, frame_bytes, bytes.ptr[0], bytes.ptr[1]",
+            "continue", nullptr });
         gdb_mark(&after, "echo M11C finish\n");
-        gdb_actions(&after, (const char *const[]){ "info args", nullptr });
+        gdb_actions(&after, (const char *const[]){ "print channel->scaled",
+            "printf \"finish gain=%d ptr=%p len=%lu first=%.0f\\n\", gain, channel->scaled.ptr, channel->scaled.len, channel->scaled.ptr[0]",
+            nullptr });
         path_format(run, "run %s double > /dev/null", fixture);
         Result r = debug_result(&d, debug, (const char *const[]){ fixture, "double", nullptr }, run, setup.items, after.items);
         check_gdb_status("M14b WAV debug", r);
@@ -854,7 +895,8 @@ static void wav_debug(const char *generator) {
             { "main", "tools/sc_wav/main.sc:" } }, 4);
         check_frames(stop_output(r.out, "finish"), (const Trace[]){ { "finish_channel", location[2] } }, 1);
         REQUIRE(matches(r.out.data, "^parser channels=2 rate=44100 frame_bytes=4$") &&
-                has(r.out, "$1 = <optimized out>\n"));
+                matches(r.out.data, "^decode ptr=0x[1-9a-f][0-9a-f]* len=36 frame_bytes=4 first=0,128$") &&
+                matches(r.out.data, "^finish gain=2 ptr=0x[1-9a-f][0-9a-f]* len=9 first=-32768$"));
         free_result(r);
         printf("PASS [M14b] %s DWARF 4, unwind identity and GDB (%s)\n",
                isa_names[i], d.remote ? d.emulator : "native x86-64");
@@ -976,7 +1018,10 @@ static void img_debug(void) {
         add_break(&after, unpack_break, unpack);
         gdb_actions(&after, (const char *const[]){ "continue", nullptr });
         gdb_mark(&after, "echo M11C image-unpack\n");
-        gdb_actions(&after, (const char *const[]){ "print input", "info args", "continue", nullptr });
+        gdb_actions(&after, (const char *const[]){
+            "printf \"image width=%u height=%u channels=%u bytes=%u\\n\", info->width, info->height, info->channels, input.len",
+            "continue", nullptr,
+        });
         Debugger d = debugger(i == 2, i == 1);
         REQUIRE(tool_available(d.gdb));
         Result r = debug_result(&d, image, (const char *const[]){ input, "gray", nullptr }, run, setup.items, after.items);
@@ -989,7 +1034,7 @@ static void img_debug(void) {
         check_frames(stop_output(r.out, "image-unpack"), (const Trace[]){
             { "img_unpack", unpack }, { "filter", "tools/sc_img/main.sc:" }, { "main", "tools/sc_img/main.sc:" },
         }, 3);
-        REQUIRE(has(r.out, "$1 = <optimized out>\n") && has(r.out, "exited normally"));
+        REQUIRE(has(r.out, "image width=3 height=2 channels=3 bytes=9") && has(r.out, "exited normally"));
         free_result(r);
         printf("PASS [M16b] %s DWARF 4, BGRA SIMD span, byte-identical code/unwind and codec/pixel GDB checks (%s)\n",
                isa_names[i], d.remote ? d.emulator : "native x86-64");
@@ -1054,7 +1099,50 @@ static void planar_debug(bool metrics) {
     printf("%s GDB logs: %s\n", step, work);
 }
 
-static void m17a_macho(const char *work, const char *const sources[]) {
+/* A linked program has one CU, but each source file must retain its own DIEs
+ * and location ranges. Checking their bounds catches section/base mix-ups
+ * even on Mach-O, where this host only inspects the companion structurally. */
+static uint32_t m17b_tu_location(const char *image, const char *name, const char *file,
+                                const char *expression, const char *log) {
+    Path option;
+    path_format(option, "--name=%s", name);
+    Blob die = command_output((const char *const[]){ "llvm-dwarfdump", "--show-children", "--show-form",
+        option, image, nullptr });
+    REQUIRE(has(die, file) && has(die, expression));
+    const char *low = strstr(die.data, "DW_AT_low_pc [DW_FORM_addr]");
+    const char *high = strstr(die.data, "DW_AT_high_pc [DW_FORM_data4]");
+    const char *loc = strstr(die.data, "DW_AT_location [DW_FORM_sec_offset]");
+    uint64_t base, length;
+    uint32_t offset;
+    REQUIRE(low != nullptr && high != nullptr && loc != nullptr &&
+            sscanf(strchr(low, '('), "(0x%" SCNx64, &base) == 1 &&
+            sscanf(strchr(high, '('), "(0x%" SCNx64, &length) == 1 &&
+            sscanf(strchr(loc, '('), "(0x%" SCNx32, &offset) == 1);
+    put_blob(log, die);
+    char *state;
+    size_t count = 0;
+    for (char *row = strtok_r(die.data, "\n", &state); row != nullptr; row = strtok_r(nullptr, "\n", &state)) {
+        uint64_t from, to;
+        if (sscanf(row, " [0x%" SCNx64 ", 0x%" SCNx64, &from, &to) != 2) continue;
+        REQUIRE(from >= base && to <= base + length && from < to);
+        ++count;
+    }
+    REQUIRE(count != 0);
+    free(die.data);
+    return offset;
+}
+
+static void m17b_linked_tus(const char *image, const char *path) {
+    Path first, second;
+    path_format(first, "%s.caller.loc", path);
+    path_format(second, "%s.probe.loc", path);
+    uint32_t a = m17b_tu_location(image, "gate", "tests/m17b/caller.sc", "DW_OP_fbreg", first);
+    uint32_t b = m17b_tu_location(image, "partial", "tests/m17b/probe.sc", "DW_OP_piece", second);
+    REQUIRE(a < b);
+    printf("PASS [M17b] %s: both TUs reference distinct location lists in their linked PC ranges\n", image);
+}
+
+static void m17_macho(const char *work, const char *const sources[], bool locations) {
     const char *const triples[] = { "--target=aarch64-macos", "--target=x86_64-macos" };
     for (size_t i = 0; i < sizeof triples / sizeof *triples; ++i) {
         Path plain, debug, repeat, dsym, companion, repeat_companion, text_plain, text_debug, object_copy, log;
@@ -1106,20 +1194,25 @@ static void m17a_macho(const char *work, const char *const sources[]) {
         put_blob(log, uuid);
         free(uuid.data);
         Blob verify = command_output((const char *const[]){ "llvm-dwarfdump", "--verify", dsym, nullptr });
-        REQUIRE(has(verify, "No errors."));
+        REQUIRE(has(verify, "No errors.") && !has(verify, "warning:"));
         path_format(log, "%s.verify", debug);
         put_blob(log, verify);
         free(verify.data);
         Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", "--debug-info", "--debug-frame",
-            "--debug-str", "--debug-line", dsym, nullptr });
+            "--debug-str", "--debug-line", "--debug-loc", dsym, nullptr });
         REQUIRE(!has(dwarf, cwd) && !matches(dwarf.data, "\"/"));
-        REQUIRE(has(dwarf, "DW_TAG_enumeration_type") && has(dwarf, "DW_OP_fbreg") &&
-                has(dwarf, "DW_OP_call_frame_cfa") && has(dwarf, "DW_CFA_def_cfa") &&
-                has(dwarf, " FDE ") && has(dwarf, "tests/m17a/inspect.sc"));
+        REQUIRE(has(dwarf, "DW_OP_fbreg") && has(dwarf, "DW_OP_call_frame_cfa") &&
+                has(dwarf, "DW_CFA_def_cfa") && has(dwarf, " FDE ") && has(dwarf, sources[1]));
+        if (locations) {
+            REQUIRE(has(dwarf, "DW_OP_reg") && has(dwarf, "DW_OP_piece") && has(dwarf, "DW_OP_stack_value"));
+            m17b_linked_tus(dsym, debug);
+        }
+        else REQUIRE(has(dwarf, "DW_TAG_enumeration_type"));
         path_format(log, "%s.dwarf", debug);
         put_blob(log, dwarf);
         free(dwarf.data);
-        printf("PASS [M17a] %s reproducible executable and dSYM, matching UUID, clean DWARF 4 and byte-identical __text\n", triples[i] + 9);
+        printf("PASS [%s] %s reproducible executable and dSYM, matching UUID, clean DWARF 4 and byte-identical __text\n",
+               locations ? "M17b" : "M17a", triples[i] + 9);
     }
 }
 
@@ -1144,7 +1237,7 @@ static void m17a(void) {
         REQUIRE(has(dwarf, "DW_TAG_const_type") && has(dwarf, "DW_TAG_volatile_type") &&
                 has(dwarf, "DW_TAG_union_type") && has(dwarf, "DW_TAG_enumeration_type") &&
                 has(dwarf, "DW_TAG_enumerator") && has(dwarf, "DW_AT_upper_bound") &&
-                has(dwarf, "DW_OP_fbreg") && !has(dwarf, "DW_OP_reg") && !has(dwarf, "DW_OP_piece"));
+                has(dwarf, "DW_OP_fbreg") && has(dwarf, "DW_OP_reg") && has(dwarf, "DW_OP_piece"));
         path_format(log, "%s.readelf", debug);
         put_blob(log, dwarf);
         free(dwarf.data);
@@ -1153,11 +1246,6 @@ static void m17a(void) {
             "--name=Node", "--name=slice<const int32_t>", debug, nullptr });
         REQUIRE(count_word(types.data, "DW_TAG_structure_type") == 3);
         free(types.data);
-        Blob unavailable = command_output((const char *const[]){ "llvm-dwarfdump", "--name=split",
-            "--name=register_only", debug, nullptr });
-        REQUIRE(count_word(unavailable.data, "DW_TAG_variable") == 2 && !has(unavailable, "DW_AT_location"));
-        free(unavailable.data);
-
         Args setup = {}, after = {};
         add_break(&setup, cfa_break, caller_cfa);
         add_break(&setup, inner_break, inner);
@@ -1185,7 +1273,7 @@ static void m17a(void) {
             "tag = READY, {word = 29, bits = 29}", "buf = {4, 8, 15}",
             "$1 = 41\n", "$2 = {value = 41, next = 0x0}\n", "$3 = WAITING\n",
             "$4 = {11, 22, 33}\n", "$5 = 3\n", "$6 = {4, 8, 15}\n", "$7 = {21, 34, 55}\n",
-            "$8 = 61\n", "$9 = <optimized out>\n", "$10 = 5\n", "$11 = <optimized out>\n", "$12 = 9\n",
+            "$8 = 61\n", "$10 = 5\n", "$11 = 10\n", "$12 = 9\n",
             "exited normally",
         };
         for (size_t j = 0; j < sizeof expected / sizeof *expected; ++j) {
@@ -1194,11 +1282,163 @@ static void m17a(void) {
         }
         free_result(r);
         printf("PASS [M17a] %s (%s) CFA-relative parameters, scalars, record, array, enum, stack slice, "
-               "optimized-out split slice and lexical shadowing. Clean DWARF 4 and byte-identical code/unwind\n",
+               "and lexical shadowing. Clean DWARF 4 and byte-identical code/unwind\n",
                isa_names[i], d.remote ? d.emulator : "native x86-64");
     }
-    m17a_macho(work, sources);
+    m17_macho(work, sources, false);
     printf("M17a verifier and GDB logs: %s\n", work);
+}
+
+/* Use the emitted locations to select the actual store, ABI register transfer,
+ * and reload instructions on each ISA. The inspected values come from the
+ * fixture's literals, independently of the compiler's location decisions. */
+static void m17b_moves(const char *image, Debugger *d) {
+    bool arm = strcmp(d->emulator, "qemu-aarch64") == 0;
+    Blob held = command_output((const char *const[]){ "llvm-dwarfdump", "--name=held", image, nullptr });
+    REQUIRE(matches(held.data, "DW_OP_fbreg -[0-9]+, DW_OP_piece 0x8, DW_OP_reg[0-9]+ [A-Z0-9]+, DW_OP_piece 0x8"));
+    free(held.data);
+    Blob p9 = command_output((const char *const[]){ "llvm-dwarfdump", "--name=p9", image, nullptr });
+    uint64_t store = 0, reload = 0;
+    bool spilled = false;
+    char *state;
+    for (char *row = strtok_r(p9.data, "\n", &state); row != nullptr; row = strtok_r(nullptr, "\n", &state)) {
+        uint64_t start;
+        if (sscanf(row, " [0x%" SCNx64, &start) != 1) continue;
+        if (strstr(row, "DW_OP_fbreg") != nullptr) spilled = true;
+        if (strstr(row, "DW_OP_reg") != nullptr) {
+            if (store == 0) store = start;
+            else if (spilled) reload = start;
+        }
+    }
+    free(p9.data);
+    Blob fraction = command_output((const char *const[]){ "llvm-dwarfdump", "--name=fraction", image, nullptr });
+    const char *first_range = strstr(fraction.data, "[0x");
+    uint64_t fp_start = 0;
+    REQUIRE(first_range != nullptr && sscanf(first_range, "[0x%" SCNx64, &fp_start) == 1 &&
+            (strstr(first_range, "DW_OP_reg17 XMM0") != nullptr || strstr(first_range, "DW_OP_regx") != nullptr));
+    free(fraction.data);
+    REQUIRE(store != 0 && store < fp_start && fp_start < reload);
+
+    Path callee, dead, at_store, at_fp, at_callee, at_reload, at_dead, log;
+    source_location(callee, "tests/m17b/caller.sc", "M17B_CALLEE");
+    source_location(dead, "tests/m17b/probe.sc", "M17B_DEAD");
+    path_format(at_store, "tbreak *0x%" PRIx64, store);
+    path_format(at_fp, "tbreak *0x%" PRIx64, fp_start);
+    path_format(at_reload, "tbreak *0x%" PRIx64, reload);
+    Args setup = {}, after = {};
+    gdb_actions(&setup, (const char *const[]){ at_store, at_fp, at_reload, nullptr });
+    add_break(&setup, at_callee, callee);
+    add_break(&setup, at_dead, dead);
+    /* GDB's x86 remote evaluator can misread a DWARF XMM location even
+     * with Clang output. Read the bank directly, then the named value
+     * immediately after the real XMM-to-GPR instruction. */
+    gdb_actions(&after, (const char *const[]){
+        "p p9", "stepi", "p p9", "continue",
+        arm ? "printf \"fp bank=%.1f\\n\", fraction" :
+              "printf \"fp bank=%.1f\\n\", $xmm0.v2_double[0]",
+        "stepi", "p fraction", "continue", "bt", "printf \"first TU stop=%d\\n\", stop",
+        "frame 1", "info args", "info locals", "p val", "p p9",
+        "p held.len", "p held.ptr[0]@held.len", "frame 0", "continue", "p p9", "stepi", "p p9",
+        "continue", "p val", "continue", nullptr,
+    });
+    Result r = debug_result(d, image, nullptr, "run", setup.items, after.items);
+    path_format(log, "%s.moves.gdb", image);
+    put_blob(log, r.out);
+    check_gdb_status("M17b register/store/reload", r);
+    const char *const expected[] = { "in pressure (", "in main ()", "$1 = 109\n", "$2 = 109\n", "fp bank=2.5\n", "$3 = 2.5\n",
+        "first TU stop=111\n", "$4 = 111\n", "$5 = 109\n", "$6 = 4\n", "$7 = {5, 11, 17, 29}\n", "$8 = 109\n",
+        "$9 = <optimized out>\n", "$10 = <optimized out>\n", "exited normally" };
+    for (size_t i = 0; i < sizeof expected / sizeof *expected; ++i) {
+        if (!has(r.out, expected[i])) fprintf(stderr, "Missing %s in %s\n%s", expected[i], log, r.out.data);
+        REQUIRE(has(r.out, expected[i]));
+    }
+    free_result(r);
+}
+
+static void m17b_slices(const char *image, Debugger *d) {
+    const char *probe = "tests/m17b/probe.sc";
+    Path full, partial, loop, full_break, partial_break, loop_break, log;
+    source_location(full, probe, "M17B_FULL");
+    source_location(partial, probe, "M17B_PARTIAL");
+    source_location(loop, probe, "M17B_LOOP");
+    Args setup = {}, after = {};
+    add_break(&setup, full_break, full);
+    add_break(&setup, partial_break, partial);
+    add_break(&setup, loop_break, loop);
+    gdb_actions(&after, (const char *const[]){
+        "info args", "info locals", "p window", "p window.ptr", "p window.len", "p window.ptr[0]@window.len", "continue",
+        "p window", "p window.ptr", "p window.len", "continue",
+        "p i", "p known", "p known.len", "p known.ptr[0]@known.len", "continue", nullptr,
+    });
+    Result r = debug_result(d, image, nullptr, "run", setup.items, after.items);
+    path_format(log, "%s.slices.gdb", image);
+    put_blob(log, r.out);
+    check_gdb_status("M17b live pieces and constant slice", r);
+    REQUIRE(matches(r.out.data, "^[$]1 = [{]ptr = 0x[0-9a-f]+, len = 3[}]$") &&
+            has(r.out, "$3 = 3\n$4 = {11, 17, 29}\n") &&
+            has(r.out, "$5 = {ptr = <optimized out>, len = 3}\n$6 = <optimized out>\n$7 = 3\n") &&
+            has(r.out, "$8 = 1\n") && matches(r.out.data, "^[$]9 = [{]ptr = 0x[0-9a-f]+, len = 4[}]$") &&
+            has(r.out, "$10 = 4\n$11 = {5, 11, 17, 29}\n") && has(r.out, "exited normally"));
+    free_result(r);
+}
+
+static void m17b(void) {
+    Path work, location;
+    work_dir(work, "build/tests", "m17b");
+    source_location(location, variables, "DWARF_BREAK");
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug, breakpoint, log;
+        path_format(plain, "%s/%s", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        const char *const sources[] = { variables, nullptr };
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], debug, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        Blob image = read_file(debug);
+        Blob dwarf = verify_dwarf(debug, image);
+        REQUIRE(has(dwarf, "DW_OP_reg") && has(dwarf, "DW_OP_piece"));
+        free(dwarf.data);
+        free(image.data);
+        Args setup = {}, after = {};
+        add_break(&setup, breakpoint, location);
+        gdb_actions(&after, (const char *const[]){ "info args", "info locals", "p scalar", "p view",
+            "p view.len", "p view.ptr[0]@view.len", "p input.ptr[0]@input.len", "continue", nullptr });
+        Debugger d = debugger(i == 2, i == 1);
+        Result r = debug_result(&d, debug, nullptr, "run", setup.items, after.items);
+        path_format(log, "%s.gdb", debug);
+        put_blob(log, r.out);
+        check_gdb_status("M17b split slice", r);
+        REQUIRE(has(r.out, "$1 = 41\n") && matches(r.out.data, "^[$]2 = [{]ptr = 0x[0-9a-f]+, len = 4[}]$") &&
+                has(r.out, "$3 = 4\n$4 = {20, 30, 40, 50}\n$5 = {10, 20, 30, 40, 50}\n") &&
+                has(r.out, "exited normally"));
+        free_result(r);
+        printf("PASS [M17b] %s register values and reconstructed slice descriptors (%s)\n",
+               isa_names[i], d.remote ? d.emulator : "native x86-64");
+    }
+    const char *const sources[] = { "tests/m17b/caller.sc", "tests/m17b/probe.sc", nullptr };
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug, log;
+        path_format(plain, "%s/%s-probe", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], debug, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        Blob image = read_file(debug);
+        Blob dwarf = verify_dwarf(debug, image);
+        REQUIRE(has(dwarf, "DW_OP_stack_value") && has(dwarf, "DW_OP_fbreg"));
+        m17b_linked_tus(debug, debug);
+        path_format(log, "%s.readelf", debug);
+        put_blob(log, dwarf);
+        free(dwarf.data);
+        free(image.data);
+        Debugger d = debugger(i == 2, i == 1);
+        m17b_moves(debug, &d);
+        m17b_slices(debug, &d);
+        printf("PASS [M17b] %s caller CFA, FP registers, spill/reload, dead values, and partial and constant slice pieces\n",
+               isa_names[i]);
+    }
+    m17_macho(work, sources, true);
+    printf("M17b GDB logs: %s\n", work);
 }
 
 void debug_workflow(const char *mode, const char *extra) {
@@ -1207,6 +1447,7 @@ void debug_workflow(const char *mode, const char *extra) {
     else if (strcmp(mode, "m11b") == 0 && extra != nullptr) m11b(extra);
     else if (strcmp(mode, "m11c") == 0) m11c();
     else if (strcmp(mode, "m17a") == 0) m17a();
+    else if (strcmp(mode, "m17b") == 0) m17b();
     else if (strcmp(mode, "wav-debug") == 0 && extra != nullptr) wav_debug(extra);
     else if (strcmp(mode, "stereo-debug") == 0) stereo_debug();
     else if (strcmp(mode, "img-debug") == 0) img_debug();

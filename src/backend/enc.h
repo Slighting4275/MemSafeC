@@ -55,6 +55,7 @@ typedef struct ScFuncSpan {
     uint32_t start_off;
     uint32_t end_off;
     uint32_t frame_size;
+    const struct ScBitSet *debug_unmaterialized;
     bool is_foreign; /* M5a: merged from a --link-obj object (no native unwind info) */
     bool is_foreign_data; /* Exported symbol in a non-executable input section. */
 } ScFuncSpan;
@@ -63,8 +64,15 @@ typedef struct ScCodeLocation {
     uint32_t start_off;
     uint32_t end_off;
     ScLirLocation source; /* Inlining provenance borrows the LIR arena. */
-    const struct ScBitSet *debug_live;
+    ScLirDebugLive debug_live;
+    size_t first_debug_move, debug_move_count;
 } ScCodeLocation;
+
+typedef struct ScDebugMove {
+    uint32_t start, end, vreg;
+    uint8_t reg; /* DWARF register number. */
+    bool defines; /* The value enters its home at the end of this move. */
+} ScDebugMove;
 
 typedef struct ScEhFrame {
     uint8_t *bytes;
@@ -86,6 +94,10 @@ typedef struct ScCodeObj {
     ScCodeLocation *locations;
     size_t location_count, location_cap;
     const struct ScBitSet *debug_pending;
+    struct ScBitSet *debug_unmaterialized;
+    ScDebugMove *debug_moves;
+    size_t debug_move_count, debug_move_cap, next_debug_move;
+    bool record_debug_moves;
     ScEhFrame eh_frame;
 
     ScReloc *relocs;
@@ -115,7 +127,8 @@ void sc_codeobj_set_rodata(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_set_data(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame);
 void sc_codeobj_add_location(ScCodeObj *obj, ScArena *arena, uint32_t start, ScLirLocation source,
-                            const struct ScBitSet *debug_live);
+                            ScLirDebugLive debug_live);
+void sc_codeobj_debug_move(ScCodeObj *obj, uint32_t start, uint32_t end, uint32_t vreg, uint8_t reg, bool defines);
 
 [[nodiscard]] bool sc_encode_x86_64(ScInterner *intern,
                                     const ScTargetInfo *target,

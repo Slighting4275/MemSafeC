@@ -297,7 +297,7 @@ static void sc_opt_func(ScLirFunc *fn) {
             if (value->is_constant || value->vreg >= n) continue;
             uint32_t v = opt_resolve_copy(value->vreg, copy_of, n);
             value->vreg = v;
-            if (defs[v] == 1 && is_const[v]) {
+            if (var->has_initializer && defs[v] == 1 && is_const[v]) {
                 value->is_constant = true;
                 value->constant = cval[v];
             }
