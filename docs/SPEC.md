@@ -751,11 +751,25 @@ The release gate checks DWARF and live values on Linux SSE2, AVX2 and AArch64, i
 
 ### 4.16 M18 — Irregular integer workloads
 
-The freeze on new `sc_*` built-ins and intrinsics continues through M18. The `v18.0.0` tag is reserved for M18d.
+The freeze on new `sc_*` built-ins and intrinsics continues through M18.
 
 #### M18a — `sc_pack` baseline
 
 The four-file streaming CLI uses independent 16 KiB blocks with a byte-oriented LZ77-style codec, stored fallback, and IEEE CRC32 for each block and the full stream. Hash-table match finding, literal and match tokens, overlapping forward copies, and variable-size slice checks use the existing Safe C23 compiler. An independent Plain C `-O3` implementation supplies an output and timing reference. The test matrix compares valid and malformed inputs across six backends. The benchmark verifies output bytes and stderr on every pair. [Tool and format specification](../tools/sc_pack/README.md)
+
+#### M18b — Narrow scalars and correlated ranges
+
+Native promotion covers nonvolatile, definitely initialized one-, two-, and four-byte integer locals and parameters whose addresses stay local. Promoted stores preserve the original sign or zero extension. Mask and shift ranges use the promoted operand type. An affine or correlated sum can remove a slice check only when the analysis proves the sum fits and covers every path to the access. Reassignment and possible alias writes invalidate affected range facts.
+
+#### M18c — Checked byte prefixes
+
+The optimizer carries cursor bounds through checked post-increment reads and updates proven to fit the remaining slice. On native lookahead paths, the first successful checked read establishes the ordering needed to interpret an unsigned remaining-length guard. Later constant offsets within the proven extent can use the same guard.
+
+Eligible byte comparisons and forward copies use a precomputed prefix limited by both slice extents. A comparison may finish on a mismatch. Exhaustion traps only when reaching the first invalid element. Earlier copy writes remain visible, including writes that feed later reads in an overlapping match. The decoder retains a cold exhaustion trap. Match search also retains its first probe, hash-table extent, and match-list capacity checks.
+
+#### M18d — Release verification
+
+The release gate covers all four CLIs, optimized and standalone GDB frames, DWARF and unwind parity, Mach-O signatures and dSYM UUIDs, fixed-seed Fil-C mutation and replay, CPU-1 benchmarks, and reproducible source archives. [v18.0.0 release notes](RELEASE-v18.0.0.md)
 
 ---
 

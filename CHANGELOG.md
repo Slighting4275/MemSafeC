@@ -2,6 +2,13 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
+
+- Add [`sc_pack`](tools/sc_pack/), a streaming Safe C23 LZ77-style compressor and decompressor with independent 16 KiB blocks, IEEE CRC32, deterministic CLI metrics, and a Plain C reference. Its six-backend matrix covers round trips, overlap distances, malformed streams, and bounds traps.
+- Promote nonvolatile narrow integer locals and parameters into registers when initialization and escape analysis permit it. Preserve signed and unsigned widths and use path-proven offsets and remaining lengths to reduce checks in variable-stride loops.
+- Run the checked prefix of eligible byte comparison and forward copy loops without per-byte bounds traps. On exhaustion, trap at the first invalid element after preserving completed writes. An early mismatch can finish before that boundary. The `sc_pack` CRC and match-extension hot loops have no frame-slot reloads.
+- Extend the optimized DWARF and GDB matrix to real `sc_pack` frames, including instruction-level stops in match search and overlapping copies. Debug modes preserve Linux `.text` and `.eh_frame` byte-for-byte. The built-in and intrinsic freeze continues. [Release notes, benchmark tables and verification limits](docs/RELEASE-v18.0.0.md)
+
 ## [17.0.0] - 2026-12-08 — M17 Native DWARF 4 Types and Variable Locations
 
 - Native `-g` emits a DWARF 4 type graph, lexical blocks, formal parameters and local variables. Safe C23 slices expose `ptr` and `len` as ordinary fields in GDB. Frame-relative locations follow the existing unwind rules in caller frames.

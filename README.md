@@ -8,9 +8,9 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**v17.0.0** adds typed parameters, locals, and Safe C23 slices to native DWARF 4. GDB can inspect values in registers, on the stack, and across caller frames. The built-in and intrinsic freeze continues through M17. [M17 specification](docs/SPEC.md#415-m17--native-debug-types-and-variable-locations) · [Release notes and benchmarks](docs/RELEASE-v17.0.0.md)
+**v18.0.0** adds a streaming lossless packer and improves native scalar code for CRC, hash search, and variable-stride byte loops. The compiler retains native DWARF 4 for parameters, locals, and slices, with identical Linux machine code and unwind tables across debug modes. The freeze on new built-ins and intrinsics continues. [M18 specification](docs/SPEC.md#416-m18--irregular-integer-workloads) · [Release notes and benchmarks](docs/RELEASE-v18.0.0.md)
 
-M18a adds `sc_pack`, a bounded-memory streaming compressor and decompressor with IEEE CRC32 and a Plain C reference. Its irregular hash search, token bounds, and overlapping copies exercise the existing compiler. The freeze on new built-ins and intrinsics continues through M18. [CLI and frame format](tools/sc_pack/README.md)
+[`sc_pack`](tools/sc_pack/) compresses and decompresses independent 16 KiB blocks using a byte-oriented LZ77-style codec and IEEE CRC32. The CLI streams binary stdout and reports deterministic metrics on stderr. `make bench-sc-pack` compares native SSE2, AVX2, and QEMU AArch64 against an independent Plain C `-O3` implementation. The verification matrix covers stored and compressed blocks, nine overlap distances, malformed frames, and deliberate bounds traps across six backends. [CLI and frame format](tools/sc_pack/README.md)
 
 ---
 
@@ -107,11 +107,11 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v17.0.0
+make dist DIST_REV=v18.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-Use the canonical `make dist` asset and its matching `.sha256` checksum on the release pages. GitHub and GitLab publish the same bytes. These assets are authoritative and supersede the hosts' auto-generated source tarballs. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v17.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v17.0.0)
+Use the canonical `make dist` archive and matching `.sha256` checksum from either release page. GitHub and GitLab distribute the same bytes. These assets are authoritative and supersede the hosts' auto-generated source tarballs. [GitHub releases](https://github.com/Slighting4275/MemSafeC/releases) · [GitLab releases](https://gitlab.com/Slighting4275/MemSafeC/-/releases)
 
 ### v14.0.0 integer benchmarks
 
