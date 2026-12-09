@@ -63,6 +63,8 @@ These changes do not change generated code. `make codegen-identity` compiled eve
 
 At commit 63a30d7, `make -j4 test` and `make fuzz` passed; `fuzz_m3` ran 2020 inputs under Fil-C with no crashes or panics. The `run_m5c` trap matrix passed 51 probes in 408 runs on Backend A (`cc`), native x86-64, native AArch64 under QEMU, and `--verify-filc`, each with and without `--trap-overflow`. The integer differential, which now includes `_BitInt(17)` and `_BitInt(40)`, gave identical output on every backend for seeds 0 to 30. `make codegen-identity` then matched the new baseline in all 117 units and 16 configurations. Before the fixes, every new probe failed on the backends its entry under **Fixed** names.
 
+At commit 69fa8d4, after the constant folder, built-in table, and native place-update changes, `make -j4 test` and `make fuzz` passed again; `fuzz_m3` ran 2021 inputs under Fil-C with no crashes or panics. The `run_m5c` trap matrix passed 58 probes in 464 runs on the same four backends and two modes, and the integer differential gave identical output on every backend for seeds 0 to 30. The `codegen-identity` baseline then moved to the compiler built from 69fa8d4 (the 63a30d7 compiler is kept as `build/arch/safec23-baseline-63a30d7`); against 63a30d7, only the two new constant-folding tests and `tests/m18b/scalar.sc` differed.
+
 ## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
 
 - Add [`sc_pack`](tools/sc_pack/), a streaming Safe C23 LZ77-style compressor and decompressor with independent 16 KiB blocks, IEEE CRC32, deterministic CLI metrics, and a Plain C reference. Its six-backend matrix covers round trips, overlap distances, malformed streams, and bounds traps.
