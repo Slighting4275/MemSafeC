@@ -89,7 +89,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug install dist test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-replay clean
+.PHONY: all release debug install dist test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-replay pre-tag spec-limits release-facts verify-release clean
 
 all: release
 
@@ -110,9 +110,26 @@ dist: private export DIST_REV := $(DIST_REV)
 dist: $(BUILD_DIR)/package
 	./$(BUILD_DIR)/package "$(BUILD_DIR)"
 
-$(BUILD_DIR)/package: tools/package.c
+$(BUILD_DIR)/package: tools/package.c $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
+# Release record written by `make dist`: build/safec23-<commit>.release.
+RELEASE_RECORD ?= $(BUILD_DIR)/safec23-$(shell git rev-parse --verify --quiet $(DIST_REV)^{commit} 2>/dev/null).release
+
+$(BUILD_DIR)/release: tools/release.c $(OBJ_REL_DIR)/backend/sha256.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
+# Markdown commit, archive, and SHA-256 lines for the release notes and both wikis.
+release-facts: $(BUILD_DIR)/release
+	./$(BUILD_DIR)/release facts "$(RELEASE_RECORD)"
+
+# RELEASE_URLS: one entry per host, either a base URL serving both assets or
+# ARCHIVE_URL,CHECKSUM_URL when the host stores each upload separately (GitLab).
+verify-release: $(BUILD_DIR)/release
+	@test -n "$(RELEASE_URLS)" || { echo "usage: make verify-release RELEASE_URLS='<github-asset-base> <gitlab-archive-url>,<gitlab-checksum-url>'" >&2; exit 2; }
+	./$(BUILD_DIR)/release verify "$(RELEASE_RECORD)" $(RELEASE_URLS)
 
 $(BIN_RELEASE): $(REL_OBJS)
 	@mkdir -p $(dir $@)
@@ -209,9 +226,29 @@ $(NATIVE_COVERAGE_DIR)/$(1)/%.o: tests/native_coverage/%.c
 endef
 $(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$(target))))
 
-test bench: export SC_BACKEND_WERROR := 1
+test bench pre-tag: export SC_BACKEND_WERROR := 1
 
-test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS)
+$(TEST_DIR)/spec_limits: tests/spec_limits.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+
+spec-limits: $(TEST_DIR)/spec_limits
+	./$(TEST_DIR)/spec_limits docs/SPEC.md src tools
+
+# Fast behavioral gate to run before tagging, ahead of the full `make test` matrix.
+# It covers the checks that found defects after v18.0.0 had passed the full suite.
+pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows spec-limits
+	@echo "==> Pre-tag: sc_pack failed stdout returns an I/O error"
+	./$(TEST_DIR)/filcc_workflows pack-stdout "./$(BIN_RELEASE)"
+	@echo "==> Pre-tag: byte-window traps report the failing operand in GDB"
+	./$(TEST_DIR)/filcc_workflows pack-traps "./$(BIN_RELEASE)"
+	@echo "==> Pre-tag: M18b guarded bounds and M18c byte-window trap order"
+	./$(TEST_DIR)/filcc_workflows pack-bounds "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows pack-windows "./$(BIN_RELEASE)"
+
+test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS) $(TEST_DIR)/spec_limits
+	@echo "==> Checking approved coverage limits against the specification"
+	./$(TEST_DIR)/spec_limits docs/SPEC.md src tools
 	@echo "==> Running CLI version & help checks"
 	./$(BIN_RELEASE) --version
 	./$(BIN_RELEASE) --help >/dev/null

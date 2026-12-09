@@ -331,11 +331,11 @@ static void img_bench(const char *const *baseline, size_t baseline_count) {
     path_format(path, "%s/pairs.tsv", work);
     FILE *log = fopen(path, "w");
     REQUIRE(log != nullptr);
-    fputs("target\tworkload\treference\tpair\tfirst\treference_ns\tnative_ns\tsha256\n", log);
+    fputs("target\tworkload\treference\tpair\tfirst\treference_ns\tnative_ns\tcontrol_ns\tsha256\n", log);
     Capture capture;
     path_format(capture.output, "%s/captured.image", work);
     path_format(capture.report, "%s/captured.stderr", work);
-    puts("target\tworkload\treference\treference_ms\tnative_ms\tmedian_native_over_reference");
+    puts("target\tworkload\treference\treference_ms\tnative_ms\tmedian_native_over_reference\tmedian_control");
     for (size_t w = 0; w < sizeof bench_rasters / sizeof bench_rasters[0]; ++w) {
         Raster raster = bench_rasters[w];
         path_format(input, "%s/%s.img", work, raster.name);
@@ -355,29 +355,32 @@ static void img_bench(const char *const *baseline, size_t baseline_count) {
                 const char *label = labels[ref];
                 if (ref == 0) path_format(plain, "%s/%s", work, target->plain);
                 else path_format(plain, "%s/%s-%s", work, label, target->name);
-                const char *const bins[] = { plain, native };
+                /* Slot 2 reruns the reference binary as a same-binary control. */
+                const char *const bins[] = { plain, native, plain };
+                const char *const first_name[] = { label, "native", "control" };
                 for (size_t b = 0; b < 2; ++b) {
                     (void)timed_image(&capture, bins[b], input, raster.mode, arm);
                     free(verify_image(&capture, &golden, false).data);
                 }
-                double plain_ms[IMG_PAIRS], native_ms[IMG_PAIRS], ratios[IMG_PAIRS];
+                double plain_ms[IMG_PAIRS], native_ms[IMG_PAIRS], ratios[IMG_PAIRS], controls[IMG_PAIRS];
                 for (size_t p = 0; p < IMG_PAIRS; ++p) {
-                    uint64_t elapsed[2];
-                    for (size_t j = 0; j < 2; ++j) {
-                        size_t b = (p + j) % 2;
+                    uint64_t elapsed[3];
+                    for (size_t j = 0; j < 3; ++j) {
+                        size_t b = (p + j) % 3;
                         elapsed[b] = timed_image(&capture, bins[b], input, raster.mode, arm);
                         free(verify_image(&capture, &golden, false).data);
                     }
                     plain_ms[p] = (double)elapsed[0] / 1e6;
                     native_ms[p] = (double)elapsed[1] / 1e6;
                     ratios[p] = (double)elapsed[1] / (double)elapsed[0];
-                    fprintf(log, "%s\t%s\t%s\t%zu\t%s\t%" PRIu64 "\t%" PRIu64 "\t%s\n",
-                            target->name, raster.name, label, p + 1, p % 2 == 0 ? label : "native",
-                            elapsed[0], elapsed[1], golden.hash);
+                    controls[p] = (double)elapsed[2] / (double)elapsed[0];
+                    fprintf(log, "%s\t%s\t%s\t%zu\t%s\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%s\n",
+                            target->name, raster.name, label, p + 1, first_name[p % 3],
+                            elapsed[0], elapsed[1], elapsed[2], golden.hash);
                     REQUIRE(fflush(log) == 0);
                 }
-                printf("%s\t%s\t%s\t%.3f\t%.3f\t%.4f\n", target->name, raster.name, label,
-                       middle(plain_ms), middle(native_ms), middle(ratios));
+                printf("%s\t%s\t%s\t%.3f\t%.3f\t%.4f\t%.4f\n", target->name, raster.name, label,
+                       middle(plain_ms), middle(native_ms), middle(ratios), middle(controls));
             }
         }
         free(golden.report.data);

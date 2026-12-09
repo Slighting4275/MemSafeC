@@ -24,7 +24,7 @@
  * output written before a trap is not lost and stays ordered with sc_write_fd. */
 static inline int64_t sc_write_stdout(const char *buf, size_t len) {
     size_t n = fwrite(buf, 1, len, stdout);
-    fflush(stdout);
+    if (fflush(stdout) == EOF) return -1;
     return (int64_t)n;
 }
 

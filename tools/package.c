@@ -5,13 +5,17 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "backend/sha256.h"
 
 static char workspace[PATH_MAX];
 static volatile sig_atomic_t interrupted, child;
@@ -115,6 +119,31 @@ static void capture(char *out, size_t size, const char *const argv[]) {
     out[len - 1] = '\0';
 }
 
+static size_t hash_file(const char *path, char hex[65]) {
+    FILE *file = fopen(path, "rb");
+    if (file == nullptr || fseek(file, 0, SEEK_END) != 0) fail("cannot read canonical archive");
+    long size = ftell(file);
+    if (size <= 0 || fseek(file, 0, SEEK_SET) != 0) fail("cannot read canonical archive");
+    uint8_t *data = malloc((size_t)size);
+    if (data == nullptr) fail("cannot buffer canonical archive");
+    if (fread(data, 1, (size_t)size, file) != (size_t)size || fclose(file) != 0) fail("cannot read canonical archive");
+    uint8_t sum[32];
+    sc_sha256(data, (size_t)size, sum);
+    free(data);
+    for (size_t i = 0; i < sizeof sum; ++i) snprintf(hex + 2 * i, 3, "%02x", sum[i]);
+    return (size_t)size;
+}
+
+[[gnu::format(printf, 2, 3)]] static void write_text(const char *path, const char *format, ...) {
+    FILE *file = fopen(path, "wx");
+    if (file == nullptr) fail("cannot create release metadata");
+    va_list args;
+    va_start(args, format);
+    int written = vfprintf(file, format, args);
+    va_end(args);
+    if (written < 0 || fclose(file) != 0) fail("cannot write release metadata");
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) fail("expected the output directory");
     const char *requested = getenv("DIST_REV");
@@ -154,7 +183,27 @@ int main(int argc, char **argv) {
     run((const char *const[]){ "tar", "--format=gnu", "--sort=name", "--owner=0", "--group=0", "--numeric-owner",
         mtime, "-C", workspace, "-cf", tarball, "--", name, nullptr }, -1);
     write_command(gz, (const char *const[]){ "gzip", "-n", "-9", "-c", tarball, nullptr });
+    char digest[65];
+    size_t bytes = hash_file(gz, digest);
     if (interrupted || rename(gz, output) != 0) fail("cannot install canonical archive");
+
+    /* One record feeds the release notes, both wikis and the download verifier. */
+    char checksum[PATH_MAX], checksum_name[128], record[PATH_MAX], staged[PATH_MAX];
+    snprintf(checksum_name, sizeof checksum_name, "%s.sha256", filename);
+    join(checksum, argv[1], checksum_name);
+    join(staged, workspace, "checksum");
+    write_text(staged, "%s  %s\n", digest, filename);
+    if (rename(staged, checksum) != 0) fail("cannot install archive checksum");
+    char record_name[128];
+    snprintf(record_name, sizeof record_name, "%s.release", name);
+    join(record, argv[1], record_name);
+    join(staged, workspace, "record");
+    write_text(staged, "SC_RELEASE_COMMIT=%s\nSC_RELEASE_ARCHIVE=%s\nSC_RELEASE_CHECKSUM_FILE=%s\n"
+                       "SC_RELEASE_SHA256=%s\nSC_RELEASE_BYTES=%zu\nSC_RELEASE_EPOCH=%s\n",
+               revision, filename, checksum_name, digest, bytes, timestamp);
+    if (rename(staged, record) != 0) fail("cannot install release record");
     puts(output);
+    puts(checksum);
+    puts(record);
     return 0;
 }

@@ -89,10 +89,13 @@ The compiler, test and benchmark runners, and archive packager build with Fil-C 
 make          # Build release compiler (filcc -std=c23 -O2 -g -Wall -Wextra -Werror)
 make debug    # Build debug compiler   (filcc -std=c23 -O0 -g -fno-inline)
 make test     # Run the full compiler and cross-target verification suite
+make pre-tag  # About a minute: run the post-v18 regressions and coverage-limit check before tagging
 make bench    # Run Fil-C C23 performance benchmark vs plain C (-O3) and Fil-C
 make fuzz     # Run 2,000-iteration Fil-C mutation fuzzer over the full pipeline
 SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer differential with another program set
 ```
+
+`make bench-sc-wav`, `make bench-sc-img`, and `make bench-sc-pack` run each pair as three verified runs in rotating order: the reference, the Safe C23 build, and the reference again. The `median_control` column reports the reference against itself, measured under the same conditions as the paired ratio. Treat a ratio change within that band as measurement noise.
 
 ### Install and package
 
@@ -110,6 +113,17 @@ make dist
 make dist DIST_REV=v18.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
+
+Alongside the archive, `make dist` writes `safec23-<commit>.tar.gz.sha256` and the release record `safec23-<commit>.release`. The record holds the commit, archive name, byte count, and SHA-256 digest. Use it as the single source for release notes, both wikis, and the download check:
+
+```sh
+make release-facts DIST_REV=v18.0.0      # Markdown commit, archive, and digest lines
+make verify-release DIST_REV=v18.0.0 RELEASE_URLS="\
+  https://github.com/Slighting4275/MemSafeC/releases/download/v18.0.0 \
+  <gitlab-archive-url>,<gitlab-checksum-url>"
+```
+
+`verify-release` downloads both assets from each host. It accepts a base URL that serves both files, or an `ARCHIVE_URL,CHECKSUM_URL` pair when GitLab stores each upload under its own path. The check passes only if each download matches the recorded digest and both files match the local originals byte-for-byte.
 
 Use the canonical `make dist` archive and matching `.sha256` checksum from either release page. GitHub and GitLab distribute the same bytes. These assets are authoritative and supersede the hosts' auto-generated source tarballs. [GitHub releases](https://github.com/Slighting4275/MemSafeC/releases) · [GitLab releases](https://gitlab.com/Slighting4275/MemSafeC/-/releases)
 

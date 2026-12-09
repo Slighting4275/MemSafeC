@@ -248,6 +248,21 @@ static void malformed(const char *work, const char *ref, const Path targets[BACK
     decode_case(work, ref, targets, log, "truncated-raw-block", (Blob){valid.data, 21}, none, invalid, 4);
 }
 
+/* A writer that loses stdout must exit 3 with the I/O error, not print success metrics. */
+static void stdout_failure(const char *ref, const Path targets[BACKEND_COUNT]) {
+    int full = open("/dev/full", O_WRONLY | O_CLOEXEC);
+    REQUIRE(full >= 0);
+    const char *const writers[] = { ref, targets[BACKEND_CC], targets[BACKEND_SSE2], targets[BACKEND_FILC] };
+    for (size_t i = 0; i < sizeof writers / sizeof *writers; ++i) {
+        Result failed = run_command_with_stdout(
+            (const char *const[]){ writers[i], "compress", "/dev/null", nullptr }, full);
+        compare_result(writers[i], "failed stdout", failed, 3, literal(""), literal(io_error));
+        free_result(failed);
+    }
+    REQUIRE(close(full) == 0);
+    printf("PASS sc_pack failed stdout returns an I/O error on Backend A, SSE2, Fil-C and Plain C\n");
+}
+
 static void pack_parity(void) {
     Path work, ref, targets[BACKEND_COUNT], path;
     work_dir(work, "build/tests", "m18a-parity");
@@ -299,6 +314,22 @@ static void pack_parity(void) {
     }
     REQUIRE(fclose(log) == 0);
     printf("M18a parity results %s\n", path);
+    stdout_failure(ref, targets);
+}
+
+/* The pre-tag gate runs only this check, so it builds just the writers it needs. */
+static void pack_stdout(void) {
+    Path work, ref, targets[BACKEND_COUNT];
+    work_dir(work, "build/tests", "m18-stdout");
+    path_format(ref, "%s/plain", work);
+    compile_reference(ref, false);
+    const TestBackend needed[] = { BACKEND_CC, BACKEND_SSE2, BACKEND_FILC };
+    for (size_t i = 0; i < sizeof needed / sizeof *needed; ++i) {
+        TestBackend b = needed[i];
+        path_format(targets[b], "%s/%s", work, backend_names[b]);
+        build_test(b, targets[b], pack_sources, nullptr);
+    }
+    stdout_failure(ref, targets);
 }
 
 static const struct PackTarget {
@@ -487,37 +518,41 @@ static void pack_bench(const char *baseline) {
     path_format(path, "%s/pairs.tsv", work);
     FILE *log = fopen(path, "w");
     REQUIRE(log != nullptr);
-    fprintf(log, "target\toperation\tpair\tfirst\t%s_ns\tsafec_ns\tsha256\n", base_name);
+    fprintf(log, "target\toperation\tpair\tfirst\t%s_ns\tsafec_ns\tcontrol_ns\tsha256\n", base_name);
     const char *const mode[] = { "compress", "decompress" };
-    printf("target\toperation\t%s_ms\tsafec_ms\tmedian_safec_over_%s\n", base_name, base_name);
+    printf("target\toperation\t%s_ms\tsafec_ms\tmedian_safec_over_%s\tmedian_control\n", base_name, base_name);
     for (size_t op = 0; op < 2; ++op) {
         path_format(path, "%s/%s.metrics", work, mode[op]);
         put_blob(path, expected[op]);
         const char *source = op == 0 ? raw : frame;
         for (size_t i = 0; i < 3; ++i) {
             bool arm = pack_targets[i].backend == BACKEND_NEON;
-            const char *const images[] = { baseline == nullptr ? plain[arm] : baseline_targets[i], targets[i] };
+            /* Slot 2 reruns the reference binary as a same-binary control. */
+            const char *base_image = baseline == nullptr ? plain[arm] : baseline_targets[i];
+            const char *const images[] = { base_image, targets[i], base_image };
+            const char *const first_name[] = { base_name, "safec", "control" };
             for (size_t b = 0; b < 2; ++b) {
                 (void)measure(images[b], source, mode[op], arm, output, report);
                 verify_output(output, report, sha[op], expected[op]);
             }
-            double base_ms[PAIRS], safe_ms[PAIRS], ratios[PAIRS];
+            double base_ms[PAIRS], safe_ms[PAIRS], ratios[PAIRS], controls[PAIRS];
             for (size_t pair = 0; pair < PAIRS; ++pair) {
-                uint64_t elapsed[2];
-                for (size_t run = 0; run < 2; ++run) {
-                    size_t b = (pair + run) % 2;
+                uint64_t elapsed[3];
+                for (size_t run = 0; run < 3; ++run) {
+                    size_t b = (pair + run) % 3;
                     elapsed[b] = measure(images[b], source, mode[op], arm, output, report);
                     verify_output(output, report, sha[op], expected[op]);
                 }
                 base_ms[pair] = (double)elapsed[0] / 1e6;
                 safe_ms[pair] = (double)elapsed[1] / 1e6;
                 ratios[pair] = (double)elapsed[1] / (double)elapsed[0];
-                fprintf(log, "%s\t%s\t%zu\t%s\t%" PRIu64 "\t%" PRIu64 "\t%s\n", pack_targets[i].name,
-                        mode[op], pair + 1, pair % 2 == 0 ? base_name : "safec", elapsed[0], elapsed[1], sha[op]);
+                controls[pair] = (double)elapsed[2] / (double)elapsed[0];
+                fprintf(log, "%s\t%s\t%zu\t%s\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%s\n", pack_targets[i].name,
+                        mode[op], pair + 1, first_name[pair % 3], elapsed[0], elapsed[1], elapsed[2], sha[op]);
                 REQUIRE(fflush(log) == 0);
             }
-            printf("%s\t%s\t%.3f\t%.3f\t%.4f\n", pack_targets[i].name, mode[op], median(base_ms),
-                   median(safe_ms), median(ratios));
+            printf("%s\t%s\t%.3f\t%.3f\t%.4f\t%.4f\n", pack_targets[i].name, mode[op], median(base_ms),
+                   median(safe_ms), median(ratios), median(controls));
         }
         free(expected[op].data);
     }
@@ -528,6 +563,7 @@ static void pack_bench(const char *baseline) {
 void pack_workflow(const char *mode, const char *baseline) {
     make_dir("build/tests");
     if (strcmp(mode, "pack-parity") == 0) pack_parity();
+    else if (strcmp(mode, "pack-stdout") == 0) pack_stdout();
     else if (strcmp(mode, "pack-bounds") == 0) pack_bounds();
     else if (strcmp(mode, "pack-windows") == 0) pack_windows();
     else if (strcmp(mode, "pack-bench") == 0) pack_bench(baseline);

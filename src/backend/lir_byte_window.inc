@@ -109,20 +109,16 @@ static uint32_t lir_window_min(ScLirLower *lc, uint32_t a, uint32_t b) {
     return dst;
 }
 
-static uint32_t lir_window_limit(ScLirLower *lc, const ScByteWindow *plan, uint32_t count, uint32_t base[2]) {
-    uint32_t limit = count;
-    for (size_t j = 0; j < 2; ++j) {
-        uint32_t ptr, len;
-        lir_lower_slice_pair(lc, plan->access[j]->index.base, &ptr, &len);
-        uint32_t start = lir_lower_expr(lc, plan->start[j]);
-        /* The integer address is dereferenced only inside the checked prefix. */
-        base[j] = lir_op2(lc, LIR_ADD, ptr, start);
-        uint32_t remaining = lir_op2(lc, LIR_SUB, len, start);
-        uint32_t fits = lir_op2(lc, LIR_UCMP_LE, start, len);
-        uint32_t mask = lir_op2(lc, LIR_SUB, lir_k(lc, 0), fits);
-        limit = lir_window_min(lc, limit, lir_op2(lc, LIR_AND, remaining, mask));
-    }
-    return limit;
+static uint32_t lir_window_extent(ScLirLower *lc, const ScExpr *slice, const ScExpr *offset, uint32_t *base) {
+    uint32_t ptr, len;
+    lir_lower_slice_pair(lc, slice, &ptr, &len);
+    uint32_t start = lir_lower_expr(lc, offset);
+    /* The integer address is dereferenced only inside the checked prefix. */
+    *base = lir_op2(lc, LIR_ADD, ptr, start);
+    uint32_t remaining = lir_op2(lc, LIR_SUB, len, start);
+    uint32_t fits = lir_op2(lc, LIR_UCMP_LE, start, len);
+    uint32_t mask = lir_op2(lc, LIR_SUB, lir_k(lc, 0), fits);
+    return lir_op2(lc, LIR_AND, remaining, mask);
 }
 
 static uint32_t lir_window_load(ScLirLower *lc, uint32_t addr, ScSpan span) {
@@ -141,8 +137,12 @@ static bool lir_lower_byte_window(ScLirLower *lc, const ScStmt *loop) {
         lir_lower_stmt(lc, loop->for_s.init);
     }
     uint32_t count = lir_lower_expr(lc, plan.count);
-    uint32_t base[2];
-    uint32_t limit = lir_window_limit(lc, &plan, count, base);
+    uint32_t base[2], extent[2];
+    uint32_t limit = count;
+    for (size_t j = 0; j < 2; ++j) {
+        extent[j] = lir_window_extent(lc, plan.access[j]->index.base, plan.start[j], &base[j]);
+        limit = lir_window_min(lc, limit, extent[j]);
+    }
     uint32_t head = lir_add_bb(lc->fn), body = lir_add_bb(lc->fn);
     uint32_t exhausted = lir_add_bb(lc->fn), exit = lir_add_bb(lc->fn);
     lir_jmp(lc, head);
@@ -170,11 +170,29 @@ static bool lir_lower_byte_window(ScLirLower *lc, const ScStmt *loop) {
     (void)lir_lower_expr(lc, plan.step);
     lir_jmp(lc, head);
 
-    /* On exhaustion, limit < count identifies the first invalid access.
+    /* On exhaustion, limit < count identifies the first invalid iteration.
      * A mismatch jumps directly to exit, so a later invalid access can
      * neither trap early nor discard writes from earlier iterations. */
     lc->cur_bb = exhausted;
-    lir_trap_unless(lc, lir_op2(lc, LIR_CMP_EQ, limit, count));
+    uint32_t fail = lir_add_bb(lc->fn);
+    lir_jnz(lc, lir_op2(lc, LIR_CMP_EQ, limit, count), exit, fail);
+    lc->cur_bb = fail;
+
+    /* Ordinary native lowering evaluates comparisons left to right and
+     * checks the source of a scalar assignment before its destination. */
+    size_t first = plan.copy != nullptr ? 1 : 0;
+    size_t second = 1 - first;
+    size_t failing = first;
+    if (plan.access[first]->index.bounds_elided) {
+        failing = second;
+    } else if (!plan.access[second]->index.bounds_elided) {
+        lc->span = plan.access[first]->span;
+        lir_trap_unless(lc, lir_op2(lc, LIR_UCMP_LT, cursor, extent[first]));
+        failing = second;
+    }
+    lc->span = plan.access[failing]->span;
+    lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
+    lc->span = saved;
     lir_jmp(lc, exit);
     lc->cur_bb = exit;
     if (plan.copy != nullptr) {

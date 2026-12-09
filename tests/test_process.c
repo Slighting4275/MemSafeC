@@ -38,13 +38,14 @@ void write_file(const char *path, const char *text) {
     REQUIRE(file != nullptr && fputs(text, file) >= 0 && fclose(file) == 0);
 }
 
-Result run_command_timeout(const char *const argv[], unsigned seconds) {
+static Result run_command_impl(const char *const argv[], unsigned seconds, int stdout_fd) {
     FILE *out = tmpfile(), *err = tmpfile();
     REQUIRE(out != nullptr && err != nullptr);
     pid_t pid = fork();
     REQUIRE(pid >= 0);
     if (pid == 0) {
-        if (dup2(fileno(out), STDOUT_FILENO) < 0 || dup2(fileno(err), STDERR_FILENO) < 0) _exit(126);
+        int sink = stdout_fd < 0 ? fileno(out) : stdout_fd;
+        if (dup2(sink, STDOUT_FILENO) < 0 || dup2(fileno(err), STDERR_FILENO) < 0) _exit(126);
         fclose(out);
         fclose(err);
         execvp(argv[0], (char *const *)argv);
@@ -74,8 +75,16 @@ Result run_command_timeout(const char *const argv[], unsigned seconds) {
     return result;
 }
 
+Result run_command_timeout(const char *const argv[], unsigned seconds) {
+    return run_command_impl(argv, seconds, -1);
+}
+
 Result run_command(const char *const argv[]) {
     return run_command_timeout(argv, 0);
+}
+
+Result run_command_with_stdout(const char *const argv[], int stdout_fd) {
+    return run_command_impl(argv, 90, stdout_fd);
 }
 
 void free_result(Result result) {

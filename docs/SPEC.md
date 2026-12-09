@@ -248,7 +248,7 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
     | Native codegen, optimizer and language coverage (v0.5.0 to v4.7.0) | Keep, **fixed** | The integer differential found native semantic drift, fixed by giving native a structural C type model (`LirCTy`) with canonical registers. Drifts fixed: integer casts kept high bits (`(uint8_t)300` was 300); 32-bit results were never re-wrapped (`UINT32_MAX + 1u` was 2^32); signedness came from "either operand unsigned" (`u8 < -1` was true; `u8 / -1` was 0); typeck's left-operand types were trusted for `+ - * / ~`; compound ops narrowed `y` first (`u8 x /= 256` divided by 0) and loaded `u32` sign-extended; `unsigned long long` counted as signed; plain `char` was signed on AArch64; narrow integer returns from C kept unspecified upper bits; narrow bitfields were not promoted. | integer differential, trap matrix, ABI boundary, `char` checks |
     | Integer literal typing (front end) | **Fixed** | Every unsuffixed literal was typed `int`, so `9223372036854775807` was an `int` and `0xFFFFFFFF` signed. Literals now follow C23 6.4.4.1. | trap matrix (`MIN / -1` probes) |
     | Backend A floating literals | **Fixed** | `%.17g` printed `1.0` as `1`, so `1.0 / 2` was integer division (0) and `-0.0` became `+0`. Literals now always carry `.0` or an exponent. | edge golden (`sqrt(-0.0)`) |
-    | Backend A `sc_write_stdout` | **Fixed** | Buffered `fwrite` lost output on a trap and reordered it against `sc_write_fd(1, ...)`. It now flushes on every call, matching native's one `write(2)` per call. | trap-mode differential compares output up to the trap |
+    | Backend A `sc_write_stdout` | **Fixed** | Buffered `fwrite` lost output on a trap and reordered it against `sc_write_fd(1, ...)`. The wrapper flushes on every call and returns a negative result if the flush fails, matching the native write error convention. | trap-mode differential and failed stdout checks |
     | Driver: backend C compile | **Fixed** | v5.1.0 built a shell string for `system()`, so `-o 'x;touch PWNED;x'` ran `touch`. It now uses `fork`/`execvp` with an argv array. The runtime root comes from `$SAFEC23_HOME`, the executable's directory (up to 3 parents, or `share/safec23`), or `.`, so `build` and `verify-filc` work outside the repo root. | hostile `-o`; build from another directory |
   - **Gate:** `tests/run_m5c_audit_tests.c`, part of `make test`, has six sections:
     1. 40 static verdict cases.
@@ -759,7 +759,7 @@ The four-file streaming CLI uses independent 16 KiB blocks with a byte-oriented 
 
 #### M18b — Narrow scalars and correlated ranges
 
-Native promotion covers nonvolatile, definitely initialized one-, two-, and four-byte integer locals and parameters whose addresses stay local. Promoted stores preserve the original sign or zero extension. Mask and shift ranges use the promoted operand type. An affine or correlated sum can remove a slice check only when the analysis proves the sum fits and covers every path to the access. Reassignment and possible alias writes invalidate affected range facts.
+In functions without selected SIMD, native promotion covers nonvolatile, definitely initialized one-, two-, and four-byte integer locals and parameters whose addresses stay local. Functions with selected SIMD keep their existing narrow-slot allocation. Promoted stores preserve the original sign or zero extension. Mask and shift ranges use the promoted operand type. An affine or correlated sum can remove a slice check only when the analysis proves the sum fits and covers every path to the access. Reassignment and possible alias writes invalidate affected range facts.
 
 #### M18c — Checked byte prefixes
 
@@ -778,3 +778,13 @@ The release gate covers all four CLIs, optimized and standalone GDB frames, DWAR
 - **Host Compilers & Inspectors:** `clang`/`opt`/`llc`/`llvm-readobj`/`llvm-objdump` `23.1.5`, `gcc` `16.2.1`, `readelf`/`objdump` `2.47`, `make` `4.4.1`, `/lib64/ld-linux-x86-64.so.2`.
 - **Cross-Emulators:** `qemu-aarch64` `11.1.4`, `wine` `11.23 (Staging)`.
 - **Filesystem:** `/tmp` is mounted `noexec`; all compiled binaries live under `build/`.
+
+---
+
+## 6. Approved Coverage Limits
+
+A milestone description states the full guarantee. When a review approves a narrower implementation, record the limit here in the same change. Mark the code that enforces the limit with its ID in a comment. `make spec-limits` fails if an ID appears in `src/` or `tools/` without a row below, or if a row has no matching code marker. Remove the row and the marker together when the limit is lifted.
+
+| ID | Limit | Approved in | Enforced in |
+| --- | --- | --- | --- |
+| `SPEC-LIMIT-M18B-SIMD-NARROW` | M18b narrow scalar promotion does not apply to functions with selected SIMD. Those functions keep the narrow-slot allocation from earlier releases so the vector loop and its scalar continuation share one interference graph. Promoting them caused the WAV peak vector loop to fall back to scalar code. | M18b review | `src/backend/loop.c` |

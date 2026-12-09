@@ -181,8 +181,9 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
     for (uint32_t v = 0; v < n; ++v) {
         const ScLirInst *ins = sc_single_def(fn, defs, v);
         slots[v].first_vreg = SC_VREG_NONE;
-        /* The vector path and its scalar continuation share one allocation.
-         * Leave their established interference graph intact. */
+        /* SPEC-LIMIT-M18B-SIMD-NARROW: the vector path and its scalar
+         * continuation share one allocation. Leave their established
+         * interference graph intact. */
         if (ins != nullptr && ins->op == LIR_ALLOCA && ins->narrow_slot && !fn->has_vectors) {
             addr[v].root = v + 1;
             slots[v].words = 1;

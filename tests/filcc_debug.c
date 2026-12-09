@@ -1754,6 +1754,44 @@ static void pack_debug(void) {
     printf("sc_pack DWARF and GDB logs %s\n", work);
 }
 
+static void window_trap_locations(void) {
+    const char *source = "tests/m18c/window_locations.sc";
+    const struct {
+        const char *arg, *function, *marker;
+    } cases[] = {
+        { "x", "match", "bytes[left + k]" },
+        { "xx", "match", "bytes[right + k]" },
+        { "xxx", "copy", "dst[out + k]" },
+        { "xxxx", "copy", "src[in + k]" },
+    };
+    Path work;
+    work_dir(work, "build/tests", "m18c-window-debug");
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug;
+        path_format(plain, "%s/%s", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        const char *const sources[] = { source, nullptr };
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], debug, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        Debugger d = debugger(i == 2, i == 1);
+        for (size_t j = 0; j < sizeof cases / sizeof *cases; ++j) {
+            Path run, location, log;
+            path_format(run, "run %s", cases[j].arg);
+            source_location(location, source, cases[j].marker);
+            Result r = debug_result(&d, debug, (const char *const[]){ cases[j].arg, nullptr }, run,
+                                    nullptr, (const char *const[]){ "-ex", "bt", nullptr });
+            check_gdb_status("byte-window trap location", r);
+            path_format(log, "%s-%zu.gdb", debug, j + 1);
+            put_blob(log, r.out);
+            REQUIRE(has(r.out, i == 2 ? "Program received signal SIGTRAP," : "Program received signal SIGILL,"));
+            check_frames(r.out.data, (const Trace[]){ { cases[j].function, location } }, 1);
+            free_result(r);
+        }
+        printf("PASS %s byte-window trap source locations and section parity\n", isa_names[i]);
+    }
+}
+
 void debug_workflow(const char *mode, const char *extra) {
     make_dir("build/tests");
     if (strcmp(mode, "m11a") == 0 && extra != nullptr) m11a(extra);
@@ -1769,6 +1807,10 @@ void debug_workflow(const char *mode, const char *extra) {
     else if (strcmp(mode, "img-debug") == 0) img_debug();
     else if (strcmp(mode, "planar-debug") == 0) planar_debug(false);
     else if (strcmp(mode, "metrics-debug") == 0) planar_debug(true);
-    else if (strcmp(mode, "pack-debug") == 0) pack_debug();
+    else if (strcmp(mode, "pack-debug") == 0) {
+        pack_debug();
+        window_trap_locations();
+    }
+    else if (strcmp(mode, "pack-traps") == 0) window_trap_locations();
     else REQUIRE(false);
 }

@@ -214,25 +214,28 @@ static void benchmark(const char *directory, const Target *target, const Workloa
         verify(&captures[i], workload, buffer);
     }
 
-    double plain_ms[PAIRS], native_ms[PAIRS], ratios[PAIRS];
+    /* Slot 2 reruns the plain reference as a same-binary control. */
+    static const char *const first_name[] = { "plain", "native", "control" };
+    double plain_ms[PAIRS], native_ms[PAIRS], ratios[PAIRS], controls[PAIRS];
     for (unsigned pair = 0; pair < PAIRS; ++pair) {
-        unsigned first = pair % 2, second = 1 - first;
-        uint64_t times[2];
-        times[first] = timed_run(bins[first], workload, target->emulate, &captures[first]);
-        times[second] = timed_run(bins[second], workload, target->emulate, &captures[second]);
-        verify(&captures[0], workload, buffer);
-        verify(&captures[1], workload, buffer);
-        require(times[0] != 0 && times[1] != 0, "empty timing interval");
+        uint64_t times[3];
+        for (unsigned run = 0; run < 3; ++run) {
+            unsigned slot = (pair + run) % 3, bin = slot == 1;
+            times[slot] = timed_run(bins[bin], workload, target->emulate, &captures[bin]);
+            verify(&captures[bin], workload, buffer);
+        }
+        require(times[0] != 0 && times[1] != 0 && times[2] != 0, "empty timing interval");
         plain_ms[pair] = (double)times[0] / 1e6;
         native_ms[pair] = (double)times[1] / 1e6;
         ratios[pair] = (double)times[1] / (double)times[0];
-        fprintf(raw, "%s\t%s\t%u\t%s\t%" PRIu64 "\t%" PRIu64 "\t%s\n",
-                target->name, workload->name, pair + 1, first == 0 ? "plain" : "native",
-                times[0], times[1], workload->digest);
+        controls[pair] = (double)times[2] / (double)times[0];
+        fprintf(raw, "%s\t%s\t%u\t%s\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%s\n",
+                target->name, workload->name, pair + 1, first_name[pair % 3],
+                times[0], times[1], times[2], workload->digest);
         require(fflush(raw) == 0, "flush timings");
     }
-    printf("%s\t%s\t%s\t%.3f\t%.3f\t%.4f\n", target->name, workload->name, workload->gain,
-           median(plain_ms), median(native_ms), median(ratios));
+    printf("%s\t%s\t%s\t%.3f\t%.3f\t%.4f\t%.4f\n", target->name, workload->name, workload->gain,
+           median(plain_ms), median(native_ms), median(ratios), median(controls));
     fflush(stdout);
 }
 
@@ -271,8 +274,8 @@ int main(int argc, char **argv) {
     join(path, directory, "pairs.tsv");
     FILE *raw = fopen(path, "wb");
     require(raw != nullptr, "open raw timings");
-    fputs("target\tworkload\tpair\tfirst\tplain_ns\tnative_ns\twav_sha256\n", raw);
-    puts("target\tworkload\tgain\tplain_ms\tnative_ms\tmedian_native_over_plain");
+    fputs("target\tworkload\tpair\tfirst\tplain_ns\tnative_ns\tcontrol_ns\twav_sha256\n", raw);
+    puts("target\tworkload\tgain\tplain_ms\tnative_ms\tmedian_native_over_plain\tmedian_control");
     for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); ++i) {
         for (size_t j = 0; j < sizeof(workloads) / sizeof(workloads[0]); ++j) {
             benchmark(directory, &targets[i], &workloads[j], captures, buffer, raw);

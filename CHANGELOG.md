@@ -2,6 +2,21 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- `sc_pack` exits `3` with its I/O error and prints no success metrics when stdout cannot be flushed. Backend A's `sc_write_stdout` now returns a negative result when `fflush` fails. The `/dev/full` regression covers Backend A, native SSE2, Fil-C, and the Plain C reference.
+- Byte-window bounds traps report the failing operand's source line in GDB on SSE2, AVX2, and AArch64. Writes completed before the trap remain visible.
+- Local and parameter lowering share typed stack-slot metadata. The specification now states that M18b narrow promotion excludes functions with selected SIMD.
+
+### Release process
+
+- `make pre-tag` runs, in about a minute, the failed-stdout and trap-location regressions that found defects after v18.0.0 passed the full suite. It also runs the M18b bounds matrix, the M18c byte-window matrix, and the coverage-limit check. Run it before the full `make test` matrix and before tagging.
+- `docs/SPEC.md` §6 records each approved coverage limit with a stable `SPEC-LIMIT-*` ID. `make spec-limits`, also part of `make test`, fails if a code marker has no spec row or a spec row has no code marker.
+- `make dist` also writes the archive's `.sha256` file and a `safec23-<commit>.release` record with the commit, archive, byte count, and digest. `make release-facts` prints Markdown from the record for the release notes and wikis. `make verify-release` downloads both assets from each host, then checks the digest and compares both files byte-for-byte with the local originals. Both tools are written in Fil-C C23.
+- `make bench-sc-wav`, `bench-sc-img`, and `bench-sc-pack` interleave a same-binary reference control with every pair and report its median next to each ratio.
+
 ## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
 
 - Add [`sc_pack`](tools/sc_pack/), a streaming Safe C23 LZ77-style compressor and decompressor with independent 16 KiB blocks, IEEE CRC32, deterministic CLI metrics, and a Plain C reference. Its six-backend matrix covers round trips, overlap distances, malformed streams, and bounds traps.
