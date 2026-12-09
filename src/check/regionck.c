@@ -1,4 +1,5 @@
 #include "check/check.h"
+#include "check/regionck.h"
 #include "common/bitset.h"
 
 #include <stdlib.h>

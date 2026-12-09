@@ -1,7 +1,5 @@
 #include "backend/native.h"
-#include "check/check.h"
-#include "front/parse.h"
-#include "front/pp.h"
+#include "driver/frontend.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,55 +16,38 @@ static void print_span(const ScSourceManager *sources, ScSpan span) {
 int main(int argc, char **argv) {
     ScTargetInfo target = {};
     if (argc != 2 || !sc_target_parse(argv[1], &target)) return 1;
-    ScArena arena = {};
-    sc_arena_init(&arena, 16384);
-    ScInterner intern = {};
-    sc_intern_init(&intern, &arena, 64);
-    ScSourceManager sources = {};
-    sc_srcmgr_init(&sources);
-    ScDiagEngine diag = {};
-    sc_diag_init(&diag, &sources, stderr);
-    ScTokenVec tokens = {};
-    sc_tokvec_init(&tokens);
-    ScTranslationUnit tu = {};
-    ScSemaContext sema = {};
-    ScFileId file = sc_srcmgr_load_file(&sources, "tests/m11a/unwind.sc");
-    bool parsed = file != SC_FILE_NONE &&
-                  sc_preprocess_file(&arena, &sources, &intern, &diag, file, nullptr, &tokens) &&
-                  sc_parse(&arena, &intern, &diag, &tokens, &tu) &&
-                  sc_typecheck(&arena, &intern, &diag, &target, &tu, &sema) && sc_run_vrp(&sema, &tu);
+    const ScFrontendSource source = { .path = "tests/m11a/unwind.sc" };
+    const ScFrontendOptions frontend = { .sources = &source, .source_count = 1, .target = &target, .diagnostics = stderr };
+    ScFrontend fe;
+    sc_frontend_init(&fe, &frontend);
+    bool parsed = sc_frontend_run(&fe, SC_STAGE_ANALYZED) == SC_STAGE_ANALYZED;
     char err[256];
     const ScNativeOptions options = {};
     ScNativeImage image = {};
     bool ok = parsed &&
-              sc_native_compile(&arena, &intern, &diag, &sema, &tu, &options, &image, err, sizeof err) == SC_NATIVE_OK;
+              sc_native_compile(&fe.arena, &fe.intern, &fe.diag, &fe.sema, &fe.tu, &options, &image, err, sizeof err) == SC_NATIVE_OK;
     const ScCodeObj object = image.obj;
 
     if (ok) {
         for (size_t i = 0; i < object.func_count; ++i) {
             const ScFuncSpan *fn = &object.funcs[i];
-            printf("function %s %x %x", sc_intern_str(&intern, fn->name), fn->start_off, fn->end_off);
-            print_span(&sources, fn->source);
+            printf("function %s %x %x", sc_intern_str(&fe.intern, fn->name), fn->start_off, fn->end_off);
+            print_span(&fe.sources, fn->source);
             putchar('\n');
         }
         for (size_t i = 0; i < object.location_count; ++i) {
             const ScCodeLocation *loc = &object.locations[i];
             printf("location %x %x", loc->start_off, loc->end_off);
-            print_span(&sources, loc->source.span);
+            print_span(&fe.sources, loc->source.span);
             for (const ScInlineSite *site = loc->source.inline_site; site != nullptr; site = site->parent) {
-                printf(" %s", sc_intern_str(&intern, site->callee));
-                print_span(&sources, site->call_site);
+                printf(" %s", sc_intern_str(&fe.intern, site->callee));
+                print_span(&fe.sources, site->call_site);
             }
             putchar('\n');
         }
     }
 
     sc_native_image_destroy(&image);
-    sc_tokvec_destroy(&tokens);
-    free(sema.structs);
-    free(sema.enums);
-    sc_srcmgr_destroy(&sources);
-    sc_intern_destroy(&intern);
-    sc_arena_destroy(&arena);
+    sc_frontend_destroy(&fe);
     return ok ? 0 : 1;
 }

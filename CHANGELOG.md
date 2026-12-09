@@ -9,6 +9,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - `sc_pack` exits `3` with its I/O error and prints no success metrics when stdout cannot be flushed. Backend A's `sc_write_stdout` now returns a negative result when `fflush` fails. The `/dev/full` regression covers Backend A, native SSE2, Fil-C, and the Plain C reference.
 - Byte-window bounds traps report the failing operand's source line in GDB on SSE2, AVX2, and AArch64. Writes completed before the trap remain visible.
 - Local and parameter lowering share typed stack-slot metadata. The specification now states that M18b narrow promotion excludes functions with selected SIMD.
+- A 33rd `-I` option reports `error[SC0003]: too many -I include directories (max 32)`. It used to report `-I` as an unknown option.
 
 ### Release process
 
@@ -30,6 +31,9 @@ These changes do not change generated code. `make codegen-identity` compiled eve
 - `tests/test_plan.c` lists every `filcc_workflows` mode and every step of `make test`, `make pre-tag`, and `make fuzz`. A suite does not start if a mode is in no suite and is not a manual benchmark.
 - `run_m1`, `run_m4`, and `run_m5a` to `run_m5d` use the shared process runner in `tests/test_process.c`. Their pipe-based copies read all of stdout before stderr and could hang if a child filled the stderr pipe first. `test_process_test` writes 65,537 bytes and 1 MiB to a child's stderr and fails if the runner hangs; the old logic hangs at 65,537 bytes.
 - The five flags on `ScLirFunc` that record what lowering put in a body (SIMD patterns and volatile access) are one `contents` bit set, queried with `sc_lir_has`. The AArch64 address and flag fields on `ScLirInst` sit in one `a64` member.
+- The front end is one module, `src/driver/frontend.c`: `sc_frontend_run` loads the sources and runs the passes from one table (parse, type check, value ranges, threads, MIR lowering, moves, borrows and regions, flow) up to a requested stage, and can resume from there. The driver, the fuzzer, and the M9a, M10a, and M11a runners use it instead of their own copies of the pass sequence.
+- `src/driver/options.c` parses and validates every command-line option, and `src/driver/cbackend.c` builds and runs the Backend A compiler command. `main.c` is now 138 lines. `driver_test` checks the option rules and the exact compiler command in process, including a full argument array and the refusal of an over-long include path.
+- `sc_check_regions` is declared in the private `src/check/regionck.h` rather than the public checker header.
 
 ## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
 

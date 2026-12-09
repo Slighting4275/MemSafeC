@@ -2358,3 +2358,12 @@ cleanup:
     free(tc.decl_mutated);
     return !sc_diag_has_errors(diag);
 }
+
+void sc_sema_destroy(ScSemaContext *ctx) {
+    free(ctx->structs);
+    free(ctx->enums);
+    ctx->structs = nullptr;
+    ctx->enums = nullptr;
+    ctx->struct_count = ctx->struct_cap = 0;
+    ctx->enum_count = ctx->enum_cap = 0;
+}

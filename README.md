@@ -229,7 +229,8 @@ The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend 
 ├── include/safec23.h          # Macro-degradable safety header & portability shims
 ├── stdlib/                    # Zero-cost Safe C23 stdlib headers (arena.h, slice.h, vec.h, str.h, sync.h)
 ├── src/
-│   ├── main.c                 # CLI driver (multi-TU whole-program support)
+│   ├── main.c                 # CLI entry: parse options, run the front end, dispatch to a backend
+│   ├── driver/                # Options, front-end pass pipeline, Backend A compiler command
 │   ├── common/                # Arena, interner, spans, diagnostics, bitsets, union-find, TargetInfo
 │   ├── front/                 # C23 lexer, standalone preprocessor, recursive-descent parser, AST
 │   ├── sema/                  # Target-driven struct layout engine & type/safe-mode checker

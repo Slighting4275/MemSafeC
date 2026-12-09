@@ -1,8 +1,5 @@
 #include "backend/lir.h"
-#include "check/check.h"
-#include "front/lex.h"
-#include "front/parse.h"
-#include "front/pp.h"
+#include "driver/frontend.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -88,48 +85,32 @@ static bool verify_calls(ScInterner *intern, const ScLirProgram *program, const 
 }
 
 static bool run_fixture(const ScTargetInfo *target, bool external, bool trap_overflow) {
-    ScArena arena = {};
-    sc_arena_init(&arena, 16384);
-    ScInterner intern = {};
-    sc_intern_init(&intern, &arena, 64);
-    ScSourceManager sources = {};
-    sc_srcmgr_init(&sources);
-    ScDiagEngine diag = {};
-    sc_diag_init(&diag, &sources, stderr);
-    ScTokenVec tokens = {};
-    sc_tokvec_init(&tokens);
-    ScTranslationUnit tu = {};
-    ScSemaContext sema = {};
     ScLirProgram program = { .trap_overflow = trap_overflow };
     const char *path = external ? "tests/m10a/external.sc" : "tests/m10a/inlining.sc";
     const CallCase *cases = external ? external_cases : internal_cases;
     size_t count = external ? sizeof external_cases / sizeof *external_cases :
                               sizeof internal_cases / sizeof *internal_cases;
-    ScFileId file = sc_srcmgr_load_file(&sources, path);
-    bool ok = file != SC_FILE_NONE && sc_preprocess_file(&arena, &sources, &intern, &diag, file, nullptr, &tokens) &&
-              sc_parse(&arena, &intern, &diag, &tokens, &tu) &&
-              sc_typecheck(&arena, &intern, &diag, target, &tu, &sema) && sc_run_vrp(&sema, &tu) &&
-              sc_lir_lower(&arena, &intern, &diag, target, &sema, &tu, &program) &&
-              verify_calls(&intern, &program, cases, count, false, target);
+    const ScFrontendSource source = { .path = path };
+    const ScFrontendOptions options = { .sources = &source, .source_count = 1, .target = target, .diagnostics = stderr };
+    ScFrontend fe;
+    sc_frontend_init(&fe, &options);
+    bool ok = sc_frontend_run(&fe, SC_STAGE_ANALYZED) == SC_STAGE_ANALYZED &&
+              sc_lir_lower(&fe.arena, &fe.intern, &fe.diag, target, &fe.sema, &fe.tu, &program) &&
+              verify_calls(&fe.intern, &program, cases, count, false, target);
     if (ok) {
-        sc_lir_optimize(&arena, &program, target);
-        ok = verify_calls(&intern, &program, cases, count, true, target);
+        sc_lir_optimize(&fe.arena, &program, target);
+        ok = verify_calls(&fe.intern, &program, cases, count, true, target);
     }
     if (ok && !external) {
-        const ScLirFunc *proof = find_function(&intern, &program, "proof_caller");
-        const ScLirFunc *ordered = find_function(&intern, &program, "ordered_caller");
+        const ScLirFunc *proof = find_function(&fe.intern, &program, "proof_caller");
+        const ScLirFunc *ordered = find_function(&fe.intern, &program, "ordered_caller");
         ok = count_op(proof, LIR_TRAP) == 0 && count_op(ordered, LIR_TRAP) >= 2 &&
              count_op(ordered, LIR_SYSCALL_WRITE) == 5;
         if (!ok) fprintf(stderr, "FAIL [M10a] VRP or effects on %s (trap-overflow=%d)\n", target->triple, trap_overflow);
     }
 
     sc_lir_destroy(&program);
-    sc_tokvec_destroy(&tokens);
-    free(sema.structs);
-    free(sema.enums);
-    sc_srcmgr_destroy(&sources);
-    sc_intern_destroy(&intern);
-    sc_arena_destroy(&arena);
+    sc_frontend_destroy(&fe);
     return ok;
 }
 

@@ -1,0 +1,196 @@
+#include "driver/options.h"
+
+#include "common/diag.h"
+#include "driver/version.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static void sc_print_usage(FILE *out) {
+    fprintf(out,
+            "safec23 %s — Memory-Safe C23 Compiler (built with Fil-C)\n"
+            "\n"
+            "Usage:\n"
+            "  safec23 <command> [options] <input-file>\n"
+            "\n"
+            "Commands:\n"
+            "  check        Type-check, move-check, Polonius borrow-check, and flow-check\n"
+            "  build        Compile Safe C23 to a native executable\n"
+            "  emit-c       Emit lowered optimizing C23 source\n"
+            "  emit-ll      Emit direct LLVM IR (.ll) [M4]\n"
+            "  bindgen      Generate draft FFI contracts from a C23 header [M3]\n"
+            "  verify-filc  Emit C23 and compile/verify through filcc\n"
+            "\n"
+            "Options:\n"
+            "  -o <path>            Output file path\n"
+            "  -I <dir>             Add header include directory\n"
+            "  --target=<triple>    Target ABI (%s)\n"
+            "  --backend=<mode>     Backend: filcc (default), cc, or native (from-scratch cross-compiler)\n"
+            "  --cpu-features=<isa> Native x86-64 only: sse2 (default) or avx2 (requires AVX2 at runtime)\n"
+            "  --fp-reassociate    Permit reassociated FP sums and dot products (native build only)\n"
+            "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
+            "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
+            "  --trap-overflow      Trap on signed integer overflow\n"
+            "  -g                   Build with debug info (native Linux ELF64, macOS, or C backend)\n"
+            "  --recursion-limit=N  Limit compiler nesting (1-%u, default %u)\n"
+            "  --dump-layouts       Print computed struct layouts (bit offsets for bitfields)\n"
+            "  --Werror             Treat warnings as errors\n"
+            "  -h, --help           Show this help message\n"
+            "  -V, --version        Print compiler version\n",
+            SC_VERSION, sc_target_list_help(), SC_MAX_RECURSION_LIMIT, SC_DEFAULT_RECURSION_LIMIT);
+}
+
+static ScCommand sc_parse_command(const char *arg) {
+    if (strcmp(arg, "check") == 0)       return SC_CMD_CHECK;
+    if (strcmp(arg, "build") == 0)       return SC_CMD_BUILD;
+    if (strcmp(arg, "emit-c") == 0)      return SC_CMD_EMIT_C;
+    if (strcmp(arg, "emit-ll") == 0)     return SC_CMD_EMIT_LL;
+    if (strcmp(arg, "bindgen") == 0)     return SC_CMD_BINDGEN;
+    if (strcmp(arg, "verify-filc") == 0) return SC_CMD_VERIFY_FILC;
+    return SC_CMD_NONE;
+}
+
+static void sc_set_backend(ScDriverOptions *o, const char *value) {
+    o->c_compiler = value;
+    if (strcmp(value, "native") == 0) o->backend = SC_BACKEND_NATIVE;
+    else if (strcmp(value, "filcc") == 0) o->backend = SC_BACKEND_FILCC;
+    else o->backend = SC_BACKEND_CC;
+}
+
+/* Rules that involve more than one option, checked after all are read. */
+static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) {
+    bool native_build = o->command == SC_CMD_BUILD && o->backend == SC_BACKEND_NATIVE;
+    if (cpu_features != nullptr) {
+        if (!native_build || o->target.arch != SC_ARCH_X86_64) {
+            fputs("error[SC0012]: --cpu-features requires build --backend=native and an x86-64 target\n", err);
+            return 2;
+        }
+        o->target.x86_avx2 = strcmp(cpu_features, "avx2") == 0;
+    }
+    if (o->debug_info && (o->command != SC_CMD_BUILD ||
+        (o->backend == SC_BACKEND_NATIVE && o->target.obj_fmt == SC_OBJ_PE32PLUS))) {
+        fputs("error[SC0013]: -g requires build with the C backend or native Linux ELF64 or macOS\n", err);
+        return 2;
+    }
+    if (o->fp_reassociate && !native_build) {
+        fputs("error[SC0014]: --fp-reassociate requires build --backend=native\n", err);
+        return 2;
+    }
+    if (o->input_count == 0) {
+        fprintf(err, "error[SC0004]: missing input file for '%s'\n", o->command_name);
+        return 2;
+    }
+    if (o->command == SC_CMD_EMIT_LL) {
+        fprintf(err, "error[SC0010]: '%s' has been superseded by native M4 backend\n", o->command_name);
+        return 1;
+    }
+    return -1;
+}
+
+int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out, FILE *err) {
+    if (argc < 2) {
+        sc_print_usage(err);
+        return 2;
+    }
+    if (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
+        sc_print_usage(out);
+        return 0;
+    }
+    if (strcmp(argv[1], "-V") == 0 || strcmp(argv[1], "--version") == 0) {
+        fprintf(out, "safec23 %s (C%ld", SC_VERSION, (long)__STDC_VERSION__);
+#ifdef __FILC__
+        fputs(", host=filcc", out);
+#endif
+        fputs(")\n", out);
+        return 0;
+    }
+
+    *o = (ScDriverOptions){ .command = sc_parse_command(argv[1]), .command_name = argv[1],
+                            .target = sc_target_default(), .recursion_limit = SC_DEFAULT_RECURSION_LIMIT };
+    sc_set_backend(o, "filcc");
+    if (o->command == SC_CMD_NONE) {
+        fprintf(err, "error[SC0001]: unknown command '%s'\n", argv[1]);
+        sc_print_usage(err);
+        return 2;
+    }
+
+    const char *cpu_features = nullptr;
+    for (int i = 2; i < argc; ++i) {
+        const char *arg = argv[i];
+        if (strcmp(arg, "-o") == 0 && i + 1 < argc) {
+            o->output_path = argv[++i];
+        } else if (strcmp(arg, "-I") == 0 && i + 1 < argc) {
+            if (o->include_dir_count >= SC_MAX_INCLUDE_DIRS) {
+                fprintf(err, "error[SC0003]: too many -I include directories (max %zu)\n", SC_MAX_INCLUDE_DIRS);
+                return 2;
+            }
+            o->include_dirs[o->include_dir_count++] = argv[++i];
+        } else if (strncmp(arg, "--target=", 9) == 0) {
+            if (!sc_target_parse(arg + 9, &o->target)) {
+                fprintf(err, "error[SC0007]: unsupported target triple '%s' (supported: %s)\n",
+                        arg + 9, sc_target_list_help());
+                return 2;
+            }
+        } else if (strncmp(arg, "--backend=", 10) == 0) {
+            sc_set_backend(o, arg + 10);
+        } else if (strncmp(arg, "--cpu-features=", sizeof "--cpu-features=" - 1) == 0) {
+            if (cpu_features != nullptr) {
+                fputs("error[SC0012]: --cpu-features can only be specified once\n", err);
+                return 2;
+            }
+            cpu_features = arg + sizeof "--cpu-features=" - 1;
+            if (strcmp(cpu_features, "sse2") != 0 && strcmp(cpu_features, "avx2") != 0) {
+                fprintf(err, "error[SC0012]: unsupported CPU feature set '%s' (expected sse2 or avx2)\n", cpu_features);
+                return 2;
+            }
+        } else if (strcmp(arg, "--cpu-features") == 0) {
+            fputs("error[SC0012]: use --cpu-features=sse2 or --cpu-features=avx2\n", err);
+            return 2;
+        } else if (strcmp(arg, "--fp-reassociate") == 0) {
+            if (o->fp_reassociate) {
+                fputs("error[SC0014]: --fp-reassociate can only be specified once\n", err);
+                return 2;
+            }
+            o->fp_reassociate = true;
+        } else if (strncmp(arg, "--fp-reassociate=", sizeof "--fp-reassociate=" - 1) == 0) {
+            fputs("error[SC0014]: --fp-reassociate does not take a value\n", err);
+            return 2;
+        } else if (strcmp(arg, "--static-syscall") == 0) {
+            /* Default for native Linux ELF64 */
+        } else if (strncmp(arg, "--link-obj=", 11) == 0) {
+            if (o->link_obj_count >= SC_MAX_LINK_OBJS) {
+                fprintf(err, "error[SC0008]: too many --link-obj inputs (max %zu)\n", SC_MAX_LINK_OBJS);
+                return 2;
+            }
+            o->link_objs[o->link_obj_count++] = arg + 11;
+        } else if (strcmp(arg, "-g") == 0) {
+            o->debug_info = true;
+        } else if (strcmp(arg, "--trap-overflow") == 0) {
+            o->trap_overflow = true;
+        } else if (strcmp(arg, "--dump-layouts") == 0) {
+            o->dump_layouts = true;
+        } else if (strncmp(arg, "--recursion-limit=", sizeof "--recursion-limit=" - 1) == 0) {
+            const char *value = arg + sizeof "--recursion-limit=" - 1;
+            char *end = nullptr;
+            unsigned long limit = strtoul(value, &end, 10);
+            if (value[0] < '0' || value[0] > '9' || *end != '\0' ||
+                limit == 0 || limit > SC_MAX_RECURSION_LIMIT) {
+                fprintf(err, "error[SC0002]: --recursion-limit must be an integer from 1 to %u\n",
+                        SC_MAX_RECURSION_LIMIT);
+                return 2;
+            }
+            o->recursion_limit = (uint32_t)limit;
+        } else if (strcmp(arg, "--Werror") == 0) {
+            o->werror = true;
+        } else if (arg[0] == '-') {
+            fprintf(err, "error[SC0002]: unknown option '%s'\n", arg);
+            return 2;
+        } else if (o->input_count < SC_MAX_INPUTS) {
+            o->inputs[o->input_count++] = arg;
+        } else {
+            fprintf(err, "error[SC0003]: too many input files (max %zu)\n", SC_MAX_INPUTS);
+            return 2;
+        }
+    }
+    return sc_validate(o, cpu_features, err);
+}

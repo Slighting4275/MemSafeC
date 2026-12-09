@@ -44,4 +44,7 @@ typedef struct ScSemaContext {
                                 ScTranslationUnit *tu,
                                 ScSemaContext *out_ctx);
 
+/* Frees what sc_typecheck allocated outside the arena. */
+void sc_sema_destroy(ScSemaContext *ctx);
+
 #endif /* SC_SEMA_TYPECK_H */

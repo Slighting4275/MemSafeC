@@ -136,6 +136,7 @@ static const PlanStep PLAN[] = {
 
     { T, "Checking that every LIR op is described", { "@t/lir_op_test" } },
     { T, "Checking the child-process runner with large output", { "@t/test_process_test" } },
+    { T, "Checking driver option rules and the Backend A command", { "@t/driver_test" } },
     { T, "Running CLI version & help checks", { "@bin", "--version" } },
     { T, nullptr, { "@bin", "--help", "@quiet" } },
     { T, "Running M0 common unit tests (compiled with filcc)", { "@t/m0_common_test" } },

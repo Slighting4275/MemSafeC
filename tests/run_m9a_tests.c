@@ -1,8 +1,5 @@
 #include "backend/lir.h"
-#include "check/check.h"
-#include "front/lex.h"
-#include "front/parse.h"
-#include "front/pp.h"
+#include "driver/frontend.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -315,31 +312,14 @@ static bool inspect_program(ScArena *arena, ScInterner *intern, ScDiagEngine *di
 }
 
 static bool inspect_fixture(const Fixture *fixture, const ScTargetInfo *target, bool check_allocation) {
-    ScArena arena = {};
-    sc_arena_init(&arena, 16384);
-    ScInterner intern = {};
-    sc_intern_init(&intern, &arena, 64);
-    ScSourceManager sources = {};
-    sc_srcmgr_init(&sources);
-    ScDiagEngine diag = {};
-    sc_diag_init(&diag, &sources, stderr);
-    ScTokenVec tokens = {};
-    sc_tokvec_init(&tokens);
-    ScTranslationUnit tu = {};
-    ScSemaContext sema = {};
-    ScFileId file = sc_srcmgr_load_file(&sources, fixture->path);
-    bool ok = file != SC_FILE_NONE && sc_preprocess_file(&arena, &sources, &intern, &diag, file, nullptr, &tokens) &&
-              sc_parse(&arena, &intern, &diag, &tokens, &tu) &&
-              sc_typecheck(&arena, &intern, &diag, target, &tu, &sema) && sc_run_vrp(&sema, &tu) &&
-              inspect_program(&arena, &intern, &diag, &sema, &tu, fixture, false, check_allocation) &&
-              inspect_program(&arena, &intern, &diag, &sema, &tu, fixture, true, check_allocation);
-
-    sc_tokvec_destroy(&tokens);
-    free(sema.structs);
-    free(sema.enums);
-    sc_srcmgr_destroy(&sources);
-    sc_intern_destroy(&intern);
-    sc_arena_destroy(&arena);
+    const ScFrontendSource source = { .path = fixture->path };
+    const ScFrontendOptions options = { .sources = &source, .source_count = 1, .target = target, .diagnostics = stderr };
+    ScFrontend fe;
+    sc_frontend_init(&fe, &options);
+    bool ok = sc_frontend_run(&fe, SC_STAGE_ANALYZED) == SC_STAGE_ANALYZED &&
+              inspect_program(&fe.arena, &fe.intern, &fe.diag, &fe.sema, &fe.tu, fixture, false, check_allocation) &&
+              inspect_program(&fe.arena, &fe.intern, &fe.diag, &fe.sema, &fe.tu, fixture, true, check_allocation);
+    sc_frontend_destroy(&fe);
     return ok;
 }
 

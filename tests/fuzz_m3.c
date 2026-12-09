@@ -19,18 +19,13 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "backend/native.h"
-#include "check/check.h"
 #include "codegen/emit_c23.h"
 #include "common/arena.h"
 #include "common/diag.h"
 #include "common/intern.h"
 #include "common/span.h"
 #include "common/target.h"
-#include "front/lex.h"
-#include "front/parse.h"
-#include "front/pp.h"
-#include "mir/lower.h"
-#include "sema/typeck.h"
+#include "driver/frontend.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -274,72 +269,38 @@ static void capture_write(const char *name, const char *buf, size_t len) {
     }
 }
 
-static bool fuzz_parse(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
-                       ScSourceManager *srcmgr, const char *path, const char *buf, size_t len,
-                       ScTranslationUnit *tu) {
-    ScTokenVec tokens = {};
-    sc_tokvec_init(&tokens);
-    ScFileId fid = sc_srcmgr_add_buffer(srcmgr, path, buf, len);
-    bool ok = sc_preprocess_file(arena, srcmgr, intern, diag, fid, nullptr, &tokens) &&
-              sc_parse(arena, intern, diag, &tokens, tu);
-    sc_tokvec_destroy(&tokens);
-    return ok;
-}
-
 /* Type checking annotates and mutates the AST, so every target gets its own
- * preprocessing, parse tree, semantic context and safety checks. */
+ * front end: preprocessing, parse tree, semantic context and safety checks. */
 static FuzzStage fuzz_target(const char *buf, size_t len, const char *path, const ScTargetInfo *target,
                              FILE *diagnostics, FILE *c_out, bool trap_overflow,
                              const FuzzSupport *support, char *reason, size_t reason_size) {
-    ScArena arena = {};
-    sc_arena_init(&arena, 16 * 1024);
-    ScInterner intern = {};
-    sc_intern_init(&intern, &arena, 64);
-    ScSourceManager srcmgr = {};
-    sc_srcmgr_init(&srcmgr);
-    ScDiagEngine diag = {};
-    sc_diag_init(&diag, &srcmgr, diagnostics);
-    ScSemaContext sema = {};
-    ScMirProgram mir = {};
-    ScTranslationUnit tu = {};
+    /* The support source is a separate preprocessing unit, just as with
+     * multiple driver inputs. */
+    const ScFrontendSource sources[] = {
+        { .path = path, .text = buf, .length = len },
+        { .path = support != nullptr ? support->source_path : nullptr,
+          .text = support != nullptr ? support->source : nullptr,
+          .length = support != nullptr ? support->source_len : 0 },
+    };
+    size_t source_count = support != nullptr && support->source != nullptr ? 2 : 1;
+    const ScFrontendOptions options = { .sources = sources, .source_count = source_count,
+                                        .target = target, .diagnostics = diagnostics };
+    ScFrontend fe;
+    sc_frontend_init(&fe, &options);
     FuzzStage stage = FUZZ_REJECTED;
-
-    if (!fuzz_parse(&arena, &intern, &diag, &srcmgr, path, buf, len, &tu)) goto cleanup;
-    stage = FUZZ_PARSED;
-    if (support != nullptr && support->source != nullptr) {
-        /* A separate preprocessing unit, just as with multiple driver inputs. */
-        ScTranslationUnit extra = {};
-        if (!fuzz_parse(&arena, &intern, &diag, &srcmgr, support->source_path,
-                        support->source, support->source_len, &extra)) goto cleanup;
-        size_t count = tu.decl_count + extra.decl_count;
-        ScDecl **decls = sc_arena_alloc_array(&arena, ScDecl *, count);
-        if (tu.decl_count > 0) memcpy(decls, tu.decls, tu.decl_count * sizeof(*decls));
-        if (extra.decl_count > 0) memcpy(decls + tu.decl_count, extra.decls, extra.decl_count * sizeof(*decls));
-        tu = (ScTranslationUnit){ .decls = decls, .decl_count = count };
+    switch (sc_frontend_run(&fe, SC_STAGE_CHECKED)) {
+    case SC_STAGE_NONE: break;
+    case SC_STAGE_PARSED: case SC_STAGE_TYPED: case SC_STAGE_ANALYZED: stage = FUZZ_PARSED; break;
+    case SC_STAGE_CHECKED:
+        if (c_out != nullptr) {
+            ScEmitOptions opts = { .trap_overflow = trap_overflow };
+            (void)sc_emit_c23(&fe.intern, &fe.sema, &fe.tu, &opts, c_out);
+        }
+        stage = run_native(&fe.arena, &fe.intern, &fe.diag, &fe.sema, &fe.tu, trap_overflow, support,
+                           reason, reason_size);
+        break;
     }
-    if (!sc_typecheck(&arena, &intern, &diag, target, &tu, &sema)) goto cleanup;
-    bool ok_vrp = sc_run_vrp(&sema, &tu);
-    bool ok_thr = sc_check_threads(&diag, &sema, &tu);
-    if (!ok_vrp || !ok_thr || !sc_lower_to_mir(&arena, &intern, &diag, &sema, &tu, &mir)) goto cleanup;
-    bool ok_mv = sc_check_moves(&diag, &mir);
-    bool ok_bc = sc_check_borrows(&arena, &diag, &mir);
-    bool ok_fl = sc_check_flow(&diag, &mir);
-    if (!ok_mv || !ok_bc || !ok_fl || sc_diag_has_errors(&diag)) goto cleanup;
-    stage = FUZZ_CHECKED;
-
-    if (c_out != nullptr) {
-        ScEmitOptions opts = { .trap_overflow = trap_overflow };
-        (void)sc_emit_c23(&intern, &sema, &tu, &opts, c_out);
-    }
-    stage = run_native(&arena, &intern, &diag, &sema, &tu, trap_overflow, support, reason, reason_size);
-
-cleanup:
-    sc_mir_program_destroy(&mir);
-    free(sema.structs);
-    free(sema.enums);
-    sc_srcmgr_destroy(&srcmgr);
-    sc_intern_destroy(&intern);
-    sc_arena_destroy(&arena);
+    sc_frontend_destroy(&fe);
     return stage;
 }
 

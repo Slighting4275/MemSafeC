@@ -8,7 +8,7 @@
 #include "front/lex.h"
 
 typedef struct ScPpOptions {
-    const char **include_dirs;
+    const char *const *include_dirs;
     size_t include_dir_count;
 } ScPpOptions;
 
