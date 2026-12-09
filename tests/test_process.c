@@ -3,8 +3,10 @@
 #include "m13c/harness.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -38,19 +40,33 @@ void write_file(const char *path, const char *text) {
     REQUIRE(file != nullptr && fputs(text, file) >= 0 && fclose(file) == 0);
 }
 
-static Result run_command_impl(const char *const argv[], unsigned seconds, int stdout_fd) {
+static Result run_command_impl(const char *const argv[], RunOptions options) {
     FILE *out = tmpfile(), *err = tmpfile();
     REQUIRE(out != nullptr && err != nullptr);
     pid_t pid = fork();
     REQUIRE(pid >= 0);
     if (pid == 0) {
-        int sink = stdout_fd < 0 ? fileno(out) : stdout_fd;
+        int sink = options.stdout_to_fd ? options.stdout_fd : fileno(out);
         if (dup2(sink, STDOUT_FILENO) < 0 || dup2(fileno(err), STDERR_FILENO) < 0) _exit(126);
         fclose(out);
         fclose(err);
+        if (options.cwd != nullptr && chdir(options.cwd) != 0) _exit(126);
+        if (options.null_stdin) {
+            int devnull = open("/dev/null", O_RDONLY);
+            if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0) _exit(126);
+            close(devnull);
+        }
+        if (options.address_limit != 0) {
+            struct rlimit limit = { .rlim_cur = options.address_limit, .rlim_max = options.address_limit };
+            if (setrlimit(RLIMIT_AS, &limit) != 0) {
+                perror("setrlimit(RLIMIT_AS)");
+                _exit(126);
+            }
+        }
         execvp(argv[0], (char *const *)argv);
         _exit(127);
     }
+    unsigned seconds = options.seconds;
     int status;
     pid_t waited;
     bool timed_out = false;
@@ -75,8 +91,12 @@ static Result run_command_impl(const char *const argv[], unsigned seconds, int s
     return result;
 }
 
+Result run_command_options(const char *const argv[], RunOptions options) {
+    return run_command_impl(argv, options);
+}
+
 Result run_command_timeout(const char *const argv[], unsigned seconds) {
-    return run_command_impl(argv, seconds, -1);
+    return run_command_impl(argv, (RunOptions){ .seconds = seconds });
 }
 
 Result run_command(const char *const argv[]) {
@@ -84,7 +104,24 @@ Result run_command(const char *const argv[]) {
 }
 
 Result run_command_with_stdout(const char *const argv[], int stdout_fd) {
-    return run_command_impl(argv, 90, stdout_fd);
+    return run_command_impl(argv, (RunOptions){ .seconds = 90, .stdout_to_fd = true, .stdout_fd = stdout_fd });
+}
+
+int run_command_inherit(const char *const argv[], int stdout_fd) {
+    fflush(nullptr);
+    pid_t pid = fork();
+    REQUIRE(pid >= 0);
+    if (pid == 0) {
+        if (stdout_fd >= 0 && dup2(stdout_fd, STDOUT_FILENO) < 0) _exit(126);
+        execvp(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    int status;
+    pid_t waited;
+    do waited = waitpid(pid, &status, 0);
+    while (waited < 0 && errno == EINTR);
+    REQUIRE(waited == pid && (WIFEXITED(status) || WIFSIGNALED(status)));
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
 }
 
 void free_result(Result result) {

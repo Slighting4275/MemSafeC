@@ -22,6 +22,8 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "test_process.h"
+
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -48,52 +50,11 @@ static void sc_proc_free(ScProcResult *r) {
     r->stderr_buf = nullptr;
 }
 
-static char *read_all_fd(int fd) {
-    size_t cap = 4096, len = 0;
-    char *buf = malloc(cap);
-    if (buf == nullptr) abort();
-    while (true) {
-        if (len + 1024 >= cap) {
-            cap *= 2;
-            char *nb = realloc(buf, cap);
-            if (nb == nullptr) abort();
-            buf = nb;
-        }
-        ssize_t n = read(fd, buf + len, cap - len - 1);
-        if (n <= 0) break;
-        len += (size_t)n;
-    }
-    buf[len] = '\0';
-    return buf;
+static ScProcResult proc_result(Result r) {
+    return (ScProcResult){ .exit_code = r.status, .stdout_buf = r.out.data, .stderr_buf = r.err.data };
 }
 
-static ScProcResult run_cmd(const char *const argv[]) {
-    int out_p[2] = {}, err_p[2] = {};
-    if (pipe(out_p) != 0 || pipe(err_p) != 0) exit(1);
-    pid_t pid = fork();
-    if (pid < 0) exit(1);
-    if (pid == 0) {
-        dup2(out_p[1], STDOUT_FILENO);
-        dup2(err_p[1], STDERR_FILENO);
-        close(out_p[0]); close(out_p[1]);
-        close(err_p[0]); close(err_p[1]);
-        execvp(argv[0], (char *const *)argv);
-        _exit(127);
-    }
-    close(out_p[1]);
-    close(err_p[1]);
-    ScProcResult res = {};
-    res.stdout_buf = read_all_fd(out_p[0]);
-    res.stderr_buf = read_all_fd(err_p[0]);
-    close(out_p[0]);
-    close(err_p[0]);
-    int status = 0;
-    (void)waitpid(pid, &status, 0);
-    if (WIFEXITED(status))        res.exit_code = WEXITSTATUS(status);
-    else if (WIFSIGNALED(status)) res.exit_code = -WTERMSIG(status);
-    else                          res.exit_code = -1;
-    return res;
-}
+static ScProcResult run_cmd(const char *const argv[]) { return proc_result(run_command(argv)); }
 
 static bool has_tool(const char *tool) {
     const char *argv[] = { "which", tool, nullptr };

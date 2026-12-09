@@ -169,50 +169,46 @@ const char *trap_message(TestBackend backend) {
     return nullptr;
 }
 
+void oob_oracle(void) {
+    require_result("Fil-C OOB oracle", run_command((const char *const[]){ compiler, nullptr }),
+                   -SIGTRAP, "", "filc safety error");
+    puts("PASS: Fil-C OOB oracle trapped with SIGTRAP");
+}
+
+void missing_tools(void) {
+    REQUIRE(setenv("PATH", "/nonexistent", 1) == 0);
+    require_result("missing M5d tools", run_command((const char *const[]){ compiler, nullptr }), 1,
+                   nullptr, "FAIL [M5d tools] required tool missing: qemu-aarch64");
+}
+
+void missing_corpus(void) {
+    Path empty, absolute;
+    const char *program = compiler;
+    if (program[0] != '/') {
+        Path cwd;
+        REQUIRE(getcwd(cwd, sizeof cwd) != nullptr);
+        path_format(absolute, "%s/%s", cwd, program);
+        program = absolute;
+    }
+    work_dir(empty, "build", "fuzz-missing");
+    int root = open(".", O_RDONLY);
+    REQUIRE(root >= 0 && chdir(empty) == 0);
+    Result result = run_command((const char *const[]){ program, nullptr });
+    REQUIRE(fchdir(root) == 0 && close(root) == 0 && rmdir(empty) == 0);
+    require_result("missing fuzz corpus", result, 1, nullptr, "FAIL [fuzz corpus] cannot open tests/pass");
+}
+
+/* filcc_workflows MODE COMPILER [EXTRA...]   one mode (see test_plan.c)
+ * filcc_workflows suite ...                  a whole suite */
 int main(int argc, char **argv) {
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    /* Suites run each step with the caller's environment, as make did. */
+    if (argc >= 2 && strcmp(argv[1], "suite") == 0) return run_suite(argv[0], argc - 2, argv + 2);
     REQUIRE(argc >= 3);
     const char *mode = argv[1];
     compiler = argv[2];
     REQUIRE(setenv("LC_ALL", "C", 1) == 0 && setenv("SC_BACKEND_WERROR", "1", 1) == 0);
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
-    setvbuf(stdout, nullptr, _IOLBF, 0);
-    if (strcmp(mode, "oob-oracle") == 0 && argc == 3) {
-        require_result("Fil-C OOB oracle", run_command((const char *const[]){ compiler, nullptr }),
-                       -SIGTRAP, "", "filc safety error");
-        puts("PASS: Fil-C OOB oracle trapped with SIGTRAP");
-    } else if (strcmp(mode, "missing-tools") == 0 && argc == 3) {
-        REQUIRE(setenv("PATH", "/nonexistent", 1) == 0);
-        require_result("missing M5d tools", run_command((const char *const[]){ compiler, nullptr }), 1,
-                       nullptr, "FAIL [M5d tools] required tool missing: qemu-aarch64");
-    } else if (strcmp(mode, "missing-corpus") == 0 && argc == 3) {
-        Path empty, absolute;
-        const char *program = compiler;
-        if (program[0] != '/') {
-            Path cwd;
-            REQUIRE(getcwd(cwd, sizeof cwd) != nullptr);
-            path_format(absolute, "%s/%s", cwd, program);
-            program = absolute;
-        }
-        work_dir(empty, "build", "fuzz-missing");
-        int root = open(".", O_RDONLY);
-        REQUIRE(root >= 0 && chdir(empty) == 0);
-        Result result = run_command((const char *const[]){ program, nullptr });
-        REQUIRE(fchdir(root) == 0 && close(root) == 0 && rmdir(empty) == 0);
-        require_result("missing fuzz corpus", result, 1, nullptr, "FAIL [fuzz corpus] cannot open tests/pass");
-    } else if (strncmp(mode, "m12", 3) == 0) lifetime_tests(mode);
-    else if (strncmp(mode, "m11", 3) == 0 || strncmp(mode, "m17", 3) == 0 || strcmp(mode, "wav-debug") == 0 ||
-             strcmp(mode, "stereo-debug") == 0 || strcmp(mode, "img-debug") == 0 ||
-             strcmp(mode, "planar-debug") == 0 || strcmp(mode, "metrics-debug") == 0 || strcmp(mode, "pack-debug") == 0 ||
-             strcmp(mode, "pack-traps") == 0)
-        debug_workflow(mode, argc > 3 ? argv[3] : nullptr);
-    else if (strcmp(mode, "img-audit") == 0) img_audit();
-    else if (strcmp(mode, "img-metrics-audit") == 0) img_metrics_audit();
-    else if (strncmp(mode, "img-", 4) == 0) img_workflow(mode, argc - 3, argv + 3);
-    else if (strncmp(mode, "pack-", 5) == 0) pack_workflow(mode, argc > 3 ? argv[3] : nullptr);
-    else if (strcmp(mode, "inspect") == 0 || strcmp(mode, "inspect-debug") == 0)
-        inspector_workflow(strcmp(mode, "inspect-debug") == 0);
-    else if (strcmp(mode, "wav-audit") == 0) wav_audit();
-    else if (strncmp(mode, "m9", 2) == 0 || strncmp(mode, "m10", 3) == 0) simd_workflow(mode);
-    else io_workflow(mode, argc - 3, argv + 3);
+    run_workflow(mode, argc - 3, argv + 3);
     return 0;
 }

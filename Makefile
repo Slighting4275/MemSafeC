@@ -169,29 +169,29 @@ $(TEST_DIR)/oob_panic: tests/filc_oracle/oob_panic.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_DEBUG) -o $@ $<
 
-$(TEST_DIR)/run_m1_tests: tests/run_m1_tests.c
+$(TEST_DIR)/run_m1_tests: tests/run_m1_tests.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m4_tests: tests/run_m4_tests.c $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/run_m4_tests: tests/run_m4_tests.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m5a_abi_tests: tests/run_m5a_abi_tests.c
+$(TEST_DIR)/run_m5a_abi_tests: tests/run_m5a_abi_tests.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m5b_bitfield_tests: tests/run_m5b_bitfield_tests.c
+$(TEST_DIR)/run_m5b_bitfield_tests: tests/run_m5b_bitfield_tests.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m5d_stress_tests: tests/run_m5d_stress_tests.c $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/run_m5d_stress_tests: tests/run_m5d_stress_tests.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c
+$(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
 $(TEST_DIR)/run_m9a_tests: tests/run_m9a_tests.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
@@ -213,7 +213,7 @@ $(TEST_DIR)/m14a_wave_fixtures: tests/m14a/fixtures.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
-WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_pack.c tests/filcc_simd.c \
+WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_plan.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_pack.c tests/filcc_simd.c \
                  tests/filcc_inspector.c tests/filcc_lifetime.c tests/filcc_debug.c tests/filcc_audit.c
 
 $(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc tools/sc_pack/format.h $(OBJ_REL_DIR)/backend/sha256.o
@@ -244,130 +244,13 @@ spec-limits: $(TEST_DIR)/spec_limits
 
 # Fast behavioral gate to run before tagging, ahead of the full `make test` matrix.
 # It covers the checks that found defects after v18.0.0 had passed the full suite.
-pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows spec-limits
-	@echo "==> Pre-tag: sc_pack failed stdout returns an I/O error"
-	./$(TEST_DIR)/filcc_workflows pack-stdout "./$(BIN_RELEASE)"
-	@echo "==> Pre-tag: byte-window traps report the failing operand in GDB"
-	./$(TEST_DIR)/filcc_workflows pack-traps "./$(BIN_RELEASE)"
-	@echo "==> Pre-tag: M18b guarded bounds and M18c byte-window trap order"
-	./$(TEST_DIR)/filcc_workflows pack-bounds "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows pack-windows "./$(BIN_RELEASE)"
+pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/spec_limits
+	./$(TEST_DIR)/filcc_workflows suite pre-tag "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
+# Every step of `make test`, `make pre-tag` and `make fuzz` is listed in
+# tests/test_plan.c; this file builds what they run.
 test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS) $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test
-	@echo "==> Checking approved coverage limits against the specification"
-	./$(TEST_DIR)/spec_limits docs/SPEC.md src tools
-	@echo "==> Checking that every LIR op is described"
-	./$(TEST_DIR)/lir_op_test
-	@echo "==> Running CLI version & help checks"
-	./$(BIN_RELEASE) --version
-	./$(BIN_RELEASE) --help >/dev/null
-	@echo "==> Running M0 common unit tests (compiled with filcc)"
-	./$(TEST_DIR)/m0_common_test
-	@echo "==> Running M1.5 TargetInfo & Layout unit tests (compiled with filcc)"
-	./$(TEST_DIR)/m1_5_target_layout_test
-	@echo "==> Running Fil-C C23 smoke test"
-	./$(TEST_DIR)/smoke_c23
-	@echo "==> Running Fil-C OOB panic oracle test (expecting SIGTRAP / filc panic)"
-	./$(TEST_DIR)/filcc_workflows oob-oracle "./$(TEST_DIR)/oob_panic"
-	@echo "==> Running M1/M2/M3 end-to-end pass, fail, and Fil-C differential tests (Fil-C C23 runner)"
-	./$(TEST_DIR)/run_m1_tests
-	@echo "==> Running M4 4-tier native cross-compilation verification matrix (Fil-C C23 runner)"
-	./$(TEST_DIR)/run_m4_tests
-	@echo "==> Running M5a full struct-by-value C-ABI differential matrix (Fil-C C23 runner)"
-	./$(TEST_DIR)/run_m5a_abi_tests
-	@echo "==> Running M5b C23 bitfield layout, codegen and safety matrix (Fil-C C23 runner)"
-	./$(TEST_DIR)/run_m5b_bitfield_tests
-	@echo "==> Running M5c drift & soundness audit gate (Fil-C C23 runner)"
-	./$(TEST_DIR)/run_m5c_audit_tests
-	@echo "==> Running M5d real-world stress gate (Fil-C C23 runner)"
-	./$(TEST_DIR)/filcc_workflows missing-tools "./$(TEST_DIR)/run_m5d_stress_tests"
-	./$(TEST_DIR)/run_m5d_stress_tests
-	@echo "==> Running M6c native external entry and allocator regressions"
-	./$(TEST_DIR)/filcc_workflows native-coverage "./$(BIN_RELEASE)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
-	@echo "==> Running M7 CRT argument and file-I/O regressions"
-	./$(TEST_DIR)/filcc_workflows cli-io "./$(BIN_RELEASE)"
-	@echo "==> Running M7d sc_inspect native image and cross-backend parity gate"
-	./$(TEST_DIR)/filcc_workflows inspect "./$(BIN_RELEASE)"
-	@echo "==> Running M9a vector loop legality and lowering regressions"
-	./$(TEST_DIR)/run_m9a_tests
-	./$(BIN_RELEASE) build --backend=native -o $(TEST_DIR)/m9a_vector_loops tests/m9a/vector_loops.sc
-	./$(TEST_DIR)/m9a_vector_loops
-	@echo "==> Running M9b SIMD encoding and register-pressure fallback regressions"
-	./$(BIN_RELEASE) build --backend=native -o $(TEST_DIR)/m9b_simd_x64 tests/m9b/simd_codegen.sc
-	./$(TEST_DIR)/m9b_simd_x64
-	./$(BIN_RELEASE) build --backend=native --target=aarch64-linux-gnu --static-syscall -o $(TEST_DIR)/m9b_simd_a64 tests/m9b/simd_codegen.sc
-	qemu-aarch64 ./$(TEST_DIR)/m9b_simd_a64
-	@echo "==> Running M9c SIMD edge cases and cross-backend trap regressions"
-	./$(TEST_DIR)/run_m9a_tests --m9c
-	./$(TEST_DIR)/filcc_workflows m9c "./$(BIN_RELEASE)"
-	@echo "==> Running M10a inliner legality and trap-order regressions"
-	./$(TEST_DIR)/run_m10a_tests
-	./$(TEST_DIR)/filcc_workflows m10a "./$(BIN_RELEASE)"
-	@echo "==> Running M10b multi-slice SIMD legality and cross-backend regressions"
-	./$(TEST_DIR)/run_m9a_tests --m10b
-	./$(TEST_DIR)/filcc_workflows m10b "./$(BIN_RELEASE)"
-	@echo "==> Running M10c AVX2 target, LIR width and call-boundary regressions"
-	./$(TEST_DIR)/run_m9a_tests --m10c
-	./$(TEST_DIR)/filcc_workflows m10c "./$(BIN_RELEASE)"
-	@echo "==> Running M11a native source location, CFI and backtrace regressions"
-	./$(TEST_DIR)/filcc_workflows m11a "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m11a_locations"
-	@echo "==> Running M11b DWARF, debugger and code byte-identity regressions"
-	./$(TEST_DIR)/filcc_workflows m11b "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m11a_locations"
-	@echo "==> Running M11c sc_inspect parity with debug info"
-	./$(TEST_DIR)/filcc_workflows inspect-debug "./$(BIN_RELEASE)"
-	@echo "==> Running M11c multi-file DWARF, unwind and GDB verification"
-	./$(TEST_DIR)/filcc_workflows m11c "./$(BIN_RELEASE)"
-	@echo "==> Running M12a lexical lifetime and escape regressions"
-	./$(TEST_DIR)/filcc_workflows m12a "./$(BIN_RELEASE)"
-	@echo "==> Running M12b struct provenance and arena lifetime regressions"
-	./$(TEST_DIR)/filcc_workflows m12b "./$(BIN_RELEASE)"
-	@echo "==> Running M12c interprocedural lifetime and cross-backend regressions"
-	./$(TEST_DIR)/filcc_workflows m12c "./$(BIN_RELEASE)"
-	@echo "==> Running M13 floating-point SIMD codegen, IEEE-754 edge cases, and DWARF regressions"
-	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests"
-	@echo "==> Running M14b sc_wav cross-backend parity"
-	./$(TEST_DIR)/filcc_workflows wav-parity "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures"
-	@echo "==> Running M14b multi-input tags, slice extent, and field borrow regressions"
-	./$(TEST_DIR)/filcc_workflows wav-friction "./$(BIN_RELEASE)"
-	@echo "==> Running M14b sc_wav DWARF, unwind byte identity, and GDB checks"
-	./$(TEST_DIR)/filcc_workflows wav-debug "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures"
-	@echo "==> Running M14c sc_wav production SIMD disassembly audit"
-	./$(TEST_DIR)/filcc_workflows wav-audit "./$(BIN_RELEASE)"
-	@echo "==> Running M15a scalar loop hardening and trap parity"
-	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m15a
-	@echo "==> Running M15b through M16a narrow PCM disassembly, differential and trap checks"
-	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m15b
-	./$(TEST_DIR)/run_m13_tests "./$(BIN_RELEASE)" "./$(TEST_DIR)/run_m9a_tests" --m16a
-	./$(TEST_DIR)/filcc_workflows stereo-debug "./$(BIN_RELEASE)"
-	@echo "==> Running M16b sc_img format, pixel and debugger checks"
-	./$(TEST_DIR)/filcc_workflows img-parity "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows img-debug "./$(BIN_RELEASE)"
-	@echo "==> Running M16c planar SIMD boundary, overlap, and trap checks"
-	./$(TEST_DIR)/filcc_workflows img-simd "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows img-audit "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows planar-debug "./$(BIN_RELEASE)"
-	@echo "==> Running M16c2 post-truncation pack and unsigned byte metrics checks"
-	./$(TEST_DIR)/filcc_workflows img-metrics "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows img-metrics-audit "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows metrics-debug "./$(BIN_RELEASE)"
-
-	@echo "==> Running M17a DWARF types, stack homes, and Mach-O dSYM checks"
-	./$(TEST_DIR)/filcc_workflows m17a "./$(BIN_RELEASE)"
-	@echo "==> Running M17b DWARF live register and split slice checks"
-	./$(TEST_DIR)/filcc_workflows m17b "./$(BIN_RELEASE)"
-	@echo "==> Running M17c optimized multi-TU tool debugger checks"
-	./$(TEST_DIR)/filcc_workflows m17c "./$(BIN_RELEASE)"
-	@echo "==> Running M17c standalone lexical and SIMD stack location regressions"
-	./$(TEST_DIR)/filcc_workflows m17c-scope "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows m17c-simd-stack "./$(BIN_RELEASE)"
-
-	@echo "==> Running M18a sc_pack differential, bounds, and DWARF checks"
-	./$(TEST_DIR)/filcc_workflows pack-parity "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows pack-debug "./$(BIN_RELEASE)"
-	@echo "==> Running M18b scalar narrowing, guarded bounds, and wraparound regressions"
-	./$(TEST_DIR)/filcc_workflows pack-bounds "./$(BIN_RELEASE)"
-	@echo "==> Running M18c byte-window and trap-order regressions"
-	./$(TEST_DIR)/filcc_workflows pack-windows "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows suite test "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
@@ -394,9 +277,7 @@ $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
 fuzz: $(TEST_DIR)/fuzz_m3 $(TEST_DIR)/filcc_workflows
-	./$(TEST_DIR)/filcc_workflows missing-corpus "./$(TEST_DIR)/fuzz_m3"
-	@echo "==> Running Fil-C compiler fuzz harness (per-target front end and native encoding; SC_FUZZ_ITERS defaults to 2000)"
-	./$(TEST_DIR)/fuzz_m3
+	./$(TEST_DIR)/filcc_workflows suite fuzz "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
 fuzz-replay: $(TEST_DIR)/fuzz_m3 $(NATIVE_COVERAGE_OBJECTS)
 	./$(TEST_DIR)/fuzz_m3 --replay "$(SC_FUZZ_REPLAY)" "$(NATIVE_COVERAGE_DIR)"

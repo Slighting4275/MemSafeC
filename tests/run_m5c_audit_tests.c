@@ -32,6 +32,8 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "test_process.h"
+
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -59,63 +61,10 @@ static void sc_proc_free(ScProcResult *r) {
     r->stderr_buf = nullptr;
 }
 
-static char *read_all_fd(int fd) {
-    size_t cap = 4096, len = 0;
-    char *buf = malloc(cap);
-    if (buf == nullptr) abort();
-    while (true) {
-        if (len + 1024 >= cap) {
-            cap *= 2;
-            char *nb = realloc(buf, cap);
-            if (nb == nullptr) abort();
-            buf = nb;
-        }
-        ssize_t n = read(fd, buf + len, cap - len - 1);
-        if (n <= 0) break;
-        len += (size_t)n;
-    }
-    buf[len] = '\0';
-    return buf;
-}
-
 /* Runs argv (in directory cwd when non-null), capturing stdout and stderr. */
 static ScProcResult run_cmd_in(const char *cwd, const char *const argv[]) {
-    char tmpl_out[] = "/tmp/sc_m5c_outXXXXXX";
-    char tmpl_err[] = "/tmp/sc_m5c_errXXXXXX";
-    int fo = mkstemp(tmpl_out);
-    int fe = mkstemp(tmpl_err);
-    if (fo < 0 || fe < 0) exit(1);
-    unlink(tmpl_out);
-    unlink(tmpl_err);
-    pid_t pid = fork();
-    if (pid < 0) exit(1);
-    if (pid == 0) {
-        if (cwd != nullptr && chdir(cwd) != 0) _exit(126);
-        int devnull = open("/dev/null", O_RDONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            close(devnull);
-        }
-        dup2(fo, STDOUT_FILENO);
-        dup2(fe, STDERR_FILENO);
-        close(fo);
-        close(fe);
-        execvp(argv[0], (char *const *)argv);
-        _exit(127);
-    }
-    int status = 0;
-    (void)waitpid(pid, &status, 0);
-    ScProcResult res = {};
-    lseek(fo, 0, SEEK_SET);
-    lseek(fe, 0, SEEK_SET);
-    res.stdout_buf = read_all_fd(fo);
-    res.stderr_buf = read_all_fd(fe);
-    close(fo);
-    close(fe);
-    if (WIFEXITED(status))        res.exit_code = WEXITSTATUS(status);
-    else if (WIFSIGNALED(status)) res.exit_code = -WTERMSIG(status);
-    else                          res.exit_code = -1;
-    return res;
+    Result r = run_command_options(argv, (RunOptions){ .cwd = cwd, .null_stdin = true });
+    return (ScProcResult){ .exit_code = r.status, .stdout_buf = r.out.data, .stderr_buf = r.err.data };
 }
 
 static ScProcResult run_cmd(const char *const argv[]) { return run_cmd_in(nullptr, argv); }

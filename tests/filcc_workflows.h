@@ -45,5 +45,11 @@ void inspector_workflow(bool debug);
 void wav_audit(void);
 void img_audit(void);
 void img_metrics_audit(void);
+void oob_oracle(void);
+void missing_tools(void);
+void missing_corpus(void);
+/* The registry (test_plan.c). */
+void run_workflow(const char *mode, int argc, char **argv);
+int run_suite(const char *self, int argc, char **argv);
 
 #endif

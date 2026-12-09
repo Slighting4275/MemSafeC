@@ -25,6 +25,8 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "test_process.h"
+
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -76,53 +78,12 @@ static char *read_all_fd(int fd) {
 }
 
 static ScProcResult run_cmd_with_limit(const char *const argv[], rlim_t address_limit) {
-    char tmpl_out[] = "/tmp/sc_m5d_outXXXXXX";
-    char tmpl_err[] = "/tmp/sc_m5d_errXXXXXX";
-    int fo = mkstemp(tmpl_out);
-    int fe = mkstemp(tmpl_err);
-    if (fo < 0 || fe < 0) exit(1);
-    unlink(tmpl_out);
-    unlink(tmpl_err);
-    pid_t pid = fork();
-    if (pid < 0) exit(1);
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_RDONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            close(devnull);
-        }
-        dup2(fo, STDOUT_FILENO);
-        dup2(fe, STDERR_FILENO);
-        close(fo);
-        close(fe);
-        if (address_limit != 0) {
-            struct rlimit limit = { .rlim_cur = address_limit, .rlim_max = address_limit };
-            if (setrlimit(RLIMIT_AS, &limit) != 0) {
-                perror("setrlimit(RLIMIT_AS)");
-                _exit(126);
-            }
-        }
-        execvp(argv[0], (char *const *)argv);
-        _exit(127);
-    }
-    int status = 0;
-    (void)waitpid(pid, &status, 0);
-    ScProcResult res = {};
-    lseek(fo, 0, SEEK_SET);
-    lseek(fe, 0, SEEK_SET);
-    res.stdout_buf = read_all_fd(fo);
-    res.stderr_buf = read_all_fd(fe);
-    close(fo);
-    close(fe);
-    if (WIFEXITED(status))        res.exit_code = WEXITSTATUS(status);
-    else if (WIFSIGNALED(status)) res.exit_code = -WTERMSIG(status);
-    else                          res.exit_code = -1;
-    return res;
+    Result r = run_command_options(argv, (RunOptions){ .address_limit = address_limit, .null_stdin = true });
+    return (ScProcResult){ .exit_code = r.status, .stdout_buf = r.out.data, .stderr_buf = r.err.data };
 }
 
-static ScProcResult run_cmd(const char *const argv[]) {
-    return run_cmd_with_limit(argv, 0);
-}
+static ScProcResult run_cmd(const char *const argv[]) { return run_cmd_with_limit(argv, 0); }
+
 
 static bool has_tool(const char *tool) {
     const char *argv[] = { "which", tool, nullptr };
