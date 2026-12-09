@@ -277,6 +277,9 @@ static const TrapCase TRAP_CASES[] = {
     { "u32 *= value wraps",   9,    9,    nullptr, HDR ARGS "uint32_t u = 4294967295u; int64_t s = (u *= (uint32_t)(argc + 1)); return s == 4294967294LL ? 9 : 3; }\n" },
     { "ubi40 += wraps",       9,    9,    nullptr, HDR ARGS "unsigned _BitInt(40) v = 4161535; int32_t m = -argc; v += m; return v == 4161534 ? 9 : 3; }\n" },
     { "ubi40 *= wraps",       9,    9,    nullptr, HDR ARGS "unsigned _BitInt(40) v = 4161535; v *= (unsigned _BitInt(40))(299999 + argc); return v == 148948872224 ? 9 : 3; }\n" },
+    /* Plain mode wraps, so a wrapping constant expression is valid; Clang's
+     * -Winteger-overflow and GCC's -Woverflow failed strict Backend A builds. */
+    { "i32 constant wraps",   9,    TRAP, nullptr, HDR ARGS "int32_t r = ((int32_t)2147483647) + ((int32_t)argc - (int32_t)argc + (int32_t)1); int32_t k = ((int32_t)2147483647) + ((int32_t)1); return (r == -2147483648 && k == r) ? 9 : 3; }\n" },
     { "u64 (ull) is unsigned", 9,   9,    nullptr, HDR ARGS "unsigned long long a = 18446744073709551615ULL; unsigned long long b = (unsigned long long)(argc + 1); return (a / b == 9223372036854775807ULL && a > b) ? 9 : 3; }\n" },
     { "bitfield promotion",   0,    0,    "-1 -4 4294967295 -1 -1 4294967295 1 -5\n",
       HDR "struct S { uint32_t a : 5; int32_t b : 7; uint32_t c : 32; uint64_t d : 5; uint64_t e : 40; uint16_t f : 3; };\n"

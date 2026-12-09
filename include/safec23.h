@@ -380,6 +380,15 @@ static inline int64_t sc_abs_i64(int64_t x) {
  * explicitly so the guarantee does not depend on -ftrapv, which GCC skips for
  * some multiplications at -O2. Native Backend B applies the same rule.
  */
+/* Without --trap-overflow signed arithmetic wraps (Backend A passes -fwrapv),
+ * so a constant expression that wraps is defined. Clang (-Winteger-overflow)
+ * and GCC (-Woverflow, on by default) still warn about it, which fails
+ * --Werror and Fil-C builds of valid programs. */
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Winteger-overflow"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic ignored "-Woverflow"
+#endif
 #define SC_OVF_OP(ckd, op, a, b)                                                 \
     ({                                                                           \
         auto _sc_oa = +(a);                                                      \
