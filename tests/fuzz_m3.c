@@ -18,8 +18,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
-#include "backend/enc.h"
-#include "backend/lir.h"
+#include "backend/native.h"
 #include "check/check.h"
 #include "codegen/emit_c23.h"
 #include "common/arena.h"
@@ -217,53 +216,38 @@ typedef struct FuzzSupport {
     size_t source_len;
 } FuzzSupport;
 
-static bool fuzz_encode(const ScTargetInfo *target, ScInterner *intern,
-                        const ScLirProgram *lir, ScCodeObj *obj) {
-    return target->arch == SC_ARCH_AARCH64 ? sc_encode_aarch64(intern, target, lir, obj)
-                                          : sc_encode_x86_64(intern, target, lir, obj);
-}
-
 static FuzzStage run_native(ScArena *arena, ScInterner *intern, ScDiagEngine *diag,
                             const ScSemaContext *sema, const ScTranslationUnit *tu, bool trap_overflow,
                             const FuzzSupport *support, char *reason, size_t reason_size) {
-    const ScTargetInfo *target = sema->target;
-    ScLirProgram lir = { .trap_overflow = trap_overflow };
-    ScCodeObj obj = {};
-    sc_codeobj_init(&obj);
-    FuzzStage stage = FUZZ_LOWERING_FAILED;
-    if (sc_lir_lower(arena, intern, diag, target, sema, tu, &lir)) {
-        sc_lir_optimize(arena, &lir, target);
-        sc_lir_regalloc(arena, target, &lir);
-        if (!fuzz_encode(target, intern, &lir, &obj)) {
-            stage = FUZZ_ENCODING_FAILED;
-            snprintf(reason, reason_size, "%s", obj.bad_vreg ? "missing native operand" : "encoder failure");
-
-            /* Compare against the unoptimized path to distinguish failures
-             * introduced by the native optimization pipeline. */
-            ScLirProgram plain = { .trap_overflow = trap_overflow };
-            ScCodeObj check = {};
-            sc_codeobj_init(&check);
-            if (sc_lir_lower(arena, intern, diag, target, sema, tu, &plain)) {
-                sc_lir_regalloc(arena, target, &plain);
-                if (fuzz_encode(target, intern, &plain, &check)) {
-                    stage = FUZZ_OPTIMIZATION_FAILED;
-                    snprintf(reason, reason_size, "unoptimized encoding succeeded");
-                }
-            }
-            sc_codeobj_destroy(&check);
-            sc_lir_destroy(&plain);
-        } else if ((support != nullptr && support->object != nullptr &&
-                    !sc_link_foreign_object(&obj, intern, target, support->object, reason, reason_size)) ||
-                   !sc_codeobj_resolve_calls(&obj, intern, reason, reason_size)) {
-            stage = FUZZ_RESOLUTION_FAILED;
-        } else {
-            stage = FUZZ_ENCODED;
+    bool has_object = support != nullptr && support->object != nullptr;
+    const ScNativeOptions options = { .trap_overflow = trap_overflow,
+                                      .foreign_objects = has_object ? &support->object : nullptr,
+                                      .foreign_object_count = has_object ? 1 : 0 };
+    ScNativeImage image;
+    FuzzStage stage = FUZZ_ENCODED;
+    switch (sc_native_compile(arena, intern, diag, sema, tu, &options, &image, reason, reason_size)) {
+    case SC_NATIVE_OK: break;
+    case SC_NATIVE_LOWERING_FAILED: stage = FUZZ_LOWERING_FAILED; break;
+    case SC_NATIVE_FOREIGN_OBJECT_FAILED:
+    case SC_NATIVE_RESOLUTION_FAILED: stage = FUZZ_RESOLUTION_FAILED; break;
+    case SC_NATIVE_ENCODING_FAILED: {
+        stage = FUZZ_ENCODING_FAILED;
+        /* Compare against the unoptimized path to distinguish failures
+         * introduced by the native optimization pipeline. */
+        const ScNativeOptions plain = { .trap_overflow = trap_overflow, .skip_optimizer = true };
+        ScNativeImage check;
+        char ignored[256];
+        ScNativeStatus status = sc_native_compile(arena, intern, diag, sema, tu, &plain, &check,
+                                                  ignored, sizeof ignored);
+        if (status != SC_NATIVE_LOWERING_FAILED && status != SC_NATIVE_ENCODING_FAILED) {
+            stage = FUZZ_OPTIMIZATION_FAILED;
+            snprintf(reason, reason_size, "unoptimized encoding succeeded");
         }
-    } else {
-        snprintf(reason, reason_size, "native lowering failed");
+        sc_native_image_destroy(&check);
+        break;
     }
-    sc_codeobj_destroy(&obj);
-    sc_lir_destroy(&lir);
+    }
+    sc_native_image_destroy(&image);
     return stage;
 }
 

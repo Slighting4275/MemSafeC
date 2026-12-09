@@ -1,4 +1,4 @@
-#include "backend/enc.h"
+#include "backend/native.h"
 #include "check/check.h"
 #include "front/parse.h"
 #include "front/pp.h"
@@ -30,21 +30,17 @@ int main(int argc, char **argv) {
     sc_tokvec_init(&tokens);
     ScTranslationUnit tu = {};
     ScSemaContext sema = {};
-    ScLirProgram program = {};
-    ScCodeObj object = {};
-
     ScFileId file = sc_srcmgr_load_file(&sources, "tests/m11a/unwind.sc");
-    bool ok = file != SC_FILE_NONE &&
-              sc_preprocess_file(&arena, &sources, &intern, &diag, file, nullptr, &tokens) &&
-              sc_parse(&arena, &intern, &diag, &tokens, &tu) &&
-              sc_typecheck(&arena, &intern, &diag, &target, &tu, &sema) && sc_run_vrp(&sema, &tu) &&
-              sc_lir_lower(&arena, &intern, &diag, &target, &sema, &tu, &program);
-    if (ok) {
-        sc_lir_optimize(&arena, &program, &target);
-        sc_lir_regalloc(&arena, &target, &program);
-        ok = target.arch == SC_ARCH_AARCH64 ? sc_encode_aarch64(&intern, &target, &program, &object)
-                                           : sc_encode_x86_64(&intern, &target, &program, &object);
-    }
+    bool parsed = file != SC_FILE_NONE &&
+                  sc_preprocess_file(&arena, &sources, &intern, &diag, file, nullptr, &tokens) &&
+                  sc_parse(&arena, &intern, &diag, &tokens, &tu) &&
+                  sc_typecheck(&arena, &intern, &diag, &target, &tu, &sema) && sc_run_vrp(&sema, &tu);
+    char err[256];
+    const ScNativeOptions options = {};
+    ScNativeImage image = {};
+    bool ok = parsed &&
+              sc_native_compile(&arena, &intern, &diag, &sema, &tu, &options, &image, err, sizeof err) == SC_NATIVE_OK;
+    const ScCodeObj object = image.obj;
 
     if (ok) {
         for (size_t i = 0; i < object.func_count; ++i) {
@@ -65,8 +61,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    sc_codeobj_destroy(&object);
-    sc_lir_destroy(&program);
+    sc_native_image_destroy(&image);
     sc_tokvec_destroy(&tokens);
     free(sema.structs);
     free(sema.enums);

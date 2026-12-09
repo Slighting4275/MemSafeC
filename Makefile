@@ -69,6 +69,7 @@ BACKEND_SRCS := \
 	src/backend/inline.c \
 	src/backend/opt.c \
 	src/backend/regalloc.c \
+	src/backend/native.c \
 	src/backend/enc_x86_64.c \
 	src/backend/enc_aarch64.c \
 	src/backend/cfi.c \

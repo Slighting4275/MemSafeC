@@ -1,8 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include "backend/enc.h"
-#include "backend/dwarf.h"
-#include "backend/lir.h"
+#include "backend/native.h"
 #include "check/check.h"
 #include "codegen/emit_c23.h"
 #include "common/arena.h"
@@ -426,65 +424,27 @@ int main(int argc, char **argv) {
 
     if (cmd == SC_CMD_BUILD && strcmp(backend, "native") == 0) {
         const char *out_bin = output_path != nullptr ? output_path : "build/a.out";
-        ScLirProgram lir = { .trap_overflow = trap_overflow, .debug_info = debug_info,
-                             .fp_reassociate = fp_reassociate };
-        ScCodeObj obj = {};
-        sc_codeobj_init(&obj);
-
-        if (!sc_lir_lower(&arena, &intern, &diag, &target, &sema, &tu, &lir)) {
-            goto native_fail;
+        const ScNativeOptions native = { .trap_overflow = trap_overflow, .debug_info = debug_info,
+                                         .fp_reassociate = fp_reassociate, .foreign_objects = link_objs,
+                                         .foreign_object_count = link_obj_count };
+        ScNativeImage image;
+        char lerr[512] = {};
+        const ScSpan nowhere = sc_span_make(SC_FILE_NONE, 0, 0);
+        switch (sc_native_compile(&arena, &intern, &diag, &sema, &tu, &native, &image, lerr, sizeof lerr)) {
+        case SC_NATIVE_OK:
+            if (sc_native_write_executable(&image, &target, &intern, &srcmgr, debug_info, out_bin))
+                rc = 0;
+            else
+                sc_diag_error(&diag, "SC0803", nowhere, "native cross-linker failed to write executable");
+            break;
+        case SC_NATIVE_LOWERING_FAILED: break;
+        case SC_NATIVE_ENCODING_FAILED:
+            sc_diag_error(&diag, "SC0802", nowhere, "native machine-code encoder failed");
+            break;
+        case SC_NATIVE_FOREIGN_OBJECT_FAILED: sc_diag_error(&diag, "SC0804", nowhere, lerr); break;
+        case SC_NATIVE_RESOLUTION_FAILED: sc_diag_error(&diag, "SC0805", nowhere, lerr); break;
         }
-        sc_lir_optimize(&arena, &lir, &target);
-        sc_lir_regalloc(&arena, &target, &lir);
-
-        bool enc_ok = (target.arch == SC_ARCH_AARCH64)
-                          ? sc_encode_aarch64(&intern, &target, &lir, &obj)
-                          : sc_encode_x86_64(&intern, &target, &lir, &obj);
-        if (!enc_ok) {
-            sc_diag_error(&diag, "SC0802", sc_span_make(SC_FILE_NONE, 0, 0),
-                          "native machine-code encoder failed");
-            goto native_fail;
-        }
-
-        {
-            char lerr[512] = {};
-            for (size_t li = 0; li < link_obj_count; ++li) {
-                if (!sc_link_foreign_object(&obj, &intern, &target, link_objs[li], lerr, sizeof lerr)) {
-                    sc_diag_error(&diag, "SC0804", sc_span_make(SC_FILE_NONE, 0, 0), lerr);
-                    goto native_fail;
-                }
-            }
-            if (!sc_codeobj_resolve_calls(&obj, &intern, lerr, sizeof lerr)) {
-                sc_diag_error(&diag, "SC0805", sc_span_make(SC_FILE_NONE, 0, 0), lerr);
-                goto native_fail;
-            }
-        }
-
-        bool link_ok = false;
-        char source_root[4096];
-        const char *debug_root = nullptr;
-        if (debug_info && target.obj_fmt == SC_OBJ_MACHO64 && getcwd(source_root, sizeof source_root) != nullptr)
-            debug_root = source_root;
-        const ScDwarfInput dwarf = { .program = &lir, .intern = &intern, .sources = &srcmgr,
-                                     .source_root = debug_root };
-        const ScDwarfInput *debug = debug_info ? &dwarf : nullptr;
-        if (target.obj_fmt == SC_OBJ_ELF64) {
-            link_ok = sc_link_elf64(&target, &obj, debug, out_bin);
-        } else if (target.obj_fmt == SC_OBJ_PE32PLUS) {
-            link_ok = sc_link_pe32plus(&target, &obj, out_bin);
-        } else if (target.obj_fmt == SC_OBJ_MACHO64) {
-            link_ok = sc_link_macho64(&target, &obj, debug, out_bin);
-        }
-        if (!link_ok) {
-            sc_diag_error(&diag, "SC0803", sc_span_make(SC_FILE_NONE, 0, 0),
-                          "native cross-linker failed to write executable");
-            goto native_fail;
-        }
-        rc = 0;
-
-    native_fail:
-        sc_codeobj_destroy(&obj);
-        sc_lir_destroy(&lir);
+        sc_native_image_destroy(&image);
         goto cleanup;
     }
 
