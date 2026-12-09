@@ -92,8 +92,13 @@ make test     # Run the full compiler and cross-target verification suite
 make pre-tag  # About a minute: run the post-v18 regressions and coverage-limit check before tagging
 make bench    # Run Fil-C C23 performance benchmark vs plain C (-O3) and Fil-C
 make fuzz     # Run 2,000-iteration Fil-C mutation fuzzer over the full pipeline
+make codegen-identity   # Compare every test program's output with a saved baseline compiler, byte for byte
 SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer differential with another program set
 ```
+
+`tests/test_plan.c` lists every step of `make test`, `make pre-tag`, and `make fuzz`, and every `filcc_workflows` mode. `build/tests/filcc_workflows suite list test` prints a suite's steps, and `suite check` fails if a mode is in no suite and not marked as a manual benchmark.
+
+`make codegen-identity` compiles every `.sc` test program and multi-file tool with a baseline compiler and with `build/safec23` in 16 configurations: check, emit-C, x86-64 SSE2 and AVX2, trap-overflow, fp-reassociate, AArch64, Win64, and macOS, with and without `-g` where it applies. It compares status, stdout, stderr, and every output byte. The baseline is `build/arch/safec23-baseline`: copy `build/safec23` there from the commit to compare against, with that commit's `include/` and `stdlib/` beside it, or set `IDENTITY_BASELINE`. Use it to check that a refactor does not change generated code.
 
 `make bench-sc-wav`, `make bench-sc-img`, and `make bench-sc-pack` run each pair as three verified runs in rotating order: the reference, the Safe C23 build, and the reference again. The `median_control` column reports the reference against itself, measured under the same conditions as the paired ratio. Treat a ratio change within that band as measurement noise.
 

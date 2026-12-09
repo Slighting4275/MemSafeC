@@ -17,6 +17,19 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - `make dist` also writes the archive's `.sha256` file and a `safec23-<commit>.release` record with the commit, archive, byte count, and digest. `make release-facts` prints Markdown from the record for the release notes and wikis. `make verify-release` downloads both assets from each host, then checks the digest and compares both files byte-for-byte with the local originals. Both tools are written in Fil-C C23.
 - `make bench-sc-wav`, `bench-sc-img`, and `bench-sc-pack` interleave a same-binary reference control with every pair and report its median next to each ratio.
 
+### Internal structure
+
+These changes do not change generated code. `make codegen-identity` compiled every test program and multi-file tool in 16 target, mode, and debug configurations after each change, and the status, output, and every emitted byte matched the compiler built from commit 6c67ff9.
+
+- `make codegen-identity` is the refactor guard used for this work. A planted encoder change (`ud2` to `nop`) made it report 291 differences.
+- Each LIR op has one row in `src/backend/lir_op.c` that records its name, operand use, side effects, and SIMD shape. Lowering, the optimizer, the register allocator, and the loop passes read that table instead of keeping their own op lists. `lir_op_test` fails if an op has no row.
+- The x86-64 and AArch64 encoders each supply their register convention to the allocator, which no longer branches on the target.
+- Loop-pattern recognition moved from `lir.c` to `lir_loops.c` behind five calls, with the state it carries across statements in one struct.
+- `sc_native_compile` in `src/backend/native.c` runs lowering through call resolution, and `sc_native_write_executable` selects the linker. The driver, the fuzzer, and the M11a location runner share it.
+- `src/backend/enc_driver.c` walks functions, blocks, and source locations for both encoders. Each encoder supplies its prologue, instruction encoding, terminators, and branch patching. The code object moved to `src/backend/codeobj.c`.
+- `tests/test_plan.c` lists every `filcc_workflows` mode and every step of `make test`, `make pre-tag`, and `make fuzz`. A suite does not start if a mode is in no suite and is not a manual benchmark.
+- `run_m1`, `run_m4`, and `run_m5a` to `run_m5d` use the shared process runner in `tests/test_process.c`. Their pipe-based copies read all of stdout before stderr and could hang if a child filled the stderr pipe first.
+
 ## [18.0.0] - 2026-12-08 — M18 Irregular Integer Optimization
 
 - Add [`sc_pack`](tools/sc_pack/), a streaming Safe C23 LZ77-style compressor and decompressor with independent 16 KiB blocks, IEEE CRC32, deterministic CLI metrics, and a Plain C reference. Its six-backend matrix covers round trips, overlap distances, malformed streams, and bounds traps.
