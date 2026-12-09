@@ -62,6 +62,7 @@ BACKEND_SRCS := \
 	src/backend/abi.c \
 	src/backend/lir.c \
 	src/backend/lir_op.c \
+	src/backend/lir_loops.c \
 	src/backend/vector.c \
 	src/backend/cfg.c \
 	src/backend/loop.c \
