@@ -202,11 +202,12 @@ int main(int argc, char **argv) {
     } else if (strncmp(mode, "m12", 3) == 0) lifetime_tests(mode);
     else if (strncmp(mode, "m11", 3) == 0 || strncmp(mode, "m17", 3) == 0 || strcmp(mode, "wav-debug") == 0 ||
              strcmp(mode, "stereo-debug") == 0 || strcmp(mode, "img-debug") == 0 ||
-             strcmp(mode, "planar-debug") == 0 || strcmp(mode, "metrics-debug") == 0)
+             strcmp(mode, "planar-debug") == 0 || strcmp(mode, "metrics-debug") == 0 || strcmp(mode, "pack-debug") == 0)
         debug_workflow(mode, argc > 3 ? argv[3] : nullptr);
     else if (strcmp(mode, "img-audit") == 0) img_audit();
     else if (strcmp(mode, "img-metrics-audit") == 0) img_metrics_audit();
     else if (strncmp(mode, "img-", 4) == 0) img_workflow(mode, argc - 3, argv + 3);
+    else if (strncmp(mode, "pack-", 5) == 0) pack_workflow(mode);
     else if (strcmp(mode, "inspect") == 0 || strcmp(mode, "inspect-debug") == 0)
         inspector_workflow(strcmp(mode, "inspect-debug") == 0);
     else if (strcmp(mode, "wav-audit") == 0) wav_audit();

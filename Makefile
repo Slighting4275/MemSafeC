@@ -89,7 +89,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug install dist test bench bench-sc-wav bench-sc-img fuzz fuzz-replay clean
+.PHONY: all release debug install dist test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-replay clean
 
 all: release
 
@@ -193,10 +193,10 @@ $(TEST_DIR)/m14a_wave_fixtures: tests/m14a/fixtures.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
-WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_simd.c \
+WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_pack.c tests/filcc_simd.c \
                  tests/filcc_inspector.c tests/filcc_lifetime.c tests/filcc_debug.c tests/filcc_audit.c
 
-$(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc tools/sc_pack/format.h $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
@@ -315,6 +315,10 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 	./$(TEST_DIR)/filcc_workflows m17c-scope "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows m17c-simd-stack "./$(BIN_RELEASE)"
 
+	@echo "==> Running M18a sc_pack differential, bounds, and DWARF checks"
+	./$(TEST_DIR)/filcc_workflows pack-parity "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows pack-debug "./$(BIN_RELEASE)"
+
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
@@ -331,6 +335,9 @@ bench-sc-wav: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m14a_wave_f
 
 bench-sc-img: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows
 	taskset -c 1 ./$(TEST_DIR)/filcc_workflows img-bench "./$(BIN_RELEASE)"
+
+bench-sc-pack: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows
+	taskset -c 1 ./$(TEST_DIR)/filcc_workflows pack-bench "./$(BIN_RELEASE)"
 
 $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)

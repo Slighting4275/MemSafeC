@@ -17,6 +17,7 @@ typedef enum TestBackend {
 } TestBackend;
 
 extern const char *const backend_names[BACKEND_COUNT];
+extern const char *const pack_sources[];
 void append_args(Args *args, const char *const items[]);
 void add_arg(Args *args, const char *item);
 void path_format(Path out, const char *format, ...) __attribute__((format(printf, 2, 3)));
@@ -37,6 +38,7 @@ const char *trap_message(TestBackend backend);
 void lifetime_tests(const char *mode);
 void io_workflow(const char *mode, int argc, char **argv);
 void img_workflow(const char *mode, int argc, char **argv);
+void pack_workflow(const char *mode);
 void simd_workflow(const char *mode);
 void debug_workflow(const char *mode, const char *location_probe);
 void inspector_workflow(bool debug);

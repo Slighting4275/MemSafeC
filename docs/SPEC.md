@@ -749,6 +749,14 @@ The debugger workflow builds the complete `sc_inspect`, `sc_wav` and `sc_img` CL
 
 The release gate checks DWARF and live values on Linux SSE2, AVX2 and AArch64, including split slices and caller frames. It checks Mach-O dSYM reproducibility and signatures on Linux, native code and unwind against v16.0.0, CPU-1 benchmarks, and independent `make dist` builds. [v17.0.0 release notes](RELEASE-v17.0.0.md)
 
+### 4.16 M18 — Irregular integer workloads
+
+The freeze on new `sc_*` built-ins and intrinsics continues through M18. The `v18.0.0` tag is reserved for M18d.
+
+#### M18a — `sc_pack` baseline
+
+The four-file streaming CLI uses independent 16 KiB blocks with a byte-oriented LZ77-style codec, stored fallback, and IEEE CRC32 for each block and the full stream. Hash-table match finding, literal and match tokens, overlapping forward copies, and variable-size slice checks use the existing Safe C23 compiler. An independent Plain C `-O3` implementation supplies an output and timing reference. The test matrix compares valid and malformed inputs across six backends. The benchmark verifies output bytes and stderr on every pair. [Tool and format specification](../tools/sc_pack/README.md)
+
 ---
 
 ## 5. Verified Host Environment Facts

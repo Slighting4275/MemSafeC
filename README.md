@@ -10,6 +10,8 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 
 **v17.0.0** adds typed parameters, locals, and Safe C23 slices to native DWARF 4. GDB can inspect values in registers, on the stack, and across caller frames. The built-in and intrinsic freeze continues through M17. [M17 specification](docs/SPEC.md#415-m17--native-debug-types-and-variable-locations) · [Release notes and benchmarks](docs/RELEASE-v17.0.0.md)
 
+M18a adds `sc_pack`, a bounded-memory streaming compressor and decompressor with IEEE CRC32 and a Plain C reference. Its irregular hash search, token bounds, and overlapping copies exercise the existing compiler. The freeze on new built-ins and intrinsics continues through M18. [CLI and frame format](tools/sc_pack/README.md)
+
 ---
 
 ## Core Safety Guarantees

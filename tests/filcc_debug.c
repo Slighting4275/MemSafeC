@@ -1663,6 +1663,34 @@ static void m17c(void) {
     printf("M17c GDB and readelf logs: %s\n", work);
 }
 
+static void pack_debug(void) {
+    Path work;
+    work_dir(work, "build/tests", "m18a-dwarf");
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug, path;
+        path_format(plain, "%s/%s", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        build_test(isas[i], plain, pack_sources, nullptr);
+        build_test(isas[i], debug, pack_sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        Blob elf = read_file(debug);
+        Blob dump = verify_dwarf(debug, elf);
+        REQUIRE(has(dump, "pack_find_matches") && has(dump, "pack_emit_tokens") &&
+                has(dump, "pack_crc_block") && has(dump, "pack_decode_tokens"));
+        path_format(path, "%s.readelf", debug);
+        put_blob(path, dump);
+        free(dump.data);
+        free(elf.data);
+        Blob verify = command_output((const char *const[]){ "llvm-dwarfdump", "--verify", debug, nullptr });
+        REQUIRE(has(verify, "No errors.") && !has(verify, "warning:"));
+        path_format(path, "%s.verify", debug);
+        put_blob(path, verify);
+        free(verify.data);
+        printf("PASS [M18a] %s sc_pack DWARF 4, clean verifier, and byte-identical .text/.eh_frame\n", isa_names[i]);
+    }
+    printf("M18a DWARF logs %s\n", work);
+}
+
 void debug_workflow(const char *mode, const char *extra) {
     make_dir("build/tests");
     if (strcmp(mode, "m11a") == 0 && extra != nullptr) m11a(extra);
@@ -1678,5 +1706,6 @@ void debug_workflow(const char *mode, const char *extra) {
     else if (strcmp(mode, "img-debug") == 0) img_debug();
     else if (strcmp(mode, "planar-debug") == 0) planar_debug(false);
     else if (strcmp(mode, "metrics-debug") == 0) planar_debug(true);
+    else if (strcmp(mode, "pack-debug") == 0) pack_debug();
     else REQUIRE(false);
 }

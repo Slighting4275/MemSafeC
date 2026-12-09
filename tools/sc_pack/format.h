@@ -1,0 +1,15 @@
+#ifndef SC_PACK_FORMAT_H
+#define SC_PACK_FORMAT_H
+
+#define PACK_BLOCK_SIZE 16384
+#define PACK_HASH_SIZE 4096
+#define PACK_MATCH_CAPACITY 4096
+#define PACK_MIN_MATCH 4
+#define PACK_MAX_MATCH 131
+#define PACK_MAX_LITERAL 128
+#define PACK_MAGIC_SIZE 8
+#define PACK_RECORD_SIZE 12
+#define PACK_MAGIC_BYTES 0x53, 0x43, 0x50, 0x4b, 1, 0, 0, 0
+#define PACK_CRC_MASK 0xffffffffU
+
+#endif
