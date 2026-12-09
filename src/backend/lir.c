@@ -1508,6 +1508,13 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 if (c_trap) {
                     lir_trap_ovf_narrow(lc, res, cbits);
                 }
+                /* The result wraps at the operation's width, as in the binary form.
+                 * lir_convert below skips same-type conversions, so without this an
+                 * int32 sum kept its carry in the expression's value, and a _BitInt
+                 * stored wider than its width (_BitInt(40) in 8 bytes) kept it in memory. */
+                if (ints && (aop == LIR_ADD || aop == LIR_SUB || aop == LIR_MUL || aop == LIR_SHL)) {
+                    res = lir_canon_bits(lc, res, cbits, is_u);
+                }
                 /* M5c: the stored value and the expression's value have the lhs type */
                 res = lir_convert(lc, res, cty, lc_t);
                 if (bf != nullptr) {

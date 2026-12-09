@@ -270,6 +270,13 @@ static const TrapCase TRAP_CASES[] = {
     { "__unsafe slice OOB",   TRAP, TRAP, nullptr, HDR ARGS "int r = 0; __unsafe { uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4]; size_t i = (size_t)argc + 10; r = s[i]; } return r; }\n" },
     { "__unsafe i32 / 0",     TRAP, TRAP, nullptr, HDR ARGS "int32_t r = 0; __unsafe { int32_t d = (int32_t)argc - 1; r = 100 / d; } return r; }\n" },
     { "__unsafe i32 << 40",   TRAP, TRAP, nullptr, HDR ARGS "int64_t r = 0; __unsafe { int32_t n = (int32_t)argc + 39; r = 1 << n; } return (int)(r & 1) + 5; }\n" },
+    /* A compound assignment's value wraps at its type, like the stored value.
+     * Native lowering left the 64-bit sum in the register: (x += 1) on INT32_MAX
+     * was 2147483648, and _BitInt(40), stored in 8 bytes, kept the carry. */
+    { "i32 += value wraps",   9,    TRAP, nullptr, HDR ARGS "int32_t x = 2147483647; int64_t r = (x += argc); return r == -2147483648LL ? 9 : 3; }\n" },
+    { "u32 *= value wraps",   9,    9,    nullptr, HDR ARGS "uint32_t u = 4294967295u; int64_t s = (u *= (uint32_t)(argc + 1)); return s == 4294967294LL ? 9 : 3; }\n" },
+    { "ubi40 += wraps",       9,    9,    nullptr, HDR ARGS "unsigned _BitInt(40) v = 4161535; int32_t m = -argc; v += m; return v == 4161534 ? 9 : 3; }\n" },
+    { "ubi40 *= wraps",       9,    9,    nullptr, HDR ARGS "unsigned _BitInt(40) v = 4161535; v *= (unsigned _BitInt(40))(299999 + argc); return v == 148948872224 ? 9 : 3; }\n" },
     { "u64 (ull) is unsigned", 9,   9,    nullptr, HDR ARGS "unsigned long long a = 18446744073709551615ULL; unsigned long long b = (unsigned long long)(argc + 1); return (a / b == 9223372036854775807ULL && a > b) ? 9 : 3; }\n" },
     { "bitfield promotion",   0,    0,    "-1 -4 4294967295 -1 -1 4294967295 1 -5\n",
       HDR "struct S { uint32_t a : 5; int32_t b : 7; uint32_t c : 32; uint64_t d : 5; uint64_t e : 40; uint16_t f : 3; };\n"
