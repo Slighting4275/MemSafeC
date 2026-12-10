@@ -20,3 +20,7 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 `SC0233` reports an incomplete record used as a by-value field. Define the record before embedding it, or use a pointer for a recursive data structure.
 
 `SC0234` reports excess elements in an initializer for a fixed-size array or scalar object.
+
+`SC0235` reports a `break`, `continue`, `goto` or `return` that would run drop glue for an owned variable while an inner variable of the same name is in scope at the jump. Rename the inner variable, or move the jump out of its scope.
+
+`SC0236` reports a `defer` or an owned variable placed directly in a `switch` case. Wrap the case body in a block so its cleanup has a scope to run at.

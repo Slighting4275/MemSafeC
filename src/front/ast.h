@@ -259,9 +259,52 @@ typedef enum ScStmtKind : uint8_t {
     SC_STMT_STATIC_ASSERT,
 } ScStmtKind;
 
+/* Cleanup on a scope exit (sema/exits.h builds it; MIR and both backends
+ * lower it). Actions run in order: innermost scope first, and within one
+ * scope its defers newest first, then its owned variables newest first, then
+ * the arena whose body that scope is. */
+typedef enum ScExitKind : uint8_t {
+    SC_EXIT_DEFER,  /* run `stmt`, a deferred body */
+    SC_EXIT_DROP,   /* drop the owned variable `name` */
+    SC_EXIT_ARENA,  /* leave arena `stmt`, freeing its memory */
+} ScExitKind;
+
+/* Whether a dropped variable still owns its value at an exit, as the move
+ * checker found it on every path there. */
+typedef enum ScExitOwns : uint8_t {
+    SC_OWNS_UNKNOWN, /* not analysed: drop as declared */
+    SC_OWNS_YES,
+    SC_OWNS_NO,      /* moved out, or never set */
+    SC_OWNS_MAYBE,   /* on some paths only: drop only with a runtime null check */
+} ScExitOwns;
+
+typedef struct ScExitAction {
+    ScExitKind kind;
+    /* DROP only: `returned` is the variable a `return` hands to the caller
+     * (never dropped); `owns` is set by the move checker (moveck.c). */
+    bool returned;
+    ScExitOwns owns;
+    bool shadowed;       /* DROP: an inner variable of the same name hides it at this exit */
+    ScSymId name;
+    const ScType *type;
+    const void *decl;    /* DROP: the variable's ScStmt, or its ScParam */
+    const ScStmt *stmt;  /* DEFER: the deferred body; ARENA: the arena statement */
+    const ScExpr *glue;  /* DROP: the user drop call native code makes, or nullptr */
+    uint32_t depth;      /* lexical scope depth the action belongs to */
+} ScExitAction;
+
+typedef struct ScExitPlan {
+    ScExitAction *actions;
+    uint32_t count;
+} ScExitPlan;
+
 struct ScStmt {
     ScStmtKind kind;
     ScSpan span;
+    /* Cleanup when control leaves this statement: a block's end (its own
+     * scope; a function body's also covers the parameters), and the scopes a
+     * break, continue, goto or return leaves. Set by the type checker. */
+    ScExitPlan exit;
 
     union {
         struct {

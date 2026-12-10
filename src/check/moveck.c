@@ -44,94 +44,144 @@ static void sc_check_local_readable(ScDiagEngine *diag, const ScMirFunc *fn,
     }
 }
 
-static void sc_transfer_block(const ScMirFunc *fn, const ScMirBlock *bb,
-                              ScMoveState *st, ScDiagEngine *diag) {
-    for (size_t i = 0; i < bb->stmt_count; ++i) {
-        const ScMirStmt *s = &bb->stmts[i];
-        switch (s->kind) {
-            case SC_MIR_INIT:
-                if (s->dst.local < fn->local_count) {
-                    st[s->dst.local] = SC_MV_INIT;
+static void sc_transfer_stmt(const ScMirFunc *fn, const ScMirStmt *s, ScMoveState *st, ScDiagEngine *diag) {
+    switch (s->kind) {
+        case SC_MIR_INIT:
+            if (s->dst.local < fn->local_count) {
+                st[s->dst.local] = SC_MV_INIT;
+            }
+            break;
+        case SC_MIR_WRITE_PLACE:
+            if (s->dst.local < fn->local_count && s->dst.field_depth == 0 && !s->dst.has_index) {
+                st[s->dst.local] = SC_MV_INIT;
+            }
+            break;
+        case SC_MIR_READ_PLACE:
+            if (diag != nullptr) {
+                sc_check_local_readable(diag, fn, st, s->src.local, s->span);
+            }
+            break;
+        case SC_MIR_MOVE:
+            if (diag != nullptr) {
+                sc_check_local_readable(diag, fn, st, s->src.local, s->span);
+            }
+            if (s->src.local < fn->local_count) {
+                st[s->src.local] = SC_MV_MOVED;
+            }
+            if (s->dst.local < fn->local_count) {
+                st[s->dst.local] = SC_MV_INIT;
+            }
+            break;
+        case SC_MIR_TAKE:
+            if (diag != nullptr) {
+                sc_check_local_readable(diag, fn, st, s->src.local, s->span);
+            }
+            if (s->dst.local < fn->local_count) {
+                st[s->dst.local] = SC_MV_INIT;
+            }
+            break;
+        case SC_MIR_BORROW:
+            if (diag != nullptr) {
+                sc_check_local_readable(diag, fn, st, s->src.local, s->span);
+            }
+            if (s->dst.local < fn->local_count) {
+                st[s->dst.local] = SC_MV_INIT;
+            }
+            break;
+        case SC_MIR_COPY_BORROW:
+            if (s->dst.local < fn->local_count) {
+                st[s->dst.local] = SC_MV_INIT;
+            }
+            break;
+        case SC_MIR_DEREF_READ:
+            if (diag != nullptr) {
+                sc_check_local_readable(diag, fn, st, s->src.local, s->span);
+            }
+            break;
+        case SC_MIR_DEREF_WRITE:
+            if (diag != nullptr) {
+                sc_check_local_readable(diag, fn, st, s->dst.local, s->span);
+            }
+            break;
+        case SC_MIR_CALL:
+            if (s->dst.local < fn->local_count) {
+                st[s->dst.local] = SC_MV_INIT;
+            }
+            break;
+        case SC_MIR_DROP:
+            if (s->dst.local < fn->local_count && st[s->dst.local] == SC_MV_INIT) {
+                st[s->dst.local] = SC_MV_DROPPED;
+            }
+            break;
+        case SC_MIR_NULL_CHECK:
+        case SC_MIR_ASSUME_NONNULL:
+        case SC_MIR_ASSUME_NULL:
+        case SC_MIR_TAG_CHECK:
+        case SC_MIR_ASSUME_TAG:
+        case SC_MIR_RESET_TAG:
+        case SC_MIR_ARENA_ENTER:
+        case SC_MIR_ARENA_EXIT:
+        case SC_MIR_ARENA_RESET:
+        case SC_MIR_ARENA_FREE:
+        case SC_MIR_BOUNDS_CHECK:
+        case SC_MIR_RETURN_VAL:
+        case SC_MIR_REF:
+            break;
+    }
+}
+
+
+static void sc_transfer_block(const ScMirFunc *fn, const ScMirBlock *bb, ScMoveState *st, ScDiagEngine *diag) {
+    for (size_t i = 0; i < bb->stmt_count; ++i) sc_transfer_stmt(fn, &bb->stmts[i], st, diag);
+}
+
+/* For the may-own pass: a value set on any path counts as set. */
+static ScMoveState sc_mv_join_may(ScMoveState a, ScMoveState b) {
+    if (a == SC_MV_INIT || b == SC_MV_INIT) return SC_MV_INIT;
+    return sc_mv_join(a, b);
+}
+
+/* Iterate the block states to a fixed point under `join`. */
+static void sc_moves_fixpoint(const ScMirFunc *fn, ScMoveState (*join)(ScMoveState, ScMoveState),
+                              ScMoveState *in_st, ScMoveState *out_st, ScMoveState *tmp) {
+    size_t n_blocks = fn->block_count;
+    size_t n_locals = fn->local_count;
+    /* Entry block starts with all locals UNINIT (params get SC_MIR_INIT at block 0) */
+    for (size_t l = 0; l < n_locals; ++l) in_st[l] = SC_MV_UNINIT;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (size_t b = 0; b < n_blocks; ++b) {
+            const ScMirBlock *bb = &fn->blocks[b];
+            if (b > 0) {
+                memset(tmp, SC_MV_UNREACHABLE, n_locals * sizeof(ScMoveState));
+                for (size_t p = 0; p < bb->pred_count; ++p) {
+                    uint32_t pid = bb->preds[p];
+                    for (size_t l = 0; l < n_locals; ++l) {
+                        tmp[l] = join(tmp[l], out_st[pid * n_locals + l]);
+                    }
                 }
-                break;
-            case SC_MIR_WRITE_PLACE:
-                if (s->dst.local < fn->local_count && s->dst.field_depth == 0 && !s->dst.has_index) {
-                    st[s->dst.local] = SC_MV_INIT;
-                }
-                break;
-            case SC_MIR_READ_PLACE:
-                if (diag != nullptr) {
-                    sc_check_local_readable(diag, fn, st, s->src.local, s->span);
-                }
-                break;
-            case SC_MIR_MOVE:
-                if (diag != nullptr) {
-                    sc_check_local_readable(diag, fn, st, s->src.local, s->span);
-                }
-                if (s->src.local < fn->local_count) {
-                    st[s->src.local] = SC_MV_MOVED;
-                }
-                if (s->dst.local < fn->local_count) {
-                    st[s->dst.local] = SC_MV_INIT;
-                }
-                break;
-            case SC_MIR_TAKE:
-                if (diag != nullptr) {
-                    sc_check_local_readable(diag, fn, st, s->src.local, s->span);
-                }
-                if (s->dst.local < fn->local_count) {
-                    st[s->dst.local] = SC_MV_INIT;
-                }
-                break;
-            case SC_MIR_BORROW:
-                if (diag != nullptr) {
-                    sc_check_local_readable(diag, fn, st, s->src.local, s->span);
-                }
-                if (s->dst.local < fn->local_count) {
-                    st[s->dst.local] = SC_MV_INIT;
-                }
-                break;
-            case SC_MIR_COPY_BORROW:
-                if (s->dst.local < fn->local_count) {
-                    st[s->dst.local] = SC_MV_INIT;
-                }
-                break;
-            case SC_MIR_DEREF_READ:
-                if (diag != nullptr) {
-                    sc_check_local_readable(diag, fn, st, s->src.local, s->span);
-                }
-                break;
-            case SC_MIR_DEREF_WRITE:
-                if (diag != nullptr) {
-                    sc_check_local_readable(diag, fn, st, s->dst.local, s->span);
-                }
-                break;
-            case SC_MIR_CALL:
-                if (s->dst.local < fn->local_count) {
-                    st[s->dst.local] = SC_MV_INIT;
-                }
-                break;
-            case SC_MIR_DROP:
-                if (s->dst.local < fn->local_count && st[s->dst.local] == SC_MV_INIT) {
-                    st[s->dst.local] = SC_MV_DROPPED;
-                }
-                break;
-            case SC_MIR_NULL_CHECK:
-            case SC_MIR_ASSUME_NONNULL:
-            case SC_MIR_ASSUME_NULL:
-            case SC_MIR_TAG_CHECK:
-            case SC_MIR_ASSUME_TAG:
-            case SC_MIR_RESET_TAG:
-            case SC_MIR_ARENA_ENTER:
-            case SC_MIR_ARENA_EXIT:
-            case SC_MIR_ARENA_RESET:
-            case SC_MIR_ARENA_FREE:
-            case SC_MIR_BOUNDS_CHECK:
-            case SC_MIR_RETURN_VAL:
-            case SC_MIR_REF:
-                break;
+                memcpy(&in_st[b * n_locals], tmp, n_locals * sizeof(ScMoveState));
+            } else {
+                memcpy(tmp, &in_st[0], n_locals * sizeof(ScMoveState));
+            }
+            sc_transfer_block(fn, bb, tmp, nullptr);
+            if (memcmp(&out_st[b * n_locals], tmp, n_locals * sizeof(ScMoveState)) != 0) {
+                memcpy(&out_st[b * n_locals], tmp, n_locals * sizeof(ScMoveState));
+                changed = true;
+            }
         }
     }
+}
+
+/* Record, for the exit plan, whether the dropped variable owns its value
+ * here; an action lowered on several paths (a defer body) keeps what holds
+ * on all of them. */
+static void sc_record_owns(ScExitAction *a, ScMoveState must, ScMoveState may) {
+    if (must == SC_MV_UNREACHABLE) return;
+    ScExitOwns now = must == SC_MV_INIT ? SC_OWNS_YES : (may == SC_MV_INIT ? SC_OWNS_MAYBE : SC_OWNS_NO);
+    if (a->owns == SC_OWNS_UNKNOWN) a->owns = now;
+    else if (a->owns != now) a->owns = SC_OWNS_MAYBE;
 }
 
 static void sc_check_moves_func(ScDiagEngine *diag, const ScMirFunc *fn) {
@@ -143,51 +193,38 @@ static void sc_check_moves_func(ScDiagEngine *diag, const ScMirFunc *fn) {
 
     ScMoveState *in_st = calloc(n_blocks * n_locals, sizeof(ScMoveState));
     ScMoveState *out_st = calloc(n_blocks * n_locals, sizeof(ScMoveState));
+    ScMoveState *may_in = calloc(n_blocks * n_locals, sizeof(ScMoveState));
     ScMoveState *tmp = calloc(n_locals, sizeof(ScMoveState));
-    if (in_st == nullptr || out_st == nullptr || tmp == nullptr) {
+    ScMoveState *may = calloc(n_locals, sizeof(ScMoveState));
+    if (in_st == nullptr || out_st == nullptr || may_in == nullptr || tmp == nullptr || may == nullptr) {
         abort();
     }
 
-    /* Entry block starts with all locals UNINIT (params get SC_MIR_INIT at block 0) */
-    for (size_t l = 0; l < n_locals; ++l) {
-        in_st[l] = SC_MV_UNINIT;
-    }
-
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (size_t b = 0; b < n_blocks; ++b) {
-            const ScMirBlock *bb = &fn->blocks[b];
-            if (b > 0) {
-                memset(tmp, SC_MV_UNREACHABLE, n_locals * sizeof(ScMoveState));
-                for (size_t p = 0; p < bb->pred_count; ++p) {
-                    uint32_t pid = bb->preds[p];
-                    for (size_t l = 0; l < n_locals; ++l) {
-                        tmp[l] = sc_mv_join(tmp[l], out_st[pid * n_locals + l]);
-                    }
-                }
-                memcpy(&in_st[b * n_locals], tmp, n_locals * sizeof(ScMoveState));
-            } else {
-                memcpy(tmp, &in_st[0], n_locals * sizeof(ScMoveState));
-            }
-
-            sc_transfer_block(fn, bb, tmp, nullptr);
-            if (memcmp(&out_st[b * n_locals], tmp, n_locals * sizeof(ScMoveState)) != 0) {
-                memcpy(&out_st[b * n_locals], tmp, n_locals * sizeof(ScMoveState));
-                changed = true;
-            }
-        }
-    }
+    /* "May own" only matters where a dropped variable's must-state is not INIT. */
+    sc_moves_fixpoint(fn, sc_mv_join_may, may_in, out_st, tmp);
+    memset(out_st, 0, n_blocks * n_locals * sizeof(ScMoveState));
+    sc_moves_fixpoint(fn, sc_mv_join, in_st, out_st, tmp);
 
     /* Final diagnostic pass using converged in_st */
     for (size_t b = 0; b < n_blocks; ++b) {
+        const ScMirBlock *bb = &fn->blocks[b];
         memcpy(tmp, &in_st[b * n_locals], n_locals * sizeof(ScMoveState));
-        sc_transfer_block(fn, &fn->blocks[b], tmp, diag);
+        memcpy(may, &may_in[b * n_locals], n_locals * sizeof(ScMoveState));
+        for (size_t i = 0; i < bb->stmt_count; ++i) {
+            const ScMirStmt *s = &bb->stmts[i];
+            if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->dst.local < n_locals) {
+                sc_record_owns(s->exit_action, tmp[s->dst.local], may[s->dst.local]);
+            }
+            sc_transfer_stmt(fn, s, tmp, diag);
+            sc_transfer_stmt(fn, s, may, nullptr);
+        }
     }
 
     free(in_st);
     free(out_st);
+    free(may_in);
     free(tmp);
+    free(may);
 }
 
 bool sc_check_moves(ScDiagEngine *diag, const ScMirProgram *prog) {

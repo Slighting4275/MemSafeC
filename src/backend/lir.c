@@ -2017,28 +2017,44 @@ static void lir_reset_arena(ScLirLower *lc, const ScLirArenaRegion *region) {
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = region->cap_slot, .b = zero, .size_bytes = 8 });
 }
 
-static void lir_lower_defer(ScLirLower *lc) {
-    const ScLirDefer *defer = lc->defers;
-    lc->defers = defer->prev;
-    lir_lower_stmt(lc, defer->body);
-}
-
-/* Emit cleanup on this edge without changing the lexical state used to
- * lower alternative paths. Run each arena's defers while it is still live. */
-static void lir_exit_arenas(ScLirLower *lc, const ScLirArenaRegion *keep, bool returning) {
+/* Lower an exit plan (sema/exits.h): the cleanup on this edge. Native code
+ * drops a variable only through its user drop function (`glue`), and only
+ * where it owns its value on every path: moves here do not null a pointer. */
+static void lir_lower_exit(ScLirLower *lc, const ScExitPlan *plan) {
     const ScLirArenaRegion *saved_region = lc->arena_region;
-    const ScLirDefer *saved_defers = lc->defers;
-    while (lc->arena_region != keep) {
-        const ScLirArenaRegion *region = lc->arena_region;
-        while (lc->defers != region->outer_defers) lir_lower_defer(lc);
-        lir_free_arena_chain(lc, region);
-        lc->arena_region = region->prev;
-    }
-    if (returning) {
-        while (lc->defers != nullptr) lir_lower_defer(lc);
+    for (uint32_t i = 0; i < plan->count; ++i) {
+        const ScExitAction *a = &plan->actions[i];
+        switch (a->kind) {
+            case SC_EXIT_DEFER:
+                lir_lower_stmt(lc, a->stmt);
+                break;
+            case SC_EXIT_DROP: {
+                bool owns = a->owns == SC_OWNS_YES || a->owns == SC_OWNS_UNKNOWN;
+                if (a->glue == nullptr || a->returned || !owns) break;
+                if (a->type->kind != SC_TY_PTR) {
+                    (void)lir_lower_expr(lc, a->glue);
+                    break;
+                }
+                uint32_t call_bb = lir_add_bb(lc->fn);
+                uint32_t join_bb = lir_add_bb(lc->fn);
+                lir_jnz(lc, lir_lower_expr(lc, a->glue->call.args[0]), call_bb, join_bb);
+                lc->cur_bb = call_bb;
+                (void)lir_lower_expr(lc, a->glue);
+                lir_jmp(lc, join_bb);
+                lc->cur_bb = join_bb;
+                break;
+            }
+            case SC_EXIT_ARENA: {
+                const ScLirArenaRegion *region = lc->arena_region;
+                while (region != nullptr && region->stmt != a->stmt) region = region->prev;
+                if (region == nullptr) break;
+                lir_free_arena_chain(lc, region);
+                lc->arena_region = region->prev; /* later cleanup runs outside it */
+                break;
+            }
+        }
     }
     lc->arena_region = saved_region;
-    lc->defers = saved_defers;
 }
 
 void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
@@ -2048,9 +2064,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lc->in_unsafe |= s->block.is_unsafe;
             lc->scope_depth++;
             lir_loop_lower_statements(lc, s);
-            while (lc->defers != nullptr && lc->defers->scope_depth == lc->scope_depth) {
-                lir_lower_defer(lc);
-            }
+            lir_lower_exit(lc, &s->exit);
             while (lc->var_count > 0 && lc->vars[lc->var_count - 1].scope_depth == lc->scope_depth) {
                 lc->var_count--;
             }
@@ -2058,12 +2072,8 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lc->in_unsafe = was_unsafe;
             break;
         }
-        case SC_STMT_DEFER: {
-            ScLirDefer *defer = sc_arena_alloc(lc->arena, ScLirDefer);
-            *defer = (ScLirDefer){ .body = s->defer_s.body, .scope_depth = lc->scope_depth, .prev = lc->defers };
-            lc->defers = defer;
-            break;
-        }
+        case SC_STMT_DEFER:
+            break; /* runs where an exit plan names it */
         case SC_STMT_ARENA: {
             uint32_t cap_v = lir_k(lc, LIR_ARENA_CHUNK);
             uint32_t base = lir_arena_map(lc, cap_v);
@@ -2081,7 +2091,6 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             ScLirArenaRegion region = {
                 .stmt = s,
                 .prev = lc->arena_region,
-                .outer_defers = lc->defers,
                 .base_slot = base_slot,
                 .off_slot = off_slot,
                 .cap_slot = cap_slot,
@@ -2185,8 +2194,8 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
 
             ScLirJumpTarget outer_break = lc->break_target;
             ScLirJumpTarget outer_continue = lc->continue_target;
-            lc->break_target = (ScLirJumpTarget){ .block = x_bb, .arena = lc->arena_region };
-            lc->continue_target = (ScLirJumpTarget){ .block = c_bb, .arena = lc->arena_region };
+            lc->break_target = (ScLirJumpTarget){ .block = x_bb };
+            lc->continue_target = (ScLirJumpTarget){ .block = c_bb };
             lc->cur_bb = b_bb;
             lir_lower_stmt(lc, s->while_s.body);
             lir_jmp(lc, c_bb);
@@ -2214,8 +2223,8 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
 
             ScLirJumpTarget outer_break = lc->break_target;
             ScLirJumpTarget outer_continue = lc->continue_target;
-            lc->break_target = (ScLirJumpTarget){ .block = x_bb, .arena = lc->arena_region };
-            lc->continue_target = (ScLirJumpTarget){ .block = c_bb, .arena = lc->arena_region };
+            lc->break_target = (ScLirJumpTarget){ .block = x_bb };
+            lc->continue_target = (ScLirJumpTarget){ .block = c_bb };
             lc->cur_bb = b_bb;
             lir_loop_lower_while_body(lc, s);
             lir_jmp(lc, c_bb);
@@ -2246,8 +2255,8 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
 
             ScLirJumpTarget outer_break = lc->break_target;
             ScLirJumpTarget outer_continue = lc->continue_target;
-            lc->break_target = (ScLirJumpTarget){ .block = x_bb, .arena = lc->arena_region };
-            lc->continue_target = (ScLirJumpTarget){ .block = s_bb, .arena = lc->arena_region };
+            lc->break_target = (ScLirJumpTarget){ .block = x_bb };
+            lc->continue_target = (ScLirJumpTarget){ .block = s_bb };
             lc->cur_bb = b_bb;
             lir_lower_stmt(lc, s->for_s.body);
             lir_jmp(lc, s_bb);
@@ -2258,6 +2267,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lc->break_target = outer_break;
             lc->continue_target = outer_continue;
             lc->cur_bb = x_bb;
+            lir_lower_exit(lc, &s->exit);
 
             while (lc->var_count > 0 && lc->vars[lc->var_count - 1].scope_depth == lc->scope_depth) {
                 lc->var_count--;
@@ -2270,7 +2280,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                 /* M5a: aggregate return (struct or slice) per the target C ABI. */
                 uint64_t rsz = sc_layout_of(lc->target, s->ret.expr->ty).size;
                 uint32_t tmp = lir_aggregate_temp(lc, s->ret.expr, s->ret.expr->ty);
-                lir_exit_arenas(lc, nullptr, true);
+                lir_lower_exit(lc, &s->exit);
                 if (lc->sig.has_sret && lc->sret_slot != SC_VREG_NONE) {
                     uint32_t dst = lir_new_vreg(lc->fn);
                     lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = dst, .a = lc->sret_slot, .size_bytes = 8,
@@ -2288,14 +2298,14 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                 if (lc->ret_ty != nullptr) rv = lir_coerce(lc, rv, s->ret.expr, lc->ret_ty);
                 if (lc->sig.ret.pass == SC_PASS_DIRECT && lc->sig.ret.is_f32) rv = lir_f64_to_f32(lc, rv);
             }
-            lir_exit_arenas(lc, nullptr, true);
+            lir_lower_exit(lc, &s->exit);
             lir_ret(lc, rv);
             break;
         }
         case SC_STMT_BREAK:
         case SC_STMT_CONTINUE: {
             ScLirJumpTarget target = s->kind == SC_STMT_BREAK ? lc->break_target : lc->continue_target;
-            lir_exit_arenas(lc, target.arena, false);
+            lir_lower_exit(lc, &s->exit);
             lir_jmp(lc, target.block);
             break;
         }
@@ -2308,9 +2318,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
         }
         case SC_STMT_GOTO: {
             uint32_t lbb = lir_get_label_bb(lc, s->goto_s.label);
-            const ScLirArenaRegion *keep = lc->arena_region;
-            while (keep != nullptr && keep->stmt != s->goto_s.target_arena) keep = keep->prev;
-            lir_exit_arenas(lc, keep, false);
+            lir_lower_exit(lc, &s->exit);
             lir_jmp(lc, lbb);
             lc->cur_bb = lir_add_bb(lc->fn);
             break;
@@ -2319,7 +2327,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             uint32_t cv = lir_lower_expr(lc, s->switch_s.cond);
             uint32_t join_bb = lir_add_bb(lc->fn);
             ScLirJumpTarget outer_break = lc->break_target;
-            lc->break_target = (ScLirJumpTarget){ .block = join_bb, .arena = lc->arena_region };
+            lc->break_target = (ScLirJumpTarget){ .block = join_bb };
             uint32_t disp_bb = lc->cur_bb;
             for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
                 const ScSwitchCase *c = &s->switch_s.cases[ci];

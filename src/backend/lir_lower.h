@@ -43,16 +43,9 @@ typedef struct ScLirGlobalVar {
 static constexpr int64_t LIR_ARENA_CHUNK = 65536;
 static constexpr int64_t LIR_ARENA_HDR = 16;
 
-typedef struct ScLirDefer {
-    const ScStmt *body;
-    uint32_t scope_depth;
-    const struct ScLirDefer *prev;
-} ScLirDefer;
-
 typedef struct ScLirArenaRegion {
     const ScStmt *stmt;
     const struct ScLirArenaRegion *prev;
-    const ScLirDefer *outer_defers;
     uint32_t base_slot; /* current (newest) chunk */
     uint32_t off_slot;  /* next free offset in it */
     uint32_t cap_slot;  /* its size */
@@ -60,7 +53,6 @@ typedef struct ScLirArenaRegion {
 
 typedef struct ScLirJumpTarget {
     uint32_t block;
-    const ScLirArenaRegion *arena;
 } ScLirJumpTarget;
 
 typedef struct ScLirLabel {
@@ -109,7 +101,6 @@ typedef struct ScLirLower {
     const ScLirGlobalVar *gvars;
     size_t gvar_count;
 
-    const ScLirDefer *defers;
     const ScLirArenaRegion *arena_region;
     ScLirLabel *labels;
 

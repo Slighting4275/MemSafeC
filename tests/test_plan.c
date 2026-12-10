@@ -138,6 +138,7 @@ static const PlanStep PLAN[] = {
     { T, "Checking the child-process runner with large output", { "@t/test_process_test" } },
     { T, "Checking driver option rules and the Backend A command", { "@t/driver_test" } },
     { T, "Checking the shared C integer conversion rules", { "@t/ctype_test" } },
+    { T, "Checking scope-exit cleanup plans", { "@t/exits_test" } },
     { T, "Checking the built-in table against the runtime header", { "@t/builtins_test", "include/safec23.h" } },
     { T, "Running CLI version & help checks", { "@bin", "--version" } },
     { T, nullptr, { "@bin", "--help", "@quiet" } },

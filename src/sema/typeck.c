@@ -2,6 +2,7 @@
 #include "sema/builtins.h"
 #include "sema/layout.h"
 #include "sema/ctype.h"
+#include "sema/exits.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,7 @@ typedef struct ScJumpSite {
     ScStmt *stmt;
     const ScStmt *arena;
     uint32_t scope_depth;
+    ScExitStack exits; /* goto: the cleanup stack at the jump */
     struct ScJumpSite *next;
 } ScJumpSite;
 
@@ -61,6 +63,13 @@ typedef struct ScTypeChecker {
     ScJumpSite *gotos;
     ScDecl *function;
     bool in_defer;
+
+    /* Cleanup actions of the scopes entered so far, and where a break and a
+     * continue would land (UINT32_MAX outside any loop or switch). */
+    ScExitStack exits;
+    uint32_t break_depth;
+    uint32_t continue_depth;
+    uint32_t param_depth;
 
     /* M5c: provenance of NUL-terminated string arguments to sc_* built-ins */
     uint32_t next_decl_id;
@@ -173,6 +182,7 @@ static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address
 }
 
 static void sc_pop_scope(ScTypeChecker *tc) {
+    sc_exits_pop(&tc->exits, tc->scope_depth);
     while (tc->sym_count > 0 && tc->syms[tc->sym_count - 1].scope_depth == tc->scope_depth) {
         tc->sym_count--;
     }
@@ -188,6 +198,81 @@ static const ScSymEntry *sc_lookup_sym(const ScTypeChecker *tc, ScSymId name) {
         }
     }
     return nullptr;
+}
+
+/* The user drop call native code makes for an owned variable: `fn(&v)` for a
+ * struct with [[sc::drop(fn)]], `fn(v)` for a pointer to one with
+ * [[sc::drop_ptr(fn)]]. Heap frees need libc, which native code links only on
+ * request, so other owned types get no native glue. */
+static const ScExpr *sc_exit_drop_glue(ScTypeChecker *tc, ScSymId name, ScType *ty, ScSpan span) {
+    ScArena *a = tc->ctx->arena;
+    ScSymId fn = SC_SYM_NONE;
+    bool by_address = false;
+    if (ty->kind == SC_TY_STRUCT && ty->record->drop_fn != SC_SYM_NONE) {
+        fn = ty->record->drop_fn;
+        by_address = true;
+    } else if (ty->kind == SC_TY_PTR && ty->ptr.is_owned && ty->ptr.inner->kind == SC_TY_STRUCT) {
+        fn = ty->ptr.inner->record->drop_ptr_fn;
+    }
+    const ScSymEntry *fn_sym = fn != SC_SYM_NONE ? sc_lookup_sym(tc, fn) : nullptr;
+    if (fn_sym == nullptr || fn_sym->type->kind != SC_TY_FUNC) return nullptr;
+    ScExpr *var = sc_arena_alloc(a, ScExpr);
+    *var = (ScExpr){ .kind = SC_EXPR_IDENT, .span = span, .ty = ty, .ident = name };
+    ScExpr *arg = var;
+    if (by_address) {
+        arg = sc_arena_alloc(a, ScExpr);
+        *arg = (ScExpr){ .kind = SC_EXPR_UNARY, .span = span, .ty = sc_make_ptr(a, ty, false, false),
+                         .unary = { .op = SC_TOK_AMP, .operand = var } };
+    }
+    ScExpr *callee = sc_arena_alloc(a, ScExpr);
+    *callee = (ScExpr){ .kind = SC_EXPR_IDENT, .span = span, .ty = fn_sym->type, .ident = fn };
+    ScExpr **args = sc_arena_alloc_array(a, ScExpr *, 1);
+    args[0] = arg;
+    ScExpr *call = sc_arena_alloc(a, ScExpr);
+    *call = (ScExpr){ .kind = SC_EXPR_CALL, .span = span, .ty = fn_sym->type->func.ret,
+                      .call = { .callee = callee, .args = args, .arg_count = 1 } };
+    return call;
+}
+
+/* Record that leaving the current scope drops `name` (a no-op for types
+ * without ownership). `decl` is its ScStmt or ScParam. */
+static void sc_exit_push_drop(ScTypeChecker *tc, ScSymId name, ScType *ty, const void *decl, ScSpan span) {
+    if (!sc_type_is_owned(ty)) return;
+    sc_exits_push(&tc->exits, (ScExitAction){
+        .kind = SC_EXIT_DROP, .name = name, .type = ty, .decl = decl, .depth = tc->scope_depth,
+        .glue = sc_exit_drop_glue(tc, name, ty, span),
+    });
+}
+
+/* Mark the drops of a plan whose variable another one hides at this point:
+ * no backend could name it there. */
+static void sc_exit_mark_shadowed(const ScTypeChecker *tc, ScExitAction *actions, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        if (actions[i].kind != SC_EXIT_DROP) continue;
+        const ScSymEntry *sym = sc_lookup_sym(tc, actions[i].name);
+        actions[i].shadowed = sym == nullptr || sym->scope_depth != actions[i].depth;
+    }
+}
+
+/* Reject a plan that would drop a hidden variable. */
+static void sc_exit_check_plan(ScTypeChecker *tc, ScExitPlan plan, ScSpan span) {
+    for (uint32_t i = 0; i < plan.count; ++i) {
+        if (plan.actions[i].kind != SC_EXIT_DROP || !plan.actions[i].shadowed) continue;
+        char msg[160];
+        snprintf(msg, sizeof msg,
+                 "leaving these scopes drops `%s`, which an inner variable of the same name hides here; rename one",
+                 sc_intern_str(tc->ctx->intern, plan.actions[i].name));
+        sc_diag_error(tc->ctx->diag, "SC0235", span, msg);
+        return;
+    }
+}
+
+/* The plan for an exit here that leaves every scope deeper than `target`. */
+static ScExitPlan sc_exit_plan_here(ScTypeChecker *tc, uint32_t target, bool jump, ScSpan span) {
+    ScExitPlan plan = sc_exits_plan(&tc->exits, tc->ctx->arena, target, jump);
+    sc_exit_mark_shadowed(tc, plan.actions, plan.count);
+    sc_exit_check_plan(tc, plan, span);
+    return plan;
 }
 
 static ScStructInfo *sc_lookup_struct(const ScSemaContext *ctx, ScSymId name) {
@@ -1535,6 +1620,9 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             for (size_t i = 0; i < s->block.count; ++i) {
                 sc_check_stmt(tc, s->block.stmts[i]);
             }
+            /* A function body's end also leaves the parameters' scope. */
+            bool body = tc->function != nullptr && s == tc->function->func.body;
+            s->exit = sc_exit_plan_here(tc, body ? tc->param_depth - 1 : tc->scope_depth - 1, false, s->span);
             sc_pop_scope(tc);
             tc->in_unsafe = prev_unsafe;
             break;
@@ -1601,6 +1689,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 s->var.resolved_type = ty;
             }
             sc_push_sym(tc, s->var.name, ty, s->var.is_const);
+            if (!s->var.is_static) sc_exit_push_drop(tc, s->var.name, ty, s, s->span);
             if (!s->var.is_static) s->var.vrp_binding = sc_record_vrp_binding(tc, ty);
             if (!s->var.is_static && sc_is_char_pointer(ty) && ty->ptr.inner->is_const && s->var.init != nullptr &&
                 (s->var.init->kind == SC_EXPR_STR || sc_crt_string(s->var.init) || cstr_source != nullptr)) {
@@ -1621,18 +1710,30 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             sc_check_stmt(tc, s->if_s.else_br);
             break;
         case SC_STMT_WHILE:
-        case SC_STMT_DO_WHILE:
+        case SC_STMT_DO_WHILE: {
             (void)sc_check_expr(tc, s->while_s.cond);
+            uint32_t outer_break = tc->break_depth, outer_continue = tc->continue_depth;
+            tc->break_depth = tc->continue_depth = tc->scope_depth;
             sc_check_stmt(tc, s->while_s.body);
+            tc->break_depth = outer_break;
+            tc->continue_depth = outer_continue;
             break;
-        case SC_STMT_FOR:
+        }
+        case SC_STMT_FOR: {
             tc->scope_depth++;
             sc_check_stmt(tc, s->for_s.init);
             (void)sc_check_expr(tc, s->for_s.cond);
             (void)sc_check_expr(tc, s->for_s.step);
+            /* break and continue stay in the scope of the for's own declaration */
+            uint32_t outer_break = tc->break_depth, outer_continue = tc->continue_depth;
+            tc->break_depth = tc->continue_depth = tc->scope_depth;
             sc_check_stmt(tc, s->for_s.body);
+            tc->break_depth = outer_break;
+            tc->continue_depth = outer_continue;
+            s->exit = sc_exit_plan_here(tc, tc->scope_depth - 1, false, s->span);
             sc_pop_scope(tc);
             break;
+        }
         case SC_STMT_RETURN: {
             /* M5d: C 6.8.6.4p1 and an assignable return value. Before v5.3.0
              * `return;` in an int function and `return pt;` (a struct) from
@@ -1670,6 +1771,17 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                     }
                 }
             }
+            s->exit = sc_exit_plan_here(tc, tc->param_depth - 1, true, s->span);
+            if (s->ret.expr != nullptr && s->ret.expr->kind == SC_EXPR_IDENT) {
+                /* The returned variable goes to the caller: the innermost one of that name. */
+                for (uint32_t i = 0; i < s->exit.count; ++i) {
+                    ScExitAction *a = &s->exit.actions[i];
+                    if (a->kind == SC_EXIT_DROP && a->name == s->ret.expr->ident) {
+                        a->returned = true;
+                        break;
+                    }
+                }
+            }
             break;
         }
         case SC_STMT_LABEL:
@@ -1685,6 +1797,11 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             ScJumpSite *site = sc_arena_alloc(tc->ctx->arena, ScJumpSite);
             *site = (ScJumpSite){ .stmt = s, .arena = tc->current_arena,
                                  .scope_depth = tc->scope_depth, .next = *sites };
+            if (s->kind == SC_STMT_GOTO) {
+                /* The label may come later: keep the cleanup stack for the plan. */
+                site->exits = sc_exits_snapshot(&tc->exits, tc->ctx->arena);
+                sc_exit_mark_shadowed(tc, site->exits.entries, site->exits.count);
+            }
             *sites = site;
             if (s->kind == SC_STMT_LABEL) sc_check_stmt(tc, s->label_s.stmt);
             break;
@@ -1695,12 +1812,18 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             tc->in_defer = true;
             sc_check_stmt(tc, s->defer_s.body);
             tc->in_defer = was_deferred;
+            sc_exits_push(&tc->exits, (ScExitAction){ .kind = SC_EXIT_DEFER, .stmt = s->defer_s.body,
+                                                      .depth = tc->scope_depth });
             break;
         }
         case SC_STMT_ARENA:
             s->arena_s.parent_arena = tc->current_arena;
             tc->current_arena = s;
+            /* A jump out of the arena's body frees it after that scope's cleanup. */
+            sc_exits_push(&tc->exits, (ScExitAction){ .kind = SC_EXIT_ARENA, .stmt = s,
+                                                      .depth = tc->scope_depth + 1 });
             sc_check_stmt(tc, s->arena_s.body);
+            sc_exits_pop(&tc->exits, tc->scope_depth + 1);
             tc->current_arena = s->arena_s.parent_arena;
             break;
         case SC_STMT_ARENA_RESET:
@@ -1711,9 +1834,11 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                               "arena operation requires a lexically enclosing arena");
             }
             break;
-        case SC_STMT_SWITCH:
+        case SC_STMT_SWITCH: {
             (void)sc_check_expr(tc, s->switch_s.cond);
             tc->scope_depth++;
+            uint32_t outer_break = tc->break_depth;
+            tc->break_depth = tc->scope_depth;
             for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
                 ScSwitchCase *c = &s->switch_s.cases[ci];
                 if (!c->is_default && c->has_sym) {
@@ -1726,11 +1851,23 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                     }
                 }
                 for (size_t si = 0; si < c->stmt_count; ++si) {
-                    sc_check_stmt(tc, c->stmts[si]);
+                    ScStmt *cs = c->stmts[si];
+                    sc_check_stmt(tc, cs);
+                    /* Control enters a case at any label, so cleanup registered
+                     * directly in one has no single point to run. */
+                    bool owned_var = cs->kind == SC_STMT_VAR && !cs->var.is_static &&
+                                     sc_type_is_owned(cs->var.resolved_type);
+                    if (owned_var || cs->kind == SC_STMT_DEFER) {
+                        sc_diag_error(tc->ctx->diag, "SC0236", cs->span,
+                                      "put a `defer` or an owned variable in a switch case inside a block");
+                    }
                 }
             }
+            tc->break_depth = outer_break;
+            s->exit = sc_exit_plan_here(tc, tc->scope_depth - 1, false, s->span);
             sc_pop_scope(tc);
             break;
+        }
         case SC_STMT_STATIC_ASSERT: {
             (void)sc_check_expr(tc, s->static_assert_s.cond);
             int64_t val = 0;
@@ -1743,8 +1880,11 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             break;
         }
         case SC_STMT_BREAK:
-        case SC_STMT_CONTINUE:
+        case SC_STMT_CONTINUE: {
+            uint32_t target = s->kind == SC_STMT_BREAK ? tc->break_depth : tc->continue_depth;
+            if (target != UINT32_MAX) s->exit = sc_exit_plan_here(tc, target, true, s->span);
             break;
+        }
     }
 }
 
@@ -2391,6 +2531,8 @@ bool sc_typecheck(ScArena *arena,
             tc.crt_argv_escape = nullptr;
             tc.crt_argv_checked = false;
             tc.scope_depth++;
+            tc.param_depth = tc.scope_depth;
+            tc.break_depth = tc.continue_depth = UINT32_MAX;
             size_t first_param = tc.sym_count;
             for (size_t p = 0; p < d->func.param_count; ++p) {
                 if (d->func.params[p].name != SC_SYM_NONE) {
@@ -2399,6 +2541,8 @@ bool sc_typecheck(ScArena *arena,
                                 d->func.params[p].resolved_type->is_const);
                     tc.syms[tc.sym_count - 1].is_array_param = d->func.params[p].resolved_type->kind == SC_TY_ARRAY;
                     (void)sc_record_vrp_binding(&tc, d->func.params[p].resolved_type);
+                    sc_exit_push_drop(&tc, d->func.params[p].name, d->func.params[p].resolved_type,
+                                      &d->func.params[p], d->func.params[p].span);
                 }
             }
             if (sc_is_crt_main(&tc, d) && tc.sym_count == first_param + 2) {
@@ -2443,6 +2587,8 @@ bool sc_typecheck(ScArena *arena,
                 }
                 jump->stmt->goto_s.target_arena = label->arena;
                 jump->stmt->goto_s.target_depth = label->scope_depth;
+                jump->stmt->exit = sc_exits_plan(&jump->exits, tc.ctx->arena, label->scope_depth, true);
+                sc_exit_check_plan(&tc, jump->stmt->exit, jump->stmt->span);
             }
             sc_pop_scope(&tc);
             tc.in_unsafe = false;
@@ -2453,6 +2599,7 @@ bool sc_typecheck(ScArena *arena,
     }
 
 cleanup:
+    sc_exits_free(&tc.exits);
     free(tc.syms);
     free(tc.typedefs);
     free(tc.decl_mutated);

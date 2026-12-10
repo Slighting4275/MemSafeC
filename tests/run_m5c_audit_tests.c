@@ -317,6 +317,30 @@ static const TrapCase TRAP_CASES[] = {
       "sc_print_i64((int64_t)(s.c - 1)); sc_print(\" \"); sc_print_i64((int64_t)(s.d - 1)); sc_print(\" \");\n"
       "sc_print_i64((int64_t)(s.e - 1)); sc_print(\" \"); sc_print_i64((int64_t)(s.a - (uint32_t)argc)); sc_print(\" \");\n"
       "sc_print_i64(s.a - 1 < 0 ? 1 : 0); sc_print(\" \"); s.f /= -1; sc_print_i64((int64_t)(s.f - 8)); sc_print(\"\\n\"); return 0; }\n" },
+    /* Leaving a scope by break, continue or goto runs its defers, innermost
+     * first: both backends skipped a plain block's defers on every jump. */
+    { "defer on break/continue/goto", 9, 9, nullptr, HDR ARGS "(void)argv; int32_t n = 0;\n"
+      "for (int32_t i = 0; i < 3; i++) { { defer { n += 10; } if (i == argc) break; } }\n"
+      "for (int32_t i = 0; i < 3; i++) { { defer { n += 100; } if (i == argc) continue; n += 1; } }\n"
+      "{ defer { n += 1000; } { defer { n += 5000; } goto out; } }\n"
+      "out: return n == 6322 ? 9 : 3; }\n" },
+    /* Backend A wrote a void return's cleanup unbraced, so `if (c) return;`
+     * returned unconditionally after the first cleanup statement. */
+    { "void return under if", 9, 9, nullptr,
+      HDR "static void g(int32_t *n, int32_t c) { defer { *n += 100; } if (c == 1) return; *n += 1000; }\n"
+      ARGS "(void)argv; int32_t n = 0; g(&n, argc + 1); g(&n, argc); return n == 1200 ? 9 : 3; }\n" },
+    { "defer order on break", 9, 9, nullptr, HDR ARGS "(void)argv; int32_t n = argc;\n"
+      "while (true) { defer { n = n * 10; } { defer { n = n + 2; } break; } }\n"
+      "return n == 30 ? 9 : 3; }\n" },
+    /* Drops follow the move checker: a break drops the live value, a moved-from
+     * value is not dropped again, and a by-value parameter is the callee's. */
+    { "drop on break, move, param", 0, 0, "drop 11\nmoved 8\neat\nparam 5\nend\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { if (t->v == 5) sc_print(\"param \"); else if (t->v == 8) sc_print(\"moved \"); else sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static void eat(struct Tok t) { sc_print(\"eat\\n\"); (void)t.v; }\n"
+      ARGS "(void)argv; for (int32_t i = 1; i < 3; i++) { struct Tok t = { .v = 10 + i }; if (i == argc) break; }\n"
+      "{ struct Tok p = { .v = 7 }; struct Tok q = p; q.v = 8; }\n"
+      "struct Tok e = { .v = 5 }; eat(e); sc_print(\"end\\n\"); return 0; }\n" },
 };
 
 static bool exit_matches(int got, int want) {

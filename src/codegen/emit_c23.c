@@ -6,17 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct ScDropEntry {
-    ScSymId name;
-    const ScType *type;
-    uint32_t scope_depth;
-} ScDropEntry;
-
-typedef struct ScDeferEntry {
-    const ScStmt *body;
-    uint32_t scope_depth;
-} ScDeferEntry;
-
 typedef struct ScSliceTypeReg {
     char name[128];
     const ScType *elem;
@@ -32,16 +21,6 @@ typedef struct ScEmitter {
     bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
     bool static_init;
     const ScType *return_type;
-
-    ScDropEntry *drops;
-    size_t drop_count;
-    size_t drop_cap;
-
-    ScDeferEntry *defers;
-    size_t defer_count;
-    size_t defer_cap;
-
-    uint32_t scope_depth;
 
     ScSliceTypeReg *slices;
     size_t slice_count;
@@ -292,26 +271,10 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
     }
 }
 
-static void sc_push_drop(ScEmitter *em, ScSymId name, const ScType *ty) {
-    if (!sc_type_is_owned(ty)) return;
-    if (em->drop_count >= em->drop_cap) {
-        size_t nc = em->drop_cap == 0 ? 16 : em->drop_cap * 2;
-        ScDropEntry *nd = realloc(em->drops, nc * sizeof(ScDropEntry));
-        if (nd == nullptr) abort();
-        em->drops = nd;
-        em->drop_cap = nc;
-    }
-    em->drops[em->drop_count++] = (ScDropEntry){
-        .name = name,
-        .type = ty,
-        .scope_depth = em->scope_depth,
-    };
-}
-
-static void sc_emit_single_drop(ScEmitter *em, const ScDropEntry *d) {
-    const char *nm = sc_intern_str(em->intern, d->name);
-    if (d->type->kind == SC_TY_PTR && d->type->ptr.is_owned) {
-        const ScType *inner = d->type->ptr.inner;
+static void sc_emit_single_drop(ScEmitter *em, ScSymId name, const ScType *type) {
+    const char *nm = sc_intern_str(em->intern, name);
+    if (type->kind == SC_TY_PTR && type->ptr.is_owned) {
+        const ScType *inner = type->ptr.inner;
         sc_indent(em);
         if (inner->kind == SC_TY_STRUCT && inner->record->drop_ptr_fn != SC_SYM_NONE) {
             fprintf(em->out, "if (%s != nullptr) { %s(%s); %s = nullptr; }\n",
@@ -325,42 +288,62 @@ static void sc_emit_single_drop(ScEmitter *em, const ScDropEntry *d) {
             fprintf(em->out, "if (%s != nullptr) { SC_FREE_SIZED(%s, sizeof(*%s)); %s = nullptr; }\n",
                     nm, nm, nm, nm);
         }
-    } else if (d->type->kind == SC_TY_SLICE && d->type->slice.is_owned) {
+    } else if (type->kind == SC_TY_SLICE && type->slice.is_owned) {
         sc_indent(em);
         fprintf(em->out, "if (%s.ptr != nullptr) { free(%s.ptr); %s.ptr = nullptr; }\n", nm, nm, nm);
-    } else if (d->type->kind == SC_TY_STRUCT && d->type->record->drop_fn != SC_SYM_NONE) {
+    } else if (type->kind == SC_TY_STRUCT && type->record->drop_fn != SC_SYM_NONE) {
         sc_indent(em);
-        fprintf(em->out, "%s(&%s);\n", sc_intern_str(em->intern, d->type->record->drop_fn), nm);
+        fprintf(em->out, "%s(&%s);\n", sc_intern_str(em->intern, type->record->drop_fn), nm);
     }
 }
 
 static void sc_emit_stmt(ScEmitter *em, const ScStmt *s);
 
-static void sc_push_defer(ScEmitter *em, const ScStmt *body) {
-    if (em->defer_count >= em->defer_cap) {
-        size_t nc = em->defer_cap == 0 ? 8 : em->defer_cap * 2;
-        ScDeferEntry *nd = realloc(em->defers, nc * sizeof(ScDeferEntry));
-        if (nd == nullptr) abort();
-        em->defers = nd;
-        em->defer_cap = nc;
-    }
-    em->defers[em->defer_count++] = (ScDeferEntry){ .body = body, .scope_depth = em->scope_depth };
+/* Whether Backend A drops this variable at the exit. Moves zero an owned
+ * pointer (_Take), so one that may still own its value is dropped behind the
+ * null check above; any other type only when it owns its value on every path. */
+static bool sc_exit_drops(const ScExitAction *a) {
+    if (a->returned || a->owns == SC_OWNS_NO) return false;
+    if (a->owns == SC_OWNS_MAYBE) return a->type->kind == SC_TY_PTR;
+    return true;
 }
 
-static void sc_emit_defers_from(ScEmitter *em, uint32_t min_depth) {
-    for (size_t i = em->defer_count; i > 0; --i) {
-        if (em->defers[i - 1].scope_depth < min_depth) break;
-        sc_emit_stmt(em, em->defers[i - 1].body);
+static void sc_emit_exit(ScEmitter *em, const ScExitPlan *plan);
+
+/* A jump statement: its cleanup, then `jump`, braced so it stays one
+ * statement under an unbraced `if`. */
+static void sc_emit_jump(ScEmitter *em, const ScStmt *s, const char *jump) {
+    sc_indent(em);
+    if (s->exit.count == 0) {
+        fputs(jump, em->out);
+        return;
     }
+    fputs("{\n", em->out);
+    em->indent++;
+    sc_emit_exit(em, &s->exit);
+    sc_indent(em);
+    fputs(jump, em->out);
+    em->indent--;
+    sc_indent(em);
+    fputs("}\n", em->out);
 }
 
-static void sc_emit_drops_from(ScEmitter *em, uint32_t min_depth, ScSymId skip_sym) {
-    sc_emit_defers_from(em, min_depth);
-    for (size_t i = em->drop_count; i > 0; --i) {
-        const ScDropEntry *d = &em->drops[i - 1];
-        if (d->scope_depth < min_depth) break;
-        if (d->name == skip_sym) continue;
-        sc_emit_single_drop(em, d);
+/* Lower an exit plan (sema/exits.h). */
+static void sc_emit_exit(ScEmitter *em, const ScExitPlan *plan) {
+    for (uint32_t i = 0; i < plan->count; ++i) {
+        const ScExitAction *a = &plan->actions[i];
+        switch (a->kind) {
+            case SC_EXIT_DEFER:
+                sc_emit_stmt(em, a->stmt);
+                break;
+            case SC_EXIT_DROP:
+                if (sc_exit_drops(a)) sc_emit_single_drop(em, a->name, a->type);
+                break;
+            case SC_EXIT_ARENA:
+                sc_indent(em);
+                fprintf(em->out, "sc_rt_arena_free(&_sc_arena_%s);\n", sc_intern_str(em->intern, a->stmt->arena_s.name));
+                break;
+        }
     }
 }
 
@@ -424,7 +407,6 @@ static bool sc_emit_is_int(const ScType *ty) {
     if (ty->kind != SC_TY_PRIM) return false;
     return ty->prim != SC_PRIM_F32 && ty->prim != SC_PRIM_F64 && ty->prim != SC_PRIM_VOID;
 }
-
 
 static bool sc_emit_is_assign_op(ScTokKind op) {
     switch (op) {
@@ -957,18 +939,10 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             sc_indent(em);
             fputs("{\n", em->out);
             em->indent++;
-            em->scope_depth++;
             for (size_t i = 0; i < s->block.count; ++i) {
                 sc_emit_stmt(em, s->block.stmts[i]);
             }
-            sc_emit_drops_from(em, em->scope_depth, SC_SYM_NONE);
-            while (em->defer_count > 0 && em->defers[em->defer_count - 1].scope_depth == em->scope_depth) {
-                em->defer_count--;
-            }
-            while (em->drop_count > 0 && em->drops[em->drop_count - 1].scope_depth == em->scope_depth) {
-                em->drop_count--;
-            }
-            em->scope_depth--;
+            sc_emit_exit(em, &s->exit);
             em->indent--;
             sc_indent(em);
             fputs("}\n", em->out);
@@ -987,7 +961,6 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 fputs(" = nullptr", em->out);
             }
             fputs(";\n", em->out);
-            sc_push_drop(em, s->var.name, s->var.resolved_type);
             break;
         }
         case SC_STMT_EXPR:
@@ -1024,10 +997,19 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             fputs(")\n", em->out);
             sc_emit_stmt(em, s->while_s.body);
             break;
-        case SC_STMT_FOR:
+        case SC_STMT_FOR: {
+            /* A declaration the for drops at its end must outlive the loop in
+             * C, so it moves into a block around it. */
+            bool hoist = s->exit.count > 0;
+            if (hoist) {
+                sc_indent(em);
+                fputs("{\n", em->out);
+                em->indent++;
+                sc_emit_stmt(em, s->for_s.init);
+            }
             sc_indent(em);
             fputs("for (", em->out);
-            if (s->for_s.init != nullptr) {
+            if (s->for_s.init != nullptr && !hoist) {
                 if (s->for_s.init->kind == SC_STMT_VAR) {
                     sc_emit_type(em, s->for_s.init->var.resolved_type,
                                  sc_intern_str(em->intern, s->for_s.init->var.name), false);
@@ -1051,17 +1033,23 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             }
             fputs(")\n", em->out);
             sc_emit_stmt(em, s->for_s.body);
+            if (hoist) {
+                sc_emit_exit(em, &s->exit);
+                em->indent--;
+                sc_indent(em);
+                fputs("}\n", em->out);
+            }
             break;
+        }
         case SC_STMT_RETURN: {
             if (s->ret.expr != nullptr) {
-                ScSymId skip = (s->ret.expr->kind == SC_EXPR_IDENT) ? s->ret.expr->ident : SC_SYM_NONE;
-                if (em->drop_count > 0 || em->defer_count > 0) {
+                if (s->exit.count > 0) {
                     sc_indent(em);
                     fputs("{ auto _sc_ret = ", em->out);
                     sc_emit_expr(em, s->ret.expr, true, em->return_type);
                     fputs(";\n", em->out);
                     em->indent++;
-                    sc_emit_drops_from(em, 1, skip);
+                    sc_emit_exit(em, &s->exit);
                     sc_indent(em);
                     fputs("return _sc_ret;\n", em->out);
                     em->indent--;
@@ -1073,25 +1061,23 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                     sc_emit_expr(em, s->ret.expr, true, em->return_type);
                     fputs(";\n", em->out);
                 }
-            } else {
-                sc_emit_drops_from(em, 1, SC_SYM_NONE);
-                sc_indent(em);
-                fputs("return;\n", em->out);
+                break;
             }
+            sc_emit_jump(em, s, "return;\n");
             break;
         }
         case SC_STMT_BREAK:
-            sc_indent(em);
-            fputs("break;\n", em->out);
+            sc_emit_jump(em, s, "break;\n");
             break;
         case SC_STMT_CONTINUE:
-            sc_indent(em);
-            fputs("continue;\n", em->out);
+            sc_emit_jump(em, s, "continue;\n");
             break;
-        case SC_STMT_GOTO:
-            sc_indent(em);
-            fprintf(em->out, "goto %s;\n", sc_intern_str(em->intern, s->goto_s.label));
+        case SC_STMT_GOTO: {
+            char jump[160];
+            snprintf(jump, sizeof jump, "goto %s;\n", sc_intern_str(em->intern, s->goto_s.label));
+            sc_emit_jump(em, s, jump);
             break;
+        }
         case SC_STMT_LABEL:
             fprintf(em->out, "%s:\n", sc_intern_str(em->intern, s->label_s.label));
             sc_emit_stmt(em, s->label_s.stmt);
@@ -1099,8 +1085,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
         case SC_STMT_STATIC_ASSERT:
             break;
         case SC_STMT_DEFER:
-            sc_push_defer(em, s->defer_s.body);
-            break;
+            break; /* emitted where an exit plan names it */
         case SC_STMT_ARENA: {
             const char *aname = sc_intern_str(em->intern, s->arena_s.name);
             sc_indent(em);
@@ -1290,22 +1275,12 @@ bool sc_emit_c23(const ScInterner *intern,
             } else {
                 fputc('\n', out);
                 em.return_type = d->func.resolved_ret_type;
-                em.drop_count = 0;
-                em.defer_count = 0;
-                em.scope_depth = 1;
-                for (size_t p = 0; p < d->func.param_count; ++p) {
-                    if (d->func.params[p].name != SC_SYM_NONE) {
-                        sc_push_drop(&em, d->func.params[p].name, d->func.params[p].resolved_type);
-                    }
-                }
                 sc_emit_stmt(&em, d->func.body);
                 fputc('\n', out);
             }
         }
     }
 
-    free(em.drops);
-    free(em.defers);
     free(em.slices);
     return true;
 }

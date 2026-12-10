@@ -1,0 +1,57 @@
+#include "sema/exits.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+void sc_exits_push(ScExitStack *st, ScExitAction action) {
+    if (st->count >= st->cap) {
+        size_t nc = st->cap == 0 ? 16 : st->cap * 2;
+        ScExitAction *ne = realloc(st->entries, nc * sizeof *ne);
+        if (ne == nullptr) abort();
+        st->entries = ne;
+        st->cap = nc;
+    }
+    st->entries[st->count++] = action;
+}
+
+void sc_exits_pop(ScExitStack *st, uint32_t depth) {
+    while (st->count > 0 && st->entries[st->count - 1].depth >= depth) st->count--;
+}
+
+ScExitStack sc_exits_snapshot(const ScExitStack *st, ScArena *arena) {
+    ScExitStack copy = { .count = st->count, .cap = st->count };
+    if (st->count > 0) {
+        copy.entries = sc_arena_alloc_array(arena, ScExitAction, st->count);
+        memcpy(copy.entries, st->entries, st->count * sizeof *copy.entries);
+    }
+    return copy;
+}
+
+ScExitPlan sc_exits_plan(const ScExitStack *st, ScArena *arena, uint32_t target_depth, bool with_arenas) {
+    size_t first = st->count;
+    while (first > 0 && st->entries[first - 1].depth > target_depth) first--;
+    ScExitPlan plan = {};
+    if (first == st->count) return plan;
+    plan.actions = sc_arena_alloc_array(arena, ScExitAction, st->count - first);
+    /* One scope at a time, innermost first. */
+    size_t end = st->count;
+    while (end > first) {
+        size_t begin = end;
+        uint32_t depth = st->entries[end - 1].depth;
+        while (begin > first && st->entries[begin - 1].depth == depth) begin--;
+        static constexpr ScExitKind order[3] = { SC_EXIT_DEFER, SC_EXIT_DROP, SC_EXIT_ARENA };
+        for (size_t k = 0; k < 3; ++k) {
+            if (order[k] == SC_EXIT_ARENA && !with_arenas) continue;
+            for (size_t i = end; i > begin; --i) {
+                if (st->entries[i - 1].kind == order[k]) plan.actions[plan.count++] = st->entries[i - 1];
+            }
+        }
+        end = begin;
+    }
+    return plan;
+}
+
+void sc_exits_free(ScExitStack *st) {
+    free(st->entries);
+    *st = (ScExitStack){};
+}

@@ -110,6 +110,7 @@ typedef struct ScMirStmt {
     uint32_t *ref_args;       /* Argument values at their evaluation points */
     size_t call_arg_count;
     ScMirRefKind ref_kind;
+    ScExitAction *exit_action; /* For DROP: the exit plan action it lowers */
 } ScMirStmt;
 
 typedef enum ScMirTermKind : uint8_t {
