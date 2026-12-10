@@ -42,6 +42,22 @@ bool file_exists(const char *path) {
     return stat(path, &st) == 0;
 }
 
+bool host_has_avx2(void) {
+    FILE *cpuinfo = fopen("/proc/cpuinfo", "r");
+    if (cpuinfo == nullptr) return false;
+    char *line = nullptr;
+    size_t capacity = 0;
+    bool seen = false, available = true;
+    while (getline(&line, &capacity, cpuinfo) >= 0) {
+        if (strncmp(line, "flags", 5) != 0) continue;
+        seen = true;
+        available &= strstr(line, " avx2 ") != nullptr;
+    }
+    free(line);
+    fclose(cpuinfo);
+    return seen && available;
+}
+
 void write_text_file(const char *path, const char *text) {
     FILE *fp = fopen(path, "wb");
     if (fp == nullptr) {

@@ -25,6 +25,8 @@ void sc_proc_free(ScProcResult *r);
 /* True if `which tool` succeeds. Cached per tool name. */
 bool has_tool(const char *tool);
 bool file_exists(const char *path);
+/* True if every CPU in /proc/cpuinfo lists the avx2 flag. */
+bool host_has_avx2(void);
 /* Writes text to path, or exits with a FAIL line. */
 void write_text_file(const char *path, const char *text);
 
