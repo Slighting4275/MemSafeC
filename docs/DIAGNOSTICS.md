@@ -24,3 +24,5 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 `SC0235` reports a `break`, `continue`, `goto` or `return` that would run drop glue for an owned variable while an inner variable of the same name is in scope at the jump. Rename the inner variable, or move the jump out of its scope.
 
 `SC0236` reports a `defer` or an owned variable placed directly in a `switch` case. Wrap the case body in a block so its cleanup has a scope to run at.
+
+`SC0237` reports `_Take` on a place whose type is not `_Nullable`, outside `__unsafe`. `_Take` leaves `nullptr` in the slot, which a non-nullable type promises never to hold. Declare the slot `_Nullable`, or move the whole value that contains it.

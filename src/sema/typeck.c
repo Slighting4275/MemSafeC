@@ -1188,6 +1188,12 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 e->ty = tc->ctx->ty_error;
                 return e->ty;
             }
+            /* The emptied slot holds nullptr afterwards, which only a
+             * _Nullable place may hold (ADR 0001, decision 3). */
+            if (!tc->in_unsafe && !pty->ptr.is_nullable) {
+                sc_diag_error(tc->ctx->diag, "SC0237", e->span,
+                              "_Take requires a _Nullable place: the slot is left holding nullptr");
+            }
             e->ty = pty;
             return e->ty;
         }

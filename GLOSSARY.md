@@ -1,0 +1,40 @@
+# Safe C23
+
+The vocabulary of Safe C23, a memory-safe dialect of C23, and of the safec23 compiler that checks and lowers it.
+
+## Ownership and cleanup
+
+**Owned value**:
+A value of an `_Owned` pointer or slice type, or of a struct that holds one or has a **custom destructor**. It has exactly one owner, and leaving the owner's scope **drops** it.
+_Avoid_: resource, managed value
+
+**Drop**:
+To release an **owned value** when its owner goes away: run its **custom destructor** or its **drop glue**, then free its memory if it lives on the heap.
+_Avoid_: destroy, finalize, dispose
+
+**Custom destructor**:
+The function a struct names with `[[sc::drop(fn)]]` (a **value destructor**) or `[[sc::drop_ptr(fn)]]` (a **handle destructor**). When a struct has one, it alone is responsible for releasing everything the struct owns.
+_Avoid_: finalizer, Drop impl
+
+**Value destructor**:
+A **custom destructor** that cleans up `*p`; when the value sits behind a `T *_Owned`, the compiler frees the pointer after the destructor returns.
+
+**Handle destructor**:
+A **custom destructor** that consumes the pointer itself, releasing the handle and its memory, so the compiler frees nothing afterwards.
+_Avoid_: closer
+
+**Drop glue**:
+The compiler-generated **drop** of a struct without a **custom destructor**: it drops each owned field, last declared first, following pointers and slices into what they own.
+_Avoid_: destructor, recursive drop
+
+**Exit plan**:
+The ordered list of `defer` blocks, **drops** and arena frees that run when control leaves one or more scopes, built once by the type checker for every block end and jump.
+_Avoid_: cleanup list, drop edges
+
+**Partial move**:
+Moving one field out of a struct while leaving the rest in place. Safe C23 forbids it for a struct that has **drop glue**; the field must be emptied with **`_Take`** instead.
+_Avoid_: field move
+
+**`_Take`**:
+Moving an owned pointer out of a `_Nullable` place and leaving `nullptr` behind, so whatever **drops** that place later finds nothing to release.
+_Avoid_: steal, swap-out
