@@ -337,11 +337,8 @@ typedef struct ScRematConstant {
  * tune for it:
  *   VECTORS          a SIMD loop: register allocation sizes SIMD values,
  *                    optimize pairs them, inlining and slot narrowing skip it.
- *   PLANAR_VECTORS   a planar SIMD transform: the x86-64 encoder keeps r8-r11
- *                    live across its address loads.
  *   BYTE_METRICS     a byte-metrics or truncation loop: weights its SIMD body
  *                    in allocation and changes x86-64 call setup.
- *   BYTE_WINDOWS     a byte-window loop: x86-64 min/max and traps keep r8-r11.
  *   VOLATILE_ACCESS  a volatile load or store: the function is never inlined.
  * These are facts about how a pattern was lowered, not instruction
  * properties: deriving them from the instructions marks different functions
@@ -349,15 +346,13 @@ typedef struct ScRematConstant {
  */
 enum ScLirContent : uint8_t {
     SC_LIR_VECTORS = 1u << 0,
-    SC_LIR_PLANAR_VECTORS = 1u << 1,
-    SC_LIR_BYTE_METRICS = 1u << 2,
-    SC_LIR_BYTE_WINDOWS = 1u << 3,
-    SC_LIR_VOLATILE_ACCESS = 1u << 4,
+    SC_LIR_BYTE_METRICS = 1u << 1,
+    SC_LIR_VOLATILE_ACCESS = 1u << 2,
 };
 
 /* The bits the SIMD loop patterns set; cleared together when the vector
  * pass drops a function's vector code. */
-static constexpr uint8_t SC_LIR_VECTOR_PATTERNS = SC_LIR_VECTORS | SC_LIR_PLANAR_VECTORS | SC_LIR_BYTE_METRICS;
+static constexpr uint8_t SC_LIR_VECTOR_PATTERNS = SC_LIR_VECTORS | SC_LIR_BYTE_METRICS;
 
 typedef struct ScLirFunc {
     ScSymId name;

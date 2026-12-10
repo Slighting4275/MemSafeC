@@ -2428,33 +2428,22 @@ bool sc_encode_x86_64(ScInterner *intern,
  * GPR bank: rbx r12-r15 callee-saved (0-4), then r8-r11 caller-saved (5-8).
  * ------------------------------------------------------------------------- */
 
-/* Ops this encoder expands with rax/rcx/rdx, r8-r11 or a call sequence. */
-static bool x64_uses_scratch_gprs(ScLirOp op) {
-    if (sc_lir_op_is(op, SC_OP_CALL) || sc_lir_op_is(op, SC_OP_SYSCALL)) return true;
-    switch (op) {
-        case LIR_FUNC_ADDR: case LIR_STR_ADDR: case LIR_DATA_ADDR:
-        case LIR_CKD_ADD: case LIR_CKD_SUB: case LIR_CKD_MUL:
-        case LIR_CLZ64: case LIR_CTZ64: case LIR_BSWAP64: case LIR_ROTL64: case LIR_ROTR64:
-        case LIR_MIN_I64: case LIR_MAX_I64: case LIR_ABS_I64:
-            return true;
-        default:
-            return false;
-    }
+/* Whether this encoder's sequence for op writes an allocatable caller-saved GPR
+ * (r8-r11). Only calls and syscalls do: the call sequence and Win64 API calls set
+ * up arguments in r8-r11, and the syscall instruction itself clobbers r11. Every
+ * other sequence works in rax, rcx and rdx, which are never allocated. */
+static bool x64_clobbers_caller_gprs(ScLirOp op) {
+    return sc_lir_op_is(op, SC_OP_CALL) || sc_lir_op_is(op, SC_OP_SYSCALL);
 }
 
-/* r8-r11 may hold values across an op only if its expansion leaves them intact.
- * The pattern functions use expansions that were audited to preserve them. */
+/* Caller-saved GPRs are allocatable when no instruction clobbers them. Byte-metric
+ * functions also accept calls: register allocation keeps a call's inputs out of
+ * caller-saved registers there (call_setup_clobbers_inputs). */
 static bool x64_leaf_safe(const ScLirFunc *fn, const ScLirInst *ins) {
-    bool address = sc_lir_has(fn, SC_LIR_PLANAR_VECTORS) &&
-        (ins->op == LIR_STR_ADDR || ins->op == LIR_DATA_ADDR || ins->op == LIR_FUNC_ADDR);
     bool planar_call = sc_lir_op_is(ins->op, SC_OP_CALL) && sc_lir_has(fn, SC_LIR_BYTE_METRICS);
-    bool select = (sc_lir_has(fn, SC_LIR_BYTE_METRICS) || sc_lir_has(fn, SC_LIR_BYTE_WINDOWS)) &&
-                  (ins->op == LIR_MIN_I64 || ins->op == LIR_MAX_I64);
-    bool trap = sc_lir_has(fn, SC_LIR_BYTE_WINDOWS) && ins->op == LIR_TRAP;
-    return address || planar_call || select || trap || !x64_uses_scratch_gprs(ins->op);
+    return planar_call || !x64_clobbers_caller_gprs(ins->op);
 }
 
-/* Call setup itself overwrites r8-r11 before all operands have been consumed. */
 static bool x64_call_setup_clobbers_inputs(const ScLirFunc *fn) {
     return sc_lir_has(fn, SC_LIR_BYTE_METRICS);
 }
