@@ -152,3 +152,46 @@ bool sc_lir_natural_loop(const ScLirCfg *cfg, uint32_t header, ScBitSet *members
     }
     return back_edge;
 }
+
+static void sc_lir_note_write(ScLirValue *values, uint32_t n, uint32_t v, uint32_t weight,
+                              uint32_t block, size_t index) {
+    if (v >= n) return;
+    values[v].defs += weight;
+    values[v].block = block;
+    values[v].index = (uint32_t)index;
+}
+
+static void sc_lir_note_read(ScLirValue *values, uint32_t n, uint32_t v) {
+    if (v < n) values[v].uses++;
+}
+
+void sc_lir_count_values(const ScLirFunc *fn, ScLirValue *values) {
+    uint32_t n = fn->vreg_count;
+    for (uint32_t v = 0; v < n; ++v) values[v] = (ScLirValue){};
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        const ScLirBlock *bb = &fn->blocks[b];
+        for (size_t i = 0; i < bb->inst_count; ++i) {
+            const ScLirInst *ins = &bb->insts[i];
+            if (ins->is_dead) continue;
+            sc_lir_note_write(values, n, ins->dst, ins->mutable_def ? 2u : 1u, b, i);
+            sc_lir_note_write(values, n, ins->dst2, 1, b, i);
+            for (size_t k = 0; k < sc_lir_use_count(ins); ++k) sc_lir_note_read(values, n, sc_lir_use(ins, k));
+        }
+        if (bb->term.kind == LIR_TERM_JNZ) sc_lir_note_read(values, n, bb->term.cond);
+        if (bb->term.kind == LIR_TERM_RET) {
+            sc_lir_note_read(values, n, bb->term.ret_val);
+            sc_lir_note_read(values, n, bb->term.ret_val2);
+        }
+    }
+}
+
+ScLirValue *sc_lir_values(ScArena *arena, const ScLirFunc *fn) {
+    ScLirValue *values = sc_arena_alloc_array(arena, ScLirValue, fn->vreg_count == 0 ? 1 : fn->vreg_count);
+    sc_lir_count_values(fn, values);
+    return values;
+}
+
+const ScLirInst *sc_lir_single_def(const ScLirFunc *fn, const ScLirValue *values, uint32_t v) {
+    if (v >= fn->vreg_count || values[v].defs != 1) return nullptr;
+    return &fn->blocks[values[v].block].insts[values[v].index];
+}

@@ -1,4 +1,5 @@
 #include "backend/cfi.h"
+#include "backend/cfg.h"
 #include "backend/enc_driver.h"
 #include "common/bitset.h"
 
@@ -547,45 +548,21 @@ static void x64_jump_fixup(ScCodeObj *o, X64JumpFixup **fixups, size_t *count,
     sc_codeobj_emit_u32(o, 0);
 }
 
-typedef struct X64Value {
-    const ScLirInst *definition;
-    uint32_t defs, uses;
-} X64Value;
+/* The selector's view of one function: its LIR and the shared def and use counts. */
+typedef struct X64Values {
+    const ScLirFunc *fn;
+    ScLirValue *facts;
+} X64Values;
 
-static void x64_note_use(X64Value *values, uint32_t vreg) {
-    if (vreg != SC_VREG_NONE) ++values[vreg].uses;
+static X64Values x64_select_values(const ScLirFunc *fn) {
+    ScLirValue *facts = calloc(fn->vreg_count == 0 ? 1 : fn->vreg_count, sizeof(*facts));
+    if (facts == nullptr) abort();
+    sc_lir_count_values(fn, facts);
+    return (X64Values){ .fn = fn, .facts = facts };
 }
 
-static X64Value *x64_select_values(const ScLirFunc *fn) {
-    X64Value *values = calloc(fn->vreg_count == 0 ? 1 : fn->vreg_count, sizeof(*values));
-    if (values == nullptr) abort();
-    for (uint32_t b = 0; b < fn->block_count; ++b) {
-        const ScLirBlock *bb = &fn->blocks[b];
-        for (size_t i = 0; i < bb->inst_count; ++i) {
-            const ScLirInst *ins = &bb->insts[i];
-            if (ins->is_dead) continue;
-            if (ins->dst != SC_VREG_NONE) {
-                X64Value *v = &values[ins->dst];
-                v->definition = ins;
-                ++v->defs;
-            }
-            if (ins->dst2 != SC_VREG_NONE) ++values[ins->dst2].defs;
-            x64_note_use(values, ins->a);
-            x64_note_use(values, ins->b);
-            for (size_t j = 0; j < ins->arg_count; ++j) x64_note_use(values, ins->args[j]);
-        }
-        if (bb->term.kind == LIR_TERM_JNZ) x64_note_use(values, bb->term.cond);
-        if (bb->term.kind == LIR_TERM_RET) {
-            x64_note_use(values, bb->term.ret_val);
-            x64_note_use(values, bb->term.ret_val2);
-        }
-    }
-    return values;
-}
-
-static bool x64_imm32(const X64Value *values, uint32_t vreg, int32_t *imm) {
-    if (vreg == SC_VREG_NONE || values[vreg].defs != 1) return false;
-    const ScLirInst *ins = values[vreg].definition;
+static bool x64_imm32(const X64Values *values, uint32_t vreg, int32_t *imm) {
+    const ScLirInst *ins = sc_lir_single_def(values->fn, values->facts, vreg);
     if (ins == nullptr || ins->op != LIR_CONST || ins->imm < INT32_MIN || ins->imm > INT32_MAX) return false;
     *imm = (int32_t)ins->imm;
     return true;
@@ -617,7 +594,7 @@ static void x64_alu_imm(ScCodeObj *o, uint8_t group, uint8_t dst, int32_t imm) {
     else sc_codeobj_emit_u32(o, (uint32_t)imm);
 }
 
-static void x64_compare(ScCodeObj *o, const ScLirFunc *fn, const X64Value *values, const ScLirInst *ins) {
+static void x64_compare(ScCodeObj *o, const ScLirFunc *fn, const X64Values *values, const ScLirInst *ins) {
     uint8_t a = x64_operand(o, fn, ins->a, X64_RAX);
     int32_t imm;
     if (x64_imm32(values, ins->b, &imm)) x64_alu_imm(o, 7, a, imm);
@@ -782,7 +759,7 @@ static void x64_avx2_load(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     }
 }
 
-static void x64_avx2_splat(ScCodeObj *o, const ScLirFunc *fn, const X64Value *values, const ScLirInst *ins) {
+static void x64_avx2_splat(ScCodeObj *o, const ScLirFunc *fn, const X64Values *values, const ScLirInst *ins) {
     uint8_t dst = x64_simd_reg(fn, ins->dst, 0);
     int32_t value;
     if (x64_imm32(values, ins->a, &value) && value == 0) {
@@ -1377,14 +1354,14 @@ static size_t x64_next_inst(const ScLirBlock *block, size_t i) {
     return i;
 }
 
-static bool x64_single_use(const X64Value *values, uint32_t v) {
-    return v != SC_VREG_NONE && values[v].uses == 1 && values[v].defs == 1;
+static bool x64_single_use(const X64Values *values, uint32_t v) {
+    return v < values->fn->vreg_count && values->facts[v].uses == 1 && values->facts[v].defs == 1;
 }
 
 /* Fold an adjacent scale, address and integer load or vector store. No memory operation is
  * moved and the index/base registers are both live at the original address. */
 static bool x64_fold_index_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
-                                   const X64Value *values, size_t *at, bool avx2) {
+                                   const X64Values *values, size_t *at, bool avx2) {
     const ScLirInst *shift = &block->insts[*at];
     int32_t scale;
     if (shift->trap_ovf || !x64_single_use(values, shift->dst) || !x64_imm32(values, shift->b, &scale) ||
@@ -1410,7 +1387,7 @@ static bool x64_fold_index_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLir
 }
 
 static bool x64_fold_multiply_add(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
-                                  const X64Value *values, size_t *at) {
+                                  const X64Values *values, size_t *at) {
     const ScLirInst *mul = &block->insts[*at];
     int32_t factor, displacement;
     uint32_t x = mul->a;
@@ -1434,7 +1411,7 @@ static bool x64_fold_multiply_add(ScCodeObj *o, const ScLirFunc *fn, const ScLir
     return true;
 }
 
-static void x64_integer_alu(ScCodeObj *o, const ScLirFunc *fn, const X64Value *values, const ScLirInst *ins) {
+static void x64_integer_alu(ScCodeObj *o, const ScLirFunc *fn, const X64Values *values, const ScLirInst *ins) {
     uint8_t dst = x64_phys(fn, ins->dst, X64_RAX);
     uint8_t a = x64_operand(o, fn, ins->a, X64_RAX);
     uint8_t group, opcode;
@@ -1491,7 +1468,7 @@ typedef struct X64Encoder {
     bool is_win;
     uint32_t win_fd_table; /* Win64 descriptor table, shared by every function */
     bool uses_ymm;         /* the function being encoded uses 256-bit registers */
-    X64Value *values;
+    X64Values values;
     X64JumpFixup *fixups;
     size_t fix_count, fix_cap;
     uint8_t branch_cc; /* condition a fused compare left for the block's branch */
@@ -1548,7 +1525,7 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
     const ScLirFunc *fn = f->fn;
     const ScTargetInfo *target = f->target;
     bool is_win = e->is_win, uses_ymm = e->uses_ymm;
-    X64Value *values = e->values;
+    const X64Values *values = &e->values;
     const ScLirInst *ins = &bb->insts[i];
     if (uses_ymm && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
         (is_win && ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
@@ -2312,7 +2289,7 @@ static void x64_end_body(const ScEncFunction *f, const uint32_t *bb_offs) {
         x64_patch_rel32(f->obj, e->fixups[k].disp_off, bb_offs[e->fixups[k].target_bb]);
     }
     free(e->fixups);
-    free(e->values);
+    free(e->values.facts);
 }
 
 static const ScEncAdapter X64_ADAPTER = {

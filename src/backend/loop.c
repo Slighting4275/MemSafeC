@@ -2,38 +2,18 @@
 
 #include <stdckdint.h>
 
-typedef struct ScLirDef {
-    uint32_t count, block;
-    size_t index;
-    bool unique_slice_word;
-} ScLirDef;
-
-static void sc_note_def(ScLirDef *defs, uint32_t vreg, uint32_t block, size_t index,
-                        bool mutable_def, bool slice_word) {
-    if (vreg == SC_VREG_NONE) return;
-    defs[vreg].unique_slice_word = defs[vreg].count == 0 && slice_word;
-    defs[vreg].count += mutable_def ? 2u : 1u;
-    defs[vreg].block = block;
-    defs[vreg].index = index;
-}
-
-static ScLirDef *sc_find_defs(ScArena *arena, const ScLirFunc *fn) {
-    ScLirDef *defs = sc_arena_alloc_array(arena, ScLirDef, fn->vreg_count);
-    for (uint32_t b = 0; b < fn->block_count; ++b) {
-        const ScLirBlock *bb = &fn->blocks[b];
-        for (size_t i = 0; i < bb->inst_count; ++i) {
-            const ScLirInst *ins = &bb->insts[i];
-            if (ins->is_dead) continue;
-            sc_note_def(defs, ins->dst, b, i, ins->mutable_def, ins->slice_descriptor && ins->op == LIR_COPY);
-            sc_note_def(defs, ins->dst2, b, i, false, false);
-        }
+/* Promoted slice words can be initialized again on an outer back edge, so a
+ * slice-descriptor copy that is a vreg's only write marks it even when that
+ * write is mutable. Read it before any instruction moves. */
+static ScBitSet sc_unique_slice_words(ScArena *arena, const ScLirFunc *fn, const ScLirValue *values) {
+    ScBitSet words = sc_bitset_new(arena, fn->vreg_count);
+    for (uint32_t v = 0; v < fn->vreg_count; ++v) {
+        if (values[v].defs == 0 || values[v].defs > 2) continue;
+        const ScLirInst *ins = &fn->blocks[values[v].block].insts[values[v].index];
+        if (ins->dst == v && ins->op == LIR_COPY && ins->slice_descriptor &&
+            values[v].defs == (ins->mutable_def ? 2u : 1u)) sc_bitset_set(&words, v);
     }
-    return defs;
-}
-
-static const ScLirInst *sc_single_def(const ScLirFunc *fn, const ScLirDef *defs, uint32_t v) {
-    if (v == SC_VREG_NONE || defs[v].count != 1) return nullptr;
-    return &fn->blocks[defs[v].block].insts[defs[v].index];
+    return words;
 }
 
 typedef struct ScStackAddr {
@@ -50,14 +30,14 @@ typedef struct ScStackSlot {
     uint32_t first_vreg;
 } ScStackSlot;
 
-static bool sc_address_step(const ScLirFunc *fn, const ScLirDef *defs, const ScStackAddr *addr,
+static bool sc_address_step(const ScLirFunc *fn, const ScLirValue *values, const ScStackAddr *addr,
                             const ScLirInst *ins, ScStackAddr *out) {
     if (ins->op != LIR_ADD || ins->trap_ovf || ins->dst == SC_VREG_NONE ||
-        defs[ins->dst].count != 1) return false;
+        values[ins->dst].defs != 1) return false;
     uint32_t base = ins->a, offset = ins->b;
     if (base == SC_VREG_NONE || offset == SC_VREG_NONE) return false;
     if (addr[base].root == 0) { base = ins->b; offset = ins->a; }
-    const ScLirInst *k = sc_single_def(fn, defs, offset);
+    const ScLirInst *k = sc_lir_single_def(fn, values, offset);
     if (addr[base].root == 0 || k == nullptr || k->op != LIR_CONST) return false;
     ScStackAddr result = addr[base];
     if (ckd_add(&result.offset, result.offset, k->imm)) return false;
@@ -83,7 +63,7 @@ static bool sc_local_word(const ScLirInst *ins, const ScStackAddr *addr, const S
     return true;
 }
 
-static void sc_find_slot_escapes(const ScLirFunc *fn, const ScLirCfg *cfg, const ScLirDef *defs,
+static void sc_find_slot_escapes(const ScLirFunc *fn, const ScLirCfg *cfg, const ScLirValue *values,
                                  const ScStackAddr *addr, ScStackSlot *slots) {
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         const ScLirBlock *block = &fn->blocks[b];
@@ -92,14 +72,14 @@ static void sc_find_slot_escapes(const ScLirFunc *fn, const ScLirCfg *cfg, const
             const ScLirInst *ins = &block->insts[i];
             if (ins->is_dead) continue;
             ScStackAddr derived;
-            bool local_derivation = sc_address_step(fn, defs, addr, ins, &derived);
+            bool local_derivation = sc_address_step(fn, values, addr, ins, &derived);
             uint32_t root, word;
             bool local_access = sc_local_word(ins, addr, slots, &root, &word);
             uint32_t inputs[] = { ins->a, ins->b };
             for (size_t j = 0; j < 2; ++j) {
                 uint32_t v = inputs[j];
                 if (v == SC_VREG_NONE || addr[v].root == 0) continue;
-                bool dominates = defs[v].block == b ? defs[v].index < i : sc_lir_dominates(cfg, defs[v].block, b);
+                bool dominates = values[v].block == b ? values[v].index < i : sc_lir_dominates(cfg, values[v].block, b);
                 if (!dominates || (!local_derivation && !(j == 0 && local_access))) {
                     sc_mark_escape(slots, addr, v);
                 }
@@ -175,11 +155,11 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
     sc_arena_init(&arena, 0);
     ScLirCfg cfg = sc_lir_build_cfg(&arena, fn);
     uint32_t n = fn->vreg_count;
-    ScLirDef *defs = sc_find_defs(&arena, fn);
+    ScLirValue *values = sc_lir_values(&arena, fn);
     ScStackAddr *addr = sc_arena_alloc_array(&arena, ScStackAddr, n);
     ScStackSlot *slots = sc_arena_alloc_array(&arena, ScStackSlot, n);
     for (uint32_t v = 0; v < n; ++v) {
-        const ScLirInst *ins = sc_single_def(fn, defs, v);
+        const ScLirInst *ins = sc_lir_single_def(fn, values, v);
         slots[v].first_vreg = SC_VREG_NONE;
         /* SPEC-LIMIT-M18B-SIMD-NARROW: the vector path and its scalar
          * continuation share one allocation. Leave their established
@@ -201,11 +181,11 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
         changed = false;
         for (uint32_t v = 0; v < n; ++v) {
             if (addr[v].root != 0) continue;
-            const ScLirInst *ins = sc_single_def(fn, defs, v);
-            if (ins != nullptr && sc_address_step(fn, defs, addr, ins, &addr[v])) changed = true;
+            const ScLirInst *ins = sc_lir_single_def(fn, values, v);
+            if (ins != nullptr && sc_address_step(fn, values, addr, ins, &addr[v])) changed = true;
         }
     } while (changed);
-    sc_find_slot_escapes(fn, &cfg, defs, addr, slots);
+    sc_find_slot_escapes(fn, &cfg, values, addr, slots);
 
     uint32_t bits = 0;
     for (uint32_t v = 0; v < n; ++v) {
@@ -265,14 +245,15 @@ static bool sc_can_speculate(const ScLirInst *i) {
     return sc_lir_op_is(i->op, SC_OP_SPECULATE);
 }
 
-static bool sc_loop_invariant(const ScLirCfg *cfg, const ScBitSet *loop, const ScLirDef *defs,
+static bool sc_loop_invariant(const ScLirCfg *cfg, const ScBitSet *loop, const ScLirValue *values,
+                              const ScBitSet *slice_words,
                               const ScBitSet *moved, uint32_t v, uint32_t header) {
     if (v == SC_VREG_NONE) return true;
     /* Promoted slice words can be initialized again on an outer back edge.
      * A single definition dominating this header is invariant in this loop. */
-    if (defs[v].count != 1 && !defs[v].unique_slice_word) return false;
+    if (values[v].defs != 1 && !sc_bitset_test(slice_words, v)) return false;
     if (sc_bitset_test(moved, v)) return true;
-    return !sc_bitset_test(loop, defs[v].block) && sc_lir_dominates(cfg, defs[v].block, header);
+    return !sc_bitset_test(loop, values[v].block) && sc_lir_dominates(cfg, values[v].block, header);
 }
 
 static uint32_t sc_loop_preheader(ScLirFunc *fn, const ScLirCfg *cfg, const ScBitSet *loop,
@@ -340,7 +321,8 @@ void sc_lir_hoist_loops(ScLirFunc *fn) {
                 }
             }
         }
-        ScLirDef *defs = sc_find_defs(&arena, fn);
+        ScLirValue *values = sc_lir_values(&arena, fn);
+        ScBitSet slice_words = sc_unique_slice_words(&arena, fn, values);
         ScBitSet moved = sc_bitset_new(&arena, fn->vreg_count);
         uint32_t pre = SC_VREG_NONE;
         bool changed;
@@ -352,10 +334,10 @@ void sc_lir_hoist_loops(ScLirFunc *fn) {
                 /* Preheader insertion can reallocate the block table. */
                 for (size_t j = 0; j < fn->blocks[b].inst_count; ++j) {
                     ScLirInst *ins = &fn->blocks[b].insts[j];
-                    if (ins->is_dead || ins->dst == SC_VREG_NONE || defs[ins->dst].count != 1 ||
+                    if (ins->is_dead || ins->dst == SC_VREG_NONE || values[ins->dst].defs != 1 ||
                         (has_call && sc_bitset_test(&hoisted, ins->dst)) ||
-                        !sc_can_speculate(ins) || !sc_loop_invariant(&cfg, &loop, defs, &moved, ins->a, h) ||
-                        !sc_loop_invariant(&cfg, &loop, defs, &moved, ins->b, h)) continue;
+                        !sc_can_speculate(ins) || !sc_loop_invariant(&cfg, &loop, values, &slice_words, &moved, ins->a, h) ||
+                        !sc_loop_invariant(&cfg, &loop, values, &slice_words, &moved, ins->b, h)) continue;
                     /* Keep inner-loop invariants out of the outer loop's call live range. */
                     if (pre == SC_VREG_NONE) pre = sc_loop_preheader(fn, &cfg, &loop, h);
                     sc_lir_append(&fn->blocks[pre], *ins);
@@ -375,31 +357,31 @@ static bool sc_rotation_test(const ScLirInst *ins) {
     return sc_lir_op_is(ins->op, SC_OP_INT_COMPARE);
 }
 
-static bool sc_test_value(const ScLirDef *defs, uint32_t h, uint32_t v) {
-    return v != SC_VREG_NONE && defs[v].count == 1 && defs[v].block == h;
+static bool sc_test_value(const ScLirValue *values, uint32_t h, uint32_t v) {
+    return v != SC_VREG_NONE && values[v].defs == 1 && values[v].block == h;
 }
 
-static bool sc_test_escapes(const ScLirFunc *fn, const ScLirDef *defs, uint32_t h) {
+static bool sc_test_escapes(const ScLirFunc *fn, const ScLirValue *values, uint32_t h) {
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         if (b == h) continue;
         const ScLirBlock *bb = &fn->blocks[b];
-        if (bb->term.kind == LIR_TERM_JNZ && sc_test_value(defs, h, bb->term.cond)) return true;
+        if (bb->term.kind == LIR_TERM_JNZ && sc_test_value(values, h, bb->term.cond)) return true;
         if (bb->term.kind == LIR_TERM_RET &&
-            (sc_test_value(defs, h, bb->term.ret_val) || sc_test_value(defs, h, bb->term.ret_val2))) return true;
+            (sc_test_value(values, h, bb->term.ret_val) || sc_test_value(values, h, bb->term.ret_val2))) return true;
         for (size_t i = 0; i < bb->inst_count; ++i) {
             const ScLirInst *ins = &bb->insts[i];
             if (ins->is_dead) continue;
-            if (sc_test_value(defs, h, ins->a) || sc_test_value(defs, h, ins->b)) return true;
+            if (sc_test_value(values, h, ins->a) || sc_test_value(values, h, ins->b)) return true;
             for (size_t j = 0; j < ins->arg_count; ++j) {
-                if (sc_test_value(defs, h, ins->args[j])) return true;
+                if (sc_test_value(values, h, ins->args[j])) return true;
             }
         }
     }
     return false;
 }
 
-static uint32_t sc_clone_operand(const ScLirDef *defs, uint32_t h, uint32_t v, const uint32_t *mapped) {
-    return sc_test_value(defs, h, v) ? mapped[v] : v;
+static uint32_t sc_clone_operand(const ScLirValue *values, uint32_t h, uint32_t v, const uint32_t *mapped) {
+    return sc_test_value(values, h, v) ? mapped[v] : v;
 }
 
 /* Retain the initial test, then repeat a small, pure test at the latch.
@@ -448,14 +430,14 @@ void sc_lir_rotate_loops(ScLirFunc *fn) {
         /* Re-evaluate def sites after any earlier (inner) rotation. */
         ScArena attempt;
         sc_arena_init(&attempt, 0);
-        ScLirDef *defs = sc_find_defs(&attempt, fn);
-        if (!sc_test_escapes(fn, defs, h)) {
+        ScLirValue *values = sc_lir_values(&attempt, fn);
+        if (!sc_test_escapes(fn, values, h)) {
             for (size_t i = 0; i < header->inst_count; ++i) {
                 const ScLirInst *ins = &header->insts[i];
                 if (ins->is_dead) continue;
-                if (!sc_test_value(defs, h, ins->dst) ||
-                    (sc_test_value(defs, h, ins->a) && defs[ins->a].index >= i) ||
-                    (sc_test_value(defs, h, ins->b) && defs[ins->b].index >= i)) {
+                if (!sc_test_value(values, h, ins->dst) ||
+                    (sc_test_value(values, h, ins->a) && values[ins->a].index >= i) ||
+                    (sc_test_value(values, h, ins->b) && values[ins->b].index >= i)) {
                     pure = false;
                     break;
                 }
@@ -465,8 +447,8 @@ void sc_lir_rotate_loops(ScLirFunc *fn) {
                 for (size_t i = 0; i < header->inst_count; ++i) {
                     ScLirInst ins = header->insts[i];
                     if (ins.is_dead) continue;
-                    ins.a = sc_clone_operand(defs, h, ins.a, mapped);
-                    ins.b = sc_clone_operand(defs, h, ins.b, mapped);
+                    ins.a = sc_clone_operand(values, h, ins.a, mapped);
+                    ins.b = sc_clone_operand(values, h, ins.b, mapped);
                     mapped[ins.dst] = fn->vreg_count;
                     ins.dst = fn->vreg_count++;
                     sc_lir_append(&fn->blocks[latch], ins);
