@@ -224,14 +224,16 @@ typedef struct ScLirInst {
     bool slice_descriptor; /* A local slice slot, or a promoted store to one of its words. */
     bool narrow_slot; /* Nonvolatile integer allocation with a 1-, 2-, or 4-byte value. */
     bool is_f32;        /* Widen a float LOAD to double or narrow a double for a float STORE. */
-    /* AArch64 operand forms. Only the AArch64 fusion pass in opt.c sets these;
-     * on other targets they stay zero. The operand iterator reports index as a
-     * use, so register allocation sees it on every target. */
+    /* Instruction selection's choice for this instruction (backend/select.h),
+     * zero until a target's pass runs. form is that target's own enum. A form
+     * that reads a third register sets reads_index; the operand iterator then
+     * reports index as a use, so register allocation sees it. */
     struct {
-        enum : uint8_t { SC_A64_DEFAULT, SC_A64_IMMEDIATE, SC_A64_LSL, SC_A64_INDEXED } form;
-        bool flags_only; /* A comparison used only by the immediately following branch. */
-        uint32_t index;  /* Only SC_A64_INDEXED. The scale is in imm. */
-    } a64;
+        uint8_t form;
+        bool flags_only;  /* A comparison only the block's branch reads, fused into it. */
+        bool reads_index;
+        uint32_t index;
+    } sel;
     ScSymId callee;
     uint32_t *args;
     size_t arg_count;

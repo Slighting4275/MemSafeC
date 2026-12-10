@@ -31,8 +31,8 @@ int main(void) {
     first[4] = inst(LIR_CONST, 0, none, none);
     first[4].is_dead = true;
     first[5] = inst(LIR_LOAD, 5, 2, none);
-    first[5].a64.form = SC_A64_INDEXED;
-    first[5].a64.index = 1;
+    first[5].sel.reads_index = true; /* as AArch64 selection marks an indexed load */
+    first[5].sel.index = 1;
     first[6] = inst(LIR_CALL, none, none, none);
     first[6].args = call_args;
     first[6].arg_count = 2;
@@ -55,7 +55,7 @@ int main(void) {
     expect(v[0].defs == 1 && v[0].uses == 3, "v0: a dead write is not counted; both ADD operands and a call argument are");
     expect(sc_lir_single_def(&fn, v, 0) == &first[0], "v0: its one definition is the live CONST");
     expect(v[1].defs == 3, "v1: a mutable write counts twice and a later copy once");
-    expect(v[1].uses == 2, "v1: the CKD operand and the AArch64 indexed operand are reads");
+    expect(v[1].uses == 2, "v1: the CKD operand and a selected index operand are reads");
     expect(v[1].block == 1 && v[1].index == 0, "v1: block and index place the last write");
     expect(sc_lir_single_def(&fn, v, 1) == nullptr, "v1: no single definition");
     expect(v[2].defs == 1 && v[2].uses == 2, "v2: read by CKD and LOAD");

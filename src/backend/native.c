@@ -1,6 +1,7 @@
 #include "backend/native.h"
 
 #include "backend/dwarf.h"
+#include "backend/select.h"
 
 #include <stdio.h>
 #include <unistd.h>
@@ -25,6 +26,7 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
         return SC_NATIVE_LOWERING_FAILED;
     }
     if (!options->skip_optimizer) sc_lir_optimize(arena, &image->lir, target);
+    sc_lir_select(target, &image->lir, !options->skip_optimizer);
     sc_lir_regalloc(arena, target, &image->lir);
     if (!native_encode(intern, target, &image->lir, &image->obj)) {
         snprintf(err, errlen, "%s", image->obj.bad_vreg ? "missing native operand" : "encoder failure");

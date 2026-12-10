@@ -1,6 +1,7 @@
 #include "backend/cfi.h"
 #include "backend/cfg.h"
 #include "backend/enc_driver.h"
+#include "backend/select.h"
 #include "common/bitset.h"
 
 #include <stdio.h>
@@ -1358,57 +1359,102 @@ static bool x64_single_use(const X64Values *values, uint32_t v) {
     return v < values->fn->vreg_count && values->facts[v].uses == 1 && values->facts[v].defs == 1;
 }
 
-/* Fold an adjacent scale, address and integer load or vector store. No memory operation is
- * moved and the index/base registers are both live at the original address. */
-static bool x64_fold_index_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
-                                   const X64Values *values, size_t *at, bool avx2) {
-    const ScLirInst *shift = &block->insts[*at];
+/* An adjacent scale, address and integer load or vector store, fused into one scaled
+ * access. No memory operation is moved and the index/base registers are both live at
+ * the original address. */
+typedef struct X64IndexMemory {
+    size_t mem_at;
+    uint32_t base, index;
     int32_t scale;
-    if (shift->trap_ovf || !x64_single_use(values, shift->dst) || !x64_imm32(values, shift->b, &scale) ||
-        scale < 0 || scale > 3) return false;
-    size_t add_at = x64_next_inst(block, *at);
+} X64IndexMemory;
+
+static bool x64_match_index_memory(const X64Values *values, const ScLirBlock *block, size_t at,
+                                   X64IndexMemory *m) {
+    const ScLirInst *shift = &block->insts[at];
+    if (shift->op != LIR_SHL || shift->trap_ovf || !x64_single_use(values, shift->dst) ||
+        !x64_imm32(values, shift->b, &m->scale) || m->scale < 0 || m->scale > 3) return false;
+    size_t add_at = x64_next_inst(block, at);
     if (add_at == block->inst_count) return false;
     const ScLirInst *add = &block->insts[add_at];
     if (add->op != LIR_ADD || add->trap_ovf || !x64_single_use(values, add->dst) ||
         (add->a != shift->dst && add->b != shift->dst)) return false;
-    size_t load_at = x64_next_inst(block, add_at);
-    if (load_at == block->inst_count) return false;
-    const ScLirInst *mem = &block->insts[load_at];
+    m->mem_at = x64_next_inst(block, add_at);
+    if (m->mem_at == block->inst_count) return false;
+    const ScLirInst *mem = &block->insts[m->mem_at];
     if ((mem->op != LIR_LOAD && mem->op != LIR_VLOAD && mem->op != LIR_VSTORE) ||
         mem->is_f32 || mem->a != add->dst) return false;
-    uint32_t base_v = add->a == shift->dst ? add->b : add->a;
-    uint8_t base = x64_operand(o, fn, base_v, X64_RCX);
-    uint8_t index = x64_operand(o, fn, shift->a, X64_RAX);
-    if (mem->op == LIR_VSTORE) x64_vector_store(o, fn, mem, base, index, (uint8_t)scale, avx2);
-    else if (mem->op == LIR_VLOAD) x64_vector_load(o, fn, mem, base, index, (uint8_t)scale, avx2);
-    else x64_load_integer(o, fn, mem, base, index, (uint8_t)scale);
-    *at = load_at;
+    m->base = add->a == shift->dst ? add->b : add->a;
+    m->index = shift->a;
     return true;
 }
 
-static bool x64_fold_multiply_add(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
-                                  const X64Values *values, size_t *at) {
-    const ScLirInst *mul = &block->insts[*at];
+static void x64_index_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
+                             const X64IndexMemory *m, bool avx2) {
+    const ScLirInst *mem = &block->insts[m->mem_at];
+    uint8_t base = x64_operand(o, fn, m->base, X64_RCX);
+    uint8_t index = x64_operand(o, fn, m->index, X64_RAX);
+    if (mem->op == LIR_VSTORE) x64_vector_store(o, fn, mem, base, index, (uint8_t)m->scale, avx2);
+    else if (mem->op == LIR_VLOAD) x64_vector_load(o, fn, mem, base, index, (uint8_t)m->scale, avx2);
+    else x64_load_integer(o, fn, mem, base, index, (uint8_t)m->scale);
+}
+
+/* A multiply by 3, 5 or 9 and the add of a constant that follows it, as one lea. */
+typedef struct X64MultiplyAdd {
+    size_t add_at;
+    uint32_t value;
     int32_t factor, displacement;
-    uint32_t x = mul->a;
-    if (mul->trap_ovf || !x64_single_use(values, mul->dst)) return false;
-    if (!x64_imm32(values, mul->b, &factor)) {
-        if (!x64_imm32(values, mul->a, &factor)) return false;
-        x = mul->b;
+} X64MultiplyAdd;
+
+static bool x64_match_multiply_add(const X64Values *values, const ScLirBlock *block, size_t at,
+                                   X64MultiplyAdd *m) {
+    const ScLirInst *mul = &block->insts[at];
+    m->value = mul->a;
+    if (mul->op != LIR_MUL || mul->trap_ovf || !x64_single_use(values, mul->dst)) return false;
+    if (!x64_imm32(values, mul->b, &m->factor)) {
+        if (!x64_imm32(values, mul->a, &m->factor)) return false;
+        m->value = mul->b;
     }
-    if (factor != 3 && factor != 5 && factor != 9) return false;
-    size_t next = x64_next_inst(block, *at);
-    if (next == block->inst_count) return false;
-    const ScLirInst *add = &block->insts[next];
-    if (add->op != LIR_ADD || add->trap_ovf || (add->a != mul->dst && add->b != mul->dst) ||
-        !x64_imm32(values, add->a == mul->dst ? add->b : add->a, &displacement)) return false;
-    uint8_t value = x64_operand(o, fn, x, X64_RCX);
+    if (m->factor != 3 && m->factor != 5 && m->factor != 9) return false;
+    m->add_at = x64_next_inst(block, at);
+    if (m->add_at == block->inst_count) return false;
+    const ScLirInst *add = &block->insts[m->add_at];
+    return add->op == LIR_ADD && !add->trap_ovf && (add->a == mul->dst || add->b == mul->dst) &&
+           x64_imm32(values, add->a == mul->dst ? add->b : add->a, &m->displacement);
+}
+
+static void x64_multiply_add(ScCodeObj *o, const ScLirFunc *fn, const ScLirBlock *block,
+                             const X64MultiplyAdd *m) {
+    const ScLirInst *add = &block->insts[m->add_at];
+    uint8_t value = x64_operand(o, fn, m->value, X64_RCX);
     uint8_t dst = x64_phys(fn, add->dst, X64_RAX);
-    uint8_t scale = factor == 3 ? 1 : (factor == 5 ? 2 : 3);
-    x64_mem(o, true, false, 0x8D, dst, value, value, scale, displacement);
+    uint8_t scale = m->factor == 3 ? 1 : (m->factor == 5 ? 2 : 3);
+    x64_mem(o, true, false, 0x8D, dst, value, value, scale, m->displacement);
     x64_store_vreg(o, fn, add->dst, dst);
-    *at = next;
-    return true;
+}
+
+/* A comparison whose result only the block's branch reads leaves it in the flags. */
+static bool x64_flags_only(const X64Values *values, const ScLirBlock *block, size_t at) {
+    const ScLirInst *ins = &block->insts[at];
+    return ins->op >= LIR_CMP_EQ && ins->op <= LIR_UCMP_GE && block->term.kind == LIR_TERM_JNZ &&
+           block->term.cond == ins->dst && x64_single_use(values, ins->dst) &&
+           x64_next_inst(block, at) == block->inst_count;
+}
+
+void sc_x64_select(ScLirFunc *fn) {
+    X64Values values = x64_select_values(fn);
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        ScLirBlock *block = &fn->blocks[b];
+        for (size_t i = 0; i < block->inst_count; ++i) {
+            ScLirInst *ins = &block->insts[i];
+            if (ins->is_dead) continue;
+            X64IndexMemory index_memory;
+            X64MultiplyAdd multiply_add;
+            if (x64_match_index_memory(&values, block, i, &index_memory)) ins->sel.form = SC_X64_INDEX_MEMORY;
+            else if (x64_match_multiply_add(&values, block, i, &multiply_add)) ins->sel.form = SC_X64_MULTIPLY_ADD;
+            ins->sel.flags_only = x64_flags_only(&values, block, i);
+        }
+    }
+    free(values.facts);
 }
 
 static void x64_integer_alu(ScCodeObj *o, const ScLirFunc *fn, const X64Values *values, const ScLirInst *ins) {
@@ -1677,7 +1723,14 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             x64_integer_alu(out_obj, fn, values, ins);
             break;
         case LIR_MUL:
-            if (!x64_fold_multiply_add(out_obj, fn, bb, values, &i)) x64_integer_mul(out_obj, fn, ins);
+            if (ins->sel.form == SC_X64_MULTIPLY_ADD) {
+                X64MultiplyAdd m;
+                if (!x64_match_multiply_add(values, bb, i, &m)) abort(); /* selection checked it */
+                x64_multiply_add(out_obj, fn, bb, &m);
+                i = m.add_at;
+            } else {
+                x64_integer_mul(out_obj, fn, ins);
+            }
             break;
         case LIR_SDIV:
         case LIR_SREM:
@@ -1698,7 +1751,13 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
         case LIR_SHL:
         case LIR_SAR:
         case LIR_SHR:
-            if (ins->op == LIR_SHL && x64_fold_index_memory(out_obj, fn, bb, values, &i, uses_ymm)) break;
+            if (ins->sel.form == SC_X64_INDEX_MEMORY) {
+                X64IndexMemory m;
+                if (!x64_match_index_memory(values, bb, i, &m)) abort(); /* selection checked it */
+                x64_index_memory(out_obj, fn, bb, &m, uses_ymm);
+                i = m.mem_at;
+                break;
+            }
             int32_t shift;
             if (fn->ra.narrow_integer && x64_imm32(values, ins->b, &shift) && shift >= 0 && shift < 64) {
                 uint8_t dst = x64_phys(fn, ins->dst, X64_RAX);
@@ -1734,8 +1793,7 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
         case LIR_UCMP_LT: case LIR_UCMP_LE: case LIR_UCMP_GT: case LIR_UCMP_GE: {
             x64_compare(out_obj, fn, values, ins);
             uint8_t cc = x64_compare_cc(ins->op);
-            if (bb->term.kind == LIR_TERM_JNZ && bb->term.cond == ins->dst &&
-                x64_single_use(values, ins->dst) && x64_next_inst(bb, i) == bb->inst_count) {
+            if (ins->sel.flags_only) {
                 e->branch_cc = cc;
                 if (out_obj->debug_unmaterialized != nullptr)
                     sc_bitset_set(out_obj->debug_unmaterialized, ins->dst);

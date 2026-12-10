@@ -1,4 +1,5 @@
 #include "backend/lir.h"
+#include "backend/select.h"
 #include "driver/frontend.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -99,6 +100,7 @@ static bool run_fixture(const ScTargetInfo *target, bool external, bool trap_ove
               verify_calls(&fe.intern, &program, cases, count, false, target);
     if (ok) {
         sc_lir_optimize(&fe.arena, &program, target);
+        sc_lir_select(target, &program, true);
         ok = verify_calls(&fe.intern, &program, cases, count, true, target);
     }
     if (ok && !external) {

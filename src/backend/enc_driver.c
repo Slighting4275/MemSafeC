@@ -1,4 +1,5 @@
 #include "backend/enc_driver.h"
+#include "backend/select.h"
 
 #include "backend/cfi.h"
 #include "common/bitset.h"
@@ -68,5 +69,13 @@ void sc_enc_functions(ScCodeObj *obj, ScInterner *intern, const ScTargetInfo *ta
         const ScEncFunction f = { .obj = obj, .intern = intern, .target = target, .prog = prog,
                                   .fn = &prog->funcs[fi], .state = state };
         enc_function(adapter, &f);
+    }
+}
+
+void sc_lir_select(const ScTargetInfo *target, ScLirProgram *prog, bool optimized) {
+    for (size_t i = 0; i < prog->func_count; ++i) {
+        ScLirFunc *fn = &prog->funcs[i];
+        if (target->arch == SC_ARCH_X86_64) sc_x64_select(fn);
+        else if (target->arch == SC_ARCH_AARCH64 && optimized) sc_a64_select(fn);
     }
 }

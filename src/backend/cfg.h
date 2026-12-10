@@ -16,7 +16,7 @@ typedef struct ScLirCfg {
 
 /* What one function's live instructions do to each vreg. defs counts writes, with a
  * mutable_def write counted twice, so defs == 1 means exactly one SSA definition.
- * uses counts reads by instructions (an AArch64 indexed operand included) and by
+ * uses counts reads by instructions (a selected index operand included) and by
  * terminators. block and index place the last write. */
 typedef struct ScLirValue {
     uint32_t defs, uses, block, index;
@@ -25,6 +25,9 @@ typedef struct ScLirValue {
 void sc_lir_count_values(const ScLirFunc *fn, ScLirValue *values);
 ScLirValue *sc_lir_values(ScArena *arena, const ScLirFunc *fn);
 const ScLirInst *sc_lir_single_def(const ScLirFunc *fn, const ScLirValue *values, uint32_t v);
+/* Marks pure instructions whose result has no uses dead; true if any changed.
+ * Recount values before calling again. */
+bool sc_lir_eliminate_unused(ScLirFunc *fn, const ScLirValue *values);
 
 size_t sc_lir_successors(const ScLirTerm *term, uint32_t out[2]);
 ScLirCfg sc_lir_build_cfg(ScArena *arena, const ScLirFunc *fn);

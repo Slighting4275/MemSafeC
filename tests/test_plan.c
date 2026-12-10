@@ -140,6 +140,7 @@ static const PlanStep PLAN[] = {
     { T, "Checking the shared C integer conversion rules", { "@t/ctype_test" } },
     { T, "Checking scope-exit cleanup plans", { "@t/exits_test" } },
     { T, "Checking shared LIR def and use counts", { "@t/lir_values_test" } },
+    { T, "Checking x86-64 and AArch64 instruction selection", { "@t/select_test" } },
     { T, "Checking the built-in table against the runtime header", { "@t/builtins_test", "include/safec23.h" } },
     { T, "Running CLI version & help checks", { "@bin", "--version" } },
     { T, nullptr, { "@bin", "--help", "@quiet" } },

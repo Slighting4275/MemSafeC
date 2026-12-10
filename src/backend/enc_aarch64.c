@@ -1,5 +1,6 @@
 #include "backend/cfi.h"
 #include "backend/enc_driver.h"
+#include "backend/select.h"
 #include "common/bitset.h"
 
 #include <stdlib.h>
@@ -152,12 +153,12 @@ static void a64_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) 
         op |= width == 8 || ins->is_unsigned ? 0x00400000u : 0x00800000u;
     }
     uint32_t rt = ins->is_f32 ? 0 : data;
-    if (ins->a64.form == SC_A64_INDEXED) {
-        uint32_t index = a64_operand(o, fn, ins->a64.index, 11);
+    if (ins->sel.form == SC_A64_INDEXED) {
+        uint32_t index = a64_operand(o, fn, ins->sel.index, 11);
         uint32_t reg_op = (op - 0x01000000u) | 0x00206800u;
         a64_emit(o, reg_op | (index << 16) | (ins->imm != 0 ? 1u << 12 : 0) | (base << 5) | rt);
     } else {
-        int32_t offset = ins->a64.form == SC_A64_IMMEDIATE ? (int32_t)ins->imm : 0;
+        int32_t offset = ins->sel.form == SC_A64_IMMEDIATE ? (int32_t)ins->imm : 0;
         a64_mem_offset(o, op, rt, base, width, offset);
     }
     if (load) {
@@ -185,12 +186,12 @@ static void a64_neon_memory(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *
     bool widen = load && ins->size_bytes != ins->lane_bytes;
     uint32_t data = widen && width == 16 ? reg + 1 : reg;
     uint32_t op = load ? (width == 16 ? 0x3dc00000u : 0xfd400000u) : 0x3d800000u;
-    if (ins->a64.form == SC_A64_INDEXED) {
-        uint32_t index = a64_operand(o, fn, ins->a64.index, 11);
+    if (ins->sel.form == SC_A64_INDEXED) {
+        uint32_t index = a64_operand(o, fn, ins->sel.index, 11);
         uint32_t reg_op = (op - 0x01000000u) | 0x00206800u;
         a64_emit(o, reg_op | (index << 16) | (ins->imm != 0 ? 1u << 12 : 0) | (base << 5) | data);
     } else {
-        a64_mem_offset(o, op, data, base, width, ins->a64.form == SC_A64_IMMEDIATE ? (int32_t)ins->imm : 0);
+        a64_mem_offset(o, op, data, base, width, ins->sel.form == SC_A64_IMMEDIATE ? (int32_t)ins->imm : 0);
     }
     if (widen) {
         uint32_t extend = ins->size_bytes == 2 ? 0x0f10a400u
@@ -381,7 +382,7 @@ static uint32_t a64_binary_imm(const ScLirInst *ins) {
 static void a64_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     uint32_t rd = a64_register(fn, ins->dst, 9);
     uint32_t rn = a64_operand(o, fn, ins->a, 9);
-    if (ins->a64.form == SC_A64_IMMEDIATE) {
+    if (ins->sel.form == SC_A64_IMMEDIATE) {
         uint32_t opcode = a64_binary_imm(ins);
         if (opcode == 0) { o->bad_vreg = true; return; }
         a64_emit(o, opcode | (rn << 5) | rd);
@@ -402,7 +403,7 @@ static void a64_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) 
             case LIR_UDIV: case LIR_UREM: opcode = 0x9ac00800u; break;
             default: o->bad_vreg = true; return;
         }
-        if (ins->a64.form == SC_A64_LSL) opcode |= (uint32_t)ins->imm << 10;
+        if (ins->sel.form == SC_A64_LSL) opcode |= (uint32_t)ins->imm << 10;
         if (ins->op == LIR_SREM || ins->op == LIR_UREM) {
             a64_three_regs(o, opcode, 11, rn, rm); /* quotient */
             a64_three_regs(o, 0x9b008000u | (rn << 10), rd, 11, rm); /* dividend - quotient * divisor */
@@ -426,7 +427,7 @@ static void a64_binary(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) 
 static uint32_t a64_compare(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     static constexpr uint8_t conditions[] = { 0, 1, 11, 13, 12, 10, 3, 9, 8, 2 };
     uint32_t rn = a64_operand(o, fn, ins->a, 9);
-    if (ins->a64.form == SC_A64_IMMEDIATE) {
+    if (ins->sel.form == SC_A64_IMMEDIATE) {
         a64_emit(o, 0xf100001fu | a64_imm12((uint32_t)ins->imm) | (rn << 5));
     } else {
         uint32_t rm = ins->b == ins->a ? rn : a64_operand(o, fn, ins->b, 10);
@@ -742,7 +743,7 @@ static size_t a64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
         case LIR_CMP_LE: case LIR_CMP_GT: case LIR_CMP_GE:
         case LIR_UCMP_LT: case LIR_UCMP_LE: case LIR_UCMP_GT: case LIR_UCMP_GE: {
             uint32_t cond = a64_compare(out_obj, fn, ins);
-            if (ins->a64.flags_only) {
+            if (ins->sel.flags_only) {
                 e->branch_condition = cond;
                 if (out_obj->debug_unmaterialized != nullptr)
                     sc_bitset_set(out_obj->debug_unmaterialized, ins->dst);
