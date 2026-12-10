@@ -6,6 +6,14 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Fixed
 
+- **Behaviour change:** outside `__unsafe`, a value that may be `nullptr` can no longer go into a non-nullable pointer slot (`error[SC0505]`). Typeck left a `_Nullable` value of the same pointer type to the flow checker, so that a narrowed one is accepted, but the flow checker checked only a dereference of the variable itself. Every other path let `nullptr` into a non-nullable slot that safe code then dereferenced, a segfault in native code and under `cc`:
+  - a field or array element initializer, compound literals and positional items included, and a field assignment, through a pointer included;
+  - a non-nullable variable initialized or assigned from it, which the next store or call then passed on unchecked;
+  - a call argument, passed directly or through a variable;
+  - a return value;
+  - `_Owned _Nullable` into a non-nullable `_Owned` slot as well as borrowed pointers.
+
+  A value proven non-null by `if (p != nullptr)` or an early return stays accepted at every one of these. The proof now lapses when the variable is reassigned or `&p` is taken mutably; before, `n = maybe(); rd(n);` inside `if (n != nullptr)` kept it. The `nullptr` literal is tracked as null rather than as a non-null value. Nothing in the corpus changed verdict, and no generated code changes: the check is a new MIR statement only the checkers see. `tests/fail/36` to `40` are the regression probes and `tests/pass/16_nullable_narrowed_transfers.sc` runs the accepted patterns.
 - **Behaviour change:** outside `__unsafe`, a struct or array initializer is type-checked like a variable initializer. The item check ran only for scalars and typed compound literals, so a struct field or array element took any value: `struct R r = { .b = argc + 4095 };` and `(struct R){ .b = 4096 }` stored an integer in a pointer field that safe code then dereferenced (a segfault in native code; only the host C compiler stopped Backend A). Now, as `error[SC0214]`:
   - every item, in designated, positional, nested and compound-literal initializers and arrays of structs, must be assignable to its field or element: no integer into a pointer, no `nullptr` into a non-nullable pointer, no `const` dropped;
   - an initializer may not leave a non-nullable pointer zeroed: an omitted field, at any depth of nested structs and arrays, an array element past the last one given, or an empty `{}` for a pointer. `{}`, `{ 0 }` and partial designated initializers are accepted whenever everything they leave zeroed can hold zero;

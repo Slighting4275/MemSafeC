@@ -139,6 +139,7 @@ static void sc_transfer_stmt(const ScMirFunc *fn, const ScMirStmt *s, ScMoveStat
         case SC_MIR_BOUNDS_CHECK:
         case SC_MIR_RETURN_VAL:
         case SC_MIR_REF:
+        case SC_MIR_NONNULL_STORE:
             break;
     }
 }

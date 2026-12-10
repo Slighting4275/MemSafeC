@@ -120,6 +120,16 @@ static void sc_mir_emit(ScLowerCtx *lc, ScMirStmt st) {
     bb->stmts[bb->stmt_count++] = st;
 }
 
+/* The value in `value` goes into a slot of type `slot`: a variable, a field,
+ * an array element, a place behind a pointer, a parameter or the return
+ * value. A non-nullable pointer slot needs the value proven non-null there,
+ * which flowck checks; typeck leaves a `_Nullable` value of the same pointer
+ * type to it, so that a narrowed one is accepted. */
+static void sc_mir_store(ScLowerCtx *lc, uint32_t value, const ScType *slot, ScSpan span) {
+    if (value == SC_LOCAL_NONE || slot == nullptr || slot->kind != SC_TY_PTR || slot->ptr.is_nullable) return;
+    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NONNULL_STORE, .span = span, .src = sc_place_local(value) });
+}
+
 static void sc_mir_term_goto(ScLowerCtx *lc, uint32_t target, ScSpan span) {
     ScMirBlock *bb = &lc->fn->blocks[lc->cur_block];
     if (bb->term.kind == SC_TERM_NONE) {
@@ -659,6 +669,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         .kind = SC_MIR_WRITE_PLACE,
                         .span = e->span,
                         .dst = pl,
+                        .src = sc_place_local(SC_LOCAL_NONE),
                     });
                 }
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
@@ -675,6 +686,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 bool is_ref = sc_type_contains_reference(e->binary.lhs->ty);
                 ScMirPlace storage = sc_ref_place(lc, e->binary.lhs);
                 uint32_t rhs_loc = sc_lower_expr(lc, e->binary.rhs, e->binary.lhs->ty, true);
+                sc_mir_store(lc, rhs_loc, e->binary.lhs->ty, e->binary.rhs->span);
                 ScMirPlace lhs_pl = {};
                 if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
                     if (lhs_pl.has_deref) {
@@ -757,7 +769,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = sc_place_local(lhs_pl.local) });
                     } else {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->span, .src = lhs_pl });
-                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_WRITE_PLACE, .span = e->span, .dst = lhs_pl });
+                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_WRITE_PLACE, .span = e->span, .dst = lhs_pl,
+                                                    .src = sc_place_local(SC_LOCAL_NONE) });
                     }
                 }
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
@@ -973,6 +986,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     } else {
                         bool arg_moves = (param_ty == nullptr) || sc_type_is_owned(param_ty);
                         uint32_t value = sc_lower_expr(lc, arg, param_ty, arg_moves);
+                        sc_mir_store(lc, value, param_ty, arg->span);
                         arg_locs[i] = value;
                         ref_args[i] = sc_ref_snapshot(lc, value, arg->span);
                     }
@@ -1037,6 +1051,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     member = sc_ref_project(lc, place, SC_FIELD_ELEMENT);
                 }
                 uint32_t value = sc_lower_expr(lc, item->value, item_type, true);
+                sc_mir_store(lc, value, item_type, item->span);
                 if (sc_type_contains_reference(item_type)) {
                     sc_mir_ref(lc, SC_REF_STORE, item->span, member, sc_place_local(value));
                 }
@@ -1089,6 +1104,7 @@ static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
             lc->fn->locals[id].is_static = s->var.is_static;
             if (s->var.init != nullptr) {
                 uint32_t rhs = sc_lower_expr(lc, s->var.init, ty, true);
+                sc_mir_store(lc, rhs, ty, s->var.init->span);
                 if (rhs != SC_LOCAL_NONE && sc_type_is_owned(ty)) {
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = SC_MIR_MOVE,
@@ -1266,6 +1282,7 @@ static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
             uint32_t ret_loc = SC_LOCAL_NONE;
             if (s->ret.expr != nullptr) {
                 ret_loc = sc_lower_expr(lc, s->ret.expr, lc->fn->ret_type, true);
+                sc_mir_store(lc, ret_loc, lc->fn->ret_type, s->ret.expr->span);
                 sc_mir_emit(lc, (ScMirStmt){
                     .kind = SC_MIR_RETURN_VAL,
                     .span = s->span,

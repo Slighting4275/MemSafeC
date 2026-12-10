@@ -48,7 +48,14 @@ static ScNullState sc_initial_null_state(const ScType *ty) {
     if (ty != nullptr && ty->kind == SC_TY_PTR && ty->ptr.is_nullable) {
         return SC_NULL_NULLABLE;
     }
+    if (ty != nullptr && ty->kind == SC_TY_NULLPTR) return SC_NULL_NULL;
     return SC_NULL_NONNULL;
+}
+
+/* A whole pointer variable written in place, `p = v`, holds what was stored;
+ * one whose address was taken mutably may hold whatever its type allows. */
+static bool sc_whole_local(const ScMirFunc *fn, ScMirPlace p) {
+    return p.local < fn->local_count && p.field_depth == 0 && !p.has_deref && !p.has_index;
 }
 
 /* Forget every tag a test narrowed through a pointer variable: a call, or a
@@ -101,6 +108,27 @@ static void sc_transfer_flow_block(const ScMirFunc *fn, const ScMirBlock *bb,
                  * whole tagged union, tag included. */
                 if (s->is_mut && s->src.local < fn->local_count && s->src.field_depth == 0 && !s->src.has_deref) {
                     st[s->src.local].has_tag = false;
+                }
+                /* Through `&p` a callee or a later store may set `p` to nullptr. */
+                if (s->is_mut && sc_whole_local(fn, s->src)) {
+                    st[s->src.local].null_st = sc_initial_null_state(fn->locals[s->src.local].type);
+                }
+                break;
+            case SC_MIR_WRITE_PLACE:
+                if (sc_whole_local(fn, s->dst)) {
+                    st[s->dst.local].null_st = s->src.local < fn->local_count
+                                                   ? st[s->src.local].null_st
+                                                   : sc_initial_null_state(fn->locals[s->dst.local].type);
+                }
+                break;
+            case SC_MIR_NONNULL_STORE:
+                if (diag != nullptr && !s->in_unsafe && s->src.local < fn->local_count &&
+                    (st[s->src.local].null_st == SC_NULL_NULLABLE || st[s->src.local].null_st == SC_NULL_NULL)) {
+                    sc_diag_emit(diag, SC_DIAG_ERROR, "SC0505", s->span,
+                                 "a _Nullable value cannot be stored in a non-nullable pointer slot",
+                                 nullptr, 0,
+                                 "the value may be nullptr on this control-flow path",
+                                 "test it first with `if (p != nullptr) { ... }`, or declare the slot _Nullable");
                 }
                 break;
             case SC_MIR_CALL:

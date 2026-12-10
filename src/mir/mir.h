@@ -77,6 +77,7 @@ typedef enum ScMirStmtKind : uint8_t {
     SC_MIR_DROP,              /* Deterministic scope-exit drop of local `dst` */
     SC_MIR_RETURN_VAL,        /* Return value (checks dangling borrow escape!) */
     SC_MIR_REF,               /* Reference flow for lexical lifetime checking */
+    SC_MIR_NONNULL_STORE,     /* Local `src` is stored into a non-nullable pointer slot */
 } ScMirStmtKind;
 
 typedef enum ScMirRefKind : uint8_t {
