@@ -688,7 +688,20 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 uint32_t rhs_loc = sc_lower_expr(lc, e->binary.rhs, e->binary.lhs->ty, true);
                 sc_mir_store(lc, rhs_loc, e->binary.lhs->ty, e->binary.rhs->span);
                 ScMirPlace lhs_pl = {};
-                if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
+                bool has_place = sc_extract_place(lc, e->binary.lhs, &lhs_pl);
+                if (e->binary.overwrite != nullptr) {
+                    /* ADR 0002: whether the place still owns a value is decided
+                     * here, after the right-hand side and before the write. A
+                     * place behind a pointer or an index names no variable. */
+                    bool tracked = has_place && !lhs_pl.has_deref && !lhs_pl.has_index;
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_DROP,
+                        .span = e->span,
+                        .dst = tracked ? lhs_pl : sc_place_local(SC_LOCAL_NONE),
+                        .exit_action = e->binary.overwrite,
+                    });
+                }
+                if (has_place) {
                     if (lhs_pl.has_deref) {
                         /* Writing through a pointer: `*p = v` or `p->f = v` */
                         sc_mir_emit(lc, (ScMirStmt){

@@ -435,6 +435,58 @@ static const TrapCase TRAP_CASES[] = {
       ARGS "(void)argv; { struct Val a = { .tag = K_NUM, .n = 9 }; struct Val b = { .tag = K_TOK, .t = { .v = argc + 3 } }; (void)a.tag; (void)b.tag; }\n"
       "{ struct Val c = { .tag = K_TOK, .t = { .v = argc + 6 } }; (void)c.tag; }\n"
       "sc_print(\"end\\n\"); return 0; }\n" },
+    /* Drop on overwrite (ADR 0002): assigning to a variable that owns a value
+     * drops that value after the store. No backend dropped it at all. A
+     * variable the right-hand side moved from owns nothing when it is written. */
+    { "glue: overwrite a local, in a loop, by a call", 0, 0,
+      "drop 1\na\ndrop 2\ndrop 10\ndrop 11\nb\ndrop 12\nc\ndrop 20\nend\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static struct Tok same(struct Tok t) { return t; }\n"
+      ARGS "(void)argv; { struct Tok t = { .v = argc }; t = (struct Tok){ .v = argc + 1 }; sc_print(\"a\\n\"); }\n"
+      "{ struct Tok u = { .v = 10 }; for (int32_t i = 0; i < 2; i++) { u = (struct Tok){ .v = 11 + i }; } sc_print(\"b\\n\"); }\n"
+      "{ struct Tok s = { .v = 19 + argc }; s = same(s); sc_print(\"c\\n\"); }\n"
+      "sc_print(\"end\\n\"); return 0; }\n" },
+    /* An owned field, a whole struct, a by-value parameter and a tagged union:
+     * the old value's drop runs its glue, a union's only for the old variant. */
+    { "glue: overwrite fields, structs, a param, a tagged union", 0, 0,
+      "drop 1\nf\ndrop 2\ndrop 3\nw\ndrop 5\ndrop 4\ndrop 29\nr\ndrop 30\ndrop 40\nu\ndrop 41\ndrop 42\nend\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "struct Pair { struct Tok a; struct Tok b; };\n"
+      "enum Kind : uint8_t { K_NUM = 0, K_TOK = 1 };\n"
+      "[[sc::tagged_by(tag)]] struct Val { enum Kind tag; union { [[sc::when(K_NUM)]] int64_t n; [[sc::when(K_TOK)]] struct Tok t; }; };\n"
+      "static void reset(struct Tok t) { t = (struct Tok){ .v = 30 }; sc_print(\"r\\n\"); }\n"
+      ARGS "(void)argv; { struct Pair p = { .a = { .v = argc }, .b = { .v = argc + 1 } };\n"
+      "  p.a = (struct Tok){ .v = 3 }; sc_print(\"f\\n\"); p = (struct Pair){ .a = { .v = 4 }, .b = { .v = 5 } }; sc_print(\"w\\n\"); }\n"
+      "struct Tok z = { .v = argc + 28 }; reset(z);\n"
+      "{ struct Val v = { .tag = K_TOK, .t = { .v = 40 } }; v = (struct Val){ .tag = K_NUM, .n = 1 }; sc_print(\"u\\n\");\n"
+      "  v = (struct Val){ .tag = K_TOK, .t = { .v = 41 } }; if (v.tag == K_TOK) { v.t = (struct Tok){ .v = 42 }; } }\n"
+      "sc_print(\"end\\n\"); return 0; }\n" },
+    /* A safe store through a pointer drops the old value; an __unsafe one is a
+     * raw store and drops nothing. `p = _Take(p->next)` drops the old head
+     * after its successor is taken out; `q = q` and `q = pass(q)` drop nothing. */
+    { "glue: overwrite through pointers, raw store, _Take", 0, 0,
+      "drop 50\np\nq\ndrop 52\ndrop 60\nx\ndrop 61\nclose 1\nt\nclose 2\ns\nclose 3\nend\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "[[sc::drop_ptr(node_close)]] struct Node { int64_t id; struct Node *_Owned _Nullable next; };\n"
+      "static void node_close(struct Node *n) { sc_print(\"close \"); sc_print_i64(n->id); sc_print(\"\\n\"); }\n"
+      "struct Box { struct Tok t; };\n"
+      "static struct Node *_Owned _Nullable pass(struct Node *_Owned _Nullable n) { return n; }\n"
+      "static void put(struct Tok *p, int64_t v) { *p = (struct Tok){ .v = v }; }\n"
+      "static void put_raw(struct Tok *p, int64_t v) { __unsafe { *p = (struct Tok){ .v = v }; } }\n"
+      "static void put_field(struct Box *b, int64_t v) { b->t = (struct Tok){ .v = v }; }\n"
+      ARGS "(void)argv; { struct Tok t = { .v = 49 + argc }; put(&t, 51); sc_print(\"p\\n\"); put_raw(&t, 52); sc_print(\"q\\n\"); }\n"
+      "{ struct Box b = { .t = { .v = 60 } }; put_field(&b, 61); sc_print(\"x\\n\"); }\n"
+      "struct Node n2 = { .id = 2, .next = nullptr }; struct Node n1 = { .id = 1, .next = nullptr };\n"
+      "__unsafe { n1.next = (struct Node *_Owned _Nullable)&n2; }\n"
+      "{ struct Node *_Owned _Nullable p = nullptr; __unsafe { p = (struct Node *_Owned _Nullable)&n1; }\n"
+      "  if (p != nullptr) { p = _Take(p->next); } sc_print(\"t\\n\"); }\n"
+      "struct Node n3 = { .id = 3, .next = nullptr };\n"
+      "{ struct Node *_Owned _Nullable q = nullptr; __unsafe { q = (struct Node *_Owned _Nullable)&n3; }\n"
+      "  q = q; q = pass(q); sc_print(\"s\\n\"); }\n"
+      "sc_print(\"end\\n\"); return 0; }\n" },
 };
 
 static bool exit_matches(int got, int want) {
@@ -996,6 +1048,15 @@ static const char VALUE_DESTRUCTOR_SRC[] = HDR
     "__unsafe { hold((struct Tok *_Owned _Nullable)&store[0]); }\n"
     "sc_print(\"end\\n\"); return 0; }\n";
 
+/* `s = s` moves s into itself, so the store drops nothing. Native only: the
+ * Fil-C oracle rejects the C Backend A writes for a struct assigned to itself
+ * (clang -Wself-assign), with or without ownership. */
+static const char SELF_OVERWRITE_SRC[] = HDR
+    "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+    "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+    ARGS "(void)argv; { struct Tok s = { .v = 19 + argc }; s = s; sc_print(\"c\\n\"); }\n"
+    "sc_print(\"end\\n\"); return 0; }\n";
+
 typedef enum NativeRunner { RUN_DIRECT, RUN_QEMU_A64, RUN_QEMU_X64_MAX, RUN_WINE } NativeRunner;
 
 typedef struct NativeConfig {
@@ -1030,11 +1091,12 @@ static ScProcResult run_native_config(const NativeConfig *c, const char *exe) {
 
 /* The drop glue probes of the trap matrix, and the value destructor probe,
  * on SSE2, AVX2, AArch64 and Win64: the trap matrix covers only the first and
- * third, and the value destructor probe cannot run on Backend A or Fil-C. */
+ * third, the value destructor probe cannot run on Backend A or Fil-C, and the
+ * self-overwrite probe cannot run on Fil-C. */
 static void run_native_drop_glue(void) {
-    const char *glue_src[8];
-    const char *glue_name[8];
-    const char *glue_want[8];
+    const char *glue_src[16];
+    const char *glue_name[16];
+    const char *glue_want[16];
     size_t programs = 0;
     for (size_t i = 0; i < sizeof TRAP_CASES / sizeof TRAP_CASES[0]; ++i) {
         if (strncmp(TRAP_CASES[i].name, "glue", 4) != 0) continue;
@@ -1045,6 +1107,9 @@ static void run_native_drop_glue(void) {
     glue_src[programs] = VALUE_DESTRUCTOR_SRC;
     glue_name[programs] = "glue: value destructor through an owned pointer";
     glue_want[programs++] = "drop 7\nend\n";
+    glue_src[programs] = SELF_OVERWRITE_SRC;
+    glue_name[programs] = "glue: overwrite a struct with itself";
+    glue_want[programs++] = "c\ndrop 20\nend\n";
 
     bool avx2_direct = host_has_avx2();
     const NativeConfig configs[] = {

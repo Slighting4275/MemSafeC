@@ -175,6 +175,9 @@ static void sc_transfer_stmt(const ScMirFunc *fn, const ScMirStmt *s, ScMoveStat
             }
             break;
         case SC_MIR_DROP:
+            /* An overwrite's drop takes the old value; the write that follows
+             * leaves the place holding the new one. */
+            if (s->exit_action != nullptr && s->exit_action->overwrite) break;
             if (s->dst.local < fn->local_count && st[s->dst.local] == SC_MV_INIT) {
                 st[s->dst.local] = SC_MV_DROPPED;
             }
@@ -281,6 +284,18 @@ static void sc_check_moves_func(ScDiagEngine *diag, const ScMirFunc *fn) {
             const ScMirStmt *s = &bb->stmts[i];
             if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->dst.local < n_locals) {
                 sc_record_owns(s->exit_action, tmp[s->dst.local], may[s->dst.local]);
+            } else if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->exit_action->overwrite) {
+                /* ADR 0002 decision 3: safe code empties a place behind a
+                 * pointer only with _Take, so it always holds a value or nullptr. */
+                sc_record_owns(s->exit_action, SC_MV_INIT, SC_MV_INIT);
+            }
+            if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->exit_action->in_value &&
+                s->exit_action->owns != SC_OWNS_NO && s->exit_action->owns != SC_OWNS_UNKNOWN) {
+                sc_diag_emit(diag, SC_DIAG_ERROR, "SC0309", s->span,
+                             "an assignment that drops the value it overwrites must be a statement of its own",
+                             nullptr, 0,
+                             "the old value is dropped after the store, which needs a statement to run in",
+                             "assign in its own statement, then use the variable");
             }
             if (s->kind == SC_MIR_WRITE_PLACE) sc_check_overwrite(diag, fn, bb, i, tmp, may);
             sc_transfer_stmt(fn, s, tmp, diag);

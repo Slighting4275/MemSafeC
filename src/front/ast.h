@@ -172,6 +172,9 @@ struct ScExpr {
             ScTokKind op;
             ScExpr *lhs;
             ScExpr *rhs;
+            /* `=` over an owned place (ADR 0002): the drop of the value it
+             * replaces, or nullptr for a raw store. Set by the type checker. */
+            struct ScExitAction *overwrite;
         } binary;
         struct {
             ScExpr *cond;
@@ -301,6 +304,11 @@ typedef struct ScExitAction {
     bool returned;
     ScExitOwns owns;
     bool shadowed;       /* DROP: an inner variable of the same name hides it at this exit */
+    /* DROP of the value an assignment overwrites (ADR 0002), held in `_sc_old`;
+     * `in_value` when the assignment's result is used, so no statement can
+     * run the drop. */
+    bool overwrite;
+    bool in_value;
     ScSymId name;
     const ScType *type;
     const void *decl;    /* DROP: the variable's ScStmt, or its ScParam */
@@ -344,6 +352,10 @@ struct ScStmt {
         } var;
         struct {
             ScExpr *expr;
+            /* An assignment that drops what it overwrites (ADR 0002): the
+             * statements both backends run in its place when the move
+             * checker finds the place owns a value, ending in that drop. */
+            struct ScStmt *overwrite;
         } expr;
         struct {
             ScExpr *cond;
@@ -396,6 +408,17 @@ struct ScStmt {
         } static_assert_s;
     };
 };
+
+/* An expression statement whose assignment drops what it overwrites runs its
+ * overwrite block where the move checker found the place owning a value on
+ * some path into it; everywhere else it is the plain store it always was.
+ * Unlike a scope exit, SC_OWNS_UNKNOWN (lowered before the move checker ran)
+ * stores plainly: guessing a drop would free a moved-from or unset value. */
+static inline bool sc_overwrite_runs(const ScStmt *s) {
+    if (s->kind != SC_STMT_EXPR || s->expr.overwrite == nullptr) return false;
+    ScExitOwns owns = s->expr.overwrite->exit.actions[0].owns;
+    return owns == SC_OWNS_YES || owns == SC_OWNS_MAYBE;
+}
 
 typedef struct ScParam {
     ScSymId name;

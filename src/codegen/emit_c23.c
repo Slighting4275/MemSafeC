@@ -146,7 +146,13 @@ static void sc_collect_slices_stmt(ScEmitter *em, const ScStmt *s) {
             sc_register_slice(em, s->var.resolved_type);
             sc_collect_slices_expr(em, s->var.init);
             break;
-        case SC_STMT_EXPR: sc_collect_slices_expr(em, s->expr.expr); break;
+        case SC_STMT_EXPR:
+            if (sc_overwrite_runs(s)) {
+                sc_collect_slices_stmt(em, s->expr.overwrite);
+                break;
+            }
+            sc_collect_slices_expr(em, s->expr.expr);
+            break;
         case SC_STMT_IF:
             sc_collect_slices_expr(em, s->if_s.cond);
             sc_collect_slices_stmt(em, s->if_s.then_br);
@@ -989,6 +995,10 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             break;
         }
         case SC_STMT_EXPR:
+            if (sc_overwrite_runs(s)) {
+                sc_emit_stmt(em, s->expr.overwrite);
+                break;
+            }
             sc_indent(em);
             fputs("(void)(", em->out);
             sc_emit_expr(em, s->expr.expr, false, nullptr);

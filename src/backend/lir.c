@@ -2178,6 +2178,10 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             break;
         }
         case SC_STMT_EXPR:
+            if (sc_overwrite_runs(s)) {
+                lir_lower_stmt(lc, s->expr.overwrite);
+                break;
+            }
             (void)lir_lower_expr(lc, s->expr.expr);
             break;
         case SC_STMT_IF: {

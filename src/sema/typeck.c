@@ -554,6 +554,72 @@ static void sc_exit_push_drop(ScTypeChecker *tc, ScSymId name, ScType *ty, const
     sc_exits_push(&tc->exits, action);
 }
 
+/* ---- Drop on overwrite (ADR 0002) ----------------------------------------- */
+
+/* Whether `place` is reached through a pointer or an index (`p->a`, `*pp`,
+ * `(*p).a`, `s.q->a`, `xs[i]`): memory no variable the move checker tracks
+ * holds. Inside __unsafe a store there is a raw store. */
+static bool sc_place_behind_pointer(const ScExpr *e) {
+    while (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) e = e->member.base;
+    return e->kind == SC_EXPR_MEMBER || e->kind == SC_EXPR_INDEX ||
+           (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR);
+}
+
+/* The drop of the value an assignment of type `ty` replaces, aimed at the
+ * `_sc_old` temporary the overwrite block holds it in. It is built like a
+ * scope exit's drop, so each backend drops it as it drops a variable. */
+static ScExitAction *sc_overwrite_action(ScTypeChecker *tc, ScType *ty, ScSpan span) {
+    ScSymId old = sc_intern(tc->ctx->intern, "_sc_old");
+    ScExitAction *a = sc_arena_alloc(tc->ctx->arena, ScExitAction);
+    *a = (ScExitAction){
+        .kind = SC_EXIT_DROP, .name = old, .type = ty, .depth = tc->scope_depth,
+        .overwrite = true, .in_value = true, .glue = sc_exit_drop_glue(tc, old, ty, span),
+    };
+    if (sc_drop_is_deep(ty)) {
+        a->drop = sc_drop_place(tc, sc_glue_ident(tc, old, ty, span), ty, true, 0);
+        if (ty->kind == SC_TY_SLICE) a->drop_destructors = sc_drop_place(tc, sc_glue_ident(tc, old, ty, span), ty, false, 0);
+    }
+    return a;
+}
+
+static ScStmt *sc_glue_var(ScTypeChecker *tc, ScSymId name, ScType *ty, ScExpr *init) {
+    ScStmt *s = sc_glue_new_stmt(tc, SC_STMT_VAR, init->span);
+    s->var.name = name;
+    s->var.resolved_type = ty;
+    s->var.init = init;
+    return s;
+}
+
+/* What the backends run for `lhs = rhs;` when the place owns a value (ADR 0002
+ * decision 2): the right-hand side first, then the place, evaluated once, then
+ * the drop of the old value, which the block's exit plan holds.
+ *   a variable or a field path:  new = rhs; old = lhs;   lhs = new;   drop(old);
+ *   through a pointer or index:  new = rhs; slot = &lhs; old = *slot; *slot = new; drop(old);
+ * The temporary is `_sc_new`, not `_sc_tmp`: `_Take` declares `_sc_tmp`. */
+static ScStmt *sc_overwrite_block(ScTypeChecker *tc, ScExpr *assign) {
+    ScExpr *lhs = assign->binary.lhs;
+    ScType *ty = lhs->ty;
+    ScSpan span = assign->span;
+    ScSymId tmp = sc_intern(tc->ctx->intern, "_sc_new");
+    ScSymId old = sc_intern(tc->ctx->intern, "_sc_old");
+    ScStmt *stmts[4];
+    size_t n = 0;
+    stmts[n++] = sc_glue_var(tc, tmp, ty, assign->binary.rhs);
+    ScExpr *place = lhs;
+    if (sc_place_behind_pointer(lhs)) {
+        ScSymId slot = sc_intern(tc->ctx->intern, "_sc_slot");
+        ScExpr *address = sc_glue_address_of(tc, lhs);
+        stmts[n++] = sc_glue_var(tc, slot, address->ty, address);
+        place = sc_glue_new_expr(tc, SC_EXPR_UNARY, ty, span);
+        place->unary = (typeof(place->unary)){ .op = SC_TOK_STAR, .operand = sc_glue_ident(tc, slot, address->ty, span) };
+    }
+    stmts[n++] = sc_glue_var(tc, old, ty, place);
+    stmts[n++] = sc_glue_expr_stmt(tc, sc_glue_binary(tc, SC_TOK_EQ, place, sc_glue_ident(tc, tmp, ty, span), ty));
+    ScStmt *block = sc_glue_block(tc, stmts, n, span);
+    block->exit = (ScExitPlan){ .actions = assign->binary.overwrite, .count = 1 };
+    return block;
+}
+
 /* The body of a struct's glue function: drop each owned field of `*_sc_self`,
  * last declared first; a tagged-union variant only while it is active. */
 static ScDecl *sc_glue_function(ScTypeChecker *tc, const ScStructInfo *r, bool frees) {
@@ -1430,6 +1496,11 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                                       "incompatible types in assignment");
                     }
                 }
+                /* ADR 0002: the value an owned place holds is dropped when
+                 * overwritten, except by a raw store through a pointer in __unsafe. */
+                if (sc_type_is_owned(lt) && !(tc->in_unsafe && sc_place_behind_pointer(e->binary.lhs))) {
+                    e->binary.overwrite = sc_overwrite_action(tc, lt, e->span);
+                }
                 e->ty = lt;
                 return e->ty;
             }
@@ -2224,6 +2295,10 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
         }
         case SC_STMT_EXPR:
             (void)sc_check_expr(tc, s->expr.expr);
+            if (s->expr.expr->kind == SC_EXPR_BINARY && s->expr.expr->binary.overwrite != nullptr) {
+                s->expr.expr->binary.overwrite->in_value = false;
+                s->expr.overwrite = sc_overwrite_block(tc, s->expr.expr);
+            }
             break;
         case SC_STMT_IF:
             (void)sc_check_expr(tc, s->if_s.cond);
