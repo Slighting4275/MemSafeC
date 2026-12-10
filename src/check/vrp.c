@@ -1241,9 +1241,40 @@ static size_t sc_build_switch(ScVrp *v, const ScStmt *s, size_t next, ScVrpTarge
     return sc_add_block(v, (ScVrpBlock){ .expr = s->switch_s.cond, .next = dispatch });
 }
 
+static bool sc_names_binding(const ScExpr *e, const ScVrpBinding *b) {
+    return e != nullptr && e->kind == SC_EXPR_IDENT && e->vrp_binding == b;
+}
+
+/* A slice the backend can read directly: a local binding, never addressed,
+ * with no volatile in its type. */
+static bool sc_plain_slice(const ScExpr *e) {
+    return e->kind == SC_EXPR_IDENT && e->vrp_binding != nullptr && !e->vrp_binding->address_taken &&
+           e->ty->kind == SC_TY_SLICE && !e->ty->is_volatile && !e->ty->slice.elem->is_volatile;
+}
+
+static ScLoopFacts sc_loop_facts(const ScVrp *v, const ScStmt *s) {
+    const ScStmt *init = s->for_s.init;
+    const ScExpr *cond = s->for_s.cond, *step = s->for_s.step;
+    if (init == nullptr || init->kind != SC_STMT_VAR || init->var.init == nullptr ||
+        init->var.init->kind != SC_EXPR_INT || init->var.init->int_lit.val != 0 ||
+        init->var.vrp_binding == nullptr || init->var.vrp_binding->address_taken ||
+        init->var.resolved_type->is_volatile) return (ScLoopFacts){};
+    ScCType index_type = sc_ctype_of_type(v->sema->target, init->var.resolved_type);
+    if (index_type.kind != SC_C_INT || index_type.bits != 64 || !index_type.is_u) return (ScLoopFacts){};
+    const ScVrpBinding *index = init->var.vrp_binding;
+    if (cond == nullptr || cond->kind != SC_EXPR_BINARY || cond->binary.op != SC_TOK_LT ||
+        !sc_names_binding(cond->binary.lhs, index) || step == nullptr || step->kind != SC_EXPR_UNARY ||
+        step->unary.op != SC_TOK_PLUSPLUS || !sc_names_binding(step->unary.operand, index)) return (ScLoopFacts){};
+    const ScExpr *bound = cond->binary.rhs;
+    if (!sc_slice_len(v, bound) || !sc_plain_slice(bound->member.base)) return (ScLoopFacts){};
+    return (ScLoopFacts){ .induction = index, .index = cond->binary.lhs, .bound = bound, .slice = bound->member.base };
+}
+
 static size_t sc_build_loop(ScVrp *v, const ScStmt *s, size_t next) {
     bool is_for = s->kind == SC_STMT_FOR;
     bool is_do = s->kind == SC_STMT_DO_WHILE;
+    /* Range analysis annotates the tree it reads, as with bounds_elided. */
+    if (is_for) ((ScStmt *)s)->for_s.facts = sc_loop_facts(v, s);
     ScExpr *cond = is_for ? s->for_s.cond : s->while_s.cond;
     size_t header = sc_add_block(v, (ScVrpBlock){
         .expr = cond, .otherwise = next, .branch = cond != nullptr, .widen = !is_do,

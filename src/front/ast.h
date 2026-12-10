@@ -259,6 +259,18 @@ typedef enum ScStmtKind : uint8_t {
     SC_STMT_STATIC_ASSERT,
 } ScStmtKind;
 
+/* The counted loop `for (size_t i = 0; i < s.len; ++i)` that the backend's
+ * loop idioms start from: i is a local 64-bit unsigned binding, never
+ * addressed or volatile, stepping by one from 0 to the length of the plain
+ * slice s. Range analysis sets it on each such FOR; induction is nullptr on
+ * every other loop. */
+typedef struct ScLoopFacts {
+    const ScVrpBinding *induction;
+    const ScExpr *index; /* i, as the condition reads it */
+    const ScExpr *bound; /* s.len */
+    const ScExpr *slice; /* s */
+} ScLoopFacts;
+
 /* Cleanup on a scope exit (sema/exits.h builds it; MIR and both backends
  * lower it). Actions run in order: innermost scope first, and within one
  * scope its defers newest first, then its owned variables newest first, then
@@ -338,6 +350,7 @@ struct ScStmt {
             ScExpr *cond;
             ScExpr *step;
             ScStmt *body;
+            ScLoopFacts facts; /* set by range analysis */
         } for_s;
         struct {
             ScExpr *expr;

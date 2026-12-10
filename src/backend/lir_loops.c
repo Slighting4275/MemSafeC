@@ -165,26 +165,10 @@ static const ScVectorExpr *lir_analyze_vector_expr(ScLirLower *lc, ScVectorLoop 
     return result;
 }
 
+/* The counted loop range analysis recognised on this FOR (ScLoopFacts), outside
+ * __unsafe code; every vector and planar idiom starts from it. */
 static const ScVrpBinding *lir_vector_induction(ScLirLower *lc, const ScStmt *stmt) {
-    const ScStmt *init = stmt->for_s.init;
-    const ScExpr *cond = stmt->for_s.cond;
-    const ScExpr *step = stmt->for_s.step;
-    if (lc->in_unsafe || init == nullptr || init->kind != SC_STMT_VAR || init->var.init == nullptr ||
-        init->var.init->kind != SC_EXPR_INT || init->var.init->int_lit.val != 0 ||
-        init->var.vrp_binding == nullptr || init->var.vrp_binding->address_taken ||
-        init->var.resolved_type->is_volatile) return nullptr;
-    ScCType index_type = sc_ctype_of_type(lc->target, init->var.resolved_type);
-    if (index_type.kind != SC_C_INT || index_type.bits != 64 || !index_type.is_u) return nullptr;
-    const ScVrpBinding *index = init->var.vrp_binding;
-
-    if (cond == nullptr || cond->kind != SC_EXPR_BINARY || cond->binary.op != SC_TOK_LT ||
-        !lir_uses_binding(cond->binary.lhs, index) || step == nullptr ||
-        step->kind != SC_EXPR_UNARY || step->unary.op != SC_TOK_PLUSPLUS ||
-        !lir_uses_binding(step->unary.operand, index)) return nullptr;
-    const ScExpr *bound = cond->binary.rhs;
-    if (bound->kind != SC_EXPR_MEMBER || bound->member.is_arrow || !lir_vector_slice(bound->member.base) ||
-        strcmp(sc_intern_str(lc->intern, bound->member.field), "len") != 0) return nullptr;
-    return index;
+    return lc->in_unsafe ? nullptr : stmt->for_s.facts.induction;
 }
 
 static const ScVectorExpr *lir_analyze_vector_loop(ScLirLower *lc, const ScStmt *stmt, ScVectorLoop *loop) {
@@ -608,8 +592,8 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     bool serialize = plan.op == LIR_VSTORE;
     ScVectorSlice dst = { .expr = plan.destination, .bytes = plan.op == LIR_VPCM_PACK || serialize ? 2 : 4 };
     ScVectorSlice right = { .expr = plan.right, .bytes = interleave ? 2 : 4 };
-    const ScExpr *cond = stmt->for_s.cond;
-    uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
+    const ScLoopFacts *counted = &stmt->for_s.facts;
+    uint32_t count = lir_lower_expr(lc, counted->bound);
     uint32_t limit = lir_op2(lc, LIR_AND, count, lir_k(lc, -(int64_t)lanes));
     uint32_t guard = lir_add_bb(lc->fn), setup = lir_add_bb(lc->fn);
     uint32_t body = lir_add_bb(lc->fn), exit = lir_add_bb(lc->fn);
@@ -667,7 +651,7 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     }
     lir_jmp(lc, body);
     lc->cur_bb = body;
-    uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
+    uint32_t iv = lir_lower_expr(lc, counted->index);
     if (serialize) {
         /* All native targets are little-endian. The two ordered byte stores
          * reproduce the loaded representation when the full ranges are disjoint. */
@@ -703,7 +687,7 @@ static bool lir_lower_narrow_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
                                   .location.span = plan.span });
     }
     uint32_t next = lir_op2(lc, LIR_ADD, iv, lir_k(lc, lanes));
-    uint32_t index_slot = lir_lower_lvalue_addr(lc, cond->binary.lhs);
+    uint32_t index_slot = lir_lower_lvalue_addr(lc, counted->index);
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = index_slot, .b = next, .size_bytes = 8 });
     lir_jnz(lc, lir_op2(lc, LIR_UCMP_LT, next, limit), body, exit);
     lc->cur_bb = exit;
@@ -931,11 +915,11 @@ static bool lir_lower_byte_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t tai
         slices[c + 1] = (ScPlanarSlice){ .slice = { .expr = plan.output[c], .bytes = pack ? 1 : 4 },
                                         .stride = 1, .written = true };
     }
-    const ScExpr *cond = stmt->for_s.cond;
-    uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
+    const ScLoopFacts *counted = &stmt->for_s.facts;
+    uint32_t count = lir_lower_expr(lc, counted->bound);
     uint32_t limit = lir_planar_entry(lc, count, lanes, tail);
     uint32_t setup = lir_add_bb(lc->fn), body = lir_add_bb(lc->fn);
-    lir_planar_guard(lc, slices, plan.channels + 1, cond->binary.rhs->member.base, count, setup, tail);
+    lir_planar_guard(lc, slices, plan.channels + 1, counted->slice, count, setup, tail);
     uint32_t extra[2];
     size_t n_extra = 0;
     if (pack) {
@@ -950,7 +934,7 @@ static bool lir_lower_byte_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t tai
     lir_jmp(lc, body);
     lc->cur_bb = body;
     lc->fn->blocks[body].simd_body = true;
-    uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
+    uint32_t iv = lir_lower_expr(lc, counted->index);
     uint32_t *args = sc_arena_alloc_array(lc->arena, uint32_t, 6);
     uint32_t input, output, n_args = 0;
     if (pack) {
@@ -966,7 +950,7 @@ static bool lir_lower_byte_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t tai
     for (size_t i = 0; i < n_extra; ++i) args[n_args++] = extra[i];
     lir_emit(lc, (ScLirInst){ .op = plan.op, .a = input, .b = output, .args = args, .arg_count = n_args,
                               .vector_lanes = lanes, .imm = plan.channels, .location.span = plan.span });
-    lir_planar_latch(lc, cond->binary.lhs, iv, limit, lanes, body, tail);
+    lir_planar_latch(lc, counted->index, iv, limit, lanes, body, tail);
     return true;
 }
 
@@ -1269,11 +1253,11 @@ static uint32_t lir_emit_planar_value(ScLirLower *lc, const ScPlanarTransform *p
 }
 
 static void lir_planar_version(ScLirLower *lc, const ScPlanarTransform *plan, ScPlanarVersion *v,
-                                const ScExpr *cond, uint32_t limit, uint8_t lanes, uint32_t setup, uint32_t tail) {
+                                const ScLoopFacts *counted, uint32_t limit, uint8_t lanes, uint32_t setup, uint32_t tail) {
     uint32_t body = lir_add_bb(lc->fn);
     lc->cur_bb = body;
     lc->fn->blocks[body].simd_body = true;
-    uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
+    uint32_t iv = lir_lower_expr(lc, counted->index);
     ScLirInst shape = { .vector_lanes = lanes, .lane_bytes = 4, .size_bytes = 4, .vector_float = true };
     for (uint8_t i = 0; i < v->store_count; ++i) {
         uint32_t value = lir_emit_planar_value(lc, plan, v, v->store_value[i], iv, setup, shape);
@@ -1292,7 +1276,7 @@ static void lir_planar_version(ScLirLower *lc, const ScPlanarTransform *plan, Sc
         store.location.span = v->store_span[i];
         lir_emit(lc, store);
     }
-    lir_planar_latch(lc, cond->binary.lhs, iv, limit, lanes, body, tail);
+    lir_planar_latch(lc, counted->index, iv, limit, lanes, body, tail);
     lc->cur_bb = setup;
     lir_jmp(lc, body);
 }
@@ -1338,18 +1322,18 @@ static bool lir_lower_planar_transform(ScLirLower *lc, const ScStmt *stmt, uint3
         if (version[path].store_count < 2) return false;
     }
 
-    const ScExpr *cond = stmt->for_s.cond;
+    const ScLoopFacts *counted = &stmt->for_s.facts;
     uint8_t lanes = sc_lir_vector_bytes(lc->target) / 4;
-    uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
+    uint32_t count = lir_lower_expr(lc, counted->bound);
     uint32_t limit = lir_planar_entry(lc, count, lanes, tail);
     uint32_t dispatch = lir_add_bb(lc->fn);
-    lir_planar_guard(lc, plan.slices, plan.slice_count, cond->binary.rhs->member.base, count, dispatch, tail);
+    lir_planar_guard(lc, plan.slices, plan.slice_count, counted->slice, count, dispatch, tail);
     uint32_t setups[1u << SC_PLANAR_PREDICATES];
     for (unsigned path = 0; path < variants; ++path) setups[path] = lir_add_bb(lc->fn);
     lir_planar_dispatch(lc, &plan, setups, 0, 0);
     for (unsigned path = 0; path < variants; ++path) {
         if (lc->target->arch == SC_ARCH_X86_64) lir_planar_choose_constant(&version[path]);
-        lir_planar_version(lc, &plan, &version[path], cond, limit, lanes, setups[path], tail);
+        lir_planar_version(lc, &plan, &version[path], counted, limit, lanes, setups[path], tail);
     }
     return true;
 }
@@ -1494,7 +1478,7 @@ static bool lir_lower_guarded_pack(ScLirLower *lc, const ScStmt *stmt) {
     if (plan.index == nullptr || !lir_checked_statement(lc, &plan, stmt->for_s.body, 0) ||
         plan.stride == 0 || plan.store_offsets != (1u << plan.stride) - 1u) return false;
 
-    const ScExpr *bound = stmt->for_s.cond->binary.rhs;
+    const ScExpr *bound = stmt->for_s.facts.bound;
     uint32_t count = lir_lower_expr(lc, bound);
     uint32_t guard = lir_add_bb(lc->fn), checked = lir_add_bb(lc->fn);
     uint32_t proven = lir_add_bb(lc->fn), done = lir_add_bb(lc->fn);
@@ -1805,7 +1789,7 @@ static void lir_pack_latch(ScLirLower *lc, const ScExpr *index, uint32_t iv, uin
     lc->cur_bb = exit;
 }
 
-static void lir_trunc_version(ScLirLower *lc, const ScTruncLoop *plan, const ScExpr *cond, uint32_t count,
+static void lir_trunc_version(ScLirLower *lc, const ScTruncLoop *plan, const ScLoopFacts *counted, uint32_t count,
                               uint32_t limit, uint8_t lanes, unsigned layout, bool reverse, uint32_t tail) {
     bool x64 = lc->target->arch == SC_ARCH_X86_64, avx = lc->target->x86_avx2;
     uint8_t colors = plan->colors;
@@ -1820,7 +1804,7 @@ static void lir_trunc_version(ScLirLower *lc, const ScTruncLoop *plan, const ScE
         slices[colors + 1] = (ScPlanarSlice){ .slice = { .expr = plan->words[1], .bytes = 2 }, .stride = 1, .written = true };
     }
     uint32_t setup = lir_add_bb(lc->fn), body = lir_add_bb(lc->fn), convert = lir_add_bb(lc->fn), exit = lir_add_bb(lc->fn);
-    lir_planar_guard(lc, slices, colors + (layout == 4 ? 2 : 1), cond->binary.rhs->member.base, count, setup, tail);
+    lir_planar_guard(lc, slices, colors + (layout == 4 ? 2 : 1), counted->slice, count, setup, tail);
     /* IEEE-754 positive magnitudes are ordered by unsigned bits. Comparing
      * bits rejects NaNs and infinities without executing a speculative FP
      * comparison or conversion on any exceptional input. */
@@ -1848,7 +1832,7 @@ static void lir_trunc_version(ScLirLower *lc, const ScTruncLoop *plan, const ScE
     lir_jmp(lc, body);
     lc->cur_bb = body;
     lc->fn->blocks[body].simd_body = true;
-    uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
+    uint32_t iv = lir_lower_expr(lc, counted->index);
     uint32_t *src = sc_arena_alloc_array(lc->arena, uint32_t, colors);
     for (size_t i = 0; i < colors; ++i) {
         src[i] = lir_new_vreg(lc->fn);
@@ -1887,7 +1871,7 @@ static void lir_trunc_version(ScLirLower *lc, const ScTruncLoop *plan, const ScE
         lir_metrics_update(lc, sum, light, zero, LIR_ADD, lanes, plan->span);
         lir_metrics_update(lc, peak, light, zero, LIR_MAX_I64, lanes, plan->span);
     }
-    lir_pack_latch(lc, cond->binary.lhs, iv, limit, lanes, body, exit);
+    lir_pack_latch(lc, counted->index, iv, limit, lanes, body, exit);
     if (colors == 3) {
         lir_metrics_merge(lc, plan->sum, sum, LIR_ADD, lanes);
         lir_metrics_merge(lc, plan->peak, peak, LIR_MAX_I64, lanes);
@@ -1898,26 +1882,26 @@ static void lir_trunc_version(ScLirLower *lc, const ScTruncLoop *plan, const ScE
 
 static void lir_lower_trunc_loop(ScLirLower *lc, const ScTruncLoop *plan, const ScStmt *stmt, uint32_t tail) {
     sc_lir_mark(lc->fn, SC_LIR_BYTE_METRICS);
-    const ScExpr *cond = stmt->for_s.cond;
+    const ScLoopFacts *counted = &stmt->for_s.facts;
     uint8_t lanes = sc_lir_vector_bytes(lc->target) / 4;
-    uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
+    uint32_t count = lir_lower_expr(lc, counted->bound);
     uint32_t limit = lir_planar_entry(lc, count, lanes, tail);
     if (plan->colors == 1) {
-        lir_trunc_version(lc, plan, cond, count, limit, lanes, 1, false, tail);
+        lir_trunc_version(lc, plan, counted, count, limit, lanes, 1, false, tail);
         return;
     }
     uint32_t words = lir_add_bb(lc->fn), bytes = lir_add_bb(lc->fn);
     lir_jnz(lc, lir_lower_expr(lc, plan->word_mode), words, bytes);
     lc->cur_bb = words;
-    lir_trunc_version(lc, plan, cond, count, limit, lanes, 4, true, tail);
+    lir_trunc_version(lc, plan, counted, count, limit, lanes, 4, true, tail);
 
     lc->cur_bb = bytes;
     uint32_t bgr = lir_add_bb(lc->fn), rgb = lir_add_bb(lc->fn);
     lir_jnz(lc, lir_lower_expr(lc, plan->reverse), bgr, rgb);
     lc->cur_bb = bgr;
-    lir_trunc_version(lc, plan, cond, count, limit, lanes, 3, true, tail);
+    lir_trunc_version(lc, plan, counted, count, limit, lanes, 3, true, tail);
     lc->cur_bb = rgb;
-    lir_trunc_version(lc, plan, cond, count, limit, lanes, 3, false, tail);
+    lir_trunc_version(lc, plan, counted, count, limit, lanes, 3, false, tail);
 }
 
 static bool lir_lower_byte_metrics(ScLirLower *lc, const ScStmt *stmt, uint32_t tail) {
@@ -1947,12 +1931,12 @@ static bool lir_lower_byte_metrics(ScLirLower *lc, const ScStmt *stmt, uint32_t 
 
     uint8_t lanes = sc_lir_vector_bytes(lc->target);
     sc_lir_mark(lc->fn, SC_LIR_BYTE_METRICS);
-    const ScExpr *cond = stmt->for_s.cond;
-    uint32_t count = lir_lower_expr(lc, cond->binary.rhs);
+    const ScLoopFacts *counted = &stmt->for_s.facts;
+    uint32_t count = lir_lower_expr(lc, counted->bound);
     uint32_t limit = lir_planar_entry(lc, count, lanes, tail);
     uint32_t setup = lir_add_bb(lc->fn), body = lir_add_bb(lc->fn), exit = lir_add_bb(lc->fn);
     ScPlanarSlice src = { .slice = { .expr = sample->index.base, .bytes = 1 }, .stride = 1 };
-    lir_planar_guard(lc, &src, 1, cond->binary.rhs->member.base, count, setup, tail);
+    lir_planar_guard(lc, &src, 1, counted->slice, count, setup, tail);
     uint32_t zero = acc[0] != nullptr && lc->target->arch == SC_ARCH_X86_64
                   ? lir_planar_splat(lc, lir_k(lc, 0), lanes / 4) : SC_VREG_NONE;
     uint32_t state[3];
@@ -1963,14 +1947,14 @@ static bool lir_lower_byte_metrics(ScLirLower *lc, const ScStmt *stmt, uint32_t 
     lir_jmp(lc, body);
     lc->cur_bb = body;
     lc->fn->blocks[body].simd_body = true;
-    uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
+    uint32_t iv = lir_lower_expr(lc, counted->index);
     uint32_t data = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = LIR_VLOAD, .dst = data, .a = lir_vector_address(lc, &src.slice, iv),
                               .lane_bytes = 1, .size_bytes = 1, .vector_lanes = lanes, .location.span = sample->span });
     for (size_t i = 0; i < 3; ++i) {
         if (acc[i] != nullptr) lir_metrics_update(lc, state[i], data, zero, ops[i], lanes, s[0]->span);
     }
-    lir_pack_latch(lc, cond->binary.lhs, iv, limit, lanes, body, exit);
+    lir_pack_latch(lc, counted->index, iv, limit, lanes, body, exit);
     for (size_t i = 0; i < 3; ++i) {
         if (acc[i] != nullptr) lir_metrics_merge(lc, acc[i], state[i], ops[i], lanes);
     }
@@ -2009,8 +1993,8 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
     if (loop.accumulator != nullptr && !loop.floating) affine = lir_vector_affine(plan);
     if (affine.load != nullptr) plan = affine.load;
 
-    const ScExpr *cond = stmt->for_s.cond;
-    uint32_t len = lir_lower_expr(lc, cond->binary.rhs);
+    const ScLoopFacts *counted = &stmt->for_s.facts;
+    uint32_t len = lir_lower_expr(lc, counted->bound);
     /* Rounding down cannot overflow, even when len is SIZE_MAX. The guard
      * skips all vector loads and accumulator updates on zero full vectors. */
     uint32_t limit = lir_op2(lc, LIR_AND, len, lir_k(lc, -(int64_t)lanes));
@@ -2056,7 +2040,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         }
     }
     lc->cur_bb = body_bb;
-    uint32_t iv = lir_lower_expr(lc, cond->binary.lhs);
+    uint32_t iv = lir_lower_expr(lc, counted->index);
     uint32_t address_iv = byte_offsets ? byte_iv : iv;
     if (loop.accumulator != nullptr) {
         if (loop.floating || !lir_emit_widening_dot(lc, plan, address_iv, setup_bb, shape, acc)) {
@@ -2079,7 +2063,7 @@ static void lir_lower_vector_loop(ScLirLower *lc, const ScStmt *stmt, uint32_t t
         lir_emit(lc, (ScLirInst){ .op = LIR_COPY, .dst = byte_iv, .a = next_byte, .mutable_def = true });
     }
     uint32_t next = lir_op2(lc, LIR_ADD, iv, lir_k(lc, lanes));
-    uint32_t index_slot = lir_lower_lvalue_addr(lc, cond->binary.lhs);
+    uint32_t index_slot = lir_lower_lvalue_addr(lc, counted->index);
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = index_slot, .b = next, .size_bytes = 8 });
     lir_jnz(lc, lir_op2(lc, LIR_UCMP_LT, next, limit), body_bb, join_bb);
     lc->cur_bb = setup_bb;
