@@ -117,7 +117,7 @@ int main(void) {
 
     char *self = body_of(code, "ow_self");
     expect_in_order("a variable assigned to itself is a plain store", self,
-                    (const char *const[]){ "(s = s)", "tok_drop(&s);", nullptr });
+                    (const char *const[]){ "(s = *&s)", "tok_drop(&s);", nullptr });
     expect_absent("a variable assigned to itself drops nothing when written", self, "_sc_old");
 
     char *deref = body_of(code, "ow_deref");

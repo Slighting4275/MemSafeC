@@ -6,6 +6,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Fixed
 
+- A variable assigned to itself (`s = s`) now builds under Fil-C when it is a struct, a pointer, a slice or a float. Backend A wrote `s = s`, which Fil-C's clang rejects as `-Wself-assign` under `-Werror`; it now writes `s = *&s`, as it already wrote `x = +x` for an integer. The `cc` backend and native code were not affected. The M5c trap matrix runs the case on every backend.
 - **Behaviour change:** assigning to a place that owns a value now drops the old value, on Backend A and in native code (`docs/adr/0002-drop-on-overwrite.md`). Every overwrite of an owned variable, parameter, field, whole struct, tagged union or owned pointer leaked the value it replaced; with drop glue the leak covered everything the value owned. Each such assignment now evaluates the right-hand side, reads the old value out of the place, stores the new one and only then drops the old one, so `p = _Take(p->next)` frees the old head after its successor is taken out. A place behind a pointer or an index (`*p`, `p->a`, `s.q->a`, an owned slice's element) is reached through one slot pointer, evaluated once, after the bounds check. Nothing is dropped:
   - where the place owns nothing at that point: a variable moved from on every path, including by the right-hand side itself (`p = p`, `p = transform(p)`), or never set;
   - for a store through a pointer or an index inside `__unsafe`, which is a **raw store**: `_Take` live memory there first;

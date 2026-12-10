@@ -781,9 +781,15 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 else if (bitwise) sc_emit_bitwise_operand(em, e->binary.lhs);
                 else sc_emit_expr(em, e->binary.lhs, false, nullptr);
                 fprintf(em->out, " %s ", sc_binop_c(op));
-                if (rhs_move && int_operands && e->binary.lhs->kind == SC_EXPR_IDENT &&
-                    e->binary.rhs->kind == SC_EXPR_IDENT && e->binary.lhs->ident == e->binary.rhs->ident) {
-                    fputc('+', em->out);
+                /* A variable assigned to itself: clang -Wself-assign (an error
+                 * under Fil-C's -Werror) rejects `x = x`, so the right-hand side
+                 * is written `+x` for an integer and `*&x` for anything else. An
+                 * owned pointer is moved as `_Take(x)`, which clang accepts. */
+                if (rhs_move && e->binary.lhs->kind == SC_EXPR_IDENT && e->binary.rhs->kind == SC_EXPR_IDENT &&
+                    e->binary.lhs->ident == e->binary.rhs->ident) {
+                    const ScType *rty = e->binary.rhs->ty;
+                    if (int_operands) fputc('+', em->out);
+                    else if (rty == nullptr || rty->kind != SC_TY_PTR || !rty->ptr.is_owned) fputs("*&", em->out);
                 }
                 if (bitwise) sc_emit_bitwise_operand(em, e->binary.rhs);
                 else sc_emit_expr(em, e->binary.rhs, rhs_move, rhs_move ? e->binary.lhs->ty : nullptr);

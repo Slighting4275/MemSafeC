@@ -487,6 +487,20 @@ static const TrapCase TRAP_CASES[] = {
       "{ struct Node *_Owned _Nullable q = nullptr; __unsafe { q = (struct Node *_Owned _Nullable)&n3; }\n"
       "  q = q; q = pass(q); sc_print(\"s\\n\"); }\n"
       "sc_print(\"end\\n\"); return 0; }\n" },
+    /* A variable assigned to itself: an owned struct moves into itself and
+     * drops nothing at the store, once at scope exit. Backend A wrote `s = s`
+     * for a struct, a pointer, a slice or a float, which Fil-C's clang rejects
+     * (-Wself-assign); only integers were written `x = +x`. */
+    { "glue: a variable assigned to itself", 0, 0, "c\ndrop 20\n9\nend\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "struct P { int64_t a; };\n"
+      ARGS "(void)argv; { struct Tok s = { .v = 19 + argc }; s = s; sc_print(\"c\\n\"); }\n"
+      "struct P p = { .a = argc + 4 }; p = p; const struct P *bp = &p; bp = bp;\n"
+      "int32_t arr[3] = { 1, 2, 3 }; const int32_t[_Slice] sl = arr[0..3]; sl = sl;\n"
+      "double f = (double)argc; f = f;\n"
+      "sc_print_i64(bp->a + (int64_t)sl.len + (int64_t)f); sc_print(\"\\n\");\n"
+      "sc_print(\"end\\n\"); return 0; }\n" },
 };
 
 static bool exit_matches(int got, int want) {
@@ -1048,15 +1062,6 @@ static const char VALUE_DESTRUCTOR_SRC[] = HDR
     "__unsafe { hold((struct Tok *_Owned _Nullable)&store[0]); }\n"
     "sc_print(\"end\\n\"); return 0; }\n";
 
-/* `s = s` moves s into itself, so the store drops nothing. Native only: the
- * Fil-C oracle rejects the C Backend A writes for a struct assigned to itself
- * (clang -Wself-assign), with or without ownership. */
-static const char SELF_OVERWRITE_SRC[] = HDR
-    "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
-    "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
-    ARGS "(void)argv; { struct Tok s = { .v = 19 + argc }; s = s; sc_print(\"c\\n\"); }\n"
-    "sc_print(\"end\\n\"); return 0; }\n";
-
 typedef enum NativeRunner { RUN_DIRECT, RUN_QEMU_A64, RUN_QEMU_X64_MAX, RUN_WINE } NativeRunner;
 
 typedef struct NativeConfig {
@@ -1091,8 +1096,7 @@ static ScProcResult run_native_config(const NativeConfig *c, const char *exe) {
 
 /* The drop glue probes of the trap matrix, and the value destructor probe,
  * on SSE2, AVX2, AArch64 and Win64: the trap matrix covers only the first and
- * third, the value destructor probe cannot run on Backend A or Fil-C, and the
- * self-overwrite probe cannot run on Fil-C. */
+ * third, and the value destructor probe cannot run on Backend A or Fil-C. */
 static void run_native_drop_glue(void) {
     const char *glue_src[16];
     const char *glue_name[16];
@@ -1107,9 +1111,6 @@ static void run_native_drop_glue(void) {
     glue_src[programs] = VALUE_DESTRUCTOR_SRC;
     glue_name[programs] = "glue: value destructor through an owned pointer";
     glue_want[programs++] = "drop 7\nend\n";
-    glue_src[programs] = SELF_OVERWRITE_SRC;
-    glue_name[programs] = "glue: overwrite a struct with itself";
-    glue_want[programs++] = "c\ndrop 20\nend\n";
 
     bool avx2_direct = host_has_avx2();
     const NativeConfig configs[] = {
