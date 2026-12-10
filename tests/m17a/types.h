@@ -5,7 +5,7 @@ enum State : int16_t { WAITING = -3, READY = 4 };
 
 struct Node {
     int32_t value;
-    const struct Node *next;
+    const struct Node *_Nullable next;
 };
 
 [[sc::tagged_by(tag)]]

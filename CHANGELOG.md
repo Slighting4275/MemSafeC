@@ -6,6 +6,14 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Fixed
 
+- **Behaviour change:** outside `__unsafe`, a struct or array initializer is type-checked like a variable initializer. The item check ran only for scalars and typed compound literals, so a struct field or array element took any value: `struct R r = { .b = argc + 4095 };` and `(struct R){ .b = 4096 }` stored an integer in a pointer field that safe code then dereferenced (a segfault in native code; only the host C compiler stopped Backend A). Now, as `error[SC0214]`:
+  - every item, in designated, positional, nested and compound-literal initializers and arrays of structs, must be assignable to its field or element: no integer into a pointer, no `nullptr` into a non-nullable pointer, no `const` dropped;
+  - an initializer may not leave a non-nullable pointer zeroed: an omitted field, at any depth of nested structs and arrays, an array element past the last one given, or an empty `{}` for a pointer. `{}`, `{ 0 }` and partial designated initializers are accepted whenever everything they leave zeroed can hold zero;
+  - a global or a `static` local with no initializer starts zero-filled, so the same rule applies to its type;
+  - a global's initializer is now checked at all, as a variable's was;
+  - a borrowed pointer or slice is no longer assignable to an `_Owned` one, in initializers, assignments and returns alike: `int64_t *_Owned p = &x;` freed a stack address at scope exit. `_Owned` was not part of assignability before.
+
+  `{ 0 }` for a struct whose first field is a pointer is rejected like `int64_t *_Nullable p = 0;`: write `{}` or `nullptr`. A tagged union's zeroed variant follows the same zero rule (`error[SC0504]`), which now covers a non-nullable borrowed pointer variant as well as an owned one. In the corpus only `tests/m17a/types.h` changed: `struct Node`'s `next`, initialized to `nullptr` by both m17a sources, is now `_Nullable`, and the m17a `-g` image is byte-identical. `tests/fail/32` to `35` are the regression probes.
 - **Behaviour change:** safe code can no longer forge a tagged union's tag. Only reading a variant through `u.f` was checked against a tag test; every other path let a tag select a variant that was never written, and drop glue then dropped that variant: `struct Val v = { .tag = K_PTR, .n = 4096 };` freed `0x1000` (a Fil-C safety trap, a segfault under `cc`), and the same forgery read an integer back as a pointer with no drop involved. Outside `__unsafe`, now:
   - an initializer, including a compound literal or a nested or positional one, must give the tag as a constant and set only the variant it selects, and may not leave a non-nullable owned pointer variant zeroed (`error[SC0504]`);
   - writing a variant, taking its address and reading it through `p->f` need a tag test, as reading `u.f` did; `if (p->tag == K)` and `switch (p->tag)` now narrow a pointer variable (`error[SC0504]`);

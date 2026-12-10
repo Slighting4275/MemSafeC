@@ -939,6 +939,11 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
         if (src->ptr.is_nullable && !dst->ptr.is_nullable) {
             return false;
         }
+        /* A borrow never becomes an owner: dropping it would free memory
+         * this pointer does not own, a stack slot or another owner's. */
+        if (dst->ptr.is_owned && !src->ptr.is_owned) {
+            return false;
+        }
         /* Cannot assign const T* to mutable T* */
         if (src->ptr.inner->is_const && !dst->ptr.inner->is_const) {
             return false;
@@ -952,6 +957,9 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
     }
     if (dst->kind == SC_TY_SLICE && src->kind == SC_TY_SLICE) {
         if (src->slice.is_const_elem && !dst->slice.is_const_elem) {
+            return false;
+        }
+        if (dst->slice.is_owned && !src->slice.is_owned) {
             return false;
         }
         return sc_types_equal(dst->slice.elem, src->slice.elem);
@@ -1141,6 +1149,66 @@ static bool sc_check_array_initializer(ScTypeChecker *tc, ScExpr *list, const Sc
 static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type);
 static bool sc_fold_tag(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
 
+/* Outside __unsafe, a value initializing a slot of type `dst` (a variable, a
+ * global, or one item of a brace initializer at any depth) must be assignable
+ * to it. A nullable pointer to the same type is left to flowck, which accepts
+ * it once narrowed. */
+static void sc_check_init_value(ScTypeChecker *tc, const ScType *dst, const ScType *src, ScSpan span) {
+    if (tc->in_unsafe || sc_is_assignable(dst, src)) return;
+    bool nullable_ptr_only = dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR && src->ptr.is_nullable &&
+                             !dst->ptr.is_nullable && sc_types_equal(dst->ptr.inner, src->ptr.inner);
+    if (!nullable_ptr_only) sc_diag_error(tc->ctx->diag, "SC0214", span, "incompatible initializer type");
+}
+
+/* A value of this type left as all zero bytes would break a promise safe code
+ * relies on: it holds a non-nullable pointer by value somewhere. A tagged
+ * union's zero tag selects the variants that count; a plain union holds no
+ * promise for its members. */
+static bool sc_zero_is_invalid(const ScType *t) {
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_PTR) return !t->ptr.is_nullable;
+    if (t->kind == SC_TY_ARRAY) return t->array.len > 0 && sc_zero_is_invalid(t->array.elem);
+    if (t->kind != SC_TY_STRUCT || t->record->is_union) return false;
+    const ScStructInfo *r = t->record;
+    for (size_t f = 0; f < r->field_count; ++f) {
+        const ScStructField *fd = &r->fields[f];
+        if (fd->is_union_variant && (!r->is_tagged_union || fd->when_val != 0)) continue;
+        if (sc_zero_is_invalid(fd->type)) return true;
+    }
+    return false;
+}
+
+static void sc_reject_zeroed(ScTypeChecker *tc, const ScType *t, ScSpan span, const char *what) {
+    if (tc->in_unsafe || !sc_zero_is_invalid(t)) return;
+    char msg[192];
+    snprintf(msg, sizeof msg, "%s would be left zeroed, but it holds a non-nullable pointer; initialize it", what);
+    sc_diag_error(tc->ctx->diag, "SC0214", span, msg);
+}
+
+/* Outside __unsafe, a brace initializer leaves no non-nullable pointer zeroed:
+ * not an omitted field, an element past the last one given, or the scalar of
+ * an empty `{}`. Nested lists are checked as they are typed. A tagged union's
+ * variants are sc_check_tagged_init's. */
+static void sc_check_init_omissions(ScTypeChecker *tc, const ScExpr *list, const ScType *type, const bool *covered) {
+    if (tc->in_unsafe || type == nullptr) return;
+    size_t count = list->init_list.count;
+    if (type->kind == SC_TY_ARRAY) {
+        if (type->array.elem != nullptr && count < type->array.len) {
+            sc_reject_zeroed(tc, type->array.elem, list->span, "an array element past the last one given");
+        }
+    } else if (type->kind == SC_TY_STRUCT && !type->record->is_union) {
+        const ScStructInfo *r = type->record;
+        for (size_t f = 0; f < r->field_count; ++f) {
+            if (covered[f] || r->fields[f].is_union_variant || !sc_zero_is_invalid(r->fields[f].type)) continue;
+            char what[128];
+            snprintf(what, sizeof what, "field `%s`", sc_intern_str(tc->ctx->intern, r->fields[f].name));
+            sc_reject_zeroed(tc, r->fields[f].type, list->span, what);
+        }
+    } else if (count == 0) {
+        sc_reject_zeroed(tc, type, list->span, "the initialized value");
+    }
+}
+
 /* A tagged union built outside __unsafe names its active variant with a
  * constant tag (0 when none is given) and initializes no other variant, so
  * drop glue and variant checks never dispatch on a forged tag. A variant left
@@ -1181,10 +1249,9 @@ static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const Sc
     }
     for (size_t f = 0; f < r->field_count; ++f) {
         const ScStructField *fd = &r->fields[f];
-        if (fd->is_union_variant && fd->when_val == tag && fd->type != nullptr && fd->type->kind == SC_TY_PTR &&
-            fd->type->ptr.is_owned && !fd->type->ptr.is_nullable) {
+        if (fd->is_union_variant && fd->when_val == tag && sc_zero_is_invalid(fd->type)) {
             sc_diag_error(diag, "SC0504", list->span,
-                          "the active variant is a non-nullable owned pointer and would be left nullptr; initialize it");
+                          "the active variant holds a non-nullable pointer and would be left zeroed; initialize it");
         }
     }
 }
@@ -1683,23 +1750,27 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             size_t next_field = 0;
             bool tagged = !tc->in_unsafe && type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_tagged_union;
             size_t *fields = tagged ? sc_arena_alloc_array(a, size_t, e->init_list.count + 1) : nullptr;
+            bool is_struct = type != nullptr && type->kind == SC_TY_STRUCT;
+            bool *covered = is_struct && !tc->in_unsafe
+                                ? sc_arena_alloc_array(a, bool, type->record->field_count + 1) : nullptr;
             for (size_t i = 0; i < e->init_list.count; ++i) {
                 ScInitItem *item = &e->init_list.items[i];
                 ScType *item_type = scalar ? type : nullptr;
                 if (type != nullptr && type->kind == SC_TY_ARRAY) {
                     item_type = type->array.elem;
-                } else if (type != nullptr && type->kind == SC_TY_STRUCT) {
+                } else if (is_struct) {
                     const ScStructInfo *record = type->record;
                     size_t field = sc_init_field(record, item->field_name, &next_field);
                     if (field < record->field_count) item_type = record->fields[field].type;
                     if (fields != nullptr) fields[i] = field;
+                    if (covered != nullptr && field < record->field_count) covered[field] = true;
                 }
                 ScType *value_type = sc_check_initializer(tc, item->value, item_type);
-                bool typed_list = item->value->kind == SC_EXPR_INIT_LIST && item->value->init_list.type != nullptr;
-                if (item_type != nullptr && (scalar || typed_list) && !sc_is_assignable(item_type, value_type)) {
-                    sc_diag_error(tc->ctx->diag, "SC0214", item->span, "incompatible initializer type");
-                }
+                /* A string literal fills a char array in place; C checks its length, not its type. */
+                bool string_fill = item_type != nullptr && item_type->kind == SC_TY_ARRAY && item->value->kind == SC_EXPR_STR;
+                if (item_type != nullptr && !string_fill) sc_check_init_value(tc, item_type, value_type, item->span);
             }
+            if (covered != nullptr || (type != nullptr && !is_struct)) sc_check_init_omissions(tc, e, type, covered);
             if (fields != nullptr) sc_check_tagged_init(tc, e, type->record, fields);
             return type != nullptr ? type : tc->ctx->ty_void;
         }
@@ -2126,16 +2197,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                     if (s->var.type->is_volatile) ty = sc_qualify_volatile(tc->ctx->arena, ty);
                 }
                 s->var.resolved_type = ty;
-                if (!tc->in_unsafe && !sc_is_assignable(ty, ity)) {
-                    bool nullable_ptr_only =
-                        ty->kind == SC_TY_PTR && ity->kind == SC_TY_PTR &&
-                        ity->ptr.is_nullable && !ty->ptr.is_nullable &&
-                        sc_types_equal(ty->ptr.inner, ity->ptr.inner);
-                    if (!nullable_ptr_only) {
-                        sc_diag_error(tc->ctx->diag, "SC0214", s->span,
-                                      "incompatible initializer type");
-                    }
-                }
+                sc_check_init_value(tc, ty, ity, s->span);
             } else {
                 if (ty == nullptr) {
                     sc_diag_error(tc->ctx->diag, "SC0214", s->span,
@@ -2143,6 +2205,8 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                     ty = tc->ctx->ty_error;
                 }
                 s->var.resolved_type = ty;
+                /* A static has no definite-init tracking: it starts zero-filled. */
+                if (s->var.is_static) sc_reject_zeroed(tc, ty, s->span, "this static");
             }
             sc_push_sym(tc, s->var.name, ty, s->var.is_const);
             sc_reject_owned_array(tc->ctx->diag, ty, s->span);
@@ -2710,7 +2774,10 @@ bool sc_typecheck(ScArena *arena,
             d->global.resolved_type = sc_resolve_type(&tc, d->global.type);
             sc_reject_owned_array(diag, d->global.resolved_type, d->span);
             if (d->global.init != nullptr) {
-                (void)sc_check_initializer(&tc, d->global.init, d->global.resolved_type);
+                ScType *ity = sc_check_initializer(&tc, d->global.init, d->global.resolved_type);
+                sc_check_init_value(&tc, d->global.resolved_type, ity, d->span);
+            } else {
+                sc_reject_zeroed(&tc, d->global.resolved_type, d->span, "this global");
             }
             sc_push_sym(&tc, d->name, d->global.resolved_type, d->global.is_const);
         }
