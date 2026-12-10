@@ -62,8 +62,10 @@ The vector and narrow PCM matchers already accept a loop only when range analysi
 - Future architecture reviews should not propose merging the loop matchers' guards into range analysis without new data: a corpus where the dynamic share is much lower.
 - The matchers stay the place where loop versioning, aliasing and wrap guards live.
 - **Guarded pack** (`lir_lower_guarded_pack` and its `lir_checked_*` helpers, about 145 lines, added in M16c `cd7be9c`) lowered no loop in the census, and no test or document names it. Truncating pack, added in M16c2 (`8c30e54`), is tried first on the same loops: compiled as of `cd7be9c`, `sc_img`'s packing loop is lowered by truncating pack, not guarded pack. It looks superseded. Whether it is dead needs a coverage run over the whole test suite, not just the identity corpus, before it is removed.
+  - **Coverage run (after `3b453b5`):** a temporary probe over the whole `make -j4 test` suite counted 4,069 calls into guarded pack, from about 385 distinct loops, and 0 loops lowered by it. Guarded pack, `guarded_indices` and `lir_loop_index_proven` were then removed (about 175 lines), with every codegen-identity unit byte-identical.
 
 ## Delivery
 
 1. This ADR.
 2. Range analysis proves lookahead subscripts, and the backend's lookahead proof is deleted.
+3. Guarded pack is removed after the full-suite coverage run found it never lowers a loop.

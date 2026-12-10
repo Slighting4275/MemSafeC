@@ -66,9 +66,6 @@ typedef struct ScLirLabel {
  * loop-pattern interface below. */
 typedef struct ScLirLoopContext {
     const ScStmt *preceding_statement; /* Statement before a while loop in the same block. */
-    bool in_guarded_pack;
-    const ScExpr *const *guarded_indices; /* Slice indices proven in bounds on this path. */
-    size_t guarded_index_count;
 } ScLirLoopContext;
 
 typedef struct ScLirLower {
@@ -185,7 +182,5 @@ bool lir_loop_lower_whole(ScLirLower *lc, const ScStmt *loop, ScLirLoopPlan *pla
 void lir_loop_lower_fast_path(ScLirLower *lc, const ScStmt *loop, const ScLirLoopPlan *plan, uint32_t scalar_bb);
 /* Lowers the statements of a block, noting each while loop's preceding statement. */
 void lir_loop_lower_statements(ScLirLower *lc, const ScStmt *block);
-/* True if guarded pack proved this slice index in bounds on the current path. */
-bool lir_loop_index_proven(const ScLirLower *lc, const ScExpr *index);
 
 #endif /* SC_BACKEND_LIR_LOWER_H */

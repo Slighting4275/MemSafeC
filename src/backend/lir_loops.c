@@ -1338,170 +1338,6 @@ static bool lir_lower_planar_transform(ScLirLower *lc, const ScStmt *stmt, uint3
     return true;
 }
 
-/* A scalar loop with checked packed stores can use the same full-range
- * proof. Versioning leaves conversion, reductions, and store order intact. */
-typedef struct ScCheckedPack {
-    const ScVrpBinding *index;
-    const ScVrpBinding *position;
-    uint8_t stride;
-    uint8_t store_offsets;
-    uint8_t slice_count;
-    uint8_t index_count;
-    const ScExpr *output;
-    ScPlanarSlice slices[SC_PLANAR_SLICES];
-    const ScExpr *indices[24];
-} ScCheckedPack;
-
-static bool lir_checked_index(ScLirLower *lc, ScCheckedPack *plan, const ScExpr *expr, bool store) {
-    if (!lir_planar_subscript(expr)) return false;
-    const ScExpr *base = expr->index.base;
-    if (lir_lookup_var(lc, base->ident) == nullptr) return false;
-    const ScExpr *index = expr->index.index;
-    uint8_t stride = 1, offset = 0;
-    if (!lir_uses_binding(index, plan->index)) {
-        if (index->kind == SC_EXPR_BINARY && index->binary.op == SC_TOK_PLUS) {
-            const ScExpr *constant = index->binary.rhs;
-            if (constant->kind != SC_EXPR_INT || constant->int_lit.val >= plan->stride) return false;
-            offset = (uint8_t)constant->int_lit.val;
-            index = index->binary.lhs;
-        }
-        if (!lir_uses_binding(index, plan->position)) return false;
-        stride = plan->stride;
-    }
-    const ScType *element = base->ty->slice.elem;
-    if (element->kind != SC_TY_PRIM || (!sc_type_is_integer(element) && !lir_is_float(element))) return false;
-    uint8_t bytes = lir_scalar_size(lc->target, (ScType *)element);
-    if (store && stride > 1 && bytes == 1 && !expr->index.bounds_elided) {
-        if (plan->output != nullptr && plan->output->vrp_binding != base->vrp_binding) return false;
-        plan->output = base;
-        plan->store_offsets |= (uint8_t)(1u << offset);
-    }
-    if (expr->index.bounds_elided) return true;
-    if (plan->index_count == sizeof plan->indices / sizeof *plan->indices) return false;
-    plan->indices[plan->index_count++] = expr;
-    for (uint8_t i = 0; i < plan->slice_count; ++i) {
-        ScPlanarSlice *slice = &plan->slices[i];
-        if (slice->slice.expr->vrp_binding == base->vrp_binding) {
-            if (stride > slice->stride) slice->stride = stride;
-            return true;
-        }
-    }
-    if (plan->slice_count == SC_PLANAR_SLICES) return false;
-    plan->slices[plan->slice_count++] =
-        (ScPlanarSlice){ .slice = { .expr = base, .bytes = bytes }, .stride = stride };
-    return true;
-}
-
-static bool lir_checked_expression(ScLirLower *lc, ScCheckedPack *plan, const ScExpr *expr, unsigned depth) {
-    if (expr == nullptr || depth > 20 || expr->ty == nullptr || expr->ty->is_volatile) return false;
-    switch (expr->kind) {
-        case SC_EXPR_IDENT:
-            return expr->ty->kind == SC_TY_PRIM || expr->ty->kind == SC_TY_ENUM;
-        case SC_EXPR_INT: case SC_EXPR_FLOAT: case SC_EXPR_BOOL: case SC_EXPR_CHAR:
-            return true;
-        case SC_EXPR_CAST:
-            return lir_checked_expression(lc, plan, expr->cast.expr, depth + 1);
-        case SC_EXPR_INDEX:
-            return lir_checked_index(lc, plan, expr, false);
-        case SC_EXPR_BINARY:
-            switch (expr->binary.op) {
-                case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
-                case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:
-                case SC_TOK_CARET_EQ: case SC_TOK_LSHIFT_EQ: case SC_TOK_RSHIFT_EQ:
-                    return false;
-                default:
-                    return lir_checked_expression(lc, plan, expr->binary.lhs, depth + 1) &&
-                           lir_checked_expression(lc, plan, expr->binary.rhs, depth + 1);
-            }
-        case SC_EXPR_TERNARY:
-            return lir_checked_expression(lc, plan, expr->ternary.cond, depth + 1) &&
-                   lir_checked_expression(lc, plan, expr->ternary.then_expr, depth + 1) &&
-                   lir_checked_expression(lc, plan, expr->ternary.else_expr, depth + 1);
-        case SC_EXPR_CALL:
-            if (expr->call.callee->kind != SC_EXPR_IDENT || expr->call.callee->ty->kind != SC_TY_FUNC) return false;
-            for (size_t i = 0; i < expr->call.arg_count; ++i) {
-                if (!lir_checked_expression(lc, plan, expr->call.args[i], depth + 1)) return false;
-            }
-            return expr->ty->kind == SC_TY_PRIM;
-        default:
-            return false;
-    }
-}
-
-static bool lir_checked_statement(ScLirLower *lc, ScCheckedPack *plan, const ScStmt *s, unsigned depth) {
-    if (s == nullptr) return true;
-    if (depth > 8) return false;
-    switch (s->kind) {
-        case SC_STMT_BLOCK: {
-            if (s->block.is_unsafe || s->block.count > 24) return false;
-            const ScVrpBinding *saved = plan->position;
-            for (size_t i = 0; i < s->block.count; ++i) {
-                if (!lir_checked_statement(lc, plan, s->block.stmts[i], depth + 1)) return false;
-            }
-            plan->position = saved;
-            return true;
-        }
-        case SC_STMT_IF:
-            return lir_checked_expression(lc, plan, s->if_s.cond, 0) &&
-                   lir_checked_statement(lc, plan, s->if_s.then_br, depth + 1) &&
-                   lir_checked_statement(lc, plan, s->if_s.else_br, depth + 1);
-        case SC_STMT_VAR: {
-            if (s->var.is_static || s->var.vrp_binding == nullptr || s->var.vrp_binding->address_taken ||
-                s->var.resolved_type->is_volatile || s->var.resolved_type->kind != SC_TY_PRIM ||
-                !lir_checked_expression(lc, plan, s->var.init, 0)) return false;
-            const ScExpr *mul = lir_narrow_binary(lir_narrow_initializer(lc, s, SC_C_INT, 64, true), SC_TOK_STAR);
-            if (mul == nullptr || !lir_uses_binding(mul->binary.lhs, plan->index)) return true;
-            unsigned stride = lir_narrow_int(mul->binary.rhs, 3) ? 3 : lir_narrow_int(mul->binary.rhs, 4) ? 4 : 0;
-            if (stride == 0) return true;
-            if (plan->stride != 0) return false;
-            plan->position = s->var.vrp_binding;
-            plan->stride = (uint8_t)stride;
-            return true;
-        }
-        case SC_STMT_EXPR: {
-            const ScExpr *e = s->expr.expr;
-            if (e->kind != SC_EXPR_BINARY || (e->binary.op != SC_TOK_EQ && e->binary.op != SC_TOK_PLUS_EQ)) return false;
-            const ScExpr *dst = e->binary.lhs;
-            if (dst->kind == SC_EXPR_IDENT) {
-                if (dst->ty->kind != SC_TY_PRIM || dst->ty->is_volatile ||
-                    lir_uses_binding(dst, plan->index) || lir_uses_binding(dst, plan->position)) return false;
-            } else if (!lir_checked_index(lc, plan, dst, true)) return false;
-            return lir_checked_expression(lc, plan, e->binary.rhs, 0);
-        }
-        default:
-            return false;
-    }
-}
-
-static bool lir_lower_guarded_pack(ScLirLower *lc, const ScStmt *stmt) {
-    ScCheckedPack plan = { .index = lir_vector_induction(lc, stmt) };
-    if (plan.index == nullptr || !lir_checked_statement(lc, &plan, stmt->for_s.body, 0) ||
-        plan.stride == 0 || plan.store_offsets != (1u << plan.stride) - 1u) return false;
-
-    const ScExpr *bound = stmt->for_s.facts.bound;
-    uint32_t count = lir_lower_expr(lc, bound);
-    uint32_t guard = lir_add_bb(lc->fn), checked = lir_add_bb(lc->fn);
-    uint32_t proven = lir_add_bb(lc->fn), done = lir_add_bb(lc->fn);
-    lir_jnz(lc, count, guard, done);
-    lc->cur_bb = guard;
-    lir_planar_guard(lc, plan.slices, plan.slice_count, bound->member.base, count, proven, checked);
-
-    lc->loops.in_guarded_pack = true;
-    lc->loops.guarded_indices = plan.indices;
-    lc->loops.guarded_index_count = plan.index_count;
-    lir_lower_stmt_impl(lc, stmt);
-    lir_jmp(lc, done);
-    lc->loops.guarded_indices = nullptr;
-    lc->loops.guarded_index_count = 0;
-    lc->cur_bb = checked;
-    lir_lower_stmt_impl(lc, stmt);
-    lir_jmp(lc, done);
-    lc->cur_bb = done;
-    lc->loops.in_guarded_pack = false;
-    return true;
-}
-
-
 static bool lir_trunc_clamp(ScLirLower *lc, const ScExpr *e, const ScVrpBinding *value, bool lower) {
     if (e == nullptr || e->kind != SC_EXPR_TERNARY) return false;
     const ScExpr *cond = lir_narrow_binary(e->ternary.cond, lower ? SC_TOK_GT : SC_TOK_LT);
@@ -2156,7 +1992,7 @@ static ScByteWindow lir_find_byte_window(const ScLirLower *lc, const ScStmt *loo
     ScByteWindow plan = {};
     bool copy = loop->kind == SC_STMT_FOR;
     const ScStmt *decl = copy ? loop->for_s.init : lc->loops.preceding_statement;
-    if (lc->in_unsafe || lc->loops.guarded_index_count != 0 || !lir_window_zero(decl)) return plan;
+    if (lc->in_unsafe || !lir_window_zero(decl)) return plan;
     const ScVrpBinding *iv = decl->var.vrp_binding;
     const ScStmt *body = lir_window_statement(copy ? loop->for_s.body : loop->while_s.body);
     const ScExpr *cond = copy ? loop->for_s.cond : loop->while_s.cond;
@@ -2307,12 +2143,12 @@ bool lir_loop_lower_whole(ScLirLower *lc, const ScStmt *loop, ScLirLoopPlan *pla
         return false;
     }
     plan->trunc = lir_analyze_trunc_loop(lc, loop);
-    return plan->trunc.colors == 0 && !lc->loops.in_guarded_pack && lir_lower_guarded_pack(lc, loop);
+    return false;
 }
 
 void lir_loop_lower_fast_path(ScLirLower *lc, const ScStmt *loop, const ScLirLoopPlan *plan, uint32_t scalar_bb) {
     if (plan->trunc.colors != 0) lir_lower_trunc_loop(lc, &plan->trunc, loop, scalar_bb);
-    else if (lc->loops.guarded_index_count == 0) lir_lower_vector_loop(lc, loop, scalar_bb);
+    else lir_lower_vector_loop(lc, loop, scalar_bb);
 }
 
 void lir_loop_lower_statements(ScLirLower *lc, const ScStmt *s) {
@@ -2324,11 +2160,4 @@ void lir_loop_lower_statements(ScLirLower *lc, const ScStmt *s) {
         lir_lower_stmt(lc, stmt);
     }
     lc->loops.preceding_statement = preceding;
-}
-
-bool lir_loop_index_proven(const ScLirLower *lc, const ScExpr *index) {
-    for (size_t i = 0; i < lc->loops.guarded_index_count; ++i) {
-        if (lc->loops.guarded_indices[i] == index) return true;
-    }
-    return false;
 }
