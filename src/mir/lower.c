@@ -46,6 +46,16 @@ typedef struct ScLowerCtx {
 
 static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s);
 
+/* Moves are tracked per variable, and a place behind a pointer belongs to a
+ * variable this function cannot see, whose drop would release the moved value
+ * a second time. */
+static void sc_reject_move_behind_pointer(ScLowerCtx *lc, const ScExpr *e, const ScType *ty, bool allow_move) {
+    if (allow_move && !lc->in_unsafe && sc_type_is_owned(ty)) {
+        sc_diag_error(lc->diag, "SC0307", e->span,
+                      "cannot move an owned value out from behind a pointer; empty the place with _Take");
+    }
+}
+
 static uint32_t sc_mir_add_block(ScMirFunc *fn) {
     if (fn->block_count >= fn->block_cap) {
         uint32_t nc = fn->block_cap == 0 ? 16 : fn->block_cap * 2;
@@ -575,6 +585,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 return tmp;
             }
             if (e->unary.op == SC_TOK_STAR) {
+                sc_reject_move_behind_pointer(lc, e, ty, allow_move);
                 uint32_t ptr_loc = sc_lower_expr(lc, e->unary.operand, nullptr, false);
                 if (ptr_loc != SC_LOCAL_NONE) {
                     sc_mir_emit(lc, (ScMirStmt){
@@ -719,6 +730,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             ScMirPlace storage = {};
             bool slice_member = e->member.base->ty->kind == SC_TY_SLICE;
             if (e->member.is_arrow) {
+                sc_reject_move_behind_pointer(lc, e, ty, allow_move);
                 base_loc = sc_lower_expr(lc, e->member.base, nullptr, false);
                 storage = sc_ref_pointee(lc, base_loc);
                 if (base_loc != SC_LOCAL_NONE) {
@@ -757,6 +769,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     }
                     /* An owned field read in a move position gives the field
                      * away: the move checker decides whether it may. */
+                    if (pl.has_deref) sc_reject_move_behind_pointer(lc, e, ty, allow_move);
                     bool moves = allow_move && sc_type_is_owned(ty) && !pl.has_deref;
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = moves ? SC_MIR_MOVE : SC_MIR_READ_PLACE,
