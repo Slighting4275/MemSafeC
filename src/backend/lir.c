@@ -912,7 +912,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             uint32_t sl_addr = lir_lower_lvalue_addr(lc, e->index.base);
             uint32_t ptr_v = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = ptr_v, .a = sl_addr, .size_bytes = 8, .is_unsigned = true });
-            if (sc_index_check(e) == SC_INDEX_SLICE && !lir_loop_index_proven(lc, e)) {
+            if (sc_index_check(e) == SC_INDEX_SLICE && !e->index.bounds_after_check && !lir_loop_index_proven(lc, e)) {
                 uint32_t eight = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
                 uint32_t len_addr = lir_new_vreg(lc->fn);
@@ -2242,7 +2242,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lc->break_target = (ScLirJumpTarget){ .block = x_bb };
             lc->continue_target = (ScLirJumpTarget){ .block = c_bb };
             lc->cur_bb = b_bb;
-            lir_loop_lower_while_body(lc, s);
+            lir_lower_stmt(lc, s->while_s.body);
             lir_jmp(lc, c_bb);
             lc->break_target = outer_break;
             lc->continue_target = outer_continue;

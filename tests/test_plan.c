@@ -144,6 +144,7 @@ static const PlanStep PLAN[] = {
     { T, "Checking counted-loop facts from range analysis", { "@t/loop_facts_test" } },
     { T, "Checking generated drop glue", { "@t/drop_glue_test" } },
     { T, "Checking drops on overwrite", { "@t/drop_overwrite_test" } },
+    { T, "Checking lookahead proofs", { "@t/lookahead_proof_test" } },
     { T, "Checking the built-in table against the runtime header", { "@t/builtins_test", "include/safec23.h" } },
     { T, "Running CLI version & help checks", { "@bin", "--version" } },
     { T, nullptr, { "@bin", "--help", "@quiet" } },

@@ -335,6 +335,26 @@ static const TrapCase TRAP_CASES[] = {
     { "__unsafe slice OOB",   TRAP, TRAP, nullptr, HDR ARGS "int r = 0; __unsafe { uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4]; size_t i = (size_t)argc + 10; r = s[i]; } return r; }\n" },
     { "__unsafe i32 / 0",     TRAP, TRAP, nullptr, HDR ARGS "int32_t r = 0; __unsafe { int32_t d = (int32_t)argc - 1; r = 100 / d; } return r; }\n" },
     { "__unsafe i32 << 40",   TRAP, TRAP, nullptr, HDR ARGS "int64_t r = 0; __unsafe { int32_t n = (int32_t)argc + 39; r = 1 << n; } return (int)(r & 1) + 5; }\n" },
+    /* Lookahead proofs: after s.len - c >= k and a checked s[c], native code
+     * drops the checks on s[c + j] for j < k. Each probe breaks one link of
+     * that argument, so its out-of-bounds read must still trap. The first is
+     * the in-bounds control. */
+    { "lookahead: in bounds", 9, 9, nullptr, HDR ARGS "uint8_t a[4] = { 1, 2, 3, 4 }; uint8_t[_Slice] s = a[0..4];\n"
+      "size_t c = (size_t)argc + 1; if (s.len - c < 2) return 1; int w = s[c] | (s[c + 1] << 4); return w == 67 ? 9 : 3; }\n" },
+    { "lookahead: s[c + k] under s.len - c >= k", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
+      "size_t c = (size_t)argc + 1; if (s.len - c < 2) return 1; return s[c] | s[c + 2]; }\n" },
+    { "lookahead: s[c + k] under s.len - c > k - 1", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
+      "size_t c = (size_t)argc + 1; while (s.len - c > 1) { return s[c] | s[c + 2]; } return 1; }\n" },
+    { "lookahead: cursor moved after the guard", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
+      "size_t c = (size_t)argc; if (s.len - c < 2) return 1; c = c + 2; return s[c] | s[c + 1]; }\n" },
+    { "lookahead: cursor moved after the first read", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
+      "size_t c = (size_t)argc; if (s.len - c < 2) return 1; uint8_t x = s[c]; c += 2; return x | s[c + 1]; }\n" },
+    { "lookahead: s.len - c wraps when c > s.len", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
+      "size_t c = (size_t)argc + 9; if (s.len - c < 2) return 1; return s[c] | s[c + 1]; }\n" },
+    { "lookahead: guard on one branch only", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
+      "size_t c = (size_t)argc + 2; if (argc > 5) { if (s.len - c < 2) return 1; } return s[c] | s[c + 1]; }\n" },
+    { "lookahead: first read is conditional", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
+      "size_t c = (size_t)argc + 9; if (s.len - c < 2) return 1; return (argc > 5 ? s[c] : 0) | s[c + 1]; }\n" },
     /* A compound assignment's value wraps at its type, like the stored value.
      * Native lowering left the 64-bit sum in the register: (x += 1) on INT32_MAX
      * was 2147483648, and _BitInt(40), stored in 8 bytes, kept the carry. */

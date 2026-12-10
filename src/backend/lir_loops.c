@@ -1,7 +1,7 @@
 /*
  * Loop patterns: native lowering for loop shapes with faster forms than the
  * scalar loop. Vector loops, narrow PCM loops, planar and byte image loops,
- * truncating pack loops, checked byte windows, and lookahead proofs.
+ * truncating pack loops, and checked byte windows.
  *
  * Statement lowering in lir.c reaches this module only through the
  * loop-pattern interface in lir_lower.h. The patterns build LIR with the
@@ -2296,95 +2296,6 @@ static bool lir_lower_byte_window(ScLirLower *lc, const ScStmt *loop) {
     return true;
 }
 
-typedef struct ScLookahead {
-    const ScExpr *access[8];
-    size_t count;
-} ScLookahead;
-
-/* Return the remaining-length guard on the path into a loop or past a
- * rejecting if. The subtraction is modular until the first read succeeds. */
-static const ScExpr *lir_lookahead_condition(const ScLirLower *lc, const ScStmt *previous) {
-    if (previous == nullptr || previous->kind != SC_STMT_IF || previous->if_s.else_br != nullptr) return nullptr;
-    const ScStmt *body = lir_window_statement(previous->if_s.then_br);
-    if (body == nullptr || body->kind != SC_STMT_RETURN) return nullptr;
-    const ScExpr *cond = previous->if_s.cond;
-    if (cond->kind == SC_EXPR_BINARY && cond->binary.op == SC_TOK_PIPEPIPE) {
-        const ScExpr *other = cond->binary.rhs;
-        /* Accept the common pair of rejecting range comparisons. On the
-         * false path the second comparison must not modify the first range. */
-        if (other->kind != SC_EXPR_BINARY || other->binary.op != SC_TOK_GT ||
-            !lir_window_local(lc, other->binary.lhs)) return nullptr;
-        const ScExpr *sub = other->binary.rhs;
-        if (sub->kind != SC_EXPR_BINARY || sub->binary.op != SC_TOK_MINUS ||
-            !lir_window_local(lc, sub->binary.rhs)) return nullptr;
-        const ScExpr *len = sub->binary.lhs;
-        if (len->kind != SC_EXPR_MEMBER || len->member.is_arrow ||
-            !lir_window_local(lc, len->member.base) || len->member.base->ty->kind != SC_TY_SLICE) return nullptr;
-        cond = cond->binary.lhs;
-    }
-    return cond;
-}
-
-static bool lir_collect_lookahead(ScLirLower *lc, const ScExpr *e, const ScExpr *slice, const ScExpr *cursor,
-                                  uint64_t extent, ScLookahead *plan) {
-    if (!sc_recursion_enter(lc->diag, e->span)) return false;
-    bool ok = false;
-    if (e->kind == SC_EXPR_CAST) {
-        ok = lir_collect_lookahead(lc, e->cast.expr, slice, cursor, extent, plan);
-    } else if (e->kind == SC_EXPR_BINARY && e->binary.op == SC_TOK_PIPE) {
-        ok = lir_collect_lookahead(lc, e->binary.lhs, slice, cursor, extent, plan) &&
-             lir_collect_lookahead(lc, e->binary.rhs, slice, cursor, extent, plan);
-    } else if (e->kind == SC_EXPR_BINARY && e->binary.op == SC_TOK_LSHIFT &&
-               e->binary.rhs->kind == SC_EXPR_INT) {
-        ok = lir_collect_lookahead(lc, e->binary.lhs, slice, cursor, extent, plan);
-    } else if (e->kind == SC_EXPR_INDEX && !e->ty->is_volatile &&
-               lir_window_name(e->index.base, slice->vrp_binding) &&
-               plan->count < sizeof plan->access / sizeof *plan->access) {
-        const ScExpr *index = e->index.index;
-        if (plan->count == 0) {
-            ok = lir_window_name(index, cursor->vrp_binding);
-        } else {
-            ok = index->kind == SC_EXPR_BINARY && index->binary.op == SC_TOK_PLUS &&
-                 lir_window_size(lc, index) && lir_window_name(index->binary.lhs, cursor->vrp_binding) &&
-                 index->binary.rhs->kind == SC_EXPR_INT && index->binary.rhs->int_lit.val < extent;
-        }
-        if (ok) plan->access[plan->count++] = e;
-    }
-    sc_recursion_leave(lc->diag);
-    return ok;
-}
-
-static void lir_lower_lookahead(ScLirLower *lc, const ScStmt *stmt, const ScExpr *guard, ScTokKind op) {
-    ScLookahead plan = {};
-    if (!lc->in_unsafe && lc->loops.guarded_index_count == 0 && stmt->kind == SC_STMT_VAR && !stmt->var.is_static &&
-        stmt->var.init != nullptr && guard != nullptr && guard->kind == SC_EXPR_BINARY && guard->binary.op == op) {
-        const ScExpr *remaining = guard->binary.lhs, *extent = guard->binary.rhs;
-        if (remaining->kind == SC_EXPR_BINARY && remaining->binary.op == SC_TOK_MINUS &&
-            lir_window_size(lc, remaining) && extent->kind == SC_EXPR_INT && extent->int_lit.val != 0) {
-            const ScExpr *len = remaining->binary.lhs, *cursor = remaining->binary.rhs;
-            if (len->kind == SC_EXPR_MEMBER && !len->member.is_arrow &&
-                strcmp(sc_intern_str(lc->intern, len->member.field), "len") == 0 &&
-                lir_window_local(lc, len->member.base) && len->member.base->ty->kind == SC_TY_SLICE &&
-                lir_window_local(lc, cursor) && lir_window_size(lc, cursor) &&
-                !lir_collect_lookahead(lc, stmt->var.init, len->member.base, cursor, extent->int_lit.val, &plan)) {
-                plan.count = 0;
-            }
-        }
-    }
-    if (plan.count < 2) {
-        lir_lower_stmt(lc, stmt);
-        return;
-    }
-    /* Native evaluation visits the first load before the later loads. Its
-     * successful check establishes cursor < len, so len - cursor >= extent
-     * is now a mathematical bound on every constant lookahead. */
-    lc->loops.guarded_indices = plan.access + 1;
-    lc->loops.guarded_index_count = plan.count - 1;
-    lir_lower_stmt(lc, stmt);
-    lc->loops.guarded_indices = nullptr;
-    lc->loops.guarded_index_count = 0;
-}
-
 /* ---------------------------------------------------------------------------
  * Loop-pattern interface (lir_lower.h).
  * ------------------------------------------------------------------------- */
@@ -2404,28 +2315,13 @@ void lir_loop_lower_fast_path(ScLirLower *lc, const ScStmt *loop, const ScLirLoo
     else if (lc->loops.guarded_index_count == 0) lir_lower_vector_loop(lc, loop, scalar_bb);
 }
 
-void lir_loop_lower_while_body(ScLirLower *lc, const ScStmt *loop) {
-    const ScStmt *outer_body = lc->loops.lookahead_body;
-    const ScExpr *outer_guard = lc->loops.lookahead_guard;
-    lc->loops.lookahead_body = loop->while_s.body;
-    lc->loops.lookahead_guard = loop->while_s.cond;
-    lir_lower_stmt(lc, loop->while_s.body);
-    lc->loops.lookahead_body = outer_body;
-    lc->loops.lookahead_guard = outer_guard;
-}
-
 void lir_loop_lower_statements(ScLirLower *lc, const ScStmt *s) {
     const ScStmt *preceding = lc->loops.preceding_statement;
     for (size_t i = 0; i < s->block.count; ++i) {
         const ScStmt *stmt = s->block.stmts[i];
         lc->loops.preceding_statement = stmt->kind == SC_STMT_WHILE && i > 0 ? s->block.stmts[i - 1] : nullptr;
         lir_debug_after_declaration(lc, stmt);
-        if (i == 0 && lc->loops.lookahead_body == s) {
-            lir_lower_lookahead(lc, stmt, lc->loops.lookahead_guard, SC_TOK_GT_EQ);
-        } else {
-            const ScExpr *guard = i == 0 ? nullptr : lir_lookahead_condition(lc, s->block.stmts[i - 1]);
-            lir_lower_lookahead(lc, stmt, guard, SC_TOK_LT);
-        }
+        lir_lower_stmt(lc, stmt);
     }
     lc->loops.preceding_statement = preceding;
 }

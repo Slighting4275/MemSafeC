@@ -45,6 +45,18 @@ typedef struct ScWindow {
 
 static constexpr size_t SC_VRP_MAX_RELATIONS = 24;
 static constexpr size_t SC_VRP_MAX_WINDOWS = 8;
+
+/* A remaining-length guard end - start >= minimum seen before start <= end
+ * was proven: it becomes the relation start + minimum <= end once a checked
+ * read bounds start (sc_sequenced_reads). */
+typedef struct ScPending {
+    ScBound start, end;
+    ScIntType type;
+    ScVrpInt minimum;
+    bool strict;
+} ScPending;
+
+static constexpr size_t SC_VRP_MAX_PENDING = 8;
 static constexpr size_t SC_VRP_EXIT = SIZE_MAX;
 
 typedef struct ScVrpState {
@@ -53,6 +65,8 @@ typedef struct ScVrpState {
     size_t relation_count;
     ScWindow windows[SC_VRP_MAX_WINDOWS];
     size_t window_count;
+    ScPending pending[SC_VRP_MAX_PENDING];
+    size_t pending_count;
     bool reachable;
 } ScVrpState;
 
@@ -363,6 +377,12 @@ static void sc_invalidate(const ScVrp *v, ScVrpState *s, const ScVrpBinding *b) 
         if (w.increment.binding != b && w.start.binding != b && w.end.binding != b) s->windows[kept++] = w;
     }
     s->window_count = kept;
+    kept = 0;
+    for (size_t i = 0; i < s->pending_count; ++i) {
+        ScPending p = s->pending[i];
+        if (p.start.binding != b && p.end.binding != b) s->pending[kept++] = p;
+    }
+    s->pending_count = kept;
 }
 
 static void sc_invalidate_aliases(const ScVrp *v, ScVrpState *s) {
@@ -392,6 +412,16 @@ static bool sc_window_in(const ScVrpState *s, ScWindow w) {
         ScWindow other = s->windows[i];
         if ((!w.strict || other.strict) && sc_bound_equal(w.start, other.start) &&
             sc_bound_equal(w.increment, other.increment) && sc_bound_equal(w.end, other.end)) return true;
+    }
+    return false;
+}
+
+static bool sc_pending_in(const ScVrpState *s, ScPending p) {
+    for (size_t i = 0; i < s->pending_count; ++i) {
+        ScPending other = s->pending[i];
+        if ((!p.strict || other.strict) && sc_bound_equal(p.start, other.start) &&
+            sc_bound_equal(p.end, other.end) && p.type.bits == other.type.bits &&
+            p.type.is_unsigned == other.type.is_unsigned && p.minimum == other.minimum) return true;
     }
     return false;
 }
@@ -604,6 +634,17 @@ static bool sc_join(const ScVrp *v, ScVrpState *to, const ScVrpState *from, bool
         }
     }
     to->window_count = kept;
+    kept = 0;
+    for (size_t i = 0; i < to->pending_count; ++i) {
+        ScPending p = to->pending[i];
+        if (sc_pending_in(from, p)) to->pending[kept++] = p;
+        else {
+            changed = true;
+            p.strict = false;
+            if (to->pending[i].strict && sc_pending_in(from, p)) to->pending[kept++] = p;
+        }
+    }
+    to->pending_count = kept;
     return changed;
 }
 
@@ -640,7 +681,18 @@ static void sc_assume_remaining(const ScVrp *v, ScVrpState *s, ScValue minimum,
     if (!t.is_unsigned || !comparison.is_unsigned || comparison.bits < t.bits) return;
     start = sc_convert(start, t);
     end = sc_convert(end, t);
-    if (!sc_proves_order(v, s, start, end, false)) return;
+    if (!sc_proves_order(v, s, start, end, false)) {
+        ScPending p = { .start = start.bound, .end = end.bound, .type = t,
+                        .minimum = minimum.range.lo, .strict = strict };
+        if (minimum.range.lo == minimum.range.hi && start.bound.valid && end.bound.valid &&
+            start.bound.binding != nullptr && end.bound.binding != nullptr &&
+            !start.bound.binding->type->is_volatile && !end.bound.binding->type->is_volatile &&
+            !start.bound.binding->address_taken &&
+            !end.bound.binding->address_taken && s->pending_count < SC_VRP_MAX_PENDING && !sc_pending_in(s, p)) {
+            s->pending[s->pending_count++] = p;
+        }
+        return;
+    }
     if (minimum.range.lo == minimum.range.hi) {
         ScBound required = sc_bound_transform(start.bound, 1, minimum.range.lo);
         sc_add_relation(s, required, end.bound, strict);
@@ -1078,6 +1130,78 @@ static void sc_after_slice_read(const ScVrp *v, ScVrpState *s, const ScExpr *e) 
     }
 }
 
+/* A pending remaining-length guard becomes a relation once its start is
+ * bounded by its end. */
+static void sc_settle_pending(const ScVrp *v, ScVrpState *s) {
+    for (size_t i = 0; i < s->pending_count; ++i) {
+        ScPending p = s->pending[i];
+        ScValue start = sc_affine_value(v, s, p.start, p.type);
+        ScValue end = sc_affine_value(v, s, p.end, p.type);
+        if (sc_proves_order(v, s, start, end, false)) {
+            sc_add_relation(s, sc_bound_transform(p.start, 1, p.minimum), p.end, p.strict);
+        }
+    }
+}
+
+/* Walk an effect-free expression in native evaluation order (operands left
+ * to right). A slice read that returned establishes index < len for every
+ * later operand, which settles a pending guard: after s[c], s.len - c >= k
+ * proves s[c + j] for j < k. Those later reads get bounds_after_check, not
+ * bounds_elided: Backend A's C leaves the operands unsequenced. The walk
+ * stops at anything that is not evaluated unconditionally and in order. */
+static void sc_sequenced_reads_impl(const ScVrp *v, ScVrpState *s, ScExpr *e);
+
+static void sc_sequenced_reads(const ScVrp *v, ScVrpState *s, ScExpr *e) {
+    ScDiagEngine *diag = v->sema->diag;
+    if (e == nullptr || !sc_recursion_enter(diag, e->span)) return;
+    sc_sequenced_reads_impl(v, s, e);
+    sc_recursion_leave(diag);
+}
+
+static void sc_sequenced_reads_impl(const ScVrp *v, ScVrpState *s, ScExpr *e) {
+    switch (e->kind) {
+        case SC_EXPR_CAST:
+            sc_sequenced_reads(v, s, e->cast.expr);
+            break;
+        case SC_EXPR_UNARY:
+            if (e->unary.op != SC_TOK_AMP && e->unary.op != SC_TOK_PLUSPLUS && e->unary.op != SC_TOK_MINUSMINUS) {
+                sc_sequenced_reads(v, s, e->unary.operand);
+            }
+            break;
+        case SC_EXPR_BINARY:
+            if (e->binary.op != SC_TOK_AMPAMP && e->binary.op != SC_TOK_PIPEPIPE && !sc_is_assign(e->binary.op)) {
+                sc_sequenced_reads(v, s, e->binary.lhs);
+                sc_sequenced_reads(v, s, e->binary.rhs);
+            }
+            break;
+        case SC_EXPR_INDEX: {
+            const ScVrpBinding *slice = e->index.base->vrp_binding;
+            if (e->index.base->kind != SC_EXPR_IDENT || slice == nullptr || slice->type->kind != SC_TY_SLICE) break;
+            sc_sequenced_reads(v, s, e->index.index);
+            if (!e->index.bounds_elided) {
+                ScValue len = sc_binding_value(v, s, slice);
+                ScValue i = sc_value(v, s, e->index.index);
+                e->index.bounds_after_check = (i.range.lo >= 0 && sc_proves_order(v, s, i, len, true)) ||
+                                              sc_index_window_proves(v, s, e->index.index, len);
+            }
+            sc_after_slice_read(v, s, e);
+            sc_settle_pending(v, s);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+/* The ordered walk settles remaining-length guards, so it runs only when one
+ * is pending; other reads keep exactly the proofs sc_visit gave them. */
+static void sc_sequenced_check(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
+    if (s->pending_count == 0) return;
+    ScVrpState order = sc_clone_state(v, s);
+    sc_sequenced_reads(v, &order, e);
+    free(order.ranges);
+}
+
 /* In a standalone slice initializer s[i++], the index is the old cursor.
  * On return from its check, the new cursor is at most the slice length. */
 static bool sc_postincrement_read(const ScVrp *v, ScVrpState *s, ScExpr *e, bool check) {
@@ -1108,6 +1232,7 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
         }
         bool effects = sc_effects(v, s, e);
         if (check) sc_visit(v, s, e);
+        if (check && !effects) sc_sequenced_check(v, s, e);
         bool slice = bb->decl->type->kind == SC_TY_SLICE;
         ScValue val = slice ? sc_slice_value(v, s, e) : sc_value(v, s, e);
         ScRelation quotient = effects || slice ? (ScRelation){} : sc_quotient_relation(v, s, bb->decl, e, val);
@@ -1123,6 +1248,7 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
         const ScVrpBinding *binding = e->binary.lhs->vrp_binding;
         bool effects = sc_effects(v, s, rhs);
         if (check) sc_visit(v, s, rhs);
+        if (check && !effects) sc_sequenced_check(v, s, rhs);
         if (!effects && binding->type->kind == SC_TY_SLICE && e->binary.op == SC_TOK_EQ) {
             sc_store(v, s, binding, sc_slice_value(v, s, rhs));
         } else if (e->binary.op == SC_TOK_EQ && binding->type->kind != SC_TY_SLICE) {
@@ -1151,6 +1277,7 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
     }
     bool effects = sc_effects(v, s, e);
     if (check) sc_visit(v, s, e);
+    if (check && !effects) sc_sequenced_check(v, s, e);
     return bb->branch && !effects;
 }
 
@@ -1465,6 +1592,9 @@ static bool sc_covers(const ScVrp *v, const ScVrpState *cover, const ScVrpState 
     }
     for (size_t i = 0; i < cover->window_count; ++i) {
         if (!sc_window_in(incoming, cover->windows[i])) return false;
+    }
+    for (size_t i = 0; i < cover->pending_count; ++i) {
+        if (!sc_pending_in(incoming, cover->pending[i])) return false;
     }
     return true;
 }

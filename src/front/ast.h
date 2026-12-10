@@ -198,6 +198,12 @@ struct ScExpr {
             const ScExpr *crt_argc; /* Checked subscript of the CRT's argument vector. */
             bool cstr_bytes; /* Byte subscript of a proven NUL-terminated CRT argument. */
             bool bounds_elided; /* Proven 0 <= index < len by VRP */
+            /* Proven by VRP only if the expression's earlier operands run first:
+             * an earlier checked s[c] in the same expression bounds the cursor
+             * for a remaining-length guard. Native code evaluates operands left
+             * to right and honours it; Backend A's C leaves them unsequenced and
+             * keeps the check. */
+            bool bounds_after_check;
         } index;
         struct {
             ScExpr *base;

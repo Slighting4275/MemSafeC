@@ -66,8 +66,6 @@ typedef struct ScLirLabel {
  * loop-pattern interface below. */
 typedef struct ScLirLoopContext {
     const ScStmt *preceding_statement; /* Statement before a while loop in the same block. */
-    const ScStmt *lookahead_body;      /* Body of the enclosing while loop. */
-    const ScExpr *lookahead_guard;     /* Its condition. */
     bool in_guarded_pack;
     const ScExpr *const *guarded_indices; /* Slice indices proven in bounds on this path. */
     size_t guarded_index_count;
@@ -185,11 +183,9 @@ bool lir_loop_lower_whole(ScLirLower *lc, const ScStmt *loop, ScLirLoopPlan *pla
 /* For a for loop: emits any fast path ahead of the scalar loop at scalar_bb.
  * Called after the loop's init statement. */
 void lir_loop_lower_fast_path(ScLirLower *lc, const ScStmt *loop, const ScLirLoopPlan *plan, uint32_t scalar_bb);
-/* Lowers a while loop's body with the loop's lookahead context. */
-void lir_loop_lower_while_body(ScLirLower *lc, const ScStmt *loop);
-/* Lowers the statements of a block, applying lookahead proofs between them. */
+/* Lowers the statements of a block, noting each while loop's preceding statement. */
 void lir_loop_lower_statements(ScLirLower *lc, const ScStmt *block);
-/* True if a pattern proved this slice index in bounds on the current path. */
+/* True if guarded pack proved this slice index in bounds on the current path. */
 bool lir_loop_index_proven(const ScLirLower *lc, const ScExpr *index);
 
 #endif /* SC_BACKEND_LIR_LOWER_H */
