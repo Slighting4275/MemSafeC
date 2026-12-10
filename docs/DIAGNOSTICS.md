@@ -33,9 +33,15 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 
 `SC0239` reports an array whose elements need dropping: owned pointers or slices, or structs that own something, at any depth. No backend drops array elements yet, so such an array would leak every element. A struct whose only cleanup is a handle destructor (`[[sc::drop_ptr]]`) is released only through an owned pointer, so an array of it held by value is accepted.
 
+`SC0301` reports reading a variable that may be uninitialized. It also reports writing an owned field (`s.a = v`, `s.inner.a = v`) of a struct that may be uninitialized, inside `__unsafe` too: the struct owns no value, so it is not dropped, and the value written would leak. Assign the whole struct instead. A scalar field may still be written piecewise.
+
+`SC0302` reports using an owned value after it was moved. It also reports writing an owned field of a struct that was moved, on some path or on all of them, for the same reason as `SC0301`.
+
 `SC0306` reports moving an owned field out of a struct that drops its fields, through drop glue or a custom destructor. Moves are tracked per variable, so the struct's drop would release that field a second time. Empty a `_Nullable` pointer field with `_Take`, or move the whole struct.
 
 `SC0307` reports moving an owned value out from behind a pointer, outside `__unsafe`: `p->a`, `(*p).a` or `*pp` in a move position. The place belongs to a variable this function cannot see, whose drop would release the value a second time. Empty the place with `_Take`, which leaves `nullptr` behind for that drop to skip.
+
+`SC0308` reports assigning over an owned variable, a parameter included, that holds a value on some paths to the assignment and none on others: moved on one branch, or set on one branch only. The assignment must drop the old value where there is one, and nothing records which path was taken (ADR 0002). A secondary label points at the move. Assign the variable on every path, or empty it with `_Take` first. A variable that is moved on every path, or moved by the right-hand side itself (`p = transform(p)`), is simply filled.
 
 `SC0502` reports a direct change to a tagged union's tag outside `__unsafe`: assigning it (`u.tag = K`, `p->tag = K`) or taking its address (`&u.tag`), since a pointer to the tag could write it later. Assign a whole value, whose initializer names the tag and its variant together.
 

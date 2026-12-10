@@ -112,6 +112,7 @@ typedef struct ScMirStmt {
     size_t call_arg_count;
     ScMirRefKind ref_kind;
     ScExitAction *exit_action; /* For DROP: the exit plan action it lowers */
+    const ScType *value_type; /* For an assignment's WRITE_PLACE: the type of the place written */
 } ScMirStmt;
 
 typedef enum ScMirTermKind : uint8_t {

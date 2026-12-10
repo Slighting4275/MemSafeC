@@ -717,6 +717,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                             .span = e->span,
                             .dst = lhs_pl,
                             .src = sc_place_local(rhs_loc),
+                            .value_type = e->binary.lhs->ty,
                         });
                         if (lhs_pl.field_depth == 0) {
                             sc_mir_emit(lc, (ScMirStmt){

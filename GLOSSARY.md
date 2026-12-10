@@ -38,3 +38,11 @@ _Avoid_: field move
 **`_Take`**:
 Moving an owned pointer out of a `_Nullable` place and leaving `nullptr` behind, so whatever **drops** that place later finds nothing to release.
 _Avoid_: steal, swap-out
+
+**Drop on overwrite**:
+Assigning a new value over an **owned value** a place still holds: the old value is **dropped** once the new one has been computed and stored. A place that holds no value, because it was moved out or never set, is just filled.
+_Avoid_: reassignment drop, implicit free
+
+**Raw store**:
+A store through a pointer inside `__unsafe` that writes over the place without **dropping** what it held, for memory that holds no value yet. Code that overwrites a live value this way **`_Take`**s it first.
+_Avoid_: unchecked write, placement store

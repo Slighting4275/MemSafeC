@@ -56,6 +56,59 @@ static void sc_check_partial_move(ScDiagEngine *diag, const ScMirFunc *fn, const
                   "cannot move an owned field out of a struct that drops its fields; empty the field with _Take");
 }
 
+/* A statement moving `loc` out whole, preferring one earlier in `bb`, for
+ * the secondary label of SC0308. */
+static const ScMirStmt *sc_find_move(const ScMirFunc *fn, const ScMirBlock *bb, size_t before, uint32_t loc) {
+    for (size_t i = before; i > 0; --i) {
+        const ScMirStmt *s = &bb->stmts[i - 1];
+        if (s->kind == SC_MIR_MOVE && s->src.local == loc && s->src.field_depth == 0 && !s->src.has_deref) return s;
+    }
+    for (size_t b = 0; b < fn->block_count; ++b) {
+        for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {
+            const ScMirStmt *s = &fn->blocks[b].stmts[i];
+            if (s->kind == SC_MIR_MOVE && s->src.local == loc && s->src.field_depth == 0 && !s->src.has_deref) return s;
+        }
+    }
+    return nullptr;
+}
+
+/* ADR 0002 decisions 1 and 3: an assignment of an owned value decides at the
+ * write, after the right-hand side, whether the place still owns a value. A
+ * variable that owns one on some paths only would need a drop flag. An owned
+ * field written in place needs its whole struct live, or the value it gets
+ * would leak with the struct, which is not dropped. A place behind a pointer
+ * or an index is not the variable's to judge. */
+static void sc_check_overwrite(ScDiagEngine *diag, const ScMirFunc *fn, const ScMirBlock *bb, size_t at,
+                               const ScMoveState *must, const ScMoveState *may) {
+    const ScMirStmt *s = &bb->stmts[at];
+    uint32_t loc = s->dst.local;
+    if (loc >= fn->local_count || s->dst.has_deref || s->dst.has_index || !sc_type_is_owned(s->value_type)) return;
+    ScMoveState now = must[loc];
+    if (now == SC_MV_INIT || now == SC_MV_UNREACHABLE) return;
+    if (s->dst.field_depth == 0) {
+        if (may[loc] != SC_MV_INIT) return; /* dead on every path: the store re-initializes it */
+        const ScMirStmt *mv = sc_find_move(fn, bb, at, loc);
+        ScDiagLabel lbl = {
+            .span = mv != nullptr ? mv->span : fn->locals[loc].span,
+            .message = mv != nullptr ? "moved here on some paths" : "declared here, left without a value on some paths",
+            .is_primary = false,
+        };
+        sc_diag_emit(diag, SC_DIAG_ERROR, "SC0308", s->span,
+                     "overwriting an owned variable that is moved on only some paths",
+                     &lbl, 1,
+                     "on the other paths it still owns a value, and nothing records which",
+                     "assign it on every path, or empty it with `_Take` first");
+        return;
+    }
+    bool uninit = now == SC_MV_UNINIT || now == SC_MV_MAYBE_UNINIT;
+    sc_diag_emit(diag, SC_DIAG_ERROR, uninit ? "SC0301" : "SC0302", s->span,
+                 uninit ? "writing an owned field of a struct that may be uninitialized"
+                        : "writing an owned field of a struct that may have been moved",
+                 nullptr, 0,
+                 "the struct is not dropped, so the value written here would leak",
+                 "assign the whole struct instead");
+}
+
 static void sc_transfer_stmt(const ScMirFunc *fn, const ScMirStmt *s, ScMoveState *st, ScDiagEngine *diag) {
     switch (s->kind) {
         case SC_MIR_INIT:
@@ -229,6 +282,7 @@ static void sc_check_moves_func(ScDiagEngine *diag, const ScMirFunc *fn) {
             if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->dst.local < n_locals) {
                 sc_record_owns(s->exit_action, tmp[s->dst.local], may[s->dst.local]);
             }
+            if (s->kind == SC_MIR_WRITE_PLACE) sc_check_overwrite(diag, fn, bb, i, tmp, may);
             sc_transfer_stmt(fn, s, tmp, diag);
             sc_transfer_stmt(fn, s, may, nullptr);
         }

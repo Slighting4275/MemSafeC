@@ -6,6 +6,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Fixed
 
+- **Behaviour change:** the first step of drop on overwrite (`docs/adr/0002-drop-on-overwrite.md`, now accepted) rejects the assignments over an owned place that no drop could handle correctly. Each would leak today and could not be dropped once overwrites drop the old value:
+  - assigning over an owned variable or parameter that holds a value on some paths only, moved or set on one branch, is `error[SC0308]`, with a label at the move. A variable moved on every path, or by the right-hand side itself (`p = p`, `p = transform(p)`), is still simply filled;
+  - writing an owned field of a struct that may be uninitialized is `error[SC0301]`, and of one that was moved on some or every path `error[SC0302]`, inside `__unsafe` too: the struct is not dropped, so the value written leaked. Scalar fields may still be written piecewise, and writes through a pointer are unaffected.
+
+  No generated code changes and no corpus unit changes verdict. `tests/fail/41` to `43` are the regression probes. `GLOSSARY.md` gains **drop on overwrite** and **raw store**.
 - **Behaviour change:** outside `__unsafe`, a value that may be `nullptr` can no longer go into a non-nullable pointer slot (`error[SC0505]`). Typeck left a `_Nullable` value of the same pointer type to the flow checker, so that a narrowed one is accepted, but the flow checker checked only a dereference of the variable itself. Every other path let `nullptr` into a non-nullable slot that safe code then dereferenced, a segfault in native code and under `cc`:
   - a field or array element initializer, compound literals and positional items included, and a field assignment, through a pointer included;
   - a non-nullable variable initialized or assigned from it, which the next store or call then passed on unchecked;
