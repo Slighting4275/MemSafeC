@@ -91,10 +91,14 @@ static void a64_mov_reg(ScCodeObj *o, uint32_t rd, uint32_t rs) {
     a64_emit(o, 0xAA0003E0U | (rs << 16) | rd); /* mov rd, rs (orr rd, xzr, rs) */
 }
 
+/* Allocatable GPR r: x19-x28 (callee-saved), then x12-x15. DWARF numbers x registers the same way. */
+static uint8_t a64_alloc_gpr(int r) {
+    return (uint8_t)(r < SC_A64_CALLEE_REGS ? 19 + r : 12 + r - SC_A64_CALLEE_REGS);
+}
+
 static uint32_t a64_register(const ScLirFunc *fn, uint32_t vreg, uint32_t scratch) {
     if (vreg >= fn->vreg_count || fn->ra.vreg_to_reg == nullptr || fn->ra.vreg_to_reg[vreg] < 0) return scratch;
-    int r = fn->ra.vreg_to_reg[vreg];
-    return (uint32_t)(r < SC_A64_CALLEE_REGS ? 19 + r : 12 + r - SC_A64_CALLEE_REGS);
+    return a64_alloc_gpr(fn->ra.vreg_to_reg[vreg]);
 }
 
 static void a64_load_vreg(ScCodeObj *o, const ScLirFunc *fn, uint32_t rd, uint32_t vreg) {
@@ -1275,5 +1279,7 @@ void sc_a64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out) 
         /* v0-v15 are encoder scratch and argument registers. */
         .simd_first = 16,
         .simd_limit = 32,
+        .dwarf_gpr = a64_alloc_gpr,
+        .dwarf_simd_base = 64, /* v0 */
     };
 }

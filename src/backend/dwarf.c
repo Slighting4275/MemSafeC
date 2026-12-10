@@ -120,6 +120,7 @@ typedef struct ScDwarf {
     const ScDwarfInput *input;
     const ScCodeObj *code;
     const ScTargetInfo *target;
+    ScLirRegConvention regs; /* DWARF numbers for allocated registers */
     uint64_t text, data;
     ScDwarfBuffer *sections;
     ScArena arena;
@@ -752,15 +753,9 @@ static ScDwarfPlace dwarf_value_home(const ScDwarf *d, const ScDwarfFunction *fn
     const ScRegAllocResult *ra = &fn->lir->ra;
     if (ra->remat[value.vreg].active) return (ScDwarfPlace){ DWARF_CONSTANT, ra->remat[value.vreg].value };
     int reg = ra->vreg_to_reg[value.vreg];
-    bool x64 = d->target->arch == SC_ARCH_X86_64;
-    if (reg >= 0) {
-        /* The x86-64 allocator only uses GPRs whose ISA and DWARF numbers agree. */
-        static const uint8_t x86[] = { 3, 12, 13, 14, 15, 8, 9, 10, 11 };
-        int dwarf_regnum = x64 ? x86[reg] : reg < SC_A64_CALLEE_REGS ? 19 + reg : 12 + reg - SC_A64_CALLEE_REGS;
-        return (ScDwarfPlace){ DWARF_REGISTER, dwarf_regnum };
-    }
+    if (reg >= 0) return (ScDwarfPlace){ DWARF_REGISTER, d->regs.dwarf_gpr(reg) };
     if (ra->vreg_to_simd != nullptr && ra->vreg_to_simd[value.vreg] >= 0 && ra->simd_width[value.vreg] == 1)
-        return (ScDwarfPlace){ DWARF_REGISTER, (x64 ? 17 : 64) + ra->vreg_to_simd[value.vreg] };
+        return (ScDwarfPlace){ DWARF_REGISTER, d->regs.dwarf_simd_base + ra->vreg_to_simd[value.vreg] };
     if (ra->vreg_to_slot[value.vreg] != 0) return (ScDwarfPlace){ DWARF_STACK, ra->vreg_to_slot[value.vreg] };
     return (ScDwarfPlace){};
 }
@@ -982,6 +977,7 @@ void sc_dwarf_build(const ScDwarfInput *input, const ScCodeObj *code, const ScTa
     const ScLirProgram *prog = input->program;
     sc_arena_init(&d.arena, 0);
     sc_intern_init(&d.strings, &d.arena, 64);
+    (void)sc_lir_reg_convention(target, &d.regs);
     d.abstracts = sc_arena_alloc_array(&d.arena, uint32_t, prog->func_count + 1);
     dwarf_abbrevs(&sections[SC_DEBUG_ABBREV]);
     dwarf_line_header(&d);

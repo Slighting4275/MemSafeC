@@ -313,10 +313,16 @@ typedef struct ScLirRegConvention {
     int32_t remat_min, remat_max;
     bool remat_mutable_defs;    /* Rematerialize constants redefined on later loop entries. */
     int simd_first, simd_limit; /* Allocatable SIMD registers [simd_first, simd_limit). */
+    /* DWARF numbers for debug locations: allocatable GPR reg (an index into the
+     * callee-saved then caller-saved bank), and SIMD register 0. */
+    uint8_t (*dwarf_gpr)(int reg);
+    uint8_t dwarf_simd_base;
 } ScLirRegConvention;
 
 void sc_x64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out);
 void sc_a64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out);
+/* The target's convention, or false for a target with no register allocation. */
+bool sc_lir_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out);
 
 typedef struct ScRematConstant {
     int32_t value;

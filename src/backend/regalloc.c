@@ -500,6 +500,14 @@ static bool ra_assign_regs(ScArena *arena, ScLirFunc *fn, const ScLirRegConventi
     sc_arena_destroy(&scratch);
     return vectors_fit && (!sc_lir_has(fn, SC_LIR_VECTORS) || ra_simd_body_fits(fn));
 }
+
+bool sc_lir_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out) {
+    if (target->arch == SC_ARCH_X86_64) sc_x64_reg_convention(target, out);
+    else if (target->arch == SC_ARCH_AARCH64) sc_a64_reg_convention(target, out);
+    else return false;
+    return true;
+}
+
 void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog) {
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         ScLirFunc *fn = &prog->funcs[fi];
@@ -510,10 +518,7 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
         fn->ra.used_callee_regs = 0;
 
         ScLirRegConvention conv;
-        bool allocate = true;
-        if (target->arch == SC_ARCH_X86_64)       sc_x64_reg_convention(target, &conv);
-        else if (target->arch == SC_ARCH_AARCH64) sc_a64_reg_convention(target, &conv);
-        else allocate = false;
+        bool allocate = sc_lir_reg_convention(target, &conv);
         int num_regs = allocate ? conv.callee_regs : 0;
 
         if (allocate) {

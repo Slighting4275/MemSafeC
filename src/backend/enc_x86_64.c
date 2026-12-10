@@ -2409,6 +2409,10 @@ static uint16_t x64_pending_arg_bit(const ScLirInst *arg, int callee_regs) {
     return 0;
 }
 
+static uint8_t x64_dwarf_gpr(int reg) {
+    return x64_dwarf_reg(X64_ALLOC_REGS[reg]);
+}
+
 void sc_x64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out) {
     *out = (ScLirRegConvention){
         .callee_regs = 5,
@@ -2425,5 +2429,7 @@ void sc_x64_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out) 
         /* xmm0/xmm1 are encoder scratch. Win64 has six volatile XMM registers. */
         .simd_first = 2,
         .simd_limit = target->shadow_space == 0 ? 16 : 6,
+        .dwarf_gpr = x64_dwarf_gpr,
+        .dwarf_simd_base = 17, /* xmm0 */
     };
 }
