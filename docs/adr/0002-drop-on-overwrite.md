@@ -23,11 +23,12 @@ The change that made drop dispatch on a tagged union's tag sound landed first, a
    - **A dereference anywhere on the path** (`*pp`, `p->a`, `(*p).inner.a`, `s.q->a`), and **an owned slice's element** (`xs[i]`, whose buffer is behind `xs.ptr`): in safe code the old value is always dropped, behind a null check when the type is `_Nullable`, after the bounds check for a slice. Since `SC0307`, safe code can empty such a place only with `_Take`, so it always holds a live value or `nullptr`. Inside `__unsafe` the store is raw and drops nothing: authors who overwrite live memory there `_Take` it first. `s.q->a` still needs `s` initialized, as any read of `s.q` does.
    - **A whole struct**, a tagged union included: the old value's drop, its glue or its `[[sc::drop]]` destructor; for a tagged union, the variant the old tag selects. Writing one variant field needs the tag test `SC0504` already requires, then drops that field's old value.
    - **A field of a struct with a custom destructor** behaves like any field. ADR 0001 decision 4 makes such fields `_Nullable`, so the drop is behind a null check, as `sink(_Take(s.a)); s.a = v;` would be.
-4. **The overwrite drop is an exit action.** The type checker attaches one `ScExitAction` of kind `SC_EXIT_DROP` to each assignment of an owned value. Its `glue`, `drop` and `drop_destructors` come from the builder scope exit uses, aimed at a synthetic `_sc_old` temporary rather than at the place, so `_sc_drop_struct_<Tag>(&_sc_old)` and a `[[sc::drop]]` call take its address on Backend A and in native code alike. MIR lowering emits `SC_MIR_DROP` naming that action after the right-hand side and before `WRITE_PLACE`. The move checker records `owns` on it as it does at scope exit; `MAYBE` there is `SC0308`. In safe code a store through a pointer forces `owns` to `YES`; inside `__unsafe` it gets no action. Backend A and native code emit the decision 2 sequence only when `owns` is `YES`; otherwise the store is emitted as today.
+4. **The overwrite drop is an exit action.** The type checker attaches one `ScExitAction` of kind `SC_EXIT_DROP` to each assignment of an owned value. Its `glue`, `drop` and `drop_destructors` come from the builder scope exit uses, aimed at a synthetic `_sc_old` temporary rather than at the place (the right-hand side's temporary is `_sc_new`, since `_Take` already declares `_sc_tmp`), so `_sc_drop_struct_<Tag>(&_sc_old)` and a `[[sc::drop]]` call take its address on Backend A and in native code alike. MIR lowering emits `SC_MIR_DROP` naming that action after the right-hand side and before `WRITE_PLACE`. The move checker records `owns` on it as it does at scope exit; `MAYBE` there is `SC0308`. In safe code a store through a pointer forces `owns` to `YES`; inside `__unsafe` it gets no action. Backend A and native code emit the decision 2 sequence only when `owns` is `YES` (or `MAYBE`, which `SC0308` has already rejected); otherwise, `owns` included `UNKNOWN` when lowering runs before the move checker, the store is emitted as today.
 5. **Native code calls destructors but frees nothing**, as ADR 0001 decision 7 settled: its overwrite drop runs the destructors the old value reaches and skips heap frees.
 6. **Diagnostics.**
    - `SC0308` (new): *overwriting an owned variable that is moved on only some paths; assign it on every path, or empty it with `_Take` first*, with a secondary label at the move.
    - `SC0301` and `SC0302` gain the owned-field write into a struct that is not live.
+   - `SC0309` (new, found while implementing): *an assignment that drops the value it overwrites must be a statement of its own*, for one used as a value (`eat(t = mk())`, a condition), whose drop would have no statement to run after the store in.
 
 ## Considered options
 
@@ -52,8 +53,8 @@ The change that made drop dispatch on a tagged union's tag sound landed first, a
 ## Delivery
 
 1. Landed: `f4d654d`, safe code cannot forge a tagged union's tag.
-2. This ADR, the glossary terms (**drop on overwrite**, **raw store**) and the new rejections (`SC0308`, the owned-field writes under `SC0301` and `SC0302`). No generated code changes, so codegen identity holds on every unit but the new `tests/fail` programs.
-3. The overwrite drops on Backend A and in native code, built test-first.
+2. Landed: `4710e3c`, this ADR, the glossary terms (**drop on overwrite**, **raw store**) and the new rejections (`SC0308`, the owned-field writes under `SC0301` and `SC0302`). No generated code changes, so codegen identity holds on every unit but the new `tests/fail` programs.
+3. Landed: `1715266`, the overwrite drops on Backend A and in native code, built test-first.
 
 ## Deferred, each its own follow-up
 

@@ -44,5 +44,5 @@ Assigning a new value over an **owned value** a place still holds: the old value
 _Avoid_: reassignment drop, implicit free
 
 **Raw store**:
-A store through a pointer inside `__unsafe` that writes over the place without **dropping** what it held, for memory that holds no value yet. Code that overwrites a live value this way **`_Take`**s it first.
+A store through a pointer, or to an owned slice's element, inside `__unsafe` that writes over the place without **dropping** what it held, for memory that holds no value yet. Code that overwrites a live value this way **`_Take`**s it first.
 _Avoid_: unchecked write, placement store
