@@ -383,6 +383,45 @@ static void m11b_debugger(TestBackend isa, const char *var_image, const char *un
     printf("PASS [M11b] GDB %s source breakpoint, values and inline trap\n", d.remote ? d.emulator : "native x86-64");
 }
 
+/* Drop on overwrite (ADR 0002) adds the `_sc_old` temporary and a destructor
+ * call after each store: with -g the code stays byte-identical and the DWARF
+ * verifies, on each ISA. */
+static char overwrite_source[] =
+    "#include <stdint.h>\n"
+    "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+    "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+    "struct Box { struct Tok t; };\n"
+    "static void put(struct Box *b, int64_t v) { b->t = (struct Tok){ .v = v }; }\n"
+    "int main(int argc, char **argv) {\n"
+    "    (void)argv;\n"
+    "    struct Tok t = { .v = argc };\n"
+    "    for (int32_t i = 0; i < 3; i++) { t = (struct Tok){ .v = 10 + i }; }\n"
+    "    t = t;\n"
+    "    struct Box b = { .t = { .v = 20 } };\n"
+    "    put(&b, 21);\n"
+    "    return 0;\n"
+    "}\n";
+
+static void overwrite_debug(const char *work) {
+    Path source;
+    path_format(source, "%s/overwrite.sc", work);
+    put_blob(source, (Blob){ .data = overwrite_source, .size = sizeof overwrite_source - 1 });
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug;
+        path_format(plain, "%s/%s-overwrite", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        build_test(isas[i], plain, (const char *const[]){ source, nullptr }, nullptr);
+        build_test(isas[i], debug, (const char *const[]){ source, nullptr }, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        Blob image = read_file(debug);
+        Blob dwarf = verify_dwarf(debug, image);
+        REQUIRE(has(dwarf, "_sc_old"));
+        free(dwarf.data);
+        free(image.data);
+        printf("PASS [M11b] %s: an overwrite drop keeps .text/.eh_frame identical under -g\n", isa_names[i]);
+    }
+}
+
 static void m11b(const char *probe) {
     const char *work = "build/tests/m11b";
     make_dir(work);
@@ -435,6 +474,7 @@ static void m11b(const char *probe) {
         printf("PASS [M11b] %s: 2 .text/.eh_frame byte-identical pairs and clean DWARF reads\n", isa_names[i]);
         if (i != 1) m11b_debugger(isas[i], images[0], images[1]);
     }
+    overwrite_debug(work);
 }
 
 typedef struct LocationFunction {

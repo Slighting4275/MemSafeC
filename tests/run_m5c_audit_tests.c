@@ -1062,6 +1062,23 @@ static const char VALUE_DESTRUCTOR_SRC[] = HDR
     "__unsafe { hold((struct Tok *_Owned _Nullable)&store[0]); }\n"
     "sc_print(\"end\\n\"); return 0; }\n";
 
+/* Writing an owned field of a struct with a custom destructor drops the
+ * field's old value at the store; at scope exit only the destructor runs,
+ * and it releases the field it empties with _Take (ADR 0002 decision 3).
+ * Native only, for the reason the value destructor probe is. */
+static const char CUSTOM_FIELD_SRC[] = HDR
+    "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+    "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+    "[[sc::drop(cd_drop)]] struct Cd { int64_t id; struct Tok *_Owned _Nullable a; };\n"
+    "static void cd_drop(struct Cd *c) { sc_print(\"cd \"); sc_print_i64(c->id); sc_print(\"\\n\");\n"
+    "  struct Tok *_Owned _Nullable a = _Take(c->a); (void)a; }\n"
+    ARGS "(void)argv; int64_t s1[1] = { argc + 7 }; int64_t s2[1] = { argc + 8 };\n"
+    "{ struct Cd c = { .id = 7, .a = nullptr };\n"
+    "  __unsafe { c.a = (struct Tok *_Owned _Nullable)&s1[0]; }\n"
+    "  __unsafe { struct Tok *_Owned _Nullable n = (struct Tok *_Owned _Nullable)&s2[0]; c.a = n; }\n"
+    "  sc_print(\"f\\n\"); }\n"
+    "sc_print(\"end\\n\"); return 0; }\n";
+
 typedef enum NativeRunner { RUN_DIRECT, RUN_QEMU_A64, RUN_QEMU_X64_MAX, RUN_WINE } NativeRunner;
 
 typedef struct NativeConfig {
@@ -1111,6 +1128,9 @@ static void run_native_drop_glue(void) {
     glue_src[programs] = VALUE_DESTRUCTOR_SRC;
     glue_name[programs] = "glue: value destructor through an owned pointer";
     glue_want[programs++] = "drop 7\nend\n";
+    glue_src[programs] = CUSTOM_FIELD_SRC;
+    glue_name[programs] = "glue: overwrite a field of a struct with a custom destructor";
+    glue_want[programs++] = "drop 8\nf\ncd 7\ndrop 9\nend\n";
 
     bool avx2_direct = host_has_avx2();
     const NativeConfig configs[] = {
