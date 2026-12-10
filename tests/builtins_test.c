@@ -55,6 +55,92 @@ static bool header_defines(const char *text, const char *name) {
     return false;
 }
 
+/* How the header spells each signature type. */
+static const char *const TYPE_TEXT[] = {
+    [SC_BT_VOID] = "void",       [SC_BT_BOOL] = "bool",          [SC_BT_U8] = "uint8_t",
+    [SC_BT_I32] = "int32_t",     [SC_BT_I64] = "int64_t",        [SC_BT_U64] = "uint64_t",
+    [SC_BT_USIZE] = "size_t",    [SC_BT_F64] = "double",         [SC_BT_U8_PTR] = "uint8_t *",
+    [SC_BT_CU8_PTR] = "const uint8_t *", [SC_BT_CSTR] = "const char *",
+};
+
+static void trim(char *s) {
+    size_t len = strlen(s), start = 0;
+    while (start < len && s[start] == ' ') ++start;
+    while (len > start && s[len - 1] == ' ') --len;
+    memmove(s, s + start, len - start);
+    s[len - start] = '\0';
+}
+
+/* Reads the header's `static inline RET name(PARAMS)` into ret and params,
+ * dropping parameter names. Returns the parameter count, or -1 if absent. */
+static int header_signature(const char *text, const char *name, char ret[64], char params[4][64]) {
+    size_t len = strlen(name);
+    static const char lead[] = "static inline ";
+    for (const char *p = strstr(text, lead); p != nullptr; p = strstr(p + 1, lead)) {
+        const char *start = p + sizeof lead - 1;
+        const char *open = strchr(start, '(');
+        const char *eol = strchr(start, '\n');
+        if (open == nullptr || (eol != nullptr && eol < open) || (size_t)(open - start) < len) continue;
+        const char *at = open - len;
+        if (strncmp(at, name, len) != 0 || (at > start && ident_char(at[-1]))) continue;
+        size_t ret_len = (size_t)(at - start);
+        const char *close = strchr(open, ')');
+        if (ret_len >= 64 || close == nullptr) return -1;
+        memcpy(ret, start, ret_len);
+        ret[ret_len] = '\0';
+        trim(ret);
+        int count = 0;
+        for (const char *q = open + 1; q < close;) {
+            const char *comma = memchr(q, ',', (size_t)(close - q));
+            const char *end = comma != nullptr ? comma : close;
+            size_t n = (size_t)(end - q);
+            if (n >= 64 || count == 4) return -1;
+            char *param = params[count];
+            memcpy(param, q, n);
+            param[n] = '\0';
+            trim(param);
+            if (strcmp(param, "void") != 0) {
+                size_t m = strlen(param);
+                while (m > 0 && ident_char(param[m - 1])) --m;
+                param[m] = '\0';
+                trim(param);
+                ++count;
+            }
+            q = end + 1;
+        }
+        return count;
+    }
+    return -1;
+}
+
+/* A built-in row's signature must be the prototype include/safec23.h defines. */
+static int check_signature(const char *header, const ScBuiltin *b) {
+    char ret[64], params[4][64];
+    int count = header_signature(header, b->name, ret, params);
+    if (count < 0) {
+        fprintf(stderr, "FAIL [builtins] %s: no `static inline` definition in include/safec23.h\n", b->name);
+        return 1;
+    }
+    int failures = 0;
+    if (strcmp(ret, TYPE_TEXT[b->sig.ret]) != 0) {
+        fprintf(stderr, "FAIL [builtins] %s returns %s in the table but %s in the header\n", b->name,
+                TYPE_TEXT[b->sig.ret], ret);
+        ++failures;
+    }
+    if (count != b->sig.param_count) {
+        fprintf(stderr, "FAIL [builtins] %s takes %u arguments in the table but %d in the header\n", b->name,
+                (unsigned)b->sig.param_count, count);
+        return failures + 1;
+    }
+    for (int k = 0; k < count; ++k) {
+        if (strcmp(params[k], TYPE_TEXT[b->sig.params[k]]) != 0) {
+            fprintf(stderr, "FAIL [builtins] %s argument %d is %s in the table but %s in the header\n", b->name, k,
+                    TYPE_TEXT[b->sig.params[k]], params[k]);
+            ++failures;
+        }
+    }
+    return failures;
+}
 int main(int argc, char **argv) {
     if (argc != 2) {
         fputs("usage: builtins_test include/safec23.h\n", stderr);
@@ -72,6 +158,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "FAIL [builtins] %s: from_stdckdint does not match its name\n", b->name);
             ++failures;
         }
+        if (!b->from_stdckdint) failures += check_signature(header, b);
         if (!b->from_stdckdint && !header_defines(header, b->name)) {
             fprintf(stderr, "FAIL [builtins] %s is a built-in but include/safec23.h does not define it\n", b->name);
             ++failures;
@@ -87,9 +174,9 @@ int main(int argc, char **argv) {
         const ScBuiltinContract *c = &b->contract;
         int8_t arg_refs[5] = { c->str_args[0], c->str_args[1], c->ptr_args[0], c->ptr_args[1], c->len_arg };
         for (int k = 0; k < 5; ++k) {
-            if (arg_refs[k] >= 0 && arg_refs[k] >= b->arity) {
+            if (arg_refs[k] >= 0 && arg_refs[k] >= b->sig.param_count) {
                 fprintf(stderr, "FAIL [builtins] %s: contract names argument %d of %u\n",
-                        b->name, arg_refs[k], (unsigned)b->arity);
+                        b->name, arg_refs[k], (unsigned)b->sig.param_count);
                 ++failures;
             }
         }

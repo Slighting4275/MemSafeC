@@ -104,6 +104,25 @@ static ScType *sc_make_ptr(ScArena *a, ScType *inner, bool is_owned, bool is_nul
     return t;
 }
 
+/* The checker's type for one slot of a built-in row's prototype. */
+static ScType *sc_builtin_ctype(ScArena *arena, const ScSemaContext *ctx, ScBuiltinType t) {
+    switch (t) {
+    case SC_BT_VOID: return ctx->ty_void;
+    case SC_BT_BOOL: return ctx->ty_bool;
+    case SC_BT_U8: return sc_make_prim(arena, SC_PRIM_U8, false);
+    case SC_BT_I32: return ctx->ty_i32;
+    case SC_BT_I64: return ctx->ty_i64;
+    case SC_BT_U64: return ctx->ty_u64;
+    case SC_BT_USIZE: return ctx->ty_usize;
+    case SC_BT_F64: return ctx->ty_f64;
+    case SC_BT_U8_PTR: return sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_U8, false), false, false);
+    case SC_BT_CU8_PTR: return sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_U8, true), false, false);
+    case SC_BT_CSTR: return sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_CHAR, true), false, false);
+    case SC_BT_ANY: break;
+    }
+    abort(); /* the ckd_* rows are typed from their arguments */
+}
+
 static ScType *sc_clone_with_const(ScArena *a, const ScType *t, bool is_const) {
     ScType *c = sc_arena_alloc(a, ScType);
     *c = *t;
@@ -2158,291 +2177,20 @@ bool sc_typecheck(ScArena *arena,
     if (diag->recursion_limit_exceeded) goto cleanup;
 
     /* Pass 3: Register built-in safe intrinsics, function signatures & globals */
-    {
+    for (size_t i = 0; i < SC_BUILTIN_COUNT; ++i) {
+        const ScBuiltin *row = &SC_BUILTINS[i];
+        if (row->from_stdckdint) continue; /* typed from their arguments */
         ScType *ft = sc_arena_alloc(arena, ScType);
         ft->kind = SC_TY_FUNC;
-        ft->func.ret = out_ctx->ty_i64;
-        ft->func.param_count = 2;
-        ft->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        ft->func.params[0] = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_CHAR, true), false, false);
-        ft->func.params[1] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_write_stdout"), ft, true);
-        sc_push_sym(&tc, sc_intern(intern, "sc_write_stderr"), ft, true);
-
-        ScType *u8_ptr = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_U8, false), false, false);
-        ScType *fr = sc_arena_alloc(arena, ScType);
-        fr->kind = SC_TY_FUNC;
-        fr->func.ret = out_ctx->ty_i64;
-        fr->func.param_count = 2;
-        fr->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        fr->func.params[0] = u8_ptr;
-        fr->func.params[1] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_read_stdin"), fr, true);
-        ScType *fa = sc_arena_alloc(arena, ScType);
-        fa->kind = SC_TY_FUNC;
-        fa->func.ret = u8_ptr;
-        fa->func.param_count = 1;
-        fa->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fa->func.params[0] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_alloc_pages"), fa, true);
-
-        ScType *ff = sc_arena_alloc(arena, ScType);
-        ff->kind = SC_TY_FUNC;
-        ff->func.ret = out_ctx->ty_i64;
-        ff->func.param_count = 2;
-        ff->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        ff->func.params[0] = u8_ptr;
-        ff->func.params[1] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_free_pages"), ff, true);
-
-        ScType *fe = sc_arena_alloc(arena, ScType);
-        fe->kind = SC_TY_FUNC;
-        fe->func.ret = out_ctx->ty_void;
-        fe->func.param_count = 1;
-        fe->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fe->func.params[0] = out_ctx->ty_i32;
-        sc_push_sym(&tc, sc_intern(intern, "sc_exit"), fe, true);
-
-        ScType *fc = sc_arena_alloc(arena, ScType);
-        fc->kind = SC_TY_FUNC;
-        fc->func.ret = out_ctx->ty_i64;
-        fc->func.param_count = 0;
-        sc_push_sym(&tc, sc_intern(intern, "sc_clock_ns"), fc, true);
-
-        ScType *cstr_ptr = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_CHAR, true), false, false);
-        ScType *fsl = sc_arena_alloc(arena, ScType);
-        fsl->kind = SC_TY_FUNC;
-        fsl->func.ret = out_ctx->ty_usize;
-        fsl->func.param_count = 1;
-        fsl->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fsl->func.params[0] = cstr_ptr;
-        sc_push_sym(&tc, sc_intern(intern, "sc_strlen"), fsl, true);
-
-        ScType *fpr = sc_arena_alloc(arena, ScType);
-        fpr->kind = SC_TY_FUNC;
-        fpr->func.ret = out_ctx->ty_i64;
-        fpr->func.param_count = 1;
-        fpr->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fpr->func.params[0] = cstr_ptr;
-        sc_push_sym(&tc, sc_intern(intern, "sc_print"), fpr, true);
-
-        ScType *fpi = sc_arena_alloc(arena, ScType);
-        fpi->kind = SC_TY_FUNC;
-        fpi->func.ret = out_ctx->ty_i64;
-        fpi->func.param_count = 1;
-        fpi->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fpi->func.params[0] = out_ctx->ty_i64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_print_i64"), fpi, true);
-
-        ScType *fpu = sc_arena_alloc(arena, ScType);
-        fpu->kind = SC_TY_FUNC;
-        fpu->func.ret = out_ctx->ty_i64;
-        fpu->func.param_count = 1;
-        fpu->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fpu->func.params[0] = out_ctx->ty_u64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_print_u64"), fpu, true);
-
-        ScType *cu8_ptr = sc_make_ptr(arena, sc_make_prim(arena, SC_PRIM_U8, true), false, false);
-        ScType *fmcpy = sc_arena_alloc(arena, ScType);
-        fmcpy->kind = SC_TY_FUNC;
-        fmcpy->func.ret = out_ctx->ty_void;
-        fmcpy->func.param_count = 3;
-        fmcpy->func.params = sc_arena_alloc_array(arena, ScType *, 3);
-        fmcpy->func.params[0] = u8_ptr;
-        fmcpy->func.params[1] = cu8_ptr;
-        fmcpy->func.params[2] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_memcpy"), fmcpy, true);
-
-        ScType *fmset = sc_arena_alloc(arena, ScType);
-        fmset->kind = SC_TY_FUNC;
-        fmset->func.ret = out_ctx->ty_void;
-        fmset->func.param_count = 3;
-        fmset->func.params = sc_arena_alloc_array(arena, ScType *, 3);
-        fmset->func.params[0] = u8_ptr;
-        fmset->func.params[1] = sc_make_prim(arena, SC_PRIM_U8, false);
-        fmset->func.params[2] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_memset"), fmset, true);
-
-        ScType *fmcmp = sc_arena_alloc(arena, ScType);
-        fmcmp->kind = SC_TY_FUNC;
-        fmcmp->func.ret = out_ctx->ty_i32;
-        fmcmp->func.param_count = 3;
-        fmcmp->func.params = sc_arena_alloc_array(arena, ScType *, 3);
-        fmcmp->func.params[0] = cu8_ptr;
-        fmcmp->func.params[1] = cu8_ptr;
-        fmcmp->func.params[2] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_memcmp"), fmcmp, true);
-
-        ScType *fopen_fn = sc_arena_alloc(arena, ScType);
-        fopen_fn->kind = SC_TY_FUNC;
-        fopen_fn->func.ret = out_ctx->ty_i32;
-        fopen_fn->func.param_count = 1;
-        fopen_fn->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fopen_fn->func.params[0] = cstr_ptr;
-        sc_push_sym(&tc, sc_intern(intern, "sc_open_read"), fopen_fn, true);
-        sc_push_sym(&tc, sc_intern(intern, "sc_open_write"), fopen_fn, true);
-
-        ScType *frfd = sc_arena_alloc(arena, ScType);
-        frfd->kind = SC_TY_FUNC;
-        frfd->func.ret = out_ctx->ty_i64;
-        frfd->func.param_count = 3;
-        frfd->func.params = sc_arena_alloc_array(arena, ScType *, 3);
-        frfd->func.params[0] = out_ctx->ty_i32;
-        frfd->func.params[1] = u8_ptr;
-        frfd->func.params[2] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_read_fd"), frfd, true);
-
-        ScType *fwfd = sc_arena_alloc(arena, ScType);
-        fwfd->kind = SC_TY_FUNC;
-        fwfd->func.ret = out_ctx->ty_i64;
-        fwfd->func.param_count = 3;
-        fwfd->func.params = sc_arena_alloc_array(arena, ScType *, 3);
-        fwfd->func.params[0] = out_ctx->ty_i32;
-        fwfd->func.params[1] = cu8_ptr;
-        fwfd->func.params[2] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_write_fd"), fwfd, true);
-
-        ScType *fcls = sc_arena_alloc(arena, ScType);
-        fcls->kind = SC_TY_FUNC;
-        fcls->func.ret = out_ctx->ty_i32;
-        fcls->func.param_count = 1;
-        fcls->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fcls->func.params[0] = out_ctx->ty_i32;
-        sc_push_sym(&tc, sc_intern(intern, "sc_close_fd"), fcls, true);
-
-        ScType *fbit = sc_arena_alloc(arena, ScType);
-        fbit->kind = SC_TY_FUNC;
-        fbit->func.ret = out_ctx->ty_u64;
-        fbit->func.param_count = 1;
-        fbit->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fbit->func.params[0] = out_ctx->ty_u64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_clz64"), fbit, true);
-        sc_push_sym(&tc, sc_intern(intern, "sc_ctz64"), fbit, true);
-        sc_push_sym(&tc, sc_intern(intern, "sc_popcount64"), fbit, true);
-        sc_push_sym(&tc, sc_intern(intern, "sc_bswap64"), fbit, true);
-
-        ScType *ffp1 = sc_arena_alloc(arena, ScType);
-        ffp1->kind = SC_TY_FUNC;
-        ffp1->func.ret = out_ctx->ty_f64;
-        ffp1->func.param_count = 1;
-        ffp1->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        ffp1->func.params[0] = out_ctx->ty_f64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_sqrt"), ffp1, true);
-        sc_push_sym(&tc, sc_intern(intern, "sc_fabs"), ffp1, true);
-
-        ScType *fseq = sc_arena_alloc(arena, ScType);
-        fseq->kind = SC_TY_FUNC;
-        fseq->func.ret = out_ctx->ty_bool;
-        fseq->func.param_count = 2;
-        fseq->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        fseq->func.params[0] = cstr_ptr;
-        fseq->func.params[1] = cstr_ptr;
-        sc_push_sym(&tc, sc_intern(intern, "sc_str_eq"), fseq, true);
-
-        ScType *fpi64 = sc_arena_alloc(arena, ScType);
-        fpi64->kind = SC_TY_FUNC;
-        fpi64->func.ret = out_ctx->ty_i64;
-        fpi64->func.param_count = 1;
-        fpi64->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fpi64->func.params[0] = cstr_ptr;
-        sc_push_sym(&tc, sc_intern(intern, "sc_parse_i64"), fpi64, true);
-
-        ScType *fgpid = sc_arena_alloc(arena, ScType);
-        fgpid->kind = SC_TY_FUNC;
-        fgpid->func.ret = out_ctx->ty_i32;
-        fgpid->func.param_count = 0;
-        sc_push_sym(&tc, sc_intern(intern, "sc_getpid"), fgpid, true);
-
-        ScType *fgrnd = sc_arena_alloc(arena, ScType);
-        fgrnd->kind = SC_TY_FUNC;
-        fgrnd->func.ret = out_ctx->ty_i64;
-        fgrnd->func.param_count = 2;
-        fgrnd->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        fgrnd->func.params[0] = u8_ptr;
-        fgrnd->func.params[1] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_getrandom"), fgrnd, true);
-
-        ScType *fslp = sc_arena_alloc(arena, ScType);
-        fslp->kind = SC_TY_FUNC;
-        fslp->func.ret = out_ctx->ty_i32;
-        fslp->func.param_count = 1;
-        fslp->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fslp->func.params[0] = out_ctx->ty_u64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_sleep_ms"), fslp, true);
-
-        ScType *fphx = sc_arena_alloc(arena, ScType);
-        fphx->kind = SC_TY_FUNC;
-        fphx->func.ret = out_ctx->ty_i64;
-        fphx->func.param_count = 1;
-        fphx->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fphx->func.params[0] = out_ctx->ty_u64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_print_hex64"), fphx, true);
-
-        ScType *fpf64 = sc_arena_alloc(arena, ScType);
-        fpf64->kind = SC_TY_FUNC;
-        fpf64->func.ret = out_ctx->ty_i64;
-        fpf64->func.param_count = 1;
-        fpf64->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fpf64->func.params[0] = out_ctx->ty_f64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_print_f64"), fpf64, true);
-
-        ScType *frot = sc_arena_alloc(arena, ScType);
-        frot->kind = SC_TY_FUNC;
-        frot->func.ret = out_ctx->ty_u64;
-        frot->func.param_count = 2;
-        frot->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        frot->func.params[0] = out_ctx->ty_u64;
-        frot->func.params[1] = out_ctx->ty_u64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_rotl64"), frot, true);
-        sc_push_sym(&tc, sc_intern(intern, "sc_rotr64"), frot, true);
-
-        ScType *ffnv = sc_arena_alloc(arena, ScType);
-        ffnv->kind = SC_TY_FUNC;
-        ffnv->func.ret = out_ctx->ty_u64;
-        ffnv->func.param_count = 2;
-        ffnv->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        ffnv->func.params[0] = cu8_ptr;
-        ffnv->func.params[1] = out_ctx->ty_usize;
-        sc_push_sym(&tc, sc_intern(intern, "sc_fnv1a64"), ffnv, true);
-
-        sc_push_sym(&tc, sc_intern(intern, "sc_unlink"), fopen_fn, true);
-
-        ScType *fren = sc_arena_alloc(arena, ScType);
-        fren->kind = SC_TY_FUNC;
-        fren->func.ret = out_ctx->ty_i32;
-        fren->func.param_count = 2;
-        fren->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        fren->func.params[0] = cstr_ptr;
-        fren->func.params[1] = cstr_ptr;
-        sc_push_sym(&tc, sc_intern(intern, "sc_rename"), fren, true);
-
-        ScType *fi64_1 = sc_arena_alloc(arena, ScType);
-        fi64_1->kind = SC_TY_FUNC;
-        fi64_1->func.ret = out_ctx->ty_i64;
-        fi64_1->func.param_count = 1;
-        fi64_1->func.params = sc_arena_alloc_array(arena, ScType *, 1);
-        fi64_1->func.params[0] = out_ctx->ty_i64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_abs_i64"), fi64_1, true);
-
-        ScType *fi64_2 = sc_arena_alloc(arena, ScType);
-        fi64_2->kind = SC_TY_FUNC;
-        fi64_2->func.ret = out_ctx->ty_i64;
-        fi64_2->func.param_count = 2;
-        fi64_2->func.params = sc_arena_alloc_array(arena, ScType *, 2);
-        fi64_2->func.params[0] = out_ctx->ty_i64;
-        fi64_2->func.params[1] = out_ctx->ty_i64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_min_i64"), fi64_2, true);
-        sc_push_sym(&tc, sc_intern(intern, "sc_max_i64"), fi64_2, true);
-
-        ScType *fi64_3 = sc_arena_alloc(arena, ScType);
-        fi64_3->kind = SC_TY_FUNC;
-        fi64_3->func.ret = out_ctx->ty_i64;
-        fi64_3->func.param_count = 3;
-        fi64_3->func.params = sc_arena_alloc_array(arena, ScType *, 3);
-        fi64_3->func.params[0] = out_ctx->ty_i64;
-        fi64_3->func.params[1] = out_ctx->ty_i64;
-        fi64_3->func.params[2] = out_ctx->ty_i64;
-        sc_push_sym(&tc, sc_intern(intern, "sc_clamp_i64"), fi64_3, true);
+        ft->func.ret = sc_builtin_ctype(arena, out_ctx, row->sig.ret);
+        ft->func.param_count = row->sig.param_count;
+        if (row->sig.param_count > 0) {
+            ft->func.params = sc_arena_alloc_array(arena, ScType *, row->sig.param_count);
+            for (uint8_t p = 0; p < row->sig.param_count; ++p) {
+                ft->func.params[p] = sc_builtin_ctype(arena, out_ctx, row->sig.params[p]);
+            }
+        }
+        sc_push_sym(&tc, sc_intern(intern, row->name), ft, true);
     }
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];

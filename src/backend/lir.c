@@ -1941,7 +1941,7 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
     uint32_t r = lir_new_vreg(lc->fn);
     ScSymId cname = e->call.callee->kind == SC_EXPR_IDENT ? e->call.callee->ident : SC_SYM_NONE;
     const ScBuiltin *bi = cname != SC_SYM_NONE ? sc_builtin_find(sc_intern_str(lc->intern, cname)) : nullptr;
-    if (bi != nullptr && e->call.arg_count == bi->arity) return lir_lower_builtin(lc, bi, e, args, r);
+    if (bi != nullptr && e->call.arg_count == bi->sig.param_count) return lir_lower_builtin(lc, bi, e, args, r);
     /* An intrinsic name with an arity the type checker should have rejected. */
     lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
     lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });

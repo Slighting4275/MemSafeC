@@ -2,10 +2,11 @@
 #define SC_SEMA_BUILTINS_H
 
 /*
- * The built-in functions: one row each. Type checking reads a row's safety
- * contract; native lowering treats every row as an intrinsic it lowers
- * itself; Backend A gets the sc_* rows from include/safec23.h. builtins_test
- * checks this table against that header.
+ * The built-in functions: one row each. Type checking declares each row's
+ * prototype from the row's signature and reads its safety contract; native
+ * lowering treats every row as an intrinsic it lowers itself; Backend A gets
+ * the sc_* rows from include/safec23.h. builtins_test checks this table,
+ * signatures included, against that header.
  */
 
 #include <stddef.h>
@@ -72,11 +73,36 @@ typedef enum ScBuiltinId : uint8_t {
     SC_BI_WRITE_STDOUT,
 } ScBuiltinId;
 
+/* A type in a built-in's C prototype. ANY marks the type-generic ckd_* rows,
+ * which the type checker types from their arguments. */
+typedef enum ScBuiltinType : uint8_t {
+    SC_BT_ANY,
+    SC_BT_VOID,
+    SC_BT_BOOL,
+    SC_BT_U8,
+    SC_BT_I32,
+    SC_BT_I64,
+    SC_BT_U64,
+    SC_BT_USIZE,
+    SC_BT_F64,
+    SC_BT_U8_PTR,  /* uint8_t * */
+    SC_BT_CU8_PTR, /* const uint8_t * */
+    SC_BT_CSTR,    /* const char * */
+} ScBuiltinType;
+
+/* The prototype the type checker declares and include/safec23.h defines.
+ * param_count is the argument count calls must have. */
+typedef struct ScBuiltinSig {
+    ScBuiltinType ret;
+    uint8_t param_count;
+    ScBuiltinType params[3];
+} ScBuiltinSig;
+
 typedef struct ScBuiltin {
     const char *name;
     ScBuiltinId id;
-    uint8_t arity;                /* argument count the type checker accepts */
     bool from_stdckdint;          /* ckd_*: declared by <stdckdint.h>, not include/safec23.h. */
+    ScBuiltinSig sig;
     ScBuiltinContract contract;   /* All -1 and not gated: no contract. */
 } ScBuiltin;
 
