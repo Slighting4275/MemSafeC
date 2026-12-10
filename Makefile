@@ -258,6 +258,10 @@ $(TEST_DIR)/loop_facts_test: tests/loop_facts_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
+$(TEST_DIR)/drop_glue_test: tests/drop_glue_test.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+
 $(TEST_DIR)/select_test: tests/select_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^

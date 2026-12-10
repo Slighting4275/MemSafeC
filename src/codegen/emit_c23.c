@@ -337,7 +337,12 @@ static void sc_emit_exit(ScEmitter *em, const ScExitPlan *plan) {
                 sc_emit_stmt(em, a->stmt);
                 break;
             case SC_EXIT_DROP:
-                if (sc_exit_drops(a)) sc_emit_single_drop(em, a->name, a->type);
+                if (!sc_exit_drops(a)) break;
+                if (a->drop != nullptr) {
+                    sc_emit_stmt(em, a->drop);
+                } else {
+                    sc_emit_single_drop(em, a->name, a->type);
+                }
                 break;
             case SC_EXIT_ARENA:
                 sc_indent(em);
@@ -929,6 +934,26 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             fputs(")))", em->out);
             break;
         }
+        case SC_EXPR_DROP_FREE: {
+            /* Drop glue frees as sc_emit_single_drop does; the place is non-null. */
+            const ScExpr *place = e->drop_free.place;
+            if (place->ty->kind == SC_TY_SLICE) {
+                fputs("free(", em->out);
+                sc_emit_expr(em, place, false, nullptr);
+                fputs(".ptr)", em->out);
+            } else if (place->ty->ptr.inner->kind == SC_TY_PRIM && place->ty->ptr.inner->prim == SC_PRIM_VOID) {
+                fputs("free(", em->out);
+                sc_emit_expr(em, place, false, nullptr);
+                fputc(')', em->out);
+            } else {
+                fputs("SC_FREE_SIZED(", em->out);
+                sc_emit_expr(em, place, false, nullptr);
+                fputs(", sizeof(*", em->out);
+                sc_emit_expr(em, place, false, nullptr);
+                fputs("))", em->out);
+            }
+            break;
+        }
     }
 }
 
@@ -1137,6 +1162,44 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
     }
 }
 
+/* A function definition, or only its prototype (ending in ";\n") when
+ * `prototype_only`; a declaration without a body is always a prototype. */
+static void sc_emit_function(ScEmitter *em, const ScDecl *d, bool prototype_only) {
+    FILE *out = em->out;
+    bool with_body = d->func.body != nullptr && !prototype_only;
+    if (d->func.is_static) fputs("static ", out);
+    if (d->func.is_extern) fputs("extern ", out);
+    sc_emit_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, d->name), false);
+    fputc('(', out);
+    if (d->func.param_count == 0 && !d->func.is_variadic) {
+        fputs("void", out);
+    } else {
+        for (size_t p = 0; p < d->func.param_count; ++p) {
+            if (p > 0) fputs(", ", out);
+            const char *pname = d->func.params[p].name != SC_SYM_NONE
+                                    ? sc_intern_str(em->intern, d->func.params[p].name)
+                                    : "";
+            if (d->func.body != nullptr && pname[0] != '\0') fputs("[[maybe_unused]] ", out);
+            sc_emit_type(em, d->func.params[p].resolved_type, pname, true);
+        }
+        if (d->func.is_variadic) {
+            if (d->func.param_count > 0) fputs(", ", out);
+            fputs("...", out);
+        }
+    }
+    fputc(')', out);
+    if (prototype_only && d->func.body != nullptr) {
+        fputs(";\n", out);
+    } else if (!with_body) {
+        fputs(";\n\n", out);
+    } else {
+        fputc('\n', out);
+        em->return_type = d->func.resolved_ret_type;
+        sc_emit_stmt(em, d->func.body);
+        fputc('\n', out);
+    }
+}
+
 bool sc_emit_c23(const ScInterner *intern,
                  const ScSemaContext *sema,
                  const ScTranslationUnit *tu,
@@ -1234,6 +1297,11 @@ bool sc_emit_c23(const ScInterner *intern,
         fputs("};\n\n", out);
     }
 
+    /* Drop glue prototypes, all before any body, so glue for mutually
+     * recursive types can call each other in any declaration order. */
+    for (size_t i = 0; i < sema->glue_count; ++i) sc_emit_function(&em, sema->glue[i].with_frees, true);
+    if (sema->glue_count > 0) fputc('\n', out);
+
     /* Emit globals and functions */
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
@@ -1249,37 +1317,12 @@ bool sc_emit_c23(const ScInterner *intern,
             }
             fputs(";\n\n", out);
         } else if (d->kind == SC_DECL_FUNC) {
-            if (d->func.is_static) fputs("static ", out);
-            if (d->func.is_extern) fputs("extern ", out);
-            sc_emit_type(&em, d->func.resolved_ret_type, sc_intern_str(intern, d->name), false);
-            fputc('(', out);
-            if (d->func.param_count == 0 && !d->func.is_variadic) {
-                fputs("void", out);
-            } else {
-                for (size_t p = 0; p < d->func.param_count; ++p) {
-                    if (p > 0) fputs(", ", out);
-                    const char *pname = d->func.params[p].name != SC_SYM_NONE
-                                            ? sc_intern_str(intern, d->func.params[p].name)
-                                            : "";
-                    if (d->func.body != nullptr && pname[0] != '\0') fputs("[[maybe_unused]] ", out);
-                    sc_emit_type(&em, d->func.params[p].resolved_type, pname, true);
-                }
-                if (d->func.is_variadic) {
-                    if (d->func.param_count > 0) fputs(", ", out);
-                    fputs("...", out);
-                }
-            }
-            fputc(')', out);
-            if (d->func.body == nullptr) {
-                fputs(";\n\n", out);
-            } else {
-                fputc('\n', out);
-                em.return_type = d->func.resolved_ret_type;
-                sc_emit_stmt(&em, d->func.body);
-                fputc('\n', out);
-            }
+            sc_emit_function(&em, d, false);
         }
     }
+
+    /* Drop glue bodies come last: they call destructors defined above. */
+    for (size_t i = 0; i < sema->glue_count; ++i) sc_emit_function(&em, sema->glue[i].with_frees, false);
 
     free(em.slices);
     return true;

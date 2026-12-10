@@ -8,6 +8,16 @@
 #include "front/ast.h"
 #include "sema/type.h"
 
+/* One struct type's generated drop glue (ADR 0001): `static void
+ * glue_name(struct T *)`. with_frees is the whole drop, which Backend A
+ * emits; destructors_only calls the custom destructors alone, which native
+ * code runs, and is nullptr when the type reaches no destructor. */
+typedef struct ScDropGlue {
+    const ScStructInfo *record;
+    ScDecl *with_frees;
+    ScDecl *destructors_only;
+} ScDropGlue;
+
 typedef struct ScSemaContext {
     ScArena *arena;
     ScInterner *intern;
@@ -22,6 +32,9 @@ typedef struct ScSemaContext {
     ScEnumInfo **enums;
     size_t enum_count;
     size_t enum_cap;
+
+    ScDropGlue *glue; /* in type declaration order; arena-owned */
+    size_t glue_count;
 
     ScType *ty_void;
     ScType *ty_bool;

@@ -341,6 +341,35 @@ static const TrapCase TRAP_CASES[] = {
       ARGS "(void)argv; for (int32_t i = 1; i < 3; i++) { struct Tok t = { .v = 10 + i }; if (i == argc) break; }\n"
       "{ struct Tok p = { .v = 7 }; struct Tok q = p; q.v = 8; }\n"
       "struct Tok e = { .v = 5 }; eat(e); sc_print(\"end\\n\"); return 0; }\n" },
+    /* Drop glue (ADR 0001): a struct without a destructor drops its owned
+     * fields, last declared first. No backend dropped them at all. */
+    { "glue drops fields in reverse", 0, 0, "drop 2\ndrop 1\nend\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "struct Pair { struct Tok a; struct Tok b; };\n"
+      ARGS "(void)argv; { struct Pair p = { .a = { .v = argc }, .b = { .v = argc + 1 } }; (void)p.a.v; }\n"
+      "sc_print(\"end\\n\"); return 0; }\n" },
+    /* Glue follows owned pointers into handle destructors, skips a slot _Take
+     * emptied, and runs for a by-value parameter at the end of its callee. */
+    { "glue: handles, _Take, param", 0, 0, "close 1\nclose 2\nkeep\nclose 3\nend\n",
+      HDR "[[sc::drop_ptr(res_close)]] struct Res { int64_t id; };\n"
+      "static void res_close(struct Res *r) { sc_print(\"close \"); sc_print_i64(r->id); sc_print(\"\\n\"); }\n"
+      "struct Holder { struct Res *_Owned _Nullable r1; struct Res *_Owned _Nullable r2; };\n"
+      "static void keep(struct Holder h) { sc_print(\"keep\\n\"); (void)h.r2; }\n"
+      ARGS "(void)argv; struct Res a = { .id = argc }; struct Res b = { .id = argc + 1 }; struct Res c = { .id = argc + 2 };\n"
+      "__unsafe { struct Holder h = { .r1 = (struct Res *_Owned _Nullable)&a, .r2 = (struct Res *_Owned _Nullable)&b };\n"
+      "  struct Res *_Owned _Nullable t = _Take(h.r1); (void)t; }\n"
+      "__unsafe { struct Holder k = { .r1 = (struct Res *_Owned _Nullable)&c, .r2 = nullptr }; keep(k); }\n"
+      "sc_print(\"end\\n\"); return 0; }\n" },
+    /* A tagged union's glue drops only its active variant. */
+    { "glue: tagged union variant", 0, 0, "drop 4\ndrop 7\nend\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "enum Kind : uint8_t { K_NUM = 0, K_TOK = 1 };\n"
+      "[[sc::tagged_by(tag)]] struct Val { enum Kind tag; union { [[sc::when(K_NUM)]] int64_t n; [[sc::when(K_TOK)]] struct Tok t; }; };\n"
+      ARGS "(void)argv; { struct Val a = { .tag = K_NUM, .n = 9 }; struct Val b = { .tag = K_TOK, .t = { .v = argc + 3 } }; (void)a.tag; (void)b.tag; }\n"
+      "{ struct Val c = { .tag = K_TOK, .t = { .v = argc + 6 } }; (void)c.tag; }\n"
+      "sc_print(\"end\\n\"); return 0; }\n" },
 };
 
 static bool exit_matches(int got, int want) {

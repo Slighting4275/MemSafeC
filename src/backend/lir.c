@@ -1594,6 +1594,13 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)sz });
             return r;
         }
+        case SC_EXPR_DROP_FREE: {
+            /* Native code has no free (ADR 0001, decision 7): the drop glue's
+             * heap release is a no-op here. */
+            uint32_t r = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
+            return r;
+        }
         case SC_EXPR_ARENA_ALLOC: {
             const ScLirArenaRegion *reg = lc->arena_region;
             while (reg != nullptr && reg->stmt != e->arena_alloc.region) {
@@ -2030,7 +2037,12 @@ static void lir_lower_exit(ScLirLower *lc, const ScExitPlan *plan) {
                 break;
             case SC_EXIT_DROP: {
                 bool owns = a->owns == SC_OWNS_YES || a->owns == SC_OWNS_UNKNOWN;
-                if (a->glue == nullptr || a->returned || !owns) break;
+                if (a->returned || !owns) break;
+                if (a->glue == nullptr) {
+                    /* An owned slice's elements: their destructors, last first. */
+                    if (a->drop_destructors != nullptr) lir_lower_stmt(lc, a->drop_destructors);
+                    break;
+                }
                 if (a->type->kind != SC_TY_PTR) {
                     (void)lir_lower_expr(lc, a->glue);
                     break;
@@ -2366,11 +2378,24 @@ bool sc_lir_lower(ScArena *arena,
                   const ScSemaContext *sema,
                   const ScTranslationUnit *tu,
                   ScLirProgram *out_prog) {
+    /* The program's functions with bodies, then the drop glue whose
+     * destructor calls native code runs (ADR 0001). */
     size_t fn_count = 0;
     for (size_t i = 0; i < tu->decl_count; ++i) {
         if (tu->decls[i]->kind == SC_DECL_FUNC && tu->decls[i]->func.body != nullptr) {
             fn_count++;
         }
+    }
+    for (size_t g = 0; g < sema->glue_count; ++g) fn_count += sema->glue[g].destructors_only != nullptr;
+    const ScDecl **fn_decls = sc_arena_alloc_array(arena, const ScDecl *, fn_count > 0 ? fn_count : 1);
+    size_t fn_decl_count = 0;
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        if (tu->decls[i]->kind == SC_DECL_FUNC && tu->decls[i]->func.body != nullptr) {
+            fn_decls[fn_decl_count++] = tu->decls[i];
+        }
+    }
+    for (size_t g = 0; g < sema->glue_count; ++g) {
+        if (sema->glue[g].destructors_only != nullptr) fn_decls[fn_decl_count++] = sema->glue[g].destructors_only;
     }
     out_prog->func_count = fn_count;
     out_prog->funcs = fn_count > 0 ? calloc(fn_count, sizeof(ScLirFunc)) : nullptr;
@@ -2436,9 +2461,8 @@ bool sc_lir_lower(ScArena *arena,
     }
 
     size_t fi = 0;
-    for (size_t i = 0; i < tu->decl_count; ++i) {
-        const ScDecl *d = tu->decls[i];
-        if (d->kind != SC_DECL_FUNC || d->func.body == nullptr) continue;
+    for (size_t i = 0; i < fn_decl_count; ++i) {
+        const ScDecl *d = fn_decls[i];
 
         ScLirFunc *fn = &out_prog->funcs[fi++];
         fn->name = d->name;

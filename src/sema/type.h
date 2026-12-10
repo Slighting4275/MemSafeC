@@ -61,7 +61,20 @@ typedef struct ScStructInfo {
     bool is_interior_mutable;
     ScSymId drop_fn;
     ScSymId drop_ptr_fn;
+    /* Drop glue (ADR 0001). reaches_destructor: dropping a value of this type
+     * calls some custom destructor. needs_glue: a drop in this program runs the
+     * type's glue function, glue_name. */
+    bool reaches_destructor;
+    bool needs_glue;
+    ScSymId glue_name;
+    ScSpan decl_span; /* the struct declaration, for the glue function's line info */
 } ScStructInfo;
+
+/* A struct whose drop is compiler-generated: it owns something and names no
+ * custom destructor (SPEC Q5 item 2). */
+static inline bool sc_struct_has_glue(const ScStructInfo *r) {
+    return r->has_owned_fields && r->drop_fn == SC_SYM_NONE && r->drop_ptr_fn == SC_SYM_NONE;
+}
 
 /* A field designator sets the position for the next positional initializer. */
 static inline size_t sc_init_field(const ScStructInfo *record, ScSymId name, size_t *next) {

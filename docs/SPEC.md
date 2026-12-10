@@ -53,10 +53,15 @@
 1. **Value Destructors vs. Opaque Handle Destructors:**
    - `[[sc::drop(fn)]]` on a struct/type runs `fn(p)` to clean up `*p` and then frees `p` when dropping `T *_Owned`.
    - `[[sc::drop_ptr(fn)]]` (e.g., `FILE *_Owned` → `fclose(p)`) runs `fn(p)` to consume the handle directly with **no** `free(p)`.
-2. **Recursive Field Drop:** Structs without a custom destructor automatically receive compiler-generated recursive field-by-field drop glue (in reverse declaration order) if any field is `_Owned` or droppable.
+2. **Recursive Field Drop:** Structs without a custom destructor automatically receive compiler-generated recursive field-by-field drop glue (in reverse declaration order) if any field is `_Owned` or droppable. Implemented after v18.0.0 ([ADR 0001](adr/0001-recursive-drop-glue.md)):
+   - A custom destructor takes over all cleanup: only it runs, and the compiler drops none of its fields. Its owned fields must therefore be `_Nullable` owned pointers or owned slices (`SC0238`), released with `_Take`.
+   - Dropping a `T *_Owned` drops `*p` first (destructor or glue), then frees `p`, except under a handle destructor, which releases the memory itself. An owned slice drops its elements from `len - 1` down to `0`, then frees its buffer. Every release sits behind a null check, so a slot `_Take` emptied is skipped.
+   - A tagged union drops only its active variant.
+   - Moving an owned field out of a struct that drops its fields is rejected (`SC0306`), and arrays of values that need dropping are rejected until supported (`SC0239`).
+   - Native code (Backend B) has no `free`. Its glue calls every value and handle destructor it reaches and releases no heap memory.
 3. **Default Heap Deallocator:** Plain `T *_Owned` pointers default to `SC_FREE_SIZED(p, sizeof(T))`, a portability shim macro that calls C23 `free_sized(p, size)` where exported (verified present in Fil-C glibc 2.43 as `pizlonated_free_sized`) and falls back to `free(p)` otherwise.
 4. **Ad-hoc Cleanup:** `defer { ... }` integrates into the same MIR scope-exit drop-edge mechanism.
-5. **`_Take(place)`:** Atomically moves an `_Owned` pointer out of a struct field or nullable slot, replacing the slot with `nullptr`.
+5. **`_Take(place)`:** Atomically moves an `_Owned` pointer out of a `_Nullable` struct field or slot, replacing it with `nullptr`. Outside `__unsafe`, the place must be `_Nullable` (`SC0237`).
 
 ### Q6 — MIR Place Model, Evaluation Order & Polonius Borrow Checking
 - **Field-Level Path Splitting:** Disjoint struct fields (`s.a` vs. `s.b`) are tracked as independent MIR places.

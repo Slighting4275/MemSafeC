@@ -1,0 +1,204 @@
+/* Drop glue (ADR 0001), checked on the C Backend A emits for it: every owned
+ * thing is released, in reverse declaration order, a pointee before the
+ * pointer that owns it and slice elements last first before their buffer,
+ * with each release behind its null check. Neither Fil-C nor native code
+ * reports a leak, so this is where a missing release is caught. */
+#define _POSIX_C_SOURCE 200809L
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "codegen/emit_c23.h"
+#include "driver/frontend.h"
+
+static const char SOURCE[] =
+    "#include <stddef.h>\n"
+    "#include <stdint.h>\n"
+    "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+    "static void tok_drop(struct Tok *t) { (void)t; }\n"
+    "[[sc::drop_ptr(res_close)]] struct Res { int64_t id; };\n"
+    "static void res_close(struct Res *r) { (void)r; }\n"
+    "struct Node { struct Tok tok; struct Node *_Owned _Nullable next; };\n"
+    "struct Bag { int64_t *_Owned _Nullable raw; struct Tok[_Slice] _Owned toks; };\n"
+    "struct Hold { struct Res *_Owned _Nullable r; };\n"
+    "enum Kind : uint8_t { K_NUM = 0, K_TOK = 1 };\n"
+    "[[sc::tagged_by(tag)]] struct Val { enum Kind tag; union { [[sc::when(K_NUM)]] int64_t n; [[sc::when(K_TOK)]] struct Tok t; }; };\n"
+    "struct A { struct B *_Owned _Nullable b; };\n"
+    "struct B { struct A *_Owned _Nullable a; };\n"
+    "void use(struct Node *_Owned _Nullable n, struct Bag g, struct Val v, struct A a) {\n"
+    "    (void)n; (void)g.raw; (void)v.tag; (void)a.b;\n"
+    "}\n"
+    "void take_one(struct Hold h) { struct Res *_Owned _Nullable t = _Take(h.r); (void)t; }\n"
+    "void hold(struct Tok *_Owned _Nullable p) { (void)p; }\n";
+
+static unsigned failures;
+
+static void fail(const char *what, const char *detail) {
+    fprintf(stderr, "FAIL [drop glue] %s%s%s\n", what, detail[0] != '\0' ? ": " : "", detail);
+    ++failures;
+}
+
+/* The body of `static void name(...)\n{ ... \n}`: the definition, not the
+ * prototype. Returns a heap copy, or nullptr. */
+static char *body_of(const char *code, const char *name) {
+    char head[128];
+    snprintf(head, sizeof head, "static void %s(", name);
+    for (const char *at = strstr(code, head); at != nullptr; at = strstr(at + 1, head)) {
+        const char *close = strchr(at, ')');
+        if (close == nullptr || strncmp(close, ")\n{", 3) != 0) continue;
+        const char *end = strstr(close, "\n}\n");
+        if (end == nullptr) return nullptr;
+        size_t len = (size_t)(end - close);
+        char *copy = malloc(len + 1);
+        memcpy(copy, close, len);
+        copy[len] = '\0';
+        return copy;
+    }
+    return nullptr;
+}
+
+/* Every string of `want` occurs in `text`, each after the one before it. */
+static void expect_in_order(const char *what, const char *text, const char *const want[]) {
+    if (text == nullptr) {
+        fail(what, "no such function");
+        return;
+    }
+    const char *at = text;
+    for (size_t i = 0; want[i] != nullptr; ++i) {
+        const char *found = strstr(at, want[i]);
+        if (found == nullptr) {
+            fail(what, want[i]);
+            return;
+        }
+        at = found + strlen(want[i]);
+    }
+}
+
+static void expect_absent(const char *what, const char *text, const char *unwanted) {
+    if (text != nullptr && strstr(text, unwanted) != nullptr) fail(what, unwanted);
+}
+
+static const ScDropGlue *glue_for(const ScSemaContext *sema, const ScInterner *intern, const char *name) {
+    for (size_t i = 0; i < sema->glue_count; ++i) {
+        if (strcmp(sc_intern_str(intern, sema->glue[i].record->name), name) == 0) return &sema->glue[i];
+    }
+    return nullptr;
+}
+
+int main(void) {
+    ScTargetInfo target = {};
+    if (!sc_target_parse("x86_64-linux-gnu", &target)) {
+        fputs("FAIL cannot parse the target\n", stderr);
+        return 1;
+    }
+    const ScFrontendSource source = { .path = "drop_glue.sc", .text = SOURCE, .length = sizeof SOURCE - 1 };
+    const ScFrontendOptions options = { .sources = &source, .source_count = 1, .target = &target, .diagnostics = stderr };
+    ScFrontend fe;
+    sc_frontend_init(&fe, &options);
+    if (sc_frontend_run(&fe, SC_STAGE_ANALYZED) != SC_STAGE_ANALYZED) {
+        fputs("FAIL the fixture does not analyze\n", stderr);
+        sc_frontend_destroy(&fe);
+        return 1;
+    }
+    char *code = nullptr;
+    size_t code_len = 0;
+    FILE *out = open_memstream(&code, &code_len);
+    const ScEmitOptions emit = {};
+    bool emitted = out != nullptr && sc_emit_c23(&fe.intern, &fe.sema, &fe.tu, &emit, out);
+    if (out != nullptr) fclose(out);
+    if (!emitted) {
+        fputs("FAIL Backend A did not emit the fixture\n", stderr);
+        free(code);
+        sc_frontend_destroy(&fe);
+        return 1;
+    }
+
+    /* Prototypes for every glue function come before any body, so A and B,
+     * which drop each other, compile in either order. */
+    const char *proto_b = strstr(code, "static void _sc_drop_struct_B([[maybe_unused]] struct B *restrict _sc_self);");
+    const char *first_body = strstr(code, "_sc_self)\n{");
+    if (proto_b == nullptr || first_body == nullptr || proto_b > first_body) {
+        fail("every glue prototype precedes the first glue body", "");
+    }
+
+    char *node = body_of(code, "_sc_drop_struct_Node");
+    expect_in_order("a node drops its successor before freeing it, then its own token", node,
+                    (const char *const[]){ "_sc_self->next != nullptr", "_sc_drop_struct_Node(_sc_self->next)",
+                                           "SC_FREE_SIZED(_sc_self->next, sizeof(*_sc_self->next))",
+                                           "tok_drop((&_sc_self->tok))", nullptr });
+
+    char *bag = body_of(code, "_sc_drop_struct_Bag");
+    expect_in_order("a bag drops its slice elements last first, frees the slice, then frees raw", bag,
+                    (const char *const[]){ "_sc_self->toks.ptr != nullptr", "size_t _sc_i0 = _sc_self->toks.len;",
+                                           "while", "_sc_i0", "- _sc_b", "tok_drop((&_sc_self->toks.ptr[_sc_i0]))",
+                                           "free(_sc_self->toks.ptr)", "_sc_self->raw != nullptr",
+                                           "SC_FREE_SIZED(_sc_self->raw, sizeof(*_sc_self->raw))", nullptr });
+
+    char *hold = body_of(code, "_sc_drop_struct_Hold");
+    expect_in_order("a handle field goes to its handle destructor, behind the null check _Take relies on", hold,
+                    (const char *const[]){ "_sc_self->r != nullptr", "res_close(_sc_self->r)", nullptr });
+    expect_absent("a handle destructor releases the memory itself", hold, "SC_FREE_SIZED(_sc_self->r");
+
+    char *val = body_of(code, "_sc_drop_struct_Val");
+    expect_in_order("a tagged union drops only its active variant", val,
+                    (const char *const[]){ "+(_sc_self->tag)", "+(1)", "_sc_cmp_x == _sc_cmp_y",
+                                           "tok_drop((&_sc_self->t))", nullptr });
+    expect_absent("an inactive scalar variant has nothing to drop", val, "_sc_self->n");
+
+    char *a = body_of(code, "_sc_drop_struct_A");
+    expect_in_order("mutually recursive glue: A drops its B through B's glue", a,
+                    (const char *const[]){ "_sc_self->b != nullptr", "_sc_drop_struct_B(_sc_self->b)",
+                                           "SC_FREE_SIZED(_sc_self->b", nullptr });
+
+    /* A by-value parameter is dropped at the end of its function, newest
+     * first; an owned pointer is passed to its glue, not moved, then freed. */
+    const char *use = strstr(code, "void use(");
+    expect_in_order("parameters drop newest first, a pointee before its pointer", use,
+                    (const char *const[]){ "_sc_drop_struct_A((&a))", "_sc_drop_struct_Val((&v))",
+                                           "_sc_drop_struct_Bag((&g))", "n != nullptr", "_sc_drop_struct_Node(n)",
+                                           "SC_FREE_SIZED(n, sizeof(*n))", nullptr });
+    expect_absent("the glue borrows the pointer it frees afterwards", use, "_Take(n)");
+
+    /* Native code runs only destructor calls: a type gets a native glue
+     * function exactly when dropping it reaches a destructor. */
+    const struct { const char *name; bool native; } natives[] = {
+        { "Node", true }, { "Bag", true }, { "Hold", true }, { "Val", true }, { "A", false }, { "B", false },
+    };
+    for (size_t i = 0; i < sizeof natives / sizeof natives[0]; ++i) {
+        const ScDropGlue *g = glue_for(&fe.sema, &fe.intern, natives[i].name);
+        char what[96];
+        snprintf(what, sizeof what, "%s: glue built, native glue %s", natives[i].name,
+                 natives[i].native ? "present" : "absent");
+        if (g == nullptr || g->with_frees == nullptr || (g->destructors_only != nullptr) != natives[i].native) {
+            fail(what, "");
+        }
+    }
+
+
+    /* ADR 0001 decision 7: native code calls a value destructor through an
+     * owned pointer (and frees nothing). Its exit plan carries that call. */
+    bool native_call = false;
+    for (size_t i = 0; i < fe.tu.decl_count; ++i) {
+        const ScDecl *d = fe.tu.decls[i];
+        if (d->kind != SC_DECL_FUNC || d->func.body == nullptr ||
+            strcmp(sc_intern_str(&fe.intern, d->name), "hold") != 0) continue;
+        const ScExitPlan *plan = &d->func.body->exit;
+        for (uint32_t k = 0; k < plan->count; ++k) {
+            const ScExpr *g = plan->actions[k].glue;
+            native_call |= plan->actions[k].kind == SC_EXIT_DROP && g != nullptr && g->kind == SC_EXPR_CALL &&
+                           strcmp(sc_intern_str(&fe.intern, g->call.callee->ident), "tok_drop") == 0;
+        }
+    }
+    if (!native_call) fail("native code calls the value destructor through an owned pointer", "");
+    free(node);
+    free(bag);
+    free(hold);
+    free(val);
+    free(a);
+    free(code);
+    sc_frontend_destroy(&fe);
+    if (failures != 0) return 1;
+    puts("PASS drop glue releases every owned thing in order");
+    return 0;
+}

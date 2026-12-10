@@ -755,10 +755,14 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                             }
                         }
                     }
+                    /* An owned field read in a move position gives the field
+                     * away: the move checker decides whether it may. */
+                    bool moves = allow_move && sc_type_is_owned(ty) && !pl.has_deref;
                     sc_mir_emit(lc, (ScMirStmt){
-                        .kind = SC_MIR_READ_PLACE,
+                        .kind = moves ? SC_MIR_MOVE : SC_MIR_READ_PLACE,
                         .span = e->span,
                         .src = pl,
+                        .dst = sc_place_local(SC_LOCAL_NONE),
                     });
                 }
             }
@@ -994,6 +998,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             }
             return tmp;
         }
+        case SC_EXPR_DROP_FREE: /* only in drop glue, which MIR never lowers */
+            return SC_LOCAL_NONE;
         case SC_EXPR_ARENA_ALLOC: {
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             sc_mir_emit(lc, (ScMirStmt){

@@ -117,6 +117,7 @@ typedef enum ScExprKind : uint8_t {
     SC_EXPR_SIZEOF_EXPR,
     SC_EXPR_INIT_LIST,
     SC_EXPR_ARENA_ALLOC,
+    SC_EXPR_DROP_FREE, /* only in compiler-built drops: free the heap memory `place` owns */
 } ScExprKind;
 
 typedef struct ScInitItem {
@@ -225,6 +226,9 @@ struct ScExpr {
             ScAstType *alloc_type;
             const ScStmt *region;
         } arena_alloc;
+        struct {
+            ScExpr *place; /* an owned pointer or slice, already known non-null */
+        } drop_free;
     };
 };
 
@@ -302,6 +306,11 @@ typedef struct ScExitAction {
     const void *decl;    /* DROP: the variable's ScStmt, or its ScParam */
     const ScStmt *stmt;  /* DEFER: the deferred body; ARENA: the arena statement */
     const ScExpr *glue;  /* DROP: the user drop call native code makes, or nullptr */
+    /* DROP of a type with drop glue in it (ADR 0001): the whole drop with heap
+     * frees, which Backend A runs; and, for an owned slice whose elements
+     * reach a destructor, the destructor calls alone, which native code runs. */
+    const ScStmt *drop;
+    const ScStmt *drop_destructors;
     uint32_t depth;      /* lexical scope depth the action belongs to */
 } ScExitAction;
 

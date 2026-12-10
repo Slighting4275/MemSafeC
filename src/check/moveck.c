@@ -44,6 +44,18 @@ static void sc_check_local_readable(ScDiagEngine *diag, const ScMirFunc *fn,
     }
 }
 
+/* ADR 0001 decision 2: moves are tracked per variable, so a struct that drops
+ * its fields (drop glue or a custom destructor) cannot give one of them away
+ * on its own: the drop at its scope end would drop that field a second time.
+ * A _Nullable pointer field is emptied with _Take instead. */
+static void sc_check_partial_move(ScDiagEngine *diag, const ScMirFunc *fn, const ScMirStmt *s) {
+    if (s->src.local >= fn->local_count || s->src.field_depth == 0 || s->src.has_deref) return;
+    const ScType *root = fn->locals[s->src.local].type;
+    if (root == nullptr || root->kind != SC_TY_STRUCT || !sc_type_is_owned(root)) return;
+    sc_diag_error(diag, "SC0306", s->span,
+                  "cannot move an owned field out of a struct that drops its fields; empty the field with _Take");
+}
+
 static void sc_transfer_stmt(const ScMirFunc *fn, const ScMirStmt *s, ScMoveState *st, ScDiagEngine *diag) {
     switch (s->kind) {
         case SC_MIR_INIT:
@@ -64,6 +76,7 @@ static void sc_transfer_stmt(const ScMirFunc *fn, const ScMirStmt *s, ScMoveStat
         case SC_MIR_MOVE:
             if (diag != nullptr) {
                 sc_check_local_readable(diag, fn, st, s->src.local, s->span);
+                sc_check_partial_move(diag, fn, s);
             }
             if (s->src.local < fn->local_count) {
                 st[s->src.local] = SC_MV_MOVED;
