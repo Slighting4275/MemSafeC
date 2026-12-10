@@ -995,7 +995,9 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 sc_emit_expr(em, s->var.init, true, s->var.resolved_type);
                 em->static_init = false;
             } else if (sc_type_is_owned(s->var.resolved_type)) {
-                fputs(" = nullptr", em->out);
+                /* An owned pointer starts null; an owned slice or a droppable
+                 * struct starts zeroed (`= nullptr` is not valid C for one). */
+                fputs(s->var.resolved_type->kind == SC_TY_PTR ? " = nullptr" : " = {}", em->out);
             }
             fputs(";\n", em->out);
             break;

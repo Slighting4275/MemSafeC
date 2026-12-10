@@ -216,8 +216,10 @@ static void sc_moves_fixpoint(const ScMirFunc *fn, ScMoveState (*join)(ScMoveSta
                               ScMoveState *in_st, ScMoveState *out_st, ScMoveState *tmp) {
     size_t n_blocks = fn->block_count;
     size_t n_locals = fn->local_count;
-    /* Entry block starts with all locals UNINIT (params get SC_MIR_INIT at block 0) */
-    for (size_t l = 0; l < n_locals; ++l) in_st[l] = SC_MV_UNINIT;
+    /* Entry block starts with all locals UNINIT (params get SC_MIR_INIT at
+     * block 0), except statics: static storage duration starts zero-filled
+     * and outlives every call. */
+    for (size_t l = 0; l < n_locals; ++l) in_st[l] = fn->locals[l].is_static ? SC_MV_INIT : SC_MV_UNINIT;
     bool changed = true;
     while (changed) {
         changed = false;

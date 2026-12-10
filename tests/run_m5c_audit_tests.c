@@ -199,6 +199,13 @@ static const StaticCase STATIC_CASES[] = {
     { "fn pointer in global",     "SC0207", HDR "int64_t f(int64_t x) { return x; }\nint64_t (*g)(int64_t) = f;\nint main(void) { return (int)g(1); }\n" },
     { "fn pointer forged cast",   "SC0203", HDR "int main(void) { int64_t (*fp)(int64_t) = (int64_t (*)(int64_t))(uint64_t)4096; return (int)fp(1); }\n" },
     { "fn pointer null call",     "SC0214", HDR "int64_t f(int64_t x) { return x; }\nint main(void) { int64_t (*fp)(int64_t) = nullptr; return (int)fp(1); }\n" },
+    /* A static local with no initializer is zero-filled, so it counts as
+     * initialized; one that would hold a zeroed non-nullable pointer stays
+     * rejected, directly or in a field or element. */
+    { "zeroed static pointer",    "SC0214", HDR "int main(void) { static int64_t *const p; return p == nullptr; }\n" },
+    { "zeroed static field",      "SC0214", HDR "struct S { const int64_t *q; };\nint main(void) { static const struct S s; return s.q == nullptr; }\n" },
+    { "zeroed static element",    "SC0214", HDR "int main(void) { static const int64_t *const a[2]; return a[1] == nullptr; }\n" },
+    { "ok: zeroed static scalar", nullptr,  HDR "int main(void) { static const int64_t z; static const uint8_t a[3]; return (int)z + a[2]; }\n" },
     { "overlapping sc_memcpy",    "SC0401", HDR "int main(void) { uint8_t a[8] = {1, 2, 3, 4, 5, 6, 7, 8}; sc_memcpy(&a[1], &a[0], 7); return a[7]; }\n" },
     { "dangling return",          "SC0402", HDR "int64_t *bad(void) { int64_t x = 5; return &x; }\nint main(void) { return (int)*bad(); }\n" },
     /* legitimate uses (must be accepted) */
@@ -353,6 +360,28 @@ static const TrapCase TRAP_CASES[] = {
       "size_t c = (size_t)argc + 9; if (s.len - c < 2) return 1; return s[c] | s[c + 1]; }\n" },
     { "lookahead: guard on one branch only", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
       "size_t c = (size_t)argc + 2; if (argc > 5) { if (s.len - c < 2) return 1; } return s[c] | s[c + 1]; }\n" },
+    /* A static local with no initializer starts zero-filled (C23 static
+     * storage duration) and keeps its value across calls. The move checker
+     * treated it as uninitialized (SC0301). A droppable static is never
+     * dropped at scope exit; its destructor has external linkage because
+     * Fil-C's clang rejects a static function nothing calls. */
+    { "static locals start zeroed", 5, 5, nullptr, HDR
+      "static int64_t bump(int argc) { int64_t r = 0; __unsafe { static int64_t n; static int64_t *_Nullable p;\n"
+      "  n += argc; r = n + (p == nullptr ? 0 : 100); } return r; }\n"
+      "static int64_t ro(void) { static const int64_t z; static const uint8_t a[3]; return z + a[2]; }\n"
+      ARGS "(void)argv; int64_t a = bump(argc); int64_t b = bump(argc); return (int)(a + 2 * b + ro()); }\n" },
+    { "static droppable locals are not dropped", 0, 0, "3\nend\n", HDR
+      "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static int64_t f(int argc) { int64_t r = 0; __unsafe { static struct Tok t; static struct Tok *_Owned _Nullable o;\n"
+      "  t.v += argc; r = t.v + (o == nullptr ? 0 : 50); } return r; }\n"
+      ARGS "(void)argv; sc_print_i64(f(argc) + f(argc)); sc_print(\"\\nend\\n\"); return 0; }\n" },
+    /* Backend A declared a droppable struct with no initializer, static or
+     * not, as `= nullptr`, which is not valid C. */
+    { "droppable local declared before its value", 0, 0, "1\ndrop 1\n", HDR
+      "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      ARGS "(void)argv; { struct Tok t; t = (struct Tok){ .v = argc }; sc_print_i64(t.v); sc_print(\"\\n\"); } return 0; }\n" },
     { "lookahead: first read is conditional", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
       "size_t c = (size_t)argc + 9; if (s.len - c < 2) return 1; return (argc > 5 ? s[c] : 0) | s[c + 1]; }\n" },
     /* A compound assignment's value wraps at its type, like the stored value.
