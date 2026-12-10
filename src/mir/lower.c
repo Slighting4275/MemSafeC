@@ -317,6 +317,19 @@ static bool sc_match_null_cmp(const ScLowerCtx *lc, const ScExpr *cond,
 }
 
 /* Helper: detect `u.tag == ENUM_VAL` for tagged-union flow narrowing */
+/* The variable a read of a tag narrows: `u` for `u.tag`, `p` for `p->tag`.
+ * SC_LOCAL_NONE when `e` reads no tag of a variable. */
+static uint32_t sc_tag_test_subject(const ScLowerCtx *lc, const ScExpr *e) {
+    if (e->kind != SC_EXPR_MEMBER || e->member.base->kind != SC_EXPR_IDENT) return SC_LOCAL_NONE;
+    const ScType *bt = e->member.base->ty;
+    if (bt != nullptr && e->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+    if (bt == nullptr || bt->kind != SC_TY_STRUCT || !bt->record->is_tagged_union ||
+        e->member.field != bt->record->tagged_by) {
+        return SC_LOCAL_NONE;
+    }
+    return sc_lookup_var(lc, e->member.base->ident);
+}
+
 static bool sc_match_tag_cmp(const ScLowerCtx *lc, const ScExpr *cond,
                              uint32_t *out_local, int64_t *out_tag_val) {
     if (cond == nullptr || cond->kind != SC_EXPR_BINARY || cond->binary.op != SC_TOK_EQEQ) {
@@ -324,15 +337,7 @@ static bool sc_match_tag_cmp(const ScLowerCtx *lc, const ScExpr *cond,
     }
     const ScExpr *lhs = cond->binary.lhs;
     const ScExpr *rhs = cond->binary.rhs;
-    if (lhs->kind != SC_EXPR_MEMBER || lhs->member.base->kind != SC_EXPR_IDENT) {
-        return false;
-    }
-    const ScType *bt = lhs->member.base->ty;
-    if (bt == nullptr || bt->kind != SC_TY_STRUCT || !bt->record->is_tagged_union ||
-        lhs->member.field != bt->record->tagged_by) {
-        return false;
-    }
-    uint32_t uid = sc_lookup_var(lc, lhs->member.base->ident);
+    uint32_t uid = sc_tag_test_subject(lc, lhs);
     if (uid == SC_LOCAL_NONE) return false;
     if (rhs->kind == SC_EXPR_INT) {
         *out_local = uid;
@@ -355,6 +360,36 @@ static bool sc_match_tag_cmp(const ScLowerCtx *lc, const ScExpr *cond,
 }
 
 static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move);
+
+/* The tagged union whose variant `m` names: the struct itself for `u.f`, its
+ * pointee for `p->f`. nullptr when `m` names no variant. */
+static const ScStructField *sc_variant_of(const ScExpr *m) {
+    const ScType *bt = m->member.base->ty;
+    if (bt != nullptr && m->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+    if (bt == nullptr || bt->kind != SC_TY_STRUCT || !bt->record->is_tagged_union) return nullptr;
+    for (size_t fi = 0; fi < bt->record->field_count; ++fi) {
+        const ScStructField *fd = &bt->record->fields[fi];
+        if (fd->name == m->member.field && fd->is_union_variant) return fd;
+    }
+    return nullptr;
+}
+
+/* Reading, writing or borrowing a variant needs a test of the tag on this
+ * path. A test narrows a tagged union held in a variable (`u.tag == K`) or
+ * behind a pointer variable (`p->tag == K`); no test reaches any other base,
+ * so its variant check names no local and always fails. */
+static void sc_check_variant(ScLowerCtx *lc, const ScExpr *m) {
+    const ScStructField *fd = sc_variant_of(m);
+    if (fd == nullptr) return;
+    const ScExpr *base = m->member.base;
+    uint32_t subject = base->kind == SC_EXPR_IDENT ? sc_lookup_var(lc, base->ident) : SC_LOCAL_NONE;
+    sc_mir_emit(lc, (ScMirStmt){
+        .kind = SC_MIR_TAG_CHECK,
+        .span = m->span,
+        .src = sc_place_local(subject),
+        .tag_val = fd->when_val,
+    });
+}
 
 static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_LOCAL_NONE;
@@ -441,6 +476,7 @@ static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e, const ScMir
             return sc_ref_project(lc, place, SC_FIELD_ELEMENT);
         }
         case SC_EXPR_MEMBER: {
+            sc_check_variant(lc, e);
             if (array != nullptr) {
                 const ScType *record = e->member.base->ty;
                 if (e->member.is_arrow) record = record->ptr.inner;
@@ -653,6 +689,16 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                             .span = e->span,
                             .dst = sc_place_local(lhs_pl.local),
                         });
+                        /* A whole value stored through a pointer may replace a
+                         * tagged union some pointer variable's test narrowed. */
+                        const ScType *lt = e->binary.lhs->ty;
+                        if (lt != nullptr && (lt->kind == SC_TY_STRUCT || lt->kind == SC_TY_ARRAY)) {
+                            sc_mir_emit(lc, (ScMirStmt){
+                                .kind = SC_MIR_RESET_TAG,
+                                .span = e->span,
+                                .dst = sc_place_local(SC_LOCAL_NONE),
+                            });
+                        }
                     } else {
                         sc_mir_emit(lc, (ScMirStmt){
                             .kind = SC_MIR_WRITE_PLACE,
@@ -731,6 +777,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             bool slice_member = e->member.base->ty->kind == SC_TY_SLICE;
             if (e->member.is_arrow) {
                 sc_reject_move_behind_pointer(lc, e, ty, allow_move);
+                sc_check_variant(lc, e);
                 base_loc = sc_lower_expr(lc, e->member.base, nullptr, false);
                 storage = sc_ref_pointee(lc, base_loc);
                 if (base_loc != SC_LOCAL_NONE) {
@@ -750,23 +797,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             } else {
                 storage = sc_ref_place(lc, e->member.base);
                 ScMirPlace pl = {};
+                sc_check_variant(lc, e);
                 if (sc_extract_place(lc, e, &pl)) {
-                    /* Tagged-union variant check on field access */
-                    const ScType *bt = e->member.base->ty;
-                    if (bt != nullptr && bt->kind == SC_TY_STRUCT && bt->record->is_tagged_union) {
-                        for (size_t fi = 0; fi < bt->record->field_count; ++fi) {
-                            if (bt->record->fields[fi].name == e->member.field &&
-                                bt->record->fields[fi].is_union_variant) {
-                                sc_mir_emit(lc, (ScMirStmt){
-                                    .kind = SC_MIR_TAG_CHECK,
-                                    .span = e->span,
-                                    .src = sc_place_local(pl.local),
-                                    .tag_val = bt->record->fields[fi].when_val,
-                                });
-                                break;
-                            }
-                        }
-                    }
                     /* An owned field read in a move position gives the field
                      * away: the move checker decides whether it may. */
                     if (pl.has_deref) sc_reject_move_behind_pointer(lc, e, ty, allow_move);
@@ -1287,15 +1319,7 @@ static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
         case SC_STMT_SWITCH: {
             (void)sc_lower_expr(lc, s->switch_s.cond, nullptr, false);
             /* Detect switch (u.tag) for tagged-union narrowing */
-            uint32_t tag_u = SC_LOCAL_NONE;
-            if (s->switch_s.cond->kind == SC_EXPR_MEMBER &&
-                s->switch_s.cond->member.base->kind == SC_EXPR_IDENT) {
-                const ScType *bt = s->switch_s.cond->member.base->ty;
-                if (bt != nullptr && bt->kind == SC_TY_STRUCT && bt->record->is_tagged_union &&
-                    s->switch_s.cond->member.field == bt->record->tagged_by) {
-                    tag_u = sc_lookup_var(lc, s->switch_s.cond->member.base->ident);
-                }
-            }
+            uint32_t tag_u = sc_tag_test_subject(lc, s->switch_s.cond);
             uint32_t join_bb = sc_mir_add_block(lc->fn);
             ScMirJumpTarget old_brk = lc->break_target;
             lc->break_target = (ScMirJumpTarget){ join_bb };

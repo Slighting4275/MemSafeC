@@ -4,7 +4,8 @@
  * 1. Static verdicts: every audited safe-mode misuse is rejected with its
  *    diagnostic (SC0225 raw built-ins, SC0226 unreviewed FFI, SC0207 mutable
  *    globals and static locals, SC0203/SC0214 function pointers, SC0401
- *    overlapping sc_memcpy, SC0402 dangling return) and every legitimate use of
+ *    overlapping sc_memcpy, SC0402 dangling return, SC0502/SC0504 forged
+ *    tagged-union tags) and every legitimate use of
  *    a Keep built-in is accepted.
  *
  * 2. Runtime traps: division, remainder, shift, bounds and --trap-overflow
@@ -148,6 +149,19 @@ typedef struct StaticCase {
     const char *src;
 } StaticCase;
 
+/* Tagged unions: safe code can't forge a tag (initializers, variant writes,
+ * borrows of a variant or of the tag, stale tests). A shared prelude. */
+#define TAGGED HDR \
+    "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n" \
+    "void tok_drop(struct Tok *t) { (void)t; }\n" \
+    "enum Kind : uint8_t { K_NUM = 0, K_PTR = 1, K_TOK = 2 };\n" \
+    "[[sc::tagged_by(tag)]] struct Val { enum Kind tag; union { [[sc::when(K_NUM)]] int64_t n; [[sc::when(K_PTR)]] int64_t *_Owned _Nullable p; [[sc::when(K_TOK)]] struct Tok t; }; };\n" \
+    "enum Z : uint8_t { Z_PTR = 0, Z_NUM = 1 };\n" \
+    "[[sc::tagged_by(tag)]] struct Zv { enum Z tag; union { [[sc::when(Z_PTR)]] int64_t *_Owned p; [[sc::when(Z_NUM)]] int64_t n; }; };\n" \
+    "struct W { struct Val v; int64_t k; };\n" \
+    "void takev(struct Val v) { (void)v.tag; }\n" \
+    ""
+
 static const StaticCase STATIC_CASES[] = {
     /* (ptr, len) built-ins: Keep with a static extent proof, else __unsafe */
     { "memset past array",        "SC0225", HDR "int main(void) { uint8_t a[4] = {}; sc_memset(a, 1, 4096); return a[0]; }\n" },
@@ -195,6 +209,53 @@ static const StaticCase STATIC_CASES[] = {
     { "ok: reviewed contract",    nullptr,  HDR "[[sc::ffi_contract(\"reviewed: pure integer function\")]]\nextern int64_t c_func(int64_t x);\nint main(void) { return 0; }\n" },
     { "ok: pages in __unsafe",    nullptr,  HDR "int main(int argc, char **argv) { __unsafe { uint8_t *p = sc_alloc_pages(4096); p[0] = 1; sc_free_pages(p, 4096); } return 0; }\n" },
     { "ok: sc_exit skips defer",  nullptr,  HDR "int main(void) { defer sc_print(\"x\"); sc_exit(3); return 0; }\n" },
+    { "tag: init mismatch", "SC0504", TAGGED "void f(void) { struct Val v = { .tag = K_PTR, .n = 4096 }; (void)v.tag; }\n" },
+    { "tag: compound lit", "SC0504", TAGGED "void f(void) { struct Val v = (struct Val){ .tag = K_PTR, .n = 4096 }; (void)v.tag; }\n" },
+    { "tag: compound arg", "SC0504", TAGGED "void f(void) { takev((struct Val){ .tag = K_PTR, .n = 4096 }); }\n" },
+    { "tag: nested init", "SC0504", TAGGED "void f(void) { struct W w = { .v = { .tag = K_PTR, .n = 1 }, .k = 0 }; (void)w.k; }\n" },
+    { "tag: positional", "SC0504", TAGGED "void f(void) { struct Val v = { K_PTR, 4096 }; (void)v.tag; }\n" },
+    { "tag: nonconst tag", "SC0504", TAGGED "void f(enum Kind k) { struct Val v = { .tag = k, .n = 1 }; (void)v.tag; }\n" },
+    { "tag: multi variant", "SC0504", TAGGED "void f(void) { struct Val v = { .tag = K_NUM, .n = 1, .p = nullptr }; (void)v.tag; }\n" },
+    { "tag: omitted tag mm", "SC0504", TAGGED "void f(void) { struct Val v = { .t = { .v = 3 } }; (void)v.tag; }\n" },
+    { "tag: empty nonnull", "SC0504", TAGGED "void f(void) { struct Zv z = {}; (void)z.tag; }\n" },
+    { "tag: zero nonnull", "SC0504", TAGGED "void f(void) { struct Zv z = { 0 }; (void)z.tag; }\n" },
+    { "tag: tag only nonnull", "SC0504", TAGGED "void f(void) { struct Zv z = { .tag = Z_PTR }; (void)z.tag; }\n" },
+    { "tag: addr unproven", "SC0504", TAGGED "void f(struct Val v) { int64_t *q = &v.n; (void)q; }\n" },
+    { "tag: addr arrow", "SC0504", TAGGED "void f(struct Val *p) { int64_t *q = &p->n; (void)q; }\n" },
+    { "tag: write unproven", "SC0504", TAGGED "void f(struct Val v) { v.n = 4; }\n" },
+    { "tag: write arrow", "SC0504", TAGGED "void f(struct Val *p) { p->n = 4; }\n" },
+    { "tag: write sub", "SC0504", TAGGED "void f(struct Val *p) { p->t.v = 5; }\n" },
+    { "tag: ok: init match", nullptr, TAGGED "void f(void) { struct Val v = { .tag = K_NUM, .n = 4096 }; (void)v.tag; }\n" },
+    { "tag: ok: init omitted0", nullptr, TAGGED "void f(void) { struct Val v = { .n = 7 }; (void)v.tag; }\n" },
+    { "tag: ok: init empty", nullptr, TAGGED "void f(void) { struct Val v = {}; (void)v.tag; }\n" },
+    { "tag: ok: init tag only scalar", nullptr, TAGGED "void f(void) { struct Val v = { .tag = K_NUM }; (void)v.tag; }\n" },
+    { "tag: ok: init nullable ptr", nullptr, TAGGED "void f(void) { struct Val v = { .tag = K_PTR, .p = nullptr }; (void)v.tag; }\n" },
+    { "tag: ok: compound ok", nullptr, TAGGED "void f(void) { takev((struct Val){ .tag = K_TOK, .t = { .v = 1 } }); }\n" },
+    { "tag: ok: nested ok", nullptr, TAGGED "void f(void) { struct W w = { .v = { .tag = K_NUM, .n = 1 }, .k = 0 }; (void)w.k; }\n" },
+    { "tag: ok: positional ok", nullptr, TAGGED "void f(void) { struct Val v = { K_NUM, 4096 }; (void)v.tag; }\n" },
+    { "tag: ok: write proven", nullptr, TAGGED "void f(struct Val v) { if (v.tag == K_NUM) { v.n = 4; } }\n" },
+    { "tag: ok: write proven arrow", nullptr, TAGGED "void f(struct Val *p) { if (p->tag == K_NUM) { p->n = 4; } }\n" },
+    { "tag: ok: addr proven", nullptr, TAGGED "void f(struct Val v) { if (v.tag == K_NUM) { int64_t *q = &v.n; (void)q; } }\n" },
+    { "tag: ok: read proven", nullptr, TAGGED "int64_t f(struct Val v) { if (v.tag == K_NUM) { return v.n; } return 0; }\n" },
+    { "tag: ok: unsafe mismatch", nullptr, TAGGED "void f(void) { __unsafe { struct Val v = { .tag = K_TOK, .n = 3 }; (void)v.tag; } }\n" },
+    { "tag: ok: unsafe write", nullptr, TAGGED "void f(struct Val v) { __unsafe { v.n = 4; } }\n" },
+    { "tag: ok: unsafe tag", nullptr, TAGGED "void f(struct Val v) { __unsafe { v.tag = K_TOK; } }\n" },
+    { "tag: ok: unsafe addr", nullptr, TAGGED "void f(struct Val v) { __unsafe { int64_t *q = &v.n; (void)q; } }\n" },
+    { "tag: ok: whole assign", nullptr, TAGGED "void f(struct Val v, struct Val w) { v = w; (void)v.tag; }\n" },
+    { "tag: ok: tag compare", nullptr, TAGGED "bool f(struct Val v) { return v.tag == K_PTR; }\n" },
+    { "tag: ok: arrow const switch", nullptr, TAGGED "int64_t f(const struct Val *p) { switch (p->tag) { case K_NUM: sc_print(\"x\"); return p->n; default: return 0; } }\n" },
+    { "tag: ok: arrow const call", nullptr, TAGGED "int64_t f(const struct Val *p) { if (p->tag == K_NUM) { sc_print(\"x\"); return p->n; } return 0; }\n" },
+    { "tag: ok: arrow mut fieldwrite", nullptr, TAGGED "int64_t f(struct Val *p) { if (p->tag == K_NUM) { p->n = 4; return p->n; } return 0; }\n" },
+    { "tag: ok: field borrow keeps", nullptr, TAGGED "int64_t f(struct Val v) { if (v.tag == K_NUM) { int64_t *q = &v.n; *q = 5; return v.n; } return 0; }\n" },
+    { "tag: ok: const borrow keeps", nullptr, TAGGED "int64_t f(struct Val v) { if (v.tag == K_NUM) { const struct Val *q = &v; (void)q->tag; return v.n; } return 0; }\n" },
+    { "tag: arrow mut call", "SC0504", TAGGED "int64_t f(struct Val *p) { if (p->tag == K_NUM) { sc_print(\"x\"); return p->n; } return 0; }\n" },
+    { "tag: arrow whole write", "SC0504", TAGGED "int64_t f(struct Val *p, struct Val w) { if (p->tag == K_NUM) { *p = w; return p->n; } return 0; }\n" },
+    { "tag: alias whole write", "SC0504", TAGGED "int64_t f(struct Val *p, struct Val w) { if (p->tag == K_NUM) { struct Val *q = p; *q = w; return p->n; } return 0; }\n" },
+    { "tag: stale mut borrow", "SC0504", TAGGED "int64_t f(struct Val v) { if (v.tag == K_NUM) { struct Val *q = &v; (void)q; return v.n; } return 0; }\n" },
+    { "tag: nested base", "SC0504", TAGGED "int64_t f(struct W w) { if (w.v.tag == K_NUM) { return w.v.n; } return 0; }\n" },
+    { "tag: tag addr arrow", "SC0502", TAGGED "void f(struct Val *p) { enum Kind *t = &p->tag; (void)t; }\n" },
+    { "tag: tag addr dot", "SC0502", TAGGED "void f(struct Val v) { enum Kind *t = &v.tag; (void)t; }\n" },
+    { "tag: ok: tag addr unsafe", nullptr, TAGGED "void f(struct Val v) { __unsafe { enum Kind *t = &v.tag; (void)t; } }\n" },
 };
 
 static void run_static_cases(void) {
@@ -218,7 +279,7 @@ static void run_static_cases(void) {
         if (ok) ++pass;
         sc_proc_free(&r);
     }
-    if (pass == n) printf("PASS [M5c static] all %zu verdict cases (SC0225/SC0226/SC0207/SC0203/SC0214/SC0401/SC0402 + accepted uses)\n", n);
+    if (pass == n) printf("PASS [M5c static] all %zu verdict cases (SC0225/SC0226/SC0207/SC0203/SC0214/SC0401/SC0402/SC0502/SC0504 + accepted uses)\n", n);
 }
 
 /* ------------------------------------------------------------------------ */

@@ -1139,6 +1139,55 @@ static bool sc_check_array_initializer(ScTypeChecker *tc, ScExpr *list, const Sc
 }
 
 static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type);
+static bool sc_fold_tag(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
+
+/* A tagged union built outside __unsafe names its active variant with a
+ * constant tag (0 when none is given) and initializes no other variant, so
+ * drop glue and variant checks never dispatch on a forged tag. A variant left
+ * zeroed must be able to hold zero: not a non-nullable owned pointer.
+ * `fields[i]` is the field initializer item i lands in. */
+static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const ScStructInfo *r, const size_t *fields) {
+    ScDiagEngine *diag = tc->ctx->diag;
+    const ScInitItem *tag_item = nullptr;
+    const ScInitItem *variant_item = nullptr;
+    const ScStructField *variant = nullptr;
+    for (size_t i = 0; i < list->init_list.count; ++i) {
+        if (fields[i] >= r->field_count) continue;
+        const ScStructField *fd = &r->fields[fields[i]];
+        if (fd->name == r->tagged_by) {
+            tag_item = &list->init_list.items[i];
+        } else if (fd->is_union_variant) {
+            if (variant != nullptr) {
+                sc_diag_error(diag, "SC0504", list->init_list.items[i].span,
+                              "a tagged-union initializer may set only one variant");
+                return;
+            }
+            variant_item = &list->init_list.items[i];
+            variant = fd;
+        }
+    }
+    int64_t tag = 0;
+    if (tag_item != nullptr && !sc_fold_tag(tc, tag_item->value, &tag)) {
+        sc_diag_error(diag, "SC0504", tag_item->span,
+                      "a tagged union's tag must be a constant outside __unsafe; assign a whole value per tag instead");
+        return;
+    }
+    if (variant != nullptr) {
+        if (variant->when_val != tag) {
+            sc_diag_error(diag, "SC0504", variant_item->span,
+                          "this variant is not the one the initializer's tag selects");
+        }
+        return;
+    }
+    for (size_t f = 0; f < r->field_count; ++f) {
+        const ScStructField *fd = &r->fields[f];
+        if (fd->is_union_variant && fd->when_val == tag && fd->type != nullptr && fd->type->kind == SC_TY_PTR &&
+            fd->type->ptr.is_owned && !fd->type->ptr.is_nullable) {
+            sc_diag_error(diag, "SC0504", list->span,
+                          "the active variant is a non-nullable owned pointer and would be left nullptr; initialize it");
+        }
+    }
+}
 
 static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     if (e == nullptr) return tc->ctx->ty_void;
@@ -1241,6 +1290,16 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 ScType *inner = op_ty;
                 if (sc_expr_bitfield(e->unary.operand) != nullptr) {
                     sc_diag_error(tc->ctx->diag, "SC0224", e->span, "cannot take the address of a bitfield member");
+                }
+                /* A pointer to the tag would write it past the direct-write check. */
+                if (!tc->in_unsafe && o->kind == SC_EXPR_MEMBER) {
+                    const ScType *bt = o->member.base->ty;
+                    if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
+                    if (bt != nullptr && bt->kind == SC_TY_STRUCT && bt->record->is_tagged_union &&
+                        o->member.field == bt->record->tagged_by) {
+                        sc_diag_error(tc->ctx->diag, "SC0502", e->span,
+                                      "cannot take the address of a tagged-union tag field outside __unsafe");
+                    }
                 }
                 e->ty = sc_make_ptr(a, inner, false, false);
                 return e->ty;
@@ -1622,6 +1681,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return tc->ctx->ty_error;
             }
             size_t next_field = 0;
+            bool tagged = !tc->in_unsafe && type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_tagged_union;
+            size_t *fields = tagged ? sc_arena_alloc_array(a, size_t, e->init_list.count + 1) : nullptr;
             for (size_t i = 0; i < e->init_list.count; ++i) {
                 ScInitItem *item = &e->init_list.items[i];
                 ScType *item_type = scalar ? type : nullptr;
@@ -1631,6 +1692,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     const ScStructInfo *record = type->record;
                     size_t field = sc_init_field(record, item->field_name, &next_field);
                     if (field < record->field_count) item_type = record->fields[field].type;
+                    if (fields != nullptr) fields[i] = field;
                 }
                 ScType *value_type = sc_check_initializer(tc, item->value, item_type);
                 bool typed_list = item->value->kind == SC_EXPR_INIT_LIST && item->value->init_list.type != nullptr;
@@ -1638,6 +1700,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     sc_diag_error(tc->ctx->diag, "SC0214", item->span, "incompatible initializer type");
                 }
             }
+            if (fields != nullptr) sc_check_tagged_init(tc, e, type->record, fields);
             return type != nullptr ? type : tc->ctx->ty_void;
         }
         case SC_EXPR_DROP_FREE: /* built after checking, never parsed */
@@ -1854,6 +1917,18 @@ static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out) 
     if (!sc_fold(tc, e, &v)) return false;
     *out = (int64_t)v.v;
     return true;
+}
+
+/* A tag initializer's value: an enumeration constant, which only a file-scope
+ * constant symbol can name (a local of the same name would shadow it), or an
+ * integer constant expression. */
+static bool sc_fold_tag(ScTypeChecker *tc, const ScExpr *e, int64_t *out) {
+    if (e->kind == SC_EXPR_IDENT) {
+        const ScSymEntry *sym = sc_lookup_sym(tc, e->ident);
+        return sym != nullptr && sym->is_const && sym->scope_depth == 0 &&
+               sc_lookup_enum_val(tc->ctx, e->ident, out);
+    }
+    return sc_eval_const_int(tc, e, out);
 }
 /* M5b: bit width of an integer type usable as a C23 bitfield base, or 0 if not allowed. */
 static uint32_t sc_bitfield_type_bits(const ScTargetInfo *t, const ScType *ty) {

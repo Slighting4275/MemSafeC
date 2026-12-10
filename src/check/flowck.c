@@ -51,6 +51,19 @@ static ScNullState sc_initial_null_state(const ScType *ty) {
     return SC_NULL_NONNULL;
 }
 
+/* Forget every tag a test narrowed through a pointer variable: a call, or a
+ * whole value stored through some pointer, may have replaced the pointee.
+ * A test through a pointer to const survives, because nothing may write the
+ * pointee while that shared borrow is live. */
+static void sc_forget_pointer_tags(const ScMirFunc *fn, ScFlowSlot *st) {
+    for (size_t l = 0; l < fn->local_count; ++l) {
+        const ScType *t = fn->locals[l].type;
+        if (t != nullptr && t->kind == SC_TY_PTR && (t->ptr.inner == nullptr || !t->ptr.inner->is_const)) {
+            st[l].has_tag = false;
+        }
+    }
+}
+
 static void sc_transfer_flow_block(const ScMirFunc *fn, const ScMirBlock *bb,
                                    ScFlowSlot *st, ScDiagEngine *diag) {
     for (size_t i = 0; i < bb->stmt_count; ++i) {
@@ -84,6 +97,14 @@ static void sc_transfer_flow_block(const ScMirFunc *fn, const ScMirBlock *bb,
                 if (s->dst.local < fn->local_count) {
                     st[s->dst.local].null_st = SC_NULL_NONNULL;
                 }
+                /* Through `&u` a callee or a later store may replace the
+                 * whole tagged union, tag included. */
+                if (s->is_mut && s->src.local < fn->local_count && s->src.field_depth == 0 && !s->src.has_deref) {
+                    st[s->src.local].has_tag = false;
+                }
+                break;
+            case SC_MIR_CALL:
+                sc_forget_pointer_tags(fn, st);
                 break;
             case SC_MIR_COPY_BORROW:
                 if (s->dst.local < fn->local_count && s->src.local < fn->local_count) {
@@ -110,6 +131,8 @@ static void sc_transfer_flow_block(const ScMirFunc *fn, const ScMirBlock *bb,
             case SC_MIR_RESET_TAG:
                 if (s->dst.local < fn->local_count) {
                     st[s->dst.local].has_tag = false;
+                } else {
+                    sc_forget_pointer_tags(fn, st); /* a store through a pointer */
                 }
                 break;
             case SC_MIR_NULL_CHECK:
@@ -124,8 +147,10 @@ static void sc_transfer_flow_block(const ScMirFunc *fn, const ScMirBlock *bb,
                 }
                 break;
             case SC_MIR_TAG_CHECK:
-                if (diag != nullptr && !s->in_unsafe && s->src.local < fn->local_count) {
-                    if (!st[s->src.local].has_tag || st[s->src.local].known_tag != s->tag_val) {
+                /* A check naming no local has a base no tag test can narrow. */
+                if (diag != nullptr && !s->in_unsafe) {
+                    if (s->src.local >= fn->local_count || !st[s->src.local].has_tag ||
+                        st[s->src.local].known_tag != s->tag_val) {
                         sc_diag_emit(diag, SC_DIAG_ERROR, "SC0504", s->span,
                                      "cannot access tagged-union variant without proving its active tag",
                                      nullptr, 0,
