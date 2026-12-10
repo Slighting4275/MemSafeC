@@ -341,6 +341,14 @@ static ScStmt *sc_glue_if(ScTypeChecker *tc, ScExpr *cond, ScStmt *then_br) {
     return s;
 }
 
+/* Whether a value of type `t` held by value is dropped: owned pointers and
+ * slices, and structs with a value destructor or drop glue. A struct with a
+ * handle destructor is released only through an owned pointer to it. */
+static bool sc_type_needs_drop(const ScType *t) {
+    if (t->kind == SC_TY_STRUCT) return t->record->drop_fn != SC_SYM_NONE || sc_struct_has_glue(t->record);
+    return sc_type_is_owned(t);
+}
+
 /* ADR 0001 decision 9: no backend drops array elements yet, so an array of
  * values that need dropping (owned pointers or slices, or structs that own
  * something, at any depth of nesting) is an error until it is supported. */
@@ -348,7 +356,7 @@ static void sc_reject_owned_array(ScDiagEngine *diag, const ScType *t, ScSpan sp
     if (t == nullptr || t->kind != SC_TY_ARRAY) return;
     const ScType *elem = t->array.elem;
     while (elem->kind == SC_TY_ARRAY) elem = elem->array.elem;
-    if (sc_type_is_owned(elem)) {
+    if (sc_type_needs_drop(elem)) {
         sc_diag_error(diag, "SC0239", span,
                       "arrays of values that need dropping are not supported yet: no backend would drop the elements");
     }
@@ -396,9 +404,15 @@ static void sc_glue_mark(ScTypeChecker *tc, const ScType *t) {
     } else if (t->kind == SC_TY_STRUCT && sc_struct_has_glue(t->record) && !t->record->needs_glue) {
         ScStructInfo *r = t->record;
         r->needs_glue = true;
-        char name[256];
-        snprintf(name, sizeof name, "_sc_drop_struct_%s", sc_intern_str(tc->ctx->intern, r->name));
-        r->glue_name = sc_intern(tc->ctx->intern, name);
+        /* Sized to the tag: a fixed buffer would cut long tags short and give
+         * two types the same glue function. */
+        static constexpr char prefix[] = "_sc_drop_struct_";
+        const char *tag = sc_intern_str(tc->ctx->intern, r->name);
+        size_t tag_len = strlen(tag);
+        char *name = sc_arena_alloc_array(tc->ctx->arena, char, sizeof prefix - 1 + tag_len);
+        memcpy(name, prefix, sizeof prefix - 1);
+        memcpy(name + sizeof prefix - 1, tag, tag_len);
+        r->glue_name = sc_intern_n(tc->ctx->intern, name, sizeof prefix - 1 + tag_len);
         for (size_t f = 0; f < r->field_count; ++f) sc_glue_mark(tc, r->fields[f].type);
     }
 }
@@ -2509,7 +2523,7 @@ bool sc_typecheck(ScArena *arena,
                         ft->kind != SC_TY_SLICE) {
                         sc_diag_error(diag, "SC0238", d->record.fields[f].span,
                                       "an owned field of a struct with a custom destructor must be a _Nullable "
-                                      "pointer, so the destructor can release it with _Take");
+                                      "owned pointer or an owned slice, so the destructor can release it");
                     }
                     si->has_reference_fields |= sc_type_contains_reference(ft);
                     if (sc_type_is_interior_mutable(ft)) {

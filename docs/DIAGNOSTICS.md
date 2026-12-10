@@ -29,7 +29,7 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 
 `SC0238` reports an owned field of a struct with a custom destructor (`[[sc::drop]]` or `[[sc::drop_ptr]]`) that is neither a `_Nullable` owned pointer nor an owned slice. The destructor receives a borrow and can release a field only with `_Take`, which needs a `_Nullable` place. That includes a field held by value whose type needs dropping. Make the field a `_Nullable` owned pointer, or remove the custom destructor so drop glue releases the field.
 
-`SC0239` reports an array whose elements need dropping: owned pointers or slices, or structs that own something, at any depth. No backend drops array elements yet, so such an array would leak every element.
+`SC0239` reports an array whose elements need dropping: owned pointers or slices, or structs that own something, at any depth. No backend drops array elements yet, so such an array would leak every element. A struct whose only cleanup is a handle destructor (`[[sc::drop_ptr]]`) is released only through an owned pointer, so an array of it held by value is accepted.
 
 `SC0306` reports moving an owned field out of a struct that drops its fields, through drop glue or a custom destructor. Moves are tracked per variable, so the struct's drop would release that field a second time. Empty a `_Nullable` pointer field with `_Take`, or move the whole struct.
 

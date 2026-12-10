@@ -12,6 +12,11 @@
 #include "codegen/emit_c23.h"
 #include "driver/frontend.h"
 
+/* A 250-character tag prefix, past any fixed-size name buffer. */
+#define L10 "LLLLLLLLLL"
+#define L50 L10 L10 L10 L10 L10
+#define LONG_TAG L50 L50 L50 L50 L50
+
 static const char SOURCE[] =
     "#include <stddef.h>\n"
     "#include <stdint.h>\n"
@@ -30,7 +35,10 @@ static const char SOURCE[] =
     "    (void)n; (void)g.raw; (void)v.tag; (void)a.b;\n"
     "}\n"
     "void take_one(struct Hold h) { struct Res *_Owned _Nullable t = _Take(h.r); (void)t; }\n"
-    "void hold(struct Tok *_Owned _Nullable p) { (void)p; }\n";
+    "void hold(struct Tok *_Owned _Nullable p) { (void)p; }\n"
+    "struct " LONG_TAG "A { int64_t *_Owned _Nullable x; };\n"
+    "struct " LONG_TAG "B { int64_t *_Owned _Nullable y; };\n"
+    "void longs(struct " LONG_TAG "A a, struct " LONG_TAG "B b) { (void)a.x; (void)b.y; }\n";
 
 static unsigned failures;
 
@@ -191,6 +199,14 @@ int main(void) {
         }
     }
     if (!native_call) fail("native code calls the value destructor through an owned pointer", "");
+
+    /* Two tags that differ only past a long shared prefix keep apart glue. */
+    const ScDropGlue *long_a = glue_for(&fe.sema, &fe.intern, LONG_TAG "A");
+    const ScDropGlue *long_b = glue_for(&fe.sema, &fe.intern, LONG_TAG "B");
+    if (long_a == nullptr || long_b == nullptr || long_a->record->glue_name == long_b->record->glue_name ||
+        strstr(code, "void _sc_drop_struct_" LONG_TAG "B(") == nullptr) {
+        fail("long tags that share a prefix get distinct glue functions", "");
+    }
     free(node);
     free(bag);
     free(hold);
