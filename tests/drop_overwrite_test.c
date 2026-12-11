@@ -23,6 +23,8 @@ static const char SOURCE[] =
     "static void eat(struct Tok t) { (void)t.v; }\n"
     "struct Bag { struct Tok[_Slice] _Owned toks; };\n"
     "void ow_local(void) { struct Tok t = { .v = 1 }; t = mk(2); }\n"
+    "void ow_moved(bool move) { struct Tok t = mk(1); if (move) eat(t); t = mk(2); }\n"
+    "void ow_unset(bool set) { struct Tok t; if (set) t = mk(1); t = mk(2); }\n"
     "void ow_dead(void) { struct Tok t = { .v = 1 }; eat(t); t = mk(2); }\n"
     "void ow_self(struct Tok s) { s = s; }\n"
     "void ow_deref(struct Tok *p) { *p = mk(3); }\n"
@@ -109,6 +111,22 @@ int main(void) {
     expect_in_order("a live variable: new value, old value, store, drop, then the scope's drop", local,
                     (const char *const[]){ "struct Tok _sc_new = mk(2);", "struct Tok _sc_old = t;",
                                            "(t = _sc_new)", "tok_drop(&_sc_old);", "tok_drop(&t);", nullptr });
+    expect_absent("a known-live overwrite does not save a flag", local, "_sc_was_live");
+    expect_absent("an always-live local has no flag", local, "_sc_live_t");
+
+    char *moved = body_of(code, "ow_moved");
+    const char *const guarded_store[] = {
+        "struct Tok _sc_new = mk(2);", "bool _sc_was_live = _sc_live_t;", "struct Tok _sc_old = t;",
+        "(t = _sc_new), _sc_live_t = true", "if (_sc_was_live)", "tok_drop(&_sc_old);", "tok_drop(&t);", nullptr,
+    };
+    expect_in_order("a conditional overwrite saves the flag after the RHS and sets it before the drop", moved, guarded_store);
+    expect_absent("the scope exit after the overwrite is known live", moved, "if (_sc_live_t)");
+
+    char *unset = body_of(code, "ow_unset");
+    expect_in_order("a declaration without a value starts zeroed and its first write sets the flag", unset,
+                    (const char *const[]){ "struct Tok t = {};", "bool _sc_live_t = false;",
+                                           "(t = mk(1)), _sc_live_t = true", nullptr });
+    expect_in_order("a write over a possibly unset variable drops only its live old value", unset, guarded_store);
 
     char *dead = body_of(code, "ow_dead");
     expect_in_order("a variable moved from is a plain store", dead,
@@ -157,8 +175,10 @@ int main(void) {
         const ScStmt *body = d->func.body;
         for (size_t k = 0; k < body->block.count; ++k) {
             const ScStmt *s = body->block.stmts[k];
-            if (!sc_overwrite_runs(s)) continue;
-            const ScExitAction *a = &s->expr.overwrite->exit.actions[0];
+            if (s->kind != SC_STMT_EXPR) continue;
+            const ScStmt *overwrite = sc_overwrite_body(s);
+            if (overwrite == nullptr) continue;
+            const ScExitAction *a = &overwrite->exit.actions[0];
             const ScExpr *g = a->glue;
             native_call |= a->kind == SC_EXIT_DROP && a->overwrite &&
                            strcmp(sc_intern_str(&fe.intern, a->name), "_sc_old") == 0 && g != nullptr &&
@@ -169,6 +189,8 @@ int main(void) {
     if (!native_call) fail("native code drops the old value through the destructor on _sc_old", "");
 
     free(local);
+    free(moved);
+    free(unset);
     free(dead);
     free(self);
     free(deref);

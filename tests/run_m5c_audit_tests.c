@@ -713,6 +713,57 @@ static const TrapCase TRAP_CASES[] = {
       "{ struct Tok t = { .v = 2 }; if (argc == 1) { struct Tok sink = t; (void)sink.v; sc_print(\"e\\n\"); } }\n"
       "{ struct Tok t = { .v = 3 }; if (argc != 1) eat(t); sc_print(\"s\\n\"); }\n"
       "} sc_print(\"end\\n\"); return 0; }\n" },
+    { "glue: conditional overwrite of a struct, union and pointer", 0, 0,
+      "rhs\ndrop 1\nstored\ndrop 2\ndrop 3\nstored\ndrop 4\nclose 5\nstored\nclose 6\nclose 7\nstored\nclose 8\n"
+      "drop 11\nmoved\nrhs\nstored\ndrop 12\ndrop 13\nmoved\nstored\ndrop 14\n"
+      "close 15\nmoved\nstored\nclose 16\nstored\nclose 17\n",
+      HDR
+      "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static struct Tok fresh(int64_t v) { sc_print(\"rhs\\n\"); return (struct Tok){ .v = v }; }\n"
+      "static void eat(struct Tok t) { (void)t.v; }\n"
+      "enum Kind : uint8_t { K_NUM = 0, K_TOK = 1 };\n"
+      "[[sc::tagged_by(tag)]] struct Val { enum Kind tag; union { [[sc::when(K_NUM)]] int64_t n; [[sc::when(K_TOK)]] struct Tok t; }; };\n"
+      "static struct Val val(int64_t v) { return (struct Val){ .tag = K_TOK, .t = { .v = v } }; }\n"
+      "static void eat_val(struct Val v) { (void)v.tag; }\n"
+      "[[sc::drop_ptr(close_res)]] struct Res { int64_t id; };\n"
+      "static void close_res(struct Res *r) {\n"
+      "  sc_print(\"close \"); sc_print_i64(r->id); sc_print(\"\\n\");\n"
+      "  __unsafe { (void)sc_free_pages((uint8_t *)r, 4096); } }\n"
+      "static struct Res *_Owned _Nullable res(int64_t id) {\n"
+      "  __unsafe { struct Res *_Owned _Nullable r = (struct Res *_Owned _Nullable)sc_alloc_pages(4096);\n"
+      "    if (r != nullptr) r->id = id; else sc_exit(1); return r; } }\n"
+      "static void eat_res(struct Res *_Owned _Nullable p) { (void)p; }\n"
+      "static struct Res *_Owned _Nullable keep(struct Res *_Owned _Nullable p) { return p; }\n"
+      "static void probe(bool move, int64_t base) {\n"
+      "  { struct Tok t = { .v = base + 1 }; if (move) { eat(t); sc_print(\"moved\\n\"); }\n"
+      "    t = fresh(base + 2); sc_print(\"stored\\n\"); }\n"
+      "  { struct Val v = val(base + 3); if (move) { eat_val(v); sc_print(\"moved\\n\"); }\n"
+      "    v = val(base + 4); sc_print(\"stored\\n\"); }\n"
+      "  { struct Res *_Owned _Nullable p = res(base + 5); if (move) { eat_res(p); sc_print(\"moved\\n\"); }\n"
+      "    p = res(base + 6); sc_print(\"stored\\n\"); }\n"
+      "  { struct Res *_Owned _Nullable p = res(base + 7);\n"
+      "    p = move ? keep(p) : res(base + 8); sc_print(\"stored\\n\"); }\n"
+      "}\n"
+      ARGS "(void)argv; probe(argc != 1, 0); probe(argc == 1, 10); return 0; }\n" },
+    { "glue: conditional overwrite of an unset local and a loop-carried local", 0, 0,
+      "stored\ndrop 21\ndrop 30\nstored\ndrop 31\n"
+      "drop 40\nmoved\nstored\ndrop 41\nstored\ndrop 42\nmoved\nstored\ndrop 43\nstored\ndrop 44\n"
+      "drop 50\nstatic\ndrop 51\nmoved\nstatic\n",
+      HDR
+      "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static struct Tok mk(int64_t v) { return (struct Tok){ .v = v }; }\n"
+      "static void eat(struct Tok t) { (void)t.v; }\n"
+      "static void probe(bool set, int64_t base) {\n"
+      "  struct Tok t; if (set) t = mk(base); t = mk(base + 1); sc_print(\"stored\\n\"); }\n"
+      "static void static_probe(bool move) { __unsafe { static struct Tok t = { .v = 50 };\n"
+      "  if (move) { eat(t); sc_print(\"moved\\n\"); } t = mk(51); sc_print(\"static\\n\"); } }\n"
+      ARGS "(void)argv; probe(argc != 1, 20); probe(argc == 1, 30);\n"
+      "{ struct Tok t = mk(40); for (int32_t i = 0; i < 4; ++i) {\n"
+      "  if (i % 2 == argc - 1) { eat(t); sc_print(\"moved\\n\"); }\n"
+      "  t = mk(41 + i); sc_print(\"stored\\n\"); } }\n"
+      "static_probe(argc != 1); static_probe(argc == 1); return 0; }\n" },
 };
 
 static bool exit_matches(int got, int want) {
@@ -1340,17 +1391,26 @@ static void write_owned_slice_probe(void) {
         "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
         "struct Tok[_Slice] _Owned make_owned_slice(struct Tok *p, size_t len);\n"
         "static void consume(struct Tok[_Slice] _Owned s) { (void)s.len; sc_print(\"move\\n\"); }\n"
-        "static void probe(bool move) {\n"
+        "static struct Tok[_Slice] _Owned fresh(int64_t v) {\n"
         "    __unsafe {\n"
         "        struct Tok *p = (struct Tok *)sc_alloc_pages(4096);\n"
         "        if (p == nullptr) sc_exit(1);\n"
-        "        p[0].v = 1; p[1].v = 2;\n"
-        "        struct Tok[_Slice] _Owned s = make_owned_slice(p, 2);\n"
-        "        if (move) consume(s);\n"
-        "        sc_print(\"end\\n\");\n"
+        "        p[0].v = v; p[1].v = v + 1;\n"
+        "        return make_owned_slice(p, 2);\n"
         "    }\n"
         "}\n"
-        ARGS "(void)argv; probe(argc != 1); probe(argc == 1); return 0; }\n");
+        "static void probe(bool move) {\n"
+        "    struct Tok[_Slice] _Owned s = fresh(1);\n"
+        "    if (move) consume(s);\n"
+        "    sc_print(\"end\\n\");\n"
+        "}\n"
+        "static void overwrite(bool move) {\n"
+        "    struct Tok[_Slice] _Owned s = fresh(3);\n"
+        "    if (move) consume(s);\n"
+        "    s = fresh(5);\n"
+        "    sc_print(\"stored\\n\");\n"
+        "}\n"
+        ARGS "(void)argv; probe(argc != 1); probe(argc == 1); overwrite(argc != 1); overwrite(argc == 1); return 0; }\n");
 }
 
 static bool build_slice_probe_part(const char *name, const char *const argv[]) {
@@ -1392,8 +1452,9 @@ static void run_owned_slice_probe(const Backend *host, const NativeConfig *nativ
     args[n] = nullptr;
     if (!build_slice_probe_part(name, args)) return;
     ScProcResult got = host != nullptr ? run_built(host, exe) : run_native_config(native, exe);
-    if (got.exit_code == 0 && strcmp(got.stdout_buf, "end\n2\n1\nmove\n2\n1\nend\n") == 0) {
-        printf("PASS [M5c owned slice] %s: elements drop in reverse order on both ownership paths\n", name);
+    const char *want = "end\n2\n1\nmove\n2\n1\nend\n4\n3\nstored\n6\n5\nmove\n4\n3\nstored\n6\n5\n";
+    if (got.exit_code == 0 && strcmp(got.stdout_buf, want) == 0) {
+        printf("PASS [M5c owned slice] %s: reverse drops on both paths at scope exit and overwrite\n", name);
     } else {
         fail("[M5c owned slice] %s: exit %d, stdout '%s'\n%s", name, got.exit_code, got.stdout_buf, got.stderr_buf);
     }
@@ -1410,9 +1471,10 @@ static void run_native_drop_glue(void) {
         if (b->available && (b->kind == BK_CC || b->kind == BK_FILC)) run_owned_slice_probe(b, nullptr, bi);
     }
 
-    const char *glue_src[16];
-    const char *glue_name[16];
-    const char *glue_want[16];
+    static constexpr size_t capacity = sizeof TRAP_CASES / sizeof TRAP_CASES[0] + 2;
+    const char *glue_src[capacity];
+    const char *glue_name[capacity];
+    const char *glue_want[capacity];
     size_t programs = 0;
     for (size_t i = 0; i < sizeof TRAP_CASES / sizeof TRAP_CASES[0]; ++i) {
         if (strncmp(TRAP_CASES[i].name, "glue", 4) != 0) continue;

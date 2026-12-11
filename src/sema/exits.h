@@ -29,6 +29,9 @@ typedef struct ScExitStack {
     size_t cap;
 } ScExitStack;
 
+/* The hidden local that tracks the ownership of `name`. */
+ScSymId sc_drop_flag_name(ScInterner *intern, ScSymId name);
+
 /* Record an action for scope `depth` (DEFER and DROP: the current scope;
  * ARENA: the depth of the arena's body). */
 void sc_exits_push(ScExitStack *st, ScExitAction action);

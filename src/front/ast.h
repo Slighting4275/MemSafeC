@@ -305,7 +305,7 @@ typedef enum ScExitOwns : uint8_t {
     SC_OWNS_UNKNOWN, /* not analysed: drop as declared */
     SC_OWNS_YES,
     SC_OWNS_NO,      /* moved out, or never set */
-    SC_OWNS_MAYBE,   /* on some paths only: drop only with a runtime null check */
+    SC_OWNS_MAYBE,   /* on some paths only: check the drop flag */
 } ScExitOwns;
 
 typedef struct ScExitAction {
@@ -321,6 +321,8 @@ typedef struct ScExitAction {
     bool overwrite;
     bool in_value;
     ScExpr *overwrite_store; /* the generated assignment in an overwrite statement */
+    ScStmt *guarded_overwrite; /* block for a MAYBE overwrite of a whole variable */
+    ScSymId overwrite_guard;   /* saved drop flag within that block */
     ScSymId name;
     const ScType *type;
     const void *decl;    /* DROP: the variable's ScStmt, or its ScParam */
@@ -427,10 +429,12 @@ struct ScStmt {
  * some path into it; everywhere else it is the plain store it always was.
  * Unlike a scope exit, SC_OWNS_UNKNOWN (lowered before the move checker ran)
  * stores plainly: guessing a drop would free a moved-from or unset value. */
-static inline bool sc_overwrite_runs(const ScStmt *s) {
-    if (s->kind != SC_STMT_EXPR || s->expr.overwrite == nullptr) return false;
-    ScExitOwns owns = s->expr.overwrite->exit.actions[0].owns;
-    return owns == SC_OWNS_YES || owns == SC_OWNS_MAYBE;
+static inline const ScStmt *sc_overwrite_body(const ScStmt *s) {
+    const ScStmt *body = s->expr.overwrite;
+    if (body == nullptr) return nullptr;
+    const ScExitAction *drop = &body->exit.actions[0];
+    if (drop->owns == SC_OWNS_MAYBE) return drop->guarded_overwrite;
+    return drop->owns == SC_OWNS_YES ? body : nullptr;
 }
 
 typedef struct ScParam {

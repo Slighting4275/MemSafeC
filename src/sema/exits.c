@@ -3,6 +3,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+ScSymId sc_drop_flag_name(ScInterner *intern, ScSymId name) {
+    static constexpr char prefix[] = "_sc_live_";
+    const char *base = sc_intern_str(intern, name);
+    size_t base_len = sc_intern_len(intern, name);
+    size_t len = sizeof prefix - 1 + base_len;
+    char *text = malloc(len);
+    if (text == nullptr) abort();
+    memcpy(text, prefix, sizeof prefix - 1);
+    memcpy(text + sizeof prefix - 1, base, base_len);
+    ScSymId flag = sc_intern_n(intern, text, len);
+    free(text);
+    return flag;
+}
+
 void sc_exits_push(ScExitStack *st, ScExitAction action) {
     if (st->count >= st->cap) {
         size_t nc = st->cap == 0 ? 16 : st->cap * 2;

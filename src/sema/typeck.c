@@ -615,10 +615,27 @@ static ScStmt *sc_overwrite_block(ScTypeChecker *tc, ScExpr *assign) {
     }
     stmts[n++] = sc_glue_var(tc, old, ty, place);
     ScExpr *store = sc_glue_binary(tc, SC_TOK_EQ, place, sc_glue_ident(tc, tmp, ty, span), ty);
-    assign->binary.overwrite->overwrite_store = store;
+    ScExitAction *drop = assign->binary.overwrite;
+    drop->overwrite_store = store;
     stmts[n++] = sc_glue_expr_stmt(tc, store);
     ScStmt *block = sc_glue_block(tc, stmts, n, span);
-    block->exit = (ScExitPlan){ .actions = assign->binary.overwrite, .count = 1 };
+    block->exit = (ScExitPlan){ .actions = drop, .count = 1 };
+    if (lhs->kind == SC_EXPR_IDENT) {
+        /* ADR 0004: the RHS can move from the destination. Capture the
+         * flag after evaluating it, then copy out the old value without
+         * changing the destination. Both blocks share the final store. */
+        ScType *flag_type = tc->ctx->ty_bool;
+        ScSymId flag = sc_drop_flag_name(tc->ctx->intern, lhs->ident);
+        drop->overwrite_guard = sc_intern(tc->ctx->intern, "_sc_was_live");
+        ScStmt *guarded[] = {
+            stmts[0],
+            sc_glue_var(tc, drop->overwrite_guard, flag_type, sc_glue_ident(tc, flag, flag_type, span)),
+            sc_glue_var(tc, old, ty, sc_glue_borrow(tc, place)),
+            stmts[n - 1],
+        };
+        drop->guarded_overwrite = sc_glue_block(tc, guarded, sizeof guarded / sizeof guarded[0], span);
+        drop->guarded_overwrite->exit = block->exit;
+    }
     return block;
 }
 

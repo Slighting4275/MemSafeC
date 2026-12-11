@@ -147,13 +147,12 @@ static void sc_collect_slices_stmt(ScEmitter *em, const ScStmt *s) {
             sc_register_slice(em, s->var.resolved_type);
             sc_collect_slices_expr(em, s->var.init);
             break;
-        case SC_STMT_EXPR:
-            if (sc_overwrite_runs(s)) {
-                sc_collect_slices_stmt(em, s->expr.overwrite);
-                break;
-            }
-            sc_collect_slices_expr(em, s->expr.expr);
+        case SC_STMT_EXPR: {
+            const ScStmt *overwrite = sc_overwrite_body(s);
+            if (overwrite != nullptr) sc_collect_slices_stmt(em, overwrite);
+            else sc_collect_slices_expr(em, s->expr.expr);
             break;
+        }
         case SC_STMT_IF:
             sc_collect_slices_expr(em, s->if_s.cond);
             sc_collect_slices_stmt(em, s->if_s.then_br);
@@ -314,9 +313,10 @@ static bool sc_exit_drops(const ScExitAction *a) {
 
 /* ADR 0004: a flagged variable's drop flag, `_sc_live_<name>`, declared beside
  * it: true when it starts out holding a value. */
-static void sc_emit_drop_flag_decl(ScEmitter *em, ScSymId name, bool live) {
+static void sc_emit_drop_flag_decl(ScEmitter *em, ScSymId name, bool live, bool is_static) {
     sc_indent(em);
-    fprintf(em->out, "bool _sc_live_%s = %s;\n", sc_intern_str(em->intern, name), live ? "true" : "false");
+    fprintf(em->out, "%sbool _sc_live_%s = %s;\n", is_static ? "static " : "",
+            sc_intern_str(em->intern, name), live ? "true" : "false");
 }
 
 static void sc_emit_exit(ScEmitter *em, const ScExitPlan *plan);
@@ -351,8 +351,10 @@ static void sc_emit_exit(ScEmitter *em, const ScExitPlan *plan) {
                 if (!sc_exit_drops(a)) break;
                 bool tested = a->owns == SC_OWNS_MAYBE;
                 if (tested) {
+                    ScSymId name = a->overwrite ? a->overwrite_guard : a->name;
                     sc_indent(em);
-                    fprintf(em->out, "if (_sc_live_%s) {\n", sc_intern_str(em->intern, a->name));
+                    fprintf(em->out, "if (%s%s) {\n", a->overwrite ? "" : "_sc_live_",
+                            sc_intern_str(em->intern, name));
                     em->indent++;
                 }
                 if (a->drop != nullptr) {
@@ -1011,7 +1013,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 const ScDecl *fn = em->flag_params;
                 em->flag_params = nullptr;
                 for (size_t p = 0; p < fn->func.param_count; ++p) {
-                    if (fn->func.params[p].drop_flag) sc_emit_drop_flag_decl(em, fn->func.params[p].name, true);
+                    if (fn->func.params[p].drop_flag) sc_emit_drop_flag_decl(em, fn->func.params[p].name, true, false);
                 }
             }
             for (size_t i = 0; i < s->block.count; ++i) {
@@ -1038,12 +1040,13 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 fputs(s->var.resolved_type->kind == SC_TY_PTR ? " = nullptr" : " = {}", em->out);
             }
             fputs(";\n", em->out);
-            if (s->var.drop_flag) sc_emit_drop_flag_decl(em, s->var.name, s->var.init != nullptr);
+            if (s->var.drop_flag) sc_emit_drop_flag_decl(em, s->var.name, s->var.is_static || s->var.init != nullptr, s->var.is_static);
             break;
         }
-        case SC_STMT_EXPR:
-            if (sc_overwrite_runs(s)) {
-                sc_emit_stmt(em, s->expr.overwrite);
+        case SC_STMT_EXPR: {
+            const ScStmt *overwrite = sc_overwrite_body(s);
+            if (overwrite != nullptr) {
+                sc_emit_stmt(em, overwrite);
                 break;
             }
             sc_indent(em);
@@ -1051,6 +1054,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             sc_emit_expr(em, s->expr.expr, false, nullptr);
             fputs(");\n", em->out);
             break;
+        }
         case SC_STMT_IF:
             sc_indent(em);
             fputs("if (", em->out);

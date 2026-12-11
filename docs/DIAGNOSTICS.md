@@ -43,7 +43,7 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 
 `SC0307` reports moving an owned value out from behind a pointer, outside `__unsafe`: `p->a`, `(*p).a` or `*pp` in a move position. The place belongs to a variable this function cannot see, whose drop would release the value a second time. Empty the place with `_Take`, which leaves `nullptr` behind for that drop to skip.
 
-`SC0308` reports assigning over an owned variable, a parameter included, that holds a value on some paths to the assignment and none on others: moved on one branch, or set on one branch only. The assignment must drop the old value where there is one, and nothing records which path was taken (ADR 0002). A secondary label points at the move. Assign the variable on every path, or empty it with `_Take` first. A variable that is moved on every path, or moved by the right-hand side itself (`p = transform(p)`), is simply filled.
+SC0308 is retired (ADR 0004) and is not reused.
 
 `SC0309` reports an assignment over an owned place whose result is used as a value: `eat(t = mk())`, `u = (t = mk())`, or a condition. The old value is dropped after the store, and the drop needs a statement of its own to run in (ADR 0002). Assign in its own statement, then use the variable. An assignment over a place that owns nothing at that point (a variable just moved from, or one never set) drops nothing and may still be used as a value.
 

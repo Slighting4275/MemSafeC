@@ -1,4 +1,5 @@
 #include "backend/lir_lower.h"
+#include "sema/exits.h"
 
 uint32_t lir_add_rodata(ScLirProgram *prog, const char *s, size_t len) {
     size_t need = len + 1;
@@ -2033,36 +2034,30 @@ static void lir_reset_arena(ScLirLower *lc, const ScLirArenaRegion *region) {
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = region->cap_slot, .b = zero, .size_bytes = 8 });
 }
 
-/* ADR 0004: the drop flag of variable `name` is the hidden local
- * `_sc_live_<name>`, declared in the variable's own scope, so a name lookup
- * finds the flag of the variable the same lookup would find. */
-static ScSymId lir_drop_flag_name(ScLirLower *lc, ScSymId name) {
-    const char *base = sc_intern_str(lc->intern, name);
-    size_t len = strlen(base) + sizeof "_sc_live_";
-    char *text = malloc(len);
-    if (text == nullptr) abort();
-    snprintf(text, len, "_sc_live_%s", base);
-    ScSymId flag = sc_intern(lc->intern, text);
-    free(text);
-    return flag;
-}
-
 static void lir_store_drop_flag(ScLirLower *lc, ScSymId name, bool live) {
-    const ScLirVar *v = lir_lookup_var(lc, lir_drop_flag_name(lc, name));
+    const ScLirVar *v = lir_lookup_var(lc, sc_drop_flag_name(lc->intern, name));
     if (v == nullptr) abort(); /* a marked move or store must have a declaration in scope */
     uint32_t k = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = k, .imm = live ? 1 : 0 });
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = v->slot_vreg, .b = k, .size_bytes = v->size_bytes });
 }
 
-static void lir_declare_drop_flag(ScLirLower *lc, ScSymId name, ScSpan span, bool live) {
+static void lir_declare_drop_flag(ScLirLower *lc, ScSymId name, ScSpan span, bool live, bool is_static) {
     ScType *ty = lc->sema->ty_bool;
     uint8_t width = lir_scalar_size(lc->target, ty);
-    uint32_t slot = lir_typed_alloca(lc, ty, width, width);
-    ScSymId flag = lir_drop_flag_name(lc, name);
+    uint32_t slot, offset = 0;
+    if (is_static) {
+        offset = lir_alloc_data(lc->prog, width, width);
+        lc->prog->data[offset] = live;
+        slot = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_DATA_ADDR, .dst = slot, .imm = offset });
+    } else {
+        slot = lir_typed_alloca(lc, ty, width, width);
+    }
+    ScSymId flag = sc_drop_flag_name(lc->intern, name);
     lir_push_var(lc, flag, slot, width);
-    lir_debug_var(lc, flag, ty, span, slot, false, false, 0, true);
-    lir_store_drop_flag(lc, name, live);
+    lir_debug_var(lc, flag, ty, span, slot, false, is_static, offset, true);
+    if (!is_static) lir_store_drop_flag(lc, name, live);
 }
 
 /* One exit drop: the destructors the value reaches (native code frees nothing,
@@ -2072,10 +2067,16 @@ static void lir_lower_drop(ScLirLower *lc, const ScExitAction *a) {
         /* An owned slice's elements: their destructors, last first. */
         if (a->drop_destructors != nullptr) {
             ScLirDebugScope *scope = lc->debug_scope;
-            /* Conditional cleanup runs in the exit's scope. Its synthetic
-             * blocks carry the declaration span, which can precede this
-             * scope and cannot describe nested DWARF ranges here. */
-            if (a->owns == SC_OWNS_MAYBE) lc->debug_scope = nullptr;
+            /* A generated drop can carry a declaration span before the
+             * current lexical scope, including the known-live exit after
+             * a conditional overwrite. That span cannot describe a child
+             * scope in DWARF. */
+            ScSpan span = a->drop_destructors->span;
+            if (scope != nullptr &&
+                (a->owns == SC_OWNS_MAYBE || span.file_id != scope->span.file_id || span.offset < scope->span.offset ||
+                 (uint64_t)span.offset + span.len > (uint64_t)scope->span.offset + scope->span.len)) {
+                lc->debug_scope = nullptr;
+            }
             lir_lower_stmt(lc, a->drop_destructors);
             lc->debug_scope = scope;
         }
@@ -2110,7 +2111,8 @@ static void lir_lower_exit(ScLirLower *lc, const ScExitPlan *plan) {
                     break;
                 }
                 /* ADR 0004: owned on some paths only, so the drop flag decides. */
-                const ScLirVar *flag = lir_lookup_var(lc, lir_drop_flag_name(lc, a->name));
+                ScSymId name = a->overwrite ? a->overwrite_guard : sc_drop_flag_name(lc->intern, a->name);
+                const ScLirVar *flag = lir_lookup_var(lc, name);
                 if (flag == nullptr) abort(); /* a MAYBE drop must have a declaration in scope */
                 uint32_t live = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = live, .a = flag->slot_vreg,
@@ -2206,13 +2208,14 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                 lir_push_var(lc, s->var.name, slot, scalar_sz);
                 lir_debug_var(lc, s->var.name, s->var.resolved_type, s->span, slot, false, true, off, s->var.init != nullptr);
                 lc->vars[lc->var_count - 1].is_f32 = lir_is_f32(s->var.resolved_type);
+                if (s->var.drop_flag) lir_declare_drop_flag(lc, s->var.name, s->span, true, true);
                 break;
             }
             uint32_t slot = lir_typed_alloca(lc, s->var.resolved_type, sz, scalar_sz);
             lir_push_var(lc, s->var.name, slot, scalar_sz);
             lir_debug_var(lc, s->var.name, s->var.resolved_type, s->span, slot, false, false, 0, s->var.init != nullptr);
             lc->vars[lc->var_count - 1].is_f32 = lir_is_f32(s->var.resolved_type);
-            if (s->var.drop_flag) lir_declare_drop_flag(lc, s->var.name, s->span, s->var.init != nullptr);
+            if (s->var.drop_flag) lir_declare_drop_flag(lc, s->var.name, s->span, s->var.init != nullptr, false);
             if (s->var.init != nullptr) {
                 if (s->var.init->kind == SC_EXPR_INIT_LIST &&
                     (s->var.resolved_type->kind == SC_TY_ARRAY || s->var.resolved_type->kind == SC_TY_STRUCT)) {
@@ -2246,13 +2249,12 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             }
             break;
         }
-        case SC_STMT_EXPR:
-            if (sc_overwrite_runs(s)) {
-                lir_lower_stmt(lc, s->expr.overwrite);
-                break;
-            }
-            (void)lir_lower_expr(lc, s->expr.expr);
+        case SC_STMT_EXPR: {
+            const ScStmt *overwrite = sc_overwrite_body(s);
+            if (overwrite != nullptr) lir_lower_stmt(lc, overwrite);
+            else (void)lir_lower_expr(lc, s->expr.expr);
             break;
+        }
         case SC_STMT_IF: {
             uint32_t c = lir_lower_expr(lc, s->if_s.cond);
             uint32_t t_bb = lir_add_bb(lc->fn);
@@ -2634,7 +2636,7 @@ bool sc_lir_lower(ScArena *arena,
         }
 
         for (size_t p = 0; p < d->func.param_count; ++p) {
-            if (d->func.params[p].drop_flag) lir_declare_drop_flag(&lc, d->func.params[p].name, d->func.params[p].span, true);
+            if (d->func.params[p].drop_flag) lir_declare_drop_flag(&lc, d->func.params[p].name, d->func.params[p].span, true, false);
         }
         lir_lower_stmt(&lc, d->func.body);
         if (diag->recursion_limit_exceeded || lc.unsupported) {
