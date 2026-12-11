@@ -33,6 +33,8 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 
 `SC0239` reports an array whose elements need dropping: owned pointers or slices, or structs that own something, at any depth. No backend drops array elements yet, so such an array would leak every element. A struct whose only cleanup is a handle destructor (`[[sc::drop_ptr]]`) is released only through an owned pointer, so an array of it held by value is accepted.
 
+`SC0240` reports an identifier that starts with `_sc_`, in safe code and inside `__unsafe`: a variable, parameter, function, field, tag, typedef, enum constant or label, including one a macro expands to. The compiler reserves that prefix for the hidden names it declares beside the program's own, such as the temporaries of drop on overwrite, and a program's name there could be shadowed by one of them. Each name is reported once, where it first appears. Rename it.
+
 `SC0301` reports reading a variable that may be uninitialized. It also reports writing an owned field (`s.a = v`, `s.inner.a = v`) of a struct that may be uninitialized, inside `__unsafe` too: the struct owns no value, so it is not dropped, and the value written would leak. Assign the whole struct instead. A scalar field may still be written piecewise.
 
 `SC0302` reports using an owned value after it was moved. It also reports writing an owned field of a struct that was moved, on some path or on all of them, for the same reason as `SC0301`.

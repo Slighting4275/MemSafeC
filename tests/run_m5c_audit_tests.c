@@ -3,8 +3,8 @@
  *
  * 1. Static verdicts: every audited safe-mode misuse is rejected with its
  *    diagnostic (SC0225 raw built-ins, SC0226 unreviewed FFI, SC0207 mutable
- *    globals and static locals, SC0203/SC0214 function pointers, SC0401
- *    overlapping sc_memcpy, SC0402 dangling return, SC0502/SC0504 forged
+ *    globals and static locals, SC0203/SC0214 function pointers, SC0240
+ *    names in the compiler's reserved _sc_ prefix, SC0401 overlapping sc_memcpy, SC0402 dangling return, SC0502/SC0504 forged
  *    tagged-union tags) and every legitimate use of
  *    a Keep built-in is accepted.
  *
@@ -284,6 +284,19 @@ static const StaticCase STATIC_CASES[] = {
     { "tag: tag addr arrow", "SC0502", TAGGED "void f(struct Val *p) { enum Kind *t = &p->tag; (void)t; }\n" },
     { "tag: tag addr dot", "SC0502", TAGGED "void f(struct Val v) { enum Kind *t = &v.tag; (void)t; }\n" },
     { "tag: ok: tag addr unsafe", nullptr, TAGGED "void f(struct Val v) { __unsafe { enum Kind *t = &v.tag; (void)t; } }\n" },
+    /* SC0240: the _sc_ prefix belongs to the compiler's hidden names */
+    { "reserved: local",          "SC0240", HDR "int main(void) { int64_t _sc_new = 1; return (int)_sc_new; }\n" },
+    { "reserved: unsafe local",   "SC0240", HDR "int main(void) { __unsafe { int64_t _sc_old = 1; (void)_sc_old; } return 0; }\n" },
+    { "reserved: parameter",      "SC0240", HDR "static int64_t f(int64_t _sc_x) { return _sc_x; }\nint main(void) { return (int)f(0); }\n" },
+    { "reserved: function",       "SC0240", HDR "static int64_t _sc_f(void) { return 0; }\nint main(void) { return (int)_sc_f(); }\n" },
+    { "reserved: global",         "SC0240", HDR "static const int64_t _sc_g = 0;\nint main(void) { return (int)_sc_g; }\n" },
+    { "reserved: field",          "SC0240", HDR "struct S { int64_t _sc_a; };\nint main(void) { struct S s = {}; return (int)s._sc_a; }\n" },
+    { "reserved: struct tag",     "SC0240", HDR "struct _sc_S { int64_t a; };\nint main(void) { struct _sc_S s = {}; return (int)s.a; }\n" },
+    { "reserved: typedef",        "SC0240", HDR "typedef int64_t _sc_T;\nint main(void) { _sc_T x = 0; return (int)x; }\n" },
+    { "reserved: enum constant",  "SC0240", HDR "enum E { _sc_K = 0 };\nint main(void) { return (int)_sc_K; }\n" },
+    { "reserved: label",          "SC0240", HDR "int main(void) { goto _sc_l; _sc_l: return 0; }\n" },
+    { "reserved: macro expansion", "SC0240", HDR "#define HIDDEN _sc_old\nint main(void) { int64_t HIDDEN = 0; return (int)HIDDEN; }\n" },
+    { "reserved: ok: near names", nullptr, HDR "int main(void) { int64_t sc_new = 0; int64_t _scx = 0; int64_t __sc_y = 0; return (int)(sc_new + _scx + __sc_y); }\n" },
 };
 
 static void run_static_cases(void) {
@@ -307,7 +320,7 @@ static void run_static_cases(void) {
         if (ok) ++pass;
         sc_proc_free(&r);
     }
-    if (pass == n) printf("PASS [M5c static] all %zu verdict cases (SC0225/SC0226/SC0207/SC0203/SC0214/SC0401/SC0402/SC0502/SC0504 + accepted uses)\n", n);
+    if (pass == n) printf("PASS [M5c static] all %zu verdict cases (SC0225/SC0226/SC0207/SC0203/SC0214/SC0240/SC0401/SC0402/SC0502/SC0504 + accepted uses)\n", n);
 }
 
 /* ------------------------------------------------------------------------ */

@@ -1872,11 +1872,40 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
     return d;
 }
 
+/* SC0240: the compiler declares hidden names of its own (`_sc_new`, `_sc_old`,
+ * drop glue, the runtime header's macro locals) beside the user's, so a user
+ * name in that prefix could be shadowed by one or shadow it. The check runs on
+ * the preprocessed tokens, in safe code and __unsafe alike, and reports each
+ * name once, at its first appearance. */
+static void sc_reject_reserved_names(ScInterner *intern, ScDiagEngine *diag, const ScTokenVec *tokens) {
+    ScSymId *seen = nullptr;
+    size_t seen_count = 0;
+    for (size_t i = 0; i < tokens->len; ++i) {
+        const ScToken *t = &tokens->data[i];
+        if (t->kind != SC_TOK_IDENT) continue;
+        const char *name = sc_intern_str(intern, t->sym);
+        if (strncmp(name, "_sc_", 4) != 0) continue;
+        bool reported = false;
+        for (size_t k = 0; k < seen_count && !reported; ++k) reported = seen[k] == t->sym;
+        if (reported) continue;
+        ScSymId *grown = realloc(seen, (seen_count + 1) * sizeof(*seen));
+        if (grown == nullptr) abort();
+        seen = grown;
+        seen[seen_count++] = t->sym;
+        char msg[256];
+        snprintf(msg, sizeof msg, "`%s` is in the `_sc_` prefix the compiler reserves for its hidden names; rename it",
+                 name);
+        sc_diag_error(diag, "SC0240", t->span, msg);
+    }
+    free(seen);
+}
+
 bool sc_parse(ScArena *arena,
               ScInterner *intern,
               ScDiagEngine *diag,
               const ScTokenVec *tokens,
               ScTranslationUnit *out_tu) {
+    sc_reject_reserved_names(intern, diag, tokens);
     ScParser p = {
         .arena = arena,
         .intern = intern,
