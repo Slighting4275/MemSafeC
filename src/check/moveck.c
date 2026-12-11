@@ -178,7 +178,12 @@ static void sc_transfer_stmt(const ScMirFunc *fn, const ScMirStmt *s, ScMoveStat
             /* An overwrite's drop takes the old value; the write that follows
              * leaves the place holding the new one. */
             if (s->exit_action != nullptr && s->exit_action->overwrite) break;
-            if (s->dst.local < fn->local_count && st[s->dst.local] == SC_MV_INIT) {
+            /* Whatever it held, the variable is gone after its drop. Mapping
+             * only INIT to DROPPED kept MOVED as MOVED, which made the transfer
+             * non-monotone (DROPPED and MOVED join to MAYBE_UNINIT): a loop
+             * after the drop could carry two alternating states round its back
+             * edge, and the fixed point never settled. */
+            if (s->dst.local < fn->local_count && st[s->dst.local] != SC_MV_UNREACHABLE) {
                 st[s->dst.local] = SC_MV_DROPPED;
             }
             break;

@@ -62,6 +62,13 @@ static ScProcResult run_cmd_in(const char *cwd, const char *const argv[]) {
 
 static ScProcResult run_cmd(const char *const argv[]) { return run_cmd_in(nullptr, argv); }
 
+/* A checker that never reaches its fixed point would hang the suite: the
+ * static verdicts give the compiler a minute, then count it as failed. */
+static ScProcResult run_check(const char *const argv[]) {
+    Result r = run_command_options(argv, (RunOptions){ .seconds = 60, .null_stdin = true });
+    return (ScProcResult){ .exit_code = r.status, .stdout_buf = r.out.data, .stderr_buf = r.err.data };
+}
+
 /* A signal, or the shell-style 128+signal status of a trapped child (SIGILL,
  * SIGTRAP, SIGABRT, SIGFPE), counts as a trap. */
 static bool is_trap(int code) {
@@ -297,6 +304,14 @@ static const StaticCase STATIC_CASES[] = {
     { "reserved: label",          "SC0240", HDR "int main(void) { goto _sc_l; _sc_l: return 0; }\n" },
     { "reserved: macro expansion", "SC0240", HDR "#define HIDDEN _sc_old\nint main(void) { int64_t HIDDEN = 0; return (int)HIDDEN; }\n" },
     { "reserved: ok: near names", nullptr, HDR "int main(void) { int64_t sc_new = 0; int64_t _scx = 0; int64_t __sc_y = 0; return (int)(sc_new + _scx + __sc_y); }\n" },
+    /* The move checker's drop made INIT a DROPPED state but left MOVED as it
+     * was, so the state a loop carried round its back edge could alternate
+     * between two values forever: `check` never returned. */
+    { "moves: a loop after a loop that moves", nullptr, HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); }\nstatic void eat(struct Tok t) { (void)t.v; }\n"
+      "int main(int argc, char **argv) { (void)argv;\n"
+      "{ struct Tok o = { .v = 20 }; for (int32_t i = 0; i < 3; i++) { if (argc == 7) { eat(o); break; } } }\n"
+      "for (int32_t j = 0; j < 3; j++) { if (j == 1) break; }\nreturn 0; }\n" },
 };
 
 static void run_static_cases(void) {
@@ -308,7 +323,7 @@ static void run_static_cases(void) {
         snprintf(path, sizeof path, "%s/static_%02zu.sc", WORK, i);
         write_text_file(path, c->src);
         const char *argv[] = { SC_BIN, "check", path, nullptr };
-        ScProcResult r = run_cmd(argv);
+        ScProcResult r = run_check(argv);
         bool ok;
         if (c->expect == nullptr) {
             ok = (r.exit_code == 0);
