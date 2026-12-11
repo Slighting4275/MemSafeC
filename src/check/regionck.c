@@ -527,7 +527,7 @@ static void sc_region_escape(const ScRegionCheck *check, ScDiagEngine *diag, ScS
     const char *code = origin->kind == SC_REGION_ARENA ? "SC0403" : is_return ? "SC0402" : "SC0405";
     const char *message = is_return
         ? (origin->kind == SC_REGION_ARENA ? "cannot return a reference to a local arena"
-                                          : "cannot return a reference to stack storage")
+                                          : "cannot return a reference to storage that does not outlive the call")
         : "cannot store a reference in storage that can outlive its backing region";
     sc_diag_emit(diag, SC_DIAG_ERROR, code, span, message, &label, 1, nullptr, nullptr);
 }

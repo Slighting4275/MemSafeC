@@ -62,11 +62,15 @@
 3. **Default Heap Deallocator:** Plain `T *_Owned` pointers default to `SC_FREE_SIZED(p, sizeof(T))`, a portability shim macro that calls C23 `free_sized(p, size)` where exported (verified present in Fil-C glibc 2.43 as `pizlonated_free_sized`) and falls back to `free(p)` otherwise.
 4. **Ad-hoc Cleanup:** `defer { ... }` integrates into the same MIR scope-exit drop-edge mechanism.
 5. **`_Take(place)`:** Atomically moves an `_Owned` pointer out of a `_Nullable` struct field or slot, replacing it with `nullptr`. Outside `__unsafe`, the place must be `_Nullable` (`SC0237`).
+6. **Owners and borrows never convert implicitly**, in either direction (`SC0214`), wherever a value fills a slot: a variable initializer, an assignment, a call argument, a brace-initializer item and a return value.
+   - A borrow into an `_Owned` pointer or slice would free memory the pointer does not own, a stack slot or another owner's.
+   - An `_Owned` value into a borrow would hand the only reference to a slot that nothing drops, so the value leaks. To lend it, borrow it explicitly: `&*p` for a pointer, `s[0..s.len]` for a slice. The owner keeps the value and drops it at scope exit, and the borrow checker tracks the explicit borrow like any other (Q6).
 
 ### Q6 — MIR Place Model, Evaluation Order & Polonius Borrow Checking
 - **Field-Level Path Splitting:** Disjoint struct fields (`s.a` vs. `s.b`) are tracked as independent MIR places.
 - **Coarse Slice/Array Elements:** `slice[*]` / `arr[*]` is treated as a single place; splitting mutable slices uses safe stdlib helpers (`sc_split_at_mut`).
 - **Implicit Reborrowing:** Passing a mutable borrow `T *` to a callee reborrows it for the call duration without consuming the caller's borrow.
+- **Explicit Borrows of Owners:** an `_Owned` value is never reborrowed implicitly (Q5 item 6). An explicit borrow `&*p` of an owner is tracked like any borrow: consuming, moving or overwriting `p` while it lives is `SC0401`, and returning it, since `p` is dropped at return, is `SC0402`.
 - **Strict Left-to-Right Evaluation Order:** Function arguments and sub-expressions with side effects evaluate strictly left-to-right in Safe C23 (eliminating C's unspecified evaluation order).
 - **Two-Phase Borrows:** MIR call lowering separates borrow reservation from activation so patterns like `vec_push(&v, vec_len(&v))` work cleanly.
 
@@ -571,7 +575,7 @@ M12a–M12d are complete in v12.0.0. The freeze on new `sc_*` built-ins and intr
 #### M12a — Region & Slice Escape Analysis
 
 - The checker tracks slices and pointers backed by `static` storage, individual arenas and parameters, and lexical `local` storage by scope and depth. It preserves provenance through slice creation, sub-slicing, conditionals, and assignments. Definite overwrites replace the previous provenance. Branch and loop back-edge joins combine the possible backing regions.
-- Indirect stores receive the same outlives checks as direct stores. `SC0405` diagnoses stores into longer-lived storage alongside `SC0402` for stack-backed returns and `SC0403` for lexical arena escapes. All 23 exact-span compile-fail and 16 compile-pass regressions passed.
+- Indirect stores receive the same outlives checks as direct stores. `SC0405` diagnoses stores into longer-lived storage alongside `SC0402` for returns of storage that does not outlive the call and `SC0403` for lexical arena escapes. All 23 exact-span compile-fail and 16 compile-pass regressions passed.
 
 #### M12b — Struct-Field Provenance & Arena Lifetime Safety
 

@@ -1010,6 +1010,11 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
         if (dst->ptr.is_owned && !src->ptr.is_owned) {
             return false;
         }
+        /* Nor does an owner become a borrow: the borrow would take the only
+         * reference, which nothing drops. Lend it with &*p instead. */
+        if (!dst->ptr.is_owned && src->ptr.is_owned) {
+            return false;
+        }
         /* Cannot assign const T* to mutable T* */
         if (src->ptr.inner->is_const && !dst->ptr.inner->is_const) {
             return false;
@@ -1025,7 +1030,7 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
         if (src->slice.is_const_elem && !dst->slice.is_const_elem) {
             return false;
         }
-        if (dst->slice.is_owned && !src->slice.is_owned) {
+        if (dst->slice.is_owned != src->slice.is_owned) {
             return false;
         }
         return sc_types_equal(dst->slice.elem, src->slice.elem);
@@ -1241,9 +1246,21 @@ static bool sc_assignable_but_null(const ScType *dst, const ScType *src, bool de
  * global, or one item of a brace initializer at any depth) must be assignable
  * to it. A nullable pointer to the same type is left to flowck, which accepts
  * it once narrowed. */
+/* An _Owned pointer or slice going into a borrowed slot of the same kind. */
+static bool sc_owner_into_borrow(const ScType *dst, const ScType *src) {
+    if (dst == nullptr || src == nullptr) return false;
+    if (dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR) return src->ptr.is_owned && !dst->ptr.is_owned;
+    if (dst->kind == SC_TY_SLICE && src->kind == SC_TY_SLICE) return src->slice.is_owned && !dst->slice.is_owned;
+    return false;
+}
+
+static const char SC_OWNER_INTO_BORROW[] =
+    "an _Owned value does not convert to a borrow; lend it with &*p, or s[0..s.len] for a slice";
+
 static void sc_check_init_value(ScTypeChecker *tc, const ScType *dst, const ScType *src, ScSpan span) {
     if (tc->in_unsafe || sc_assignable_but_null(dst, src, false)) return;
-    sc_diag_error(tc->ctx->diag, "SC0214", span, "incompatible initializer type");
+    sc_diag_error(tc->ctx->diag, "SC0214", span,
+                  sc_owner_into_borrow(dst, src) ? SC_OWNER_INTO_BORROW : "incompatible initializer type");
 }
 
 /* A call argument initializes its parameter, so it is checked the same way;
@@ -1256,7 +1273,8 @@ static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScTy
         const ScType *param = fty->func.params[i];
         if (arg->ty == nullptr || arg->ty->kind == SC_TY_ERROR || param == nullptr) continue;
         if (!sc_assignable_but_null(param, arg->ty, true)) {
-            sc_diag_error(tc->ctx->diag, "SC0214", arg->span, "incompatible argument type");
+            sc_diag_error(tc->ctx->diag, "SC0214", arg->span,
+                          sc_owner_into_borrow(param, arg->ty) ? SC_OWNER_INTO_BORROW : "incompatible argument type");
         }
     }
 }
@@ -1522,7 +1540,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 }
                 /* A narrowed nullable -> non-null store is left to flowck */
                 if (!tc->in_unsafe && !sc_assignable_but_null(lt, rt, false)) {
-                    sc_diag_error(tc->ctx->diag, "SC0214", e->span, "incompatible types in assignment");
+                    sc_diag_error(tc->ctx->diag, "SC0214", e->span,
+                                  sc_owner_into_borrow(lt, rt) ? SC_OWNER_INTO_BORROW : "incompatible types in assignment");
                 }
                 /* ADR 0002: the value an owned place holds is dropped when
                  * overwritten, except by a raw store through a pointer in __unsafe. */
@@ -2373,8 +2392,12 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 if (!tc->in_unsafe && want != nullptr && rty != tc->ctx->ty_error) {
                     if (want_void ? !(rty->kind == SC_TY_PRIM && rty->prim == SC_PRIM_VOID)
                                   : !sc_assignable_but_null(want, rty, false)) {
-                        sc_diag_error(tc->ctx->diag, "SC0232", s->ret.expr->span,
-                                      "returned value does not match the function's return type");
+                        if (!want_void && sc_owner_into_borrow(want, rty)) {
+                            sc_diag_error(tc->ctx->diag, "SC0214", s->ret.expr->span, SC_OWNER_INTO_BORROW);
+                        } else {
+                            sc_diag_error(tc->ctx->diag, "SC0232", s->ret.expr->span,
+                                          "returned value does not match the function's return type");
+                        }
                     }
                 }
                 if (!tc->in_unsafe && tc->current_ret_type != nullptr &&
