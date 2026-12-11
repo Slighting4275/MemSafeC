@@ -19,7 +19,7 @@ enum {
     DW_AT_stmt_list = 0x10, DW_AT_low_pc = 0x11, DW_AT_high_pc = 0x12, DW_AT_language = 0x13,
     DW_AT_comp_dir = 0x1b, DW_AT_const_value = 0x1c, DW_AT_inline = 0x20,
     DW_AT_producer = 0x25, DW_AT_upper_bound = 0x2f,
-    DW_AT_abstract_origin = 0x31, DW_AT_count = 0x37,
+    DW_AT_abstract_origin = 0x31, DW_AT_artificial = 0x34, DW_AT_count = 0x37,
     DW_AT_data_member_location = 0x38, DW_AT_decl_column = 0x39, DW_AT_decl_file = 0x3a,
     DW_AT_decl_line = 0x3b, DW_AT_encoding = 0x3e, DW_AT_frame_base = 0x40, DW_AT_type = 0x49,
     DW_AT_ranges = 0x55, DW_AT_call_column = 0x57, DW_AT_call_file = 0x58, DW_AT_call_line = 0x59,
@@ -27,6 +27,7 @@ enum {
     DW_FORM_addr = 0x01, DW_FORM_data4 = 0x06, DW_FORM_string = 0x08,
     DW_FORM_sdata = 0x0d, DW_FORM_strp = 0x0e,
     DW_FORM_udata = 0x0f, DW_FORM_ref4 = 0x13, DW_FORM_sec_offset = 0x17, DW_FORM_exprloc = 0x18,
+    DW_FORM_flag_present = 0x19,
     DW_ATE_boolean = 0x02, DW_ATE_float = 0x04, DW_ATE_signed = 0x05, DW_ATE_signed_char = 0x06,
     DW_ATE_unsigned = 0x07, DW_ATE_unsigned_char = 0x08,
     DW_OP_addr = 0x03, DW_OP_consts = 0x11, DW_OP_reg0 = 0x50, DW_OP_regx = 0x90,
@@ -47,6 +48,7 @@ typedef enum ScAbbrev {
     AB_LOCAL_NOLOC, AB_PARAM_NOLOC, AB_LEXICAL, AB_INLINE, AB_INLINE_LEAF, AB_FUNCTION_EMPTY,
     AB_CONST, AB_VOLATILE, AB_ENUM, AB_ENUM_SIGNED, AB_ENUM_UNSIGNED, AB_SUBRANGE_EMPTY,
     AB_STRUCT_EMPTY, AB_UNION_EMPTY, AB_ANON_UNION, AB_ANON_FIELD, AB_ENUM_EMPTY,
+    AB_ARTIFICIAL_LOCAL, AB_ARTIFICIAL_LOCAL_NOLOC,
 } ScAbbrev;
 
 typedef struct ScAbbrevAttribute {
@@ -98,6 +100,10 @@ static const struct {
     [AB_PARAM] = { DW_TAG_formal_parameter, 0, { STRING(name), DECL, REFERENCE(type), OFFSET(location) } },
     [AB_LOCAL_NOLOC] = { DW_TAG_variable, 0, { STRING(name), DECL, REFERENCE(type) } },
     [AB_PARAM_NOLOC] = { DW_TAG_formal_parameter, 0, { STRING(name), DECL, REFERENCE(type) } },
+    [AB_ARTIFICIAL_LOCAL] = { DW_TAG_variable, 0, { STRING(name), DECL, REFERENCE(type), OFFSET(location),
+                                                { DW_AT_artificial, DW_FORM_flag_present } } },
+    [AB_ARTIFICIAL_LOCAL_NOLOC] = { DW_TAG_variable, 0, { STRING(name), DECL, REFERENCE(type),
+                                                      { DW_AT_artificial, DW_FORM_flag_present } } },
     [AB_LEXICAL] = { DW_TAG_lexical_block, 1, { OFFSET(ranges) } },
     [AB_INLINE] = { DW_TAG_inlined_subroutine, 1, { REFERENCE(abstract_origin), OFFSET(ranges),
                                                   NUMBER(call_file), NUMBER(call_line), NUMBER(call_column) } },
@@ -874,13 +880,18 @@ static uint32_t dwarf_var_location(ScDwarf *d, const ScDwarfFunction *fn, const 
 static void dwarf_emit_variable(ScDwarf *d, const ScDwarfFunction *fn, const ScLirDebugVar *var) {
     ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
     uint32_t offset = dwarf_var_location(d, fn, var);
-    ScAbbrev abbrev = var->parameter ? AB_PARAM : AB_LOCAL;
-    if (offset == UINT32_MAX) abbrev = var->parameter ? AB_PARAM_NOLOC : AB_LOCAL_NOLOC;
+    bool located = offset != UINT32_MAX;
+    const char *name = sc_intern_str(d->input->intern, var->name);
+    ScAbbrev abbrev;
+    if (var->parameter) abbrev = located ? AB_PARAM : AB_PARAM_NOLOC;
+    /* SC0240 reserves this prefix for compiler-generated identifiers. */
+    else if (strncmp(name, "_sc_", 4) == 0) abbrev = located ? AB_ARTIFICIAL_LOCAL : AB_ARTIFICIAL_LOCAL_NOLOC;
+    else abbrev = located ? AB_LOCAL : AB_LOCAL_NOLOC;
     dwarf_uleb(info, abbrev);
-    dwarf_symbol(d, var->name);
+    dwarf_string(d, name);
     dwarf_decl(d, var->decl);
     dwarf_type_ref(d, dwarf_type(d, var->type));
-    if (offset != UINT32_MAX) dwarf_uint(info, offset, 4);
+    if (located) dwarf_uint(info, offset, 4);
 }
 
 static size_t dwarf_find_function(const ScDwarf *d, ScSymId name) {

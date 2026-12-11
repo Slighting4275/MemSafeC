@@ -38,7 +38,7 @@ The fix that keeps the hidden names drop flags add from colliding with the progr
 7. **Names.** A flag is the hidden local `_sc_live_<name>`, declared in the variable's own scope, so a flag in a sibling or nested block with the same variable name is a different local. Native code gives every declaration a stack slot of its own and resolves a name through the scopes open at that point, exactly as for the variable itself. `SC0240` keeps program names out of the prefix, and `SC0235` already rejects a jump whose drop would reach a variable that an inner one of the same name hides, which covers its flag test too.
 8. **Native code still frees nothing** (ADR 0001 decision 7): there a flag decides only whether destructors run.
 9. **`SC0308` is retired.** Both of its cases, moved on one branch and set on one branch only, now drop correctly. `docs/DIAGNOSTICS.md` keeps the code as retired, and it is not reused.
-10. **Debug information** is unchanged in kind: a flag is described like the existing hidden temporaries `_sc_old` and `_sc_new`, as an ordinary local, by both backends.
+10. **Debug information.** Native DWARF 5 describes flags and other compiler-generated locals such as `_sc_old`, `_sc_new` and `_sc_was_live` as variables with `DW_AT_artificial`. Backend A leaves debug information to the C compiler.
 
 ## Considered options
 
@@ -64,6 +64,5 @@ The fix that keeps the hidden names drop flags add from colliding with the progr
 
 ## Deferred, each its own follow-up
 
-- **DWARF 5 for native debug information**, with `DW_AT_artificial` on compiler-generated locals (`_sc_old`, `_sc_new`, `_sc_live_<name>`), when native DWARF is next upgraded (https://dwarfstd.org/dwarf5std.html).
 - **Per-field flags**, which would lift `SC0306` and the owned-field writes into a struct that is not live.
 - **`stdlib/slice.h`**: `SC_SPLIT_AT_MUT` declares `_sc_s` and `_sc_m`, which `SC0240` now rejects. The macro did not compile as Safe C23 before (`SC0110`) and no test includes it.

@@ -1230,7 +1230,9 @@ static void verify_primary_file(Blob dump, const char *primary) {
     REQUIRE(matches(dump.data, entry));
     REQUIRE(matches(dump.data, "^0x[0-9a-f]+ +[1-9][0-9]* +[0-9]+ +0 +"));
     REQUIRE(matches(dump.data, "DW_AT_decl_file[[:space:]]*\\(\"[^\n]*"));
-    const char *attr = strstr(dump.data, "DW_AT_comp_dir");
+    const char *info = strstr(dump.data, ".debug_info contents:");
+    REQUIRE(info != nullptr);
+    const char *attr = strstr(info, "DW_AT_comp_dir");
     REQUIRE(attr != nullptr);
     char directory[4096];
     REQUIRE(sscanf(attr, "DW_AT_comp_dir (\"%4095[^\"]", directory) == 1);
@@ -1390,6 +1392,55 @@ static void m17a(void) {
     }
     m17_macho(work, sources, false);
     printf("M17a verifier and GDB logs: %s\n", work);
+}
+
+static void verify_artificial_locals(const char *image, const char *source) {
+    Blob dump = command_output((const char *const[]){ "llvm-dwarfdump", "--debug-info", "--debug-line",
+        "--debug-abbrev", image, nullptr });
+    verify_primary_file(dump, source);
+    REQUIRE(matches(dump.data, "DW_AT_artificial[[:space:]]+DW_FORM_flag_present"));
+    free(dump.data);
+
+    const char *const synthetic[] = { "--name=_sc_old", "--name=_sc_new", "--name=_sc_live_t", "--name=_sc_was_live" };
+    for (size_t i = 0; i < sizeof synthetic / sizeof synthetic[0]; ++i) {
+        Blob dies = command_output((const char *const[]){ "llvm-dwarfdump", synthetic[i], image, nullptr });
+        REQUIRE(has(dies, "DW_TAG_variable") && matches(dies.data, "DW_AT_artificial[[:space:]]*\\(true\\)"));
+        free(dies.data);
+    }
+    Blob user = command_output((const char *const[]){ "llvm-dwarfdump", "--name=t", "--name=seen", image, nullptr });
+    REQUIRE(has(user, "DW_TAG_variable") && has(user, "DW_TAG_formal_parameter") && !has(user, "DW_AT_artificial"));
+    free(user.data);
+    Blob verify = command_output((const char *const[]){ "llvm-dwarfdump", "--verify", image, nullptr });
+    REQUIRE(has(verify, "No errors.") && !has(verify, "warning:"));
+    free(verify.data);
+}
+
+static void dwarf_artificial(void) {
+    const char *const sources[] = { "tests/pass/19_overwrite_maybe_moved.sc", nullptr };
+    Path work;
+    work_dir(work, "build/tests", "dwarf-artificial");
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug;
+        path_format(plain, "%s/%s", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], debug, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        verify_artificial_locals(debug, sources[0]);
+        printf("PASS [DWARF artificial] %s ELF: synthetic locals flagged, user variables and parameters unflagged\n",
+               isa_names[i]);
+    }
+    const char *const triples[] = { "--target=x86_64-macos", "--target=aarch64-macos" };
+    for (size_t i = 0; i < sizeof triples / sizeof triples[0]; ++i) {
+        Path debug, dsym;
+        path_format(debug, "%s/%s-g", work, triples[i] + 9);
+        path_format(dsym, "%s.dSYM", debug);
+        command_ok((const char *const[]){ compiler, "build", "--backend=native", triples[i], "-g",
+            "-o", debug, sources[0], nullptr });
+        verify_artificial_locals(dsym, sources[0]);
+        printf("PASS [DWARF artificial] %s dSYM: synthetic locals flagged, user variables and parameters unflagged\n",
+               triples[i] + 9);
+    }
 }
 
 /* Use the emitted locations to select the actual store, ABI register transfer,
@@ -1890,6 +1941,7 @@ void debug_workflow(const char *mode, const char *extra) {
     else if (strcmp(mode, "m11b") == 0 && extra != nullptr) m11b(extra);
     else if (strcmp(mode, "m11c") == 0) m11c();
     else if (strcmp(mode, "m17a") == 0) m17a();
+    else if (strcmp(mode, "dwarf-artificial") == 0) dwarf_artificial();
     else if (strcmp(mode, "m17b") == 0) m17b();
     else if (strcmp(mode, "m17c") == 0) m17c();
     else if (strcmp(mode, "m17c-scope") == 0) m17c_regression(false);
