@@ -23,9 +23,10 @@ typedef struct ScCBackendOptions {
     size_t link_obj_count;    /* At most SC_MAX_LINK_OBJS. */
 } ScCBackendOptions;
 
-/* The compiler and 7 flags (-std, -O2, -fwrapv, -g, -Wall, -Wextra, -Werror),
+/* The compiler and 8 flags (-std, -O2, -fwrapv, -g, -Wall, -Wextra, -Werror,
+ * -Wno-unused-function),
  * 2 runtime -I, the user -I, then -o, the output and the C file, then link objects. */
-static constexpr size_t SC_CC_MAX_ARGS = 8 + 2 + SC_MAX_INCLUDE_DIRS + 3 + SC_MAX_LINK_OBJS;
+static constexpr size_t SC_CC_MAX_ARGS = 9 + 2 + SC_MAX_INCLUDE_DIRS + 3 + SC_MAX_LINK_OBJS;
 
 typedef struct ScCCommand {
     char *argv[SC_CC_MAX_ARGS + 1]; /* Null-terminated. */

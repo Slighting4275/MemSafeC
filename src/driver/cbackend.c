@@ -73,7 +73,9 @@ bool sc_cbackend_command(const ScCBackendOptions *o, const char *runtime_root, c
     if (ok && o->debug_info) ok = sc_command_push(command, "-g");
     if (ok && (o->filc || o->warnings_as_errors)) {
         ok = sc_command_push(command, "-Wall") && sc_command_push(command, "-Wextra") &&
-             sc_command_push(command, "-Werror");
+             sc_command_push(command, "-Werror") &&
+             /* A static function nothing calls is valid Safe C23. */
+             sc_command_push(command, "-Wno-unused-function");
     }
     ok = ok && sc_command_include(command, 0, runtime_root, "/include") &&
          sc_command_include(command, 1, runtime_root, "/stdlib");

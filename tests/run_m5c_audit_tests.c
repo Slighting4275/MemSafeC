@@ -381,11 +381,14 @@ static const TrapCase TRAP_CASES[] = {
       "size_t c = (size_t)argc + 9; if (s.len - c < 2) return 1; return s[c] | s[c + 1]; }\n" },
     { "lookahead: guard on one branch only", TRAP, TRAP, nullptr, HDR ARGS "uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4];\n"
       "size_t c = (size_t)argc + 2; if (argc > 5) { if (s.len - c < 2) return 1; } return s[c] | s[c + 1]; }\n" },
+    /* A static function nothing calls is valid Safe C23. Fil-C's clang built
+     * the emitted C with -Werror and rejected it (-Wunused-function). */
+    { "unused static function", 7, 7, nullptr, HDR "static int64_t unused_helper(int64_t x) { return x; }\n"
+      ARGS "(void)argv; return argc + 6; }\n" },
     /* A static local with no initializer starts zero-filled (C23 static
      * storage duration) and keeps its value across calls. The move checker
      * treated it as uninitialized (SC0301). A droppable static is never
-     * dropped at scope exit; its destructor has external linkage because
-     * Fil-C's clang rejects a static function nothing calls. */
+     * dropped at scope exit. */
     { "static locals start zeroed", 5, 5, nullptr, HDR
       "static int64_t bump(int argc) { int64_t r = 0; __unsafe { static int64_t n; static int64_t *_Nullable p;\n"
       "  n += argc; r = n + (p == nullptr ? 0 : 100); } return r; }\n"
@@ -393,7 +396,7 @@ static const TrapCase TRAP_CASES[] = {
       ARGS "(void)argv; int64_t a = bump(argc); int64_t b = bump(argc); return (int)(a + 2 * b + ro()); }\n" },
     { "static droppable locals are not dropped", 0, 0, "3\nend\n", HDR
       "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
-      "void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
       "static int64_t f(int argc) { int64_t r = 0; __unsafe { static struct Tok t; static struct Tok *_Owned _Nullable o;\n"
       "  t.v += argc; r = t.v + (o == nullptr ? 0 : 50); } return r; }\n"
       ARGS "(void)argv; sc_print_i64(f(argc) + f(argc)); sc_print(\"\\nend\\n\"); return 0; }\n" },

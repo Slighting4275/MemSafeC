@@ -116,7 +116,7 @@ static void test_command(void) {
                             .include_dirs = dirs, .include_dir_count = 1, .link_objs = objs, .link_obj_count = 2 };
     CHECK(sc_cbackend_command(&o, "/rt", "out.c", &command));
     const char *const filc[] = { "/opt/fil/bin/filcc", "-std=c23", "-O2", "-fwrapv", "-g", "-Wall", "-Wextra",
-                                 "-Werror", "-I/rt/include", "-I/rt/stdlib", "-Iinc", "-o", "out", "out.c",
+                                 "-Werror", "-Wno-unused-function", "-I/rt/include", "-I/rt/stdlib", "-Iinc", "-o", "out", "out.c",
                                  "x.o", "y.c", nullptr };
     CHECK(argv_is(&command, filc));
 
