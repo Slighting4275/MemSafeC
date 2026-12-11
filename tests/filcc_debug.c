@@ -92,7 +92,7 @@ static void sections_equal(Blob a, Blob b, const char *name) {
 
 static Blob verify_dwarf(const char *binary, Blob image) {
     static const char *const names[] = { ".debug_info", ".debug_abbrev", ".debug_line", ".debug_str",
-        ".debug_ranges", ".debug_loc" };
+        ".debug_rnglists", ".debug_loclists" };
     for (size_t i = 0; i < 6; ++i) {
         Section dwarf = section(image, names[i]);
         REQUIRE(dwarf.data.size != 0 && dwarf.header.sh_addr == 0 && dwarf.header.sh_flags == 0 &&
@@ -104,7 +104,10 @@ static Blob verify_dwarf(const char *binary, Blob image) {
         "DW_AT_high_pc", "DW_TAG_subprogram", "DW_OP_call_frame_cfa", "DW_TAG_formal_parameter",
         "DW_TAG_variable", "DW_TAG_base_type", "DW_TAG_structure_type" };
     for (size_t i = 0; i < sizeof required / sizeof required[0]; ++i) REQUIRE(has(dump, required[i]));
-    REQUIRE(matches(dump.data, "^ *Version: +4$"));
+    Section info = section(image, ".debug_info"), line = section(image, ".debug_line");
+    REQUIRE(info.data.size >= 12 && !memcmp(info.data.data + 4, "\x05\0\x01\x08\0\0\0\0", 8));
+    REQUIRE(line.data.size >= 12 && !memcmp(line.data.data + 4, "\x05\0\x08\0", 4));
+    REQUIRE(section(image, ".debug_ranges").data.size == 0 && section(image, ".debug_loc").data.size == 0);
     if (tool_available("llvm-dwarfdump")) {
         Blob verify = command_output((const char *const[]){ "llvm-dwarfdump", "--verify", binary, nullptr });
         REQUIRE(has(verify, "No errors.") && !has(verify, "warning:"));
@@ -376,7 +379,9 @@ static void m11b_debugger(TestBackend isa, const char *var_image, const char *un
     Result trap = debug_result(&d, unwind_image, (const char *const[]){ "trap", nullptr }, "run trap",
                                nullptr, (const char *const[]){ "-ex", "bt", nullptr });
     check_gdb_status("M11b unwind", trap);
-    REQUIRE(has(trap.out, "Program received signal SIG") && has(trap.out, "#0  read_at () at tests/m11a/leaf.inc:2") &&
+    /* GDB can expand an included file against the DWARF compilation directory. */
+    REQUIRE(has(trap.out, "Program received signal SIG") &&
+            matches(trap.out.data, "^#0  read_at \\(\\) at (/[^\n]+/)?tests/m11a/leaf\\.inc:2$") &&
             has(trap.out, "#1  forward () at tests/m11a/unwind.sc:14") &&
             has(trap.out, "#2  recurse") && has(trap.out, " in main "));
     free_result(trap);
@@ -668,8 +673,17 @@ typedef struct Trace {
     const char *location;
 } Trace;
 
+static const char *source_relative_to(const char *path, const char *directory) {
+    size_t length = strlen(directory);
+    if (strncmp(path, directory, length) == 0 && path[length] == '/')
+        return path + length + 1;
+    return path;
+}
+
 static void check_frames(const char *output, const Trace *frames, size_t count) {
     const char *row = output;
+    Path cwd;
+    REQUIRE(getcwd(cwd, sizeof cwd) != nullptr);
     for (size_t i = 0; i < count; ++i) {
         Path label;
         path_format(label, "#%zu ", i);
@@ -682,10 +696,22 @@ static void check_frames(const char *output, const Trace *frames, size_t count) 
         const char *end = strchr(row, '\n');
         const char *name = strstr(row, frames[i].function);
         const char *at = strstr(row, " at ");
-        REQUIRE(end != nullptr && name != nullptr && name < end && at != nullptr && at < end &&
-                strncmp(at + 4, frames[i].location, strlen(frames[i].location)) == 0);
+        REQUIRE(end != nullptr && name != nullptr && name < end && at != nullptr && at < end);
+        const char *source = source_relative_to(at + 4, cwd);
+        REQUIRE(strncmp(source, frames[i].location, strlen(frames[i].location)) == 0);
         row = end + 1;
     }
+}
+
+static void verify_lookup_source(Blob dump, const char *expected) {
+    const char prefix[] = "Line info: file '";
+    const char *file = strstr(dump.data, prefix);
+    REQUIRE(file != nullptr);
+    Path cwd, location;
+    REQUIRE(getcwd(cwd, sizeof cwd) != nullptr);
+    path_format(location, "%s', line ", expected);
+    const char *source = source_relative_to(file + sizeof prefix - 1, cwd);
+    REQUIRE(strncmp(source, location, strlen(location)) == 0);
 }
 
 static const char *stop_output(Blob output, const char *name) {
@@ -941,7 +967,7 @@ static void wav_debug(const char *generator) {
                 matches(r.out.data, "^decode ptr=0x[1-9a-f][0-9a-f]* len=36 frame_bytes=4 first=0,128$") &&
                 matches(r.out.data, "^finish gain=2 ptr=0x[1-9a-f][0-9a-f]* len=9 first=-32768$"));
         free_result(r);
-        printf("PASS [M14b] %s DWARF 4, unwind identity and GDB (%s)\n",
+        printf("PASS [M14b] %s DWARF 5, unwind identity and GDB (%s)\n",
                isa_names[i], d.remote ? d.emulator : "native x86-64");
     }
     printf("M14b sc_wav debug logs: %s\n", work);
@@ -962,11 +988,14 @@ static uint64_t debug_load(const char *binary, const char *function, const char 
     path_format(to, "--stop-address=0x%" PRIx64, end);
     Blob dis = command_output((const char *const[]){ "llvm-objdump", "-d", "--no-show-raw-insn",
                                                     "--line-numbers", from, to, binary, nullptr });
+    Path cwd;
+    REQUIRE(getcwd(cwd, sizeof cwd) != nullptr);
     uint64_t result = 0;
     char *save;
     bool at_location = location == nullptr;
     for (char *p = strtok_r(dis.data, "\n", &save); p != nullptr; p = strtok_r(nullptr, "\n", &save)) {
-        if (location != nullptr && strncmp(p, "; ", 2) == 0) at_location = strcmp(p + 2, location) == 0;
+        if (location != nullptr && strncmp(p, "; ", 2) == 0)
+            at_location = strcmp(source_relative_to(p + 2, cwd), location) == 0;
         uint64_t pc;
         char op[24], operands[128];
         if (sscanf(p, " %" SCNx64 ": %23s %127[^\n]", &pc, op, operands) != 3) continue;
@@ -1024,7 +1053,7 @@ static void stereo_debug(void) {
             REQUIRE(has(r.out, "\nBreakpoint 1,") == (mode == 0) && has(r.out, "exited normally"));
             free_result(r);
         }
-        printf("PASS [M16a] %s DWARF 4 and code/unwind identity. GDB (%s) hit the disjoint vector load and bypassed all 128 overlaps\n",
+        printf("PASS [M16a] %s DWARF 5 and code/unwind identity. GDB (%s) hit the disjoint vector load and bypassed all 128 overlaps\n",
                isa_names[i], d.remote ? d.emulator : "native x86-64");
     }
     printf("M16a GDB logs: %s\n", work);
@@ -1060,7 +1089,7 @@ static void img_debug(void) {
         Path lookup;
         path_format(lookup, "--lookup=0x%" PRIx64, interleave_vector_load(image, "serialize_bgra", i == 2, i == 1));
         Blob span = command_output((const char *const[]){ "llvm-dwarfdump", lookup, image, nullptr });
-        REQUIRE(has(span, "Line info: file 'tools/sc_img/pixels.sc', line "));
+        verify_lookup_source(span, "tools/sc_img/pixels.sc");
         free(span.data);
 
         Args setup = {}, after = {};
@@ -1087,7 +1116,7 @@ static void img_debug(void) {
         }, 3);
         REQUIRE(has(r.out, "image width=3 height=2 channels=3 bytes=9") && has(r.out, "exited normally"));
         free_result(r);
-        printf("PASS [M16b] %s DWARF 4, BGRA SIMD span, byte-identical code/unwind and codec/pixel GDB checks (%s)\n",
+        printf("PASS [M16b] %s DWARF 5, BGRA SIMD span, byte-identical code/unwind and codec/pixel GDB checks (%s)\n",
                isa_names[i], d.remote ? d.emulator : "native x86-64");
     }
     printf("M16b GDB logs: %s\n", work);
@@ -1127,9 +1156,8 @@ static void planar_debug(bool metrics) {
             Path lookup, breakpoint;
             path_format(lookup, "--lookup=0x%" PRIx64, address);
             Blob span = command_output((const char *const[]){ "llvm-dwarfdump", lookup, image, nullptr });
-            REQUIRE(has(span, metrics ? (kernel == 0 ? "Line info: file 'tests/m16c2/kernels.sc', line " :
-                                                       "Line info: file 'tools/sc_img/pixels.sc', line ") :
-                                       "Line info: file 'tests/m16c/kernels.sc', line "));
+            verify_lookup_source(span, metrics ? (kernel == 0 ? "tests/m16c2/kernels.sc" : "tools/sc_img/pixels.sc") :
+                                                 "tests/m16c/kernels.sc");
             free(span.data);
             path_format(breakpoint, "break *0x%" PRIx64, address);
             for (size_t overlap = 0; overlap < 2; ++overlap) {
@@ -1144,7 +1172,7 @@ static void planar_debug(bool metrics) {
                 free_result(r);
             }
         }
-        printf("PASS [%s] %s DWARF 4 and code/unwind identity. Vector loads hit for disjoint inputs and bypassed for overlap (%s)\n",
+        printf("PASS [%s] %s DWARF 5 and code/unwind identity. Vector loads hit for disjoint inputs and bypassed for overlap (%s)\n",
                step, isa_names[i], d.remote ? d.emulator : "native x86-64");
     }
     printf("%s GDB logs: %s\n", step, work);
@@ -1191,6 +1219,26 @@ static void m17b_linked_tus(const char *image, const char *path) {
     uint32_t b = m17b_tu_location(image, "partial", "tests/m17b/probe.sc", "DW_OP_piece", second);
     REQUIRE(a < b);
     printf("PASS [M17b] %s: both TUs reference distinct location lists in their linked PC ranges\n", image);
+}
+
+/* Check the primary source in the CU, its line-table entry and a file-zero row. */
+static void verify_primary_file(Blob dump, const char *primary) {
+    REQUIRE(has(dump, "version = 0x0005") && has(dump, "DW_UT_compile") &&
+            matches(dump.data, "^ *version: 5$"));
+    Path entry;
+    path_format(entry, "file_names\\[ *0\\]:\n *name: \"%s\"\n *dir_index: 0", primary);
+    REQUIRE(matches(dump.data, entry));
+    REQUIRE(matches(dump.data, "^0x[0-9a-f]+ +[1-9][0-9]* +[0-9]+ +0 +"));
+    REQUIRE(matches(dump.data, "DW_AT_decl_file[[:space:]]*\\(\"[^\n]*"));
+    const char *attr = strstr(dump.data, "DW_AT_comp_dir");
+    REQUIRE(attr != nullptr);
+    char directory[4096];
+    REQUIRE(sscanf(attr, "DW_AT_comp_dir (\"%4095[^\"]", directory) == 1);
+    const char *dir = strstr(dump.data, "include_directories[  0]");
+    REQUIRE(dir != nullptr);
+    char path[4096];
+    REQUIRE(sscanf(dir, "include_directories[  0] = \"%4095[^\"]", path) == 1 &&
+            strcmp(path, directory) == 0);
 }
 
 static void m17_macho(const char *work, const char *const sources[], bool locations) {
@@ -1250,7 +1298,8 @@ static void m17_macho(const char *work, const char *const sources[], bool locati
         put_blob(log, verify);
         free(verify.data);
         Blob dwarf = command_output((const char *const[]){ "llvm-dwarfdump", "--debug-info", "--debug-frame",
-            "--debug-str", "--debug-line", "--debug-loc", dsym, nullptr });
+            "--debug-str", "--debug-line", "--debug-loclists", dsym, nullptr });
+        verify_primary_file(dwarf, sources[0]);
         REQUIRE(!has(dwarf, cwd) && !matches(dwarf.data, "\"/"));
         REQUIRE(has(dwarf, "DW_OP_fbreg") && has(dwarf, "DW_OP_call_frame_cfa") &&
                 has(dwarf, "DW_CFA_def_cfa") && has(dwarf, " FDE ") && has(dwarf, sources[1]));
@@ -1262,7 +1311,7 @@ static void m17_macho(const char *work, const char *const sources[], bool locati
         path_format(log, "%s.dwarf", debug);
         put_blob(log, dwarf);
         free(dwarf.data);
-        printf("PASS [%s] %s reproducible executable and dSYM, matching UUID, clean DWARF 4 and byte-identical __text\n",
+        printf("PASS [%s] %s reproducible executable and dSYM, matching UUID, clean DWARF 5 and byte-identical __text\n",
                locations ? "M17b" : "M17a", triples[i] + 9);
     }
 }
@@ -1285,6 +1334,9 @@ static void m17a(void) {
         same_debug_code(plain, debug);
         Blob image = read_file(debug);
         Blob dwarf = verify_dwarf(debug, image);
+        Blob tables = command_output((const char *const[]){ "llvm-dwarfdump", "--debug-info", "--debug-line", debug, nullptr });
+        verify_primary_file(tables, sources[0]);
+        free(tables.data);
         REQUIRE(has(dwarf, "DW_TAG_const_type") && has(dwarf, "DW_TAG_volatile_type") &&
                 has(dwarf, "DW_TAG_union_type") && has(dwarf, "DW_TAG_enumeration_type") &&
                 has(dwarf, "DW_TAG_enumerator") && has(dwarf, "DW_AT_upper_bound") &&
@@ -1333,7 +1385,7 @@ static void m17a(void) {
         }
         free_result(r);
         printf("PASS [M17a] %s (%s) CFA-relative parameters, scalars, record, array, enum, stack slice, "
-               "and lexical shadowing. Clean DWARF 4 and byte-identical code/unwind\n",
+               "and lexical shadowing. Clean DWARF 5 and byte-identical code/unwind\n",
                isa_names[i], d.remote ? d.emulator : "native x86-64");
     }
     m17_macho(work, sources, false);
@@ -1789,7 +1841,7 @@ static void pack_debug(void) {
         path_format(decoder, "%s-decode", debug);
         REQUIRE(link(debug, decoder) == 0);
         m17c_inspect_frames(decoder, i, "decompress", framed, decompress, sizeof decompress / sizeof *decompress);
-        printf("PASS [M18c] %s sc_pack DWARF 4, section parity, and seven optimized GDB stops\n", isa_names[i]);
+        printf("PASS [M18c] %s sc_pack DWARF 5, section parity, and seven optimized GDB stops\n", isa_names[i]);
     }
     printf("sc_pack DWARF and GDB logs %s\n", work);
 }

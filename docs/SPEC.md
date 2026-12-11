@@ -533,7 +533,7 @@ M11a–M11d are complete in v11.0.0. The freeze on new `sc_*` built-ins and intr
 
 #### M11b — `-g` DWARF Line Tables, Subprograms & Variable Locations
 
-- `build -g` emits DWARF 4 on native Linux x86-64 and AArch64 in non-allocated `.debug_info`, `.debug_abbrev`, `.debug_line`, `.debug_str`, `.debug_ranges`, and `.debug_loc` sections. The metadata describes compilation units and subprograms, typed parameters and locals, `ptr`/`len` slice structures, CFA-relative stack and register locations, and nested inline call sites.
+- `build -g` emits DWARF 5 on native Linux x86-64 and AArch64 in non-allocated `.debug_info`, `.debug_abbrev`, `.debug_line`, `.debug_str`, `.debug_rnglists`, and `.debug_loclists` sections. Native macOS writes the corresponding `__DWARF` sections and `__debug_frame` in a matching dSYM. The metadata describes compilation units and subprograms, typed parameters and locals, `ptr`/`len` slice structures, CFA-relative stack and register locations, and nested inline call sites.
 - Backend A passes `-g` to its C compiler. Unsupported commands and native targets report `SC0013`. Native `.text` and `.eh_frame` are byte-identical for the same input, target, and build options with and without `-g`.
 
 #### M11c — Automated DWARF & GDB Verification Suite

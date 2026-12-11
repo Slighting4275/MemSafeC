@@ -100,7 +100,7 @@ static bool mo_write_dsym(const char *path, const uint8_t *exe, const uint8_t *t
     static const char names[][16] = {
         [SC_DEBUG_INFO] = "__debug_info", [SC_DEBUG_ABBREV] = "__debug_abbrev",
         [SC_DEBUG_LINE] = "__debug_line", [SC_DEBUG_STR] = "__debug_str",
-        [SC_DEBUG_RANGES] = "__debug_ranges", [SC_DEBUG_LOC] = "__debug_loc",
+        [SC_DEBUG_RNGLISTS] = "__debug_rnglists", [SC_DEBUG_LOCLISTS] = "__debug_loclists",
         [SC_DEBUG_COUNT] = "__debug_frame",
     };
     uint32_t nsects = 0;
@@ -148,7 +148,7 @@ static bool mo_write_dsym(const char *path, const uint8_t *exe, const uint8_t *t
     uint8_t *sec = lc + 72;
     for (size_t i = 0; i <= SC_DEBUG_COUNT; ++i) {
         if (sections[i].size == 0) continue;
-        strcpy((char *)sec, names[i]);
+        memcpy(sec, names[i], sizeof names[i]); /* The DWARF 5 list names occupy all 16 bytes. */
         strcpy((char *)(sec + 16), "__DWARF");
         mo_u64(sec + 32, dwarf_address + offsets[i]);
         mo_u64(sec + 40, sections[i].size);

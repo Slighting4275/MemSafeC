@@ -36,7 +36,7 @@ bool sc_link_elf64(const ScTargetInfo *target,
     static constexpr uint64_t BASE_VADDR = 0x400000ULL;
     static constexpr uint64_t TEXT_OFF = 0x1000ULL;
     static const char SHSTRTAB[] = "\0.text\0.rodata\0.data\0.shstrtab\0.eh_frame\0"
-        ".debug_info\0.debug_abbrev\0.debug_line\0.debug_str\0.debug_ranges\0.debug_loc\0";
+        ".debug_info\0.debug_abbrev\0.debug_line\0.debug_str\0.debug_rnglists\0.debug_loclists\0";
     static constexpr size_t debug_names = sizeof "\0.text\0.rodata\0.data\0.shstrtab\0.eh_frame";
 
     uint64_t text_size = obj->code_len;

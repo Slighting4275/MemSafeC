@@ -48,10 +48,10 @@ void sc_native_image_destroy(ScNativeImage *image) {
 bool sc_native_write_executable(const ScNativeImage *image, const ScTargetInfo *target,
                                 const ScInterner *intern, const ScSourceManager *sources,
                                 bool debug_info, const char *out_path) {
-    /* Mach-O debug maps name the build directory so paths stay reproducible. */
+    /* ELF records the build directory. Mach-O uses it to normalize paths. */
     char source_root[4096];
     const char *debug_root = nullptr;
-    if (debug_info && target->obj_fmt == SC_OBJ_MACHO64 && getcwd(source_root, sizeof source_root) != nullptr)
+    if (debug_info && getcwd(source_root, sizeof source_root) != nullptr)
         debug_root = source_root;
     const ScDwarfInput dwarf = { .program = &image->lir, .intern = intern, .sources = sources,
                                  .source_root = debug_root };

@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <elf.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -452,17 +453,17 @@ static LineTable dwarf_lines(const char *binary) {
     size_t capacity = 256, count = 0;
     LineRow *rows = malloc(capacity * sizeof(*rows));
     REQUIRE(rows != nullptr);
-    unsigned files[16] = {}, pending = 0;
+    unsigned files[16] = {}, pending = UINT_MAX;
     char *state;
     for (char *line = strtok_r(dump.data, "\n", &state); line != nullptr; line = strtok_r(nullptr, "\n", &state)) {
         unsigned file;
         if (sscanf(line, "file_names[ %u]", &file) == 1) {
             REQUIRE(file < ARRAY_LEN(files));
             pending = file;
-        } else if (pending != 0 && strstr(line, "name: ") != nullptr) {
+        } else if (pending != UINT_MAX && strstr(line, "name: ") != nullptr) {
             files[pending] = ends_with(line, ELEMENT_SOURCE "\"") ? 1
                              : ends_with(line, REDUCTION_SOURCE "\"") ? 2 : 0;
-            pending = 0;
+            pending = UINT_MAX;
         } else if (strncmp(line, "0x", 2) == 0 && strstr(line, "end_sequence") == nullptr) {
             LineRow row;
             REQUIRE(sscanf(line, "%" SCNx64 "%u %u %u", &row.pc, &row.line, &row.column, &row.file) == 4);
