@@ -59,8 +59,8 @@ The fix that keeps the hidden names drop flags add from colliding with the progr
 
 1. Landed: `2492f97`, `SC0240`: no program name in the compiler's `_sc_` prefix.
 2. This ADR and the glossary term **drop flag**. No code changes.
-3. Scope-exit drops with flags on both backends, which fixes the leak and native pointer parity, built red-first.
-4. Overwrites with flags: `SC0308` retired, and `tests/fail/41_overwrite_maybe_moved.sc` becomes a pass test that checks the drop runs.
+3. Implemented: both backends use flags at scope exits. M5c covers conditional moves and initialization, sibling and nested locals, loop exits, `_Take` on an allocated handle, and both ownership paths of a nonempty slice supplied through the C ABI.
+4. Pending: conditional overwrite drops. `SC0308` remains active until this step, when `tests/fail/41_overwrite_maybe_moved.sc` becomes a passing destructor test.
 
 ## Deferred, each its own follow-up
 

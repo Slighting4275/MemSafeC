@@ -150,6 +150,11 @@ struct ScExpr {
     ScType *ty; /* Populated by typeck */
     ScVrpBinding *vrp_binding; /* Only on identifier expressions. */
     bool is_array_param; /* C passes an array parameter as a pointer. */
+    /* Drop flags (ADR 0004), set by the move checker: an identifier that
+     * moves its variable clears the variable's flag, and an assignment of
+     * the whole variable sets it. */
+    bool clears_drop_flag;
+    bool sets_drop_flag;
 
     union {
         struct {
@@ -315,6 +320,7 @@ typedef struct ScExitAction {
      * run the drop. */
     bool overwrite;
     bool in_value;
+    ScExpr *overwrite_store; /* the generated assignment in an overwrite statement */
     ScSymId name;
     const ScType *type;
     const void *decl;    /* DROP: the variable's ScStmt, or its ScParam */
@@ -355,6 +361,7 @@ struct ScStmt {
             ScVrpBinding *vrp_binding;
             bool is_const;
             bool is_static;
+            bool drop_flag; /* ADR 0004: it has a drop flag, set by the move checker */
         } var;
         struct {
             ScExpr *expr;
@@ -431,6 +438,7 @@ typedef struct ScParam {
     ScAstType *type;
     ScType *resolved_type;
     ScSpan span;
+    bool drop_flag; /* ADR 0004: it has a drop flag, set by the move checker */
 } ScParam;
 
 typedef struct ScFieldDecl {

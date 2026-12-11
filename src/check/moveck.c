@@ -261,6 +261,58 @@ static void sc_record_owns(ScExitAction *a, ScMoveState must, ScMoveState may) {
     else if (a->owns != now) a->owns = SC_OWNS_MAYBE;
 }
 
+/* ADR 0004: a variable gets a drop flag when one of its scope-exit drops
+ * may or may not find a value (`owns == MAYBE`). The flag is marked on the
+ * AST the backends lower: on the declaration, on every identifier that moves
+ * the variable out (the flag is cleared there) and on every assignment of the
+ * whole variable (it is set there). The drop tests it because its `owns` is
+ * MAYBE. */
+static void sc_mark_drop_flags(const ScMirFunc *fn) {
+    size_t n_locals = fn->local_count;
+    bool *flagged = calloc(n_locals, sizeof(bool));
+    if (flagged == nullptr) abort();
+    bool any = false;
+    for (size_t b = 0; b < fn->block_count; ++b) {
+        const ScMirBlock *bb = &fn->blocks[b];
+        for (size_t i = 0; i < bb->stmt_count; ++i) {
+            const ScMirStmt *s = &bb->stmts[i];
+            if (s->kind != SC_MIR_DROP || s->exit_action == nullptr || s->exit_action->overwrite) continue;
+            if (s->dst.local >= n_locals || s->exit_action->owns != SC_OWNS_MAYBE) continue;
+            if (fn->locals[s->dst.local].decl == nullptr) continue;
+            flagged[s->dst.local] = true;
+            any = true;
+        }
+    }
+    if (any) {
+        for (size_t l = 0; l < n_locals; ++l) {
+            if (!flagged[l]) continue;
+            /* The declaration is the program's own AST, which the move checker
+             * annotates as the type checker annotates it with exit plans. */
+            if (fn->locals[l].is_param) ((ScParam *)fn->locals[l].decl)->drop_flag = true;
+            else ((ScStmt *)fn->locals[l].decl)->var.drop_flag = true;
+        }
+        for (size_t b = 0; b < fn->block_count; ++b) {
+            const ScMirBlock *bb = &fn->blocks[b];
+            for (size_t i = 0; i < bb->stmt_count; ++i) {
+                const ScMirStmt *s = &bb->stmts[i];
+                if (s->origin == nullptr) continue;
+                if (s->kind == SC_MIR_MOVE && s->src.local < n_locals && flagged[s->src.local] &&
+                    s->src.field_depth == 0 && !s->src.has_deref && !s->src.has_index) {
+                    s->origin->clears_drop_flag = true;
+                } else if (s->kind == SC_MIR_WRITE_PLACE && s->dst.local < n_locals && flagged[s->dst.local] &&
+                           s->dst.field_depth == 0 && !s->dst.has_deref && !s->dst.has_index) {
+                    s->origin->sets_drop_flag = true;
+                    ScExitAction *overwrite = s->origin->binary.overwrite;
+                    if (overwrite != nullptr && overwrite->overwrite_store != nullptr) {
+                        overwrite->overwrite_store->sets_drop_flag = true;
+                    }
+                }
+            }
+        }
+    }
+    free(flagged);
+}
+
 static void sc_check_moves_func(ScDiagEngine *diag, const ScMirFunc *fn) {
     if (fn->block_count == 0 || fn->local_count == 0) {
         return;
@@ -309,6 +361,7 @@ static void sc_check_moves_func(ScDiagEngine *diag, const ScMirFunc *fn) {
             sc_transfer_stmt(fn, s, may, nullptr);
         }
     }
+    sc_mark_drop_flags(fn);
 
     free(in_st);
     free(out_st);

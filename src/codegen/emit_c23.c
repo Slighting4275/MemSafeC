@@ -21,6 +21,7 @@ typedef struct ScEmitter {
     bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
     bool static_init;
     const ScType *return_type;
+    const ScDecl *flag_params; /* ADR 0004: its flagged parameters get their drop flags at the body's top */
 
     ScSliceTypeReg *slices;
     size_t slice_count;
@@ -305,13 +306,17 @@ static void sc_emit_single_drop(ScEmitter *em, ScSymId name, const ScType *type)
 
 static void sc_emit_stmt(ScEmitter *em, const ScStmt *s);
 
-/* Whether Backend A drops this variable at the exit. Moves zero an owned
- * pointer (_Take), so one that may still own its value is dropped behind the
- * null check above; any other type only when it owns its value on every path. */
+/* Whether Backend A drops this variable at the exit; one that may or may not
+ * own its value here is dropped behind its drop flag (ADR 0004). */
 static bool sc_exit_drops(const ScExitAction *a) {
-    if (a->returned || a->owns == SC_OWNS_NO) return false;
-    if (a->owns == SC_OWNS_MAYBE) return a->type->kind == SC_TY_PTR;
-    return true;
+    return !a->returned && a->owns != SC_OWNS_NO;
+}
+
+/* ADR 0004: a flagged variable's drop flag, `_sc_live_<name>`, declared beside
+ * it: true when it starts out holding a value. */
+static void sc_emit_drop_flag_decl(ScEmitter *em, ScSymId name, bool live) {
+    sc_indent(em);
+    fprintf(em->out, "bool _sc_live_%s = %s;\n", sc_intern_str(em->intern, name), live ? "true" : "false");
 }
 
 static void sc_emit_exit(ScEmitter *em, const ScExitPlan *plan);
@@ -342,14 +347,26 @@ static void sc_emit_exit(ScEmitter *em, const ScExitPlan *plan) {
             case SC_EXIT_DEFER:
                 sc_emit_stmt(em, a->stmt);
                 break;
-            case SC_EXIT_DROP:
+            case SC_EXIT_DROP: {
                 if (!sc_exit_drops(a)) break;
+                bool tested = a->owns == SC_OWNS_MAYBE;
+                if (tested) {
+                    sc_indent(em);
+                    fprintf(em->out, "if (_sc_live_%s) {\n", sc_intern_str(em->intern, a->name));
+                    em->indent++;
+                }
                 if (a->drop != nullptr) {
                     sc_emit_stmt(em, a->drop);
                 } else {
                     sc_emit_single_drop(em, a->name, a->type);
                 }
+                if (tested) {
+                    em->indent--;
+                    sc_indent(em);
+                    fputs("}\n", em->out);
+                }
                 break;
+            }
             case SC_EXIT_ARENA:
                 sc_indent(em);
                 fprintf(em->out, "sc_rt_arena_free(&_sc_arena_%s);\n", sc_intern_str(em->intern, a->stmt->arena_s.name));
@@ -621,7 +638,13 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         case SC_EXPR_IDENT: {
             const char *nm = sc_intern_str(em->intern, e->ident);
-            if (is_move_pos && e->ty != nullptr && e->ty->kind == SC_TY_PTR && e->ty->ptr.is_owned) {
+            if (e->clears_drop_flag) {
+                /* ADR 0004: the move leaves the variable without a value. */
+                fprintf(em->out, "(_sc_live_%s = false, ", nm);
+                if (e->ty != nullptr && e->ty->kind == SC_TY_PTR && e->ty->ptr.is_owned) fprintf(em->out, "_Take(%s)", nm);
+                else fputs(nm, em->out);
+                fputc(')', em->out);
+            } else if (is_move_pos && e->ty != nullptr && e->ty->kind == SC_TY_PTR && e->ty->ptr.is_owned) {
                 /* Zero moved-from owned pointer so scope-exit drop is a safe no-op */
                 fprintf(em->out, "_Take(%s)", nm);
             } else {
@@ -775,6 +798,11 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 sc_emit_int_compare(em, e);
             } else {
                 bool rhs_move = (op == SC_TOK_EQ);
+                /* ADR 0004: storing a whole flagged variable gives it a value again,
+                 * once the store is done: `(x = v, _sc_live_x = true, x)`. */
+                const char *flag = e->sets_drop_flag && e->binary.lhs->kind == SC_EXPR_IDENT
+                                       ? sc_intern_str(em->intern, e->binary.lhs->ident) : nullptr;
+                if (flag != nullptr) fputc('(', em->out);
                 bool bitwise = op == SC_TOK_AMP || op == SC_TOK_PIPE || op == SC_TOK_CARET;
                 fputc('(', em->out);
                 if (sc_emit_is_assign_op(op)) sc_emit_lvalue(em, e->binary.lhs);
@@ -786,7 +814,8 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                  * is written `+x` for an integer and `*&x` for anything else. An
                  * owned pointer is moved as `_Take(x)`, which clang accepts. */
                 if (rhs_move && e->binary.lhs->kind == SC_EXPR_IDENT && e->binary.rhs->kind == SC_EXPR_IDENT &&
-                    e->binary.lhs->ident == e->binary.rhs->ident) {
+                    e->binary.lhs->ident == e->binary.rhs->ident &&
+                    !e->binary.rhs->clears_drop_flag) {
                     const ScType *rty = e->binary.rhs->ty;
                     if (int_operands) fputc('+', em->out);
                     else if (rty == nullptr || rty->kind != SC_TY_PTR || !rty->ptr.is_owned) fputs("*&", em->out);
@@ -794,6 +823,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 if (bitwise) sc_emit_bitwise_operand(em, e->binary.rhs);
                 else sc_emit_expr(em, e->binary.rhs, rhs_move, rhs_move ? e->binary.lhs->ty : nullptr);
                 fputc(')', em->out);
+                if (flag != nullptr) fprintf(em->out, ", _sc_live_%s = true, %s)", flag, flag);
             }
             break;
         }
@@ -976,6 +1006,14 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             sc_indent(em);
             fputs("{\n", em->out);
             em->indent++;
+            if (em->flag_params != nullptr) {
+                /* A function body: each flagged parameter holds its value. */
+                const ScDecl *fn = em->flag_params;
+                em->flag_params = nullptr;
+                for (size_t p = 0; p < fn->func.param_count; ++p) {
+                    if (fn->func.params[p].drop_flag) sc_emit_drop_flag_decl(em, fn->func.params[p].name, true);
+                }
+            }
             for (size_t i = 0; i < s->block.count; ++i) {
                 sc_emit_stmt(em, s->block.stmts[i]);
             }
@@ -1000,6 +1038,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 fputs(s->var.resolved_type->kind == SC_TY_PTR ? " = nullptr" : " = {}", em->out);
             }
             fputs(";\n", em->out);
+            if (s->var.drop_flag) sc_emit_drop_flag_decl(em, s->var.name, s->var.init != nullptr);
             break;
         }
         case SC_STMT_EXPR:
@@ -1213,6 +1252,7 @@ static void sc_emit_function(ScEmitter *em, const ScDecl *d, bool prototype_only
     } else {
         fputc('\n', out);
         em->return_type = d->func.resolved_ret_type;
+        em->flag_params = d;
         sc_emit_stmt(em, d->func.body);
         fputc('\n', out);
     }

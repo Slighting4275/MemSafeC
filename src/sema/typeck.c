@@ -614,7 +614,9 @@ static ScStmt *sc_overwrite_block(ScTypeChecker *tc, ScExpr *assign) {
         place->unary = (typeof(place->unary)){ .op = SC_TOK_STAR, .operand = sc_glue_ident(tc, slot, address->ty, span) };
     }
     stmts[n++] = sc_glue_var(tc, old, ty, place);
-    stmts[n++] = sc_glue_expr_stmt(tc, sc_glue_binary(tc, SC_TOK_EQ, place, sc_glue_ident(tc, tmp, ty, span), ty));
+    ScExpr *store = sc_glue_binary(tc, SC_TOK_EQ, place, sc_glue_ident(tc, tmp, ty, span), ty);
+    assign->binary.overwrite->overwrite_store = store;
+    stmts[n++] = sc_glue_expr_stmt(tc, store);
     ScStmt *block = sc_glue_block(tc, stmts, n, span);
     block->exit = (ScExitPlan){ .actions = assign->binary.overwrite, .count = 1 };
     return block;

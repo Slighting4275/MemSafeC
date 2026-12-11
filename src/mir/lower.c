@@ -181,6 +181,7 @@ static void sc_push_var(ScLowerCtx *lc, ScSymId name, uint32_t local_id, const v
         .scope_depth = lc->scope_depth,
         .decl = decl,
     };
+    if (local_id < lc->fn->local_count) lc->fn->locals[local_id].decl = decl;
 }
 
 static uint32_t sc_lookup_var(const ScLowerCtx *lc, ScSymId name) {
@@ -573,6 +574,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     .span = e->span,
                     .dst = sc_place_local(tmp),
                     .src = sc_place_local(id),
+                    .origin = (ScExpr *)e, /* the move checker marks its drop flag */
                 });
                 return tmp;
             }
@@ -733,6 +735,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                             .dst = lhs_pl,
                             .src = sc_place_local(rhs_loc),
                             .value_type = e->binary.lhs->ty,
+                            .origin = (ScExpr *)e, /* the move checker marks its drop flag */
                         });
                         if (lhs_pl.field_depth == 0) {
                             sc_mir_emit(lc, (ScMirStmt){

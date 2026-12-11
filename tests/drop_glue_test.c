@@ -31,11 +31,27 @@ static const char SOURCE[] =
     "[[sc::tagged_by(tag)]] struct Val { enum Kind tag; union { [[sc::when(K_NUM)]] int64_t n; [[sc::when(K_TOK)]] struct Tok t; }; };\n"
     "struct A { struct B *_Owned _Nullable b; };\n"
     "struct B { struct A *_Owned _Nullable a; };\n"
-    "void use(struct Node *_Owned _Nullable n, struct Bag g, struct Val v, struct A a) {\n"
+    "static void use(struct Node *_Owned _Nullable n, struct Bag g, struct Val v, struct A a) {\n"
     "    (void)n; (void)g.raw; (void)v.tag; (void)a.b;\n"
     "}\n"
     "void take_one(struct Hold h) { struct Res *_Owned _Nullable t = _Take(h.r); (void)t; }\n"
     "void hold(struct Tok *_Owned _Nullable p) { (void)p; }\n"
+    "static void consume_slice(struct Tok[_Slice] _Owned s) { (void)s.len; }\n"
+    "static void drop_slice(struct Tok[_Slice] _Owned s, bool move) {\n"
+    "    if (move) consume_slice(s);\n"
+    "}\n"
+    "static void take_flagged(struct Res *_Owned _Nullable p, bool move) {\n"
+    "    struct Res *_Owned _Nullable t = _Take(p);\n"
+    "    if (move) { struct Res *_Owned _Nullable q = p; (void)q; }\n"
+    "    (void)t;\n"
+    "}\n"
+    "static void consume_tok(struct Tok t) { (void)t.v; }\n"
+    "static void refresh_flagged(bool move) {\n"
+    "    struct Tok t;\n"
+    "    t = (struct Tok){ .v = 1 };\n"
+    "    t = (struct Tok){ .v = 2 };\n"
+    "    if (move) consume_tok(t);\n"
+    "}\n"
     "struct " LONG_TAG "A { int64_t *_Owned _Nullable x; };\n"
     "struct " LONG_TAG "B { int64_t *_Owned _Nullable y; };\n"
     "void longs(struct " LONG_TAG "A a, struct " LONG_TAG "B b) { (void)a.x; (void)b.y; }\n";
@@ -104,8 +120,8 @@ int main(void) {
     const ScFrontendOptions options = { .sources = &source, .source_count = 1, .target = &target, .diagnostics = stderr };
     ScFrontend fe;
     sc_frontend_init(&fe, &options);
-    if (sc_frontend_run(&fe, SC_STAGE_ANALYZED) != SC_STAGE_ANALYZED) {
-        fputs("FAIL the fixture does not analyze\n", stderr);
+    if (sc_frontend_run(&fe, SC_STAGE_CHECKED) != SC_STAGE_CHECKED) {
+        fputs("FAIL the fixture does not pass the front end\n", stderr);
         sc_frontend_destroy(&fe);
         return 1;
     }
@@ -161,12 +177,33 @@ int main(void) {
 
     /* A by-value parameter is dropped at the end of its function, newest
      * first; an owned pointer is passed to its glue, not moved, then freed. */
-    const char *use = strstr(code, "void use(");
+    char *use = body_of(code, "use");
     expect_in_order("parameters drop newest first, a pointee before its pointer", use,
                     (const char *const[]){ "_sc_drop_struct_A((&a))", "_sc_drop_struct_Val((&v))",
                                            "_sc_drop_struct_Bag((&g))", "n != nullptr", "_sc_drop_struct_Node(n)",
                                            "SC_FREE_SIZED(n, sizeof(*n))", nullptr });
     expect_absent("the glue borrows the pointer it frees afterwards", use, "_Take(n)");
+
+    /* Safe C23 has no owned-slice constructor. Check the guarded release of
+     * a nonempty slice through the emitted C, including the buffer free. */
+    char *slice = body_of(code, "drop_slice");
+    expect_in_order("a conditionally moved owned slice drops only on its owning path", slice,
+                    (const char *const[]){ "bool _sc_live_s = true;", "(_sc_live_s = false, s)",
+                                           "if (_sc_live_s)", "s.ptr != nullptr", "size_t _sc_i0 = s.len;",
+                                           "while", "tok_drop((&s.ptr[_sc_i0]))", "free(s.ptr)", nullptr });
+    expect_absent("a parameter always owned at exit needs no flag", use, "bool _sc_live_");
+
+    char *taken = body_of(code, "take_flagged");
+    expect_in_order("_Take leaves the flag alone and the ordinary move clears it", taken,
+                    (const char *const[]){ "bool _sc_live_p = true;", "*t = _Take(p);",
+                                           "*q = (_sc_live_p = false, _Take(p));", "if (_sc_live_p)",
+                                           "p != nullptr", nullptr });
+
+    char *refresh = body_of(code, "refresh_flagged");
+    expect_in_order("both initialization and a known-live overwrite set the flag", refresh,
+                    (const char *const[]){ "bool _sc_live_t = false;", "_sc_live_t = true, t",
+                                           "(t = _sc_new), _sc_live_t = true, t", "tok_drop(&_sc_old);",
+                                           "(_sc_live_t = false, t)", "if (_sc_live_t)", nullptr });
 
     /* Native code runs only destructor calls: a type gets a native glue
      * function exactly when dropping it reaches a destructor. */
@@ -212,6 +249,10 @@ int main(void) {
     free(hold);
     free(val);
     free(a);
+    free(use);
+    free(slice);
+    free(taken);
+    free(refresh);
     free(code);
     sc_frontend_destroy(&fe);
     if (failures != 0) return 1;

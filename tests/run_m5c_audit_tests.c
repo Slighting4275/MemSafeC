@@ -32,6 +32,8 @@
  * 7. Drop glue: the drop glue probes and a value destructor run through an
  *    owned pointer print each destructor run in native code for SSE2, AVX2
  *    (under qemu-x86_64 when the host lacks it), AArch64 and Win64 (wine).
+ *    A C ABI fixture supplies a nonempty owned slice on those four native
+ *    configurations, Backend A and Fil-C.
  *
  * SC_M5C_SEED=<n> selects another set of generated programs for section 3.
  */
@@ -51,7 +53,7 @@
 #include <unistd.h>
 
 static constexpr char SC_BIN[] = "./build/safec23";
-static constexpr char WORK[] = "build/m5c_gate";
+#define WORK "build/m5c_gate"
 static constexpr int TRAP = -1000;
 
 /* Runs argv (in directory cwd when non-null), capturing stdout and stderr. */
@@ -610,6 +612,107 @@ static const TrapCase TRAP_CASES[] = {
       "double f = (double)argc; f = f;\n"
       "sc_print_i64(bp->a + (int64_t)sl.len + (int64_t)f); sc_print(\"\\n\");\n"
       "sc_print(\"end\\n\"); return 0; }\n" },
+    /* Drop flags (ADR 0004): a value moved on some paths only is dropped at
+     * scope exit where it was not moved. Structs and tagged unions leaked on
+     * every backend, and native code skipped such a pointer too. */
+    { "glue: flags: moved on one branch (struct, union, pointer)", 0, 0, "e\ndrop 1\na\nb\ndrop 2\nu\ndrop 3\ne\ndrop 4\nw\np\nclose 5\ne\nclose 6\nq\nend\n",
+      HDR
+      "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "[[sc::drop_ptr(res_close)]] struct Res { int64_t id; };\n"
+      "static void res_close(struct Res *r) { sc_print(\"close \"); sc_print_i64(r->id); sc_print(\"\\n\"); }\n"
+      "enum Kind : uint8_t { K_NUM = 0, K_TOK = 1 };\n"
+      "[[sc::tagged_by(tag)]] struct Val { enum Kind tag; union { [[sc::when(K_NUM)]] int64_t n; [[sc::when(K_TOK)]] struct Tok t; }; };\n"
+      "static void eat(struct Tok t) { sc_print(\"e\\n\"); (void)t.v; }\n"
+      "static void eatv(struct Val v) { sc_print(\"e\\n\"); (void)v.tag; }\n"
+      "static void give(struct Res *_Owned _Nullable p) { sc_print(\"e\\n\"); (void)p; }\n"
+      "int main(int argc, char **argv) {\n"
+      "(void)argv;\n"
+      "struct Res r5 = { .id = 5 }; struct Res r6 = { .id = 6 };\n"
+      "{ struct Tok a = { .v = 1 }; if (argc == 1) eat(a); sc_print(\"a\\n\"); }\n"
+      "{ struct Tok b = { .v = 2 }; if (argc != 1) eat(b); sc_print(\"b\\n\"); }\n"
+      "{ struct Val u = { .tag = K_TOK, .t = { .v = 3 } }; if (argc != 1) eatv(u); sc_print(\"u\\n\"); }\n"
+      "{ struct Val w = { .tag = K_TOK, .t = { .v = 4 } }; if (argc == 1) eatv(w); sc_print(\"w\\n\"); }\n"
+      "{ struct Res *_Owned _Nullable p = nullptr; __unsafe { p = (struct Res *_Owned _Nullable)&r5; }\n"
+      "if (argc != 1) give(p); sc_print(\"p\\n\"); }\n"
+      "{ struct Res *_Owned _Nullable q = nullptr; __unsafe { q = (struct Res *_Owned _Nullable)&r6; }\n"
+      "if (argc == 1) give(q); sc_print(\"q\\n\"); }\n"
+      "sc_print(\"end\\n\");\n"
+      "return 0;\n"
+      "}\n" },
+    /* A variable set on one branch only is dropped where it was set. */
+    { "glue: flags: set on one branch only", 0, 0, "s\ndrop 7\nn\nend\n",
+      HDR
+      "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static struct Tok mk(int64_t v) { return (struct Tok){ .v = v }; }\n"
+      "int main(int argc, char **argv) {\n"
+      "(void)argv;\n"
+      "{ struct Tok t; if (argc == 1) t = mk(7); sc_print(\"s\\n\"); }\n"
+      "{ struct Tok u; if (argc != 1) u = mk(8); sc_print(\"n\\n\"); }\n"
+      "sc_print(\"end\\n\");\n"
+      "return 0;\n"
+      "}\n" },
+    /* A flag starts afresh on each iteration for a variable declared in the
+     * loop, survives back edges for one declared outside it, and is honoured
+     * by break, continue and return. */
+    { "glue: flags: loops, break, continue, return", 0, 0, "e\ndrop 10\ndrop 11\ne\ndrop 12\ndrop 13\ni\ne\ndrop 20\no\ndrop 31\ne\ndrop 41\nr\ndrop 42\ndrop 43\ne\ndrop 50\ndrop 51\ne\ndrop 60\ndrop 61\nend\n",
+      HDR
+      "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static void eat(struct Tok t) { sc_print(\"e\\n\"); (void)t.v; }\n"
+      "static void early(struct Tok t, int32_t c) {\n"
+      "if (c == 1) eat(t);\n"
+      "if (c >= 2) return;\n"
+      "sc_print(\"r\\n\");\n"
+      "}\n"
+      "int main(int argc, char **argv) {\n"
+      "(void)argv;\n"
+      "for (int32_t i = 0; i < 4; i++) { struct Tok t = { .v = 10 + i }; if (i % 2 == argc - 1) eat(t); }\n"
+      "sc_print(\"i\\n\");\n"
+      "{ struct Tok o = { .v = 20 };\n"
+      "for (int32_t i = 0; i < 3; i++) {\n"
+      "if (i == argc) { eat(o); o = (struct Tok){ .v = 30 + i }; }\n"
+      "if (i == 2 && argc == 7) { eat(o); break; }\n"
+      "}\n"
+      "sc_print(\"o\\n\"); }\n"
+      "early((struct Tok){ .v = 41 }, argc); early((struct Tok){ .v = 42 }, argc + 1); early((struct Tok){ .v = 43 }, argc + 2);\n"
+      "for (int32_t i = 0; i < 2; i++) { struct Tok k = { .v = 50 + i }; if (i == argc - 1) eat(k); if (i < 5) continue; sc_print(\"x\\n\"); }\n"
+      "for (int32_t i = 0; i < 3; i++) { struct Tok b = { .v = 60 + i }; if (i == 0 && argc == 1) eat(b); if (i == 1) break; }\n"
+      "sc_print(\"end\\n\");\n"
+      "return 0;\n"
+      "}\n" },
+    /* _Take leaves a flagged pointer holding nullptr: its drop finds nothing,
+     * and only the recipient closes and frees the allocated handle. */
+    { "glue: flags: _Take on a flagged pointer", 0, 0, "k\nclose 7\nend\n",
+      HDR
+      "[[sc::drop_ptr(res_close)]] struct Res { int64_t id; };\n"
+      "static void res_close(struct Res *r) { sc_print(\"close \"); sc_print_i64(r->id); sc_print(\"\\n\"); __unsafe { (void)sc_free_pages((uint8_t *)r, 4096); } }\n"
+      "static void give(struct Res *_Owned _Nullable p) { sc_print(\"e\\n\"); (void)p; }\n"
+      "int main(int argc, char **argv) {\n"
+      "(void)argv;\n"
+      "{ struct Res *_Owned _Nullable p = nullptr;\n"
+      "__unsafe { p = (struct Res *_Owned _Nullable)sc_alloc_pages(4096); }\n"
+      "if (p == nullptr) return 1;\n"
+      "p->id = 7;\n"
+      "struct Res *_Owned _Nullable t = _Take(p);\n"
+      "if (argc != 1) give(p);\n"
+      "sc_print(\"k\\n\"); }\n"
+      "sc_print(\"end\\n\");\n"
+      "return 0;\n"
+      "}\n" },
+    /* A nested move must clear only the inner flag. A sibling that uses the
+     * same name starts with its own flag, and the outer value still drops. */
+    { "glue: flags: shadowed locals have separate lifetimes", 0, 0, "drop 1\ne\ndrop 2\ns\ndrop 3\ndrop 4\nend\n",
+      HDR
+      "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+      "static void eat(struct Tok t) { (void)t.v; sc_print(\"e\\n\"); }\n"
+      ARGS "(void)argv; { struct Tok t = { .v = 1 };\n"
+      "if (argc != 1) eat(t); else { t = t; t = (struct Tok){ .v = 4 }; }\n"
+      "{ struct Tok t = { .v = 2 }; if (argc == 1) { struct Tok sink = t; (void)sink.v; sc_print(\"e\\n\"); } }\n"
+      "{ struct Tok t = { .v = 3 }; if (argc != 1) eat(t); sc_print(\"s\\n\"); }\n"
+      "} sc_print(\"end\\n\"); return 0; }\n" },
 };
 
 static bool exit_matches(int got, int want) {
@@ -1220,10 +1323,93 @@ static ScProcResult run_native_config(const NativeConfig *c, const char *exe) {
     return run_cmd(argv);
 }
 
+/* Safe C23 cannot construct a nonempty owned slice. The C fixture fills the
+ * ABI descriptor from a heap buffer the program already allocated. */
+static constexpr char SLICE_FFI_C[] = WORK "/owned_slice.c";
+static constexpr char SLICE_FFI_SC[] = WORK "/owned_slice.sc";
+
+static void write_owned_slice_probe(void) {
+    write_text_file(SLICE_FFI_C,
+        "struct Tok;\n"
+        "struct sc_slice_struct_Tok { struct Tok *ptr; __SIZE_TYPE__ len; };\n"
+        "struct sc_slice_struct_Tok make_owned_slice(struct Tok *p, __SIZE_TYPE__ len) {\n"
+        "    return (struct sc_slice_struct_Tok){ p, len };\n"
+        "}\n");
+    write_text_file(SLICE_FFI_SC, HDR
+        "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+        "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
+        "struct Tok[_Slice] _Owned make_owned_slice(struct Tok *p, size_t len);\n"
+        "static void consume(struct Tok[_Slice] _Owned s) { (void)s.len; sc_print(\"move\\n\"); }\n"
+        "static void probe(bool move) {\n"
+        "    __unsafe {\n"
+        "        struct Tok *p = (struct Tok *)sc_alloc_pages(4096);\n"
+        "        if (p == nullptr) sc_exit(1);\n"
+        "        p[0].v = 1; p[1].v = 2;\n"
+        "        struct Tok[_Slice] _Owned s = make_owned_slice(p, 2);\n"
+        "        if (move) consume(s);\n"
+        "        sc_print(\"end\\n\");\n"
+        "    }\n"
+        "}\n"
+        ARGS "(void)argv; probe(argc != 1); probe(argc == 1); return 0; }\n");
+}
+
+static bool build_slice_probe_part(const char *name, const char *const argv[]) {
+    ScProcResult build = run_cmd(argv);
+    bool ok = build.exit_code == 0;
+    if (!ok) fail("[M5c owned slice] %s: build failed (%d):\n%s", name, build.exit_code, build.stderr_buf);
+    sc_proc_free(&build);
+    return ok;
+}
+
+static void run_owned_slice_probe(const Backend *host, const NativeConfig *native, size_t index) {
+    const char *name = host != nullptr ? host->name : native->name;
+    char exe[256], link[256];
+    const char *args[12] = { SC_BIN };
+    size_t n = 1;
+    snprintf(exe, sizeof exe, "%s/owned_slice_%zu%s", WORK, index,
+             native != nullptr && native->runner == RUN_WINE ? ".exe" : "");
+    if (host != nullptr) {
+        args[n++] = host->kind == BK_FILC ? "verify-filc" : "build";
+        if (host->kind == BK_CC) args[n++] = "--backend=cc";
+        snprintf(link, sizeof link, "--link-obj=%s", SLICE_FFI_C);
+    } else {
+        char object[128];
+        snprintf(object, sizeof object, "%s/owned_slice_%zu.o", WORK, index);
+        const char *clang[] = { "clang", native->target,
+                                native->runner == RUN_WINE ? "-fno-stack-protector" : "-fPIE",
+                                "-O2", "-ffreestanding", "-c", SLICE_FFI_C, "-o", object, nullptr };
+        if (!build_slice_probe_part(name, clang)) return;
+        args[n++] = "build";
+        args[n++] = "--backend=native";
+        args[n++] = native->target;
+        if (native->cpu != nullptr) args[n++] = native->cpu;
+        snprintf(link, sizeof link, "--link-obj=%s", object);
+    }
+    args[n++] = link;
+    args[n++] = "-o";
+    args[n++] = exe;
+    args[n++] = SLICE_FFI_SC;
+    args[n] = nullptr;
+    if (!build_slice_probe_part(name, args)) return;
+    ScProcResult got = host != nullptr ? run_built(host, exe) : run_native_config(native, exe);
+    if (got.exit_code == 0 && strcmp(got.stdout_buf, "end\n2\n1\nmove\n2\n1\nend\n") == 0) {
+        printf("PASS [M5c owned slice] %s: elements drop in reverse order on both ownership paths\n", name);
+    } else {
+        fail("[M5c owned slice] %s: exit %d, stdout '%s'\n%s", name, got.exit_code, got.stdout_buf, got.stderr_buf);
+    }
+    sc_proc_free(&got);
+}
+
 /* The drop glue probes of the trap matrix, and the value destructor probe,
  * on SSE2, AVX2, AArch64 and Win64: the trap matrix covers only the first and
  * third, and the value destructor probe cannot run on Backend A or Fil-C. */
 static void run_native_drop_glue(void) {
+    write_owned_slice_probe();
+    for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
+        const Backend *b = &g_backends[bi];
+        if (b->available && (b->kind == BK_CC || b->kind == BK_FILC)) run_owned_slice_probe(b, nullptr, bi);
+    }
+
     const char *glue_src[16];
     const char *glue_name[16];
     const char *glue_want[16];
@@ -1260,6 +1446,7 @@ static void run_native_drop_glue(void) {
             printf("SKIP [M5c glue] %s: %s not installed\n", c->name, tool);
             continue;
         }
+        run_owned_slice_probe(nullptr, c, N_BACKENDS + ci);
         for (size_t p = 0; p < programs; ++p) {
             char src[256], exe[256];
             snprintf(src, sizeof src, "%s/glue_%zu.sc", WORK, p);

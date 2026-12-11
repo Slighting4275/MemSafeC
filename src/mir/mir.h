@@ -112,6 +112,9 @@ typedef struct ScMirStmt {
     size_t call_arg_count;
     ScMirRefKind ref_kind;
     ScExitAction *exit_action; /* For DROP: the exit plan action it lowers */
+    /* For a MOVE out of a variable: the identifier; for an assignment's
+     * WRITE_PLACE: the assignment. The move checker marks drop flags on it. */
+    ScExpr *origin;
     const ScType *value_type; /* For an assignment's WRITE_PLACE: the type of the place written */
 } ScMirStmt;
 
@@ -153,6 +156,7 @@ typedef struct ScMirLocal {
     bool is_array_view;
     const ScMirScope *scope;
     const ScStmt *arena_region;
+    const void *decl;   /* its ScStmt or ScParam, for a named variable */
 } ScMirLocal;
 
 typedef struct ScMirFunc {
