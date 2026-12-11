@@ -102,8 +102,12 @@ int main(int argc, char **argv) {
         struct Blob *big = arena_alloc(A, struct Blob);
         big->bytes[99999] = 77;
         big->last = 5;
-        for (const struct Cell *_Nullable p = head; p != nullptr; p = p->next) {
-            total += p->v;
+        /* A loop condition does not narrow `p` (SC0501), so the body tests it. */
+        for (const struct Cell *_Nullable p = head; p != nullptr;) {
+            if (p != nullptr) {
+                total += p->v;
+                p = p->next;
+            }
         }
         total += big->bytes[99999] + big->last + big->bytes[0];
     }

@@ -312,6 +312,14 @@ static const StaticCase STATIC_CASES[] = {
       "int main(int argc, char **argv) { (void)argv;\n"
       "{ struct Tok o = { .v = 20 }; for (int32_t i = 0; i < 3; i++) { if (argc == 7) { eat(o); break; } } }\n"
       "for (int32_t j = 0; j < 3; j++) { if (j == 1) break; }\nreturn 0; }\n" },
+    /* A fresh temporary took its nullability from the function's first local:
+     * a string literal after a null first local was nullable, and a _Nullable
+     * field read with a non-pointer first local was proven non-null. */
+    { "flow: ok: string after a null first local", nullptr, HDR "int main(void) { int64_t *_Nullable p = nullptr; (void)p; sc_print(\"x\"); return 0; }\n" },
+    { "flow: nullable field argument",  "SC0505", HDR "struct S { int64_t *_Nullable q; };\nstatic int64_t rd(int64_t *p) { return *p; }\n"
+      "int main(int argc, char **argv) { (void)argv; struct S s = { .q = nullptr }; return (int)rd(s.q) + argc; }\n" },
+    { "flow: nullable field initializer", "SC0505", HDR "struct S { int64_t *_Nullable q; };\n"
+      "int main(int argc, char **argv) { (void)argv; struct S s = { .q = nullptr }; int64_t *p = s.q; return (int)*p + argc; }\n" },
 };
 
 static void run_static_cases(void) {

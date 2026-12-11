@@ -548,6 +548,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 .kind = SC_MIR_INIT,
                 .span = e->span,
                 .dst = sc_place_local(tmp),
+                .src = sc_place_local(SC_LOCAL_NONE),
             });
             if (e->kind == SC_EXPR_STR) {
                 sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), sc_place_local(SC_LOCAL_NONE));
@@ -559,7 +560,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             if (id == SC_LOCAL_NONE) {
                 if (!sc_type_is_reference(ty)) return SC_LOCAL_NONE;
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
                 sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), sc_place_local(SC_LOCAL_NONE));
                 return tmp;
             }
@@ -650,6 +651,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     .kind = SC_MIR_INIT,
                     .span = e->span,
                     .dst = sc_place_local(tmp),
+                    .src = sc_place_local(SC_LOCAL_NONE),
                 });
                 if (sc_type_contains_reference(ty)) {
                     sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), sc_ref_pointee(lc, ptr_loc));
@@ -673,12 +675,12 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     });
                 }
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
                 return tmp;
             }
             (void)sc_lower_expr(lc, e->unary.operand, nullptr, false);
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
             return tmp;
         }
         case SC_EXPR_BINARY: {
@@ -767,7 +769,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 sc_mir_term_goto(lc, done, e->span);
                 lc->cur_block = done;
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
                 return tmp;
             }
             /* Compound assignment (+=, -=, etc.) */
@@ -788,14 +790,14 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     }
                 }
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
                 return tmp;
             }
             /* Strict left-to-right binary evaluation */
             (void)sc_lower_expr(lc, e->binary.lhs, nullptr, false);
             (void)sc_lower_expr(lc, e->binary.rhs, nullptr, false);
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
             return tmp;
         }
         case SC_EXPR_MEMBER: {
@@ -839,7 +841,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 }
             }
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
             if (sc_type_contains_reference(ty)) {
                 if (slice_member) {
                     sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), sc_ref_pointee(lc, base_loc));
@@ -864,7 +866,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             (void)sc_lower_expr(lc, e->index.index, nullptr, false);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
-            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
             if (sc_type_contains_reference(ty)) {
                 sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), sc_ref_project(lc, storage, SC_FIELD_ELEMENT));
                 sc_ref_use(lc, tmp, e->span);
@@ -901,7 +903,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     .is_mut = want_mut,
                 });
             } else {
-                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp) });
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
             }
             sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), storage);
             return tmp;
@@ -1036,6 +1038,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     .kind = SC_MIR_INIT,
                     .span = e->span,
                     .dst = sc_place_local(tmp),
+                    .src = sc_place_local(SC_LOCAL_NONE),
                 });
             }
             if (sc_type_is_reference(ty)) {
@@ -1046,7 +1049,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         case SC_EXPR_INIT_LIST: {
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             ScMirPlace place = sc_place_local(tmp);
-            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = place });
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = place, .src = sc_place_local(SC_LOCAL_NONE) });
             if (sc_type_contains_reference(ty)) {
                 sc_mir_ref(lc, SC_REF_ZERO, e->span, place, sc_place_local(SC_LOCAL_NONE));
             }
@@ -1484,6 +1487,7 @@ bool sc_lower_to_mir(ScArena *arena,
                 .kind = SC_MIR_INIT,
                 .span = d->func.params[p].span,
                 .dst = sc_place_local(pid),
+                .src = sc_place_local(SC_LOCAL_NONE),
             });
             if (d->func.params[p].name != SC_SYM_NONE) {
                 sc_push_var(&lc, d->func.params[p].name, pid, &d->func.params[p]);

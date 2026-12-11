@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-static uint64_t tree_walk(const struct TreeNode *n, uint64_t depth, uint64_t acc) {
+static uint64_t tree_walk(const struct TreeNode *_Nullable n, uint64_t depth, uint64_t acc) {
     if (n == nullptr) {
         return acc;
     }
@@ -12,7 +12,7 @@ static uint64_t tree_walk(const struct TreeNode *n, uint64_t depth, uint64_t acc
     return acc;
 }
 
-static uint64_t tree_height(const struct TreeNode *n) {
+static uint64_t tree_height(const struct TreeNode *_Nullable n) {
     if (n == nullptr) {
         return 0;
     }
@@ -40,24 +40,28 @@ uint64_t stress_arena(uint64_t seed) {
                     ++dups;
                     placed = true;
                 } else if (key < cur->key) {
-                    if (cur->left == nullptr) {
+                    /* A test of the field does not narrow it; a variable does. */
+                    struct TreeNode *_Nullable next = cur->left;
+                    if (next == nullptr) {
                         struct TreeNode *nn = arena_alloc(A, struct TreeNode);
                         nn->key = key;
                         nn->weight = (uint64_t)i;
                         cur->left = nn;
                         placed = true;
                     } else {
-                        cur = cur->left;
+                        cur = next;
                     }
                 } else {
-                    if (cur->right == nullptr) {
+                    /* A test of the field does not narrow it; a variable does. */
+                    struct TreeNode *_Nullable next = cur->right;
+                    if (next == nullptr) {
                         struct TreeNode *nn = arena_alloc(A, struct TreeNode);
                         nn->key = key;
                         nn->weight = (uint64_t)i;
                         cur->right = nn;
                         placed = true;
                     } else {
-                        cur = cur->right;
+                        cur = next;
                     }
                 }
             }
