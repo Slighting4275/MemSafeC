@@ -426,8 +426,8 @@ static void test_vrp_cfg(void) {
         ++extents;
         ++error;
     }
-    if (r.exit_code != 1 || extents != 13) {
-        fprintf(stderr, "FAIL [M6a unproven extents]: expected 13 SC0225 errors, found %zu\n%s\n",
+    if (r.exit_code != 1 || extents != 12) {
+        fprintf(stderr, "FAIL [M6a unproven extents]: expected 12 SC0225 errors, found %zu\n%s\n",
                 extents, r.stderr_buf);
         exit(1);
     }

@@ -60,11 +60,6 @@ void array_parameter(uint8_t a[8], size_t n) {
     sc_memset(a, 0, n);
 }
 
-void expanded_argument(const uint8_t[_Slice] s) {
-    uint8_t a[8] = {};
-    sc_memset(a, s, 0);
-}
-
 void argument_side_effect(size_t n) {
     uint8_t a[8] = {};
     if (n > sizeof(a)) return;

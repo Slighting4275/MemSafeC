@@ -202,6 +202,27 @@ static const StaticCase STATIC_CASES[] = {
     /* A static local with no initializer is zero-filled, so it counts as
      * initialized; one that would hold a zeroed non-nullable pointer stays
      * rejected, directly or in a field or element. */
+    /* Call arguments are checked like initializers. Before, typeck checked
+     * each argument on its own and never against its parameter: an integer
+     * became a pointer (native segfault) and a borrow became an _Owned
+     * parameter that the callee freed (cc: "double free or corruption"). */
+    { "integer argument as pointer", "SC0214", HDR "static int64_t rd(int64_t *b) { return *b; }\nint main(int argc, char **argv) { (void)argv; return (int)rd((int64_t)argc + 4095); }\n" },
+    { "borrow argument as owned", "SC0214", HDR "static void consume(int64_t *_Owned m) { (void)*m; }\nint main(void) { int64_t x = 5; consume(&x); return 0; }\n" },
+    { "array argument as owned",  "SC0214", HDR "static void consume(int64_t *_Owned m) { (void)*m; }\nint main(void) { int64_t a[2] = { 1, 2 }; consume(a); return 0; }\n" },
+    { "const array argument",     "SC0214", HDR "static void put(int64_t *p) { *p = 9; }\nint main(void) { const int64_t a[2] = { 1, 2 }; put(a); return (int)a[0]; }\n" },
+    { "array of other elements",  "SC0214", HDR "static int64_t rd(int64_t *b) { return *b; }\nint main(void) { int32_t a[2] = { 1, 2 }; return (int)rd(a); }\n" },
+    /* Was the "expanded_argument" case of tests/vrp/invalid_extent.sc, where
+     * range analysis rejected the unmodeled call as an unproven extent. */
+    { "slice as built-in fill byte", "SC0214", HDR "void f(const uint8_t[_Slice] s) { uint8_t a[8] = {}; sc_memset(a, s, 0); }\nint main(void) { return 0; }\n" },
+    { "fn pointer call argument", "SC0214", HDR "static int64_t rd(int64_t *b) { return *b; }\nint main(int argc, char **argv) { (void)argv; int64_t (*f)(int64_t *) = rd; return (int)f((int64_t)argc + 4095); }\n" },
+    { "narrowed borrow as owned argument", "SC0214", HDR "static void consume(int64_t *_Owned m) { (void)*m; }\nint main(void) { int64_t x = 1; int64_t *_Nullable b = &x; if (b != nullptr) consume(b); return 0; }\n" },
+    /* Only nullability is left to the flow checker: a narrowed _Nullable value
+     * must still match in every other way. */
+    { "narrowed borrow as owned", "SC0214", HDR "int main(void) { int64_t x = 1; int64_t *_Nullable b = &x; if (b != nullptr) { int64_t *_Owned o = b; return (int)*o; } return 0; }\n" },
+    { "narrowed const dropped",   "SC0214", HDR "int main(void) { const int64_t x = 1; const int64_t *_Nullable b = &x; if (b != nullptr) { int64_t *m = b; return (int)*m; } return 0; }\n" },
+    { "ok: array arguments decay", nullptr, HDR "static int64_t rd(const int64_t *b) { return *b; }\nstatic void put(int64_t *p) { *p = 4; }\n"
+      "int main(void) { int64_t a[2] = { 1, 2 }; const int64_t c[1] = { 3 }; put(a); return (int)(rd(a) + rd(c)) - 7; }\n" },
+    { "ok: narrowed argument",    nullptr,  HDR "static int64_t rd(int64_t *b) { return *b; }\nint main(void) { int64_t x = 1; int64_t *_Nullable b = &x; if (b != nullptr) return (int)rd(b); return 0; }\n" },
     { "zeroed static pointer",    "SC0214", HDR "int main(void) { static int64_t *const p; return p == nullptr; }\n" },
     { "zeroed static field",      "SC0214", HDR "struct S { const int64_t *q; };\nint main(void) { static const struct S s; return s.q == nullptr; }\n" },
     { "zeroed static element",    "SC0214", HDR "int main(void) { static const int64_t *const a[2]; return a[1] == nullptr; }\n" },

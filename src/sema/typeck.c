@@ -1215,15 +1215,50 @@ static bool sc_check_array_initializer(ScTypeChecker *tc, ScExpr *list, const Sc
 static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type);
 static bool sc_fold_tag(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
 
+/* Assignable as far as typeck decides: a _Nullable value going into a
+ * non-nullable pointer must match in every other way (pointee, const,
+ * ownership), and flowck then requires it narrowed (SC0505). With `decay`
+ * (a call argument), an array passes as a borrowed, non-null pointer to its
+ * first element, whose constness it keeps. */
+static bool sc_assignable_but_null(const ScType *dst, const ScType *src, bool decay) {
+    if (dst == nullptr || src == nullptr) return false;
+    if (dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR && src->ptr.is_nullable && !dst->ptr.is_nullable) {
+        ScType narrowed = *src;
+        narrowed.ptr.is_nullable = false;
+        return sc_is_assignable(dst, &narrowed);
+    }
+    if (decay && dst->kind == SC_TY_PTR && src->kind == SC_TY_ARRAY && src->array.elem != nullptr) {
+        ScType elem = *src->array.elem;
+        elem.is_const |= src->is_const;
+        ScType first = { .kind = SC_TY_PTR };
+        first.ptr.inner = &elem;
+        return sc_is_assignable(dst, &first);
+    }
+    return sc_is_assignable(dst, src);
+}
+
 /* Outside __unsafe, a value initializing a slot of type `dst` (a variable, a
  * global, or one item of a brace initializer at any depth) must be assignable
  * to it. A nullable pointer to the same type is left to flowck, which accepts
  * it once narrowed. */
 static void sc_check_init_value(ScTypeChecker *tc, const ScType *dst, const ScType *src, ScSpan span) {
-    if (tc->in_unsafe || sc_is_assignable(dst, src)) return;
-    bool nullable_ptr_only = dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR && src->ptr.is_nullable &&
-                             !dst->ptr.is_nullable && sc_types_equal(dst->ptr.inner, src->ptr.inner);
-    if (!nullable_ptr_only) sc_diag_error(tc->ctx->diag, "SC0214", span, "incompatible initializer type");
+    if (tc->in_unsafe || sc_assignable_but_null(dst, src, false)) return;
+    sc_diag_error(tc->ctx->diag, "SC0214", span, "incompatible initializer type");
+}
+
+/* A call argument initializes its parameter, so it is checked the same way;
+ * an array argument decays to a pointer to its first element. Arguments past
+ * the parameters of a variadic function are not checked here. */
+static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScType *fty) {
+    if (tc->in_unsafe) return;
+    for (size_t i = 0; i < call->call.arg_count && i < fty->func.param_count; ++i) {
+        const ScExpr *arg = call->call.args[i];
+        const ScType *param = fty->func.params[i];
+        if (arg->ty == nullptr || arg->ty->kind == SC_TY_ERROR || param == nullptr) continue;
+        if (!sc_assignable_but_null(param, arg->ty, true)) {
+            sc_diag_error(tc->ctx->diag, "SC0214", arg->span, "incompatible argument type");
+        }
+    }
 }
 
 /* A value of this type left as all zero bytes would break a promise safe code
@@ -1485,16 +1520,9 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     sc_diag_error(tc->ctx->diag, "SC0208", e->span,
                                   "cannot overwrite an _Owned slice base with a sub-slice");
                 }
-                if (!tc->in_unsafe && !sc_is_assignable(lt, rt)) {
-                    /* Allow narrowed nullable -> non-null to be checked in flowck if pointer types match */
-                    bool nullable_ptr_only =
-                        lt->kind == SC_TY_PTR && rt->kind == SC_TY_PTR &&
-                        rt->ptr.is_nullable && !lt->ptr.is_nullable &&
-                        sc_types_equal(lt->ptr.inner, rt->ptr.inner);
-                    if (!nullable_ptr_only) {
-                        sc_diag_error(tc->ctx->diag, "SC0214", e->span,
-                                      "incompatible types in assignment");
-                    }
+                /* A narrowed nullable -> non-null store is left to flowck */
+                if (!tc->in_unsafe && !sc_assignable_but_null(lt, rt, false)) {
+                    sc_diag_error(tc->ctx->diag, "SC0214", e->span, "incompatible types in assignment");
                 }
                 /* ADR 0002: the value an owned place holds is dropped when
                  * overwritten, except by a raw store through a pointer in __unsafe. */
@@ -1561,6 +1589,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     sc_diag_error(tc->ctx->diag, "SC0205", e->span,
                                   "calling C variadic function is forbidden in safe mode");
                 }
+                sc_check_call_args(tc, e, fty);
                 e->ty = fty->func.ret;
                 return e->ty;
             }
@@ -2342,11 +2371,8 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             if (s->ret.expr != nullptr) {
                 ScType *rty = sc_check_expr(tc, s->ret.expr);
                 if (!tc->in_unsafe && want != nullptr && rty != tc->ctx->ty_error) {
-                    bool nullable_ptr_only = want->kind == SC_TY_PTR && rty->kind == SC_TY_PTR &&
-                                             rty->ptr.is_nullable && !want->ptr.is_nullable &&
-                                             sc_types_equal(want->ptr.inner, rty->ptr.inner);
                     if (want_void ? !(rty->kind == SC_TY_PRIM && rty->prim == SC_PRIM_VOID)
-                                  : (!sc_is_assignable(want, rty) && !nullable_ptr_only)) {
+                                  : !sc_assignable_but_null(want, rty, false)) {
                         sc_diag_error(tc->ctx->diag, "SC0232", s->ret.expr->span,
                                       "returned value does not match the function's return type");
                     }
