@@ -43,6 +43,10 @@ _Avoid_: steal, swap-out
 Assigning a new value over an **owned value** a place still holds: the old value is **dropped** once the new one has been computed and stored. A place that holds no value, because it was moved out or never set, is just filled.
 _Avoid_: reassignment drop, implicit free
 
+**Drop flag**:
+A record, kept while the program runs, of whether a variable that holds an **owned value** on some paths only still holds one; its **drop**, at scope exit or on overwrite, runs only when it does.
+_Avoid_: move flag, liveness bit
+
 **Raw store**:
 A store through a pointer, or to an owned slice's element, inside `__unsafe` that writes over the place without **dropping** what it held, for memory that holds no value yet. Code that overwrites a live value this way **`_Take`**s it first.
 _Avoid_: unchecked write, placement store
