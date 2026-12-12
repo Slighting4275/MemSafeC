@@ -128,7 +128,9 @@ static void sc_collect_slices_expr(ScEmitter *em, const ScExpr *e) {
             break;
         case SC_EXPR_CAST:
         case SC_EXPR_BIT_CAST: sc_collect_slices_expr(em, e->cast.expr); break;
-        case SC_EXPR_TYPE_QUERY: sc_register_slice(em, e->type_query.resolved_type); break;
+        case SC_EXPR_TYPE_QUERY:
+            if (!e->type_query.alignment) sc_register_slice(em, e->type_query.resolved_type);
+            break;
         case SC_EXPR_SIZEOF_EXPR: sc_collect_slices_expr(em, e->sizeof_expr.expr); break;
         case SC_EXPR_INIT_LIST:
             for (size_t i = 0; i < e->init_list.count; ++i) sc_collect_slices_expr(em, e->init_list.items[i].value);

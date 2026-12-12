@@ -59,7 +59,11 @@ static const Rejection REJECTIONS[] = {
       " return word == 1.0f ? 0 : 1; }\n" },
     { "SC0219", "int main(void) { return (int)alignof(void); }\n" },
     { "SC0219", "int main(void) { return (int)alignof(int[0]); }\n" },
+    { "SC0129", "int main(void) { return (int)alignof(_BitInt(0)); }\n" },
+    { "SC0129", "int main(void) { return (int)alignof(_BitInt(1)); }\n" },
+    { "SC0129", "int main(void) { return (int)alignof(_BitInt(4294967298)); }\n" },
     { "SC0219", "static void handler(void) {} int main(void) { return (int)_Alignof(typeof(handler)); }\n" },
+    { "SC0219", "struct Pending { unsigned value : alignof(struct Pending); };\n" },
     { "SC0110", "int main(void) { int value = 0; return (int)alignof(value++); }\n" },
 };
 
@@ -174,11 +178,19 @@ int main(int argc, char **argv) {
     write_source(source,
         "#include <stddef.h>\n#include <stdint.h>\n"
         "struct Layout { char tag; uint64_t value; };\n"
+        "struct Flags { unsigned value : alignof(uint32_t); };\n"
+        "const size_t global_align = alignof(uint32_t);\n"
         "static_assert(alignof(struct Layout) == 8);\n"
         "static_assert(_Alignof(uint32_t[3]) == 4);\n"
         "static_assert(alignof(struct Layout *) == 8);\n"
+        "static_assert(alignof(unsigned long[_Slice]) == 8);\n"
         "int main(void) { uint8_t bytes[8] = {}; size_t i = alignof(uint32_t);\n"
-        "bytes[i] = 42; return bytes[4] == 42 && alignof(char) == 1 ? 0 : 1; }\n");
+        "static const size_t offsets[2] = {alignof(uint32_t), alignof(uint64_t) - 1};\n"
+        "static const auto align = alignof(uint64_t);\n"
+        "static const bool ready = (bool)alignof(char);\n"
+        "struct Flags flags = {15}; bytes[i] = 42;\n"
+        "return bytes[4] == 42 && alignof(char) == 1 && flags.value == 15 &&\n"
+        "global_align == 4 && offsets[0] == 4 && offsets[1] == 7 && align == 8 && ready ? 0 : 1; }\n");
     require_checked_program(compiler, source, output, include_dir, "");
     char generated[160];
     snprintf(generated, sizeof generated, "%s.c", output);

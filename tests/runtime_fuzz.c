@@ -52,14 +52,15 @@ static uint64_t draw(uint64_t *state) {
     return x ^ (x >> 31);
 }
 
-static void generate_slice(FILE *file, Scenario scenario, uint64_t state, Oracle *oracle) {
+static void generate_slice(FILE *file, Scenario scenario, uint64_t state, bool edge, Oracle *oracle) {
     unsigned start = 1 + draw(&state) % 3;
     unsigned extent = 1 + draw(&state) % 6;
     unsigned bias = draw(&state) % 200;
     unsigned value = 300 + draw(&state) % 500;
     bool outside = scenario == SLICE_READ_PAST_END || scenario == SLICE_WRITE_PAST_END;
     bool write = scenario == SLICE_WRITE || scenario == SLICE_WRITE_PAST_END;
-    unsigned index = outside ? extent + draw(&state) % (9 - extent) : draw(&state) % extent;
+    unsigned index = outside ? extent : extent - 1;
+    if (!edge) index = outside ? extent + draw(&state) % (9 - extent) : draw(&state) % extent;
     oracle->argument[0] = (char)('0' + index);
     fprintf(file,
         "#include <stddef.h>\n"
@@ -71,7 +72,10 @@ static void generate_slice(FILE *file, Scenario scenario, uint64_t state, Oracle
         "    sc_print(\"before\\n\");\n"
         "    {\n        %sint[_Slice] view = data[%u..%u];\n",
         bias, write ? "" : "const ", start, start + extent);
-    if (write) {
+    if (write && outside) {
+        /* A later read could supply its own trap and mask a missed write check. */
+        fprintf(file, "        view[index] = %u;\n    }\n", value);
+    } else if (write) {
         fprintf(file,
             "        view[index] = %u;\n        sc_print_i64(view[index]);\n    }\n"
             "    if (data[%u] != %u || data[%u] != %u) return 3;\n",
@@ -155,7 +159,7 @@ static void generate_owner(FILE *file, Scenario scenario, uint64_t state, Oracle
 
 static void generate(FILE *file, Scenario scenario, uint64_t seed, uint64_t index, Oracle *oracle) {
     uint64_t state = seed ^ (index * UINT64_C(0xd1342543de82ef95));
-    if (scenario <= SLICE_WRITE_PAST_END) generate_slice(file, scenario, state, oracle);
+    if (scenario <= SLICE_WRITE_PAST_END) generate_slice(file, scenario, state, index / SCENARIO_COUNT % 2 == 0, oracle);
     else if (scenario <= ARENA_FREE_STALE) generate_arena(file, scenario, state, oracle);
     else generate_owner(file, scenario, state, oracle);
 }

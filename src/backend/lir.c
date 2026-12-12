@@ -46,6 +46,7 @@ const ScLirGlobalVar *lir_lookup_global_var(const ScLirLower *lc, ScSymId name) 
 
 static bool lir_eval_const_scalar(const ScExpr *e, uint64_t *out_bits) {
     if (e == nullptr) return false;
+    if (e->has_static_int_value) { *out_bits = e->static_int_value; return true; }
     if (e->kind == SC_EXPR_INT) { *out_bits = e->int_lit.val; return true; }
     if (e->kind == SC_EXPR_BOOL) { *out_bits = e->bool_val ? 1ULL : 0ULL; return true; }
     if (e->kind == SC_EXPR_CHAR) { *out_bits = (uint64_t)(unsigned char)e->char_val; return true; }
@@ -73,13 +74,14 @@ static bool lir_const_is_float_lit(const ScExpr *e) {
 
 /* Constant initializer bits converted to the in-memory representation of `ty`
  * (float fields hold IEEE-754 single bits, double fields double bits). */
-static bool lir_eval_const_for_type(const ScExpr *e, const ScType *ty, uint64_t *out_bits) {
+static bool lir_eval_const_for_type(const ScTargetInfo *target, const ScExpr *e, const ScType *ty, uint64_t *out_bits) {
     uint64_t bits = 0;
     if (!lir_eval_const_scalar(e, &bits)) return false;
     bool is_fp_lit = lir_const_is_float_lit(e);
     if (ty != nullptr && ty->kind == SC_TY_PRIM && (ty->prim == SC_PRIM_F32 || ty->prim == SC_PRIM_F64)) {
         double d = 0.0;
         if (is_fp_lit) memcpy(&d, &bits, sizeof d);
+        else if (sc_ctype_is_unsigned(target, e->ty)) d = (double)bits;
         else d = (double)(int64_t)bits;
         if (ty->prim == SC_PRIM_F32) {
             float f = (float)d;
@@ -89,6 +91,10 @@ static bool lir_eval_const_for_type(const ScExpr *e, const ScType *ty, uint64_t 
         } else {
             memcpy(&bits, &d, sizeof bits);
         }
+    } else if (ty != nullptr && ty->kind == SC_TY_PRIM && ty->prim == SC_PRIM_BOOL) {
+        double d = 0.0;
+        if (is_fp_lit) memcpy(&d, &bits, sizeof d);
+        bits = is_fp_lit ? d != 0.0 : bits != 0;
     } else if (is_fp_lit) {
         double d = 0.0;
         memcpy(&d, &bits, sizeof d);
@@ -130,9 +136,7 @@ static void lir_populate_static_init(const ScTargetInfo *target, uint8_t *dst, S
             const ScInitItem *it = &init->init_list.items[k];
             size_t fi2 = sc_init_field(si, it->field_name, &next_field);
             if (fi2 < si->field_count && si->fields[fi2].is_bitfield) {
-                if (lir_eval_const_for_type(it->value, si->fields[fi2].type, &bits)) {
-                    const ScType *bft = si->fields[fi2].type;
-                    if (bft->kind == SC_TY_PRIM && bft->prim == SC_PRIM_BOOL) bits = bits != 0;
+                if (lir_eval_const_for_type(target, it->value, si->fields[fi2].type, &bits)) {
                     lir_write_bits_le(dst, si->fields[fi2].bit_offset, si->fields[fi2].bit_width, bits);
                 }
             } else if (fi2 < si->field_count) {
@@ -141,7 +145,7 @@ static void lir_populate_static_init(const ScTargetInfo *target, uint8_t *dst, S
         }
     } else if (init->kind == SC_EXPR_INIT_LIST && init->init_list.count == 1) {
         lir_populate_static_init(target, dst, ty, init->init_list.items[0].value);
-    } else if (lir_eval_const_for_type(init, ty, &bits)) {
+    } else if (lir_eval_const_for_type(target, init, ty, &bits)) {
         lir_write_le(dst, bits, lir_scalar_size(target, ty));
     }
 }

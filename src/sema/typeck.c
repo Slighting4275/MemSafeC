@@ -1292,6 +1292,7 @@ static bool sc_check_array_initializer(ScTypeChecker *tc, ScExpr *list, const Sc
 }
 
 static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type);
+static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
 static bool sc_fold_tag(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
 
 /* Assignable as far as typeck decides: a _Nullable value going into a
@@ -1455,7 +1456,7 @@ static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const Sc
     }
 }
 
-static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
+static ScType *sc_check_expr_as(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     if (e == nullptr) return tc->ctx->ty_void;
     ScDiagEngine *diag = tc->ctx->diag;
     if (!sc_recursion_enter(diag, e->span)) {
@@ -1468,8 +1469,21 @@ static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_t
     return e->ty;
 }
 
+static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
+    ScType *type = sc_check_expr_as(tc, e, init_type);
+    if (tc->initializing_static && e != nullptr && type != nullptr &&
+        (sc_type_is_integer(type) || (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_BOOL))) {
+        int64_t value;
+        if (sc_eval_const_int(tc, e, &value)) {
+            e->static_int_value = (uint64_t)value;
+            e->has_static_int_value = true;
+        }
+    }
+    return type;
+}
+
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
-    return sc_check_initializer(tc, e, nullptr);
+    return sc_check_expr_as(tc, e, nullptr);
 }
 
 static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
@@ -2296,6 +2310,7 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
                       "bitfield type must be bool, an integer type, or _BitInt(N) with N <= 64");
         return;
     }
+    if (sc_check_expr(tc, fd->bit_width) == tc->ctx->ty_error) return;
     int64_t w = 0;
     if (!sc_eval_const_int(tc, fd->bit_width, &w)) {
         sc_diag_error(diag, "SC0223", fd->span, "bitfield width must be an integer constant expression");

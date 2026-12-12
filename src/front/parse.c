@@ -274,14 +274,18 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
                 sc_diag_error(p->diag, "SC0129", sc_peek(p).span, "expected bit width in _BitInt(N)");
                 return nullptr;
             }
-            uint32_t bits = (uint32_t)sc_advance(p).int_val;
+            ScToken width = sc_advance(p);
+            if (width.int_val < (saw_unsigned ? 1U : 2U) || width.int_val > UINT32_MAX) {
+                sc_diag_error(p->diag, "SC0129", width.span, "invalid bit width in _BitInt(N)");
+                return nullptr;
+            }
             if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after _BitInt(N)")) return nullptr;
             ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
             at->kind = SC_AST_TY_BITINT;
             at->span = sc_span_merge(start, t.span);
             at->is_const = is_const;
             at->is_volatile = is_volatile;
-            at->bitint.bits = bits;
+            at->bitint.bits = (uint32_t)width.int_val;
             at->bitint.is_unsigned = saw_unsigned;
             return at;
         } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
