@@ -4,11 +4,13 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
-- **GitHub:** `https://github.com/Slighting4275/MemSafeC`
-- **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
+- **GitHub** [Repository](https://github.com/Slighting4275/MemSafeC) · [Wiki](https://github.com/Slighting4275/MemSafeC/wiki)
+- **GitLab** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 **v19.0.0** brings checked `argv` to native macOS on arm64 and x86-64. All four shipping CLIs run on both architectures. Native Linux and macOS emit DWARF 5, and conditional ownership uses drop flags at scope exits and on whole-variable overwrites. The freeze on new built-ins and intrinsics continues. [M19 specification](docs/SPEC.md#417-m19--mach-o-checked-argv) · [Release notes](docs/RELEASE-v19.0.0.md)
+
+**On `main`**, MemSafeC rejects `__unsafe` and unchecked foreign objects, offers verified edits for supported safety errors, and supports `alignof(type)` and `_Alignof(type)` on both backends. ISO C23 coverage is still incomplete. Open items include `_Generic`, standalone forward record declarations, and general constant expressions in array bounds. [Unreleased changes](CHANGELOG.md#unreleased) · [C23 coverage](docs/SPEC.md#q2--dialect-surface--safec23h)
 
 [`sc_pack`](tools/sc_pack/) compresses and decompresses independent 16 KiB blocks using a byte-oriented LZ77-style codec and IEEE CRC32. The CLI streams binary stdout and reports deterministic metrics on stderr. `make bench-sc-pack` compares native SSE2, AVX2, and QEMU AArch64 against an independent Plain C `-O3` implementation. The verification matrix covers stored and compressed blocks, nine overlap distances, malformed frames, and deliberate bounds traps across six backends. [CLI and frame format](tools/sc_pack/README.md)
 
@@ -100,9 +102,9 @@ SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer diffe
 
 `tests/test_plan.c` lists every step of `make test`, `make pre-tag`, and `make fuzz`, and every `filcc_workflows` mode. `build/tests/filcc_workflows suite list test` prints a suite's steps, and `suite check` fails if a mode is in no suite and not marked as a manual benchmark.
 
-The release checks exercise Fil-C and native builds. The Linux-hosted Mach-O tests verify both macOS architectures, and the native macOS smoke workflow runs the signed binaries with the corresponding Apple tools. [Safety release requirements](docs/SPEC.md#1-mission--non-negotiable-principles)
+The release checks exercise Fil-C and native builds. The Linux-hosted Mach-O tests verify both macOS architectures. The checked-build update also passed live smoke tests on Apple Silicon and Intel with signature verification, DWARF verification, checked `argv` traps, and CLI output comparisons. [Safety release requirements](docs/SPEC.md#1-mission--non-negotiable-principles) · [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
 
-The runtime fuzzer uses a fixed seed by default. It checks slice reads and writes, arena lifetimes, and owned-value cleanup against expected output, traps, or compiler diagnostics. Reproduce a case with `make fuzz-runtime SC_RUNTIME_FUZZ_SEED=42 SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=17`. A failure saves the source and both backends' results under `build/runtime-fuzz.*`.
+The runtime fuzzer defaults to 132 cases starting at case 0 with seed 0. It checks slice reads and writes, arena lifetimes, and owned-value cleanup against expected output, traps, or compiler diagnostics. Reproduce a case with `make fuzz-runtime SC_RUNTIME_FUZZ_SEED=42 SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=17`. A failure saves the source, results, and replay details under `build/runtime-fuzz.*`.
 
 `make codegen-identity` compiles every `.sc` test program and multi-file tool with a baseline compiler and with `build/safec23` in 16 configurations: check, emit-C, x86-64 SSE2 and AVX2, trap-overflow, fp-reassociate, AArch64, Win64, and macOS, with and without `-g` where it applies. It compares status, stdout, stderr, and every output byte. The baseline is `build/arch/safec23-baseline`: copy `build/safec23` there from the commit to compare against, with that commit's `include/` and `stdlib/` beside it, or set `IDENTITY_BASELINE`. Use it to check that a refactor does not change generated code. After a commit that changes output on purpose, keep the old compiler under a name with its commit (for example `safec23-baseline-6c67ff9`), copy the new `build/safec23` to `build/arch/safec23-baseline`, and record the move in the changelog.
 

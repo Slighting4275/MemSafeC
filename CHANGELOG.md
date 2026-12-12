@@ -11,6 +11,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- `alignof(type)` and `_Alignof(type)` return a target-specific `size_t` constant on both backends. They work in static assertions, bitfield widths, and static integer initializers. Invalid type operands report `SC0219`, and expression operands report `SC0110`. [C23 coverage](docs/SPEC.md#q2--dialect-surface--safec23h)
+- `make fuzz-runtime` generates repeatable slice, arena, and ownership cases. Fil-C and native builds each have to match the expected output, bounds trap, or compiler diagnostic. A mismatch preserves the source and a replay command.
 - The safety gate checks `sc_pack` round trips, bounds traps, arena invalidation, and owner cleanup on Fil-C and native builds. The release matrix uses Fil-C C23 helpers for Mach-O inspection and smoke fixtures.
 - Interactive builds offer verified edits for supported memory safety diagnostics. Select an edit with the arrow keys and Enter to save it and continue the build. Reject leaves the source untouched and ends compilation. Use `--no-review` to disable the terminal menu.
 - Automatic fixed arrays and array fields can hold droppable elements. Scope exit drops each dimension in reverse index order, including active tagged-union variants. Live element overwrites drop the replaced value. An enclosing struct uses its existing whole-value drop flag. Backend A releases owned heap storage, and native runs destructors. `SC0239` is retired. [ADR 0006](docs/adr/0006-owned-fixed-arrays.md)
@@ -22,6 +24,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - `sc_pack` writes checked `uint8_t` views through `sc_write_stdout`. The call keeps the existing extent and lifetime checks. Built-ins with call-site safety contracts now require direct calls in safe code.
 - `SC0221` rejects jumps across an owned declaration in a surviving scope, protecting the variable and its drop flag. Jumps out of an owned scope still run its cleanup.
 - `[[sc::ffi_contract]]` documents a foreign declaration. Safe code rejects foreign calls and function addresses, and automatic cleanup rejects foreign or unsafe destructors. The pre-tag gate now runs the safety audit.
+
+### Verified
+
+- `make test`, `make safety-test`, and `make fuzz` passed. Compiler fuzzing completed 2,027 inputs without a crash or panic. Runtime fuzzing passed 396 cases across three seeds on Fil-C and native.
+- Live macOS smoke tests passed on Apple Silicon and Intel. Both default and debug builds passed strict signature checks, checked argument and POSIX file I/O tests, and byte-for-byte comparisons for all four CLIs. Debug builds also passed DWARF verification. [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
 
 ## [19.0.0] - 2026-12-11 — M19 Mach-O Checked `argv`
 
