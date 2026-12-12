@@ -79,6 +79,7 @@ static const Rejection REJECTIONS[] = {
     { "SC0206", "struct Huge { char a[1ULL << 30]; char b[1ULL << 30]; };\n" },
     { "SC0105", "int main(void) { char values[18446744073709551617ULL]; return 0; }\n" },
     { "SC0601", "int main(void) { int values[2 + 3] = {}; return values[5]; }\n" },
+    { "SC0224", "struct S { unsigned bit : 1; }; int main(void) { struct S s = {}; int a[sizeof(s.bit)]; return 0; }\n" },
 };
 
 static void write_source(const char *path, const char *source) {
@@ -242,9 +243,12 @@ int main(int argc, char **argv) {
         "m.rows[2][4] = input[2]; bytes[15] = m.rows[2][4];\n"
         "uint32_t ref = 0; uint8_t scratch[sizeof(ref)] = {};\n"
         "constexpr unsigned text_width = sizeof(\"x\"); uint8_t text[text_width] = {};\n"
+        "constexpr unsigned wide_sum = sizeof(1 + 1ULL); uint8_t wide[wide_sum] = {};\n"
+        "constexpr unsigned long long wrapped = 0xffffffff + 2; uint8_t small[wrapped] = {};\n"
         "constexpr int n = {3}; uint8_t boxed[n] = {};\n"
         "scratch[3] = 7; return sizeof(bytes) == 16 && bytes[15] == 3 && scratch[3] == 7 &&\n"
-        "sizeof(text) == text_width && text_width == 2 && sizeof(boxed) == 3 ? 0 : 1; }\n");
+        "sizeof(text) == text_width && text_width == 2 && sizeof(boxed) == 3 &&\n"
+        "sizeof(wide) == wide_sum && wide_sum == 8 && sizeof(small) == wrapped && wrapped == 1 ? 0 : 1; }\n");
     require_checked_program(compiler, source, output, include_dir, "");
     char generated[160];
     snprintf(generated, sizeof generated, "%s.c", output);

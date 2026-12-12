@@ -2042,12 +2042,25 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_SIZEOF_EXPR: {
             ScExpr *operand = e->sizeof_expr.expr;
             ScType *type = sc_check_expr(tc, operand);
+            if (sc_expr_bitfield(operand) != nullptr) {
+                sc_diag_error(tc->ctx->diag, "SC0224", operand->span, "sizeof cannot be applied to a bitfield");
+                return tc->ctx->ty_error;
+            }
             if (operand->kind == SC_EXPR_STR) {
                 e->sizeof_expr.value = (uint64_t)sc_intern_len(tc->ctx->intern, operand->str_sym) + 1U;
             } else if (operand->is_array_param) {
                 e->sizeof_expr.value = tc->ctx->target->ptr_size;
             } else {
-                e->sizeof_expr.value = sc_layout_of(tc->ctx->target, type).size;
+                const ScTargetInfo *target = tc->ctx->target;
+                ScCType scalar = sc_ctype_of_expr(target, tc->ctx->diag, operand);
+                if (scalar.bit_precise) {
+                    ScType integer = { .kind = SC_TY_BITINT, .bitint = { scalar.bits, scalar.is_u } };
+                    e->sizeof_expr.value = sc_layout_of(target, &integer).size;
+                } else if (sc_ctype_is_int(scalar) || scalar.kind == SC_C_FLOAT) {
+                    e->sizeof_expr.value = scalar.bits / 8U;
+                } else {
+                    e->sizeof_expr.value = sc_layout_of(target, type).size;
+                }
             }
             e->ty = tc->ctx->ty_usize;
             return e->ty;

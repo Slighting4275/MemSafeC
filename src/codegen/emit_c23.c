@@ -608,16 +608,21 @@ static void sc_emit_place_update(ScEmitter *em, const ScExpr *lhs, const ScExpr 
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
     if (e == nullptr) return;
     switch (e->kind) {
-        case SC_EXPR_INT:
+        case SC_EXPR_INT: {
             if (!e->int_lit.is_unsigned && e->int_lit.val > (uint64_t)INT64_MAX) {
                 /* M5c: typeck gives this literal unsigned long long; say so explicitly */
                 fprintf(em->out, "%lluULL", (unsigned long long)e->int_lit.val);
                 break;
             }
+            /* Decimal output must retain the unsigned type inferred for a
+             * hexadecimal, octal, or binary literal. */
+            bool is_unsigned = e->int_lit.is_unsigned ||
+                               (!e->int_lit.is_decimal && sc_ctype_is_unsigned(em->sema->target, e->ty));
             fprintf(em->out, "%llu%s%s", (unsigned long long)e->int_lit.val,
-                    e->int_lit.is_unsigned ? "U" : "",
+                    is_unsigned ? "U" : "",
                     e->int_lit.long_count == 2 ? "LL" : e->int_lit.long_count == 1 ? "L" : "");
             break;
+        }
         case SC_EXPR_FLOAT: {
             /* M5c: %.17g prints 1.0 as "1", which C reads as an int, so 1.0 / 2
              * became integer division and -0.0 became +0. Keep it a double. */
