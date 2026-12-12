@@ -97,13 +97,16 @@ jobs:
               fi
             done
             expect_status 42 arg_probe
-            arg_probe unused unused > "$work/argv.stdout" 2> "$work/argv.stderr" &
-            probe=$!
+            # macOS time reports signal death and forwards the child's signal.
             status=0
-            wait "$probe" 2> "$work/argv.signal" || status=$?
-            test "$status" = "$trap_exit"
-            # Bash reports signal deaths separately from an exit with the same number.
-            test -s "$work/argv.signal"
+            /usr/bin/time -p -o "$work/argv.timing" \
+              /bin/bash -c 'exec -a "Argv probe" "$@"' bash "$bin/argv_probe" unused unused \
+              > "$work/argv.stdout" 2> "$work/argv.stderr" || status=$?
+            if test "$status" != "$trap_exit" || ! grep -Fxq 'time: command terminated abnormally' "$work/argv.stderr"; then
+              printf 'Expected a bounds trap (status %s), got status %s\n' "$trap_exit" "$status" >&2
+              cat "$work/argv.stderr" >&2
+              exit 1
+            fi
             printf 'PASS checked argv valid access and bounds trap\n'
             for existing in no yes; do
               if test "$existing" = yes; then
