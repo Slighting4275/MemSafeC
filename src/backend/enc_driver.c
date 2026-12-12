@@ -6,6 +6,20 @@
 
 #include <stdlib.h>
 
+ScMachoImport sc_macho_runtime_import(ScLirOp op) {
+    switch (op) {
+    case LIR_SYSCALL_OPENAT: return SC_MACHO_OPEN;
+    case LIR_SYSCALL_READ:
+    case LIR_SYSCALL_READ_FD: return SC_MACHO_READ;
+    case LIR_SYSCALL_WRITE:
+    case LIR_SYSCALL_WRITE_FD: return SC_MACHO_WRITE;
+    case LIR_SYSCALL_CLOSE: return SC_MACHO_CLOSE;
+    case LIR_SYSCALL_MMAP: return SC_MACHO_MMAP;
+    case LIR_SYSCALL_MUNMAP: return SC_MACHO_MUNMAP;
+    default: return SC_MACHO_IMPORT_COUNT;
+    }
+}
+
 static void enc_function(const ScEncAdapter *adapter, const ScEncFunction *f) {
     ScCodeObj *obj = f->obj;
     const ScLirFunc *fn = f->fn;

@@ -606,11 +606,71 @@ static void a64_begin_block(const ScEncFunction *f, uint32_t) {
     e->branch_condition = 16;
 }
 
+static void a64_macho_runtime(ScCodeObj *obj, const ScLirFunc *fn, const ScLirInst *ins) {
+    ScMachoImport import = sc_macho_runtime_import(ins->op);
+    switch (ins->op) {
+    case LIR_SYSCALL_OPENAT:
+        a64_load_vreg(obj, fn, 0, ins->a);
+        a64_mov_imm64(obj, 1, ins->imm ? SC_DARWIN_OPEN_WRITE : 0);
+        a64_emit(obj, 0xD10043FFU); /* sub sp, sp, #16 */
+        a64_mov_imm64(obj, 9, 0644);
+        a64_emit(obj, 0xF90003E9U); /* str x9, [sp]: the variadic mode argument */
+        break;
+    case LIR_SYSCALL_READ:
+    case LIR_SYSCALL_WRITE:
+        a64_mov_imm64(obj, 0, (uint64_t)ins->imm);
+        a64_load_vreg(obj, fn, 1, ins->a);
+        a64_load_vreg(obj, fn, 2, ins->b);
+        break;
+    case LIR_SYSCALL_READ_FD:
+    case LIR_SYSCALL_WRITE_FD:
+        a64_load_vreg(obj, fn, 0, ins->a);
+        a64_load_vreg(obj, fn, 1, ins->b);
+        a64_load_vreg(obj, fn, 2, ins->args[0]);
+        break;
+    case LIR_SYSCALL_CLOSE:
+        a64_load_vreg(obj, fn, 0, ins->a);
+        break;
+    case LIR_SYSCALL_MMAP:
+        a64_mov_imm64(obj, 0, 0);
+        a64_load_vreg(obj, fn, 1, ins->a);
+        a64_mov_imm64(obj, 2, 3); /* PROT_READ | PROT_WRITE */
+        a64_mov_imm64(obj, 3, SC_DARWIN_MAP_ANON);
+        a64_mov_imm64(obj, 4, UINT64_MAX);
+        a64_mov_imm64(obj, 5, 0);
+        break;
+    case LIR_SYSCALL_MUNMAP:
+        a64_load_vreg(obj, fn, 0, ins->a);
+        a64_load_vreg(obj, fn, 1, ins->b);
+        break;
+    default: abort(); /* Checked before encoding. */
+    }
+
+    sc_codeobj_add_reloc_addend(obj, SC_RELOC_ARM64_MACHO_IMPORT_PAGE, (uint32_t)obj->code_len,
+                               SC_SYM_NONE, import);
+    a64_emit(obj, 0x90000010U); /* adrp x16, slot@PAGE */
+    a64_emit(obj, 0xF9400210U); /* ldr x16, [x16, slot@PAGEOFF] */
+    a64_emit(obj, 0xD63F0200U); /* blr x16 */
+
+    if (import == SC_MACHO_OPEN) a64_emit(obj, 0x910043FFU); /* add sp, sp, #16 */
+    if (import == SC_MACHO_MMAP) {
+        a64_emit(obj, 0xB100041FU); /* cmn x0, #1: MAP_FAILED */
+        a64_emit(obj, 0x9A8003E0U); /* csel x0, xzr, x0, eq */
+    } else if (import == SC_MACHO_OPEN || import == SC_MACHO_CLOSE || import == SC_MACHO_MUNMAP) {
+        a64_emit(obj, 0x93407C00U); /* sxtw x0, w0 */
+    }
+    a64_store_vreg(obj, fn, ins->dst, 0);
+}
+
 static size_t a64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size_t i) {
     A64Encoder *e = f->state;
     ScCodeObj *out_obj = f->obj;
     const ScLirFunc *fn = f->fn;
     const ScLirInst *ins = &bb->insts[i];
+    if (f->target->os == SC_OS_MACOS && sc_lir_op_is(ins->op, SC_OP_SYSCALL)) {
+        a64_macho_runtime(out_obj, fn, ins);
+        return i;
+    }
     switch (ins->op) {
         case LIR_CONST: {
             if (ins->dst < fn->vreg_count && fn->ra.remat != nullptr && fn->ra.remat[ins->dst].active) break;

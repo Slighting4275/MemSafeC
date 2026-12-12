@@ -17,7 +17,22 @@ typedef enum ScRelocKind : uint8_t {
     SC_RELOC_ARM64_RODATA_ADR,
     SC_RELOC_ARM64_DATA_ADR,
     SC_RELOC_X64_WIN64_IMPORT_RIP32, /* M5d: `call [rip+IAT slot]`, addend = ScWinImport */
+    SC_RELOC_X64_MACHO_IMPORT_RIP32,
+    SC_RELOC_ARM64_MACHO_IMPORT_PAGE,
 } ScRelocKind;
+
+/* Stable libSystem import order in a native Mach-O image. */
+typedef enum ScMachoImport : uint8_t {
+    SC_MACHO_OPEN, SC_MACHO_READ, SC_MACHO_WRITE, SC_MACHO_CLOSE,
+    SC_MACHO_MMAP, SC_MACHO_MUNMAP, SC_MACHO_IMPORT_COUNT,
+} ScMachoImport;
+
+ScMachoImport sc_macho_runtime_import(ScLirOp op);
+
+enum {
+    SC_DARWIN_OPEN_WRITE = 0x0001 | 0x0200 | 0x0400, /* O_WRONLY | O_CREAT | O_TRUNC */
+    SC_DARWIN_MAP_ANON = 0x0002 | 0x1000, /* MAP_PRIVATE | MAP_ANON */
+};
 
 /* M5d: kernel32 imports of a native PE32+ image, in IAT order. Built-ins that
  * are raw syscalls on Linux call these on Windows. */

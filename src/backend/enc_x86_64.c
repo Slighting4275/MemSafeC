@@ -1565,6 +1565,60 @@ static void x64_begin_block(const ScEncFunction *f, uint32_t) {
     e->branch_cc = UINT8_MAX;
 }
 
+static void x64_macho_runtime(ScCodeObj *obj, const ScLirFunc *fn, const ScLirInst *ins) {
+    ScMachoImport import = sc_macho_runtime_import(ins->op);
+    switch (ins->op) {
+    case LIR_SYSCALL_OPENAT:
+        x64_load_vreg(obj, fn, X64_RDI, ins->a);
+        sc_codeobj_emit_u8(obj, 0xBE); sc_codeobj_emit_u32(obj, ins->imm ? SC_DARWIN_OPEN_WRITE : 0);
+        sc_codeobj_emit_u8(obj, 0xBA); sc_codeobj_emit_u32(obj, 0644); /* mov edx, mode */
+        x64_emit_bytes(obj, (const uint8_t[]){ 0x31, 0xC0 }, 2); /* xor eax, eax: zero vector arguments */
+        break;
+    case LIR_SYSCALL_READ:
+    case LIR_SYSCALL_WRITE:
+        x64_mov_imm32(obj, X64_RDI, (int32_t)ins->imm);
+        x64_load_vreg(obj, fn, X64_RSI, ins->a);
+        x64_load_vreg(obj, fn, X64_RDX, ins->b);
+        break;
+    case LIR_SYSCALL_READ_FD:
+    case LIR_SYSCALL_WRITE_FD:
+        x64_load_vreg(obj, fn, X64_RDI, ins->a);
+        x64_load_vreg(obj, fn, X64_RSI, ins->b);
+        x64_load_vreg(obj, fn, X64_RDX, ins->args[0]);
+        break;
+    case LIR_SYSCALL_CLOSE:
+        x64_load_vreg(obj, fn, X64_RDI, ins->a);
+        break;
+    case LIR_SYSCALL_MMAP:
+        x64_mov_imm32(obj, X64_RDI, 0);
+        x64_load_vreg(obj, fn, X64_RSI, ins->a);
+        x64_mov_imm32(obj, X64_RDX, 3); /* PROT_READ | PROT_WRITE */
+        x64_mov_imm32(obj, X64_RCX, SC_DARWIN_MAP_ANON);
+        x64_mov_imm32(obj, X64_R8, -1);
+        x64_mov_imm32(obj, X64_R9, 0);
+        break;
+    case LIR_SYSCALL_MUNMAP:
+        x64_load_vreg(obj, fn, X64_RDI, ins->a);
+        x64_load_vreg(obj, fn, X64_RSI, ins->b);
+        break;
+    default: abort(); /* Checked before encoding. */
+    }
+
+    x64_emit_bytes(obj, (const uint8_t[]){ 0xFF, 0x15 }, 2); /* call [rip + slot] */
+    sc_codeobj_add_reloc_addend(obj, SC_RELOC_X64_MACHO_IMPORT_RIP32, (uint32_t)obj->code_len,
+                               SC_SYM_NONE, import);
+    sc_codeobj_emit_u32(obj, 0);
+
+    if (import == SC_MACHO_MMAP) {
+        x64_emit_bytes(obj, (const uint8_t[]){ 0x31, 0xD2 }, 2); /* xor edx, edx */
+        x64_emit_bytes(obj, (const uint8_t[]){ 0x48, 0x83, 0xF8, 0xFF }, 4); /* cmp rax, -1: MAP_FAILED */
+        x64_emit_bytes(obj, (const uint8_t[]){ 0x48, 0x0F, 0x44, 0xC2 }, 4); /* cmove rax, rdx */
+    } else if (import == SC_MACHO_OPEN || import == SC_MACHO_CLOSE || import == SC_MACHO_MUNMAP) {
+        x64_emit_bytes(obj, (const uint8_t[]){ 0x48, 0x98 }, 2); /* cdqe: sign-extend eax */
+    }
+    x64_store_vreg(obj, fn, ins->dst, X64_RAX);
+}
+
 static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size_t i) {
     X64Encoder *e = f->state;
     ScCodeObj *out_obj = f->obj;
@@ -1573,6 +1627,11 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
     bool is_win = e->is_win, uses_ymm = e->uses_ymm;
     const X64Values *values = &e->values;
     const ScLirInst *ins = &bb->insts[i];
+    if (target->os == SC_OS_MACOS && sc_lir_op_is(ins->op, SC_OP_SYSCALL)) {
+        if (uses_ymm) x64_vzeroupper(out_obj);
+        x64_macho_runtime(out_obj, fn, ins);
+        return i;
+    }
     if (uses_ymm && (ins->op == LIR_CALL || ins->op == LIR_CALL_INDIRECT ||
         (is_win && ins->op >= LIR_SYSCALL_WRITE && ins->op <= LIR_SYSCALL_RENAMEAT2))) {
         x64_vzeroupper(out_obj);

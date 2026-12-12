@@ -26,6 +26,11 @@
  *   - LC_UUID and a separate MH_DSYM companion when debugging is enabled
  */
 
+static void mo_u16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
 static void mo_u32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v & 0xFF);
     p[1] = (uint8_t)((v >> 8) & 0xFF);
@@ -163,6 +168,82 @@ static bool mo_write_dsym(const char *path, const uint8_t *exe, const uint8_t *t
     return ok;
 }
 
+static const char *const MACHO_IMPORT_NAMES[] = {
+    [SC_MACHO_OPEN] = "_open", [SC_MACHO_READ] = "_read", [SC_MACHO_WRITE] = "_write",
+    [SC_MACHO_CLOSE] = "_close", [SC_MACHO_MMAP] = "_mmap", [SC_MACHO_MUNMAP] = "_munmap",
+};
+
+typedef struct ScMachoBinds {
+    bool used[SC_MACHO_IMPORT_COUNT];
+    uint32_t index[SC_MACHO_IMPORT_COUNT];
+    uint32_t count;
+    uint32_t slots, pages, segment_starts_size;
+    uint32_t imports, symbols, size;
+} ScMachoBinds;
+
+static ScMachoBinds mo_bind_layout(const ScCodeObj *obj, uint32_t page_size) {
+    ScMachoBinds binds = { .size = 32 };
+    for (size_t i = 0; i < obj->reloc_count; ++i) {
+        const ScReloc *rel = &obj->relocs[i];
+        if (rel->kind == SC_RELOC_X64_MACHO_IMPORT_RIP32 || rel->kind == SC_RELOC_ARM64_MACHO_IMPORT_PAGE)
+            binds.used[rel->addend] = true;
+    }
+    uint32_t symbols_size = 0;
+    for (ScMachoImport import = 0; import < SC_MACHO_IMPORT_COUNT; ++import) {
+        if (!binds.used[import]) continue;
+        binds.index[import] = binds.count++;
+        symbols_size += (uint32_t)strlen(MACHO_IMPORT_NAMES[import]) + 1;
+    }
+    if (binds.count == 0) return binds;
+
+    /* Six consecutive pointers fit within a 64-byte boundary, so the chain
+     * fits within one page even when the preceding globals cross pages. */
+    binds.slots = ((uint32_t)obj->data_len + 63U) & ~63U;
+    binds.pages = (binds.slots + binds.count * 8 + page_size - 1) / page_size;
+    binds.segment_starts_size = 22 + 2 * binds.pages;
+    uint32_t starts_end = 28 + 20 + binds.segment_starts_size;
+    binds.imports = (starts_end + 3) & ~3U;
+    binds.symbols = binds.imports + binds.count * 4;
+    binds.size = binds.symbols + symbols_size;
+    return binds;
+}
+
+static void mo_write_binds(uint8_t *fx, uint8_t *data, const ScMachoBinds *binds,
+                           uint32_t data_offset, uint32_t page_size) {
+    mo_u32(fx + 4, 28); /* starts_offset */
+    mo_u32(fx + 8, binds->count ? binds->imports : 32);
+    mo_u32(fx + 12, binds->count ? binds->symbols : 32);
+    mo_u32(fx + 16, binds->count);
+    mo_u32(fx + 20, 1); /* DYLD_CHAINED_IMPORT, uncompressed symbol strings */
+    if (binds->count == 0) return;
+
+    uint8_t *starts = fx + 28;
+    mo_u32(starts, 4); /* __PAGEZERO, __TEXT, __DATA, __LINKEDIT */
+    mo_u32(starts + 12, 20); /* Only __DATA has a chain. */
+    uint8_t *segment = starts + 20;
+    mo_u32(segment, binds->segment_starts_size);
+    mo_u16(segment + 4, (uint16_t)page_size);
+    mo_u16(segment + 6, 6); /* DYLD_CHAINED_PTR_64_OFFSET */
+    mo_u64(segment + 8, data_offset); /* Image-relative VM offset. */
+    mo_u16(segment + 20, (uint16_t)binds->pages);
+    uint32_t chain_page = binds->slots / page_size;
+    for (uint32_t p = 0; p < binds->pages; ++p)
+        mo_u16(segment + 22 + p * 2, p == chain_page ? (uint16_t)(binds->slots % page_size) : 0xFFFF);
+
+    uint32_t name_offset = 0;
+    for (ScMachoImport import = 0; import < SC_MACHO_IMPORT_COUNT; ++import) {
+        if (!binds->used[import]) continue;
+        uint32_t index = binds->index[import];
+        const char *name = MACHO_IMPORT_NAMES[import];
+        uint32_t length = (uint32_t)strlen(name) + 1;
+        mo_u32(fx + binds->imports + 4 * index, (name_offset << 9) | 1); /* Strong, libSystem ordinal 1. */
+        memcpy(fx + binds->symbols + name_offset, name, length);
+        name_offset += length;
+        uint64_t next = index + 1 < binds->count ? 2 : 0; /* Eight bytes, in four-byte units. */
+        mo_u64(data + binds->slots + 8 * index, (1ULL << 63) | (next << 51) | index);
+    }
+}
+
 bool sc_link_macho64(const ScTargetInfo *target,
                      const ScCodeObj *obj,
                      const ScDwarfInput *debug,
@@ -179,28 +260,26 @@ bool sc_link_macho64(const ScTargetInfo *target,
         text_seg_sz += page_sz;
     }
 
-    bool has_data = (obj->data_len > 0 && obj->data != nullptr);
+    ScMachoBinds binds = mo_bind_layout(obj, page_sz);
+    if (binds.pages > UINT16_MAX) return false;
+    uint32_t data_size = binds.count ? binds.slots + 8 * binds.count : (uint32_t)obj->data_len;
+    bool has_data = data_size > 0;
     uint32_t data_seg_off = text_seg_sz;
     uint32_t data_seg_sz = 0;
     if (has_data) {
         data_seg_sz = page_sz;
-        while (obj->data_len > data_seg_sz) {
+        while (data_size > data_seg_sz) {
             data_seg_sz += page_sz;
         }
     }
 
     uint32_t linkedit_off = text_seg_sz + data_seg_sz;
 
-    /* Layout inside __LINKEDIT:
-     *   +0x00: dyld_chained_fixups_header (32 bytes)
-     *   +0x20: dyld_exports_trie (8 bytes, empty root node)
-     *   +0x30: LC_CODE_SIGNATURE (16-byte aligned!)
-     */
-    uint32_t fixups_off = linkedit_off + 0x00;
-    uint32_t fixups_sz = 32;
-    uint32_t exports_off = linkedit_off + 0x20;
+    uint32_t fixups_off = linkedit_off;
+    uint32_t fixups_sz = binds.size;
+    uint32_t exports_off = (fixups_off + fixups_sz + 7) & ~7U;
     uint32_t exports_sz = 8;
-    uint32_t sig_off = linkedit_off + 0x30;
+    uint32_t sig_off = (exports_off + exports_sz + 15) & ~15U;
 
     /* Calculate CodeDirectory size */
     static const char IDENT[] = "safec23.out";
@@ -212,7 +291,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
     uint32_t superblob_hdr_sz = 12 + 8; /* magic(4)+len(4)+count(4) + 1 BlobIndex(8) */
     uint32_t sig_sz = superblob_hdr_sz + cd_len;
 
-    uint32_t linkedit_file_sz = 0x30 + sig_sz;
+    uint32_t linkedit_file_sz = sig_off - linkedit_off + sig_sz;
     uint32_t linkedit_vm_sz = ((linkedit_file_sz + page_sz - 1) / page_sz) * page_sz;
     uint32_t total_file_sz = linkedit_off + linkedit_file_sz;
 
@@ -291,7 +370,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
         strcpy((char *)(sec + 0), "__data");
         strcpy((char *)(sec + 16), "__DATA");
         mo_u64(sec + 32, PAGEZERO_SZ + data_seg_off);
-        mo_u64(sec + 40, obj->data_len);
+        mo_u64(sec + 40, data_size);
         mo_u32(sec + 48, data_seg_off);
         mo_u32(sec + 52, 4); /* align = 2^4 = 16 */
         mo_u32(sec + 64, 0); /* S_REGULAR */
@@ -393,9 +472,10 @@ bool sc_link_macho64(const ScTargetInfo *target,
     if (obj->rodata_len > 0 && obj->rodata != nullptr) {
         memcpy(img + rodata_off, obj->rodata, obj->rodata_len);
     }
-    if (has_data) {
+    if (obj->data_len != 0) {
         memcpy(img + data_seg_off, obj->data, obj->data_len);
     }
+    mo_write_binds(img + fixups_off, img + data_seg_off, &binds, data_seg_off, page_sz);
     for (size_t r = 0; r < obj->reloc_count; ++r) {
         ScRelocKind rk = obj->relocs[r].kind;
         if (rk == SC_RELOC_X64_RODATA_RIP32 || (rk == SC_RELOC_X64_DATA_RIP32 && has_data)) {
@@ -411,6 +491,22 @@ bool sc_link_macho64(const ScTargetInfo *target,
             uint32_t immlo = ((uint32_t)delta & 0x3U) << 29;
             uint32_t immhi = (((uint32_t)delta >> 2) & 0x7FFFFU) << 5;
             mo_u32(img + TEXT_CODE_OFF + obj->relocs[r].offset, 0x10000009U | immlo | immhi);
+        } else if (rk == SC_RELOC_X64_MACHO_IMPORT_RIP32 || rk == SC_RELOC_ARM64_MACHO_IMPORT_PAGE) {
+            const ScReloc *rel = &obj->relocs[r];
+            uint32_t slot = data_seg_off + binds.slots + 8 * binds.index[rel->addend];
+            uint32_t pc = TEXT_CODE_OFF + rel->offset;
+            if (rk == SC_RELOC_X64_MACHO_IMPORT_RIP32) {
+                int64_t delta = (int64_t)slot - (pc + 4);
+                if (delta < INT32_MIN || delta > INT32_MAX) { free(img); return false; }
+                mo_u32(img + pc, (uint32_t)delta);
+            } else {
+                /* ADRP always addresses 4 KiB pages, including on Apple Silicon. */
+                int64_t pages = (int64_t)(slot >> 12) - (pc >> 12);
+                if (pages < -(1 << 20) || pages >= (1 << 20)) { free(img); return false; }
+                uint32_t imm = (uint32_t)pages & 0x1FFFFF;
+                mo_u32(img + pc, 0x90000010U | ((imm & 3) << 29) | ((imm >> 2) << 5));
+                mo_u32(img + pc + 4, 0xF9400210U | (((slot & 0xFFF) / 8) << 10));
+            }
         }
     }
 
@@ -446,18 +542,7 @@ bool sc_link_macho64(const ScTargetInfo *target,
         }
     }
 
-    /* 3. Write minimal dyld_chained_fixups_header in __LINKEDIT */
-    uint8_t *fx = img + fixups_off;
-    mo_u32(fx + 0, 0);  /* fixups_version = 0 */
-    mo_u32(fx + 4, 28); /* starts_offset */
-    mo_u32(fx + 8, 32); /* imports_offset */
-    mo_u32(fx + 12, 32);/* symbols_offset */
-    mo_u32(fx + 16, 0); /* imports_count */
-    mo_u32(fx + 20, 1); /* DYLD_CHAINED_IMPORT */
-    mo_u32(fx + 24, 0); /* symbols_format */
-    mo_u32(fx + 28, 0); /* seg_count = 0 */
-
-    /* 4. Compute & write ad-hoc SHA-256 LC_CODE_SIGNATURE (big-endian) */
+    /* Compute & write ad-hoc SHA-256 LC_CODE_SIGNATURE (big-endian) */
     uint8_t *sb = img + sig_off;
     mo_be32(sb + 0, 0xFADE0CC0U); /* CSMAGIC_EMBEDDED_SIGNATURE */
     mo_be32(sb + 4, sig_sz);

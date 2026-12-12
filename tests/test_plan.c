@@ -162,6 +162,7 @@ static const PlanStep PLAN[] = {
     { T, "Running M5b C23 bitfield layout, codegen and safety matrix (Fil-C C23 runner)",
       { "@t/run_m5b_bitfield_tests" } },
     { T, "Running M5c drift & soundness audit gate (Fil-C C23 runner)", { "@t/run_m5c_audit_tests" } },
+    { T, "Running M19 Mach-O runtime ABI and chained bind checks", { "python3", "tests/m19/macho.py", "@bin" } },
     { T, "Running M5d real-world stress gate (Fil-C C23 runner)",
       { "@wf", "missing-tools", "@t/run_m5d_stress_tests" } },
     { T, nullptr, { "@t/run_m5d_stress_tests" } },

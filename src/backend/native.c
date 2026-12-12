@@ -26,6 +26,22 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
         return SC_NATIVE_LOWERING_FAILED;
     }
     if (!options->skip_optimizer) sc_lir_optimize(arena, &image->lir, target);
+    if (target->os == SC_OS_MACOS) {
+        for (size_t f = 0; f < image->lir.func_count; ++f) {
+            const ScLirFunc *fn = &image->lir.funcs[f];
+            for (size_t b = 0; b < fn->block_count; ++b) {
+                const ScLirBlock *block = &fn->blocks[b];
+                for (size_t i = 0; i < block->inst_count; ++i) {
+                    const ScLirInst *ins = &block->insts[i];
+                    if (ins->is_dead || !sc_lir_op_is(ins->op, SC_OP_SYSCALL) ||
+                        sc_macho_runtime_import(ins->op) != SC_MACHO_IMPORT_COUNT) continue;
+                    sc_diag_error(diag, "SC0802", ins->location.span,
+                                  "runtime operation is unavailable on native macOS");
+                    return SC_NATIVE_LOWERING_FAILED;
+                }
+            }
+        }
+    }
     sc_lir_select(target, &image->lir, !options->skip_optimizer);
     sc_lir_regalloc(arena, target, &image->lir);
     if (!native_encode(intern, target, &image->lir, &image->obj)) {
