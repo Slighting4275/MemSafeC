@@ -617,7 +617,8 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             /* Decimal output must retain the unsigned type inferred for a
              * hexadecimal, octal, or binary literal. */
             bool is_unsigned = e->int_lit.is_unsigned ||
-                               (!e->int_lit.is_decimal && sc_ctype_is_unsigned(em->sema->target, e->ty));
+                               (!e->int_lit.is_decimal && e->int_lit.val > INT32_MAX &&
+                                sc_ctype_is_unsigned(em->sema->target, e->ty));
             fprintf(em->out, "%llu%s%s", (unsigned long long)e->int_lit.val,
                     is_unsigned ? "U" : "",
                     e->int_lit.long_count == 2 ? "LL" : e->int_lit.long_count == 1 ? "L" : "");
