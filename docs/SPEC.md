@@ -57,7 +57,7 @@
    - A custom destructor takes over all cleanup: only it runs, and the compiler drops none of its fields. Its owned fields must therefore be `_Nullable` owned pointers or owned slices (`SC0238`), released with `_Take`.
    - Dropping a `T *_Owned` drops `*p` first (destructor or glue), then frees `p`, except under a handle destructor, which releases the memory itself. An owned slice drops its elements from `len - 1` down to `0`, then frees its buffer. Every release sits behind a null check, so a slot `_Take` emptied is skipped.
    - A tagged union drops only its active variant.
-   - Moving an owned field out of a struct that drops its fields is rejected (`SC0306`), and arrays of values that need dropping are rejected until supported (`SC0239`).
+   - Moving an owned field or array element out of a value that drops it is rejected (`SC0306`). Fixed arrays drop elements in reverse index order, including within nested arrays and struct fields. [ADR 0006](adr/0006-owned-fixed-arrays.md)
    - Native code (Backend B) has no `free`. Its glue calls every value and handle destructor it reaches and releases no heap memory.
 3. **Default Heap Deallocator:** Plain `T *_Owned` pointers default to `SC_FREE_SIZED(p, sizeof(T))`, a portability shim macro that calls C23 `free_sized(p, size)` where exported (verified present in Fil-C glibc 2.43 as `pizlonated_free_sized`) and falls back to `free(p)` otherwise.
 4. **Ad-hoc Cleanup:** `defer { ... }` integrates into the same MIR scope-exit drop-edge mechanism.

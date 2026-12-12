@@ -198,6 +198,7 @@ static inline bool sc_type_contains_owning_array(const ScType *t) {
 
 static inline bool sc_type_is_owned(const ScType *t) {
     if (t == nullptr) return false;
+    if (t->kind == SC_TY_ARRAY) return sc_type_needs_drop(t);
     if (t->kind == SC_TY_PTR) return t->ptr.is_owned;
     if (t->kind == SC_TY_SLICE) return t->slice.is_owned;
     if (t->kind == SC_TY_STRUCT) {

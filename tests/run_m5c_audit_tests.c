@@ -203,6 +203,27 @@ static const StaticCase STATIC_CASES[] = {
       "int64_t * const _Owned _Nullable a[2] = {}; int main(void) { return 0; }\n" },
     { "array ownership: goto skips initialization", "SC0221", HDR
       "int main(void) { goto out; int64_t *_Owned _Nullable a[2] = {}; out: return 0; }\n" },
+    { "array ownership: move a local element", "SC0306", HDR
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "int main(void) { int64_t *_Owned _Nullable a[2] = {}; sink(a[0]); return 0; }\n" },
+    { "array ownership: overwrite an unset nested field", "SC0301", HDR
+      "struct Box { int64_t *_Owned _Nullable rows[2][2]; };\n"
+      "int main(void) { struct Box b; b.rows[0][1] = nullptr; return 0; }\n" },
+    { "array ownership: overwrite a nested field after its RHS moves the owner", "SC0302", HDR
+      "struct Box { int64_t *_Owned _Nullable rows[2][2]; };\n"
+      "int64_t *_Owned _Nullable replace(struct Box b) { (void)b; return nullptr; }\n"
+      "int main(void) { struct Box b = {}; b.rows[0][1] = replace(b); return 0; }\n" },
+    { "array ownership: omitted tagged element selects nonnullable payload", "SC0214", TAGGED
+      "int main(void) { struct Zv a[2] = { { .tag = Z_NUM, .n = 1 } }; return 0; }\n" },
+    { "array ownership: custom destructor array field", "SC0238", HDR
+      "[[sc::drop(clean)]] struct Box { int64_t *_Owned _Nullable rows[2]; };\n"
+      "void clean(struct Box *b) { (void)b; } int main(void) { return 0; }\n" },
+    { "array ownership: const by-value elements cannot be dropped in place", "SC0229", TAGGED
+      "int main(void) { const struct Tok a[2] = {}; return 0; }\n" },
+    { "array ownership: take requires a nonnull borrowed container", "SC0501", HDR
+      "struct Box { int64_t *_Owned _Nullable rows[2]; };\n"
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "void f(struct Box *_Nullable b) { sink(_Take(b->rows[0])); }\nint main(void) { return 0; }\n" },
     /* (ptr, len) built-ins: Keep with a static extent proof, else __unsafe */
     { "memset past array",        "SC0225", HDR "int main(void) { uint8_t a[4] = {}; sc_memset(a, 1, 4096); return a[0]; }\n" },
     { "memset past &a[k]",        "SC0225", HDR "int main(void) { uint8_t a[16] = {}; sc_memset(&a[8], 0, 9); return 0; }\n" },
@@ -396,6 +417,8 @@ typedef struct TrapCase {
 static const TrapCase TRAP_CASES[] = {
     { "glue: indexed take evaluates its slot once", 0, 0, "", HDR
       "#include \"../../tests/owned_arrays/take.sc\"\n" },
+    { "glue: fixed arrays drop in reverse with live element and conditional owner overwrites", 0, 0, "",
+      "#include \"../../tests/pass/20_owned_array_field.sc\"\n" },
     { "i64 / 0",              TRAP, TRAP, nullptr, HDR ARGS "int64_t d = (int64_t)argc - 1; return (int)(100 / d); }\n" },
     { "i64 /= 0",             TRAP, TRAP, nullptr, HDR ARGS "int64_t x = 100; int64_t d = (int64_t)argc - 1; x /= d; return (int)x; }\n" },
     { "i64 %= 0",             TRAP, TRAP, nullptr, HDR ARGS "int64_t x = 100; int64_t d = (int64_t)argc - 1; x %= d; return (int)x + 5; }\n" },
@@ -1443,7 +1466,12 @@ static void write_owned_slice_probe(void) {
         "    s = fresh(5);\n"
         "    sc_print(\"stored\\n\");\n"
         "}\n"
-        ARGS "(void)argv; probe(argc != 1); probe(argc == 1); overwrite(argc != 1); overwrite(argc == 1); return 0; }\n");
+        "static void slice_array(void) {\n"
+        "    struct Tok rows[2][_Slice] _Owned = { fresh(70), fresh(72) };\n"
+        "    rows[0] = fresh(74);\n"
+        "    sc_print(\"array\\n\");\n"
+        "}\n"
+        ARGS "(void)argv; probe(argc != 1); probe(argc == 1); overwrite(argc != 1); overwrite(argc == 1); slice_array(); return 0; }\n");
 }
 
 static bool build_slice_probe_part(const char *name, const char *const argv[]) {
@@ -1485,7 +1513,8 @@ static void run_owned_slice_probe(const Backend *host, const NativeConfig *nativ
     args[n] = nullptr;
     if (!build_slice_probe_part(name, args)) return;
     ScProcResult got = host != nullptr ? run_built(host, exe) : run_native_config(native, exe);
-    const char *want = "end\n2\n1\nmove\n2\n1\nend\n4\n3\nstored\n6\n5\nmove\n4\n3\nstored\n6\n5\n";
+    const char *want = "end\n2\n1\nmove\n2\n1\nend\n4\n3\nstored\n6\n5\nmove\n4\n3\nstored\n6\n5\n"
+                       "71\n70\narray\n73\n72\n75\n74\n";
     if (got.exit_code == 0 && strcmp(got.stdout_buf, want) == 0) {
         printf("PASS [M5c owned slice] %s: reverse drops on both paths at scope exit and overwrite\n", name);
     } else {

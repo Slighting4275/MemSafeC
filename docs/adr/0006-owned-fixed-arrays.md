@@ -17,6 +17,7 @@ Fixed arrays retain C assignment and parameter rules. `SC0229` rejects whole-arr
 | Static or global owning array, including an array held by a value field | `SC0207` |
 | Automatic owning array with no initializer | `SC0301` |
 | Non-brace owning array initializer or owning array compound literal | `SC0214` |
+| Const by-value records that own an array or require drop as an array element | `SC0229` |
 | Raw array return, or an owned pointer or slice directly owning fixed arrays of droppable elements | `SC0214` |
 | Jump across an owning array declaration in a scope that survives the jump | `SC0221` |
 

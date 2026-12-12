@@ -19,7 +19,7 @@ Item 2 of SPEC Q5 promises **drop glue** for structs without a **custom destruct
 6. **One glue function per struct type, with internal linkage.** It is named `_sc_drop_struct_<Tag>`: `static` in Backend A, and `STB_LOCAL` (or the Mach-O/COFF equivalent) in native code. A translation unit gets one only for types it actually drops, emitted in type declaration order, with or without `-g`. A function rather than inline code is needed because recursive types (`struct node { struct node *_Owned _Nullable next; }`) can't be expanded inline. The cost is stack depth that grows with a chain's length, as in Rust. Only struct tags can need dropping, because tagged unions are structs in Safe C23 and untagged unions are rejected outright (SC0201). C struct and union tags also share one namespace, so no `_sc_drop_union_` form exists.
 7. **Native code calls destructors but frees nothing.** Native code has no `free` unless an object that supplies it is linked (SC0805). Its glue calls every value and handle destructor it reaches and skips heap frees. One existing behaviour changes: a `T *_Owned` whose `T` has a value destructor now calls it on native, where it was skipped before. Nothing in the corpus has that shape.
 8. **Tagged unions drop their active variant**, chosen by one test of the tag per variant that needs dropping. Untagged unions can't hold owned fields, because SC0201 already rejects every untagged union in every mode.
-9. **Arrays of owned elements are rejected for now.** This covers arrays of owned pointers or slices, and arrays of structs that need dropping, checked transitively. A struct whose only cleanup is a handle destructor needs no drop when held by value, so an array of it is accepted. Such arrays compile today and leak every element. The error stands until owned arrays are supported.
+9. **Arrays of owned elements were rejected until array drops were available.** [ADR 0006](0006-owned-fixed-arrays.md) supersedes this restriction. A struct whose only cleanup is a handle destructor still needs no drop when held by value.
 
 ## Considered options
 
@@ -51,6 +51,6 @@ Item 2 of SPEC Q5 promises **drop glue** for structs without a **custom destruct
 ## Deferred, each its own follow-up
 
 - **Drop on overwrite** (next): `p = mk();` leaks the old value today.
-- **Arrays of owned elements:** lifts decision 9.
+- **Arrays of owned elements:** completed in [ADR 0006](0006-owned-fixed-arrays.md).
 - **Drop flags:** a struct value that is moved on only some paths is skipped at scope exit, so it leaks rather than being freed twice.
 - **Temporaries:** moving a field out of a call result (`sink(mk().a)`) is accepted, and nothing drops the temporary's other fields, so they leak.

@@ -27,6 +27,10 @@ static const char SOURCE[] =
     "struct Node { struct Tok tok; struct Node *_Owned _Nullable next; };\n"
     "struct Bag { int64_t *_Owned _Nullable raw; struct Tok[_Slice] _Owned toks; };\n"
     "struct Hold { struct Res *_Owned _Nullable r; };\n"
+    "struct Rows { struct Tok *_Owned _Nullable cells[2][2]; struct Tok parts[2][_Slice] _Owned; };\n"
+    "void own_rows(struct Rows rows) { (void)rows.cells[0][0]; }\n"
+    "struct FreeOnly { int64_t *_Owned _Nullable cells[2]; };\n"
+    "void own_free_only(struct FreeOnly value) { (void)value.cells[0]; }\n"
     "enum Kind : uint8_t { K_NUM = 0, K_TOK = 1 };\n"
     "[[sc::tagged_by(tag)]] struct Val { enum Kind tag; union { [[sc::when(K_NUM)]] int64_t n; [[sc::when(K_TOK)]] struct Tok t; }; };\n"
     "struct A { struct B *_Owned _Nullable b; };\n"
@@ -164,6 +168,20 @@ int main(void) {
                     (const char *const[]){ "_sc_self->r != nullptr", "res_close(_sc_self->r)", nullptr });
     expect_absent("a handle destructor releases the memory itself", hold, "SC_FREE_SIZED(_sc_self->r");
 
+    char *rows = body_of(code, "_sc_drop_struct_Rows");
+    expect_in_order("an array drops each owned slice before its buffer, then the pointer grid in reverse", rows,
+                    (const char *const[]){ "size_t _sc_i0 = 2U;", "_sc_self->parts[_sc_i0].ptr != nullptr",
+                        "size_t _sc_i1 = _sc_self->parts[_sc_i0].len;",
+                        "tok_drop((&_sc_self->parts[_sc_i0].ptr[_sc_i1]))", "free(_sc_self->parts[_sc_i0].ptr)",
+                        "size_t _sc_i0 = 2U;", "size_t _sc_i1 = 2U;",
+                        "_sc_self->cells[_sc_i0][_sc_i1] != nullptr",
+                        "tok_drop(_sc_self->cells[_sc_i0][_sc_i1])",
+                        "SC_FREE_SIZED(_sc_self->cells[_sc_i0][_sc_i1]", nullptr });
+    const ScDropGlue *free_only = glue_for(&fe.sema, &fe.intern, "FreeOnly");
+    if (free_only == nullptr || free_only->with_frees == nullptr || free_only->destructors_only != nullptr) {
+        fail("a free-only array needs no native destructor loop", "");
+    }
+
     char *val = body_of(code, "_sc_drop_struct_Val");
     expect_in_order("a tagged union drops only its active variant", val,
                     (const char *const[]){ "+(_sc_self->tag)", "+(1)", "_sc_cmp_x == _sc_cmp_y",
@@ -247,6 +265,7 @@ int main(void) {
     free(node);
     free(bag);
     free(hold);
+    free(rows);
     free(val);
     free(a);
     free(use);

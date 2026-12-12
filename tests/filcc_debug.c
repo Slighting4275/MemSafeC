@@ -1443,6 +1443,33 @@ static void dwarf_artificial(void) {
     }
 }
 
+static void dwarf_owned_arrays(void) {
+    const char *const sources[] = { "tests/pass/20_owned_array_field.sc", nullptr };
+    Path work;
+    work_dir(work, "build/tests", "dwarf-owned-arrays");
+    for (size_t i = 0; i < 3; ++i) {
+        Path plain, debug;
+        path_format(plain, "%s/%s", work, isa_names[i]);
+        path_format(debug, "%s-g", plain);
+        build_test(isas[i], plain, sources, nullptr);
+        build_test(isas[i], debug, sources, (const char *const[]){ "-g", nullptr });
+        same_debug_code(plain, debug);
+        const char *const indices[] = { "--name=_sc_i0", "--name=_sc_i1" };
+        for (size_t j = 0; j < sizeof indices / sizeof *indices; ++j) {
+            Blob die = command_output((const char *const[]){ "llvm-dwarfdump", "--show-parents", indices[j], debug, nullptr });
+            REQUIRE(has(die, "DW_TAG_lexical_block") && matches(die.data, "DW_AT_artificial[[:space:]]*\\(true\\)"));
+            free(die.data);
+        }
+        Blob user = command_output((const char *const[]){ "llvm-dwarfdump", "--name=values", "--name=variants", debug, nullptr });
+        REQUIRE(has(user, "\"values\"") && has(user, "\"variants\"") && !has(user, "DW_AT_artificial"));
+        free(user.data);
+        Blob verify = command_output((const char *const[]){ "llvm-dwarfdump", "--verify", debug, nullptr });
+        REQUIRE(has(verify, "No errors.") && !has(verify, "warning:"));
+        free(verify.data);
+        printf("PASS [owned arrays] %s scoped artificial counters and byte-identical code and unwind\n", isa_names[i]);
+    }
+}
+
 /* Use the emitted locations to select the actual store, ABI register transfer,
  * and reload instructions on each ISA. The inspected values come from the
  * fixture's literals, independently of the compiler's location decisions. */
@@ -1942,6 +1969,7 @@ void debug_workflow(const char *mode, const char *extra) {
     else if (strcmp(mode, "m11c") == 0) m11c();
     else if (strcmp(mode, "m17a") == 0) m17a();
     else if (strcmp(mode, "dwarf-artificial") == 0) dwarf_artificial();
+    else if (strcmp(mode, "dwarf-owned-arrays") == 0) dwarf_owned_arrays();
     else if (strcmp(mode, "m17b") == 0) m17b();
     else if (strcmp(mode, "m17c") == 0) m17c();
     else if (strcmp(mode, "m17c-scope") == 0) m17c_regression(false);

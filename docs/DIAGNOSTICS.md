@@ -31,7 +31,7 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 
 `SC0238` reports an owned field of a struct with a custom destructor (`[[sc::drop]]` or `[[sc::drop_ptr]]`) that is neither a `_Nullable` owned pointer nor an owned slice. The destructor receives a borrow and can release a field only with `_Take`, which needs a `_Nullable` place. That includes a field held by value whose type needs dropping. Make the field a `_Nullable` owned pointer, or remove the custom destructor so drop glue releases the field.
 
-`SC0239` reports an array whose elements need dropping: owned pointers or slices, or structs that own something, at any depth. No backend drops array elements yet, so such an array would leak every element. A struct whose only cleanup is a handle destructor (`[[sc::drop_ptr]]`) is released only through an owned pointer, so an array of it held by value is accepted.
+SC0239 is retired (ADR 0006) and is not reused.
 
 `SC0240` reports an identifier that starts with `_sc_`, in safe code and inside `__unsafe`: a variable, parameter, function, field, tag, typedef, enum constant or label, including one a macro expands to. The compiler reserves that prefix for the hidden names it declares beside the program's own, such as the temporaries of drop on overwrite, and a program's name there could be shadowed by one of them. Each name is reported once, where it first appears. Rename it.
 
@@ -42,6 +42,8 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 `SC0306` reports moving an owned field out of a struct that drops its fields, through drop glue or a custom destructor. Moves are tracked per variable, so the struct's drop would release that field a second time. Empty a `_Nullable` pointer field with `_Take`, or move the whole struct.
 
 `SC0307` reports moving an owned value out from behind a pointer, outside `__unsafe`: `p->a`, `(*p).a` or `*pp` in a move position. The place belongs to a variable this function cannot see, whose drop would release the value a second time. Empty the place with `_Take`, which leaves `nullptr` behind for that drop to skip.
+
+For fixed arrays that own their elements, `SC0306` also rejects partial moves out of the array, and `SC0307` rejects moves through a borrowed array parameter or slice. `SC0301` rejects a declaration without an initializer or an owned element write into an uninitialized owner. `SC0302` rejects a write into an owner that may have moved, including during the right-hand side. [Storage and initializer diagnostics](adr/0006-owned-fixed-arrays.md)
 
 SC0308 is retired (ADR 0004) and is not reused.
 

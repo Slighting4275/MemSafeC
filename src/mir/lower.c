@@ -57,7 +57,7 @@ static void sc_reject_move_behind_pointer(ScLowerCtx *lc, const ScExpr *e, const
 }
 
 static void sc_reject_indexed_move(ScLowerCtx *lc, const ScExpr *e, const ScType *ty, bool allow_move) {
-    if (!allow_move || lc->in_unsafe || !sc_type_is_owned(ty) || !sc_place_has_index(e)) return;
+    if (!allow_move || !sc_type_is_owned(ty) || !sc_place_has_index(e)) return;
     for (const ScExpr *place = e; place != nullptr; place = sc_place_base(place)) {
         if (place->is_array_param || (place->kind == SC_EXPR_MEMBER && place->member.is_arrow) ||
             (place->kind == SC_EXPR_UNARY && place->unary.op == SC_TOK_STAR) ||
@@ -474,6 +474,10 @@ static ScMirPlace sc_ref_pointee(const ScLowerCtx *lc, uint32_t local) {
 
 static ScMirPlace sc_ref_indirect(ScLowerCtx *lc, const ScExpr *e) {
     uint32_t local = sc_lower_expr(lc, e, nullptr, false);
+    if (e->ty != nullptr && e->ty->kind == SC_TY_PTR && e->ty->ptr.is_nullable &&
+        sc_type_contains_owning_array(e->ty->ptr.inner)) {
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(local) });
+    }
     return sc_ref_pointee(lc, sc_ref_snapshot(lc, local, e->span));
 }
 
@@ -580,7 +584,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 return tmp;
             }
             if (ty->kind != SC_TY_ARRAY && sc_type_contains_reference(ty)) sc_ref_use(lc, id, e->span);
-            if (allow_move && sc_type_is_owned(lc->fn->locals[id].type)) {
+            if (allow_move && ty->kind != SC_TY_ARRAY && sc_type_is_owned(lc->fn->locals[id].type)) {
                 /* Reading an _Owned variable in a move position transfers ownership */
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
                 sc_mir_emit(lc, (ScMirStmt){

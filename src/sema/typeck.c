@@ -351,19 +351,11 @@ static ScStmt *sc_glue_if(ScTypeChecker *tc, ScExpr *cond, ScStmt *then_br) {
     return s;
 }
 
-/* ADR 0001 decision 9: no backend drops array elements yet, so an array of
- * values that need dropping (owned pointers or slices, or structs that own
- * something, at any depth of nesting) is an error until it is supported. */
-static void sc_reject_owned_array(ScDiagEngine *diag, const ScType *t, ScSpan span) {
-    if (t == nullptr || t->kind != SC_TY_ARRAY) return;
-    if (sc_type_needs_drop(t)) {
-        sc_diag_error(diag, "SC0239", span,
-                      "arrays of values that need dropping are not supported yet: no backend would drop the elements");
-    }
-}
-
 /* Whether dropping a value of type `t` calls some custom destructor. */
 static bool sc_type_reaches_destructor(const ScType *t) {
+    if (t->kind == SC_TY_ARRAY) {
+        return sc_type_needs_drop(t) && sc_type_reaches_destructor(t->array.elem);
+    }
     if (t->kind == SC_TY_STRUCT) {
         const ScStructInfo *r = t->record;
         return r->drop_fn != SC_SYM_NONE || r->drop_ptr_fn != SC_SYM_NONE ||
@@ -397,7 +389,9 @@ static void sc_glue_settle_destructors(ScSemaContext *ctx) {
 /* Mark every struct type whose glue function a drop of `t` runs, directly or
  * through the glue of another. A custom destructor stops the walk. */
 static void sc_glue_mark(ScTypeChecker *tc, const ScType *t) {
-    if (t->kind == SC_TY_PTR && t->ptr.is_owned) {
+    if (t->kind == SC_TY_ARRAY) {
+        sc_glue_mark(tc, t->array.elem);
+    } else if (t->kind == SC_TY_PTR && t->ptr.is_owned) {
         sc_glue_mark(tc, t->ptr.inner);
     } else if (t->kind == SC_TY_SLICE && t->slice.is_owned) {
         sc_glue_mark(tc, t->slice.elem);
@@ -417,11 +411,51 @@ static void sc_glue_mark(ScTypeChecker *tc, const ScType *t) {
     }
 }
 
-/* The drop of the value at `place`, of type `ty`: the whole drop with heap
- * frees when `frees`, else only its destructor calls. nullptr when nothing
- * needs to run. `depth` keeps nested slice loop counters apart. */
+static ScStmt *sc_drop_place(ScTypeChecker *tc, ScExpr *place, ScType *ty, bool frees, unsigned depth);
+
+/* Initialize the counter to the extent, then decrement before each access. */
+static size_t sc_drop_elements(ScTypeChecker *tc, ScExpr *place, ScType *elem, ScExpr *extent,
+                               bool frees, unsigned depth, ScStmt **body) {
+    ScSpan span = place->span;
+    ScType *usize = tc->ctx->ty_usize;
+    char counter[32];
+    snprintf(counter, sizeof counter, "_sc_i%u", depth);
+    ScSymId name = sc_intern(tc->ctx->intern, counter);
+    ScExpr *element = sc_glue_new_expr(tc, SC_EXPR_INDEX, elem, span);
+    element->index.base = place;
+    element->index.index = sc_glue_ident(tc, name, usize, span);
+    element->index.bounds_elided = true;
+    ScStmt *drop = sc_drop_place(tc, element, elem, frees, depth + 1);
+    if (drop == nullptr) return 0;
+
+    ScStmt *decl = sc_glue_new_stmt(tc, SC_STMT_VAR, span);
+    decl->var.name = name;
+    decl->var.resolved_type = usize;
+    decl->var.init = extent;
+    ScStmt *step[] = {
+        sc_glue_expr_stmt(tc, sc_glue_binary(tc, SC_TOK_MINUS_EQ, sc_glue_ident(tc, name, usize, span),
+                                             sc_glue_int(tc, 1, usize, span), usize)),
+        drop,
+    };
+    ScStmt *loop = sc_glue_new_stmt(tc, SC_STMT_WHILE, span);
+    loop->while_s.cond = sc_glue_binary(tc, SC_TOK_GT, sc_glue_ident(tc, name, usize, span),
+                                        sc_glue_int(tc, 0, usize, span), tc->ctx->ty_bool);
+    loop->while_s.body = sc_glue_block(tc, step, 2, span);
+    body[0] = decl;
+    body[1] = loop;
+    return 2;
+}
+
+/* The drop of the value at `place`, with heap frees when `frees`, otherwise
+ * only destructor calls. `depth` keeps nested loop counters apart. */
 static ScStmt *sc_drop_place(ScTypeChecker *tc, ScExpr *place, ScType *ty, bool frees, unsigned depth) {
     ScSpan span = place->span;
+    if (ty->kind == SC_TY_ARRAY) {
+        ScStmt *body[2];
+        ScExpr *extent = sc_glue_int(tc, ty->array.len, tc->ctx->ty_usize, span);
+        size_t n = sc_drop_elements(tc, place, ty->array.elem, extent, frees, depth, body);
+        return n == 0 ? nullptr : sc_glue_block(tc, body, n, span);
+    }
     if (ty->kind == SC_TY_STRUCT) {
         const ScStructInfo *r = ty->record;
         if (r->drop_fn != SC_SYM_NONE) {
@@ -459,35 +493,9 @@ static ScStmt *sc_drop_place(ScTypeChecker *tc, ScExpr *place, ScType *ty, bool 
         return sc_glue_if(tc, sc_glue_not_null(tc, place), sc_glue_block(tc, body, n, span));
     }
     if (ty->kind == SC_TY_SLICE && ty->slice.is_owned) {
-        ScType *usize = tc->ctx->ty_usize;
-        char counter[32];
-        snprintf(counter, sizeof counter, "_sc_i%u", depth);
-        ScSymId i_name = sc_intern(tc->ctx->intern, counter);
-        ScExpr *element = sc_glue_new_expr(tc, SC_EXPR_INDEX, ty->slice.elem, span);
-        element->index.base = place;
-        element->index.index = sc_glue_ident(tc, i_name, usize, span);
-        element->index.bounds_elided = true; /* the counter runs from len - 1 down to 0 */
-        ScStmt *element_drop = sc_drop_place(tc, element, ty->slice.elem, frees, depth + 1);
         ScStmt *body[3];
-        size_t n = 0;
-        if (element_drop != nullptr) {
-            /* size_t i = s.len; while (i > 0) { i -= 1; drop(s[i]); } */
-            ScStmt *counter_decl = sc_glue_new_stmt(tc, SC_STMT_VAR, span);
-            counter_decl->var.name = i_name;
-            counter_decl->var.resolved_type = usize;
-            counter_decl->var.init = sc_glue_member(tc, place, "len", usize);
-            body[n++] = counter_decl;
-            ScStmt *step_body[2] = {
-                sc_glue_expr_stmt(tc, sc_glue_binary(tc, SC_TOK_MINUS_EQ, sc_glue_ident(tc, i_name, usize, span),
-                                                     sc_glue_int(tc, 1, usize, span), usize)),
-                element_drop,
-            };
-            ScStmt *loop = sc_glue_new_stmt(tc, SC_STMT_WHILE, span);
-            loop->while_s.cond = sc_glue_binary(tc, SC_TOK_GT, sc_glue_ident(tc, i_name, usize, span),
-                                                sc_glue_int(tc, 0, usize, span), tc->ctx->ty_bool);
-            loop->while_s.body = sc_glue_block(tc, step_body, 2, span);
-            body[n++] = loop;
-        }
+        ScExpr *extent = sc_glue_member(tc, place, "len", tc->ctx->ty_usize);
+        size_t n = sc_drop_elements(tc, place, ty->slice.elem, extent, frees, depth, body);
         if (frees) {
             ScExpr *release = sc_glue_new_expr(tc, SC_EXPR_DROP_FREE, tc->ctx->ty_void, span);
             release->drop_free.place = place;
@@ -503,6 +511,7 @@ static ScStmt *sc_drop_place(ScTypeChecker *tc, ScExpr *place, ScType *ty, bool 
 /* A type whose drop is more than one statement Backend A always wrote the
  * same way: it has drop glue somewhere in it. */
 static bool sc_drop_is_deep(const ScType *ty) {
+    if (ty->kind == SC_TY_ARRAY) return true;
     if (ty->kind == SC_TY_STRUCT) return sc_struct_has_glue(ty->record);
     if (ty->kind == SC_TY_PTR && ty->ptr.is_owned && ty->ptr.inner->kind == SC_TY_STRUCT) {
         return sc_struct_has_glue(ty->ptr.inner->record);
@@ -547,7 +556,7 @@ static void sc_exit_push_drop(ScTypeChecker *tc, ScSymId name, ScType *ty, const
     };
     if (sc_drop_is_deep(ty)) {
         action.drop = sc_drop_place(tc, sc_glue_ident(tc, name, ty, span), ty, true, 0);
-        if (ty->kind == SC_TY_SLICE) {
+        if (ty->kind == SC_TY_ARRAY || ty->kind == SC_TY_SLICE) {
             action.drop_destructors = sc_drop_place(tc, sc_glue_ident(tc, name, ty, span), ty, false, 0);
         }
     }
@@ -569,6 +578,17 @@ static void sc_check_array_storage(ScTypeChecker *tc, const ScType *ty, ScSpan s
     if (sc_type_contains_owning_array(ty)) {
         sc_diag_error(tc->ctx->diag, "SC0207", span,
                       "an owning array requires automatic storage, including when held by a struct");
+    }
+}
+
+static void sc_check_const_array_owner(ScTypeChecker *tc, const ScType *ty, bool qualified, ScSpan span) {
+    if (!sc_type_contains_owning_array(ty)) return;
+    while (ty != nullptr && ty->kind == SC_TY_ARRAY) {
+        qualified |= ty->is_const;
+        ty = ty->array.elem;
+    }
+    if (ty != nullptr && ty->kind == SC_TY_STRUCT && (qualified || ty->is_const) && sc_type_needs_drop(ty)) {
+        sc_diag_error(tc->ctx->diag, "SC0229", span, "a droppable value with array storage must be mutable for its destructor");
     }
 }
 
@@ -2377,6 +2397,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 if (s->var.is_static) sc_reject_zeroed(tc, ty, s->span, "this static");
             }
             sc_push_sym(tc, s->var.name, ty, s->var.is_const);
+            sc_check_const_array_owner(tc, ty, s->var.is_const, s->span);
             if (s->var.is_static) {
                 sc_check_array_storage(tc, ty, s->span);
             } else if (sc_type_contains_owning_array(ty)) {
@@ -2391,7 +2412,6 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                     sc_diag_error(tc->ctx->diag, "SC0214", s->span, "an owning array requires a brace initializer");
                 }
             }
-            sc_reject_owned_array(tc->ctx->diag, ty, s->span);
             if (!s->var.is_static) sc_exit_push_drop(tc, s->var.name, ty, s, s->span);
             if (!s->var.is_static) s->var.vrp_binding = sc_record_vrp_binding(tc, ty);
             if (!s->var.is_static && sc_is_char_pointer(ty) && ty->ptr.inner->is_const && s->var.init != nullptr &&
@@ -2841,7 +2861,7 @@ bool sc_typecheck(ScArena *arena,
                         si->has_owned_fields = true;
                     }
                     si->has_owning_array |= sc_type_contains_owning_array(ft);
-                    sc_reject_owned_array(diag, ft, d->record.fields[f].span);
+                    sc_check_const_array_owner(&tc, ft, false, d->record.fields[f].span);
                     /* ADR 0001 decision 4: the destructor gets a borrow and can
                      * release a field only by _Take, which needs a _Nullable
                      * place (an owned slice it frees through `.ptr`). */
@@ -2965,7 +2985,6 @@ bool sc_typecheck(ScArena *arena,
             }
             d->global.resolved_type = sc_resolve_type(&tc, d->global.type);
             sc_check_array_storage(&tc, d->global.resolved_type, d->span);
-            sc_reject_owned_array(diag, d->global.resolved_type, d->span);
             if (d->global.init != nullptr) {
                 ScType *ity = sc_check_initializer(&tc, d->global.init, d->global.resolved_type);
                 sc_check_init_value(&tc, d->global.resolved_type, ity, d->span);
@@ -3001,8 +3020,10 @@ bool sc_typecheck(ScArena *arena,
                                 d->func.params[p].resolved_type->is_const);
                     tc.syms[tc.sym_count - 1].is_array_param = d->func.params[p].resolved_type->kind == SC_TY_ARRAY;
                     (void)sc_record_vrp_binding(&tc, d->func.params[p].resolved_type);
-                    sc_exit_push_drop(&tc, d->func.params[p].name, d->func.params[p].resolved_type,
-                                      &d->func.params[p], d->func.params[p].span);
+                    if (!tc.syms[tc.sym_count - 1].is_array_param) {
+                        sc_exit_push_drop(&tc, d->func.params[p].name, d->func.params[p].resolved_type,
+                                          &d->func.params[p], d->func.params[p].span);
+                    }
                 }
             }
             if (sc_is_crt_main(&tc, d) && tc.sym_count == first_param + 2) {

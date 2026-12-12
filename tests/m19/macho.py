@@ -324,19 +324,28 @@ def pack_traps(image, companion):
 
 
 def owned_arrays(compiler, work):
+    sources = ("tests/owned_arrays/take.sc", "tests/pass/20_owned_array_field.sc")
     for target in TARGETS:
-        source = "tests/owned_arrays/take.sc"
-        plain = build(compiler, target, work / target, source)
-        debug = build(compiler, target, work / (target + "-g"), source, debug=True)
-        for image in (plain, debug):
-            image.signed()
-            run_entry(image, work, "indexed-take", [], 0)
-        _, off, size = plain.sections["__text"]
-        assert plain.sections["__text"] == debug.sections["__text"]
-        assert plain.data[off:off + size] == debug.data[off:off + size]
-        verification = run("llvm-dwarfdump", "--verify", dsym(debug))
-        assert "No errors." in verification and "warning:" not in verification.lower()
-        print(f"PASS [owned arrays] {target} indexed take, signature, DWARF and text parity")
+        for source in sources:
+            output = work / f"{target}-{Path(source).stem}"
+            plain = build(compiler, target, output, source)
+            debug = build(compiler, target, output.with_suffix(".debug"), source, debug=True)
+            for image in (plain, debug):
+                image.signed()
+                run_entry(image, work, image.path.name, [], 0)
+            _, off, size = plain.sections["__text"]
+            assert plain.sections["__text"] == debug.sections["__text"]
+            assert plain.data[off:off + size] == debug.data[off:off + size]
+            companion = dsym(debug)
+            verification = run("llvm-dwarfdump", "--verify", companion)
+            assert "No errors." in verification and "warning:" not in verification.lower()
+            if source == sources[1]:
+                for name in ("_sc_i0", "_sc_i1"):
+                    die = run("llvm-dwarfdump", "--show-parents", f"--name={name}", companion)
+                    assert "DW_TAG_lexical_block" in die and re.search(r"DW_AT_artificial\s+\(true\)", die)
+                user = run("llvm-dwarfdump", "--name=values", "--name=variants", companion)
+                assert '"values"' in user and '"variants"' in user and "DW_AT_artificial" not in user
+        print(f"PASS [owned arrays] {target} indexed take, reverse drops, signature, DWARF and text parity")
 
 
 def shipping(compiler, work):
