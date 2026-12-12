@@ -1002,6 +1002,11 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             uint64_t len;
             if (!sc_array_bound(tc, at->array.len_expr, at->span, &len)) return tc->ctx->ty_error;
             ScType *elem = sc_resolve_type(tc, at->array.elem);
+            if (elem == nullptr) {
+                sc_diag_error(tc->ctx->diag, "SC0228", at->span,
+                              "`auto` type inference needs a plain identifier declarator (no array, pointer or slice)");
+                return tc->ctx->ty_error;
+            }
             if (elem == tc->ctx->ty_error) return elem;
             if (!sc_complete_object_type(elem)) {
                 sc_diag_error(tc->ctx->diag, "SC0233", at->span, "array element must have complete object type");
