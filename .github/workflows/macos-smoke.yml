@@ -1,0 +1,63 @@
+name: macOS native smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Cross-build Mach-O executables
+        run: |
+          filc="$RUNNER_TEMP/filc-0.687-linux-x86_64"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/pizlonator/fil-c/releases/download/v0.687/filc-0.687-linux-x86_64.tar.xz \
+            --output "$filc.tar.xz"
+          printf '%s  %s\n' aab538401f78a47ab261ee79afed8c6b99e1d4848e263ae159a75b03c1288da1 "$filc.tar.xz" | sha256sum --check
+          tar -xJf "$filc.tar.xz" -C "$RUNNER_TEMP"
+          (cd "$filc" && ./setup.sh)
+          make -j4 FILCC="$filc/build/bin/filcc" release
+          for target in aarch64-macos x86_64-macos; do
+            python3 tests/m19/macos_smoke.py build "$target" "build/macos-smoke/$target"
+          done
+          # The tar archive preserves executable modes and dSYM bundle paths.
+          tar -cf build/macos-smoke.tar -C build macos-smoke
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-smoke
+          path: build/macos-smoke.tar
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-macos
+          - runner: macos-15-intel
+            target: x86_64-macos
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-smoke
+          path: build
+      - name: Verify signatures and DWARF, then run the native executables
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          tar -xf build/macos-smoke.tar -C build
+          python3 tests/m19/macos_smoke.py smoke "$TARGET" "build/macos-smoke/$TARGET"
