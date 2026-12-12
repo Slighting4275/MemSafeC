@@ -14,6 +14,21 @@ typedef struct Rejection {
 } Rejection;
 
 static const Rejection REJECTIONS[] = {
+    { "SC0242", "typedef int Number; int main(void) { return _Generic(0, int: 1, Number: 2); }\n" },
+    { "SC0242", "int main(void) { return _Generic(0, default: 1, default: 2); }\n" },
+    { "SC0243", "int main(void) { return _Generic(0, double: 1); }\n" },
+    { "SC0244", "int main(void) { return _Generic(0, void: 1, default: 0); }\n" },
+    { "SC0244", "int main(void) { return _Generic(0, auto *: 1, default: 0); }\n" },
+    { "SC0244", "struct Pending { char bytes[_Generic(0, struct Pending: 4, default: 1)]; };\n" },
+    { "SC0302", "[[sc::drop(clean)]] struct Token { int value; };"
+      " void clean(struct Token *t) { (void)t; } void consume(struct Token t) { (void)t; }"
+      " int main(void) { struct Token t = {5};"
+      " _Generic(0, int: consume(t), default: 0); return t.value; }\n" },
+    { "SC0203", "int main(void) { return _Generic(0, int: 0, default: (int *)1); }\n" },
+    { "SC0226", "extern int foreign(void);"
+      " int main(void) { return _Generic(0, int: 0, default: foreign()); }\n" },
+    { "SC0225", "int main(void) { char bytes[1] = {};"
+      " return (int)_Generic(0, int: sc_write_stdout)(&bytes[0], 2); }\n" },
     { "SC0241", "int main(void) { __unsafe { return 0; } }\n" },
     { "SC0241", "__unsafe int main(void) { return 0; }\n" },
     { "SC0241", "__unsafe extern int f(void); int main(void) { return 0; }\n" },
@@ -164,6 +179,29 @@ int main(int argc, char **argv) {
     REQUIRE(layout.status == 0 && strstr(layout.out.data, "field flag bit=4294967296 width=1") != nullptr);
     free_result(layout);
 
+    static const struct {
+        const char *flag;
+        int choice;
+    } generic_targets[] = {
+        { "--target=x86_64-linux-gnu", 1 },
+        { "--target=aarch64-linux-gnu", 1 },
+        { "--target=x86_64-windows-msvc", 2 },
+        { "--target=aarch64-macos", 2 },
+        { "--target=x86_64-macos", 2 },
+    };
+    for (size_t i = 0; i < sizeof generic_targets / sizeof generic_targets[0]; ++i) {
+        char program[160];
+        snprintf(program, sizeof program,
+                 "#include <stdint.h>\nstatic_assert(_Generic((uint64_t)0, unsigned long: 1, "
+                 "unsigned long long: 2) == %d);\n", generic_targets[i].choice);
+        write_source(source, program);
+        Result result = run_command_timeout((const char *const[]){
+            compiler, "check", generic_targets[i].flag, source, nullptr }, 30);
+        if (result.status != 0) fprintf(stderr, "%s\n%s", generic_targets[i].flag, result.err.data);
+        REQUIRE(result.status == 0);
+        free_result(result);
+    }
+
     /* Source include paths must reach the checked frontend and stay away from
      * the trusted headers used to compile the emitted C. */
     write_source(source_header, "#define EXPECTED 7\n");
@@ -250,6 +288,51 @@ int main(int argc, char **argv) {
         "sizeof(text) == text_width && text_width == 2 && sizeof(boxed) == 3 &&\n"
         "sizeof(wide) == wide_sum && wide_sum == 8 && sizeof(small) == wrapped && wrapped == 1 ? 0 : 1; }\n");
     require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
+        "typedef int Number;\n"
+        "static int pick_int(int value) { return value + 1; }\n"
+        "static int pick_other(int value) { return value + 2; }\n"
+        "int main(void) { const Number n = 4; int x = 1; int y = 2; int effect = 0;\n"
+        "const int *const p = &n; const int data[2] = {};\n"
+        "_Generic(n, Number: x, default: y) = 8;\n"
+        "int chosen = _Generic(effect++, int: _Generic(p, const int *: 1, int *: 2), default: 3);\n"
+        "return _Generic(n, Number: pick_int, default: pick_other)(n) == 5 && x == 8 && y == 2 &&\n"
+        "chosen == 1 && effect == 0 && _Generic(data, const int *: 1, default: 0) ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
+        "[[sc::drop(clean)]] struct Token { int value; };\n"
+        "void clean(struct Token *t) { sc_print_i64(t->value); }\n"
+        "void consume(struct Token t) { (void)t; }\n"
+        "int main(void) { struct Token t = {5};\n"
+        "_Generic(0, int: 0, default: consume(t));\n"
+        "_Generic(consume(t), int: 9, default: 0);\n"
+        "sc_print_i64(t.value);\n"
+        "_Generic(0, int: consume(t), default: 0);\n"
+        "return 0; }\n");
+    require_checked_program(compiler, source, output, include_dir, "55");
+    write_source(source,
+        "#include <stdint.h>\n"
+        "#define FLOAT_CHOICE _Generic(0.25f, float: 2, double: 3, default: 0)\n"
+        "static_assert(FLOAT_CHOICE == 2);\n"
+        "static_assert(_Generic(0.25f + 0.5, double: 3, default: 0) == 3);\n"
+        "static_assert(_Generic(1L, long: 4, long long: 5) == 4);\n"
+        "static_assert(_Generic(1 + 2LL, long: 4, long long: 5) == 5);\n"
+        "static_assert(_Generic((typeof(2LL))1, long: 4, long long: 5) == 5);\n"
+        "static_assert(_Generic(1 == 1, int: 1, bool: 0));\n"
+        "static_assert(_Generic((uint8_t)2 << 1, int: 1, default: 0));\n"
+        "static_assert(_Generic(1UL + 2LL, unsigned long long: 1, default: 0));\n"
+        "struct Bits { unsigned width : _Generic(0.5f, float: 3, default: 5); };\n"
+        "typedef int Row[3];\n"
+        "int main(int argc, char *argv[]) { const Row row = {};\n"
+        "int n = 0; uint8_t bytes[_Generic(n, int: 2, default: 3)] = {'O', 'K'};\n"
+        "_Generic(argc++, int: 0, default: 1);\n"
+        "struct Bits field = {}; unsigned field_input = 15; field.width = field_input;\n"
+        "if (_Generic(row, const int *: 0, default: 1) || field.width != 7) return 2;\n"
+        "if (_Generic(0.25f, float: 0.25f, default: 0.0) != 0.25) return 2;\n"
+        "const char *name = _Generic(0, int: argv, default: argv)[0];\n"
+        "if (argc != 1 || name[0] == 0) return 3;\n"
+        "return _Generic(n, int: sc_write_stdout, default: sc_read_stdin)(&bytes[0], sizeof(bytes)) == 2 ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "OK");
     char generated[160];
     snprintf(generated, sizeof generated, "%s.c", output);
     REQUIRE(unlink(generated) == 0);

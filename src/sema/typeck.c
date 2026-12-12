@@ -96,6 +96,7 @@ typedef struct ScTypeChecker {
     size_t decl_cap;
     ScCstrUse *cstr_uses;
     bool checking_callee;
+    bool unevaluated;
     const ScType *stdout_type;
     ScSymId initializing_name;
     bool initializing_static;
@@ -203,7 +204,7 @@ static ScVrpBinding *sc_record_vrp_binding(ScTypeChecker *tc, const ScType *type
 
 /* M5c: an identifier place is reassigned or has its address taken. */
 static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address_taken) {
-    if (place == nullptr) return;
+    if (place == nullptr || tc->unevaluated) return;
     const ScExpr *object = place;
     if (place->kind == SC_EXPR_MEMBER && !place->member.is_arrow && place->member.base->ty != nullptr &&
         place->member.base->ty->kind == SC_TY_SLICE) {
@@ -1213,6 +1214,7 @@ static bool sc_require_cstr(ScTypeChecker *tc, const ScExpr *e, bool crt_only) {
     if (sc_crt_string(e) || (!crt_only && e->kind == SC_EXPR_STR)) return true;
     const ScCstrProof *proof = sc_local_cstr(tc, e);
     if (proof == nullptr || (crt_only && !proof->from_crt)) return false;
+    if (tc->unevaluated) return true;
     ScCstrUse *use = sc_arena_alloc(tc->ctx->arena, ScCstrUse);
     *use = (ScCstrUse){ .proof = proof, .span = e->span, .next = tc->cstr_uses };
     tc->cstr_uses = use;
@@ -1500,6 +1502,122 @@ static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const Sc
     }
 }
 
+static bool sc_generic_type_known(const ScType *type) {
+    if (type == nullptr || type->kind == SC_TY_ERROR) return false;
+    switch (type->kind) {
+        case SC_TY_PTR: return sc_generic_type_known(type->ptr.inner);
+        case SC_TY_ARRAY: return sc_generic_type_known(type->array.elem);
+        case SC_TY_SLICE: return sc_generic_type_known(type->slice.elem);
+        case SC_TY_FUNC:
+            if (!sc_generic_type_known(type->func.ret)) return false;
+            for (size_t i = 0; i < type->func.param_count; ++i) {
+                if (!sc_generic_type_known(type->func.params[i])) return false;
+            }
+            return true;
+        default: return true;
+    }
+}
+
+static ScType *sc_check_unevaluated(ScTypeChecker *tc, ScExpr *expr) {
+    bool was_unevaluated = tc->unevaluated;
+    bool was_callee = tc->checking_callee;
+    tc->unevaluated = true;
+    tc->checking_callee = false;
+    ScType *type = sc_check_expr(tc, expr);
+    tc->checking_callee = was_callee;
+    tc->unevaluated = was_unevaluated;
+    return type;
+}
+
+static bool sc_resolve_generic(ScTypeChecker *tc, ScExpr *e);
+
+static bool sc_select_generic(ScTypeChecker *tc, ScExpr *e) {
+    ScDiagEngine *diag = tc->ctx->diag;
+    const ScTargetInfo *target = tc->ctx->target;
+    ScType *control = sc_check_unevaluated(tc, e->generic.control);
+    if (control == tc->ctx->ty_error || diag->recursion_limit_exceeded) return false;
+    if (!sc_generic_type_known(control)) {
+        sc_diag_error(diag, "SC0244", e->span, "_Generic controlling expression has an unresolved type");
+        return false;
+    }
+    ScType converted = sc_ctype_generic_value_type(target, e->generic.control);
+    converted.is_const = converted.is_volatile = false;
+    ScType element;
+    if (control->kind == SC_TY_ARRAY) {
+        element = *control->array.elem;
+        element.is_const |= control->is_const;
+        element.is_volatile |= control->is_volatile;
+        converted = (ScType){ .kind = SC_TY_PTR, .ptr.inner = &element };
+    } else if (control->kind == SC_TY_FUNC) {
+        converted = (ScType){ .kind = SC_TY_PTR, .ptr.inner = control };
+    }
+
+    size_t count = e->generic.count;
+    ScType **types = sc_arena_alloc_array(tc->ctx->arena, ScType *, count);
+    ScExpr *selected = nullptr, *fallback = nullptr;
+    bool valid = true;
+    for (size_t i = 0; i < count; ++i) {
+        const ScGenericAssociation *item = &e->generic.associations[i];
+        if (item->type == nullptr) {
+            if (fallback != nullptr) {
+                sc_diag_error(diag, "SC0242", item->span, "duplicate default in _Generic");
+                valid = false;
+            }
+            fallback = item->expr;
+            continue;
+        }
+        ScType *type = sc_resolve_type(tc, item->type);
+        if (!sc_complete_object_type(type) || !sc_generic_type_known(type)) {
+            if (type != tc->ctx->ty_error) {
+                sc_diag_error(diag, "SC0244", item->span, "_Generic association requires a complete object type");
+            }
+            valid = false;
+            continue;
+        }
+        types[i] = type;
+        for (size_t j = 0; j < i; ++j) {
+            if (types[j] != nullptr && sc_ctype_generic_compatible(target, type, types[j])) {
+                sc_diag_error(diag, "SC0242", item->span, "duplicate compatible type in _Generic");
+                valid = false;
+                break;
+            }
+        }
+        if (sc_ctype_generic_compatible(target, &converted, type)) {
+            if (selected != nullptr && valid) {
+                sc_diag_error(diag, "SC0242", item->span, "multiple _Generic associations match the controlling type");
+                valid = false;
+            }
+            selected = item->expr;
+        }
+    }
+
+    if (!valid) return false;
+    if (selected == nullptr) selected = fallback;
+    if (selected == nullptr) {
+        sc_diag_error(diag, "SC0243", e->span, "_Generic has no matching association or default");
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        ScExpr *arm = e->generic.associations[i].expr;
+        if (arm != selected && sc_check_unevaluated(tc, arm) == tc->ctx->ty_error) valid = false;
+    }
+    if (!valid || !sc_resolve_generic(tc, selected)) return false;
+
+    /* Preserve lvalues and function designators. Check the result in the
+     * original context so MIR and both backends see the same expression. */
+    *e = *selected;
+    return true;
+}
+
+static bool sc_resolve_generic(ScTypeChecker *tc, ScExpr *e) {
+    if (e->kind != SC_EXPR_GENERIC) return true;
+    ScDiagEngine *diag = tc->ctx->diag;
+    if (!sc_recursion_enter(diag, e->span)) return false;
+    bool resolved = sc_select_generic(tc, e);
+    sc_recursion_leave(diag);
+    return resolved;
+}
+
 static ScType *sc_check_expr_as(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     if (e == nullptr) return tc->ctx->ty_void;
     ScDiagEngine *diag = tc->ctx->diag;
@@ -1507,7 +1625,7 @@ static ScType *sc_check_expr_as(ScTypeChecker *tc, ScExpr *e, ScType *init_type)
         e->ty = tc->ctx->ty_error;
         return e->ty;
     }
-    ScType *result = sc_check_expr_impl(tc, e, init_type);
+    ScType *result = sc_resolve_generic(tc, e) ? sc_check_expr_impl(tc, e, init_type) : tc->ctx->ty_error;
     sc_recursion_leave(diag);
     e->ty = sc_check_resolved_type(tc, result, e->span);
     return e->ty;
@@ -1547,32 +1665,25 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_INT: {
             /* Select the literal's width from its suffix, radix, and target. */
             uint64_t v = e->int_lit.val;
-            bool small = e->int_lit.long_count == 0;
-            if (e->int_lit.long_count == 1) {
+            bool signed_candidate = !e->int_lit.is_unsigned;
+            bool unsigned_candidate = e->int_lit.is_unsigned || !e->int_lit.is_decimal;
+            if (e->int_lit.long_count == 0) {
+                if (signed_candidate && v <= INT32_MAX) return tc->ctx->ty_i32;
+                if (unsigned_candidate && v <= UINT32_MAX) return tc->ctx->ty_u32;
+            }
+            if (e->int_lit.long_count <= 1) {
                 bool long_is_wide = tc->ctx->target->long_size == 8;
-                if (!e->int_lit.is_unsigned && v <= (long_is_wide ? INT64_MAX : INT32_MAX)) {
+                if (signed_candidate && v <= (long_is_wide ? INT64_MAX : INT32_MAX)) {
                     return sc_make_prim(a, SC_PRIM_LONG, false);
                 }
-                if ((e->int_lit.is_unsigned || !e->int_lit.is_decimal) &&
-                    v <= (long_is_wide ? UINT64_MAX : UINT32_MAX)) {
+                if (unsigned_candidate && v <= (long_is_wide ? UINT64_MAX : UINT32_MAX)) {
                     return sc_make_prim(a, SC_PRIM_ULONG, false);
                 }
             }
-            if (e->int_lit.is_unsigned) {
-                e->ty = (small && v <= UINT32_MAX) ? tc->ctx->ty_u32 : tc->ctx->ty_u64;
-            } else if (small && v <= INT32_MAX) {
-                e->ty = tc->ctx->ty_i32;
-            } else if (small && !e->int_lit.is_decimal && v <= UINT32_MAX) {
-                e->ty = tc->ctx->ty_u32;
-            } else if (v <= INT64_MAX) {
-                e->ty = tc->ctx->ty_i64;
-            } else {
-                e->ty = tc->ctx->ty_u64;
-            }
-            return e->ty;
+            return sc_make_prim(a, signed_candidate && v <= INT64_MAX ? SC_PRIM_LLONG : SC_PRIM_ULLONG, false);
         }
         case SC_EXPR_FLOAT:
-            e->ty = tc->ctx->ty_f64;
+            e->ty = e->float_is_f32 ? tc->ctx->ty_f32 : tc->ctx->ty_f64;
             return e->ty;
         case SC_EXPR_BOOL:
             e->ty = tc->ctx->ty_bool;
@@ -1606,15 +1717,15 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
             e->ty = sym->type;
-            if (e->ty->kind == SC_TY_FUNC && !tc->checking_callee) e->ty->func.address_taken = true;
+            if (!tc->unevaluated && e->ty->kind == SC_TY_FUNC && !tc->checking_callee) e->ty->func.address_taken = true;
             e->vrp_binding = sym->vrp_binding;
             e->is_array_param = sym->is_array_param;
-            if (tc->checking_array_bound && sym->local_decl != nullptr) {
-                sym->local_decl->var.used_in_array_bound = true;
+            if ((tc->checking_array_bound || tc->unevaluated) && sym->local_decl != nullptr) {
+                sym->local_decl->var.used_at_compile_time = true;
             }
-            if (tc->crt_argc != nullptr && sym->decl_id == tc->crt_argv_decl &&
+            if (!tc->unevaluated && tc->crt_argc != nullptr && sym->decl_id == tc->crt_argv_decl &&
                 e != tc->crt_argv_subscript_base) tc->crt_argv_escape = e;
-            if (sym->scope_depth == 0 && sym->type->kind == SC_TY_FUNC &&
+            if (!tc->unevaluated && sym->scope_depth == 0 && sym->type->kind == SC_TY_FUNC &&
                 strcmp(sc_intern_str(tc->ctx->intern, e->ident), "main") == 0) tc->crt_main_reference = e;
             if (sym->type->kind == SC_TY_FUNC && !tc->checking_callee) {
                 if (sym->type->func.is_foreign) {
@@ -1623,7 +1734,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 } else if (sym->type->func.is_unsafe) {
                     sc_diag_error(tc->ctx->diag, "SC0204", e->span,
                                   "this function is reserved for compiler-generated code");
-                } else if (sym->type->func.needs_direct_call) {
+                } else if (!tc->unevaluated && sym->type->func.needs_direct_call) {
                     sc_diag_error(tc->ctx->diag, "SC0225", e->span,
                                   "this built-in requires a direct call so its safety contract can be checked");
                 }
@@ -1724,7 +1835,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 }
                 /* ADR 0002: the value an owned place holds is dropped when
                  * overwritten. */
-                if (sc_type_is_owned(lt)) {
+                if (!tc->unevaluated && sc_type_is_owned(lt)) {
                     e->binary.overwrite = sc_overwrite_action(tc, lt, e->span);
                 }
                 e->ty = lt;
@@ -1743,6 +1854,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return e->ty;
         }
         case SC_EXPR_CALL: {
+            if (!sc_resolve_generic(tc, e->call.callee)) return tc->ctx->ty_error;
             if (e->call.callee->kind == SC_EXPR_IDENT) {
                 const char *fname = sc_intern_str(tc->ctx->intern, e->call.callee->ident);
                 if (sc_is_banned_unsafe_libc(fname)) {
@@ -1833,6 +1945,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return e->ty;
         }
         case SC_EXPR_INDEX: {
+            if (!sc_resolve_generic(tc, e->index.base)) return tc->ctx->ty_error;
             const ScExpr *base = e->index.base;
             const ScSymEntry *sym = base->kind == SC_EXPR_IDENT ? sc_lookup_sym(tc, base->ident) : nullptr;
             bool crt_index = tc->crt_argc != nullptr && sym != nullptr &&
@@ -1859,7 +1972,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     count == nullptr || count->decl_id != tc->crt_argc_decl) {
                     sc_diag_error(tc->ctx->diag, "SC0202", e->span, "checked argv access requires the original argc and argv parameters");
                 }
-                tc->crt_argv_checked = true;
+                if (!tc->unevaluated) tc->crt_argv_checked = true;
                 e->index.crt_argc = tc->crt_argc;
                 ScType *character = sc_clone_with_const(a, bty->ptr.inner->ptr.inner, true);
                 e->ty = sc_make_ptr(a, character, false, false);
@@ -2129,6 +2242,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_DROP_FREE: /* built after checking, never parsed */
             e->ty = tc->ctx->ty_void;
             return e->ty;
+        case SC_EXPR_GENERIC: /* resolved before checking this expression */
+            return tc->ctx->ty_error;
         case SC_EXPR_ARENA_ALLOC: {
             e->arena_alloc.region = sc_lookup_arena(tc, e->arena_alloc.arena_name);
             if (e->arena_alloc.region == nullptr) {
@@ -2513,7 +2628,9 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
         return;
     }
     int64_t w = 0;
-    if (!sc_eval_const_int(tc, fd->bit_width, &w)) {
+    ScType *width_type = sc_check_unevaluated(tc, fd->bit_width);
+    if (!sc_ctype_is_int(sc_ctype_of_type(tc->ctx->target, width_type)) ||
+        !sc_eval_const_int(tc, fd->bit_width, &w)) {
         sc_diag_error(diag, "SC0223", fd->span, "bitfield width must be an integer constant expression");
         return;
     }
@@ -2560,6 +2677,7 @@ static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
         sc_diag_error(diag, "SC0225", call->span, msg);
         return;
     }
+    if (tc->unevaluated) return;
     for (int k = 0; k < 2; ++k) {
         int idx = r->str_args[k];
         if (idx < 0 || (size_t)idx >= call->call.arg_count) continue;
@@ -2958,7 +3076,8 @@ static bool sc_same_tag_definition(const ScDecl *a, const ScDecl *b) {
         const ScToken *x = &a->tag_tokens[i], *y = &b->tag_tokens[i];
         if (x->kind != y->kind || x->sym != y->sym || x->int_val != y->int_val ||
             x->int_is_unsigned != y->int_is_unsigned || x->int_long_count != y->int_long_count ||
-            x->int_is_decimal != y->int_is_decimal || x->float_val != y->float_val) return false;
+            x->int_is_decimal != y->int_is_decimal || x->float_val != y->float_val ||
+            x->float_is_f32 != y->float_is_f32) return false;
     }
     return true;
 }

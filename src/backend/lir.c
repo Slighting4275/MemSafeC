@@ -1634,6 +1634,8 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)e->sizeof_expr.value });
             return r;
         }
+        case SC_EXPR_GENERIC: /* type checking must select and erase it */
+            abort();
         case SC_EXPR_DROP_FREE: {
             /* Native code has no free (ADR 0001, decision 7): the drop glue's
              * heap release is a no-op here. */

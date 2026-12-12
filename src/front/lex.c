@@ -71,6 +71,7 @@ const char *sc_tok_kind_name(ScTokKind kind) {
         case SC_TOK_KW_SIGNED: return "signed";
         case SC_TOK_KW_SIZEOF: return "sizeof";
         case SC_TOK_KW_ALIGNOF: return "alignof";
+        case SC_TOK_KW_GENERIC: return "_Generic";
         case SC_TOK_KW_STATIC: return "static";
         case SC_TOK_KW_STATIC_ASSERT: return "static_assert";
         case SC_TOK_KW_STRUCT: return "struct";
@@ -198,6 +199,7 @@ static const ScKwEntry SC_KEYWORDS[] = {
     { "sizeof",        SC_TOK_KW_SIZEOF },
     { "alignof",       SC_TOK_KW_ALIGNOF },
     { "_Alignof",      SC_TOK_KW_ALIGNOF },
+    { "_Generic",      SC_TOK_KW_GENERIC },
     { "static",        SC_TOK_KW_STATIC },
     { "static_assert", SC_TOK_KW_STATIC_ASSERT },
     { "struct",        SC_TOK_KW_STRUCT },
@@ -428,10 +430,11 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 }
                 fbuf[fi] = '\0';
                 if (i < len && (src[i] == 'f' || src[i] == 'F' || src[i] == 'l' || src[i] == 'L')) {
+                    tok.float_is_f32 = src[i] == 'f' || src[i] == 'F';
                     i++;
                 }
                 tok.kind = SC_TOK_FLOAT_LIT;
-                tok.float_val = strtod(fbuf, nullptr);
+                tok.float_val = tok.float_is_f32 ? (double)strtof(fbuf, nullptr) : strtod(fbuf, nullptr);
             } else {
                 /* Integer suffixes: u/U, l/L, ll/LL */
                 while (i < len && (src[i] == 'u' || src[i] == 'U' || src[i] == 'l' || src[i] == 'L')) {

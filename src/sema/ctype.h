@@ -67,4 +67,12 @@ const ScStructField *sc_expr_bitfield(const ScExpr *e);
  */
 ScCType sc_ctype_of_expr(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *e);
 
+/* Type compatibility for _Generic, including nominal integer types and
+ * qualifiers. The caller applies the controlling expression's conversions. */
+bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, const ScType *b);
+
+/* The type of a checked expression, retaining names such as long and
+ * long long after the usual arithmetic conversions. */
+ScType sc_ctype_generic_value_type(const ScTargetInfo *target, const ScExpr *expr);
+
 #endif /* SC_SEMA_CTYPE_H */

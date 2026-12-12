@@ -11,6 +11,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- `_Generic` selects an expression at compile time on both backends. Matching accounts for target typedefs, qualifiers, and arithmetic types. The full safety pipeline checks the selected expression, including any move or borrow. Duplicate associations, missing matches, and invalid association types report `SC0242`, `SC0243`, and `SC0244`.
 - Fixed arrays accept positive integer constant expressions such as `2 * alignof(uint64_t)`. Both backends use the checked extent for layout and indexing. Invalid bounds, signed overflow, and oversized layouts are rejected. Runtime fuzzing covers the last valid and first invalid index for reads and writes.
 - `alignof(type)` and `_Alignof(type)` return a target-specific `size_t` constant on both backends. They work in static assertions, bitfield widths, and static integer initializers. Invalid type operands report `SC0219`, and expression operands report `SC0110`. [C23 coverage](docs/SPEC.md#q2--dialect-surface--safec23h)
 - `make fuzz-runtime` generates repeatable slice, arena, and ownership cases. Fil-C and native builds each have to match the expected output, bounds trap, or compiler diagnostic. A mismatch preserves the source and a replay command.

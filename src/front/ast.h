@@ -117,7 +117,14 @@ typedef enum ScExprKind : uint8_t {
     SC_EXPR_INIT_LIST,
     SC_EXPR_ARENA_ALLOC,
     SC_EXPR_DROP_FREE, /* only in compiler-built drops: free the heap memory `place` owns */
+    SC_EXPR_GENERIC,   /* replaced by its selected expression during type checking */
 } ScExprKind;
+
+typedef struct ScGenericAssociation {
+    ScAstType *type; /* nullptr for default */
+    ScExpr *expr;
+    ScSpan span;
+} ScGenericAssociation;
 
 typedef struct ScInitItem {
     ScSymId field_name; /* SC_SYM_NONE for positional */
@@ -152,6 +159,7 @@ struct ScExpr {
     bool has_static_int_value; /* Folded integer expression used to initialize static storage. */
     ScVrpBinding *vrp_binding; /* Only on identifier expressions. */
     bool is_array_param; /* C passes an array parameter as a pointer. */
+    bool float_is_f32; /* A floating literal with the f suffix. */
     /* Drop flags (ADR 0004), set by the move checker: an identifier that
      * moves its variable clears the variable's flag, and an assignment of
      * the whole variable sets it. */
@@ -247,6 +255,11 @@ struct ScExpr {
         struct {
             ScExpr *place; /* an owned pointer or slice, already known non-null */
         } drop_free;
+        struct {
+            ScExpr *control;
+            ScGenericAssociation *associations;
+            size_t count;
+        } generic;
     };
 };
 
@@ -382,7 +395,7 @@ struct ScStmt {
             ScVrpBinding *vrp_binding;
             bool is_const;
             bool is_static;
-            bool used_in_array_bound;
+            bool used_at_compile_time;
             bool drop_flag; /* ADR 0004: it has a drop flag, set by the move checker */
         } var;
         struct {

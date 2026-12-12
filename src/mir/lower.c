@@ -1110,6 +1110,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             }
             return tmp;
         }
+        case SC_EXPR_GENERIC: /* type checking must select and erase it */
+            abort();
         case SC_EXPR_DROP_FREE: /* only in drop glue, which MIR never lowers */
             return SC_LOCAL_NONE;
         case SC_EXPR_ARENA_ALLOC: {

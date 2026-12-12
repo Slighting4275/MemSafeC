@@ -162,3 +162,143 @@ static ScCType sc_ctype_of_expr_impl(const ScTargetInfo *t, ScDiagEngine *diag, 
     }
     return sc_ctype_of_type(t, e->ty);
 }
+
+/* Fixed-width spellings describe target typedefs. Equal widths alone do
+ * not make C types compatible, such as long and long long on LP64. */
+static ScPrimKind sc_generic_primitive(const ScTargetInfo *target, ScPrimKind prim) {
+    switch (prim) {
+        case SC_PRIM_I64: return target->os == SC_OS_LINUX ? SC_PRIM_LONG : SC_PRIM_LLONG;
+        case SC_PRIM_U64: return target->os == SC_OS_LINUX ? SC_PRIM_ULONG : SC_PRIM_ULLONG;
+        case SC_PRIM_ISIZE: return target->long_size == target->ptr_size ? SC_PRIM_LONG : SC_PRIM_LLONG;
+        case SC_PRIM_USIZE: return target->long_size == target->ptr_size ? SC_PRIM_ULONG : SC_PRIM_ULLONG;
+        default: return prim;
+    }
+}
+
+bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, const ScType *b) {
+    if (a == b) return true;
+    if (a == nullptr || b == nullptr || a->is_const != b->is_const || a->is_volatile != b->is_volatile) return false;
+    if (a->kind != b->kind) {
+        if (a->kind == SC_TY_ENUM && b->kind == SC_TY_PRIM) {
+            return sc_generic_primitive(target, a->enum_info->underlying) == sc_generic_primitive(target, b->prim);
+        }
+        if (b->kind == SC_TY_ENUM && a->kind == SC_TY_PRIM) return sc_ctype_generic_compatible(target, b, a);
+        return false;
+    }
+    switch (a->kind) {
+        case SC_TY_PRIM:
+            return sc_generic_primitive(target, a->prim) == sc_generic_primitive(target, b->prim);
+        case SC_TY_ENUM:
+            return a->enum_info == b->enum_info;
+        case SC_TY_STRUCT:
+            return a->record == b->record;
+        case SC_TY_BITINT:
+            return a->bitint.bits == b->bitint.bits && a->bitint.is_unsigned == b->bitint.is_unsigned;
+        case SC_TY_PTR:
+            return a->ptr.is_owned == b->ptr.is_owned && a->ptr.is_nullable == b->ptr.is_nullable &&
+                   sc_ctype_generic_compatible(target, a->ptr.inner, b->ptr.inner);
+        case SC_TY_ARRAY:
+            return a->array.len == b->array.len && sc_ctype_generic_compatible(target, a->array.elem, b->array.elem);
+        case SC_TY_SLICE:
+            return a->slice.is_owned == b->slice.is_owned && a->slice.is_const_elem == b->slice.is_const_elem &&
+                   sc_ctype_generic_compatible(target, a->slice.elem, b->slice.elem);
+        case SC_TY_FUNC:
+            if (a->func.is_variadic != b->func.is_variadic || a->func.param_count != b->func.param_count ||
+                !sc_ctype_generic_compatible(target, a->func.ret, b->func.ret)) return false;
+            for (size_t i = 0; i < a->func.param_count; ++i) {
+                const ScType *ap = a->func.params[i], *bp = b->func.params[i];
+                if (ap == nullptr || bp == nullptr) return false;
+                ScType unqualified_a = *ap, unqualified_b = *bp;
+                unqualified_a.is_const = unqualified_b.is_const = false;
+                unqualified_a.is_volatile = unqualified_b.is_volatile = false;
+                if (!sc_ctype_generic_compatible(target, &unqualified_a, &unqualified_b)) return false;
+            }
+            return true;
+        case SC_TY_NULLPTR:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static ScType sc_generic_promoted_type(const ScTargetInfo *target, ScType type) {
+    if (type.kind == SC_TY_ENUM) {
+        type = (ScType){ .kind = SC_TY_PRIM, .prim = type.enum_info->underlying };
+    }
+    ScCType ctype = sc_ctype_of_type(target, &type);
+    if (sc_ctype_is_int(ctype) && !ctype.bit_precise && ctype.bits < 32) {
+        return (ScType){ .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
+    }
+    return type;
+}
+
+static uint64_t sc_generic_integer_rank(const ScTargetInfo *target, const ScType *type, ScCType ctype) {
+    uint64_t rank = (uint64_t)ctype.bits * 4U;
+    if (type->kind == SC_TY_BITINT) return rank;
+    switch (sc_generic_primitive(target, type->prim)) {
+        case SC_PRIM_LONG: case SC_PRIM_ULONG: return rank + 2U;
+        case SC_PRIM_LLONG: case SC_PRIM_ULLONG: return rank + 3U;
+        default: return rank + 1U;
+    }
+}
+
+static ScType sc_generic_common_arithmetic(const ScTargetInfo *target, ScType lhs, ScType rhs, ScType fallback) {
+    lhs = sc_generic_promoted_type(target, lhs);
+    rhs = sc_generic_promoted_type(target, rhs);
+    ScCType l = sc_ctype_of_type(target, &lhs), r = sc_ctype_of_type(target, &rhs);
+    if (l.kind == SC_C_OTHER || r.kind == SC_C_OTHER) return fallback;
+    if (l.kind == SC_C_FLOAT || r.kind == SC_C_FLOAT) {
+        bool wide = (l.kind == SC_C_FLOAT && l.bits == 64) || (r.kind == SC_C_FLOAT && r.bits == 64);
+        return (ScType){ .kind = SC_TY_PRIM, .prim = wide ? SC_PRIM_F64 : SC_PRIM_F32 };
+    }
+    bool right_higher = sc_generic_integer_rank(target, &rhs, r) > sc_generic_integer_rank(target, &lhs, l);
+    ScType higher = right_higher ? rhs : lhs;
+    ScCType high = right_higher ? r : l, low = right_higher ? l : r;
+    if (high.is_u == low.is_u || high.is_u || high.bits > low.bits) return higher;
+
+    if (higher.kind == SC_TY_BITINT) higher.bitint.is_unsigned = true;
+    else {
+        switch (sc_generic_primitive(target, higher.prim)) {
+            case SC_PRIM_LONG: higher.prim = SC_PRIM_ULONG; break;
+            case SC_PRIM_LLONG: higher.prim = SC_PRIM_ULLONG; break;
+            default: higher.prim = SC_PRIM_U32; break;
+        }
+    }
+    return higher;
+}
+
+/* The checker's operand types model safety properties. For example the
+ * boolean result of a comparison still participates in C type selection
+ * as int, and binary arithmetic needs its usual arithmetic conversions. */
+ScType sc_ctype_generic_value_type(const ScTargetInfo *target, const ScExpr *expr) {
+    if (expr->ty == nullptr) return (ScType){ .kind = SC_TY_ERROR };
+    ScType type = *expr->ty;
+    if (expr->kind == SC_EXPR_BINARY) {
+        switch (expr->binary.op) {
+            case SC_TOK_EQEQ: case SC_TOK_BANG_EQ: case SC_TOK_LT: case SC_TOK_LT_EQ:
+            case SC_TOK_GT: case SC_TOK_GT_EQ: case SC_TOK_AMPAMP: case SC_TOK_PIPEPIPE:
+                return (ScType){ .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
+            case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_STAR: case SC_TOK_SLASH:
+            case SC_TOK_PERCENT: case SC_TOK_AMP: case SC_TOK_PIPE: case SC_TOK_CARET:
+                return sc_generic_common_arithmetic(target,
+                    sc_ctype_generic_value_type(target, expr->binary.lhs),
+                    sc_ctype_generic_value_type(target, expr->binary.rhs), type);
+            case SC_TOK_LSHIFT: case SC_TOK_RSHIFT:
+                return sc_generic_promoted_type(target, sc_ctype_generic_value_type(target, expr->binary.lhs));
+            default: break;
+        }
+    } else if (expr->kind == SC_EXPR_UNARY) {
+        switch (expr->unary.op) {
+            case SC_TOK_BANG:
+                return (ScType){ .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
+            case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_TILDE:
+                return sc_generic_promoted_type(target, sc_ctype_generic_value_type(target, expr->unary.operand));
+            default: break;
+        }
+    } else if (expr->kind == SC_EXPR_TERNARY) {
+        return sc_generic_common_arithmetic(target,
+            sc_ctype_generic_value_type(target, expr->ternary.then_expr),
+            sc_ctype_generic_value_type(target, expr->ternary.else_expr), type);
+    }
+    return type;
+}

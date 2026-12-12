@@ -48,6 +48,7 @@ typedef enum ScTokKind : uint16_t {
     SC_TOK_KW_SIGNED,
     SC_TOK_KW_SIZEOF,
     SC_TOK_KW_ALIGNOF,
+    SC_TOK_KW_GENERIC,
     SC_TOK_KW_STATIC,
     SC_TOK_KW_STATIC_ASSERT,
     SC_TOK_KW_STRUCT,
@@ -141,6 +142,7 @@ typedef struct ScToken {
     ScSymId sym;          /* For IDENT, LIFETIME, STR_LIT */
     uint64_t int_val;     /* For INT_LIT, CHAR_LIT */
     double float_val;     /* For FLOAT_LIT */
+    bool float_is_f32;
     bool int_is_unsigned;
     uint8_t int_long_count;
     bool int_is_decimal;  /* M5c: radix decides the C23 literal type ladder */

@@ -637,6 +637,59 @@ static ScExpr *sc_parse_init_list(ScParser *p, ScAstType *cast_type, ScSpan star
 
 static ScExpr *sc_parse_primary(ScParser *p);
 
+static ScExpr *sc_parse_generic(ScParser *p) {
+    ScToken start = sc_advance(p);
+    if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after _Generic")) return nullptr;
+    ScExpr *control = sc_parse_assign(p);
+    if (control == nullptr ||
+        !sc_expect(p, SC_TOK_COMMA, "expected ',' after the _Generic controlling expression")) return nullptr;
+    if (control->kind == SC_EXPR_INIT_LIST && control->init_list.type == nullptr) {
+        sc_diag_error(p->diag, "SC0114", control->span, "_Generic requires a controlling expression");
+        return nullptr;
+    }
+
+    ScGenericAssociation *items = nullptr;
+    size_t count = 0, capacity = 0;
+    do {
+        ScSpan span = sc_peek(p).span;
+        ScAstType *type = nullptr;
+        if (!sc_match(p, SC_TOK_KW_DEFAULT)) {
+            type = sc_parse_type_with_declarator(p, nullptr);
+            if (type == nullptr) goto fail;
+        }
+        if (!sc_expect(p, SC_TOK_COLON, "expected ':' in _Generic association")) goto fail;
+        ScExpr *expr = sc_parse_assign(p);
+        if (expr == nullptr) goto fail;
+        if (expr->kind == SC_EXPR_INIT_LIST && expr->init_list.type == nullptr) {
+            sc_diag_error(p->diag, "SC0114", expr->span, "_Generic association requires an expression");
+            goto fail;
+        }
+        if (count == capacity) {
+            capacity = capacity == 0 ? 4 : capacity * 2;
+            ScGenericAssociation *grown = realloc(items, capacity * sizeof(*items));
+            if (grown == nullptr) abort();
+            items = grown;
+        }
+        items[count++] = (ScGenericAssociation){ .type = type, .expr = expr, .span = span };
+    } while (sc_match(p, SC_TOK_COMMA));
+
+    ScToken end = sc_peek(p);
+    if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after _Generic associations")) goto fail;
+    ScExpr *result = sc_arena_alloc(p->arena, ScExpr);
+    result->kind = SC_EXPR_GENERIC;
+    result->span = sc_span_merge(start.span, end.span);
+    result->generic.control = control;
+    result->generic.count = count;
+    result->generic.associations = sc_arena_alloc_array(p->arena, ScGenericAssociation, count);
+    memcpy(result->generic.associations, items, count * sizeof(*items));
+    free(items);
+    return result;
+
+fail:
+    free(items);
+    return nullptr;
+}
+
 static ScExpr *sc_parse_nested_primary(ScParser *p) {
     if (!sc_recursion_enter(p->diag, sc_peek(p).span)) return nullptr;
     ScExpr *expr = sc_parse_primary(p);
@@ -647,6 +700,8 @@ static ScExpr *sc_parse_nested_primary(ScParser *p) {
 static ScExpr *sc_parse_primary(ScParser *p) {
     ScToken t = sc_peek(p);
     switch (t.kind) {
+        case SC_TOK_KW_GENERIC:
+            return sc_parse_generic(p);
         case SC_TOK_INT_LIT: {
             sc_advance(p);
             ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
@@ -664,6 +719,7 @@ static ScExpr *sc_parse_primary(ScParser *p) {
             e->kind = SC_EXPR_FLOAT;
             e->span = t.span;
             e->float_val = t.float_val;
+            e->float_is_f32 = t.float_is_f32;
             return e;
         }
         case SC_TOK_KW_TRUE:

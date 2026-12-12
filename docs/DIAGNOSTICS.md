@@ -41,6 +41,12 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 
 `SC0241` reports a retired `__unsafe` block, declaration, or macro expansion. Express the operation with a checked slice, arena, or another verified operation.
 
+`SC0242` reports duplicate compatible type associations, duplicate `default` entries, or an ambiguous match in `_Generic`. Keep one association for each compatible type and at most one `default`.
+
+`SC0243` reports a `_Generic` selection whose controlling type has no matching association. Add a compatible type or a `default` expression.
+
+`SC0244` reports a type that `_Generic` cannot use. An association must name a complete object type. A pointer to a function or incomplete object type can be used as an association.
+
 `SC0008` reports an attempt to link an unchecked foreign object with `--link-obj`. Pass the checked Safe C23 source modules to `build` instead.
 
 `SC0233` reports an incomplete record used as a by-value field. Define the record before embedding it, or use a pointer for a recursive data structure.
