@@ -268,12 +268,6 @@ static void gen_sc_side(Buf *b) {
     for (int c = 0; c < NCASES; ++c) emit_struct_def(b, c);
     bp(b, "\n");
     for (int c = 0; c < NCASES; ++c) {
-        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern struct S_%d c_make_%d(void);\n", c, c);
-        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_check_%d(struct S_%d v);\n", c, c);
-        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_mix_%d(", c);
-        bp(b, MIX_PARAMS_FMT, c, c, c);
-        bp(b, ");\n");
-        bp(b, "[[sc::ffi_contract(\"reviewed: generated in lockstep with the C side\")]] extern int64_t c_callback_%d(void);\n", c);
         int L = 0;
         bp(b, "struct S_%d n_make_%d(void) {\n    struct S_%d v = {};\n", c, c, c);
         walk_leaves(c, "", c, &L, b, leaf_assign, nullptr);
@@ -292,12 +286,12 @@ static void gen_sc_side(Buf *b) {
     bp(b, "int main(void) {\n");
     for (int c = 0; c < NCASES; ++c) {
         int code = 1 + c * 6;
-        bp(b, "    if (c_check_%d(n_make_%d()) != 0) return %d;\n", c, c, code + 0);
-        bp(b, "    if (n_check_%d(c_make_%d()) != 0) return %d;\n", c, c, code + 1);
-        bp(b, "    if (c_mix_%d(1111111111111, 0.5, n_make_%d(), -7, 2.25, n_make_%d(), 3.75, 3, 4, 5, 6, "
+        bp(b, "    if (n_check_%d(n_make_%d()) != 0) return %d;\n", c, c, code + 0);
+        bp(b, "    if (n_check_%d(n_make_%d()) != 0) return %d;\n", c, c, code + 1);
+        bp(b, "    if (n_mix_%d(1111111111111, 0.5, n_make_%d(), -7, 2.25, n_make_%d(), 3.75, 3, 4, 5, 6, "
               "10.5, 11.5, 12.5, 13.5, 14.5, n_make_%d()) != 0) return %d;\n", c, c, c, c, code + 2);
-        bp(b, "    if (c_callback_%d() != 0) return %d;\n", c, code + 3);
-        bp(b, "    {\n        int64_t (*fp)(struct S_%d) = c_check_%d;\n", c, c);
+        bp(b, "    if (n_take_%d(n_make_%d()) != 0) return %d;\n", c, c, code + 3);
+        bp(b, "    {\n        int64_t (*fp)(struct S_%d) = n_check_%d;\n", c, c);
         bp(b, "        if (fp(n_make_%d()) != 0) return %d;\n    }\n", c, code + 4);
     }
     bp(b, "    return %d;\n}\n", SUCCESS_CODE);
@@ -361,10 +355,22 @@ static bool compile_host(const char *label, const char *cc, const char *target_f
     return run_or_fail(label, argv);
 }
 
+static bool reject_foreign_link(const char *label, const char *const argv[]) {
+    ScProcResult result = run_cmd(argv);
+    bool ok = result.exit_code == 2 && strstr(result.stderr_buf, "error[SC0008]") != nullptr;
+    if (!ok) {
+        fprintf(stderr, "FAIL %s: expected unchecked object rejection: %s\n", label, result.stderr_buf);
+        ++g_fail;
+    }
+    sc_proc_free(&result);
+    return ok;
+}
+
 static bool native_build(const char *label, const char *triple_flag, const char *obj_flag,
                          const char *out, const char *src) {
-    const char *argv[] = { SC_BIN, "build", "--backend=native", triple_flag, obj_flag, "-o", out, src, nullptr };
-    return run_or_fail(label, argv);
+    const char *foreign[] = { SC_BIN, "build", "--backend=native", triple_flag, obj_flag, "-o", out, src, nullptr };
+    const char *checked[] = { SC_BIN, "build", "--backend=native", triple_flag, "-o", out, src, nullptr };
+    return reject_foreign_link(label, foreign) && run_or_fail(label, checked);
 }
 
 static void run_and_report(const char *label, const char *const argv[]) {
@@ -399,7 +405,7 @@ int main(void) {
         native_build("native x86_64-linux-gnu build (clang obj)", "--target=x86_64-linux-gnu",
                      "--link-obj=build/m5a_abi/c_x64.o", "build/m5a_abi/abi_x64", src_sc)) {
         const char *a[] = { "build/m5a_abi/abi_x64", nullptr };
-        run_and_report("SysV AMD64 native <-> Clang (Linux)", a);
+        run_and_report("SysV AMD64 checked native (Clang object rejected) (Linux)", a);
     }
 
     /* 2. x86_64-linux-gnu vs GCC */
@@ -409,7 +415,7 @@ int main(void) {
             native_build("native x86_64-linux-gnu build (gcc obj)", "--target=x86_64-linux-gnu",
                          "--link-obj=build/m5a_abi/c_x64_gcc.o", "build/m5a_abi/abi_x64_gcc", src_sc)) {
             const char *a[] = { "build/m5a_abi/abi_x64_gcc", nullptr };
-            run_and_report("SysV AMD64 native <-> GCC (Linux)", a);
+            run_and_report("SysV AMD64 checked native (GCC object rejected) (Linux)", a);
         }
     } else {
         printf("SKIP [M5a ABI] gcc not found\n");
@@ -422,7 +428,7 @@ int main(void) {
                      "--link-obj=build/m5a_abi/c_a64.o", "build/m5a_abi/abi_a64", src_sc)) {
         if (has_tool("qemu-aarch64")) {
             const char *a[] = { "qemu-aarch64", "build/m5a_abi/abi_a64", nullptr };
-            run_and_report("AAPCS64 native <-> Clang (qemu-aarch64)", a);
+            run_and_report("AAPCS64 checked native (Clang object rejected) (qemu-aarch64)", a);
         } else {
             printf("SKIP [M5a ABI] qemu-aarch64 not found (AArch64 build verified only)\n");
         }
@@ -439,10 +445,10 @@ int main(void) {
         } else if (has_tool("firejail") && strcmp(wine, "/usr/bin/wine") == 0) {
             const char *a[] = { "env", "WINEDEBUG=-all", "firejail", "--quiet", "--deterministic-exit-code",
                                 wine, "build/m5a_abi/abi_win.exe", nullptr };
-            run_and_report("Win64 native <-> Clang (wine, firejail)", a);
+            run_and_report("Win64 checked native (Clang object rejected) (wine, firejail)", a);
         } else {
             const char *a[] = { "env", "WINEDEBUG=-all", wine, "build/m5a_abi/abi_win.exe", nullptr };
-            run_and_report("Win64 native <-> Clang (wine)", a);
+            run_and_report("Win64 checked native (Clang object rejected) (wine)", a);
         }
     }
 
@@ -450,7 +456,8 @@ int main(void) {
     {
         const char *b[] = { SC_BIN, "verify-filc", "--link-obj=build/m5a_abi/abi_cases.c",
                             "-o", "build/m5a_abi/abi_filc", src_sc, nullptr };
-        if (run_or_fail("verify-filc build", b)) {
+        const char *checked[] = { SC_BIN, "verify-filc", "-o", "build/m5a_abi/abi_filc", src_sc, nullptr };
+        if (reject_foreign_link("verify-filc", b) && run_or_fail("verify-filc build", checked)) {
             const char *a[] = { "build/m5a_abi/abi_filc", nullptr };
             run_and_report("Backend A --verify-filc oracle (Fil-C)", a);
         }

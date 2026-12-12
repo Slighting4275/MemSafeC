@@ -128,7 +128,9 @@ static void sc_collect_slices_expr(ScEmitter *em, const ScExpr *e) {
             break;
         case SC_EXPR_CAST:
         case SC_EXPR_BIT_CAST: sc_collect_slices_expr(em, e->cast.expr); break;
-        case SC_EXPR_SIZEOF_TYPE: sc_register_slice(em, e->sizeof_type.resolved_type); break;
+        case SC_EXPR_TYPE_QUERY:
+            if (!e->type_query.alignment) sc_register_slice(em, e->type_query.resolved_type);
+            break;
         case SC_EXPR_SIZEOF_EXPR: sc_collect_slices_expr(em, e->sizeof_expr.expr); break;
         case SC_EXPR_INIT_LIST:
             for (size_t i = 0; i < e->init_list.count; ++i) sc_collect_slices_expr(em, e->init_list.items[i].value);
@@ -677,9 +679,11 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         case SC_EXPR_BIT_CAST:
             fputs("sc_bit_cast(", em->out);
             sc_emit_type(em, e->ty, nullptr, false);
-            fputs(", ", em->out);
+            fputs(", ((", em->out);
+            sc_emit_type(em, e->cast.expr->ty, nullptr, false);
+            fputs(")(", em->out);
             sc_emit_expr(em, e->cast.expr, false, nullptr);
-            fputc(')', em->out);
+            fputs(")))", em->out);
             break;
         case SC_EXPR_CAST:
             fputs("((", em->out);
@@ -692,10 +696,14 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             fputs("))", em->out);
             break;
-        case SC_EXPR_SIZEOF_TYPE:
-            fputs("sizeof(", em->out);
-            sc_emit_type(em, e->sizeof_type.resolved_type, nullptr, false);
-            fputc(')', em->out);
+        case SC_EXPR_TYPE_QUERY:
+            if (e->type_query.alignment) {
+                fprintf(em->out, "((size_t)%llu)", (unsigned long long)e->type_query.value);
+            } else {
+                fputs("sizeof(", em->out);
+                sc_emit_type(em, e->type_query.resolved_type, nullptr, false);
+                fputc(')', em->out);
+            }
             break;
         case SC_EXPR_SIZEOF_EXPR:
             fputs("sizeof(", em->out);
@@ -844,7 +852,11 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 const ScType *pty = (cty != nullptr && cty->kind == SC_TY_FUNC && i < cty->func.param_count)
                                         ? cty->func.params[i]
                                         : nullptr;
+                bool stdout_byte_arg = i == 0 && e->call.extent_check != nullptr &&
+                                       e->call.extent_check->stdout_byte_arg;
+                if (stdout_byte_arg) fputs("(const char *)(", em->out);
                 sc_emit_expr(em, e->call.args[i], true, pty);
+                if (stdout_byte_arg) fputc(')', em->out);
             }
             fputc(')', em->out);
             break;

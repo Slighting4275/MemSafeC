@@ -560,7 +560,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         case SC_EXPR_CHAR:
         case SC_EXPR_STR:
         case SC_EXPR_NULLPTR:
-        case SC_EXPR_SIZEOF_TYPE:
+        case SC_EXPR_TYPE_QUERY:
         case SC_EXPR_SIZEOF_EXPR: {
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             sc_mir_emit(lc, (ScMirStmt){

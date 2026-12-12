@@ -342,11 +342,11 @@ static void check_narrow_differential(const Configuration *config, FILE *log) {
     char binary[FP_PATH_SIZE];
     snprintf(binary, sizeof binary, FP_WORK "/narrow-%s.exe", config->name);
     build_fixture(config, "tests/m15b/narrow.sc", binary, false, false);
-    check_probe(log, config, "narrow", binary, nullptr, "narrow matrix and overlap passed\n", 0);
+    check_probe(log, config, "narrow", binary, nullptr, "narrow PCM matrix passed\n", 0);
     check_probe(log, config, "narrow", binary, "z", "", 0);
     check_probe(log, config, "narrow", binary, "t", "before\n", config->trap);
     check_probe(log, config, "serialize", binary, "s", "before\n", config->trap);
-    printf("PASS [M15c] %s 272 length/alignment cases including swapped bytes, 78 overlap controls, "
+    printf("PASS [M15c] %s 272 length/alignment cases including swapped bytes, "
            "zero trip and two unproven traps\n", config->name);
 }
 
@@ -359,11 +359,11 @@ static void check_stereo_differential(const Configuration *config, FILE *log) {
                                      "void crossed_channels(", "void padded_stride(", "void unproven(" };
         check_bounds_elision(binary, names, sizeof names / sizeof *names);
     }
-    check_probe(log, config, "stereo", binary, nullptr, "stereo matrix and overlap passed\n", 0);
+    check_probe(log, config, "stereo", binary, nullptr, "stereo PCM matrix passed\n", 0);
     check_probe(log, config, "stereo", binary, "z", "", 0);
     check_probe(log, config, "stereo", binary, "s", "before\n", config->trap);
     check_probe(log, config, "stereo", binary, "t", "before\n", config->trap);
-    printf("PASS [M16a] %s 272 length/offset cases in each of five layouts including shared input, 128 overlaps, "
+    printf("PASS [M16a] %s 272 length/offset cases in each of five layouts including shared input, "
            "zero trip, short slices and two unproven traps\n", config->name);
 }
 

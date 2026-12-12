@@ -12,7 +12,7 @@ cmp input.bin recovered.bin
 gcc -std=c23 -O3 -Wall -Wextra -Werror -o build/sc_pack_plain tools/sc_pack/reference.c
 ```
 
-Input is read sequentially from the supplied path without seeking or loading the entire file. Output goes to stdout as soon as a block is verified. The native Win64 target uses the shared file argument interface because the frozen compiler's stdin intrinsic uses a Linux syscall. The only unsafe scope in the Safe C23 tool is the bounded byte-to-character pointer view passed to the existing stdout intrinsic.
+Input is read sequentially from the supplied path without seeking or loading the entire file. Output goes to stdout as soon as a block is verified. The native Win64 target uses the shared file argument interface because the frozen compiler's stdin intrinsic uses a Linux syscall. `sc_write_stdout` accepts the tool's `uint8_t` buffer directly and checks the byte extent at the call site.
 
 Metrics use `input_bytes`, `output_bytes`, `ratio`, `blocks`, and `crc32` in that order. `ratio` is the exact `framed_bytes/raw_bytes` fraction in either direction, including all framing bytes. Empty input reports `ratio=na`. `crc32` is the eight-digit lowercase IEEE CRC32 of the full uncompressed stream. For example, the nine ASCII bytes `123456789` compress to a 41-byte frame with this report.
 

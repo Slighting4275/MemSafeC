@@ -3,10 +3,9 @@
  * still owns the value, which is freed once when m goes out of scope. Shared
  * borrows may overlap; a mutable one is finished before m is used again. The
  * implicit forms (`int64_t *b = m;` and the rest) are SC0214, tests/fail/46
- * to 51. Fil-C traps a double free or a use after free. */
+ * to 51. This fixture also exercises a checked borrow from an arena. */
 #include <stddef.h>
 #include <stdint.h>
-#include <stdlib.h>
 
 struct R { const int64_t *b; };
 
@@ -25,8 +24,14 @@ static int64_t use(int64_t *_Owned m) {
 }
 
 int main(void) {
-    int64_t *_Owned _Nullable p = (int64_t *_Owned _Nullable)malloc(sizeof(int64_t));
-    if (p == nullptr) return 1;
-    *p = 10;
-    return use(p) == 60 ? 0 : 1;
+    arena A {
+        int64_t *p = arena_alloc(A, int64_t);
+        *p = 10;
+        bump(p);
+        int64_t *w = &*p;
+        *w += 1;
+        const int64_t *b = &*p;
+        struct R r = { .b = b };
+        return rd(b) + *r.b == 24 ? 0 : 1;
+    }
 }

@@ -142,7 +142,7 @@ static bool sc_starts_type(const ScParser *p) {
 static ScExpr *sc_parse_expr(ScParser *p);
 static ScExpr *sc_parse_assign(ScParser *p);
 static ScStmt *sc_parse_stmt(ScParser *p);
-static ScStmt *sc_parse_block(ScParser *p, bool is_unsafe);
+static ScStmt *sc_parse_block(ScParser *p);
 static ScAstType *sc_parse_type_with_declarator(ScParser *p, ScSymId *out_name);
 
 typedef struct ScAttrInfo {
@@ -154,7 +154,6 @@ typedef struct ScAttrInfo {
     ScSymId sized_by;
     ScSymId guarded_by;
     ScSymId requires_lock;
-    ScSymId ffi_contract;
     bool is_cell;
     bool is_packed;
 } ScAttrInfo;
@@ -179,9 +178,6 @@ static void sc_parse_attributes(ScParser *p, ScAttrInfo *out) {
                     if (strcmp(aname, "packed") == 0) out->is_packed = true;
                 }
                 if (sc_match(p, SC_TOK_LPAREN)) {
-                    if (sc_peek(p).kind == SC_TOK_STR_LIT && out != nullptr && strcmp(aname, "ffi_contract") == 0) {
-                        out->ffi_contract = sc_peek(p).sym;
-                    }
                     if (sc_peek(p).kind == SC_TOK_IDENT) {
                         ScSymId arg = sc_advance(p).sym;
                         if (out != nullptr) {
@@ -278,14 +274,18 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
                 sc_diag_error(p->diag, "SC0129", sc_peek(p).span, "expected bit width in _BitInt(N)");
                 return nullptr;
             }
-            uint32_t bits = (uint32_t)sc_advance(p).int_val;
+            ScToken width = sc_advance(p);
+            if (width.int_val < (saw_unsigned ? 1U : 2U) || width.int_val > UINT32_MAX) {
+                sc_diag_error(p->diag, "SC0129", width.span, "invalid bit width in _BitInt(N)");
+                return nullptr;
+            }
             if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after _BitInt(N)")) return nullptr;
             ScAstType *at = sc_arena_alloc(p->arena, ScAstType);
             at->kind = SC_AST_TY_BITINT;
             at->span = sc_span_merge(start, t.span);
             at->is_const = is_const;
             at->is_volatile = is_volatile;
-            at->bitint.bits = bits;
+            at->bitint.bits = (uint32_t)width.int_val;
             at->bitint.is_unsigned = saw_unsigned;
             return at;
         } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
@@ -886,7 +886,8 @@ static ScExpr *sc_parse_nested_unary(ScParser *p) {
 
 static ScExpr *sc_parse_unary(ScParser *p) {
     ScToken t = sc_peek(p);
-    if (t.kind == SC_TOK_KW_SIZEOF) {
+    if (t.kind == SC_TOK_KW_SIZEOF || t.kind == SC_TOK_KW_ALIGNOF) {
+        bool alignment = t.kind == SC_TOK_KW_ALIGNOF;
         sc_advance(p);
         if (sc_peek(p).kind == SC_TOK_LPAREN && sc_peek_at(p, 1).kind != SC_TOK_EOF) {
             size_t saved = p->pos;
@@ -894,16 +895,22 @@ static ScExpr *sc_parse_unary(ScParser *p) {
             if (sc_starts_type(p)) {
                 ScAstType *ty = sc_parse_type_with_declarator(p, nullptr);
                 ScToken rp = sc_peek(p);
-                if (ty != nullptr && sc_expect(p, SC_TOK_RPAREN, "expected ')' after sizeof(type)")) {
+                if (ty != nullptr && sc_expect(p, SC_TOK_RPAREN, alignment
+                        ? "expected ')' after alignof type" : "expected ')' after sizeof type")) {
                     ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
-                    e->kind = SC_EXPR_SIZEOF_TYPE;
+                    e->kind = SC_EXPR_TYPE_QUERY;
                     e->span = sc_span_merge(t.span, rp.span);
-                    e->sizeof_type.target_type = ty;
+                    e->type_query.target_type = ty;
+                    e->type_query.alignment = alignment;
                     return e;
                 }
                 return nullptr;
             }
             p->pos = saved;
+        }
+        if (alignment) {
+            sc_diag_error(p->diag, "SC0110", sc_peek(p).span, "alignof requires a parenthesized type name");
+            return nullptr;
         }
         ScExpr *sub = sc_parse_nested_unary(p);
         if (sub == nullptr) return nullptr;
@@ -1097,7 +1104,7 @@ static ScStmt *sc_parse_var_decl(ScParser *p, bool require_semi) {
     return s;
 }
 
-static ScStmt *sc_parse_block(ScParser *p, bool is_unsafe) {
+static ScStmt *sc_parse_block(ScParser *p) {
     ScToken lb = sc_peek(p);
     if (!sc_expect(p, SC_TOK_LBRACE, "expected '{'")) return nullptr;
 
@@ -1123,7 +1130,6 @@ static ScStmt *sc_parse_block(ScParser *p, bool is_unsafe) {
     blk->kind = SC_STMT_BLOCK;
     blk->span = sc_span_merge(lb.span, rb.span);
     blk->block.count = count;
-    blk->block.is_unsafe = is_unsafe;
     if (count > 0) {
         blk->block.stmts = sc_arena_alloc_array(p->arena, ScStmt *, count);
         memcpy(blk->block.stmts, stmts, count * sizeof(ScStmt *));
@@ -1146,11 +1152,7 @@ static ScStmt *sc_parse_stmt_impl(ScParser *p) {
     ScToken t = sc_peek(p);
 
     if (t.kind == SC_TOK_LBRACE) {
-        return sc_parse_block(p, false);
-    }
-    if (t.kind == SC_TOK_KW_UNSAFE && sc_peek_at(p, 1).kind == SC_TOK_LBRACE) {
-        sc_advance(p);
-        return sc_parse_block(p, true);
+        return sc_parse_block(p);
     }
     if (t.kind == SC_TOK_KW_STATIC_ASSERT) {
         sc_advance(p);
@@ -1192,7 +1194,7 @@ static ScStmt *sc_parse_stmt_impl(ScParser *p) {
                 return s;
             }
         }
-        ScStmt *body = sc_parse_block(p, false);
+        ScStmt *body = sc_parse_block(p);
         if (body == nullptr) return nullptr;
         ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
         s->kind = SC_STMT_ARENA;
@@ -1751,14 +1753,12 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         return sc_parse_record_decl(p, is_union, start, &attrs);
     }
 
-    bool is_unsafe = false;
     bool is_extern = false;
     bool is_static = false;
     bool is_atomic = false;
     bool is_thread_local = false;
     while (true) {
-        if (sc_match(p, SC_TOK_KW_UNSAFE))            is_unsafe = true;
-        else if (sc_match(p, SC_TOK_KW_EXTERN))       is_extern = true;
+        if (sc_match(p, SC_TOK_KW_EXTERN))            is_extern = true;
         else if (sc_match(p, SC_TOK_KW_STATIC))       is_static = true;
         else if (sc_match(p, SC_TOK_KW_INLINE))       { /* accepted */ }
         else if (sc_match(p, SC_TOK_KW_ATOMIC))       is_atomic = true;
@@ -1816,7 +1816,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         ScStmt *body = nullptr;
         ScSpan end_span = rp.span;
         if (sc_peek(p).kind == SC_TOK_LBRACE) {
-            body = sc_parse_block(p, is_unsafe);
+            body = sc_parse_block(p);
             if (body == nullptr) { free(params); return nullptr; }
             end_span = body->span;
         } else {
@@ -1835,12 +1835,10 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         d->func.ret_type = ret_or_var_ty;
         d->func.param_count = count;
         d->func.body = body;
-        d->func.is_unsafe = is_unsafe;
         d->func.is_extern = is_extern;
         d->func.is_static = is_static;
         d->func.is_variadic = is_variadic;
         d->func.requires_lock = attrs.requires_lock;
-        d->func.ffi_contract = attrs.ffi_contract;
         if (count > 0) {
             d->func.params = sc_arena_alloc_array(p->arena, ScParam, count);
             memcpy(d->func.params, params, count * sizeof(ScParam));
@@ -1875,13 +1873,18 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
 /* SC0240: the compiler declares hidden names of its own (`_sc_new`, `_sc_old`,
  * drop glue, the runtime header's macro locals) beside the user's, so a user
  * name in that prefix could be shadowed by one or shadow it. The check runs on
- * the preprocessed tokens, in safe code and __unsafe alike, and reports each
- * name once, at its first appearance. */
-static void sc_reject_reserved_names(ScInterner *intern, ScDiagEngine *diag, const ScTokenVec *tokens) {
+ * the preprocessed tokens and reports each name once, at its first appearance.
+ * Reject the retired __unsafe keyword here as well, including macro expansions. */
+static void sc_check_source_tokens(ScInterner *intern, ScDiagEngine *diag, const ScTokenVec *tokens) {
     ScSymId *seen = nullptr;
     size_t seen_count = 0;
     for (size_t i = 0; i < tokens->len; ++i) {
         const ScToken *t = &tokens->data[i];
+        if (t->kind == SC_TOK_KW_UNSAFE) {
+            sc_diag_error(diag, "SC0241", t->span, "__unsafe is disabled; use checked operations");
+            sc_diag_suggest_edit(diag, t->span, "Remove the retired __unsafe keyword", "");
+            continue;
+        }
         if (t->kind != SC_TOK_IDENT) continue;
         const char *name = sc_intern_str(intern, t->sym);
         if (strncmp(name, "_sc_", 4) != 0) continue;
@@ -1905,7 +1908,8 @@ bool sc_parse(ScArena *arena,
               ScDiagEngine *diag,
               const ScTokenVec *tokens,
               ScTranslationUnit *out_tu) {
-    sc_reject_reserved_names(intern, diag, tokens);
+    sc_check_source_tokens(intern, diag, tokens);
+    if (sc_diag_has_errors(diag)) return false;
     ScParser p = {
         .arena = arena,
         .intern = intern,

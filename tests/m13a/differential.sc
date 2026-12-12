@@ -14,20 +14,8 @@ static const uint64_t pattern64[PATTERN] = {
     0xfff8000000000421ULL, 0x4340000000000000ULL, 0x3ca0000000000000ULL, 0x7ff0000000000235ULL,
 };
 
-static void copy_bytes(void *dst, const void *src, size_t bytes) {
-    __unsafe { sc_memcpy((uint8_t *)dst, (const uint8_t *)src, bytes); }
-}
-
-static void zero_bytes(void *dst, size_t bytes) {
-    __unsafe { sc_memset((uint8_t *)dst, 0, bytes); }
-}
-
-static void compare(const void *got, const void *want, size_t bytes,
-                    const char *label, size_t length, size_t offset) {
-    __unsafe {
-        if (sc_memcmp((const uint8_t *)got, (const uint8_t *)want, bytes) == 0) return;
-        sc_print(label);
-    }
+static void mismatch(size_t length, size_t offset) {
+    sc_print("floating-point mismatch");
     sc_print(" length ");
     sc_print_u64(length);
     sc_print(" offset ");
@@ -36,11 +24,27 @@ static void compare(const void *got, const void *want, size_t bytes,
     sc_exit(1);
 }
 
+static void compare32(const float[_Slice] got, const float[_Slice] want, size_t length, size_t offset) {
+    for (size_t i = 0; i < got.len; ++i) {
+        if (sc_bit_cast(uint32_t, got[i]) != sc_bit_cast(uint32_t, want[i])) mismatch(length, offset);
+    }
+}
+
+static void compare64(const double[_Slice] got, const double[_Slice] want, size_t length, size_t offset) {
+    for (size_t i = 0; i < got.len; ++i) {
+        if (sc_bit_cast(uint64_t, got[i]) != sc_bit_cast(uint64_t, want[i])) mismatch(length, offset);
+    }
+}
+
+static void clear32(float[_Slice] got, float[_Slice] want) {
+    for (size_t i = 0; i < got.len; ++i) { got[i] = 0.0; want[i] = 0.0; }
+}
+
+static void clear64(double[_Slice] got, double[_Slice] want) {
+    for (size_t i = 0; i < got.len; ++i) { got[i] = 0.0; want[i] = 0.0; }
+}
+
 static void matrix(void) {
-    uint32_t left32[WINDOW] = {};
-    uint32_t right32[WINDOW] = {};
-    uint64_t left64[WINDOW] = {};
-    uint64_t right64[WINDOW] = {};
     float fa[WINDOW] = {};
     float fb[WINDOW] = {};
     float got32[WINDOW] = {};
@@ -52,74 +56,70 @@ static void matrix(void) {
     for (size_t i = 0; i < WINDOW; ++i) {
         size_t a = i & (PATTERN - 1U);
         size_t b = (5U * i + 2U) & (PATTERN - 1U);
-        left32[i] = pattern32[a]; right32[i] = pattern32[b];
-        left64[i] = pattern64[a]; right64[i] = pattern64[b];
+        fa[i] = sc_bit_cast(float, pattern32[a]); fb[i] = sc_bit_cast(float, pattern32[b]);
+        da[i] = sc_bit_cast(double, pattern64[a]); db[i] = sc_bit_cast(double, pattern64[b]);
     }
-    copy_bytes(fa, left32, sizeof(fa));
-    copy_bytes(fb, right32, sizeof(fb));
-    copy_bytes(da, left64, sizeof(da));
-    copy_bytes(db, right64, sizeof(db));
 
     for (size_t n = 0; n <= 33; ++n) {
         for (size_t d = 0; d < 8; ++d) {
             size_t a = (d + 1U) & 7U;
             size_t b = (d + 2U) & 7U;
-            zero_bytes(got32, sizeof(got32)); zero_bytes(want32, sizeof(want32));
+            clear32(got32[0..WINDOW], want32[0..WINDOW]);
             add_f32(got32[d..d+n], fa[a..a+n], fb[b..b+n]);
             add_f32_scalar(want32[d..d+n], fa[a..a+n], fb[b..b+n]);
-            compare(got32, want32, sizeof(got32), "add_f32", n, d);
+            compare32(got32[0..WINDOW], want32[0..WINDOW], n, d);
 
-            zero_bytes(got32, sizeof(got32)); zero_bytes(want32, sizeof(want32));
+            clear32(got32[0..WINDOW], want32[0..WINDOW]);
             sub_f32(got32[d..d+n], fa[a..a+n], fb[b..b+n]);
             sub_f32_scalar(want32[d..d+n], fa[a..a+n], fb[b..b+n]);
-            compare(got32, want32, sizeof(got32), "sub_f32", n, d);
+            compare32(got32[0..WINDOW], want32[0..WINDOW], n, d);
 
-            zero_bytes(got32, sizeof(got32)); zero_bytes(want32, sizeof(want32));
+            clear32(got32[0..WINDOW], want32[0..WINDOW]);
             mul_f32(got32[d..d+n], fa[a..a+n], fb[b..b+n]);
             mul_f32_scalar(want32[d..d+n], fa[a..a+n], fb[b..b+n]);
-            compare(got32, want32, sizeof(got32), "mul_f32", n, d);
+            compare32(got32[0..WINDOW], want32[0..WINDOW], n, d);
 
-            zero_bytes(got32, sizeof(got32)); zero_bytes(want32, sizeof(want32));
+            clear32(got32[0..WINDOW], want32[0..WINDOW]);
             div_f32(got32[d..d+n], fa[a..a+n], fb[b..b+n]);
             div_f32_scalar(want32[d..d+n], fa[a..a+n], fb[b..b+n]);
-            compare(got32, want32, sizeof(got32), "div_f32", n, d);
+            compare32(got32[0..WINDOW], want32[0..WINDOW], n, d);
 
-            zero_bytes(got64, sizeof(got64)); zero_bytes(want64, sizeof(want64));
+            clear64(got64[0..WINDOW], want64[0..WINDOW]);
             add_f64(got64[d..d+n], da[a..a+n], db[b..b+n]);
             add_f64_scalar(want64[d..d+n], da[a..a+n], db[b..b+n]);
-            compare(got64, want64, sizeof(got64), "add_f64", n, d);
+            compare64(got64[0..WINDOW], want64[0..WINDOW], n, d);
 
-            zero_bytes(got64, sizeof(got64)); zero_bytes(want64, sizeof(want64));
+            clear64(got64[0..WINDOW], want64[0..WINDOW]);
             sub_f64(got64[d..d+n], da[a..a+n], db[b..b+n]);
             sub_f64_scalar(want64[d..d+n], da[a..a+n], db[b..b+n]);
-            compare(got64, want64, sizeof(got64), "sub_f64", n, d);
+            compare64(got64[0..WINDOW], want64[0..WINDOW], n, d);
 
-            zero_bytes(got64, sizeof(got64)); zero_bytes(want64, sizeof(want64));
+            clear64(got64[0..WINDOW], want64[0..WINDOW]);
             mul_f64(got64[d..d+n], da[a..a+n], db[b..b+n]);
             mul_f64_scalar(want64[d..d+n], da[a..a+n], db[b..b+n]);
-            compare(got64, want64, sizeof(got64), "mul_f64", n, d);
+            compare64(got64[0..WINDOW], want64[0..WINDOW], n, d);
 
-            zero_bytes(got64, sizeof(got64)); zero_bytes(want64, sizeof(want64));
+            clear64(got64[0..WINDOW], want64[0..WINDOW]);
             div_f64(got64[d..d+n], da[a..a+n], db[b..b+n]);
             div_f64_scalar(want64[d..d+n], da[a..a+n], db[b..b+n]);
-            compare(got64, want64, sizeof(got64), "div_f64", n, d);
+            compare64(got64[0..WINDOW], want64[0..WINDOW], n, d);
 
-            zero_bytes(got32, sizeof(got32)); zero_bytes(want32, sizeof(want32));
+            clear32(got32[0..WINDOW], want32[0..WINDOW]);
             chained_f32(got32[d..d+n], fa[a..a+n], fb[b..b+n]);
             chained_f32_scalar(want32[d..d+n], fa[a..a+n], fb[b..b+n]);
-            compare(got32, want32, sizeof(got32), "chained_f32", n, d);
+            compare32(got32[0..WINDOW], want32[0..WINDOW], n, d);
 
-            zero_bytes(got64, sizeof(got64)); zero_bytes(want64, sizeof(want64));
+            clear64(got64[0..WINDOW], want64[0..WINDOW]);
             chained_f64(got64[d..d+n], da[a..a+n], db[b..b+n]);
             chained_f64_scalar(want64[d..d+n], da[a..a+n], db[b..b+n]);
-            compare(got64, want64, sizeof(got64), "chained_f64", n, d);
+            compare64(got64[0..WINDOW], want64[0..WINDOW], n, d);
 
-            copy_bytes(got32, fa, sizeof(got32)); copy_bytes(want32, fa, sizeof(want32));
+            for (size_t i = 0; i < WINDOW; ++i) { got32[i] = fa[i]; want32[i] = fa[i]; }
             scale_f32(got32[d..d+n]); scale_f32_scalar(want32[d..d+n]);
-            compare(got32, want32, sizeof(got32), "scale_f32", n, d);
-            copy_bytes(got64, da, sizeof(got64)); copy_bytes(want64, da, sizeof(want64));
+            compare32(got32[0..WINDOW], want32[0..WINDOW], n, d);
+            for (size_t i = 0; i < WINDOW; ++i) { got64[i] = da[i]; want64[i] = da[i]; }
             scale_f64(got64[d..d+n]); scale_f64_scalar(want64[d..d+n]);
-            compare(got64, want64, sizeof(got64), "scale_f64", n, d);
+            compare64(got64[0..WINDOW], want64[0..WINDOW], n, d);
         }
     }
 }
@@ -142,18 +142,18 @@ static void overlap(void) {
             got64.values[i] = (double)(i + 1);
             want64.values[i] = (double)(i + 1);
         }
-        __unsafe {
-            struct Shared32 *a32 = &got32;
-            struct Shared32 *b32 = &want32;
-            struct Shared64 *a64 = &got64;
-            struct Shared64 *b64 = &want64;
-            add_f32(got32.values[offset..offset+17], a32->values[0..17], bias32[0..17]);
-            add_f32_scalar(want32.values[offset..offset+17], b32->values[0..17], bias32[0..17]);
-            sub_f64(got64.values[offset..offset+17], bias64[0..17], a64->values[0..17]);
-            sub_f64_scalar(want64.values[offset..offset+17], bias64[0..17], b64->values[0..17]);
+        for (size_t i = 0; i < 17; ++i) {
+            got32.values[i + offset] = got32.values[i] + bias32[i];
+            got64.values[i + offset] = bias64[i] - got64.values[i];
         }
-        compare(got32.values, want32.values, sizeof(got32.values), "overlap_f32", 17, offset);
-        compare(got64.values, want64.values, sizeof(got64.values), "overlap_f64", 17, offset);
+        for (size_t i = 0; i < 17; ++i) {
+            volatile float reference32 = want32.values[i] + bias32[i];
+            volatile double reference64 = bias64[i] - want64.values[i];
+            want32.values[i + offset] = reference32;
+            want64.values[i + offset] = reference64;
+        }
+        compare32(got32.values[0..WINDOW], want32.values[0..WINDOW], 17, offset);
+        compare64(got64.values[0..WINDOW], want64.values[0..WINDOW], 17, offset);
     }
 }
 

@@ -309,8 +309,8 @@ static ScValue sc_value_impl(const ScVrp *v, const ScVrpState *s, const ScExpr *
             return sc_constant_value(t, e->bool_val);
         case SC_EXPR_CHAR:
             return sc_convert(sc_constant_value((ScIntType){ 64, true }, e->char_val), t);
-        case SC_EXPR_SIZEOF_TYPE:
-            return sc_constant_value(t, e->sizeof_type.resolved_size);
+        case SC_EXPR_TYPE_QUERY:
+            return sc_constant_value(t, e->type_query.value);
         case SC_EXPR_SIZEOF_EXPR: {
             const ScExpr *operand = e->sizeof_expr.expr;
             if ((operand->kind == SC_EXPR_IDENT || operand->kind == SC_EXPR_INDEX ||

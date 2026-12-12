@@ -5,6 +5,7 @@
 #include "driver/cbackend.h"
 #include "driver/frontend.h"
 #include "driver/options.h"
+#include "driver/review.h"
 #include "sema/layout.h"
 #include "tools/bindgen.h"
 
@@ -66,8 +67,7 @@ static bool emit_c(ScFrontend *fe, const ScDriverOptions *o) {
 
 static bool build_native(ScFrontend *fe, const ScDriverOptions *o) {
     const ScNativeOptions native = { .trap_overflow = o->trap_overflow, .debug_info = o->debug_info,
-                                     .fp_reassociate = o->fp_reassociate, .foreign_objects = o->link_objs,
-                                     .foreign_object_count = o->link_obj_count };
+                                     .fp_reassociate = o->fp_reassociate };
     ScNativeImage image;
     char lerr[512] = {};
     const ScSpan nowhere = sc_span_make(SC_FILE_NONE, 0, 0);
@@ -100,8 +100,6 @@ static bool build_c(ScFrontend *fe, const ScDriverOptions *o) {
         .trap_overflow = o->trap_overflow,
         .debug_info = o->debug_info,
         .output_path = output_or_default(o),
-        .include_dirs = o->include_dirs, .include_dir_count = o->include_dir_count,
-        .link_objs = o->link_objs, .link_obj_count = o->link_obj_count,
     };
     return sc_cbackend_build(fe, &c);
 }
@@ -120,19 +118,26 @@ int main(int argc, char **argv) {
         .target = &o.target, .diagnostics = stderr,
         .werror = o.werror, .recursion_limit = o.recursion_limit,
     };
-    ScFrontend fe;
-    sc_frontend_init(&fe, &frontend);
-    if (o.dump_layouts && sc_frontend_run(&fe, SC_STAGE_TYPED) == SC_STAGE_TYPED) dump_layouts(&fe, &o.target);
-    bool ok = sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED;
-    if (ok) {
-        switch (o.command) {
-        case SC_CMD_CHECK: break;
-        case SC_CMD_EMIT_C: ok = emit_c(&fe, &o); break;
-        case SC_CMD_BUILD: ok = o.backend == SC_BACKEND_NATIVE ? build_native(&fe, &o) : build_c(&fe, &o); break;
-        case SC_CMD_VERIFY_FILC: ok = build_c(&fe, &o); break;
-        case SC_CMD_NONE: case SC_CMD_EMIT_LL: case SC_CMD_BINDGEN: ok = false; break;
+    bool interactive = !o.no_review && (o.command == SC_CMD_BUILD || o.command == SC_CMD_VERIFY_FILC) &&
+                       sc_review_is_interactive();
+    for (;;) {
+        ScFrontend fe;
+        ScReview review = {};
+        sc_frontend_init(&fe, &frontend);
+        if (interactive) sc_review_attach(&review, &fe.diag);
+        if (o.dump_layouts && sc_frontend_run(&fe, SC_STAGE_TYPED) == SC_STAGE_TYPED) dump_layouts(&fe, &o.target);
+        bool ok = sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED;
+        bool retry = !ok && interactive && sc_review_choose(&review, &fe);
+        if (ok) {
+            switch (o.command) {
+            case SC_CMD_CHECK: break;
+            case SC_CMD_EMIT_C: ok = emit_c(&fe, &o); break;
+            case SC_CMD_BUILD: ok = o.backend == SC_BACKEND_NATIVE ? build_native(&fe, &o) : build_c(&fe, &o); break;
+            case SC_CMD_VERIFY_FILC: ok = build_c(&fe, &o); break;
+            case SC_CMD_NONE: case SC_CMD_EMIT_LL: case SC_CMD_BINDGEN: ok = false; break;
+            }
         }
+        sc_frontend_destroy(&fe);
+        if (!retry) return ok ? 0 : 1;
     }
-    sc_frontend_destroy(&fe);
-    return ok ? 0 : 1;
 }

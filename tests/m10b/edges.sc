@@ -76,30 +76,21 @@ static void overlap(void) {
     struct Shared shared = {};
     uint32_t other[20] = {};
     for (size_t i = 0; i < 20; ++i) { shared.values[i] = (uint32_t)(7U + i); other[i] = (uint32_t)(i + 1); }
-    /* A raw pointer creates the alias explicitly at this unsafe caller. */
-    __unsafe {
-        struct Shared *alias = &shared;
-        add_u32(shared.values[1..18], alias->values[0..17], other[0..17]);
-    }
+    /* Express dependent reads and writes through the same owner. */
+    for (size_t i = 0; i < 17; ++i) shared.values[i + 1] = shared.values[i] + other[i];
     sc_print("overlap-a ");
     for (size_t i = 0; i < 20; ++i) word(shared.values[i]);
     sc_print("\n");
 
     for (size_t i = 0; i < 20; ++i) shared.values[i] = (uint32_t)(7U + i);
-    __unsafe {
-        struct Shared *alias = &shared;
-        add_u32(shared.values[1..18], other[0..17], alias->values[0..17]);
-    }
+    for (size_t i = 0; i < 17; ++i) shared.values[i + 1] = other[i] + shared.values[i];
     sc_print("overlap-b ");
     for (size_t i = 0; i < 20; ++i) word(shared.values[i]);
     sc_print("\n");
 
-    /* Touching read and write ranges and two identical read-only ranges. */
+    /* Touching read and write ranges within one owner. */
     for (size_t i = 0; i < 20; ++i) shared.values[i] = (uint32_t)(7U + i);
-    __unsafe {
-        struct Shared *alias = &shared;
-        add_u32(shared.values[8..16], alias->values[0..17], alias->values[0..17]);
-    }
+    for (size_t i = 0; i < 8; ++i) shared.values[i + 8] = shared.values[i] + shared.values[i];
     sc_print("adjacent ");
     for (size_t i = 0; i < 20; ++i) word(shared.values[i]);
     sc_print("\n");

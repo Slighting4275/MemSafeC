@@ -29,12 +29,7 @@ static const uint64_t edges64[SCENARIOS] = {
     0xfff8000000000635ULL, 0x7ff0000000000497ULL, 1ULL, 0x4340000000000000ULL,
 };
 
-static void compare(const void *actual, const void *expected, size_t bytes,
-                    const char *kernel, size_t scenario, size_t length, size_t offset) {
-    __unsafe {
-        if (sc_memcmp((const uint8_t *)actual, (const uint8_t *)expected, bytes) == 0) return;
-        sc_print(kernel);
-    }
+static void mismatch(size_t scenario, size_t length, size_t offset) {
     sc_print(" scenario="); sc_print_u64(scenario);
     sc_print(" length="); sc_print_u64(length);
     sc_print(" offset="); sc_print_u64(offset);
@@ -49,8 +44,6 @@ static void matrix(size_t lanes32, size_t lanes64) {
     double input64[WINDOW] = {};
     float weight32[WINDOW] = {};
     double weight64[WINDOW] = {};
-    bool unaligned32 = false;
-    bool unaligned64 = false;
     for (size_t scenario = 0; scenario < SCENARIOS; ++scenario) {
         for (size_t n = 0; n <= 33; ++n) {
             for (size_t off = 0; off < 8; ++off) {
@@ -83,11 +76,10 @@ static void matrix(size_t lanes32, size_t lanes64) {
                         bits64[off+2] = 0xc340000000000000ULL;
                     }
                 }
-                __unsafe {
-                    unaligned32 = unaligned32 || (((uint64_t)&input32[off] & 15U) != 0);
-                    unaligned64 = unaligned64 || (((uint64_t)&input64[off] & 15U) != 0);
-                    sc_memcpy((uint8_t *)&input32[0], (const uint8_t *)&bits32[0], sizeof(bits32));
-                    sc_memcpy((uint8_t *)&input64[0], (const uint8_t *)&bits64[0], sizeof(bits64));
+                /* The offset sweep covers both aligned and unaligned inputs. */
+                for (size_t i = 0; i < WINDOW; ++i) {
+                    input32[i] = sc_bit_cast(float, bits32[i]);
+                    input64[i] = sc_bit_cast(double, bits64[i]);
                 }
                 const float[_Slice] a32 = input32[off..off+n];
                 const double[_Slice] a64 = input64[off..off+n];
@@ -97,20 +89,27 @@ static void matrix(size_t lanes32, size_t lanes64) {
                 double seed64 = scenario == 0 ? -0.0 : 1.0;
                 float got32 = sum_f32(a32, seed32);
                 float want32 = reference32(a32, b32, false, seed32, lanes32);
-                compare(&got32, &want32, sizeof(float), "sum_f32", scenario, n, off);
+                if (sc_bit_cast(uint32_t, got32) != sc_bit_cast(uint32_t, want32)) {
+                    sc_print("sum_f32"); mismatch(scenario, n, off);
+                }
                 double got64 = sum_f64(a64, seed64);
                 double want64 = reference64(a64, b64, false, seed64, lanes64);
-                compare(&got64, &want64, sizeof(double), "sum_f64", scenario, n, off);
+                if (sc_bit_cast(uint64_t, got64) != sc_bit_cast(uint64_t, want64)) {
+                    sc_print("sum_f64"); mismatch(scenario, n, off);
+                }
                 got32 = dot_f32(a32, b32, seed32);
                 want32 = reference32(a32, b32, true, seed32, lanes32);
-                compare(&got32, &want32, sizeof(float), "dot_f32", scenario, n, off);
+                if (sc_bit_cast(uint32_t, got32) != sc_bit_cast(uint32_t, want32)) {
+                    sc_print("dot_f32"); mismatch(scenario, n, off);
+                }
                 got64 = dot_f64(a64, b64, seed64);
                 want64 = reference64(a64, b64, true, seed64, lanes64);
-                compare(&got64, &want64, sizeof(double), "dot_f64", scenario, n, off);
+                if (sc_bit_cast(uint64_t, got64) != sc_bit_cast(uint64_t, want64)) {
+                    sc_print("dot_f64"); mismatch(scenario, n, off);
+                }
             }
         }
     }
-    if (!unaligned32 || !unaligned64) sc_exit(3);
 }
 
 int main(int argc, char **argv) {

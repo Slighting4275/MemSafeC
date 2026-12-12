@@ -27,12 +27,9 @@ static bool write_exact(const uint8_t[_Slice] input) {
     size_t pos = 0;
     while (pos < input.len) {
         const uint8_t[_Slice] rest = input[pos..input.len];
-        const uint8_t *bytes = &rest[0];
-        int64_t count = 0;
-        /* The frozen stdout interface accepts char bytes. The slice is
-         * nonempty and the character view has the same byte extent. */
-        __unsafe { count = sc_write_stdout((const char *)bytes, rest.len); }
-        if (count <= 0 || (uint64_t)count > rest.len) return false;
+        size_t remaining = rest.len;
+        int64_t count = sc_write_stdout(&rest[0], remaining);
+        if (count <= 0 || (uint64_t)count > remaining) return false;
         pos += (size_t)count;
     }
     return true;

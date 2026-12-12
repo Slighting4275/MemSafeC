@@ -1,21 +1,18 @@
 #include <stdint.h>
 #include <stddef.h>
 
-[[sc::drop(tok_drop)]] struct Tok { const uint64_t *_Nullable trace; uint64_t digit; };
+[[sc::drop(tok_drop)]] struct Tok { uint64_t *_Nullable trace; uint64_t digit; };
 
 /* Keep the trace independent of I/O and the allocator on every native target. */
-static void append(const uint64_t *_Nullable address, uint64_t digit) {
+static void append(uint64_t *_Nullable address, uint64_t digit) {
     if (address != nullptr) {
-        __unsafe {
-            uint64_t *trace = (uint64_t *)address;
-            *trace = *trace * 10 + digit;
-        }
+        *address = *address * 10 + digit;
     }
 }
 
 static void tok_drop(struct Tok *t) { append(t->trace, t->digit); }
 
-static struct Tok tok(const uint64_t *_Nullable trace, uint64_t digit) {
+static struct Tok tok(uint64_t *_Nullable trace, uint64_t digit) {
     return (struct Tok){ .trace = trace, .digit = digit };
 }
 
@@ -32,13 +29,13 @@ enum Kind : uint8_t { EMPTY = 0, TOKEN = 1, ROW = 2 };
     };
 };
 
-static struct Box box(const uint64_t *_Nullable trace, uint64_t first, uint64_t second) {
+static struct Box box(uint64_t *_Nullable trace, uint64_t first, uint64_t second) {
     return (struct Box){ .items = { tok(trace, first), tok(trace, second) } };
 }
 
 static void consume(struct Box b) { (void)b.items[0].digit; }
 
-static void conditional(const uint64_t *_Nullable trace, bool moved, bool replaced) {
+static void conditional(uint64_t *_Nullable trace, bool moved, bool replaced) {
     struct Box b = box(trace, 1, 2);
     if (moved) {
         consume(b);
@@ -50,19 +47,19 @@ static void conditional(const uint64_t *_Nullable trace, bool moved, bool replac
     }
 }
 
-static struct Tok replacement(const uint64_t *_Nullable trace) {
+static struct Tok replacement(uint64_t *_Nullable trace) {
     append(trace, 9);
     return tok(trace, 3);
 }
 
-static size_t index_once(const uint64_t *_Nullable trace) {
+static size_t index_once(uint64_t *_Nullable trace) {
     append(trace, 8);
     return 0;
 }
 
 int main(void) {
     uint64_t trace = 0;
-    const uint64_t *address = &trace;
+    uint64_t *address = &trace;
     {
         struct Shelf shelf = { .first = tok(address, 5),
             .slots = { { tok(address, 1), tok(address, 2) }, { tok(address, 3), tok(address, 4) } },

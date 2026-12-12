@@ -130,7 +130,9 @@ struct ScType {
             ScType **params;
             size_t param_count;
             bool is_unsafe;
-            bool is_ffi_unreviewed; /* M5c: foreign function without a reviewed [[sc::ffi_contract]] */
+            bool is_foreign; /* No checked definition in the program. */
+            bool has_body; /* A definition in the checked program, including through a prototype. */
+            bool needs_direct_call; /* A built-in contract checked at the call site. */
             bool is_variadic;
             bool address_taken;
         } func;

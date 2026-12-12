@@ -4,13 +4,24 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Removed
+
+- The compiler rejects `__unsafe` blocks, declarations, and macro expansions with `SC0241`. `--link-obj` rejects unchecked foreign objects with `SC0008`. Raw allocation and unverified foreign calls are disabled. Use checked source modules and lexical arenas instead.
+- Project include paths apply only to checked source. Lowered C uses the compiler's runtime include paths. The checker rejects pointer arithmetic, incompatible conditional pointer branches, and zero-filled arena allocations that would contain non-nullable pointers.
+
 ### Added
 
+- The safety gate checks `sc_pack` round trips, bounds traps, arena invalidation, and owner cleanup on Fil-C and native builds. The release matrix uses Fil-C C23 helpers for Mach-O inspection and smoke fixtures.
+- Interactive builds offer verified edits for supported memory safety diagnostics. Select an edit with the arrow keys and Enter to save it and continue the build. Reject leaves the source untouched and ends compilation. Use `--no-review` to disable the terminal menu.
 - Automatic fixed arrays and array fields can hold droppable elements. Scope exit drops each dimension in reverse index order, including active tagged-union variants. Live element overwrites drop the replaced value. An enclosing struct uses its existing whole-value drop flag. Backend A releases owned heap storage, and native runs destructors. `SC0239` is retired. [ADR 0006](docs/adr/0006-owned-fixed-arrays.md)
 
 ### Fixed
 
+- Native scalar `sc_bit_cast` preserves binary32 representation for direct stores and conversions. The shared frontend rejects aggregate bit casts with `SC0209`.
 - Indexed `_Take` evaluates the slot once across both backends and checks that the index and owner are initialized. Ownership moves through an array index or borrowed view are rejected, and an element overwrite checks that its owner is still live after evaluating the right-hand side.
+- `sc_pack` writes checked `uint8_t` views through `sc_write_stdout`. The call keeps the existing extent and lifetime checks. Built-ins with call-site safety contracts now require direct calls in safe code.
+- `SC0221` rejects jumps across an owned declaration in a surviving scope, protecting the variable and its drop flag. Jumps out of an owned scope still run its cleanup.
+- `[[sc::ffi_contract]]` documents a foreign declaration. Safe code rejects foreign calls and function addresses, and automatic cleanup rejects foreign or unsafe destructors. The pre-tag gate now runs the safety audit.
 
 ## [19.0.0] - 2026-12-11 — M19 Mach-O Checked `argv`
 

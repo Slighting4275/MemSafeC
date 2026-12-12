@@ -418,21 +418,16 @@ int main(void) {
         write_text_file(mm_src,
             "#include <stdint.h>\n"
             "int main(void) {\n"
-            "    int val = 0;\n"
-            "    int64_t rc = 0;\n"
-            "    __unsafe {\n" /* M5c: raw page lifetimes are __unsafe */
-            "        uint8_t *buf = sc_alloc_pages(8192);\n"
+            "    arena A {\n"
+            "        uint8_t *buf = arena_alloc(A, uint8_t);\n"
             "        *buf = 42;\n"
-            "        val = (int)*buf;\n"
-            "        rc = sc_free_pages(buf, 8192);\n"
+            "        return (int)*buf;\n"
             "    }\n"
-            "    if (rc != 0) return 1;\n"
-            "    return val;\n"
             "}\n");
 
         if (!nh_triple(SC_BIN, "mmap", mm_src, mm_stem, nullptr, 42)) return 1;
 
-        puts("PASS [Native mmap/munmap] sc_alloc_pages/sc_free_pages verified on x86_64 native + aarch64 qemu + filcc (exit=42)!");
+        puts("PASS [Native arena] checked allocation and cleanup on x86_64, aarch64 and Fil-C (exit=42)!");
     }
 
     /* Native Compound Assigns, Bitwise ~, and Structured goto/label Test */
@@ -764,20 +759,18 @@ int main(void) {
 
         write_text_file(rc_src,
             "#include <stdint.h>\n"
+            "struct Page { uint8_t bytes[101]; };\n"
             "static int fib(int n) {\n"
             "    if (n <= 1) return n;\n"
             "    return fib(n - 1) + fib(n - 2);\n"
             "}\n"
             "int main(void) {\n"
             "    int f9 = fib(9);\n" /* 34 */
-            "    int v = 0;\n"
-            "    __unsafe {\n" /* M5c: raw page lifetimes are __unsafe */
-            "        uint8_t *pg = sc_alloc_pages(4096);\n"
-            "        pg[100] = 8;\n"
-            "        v = (int)pg[100];\n"
-            "        (void)sc_free_pages(pg, 4096);\n"
+            "    arena A {\n"
+            "        struct Page *pg = arena_alloc(A, struct Page);\n"
+            "        pg->bytes[100] = 8;\n"
+            "        return f9 + (int)pg->bytes[100];\n"
             "    }\n"
-            "    return f9 + v;\n" /* 34 + 8 = 42 */
             "}\n");
 
         if (!nh_triple(SC_BIN, "rec_ptr", rc_src, rc_stem, nullptr, 42)) return 1;
@@ -1117,7 +1110,7 @@ int main(void) {
             "    if (argc != 3) return 1;\n"
             "    size_t l1 = 0;\n"
             "    size_t l2 = 0;\n"
-            "    __unsafe {\n"
+            "    {\n"
             "        l1 = sc_strlen(argv[1]);\n"
             "        l2 = sc_strlen(argv[2]);\n"
             "        sc_print(argv[1]);\n"
@@ -1200,7 +1193,7 @@ int main(void) {
             "    if (argc != 3) return 1;\n"
             "    bool flag_ok = false;\n"
             "    int64_t val = 0;\n"
-            "    __unsafe {\n"
+            "    {\n"
             "        flag_ok = sc_str_eq(argv[1], \"--val\") && !sc_str_eq(argv[1], \"--other\");\n"
             "        val = sc_parse_i64(argv[2]);\n"
             "    }\n"
@@ -1320,34 +1313,30 @@ int main(void) {
         puts("PASS [Cross-Target .data Globals] PE32+ .data & Mach-O 64 __DATA,__data + SHA-256 signatures verified!");
     }
 
-    /* Native static Function-Local Variables (persistent across calls, v4.2.0) Test */
+    /* Native constant static function-local data and explicit caller state. */
     {
         const char *sl_src = "build/m4_native/static_local_native.sc";
         const char *sl_stem = "build/m4_native/static_local";
 
         write_text_file(sl_src,
             "#include <stdint.h>\n"
-            "static int64_t next_id(int64_t step) {\n"
+            "static int64_t next_id(int64_t *counter, int64_t step) {\n"
             "    static const int64_t bias[2] = { 0, 1 };\n"
-            "    int64_t res = 0;\n"
-            "    __unsafe {\n"
-            "        static int64_t counter = 10;\n"
-            "        counter += step;\n"
-            "        res = counter + bias[0];\n"
-            "    }\n"
-            "    return res;\n"
+            "    *counter += step;\n"
+            "    return *counter + bias[0];\n"
             "}\n"
             "int main(void) {\n"
-            "    int64_t a = next_id(5);  /* 15 */\n"
-            "    int64_t b = next_id(7);  /* 22 */\n"
-            "    int64_t c = next_id(20); /* 42 */\n"
+            "    int64_t counter = 10;\n"
+            "    int64_t a = next_id(&counter, 5);  /* 15 */\n"
+            "    int64_t b = next_id(&counter, 7);  /* 22 */\n"
+            "    int64_t c = next_id(&counter, 20); /* 42 */\n"
             "    if (a == 15 && b == 22 && c == 42) return (int)c;\n"
             "    return 1;\n"
             "}\n");
 
         if (!nh_triple(SC_BIN, "static_local", sl_src, sl_stem, nullptr, 42)) return 1;
 
-        puts("PASS [Native static Locals] persistent function-local .data storage verified on x86_64 + aarch64 + filcc (exit=42)!");
+        puts("PASS [Native static Locals] constant static data and checked caller state on x86_64, aarch64 and Fil-C (exit=42)!");
     }
 
     /* Native sc_print_hex64 & sc_print_f64 Formatting Intrinsics (v4.3.0) Test */

@@ -113,7 +113,7 @@ typedef enum ScExprKind : uint8_t {
     SC_EXPR_TAKE,
     SC_EXPR_BIT_CAST,
     SC_EXPR_CAST,
-    SC_EXPR_SIZEOF_TYPE,
+    SC_EXPR_TYPE_QUERY,
     SC_EXPR_SIZEOF_EXPR,
     SC_EXPR_INIT_LIST,
     SC_EXPR_ARENA_ALLOC,
@@ -139,6 +139,7 @@ typedef struct ScExtentCheck {
     ScExpr *call;
     int8_t length_arg;
     int8_t pointer_args[2];
+    bool stdout_byte_arg; /* Backend A adapts an audited uint8_t buffer to the char ABI. */
     bool seen;
     bool proven;
     struct ScExtentCheck *next;
@@ -148,6 +149,8 @@ struct ScExpr {
     ScExprKind kind;
     ScSpan span;
     ScType *ty; /* Populated by typeck */
+    uint64_t static_int_value;
+    bool has_static_int_value; /* Folded integer expression used to initialize static storage. */
     ScVrpBinding *vrp_binding; /* Only on identifier expressions. */
     bool is_array_param; /* C passes an array parameter as a pointer. */
     /* Drop flags (ADR 0004), set by the move checker: an identifier that
@@ -225,8 +228,9 @@ struct ScExpr {
         struct {
             ScAstType *target_type;
             ScType *resolved_type;
-            uint64_t resolved_size;
-        } sizeof_type;
+            uint64_t value;
+            bool alignment;
+        } type_query;
         struct {
             ScExpr *expr;
         } sizeof_expr;
@@ -510,7 +514,6 @@ typedef struct ScDecl {
             ScVrpBinding *vrp_bindings;
             size_t vrp_binding_count;
             ScSymId requires_lock; /* [[sc::requires_lock(mtx)]] */
-            ScSymId ffi_contract;  /* [[sc::ffi_contract("...")]] review status (M5c) */
             ScType *resolved_signature;
         } func;
         struct {

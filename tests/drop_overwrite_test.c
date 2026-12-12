@@ -3,8 +3,8 @@
  * place (through a slot pointer when the place is behind a pointer or an
  * index), then the new value is stored, and only then is the old one
  * dropped. A place that owns nothing when it is written (a variable the
- * program moved from, or one assigned to itself) and an __unsafe store
- * through a pointer are plain stores that drop nothing. */
+ * program moved from, or one assigned to itself) is a plain store that drops
+ * nothing. */
 #define _POSIX_C_SOURCE 200809L
 
 #include <stdio.h>
@@ -28,9 +28,7 @@ static const char SOURCE[] =
     "void ow_dead(void) { struct Tok t = { .v = 1 }; eat(t); t = mk(2); }\n"
     "void ow_self(struct Tok s) { s = s; }\n"
     "void ow_deref(struct Tok *p) { *p = mk(3); }\n"
-    "void ow_raw(struct Tok *p) { __unsafe { *p = mk(3); } }\n"
     "void ow_elem(struct Bag *b) { b->toks[0] = mk(4); }\n"
-    "void ow_elem_raw(struct Bag *b) { __unsafe { b->toks[0] = mk(4); } }\n"
     "void ow_heap(int64_t *_Owned _Nullable p, int64_t *_Owned _Nullable q) { p = _Take(q); (void)p; }\n";
 
 static unsigned failures;
@@ -144,20 +142,11 @@ int main(void) {
                                            "struct Tok _sc_old = (*_sc_slot);", "((*_sc_slot) = _sc_new)",
                                            "tok_drop(&_sc_old);", nullptr });
 
-    char *raw = body_of(code, "ow_raw");
-    expect_in_order("an __unsafe store through a pointer is raw", raw, (const char *const[]){ "((*p) = mk(3))", nullptr });
-    expect_absent("an __unsafe store through a pointer drops nothing", raw, "tok_drop");
-
     char *elem = body_of(code, "ow_elem");
     expect_in_order("an owned slice element: new value, bounds-checked slot, old value, store, drop", elem,
                     (const char *const[]){ "struct Tok _sc_new = mk(4);", "struct Tok *_sc_slot =",
                                            "if (_sc_i >= _sc_s.len) SC_TRAP();", "struct Tok _sc_old = (*_sc_slot);",
                                            "((*_sc_slot) = _sc_new)", "tok_drop(&_sc_old);", nullptr });
-
-    char *elem_raw = body_of(code, "ow_elem_raw");
-    expect_in_order("an __unsafe store to a slice element is raw, still bounds-checked", elem_raw,
-                    (const char *const[]){ "if (_sc_i >= _sc_s.len) SC_TRAP();", "= mk(4))", nullptr });
-    expect_absent("an __unsafe store to a slice element drops nothing", elem_raw, "tok_drop");
 
     char *heap = body_of(code, "ow_heap");
     expect_in_order("an owned pointer: the old pointee is freed after the store, behind its null check", heap,
@@ -194,9 +183,7 @@ int main(void) {
     free(dead);
     free(self);
     free(deref);
-    free(raw);
     free(elem);
-    free(elem_raw);
     free(heap);
     free(code);
     sc_frontend_destroy(&fe);

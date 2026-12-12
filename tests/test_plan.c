@@ -37,6 +37,8 @@ static void run_img(const char *mode, int argc, char **argv) { img_workflow(mode
 static void run_img_audit(const char *, int, char **) { img_audit(); }
 static void run_img_metrics_audit(const char *, int, char **) { img_metrics_audit(); }
 static void run_pack(const char *mode, int argc, char **argv) { pack_workflow(mode, first(argc, argv)); }
+static void run_macho(const char *mode, int, char **) { macho_workflow(mode); }
+static void run_macos_smoke_build(const char *, int, char **argv) { macho_smoke_build(argv[0], argv[1]); }
 static void run_inspect(const char *mode, int, char **) { inspector_workflow(strcmp(mode, "inspect-debug") == 0); }
 static void run_wav_audit(const char *, int, char **) { wav_audit(); }
 static void run_simd(const char *mode, int, char **) { simd_workflow(mode); }
@@ -89,8 +91,14 @@ static const Workflow WORKFLOWS[] = {
     { "pack-bounds", run_pack, 0, 0, false },
     { "pack-windows", run_pack, 0, 0, false },
     { "pack-stdout", run_pack, 0, 0, false },
+    { "pack-safety", run_pack, 0, 0, false },
     { "pack-traps", run_debug, 0, 0, false },
     { "pack-bench", run_pack, 0, 1, true },
+    { "macho-runtime", run_macho, 0, 0, false },
+    { "macho-argv", run_macho, 0, 0, false },
+    { "macho-shipping", run_macho, 0, 0, false },
+    { "macho-owned-arrays", run_macho, 0, 0, false },
+    { "macos-smoke-build", run_macos_smoke_build, 2, 2, true },
 };
 static constexpr size_t WORKFLOW_COUNT = sizeof WORKFLOWS / sizeof WORKFLOWS[0];
 
@@ -131,6 +139,14 @@ typedef struct PlanStep {
 static const PlanStep PLAN[] = {
     { T | P, "Checking approved coverage limits against the specification",
       { "@t/spec_limits", "docs/SPEC.md", "src", "tools" } },
+    { T | P, "Checking that unchecked code is rejected across compiler entry points",
+      { "@t/no_unsafe", "@bin" } },
+    { T | P, "Checking terminal review of memory safety suggestions",
+      { "@t/review_test", "@bin" } },
+    { T | P, "Checking sc_pack round trips and guarded memory access on both backends",
+      { "@wf", "pack-safety", "@bin" } },
+    { T | P, "Checking generated runtime cases against independent safety expectations",
+      { "@t/runtime_fuzz", "@bin", "0", "22" } },
     { P, "Pre-tag: sc_pack failed stdout returns an I/O error", { "@wf", "pack-stdout", "@bin" } },
     { P, "Pre-tag: byte-window traps report the failing operand in GDB", { "@wf", "pack-traps", "@bin" } },
     { P, "Pre-tag: M18b guarded bounds and M18c byte-window trap order", { "@wf", "pack-bounds", "@bin" } },
@@ -162,15 +178,15 @@ static const PlanStep PLAN[] = {
       { "@t/run_m5a_abi_tests" } },
     { T, "Running M5b C23 bitfield layout, codegen and safety matrix (Fil-C C23 runner)",
       { "@t/run_m5b_bitfield_tests" } },
-    { T, "Running M5c drift & soundness audit gate (Fil-C C23 runner)", { "@t/run_m5c_audit_tests" } },
-    { T, "Running M19 Mach-O runtime ABI and chained bind checks", { "python3", "tests/m19/macho.py", "@bin" } },
-    { T, "Running M19 Mach-O checked argv entry checks", { "python3", "tests/m19/macho.py", "@bin", "argv" } },
-    { T, "Running M19 Mach-O shipping CLI checks", { "python3", "tests/m19/macho.py", "@bin", "shipping" } },
-    { T, "Running Mach-O owned array checks", { "python3", "tests/m19/macho.py", "@bin", "owned-arrays" } },
+    { T | P, "Running M5c drift & soundness audit gate (Fil-C C23 runner)", { "@t/run_m5c_audit_tests" } },
+    { T | P, "Running M19 Mach-O runtime ABI and chained bind checks", { "@wf", "macho-runtime", "@bin" } },
+    { T | P, "Running M19 Mach-O checked argv entry checks", { "@wf", "macho-argv", "@bin" } },
+    { T | P, "Running M19 Mach-O shipping CLI checks", { "@wf", "macho-shipping", "@bin" } },
+    { T | P, "Running Mach-O owned array checks", { "@wf", "macho-owned-arrays", "@bin" } },
     { T, "Running M5d real-world stress gate (Fil-C C23 runner)",
       { "@wf", "missing-tools", "@t/run_m5d_stress_tests" } },
     { T, nullptr, { "@t/run_m5d_stress_tests" } },
-    { T, "Running M6c native external entry and allocator regressions",
+    { T, "Checking native module and foreign object boundaries",
       { "@wf", "native-coverage", "@bin", "@cov", "@targets" } },
     { T, "Running M7 CRT argument and file-I/O regressions", { "@wf", "cli-io", "@bin" } },
     { T, "Running M7d sc_inspect native image and cross-backend parity gate", { "@wf", "inspect", "@bin" } },
@@ -216,7 +232,7 @@ static const PlanStep PLAN[] = {
     { T, nullptr, { "@wf", "stereo-debug", "@bin" } },
     { T, "Running M16b sc_img format, pixel and debugger checks", { "@wf", "img-parity", "@bin" } },
     { T, nullptr, { "@wf", "img-debug", "@bin" } },
-    { T, "Running M16c planar SIMD boundary, overlap, and trap checks", { "@wf", "img-simd", "@bin" } },
+    { T, "Running M16c planar SIMD boundary and trap checks", { "@wf", "img-simd", "@bin" } },
     { T, nullptr, { "@wf", "img-audit", "@bin" } },
     { T, nullptr, { "@wf", "planar-debug", "@bin" } },
     { T, "Running M16c2 post-truncation pack and unsigned byte metrics checks", { "@wf", "img-metrics", "@bin" } },
@@ -237,6 +253,8 @@ static const PlanStep PLAN[] = {
     { F, "Checking that the fuzz harness fails without its corpus", { "@wf", "missing-corpus", "@t/fuzz_m3" } },
     { F, "Running Fil-C compiler fuzz harness (per-target front end and native encoding; SC_FUZZ_ITERS defaults to 2000)",
       { "@t/fuzz_m3" } },
+    { F, "Comparing generated programs with the runtime oracle on Fil-C and native",
+      { "@t/runtime_fuzz", "@bin" } },
 };
 #undef T
 #undef P

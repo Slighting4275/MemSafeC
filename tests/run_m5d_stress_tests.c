@@ -269,10 +269,8 @@ int main(void) {
     static constexpr size_t N_MOD = sizeof MODULES / sizeof MODULES[0];
     char mod_path[N_MOD][128];
     for (size_t i = 0; i < N_MOD; ++i) path_in(mod_path[i], sizeof mod_path[i], SD, MODULES[i]);
-    char decls[128], stub[128], impl[128], golden_path[128], regress[128], regress_golden[128];
-    path_in(decls, sizeof decls, SD, "ffi_decls.sc");
+    char stub[128], golden_path[128], regress[128], regress_golden[128];
     path_in(stub, sizeof stub, SD, "ffi_stub.sc");
-    path_in(impl, sizeof impl, SD, "ffi_impl.c");
     path_in(golden_path, sizeof golden_path, SD, "expected.txt");
     path_in(regress, sizeof regress, SD, "regress.sc");
     path_in(regress_golden, sizeof regress_golden, SD, "regress.expected");
@@ -291,48 +289,21 @@ int main(void) {
         return 1;
     }
 
-    /* Foreign objects of the C side, one per target. */
-    char obj_x[128], obj_a[128], obj_w[128];
-    path_in(obj_x, sizeof obj_x, WORK, "ffi_x64.o");
-    path_in(obj_a, sizeof obj_a, WORK, "ffi_a64.o");
-    path_in(obj_w, sizeof obj_w, WORK, "ffi_win.obj");
-    {
-        const char *cx[] = { "clang", "--target=x86_64-linux-gnu", "-O2", "-fPIE", "-fvisibility=hidden",
-                             "-ffreestanding", "-c", impl, "-o", obj_x, nullptr };
-        const char *ca[] = { "clang", "--target=aarch64-linux-gnu", "-O2", "-fPIE", "-fvisibility=hidden",
-                             "-ffreestanding", "-c", impl, "-o", obj_a, nullptr };
-        const char *cw[] = { "clang", "--target=x86_64-pc-windows-msvc", "-O2", "-ffreestanding",
-                             "-fno-stack-protector", "-c", impl, "-o", obj_w, nullptr };
-        if (!step("clang x86-64 ELF object", cx) || !step("clang AArch64 ELF object", ca) ||
-            !step("clang COFF object", cw)) {
-            free(golden);
-            free(rgolden);
-            return 1;
-        }
-    }
-
-    /* ---- 1. Stress suite on six configurations ---- */
+    /* ---- 1. Stress suite with checked modules on each backend ---- */
     typedef struct Config {
         const char *label;
         const char *mode;    /* "build" or "verify-filc" */
         const char *backend; /* nullptr: Backend A */
         const char *target;  /* nullptr: host */
-        const char *link;    /* --link-obj value, or nullptr to use the stub */
         const char *exe;
         int runner;          /* 0 direct, 1 qemu-aarch64, 2 wine */
     } Config;
-    char lk_impl[160], lk_x[160], lk_a[160], lk_w[160];
-    snprintf(lk_impl, sizeof lk_impl, "--link-obj=%s", impl);
-    snprintf(lk_x, sizeof lk_x, "--link-obj=%s", obj_x);
-    snprintf(lk_a, sizeof lk_a, "--link-obj=%s", obj_a);
-    snprintf(lk_w, sizeof lk_w, "--link-obj=%s", obj_w);
     Config cfgs[] = {
-        { "Backend A (cc) + ffi_impl.c",       "build",       "--backend=cc",     nullptr,                         lk_impl, "build/m5d_gate/st_cc",      0 },
-        { "native x86-64 + ELF object",        "build",       "--backend=native", nullptr,                         lk_x,    "build/m5d_gate/st_x64",     0 },
-        { "native AArch64 (qemu) + ELF object","build",       "--backend=native", "--target=aarch64-linux-gnu",    lk_a,    "build/m5d_gate/st_a64",     1 },
-        { "native PE32+ (wine) + COFF object", "build",       "--backend=native", "--target=x86_64-windows-msvc",  lk_w,    "build/m5d_gate/st_win.exe", 2 },
-        { "--verify-filc + ffi_impl.c",       "verify-filc", nullptr,            nullptr,                         lk_impl, "build/m5d_gate/st_filc",    0 },
-        { "native x86-64 + ffi_stub.sc",       "build",       "--backend=native", nullptr,                         nullptr, "build/m5d_gate/st_x64s",    0 },
+        { "Backend A (cc)", "build", "--backend=cc", nullptr, "build/m5d_gate/st_cc", 0 },
+        { "native x86-64", "build", "--backend=native", nullptr, "build/m5d_gate/st_x64", 0 },
+        { "native AArch64 (qemu)", "build", "--backend=native", "--target=aarch64-linux-gnu", "build/m5d_gate/st_a64", 1 },
+        { "native PE32+ (wine)", "build", "--backend=native", "--target=x86_64-windows-msvc", "build/m5d_gate/st_win.exe", 2 },
+        { "Fil-C oracle", "verify-filc", nullptr, nullptr, "build/m5d_gate/st_filc", 0 },
     };
     size_t runs = 0, pass = 0;
     for (size_t c = 0; c < sizeof cfgs / sizeof cfgs[0]; ++c) {
@@ -343,10 +314,9 @@ int main(void) {
         argv[n++] = cf->mode;
         if (cf->backend != nullptr) argv[n++] = cf->backend;
         if (cf->target != nullptr) argv[n++] = cf->target;
-        if (cf->link != nullptr) argv[n++] = cf->link;
         argv[n++] = "-o";
         argv[n++] = cf->exe;
-        argv[n++] = cf->link != nullptr ? decls : stub;
+        argv[n++] = stub;
         for (size_t i = 0; i < N_MOD; ++i) argv[n++] = mod_path[i];
         argv[n] = nullptr;
         ++runs;
@@ -366,7 +336,7 @@ int main(void) {
     }
     if (runs > 0 && pass == runs) {
         printf("PASS [M5d stress] multi-file suite (7 modules: slices, >16-byte structs, bitfields, arenas, "
-               "tagged unions, FFI contracts) matches golden on %zu configurations\n", runs);
+               "tagged unions, aggregates) matches golden on %zu configurations\n", runs);
     }
 
     /* ---- 2. Mach-O code signatures ---- */

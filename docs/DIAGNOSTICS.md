@@ -2,11 +2,19 @@
 
 Every compile-time rejection in `safec23` carries a stable diagnostic code, primary source span, optional secondary spans (e.g., borrow origin, move site, arena scope), and an actionable note/help message.
 
+## Reviewing memory safety suggestions
+
+In an interactive terminal, `build` and `verify-filc` offer a menu after a memory safety error. Choose a proposed edit with **Up**, **Down**, and **Enter** to save it. MemSafeC checks the proposed edit against the whole build before offering it and runs the safety checks on the saved sources again before trying the original backend. Choose **Reject suggestions** or press **Escape** to end the build. You can then edit the source by hand and rerun the command.
+
+The first automatic edits cover removing a retired `__unsafe` token when the enclosed code passes checking and replacing a plain raw-pointer `p[0]` with `(*p)` when the dereference passes checking. The menu can edit a source file passed on the command line. Macro expansions, included files, and diagnostics without a verified edit need a manual change. Noninteractive runs, `--no-review`, `check`, and `emit-c` use the printed diagnostics.
+
+## Diagnostic codes
+
 | Range | Pass / Subsystem | Description |
 |---|---|---|
 | `SC0001`–`SC0099` | CLI / Driver / Preprocessor | File I/O, `#include`, `#embed`, macro expansion, invalid flags |
 | `SC0100`–`SC0199` | Lexer & Parser | Invalid tokens, lifetime syntax in expression position, syntax errors |
-| `SC0200`–`SC0299` | Type Checker & Safe-Mode Rules | Type mismatches, banned unsafe ops outside `__unsafe`, `sc_bit_cast` violations |
+| `SC0200`–`SC0299` | Type Checker & Safety Rules | Type mismatches, rejected unchecked operations, `sc_bit_cast` violations |
 | `SC0300`–`SC0399` | Move & Definite-Init (`moveck`) | Use of uninitialized place, use after move, leak of `_Owned`, partial move from tagged union |
 | `SC0400`–`SC0499` | Polonius Borrow Checker (`borrowck`) | Aliasing XOR Mutability conflict, dangling borrow, lifetime escape, arena `'A` escape |
 | `SC0500`–`SC0599` | Flow Safety (`flowck`) | Dereference of unnarrowed `_Nullable`, tagged-union variant mismatch, direct tag write, `counted_by` mutation |
@@ -18,6 +26,18 @@ Every compile-time rejection in `safec23` carries a stable diagnostic code, prim
 `SC0011` reports that compiler recursion reached its depth or stack budget while processing a source construct. The default depth limit is 128. Set `--recursion-limit=N` with an integer from 1 to 256 to override it. The limit applies to compilation, including deeply nested expressions, types, and statements. On Linux, the compiler can report limited stack space at a shallower depth.
 
 `SC0214` reports, outside `__unsafe`, a value that is not assignable to the slot it initializes, is assigned to or is passed to as a call argument: an integer into a pointer, `nullptr` or a `_Nullable` value into a non-nullable pointer, a pointer to `const` into a pointer to non-const, a borrow into an `_Owned` pointer or slice, or an `_Owned` pointer or slice into a borrow, which would leak it. Lend an owner with an explicit borrow, `&*p` or `s[0..s.len]`; a mismatched return value is reported as `SC0214` in that last case and as `SC0232` otherwise. A `_Nullable` value going into a non-nullable pointer is left to the flow checker (`SC0505`) only when it matches in every other way, pointee, `const` and ownership. Every item of a brace initializer is checked against its field or element, at any depth. An array argument passes as a borrowed pointer to its first element: its element type must match the parameter's pointee, a `const` array needs a pointer to `const`, and it never fills an `_Owned` parameter. It also reports a non-nullable pointer that an initializer would leave zeroed: an omitted field, an array element past the last one given, an empty `{}`, or a global or `static` with no initializer. Give the pointer a value, or declare it `_Nullable`.
+
+`SC0219` reports an invalid type operand to `alignof` or `_Alignof`. Use a complete object type, such as `int`, `int[4]`, or a pointer type. Expression operands are rejected with `SC0110`.
+
+`SC0221` reports a `goto` that enters a nested block or arena, or crosses an owned variable's declaration in a scope that survives the jump. Put the owner in a block that the jump leaves, or move the label so both paths pass through the declaration.
+
+`SC0225` includes calls with unproved buffer extents and attempts to use a built-in with a call-site safety contract as a function pointer. Call the built-in directly with a proven byte extent or NUL-terminated string as appropriate.
+
+`SC0226` reports a foreign call or function address, including declarations with `[[sc::ffi_contract]]`. Automatic destructors require a checked function defined in the program.
+
+`SC0241` reports a retired `__unsafe` block, declaration, or macro expansion. Express the operation with a checked slice, arena, or another verified operation.
+
+`SC0008` reports an attempt to link an unchecked foreign object with `--link-obj`. Pass the checked Safe C23 source modules to `build` instead.
 
 `SC0233` reports an incomplete record used as a by-value field. Define the record before embedding it, or use a pointer for a recursive data structure.
 

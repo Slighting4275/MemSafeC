@@ -1,3 +1,4 @@
+// EXPECT: SC0241
 #include <stdint.h>
 #include <stdlib.h>
 
