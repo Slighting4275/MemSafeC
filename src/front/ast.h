@@ -53,6 +53,7 @@ struct ScAstType {
     bool is_const;
     bool is_constexpr;
     bool is_volatile;
+    bool is_restrict;
     bool is_owned;
     bool is_nullable;
     bool is_noescape;

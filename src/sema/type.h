@@ -98,6 +98,7 @@ struct ScType {
     ScTypeKind kind;
     bool is_const;
     bool is_volatile;
+    bool is_restrict;
     uint32_t nesting_depth;
 
     union {

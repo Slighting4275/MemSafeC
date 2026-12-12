@@ -15,6 +15,8 @@ typedef struct Rejection {
 
 static const Rejection REJECTIONS[] = {
     { "SC0242", "typedef int Number; int main(void) { return _Generic(0, int: 1, Number: 2); }\n" },
+    { "SC0242", "typedef int Row[3]; int main(void) {"
+      " return _Generic(0, const Row: 1, const int[3]: 2, default: 0); }\n" },
     { "SC0242", "int main(void) { return _Generic(0, default: 1, default: 2); }\n" },
     { "SC0243", "int main(void) { return _Generic(0, double: 1); }\n" },
     { "SC0244", "int main(void) { return _Generic(0, void: 1, default: 0); }\n" },
@@ -317,22 +319,39 @@ int main(int argc, char **argv) {
         "static_assert(_Generic(0.25f + 0.5, double: 3, default: 0) == 3);\n"
         "static_assert(_Generic(1L, long: 4, long long: 5) == 4);\n"
         "static_assert(_Generic(1 + 2LL, long: 4, long long: 5) == 5);\n"
-        "static_assert(_Generic((typeof(2LL))1, long: 4, long long: 5) == 5);\n"
+        "static_assert(_Generic((typeof(1 + 2LL))1, long: 4, long long: 5) == 5);\n"
         "static_assert(_Generic(1 == 1, int: 1, bool: 0));\n"
+        "static_assert(_Generic('A', int: 1, char: 0));\n"
+        "static_assert(_Generic(1.0f + 1, float: 1, double: 0));\n"
+        "static_assert(sizeof(_Generic(0, int: 1.0f + 1)) == sizeof(float));\n"
         "static_assert(_Generic((uint8_t)2 << 1, int: 1, default: 0));\n"
         "static_assert(_Generic(1UL + 2LL, unsigned long long: 1, default: 0));\n"
         "struct Bits { unsigned width : _Generic(0.5f, float: 3, default: 5); };\n"
         "typedef int Row[3];\n"
-        "int main(int argc, char *argv[]) { const Row row = {};\n"
+        "typedef int *IntPtr;\n"
+        "int main(int argc, char *argv[]) { const Row row = {}; const int rows[2][3] = {};\n"
         "int n = 0; uint8_t bytes[_Generic(n, int: 2, default: 3)] = {'O', 'K'};\n"
         "_Generic(argc++, int: 0, default: 1);\n"
+        "_Generic(0, int: 0, typeof(&argc): 1);\n"
+        "if (!_Generic(rows, const Row *: 1, default: 0)) return 2;\n"
+        "IntPtr restrict p = &n; IntPtr restrict *pp = &p;\n"
+        "int *volatile vp = &n; int *volatile *vpp = &vp;\n"
+        "if (!_Generic(pp, int *restrict *: 1, int **: 0) ||\n"
+        "    !_Generic(vpp, int *volatile *: 1, int **: 0) ||\n"
+        "    !_Generic(p, int *: 1, int *restrict: 0)) return 2;\n"
         "struct Bits field = {}; unsigned field_input = 15; field.width = field_input;\n"
         "if (_Generic(row, const int *: 0, default: 1) || field.width != 7) return 2;\n"
+        "if (!_Generic(+field.width, int: 1, unsigned: 0)) return 2;\n"
         "if (_Generic(0.25f, float: 0.25f, default: 0.0) != 0.25) return 2;\n"
+        "if (!_Generic(0, int: 1e39f > 1.0f)) return 2;\n"
         "const char *name = _Generic(0, int: argv, default: argv)[0];\n"
         "if (argc != 1 || name[0] == 0) return 3;\n"
+        "const char *word = \"OK\";\n"
+        "_Generic(0, int: 0, typeof(word = \"bad\"): 1);\n"
+        "_Generic(0, int: 0, char[sizeof(word = \"bad\")]: 1);\n"
+        "sc_print(word);\n"
         "return _Generic(n, int: sc_write_stdout, default: sc_read_stdin)(&bytes[0], sizeof(bytes)) == 2 ? 0 : 1; }\n");
-    require_checked_program(compiler, source, output, include_dir, "OK");
+    require_checked_program(compiler, source, output, include_dir, "OKOK");
     char generated[160];
     snprintf(generated, sizeof generated, "%s.c", output);
     REQUIRE(unlink(generated) == 0);

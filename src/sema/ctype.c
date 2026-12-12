@@ -93,6 +93,18 @@ ScCType sc_ctype_of_expr(const ScTargetInfo *target, ScDiagEngine *diag, const S
     return result;
 }
 
+static ScCType sc_ctype_of_place(const ScTargetInfo *target, const ScExpr *expr, const ScType *type) {
+    ScCType declared = sc_ctype_of_type(target, type);
+    const ScStructField *field = sc_expr_bitfield(expr);
+    /* Narrow fields of a type no wider than int promote as values of their
+     * field width. Wider declared types keep their declared integer type. */
+    if (field != nullptr && declared.kind == SC_C_INT && declared.bits <= 32 &&
+        field->bit_width < declared.bits) {
+        return (ScCType){ SC_C_INT, field->bit_width, declared.is_u, false };
+    }
+    return declared;
+}
+
 static ScCType sc_ctype_of_expr_impl(const ScTargetInfo *t, ScDiagEngine *diag, const ScExpr *e) {
     static constexpr ScCType c_int = { SC_C_INT, 32, false, false };
     static constexpr ScCType c_double = { SC_C_FLOAT, 64, false, false };
@@ -148,19 +160,7 @@ static ScCType sc_ctype_of_expr_impl(const ScTargetInfo *t, ScDiagEngine *diag, 
         if (sc_ctype_is_int(a) && sc_ctype_is_int(b)) return sc_ctype_common(a, b);
         return sc_ctype_of_type(t, e->ty);
     }
-    const ScStructField *bf = sc_expr_bitfield(e);
-    if (bf != nullptr) {
-        /* A bitfield declared with a type of at most 32 bits is an N-bit value,
-         * so integer promotion turns `unsigned x : 5` into int (C23 6.3.1.1).
-         * Wider declared types keep the declared type (as Clang does; Backend A
-         * casts such reads so GCC's width-typed arithmetic matches). */
-        ScCType d = sc_ctype_of_type(t, e->ty);
-        if (d.kind == SC_C_INT && d.bits <= 32 && bf->bit_width < d.bits) {
-            return (ScCType){ SC_C_INT, bf->bit_width, d.is_u, false };
-        }
-        return d;
-    }
-    return sc_ctype_of_type(t, e->ty);
+    return sc_ctype_of_place(t, e, e->ty);
 }
 
 /* Fixed-width spellings describe target typedefs. Equal widths alone do
@@ -177,7 +177,20 @@ static ScPrimKind sc_generic_primitive(const ScTargetInfo *target, ScPrimKind pr
 
 bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, const ScType *b) {
     if (a == b) return true;
-    if (a == nullptr || b == nullptr || a->is_const != b->is_const || a->is_volatile != b->is_volatile) return false;
+    if (a == nullptr || b == nullptr) return false;
+    if (a->kind == SC_TY_ARRAY && b->kind == SC_TY_ARRAY) {
+        if (a->array.len != b->array.len) return false;
+        ScType left = *a->array.elem, right = *b->array.elem;
+        /* An array typedef can carry qualifiers at the wrapper while a
+         * direct declaration carries them on its elements. */
+        left.is_const |= a->is_const;
+        left.is_volatile |= a->is_volatile;
+        right.is_const |= b->is_const;
+        right.is_volatile |= b->is_volatile;
+        return sc_ctype_generic_compatible(target, &left, &right);
+    }
+    if (a->is_const != b->is_const || a->is_volatile != b->is_volatile ||
+        a->is_restrict != b->is_restrict) return false;
     if (a->kind != b->kind) {
         if (a->kind == SC_TY_ENUM && b->kind == SC_TY_PRIM) {
             return sc_generic_primitive(target, a->enum_info->underlying) == sc_generic_primitive(target, b->prim);
@@ -197,8 +210,6 @@ bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, co
         case SC_TY_PTR:
             return a->ptr.is_owned == b->ptr.is_owned && a->ptr.is_nullable == b->ptr.is_nullable &&
                    sc_ctype_generic_compatible(target, a->ptr.inner, b->ptr.inner);
-        case SC_TY_ARRAY:
-            return a->array.len == b->array.len && sc_ctype_generic_compatible(target, a->array.elem, b->array.elem);
         case SC_TY_SLICE:
             return a->slice.is_owned == b->slice.is_owned && a->slice.is_const_elem == b->slice.is_const_elem &&
                    sc_ctype_generic_compatible(target, a->slice.elem, b->slice.elem);
@@ -211,6 +222,7 @@ bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, co
                 ScType unqualified_a = *ap, unqualified_b = *bp;
                 unqualified_a.is_const = unqualified_b.is_const = false;
                 unqualified_a.is_volatile = unqualified_b.is_volatile = false;
+                unqualified_a.is_restrict = unqualified_b.is_restrict = false;
                 if (!sc_ctype_generic_compatible(target, &unqualified_a, &unqualified_b)) return false;
             }
             return true;
@@ -221,11 +233,12 @@ bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, co
     }
 }
 
-static ScType sc_generic_promoted_type(const ScTargetInfo *target, ScType type) {
+static ScType sc_generic_promoted_type(const ScTargetInfo *target, const ScExpr *expr) {
+    ScType type = sc_ctype_value_type(target, expr);
     if (type.kind == SC_TY_ENUM) {
         type = (ScType){ .kind = SC_TY_PRIM, .prim = type.enum_info->underlying };
     }
-    ScCType ctype = sc_ctype_of_type(target, &type);
+    ScCType ctype = sc_ctype_of_place(target, expr, &type);
     if (sc_ctype_is_int(ctype) && !ctype.bit_precise && ctype.bits < 32) {
         return (ScType){ .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
     }
@@ -242,9 +255,9 @@ static uint64_t sc_generic_integer_rank(const ScTargetInfo *target, const ScType
     }
 }
 
-static ScType sc_generic_common_arithmetic(const ScTargetInfo *target, ScType lhs, ScType rhs, ScType fallback) {
-    lhs = sc_generic_promoted_type(target, lhs);
-    rhs = sc_generic_promoted_type(target, rhs);
+static ScType sc_generic_common_arithmetic(const ScTargetInfo *target, const ScExpr *a, const ScExpr *b, ScType fallback) {
+    ScType lhs = sc_generic_promoted_type(target, a);
+    ScType rhs = sc_generic_promoted_type(target, b);
     ScCType l = sc_ctype_of_type(target, &lhs), r = sc_ctype_of_type(target, &rhs);
     if (l.kind == SC_C_OTHER || r.kind == SC_C_OTHER) return fallback;
     if (l.kind == SC_C_FLOAT || r.kind == SC_C_FLOAT) {
@@ -270,7 +283,7 @@ static ScType sc_generic_common_arithmetic(const ScTargetInfo *target, ScType lh
 /* The checker's operand types model safety properties. For example the
  * boolean result of a comparison still participates in C type selection
  * as int, and binary arithmetic needs its usual arithmetic conversions. */
-ScType sc_ctype_generic_value_type(const ScTargetInfo *target, const ScExpr *expr) {
+ScType sc_ctype_value_type(const ScTargetInfo *target, const ScExpr *expr) {
     if (expr->ty == nullptr) return (ScType){ .kind = SC_TY_ERROR };
     ScType type = *expr->ty;
     if (expr->kind == SC_EXPR_BINARY) {
@@ -280,11 +293,9 @@ ScType sc_ctype_generic_value_type(const ScTargetInfo *target, const ScExpr *exp
                 return (ScType){ .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
             case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_STAR: case SC_TOK_SLASH:
             case SC_TOK_PERCENT: case SC_TOK_AMP: case SC_TOK_PIPE: case SC_TOK_CARET:
-                return sc_generic_common_arithmetic(target,
-                    sc_ctype_generic_value_type(target, expr->binary.lhs),
-                    sc_ctype_generic_value_type(target, expr->binary.rhs), type);
+                return sc_generic_common_arithmetic(target, expr->binary.lhs, expr->binary.rhs, type);
             case SC_TOK_LSHIFT: case SC_TOK_RSHIFT:
-                return sc_generic_promoted_type(target, sc_ctype_generic_value_type(target, expr->binary.lhs));
+                return sc_generic_promoted_type(target, expr->binary.lhs);
             default: break;
         }
     } else if (expr->kind == SC_EXPR_UNARY) {
@@ -292,13 +303,11 @@ ScType sc_ctype_generic_value_type(const ScTargetInfo *target, const ScExpr *exp
             case SC_TOK_BANG:
                 return (ScType){ .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
             case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_TILDE:
-                return sc_generic_promoted_type(target, sc_ctype_generic_value_type(target, expr->unary.operand));
+                return sc_generic_promoted_type(target, expr->unary.operand);
             default: break;
         }
     } else if (expr->kind == SC_EXPR_TERNARY) {
-        return sc_generic_common_arithmetic(target,
-            sc_ctype_generic_value_type(target, expr->ternary.then_expr),
-            sc_ctype_generic_value_type(target, expr->ternary.else_expr), type);
+        return sc_generic_common_arithmetic(target, expr->ternary.then_expr, expr->ternary.else_expr, type);
     }
     return type;
 }

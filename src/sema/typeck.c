@@ -842,6 +842,7 @@ static bool sc_is_banned_unsafe_libc(const char *name) {
 }
 
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
+static ScType *sc_check_unevaluated(ScTypeChecker *tc, ScExpr *expr);
 static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call);
 
 static bool sc_is_assign_tok(ScTokKind op) {
@@ -936,6 +937,12 @@ static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
     if (!sc_recursion_enter(diag, at->span)) return tc->ctx->ty_error;
     ScType *result = sc_resolve_type_impl(tc, at);
     if (at->is_volatile) result = sc_qualify_volatile(tc->ctx->arena, result);
+    if (at->is_restrict && result != nullptr && result->kind != SC_TY_ERROR && !result->is_restrict) {
+        ScType *qualified = sc_arena_alloc(tc->ctx->arena, ScType);
+        *qualified = *result;
+        qualified->is_restrict = true;
+        result = qualified;
+    }
     sc_recursion_leave(diag);
     return sc_check_resolved_type(tc, result, at->span);
 }
@@ -1040,13 +1047,21 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
         case SC_AST_TY_AUTO:
             return nullptr; /* Resolved from initializer in SC_STMT_VAR */
         case SC_AST_TY_TYPEOF: {
-            ScType *t = at->typeof_t.type != nullptr
-                            ? sc_resolve_type(tc, at->typeof_t.type)
-                            : sc_check_expr(tc, at->typeof_t.expr);
+            ScType *t;
+            if (at->typeof_t.type != nullptr) {
+                t = sc_resolve_type(tc, at->typeof_t.type);
+            } else {
+                ScExpr *operand = at->typeof_t.expr;
+                ScType *recorded = sc_check_unevaluated(tc, operand);
+                if (recorded == nullptr || recorded == tc->ctx->ty_error) return tc->ctx->ty_error;
+                t = sc_arena_alloc(a, ScType);
+                *t = sc_ctype_value_type(tc->ctx->target, operand);
+            }
             if (t == nullptr) return tc->ctx->ty_error;
             if (at->typeof_t.unqual) {
                 ScType *unqualified = sc_clone_with_const(a, t, false);
                 unqualified->is_volatile = false;
+                unqualified->is_restrict = false;
                 return unqualified;
             }
             return at->is_const ? sc_clone_with_const(a, t, true) : t;
@@ -1504,6 +1519,8 @@ static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const Sc
 
 static bool sc_generic_type_known(const ScType *type) {
     if (type == nullptr || type->kind == SC_TY_ERROR) return false;
+    if (type->is_restrict && (type->kind != SC_TY_PTR || type->ptr.inner == nullptr ||
+                              type->ptr.inner->kind == SC_TY_FUNC)) return false;
     switch (type->kind) {
         case SC_TY_PTR: return sc_generic_type_known(type->ptr.inner);
         case SC_TY_ARRAY: return sc_generic_type_known(type->array.elem);
@@ -1540,8 +1557,9 @@ static bool sc_select_generic(ScTypeChecker *tc, ScExpr *e) {
         sc_diag_error(diag, "SC0244", e->span, "_Generic controlling expression has an unresolved type");
         return false;
     }
-    ScType converted = sc_ctype_generic_value_type(target, e->generic.control);
+    ScType converted = sc_ctype_value_type(target, e->generic.control);
     converted.is_const = converted.is_volatile = false;
+    converted.is_restrict = false;
     ScType element;
     if (control->kind == SC_TY_ARRAY) {
         element = *control->array.elem;
@@ -1689,7 +1707,9 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             e->ty = tc->ctx->ty_bool;
             return e->ty;
         case SC_EXPR_CHAR:
-            e->ty = tc->ctx->ty_char;
+            if (tc->ctx->target->char_is_signed) e->char_val = (uint64_t)(int64_t)(int8_t)e->char_val;
+            else e->char_val = (uint8_t)e->char_val;
+            e->ty = tc->ctx->ty_i32;
             return e->ty;
         case SC_EXPR_STR: {
             ScType *cchar = sc_make_prim(a, SC_PRIM_CHAR, true);
@@ -2159,7 +2179,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         }
         case SC_EXPR_SIZEOF_EXPR: {
             ScExpr *operand = e->sizeof_expr.expr;
-            ScType *type = sc_check_expr(tc, operand);
+            ScType *type = sc_check_unevaluated(tc, operand);
+            if (type == nullptr || type == tc->ctx->ty_error) return tc->ctx->ty_error;
             if (sc_expr_bitfield(operand) != nullptr) {
                 sc_diag_error(tc->ctx->diag, "SC0224", operand->span, "sizeof cannot be applied to a bitfield");
                 return tc->ctx->ty_error;
@@ -2170,15 +2191,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 e->sizeof_expr.value = tc->ctx->target->ptr_size;
             } else {
                 const ScTargetInfo *target = tc->ctx->target;
-                ScCType scalar = sc_ctype_of_expr(target, tc->ctx->diag, operand);
-                if (scalar.bit_precise) {
-                    ScType integer = { .kind = SC_TY_BITINT, .bitint = { scalar.bits, scalar.is_u } };
-                    e->sizeof_expr.value = sc_layout_of(target, &integer).size;
-                } else if (sc_ctype_is_int(scalar) || scalar.kind == SC_C_FLOAT) {
-                    e->sizeof_expr.value = scalar.bits / 8U;
-                } else {
-                    e->sizeof_expr.value = sc_layout_of(target, type).size;
-                }
+                ScType value_type = sc_ctype_value_type(target, operand);
+                e->sizeof_expr.value = sc_layout_of(target, &value_type).size;
             }
             e->ty = tc->ctx->ty_usize;
             return e->ty;

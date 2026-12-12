@@ -73,6 +73,6 @@ bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, co
 
 /* The type of a checked expression, retaining names such as long and
  * long long after the usual arithmetic conversions. */
-ScType sc_ctype_generic_value_type(const ScTargetInfo *target, const ScExpr *expr);
+ScType sc_ctype_value_type(const ScTargetInfo *target, const ScExpr *expr);
 
 #endif /* SC_SEMA_CTYPE_H */

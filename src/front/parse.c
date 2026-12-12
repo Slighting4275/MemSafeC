@@ -229,6 +229,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
     bool is_const = false;
     bool is_constexpr = false;
     bool is_volatile = false;
+    bool is_restrict = false;
     bool saw_unsigned = false;
     bool saw_signed = false;
     bool saw_short = false;
@@ -250,6 +251,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->span = t.span;
             at->is_const = is_const;
             at->is_volatile = is_volatile;
+            at->is_restrict = is_restrict;
             return at;
         } else if (t.kind == SC_TOK_KW_TYPEOF || t.kind == SC_TOK_KW_TYPEOF_UNQUAL) {
             bool unqual = (t.kind == SC_TOK_KW_TYPEOF_UNQUAL);
@@ -260,6 +262,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->span = t.span;
             at->is_const = is_const && !unqual;
             at->is_volatile = is_volatile;
+            at->is_restrict = is_restrict;
             at->typeof_t.unqual = unqual;
             if (sc_starts_type(p)) {
                 at->typeof_t.type = sc_parse_type_with_declarator(p, nullptr);
@@ -286,6 +289,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->span = sc_span_merge(start, t.span);
             at->is_const = is_const;
             at->is_volatile = is_volatile;
+            at->is_restrict = is_restrict;
             at->bitint.bits = (uint32_t)width.int_val;
             at->bitint.is_unsigned = saw_unsigned;
             return at;
@@ -297,6 +301,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             is_volatile = true;
             sc_advance(p);
         } else if (t.kind == SC_TOK_KW_RESTRICT) {
+            is_restrict = true;
             sc_advance(p);
         } else if (t.kind == SC_TOK_KW_UNSIGNED) {
             saw_unsigned = true;
@@ -376,6 +381,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
     while (true) {
         if (sc_match(p, SC_TOK_KW_CONST)) is_const = true;
         else if (sc_match(p, SC_TOK_KW_VOLATILE)) is_volatile = true;
+        else if (sc_match(p, SC_TOK_KW_RESTRICT)) is_restrict = true;
         else break;
     }
 
@@ -383,6 +389,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
         named->is_const = is_const;
         named->is_constexpr = is_constexpr;
         named->is_volatile = is_volatile;
+        named->is_restrict = is_restrict;
         return named;
     }
 
@@ -392,6 +399,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
     ty->is_const = is_const;
     ty->is_constexpr = is_constexpr;
     ty->is_volatile = is_volatile;
+    ty->is_restrict = is_restrict;
 
     if (saw_void)        ty->prim = SC_PRIM_VOID;
     else if (saw_bool)   ty->prim = SC_PRIM_BOOL;
@@ -445,7 +453,7 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
         ty = sl;
     }
 
-    /* Pointer chain: * ['a] [const] [_Owned] [_Nullable] [_Noescape] [_Static] */
+    /* Pointer chain with C qualifiers and MemSafeC ownership and lifetime qualifiers. */
     while (sc_match(p, SC_TOK_STAR)) {
         ScAstType *ptr = sc_arena_alloc(p->arena, ScAstType);
         ptr->kind = SC_AST_TY_PTR;
@@ -454,7 +462,8 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
         /* Pointee constness stays on inner; pointer-level qualifiers parsed here */
         while (true) {
             if (sc_match(p, SC_TOK_KW_CONST))          ptr->is_const = true;
-            else if (sc_match(p, SC_TOK_KW_RESTRICT))  { /* accepted */ }
+            else if (sc_match(p, SC_TOK_KW_VOLATILE))  ptr->is_volatile = true;
+            else if (sc_match(p, SC_TOK_KW_RESTRICT))  ptr->is_restrict = true;
             else if (sc_match(p, SC_TOK_KW_OWNED))     ptr->is_owned = true;
             else if (sc_match(p, SC_TOK_KW_NULLABLE))  ptr->is_nullable = true;
             else if (sc_match(p, SC_TOK_KW_NOESCAPE))  ptr->is_noescape = true;
@@ -473,10 +482,12 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
         sc_advance(p); /* ( */
         sc_advance(p); /* * */
         bool fp_const = false;
+        bool fp_volatile = false;
         bool fp_nullable = false;
         bool fp_noescape = false;
         while (true) {
             if (sc_match(p, SC_TOK_KW_CONST))         fp_const = true;
+            else if (sc_match(p, SC_TOK_KW_VOLATILE)) fp_volatile = true;
             else if (sc_match(p, SC_TOK_KW_NULLABLE)) fp_nullable = true;
             else if (sc_match(p, SC_TOK_KW_NOESCAPE)) fp_noescape = true;
             else break;
@@ -522,6 +533,7 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
         fp->kind = SC_AST_TY_FUNC_PTR;
         fp->span = sc_span_merge(ty->span, rp.span);
         fp->is_const = fp_const;
+        fp->is_volatile = fp_volatile;
         fp->is_nullable = fp_nullable;
         fp->is_noescape = fp_noescape;
         fp->func_ptr.ret = ty;

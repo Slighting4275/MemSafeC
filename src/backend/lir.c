@@ -56,7 +56,7 @@ static bool lir_eval_const_scalar(const ScExpr *e, uint64_t *out_bits) {
     if (e->has_static_int_value) { *out_bits = e->static_int_value; return true; }
     if (e->kind == SC_EXPR_INT) { *out_bits = e->int_lit.val; return true; }
     if (e->kind == SC_EXPR_BOOL) { *out_bits = e->bool_val ? 1ULL : 0ULL; return true; }
-    if (e->kind == SC_EXPR_CHAR) { *out_bits = (uint64_t)(unsigned char)e->char_val; return true; }
+    if (e->kind == SC_EXPR_CHAR) { *out_bits = e->char_val; return true; }
     if (e->kind == SC_EXPR_FLOAT) { memcpy(out_bits, &e->float_val, sizeof(double)); return true; }
     if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_MINUS && e->unary.operand != nullptr) {
         if (e->unary.operand->kind == SC_EXPR_INT) {
