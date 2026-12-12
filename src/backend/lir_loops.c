@@ -2111,14 +2111,17 @@ static bool lir_lower_byte_window(ScLirLower *lc, const ScStmt *loop) {
     size_t first = plan.copy != nullptr ? 1 : 0;
     size_t second = 1 - first;
     size_t failing = first;
+    bool shared_trap = lc->target->os == SC_OS_MACOS &&
+                       !plan.access[first]->index.bounds_elided && !plan.access[second]->index.bounds_elided;
     if (plan.access[first]->index.bounds_elided) {
         failing = second;
-    } else if (!plan.access[second]->index.bounds_elided) {
+    } else if (!plan.access[second]->index.bounds_elided && !shared_trap) {
         lc->span = plan.access[first]->span;
         lir_trap_unless(lc, lir_op2(lc, LIR_UCMP_LT, cursor, extent[first]));
         failing = second;
     }
-    lc->span = plan.access[failing]->span;
+    /* Mach-O reports the whole byte operation at its shared exhaustion trap. */
+    lc->span = shared_trap ? (plan.compare != nullptr ? plan.compare->span : plan.copy->span) : plan.access[failing]->span;
     lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
     lc->span = saved;
     lir_jmp(lc, exit);

@@ -4,7 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- M19 adds checked `argv` on native macOS arm64 and x86-64. The four shipping CLIs build unmodified on both targets, with optional DWARF 5 dSYMs. Dyld passes arguments directly to `main` through `LC_MAIN`. The native runtime uses chained libSystem binds for file I/O and arenas. [ADR 0005](docs/adr/0005-macho-runtime-and-argv.md)
+
 ### Changed
+
+- Mach-O byte windows share one cold exhaustion trap for both operands. `sc_pack` retains four match-search traps and one decoder trap, outside the inner byte loops. The shared trap names the byte operation in DWARF.
 
 - Native Linux and macOS debug builds emit DWARF 5, including zero-based line-table file indices and versioned range and location lists. The ELF unwind data and machine code still match between builds with and without `-g`.
 - Native debug information marks compiler-generated locals such as `_sc_old`, `_sc_new`, `_sc_was_live` and `_sc_live_<name>` with `DW_AT_artificial`. User-defined locals and parameters retain their normal debug entries.

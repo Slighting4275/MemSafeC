@@ -2,6 +2,8 @@
 import hashlib
 from pathlib import Path
 import re
+import resource
+import signal
 import struct
 import subprocess
 import sys
@@ -145,7 +147,7 @@ def build(compiler, target, output, *sources, debug=False):
     return Image(output, target)
 
 
-def run_entry(image, work, label, args, expected, bindings=None, map_failed=False):
+def run_entry(image, work, label, args, expected, bindings=None, map_failed=False, data=()):
     """Execute the actual linked text at the same segment-relative addresses.
 
     The Linux ELF adapter replaces only the dyld bind slots with local test
@@ -173,7 +175,7 @@ def run_entry(image, work, label, args, expected, bindings=None, map_failed=Fals
         asm += ['bl app_main', 'mov x8, #93', 'svc #0']
     else:
         asm += ['call app_main', 'mov %eax, %edi', 'mov $60, %eax', 'syscall']
-    source.write_text("\n".join(asm) + "\n")
+    source.write_text("\n".join([*asm, *data]) + "\n")
     triple = "aarch64-linux-gnu" if arm else "x86_64-linux-gnu"
     command = ["clang", "--target=" + triple, "-fuse-ld=lld", "-nostdlib", "-static", "-ffreestanding",
                "-fno-stack-protector", "-Wl,-T,tests/m19/linux-image.ld", "-o", binary, source]
@@ -181,7 +183,7 @@ def run_entry(image, work, label, args, expected, bindings=None, map_failed=Fals
         command += [f"-DM19_MAP_FAILED={int(map_failed)}", "tests/m19/open-stub.S", "tests/m19/runtime-stubs.c"]
     run(*command)
     launcher = ["qemu-aarch64", binary] if arm else [binary]
-    result = subprocess.run(launcher, capture_output=True, timeout=5)
+    result = subprocess.run(launcher, capture_output=True, timeout=5, cwd=work)
     assert result.returncode == expected, (label, launcher, result.returncode, expected, result.stderr)
 
 
@@ -215,7 +217,7 @@ def assert_abi(image, binds):
     return windows
 
 
-def assert_runtime_disassembly(image, windows):
+def assert_runtime_disassembly(image, windows, writes=True):
     arm = image.cpu == TARGETS["aarch64-macos"][0]
     for call in windows["_open"]:
         text = "\n".join(call)
@@ -224,7 +226,9 @@ def assert_runtime_disassembly(image, windows):
             assert re.search(r"blr x16\nadd sp, sp, #0x10\nsxtw x0, w0", text), text
         else:
             assert re.search(r"movl \$0x1a4, %edx\nxorl %eax, %eax\ncallq", text), text
-    assert any(("mov x1, #0x601" if arm else "movl $0x601, %esi") in call for call in windows["_open"])
+    flags = "0x601" if writes else "0x0"
+    open_flags = f"mov x1, #{flags}" if arm else f"movl ${flags}, %esi"
+    assert any(open_flags in call for call in windows["_open"])
     for call in windows["_mmap"]:
         text = "\n".join(call)
         if arm:
@@ -247,8 +251,121 @@ def runtime(compiler, work):
         print(f"PASS [M19 runtime] {target} binds, signature, Darwin call ABI and POSIX failure returns")
 
 
+def checked_argv(compiler, work):
+    restrictions = {
+        "modified-count": ('int main(int argc, char *argv[]) { argc = 1; return argv[0][0]; }',
+                           "checked argv access requires argc to remain unmodified"),
+        "escaped-vector": ('int main(int argc, char *argv[]) { char **v = argv; return argv[0][0]; }',
+                           "argv may only be subscripted"),
+        "called-main": ('int main(int argc, char *argv[]) { return argv[0][0]; }\n'
+                        'int call_main(int n, char **v) { return main(n, v); }',
+                        "main with checked argv access is a CRT entry point only"),
+    }
+    argv_work = work / "argv"
+    argv_work.mkdir()
+    for target in TARGETS:
+        arm = target == "aarch64-macos"
+        image = build(compiler, target, argv_work / target, "tests/m19/argv.sc")
+        image.signed()
+        data = ('.p2align 3', 'argument_vector:', '.quad argument_text, argument_text, argument_text, 0',
+                'argument_text:', '.asciz "A"')
+        trap = -signal.SIGTRAP if arm else -signal.SIGILL
+        for label, count, expected in (("valid", 1, 42), ("negative", 2, trap),
+                                       ("equal-count", 3, trap), ("zero-null", 0, trap)):
+            args = [f"mov w0, #{count}"] if arm else [f"mov ${count}, %edi"]
+            if arm:
+                args.append("adr x1, argument_vector" if count else "mov x1, xzr")
+            else:
+                args.append("lea argument_vector(%rip), %rsi" if count else "xor %esi, %esi")
+            run_entry(image, argv_work, label, args, expected, data=data)
+        for label, (source, message) in restrictions.items():
+            probe = argv_work / f"{label}.sc"
+            probe.write_text(source + "\n")
+            result = subprocess.run([compiler, "check", "--target=" + target, probe],
+                                    capture_output=True, text=True, timeout=30)
+            assert result.returncode == 1 and "SC0202" in result.stderr and message in result.stderr, result.stderr
+        print(f"PASS [M19 argv] {target} valid, negative, equal-count, zero/null and CRT restrictions")
+
+
+def dsym(image):
+    return Path(str(image.path) + ".dSYM") / "Contents/Resources/DWARF" / image.path.name
+
+
+def dwarf_bounds(companion, name):
+    dump = run("llvm-dwarfdump", "--name=" + name, companion)
+    low, high = (int(re.search(r"DW_AT_" + key + r"_pc\s+\((0x[0-9a-f]+)\)", dump).group(1), 16)
+                 for key in ("low", "high"))
+    return low, high if high > low else low + high
+
+
+def pack_traps(image, companion):
+    source = Path("tools/sc_pack/codec.sc")
+    lines = source.read_text().splitlines()
+    cases = (
+        ("pack_find_matches", 4, "while (length < limit &&", ("ldrb", "ldrb", "cmp", "b.eq", "b")),
+        ("pack_decode_tokens", 1, "output[pos + i] = output[source + i]", ("ldrb", "strb", "add", "b")),
+    )
+    insns = image.disassemble()
+    for function, count, marker, body_ops in cases:
+        low, high = dwarf_bounds(companion, function)
+        body = {pc: op for pc, op in insns if low <= pc < high}
+        traps = [pc for pc, op in body.items() if op.split()[0] == "brk"]
+        assert len(traps) == count, (image.path, function, traps)
+        line, = (i for i, text in enumerate(lines, 1) if marker in text)
+        cold, = (pc for pc in traps if f"Line info: file '{source}', line {line}," in
+                 run("llvm-dwarfdump", f"--lookup={pc:#x}", companion))
+        jump, = (pc for pc, op in body.items() if op == f"b\t{cold:#x}")
+        assert body[jump - 8].startswith("cmp\t") and body[jump - 4].startswith("b.eq\t")
+        exhaustion, = (pc for pc, op in body.items() if op == f"b\t{jump - 8:#x}")
+        assert body[exhaustion - 8].startswith("cmp\t") and body[exhaustion - 4].startswith("b.lo\t")
+        hot = int(body[exhaustion - 4].split()[1], 16)
+        assert tuple(body[hot + 4 * i].split()[0] for i in range(len(body_ops))) == body_ops
+    print("PASS [M19 pack] AArch64 Mach-O trap floors 4/1, shared cold exhaustion and unchecked inner byte ops")
+
+
+def shipping(compiler, work):
+    cli_sources = {
+        "sc_inspect": ["report", "elf64", "pe32plus", "macho64", "main"],
+        "sc_wav": ["main", "riff", "dsp"],
+        "sc_img": ["main", "codec", "pixels"],
+        "sc_pack": ["main", "frame", "codec", "crc"],
+    }
+    for target in TARGETS:
+        for cli, parts in cli_sources.items():
+            sources = [Path("tools") / cli / (part + ".sc") for part in parts]
+            image = {}
+            for variant in ("plain", "plain-repeat", "debug", "debug-repeat"):
+                path = work / target / variant / cli
+                path.parent.mkdir(parents=True, exist_ok=True)
+                image[variant] = build(compiler, target, path, *sources, debug=variant.startswith("debug"))
+            plain, debug = image["plain"], image["debug"]
+            for output in (plain, debug):
+                output.signed()
+                binds = output.binds()
+                assert set(binds) == RUNTIME
+                assert_runtime_disassembly(output, assert_abi(output, binds), writes=False)
+            assert plain.entry == debug.entry
+            _, off, size = plain.sections["__text"]
+            assert plain.sections["__text"] == debug.sections["__text"]
+            assert plain.data[off:off + size] == debug.data[off:off + size]
+            assert plain.data == image["plain-repeat"].data and debug.data == image["debug-repeat"].data
+            companion = dsym(debug)
+            assert companion.read_bytes() == dsym(image["debug-repeat"]).read_bytes()
+            uuids = re.findall(r"^UUID: ([-A-Fa-f0-9]+)", run("llvm-dwarfdump", "--uuid", debug.path, companion), re.M)
+            assert len(uuids) == 2 and uuids[0] == uuids[1]
+            verification = run("llvm-dwarfdump", "--verify", companion)
+            assert "No errors." in verification and "warning:" not in verification.lower()
+            low, _ = dwarf_bounds(companion, "main")
+            assert low == 0x100000000 + debug.entry
+            if target == "aarch64-macos" and cli == "sc_pack":
+                pack_traps(debug, companion)
+            print(f"PASS [M19 CLI] {target} {cli} entry, binds, ABI, signature, dSYM and reproducibility")
+
+
 if __name__ == "__main__":
-    root = Path("build/tests")
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    root = Path("build/tests").resolve()
     root.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="m19-", dir=root))
-    runtime(sys.argv[1], work)
+    mode = sys.argv[2] if len(sys.argv) == 3 else "runtime"
+    {"runtime": runtime, "argv": checked_argv, "shipping": shipping}[mode](sys.argv[1], work)

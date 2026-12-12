@@ -1095,7 +1095,7 @@ static bool sc_is_char_pointer(const ScType *ty) {
 
 static bool sc_is_crt_main(const ScTypeChecker *tc, const ScDecl *decl) {
     const ScType *result = decl->func.resolved_ret_type;
-    return tc->ctx->target->os != SC_OS_MACOS && !decl->func.is_static && !decl->func.is_variadic &&
+    return !decl->func.is_static && !decl->func.is_variadic &&
            decl->func.param_count == 2 && result != nullptr && result->kind == SC_TY_PRIM && result->prim == SC_PRIM_I32 &&
            strcmp(sc_intern_str(tc->ctx->intern, decl->name), "main") == 0;
 }
