@@ -43,7 +43,10 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
         }
     }
     sc_lir_select(target, &image->lir, !options->skip_optimizer);
-    sc_lir_regalloc(arena, target, &image->lir);
+    if (!sc_lir_regalloc(arena, target, &image->lir, diag)) {
+        snprintf(err, errlen, "native stack layout failed");
+        return SC_NATIVE_LOWERING_FAILED;
+    }
     if (!native_encode(intern, target, &image->lir, &image->obj)) {
         snprintf(err, errlen, "%s", image->obj.bad_vreg ? "missing native operand" : "encoder failure");
         return SC_NATIVE_ENCODING_FAILED;

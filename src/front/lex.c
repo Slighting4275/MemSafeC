@@ -376,6 +376,8 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 base = 2;
                 i += 2;
             }
+            unsigned radix = base == 10 && c == '0' ? 8U : (unsigned)base;
+            bool invalid_digit = false, overflow = false;
 
             while (i < len) {
                 char d = src[i];
@@ -383,21 +385,16 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                     i++;
                     continue;
                 }
-                if (base == 16 && isxdigit((unsigned char)d)) {
-                    uint64_t dig = (d >= '0' && d <= '9') ? (uint64_t)(d - '0')
-                                 : (d >= 'a' && d <= 'f') ? (uint64_t)(d - 'a' + 10)
-                                 : (uint64_t)(d - 'A' + 10);
-                    val = val * 16 + dig;
-                    i++;
-                } else if (base == 2 && (d == '0' || d == '1')) {
-                    val = (val << 1) | (uint64_t)(d - '0');
-                    i++;
-                } else if (base == 10 && isdigit((unsigned char)d)) {
-                    val = val * 10 + (uint64_t)(d - '0');
-                    i++;
-                } else {
-                    break;
-                }
+                unsigned digit;
+                if (d >= '0' && d <= '9') digit = (unsigned)(d - '0');
+                else if (d >= 'a' && d <= 'f') digit = (unsigned)(d - 'a' + 10);
+                else if (d >= 'A' && d <= 'F') digit = (unsigned)(d - 'A' + 10);
+                else break;
+                if (digit >= (unsigned)base) break;
+                invalid_digit |= digit >= radix;
+                overflow |= val > (UINT64_MAX - digit) / radix;
+                if (!overflow) val = val * radix + digit;
+                i++;
             }
 
             /* Check for float fractional part (avoid consuming '..' range operator!) */
@@ -447,7 +444,11 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 }
                 tok.kind = SC_TOK_INT_LIT;
                 tok.int_val = val;
-                tok.int_is_decimal = (base == 10);
+                tok.int_is_decimal = (radix == 10);
+                if (invalid_digit || overflow) {
+                    sc_diag_error(diag, "SC0105", sc_span_make(file_id, (uint32_t)start, (uint32_t)(i - start)),
+                                  invalid_digit ? "invalid digit in octal literal" : "integer literal exceeds 64 bits");
+                }
             }
             tok.span.len = (uint32_t)(i - start);
             sc_tokvec_push(out_tokens, tok);

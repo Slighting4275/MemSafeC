@@ -58,13 +58,27 @@ static const Rejection REJECTIONS[] = {
     { "SC0209", "int main(void) { static const float word = sc_bit_cast(float, 0x3f800000U);"
       " return word == 1.0f ? 0 : 1; }\n" },
     { "SC0219", "int main(void) { return (int)alignof(void); }\n" },
-    { "SC0219", "int main(void) { return (int)alignof(int[0]); }\n" },
+    { "SC0206", "int main(void) { return (int)alignof(int[0]); }\n" },
     { "SC0129", "int main(void) { return (int)alignof(_BitInt(0)); }\n" },
     { "SC0129", "int main(void) { return (int)alignof(_BitInt(1)); }\n" },
     { "SC0129", "int main(void) { return (int)alignof(_BitInt(4294967298)); }\n" },
     { "SC0219", "static void handler(void) {} int main(void) { return (int)_Alignof(typeof(handler)); }\n" },
     { "SC0219", "struct Pending { unsigned value : alignof(struct Pending); };\n" },
     { "SC0110", "int main(void) { int value = 0; return (int)alignof(value++); }\n" },
+    { "SC0206", "int main(void) { int values[2 - 2]; return 0; }\n" },
+    { "SC0206", "int main(void) { int values[2 - 3]; return 0; }\n" },
+    { "SC0206", "int main(int argc, char **argv) { int values[argc + 1]; return 0; }\n" },
+    { "SC0206", "int main(void) { const int n = 4; int values[n]; return 0; }\n" },
+    { "SC0206", "enum E { N = 4 }; int main(void) { int N = 3; int values[1 ? 2 : N]; return 0; }\n" },
+    { "SC0206", "int main(void) { int values[(2147483647 + 2) * 2 + 3]; return 0; }\n" },
+    { "SC0206", "int main(void) { int values[(9223372036854775807LL + 5) * 2 + 3]; return 0; }\n" },
+    { "SC0206", "int main(void) { int values[1 + (1 << 31) * 2]; return 0; }\n" },
+    { "SC0206", "int main(void) { int values[2 + 1 / 0]; return 0; }\n" },
+    { "SC0206", "int main(void) { int values[1ULL << 62]; return 0; }\n" },
+    { "SC0206", "int main(void) { int values[1024 * 1024][1024 + 1]; return 0; }\n" },
+    { "SC0206", "struct Huge { char a[1ULL << 30]; char b[1ULL << 30]; };\n" },
+    { "SC0105", "int main(void) { char values[18446744073709551617ULL]; return 0; }\n" },
+    { "SC0601", "int main(void) { int values[2 + 3] = {}; return values[5]; }\n" },
 };
 
 static void write_source(const char *path, const char *source) {
@@ -130,6 +144,11 @@ int main(int argc, char **argv) {
             require_rejection(commands[c], REJECTIONS[i].diagnostic, output);
         }
     }
+    write_source(source,
+        "int main(void) { char a[(1ULL << 30) + 8] = {}; char b[(1ULL << 30) + 8] = {};\n"
+        "a[0] = 'A'; b[0] = 'B';\n"
+        "return (int)(sc_write_stdout(&a[0], 1) + sc_write_stdout(&b[0], 1)); }\n");
+    require_rejection(commands[3], "SC0807", output);
 
     /* Source include paths must reach the checked frontend and stay away from
      * the trusted headers used to compile the emitted C. */
@@ -191,6 +210,22 @@ int main(int argc, char **argv) {
         "struct Flags flags = {15}; bytes[i] = 42;\n"
         "return bytes[4] == 42 && alignof(char) == 1 && flags.value == 15 &&\n"
         "global_align == 4 && offsets[0] == 4 && offsets[1] == 7 && align == 8 && ready ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
+        "#include <stdint.h>\n"
+        "enum Limits { ROWS = 2 };\n"
+        "constexpr unsigned WIDTH = sizeof(uint32_t) + 1;\n"
+        "typedef uint8_t Row[WIDTH];\n"
+        "struct Matrix { Row rows[ROWS + 1]; };\n"
+        "const uint8_t input[1 + 2] = {1, 2, 3};\n"
+        "static_assert(sizeof(struct Matrix) == 15);\n"
+        "static_assert(sizeof(uint8_t[010]) == 8);\n"
+        "static_assert(sizeof(uint8_t[1 ? 4 : 1 / 0]) == 4);\n"
+        "static_assert(sizeof(uint8_t[sizeof(\"x\")]) == 2);\n"
+        "int main(void) { constexpr int count = 2; uint8_t bytes[count * alignof(uint64_t)] = {}; struct Matrix m = {};\n"
+        "m.rows[2][4] = input[2]; bytes[15] = m.rows[2][4];\n"
+        "uint32_t ref = 0; uint8_t scratch[sizeof(ref)] = {};\n"
+        "scratch[3] = 7; return sizeof(bytes) == 16 && bytes[15] == 3 && scratch[3] == 7 ? 0 : 1; }\n");
     require_checked_program(compiler, source, output, include_dir, "");
     char generated[160];
     snprintf(generated, sizeof generated, "%s.c", output);

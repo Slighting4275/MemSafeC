@@ -223,13 +223,13 @@ ScLayout sc_layout_of(const ScTargetInfo *target, ScType *ty) {
         case SC_TY_ENUM:
             return sc_layout_prim(target, ty->enum_info->underlying);
         case SC_TY_BITINT: {
-            uint32_t bytes = (ty->bitint.bits + 7U) / 8U;
+            uint64_t bytes = ((uint64_t)ty->bitint.bits + 7U) / 8U;
             uint32_t align = 1;
             if (bytes <= 1)      { bytes = 1; align = 1; }
             else if (bytes <= 2) { bytes = 2; align = 2; }
             else if (bytes <= 4) { bytes = 4; align = 4; }
             else if (bytes <= 8) { bytes = 8; align = 8; }
-            else                 { bytes = (bytes + 7U) & ~7U; align = 8; }
+            else                 { bytes = (bytes + 7U) & ~UINT64_C(7); align = 8; }
             return (ScLayout){ .size = bytes, .align = align, .has_padding = false };
         }
         case SC_TY_PTR:

@@ -416,7 +416,7 @@ size_t sc_lir_use_count(const ScLirInst *ins);
 uint32_t sc_lir_use(const ScLirInst *ins, size_t k);
 uint8_t sc_lir_simd_width(const ScLirInst *ins, uint8_t vector_bytes);
 void sc_lir_disable_vectors(ScArena *arena, ScLirFunc *fn);
-void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog);
+bool sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog, ScDiagEngine *diag);
 void sc_lir_destroy(ScLirProgram *prog);
 
 #endif /* SC_BACKEND_LIR_H */

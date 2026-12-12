@@ -75,7 +75,8 @@ seed, case number, and results.
 - **Parsing Disambiguation Rule:** `<'a>` lifetime-parameter syntax is restricted strictly to **declaration and type positions** (never arbitrary expressions), preventing C++-style `<`/`>` parsing ambiguity.
 - `include/safec23.h` provides macro-degradable compatibility for the attribute/qualifier subset, while `--emit-c23` is the universal lowering bridge to stock C23 compilers (`filcc`, `clang`, `gcc`).
 - `alignof(type)` and its older spelling `_Alignof(type)` yield the target alignment as a `size_t` constant. The compiler rejects expression operands and types without a complete object layout. Both backends use the same target layout result in expressions, static assertions, bitfield widths, and static integer initializers.
-- Remaining ISO C23 gaps include `_Generic` selection, standalone forward record declarations, and general integer constant expressions in array bounds. Variable-length arrays remain prohibited by the safety policy.
+- Fixed arrays can use integer constant expressions built from integer literals, enumerators, foldable integer `constexpr` values, `sizeof`, `alignof`, and supported integer operators. Each bound must evaluate to a positive length without signed arithmetic overflow. Defined unsigned arithmetic retains its C23 behavior. Both backends use the resolved length for layout and bounds checks. The checker validates nested extents and complete record sizes before lowering. Object layouts must fit signed 32-bit native offsets, and native lowering also checks the combined frame and static data layout.
+- Remaining ISO C23 gaps include `_Generic` selection and standalone forward record declarations. Variable-length arrays remain prohibited by the safety policy.
 
 ### Q3 — Preprocessor & System Headers
 - Standalone C23 preprocessor (`src/front/pp.c`) for Safe C23 sources, our `stdlib/`, and curated annotated libc shim headers.

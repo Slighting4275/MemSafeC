@@ -298,8 +298,8 @@ static bool inspect_program(ScArena *arena, ScInterner *intern, ScDiagEngine *di
     if (ok && check_allocation) {
         sc_lir_optimize(arena, &program, sema->target);
         sc_lir_select(sema->target, &program, true);
-        sc_lir_regalloc(arena, sema->target, &program);
-        for (size_t i = 0; i < fixture->count; ++i) {
+        ok = sc_lir_regalloc(arena, sema->target, &program, diag);
+        for (size_t i = 0; ok && i < fixture->count; ++i) {
             const Expected *expected = &fixture->cases[i];
             const ScLirFunc *fn = find_function(intern, &program, expected->name);
             if (has_live_vectors(fn) != expects_vectors(expected, trap_overflow)) {

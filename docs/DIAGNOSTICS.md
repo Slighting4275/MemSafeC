@@ -27,7 +27,11 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 
 `SC0214` reports, outside `__unsafe`, a value that is not assignable to the slot it initializes, is assigned to or is passed to as a call argument: an integer into a pointer, `nullptr` or a `_Nullable` value into a non-nullable pointer, a pointer to `const` into a pointer to non-const, a borrow into an `_Owned` pointer or slice, or an `_Owned` pointer or slice into a borrow, which would leak it. Lend an owner with an explicit borrow, `&*p` or `s[0..s.len]`; a mismatched return value is reported as `SC0214` in that last case and as `SC0232` otherwise. A `_Nullable` value going into a non-nullable pointer is left to the flow checker (`SC0505`) only when it matches in every other way, pointee, `const` and ownership. Every item of a brace initializer is checked against its field or element, at any depth. An array argument passes as a borrowed pointer to its first element: its element type must match the parameter's pointee, a `const` array needs a pointer to `const`, and it never fills an `_Owned` parameter. It also reports a non-nullable pointer that an initializer would leave zeroed: an omitted field, an array element past the last one given, an empty `{}`, or a global or `static` with no initializer. Give the pointer a value, or declare it `_Nullable`.
 
+`SC0206` reports a fixed array bound that cannot be evaluated as a positive integer constant, or an array or record that exceeds the supported object layout. Use a positive bound known at compile time. For a runtime length, use a checked slice over storage whose extent is already known.
+
 `SC0219` reports an invalid type operand to `alignof` or `_Alignof`. Use a complete object type, such as `int`, `int[4]`, or a pointer type. Expression operands are rejected with `SC0110`.
+
+`SC0807` reports a native stack frame or static data layout that exceeds the signed offset range, or a failure to allocate space for native static data during compilation.
 
 `SC0221` reports a `goto` that enters a nested block or arena, or crosses an owned variable's declaration in a scope that survives the jump. Put the owner in a block that the jump leaves, or move the label so both paths pass through the declaration.
 

@@ -51,6 +51,7 @@ struct ScAstType {
     ScAstTypeKind kind;
     ScSpan span;
     bool is_const;
+    bool is_constexpr;
     bool is_volatile;
     bool is_owned;
     bool is_nullable;
@@ -72,8 +73,6 @@ struct ScAstType {
         struct {
             ScAstType *elem;
             ScExpr *len_expr; /* nullptr for unsized */
-            uint64_t const_len;
-            bool has_const_len;
         } array;
         struct {
             ScAstType *elem;
@@ -382,6 +381,7 @@ struct ScStmt {
             ScVrpBinding *vrp_binding;
             bool is_const;
             bool is_static;
+            bool used_in_array_bound;
             bool drop_flag; /* ADR 0004: it has a drop flag, set by the move checker */
         } var;
         struct {

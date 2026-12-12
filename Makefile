@@ -318,7 +318,7 @@ safety-test: $(BIN_RELEASE) $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST
 	./$(TEST_DIR)/no_unsafe "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/review_test "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows pack-safety "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" 0 22
+	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" 0 30
 
 # Fast behavioral gate to run before tagging, ahead of the full `make test` matrix.
 # It covers the safety audit and regressions that block a release.

@@ -1045,6 +1045,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
         }
         case SC_STMT_VAR: {
             sc_indent(em);
+            if (s->var.used_in_array_bound) fputs("[[maybe_unused]] ", em->out);
             if (s->var.is_static) fputs("static ", em->out);
             sc_emit_type(em, s->var.resolved_type, sc_intern_str(em->intern, s->var.name), false);
             if (s->var.init != nullptr) {
@@ -1115,6 +1116,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             fputs("for (", em->out);
             if (s->for_s.init != nullptr && !hoist) {
                 if (s->for_s.init->kind == SC_STMT_VAR) {
+                    if (s->for_s.init->var.used_in_array_bound) fputs("[[maybe_unused]] ", em->out);
                     sc_emit_type(em, s->for_s.init->var.resolved_type,
                                  sc_intern_str(em->intern, s->for_s.init->var.name), false);
                     if (s->for_s.init->var.init != nullptr) {

@@ -20,15 +20,22 @@ uint32_t lir_add_rodata(ScLirProgram *prog, const char *s, size_t len) {
     return off;
 }
 
-static uint32_t lir_alloc_data(ScLirProgram *prog, size_t size, size_t align) {
+static uint32_t lir_alloc_data(ScLirProgram *prog, ScDiagEngine *diag, ScSpan span, size_t size, size_t align) {
     if (align < 8) align = 8;
     size_t aligned = (prog->data_len + align - 1) & ~(align - 1);
+    if (aligned > INT32_MAX || size > (size_t)INT32_MAX - aligned) {
+        sc_diag_error(diag, "SC0807", span, "native static data exceeds the signed offset range");
+        return UINT32_MAX;
+    }
     size_t need = aligned + size;
     if (need > prog->data_cap) {
         size_t nc = prog->data_cap == 0 ? 128 : prog->data_cap * 2;
         while (nc < need) nc *= 2;
         uint8_t *nb = realloc(prog->data, nc);
-        if (nb == nullptr) abort();
+        if (nb == nullptr) {
+            sc_diag_error(diag, "SC0807", span, "could not allocate native static data");
+            return UINT32_MAX;
+        }
         prog->data = nb;
         prog->data_cap = nc;
     }
@@ -2073,7 +2080,11 @@ static void lir_declare_drop_flag(ScLirLower *lc, ScSymId name, ScSpan span, boo
     uint8_t width = lir_scalar_size(lc->target, ty);
     uint32_t slot, offset = 0;
     if (is_static) {
-        offset = lir_alloc_data(lc->prog, width, width);
+        offset = lir_alloc_data(lc->prog, lc->diag, span, width, width);
+        if (offset == UINT32_MAX) {
+            lc->unsupported = true;
+            return;
+        }
         lc->prog->data[offset] = live;
         slot = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_DATA_ADDR, .dst = slot, .imm = offset });
@@ -2227,7 +2238,11 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             uint8_t scalar_sz = lir_scalar_size(lc->target, s->var.resolved_type);
             if (s->var.is_static) {
                 size_t al = lay.align > 0 ? (size_t)lay.align : 8;
-                uint32_t off = lir_alloc_data(lc->prog, (size_t)sz, al);
+                uint32_t off = lir_alloc_data(lc->prog, lc->diag, s->span, (size_t)sz, al);
+                if (off == UINT32_MAX) {
+                    lc->unsupported = true;
+                    break;
+                }
                 lir_populate_static_init(lc->target, lc->prog->data + off, s->var.resolved_type, s->var.init);
                 uint32_t slot = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_DATA_ADDR, .dst = slot, .imm = (int64_t)off });
@@ -2552,7 +2567,8 @@ bool sc_lir_lower(ScArena *arena,
             ScLayout lay = sc_layout_of(target, gty);
             size_t sz = lay.size > 0 ? (size_t)lay.size : 8;
             size_t al = lay.align > 0 ? (size_t)lay.align : 8;
-            uint32_t off = lir_alloc_data(out_prog, sz, al);
+            uint32_t off = lir_alloc_data(out_prog, diag, d->span, sz, al);
+            if (off == UINT32_MAX) return false;
             gvars[vi++] = (ScLirGlobalVar){
                 .name = d->name,
                 .data_off = off,

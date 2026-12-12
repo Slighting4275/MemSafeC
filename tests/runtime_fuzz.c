@@ -14,7 +14,9 @@ typedef enum Outcome { COMPLETE, TRAP, REJECT } Outcome;
 typedef enum Scenario {
     SLICE_READ, SLICE_READ_PAST_END, SLICE_WRITE, SLICE_WRITE_PAST_END,
     ARENA_RESET_REUSE, ARENA_FREE_REUSE, ARENA_RESET_STALE, ARENA_FREE_STALE,
-    OWNED_CLEANUP, OWNED_MOVE_READ, OWNED_SKIP_INIT, SCENARIO_COUNT,
+    OWNED_CLEANUP, OWNED_MOVE_READ, OWNED_SKIP_INIT,
+    ARRAY_READ_LAST, ARRAY_READ_PAST_END, ARRAY_WRITE_LAST, ARRAY_WRITE_PAST_END,
+    SCENARIO_COUNT,
 } Scenario;
 
 typedef struct Oracle {
@@ -130,6 +132,39 @@ static void generate_arena(FILE *file, Scenario scenario, uint64_t state, Oracle
     }
 }
 
+static void generate_array(FILE *file, Scenario scenario, uint64_t state, Oracle *oracle) {
+    unsigned pairs = 1 + draw(&state) % 4;
+    unsigned extent = 2 * pairs + 1;
+    unsigned bias = 1 + draw(&state) % 200;
+    unsigned value = 300 + draw(&state) % 500;
+    bool outside = scenario == ARRAY_READ_PAST_END || scenario == ARRAY_WRITE_PAST_END;
+    bool write = scenario == ARRAY_WRITE_LAST || scenario == ARRAY_WRITE_PAST_END;
+    unsigned index = outside ? extent : extent - 1;
+    oracle->argument[0] = (char)('0' + index);
+    fprintf(file,
+        "#include <stddef.h>\n"
+        "struct Buffer { int data[sizeof(char) + 2 * %u]; int sentinel; };\n"
+        "int main(int argc, char *argv[]) {\n"
+        "    if (argc != 2) return 2;\n"
+        "    size_t index = (size_t)(argv[1][0] - '0');\n"
+        "    struct Buffer buffer = {};\n"
+        "    buffer.sentinel = 1234;\n"
+        "    for (size_t i = 0; i < %u; ++i) buffer.data[i] = %u + (int)i;\n"
+        "    sc_print(\"before\\n\");\n", pairs, extent, bias);
+    /* The first invalid index reaches the sentinel in the same record.
+     * Omit the follow-up read for writes that must trap. */
+    if (write) fprintf(file, "    buffer.data[index] = %u;\n", value);
+    if (!write || !outside) fputs("    sc_print_i64(buffer.data[index]);\n", file);
+    fputs("    if (buffer.sentinel != 1234) return 3;\n"
+          "    sc_print(\"\\nafter\\n\");\n    return 0;\n}\n", file);
+    if (outside) {
+        oracle->outcome = TRAP;
+        strcpy(oracle->output, "before\n");
+    } else {
+        snprintf(oracle->output, sizeof oracle->output, "before\n%u\nafter\n", write ? value : bias + index);
+    }
+}
+
 static void generate_owner(FILE *file, Scenario scenario, uint64_t state, Oracle *oracle) {
     unsigned first = 1 + draw(&state) % 200;
     unsigned second = 201 + draw(&state) % 200;
@@ -161,7 +196,8 @@ static void generate(FILE *file, Scenario scenario, uint64_t seed, uint64_t inde
     uint64_t state = seed ^ (index * UINT64_C(0xd1342543de82ef95));
     if (scenario <= SLICE_WRITE_PAST_END) generate_slice(file, scenario, state, index / SCENARIO_COUNT % 2 == 0, oracle);
     else if (scenario <= ARENA_FREE_STALE) generate_arena(file, scenario, state, oracle);
-    else generate_owner(file, scenario, state, oracle);
+    else if (scenario <= OWNED_SKIP_INIT) generate_owner(file, scenario, state, oracle);
+    else generate_array(file, scenario, state, oracle);
 }
 
 static bool same_output(Blob got, const char *expected) {

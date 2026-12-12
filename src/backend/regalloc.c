@@ -2,8 +2,8 @@
 
 #include <stdlib.h>
 
-static uint32_t ra_align_up(uint32_t v, uint32_t a) {
-    uint32_t rem = v % a;
+static uint64_t ra_align_up(uint64_t v, uint32_t a) {
+    uint64_t rem = v % a;
     return rem == 0 ? v : v + (a - rem);
 }
 
@@ -508,7 +508,13 @@ bool sc_lir_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out) 
     return true;
 }
 
-void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog) {
+static bool ra_check_frame(ScDiagEngine *diag, ScSpan span, uint64_t bytes) {
+    if (bytes <= INT32_MAX) return true;
+    sc_diag_error(diag, "SC0807", span, "native stack frame exceeds the signed offset range");
+    return false;
+}
+
+bool sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *prog, ScDiagEngine *diag) {
     for (size_t fi = 0; fi < prog->func_count; ++fi) {
         ScLirFunc *fn = &prog->funcs[fi];
         uint32_t n = fn->vreg_count;
@@ -534,7 +540,7 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
             }
         }
 
-        uint32_t cur_off = 0;
+        uint64_t cur_off = 0;
 
         /* Reserve space at top of frame for saved callee-saved regs */
         for (int r = 0; r < num_regs; ++r) {
@@ -550,9 +556,9 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
                 const ScLirInst *ins = &bb->insts[i];
                 if (ins->is_dead) continue;
                 if (ins->op == LIR_ALLOCA && ins->dst < n) {
-                    uint32_t sz = ins->imm > 0 ? (uint32_t)ins->imm : 8;
-                    sz = ra_align_up(sz, 8);
-                    cur_off += sz;
+                    uint64_t sz = ins->imm > 0 ? (uint64_t)ins->imm : 8;
+                    cur_off += ra_align_up(sz, 8);
+                    if (!ra_check_frame(diag, fn->span, cur_off)) return false;
                     fn->ra.alloca_slot[ins->dst] = -(int32_t)cur_off;
                 }
             }
@@ -566,13 +572,16 @@ void sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
                 fn->ra.vreg_to_slot[v] = 0;
             } else {
                 cur_off += 8;
+                if (!ra_check_frame(diag, fn->span, cur_off)) return false;
                 fn->ra.vreg_to_slot[v] = -(int32_t)cur_off;
             }
         }
 
         /* Add Win64 32-byte shadow space and align frame to 16 bytes */
-        cur_off += target->shadow_space;
-        fn->ra.frame_size = ra_align_up(cur_off, 16);
+        cur_off = ra_align_up(cur_off + target->shadow_space, 16);
+        if (!ra_check_frame(diag, fn->span, cur_off)) return false;
+        fn->ra.frame_size = (uint32_t)cur_off;
         if (fn->debug_vars != nullptr) ra_record_debug_liveness(arena, fn);
     }
+    return true;
 }

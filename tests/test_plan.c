@@ -146,7 +146,7 @@ static const PlanStep PLAN[] = {
     { T | P, "Checking sc_pack round trips and guarded memory access on both backends",
       { "@wf", "pack-safety", "@bin" } },
     { T | P, "Checking generated runtime cases against independent safety expectations",
-      { "@t/runtime_fuzz", "@bin", "0", "22" } },
+      { "@t/runtime_fuzz", "@bin", "0", "30" } },
     { P, "Pre-tag: sc_pack failed stdout returns an I/O error", { "@wf", "pack-stdout", "@bin" } },
     { P, "Pre-tag: byte-window traps report the failing operand in GDB", { "@wf", "pack-traps", "@bin" } },
     { P, "Pre-tag: M18b guarded bounds and M18c byte-window trap order", { "@wf", "pack-bounds", "@bin" } },

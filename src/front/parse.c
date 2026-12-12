@@ -227,6 +227,7 @@ static void sc_parse_lifetime_params(ScParser *p, ScSymId **out_list, size_t *ou
 static ScAstType *sc_parse_base_type(ScParser *p) {
     ScSpan start = sc_peek(p).span;
     bool is_const = false;
+    bool is_constexpr = false;
     bool is_volatile = false;
     bool saw_unsigned = false;
     bool saw_signed = false;
@@ -290,6 +291,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             return at;
         } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
             is_const = true;
+            is_constexpr |= t.kind == SC_TOK_KW_CONSTEXPR;
             sc_advance(p);
         } else if (t.kind == SC_TOK_KW_VOLATILE) {
             is_volatile = true;
@@ -379,6 +381,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
 
     if (named != nullptr) {
         named->is_const = is_const;
+        named->is_constexpr = is_constexpr;
         named->is_volatile = is_volatile;
         return named;
     }
@@ -387,6 +390,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
     ty->kind = SC_AST_TY_PRIM;
     ty->span = start;
     ty->is_const = is_const;
+    ty->is_constexpr = is_constexpr;
     ty->is_volatile = is_volatile;
 
     if (saw_void)        ty->prim = SC_PRIM_VOID;
@@ -562,10 +566,7 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
             arr->array.elem = *suffix;
             if (sc_peek(p).kind != SC_TOK_RBRACKET) {
                 arr->array.len_expr = sc_parse_expr(p);
-                if (arr->array.len_expr != nullptr && arr->array.len_expr->kind == SC_EXPR_INT) {
-                    arr->array.const_len = arr->array.len_expr->int_lit.val;
-                    arr->array.has_const_len = true;
-                }
+                if (arr->array.len_expr == nullptr) return nullptr;
             }
             if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' in array declarator")) {
                 return nullptr;
