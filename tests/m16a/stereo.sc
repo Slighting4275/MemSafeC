@@ -4,9 +4,6 @@
 #define PCM_BYTES 132U
 #define WINDOW 42U
 #define PADDED_BYTES 336U
-#define SHARED_WORDS 160U
-#define SHARED_BYTES 320U
-#define INPUT_OFFSET 64U
 
 static void big_endian(char[_Slice] out, const int16_t[_Slice] left, const int16_t[_Slice] right) {
     size_t complete = out.len / 4;
@@ -58,12 +55,13 @@ static void unproven(char[_Slice] out, const int16_t[_Slice] left, const int16_t
     }
 }
 
-static void same_bytes(const void *actual, const void *expected, size_t count) {
-    __unsafe {
-        if (sc_memcmp((const uint8_t *)actual, (const uint8_t *)expected, count) == 0) return;
+static void same_bytes(const char[_Slice] actual, const char[_Slice] expected) {
+    for (size_t i = 0; i < actual.len; ++i) {
+        if (actual[i] != expected[i]) {
+            sc_print("stereo byte mismatch\n");
+            sc_exit(1);
+        }
     }
-    sc_print("stereo byte mismatch\n");
-    sc_exit(1);
 }
 
 static int16_t sample(size_t i, bool right) {
@@ -107,71 +105,23 @@ static void matrix(void) {
                 else if (variant == 2) crossed_channels(output, lview, rview);
                 else if (variant == 3) padded_stride(output, lview, rview);
                 else serialize_stereo_pcm16(output, lview, lview);
-                same_bytes(got, want, sizeof(got));
+                same_bytes(got[0..PADDED_BYTES], want[0..PADDED_BYTES]);
             }
         }
     }
 }
 
-struct Shared { int16_t words[SHARED_WORDS]; };
-struct Bytes { char bytes[SHARED_BYTES]; };
-
-static void alias_case(size_t dest, bool alias_right) {
-    struct Shared got = {};
-    char want[SHARED_BYTES] = {};
-    int16_t other[FRAMES] = {};
-    for (size_t i = 0; i < SHARED_BYTES / 2; ++i) {
-        uint16_t word = (uint16_t)sample(i, alias_right);
-        got.words[i] = (int16_t)word;
-        want[i * 2] = (char)(uint8_t)word;
-        want[i * 2 + 1] = (char)(uint8_t)(word / 256U);
-    }
-    for (size_t i = 0; i < FRAMES; ++i) {
-        other[i] = sample(i, !alias_right);
-        char shared_lo = want[INPUT_OFFSET + 2 * i];
-        char shared_hi = want[INPUT_OFFSET + 2 * i + 1];
-        uint16_t word = (uint16_t)other[i];
-        char other_lo = (char)(uint8_t)word;
-        char other_hi = (char)(uint8_t)(word / 256U);
-        want[dest + 4 * i] = alias_right ? other_lo : shared_lo;
-        want[dest + 4 * i + 1] = alias_right ? other_hi : shared_hi;
-        want[dest + 4 * i + 2] = alias_right ? shared_lo : other_lo;
-        want[dest + 4 * i + 3] = alias_right ? shared_hi : other_hi;
-    }
-    __unsafe {
-        struct Bytes *alias = (struct Bytes *)&got;
-        char[_Slice] output = alias->bytes[dest..dest+132U];
-        const int16_t[_Slice] shared = got.words[INPUT_OFFSET/2..INPUT_OFFSET/2+FRAMES];
-        if (alias_right) serialize_stereo_pcm16(output, other[0..FRAMES], shared);
-        else serialize_stereo_pcm16(output, shared, other[0..FRAMES]);
-    }
-    same_bytes(got.words, want, sizeof(want));
-}
-
-static void overlap(void) {
-    for (size_t dest = INPUT_OFFSET - 31; dest <= INPUT_OFFSET + 31; ++dest) {
-        alias_case(dest, false);
-        alias_case(dest, true);
-    }
-    /* Only the final input sample aliases output. A vector-prefix guard would miss it. */
-    alias_case(INPUT_OFFSET + 2 * (FRAMES - 1), false);
-    alias_case(INPUT_OFFSET + 2 * (FRAMES - 1), true);
-}
-
 int main(int argc, char **argv) {
     if (argc == 1) {
         matrix();
-        overlap();
-        sc_print("stereo matrix and overlap passed\n");
+        sc_print("stereo PCM matrix passed\n");
         return 0;
     }
     char mode = argv[1][0];
     int16_t left[FRAMES] = {-32768};
     int16_t right[FRAMES] = {32767};
     char output[PCM_BYTES] = {'X'};
-    if (mode == 'o') {
-        overlap();
-    } else if (mode == 'd') {
+    if (mode == 'd') {
         serialize_stereo_pcm16(output[0..PCM_BYTES], left[0..FRAMES], right[0..FRAMES]);
     } else if (mode == 'z') {
         unproven(output[0..0], left[0..0], right[0..0]);

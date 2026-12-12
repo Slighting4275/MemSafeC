@@ -1,0 +1,193 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "test_process.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+typedef struct Rejection {
+    const char *diagnostic;
+    const char *source;
+} Rejection;
+
+static const Rejection REJECTIONS[] = {
+    { "SC0241", "int main(void) { __unsafe { return 0; } }\n" },
+    { "SC0241", "__unsafe int main(void) { return 0; }\n" },
+    { "SC0241", "__unsafe extern int f(void); int main(void) { return 0; }\n" },
+    { "SC0241", "#define BLOCK __unsafe\nint main(void) { BLOCK { return 0; } }\n" },
+    { "SC0226", "[[sc::ffi_contract(\"safe\")]] extern int f(void); int main(void) { return f(); }\n" },
+    { "SC0226", "int main(void) { (void)malloc(1); return 0; }\n" },
+    { "SC0226", "int main(void) { (void)puts(\"hello\"); return 0; }\n" },
+    { "SC0225", "int main(void) { (void)sc_alloc_pages(1); return 0; }\n" },
+    { "SC0214", "int main(void) { int i = 0; void *v = &i; double *p = v; return 0; }\n" },
+    { "SC0202", "int main(void) { int i = 0; int *p = &i; p |= 1; return 0; }\n" },
+    { "SC0202", "int main(void) { int i = 0; int *p = ~&i; return 0; }\n" },
+    { "SC0214", "int main(int argc, char **argv) { int i = 0; int *p = argc ? &i : 1; return 0; }\n" },
+    { "SC0214", "struct Box { int *ref; }; int main(void) { arena A { struct Box *b = arena_alloc(A, struct Box); return 0; } }\n" },
+    { "SC0225", "#include \"safec23.h\"\n"
+      "int main(void) { uint8_t bytes[4] = {}; const uint8_t[_Slice] view = bytes[1..3];"
+      " return (int)sc_write_stdout(&view[0], view.len + 1); }\n" },
+    { "SC0406", "#include \"safec23.h\"\n"
+      "struct Buffer { uint8_t bytes[2]; };\n"
+      "int main(void) { arena A { struct Buffer *b = arena_alloc(A, struct Buffer);"
+      " const uint8_t[_Slice] view = b->bytes[0..2]; arena reset A;"
+      " return (int)sc_write_stdout(&view[0], view.len); } }\n" },
+    { "SC0406", "#include \"safec23.h\"\n"
+      "struct Buffer { uint8_t bytes[2]; };\n"
+      "int main(void) { arena A { struct Buffer *b = arena_alloc(A, struct Buffer);"
+      " const uint8_t[_Slice] view = b->bytes[0..2]; arena free A;"
+      " return (int)sc_write_stdout(&view[0], view.len); } }\n" },
+    { "SC0302", "[[sc::drop(clean)]] struct Token { int value; };"
+      " void clean(struct Token *t) { (void)t; } void consume(struct Token t) { (void)t; }"
+      " int main(void) { struct Token t = {42}; consume(t); return t.value; }\n" },
+    { "SC0221", "[[sc::drop(clean)]] struct Token { int value; };"
+      " void clean(struct Token *t) { (void)t; }"
+      " int main(int argc, char **argv) { if (argc > 1) goto out; struct Token t = {42}; out: return 0; }\n" },
+    { "SC0401", "void copy(int[_Slice] dst, const int[_Slice] src) { dst[0] = src[0]; }"
+      " int main(void) { int values[4] = {}; copy(values[1..4], values[0..3]); return 0; }\n" },
+    { "SC0203", "int main(void) { float values[4] = {}; int *p = (int *)&values[0]; return *p; }\n" },
+    { "SC0209", "struct Word { int value; }; int main(void) {"
+      " struct Word word = sc_bit_cast(struct Word, 7); return word.value; }\n" },
+    { "SC0209", "struct Word { int value; }; int main(void) {"
+      " struct Word word = {7}; return sc_bit_cast(int, word); }\n" },
+    { "SC0209", "const float word = sc_bit_cast(float, 0x3f800000U);"
+      " int main(void) { return word == 1.0f ? 0 : 1; }\n" },
+    { "SC0209", "int main(void) { static const float word = sc_bit_cast(float, 0x3f800000U);"
+      " return word == 1.0f ? 0 : 1; }\n" },
+    { "SC0219", "int main(void) { return (int)alignof(void); }\n" },
+    { "SC0219", "int main(void) { return (int)alignof(int[0]); }\n" },
+    { "SC0219", "static void handler(void) {} int main(void) { return (int)_Alignof(typeof(handler)); }\n" },
+    { "SC0110", "int main(void) { int value = 0; return (int)alignof(value++); }\n" },
+};
+
+static void write_source(const char *path, const char *source) {
+    FILE *file = fopen(path, "w");
+    REQUIRE(file != nullptr);
+    REQUIRE(fputs(source, file) >= 0);
+    REQUIRE(fclose(file) == 0);
+}
+
+static void require_rejection(const char *const command[], const char *diagnostic, const char *output) {
+    Result result = run_command_timeout(command, 30);
+    char generated[160];
+    snprintf(generated, sizeof generated, "%s.c", output);
+    if ((result.status != 1 && result.status != 2) || strstr(result.err.data, diagnostic) == nullptr ||
+        access(output, F_OK) == 0 || access(generated, F_OK) == 0) {
+        fprintf(stderr, "%s: expected %s and no output file (exit %d)\n%s", command[1], diagnostic,
+                result.status, result.err.data);
+        free_result(result);
+        exit(1);
+    }
+    free_result(result);
+}
+
+static void require_checked_program(const char *compiler, const char *source, const char *output,
+                                    const char *include_dir, const char *expected_stdout) {
+    const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    for (size_t i = 0; i < sizeof backends / sizeof *backends; ++i) {
+        Result compiled = run_command_timeout((const char *const[]){ compiler, "build", backends[i],
+            "-I", include_dir, "-o", output, source, nullptr }, 30);
+        if (compiled.status != 0) fputs(compiled.err.data, stderr);
+        REQUIRE(compiled.status == 0);
+        free_result(compiled);
+        Result run = run_command_timeout((const char *const[]){ output, nullptr }, 10);
+        REQUIRE(run.status == 0 && strcmp(run.out.data, expected_stdout) == 0 && run.err.size == 0);
+        free_result(run);
+        REQUIRE(unlink(output) == 0);
+    }
+}
+
+int main(int argc, char **argv) {
+    REQUIRE(argc == 2);
+    const char *compiler = argv[1];
+    char directory[] = "build/no-unsafe.XXXXXX";
+    REQUIRE(mkdtemp(directory) != nullptr);
+    char source[128], output[128], include_dir[128], source_header[128], runtime_header[128];
+    snprintf(source, sizeof source, "%s/probe.sc", directory);
+    snprintf(output, sizeof output, "%s/probe", directory);
+    snprintf(include_dir, sizeof include_dir, "%s/include", directory);
+    REQUIRE(mkdir(include_dir, 0700) == 0);
+    snprintf(source_header, sizeof source_header, "%s/include/fixture.h", directory);
+    snprintf(runtime_header, sizeof runtime_header, "%s/include/stdio.h", directory);
+
+    const char *const commands[][8] = {
+        { compiler, "check", "-o", output, source },
+        { compiler, "emit-c", "-o", output, source },
+        { compiler, "build", "--backend=cc", "-o", output, source },
+        { compiler, "build", "--backend=native", "-o", output, source },
+        { compiler, "verify-filc", "-o", output, source },
+    };
+    for (size_t i = 0; i < sizeof REJECTIONS / sizeof REJECTIONS[0]; ++i) {
+        write_source(source, REJECTIONS[i].source);
+        for (size_t c = 0; c < sizeof commands / sizeof commands[0]; ++c) {
+            require_rejection(commands[c], REJECTIONS[i].diagnostic, output);
+        }
+    }
+
+    /* Source include paths must reach the checked frontend and stay away from
+     * the trusted headers used to compile the emitted C. */
+    write_source(source_header, "#define EXPECTED 7\n");
+    write_source(runtime_header, "#error The project include path reached the C backend\n");
+    write_source(source,
+        "#include \"fixture.h\"\n"
+        "int main(int argc, char **argv) { arena A { int *p = arena_alloc(A, int); *p = 7;\n"
+        "int *_Nullable q = argc ? p : nullptr; if (q == nullptr) return 2; return *q == EXPECTED ? 0 : 1; } }\n");
+    require_rejection((const char *const[]){ compiler, "check", source, nullptr }, "SC0025", output);
+    const char *const backends[] = { "--backend=cc", "--backend=filcc", "--backend=native" };
+    for (size_t i = 0; i < sizeof backends / sizeof backends[0]; ++i) {
+        const char *const link[] = { compiler, "build", backends[i], "--link-obj=foreign.o", "-o", output, source, nullptr };
+        require_rejection(link, "SC0008", output);
+    }
+
+    require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
+        "#include \"safec23.h\"\n"
+        "struct Buffer { uint8_t bytes[2]; };\n"
+        "int main(void) { arena A {\n"
+        "struct Buffer *first = arena_alloc(A, struct Buffer); first->bytes[0] = 'A';\n"
+        "arena reset A; struct Buffer *fresh = arena_alloc(A, struct Buffer);\n"
+        "fresh->bytes[0] = 'O'; fresh->bytes[1] = 'K';\n"
+        "const uint8_t[_Slice] view = fresh->bytes[0..2];\n"
+        "int status = sc_write_stdout(&view[0], view.len) == 2 ? 0 : 1; arena free A; return status; } }\n");
+    require_checked_program(compiler, source, output, include_dir, "OK");
+    write_source(source,
+        "[[sc::drop(clean)]] struct Token { int value; };\n"
+        "void clean(struct Token *t) { sc_print_i64(t->value); }\n"
+        "void consume(struct Token t) { (void)t; }\n"
+        "int main(void) { struct Token first = {1}; consume(first);\n"
+        "{ struct Token second = {2}; goto done; }\n"
+        "done: return 0; }\n");
+    require_checked_program(compiler, source, output, include_dir, "12");
+    write_source(source,
+        "#include <stdint.h>\n"
+        "int main(int argc, char **argv) { (void)argv; uint32_t one_bits = 0x3f800000U; uint32_t payload = 0x7f800123U;\n"
+        "float first = sc_bit_cast(float, one_bits); float values[2] = {};\n"
+        "values[0] = sc_bit_cast(float, payload); values[1] = sc_bit_cast(float, one_bits);\n"
+        "int32_t negative = sc_bit_cast(int32_t, 0xffffffffU);\n"
+        "return first == 1.0f && values[1] == 1.0f && negative < 0 &&"
+        " sc_bit_cast(uint32_t, sc_bit_cast(float, values[0])) == payload &&"
+        " sc_bit_cast(uint32_t, argc == 1 ? first : 0.0f) == one_bits ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
+        "#include <stddef.h>\n#include <stdint.h>\n"
+        "struct Layout { char tag; uint64_t value; };\n"
+        "static_assert(alignof(struct Layout) == 8);\n"
+        "static_assert(_Alignof(uint32_t[3]) == 4);\n"
+        "static_assert(alignof(struct Layout *) == 8);\n"
+        "int main(void) { uint8_t bytes[8] = {}; size_t i = alignof(uint32_t);\n"
+        "bytes[i] = 42; return bytes[4] == 42 && alignof(char) == 1 ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
+    char generated[160];
+    snprintf(generated, sizeof generated, "%s.c", output);
+    REQUIRE(unlink(generated) == 0);
+    REQUIRE(unlink(source) == 0);
+    REQUIRE(unlink(source_header) == 0);
+    REQUIRE(unlink(runtime_header) == 0);
+    REQUIRE(rmdir(include_dir) == 0);
+    REQUIRE(rmdir(directory) == 0);
+    puts("PASS checked builds reject unsafe code, expired views, invalid I/O extents, moves and jumps");
+    return 0;
+}

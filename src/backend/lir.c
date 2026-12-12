@@ -982,7 +982,12 @@ ScLirOp lir_f32_binary_op(ScLirLower *lc, const ScExpr *e) {
 /* Keep homogeneous arithmetic in binary32 between the load and store.
  * Widening a signaling NaN at the load would quiet it before arithmetic. */
 uint32_t lir_lower_f32_operand(ScLirLower *lc, const ScExpr *e) {
-    if (e->kind == SC_EXPR_INDEX) {
+    while (e->kind == SC_EXPR_BIT_CAST) {
+        e = e->cast.expr;
+        if (!lir_is_f32(e->ty)) return lir_lower_expr(lc, e);
+    }
+    if (e->kind == SC_EXPR_INDEX || e->kind == SC_EXPR_IDENT || e->kind == SC_EXPR_MEMBER ||
+        (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR)) {
         uint32_t addr = lir_lower_lvalue_addr(lc, e);
         uint32_t bits = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = bits, .a = addr, .size_bytes = 4,
@@ -1415,7 +1420,9 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                     }
                     return p_v;
                 }
-                bool raw_f32 = lir_is_f32(e->binary.lhs->ty) && lir_f32_binary_op(lc, e->binary.rhs) != LIR_NOP;
+                bool raw_f32 = lir_is_f32(e->binary.lhs->ty) &&
+                               (lir_f32_binary_op(lc, e->binary.rhs) != LIR_NOP ||
+                                (e->binary.rhs->kind == SC_EXPR_BIT_CAST && lir_is_f32(e->binary.rhs->ty)));
                 uint32_t val = raw_f32 ? lir_lower_f32_operand(lc, e->binary.rhs) : lir_lower_expr(lc, e->binary.rhs);
                 if (!raw_f32) val = lir_coerce(lc, val, e->binary.rhs, e->binary.lhs->ty);
                 const ScStructField *bf = sc_expr_bitfield(e->binary.lhs);
@@ -1596,11 +1603,19 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             uint32_t v = lir_lower_expr(lc, e->cast.expr);
             return lir_coerce(lc, v, e->cast.expr, e->ty);
         }
-        case SC_EXPR_BIT_CAST:
-            return lir_lower_expr(lc, e->cast.expr);
-        case SC_EXPR_SIZEOF_TYPE: {
+        case SC_EXPR_BIT_CAST: {
+            const ScExpr *source = e->cast.expr;
+            if (lir_is_f32(e->ty)) {
+                if (lir_is_f32(source->ty)) return lir_lower_expr(lc, source);
+                return lir_f32_to_f64(lc, lir_lower_f32_operand(lc, e));
+            }
+            uint32_t bits = lir_is_f32(source->ty) ? lir_lower_f32_operand(lc, source) : lir_lower_expr(lc, source);
+            ScCType dst = lir_cty(lc, e);
+            return sc_ctype_is_int(dst) ? lir_canon_bits(lc, bits, dst.bits, dst.is_u) : bits;
+        }
+        case SC_EXPR_TYPE_QUERY: {
             uint32_t r = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)e->sizeof_type.resolved_size });
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)e->type_query.value });
             return r;
         }
         case SC_EXPR_SIZEOF_EXPR: {
@@ -2248,10 +2263,12 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                     lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = len_slot, .a = slot, .b = eight });
                     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = len_slot, .b = new_len, .size_bytes = 8 });
                 } else {
-                    uint32_t v = lir_lower_expr(lc, s->var.init);
-                    v = lir_coerce(lc, v, s->var.init, s->var.resolved_type);
+                    bool raw_f32 = lir_is_f32(s->var.resolved_type) && s->var.init->kind == SC_EXPR_BIT_CAST &&
+                                   lir_is_f32(s->var.init->ty);
+                    uint32_t v = raw_f32 ? lir_lower_f32_operand(lc, s->var.init) : lir_lower_expr(lc, s->var.init);
+                    if (!raw_f32) v = lir_coerce(lc, v, s->var.init, s->var.resolved_type);
                     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = slot, .b = v, .size_bytes = scalar_sz,
-                                              .is_f32 = lir_is_f32(s->var.resolved_type) });
+                                              .is_f32 = !raw_f32 && lir_is_f32(s->var.resolved_type) });
                 }
             }
             break;

@@ -25,15 +25,10 @@
  * 5. Driver: a hostile -o path is never passed to a shell, and the runtime
  *    headers are found when the compiler runs outside the repository root.
  *
- * 6. ABI boundary: narrow integer returns from C (whose upper register bits
- *    the ABI leaves unspecified) and narrow arguments from C keep their values
- *    in native code on x86-64 and AArch64.
+ * 6. Retired unchecked operations are rejected at the compiler entry point.
  *
- * 7. Drop glue: the drop glue probes and a value destructor run through an
- *    owned pointer print each destructor run in native code for SSE2, AVX2
- *    (under qemu-x86_64 when the host lacks it), AArch64 and Win64 (wine).
- *    A C ABI fixture supplies a nonempty owned slice on those four native
- *    configurations, Backend A and Fil-C.
+ * 7. Drop glue: checked drop probes print each destructor run for native
+ *    SSE2, AVX2 (under qemu-x86_64 when needed), AArch64 and Win64 (Wine).
  *
  * SC_M5C_SEED=<n> selects another set of generated programs for section 3.
  */
@@ -55,6 +50,7 @@
 static constexpr char SC_BIN[] = "./build/safec23";
 #define WORK "build/m5c_gate"
 static constexpr int TRAP = -1000;
+static constexpr int REMOVED = -1001;
 
 /* Runs argv (in directory cwd when non-null), capturing stdout and stderr. */
 static ScProcResult run_cmd_in(const char *cwd, const char *const argv[]) {
@@ -203,6 +199,14 @@ static const StaticCase STATIC_CASES[] = {
       "int64_t * const _Owned _Nullable a[2] = {}; int main(void) { return 0; }\n" },
     { "array ownership: goto skips initialization", "SC0221", HDR
       "int main(void) { goto out; int64_t *_Owned _Nullable a[2] = {}; out: return 0; }\n" },
+    { "goto skips an owned struct declaration", "SC0221", HDR
+      "[[sc::drop(clean)]] struct Token { int value; };\n"
+      "void clean(struct Token *token) { sc_print_i64(token->value); }\n"
+      "int main(int argc, char **argv) { if (argc > 1) goto out; struct Token token = {42}; out: return 0; }\n" },
+    { "backward goto would reinitialize an owned struct", "SC0221", HDR
+      "[[sc::drop(clean)]] struct Token { int value; };\n"
+      "void clean(struct Token *token) { sc_print_i64(token->value); }\n"
+      "int main(int argc, char **argv) { again: (void)0; struct Token token = {42}; if (argc > 1) goto again; return 0; }\n" },
     { "array ownership: move a local element", "SC0306", HDR
       "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
       "int main(void) { int64_t *_Owned _Nullable a[2] = {}; sink(a[0]); return 0; }\n" },
@@ -224,7 +228,7 @@ static const StaticCase STATIC_CASES[] = {
       "struct Box { int64_t *_Owned _Nullable rows[2]; };\n"
       "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
       "void f(struct Box *_Nullable b) { sink(_Take(b->rows[0])); }\nint main(void) { return 0; }\n" },
-    /* (ptr, len) built-ins: Keep with a static extent proof, else __unsafe */
+    /* (ptr, len) built-ins need a static extent proof. */
     { "memset past array",        "SC0225", HDR "int main(void) { uint8_t a[4] = {}; sc_memset(a, 1, 4096); return a[0]; }\n" },
     { "memset past &a[k]",        "SC0225", HDR "int main(void) { uint8_t a[16] = {}; sc_memset(&a[8], 0, 9); return 0; }\n" },
     { "memset runtime length",    "SC0225", HDR "int main(int argc, char **argv) { uint8_t a[16] = {}; size_t n = (size_t)argc; sc_memset(a, 0, n); return 0; }\n" },
@@ -234,6 +238,16 @@ static const StaticCase STATIC_CASES[] = {
     { "getrandom past array",     "SC0225", HDR "int main(void) { uint8_t a[4] = {}; int64_t n = sc_getrandom(a, 4096); return (int)n; }\n" },
     { "read_stdin past array",    "SC0225", HDR "int main(void) { uint8_t a[4] = {}; int64_t n = sc_read_stdin(a, 4096); return (int)n; }\n" },
     { "write_stdout past array",  "SC0225", HDR "int main(void) { char a[4] = {}; int64_t n = sc_write_stdout(a, 4096); return (int)n; }\n" },
+    { "write_stdout past byte view", "SC0225", HDR
+      "int main(void) { uint8_t a[4] = {}; const uint8_t[_Slice] view = a[1..3];\n"
+      "return (int)sc_write_stdout(&view[0], view.len + 1); }\n" },
+    { "write_stdout expired byte view", "SC0406", HDR
+      "struct Buffer { uint8_t bytes[2]; };\n"
+      "int main(void) { arena A { struct Buffer *b = arena_alloc(A, struct Buffer);\n"
+      "const uint8_t[_Slice] view = b->bytes[0..2]; arena reset A;\n"
+      "return (int)sc_write_stdout(&view[0], view.len); } }\n" },
+    { "write_stdout must retain its call-site extent proof", "SC0225", HDR
+      "int main(void) { int64_t (*out)(const char *, size_t) = sc_write_stdout; return 0; }\n" },
     { "read_fd past array",       "SC0225", HDR "int main(void) { uint8_t a[4] = {}; int32_t fd = sc_open_read(\"/proc/version\"); int64_t n = sc_read_fd(fd, a, 4096); return (int)n; }\n" },
     { "write_fd past array",      "SC0225", HDR "int main(void) { uint8_t a[4] = {}; int64_t n = sc_write_fd(1, a, 4096); return (int)n; }\n" },
     /* NUL-string built-ins: literal provenance only */
@@ -241,17 +255,34 @@ static const StaticCase STATIC_CASES[] = {
     { "print of char array",      "SC0225", HDR "int main(void) { char a[2] = {(char)65, (char)65}; return (int)sc_print(a); }\n" },
     { "parse_i64 of char array",  "SC0225", HDR "int main(void) { char a[2] = {(char)49, (char)50}; return (int)sc_parse_i64(a); }\n" },
     { "str_eq of char array",     "SC0225", HDR "int main(void) { char a[2] = {(char)65, (char)65}; return sc_str_eq(a, \"AA\") ? 1 : 0; }\n" },
-    { "string ptr reassigned",    "SC0225", HDR "int main(void) { char buf[2] = {(char)65, (char)66}; const char *m = \"ok\"; for (int i = 0; i < 2; i++) { sc_print(m); __unsafe { m = &buf[0]; } } return 0; }\n" },
+    { "string ptr reassigned",    "SC0225", HDR "int main(void) { char buf[2] = {(char)65, (char)66}; const char *m = \"ok\"; for (int i = 0; i < 2; i++) { sc_print(m); m = &buf[0]; } return 0; }\n" },
     { "string ptr address-taken", "SC0225", HDR "int main(void) { const char *m = \"ok\"; const char **pm = &m; sc_print(m); return 0; }\n" },
     /* page built-ins: Gate */
     { "pages use-after-free",     "SC0225", HDR "int main(void) { uint8_t *p = sc_alloc_pages(4096); sc_free_pages(p, 4096); uint8_t v = *p; return v; }\n" },
     { "pages double free",        "SC0225", HDR "int main(void) { uint8_t *p = sc_alloc_pages(4096); sc_free_pages(p, 4096); sc_free_pages(p, 4096); return 0; }\n" },
     { "pages wrong length",       "SC0225", HDR "int main(void) { uint8_t *p = sc_alloc_pages(4096); sc_free_pages(p, 1 << 30); return 0; }\n" },
     { "pages foreign pointer",    "SC0225", HDR "int main(void) { uint8_t a[4] = {}; sc_free_pages(a, 4096); return 0; }\n" },
-    /* FFI: unreviewed foreign functions need __unsafe or a reviewed contract */
+    /* FFI: free-form contract annotations do not check a foreign body. */
     { "extern call",              "SC0226", HDR "extern int64_t c_func(int64_t x);\nint main(void) { return (int)c_func(1); }\n" },
     { "extern call with pointer", "SC0226", HDR "extern void c_fill(uint8_t *p);\nint main(void) { uint8_t a[1] = {}; c_fill(a); return a[0]; }\n" },
     { "draft contract",           "SC0226", HDR "[[sc::ffi_contract(\"draft_review_required\")]]\nextern int64_t c_func(int64_t x);\nint main(void) { return (int)c_func(1); }\n" },
+    { "asserted contract on foreign call", "SC0226", HDR
+      "[[sc::ffi_contract(\"reviewed: safe\")]] extern int c_func(void);\n"
+      "int main(void) { return c_func(); }\n" },
+    { "asserted contract on foreign function address", "SC0226", HDR
+      "[[sc::ffi_contract(\"reviewed: safe\")]] extern int c_func(void);\n"
+      "int main(void) { int (*f)(void) = c_func; return 0; }\n" },
+    { "asserted contract on foreign destructor", "SC0226", HDR
+      "[[sc::drop(c_clean)]] struct Token { int value; };\n"
+      "[[sc::ffi_contract(\"reviewed: safe\")]] extern void c_clean(struct Token *token);\n"
+      "int main(void) { struct Token token = {42}; return 0; }\n" },
+    { "unsafe function pointer declaration", "SC0241", HDR
+      "__unsafe int read_ref(int *p) { return *p; }\n"
+      "int main(void) { int (*f)(int *) = read_ref; return 0; }\n" },
+    { "unsafe function body via prototype", "SC0241", HDR
+      "__unsafe int wrapped(void) { return 0; }\n"
+      "extern int wrapped(void);\n"
+      "int main(void) { return wrapped(); }\n" },
     { "extern function address",  "SC0226", HDR "extern int64_t c_func(int64_t x);\nint main(void) { int64_t (*fp)(int64_t) = c_func; return 0; }\n" },
     /* globals, statics, function pointers, borrows (Keep: already enforced) */
     { "mutable global write",     "SC0207", HDR "int64_t counter = 0;\nint main(void) { counter = counter + 1; return (int)counter; }\n" },
@@ -295,8 +326,8 @@ static const StaticCase STATIC_CASES[] = {
     { "ok: fd built-ins",         nullptr,  HDR "int main(void) { uint8_t buf[8] = {}; int32_t fd = sc_open_read(\"/proc/version\"); int64_t n = sc_read_fd(fd, &buf[2], 6); sc_close_fd(fd); return n >= 0 ? 0 : 1; }\n" },
     { "ok: getrandom array",      nullptr,  HDR "int main(void) { uint8_t seed[8] = {}; int64_t n = sc_getrandom(seed, 8); return n == 8 ? 0 : 1; }\n" },
     { "ok: literal strings",      nullptr,  HDR "int main(void) { const char *msg = \"hi\\n\"; sc_print(msg); sc_print(\"x\"); int64_t n = sc_write_stdout(\"abc\", 3); return (int)sc_strlen(msg) + (int)n - 6; }\n" },
-    { "ok: reviewed contract",    nullptr,  HDR "[[sc::ffi_contract(\"reviewed: pure integer function\")]]\nextern int64_t c_func(int64_t x);\nint main(void) { return 0; }\n" },
-    { "ok: pages in __unsafe",    nullptr,  HDR "int main(int argc, char **argv) { __unsafe { uint8_t *p = sc_alloc_pages(4096); p[0] = 1; sc_free_pages(p, 4096); } return 0; }\n" },
+    { "ok: unused contract annotation", nullptr, HDR "[[sc::ffi_contract(\"reviewed: pure integer function\")]]\nextern int64_t c_func(int64_t x);\nint main(void) { return 0; }\n" },
+    { "raw pages in __unsafe",    "SC0241",  HDR "int main(int argc, char **argv) { __unsafe { uint8_t *p = sc_alloc_pages(4096); p[0] = 1; sc_free_pages(p, 4096); } return 0; }\n" },
     { "ok: sc_exit skips defer",  nullptr,  HDR "int main(void) { defer sc_print(\"x\"); sc_exit(3); return 0; }\n" },
     { "tag: init mismatch", "SC0504", TAGGED "void f(void) { struct Val v = { .tag = K_PTR, .n = 4096 }; (void)v.tag; }\n" },
     { "tag: compound lit", "SC0504", TAGGED "void f(void) { struct Val v = (struct Val){ .tag = K_PTR, .n = 4096 }; (void)v.tag; }\n" },
@@ -326,10 +357,10 @@ static const StaticCase STATIC_CASES[] = {
     { "tag: ok: write proven arrow", nullptr, TAGGED "void f(struct Val *p) { if (p->tag == K_NUM) { p->n = 4; } }\n" },
     { "tag: ok: addr proven", nullptr, TAGGED "void f(struct Val v) { if (v.tag == K_NUM) { int64_t *q = &v.n; (void)q; } }\n" },
     { "tag: ok: read proven", nullptr, TAGGED "int64_t f(struct Val v) { if (v.tag == K_NUM) { return v.n; } return 0; }\n" },
-    { "tag: ok: unsafe mismatch", nullptr, TAGGED "void f(void) { __unsafe { struct Val v = { .tag = K_TOK, .n = 3 }; (void)v.tag; } }\n" },
-    { "tag: ok: unsafe write", nullptr, TAGGED "void f(struct Val v) { __unsafe { v.n = 4; } }\n" },
-    { "tag: ok: unsafe tag", nullptr, TAGGED "void f(struct Val v) { __unsafe { v.tag = K_TOK; } }\n" },
-    { "tag: ok: unsafe addr", nullptr, TAGGED "void f(struct Val v) { __unsafe { int64_t *q = &v.n; (void)q; } }\n" },
+    { "tag: unsafe mismatch", "SC0241", TAGGED "void f(void) { __unsafe { struct Val v = { .tag = K_TOK, .n = 3 }; (void)v.tag; } }\n" },
+    { "tag: unsafe write", "SC0241", TAGGED "void f(struct Val v) { __unsafe { v.n = 4; } }\n" },
+    { "tag: unsafe tag", "SC0241", TAGGED "void f(struct Val v) { __unsafe { v.tag = K_TOK; } }\n" },
+    { "tag: unsafe addr", "SC0241", TAGGED "void f(struct Val v) { __unsafe { int64_t *q = &v.n; (void)q; } }\n" },
     { "tag: ok: whole assign", nullptr, TAGGED "void f(struct Val v, struct Val w) { v = w; (void)v.tag; }\n" },
     { "tag: ok: tag compare", nullptr, TAGGED "bool f(struct Val v) { return v.tag == K_PTR; }\n" },
     { "tag: ok: arrow const switch", nullptr, TAGGED "int64_t f(const struct Val *p) { switch (p->tag) { case K_NUM: sc_print(\"x\"); return p->n; default: return 0; } }\n" },
@@ -344,10 +375,10 @@ static const StaticCase STATIC_CASES[] = {
     { "tag: nested base", "SC0504", TAGGED "int64_t f(struct W w) { if (w.v.tag == K_NUM) { return w.v.n; } return 0; }\n" },
     { "tag: tag addr arrow", "SC0502", TAGGED "void f(struct Val *p) { enum Kind *t = &p->tag; (void)t; }\n" },
     { "tag: tag addr dot", "SC0502", TAGGED "void f(struct Val v) { enum Kind *t = &v.tag; (void)t; }\n" },
-    { "tag: ok: tag addr unsafe", nullptr, TAGGED "void f(struct Val v) { __unsafe { enum Kind *t = &v.tag; (void)t; } }\n" },
+    { "tag: tag addr unsafe", "SC0241", TAGGED "void f(struct Val v) { __unsafe { enum Kind *t = &v.tag; (void)t; } }\n" },
     /* SC0240: the _sc_ prefix belongs to the compiler's hidden names */
     { "reserved: local",          "SC0240", HDR "int main(void) { int64_t _sc_new = 1; return (int)_sc_new; }\n" },
-    { "reserved: unsafe local",   "SC0240", HDR "int main(void) { __unsafe { int64_t _sc_old = 1; (void)_sc_old; } return 0; }\n" },
+    { "reserved: nested local",   "SC0240", HDR "int main(void) { { int64_t _sc_old = 1; (void)_sc_old; } return 0; }\n" },
     { "reserved: parameter",      "SC0240", HDR "static int64_t f(int64_t _sc_x) { return _sc_x; }\nint main(void) { return (int)f(0); }\n" },
     { "reserved: function",       "SC0240", HDR "static int64_t _sc_f(void) { return 0; }\nint main(void) { return (int)_sc_f(); }\n" },
     { "reserved: global",         "SC0240", HDR "static const int64_t _sc_g = 0;\nint main(void) { return (int)_sc_g; }\n" },
@@ -415,6 +446,16 @@ typedef struct TrapCase {
 #define ARGS "int main(int argc, char **argv) { "
 
 static const TrapCase TRAP_CASES[] = {
+    { "goto out of an owned scope drops the value once", 0, 0, "42", HDR
+      "[[sc::drop(clean)]] struct Token { int value; };\n"
+      "void clean(struct Token *token) { sc_print_i64(token->value); }\n"
+      "int main(void) { { struct Token token = {42}; goto out; } out: return 0; }\n" },
+    { "write_stdout bounded byte view", 0, 0, "by", HDR
+      "int main(void) { const uint8_t a[4] = { 'a', 'b', 'y', 'z' };\n"
+      "const uint8_t[_Slice] view = a[1..3]; return sc_write_stdout(&view[0], view.len) == 2 ? 0 : 1; }\n" },
+    { "write_stdout out of bounds byte subview", TRAP, TRAP, "", HDR ARGS
+      "uint8_t a[2] = { 'a', 'b' }; const uint8_t[_Slice] view = a[0..(size_t)argc + 2];\n"
+      "return (int)sc_write_stdout(&view[0], view.len); }\n" },
     { "glue: indexed take evaluates its slot once", 0, 0, "", HDR
       "#include \"../../tests/owned_arrays/take.sc\"\n" },
     { "glue: fixed arrays drop in reverse with live element and conditional owner overwrites", 0, 0, "",
@@ -451,12 +492,11 @@ static const TrapCase TRAP_CASES[] = {
     { "narrow compound place evaluated once", 9, 9, nullptr, HDR ARGS "uint8_t a[2] = { 255, 7 }; size_t i = (size_t)(argc - 1); uint8_t r = (a[i++] += 2); return r == 1 && a[0] == 1 && i == 1 && a[1] == 7 ? 9 : 3; }\n" },
     { "u32 + wraps (no ovf)", 9,    9,    nullptr, HDR ARGS "uint32_t w = 4294967295u; uint64_t v = w + (uint32_t)argc; return v == 0 ? 9 : 3; }\n" },
     { "sc_exit skips defer",  3,    3,    "",      HDR "int main(void) { defer sc_print(\"x\"); sc_exit(3); return 0; }\n" },
-    /* __unsafe unlocks the Q8 ban list; it does not turn runtime checks off.
-     * Backend A used to drop these four inside __unsafe while native kept them. */
-    { "__unsafe array OOB",   TRAP, TRAP, nullptr, HDR ARGS "int r = 0; __unsafe { uint8_t a[4] = {}; size_t i = (size_t)argc + 10; r = a[i]; } return r; }\n" },
-    { "__unsafe slice OOB",   TRAP, TRAP, nullptr, HDR ARGS "int r = 0; __unsafe { uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4]; size_t i = (size_t)argc + 10; r = s[i]; } return r; }\n" },
-    { "__unsafe i32 / 0",     TRAP, TRAP, nullptr, HDR ARGS "int32_t r = 0; __unsafe { int32_t d = (int32_t)argc - 1; r = 100 / d; } return r; }\n" },
-    { "__unsafe i32 << 40",   TRAP, TRAP, nullptr, HDR ARGS "int64_t r = 0; __unsafe { int32_t n = (int32_t)argc + 39; r = 1 << n; } return (int)(r & 1) + 5; }\n" },
+    /* The same runtime checks apply in nested blocks. */
+    { "nested block array OOB",   TRAP, TRAP, nullptr, HDR ARGS "int r = 0; { uint8_t a[4] = {}; size_t i = (size_t)argc + 10; r = a[i]; } return r; }\n" },
+    { "nested block slice OOB",   TRAP, TRAP, nullptr, HDR ARGS "int r = 0; { uint8_t a[4] = {}; uint8_t[_Slice] s = a[0..4]; size_t i = (size_t)argc + 10; r = s[i]; } return r; }\n" },
+    { "nested block i32 / 0",     TRAP, TRAP, nullptr, HDR ARGS "int32_t r = 0; { int32_t d = (int32_t)argc - 1; r = 100 / d; } return r; }\n" },
+    { "nested block i32 << 40",   TRAP, TRAP, nullptr, HDR ARGS "int64_t r = 0; { int32_t n = (int32_t)argc + 39; r = 1 << n; } return (int)(r & 1) + 5; }\n" },
     /* Lookahead proofs: after s.len - c >= k and a checked s[c], native code
      * drops the checks on s[c + j] for j < k. Each probe breaks one link of
      * that argument, so its out-of-bounds read must still trap. The first is
@@ -483,12 +523,12 @@ static const TrapCase TRAP_CASES[] = {
      * storage duration) and keeps its value across calls. The move checker
      * treated it as uninitialized (SC0301). A droppable static is never
      * dropped at scope exit. */
-    { "static locals start zeroed", 5, 5, nullptr, HDR
+    { "static locals start zeroed", REMOVED, REMOVED, nullptr, HDR
       "static int64_t bump(int argc) { int64_t r = 0; __unsafe { static int64_t n; static int64_t *_Nullable p;\n"
       "  n += argc; r = n + (p == nullptr ? 0 : 100); } return r; }\n"
       "static int64_t ro(void) { static const int64_t z; static const uint8_t a[3]; return z + a[2]; }\n"
       ARGS "(void)argv; int64_t a = bump(argc); int64_t b = bump(argc); return (int)(a + 2 * b + ro()); }\n" },
-    { "static droppable locals are not dropped", 0, 0, "3\nend\n", HDR
+    { "static droppable locals are not dropped", REMOVED, REMOVED, "3\nend\n", HDR
       "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
       "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
       "static int64_t f(int argc) { int64_t r = 0; __unsafe { static struct Tok t; static struct Tok *_Owned _Nullable o;\n"
@@ -539,8 +579,8 @@ static const TrapCase TRAP_CASES[] = {
     { "float ++ and --",      9,    9,    nullptr, HDR ARGS "float x = 1.5f + (float)(argc - 1); float y = ++x; x--; --x; return (x == 0.5f && y == 2.5f) ? 9 : 3; }\n" },
     /* Pointer arithmetic counts elements (C23 6.5.6). Native lowering added and
      * subtracted bytes: p + 1 on an int32_t * moved one byte, p - q counted bytes. */
-    { "__unsafe ptr +- int",  9,    9,    nullptr, HDR ARGS "int32_t a[4] = {}; a[1] = 7; a[3] = 9; int32_t r = 0; __unsafe { int32_t *p = &a[0]; p++; r = *p; p += argc + 1; r += *p; int32_t *q = p - 2; r += *q; r += *(1 + q); } return r == 23 ? 9 : 3; }\n" },
-    { "__unsafe ptr - ptr",   9,    9,    nullptr, HDR ARGS "int64_t a[4] = {}; int64_t r = 0; __unsafe { int64_t *p = &a[0]; int64_t *q = &a[argc + 2]; r = q - p; q -= 2; r += q - p; --q; r += q - p; } return r == 4 ? 9 : 3; }\n" },
+    { "__unsafe ptr +- int", REMOVED, REMOVED,    nullptr, HDR ARGS "int32_t a[4] = {}; a[1] = 7; a[3] = 9; int32_t r = 0; __unsafe { int32_t *p = &a[0]; p++; r = *p; p += argc + 1; r += *p; int32_t *q = p - 2; r += *q; r += *(1 + q); } return r == 23 ? 9 : 3; }\n" },
+    { "__unsafe ptr - ptr", REMOVED, REMOVED,    nullptr, HDR ARGS "int64_t a[4] = {}; int64_t r = 0; __unsafe { int64_t *p = &a[0]; int64_t *q = &a[argc + 2]; r = q - p; q -= 2; r += q - p; --q; r += q - p; } return r == 4 ? 9 : 3; }\n" },
     { "u64 (ull) is unsigned", 9,   9,    nullptr, HDR ARGS "unsigned long long a = 18446744073709551615ULL; unsigned long long b = (unsigned long long)(argc + 1); return (a / b == 9223372036854775807ULL && a > b) ? 9 : 3; }\n" },
     { "bitfield promotion",   0,    0,    "-1 -4 4294967295 -1 -1 4294967295 1 -5\n",
       HDR "struct S { uint32_t a : 5; int32_t b : 7; uint32_t c : 32; uint64_t d : 5; uint64_t e : 40; uint16_t f : 3; };\n"
@@ -583,7 +623,7 @@ static const TrapCase TRAP_CASES[] = {
       "sc_print(\"end\\n\"); return 0; }\n" },
     /* Glue follows owned pointers into handle destructors, skips a slot _Take
      * emptied, and runs for a by-value parameter at the end of its callee. */
-    { "glue: handles, _Take, param", 0, 0, "close 1\nclose 2\nkeep\nclose 3\nend\n",
+    { "glue: handles, _Take, param", REMOVED, REMOVED, "close 1\nclose 2\nkeep\nclose 3\nend\n",
       HDR "[[sc::drop_ptr(res_close)]] struct Res { int64_t id; };\n"
       "static void res_close(struct Res *r) { sc_print(\"close \"); sc_print_i64(r->id); sc_print(\"\\n\"); }\n"
       "struct Holder { struct Res *_Owned _Nullable r1; struct Res *_Owned _Nullable r2; };\n"
@@ -633,7 +673,7 @@ static const TrapCase TRAP_CASES[] = {
     /* A safe store through a pointer drops the old value; an __unsafe one is a
      * raw store and drops nothing. `p = _Take(p->next)` drops the old head
      * after its successor is taken out; `q = q` and `q = pass(q)` drop nothing. */
-    { "glue: overwrite through pointers, raw store, _Take", 0, 0,
+    { "glue: overwrite through pointers, raw store, _Take", REMOVED, REMOVED,
       "drop 50\np\nq\ndrop 52\ndrop 60\nx\ndrop 61\nclose 1\nt\nclose 2\ns\nclose 3\nend\n",
       HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
       "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
@@ -671,7 +711,7 @@ static const TrapCase TRAP_CASES[] = {
     /* Drop flags (ADR 0004): a value moved on some paths only is dropped at
      * scope exit where it was not moved. Structs and tagged unions leaked on
      * every backend, and native code skipped such a pointer too. */
-    { "glue: flags: moved on one branch (struct, union, pointer)", 0, 0, "e\ndrop 1\na\nb\ndrop 2\nu\ndrop 3\ne\ndrop 4\nw\np\nclose 5\ne\nclose 6\nq\nend\n",
+    { "glue: flags: moved on one branch (struct, union, pointer)", REMOVED, REMOVED, "e\ndrop 1\na\nb\ndrop 2\nu\ndrop 3\ne\ndrop 4\nw\np\nclose 5\ne\nclose 6\nq\nend\n",
       HDR
       "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
       "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
@@ -740,7 +780,7 @@ static const TrapCase TRAP_CASES[] = {
       "}\n" },
     /* _Take leaves a flagged pointer holding nullptr: its drop finds nothing,
      * and only the recipient closes and frees the allocated handle. */
-    { "glue: flags: _Take on a flagged pointer", 0, 0, "k\nclose 7\nend\n",
+    { "glue: flags: _Take on a flagged pointer", REMOVED, REMOVED, "k\nclose 7\nend\n",
       HDR
       "[[sc::drop_ptr(res_close)]] struct Res { int64_t id; };\n"
       "static void res_close(struct Res *r) { sc_print(\"close \"); sc_print_i64(r->id); sc_print(\"\\n\"); __unsafe { (void)sc_free_pages((uint8_t *)r, 4096); } }\n"
@@ -769,7 +809,7 @@ static const TrapCase TRAP_CASES[] = {
       "{ struct Tok t = { .v = 2 }; if (argc == 1) { struct Tok sink = t; (void)sink.v; sc_print(\"e\\n\"); } }\n"
       "{ struct Tok t = { .v = 3 }; if (argc != 1) eat(t); sc_print(\"s\\n\"); }\n"
       "} sc_print(\"end\\n\"); return 0; }\n" },
-    { "glue: conditional overwrite of a struct, union and pointer", 0, 0,
+    { "glue: conditional overwrite of a struct, union and pointer", REMOVED, REMOVED,
       "rhs\ndrop 1\nstored\ndrop 2\ndrop 3\nstored\ndrop 4\nclose 5\nstored\nclose 6\nclose 7\nstored\nclose 8\n"
       "drop 11\nmoved\nrhs\nstored\ndrop 12\ndrop 13\nmoved\nstored\ndrop 14\n"
       "close 15\nmoved\nstored\nclose 16\nstored\nclose 17\n",
@@ -802,7 +842,7 @@ static const TrapCase TRAP_CASES[] = {
       "    p = move ? keep(p) : res(base + 8); sc_print(\"stored\\n\"); }\n"
       "}\n"
       ARGS "(void)argv; probe(argc != 1, 0); probe(argc == 1, 10); return 0; }\n" },
-    { "glue: conditional overwrite of an unset local and a loop-carried local", 0, 0,
+    { "glue: conditional overwrite of an unset local and a loop-carried local", REMOVED, REMOVED,
       "stored\ndrop 21\ndrop 30\nstored\ndrop 31\n"
       "drop 40\nmoved\nstored\ndrop 41\nstored\ndrop 42\nmoved\nstored\ndrop 43\nstored\ndrop 44\n"
       "drop 50\nstatic\ndrop 51\nmoved\nstatic\n",
@@ -834,6 +874,14 @@ static void run_trap_matrix(void) {
         char src[256];
         snprintf(src, sizeof src, "%s/trap_%02zu.sc", WORK, i);
         write_text_file(src, c->src);
+        if (c->plain == REMOVED) {
+            ScProcResult verdict = run_check((const char *const[]){ SC_BIN, "check", src, nullptr });
+            ++checks;
+            if (verdict.exit_code != 0 && strstr(verdict.stderr_buf, "error[SC0241]") != nullptr) ++pass;
+            else fail("[M5c retired] '%s' must be rejected with SC0241:\n%s", c->name, verdict.stderr_buf);
+            sc_proc_free(&verdict);
+            continue;
+        }
         for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
             const Backend *b = &g_backends[bi];
             if (!b->available) continue;
@@ -1209,195 +1257,6 @@ static void run_driver_checks(void) {
 /* 6. Narrow integer values across the C ABI boundary                        */
 /* ------------------------------------------------------------------------ */
 
-static const char FFI_C_SRC[] =
-    "#include <stdint.h>\n"
-    "int32_t c_neg32(void) { return -5; }\n"
-    "int16_t c_neg16(void) { return -7; }\n"
-    "uint32_t c_big32(void) { return 4000000000u; }\n"
-    "__attribute__((visibility(\"hidden\"))) int64_t sc_take(int32_t a, int8_t b, uint16_t c);\n"
-    "int64_t c_call_back(void) {\n"
-    "    int64_t (*volatile f)(int32_t, int8_t, uint16_t) = sc_take;\n"
-    "    return f(-3, -2, 65535);\n"
-    "}\n";
-
-static const char FFI_SC_SRC[] = HDR
-    "[[sc::ffi_contract(\"reviewed: M5c ABI extension test\")]] extern int32_t c_neg32(void);\n"
-    "[[sc::ffi_contract(\"reviewed: M5c ABI extension test\")]] extern int16_t c_neg16(void);\n"
-    "[[sc::ffi_contract(\"reviewed: M5c ABI extension test\")]] extern uint32_t c_big32(void);\n"
-    "[[sc::ffi_contract(\"reviewed: M5c ABI extension test\")]] extern int64_t c_call_back(void);\n"
-    "int64_t sc_take(int32_t a, int8_t b, uint16_t c) { int64_t r = a; r = r * 1000 + b; r = r * 100000 + c; return r; }\n"
-    "int main(void) {\n"
-    "    int64_t a = c_neg32(); int64_t b = c_neg16(); int64_t c = c_big32();\n"
-    "    sc_print_i64(a); sc_print(\" \"); sc_print_i64(b); sc_print(\" \"); sc_print_i64(c); sc_print(\" \");\n"
-    "    sc_print_i64(c_neg32() < 0 ? 1 : 0); sc_print(\" \"); sc_print_i64(c_call_back()); sc_print(\"\\n\");\n"
-    "    return 0;\n"
-    "}\n";
-
-static void run_ffi_extension(void) {
-    static const char WANT[] = "-5 -7 4000000000 1 -300134465\n";
-    char c_src[256], sc_src[256];
-    snprintf(c_src, sizeof c_src, "%s/ffi_c.c", WORK);
-    snprintf(sc_src, sizeof sc_src, "%s/ffi.sc", WORK);
-    write_text_file(c_src, FFI_C_SRC);
-    write_text_file(sc_src, FFI_SC_SRC);
-    bool have_clang = has_tool("clang");
-    size_t runs = 0, pass = 0;
-    for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
-        const Backend *b = &g_backends[bi];
-        if (!b->available || b->kind == BK_FILC) continue;
-        if (b->kind != BK_CC && !have_clang) continue;
-        char obj[300], link[340], exe[256];
-        if (b->kind == BK_CC) {
-            snprintf(link, sizeof link, "--link-obj=%s", c_src);
-        } else {
-            snprintf(obj, sizeof obj, "%s/ffi_c_%d.o", WORK, (int)bi);
-            const char *target = b->kind == BK_NATIVE_A64 ? "--target=aarch64-linux-gnu" : "--target=x86_64-linux-gnu";
-            const char *argv_c[] = { "clang", target, "-O2", "-fPIE", "-fvisibility=hidden", "-c", c_src, "-o", obj, nullptr };
-            ScProcResult rc = run_cmd(argv_c);
-            if (rc.exit_code != 0) {
-                fail("[M5c ffi] clang %s failed:\n%s", target, rc.stderr_buf);
-                sc_proc_free(&rc);
-                continue;
-            }
-            sc_proc_free(&rc);
-            snprintf(link, sizeof link, "--link-obj=%s", obj);
-        }
-        snprintf(exe, sizeof exe, "%s/ffi_%d", WORK, (int)bi);
-        const char *argv_b[10];
-        size_t n = 0;
-        argv_b[n++] = SC_BIN;
-        argv_b[n++] = "build";
-        if (b->kind != BK_CC) argv_b[n++] = "--backend=native";
-        if (b->kind == BK_NATIVE_A64) argv_b[n++] = "--target=aarch64-linux-gnu";
-        argv_b[n++] = link;
-        argv_b[n++] = "-o";
-        argv_b[n++] = exe;
-        argv_b[n++] = sc_src;
-        argv_b[n] = nullptr;
-        ++runs;
-        ScProcResult rb = run_cmd(argv_b);
-        if (rb.exit_code != 0) {
-            fail("[M5c ffi] %s build failed (%d):\n%s", b->name, rb.exit_code, rb.stderr_buf);
-            sc_proc_free(&rb);
-            continue;
-        }
-        sc_proc_free(&rb);
-        ScProcResult r = run_built(b, exe);
-        if (r.exit_code == 0 && strcmp(r.stdout_buf, WANT) == 0) {
-            ++pass;
-        } else {
-            fail("[M5c ffi] %s: exit %d, got '%s', want '%s'", b->name, r.exit_code, r.stdout_buf, WANT);
-        }
-        sc_proc_free(&r);
-    }
-    if (runs > 0 && pass == runs) {
-        printf("PASS [M5c ffi] narrow int32/int16/uint32 returns from C and narrow args from C agree on %zu backends\n", runs);
-    }
-}
-
-/* Plain char signedness follows the target's C ABI: signed on x86-64, unsigned
- * on AArch64 Linux. A freestanding Clang object computes the same expressions
- * for the same target and is linked into the native image (--link-obj); the
- * program prints its own values, then the C reference's. */
-static void run_target_char(void) {
-    static const char C_REF[] =
-        "#include <stdint.h>\n"
-        "int64_t c_char_ref(int32_t argc, int32_t which) {\n"
-        "    char c = (char)(199 + argc); char d = (char)(argc - 2);\n"
-        "    if (which == 0) { int64_t x = c; return x; }\n"
-        "    if (which == 1) return d < 0 ? 1 : 0;\n"
-        "    return (int64_t)(c + 0);\n"
-        "}\n";
-    static const char SC_PROG[] = HDR
-        "[[sc::ffi_contract(\"reviewed: M5c char reference, pure\")]] extern int64_t c_char_ref(int32_t argc, int32_t which);\n"
-        "int main(int argc, char **argv) { char c = (char)(199 + argc); int64_t x = c; char d = (char)(argc - 2);\n"
-        "    sc_print_i64(x); sc_print(\" \"); sc_print_i64(d < 0 ? 1 : 0); sc_print(\" \"); sc_print_i64((int64_t)(c + 0)); sc_print(\" | \");\n"
-        "    sc_print_i64(c_char_ref(argc, 0)); sc_print(\" \"); sc_print_i64(c_char_ref(argc, 1)); sc_print(\" \");\n"
-        "    sc_print_i64(c_char_ref(argc, 2)); sc_print(\"\\n\"); return 0; }\n";
-    if (!has_tool("clang")) return;
-    char sc_src[256], c_src[256];
-    snprintf(sc_src, sizeof sc_src, "%s/chr.sc", WORK);
-    snprintf(c_src, sizeof c_src, "%s/chr_ref.c", WORK);
-    write_text_file(sc_src, SC_PROG);
-    write_text_file(c_src, C_REF);
-    size_t runs = 0, pass = 0;
-    for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
-        const Backend *b = &g_backends[bi];
-        if (!b->available || (b->kind != BK_NATIVE_X64 && b->kind != BK_NATIVE_A64)) continue;
-        bool a64 = b->kind == BK_NATIVE_A64;
-        char obj[256], link[300], exe[256];
-        snprintf(obj, sizeof obj, "%s/chr_ref_%d.o", WORK, (int)bi);
-        snprintf(link, sizeof link, "--link-obj=%s", obj);
-        snprintf(exe, sizeof exe, "%s/chr_%d", WORK, (int)bi);
-        const char *argv_c[] = { "clang", a64 ? "--target=aarch64-linux-gnu" : "--target=x86_64-linux-gnu",
-                                 "-O1", "-fPIE", "-fvisibility=hidden", "-c", c_src, "-o", obj, nullptr };
-        ScProcResult rc = run_cmd(argv_c);
-        ++runs;
-        if (rc.exit_code != 0) {
-            fail("[M5c char] clang reference for %s failed:\n%s", b->name, rc.stderr_buf);
-            sc_proc_free(&rc);
-            continue;
-        }
-        sc_proc_free(&rc);
-        const char *argv_b[] = { SC_BIN, "build", "--backend=native",
-                                 a64 ? "--target=aarch64-linux-gnu" : "--target=x86_64-linux-gnu",
-                                 link, "-o", exe, sc_src, nullptr };
-        ScProcResult rb = run_cmd(argv_b);
-        if (rb.exit_code != 0) {
-            fail("[M5c char] %s build failed:\n%s", b->name, rb.stderr_buf);
-            sc_proc_free(&rb);
-            continue;
-        }
-        sc_proc_free(&rb);
-        ScProcResult got = run_built(b, exe);
-        const char *bar = strstr(got.stdout_buf, " | ");
-        const char *want = a64 ? "200 0 200 | " : "-56 1 -56 | ";
-        bool halves = bar != nullptr && strncmp(got.stdout_buf, bar + 3, (size_t)(bar - got.stdout_buf)) == 0;
-        if (got.exit_code == 0 && halves && strncmp(got.stdout_buf, want, strlen(want)) == 0) {
-            ++pass;
-        } else {
-            fail("[M5c char] %s: native | C reference = '%s' (want native = '%s')", b->name, got.stdout_buf, want);
-        }
-        sc_proc_free(&got);
-    }
-    if (runs > 0 && pass == runs) {
-        printf("PASS [M5c char] plain char is signed on x86-64 and unsigned on AArch64, matching Clang on %zu targets\n", runs);
-    }
-}
-
-/* ------------------------------------------------------------------------ */
-/* 7. Drop glue in every native configuration                                */
-/* ------------------------------------------------------------------------ */
-
-/* ADR 0001 decision 7: native code runs a value destructor through an owned
- * pointer and frees nothing, so the pointee here is stack storage, which
- * Backend A and Fil-C would free. The commit before drop glue printed only
- * "end". */
-static const char VALUE_DESTRUCTOR_SRC[] = HDR
-    "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
-    "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
-    "static void hold(struct Tok *_Owned _Nullable p) { (void)p; }\n"
-    ARGS "(void)argv; int64_t store[1] = { argc + 6 };\n"
-    "__unsafe { hold((struct Tok *_Owned _Nullable)&store[0]); }\n"
-    "sc_print(\"end\\n\"); return 0; }\n";
-
-/* Writing an owned field of a struct with a custom destructor drops the
- * field's old value at the store; at scope exit only the destructor runs,
- * and it releases the field it empties with _Take (ADR 0002 decision 3).
- * Native only, for the reason the value destructor probe is. */
-static const char CUSTOM_FIELD_SRC[] = HDR
-    "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
-    "static void tok_drop(struct Tok *t) { sc_print(\"drop \"); sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
-    "[[sc::drop(cd_drop)]] struct Cd { int64_t id; struct Tok *_Owned _Nullable a; };\n"
-    "static void cd_drop(struct Cd *c) { sc_print(\"cd \"); sc_print_i64(c->id); sc_print(\"\\n\");\n"
-    "  struct Tok *_Owned _Nullable a = _Take(c->a); (void)a; }\n"
-    ARGS "(void)argv; int64_t s1[1] = { argc + 7 }; int64_t s2[1] = { argc + 8 };\n"
-    "{ struct Cd c = { .id = 7, .a = nullptr };\n"
-    "  __unsafe { c.a = (struct Tok *_Owned _Nullable)&s1[0]; }\n"
-    "  __unsafe { struct Tok *_Owned _Nullable n = (struct Tok *_Owned _Nullable)&s2[0]; c.a = n; }\n"
-    "  sc_print(\"f\\n\"); }\n"
-    "sc_print(\"end\\n\"); return 0; }\n";
-
 typedef enum NativeRunner { RUN_DIRECT, RUN_QEMU_A64, RUN_QEMU_X64_MAX, RUN_WINE } NativeRunner;
 
 typedef struct NativeConfig {
@@ -1430,127 +1289,19 @@ static ScProcResult run_native_config(const NativeConfig *c, const char *exe) {
     return run_cmd(argv);
 }
 
-/* Safe C23 cannot construct a nonempty owned slice. The C fixture fills the
- * ABI descriptor from a heap buffer the program already allocated. */
-static constexpr char SLICE_FFI_C[] = WORK "/owned_slice.c";
-static constexpr char SLICE_FFI_SC[] = WORK "/owned_slice.sc";
-
-static void write_owned_slice_probe(void) {
-    write_text_file(SLICE_FFI_C,
-        "struct Tok;\n"
-        "struct sc_slice_struct_Tok { struct Tok *ptr; __SIZE_TYPE__ len; };\n"
-        "struct sc_slice_struct_Tok make_owned_slice(struct Tok *p, __SIZE_TYPE__ len) {\n"
-        "    return (struct sc_slice_struct_Tok){ p, len };\n"
-        "}\n");
-    write_text_file(SLICE_FFI_SC, HDR
-        "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
-        "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); sc_print(\"\\n\"); }\n"
-        "struct Tok[_Slice] _Owned make_owned_slice(struct Tok *p, size_t len);\n"
-        "static void consume(struct Tok[_Slice] _Owned s) { (void)s.len; sc_print(\"move\\n\"); }\n"
-        "static struct Tok[_Slice] _Owned fresh(int64_t v) {\n"
-        "    __unsafe {\n"
-        "        struct Tok *p = (struct Tok *)sc_alloc_pages(4096);\n"
-        "        if (p == nullptr) sc_exit(1);\n"
-        "        p[0].v = v; p[1].v = v + 1;\n"
-        "        return make_owned_slice(p, 2);\n"
-        "    }\n"
-        "}\n"
-        "static void probe(bool move) {\n"
-        "    struct Tok[_Slice] _Owned s = fresh(1);\n"
-        "    if (move) consume(s);\n"
-        "    sc_print(\"end\\n\");\n"
-        "}\n"
-        "static void overwrite(bool move) {\n"
-        "    struct Tok[_Slice] _Owned s = fresh(3);\n"
-        "    if (move) consume(s);\n"
-        "    s = fresh(5);\n"
-        "    sc_print(\"stored\\n\");\n"
-        "}\n"
-        "static void slice_array(void) {\n"
-        "    struct Tok rows[2][_Slice] _Owned = { fresh(70), fresh(72) };\n"
-        "    rows[0] = fresh(74);\n"
-        "    sc_print(\"array\\n\");\n"
-        "}\n"
-        ARGS "(void)argv; probe(argc != 1); probe(argc == 1); overwrite(argc != 1); overwrite(argc == 1); slice_array(); return 0; }\n");
-}
-
-static bool build_slice_probe_part(const char *name, const char *const argv[]) {
-    ScProcResult build = run_cmd(argv);
-    bool ok = build.exit_code == 0;
-    if (!ok) fail("[M5c owned slice] %s: build failed (%d):\n%s", name, build.exit_code, build.stderr_buf);
-    sc_proc_free(&build);
-    return ok;
-}
-
-static void run_owned_slice_probe(const Backend *host, const NativeConfig *native, size_t index) {
-    const char *name = host != nullptr ? host->name : native->name;
-    char exe[256], link[256];
-    const char *args[12] = { SC_BIN };
-    size_t n = 1;
-    snprintf(exe, sizeof exe, "%s/owned_slice_%zu%s", WORK, index,
-             native != nullptr && native->runner == RUN_WINE ? ".exe" : "");
-    if (host != nullptr) {
-        args[n++] = host->kind == BK_FILC ? "verify-filc" : "build";
-        if (host->kind == BK_CC) args[n++] = "--backend=cc";
-        snprintf(link, sizeof link, "--link-obj=%s", SLICE_FFI_C);
-    } else {
-        char object[128];
-        snprintf(object, sizeof object, "%s/owned_slice_%zu.o", WORK, index);
-        const char *clang[] = { "clang", native->target,
-                                native->runner == RUN_WINE ? "-fno-stack-protector" : "-fPIE",
-                                "-O2", "-ffreestanding", "-c", SLICE_FFI_C, "-o", object, nullptr };
-        if (!build_slice_probe_part(name, clang)) return;
-        args[n++] = "build";
-        args[n++] = "--backend=native";
-        args[n++] = native->target;
-        if (native->cpu != nullptr) args[n++] = native->cpu;
-        snprintf(link, sizeof link, "--link-obj=%s", object);
-    }
-    args[n++] = link;
-    args[n++] = "-o";
-    args[n++] = exe;
-    args[n++] = SLICE_FFI_SC;
-    args[n] = nullptr;
-    if (!build_slice_probe_part(name, args)) return;
-    ScProcResult got = host != nullptr ? run_built(host, exe) : run_native_config(native, exe);
-    const char *want = "end\n2\n1\nmove\n2\n1\nend\n4\n3\nstored\n6\n5\nmove\n4\n3\nstored\n6\n5\n"
-                       "71\n70\narray\n73\n72\n75\n74\n";
-    if (got.exit_code == 0 && strcmp(got.stdout_buf, want) == 0) {
-        printf("PASS [M5c owned slice] %s: reverse drops on both paths at scope exit and overwrite\n", name);
-    } else {
-        fail("[M5c owned slice] %s: exit %d, stdout '%s'\n%s", name, got.exit_code, got.stdout_buf, got.stderr_buf);
-    }
-    sc_proc_free(&got);
-}
-
-/* The drop glue probes of the trap matrix, and the value destructor probe,
- * on SSE2, AVX2, AArch64 and Win64: the trap matrix covers only the first and
- * third, and the value destructor probe cannot run on Backend A or Fil-C. */
+/* Run the checked drop glue cases on every native configuration. */
 static void run_native_drop_glue(void) {
-    write_owned_slice_probe();
-    for (size_t bi = 0; bi < N_BACKENDS; ++bi) {
-        const Backend *b = &g_backends[bi];
-        if (b->available && (b->kind == BK_CC || b->kind == BK_FILC)) run_owned_slice_probe(b, nullptr, bi);
-    }
-
-    static constexpr size_t capacity = sizeof TRAP_CASES / sizeof TRAP_CASES[0] + 2;
+    static constexpr size_t capacity = sizeof TRAP_CASES / sizeof TRAP_CASES[0];
     const char *glue_src[capacity];
     const char *glue_name[capacity];
     const char *glue_want[capacity];
     size_t programs = 0;
     for (size_t i = 0; i < sizeof TRAP_CASES / sizeof TRAP_CASES[0]; ++i) {
-        if (strncmp(TRAP_CASES[i].name, "glue", 4) != 0) continue;
+        if (TRAP_CASES[i].plain == REMOVED || strncmp(TRAP_CASES[i].name, "glue", 4) != 0) continue;
         glue_src[programs] = TRAP_CASES[i].src;
         glue_name[programs] = TRAP_CASES[i].name;
         glue_want[programs++] = TRAP_CASES[i].stdout_expect;
     }
-    glue_src[programs] = VALUE_DESTRUCTOR_SRC;
-    glue_name[programs] = "glue: value destructor through an owned pointer";
-    glue_want[programs++] = "drop 7\nend\n";
-    glue_src[programs] = CUSTOM_FIELD_SRC;
-    glue_name[programs] = "glue: overwrite a field of a struct with a custom destructor";
-    glue_want[programs++] = "drop 8\nf\ncd 7\ndrop 9\nend\n";
-
     bool avx2_direct = host_has_avx2();
     const NativeConfig configs[] = {
         { "native x86-64 SSE2", "--target=x86_64-linux-gnu", "--cpu-features=sse2", RUN_DIRECT },
@@ -1570,7 +1321,6 @@ static void run_native_drop_glue(void) {
             printf("SKIP [M5c glue] %s: %s not installed\n", c->name, tool);
             continue;
         }
-        run_owned_slice_probe(nullptr, c, N_BACKENDS + ci);
         for (size_t p = 0; p < programs; ++p) {
             char src[256], exe[256];
             snprintf(src, sizeof src, "%s/glue_%zu.sc", WORK, p);
@@ -1631,8 +1381,6 @@ int main(void) {
     run_int_differential();
     run_edge_differential();
     run_driver_checks();
-    run_ffi_extension();
-    run_target_char();
     run_native_drop_glue();
 
     if (g_failures != 0) {

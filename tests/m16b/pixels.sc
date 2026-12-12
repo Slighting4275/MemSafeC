@@ -69,8 +69,10 @@ static void matrix(void) {
                     img_unpack(&tile, input[off..off+bytes], n, &info);
                     img_transform(&tile, n, info.alpha, mode);
                     img_pack(&tile, got[off..off+bytes], n, &info, &stats);
-                    bool same = false;
-                    __unsafe { same = sc_memcmp((const uint8_t *)got, (const uint8_t *)want, sizeof(got)) == 0; }
+                    bool same = true;
+                    for (size_t j = 0; j < sizeof(got); ++j) {
+                        if (got[j] != want[j]) same = false;
+                    }
                     if (!same || stats.pixels != n || stats.peak != peak || stats.luma_sum != sum) {
                         sc_print("pixel matrix mismatch\n");
                         sc_exit(1);

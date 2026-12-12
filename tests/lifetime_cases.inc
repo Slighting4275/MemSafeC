@@ -286,7 +286,7 @@ static const LifetimeCase m12a[] = {
         "void keep(void) {\n"
         "    const int value = 7;\n"
         "    arena A {\n"
-        "        const int **slot = arena_alloc(A, const int *);\n"
+        "        const int *_Nullable *slot = arena_alloc(A, const int *_Nullable);\n"
         "        *slot = &value;\n"
         "    }\n"
         "}\n" },
@@ -456,8 +456,8 @@ static const LifetimeCase m12b[] = {
         "        return local.pair.view[0];\n"
         "    }\n"
         "}\n" },
-    { "reset_field_in_another_arena", "SC0406", 13, 21, 15,
-        "struct Pair { const int[_Slice] view; const int *ptr; };\n"
+    { "reset_field_in_another_arena", "SC0406", 13, 20, 15,
+        "struct Pair { const int[_Slice] view; const int *_Nullable ptr; };\n"
         "struct Nested { struct Pair pair; };\n"
         "struct Buffer { int data[4]; };\n"
         "static const int permanent[4] = {1, 2, 3, 4};\n"
@@ -469,7 +469,7 @@ static const LifetimeCase m12b[] = {
         "            struct Nested *local = arena_alloc(B, struct Nested);\n"
         "            local->pair.ptr = old;\n"
         "            arena reset A;\n"
-        "            return *local->pair.ptr;\n"
+        "            return local->pair.ptr != nullptr;\n"
         "        }\n"
         "    }\n"
         "}\n" },
@@ -744,7 +744,7 @@ static const LifetimeCase m12b[] = {
         "}\n" },
     { "replace_field_in_another_arena", nullptr, 0, 0, 0,
         "\n"
-        "struct Pair { const int[_Slice] view; const int *ptr; };\n"
+        "struct Pair { const int[_Slice] view; const int *_Nullable ptr; };\n"
         "struct Nested { struct Pair pair; };\n"
         "struct Buffer { int data[4]; };\n"
         "static const int permanent[4] = {1, 2, 3, 4};\n"
@@ -757,7 +757,9 @@ static const LifetimeCase m12b[] = {
         "            local->pair.ptr = old;\n"
         "            arena reset A;\n"
         "            local->pair.ptr = arena_alloc(A, int);\n"
-        "            return *local->pair.ptr;\n"
+        "            const int *_Nullable fresh = local->pair.ptr;\n"
+        "            if (fresh != nullptr) return *fresh;\n"
+        "            return 1;\n"
         "        }\n"
         "    }\n"
         "}\n" },
@@ -1370,7 +1372,7 @@ static const LifetimeCase m12c[] = {
         "        return read_second(&pair);\n"
         "    }\n"
         "}\n" },
-    { "opaque_prototype_may_return_input", "SC0402", 17, 5, 26,
+    { "opaque_prototype_may_return_input", "SC0226", 17, 12, 18,
         "struct Pair { const int[_Slice] first; const int[_Slice] second; };\n"
         "struct Buffer { int data[4]; };\n"
         "static const int stable[4] = {1, 2, 3, 4};\n"
@@ -1383,13 +1385,13 @@ static const LifetimeCase m12c[] = {
         "    *out = input;\n"
         "}\n"
         "\n"
-        "[[sc::ffi_contract(\"reviewed: returned view can alias the input\")]]\n"
+        "\n"
         "extern const int[_Slice] opaque(const int[_Slice] input);\n"
         "const int[_Slice] escape(void) {\n"
         "    int data[4] = {};\n"
         "    return opaque(data[0..4]);\n"
         "}\n" },
-    { "opaque_prototype_may_write_input", "SC0405", 17, 5, 23,
+    { "opaque_prototype_may_write_input", "SC0226", 17, 5, 23,
         "struct Pair { const int[_Slice] first; const int[_Slice] second; };\n"
         "struct Buffer { int data[4]; };\n"
         "static const int stable[4] = {1, 2, 3, 4};\n"
@@ -1402,7 +1404,7 @@ static const LifetimeCase m12c[] = {
         "    *out = input;\n"
         "}\n"
         "\n"
-        "[[sc::ffi_contract(\"reviewed: can write input to output\")]]\n"
+        "\n"
         "extern void opaque(const int[_Slice] *out, const int[_Slice] input);\n"
         "void escape(const int[_Slice] *out) {\n"
         "    int data[4] = {};\n"
@@ -1454,7 +1456,7 @@ static const LifetimeCase m12c[] = {
         "    struct Views views = combine(stable[0..4], data[0..4]);\n"
         "    return read_second(&views);\n"
         "}\n" },
-    { "opaque_static_result", nullptr, 0, 0, 0,
+    { "opaque_static_result", "SC0226", 18, 12, 13,
         "\n"
         "struct Pair { const int[_Slice] first; const int[_Slice] second; };\n"
         "struct Buffer { int data[4]; };\n"
@@ -1468,13 +1470,13 @@ static const LifetimeCase m12c[] = {
         "    *out = input;\n"
         "}\n"
         "\n"
-        "[[sc::ffi_contract(\"reviewed: returns a static address\")]]\n"
+        "\n"
         "extern const int *_Static opaque(const int *input);\n"
         "const int *keep(void) {\n"
         "    int data = 1;\n"
         "    return opaque(&data);\n"
         "}\n" },
-    { "opaque_noescape_input", nullptr, 0, 0, 0,
+    { "opaque_noescape_input", "SC0226", 18, 12, 13,
         "\n"
         "struct Pair { const int[_Slice] first; const int[_Slice] second; };\n"
         "struct Buffer { int data[4]; };\n"
@@ -1488,7 +1490,7 @@ static const LifetimeCase m12c[] = {
         "    *out = input;\n"
         "}\n"
         "\n"
-        "[[sc::ffi_contract(\"reviewed: does not return or retain the input\")]]\n"
+        "\n"
         "extern const int *opaque(const int *_Noescape input);\n"
         "const int *keep(void) {\n"
         "    int data = 1;\n"

@@ -2,32 +2,27 @@
  * path drops it in consume, then drops only the replacement at scope exit. */
 #include <stdint.h>
 
-static int64_t trace(int64_t event) {
-    __unsafe {
-        static int64_t seen;
-        if (event != 0) seen = seen * 10 + event;
-        return seen;
-    }
-}
+static void trace(int64_t *seen, int64_t event) { *seen = *seen * 10 + event; }
 
-[[sc::drop(tok_drop)]] struct Tok { int64_t id; };
-static struct Tok mk(int64_t id) { return (struct Tok){ .id = id }; }
-static void tok_drop(struct Tok *t) { (void)trace(t->id); }
+[[sc::drop(tok_drop)]] struct Tok { int64_t id; int64_t *seen; };
+static struct Tok mk(int64_t id, int64_t *seen) { return (struct Tok){ .id = id, .seen = seen }; }
+static void tok_drop(struct Tok *t) { trace(t->seen, t->id); }
 static void consume(struct Tok t) { (void)t.id; }
 
-static void probe(bool move, int64_t id) {
-    struct Tok t = mk(id);
+static void probe(bool move, int64_t id, int64_t *seen) {
+    struct Tok t = mk(id, seen);
     if (move) {
         consume(t);
-        (void)trace(8);
+        trace(seen, 8);
     }
-    t = mk(id + 1);
-    (void)trace(9);
+    t = mk(id + 1, seen);
+    trace(seen, 9);
 }
 
 int main(int argc, char **argv) {
     (void)argv;
-    probe(argc != 1, 1);
-    probe(argc == 1, 3);
-    return trace(0) == (argc == 1 ? 1923894 : 1892394) ? 0 : 1;
+    int64_t seen = 0;
+    probe(argc != 1, 1, &seen);
+    probe(argc == 1, 3, &seen);
+    return seen == (argc == 1 ? 1923894 : 1892394) ? 0 : 1;
 }

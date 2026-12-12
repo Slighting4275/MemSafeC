@@ -9,18 +9,54 @@
 
 ## 1. Mission & Non-Negotiable Principles
 
-`safec23` is a standalone, production-grade **memory-safe C23 compiler** written in strict ISO C23 (`-std=c23`) and compiled with **Fil-C (`filcc`)**. It delivers Rust-grade compile-time memory safety without being Rust—preserving C23 ergonomics, zero garbage collection in generated safe binaries, stock C ABI compatibility, native from-scratch cross-compilation (zero dependency on `zig cc`, LLVM, MinGW, or `osxcross`), and equal-or-better performance than plain C.
+`safec23` is a standalone compiler for the **Safe C23** dialect, written in C23 and built with **Fil-C (`filcc`)**. It checks ownership, borrowing, lifetimes, and bounds. The native backend emits executables directly, and the C backend lowers checked programs to C23.
 
 ### Three Roles of Fil-C
 1. **Memory-Safe Host Compiler:** Every source file of `safec23` compiles with `filcc -std=c23 -Wall -Wextra -Werror`, guaranteeing zero buffer overflows, UAF, or pointer corruption in the compiler itself via InvisiCaps and FUGC.
 2. **Safety Specification Benchmark (GIMSO):** Fil-C's *Garbage In, Memory Safety Out* standard defines complete memory safety: spatial bounds, temporal validity (UAF / double-free), pointer provenance & type confusion, function-pointer integrity, null safety, uninitialized reads, and concurrency/data-race freedom.
-3. **Differential Oracle & Unsafe Verifier:** Every test suite and `__unsafe` / FFI boundary test is cross-verified under `filcc` (`--filc-verify` / `--backend=filcc`) so no memory-safety violation slips past static analysis.
+3. **Differential oracle.** Use Fil-C to run emitted C23 and compare behavior with native output.
 
 ### Hard Engineering Rules
 - **Standalone:** Do NOT fork Clang/LLVM and do NOT depend on `zig cc`, MinGW, or `osxcross` for cross-compilation. Keep the compiler lean, modular, and fast to build under `filcc`.
 - **C23 First:** ISO C23 baseline—no K&R declarations, trigraphs, implicit `int`, or non-two's-complement assumptions.
-- **No Unsound Shortcuts:** Reject any construct that cannot be statically proven safe with an exact diagnostic span and conflict chain, unless explicitly isolated in `__unsafe`.
-- **Zero-Cost Safe Output:** Native safe binaries require no GC and no runtime capability table.
+- Native safe binaries use deterministic destruction. Static proofs can eliminate redundant runtime checks.
+
+Memory safety for every accepted program is a release requirement. Add C23
+features only when both backends can prove their memory operations safe, check
+them at runtime before access, or reject programs for which neither is possible.
+Apply the same rule at library and FFI boundaries. The compiler rejects
+`__unsafe` source and unanalyzed linked objects at every public build entry
+point. The pre-tag gate includes the Fil-C C23 safety regression runner.
+Both backends accept `sc_bit_cast` only between equal-size scalar types for
+which all bit patterns are valid. Aggregate bit casts are rejected until
+both backends support copying their representation safely. Static
+initializers that use bit casts are also rejected until both backends can
+materialize their values consistently.
+
+Each new feature that touches memory must specify what the compiler proves,
+what is checked before runtime access, and what it rejects. Add matching
+positive and negative regressions for both backends. The bounds tests must
+cover any optimization that removes a check, and lifetime tests must cross
+any allocation, cleanup, library, or FFI boundary the feature uses.
+
+`make safety-test` runs the focused safety regressions, including byte
+views and the `sc_pack` round trip, with test helpers built using Fil-C.
+`make pre-tag` also runs the cross-target safety probes and Linux-hosted
+Mach-O checks. `make test` runs the complete Linux-hosted matrix. Live
+macOS execution and platform signature verification run in the macOS
+smoke workflow for both native architectures before a release.
+
+The runtime fuzzer generates repeatable slice, arena, and ownership cases.
+Both backends must independently match the expected output, bounds trap,
+or compile-time diagnostic. On a mismatch it preserves the source, input,
+seed, case number, and results.
+
+| Reviewed path | Release evidence |
+|---|---|
+| [Value-range bounds proofs](../src/check/vrp.c) and [native access lowering](../src/backend/lir.c) | [Scalar probes](../tests/m18b/scalar.sc) exercise guarded reads and copies, wrapped cursors, and invalidated proofs after shortening a slice. The failing cases must trap without producing output. |
+| [Native byte-window lowering](../src/backend/lir_loops.c) | [Window probes](../tests/m18c/windows.sc) cover early mismatch, zero iterations, overlapping copies, and first invalid access. The loop executes only over the minimum proven extent and reaches an exhaustion trap if the source loop would access an invalid element. |
+| [Arena invalidation](../src/check/regionck.c) before either backend runs | [Safety gate cases](../tests/no_unsafe.c) require rejection of pre-reset and pre-free views at the byte-output boundary. A fresh allocation after reset must produce the expected bytes and clean up successfully. |
+| [Move checking](../src/check/moveck.c) and [scope exit](../src/sema/exits.c) | [Safety gate cases](../tests/no_unsafe.c) require rejection of use-after-move and jumps across initialization. A valid move and a jump out of an owned scope must each drop the value exactly once. |
 
 ---
 
@@ -32,19 +68,21 @@
 - Checked array and `T[_Slice]` bounds are included from **M1** so spatial safety is exercised end-to-end immediately.
 
 ### Q2 — Dialect Surface & `safec23.h`
-- Safe C23 is a **true C23 superset dialect** supporting first-class ergonomic syntax:
+- Safe C23 extends its supported ISO C23 subset with:
   - Explicit lifetimes `'a` and `struct Slice<'a>`
   - Lexical arena blocks `arena A { ... }` and region pointers `T *'A`
   - First-class slices `T[_Slice]` and sub-slicing `s[lo..hi]`
 - **Parsing Disambiguation Rule:** `<'a>` lifetime-parameter syntax is restricted strictly to **declaration and type positions** (never arbitrary expressions), preventing C++-style `<`/`>` parsing ambiguity.
 - `include/safec23.h` provides macro-degradable compatibility for the attribute/qualifier subset, while `--emit-c23` is the universal lowering bridge to stock C23 compilers (`filcc`, `clang`, `gcc`).
+- `alignof(type)` and its older spelling `_Alignof(type)` yield the target alignment as a `size_t` constant. The compiler rejects expression operands and types without a complete object layout. Both backends use the same target layout result.
+- Remaining ISO C23 gaps include `_Generic` selection, standalone forward record declarations, and general integer constant expressions in array bounds. Variable-length arrays remain prohibited by the safety policy.
 
 ### Q3 — Preprocessor & System Headers
 - Standalone C23 preprocessor (`src/front/pp.c`) for Safe C23 sources, our `stdlib/`, and curated annotated libc shim headers.
-- External host preprocessor (`filcc -E` / `clang -E`) is used only in `sc-bindgen` when importing arbitrary third-party C headers, keeping GNU-extension bloat out of the core compiler.
+  - External header processing belongs to `sc-bindgen`. Build include paths apply to the Safe C23 frontend. The C backend uses the compiler's runtime headers and standard library headers.
 
 ### Q4 — Dual-Backend Architecture (Backend A C23 + Backend B Native Cross-Compiler)
-- **Backend A (Optimizing C23 Emitter)** is primary through M1–M3 and remains permanent for `--verify-filc` differential verification, portability, and external `.o`/`.a` archive linking.
+- **Backend A (Optimizing C23 Emitter)** supports `verify-filc` differential verification and portability.
   - Emits `restrict` on exclusive mutable borrows (never on interior-mutable types; see Q7), `__attribute__((nonnull))` / `T p[static 1]` on non-null parameters, and `__builtin_assume(cond)` strictly for proven side-effect-free MIR facts.
 - **Backend B (Native From-Scratch Backend & Built-in Cross-Linkers)** replaces LLVM IR emission in M4 (see Q16–Q22).
 - **Direct LLVM IR `.ll` emitter: SUPERSEDED / DROPPED (M5 decision).** The originally planned direct `.ll` emitter will not be built. The zero-LLVM native Backend B covers zero-dependency cross-compilation, and Backend A (`--emit-c23` into Clang/GCC `-O3`) already delivers peak LLVM optimization. A third backend would add maintenance cost with no unique capability.
@@ -61,7 +99,7 @@
    - Native code (Backend B) has no `free`. Its glue calls every value and handle destructor it reaches and releases no heap memory.
 3. **Default Heap Deallocator:** Plain `T *_Owned` pointers default to `SC_FREE_SIZED(p, sizeof(T))`, a portability shim macro that calls C23 `free_sized(p, size)` where exported (verified present in Fil-C glibc 2.43 as `pizlonated_free_sized`) and falls back to `free(p)` otherwise.
 4. **Ad-hoc Cleanup:** `defer { ... }` integrates into the same MIR scope-exit drop-edge mechanism.
-5. **`_Take(place)`:** Atomically moves an `_Owned` pointer out of a `_Nullable` struct field or slot, replacing it with `nullptr`. Outside `__unsafe`, the place must be `_Nullable` (`SC0237`).
+5. **`_Take(place)`:** Atomically moves an `_Owned` pointer out of a `_Nullable` struct field or slot, replacing it with `nullptr`. The place must be `_Nullable` (`SC0237`).
 6. **Owners and borrows never convert implicitly**, in either direction (`SC0214`), wherever a value fills a slot: a variable initializer, an assignment, a call argument, a brace-initializer item and a return value.
    - A borrow into an `_Owned` pointer or slice would free memory the pointer does not own, a stack slot or another owner's.
    - An `_Owned` value into a borrow would hand the only reference to a slot that nothing drops, so the value leaks. To lend it, borrow it explicitly: `&*p` for a pointer, `s[0..s.len]` for a slice. The owner keeps the value and drops it at scope exit, and the borrow checker tracks the explicit borrow like any other (Q6).
@@ -80,26 +118,26 @@
 - Cyclic mutable graphs use arena index/handles or single-threaded `Cell<T>` interior mutability (for `Copy` payloads).
 - **Critical Codegen Soundness Rule:** `Cell` (and any struct transitively containing a `Cell`) is marked **interior-mutable** in the type system. Codegen **must never** emit `restrict` or `noalias` on pointers into an interior-mutable type.
 
-### Q8 — Safe-by-Default & Narrow `__unsafe`
-- Every Safe C23 translation unit defaults to **Safe Mode**.
-- `__unsafe { ... }` blocks and `__unsafe` functions follow **Rust-style narrow `unsafe`**: `moveck`, Polonius `borrowck`, and deterministic drop glue **continue running** on safe-typed locals inside `__unsafe`.
-- **Complete Safe-Mode Ban List** (gated behind `__unsafe`):
+### Q8 — Checked source and foreign boundaries
+- Every translation unit goes through the same checks. `__unsafe` is a reserved keyword that the parser rejects after macro expansion (`SC0241`).
+- Both backends accept checked Safe C23 source modules. `--link-obj` is disabled (`SC0008`). Foreign annotations only document interfaces. The compiler and its runtime are the trusted implementation boundary.
+- Rejected operations include
   - Raw pointer arithmetic (`p + k`, `p++`, `p - q`) and unchecked pointer casts
   - Dereferencing nullable/raw pointers without flow-sensitive narrowing
-  - Calling `__unsafe` or unannotated FFI functions, or unchecked function-pointer casts
+  - Calling unchecked foreign functions or casting to a function pointer
   - Reading/writing untagged C `union`s
   - Accessing unsynchronized mutable `static`/global variables
   - `setjmp` / `longjmp`, C variadics (`...` / `va_list`), VLAs, `alloca`, inline `asm`
   - Non-reentrant/unsafe libc functions (`gets`, `strcpy`, `strcat`, `sprintf`, `strtok`, `rand`, `localtime`, `strerror`, `tmpnam`)
 
 ### Q9 — Structured `goto` and `switch`
-- **`goto`:** Permitted for forward/outward jumps and backward jumps that do not cross any variable declaration or `arena` boundary. Jumps *into* a block, `arena`, or past an initializer are rejected. Exited scopes automatically run drop glue and `defer` blocks.
+- A `goto` runs drop glue and `defer` blocks in the scopes it exits. A jump cannot enter a nested block or arena, or skip or repeat an owned variable's declaration in a scope that survives the jump (`SC0221`). The rule protects the variable and its implicit drop flag.
 - **`switch`:** Structured only—`case`/`default` labels only at the top level of the `switch` body; explicit `[[fallthrough]];` required for non-empty fallthrough.
 
 ### Q10 — Slices (`T[_Slice]`) & `counted_by` / `sized_by` Invariants
 - **Orthogonal Slice Qualifiers:** `const T[_Slice]`, `T[_Slice]`, `T[_Slice] _Owned`.
 - **Owned Slice Base Integrity:** Re-slicing cannot overwrite the base pointer of a `T[_Slice] _Owned`; borrowing sub-slices `s[lo..hi]` yields non-owning slices.
-- **Symmetric `counted_by` / `sized_by` Lock:** Outside `__unsafe`, independent mutation of **either** the pointer field or the count/size field is forbidden (whole-struct/bundled replacement only).
+- **Symmetric `counted_by` / `sized_by` lock.** Replace the pointer and its count or size together.
 
 ### Q11 — Lifetime Elision & Safe Function Pointers
 - **3-Rule Lifetime Elision** + `_Noescape` + `_Static`.
@@ -242,7 +280,7 @@ These releases were not in the M0 to M4c roadmap. They extend native Backend B t
     | `sc_memcpy`, `sc_memset`, `sc_memcmp`, `sc_fnv1a64`, `sc_getrandom`, `sc_read_stdin`, `sc_write_stdout`, `sc_write_stderr`, `sc_read_fd`, `sc_write_fd` | **Keep, with an extent proof** | In safe code each pointer argument must have a statically known extent (an array, `&arr[k]` with constant `k`, `&scalar`, or a string literal) and the length must be a constant no larger than it. Anything else needs `__unsafe`. `sc_memcpy` overlap is still rejected by Polonius AXM (`SC0401`). | length past the array, past `&a[k]`, or computed at run time (`SC0225`); overlapping copy (`SC0401`) |
     | `sc_strlen`, `sc_print`, `sc_str_eq`, `sc_parse_i64`, `sc_open_read`, `sc_open_write`, `sc_unlink`, `sc_rename` | **Keep, with string provenance** | M5c required a string literal or a non-`static` `const char *` local initialized from one, with no reassignment or address-taking. M7b also accepts checked CRT argument strings and preserves their provenance in qualifying locals. | `char` arrays without a terminator; a pointer reassigned or address-taken (`SC0225`) |
     | `sc_alloc_pages`, `sc_free_pages` | **Gate** (`__unsafe` only) | Page lifetimes, lengths and ownership cannot be tracked by the borrow checker; `arena A` is the safe allocator. | use-after-free, double free, wrong length, foreign pointer (`SC0225`) |
-    | Calls to and addresses of foreign functions (no body in the program) | **Gate** unless reviewed | Needs `__unsafe` or `[[sc::ffi_contract("...")]]` with any value except `"draft_review_required"`, which `bindgen` emits. Previously any `extern` prototype was callable from safe code. | unannotated call, pointer argument, draft contract, `&foreign_fn` (`SC0226`) |
+    | Calls to and addresses of foreign functions (no body in the program) | **Gate** | The legacy FFI path requires explicit `__unsafe`. `[[sc::ffi_contract("...")]]` is documentation. Automatic destructors require a checked Safe C23 function. | unannotated call, pointer argument, draft or asserted contract, `&foreign_fn`, foreign destructor (`SC0226`) |
     | `sc_exit` | Keep | Ends the process (`exit_group` natively, `exit()` in Backend A). `defer` blocks and drops do not run, so resources can leak, but no memory is touched afterwards. | gate run checks that a pending `defer` prints nothing and the exit code is kept |
     | `sc_open_*`, `sc_close_fd`, fd arguments | Keep | An fd is a plain integer that the kernel validates (`-EBADF`); fd confusion is not a memory-safety violation. | buffer rules above |
     | `sc_clock_ns`, `sc_getpid`, `sc_sleep_ms` | Keep | No memory operands. | n/a (pure syscalls) |

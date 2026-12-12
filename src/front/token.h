@@ -47,6 +47,7 @@ typedef enum ScTokKind : uint16_t {
     SC_TOK_KW_SHORT,
     SC_TOK_KW_SIGNED,
     SC_TOK_KW_SIZEOF,
+    SC_TOK_KW_ALIGNOF,
     SC_TOK_KW_STATIC,
     SC_TOK_KW_STATIC_ASSERT,
     SC_TOK_KW_STRUCT,

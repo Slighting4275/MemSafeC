@@ -1,5 +1,4 @@
-/* M5d stress: FFI workload. Calls the C side (ffi_impl.c via ffi_decls.sc, or
- * ffi_stub.sc) and checks native conversions against C's. */
+/* M5d stress: cross-module by-value calls and scalar conversions. */
 #include <stdint.h>
 #include <stddef.h>
 

@@ -427,7 +427,6 @@ static inline int64_t sc_abs_i64(int64_t x) {
 #define _Nullable
 #define _Noescape
 #define _Static
-#define __unsafe
 
 /*
  * _Take(place): atomically moves an _Owned pointer out of a slot, replacing

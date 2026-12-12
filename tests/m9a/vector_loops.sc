@@ -36,7 +36,7 @@ void possible_overlap(uint32_t[_Slice] dst, const uint32_t[_Slice] src) {
 
 int64_t escaped_accumulator(const int32_t[_Slice] s) {
     int64_t acc = 0;
-    __unsafe { int64_t *p = &acc; *p = 1; }
+    { int64_t *p = &acc; *p = 1; }
     for (size_t i = 0; i < s.len; ++i) acc += s[i];
     return acc;
 }

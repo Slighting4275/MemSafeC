@@ -1,7 +1,5 @@
 #define N 33U
 #define WINDOW 42U
-#define STORAGE 512U
-#define ANCHOR 96U
 
 #include "kernels.sc"
 
@@ -24,14 +22,12 @@ static void fail(void) {
 
 static void widths(void) {
     float f[WINDOW] = {};
-    uint32_t bits[WINDOW] = {};
     uint8_t packed[210U] = {};
     int8_t signed_bytes[WINDOW] = {};
     for (size_t i = 0; i < WINDOW; ++i) {
-        bits[i] = float_patterns[i % 16];
+        f[i] = sc_bit_cast(float, float_patterns[i % 16]);
         signed_bytes[i] = (int8_t)((int32_t)(i * 17 % 255) - 128);
     }
-    __unsafe { sc_memcpy((uint8_t *)f, (const uint8_t *)bits, sizeof(f)); }
     for (size_t i = 0; i < sizeof(packed); ++i) packed[i] = (uint8_t)(i * 127);
     for (size_t n = 0; n <= N; ++n) {
         for (size_t offset = 0; offset < 8; ++offset) {
@@ -78,69 +74,8 @@ static void widths(void) {
     }
 }
 
-struct Bytes { uint8_t bytes[STORAGE]; };
-struct Floats { float values[128U]; };
-
-static void pack_alias(size_t dest) {
-    struct Floats actual = {};
-    struct Floats expected = {};
-    for (size_t i = 0; i < STORAGE / 4; ++i) {
-        actual.values[i] = (float)(i % 251) + (float)0.5;
-        expected.values[i] = actual.values[i];
-    }
-    __unsafe {
-        struct Bytes *got = (struct Bytes *)&actual;
-        struct Bytes *want = (struct Bytes *)&expected;
-        for (size_t i = 0; i < N; ++i) {
-            float f = expected.values[ANCHOR / 4 + i];
-            want->bytes[dest + i] = !(f > (float)0) ? 0 : !(f < (float)255) ? 255 : (uint8_t)(int32_t)f;
-        }
-        clamp_bytes(got->bytes[dest..dest+N], actual.values[ANCHOR/4..ANCHOR/4+N]);
-        if (sc_memcmp(got->bytes, want->bytes, STORAGE) != 0) fail();
-    }
-}
-
-static void unpack_alias(size_t src, size_t channel) {
-    struct Floats actual = {};
-    struct Floats expected = {};
-    float b[WINDOW] = {};
-    float g[WINDOW] = {};
-    float r[WINDOW] = {};
-    float a[WINDOW] = {};
-    __unsafe {
-        struct Bytes *got = (struct Bytes *)&actual;
-        struct Bytes *want = (struct Bytes *)&expected;
-        for (size_t i = 0; i < STORAGE; ++i) {
-            got->bytes[i] = (uint8_t)(i * 79);
-            want->bytes[i] = got->bytes[i];
-        }
-        for (size_t i = 0; i < N; ++i) {
-            expected.values[ANCHOR/4+i] = (float)want->bytes[src + i * 4 + channel];
-        }
-        float[_Slice] overlap = actual.values[ANCHOR/4..ANCHOR/4+N];
-        const uint8_t[_Slice] input = got->bytes[src..src+4*N];
-        if (channel == 0) wide4(overlap, g[0..N], r[0..N], a[0..N], input);
-        else if (channel == 1) wide4(b[0..N], overlap, r[0..N], a[0..N], input);
-        else if (channel == 2) wide4(b[0..N], g[0..N], overlap, a[0..N], input);
-        else wide4(b[0..N], g[0..N], r[0..N], overlap, input);
-        if (sc_memcmp(got->bytes, want->bytes, STORAGE) != 0) fail();
-    }
-}
-
-static void overlap(void) {
-    for (size_t pos = ANCHOR - 31; pos <= ANCHOR + 31; ++pos) {
-        pack_alias(pos);
-        for (size_t channel = 0; channel < 4; ++channel) unpack_alias(pos, channel);
-    }
-    pack_alias(ANCHOR + (N - 1) * 4);
-    unpack_alias(ANCHOR + (N - 1) * 4, 3);
-}
-
 int main(int argc, char **argv) {
-    if (argc > 1 && argv[1][0] == 'o') {
-        overlap();
-        sc_print("overlap matrix passed\n");
-    } else if (argc > 1 && argv[1][0] == 'd') {
+    if (argc > 1 && argv[1][0] == 'd') {
         widths();
         sc_print("disjoint matrix passed\n");
     } else if (argc > 1) {
@@ -150,6 +85,11 @@ int main(int argc, char **argv) {
         float b[WINDOW] = {};
         float g[WINDOW] = {};
         float r[WINDOW] = {};
+        if (argv[1][0] == 'z') {
+            clamp_bytes(out[0..0], r[0..0]);
+            wide4(b[0..0], g[0..0], r[0..0], a[0..0], input[0..0]);
+            return 0;
+        }
         sc_print("before\n");
         if (argv[1][0] == 'c') clamp_bytes(out[0..N], r[0..N-1]);
         else if (argv[1][0] == 'u') unsigned_widen(r[0..N], input[0..0]);
@@ -157,7 +97,6 @@ int main(int argc, char **argv) {
         sc_print("after\n");
     } else {
         widths();
-        overlap();
         sc_print("planar matrix passed\n");
     }
     return 0;

@@ -91,6 +91,7 @@ BACKEND_SRCS := \
 DRIVER_SRCS := \
 	src/driver/frontend.c \
 	src/driver/options.c \
+	src/driver/review.c \
 	src/driver/cbackend.c
 
 TOOLS_SRCS := \
@@ -105,7 +106,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug install dist test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-replay pre-tag spec-limits release-facts verify-release codegen-identity clean
+.PHONY: all release debug install dist test safety-test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-runtime fuzz-replay pre-tag spec-limits release-facts verify-release codegen-identity clean
 
 all: release
 
@@ -228,7 +229,7 @@ $(TEST_DIR)/m14a_wave_fixtures: tests/m14a/fixtures.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
-WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_plan.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_pack.c tests/filcc_simd.c \
+WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_plan.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_pack.c tests/filcc_simd.c tests/m19/macho.c \
                  tests/filcc_inspector.c tests/filcc_lifetime.c tests/filcc_debug.c tests/filcc_audit.c
 
 $(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc tools/sc_pack/format.h $(OBJ_REL_DIR)/backend/sha256.o
@@ -301,13 +302,32 @@ $(TEST_DIR)/spec_limits: tests/spec_limits.c
 spec-limits: $(TEST_DIR)/spec_limits
 	./$(TEST_DIR)/spec_limits docs/SPEC.md src tools
 
+$(TEST_DIR)/no_unsafe: tests/no_unsafe.c tests/test_process.c tests/test_process.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c,$^)
+
+$(TEST_DIR)/review_test: tests/review_test.c tests/test_process.c tests/test_process.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c,$^)
+
+$(TEST_DIR)/runtime_fuzz: tests/runtime_fuzz.c tests/test_process.c tests/test_process.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c,$^)
+
+safety-test: $(BIN_RELEASE) $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/filcc_workflows $(TEST_DIR)/runtime_fuzz
+	./$(TEST_DIR)/no_unsafe "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/review_test "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/filcc_workflows pack-safety "./$(BIN_RELEASE)"
+	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" 0 22
+
 # Fast behavioral gate to run before tagging, ahead of the full `make test` matrix.
-# It covers the checks that found defects after v18.0.0 had passed the full suite.
-pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/spec_limits
+# It covers the safety audit and regressions that block a release.
+pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/spec_limits $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/runtime_fuzz
 	./$(TEST_DIR)/filcc_workflows suite pre-tag "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
 # Every step of `make test`, `make pre-tag` and `make fuzz` is listed in
 # tests/test_plan.c; this file builds what they run.
+test: $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/runtime_fuzz
 test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS) $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test $(TEST_DIR)/test_process_test $(TEST_DIR)/driver_test $(TEST_DIR)/ctype_test $(TEST_DIR)/exits_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/builtins_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/lookahead_proof_test
 	./$(TEST_DIR)/filcc_workflows suite test "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
@@ -335,8 +355,17 @@ $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
-fuzz: $(TEST_DIR)/fuzz_m3 $(TEST_DIR)/filcc_workflows
+fuzz: $(BIN_RELEASE) $(TEST_DIR)/fuzz_m3 $(TEST_DIR)/filcc_workflows $(TEST_DIR)/runtime_fuzz
 	./$(TEST_DIR)/filcc_workflows suite fuzz "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
+
+SC_RUNTIME_FUZZ_SEED ?= 0
+SC_RUNTIME_FUZZ_COUNT ?= 132
+SC_RUNTIME_FUZZ_START ?= 0
+fuzz-runtime: export SC_RUNTIME_FUZZ_SEED := $(SC_RUNTIME_FUZZ_SEED)
+fuzz-runtime: export SC_RUNTIME_FUZZ_COUNT := $(SC_RUNTIME_FUZZ_COUNT)
+fuzz-runtime: export SC_RUNTIME_FUZZ_START := $(SC_RUNTIME_FUZZ_START)
+fuzz-runtime: $(BIN_RELEASE) $(TEST_DIR)/runtime_fuzz
+	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" "$$SC_RUNTIME_FUZZ_SEED" "$$SC_RUNTIME_FUZZ_COUNT" "$$SC_RUNTIME_FUZZ_START"
 
 fuzz-replay: $(TEST_DIR)/fuzz_m3 $(NATIVE_COVERAGE_OBJECTS)
 	./$(TEST_DIR)/fuzz_m3 --replay "$(SC_FUZZ_REPLAY)" "$(NATIVE_COVERAGE_DIR)"

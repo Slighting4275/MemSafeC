@@ -39,6 +39,8 @@ void lifetime_tests(const char *mode);
 void io_workflow(const char *mode, int argc, char **argv);
 void img_workflow(const char *mode, int argc, char **argv);
 void pack_workflow(const char *mode, const char *baseline);
+void macho_workflow(const char *mode);
+void macho_smoke_build(const char *target, const char *directory);
 void simd_workflow(const char *mode);
 void debug_workflow(const char *mode, const char *location_probe);
 void inspector_workflow(bool debug);

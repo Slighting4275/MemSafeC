@@ -29,11 +29,11 @@ static void sc_print_usage(FILE *out) {
             "  --cpu-features=<isa> Native x86-64 only: sse2 (default) or avx2 (requires AVX2 at runtime)\n"
             "  --fp-reassociate    Permit reassociated FP sums and dot products (native build only)\n"
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
-            "  --link-obj=<file>    Link a freestanding PIE object (native: ELF64/COFF .o; cc/filcc: .o or .c)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
             "  -g                   Build with debug info (native Linux ELF64, macOS, or C backend)\n"
             "  --recursion-limit=N  Limit compiler nesting (1-%u, default %u)\n"
             "  --dump-layouts       Print computed struct layouts (bit offsets for bitfields)\n"
+            "  --no-review          Disable the terminal menu for safety suggestions\n"
             "  --Werror             Treat warnings as errors\n"
             "  -h, --help           Show this help message\n"
             "  -V, --version        Print compiler version\n",
@@ -157,18 +157,17 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             return 2;
         } else if (strcmp(arg, "--static-syscall") == 0) {
             /* Default for native Linux ELF64 */
-        } else if (strncmp(arg, "--link-obj=", 11) == 0) {
-            if (o->link_obj_count >= SC_MAX_LINK_OBJS) {
-                fprintf(err, "error[SC0008]: too many --link-obj inputs (max %zu)\n", SC_MAX_LINK_OBJS);
-                return 2;
-            }
-            o->link_objs[o->link_obj_count++] = arg + 11;
+        } else if (strncmp(arg, "--link-obj=", 11) == 0 || strcmp(arg, "--link-obj") == 0) {
+            fputs("error[SC0008]: linking unchecked foreign objects is disabled; pass checked source files\n", err);
+            return 2;
         } else if (strcmp(arg, "-g") == 0) {
             o->debug_info = true;
         } else if (strcmp(arg, "--trap-overflow") == 0) {
             o->trap_overflow = true;
         } else if (strcmp(arg, "--dump-layouts") == 0) {
             o->dump_layouts = true;
+        } else if (strcmp(arg, "--no-review") == 0) {
+            o->no_review = true;
         } else if (strncmp(arg, "--recursion-limit=", sizeof "--recursion-limit=" - 1) == 0) {
             const char *value = arg + sizeof "--recursion-limit=" - 1;
             char *end = nullptr;

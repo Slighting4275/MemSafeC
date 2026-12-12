@@ -1,3 +1,4 @@
+// EXPECT: SC0241
 /* Drop on overwrite on the heap (ADR 0002): each assignment in safe code to
  * a place that owns a list frees the old list after the store. Fil-C traps
  * a double free, a use after free or a free of a bad pointer, so this run

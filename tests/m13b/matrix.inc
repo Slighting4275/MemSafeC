@@ -1,7 +1,5 @@
 static void word32(float value) {
-    uint32_t bits = 0;
-    __unsafe { sc_memcpy((uint8_t *)&bits, (const uint8_t *)&value, sizeof(bits)); }
-    sc_print_hex64((uint64_t)bits);
+    sc_print_hex64((uint64_t)sc_bit_cast(uint32_t, value));
     sc_print(" ");
 }
 

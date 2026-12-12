@@ -9,11 +9,13 @@ int main(void) {
     if (fd < 0) return 2;
     if (sc_read_fd(fd, bytes, sizeof(bytes)) != -1) return 3;
     if (sc_write_fd(fd, bytes, sizeof(bytes)) != -1) return 4;
-    if (sc_close_fd(fd) != -1) return 5;
     if (sc_write_stderr("runtime-probe", 13) != -1) return 6;
-    __unsafe {
-        uint8_t *pages = sc_alloc_pages(4096);
-        if (pages != nullptr) return sc_free_pages(pages, 4096) == -1 ? 42 : 7;
+    int result = 0;
+    arena Scratch {
+        uint8_t *byte = arena_alloc(Scratch, uint8_t);
+        *byte = 42;
+        result = *byte;
     }
-    return 43;
+    if (sc_close_fd(fd) != -1) return 5;
+    return result;
 }

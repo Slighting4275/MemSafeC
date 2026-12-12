@@ -190,46 +190,46 @@ static void friction(void) {
     printf("PASS [M14b] shared tags, slice extents, disjoint fields and their rejection controls (%s)\n", work);
 }
 
-static void link_error(const char *target, const char *output, const char *expected, const char *const input[]) {
+static void link_error(const char *target, const char *output, int status, const char *expected,
+                       const char *const input[]) {
     Args args = {};
     append_args(&args, (const char *const[]){ compiler, "build", "--backend=native", target, "-o", output, nullptr });
     append_args(&args, input);
-    require_result("native external symbol resolution", run_command(args.items), 1, nullptr, expected);
-    printf("PASS [M6c] %s\n", expected);
+    require_result("native checked-source boundary", run_command(args.items), status, "", expected);
+    REQUIRE(access(output, F_OK) != 0);
 }
 
 static void native_coverage(const char *object_root, int count, char **names) {
+    Path work, checked;
+    work_dir(work, "build/tests", "m6c-boundary");
+    path_format(checked, "%s/main.sc", work);
+    write_file(checked, "int coverage_fragment(void);\n"
+        "int main(int argc, char *argv[]) { return argc == 2 && argv[1][0] == 'm' ? 35 + coverage_fragment() : 1; }\n");
     for (int i = 0; i < count; ++i) {
         const char *name = names[i];
-        Path target, entry_opt, invalid_opt, alloc_opt, entry, allocator, rejected;
+        Path target, entry, rejected;
         path_format(target, "--target=%s", name);
-        path_format(entry_opt, "--link-obj=%s/%s/entry.o", object_root, name);
-        path_format(invalid_opt, "--link-obj=%s/%s/entry_data.o", object_root, name);
-        path_format(alloc_opt, "--link-obj=%s/%s/alloc.o", object_root, name);
-        path_format(entry, "%s/%s/m6c-entry.exe", object_root, name);
-        path_format(allocator, "%s/%s/m6c-allocator.exe", object_root, name);
-        path_format(rejected, "%s/%s/m6c-rejected.exe", object_root, name);
+        path_format(entry, "%s/%s-entry.exe", work, name);
+        path_format(rejected, "%s/%s-rejected.exe", work, name);
         TestBackend backend = BACKEND_SSE2;
         if (strcmp(name, "aarch64-linux-gnu") == 0) backend = BACKEND_NEON;
         else if (strcmp(name, "x86_64-windows-msvc") == 0) backend = BACKEND_WIN64;
         else REQUIRE(strcmp(name, "x86_64-linux-gnu") == 0);
         const char *fragment = "tests/native_coverage/fragment.sc";
-        const char *use = "tests/native_coverage/alloc_user.sc";
-        const char *bridge = "tests/native_coverage/alloc_bridge.sc";
         command_ok((const char *const[]){ compiler, "build", "--backend=native", target,
-            "-o", entry, entry_opt, fragment, nullptr });
-        require_result("external main with argc and argv", run_test(backend, entry,
+            "-o", entry, checked, fragment, nullptr });
+        require_result("checked main with argc, argv and a second module", run_test(backend, entry,
             (const char *const[]){ "main", nullptr }), 42, nullptr, nullptr);
-        link_error(target, rejected, "error[SC0805]: executable entry 'main' is defined in a non-executable section",
-                   (const char *const[]){ invalid_opt, fragment, nullptr });
-        link_error(target, rejected, "error[SC0805]: function 'm6c_data' is defined in a non-executable section",
-                   (const char *const[]){ entry_opt, "tests/native_coverage/call_data.sc", nullptr });
-        link_error(target, rejected, "error[SC0805]: undefined function 'malloc'",
-                   (const char *const[]){ use, bridge, nullptr });
-        command_ok((const char *const[]){ compiler, "build", "--backend=native", target, "-o",
-            allocator, alloc_opt, use, bridge, nullptr });
-        require_result("external malloc and free", run_test(backend, allocator, nullptr), 42, nullptr, nullptr);
-        printf("PASS [M6c %s] external entry, allocator and relocation checks\n", name);
+        const char *const objects[] = { "entry.o", "entry_data.o", "alloc.o" };
+        for (size_t j = 0; j < sizeof objects / sizeof *objects; ++j) {
+            Path object, option;
+            path_format(object, "%s/%s/%s", object_root, name, objects[j]);
+            REQUIRE(access(object, R_OK) == 0);
+            path_format(option, "--link-obj=%s", object);
+            link_error(target, rejected, 2, "error[SC0008]", (const char *const[]){ option, fragment, nullptr });
+        }
+        link_error(target, rejected, 1, "error[SC0226]", (const char *const[]){ checked, nullptr });
+        printf("PASS [M6c %s] checked modules build and unchecked entry, data, allocator and source calls are rejected\n", name);
     }
 }
 

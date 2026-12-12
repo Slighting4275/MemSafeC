@@ -40,13 +40,12 @@ typedef struct ScDriverOptions {
     ScTargetInfo target;    /* With --cpu-features applied. */
     const char *include_dirs[SC_MAX_INCLUDE_DIRS];
     size_t include_dir_count;
-    const char *link_objs[SC_MAX_LINK_OBJS];
-    size_t link_obj_count;
     bool trap_overflow;
     bool fp_reassociate;
     bool debug_info;
     bool werror;
     bool dump_layouts;
+    bool no_review;
     uint32_t recursion_limit;
 } ScDriverOptions;
 

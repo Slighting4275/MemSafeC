@@ -446,14 +446,14 @@ static void img_simd(void) {
         REQUIRE(backend_available(b));
         path_format(binary, "%s/%s", work, backend_names[b]);
         build_test(b, binary, (const char *const[]){ "tests/m16c/planar.sc", nullptr }, nullptr);
-        require_result("planar boundary and overlap matrix", run_test(b, binary, nullptr),
+        require_result("planar boundary matrix", run_test(b, binary, nullptr),
                        0, "planar matrix passed\n", nullptr);
         static const char *const cases[] = { "c", "u", "p" };
         for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
             require_result("planar short slice", run_test(b, binary, (const char *const[]){ cases[i], nullptr }),
                            trap_status(b), "before\n", trap_message(b));
         }
-        printf("PASS [M16c] %s: 272 width/offset cases, 317 alias cases, three checked-access traps\n",
+        printf("PASS [M16c] %s: 272 width/offset cases and three checked-access traps\n",
                backend_names[b]);
     }
 }
@@ -486,7 +486,7 @@ static void img_metrics(void) {
             free_result(tuned);
             free_result(scalar);
         }
-        printf("PASS [M16c2] %s: 272 width/offset cases, 256 overlaps, one bounds trap, 30 exceptional conversions and 90 image pack/metrics fallback cases (first, middle and final packets)\n",
+        printf("PASS [M16c2] %s: 272 width/offset cases, one bounds trap, 30 exceptional conversions and 90 image pack/metrics fallback cases (first, middle and final packets)\n",
                backend_names[b]);
     }
 }

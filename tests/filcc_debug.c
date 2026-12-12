@@ -1025,7 +1025,7 @@ static void stereo_debug(void) {
     Path work;
     work_dir(work, "build/tests", "m16a-gdb");
     const char *source = "tests/m16a/stereo.sc";
-    const char *const modes[] = { "d", "o" };
+    const char *const modes[] = { "d", "z" };
     for (size_t i = 0; i < 3; ++i) {
         bool arm = i == 2, avx = i == 1;
         Path image, plain, breakpoint;
@@ -1053,7 +1053,7 @@ static void stereo_debug(void) {
             REQUIRE(has(r.out, "\nBreakpoint 1,") == (mode == 0) && has(r.out, "exited normally"));
             free_result(r);
         }
-        printf("PASS [M16a] %s DWARF 5 and code/unwind identity. GDB (%s) hit the disjoint vector load and bypassed all 128 overlaps\n",
+        printf("PASS [M16a] %s DWARF 5 and code/unwind identity. GDB (%s) hit the vector load for full inputs and bypassed it for short slices\n",
                isa_names[i], d.remote ? d.emulator : "native x86-64");
     }
     printf("M16a GDB logs: %s\n", work);
@@ -1160,19 +1160,19 @@ static void planar_debug(bool metrics) {
                                                  "tests/m16c/kernels.sc");
             free(span.data);
             path_format(breakpoint, "break *0x%" PRIx64, address);
-            for (size_t overlap = 0; overlap < 2; ++overlap) {
-                const char *mode = overlap ? "o" : "d";
+            for (size_t empty = 0; empty < 2; ++empty) {
+                const char *mode = empty ? "z" : "d";
                 const char *const after[] = { "-ex", "disable 1", "-ex", "continue", nullptr };
-                Result r = debug_result(&d, image, (const char *const[]){ mode, nullptr }, overlap ? "run o" : "run d",
-                                        (const char *const[]){ "-ex", breakpoint, nullptr }, overlap ? nullptr : after);
+                Result r = debug_result(&d, image, (const char *const[]){ mode, nullptr }, empty ? "run z" : "run d",
+                                        (const char *const[]){ "-ex", breakpoint, nullptr }, empty ? nullptr : after);
                 path_format(log, "%s/%s-%s-%s.log", work, isa_names[i], names[kernel], mode);
                 put_blob(log, r.out);
                 check_gdb_status(step, r);
-                REQUIRE(has(r.out, "\nBreakpoint 1,") == !overlap && has(r.out, "exited normally"));
+                REQUIRE(has(r.out, "\nBreakpoint 1,") == !empty && has(r.out, "exited normally"));
                 free_result(r);
             }
         }
-        printf("PASS [%s] %s DWARF 5 and code/unwind identity. Vector loads hit for disjoint inputs and bypassed for overlap (%s)\n",
+        printf("PASS [%s] %s DWARF 5 and code/unwind identity. Vector loads hit for full inputs and bypassed for empty slices (%s)\n",
                step, isa_names[i], d.remote ? d.emulator : "native x86-64");
     }
     printf("%s GDB logs: %s\n", step, work);

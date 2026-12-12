@@ -1,3 +1,4 @@
+// EXPECT: SC0241
 /* Drop glue on the heap (ADR 0001): each node of an owned list drops its
  * successor, then its own fields, then is freed. Fil-C traps a double free,
  * a use after free or a free of a bad pointer, so this run checks that the

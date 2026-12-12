@@ -74,19 +74,11 @@ float clamp(float x, float lo, float hi) {
 
 /* Copy the object representation without a numeric conversion. */
 static float float_from_bits(uint32_t bits) {
-    float value = (float)0;
-    __unsafe {
-        sc_memcpy((uint8_t *)&value, (const uint8_t *)&bits, sizeof(bits));
-    }
-    return value;
+    return sc_bit_cast(float, bits);
 }
 
 static uint32_t float_bits(float value) {
-    uint32_t bits = 0;
-    __unsafe {
-        sc_memcpy((uint8_t *)&bits, (const uint8_t *)&value, sizeof(bits));
-    }
-    return bits;
+    return sc_bit_cast(uint32_t, value);
 }
 
 static bool float_edges(void) {

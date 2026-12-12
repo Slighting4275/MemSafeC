@@ -36,17 +36,17 @@ typedef struct ScTypedefEntry {
     ScType *type;
 } ScTypedefEntry;
 
-typedef struct ScArrayLifetime {
+typedef struct ScOwnedLifetime {
     uint32_t scope_depth;
-    const struct ScArrayLifetime *prev;
-} ScArrayLifetime;
+    const struct ScOwnedLifetime *prev;
+} ScOwnedLifetime;
 
 typedef struct ScJumpSite {
     ScStmt *stmt;
     const ScStmt *arena;
     uint32_t scope_depth;
     ScExitStack exits; /* goto: the cleanup stack at the jump */
-    const ScArrayLifetime *array_lifetime;
+    const ScOwnedLifetime *owned_lifetime;
     struct ScJumpSite *next;
 } ScJumpSite;
 
@@ -63,11 +63,10 @@ typedef struct ScTypeChecker {
     size_t td_cap;
 
     ScType *current_ret_type;
-    bool in_unsafe;
     const ScStmt *current_arena;
     ScJumpSite *labels;
     ScJumpSite *gotos;
-    const ScArrayLifetime *array_lifetime;
+    const ScOwnedLifetime *owned_lifetime;
     ScDecl *function;
     bool in_defer;
 
@@ -84,7 +83,9 @@ typedef struct ScTypeChecker {
     size_t decl_cap;
     ScCstrUse *cstr_uses;
     bool checking_callee;
+    const ScType *stdout_type;
     ScSymId initializing_name;
+    bool initializing_static;
     ScExpr *crt_argc;
     uint32_t crt_argc_decl, crt_argv_decl;
     const ScExpr *crt_argv_subscript_base;
@@ -209,8 +210,8 @@ static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address
 
 static void sc_pop_scope(ScTypeChecker *tc) {
     sc_exits_pop(&tc->exits, tc->scope_depth);
-    while (tc->array_lifetime != nullptr && tc->array_lifetime->scope_depth == tc->scope_depth) {
-        tc->array_lifetime = tc->array_lifetime->prev;
+    while (tc->owned_lifetime != nullptr && tc->owned_lifetime->scope_depth == tc->scope_depth) {
+        tc->owned_lifetime = tc->owned_lifetime->prev;
     }
     while (tc->sym_count > 0 && tc->syms[tc->sym_count - 1].scope_depth == tc->scope_depth) {
         tc->sym_count--;
@@ -300,6 +301,10 @@ static ScExpr *sc_glue_borrow(ScTypeChecker *tc, ScExpr *place) {
 static ScExpr *sc_glue_destructor_call(ScTypeChecker *tc, ScSymId fn, ScExpr *arg) {
     const ScSymEntry *fn_sym = sc_lookup_sym(tc, fn);
     if (fn_sym == nullptr || fn_sym->type->kind != SC_TY_FUNC) return nullptr;
+    if (!fn_sym->type->func.has_body || fn_sym->type->func.is_unsafe) {
+        sc_diag_error(tc->ctx->diag, "SC0226", arg->span, "a custom destructor must be a checked Safe C23 function");
+        return nullptr;
+    }
     return sc_glue_call(tc, fn, fn_sym->type, arg);
 }
 
@@ -567,7 +572,7 @@ static void sc_exit_push_drop(ScTypeChecker *tc, ScSymId name, ScType *ty, const
 
 /* Whether `place` is reached through a pointer or an index (`p->a`, `*pp`,
  * `(*p).a`, `s.q->a`, `xs[i]`): memory no variable the move checker tracks
- * holds. Inside __unsafe a store there is a raw store. */
+ * holds. */
 static bool sc_place_behind_pointer(const ScExpr *e) {
     while (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) e = e->member.base;
     return e->kind == SC_EXPR_MEMBER || e->kind == SC_EXPR_INDEX ||
@@ -882,6 +887,16 @@ static uint32_t sc_value_type_nesting(const ScType *type) {
     return arrays + 1;
 }
 
+static bool sc_alignof_operand_is_complete(const ScType *type) {
+    while (type != nullptr && type->kind == SC_TY_ARRAY) {
+        if (type->array.len == 0) return false;
+        type = type->array.elem;
+    }
+    if (type == nullptr || type->kind == SC_TY_ERROR || type->kind == SC_TY_FUNC) return false;
+    if (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_VOID) return false;
+    return type->kind != SC_TY_STRUCT || type->record->value_nesting_depth != 0;
+}
+
 static ScType *sc_check_resolved_type(ScTypeChecker *tc, ScType *type, ScSpan span) {
     ScDiagEngine *diag = tc->ctx->diag;
     if (diag->recursion_limit_exceeded) return tc->ctx->ty_error;
@@ -914,7 +929,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
         case SC_AST_TY_NAMED: {
             ScStructInfo *si = sc_lookup_struct(tc->ctx, at->named.name);
             if (si != nullptr) {
-                if (si->is_union && !tc->in_unsafe) {
+                if (si->is_union) {
                     sc_diag_error(tc->ctx->diag, "SC0201", at->span,
                                   "untagged C union is forbidden in safe mode");
                 }
@@ -954,7 +969,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             return t;
         }
         case SC_AST_TY_ARRAY: {
-            if (!at->array.has_const_len && !tc->in_unsafe) {
+            if (!at->array.has_const_len) {
                 sc_diag_error(tc->ctx->diag, "SC0206", at->span,
                               "variable-length arrays (VLAs) are forbidden in safe mode");
             }
@@ -1077,9 +1092,10 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
         if (src->ptr.inner->is_const && !dst->ptr.inner->is_const) {
             return false;
         }
-        /* void* compatibility for malloc/free */
-        if ((dst->ptr.inner->kind == SC_TY_PRIM && dst->ptr.inner->prim == SC_PRIM_VOID) ||
-            (src->ptr.inner->kind == SC_TY_PRIM && src->ptr.inner->prim == SC_PRIM_VOID)) {
+        /* A typed object can be viewed as opaque. Its type may only be
+         * recovered by a checked operation that preserves its provenance. */
+        if (dst->ptr.inner->kind == SC_TY_PRIM && dst->ptr.inner->prim == SC_PRIM_VOID &&
+            src->ptr.inner->kind != SC_TY_FUNC && !dst->ptr.is_owned) {
             return true;
         }
         return sc_types_equal(dst->ptr.inner, src->ptr.inner);
@@ -1198,7 +1214,7 @@ static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan spa
         sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign through a slice of const elements");
         return;
     }
-    if (t->kind != SC_EXPR_MEMBER || tc->in_unsafe) return;
+    if (t->kind != SC_EXPR_MEMBER) return;
     const ScType *bt = t->member.base->ty;
     if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
     if (bt == nullptr) return;
@@ -1217,7 +1233,7 @@ static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan spa
     for (size_t fi = 0; fi < si->field_count; ++fi) {
         if (si->fields[fi].name == fname && si->fields[fi].is_count_locked) {
             sc_diag_error(tc->ctx->diag, "SC0503", span,
-                          "cannot independently mutate counted_by/sized_by pointer or length field outside __unsafe");
+                          "cannot independently mutate counted_by/sized_by pointer or length field in Safe C23");
         }
     }
 }
@@ -1300,7 +1316,7 @@ static bool sc_assignable_but_null(const ScType *dst, const ScType *src, bool de
     return sc_is_assignable(dst, src);
 }
 
-/* Outside __unsafe, a value initializing a slot of type `dst` (a variable, a
+/* A value initializing a slot of type `dst` (a variable, a
  * global, or one item of a brace initializer at any depth) must be assignable
  * to it. A nullable pointer to the same type is left to flowck, which accepts
  * it once narrowed. */
@@ -1316,7 +1332,7 @@ static const char SC_OWNER_INTO_BORROW[] =
     "an _Owned value does not convert to a borrow; lend it with &*p, or s[0..s.len] for a slice";
 
 static void sc_check_init_value(ScTypeChecker *tc, const ScType *dst, const ScType *src, ScSpan span) {
-    if (tc->in_unsafe || sc_assignable_but_null(dst, src, false)) return;
+    if (sc_assignable_but_null(dst, src, false)) return;
     sc_diag_error(tc->ctx->diag, "SC0214", span,
                   sc_owner_into_borrow(dst, src) ? SC_OWNER_INTO_BORROW : "incompatible initializer type");
 }
@@ -1325,15 +1341,21 @@ static void sc_check_init_value(ScTypeChecker *tc, const ScType *dst, const ScTy
  * an array argument decays to a pointer to its first element. Arguments past
  * the parameters of a variadic function are not checked here. */
 static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScType *fty) {
-    if (tc->in_unsafe) return;
     for (size_t i = 0; i < call->call.arg_count && i < fty->func.param_count; ++i) {
         const ScExpr *arg = call->call.args[i];
         const ScType *param = fty->func.params[i];
         if (arg->ty == nullptr || arg->ty->kind == SC_TY_ERROR || param == nullptr) continue;
-        if (!sc_assignable_but_null(param, arg->ty, true)) {
-            sc_diag_error(tc->ctx->diag, "SC0214", arg->span,
-                          sc_owner_into_borrow(param, arg->ty) ? SC_OWNER_INTO_BORROW : "incompatible argument type");
+        if (sc_assignable_but_null(param, arg->ty, true)) continue;
+        if (i == 0 && fty == tc->stdout_type && call->call.extent_check != nullptr) {
+            ScType byte = { .kind = SC_TY_PRIM, .prim = SC_PRIM_U8, .is_const = true };
+            ScType bytes = { .kind = SC_TY_PTR, .ptr.inner = &byte };
+            if (sc_assignable_but_null(&bytes, arg->ty, true)) {
+                call->call.extent_check->stdout_byte_arg = true;
+                continue;
+            }
         }
+        sc_diag_error(tc->ctx->diag, "SC0214", arg->span,
+                      sc_owner_into_borrow(param, arg->ty) ? SC_OWNER_INTO_BORROW : "incompatible argument type");
     }
 }
 
@@ -1356,18 +1378,18 @@ static bool sc_zero_is_invalid(const ScType *t) {
 }
 
 static void sc_reject_zeroed(ScTypeChecker *tc, const ScType *t, ScSpan span, const char *what) {
-    if (tc->in_unsafe || !sc_zero_is_invalid(t)) return;
+    if (!sc_zero_is_invalid(t)) return;
     char msg[192];
     snprintf(msg, sizeof msg, "%s would be left zeroed, but it holds a non-nullable pointer; initialize it", what);
     sc_diag_error(tc->ctx->diag, "SC0214", span, msg);
 }
 
-/* Outside __unsafe, a brace initializer leaves no non-nullable pointer zeroed:
+/* A brace initializer leaves no non-nullable pointer zeroed:
  * not an omitted field, an element past the last one given, or the scalar of
  * an empty `{}`. Nested lists are checked as they are typed. A tagged union's
  * variants are sc_check_tagged_init's. */
 static void sc_check_init_omissions(ScTypeChecker *tc, const ScExpr *list, const ScType *type, const bool *covered) {
-    if (tc->in_unsafe || type == nullptr) return;
+    if (type == nullptr) return;
     size_t count = list->init_list.count;
     if (type->kind == SC_TY_ARRAY) {
         if (type->array.elem != nullptr && count < type->array.len) {
@@ -1386,7 +1408,7 @@ static void sc_check_init_omissions(ScTypeChecker *tc, const ScExpr *list, const
     }
 }
 
-/* A tagged union built outside __unsafe names its active variant with a
+/* A tagged union built in Safe C23 names its active variant with a
  * constant tag (0 when none is given) and initializes no other variant, so
  * drop glue and variant checks never dispatch on a forged tag. A variant left
  * zeroed must be able to hold zero: not a non-nullable owned pointer.
@@ -1414,7 +1436,7 @@ static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const Sc
     int64_t tag = 0;
     if (tag_item != nullptr && !sc_fold_tag(tc, tag_item->value, &tag)) {
         sc_diag_error(diag, "SC0504", tag_item->span,
-                      "a tagged union's tag must be a constant outside __unsafe; assign a whole value per tag instead");
+                      "a tagged union's tag must be a constant in Safe C23; assign a whole value per tag instead");
         return;
     }
     if (variant != nullptr) {
@@ -1508,10 +1530,17 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 e != tc->crt_argv_subscript_base) tc->crt_argv_escape = e;
             if (sym->scope_depth == 0 && sym->type->kind == SC_TY_FUNC &&
                 strcmp(sc_intern_str(tc->ctx->intern, e->ident), "main") == 0) tc->crt_main_reference = e;
-            if (sym->type->kind == SC_TY_FUNC && sym->type->func.is_ffi_unreviewed &&
-                !tc->in_unsafe && !tc->checking_callee) {
-                sc_diag_error(tc->ctx->diag, "SC0226", e->span,
-                              "taking the address of a foreign function requires __unsafe or a reviewed [[sc::ffi_contract]]");
+            if (sym->type->kind == SC_TY_FUNC && !tc->checking_callee) {
+                if (sym->type->func.is_foreign) {
+                    sc_diag_error(tc->ctx->diag, "SC0226", e->span,
+                                  "foreign function addresses cannot be checked");
+                } else if (sym->type->func.is_unsafe) {
+                    sc_diag_error(tc->ctx->diag, "SC0204", e->span,
+                                  "this function is reserved for compiler-generated code");
+                } else if (sym->type->func.needs_direct_call) {
+                    sc_diag_error(tc->ctx->diag, "SC0225", e->span,
+                                  "this built-in requires a direct call so its safety contract can be checked");
+                }
             }
             return e->ty;
         }
@@ -1536,13 +1565,13 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     sc_diag_error(tc->ctx->diag, "SC0224", e->span, "cannot take the address of a bitfield member");
                 }
                 /* A pointer to the tag would write it past the direct-write check. */
-                if (!tc->in_unsafe && o->kind == SC_EXPR_MEMBER) {
+                if (o->kind == SC_EXPR_MEMBER) {
                     const ScType *bt = o->member.base->ty;
                     if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
                     if (bt != nullptr && bt->kind == SC_TY_STRUCT && bt->record->is_tagged_union &&
                         o->member.field == bt->record->tagged_by) {
                         sc_diag_error(tc->ctx->diag, "SC0502", e->span,
-                                      "cannot take the address of a tagged-union tag field outside __unsafe");
+                                      "cannot take the address of a tagged-union tag field in Safe C23");
                     }
                 }
                 e->ty = sc_make_ptr(a, inner, false, false);
@@ -1558,7 +1587,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
             if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
-                if (op_ty->kind == SC_TY_PTR && !tc->in_unsafe) {
+                if (op_ty->kind == SC_TY_PTR) {
                     sc_diag_error(tc->ctx->diag, "SC0202", e->span,
                                   "raw pointer arithmetic (++ / --) is forbidden in safe mode");
                 }
@@ -1567,6 +1596,12 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             }
             if (e->unary.op == SC_TOK_BANG) {
                 e->ty = tc->ctx->ty_bool;
+                return e->ty;
+            }
+            if (op_ty->kind == SC_TY_PTR) {
+                sc_diag_error(tc->ctx->diag, "SC0202", e->span,
+                              "this unary operation cannot produce a checked pointer");
+                e->ty = tc->ctx->ty_error;
                 return e->ty;
             }
             e->ty = op_ty;
@@ -1581,12 +1616,12 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 sc_check_write_target(tc, e->binary.lhs, e->span);
             }
 
-            if (op == SC_TOK_PLUS || op == SC_TOK_MINUS ||
-                op == SC_TOK_PLUS_EQ || op == SC_TOK_MINUS_EQ) {
-                if ((lt->kind == SC_TY_PTR || rt->kind == SC_TY_PTR) && !tc->in_unsafe) {
-                    sc_diag_error(tc->ctx->diag, "SC0202", e->span,
-                                  "raw pointer arithmetic is forbidden in safe mode; use slices");
-                }
+            if ((lt->kind == SC_TY_PTR || rt->kind == SC_TY_PTR) && op != SC_TOK_EQ &&
+                op != SC_TOK_EQEQ && op != SC_TOK_BANG_EQ && op != SC_TOK_AMPAMP && op != SC_TOK_PIPEPIPE) {
+                sc_diag_error(tc->ctx->diag, "SC0202", e->span,
+                              "unchecked pointer arithmetic or ordering is disabled; use slice indices");
+                e->ty = tc->ctx->ty_error;
+                return e->ty;
             }
 
             if (op == SC_TOK_EQ) {
@@ -1597,13 +1632,13 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                                   "cannot overwrite an _Owned slice base with a sub-slice");
                 }
                 /* A narrowed nullable -> non-null store is left to flowck */
-                if (!tc->in_unsafe && !sc_assignable_but_null(lt, rt, false)) {
+                if (!sc_assignable_but_null(lt, rt, false)) {
                     sc_diag_error(tc->ctx->diag, "SC0214", e->span,
                                   sc_owner_into_borrow(lt, rt) ? SC_OWNER_INTO_BORROW : "incompatible types in assignment");
                 }
                 /* ADR 0002: the value an owned place holds is dropped when
-                 * overwritten, except by a raw store through a pointer in __unsafe. */
-                if (sc_type_is_owned(lt) && !(tc->in_unsafe && sc_place_behind_pointer(e->binary.lhs))) {
+                 * overwritten. */
+                if (sc_type_is_owned(lt)) {
                     e->binary.overwrite = sc_overwrite_action(tc, lt, e->span);
                 }
                 e->ty = lt;
@@ -1618,24 +1653,13 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
 
-            /* C23 6.5.6: integer + pointer is the pointer, and pointer - pointer
-             * counts elements as a ptrdiff_t (64 bits on every target). */
-            if (op == SC_TOK_PLUS && rt->kind == SC_TY_PTR && lt->kind != SC_TY_PTR) {
-                e->ty = rt;
-                return e->ty;
-            }
-            if (op == SC_TOK_MINUS && lt->kind == SC_TY_PTR && rt->kind == SC_TY_PTR) {
-                e->ty = tc->ctx->ty_i64;
-                return e->ty;
-            }
-
             e->ty = lt;
             return e->ty;
         }
         case SC_EXPR_CALL: {
             if (e->call.callee->kind == SC_EXPR_IDENT) {
                 const char *fname = sc_intern_str(tc->ctx->intern, e->call.callee->ident);
-                if (!tc->in_unsafe && sc_is_banned_unsafe_libc(fname)) {
+                if (sc_is_banned_unsafe_libc(fname)) {
                     sc_diag_error(tc->ctx->diag, "SC0204", e->span,
                                   "unsafe/non-reentrant libc function is banned in safe mode");
                 }
@@ -1648,21 +1672,20 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 (void)sc_check_expr(tc, e->call.args[i]);
             }
             if (tc->ctx->diag->recursion_limit_exceeded) return tc->ctx->ty_error;
-            if (!tc->in_unsafe && e->call.callee->kind == SC_EXPR_IDENT) {
+            if (e->call.callee->kind == SC_EXPR_IDENT) {
                 sc_check_builtin_call(tc, e);
             }
             if (cty->kind == SC_TY_FUNC ||
                 (cty->kind == SC_TY_PTR && cty->ptr.inner->kind == SC_TY_FUNC)) {
                 const ScType *fty = (cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
-                if (fty->func.is_ffi_unreviewed && !tc->in_unsafe) {
+                if (fty->func.is_foreign) {
                     sc_diag_error(tc->ctx->diag, "SC0226", e->span,
-                                  "calling a foreign function requires __unsafe or a reviewed [[sc::ffi_contract]]");
-                }
-                if (fty->func.is_unsafe && !tc->in_unsafe) {
+                                  "calls to unchecked foreign functions are disabled");
+                } else if (fty->func.is_unsafe) {
                     sc_diag_error(tc->ctx->diag, "SC0204", e->span,
-                                  "calling __unsafe function requires an __unsafe block");
+                                  "this function is reserved for compiler-generated code");
                 }
-                if (fty->func.is_variadic && !tc->in_unsafe) {
+                if (fty->func.is_variadic) {
                     sc_diag_error(tc->ctx->diag, "SC0205", e->span,
                                   "calling C variadic function is forbidden in safe mode");
                 }
@@ -1688,10 +1711,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     return e->ty;
                 }
                 if (strcmp(fn, "ptr") == 0) {
-                    if (!tc->in_unsafe) {
-                        sc_diag_error(tc->ctx->diag, "SC0202", e->span,
-                                      "accessing raw slice `.ptr` requires __unsafe");
-                    }
+                    sc_diag_error(tc->ctx->diag, "SC0202", e->span,
+                                  "access to raw slice `.ptr` is disabled");
                     e->ty = sc_make_ptr(a, bty->slice.elem, false, false);
                     return e->ty;
                 }
@@ -1728,13 +1749,13 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_INDEX: {
             const ScExpr *base = e->index.base;
             const ScSymEntry *sym = base->kind == SC_EXPR_IDENT ? sc_lookup_sym(tc, base->ident) : nullptr;
-            bool crt_index = !tc->in_unsafe && tc->crt_argc != nullptr && sym != nullptr &&
+            bool crt_index = tc->crt_argc != nullptr && sym != nullptr &&
                              sym->decl_id == tc->crt_argv_decl;
             if (crt_index) tc->crt_argv_subscript_base = base;
             ScType *bty = sc_check_expr(tc, e->index.base);
             tc->crt_argv_subscript_base = nullptr;
             ScType *ity = sc_check_expr(tc, e->index.index);
-            bool cstr_bytes = !tc->in_unsafe && sc_is_char_pointer(bty) && sc_require_cstr(tc, base, true);
+            bool cstr_bytes = sc_is_char_pointer(bty) && sc_require_cstr(tc, base, true);
             if (crt_index || cstr_bytes) {
                 if (ity->kind != SC_TY_PRIM || !sc_type_is_integer(ity)) {
                     sc_diag_error(tc->ctx->diag, "SC0602", e->index.index->span,
@@ -1758,13 +1779,11 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 e->ty = sc_make_ptr(a, character, false, false);
                 return e->ty;
             }
-            if (!tc->in_unsafe) {
-                /* Reject negative/signed variable indices; allow unsigned or non-negative literals */
-                bool is_nonneg_lit = (e->index.index->kind == SC_EXPR_INT);
-                if (!sc_type_is_unsigned_int(ity) && !is_nonneg_lit) {
-                    sc_diag_error(tc->ctx->diag, "SC0602", e->index.index->span,
-                                  "slice/array index must be unsigned (e.g., size_t) or non-negative constant in safe mode");
-                }
+            /* Reject negative/signed variable indices; allow unsigned or non-negative literals */
+            bool is_nonneg_lit = (e->index.index->kind == SC_EXPR_INT);
+            if (!sc_type_is_unsigned_int(ity) && !is_nonneg_lit) {
+                sc_diag_error(tc->ctx->diag, "SC0602", e->index.index->span,
+                              "slice/array index must be unsigned (e.g., size_t) or non-negative constant in safe mode");
             }
             if (bty->kind == SC_TY_ARRAY) {
                 e->ty = bty->array.elem;
@@ -1779,9 +1798,25 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
             if (bty->kind == SC_TY_PTR) {
-                if (!tc->in_unsafe) {
-                    sc_diag_error(tc->ctx->diag, "SC0202", e->span,
-                                  "indexing a raw pointer is forbidden in safe mode; use T[_Slice]");
+                sc_diag_error(tc->ctx->diag, "SC0202", e->span,
+                              "indexing a raw pointer is forbidden in safe mode; use T[_Slice]");
+                const ScExpr *index = e->index.index;
+                if (tc->ctx->diag->offer_edit != nullptr && tc->ctx->diag->srcmgr != nullptr &&
+                    base->kind == SC_EXPR_IDENT && base->span.macro_origin == 0 &&
+                    index->kind == SC_EXPR_INT && index->int_lit.val == 0 && index->span.macro_origin == 0) {
+                    const ScSourceFile *file = sc_srcmgr_get(tc->ctx->diag->srcmgr, e->span.file_id);
+                    size_t start = e->span.offset, len = e->span.len;
+                    /* Only rewrite a plain name[0], preserving comments and macro text. */
+                    if (file != nullptr && start == base->span.offset && len == (size_t)base->span.len + 3 &&
+                        start <= file->len && len <= file->len - start &&
+                        memcmp(file->content + start + base->span.len, "[0]", 3) == 0) {
+                        const char *name = sc_intern_str(tc->ctx->intern, base->ident);
+                        char replacement[256];
+                        int n = snprintf(replacement, sizeof replacement, "(*%s)", name);
+                        if (n > 0 && (size_t)n < sizeof replacement) {
+                            sc_diag_suggest_edit(tc->ctx->diag, e->span, "Use a checked dereference for index zero", replacement);
+                        }
+                    }
                 }
                 e->ty = bty->ptr.inner;
                 return e->ty;
@@ -1794,15 +1829,13 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             ScType *bty = sc_check_expr(tc, e->subslice.base);
             ScType *lo_ty = sc_check_expr(tc, e->subslice.lo);
             ScType *hi_ty = sc_check_expr(tc, e->subslice.hi);
-            if (!tc->in_unsafe) {
-                if (!sc_type_is_unsigned_int(lo_ty) && e->subslice.lo->kind != SC_EXPR_INT) {
-                    sc_diag_error(tc->ctx->diag, "SC0602", e->subslice.lo->span,
-                                  "sub-slice lower bound must be unsigned or non-negative constant");
-                }
-                if (!sc_type_is_unsigned_int(hi_ty) && e->subslice.hi->kind != SC_EXPR_INT) {
-                    sc_diag_error(tc->ctx->diag, "SC0602", e->subslice.hi->span,
-                                  "sub-slice upper bound must be unsigned or non-negative constant");
-                }
+            if (!sc_type_is_unsigned_int(lo_ty) && e->subslice.lo->kind != SC_EXPR_INT) {
+                sc_diag_error(tc->ctx->diag, "SC0602", e->subslice.lo->span,
+                              "sub-slice lower bound must be unsigned or non-negative constant");
+            }
+            if (!sc_type_is_unsigned_int(hi_ty) && e->subslice.hi->kind != SC_EXPR_INT) {
+                sc_diag_error(tc->ctx->diag, "SC0602", e->subslice.hi->span,
+                              "sub-slice upper bound must be unsigned or non-negative constant");
             }
             ScType *sl = sc_arena_alloc(a, ScType);
             sl->kind = SC_TY_SLICE;
@@ -1825,7 +1858,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_TAKE: {
             ScType *pty = sc_check_expr(tc, e->take.place);
             /* Q12: No partial moves / _Take out of tagged-union payloads */
-            for (const ScExpr *place = e->take.place; !tc->in_unsafe && place != nullptr; place = sc_place_base(place)) {
+            for (const ScExpr *place = e->take.place; place != nullptr; place = sc_place_base(place)) {
                 if (place->kind != SC_EXPR_MEMBER) continue;
                 const ScType *bt = place->member.base->ty;
                 if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
@@ -1848,7 +1881,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             sc_check_write_target(tc, e->take.place, e->span);
             /* The emptied slot holds nullptr afterwards, which only a
              * _Nullable place may hold (ADR 0001, decision 3). */
-            if (!tc->in_unsafe && !pty->ptr.is_nullable) {
+            if (!pty->ptr.is_nullable) {
                 sc_diag_error(tc->ctx->diag, "SC0237", e->span,
                               "_Take requires a _Nullable place: the slot is left holding nullptr");
             }
@@ -1859,6 +1892,26 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             (void)sc_check_expr(tc, e->ternary.cond);
             ScType *tty = sc_check_expr(tc, e->ternary.then_expr);
             ScType *ety = sc_check_expr(tc, e->ternary.else_expr);
+            if (tty->kind == SC_TY_FUNC) tty = sc_make_ptr(a, tty, false, false);
+            if (ety->kind == SC_TY_FUNC) ety = sc_make_ptr(a, ety, false, false);
+            ScType *pointers[] = { tty, ety };
+            for (size_t i = 0; i < 2; ++i) {
+                if (pointers[i]->kind != SC_TY_PTR) continue;
+                const ScType *other = pointers[1 - i];
+                ScType joined = *pointers[i];
+                joined.ptr.is_nullable |= other->kind == SC_TY_NULLPTR ||
+                                          (other->kind == SC_TY_PTR && other->ptr.is_nullable);
+                if (sc_is_assignable(&joined, other)) {
+                    e->ty = sc_arena_alloc(a, ScType);
+                    *e->ty = joined;
+                    return e->ty;
+                }
+            }
+            if (tty->kind == SC_TY_PTR || ety->kind == SC_TY_PTR) {
+                sc_diag_error(tc->ctx->diag, "SC0214", e->span, "conditional branches have incompatible pointer types");
+                e->ty = tc->ctx->ty_error;
+                return e->ty;
+            }
             e->ty = (tty->kind == SC_TY_NULLPTR) ? ety : tty;
             return e->ty;
         }
@@ -1867,11 +1920,15 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             ScType *src = sc_check_expr(tc, e->cast.expr);
             ScLayout dl = sc_layout_of(tc->ctx->target, dst);
             ScLayout sl = sc_layout_of(tc->ctx->target, src);
-            if (!sc_type_is_bit_cast_valid(tc->ctx->target, dst) ||
+            if (tc->initializing_static) {
+                sc_diag_error(tc->ctx->diag, "SC0209", e->span,
+                              "sc_bit_cast in a static initializer is not supported by both backends");
+            } else if (dst->kind != SC_TY_PRIM || src->kind != SC_TY_PRIM ||
+                !sc_type_is_bit_cast_valid(tc->ctx->target, dst) ||
                 !sc_type_is_bit_cast_valid(tc->ctx->target, src) ||
                 dl.size != sl.size || dl.size == 0) {
                 sc_diag_error(tc->ctx->diag, "SC0209", e->span,
-                              "sc_bit_cast requires equal-size, zero-padding, all-bit-patterns-valid types for target ABI");
+                              "sc_bit_cast requires equal-size scalar types with valid bit patterns for the target ABI");
             }
             e->ty = dst;
             return e->ty;
@@ -1879,15 +1936,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_CAST: {
             ScType *dst = sc_resolve_type(tc, e->cast.target_type);
             ScType *src = sc_check_expr(tc, e->cast.expr);
-            if (!tc->in_unsafe && (dst->kind == SC_TY_PTR || src->kind == SC_TY_PTR)) {
-                /* Allow (void)expr discard and safe cast of void*_Owned_Nullable from malloc */
+            if ((dst->kind == SC_TY_PTR || src->kind == SC_TY_PTR)) {
+                /* Discarding a pointer does not create a new reference. */
                 bool is_void_discard = (dst->kind == SC_TY_PRIM && dst->prim == SC_PRIM_VOID);
-                bool is_malloc_cast =
-                    dst->kind == SC_TY_PTR && src->kind == SC_TY_PTR &&
-                    src->ptr.inner->kind == SC_TY_PRIM && src->ptr.inner->prim == SC_PRIM_VOID &&
-                    dst->ptr.is_nullable == src->ptr.is_nullable &&
-                    dst->ptr.is_owned == src->ptr.is_owned;
-                if (!is_void_discard && !is_malloc_cast) {
+                if (!is_void_discard) {
                     sc_diag_error(tc->ctx->diag, "SC0203", e->span,
                                   "raw pointer cast is forbidden in safe mode");
                 }
@@ -1895,10 +1947,18 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             e->ty = dst;
             return e->ty;
         }
-        case SC_EXPR_SIZEOF_TYPE: {
-            ScType *rt = sc_resolve_type(tc, e->sizeof_type.target_type);
-            e->sizeof_type.resolved_type = rt;
-            e->sizeof_type.resolved_size = sc_layout_of(tc->ctx->target, rt).size;
+        case SC_EXPR_TYPE_QUERY: {
+            ScType *rt = sc_resolve_type(tc, e->type_query.target_type);
+            e->type_query.resolved_type = rt;
+            if (e->type_query.alignment && !sc_alignof_operand_is_complete(rt)) {
+                if (rt == nullptr || rt->kind != SC_TY_ERROR) {
+                    sc_diag_error(tc->ctx->diag, "SC0219", e->span, "alignof requires a complete object type");
+                }
+                e->ty = tc->ctx->ty_error;
+                return e->ty;
+            }
+            ScLayout layout = sc_layout_of(tc->ctx->target, rt);
+            e->type_query.value = e->type_query.alignment ? layout.align : layout.size;
             e->ty = tc->ctx->ty_usize;
             return e->ty;
         }
@@ -1932,10 +1992,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return tc->ctx->ty_error;
             }
             size_t next_field = 0;
-            bool tagged = !tc->in_unsafe && type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_tagged_union;
+            bool tagged = type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_tagged_union;
             size_t *fields = tagged ? sc_arena_alloc_array(a, size_t, e->init_list.count + 1) : nullptr;
             bool is_struct = type != nullptr && type->kind == SC_TY_STRUCT;
-            bool *covered = is_struct && !tc->in_unsafe
+            bool *covered = is_struct
                                 ? sc_arena_alloc_array(a, bool, type->record->field_count + 1) : nullptr;
             for (size_t i = 0; i < e->init_list.count; ++i) {
                 ScInitItem *item = &e->init_list.items[i];
@@ -1972,6 +2032,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                               "arena_alloc references an arena region that is not active in this scope");
             }
             ScType *inner = sc_resolve_type(tc, e->arena_alloc.alloc_type);
+            sc_reject_zeroed(tc, inner, e->span, "this arena allocation");
             ScType *ptr = sc_make_ptr(a, inner, false, false);
             ptr->ptr.lifetime = e->arena_alloc.arena_name;
             e->ty = ptr;
@@ -2104,9 +2165,14 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScConstVal *out) {
         case SC_EXPR_CHAR:
             *out = (ScConstVal){ sc_fold_reduce((uint64_t)(int64_t)e->char_val, et), et };
             return true;
-        case SC_EXPR_SIZEOF_TYPE: {
-            ScType *t = sc_resolve_type(tc, e->sizeof_type.target_type);
-            *out = (ScConstVal){ sc_layout_of(target, t).size, et };
+        case SC_EXPR_TYPE_QUERY: {
+            if (!e->type_query.alignment) {
+                ScType *t = sc_resolve_type(tc, e->type_query.target_type);
+                *out = (ScConstVal){ sc_layout_of(target, t).size, et };
+                return true;
+            }
+            if (e->ty == nullptr || e->ty->kind == SC_TY_ERROR) return false;
+            *out = (ScConstVal){ e->type_query.value, et };
             return true;
         }
         case SC_EXPR_SIZEOF_EXPR: {
@@ -2259,8 +2325,7 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
  * - NUL-terminated string built-ins accept literals and checked CRT arguments.
  *   A local `const char *` initialized from one retains that proof if it is
  *   never reassigned or address-taken (resolved at function end).
- * - sc_alloc_pages / sc_free_pages manage raw memory lifetimes and always need
- *   __unsafe; `arena A` is the safe allocator.
+ * - Raw page lifetime operations are disabled. Use `arena A`.
  * ------------------------------------------------------------------------- */
 
 static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
@@ -2275,7 +2340,7 @@ static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
     ScDiagEngine *diag = tc->ctx->diag;
     char msg[256];
     if (r->gated) {
-        snprintf(msg, sizeof msg, "%s manages raw page lifetimes and requires __unsafe (use `arena A` for safe allocation)", fname);
+        snprintf(msg, sizeof msg, "%s manages unchecked page lifetimes; use `arena A` for checked allocation", fname);
         sc_diag_error(diag, "SC0225", call->span, msg);
         return;
     }
@@ -2327,10 +2392,6 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
 static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
     switch (s->kind) {
         case SC_STMT_BLOCK: {
-            bool prev_unsafe = tc->in_unsafe;
-            if (s->block.is_unsafe) {
-                tc->in_unsafe = true;
-            }
             tc->scope_depth++;
             for (size_t i = 0; i < s->block.count; ++i) {
                 sc_check_stmt(tc, s->block.stmts[i]);
@@ -2339,11 +2400,10 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             bool body = tc->function != nullptr && s == tc->function->func.body;
             s->exit = sc_exit_plan_here(tc, body ? tc->param_depth - 1 : tc->scope_depth - 1, false, s->span);
             sc_pop_scope(tc);
-            tc->in_unsafe = prev_unsafe;
             break;
         }
         case SC_STMT_VAR: {
-            if (s->var.is_static && !s->var.is_const && !tc->in_unsafe) {
+            if (s->var.is_static && !s->var.is_const) {
                 sc_diag_error(tc->ctx->diag, "SC0207", s->span,
                               "unsynchronized mutable static variable is forbidden in safe mode");
             }
@@ -2376,7 +2436,9 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             const ScCstrProof *cstr_source = nullptr;
             if (s->var.init != nullptr) {
                 tc->initializing_name = s->var.name;
+                tc->initializing_static = s->var.is_static;
                 ScType *ity = sc_check_initializer(tc, s->var.init, ty);
+                tc->initializing_static = false;
                 cstr_source = sc_local_cstr(tc, s->var.init);
                 tc->initializing_name = SC_SYM_NONE;
                 if (ty == nullptr) {
@@ -2400,10 +2462,10 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             sc_check_const_array_owner(tc, ty, s->var.is_const, s->span);
             if (s->var.is_static) {
                 sc_check_array_storage(tc, ty, s->span);
-            } else if (sc_type_contains_owning_array(ty)) {
-                ScArrayLifetime *lifetime = sc_arena_alloc(tc->ctx->arena, ScArrayLifetime);
-                *lifetime = (ScArrayLifetime){ .scope_depth = tc->scope_depth, .prev = tc->array_lifetime };
-                tc->array_lifetime = lifetime;
+            } else if (sc_type_is_owned(ty)) {
+                ScOwnedLifetime *lifetime = sc_arena_alloc(tc->ctx->arena, ScOwnedLifetime);
+                *lifetime = (ScOwnedLifetime){ .scope_depth = tc->scope_depth, .prev = tc->owned_lifetime };
+                tc->owned_lifetime = lifetime;
             }
             if (ty->kind == SC_TY_ARRAY && sc_type_needs_drop(ty)) {
                 if (s->var.init == nullptr) {
@@ -2472,7 +2534,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             if (s->ret.expr != nullptr) {
                 ScType *rty = sc_check_expr(tc, s->ret.expr);
-                if (!tc->in_unsafe && want != nullptr && rty != tc->ctx->ty_error) {
+                if (want != nullptr && rty != tc->ctx->ty_error) {
                     if (want_void ? !(rty->kind == SC_TY_PRIM && rty->prim == SC_PRIM_VOID)
                                   : !sc_assignable_but_null(want, rty, false)) {
                         if (!want_void && sc_owner_into_borrow(want, rty)) {
@@ -2483,7 +2545,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                         }
                     }
                 }
-                if (!tc->in_unsafe && tc->current_ret_type != nullptr &&
+                if (tc->current_ret_type != nullptr &&
                     tc->current_ret_type->kind == SC_TY_PTR && rty->kind == SC_TY_PTR) {
                     ScSymId want_lt = tc->current_ret_type->ptr.lifetime;
                     bool want_static = tc->current_ret_type->ptr.is_static_lt;
@@ -2524,7 +2586,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             ScJumpSite **sites = s->kind == SC_STMT_LABEL ? &tc->labels : &tc->gotos;
             ScJumpSite *site = sc_arena_alloc(tc->ctx->arena, ScJumpSite);
             *site = (ScJumpSite){ .stmt = s, .arena = tc->current_arena,
-                                 .scope_depth = tc->scope_depth, .array_lifetime = tc->array_lifetime, .next = *sites };
+                                 .scope_depth = tc->scope_depth, .owned_lifetime = tc->owned_lifetime, .next = *sites };
             if (s->kind == SC_STMT_GOTO) {
                 /* The label may come later: keep the cleanup stack for the plan. */
                 site->exits = sc_exits_snapshot(&tc->exits, tc->ctx->arena);
@@ -2623,6 +2685,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     /* void *_Owned _Nullable malloc(size_t) */
     ScType *malloc_ty = sc_arena_alloc(a, ScType);
     malloc_ty->kind = SC_TY_FUNC;
+    malloc_ty->func.is_foreign = true;
     malloc_ty->func.ret = sc_make_ptr(a, tc->ctx->ty_void, true, true);
     malloc_ty->func.param_count = 1;
     malloc_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
@@ -2632,6 +2695,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     /* void free(void *_Owned _Nullable) */
     ScType *free_ty = sc_arena_alloc(a, ScType);
     free_ty->kind = SC_TY_FUNC;
+    free_ty->func.is_foreign = true;
     free_ty->func.ret = tc->ctx->ty_void;
     free_ty->func.param_count = 1;
     free_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
@@ -2641,6 +2705,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     /* int puts(const char *) */
     ScType *puts_ty = sc_arena_alloc(a, ScType);
     puts_ty->kind = SC_TY_FUNC;
+    puts_ty->func.is_foreign = true;
     puts_ty->func.ret = tc->ctx->ty_i32;
     puts_ty->func.param_count = 1;
     puts_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
@@ -2656,11 +2721,11 @@ static void sc_register_builtins(ScTypeChecker *tc) {
         sc_push_sym(tc, sc_intern(in, ckd_names[i]), ckd_ty, true);
     }
 
-    /* __unsafe int printf(const char *, ...) */
+    /* Unchecked int printf(const char *, ...) */
     ScType *printf_ty = sc_arena_alloc(a, ScType);
     printf_ty->kind = SC_TY_FUNC;
     printf_ty->func.ret = tc->ctx->ty_i32;
-    printf_ty->func.is_unsafe = true;
+    printf_ty->func.is_foreign = true;
     printf_ty->func.is_variadic = true;
     sc_push_sym(tc, sc_intern(in, "printf"), printf_ty, true);
 }
@@ -2907,6 +2972,9 @@ bool sc_typecheck(ScArena *arena,
         ScType *ft = sc_arena_alloc(arena, ScType);
         ft->kind = SC_TY_FUNC;
         ft->func.ret = sc_builtin_ctype(arena, out_ctx, row->sig.ret);
+        if (row->id == SC_BI_WRITE_STDOUT) tc.stdout_type = ft;
+        const ScBuiltinContract *contract = &row->contract;
+        ft->func.needs_direct_call = contract->len_arg >= 0 || contract->str_args[0] >= 0 || contract->gated;
         ft->func.param_count = row->sig.param_count;
         if (row->sig.param_count > 0) {
             ft->func.params = sc_arena_alloc_array(arena, ScType *, row->sig.param_count);
@@ -2919,7 +2987,7 @@ bool sc_typecheck(ScArena *arena,
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_FUNC) {
-            if (d->func.is_variadic && !d->func.is_unsafe) {
+            if (d->func.is_variadic) {
                 sc_diag_error(diag, "SC0205", d->span,
                               "C variadic function definition is forbidden in safe mode");
             }
@@ -2934,17 +3002,16 @@ bool sc_typecheck(ScArena *arena,
             ft->func.param_count = d->func.param_count;
             ft->func.is_unsafe = d->func.is_unsafe;
             ft->func.is_variadic = d->func.is_variadic;
-            if (d->func.body == nullptr && !d->func.is_unsafe) {
-                /* M5c: a function with no body anywhere in the program is foreign. Safe callers
-                 * need a reviewed [[sc::ffi_contract("...")]] (bindgen's draft marker does not count). */
-                bool has_body = false;
-                for (size_t k = 0; k < tu->decl_count && !has_body; ++k) {
+            ft->func.has_body = d->func.body != nullptr;
+            if (!ft->func.has_body) {
+                /* Contract text documents the boundary but cannot validate a foreign body. */
+                for (size_t k = 0; k < tu->decl_count; ++k) {
                     const ScDecl *o = tu->decls[k];
-                    has_body = o->kind == SC_DECL_FUNC && o->name == d->name && o->func.body != nullptr;
+                    if (o->kind != SC_DECL_FUNC || o->name != d->name || o->func.body == nullptr) continue;
+                    ft->func.has_body = true;
+                    ft->func.is_unsafe |= o->func.is_unsafe;
                 }
-                bool reviewed = d->func.ffi_contract != SC_SYM_NONE &&
-                                strcmp(sc_intern_str(intern, d->func.ffi_contract), "draft_review_required") != 0;
-                ft->func.is_ffi_unreviewed = !has_body && !reviewed;
+                ft->func.is_foreign = !ft->func.has_body;
             }
             if (d->func.param_count > 0) {
                 ft->func.params = sc_arena_alloc_array(arena, ScType *, d->func.param_count);
@@ -2986,7 +3053,9 @@ bool sc_typecheck(ScArena *arena,
             d->global.resolved_type = sc_resolve_type(&tc, d->global.type);
             sc_check_array_storage(&tc, d->global.resolved_type, d->span);
             if (d->global.init != nullptr) {
+                tc.initializing_static = true;
                 ScType *ity = sc_check_initializer(&tc, d->global.init, d->global.resolved_type);
+                tc.initializing_static = false;
                 sc_check_init_value(&tc, d->global.resolved_type, ity, d->span);
             } else {
                 sc_reject_zeroed(&tc, d->global.resolved_type, d->span, "this global");
@@ -3003,7 +3072,6 @@ bool sc_typecheck(ScArena *arena,
             d->func.vrp_bindings = nullptr;
             d->func.vrp_binding_count = 0;
             tc.current_ret_type = d->func.resolved_ret_type;
-            tc.in_unsafe = d->func.is_unsafe;
             tc.labels = nullptr;
             tc.gotos = nullptr;
             tc.crt_argc = nullptr;
@@ -3066,10 +3134,12 @@ bool sc_typecheck(ScArena *arena,
                     sc_diag_error(diag, "SC0221", jump->stmt->span,
                                   "goto cannot jump into a nested block or arena scope (Q9)");
                 }
-                const ScArrayLifetime *lifetime = jump->array_lifetime;
+                /* Exited scopes run cleanup. A declaration in a surviving scope
+                 * cannot be skipped or rerun, including its hidden drop flag. */
+                const ScOwnedLifetime *lifetime = jump->owned_lifetime;
                 while (lifetime != nullptr && lifetime->scope_depth > label->scope_depth) lifetime = lifetime->prev;
-                if (lifetime != label->array_lifetime) {
-                    sc_diag_error(diag, "SC0221", jump->stmt->span, "goto cannot cross an owning array's initialization");
+                if (lifetime != label->owned_lifetime) {
+                    sc_diag_error(diag, "SC0221", jump->stmt->span, "goto cannot cross an owned variable's declaration in a surviving scope");
                 }
                 jump->stmt->goto_s.target_arena = label->arena;
                 jump->stmt->goto_s.target_depth = label->scope_depth;
@@ -3077,7 +3147,6 @@ bool sc_typecheck(ScArena *arena,
                 sc_exit_check_plan(&tc, jump->stmt->exit, jump->stmt->span);
             }
             sc_pop_scope(&tc);
-            tc.in_unsafe = false;
         }
     }
     if (tc.crt_main_uses_argv && tc.crt_main_reference != nullptr) {

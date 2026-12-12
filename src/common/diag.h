@@ -24,12 +24,19 @@ typedef struct ScDiagLabel {
     bool is_primary;
 } ScDiagLabel;
 
+/* The title string must outlive the diagnostic engine. A callback that
+ * retains the replacement must copy it. */
+typedef void (*ScDiagEditFn)(void *context, ScSpan span, const char *title, const char *replacement);
+
 typedef struct ScDiagEngine {
     const ScSourceManager *srcmgr;
     FILE *out;
     uint32_t error_count;
     uint32_t warning_count;
     bool warnings_as_errors;
+    bool has_safety_error;
+    ScDiagEditFn offer_edit;
+    void *edit_context;
     uint32_t recursion_limit;
     uint32_t recursion_depth;
     uintptr_t recursion_stack_floor;
@@ -50,6 +57,7 @@ void sc_diag_emit(ScDiagEngine *diag,
 
 void sc_diag_error(ScDiagEngine *diag, const char *code, ScSpan span, const char *message);
 void sc_diag_warning(ScDiagEngine *diag, const char *code, ScSpan span, const char *message);
+void sc_diag_suggest_edit(ScDiagEngine *diag, ScSpan span, const char *title, const char *replacement);
 
 void sc_diag_recursion_limit(ScDiagEngine *diag, ScSpan span);
 [[nodiscard]] bool sc_recursion_enter(ScDiagEngine *diag, ScSpan span);

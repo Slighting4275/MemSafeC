@@ -362,12 +362,13 @@ static void check_scalar_guards(const char *binary) {
     free(generated.data);
 }
 
-static void pack_bounds(void) {
+static void pack_bounds(const TestBackend backends[], size_t count) {
     Path work, binary;
     work_dir(work, "build/tests", "m18b-bounds");
     const char *const sources[] = { "tests/m18b/scalar.sc", nullptr };
     const char *const bad[] = { "x", "xx", "xxx", "xxxx", "xxxxx", "xxxxxxx" };
-    for (TestBackend b = 0; b < BACKEND_COUNT; ++b) {
+    for (size_t k = 0; k < count; ++k) {
+        TestBackend b = backends[k];
         path_format(binary, "%s/%s%s", work, backend_names[b], b == BACKEND_WIN64 ? ".exe" : "");
         build_test(b, binary, sources, nullptr);
         if (b == BACKEND_CC) check_scalar_guards(binary);
@@ -382,12 +383,13 @@ static void pack_bounds(void) {
     }
 }
 
-static void pack_windows(void) {
+static void pack_windows(const TestBackend backends[], size_t count) {
     Path work, binary;
     work_dir(work, "build/tests", "m18c-windows");
     const char *const sources[] = { "tests/m18c/windows.sc", nullptr };
     const char *const bad[] = { "x", "xx", "xxx", "xxxx", "xxxxx", "xxxxxx", "xxxxxxx" };
-    for (TestBackend b = 0; b < BACKEND_COUNT; ++b) {
+    for (size_t k = 0; k < count; ++k) {
+        TestBackend b = backends[k];
         path_format(binary, "%s/%s%s", work, backend_names[b], b == BACKEND_WIN64 ? ".exe" : "");
         build_test(b, binary, sources, nullptr);
         require_result("early mismatch, empty windows and valid overlapping copy",
@@ -399,6 +401,39 @@ static void pack_windows(void) {
         }
         printf("PASS [M18c] %s early exit, zero trip, overlap and seven retained traps\n", backend_names[b]);
     }
+}
+
+static void pack_safety(void) {
+    static const TestBackend backends[] = { BACKEND_FILC, BACKEND_SSE2 };
+    Path work, input, frame, binary;
+    work_dir(work, "build/tests", "pack-safety");
+    path_format(input, "%s/input", work);
+    path_format(frame, "%s/frame.scp", work);
+    uint8_t bytes[PACK_BLOCK_SIZE + 17];
+    for (size_t i = 0; i < sizeof bytes; ++i) bytes[i] = (uint8_t)(i % 13);
+    Blob raw = { (char *)bytes, sizeof bytes };
+    put_blob(input, raw);
+    Blob previous = {};
+    for (size_t k = 0; k < sizeof backends / sizeof *backends; ++k) {
+        TestBackend b = backends[k];
+        path_format(binary, "%s/%s", work, backend_names[b]);
+        build_test(b, binary, pack_sources, nullptr);
+        Result encoded = run_test(b, binary, (const char *const[]){ "compress", input, nullptr });
+        REQUIRE(encoded.status == 0 && verify_frame(encoded.out, raw, true) != 0);
+        put_blob(frame, encoded.out);
+        if (previous.data == nullptr) {
+            previous = encoded.out;
+            encoded.out = (Blob){};
+        } else REQUIRE(blob_equal(previous, encoded.out));
+        free_result(encoded);
+        Result decoded = run_test(b, binary, (const char *const[]){ "decompress", frame, nullptr });
+        REQUIRE(decoded.status == 0 && blob_equal(decoded.out, raw));
+        free_result(decoded);
+    }
+    free(previous.data);
+    puts("PASS sc_pack multi-block byte-for-byte round trip and frame parity under Fil-C and native code");
+    pack_bounds(backends, sizeof backends / sizeof *backends);
+    pack_windows(backends, sizeof backends / sizeof *backends);
 }
 
 static void benchmark_input(const char *name) {
@@ -561,11 +596,13 @@ static void pack_bench(const char *baseline) {
 }
 
 void pack_workflow(const char *mode, const char *baseline) {
+    static const TestBackend all[] = { BACKEND_CC, BACKEND_SSE2, BACKEND_AVX2, BACKEND_NEON, BACKEND_WIN64, BACKEND_FILC };
     make_dir("build/tests");
     if (strcmp(mode, "pack-parity") == 0) pack_parity();
     else if (strcmp(mode, "pack-stdout") == 0) pack_stdout();
-    else if (strcmp(mode, "pack-bounds") == 0) pack_bounds();
-    else if (strcmp(mode, "pack-windows") == 0) pack_windows();
+    else if (strcmp(mode, "pack-bounds") == 0) pack_bounds(all, sizeof all / sizeof *all);
+    else if (strcmp(mode, "pack-windows") == 0) pack_windows(all, sizeof all / sizeof *all);
+    else if (strcmp(mode, "pack-safety") == 0) pack_safety();
     else if (strcmp(mode, "pack-bench") == 0) pack_bench(baseline);
     else REQUIRE(false);
 }

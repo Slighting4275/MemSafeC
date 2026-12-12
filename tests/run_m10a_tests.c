@@ -32,11 +32,6 @@ static const CallCase internal_cases[] = {
     { "ordered_caller", "ordered", false },
 };
 
-static const CallCase external_cases[] = {
-    { "unresolved_caller", "external_dependency", true },
-    { "unresolved_wrapper", "unresolved_caller", true },
-};
-
 static const ScLirFunc *find_function(ScInterner *intern, const ScLirProgram *program, const char *name) {
     for (size_t i = 0; i < program->func_count; ++i) {
         const ScLirFunc *fn = &program->funcs[i];
@@ -85,25 +80,22 @@ static bool verify_calls(ScInterner *intern, const ScLirProgram *program, const 
     return true;
 }
 
-static bool run_fixture(const ScTargetInfo *target, bool external, bool trap_overflow) {
+static bool run_fixture(const ScTargetInfo *target, bool trap_overflow) {
     ScLirProgram program = { .trap_overflow = trap_overflow };
-    const char *path = external ? "tests/m10a/external.sc" : "tests/m10a/inlining.sc";
-    const CallCase *cases = external ? external_cases : internal_cases;
-    size_t count = external ? sizeof external_cases / sizeof *external_cases :
-                              sizeof internal_cases / sizeof *internal_cases;
-    const ScFrontendSource source = { .path = path };
+    size_t count = sizeof internal_cases / sizeof *internal_cases;
+    const ScFrontendSource source = { .path = "tests/m10a/inlining.sc" };
     const ScFrontendOptions options = { .sources = &source, .source_count = 1, .target = target, .diagnostics = stderr };
     ScFrontend fe;
     sc_frontend_init(&fe, &options);
     bool ok = sc_frontend_run(&fe, SC_STAGE_ANALYZED) == SC_STAGE_ANALYZED &&
               sc_lir_lower(&fe.arena, &fe.intern, &fe.diag, target, &fe.sema, &fe.tu, &program) &&
-              verify_calls(&fe.intern, &program, cases, count, false, target);
+              verify_calls(&fe.intern, &program, internal_cases, count, false, target);
     if (ok) {
         sc_lir_optimize(&fe.arena, &program, target);
         sc_lir_select(target, &program, true);
-        ok = verify_calls(&fe.intern, &program, cases, count, true, target);
+        ok = verify_calls(&fe.intern, &program, internal_cases, count, true, target);
     }
-    if (ok && !external) {
+    if (ok) {
         const ScLirFunc *proof = find_function(&fe.intern, &program, "proof_caller");
         const ScLirFunc *ordered = find_function(&fe.intern, &program, "ordered_caller");
         ok = count_op(proof, LIR_TRAP) == 0 && count_op(ordered, LIR_TRAP) >= 2 &&
@@ -116,12 +108,30 @@ static bool run_fixture(const ScTargetInfo *target, bool external, bool trap_ove
     return ok;
 }
 
+static bool rejects_external(const ScTargetInfo *target) {
+    const ScFrontendSource source = { .path = "tests/m10a/external.sc" };
+    FILE *log = tmpfile();
+    if (log == nullptr) return false;
+    const ScFrontendOptions options = { .sources = &source, .source_count = 1, .target = target, .diagnostics = log };
+    ScFrontend fe;
+    sc_frontend_init(&fe, &options);
+    bool rejected = sc_frontend_run(&fe, SC_STAGE_CHECKED) != SC_STAGE_CHECKED;
+    sc_frontend_destroy(&fe);
+    rewind(log);
+    char line[256];
+    bool diagnostic = false;
+    while (fgets(line, sizeof line, log) != nullptr) diagnostic |= strstr(line, "error[SC0226]") != nullptr;
+    fclose(log);
+    if (!rejected || !diagnostic) fprintf(stderr, "FAIL [M10a] unchecked foreign call on %s\n", target->triple);
+    return rejected && diagnostic;
+}
+
 int main(void) {
     static const char *const triples[] = { "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-msvc" };
     for (size_t i = 0; i < sizeof triples / sizeof *triples; ++i) {
         ScTargetInfo target = {};
-        if (!sc_target_parse(triples[i], &target) || !run_fixture(&target, false, false) ||
-            !run_fixture(&target, false, true) || !run_fixture(&target, true, false)) return 1;
+        if (!sc_target_parse(triples[i], &target) || !run_fixture(&target, false) ||
+            !run_fixture(&target, true) || !rejects_external(&target)) return 1;
         printf("PASS [M10a] %s inlining legality, ABI cases, VRP and side effects\n", triples[i]);
     }
     return 0;
