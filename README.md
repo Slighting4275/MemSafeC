@@ -8,7 +8,7 @@ MemSafeC delivers Rust-grade compile-time memory safety without being Rust. It p
 - **GitLab:** `https://gitlab.com/Slighting4275/MemSafeC`
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**v18.0.0** adds a streaming lossless packer and improves native scalar code for CRC, hash search, and variable-stride byte loops. The compiler retains native DWARF 4 for parameters, locals, and slices, with identical Linux machine code and unwind tables across debug modes. The freeze on new built-ins and intrinsics continues. [M18 specification](docs/SPEC.md#416-m18--irregular-integer-workloads) · [Release notes and benchmarks](docs/RELEASE-v18.0.0.md)
+**v19.0.0** brings checked `argv` to native macOS on arm64 and x86-64. All four shipping CLIs run on both architectures. Native Linux and macOS emit DWARF 5, and conditional ownership uses drop flags at scope exits and on whole-variable overwrites. The freeze on new built-ins and intrinsics continues. [M19 specification](docs/SPEC.md#417-m19--mach-o-checked-argv) · [Release notes](docs/RELEASE-v19.0.0.md)
 
 [`sc_pack`](tools/sc_pack/) compresses and decompresses independent 16 KiB blocks using a byte-oriented LZ77-style codec and IEEE CRC32. The CLI streams binary stdout and reports deterministic metrics on stderr. `make bench-sc-pack` compares native SSE2, AVX2, and QEMU AArch64 against an independent Plain C `-O3` implementation. The verification matrix covers stored and compressed blocks, nine overlap distances, malformed frames, and deliberate bounds traps across six backends. [CLI and frame format](tools/sc_pack/README.md)
 
@@ -115,7 +115,7 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v18.0.0
+make dist DIST_REV=v19.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
@@ -214,7 +214,7 @@ make
 | Backend A `-Werror` | `safec23 emit-c` generates C23. The parity runner compiles it with `gcc -std=c23 -O3 -fwrapv -Wall -Wextra -Werror -Iinclude -Istdlib` and executes the result directly. |
 | `verify-filc` | `SC_BACKEND_WERROR=1 safec23 verify-filc` compiles through `/opt/fil/bin/filcc`. The parity runner executes the Fil-C binary directly. |
 
-The two Mach-O binaries are inputs to the inspector parity runs. The macOS checks cover generated images on Linux. The full `sc_inspect` CLI uses checked CRT arguments available on the three native execution targets above. [Inspector parity runner](tests/filcc_inspector.c) · [Native format checks](tests/run_m4_tests.c) · [Stress and signature checks](tests/run_m5d_stress_tests.c)
+The two Mach-O binaries are inputs to the inspector parity runs. The separate macOS smoke runs the full `sc_inspect`, `sc_wav`, `sc_img`, and `sc_pack` CLIs on arm64 and x86-64 with checked CRT arguments. It verifies signatures and dSYMs on macOS and checks I/O results and expected traps. [Inspector parity runner](tests/filcc_inspector.c) · [Native format checks](tests/run_m4_tests.c) · [Stress and signature checks](tests/run_m5d_stress_tests.c) · [macOS smoke run #1](https://github.com/Slighting4275/MemSafeC/actions/runs/48919087247)
 
 The M11 verification suite checks DWARF and `.eh_frame` with `readelf` and `llvm-dwarfdump`. The GDB tests check source breakpoints, backtraces, trap locations, and scalar and slice inspection on both Linux architectures. All 18 release-gate pairs had identical `.text` and `.eh_frame` with and without `-g`. [Debugger suite](tests/filcc_debug.c) · [Release changelog](CHANGELOG.md)
 

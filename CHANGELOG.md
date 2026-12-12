@@ -2,7 +2,9 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
-## [Unreleased]
+## [19.0.0] - 2026-12-11 — M19 Mach-O Checked `argv`
+
+The built-in and intrinsic freeze continues. The release gate covers Backend A, Fil-C, Linux ELF on SSE2, AVX2 and AArch64 under QEMU, Win64 under Wine, and Mach-O on both architectures. The live macOS smoke passed in 1m 12s on arm64 and x86-64, including strict code-signature and dSYM verification, checked `argv` traps, and all four CLI I/O checks under dyld and AMFI. [Release notes](docs/RELEASE-v19.0.0.md) · [macOS smoke run #1](https://github.com/Slighting4275/MemSafeC/actions/runs/48919087247)
 
 ### Added
 

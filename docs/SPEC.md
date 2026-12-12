@@ -155,7 +155,7 @@
 - `link_elf.c`, `link_pe.c`, and `link_macho.c` compile one or more Safe C23 translation units directly into runnable executables with built-in OS dynamic import tables (no `.o`/`.a` object reader needed in M4c; arbitrary static C archive linking uses Backend A `--emit-c23`).
 
 ### Q20 — Mach-O 64-Bit Linker (`src/backend/link_macho.c`)
-- Emits modern **`LC_DYLD_CHAINED_FIXUPS`** + **`LC_DYLD_EXPORTS_TRIE`** + `__PAGEZERO` (4 GB) + `__TEXT` / `__DATA_CONST` / `__LINKEDIT` importing `/usr/lib/libSystem.B.dylib` via built-in `.tbd`-style symbol tables.
+- Emits **`LC_DYLD_CHAINED_FIXUPS`**, **`LC_DYLD_EXPORTS_TRIE`**, `__PAGEZERO` (4 GB), `__TEXT`, and `__LINKEDIT`. Used runtime symbols bind to `/usr/lib/libSystem.B.dylib` at ordinal 1 through deterministic pointer slots in `__DATA`. [ADR 0005](adr/0005-macho-runtime-and-argv.md)
 - Includes a built-in **SHA-256 ad-hoc code signer** emitting `LC_CODE_SIGNATURE` (`CS_SuperBlob` + `CodeDirectory` with `CS_ADHOC | CS_LINKER_SIGNED`, 16 KB page hashes on `aarch64-macos`, 4 KB on `x86_64-macos`) so Apple Silicon binaries execute out of the box without Xcode.
 
 ### Q21 — Windows PE32+ Linker (`src/backend/link_pe.c`)
@@ -169,7 +169,7 @@
 1. **`x86_64-linux-gnu`:** Native execution + `readelf` structural validation + Fil-C differential check.
 2. **`aarch64-linux-gnu`:** `llvm-readobj`/`llvm-objdump` validation + `qemu-aarch64` execution; supports **`--static-syscall` Linux CRT mode** (`write`/`mmap`/`exit_group` syscalls) alongside dynamic `libc.so.6` PLT/GOT so `qemu-aarch64` executes binaries without requiring a foreign dynamic sysroot.
 3. **`x86_64-windows-msvc`:** `llvm-readobj --coff-imports --unwind` validation + `wine` execution.
-4. **`aarch64-macos` / `x86_64-macos`:** `llvm-readobj` Mach-O segment/fixup validation + independent Python verifier checking `LC_CODE_SIGNATURE` `CS_SuperBlob` and SHA-256 page hashes.
+4. **`aarch64-macos` / `x86_64-macos`:** `llvm-readobj` Mach-O segment and fixup validation and independent SHA-256 verification on Linux. The macOS smoke verifies signatures and dSYMs, checks bounds traps, and executes all four shipping CLIs. [macOS smoke run #1](https://github.com/Slighting4275/MemSafeC/actions/runs/48919087247)
 
 ---
 
@@ -779,6 +779,12 @@ Eligible byte comparisons and forward copies use a precomputed prefix limited by
 #### M18d — Release verification
 
 The release gate covers all four CLIs, optimized and standalone GDB frames, DWARF and unwind parity, Mach-O signatures and dSYM UUIDs, fixed-seed Fil-C mutation and replay, CPU-1 benchmarks, and reproducible source archives. [v18.0.0 release notes](RELEASE-v18.0.0.md)
+
+### 4.17 M19 — Mach-O checked argv
+
+On arm64, dyld enters the generated `main` through `LC_MAIN` with `argc` in `w0`, `argv` in `x1`, and a 16-byte-aligned stack. On x86-64 the corresponding registers are `edi` and `rsi`, and `rsp + 8` is 16-byte aligned at entry. The checked subscript compares the index against `argc` before dereferencing `argv`, including when `argc` is zero and `argv` is null. The program returns its integer exit status through the Darwin startup path.
+
+File I/O and arena mapping call Darwin's `open`, `read`, `write`, `close`, `mmap`, and `munmap` through chained binds. The linker finalizes fixups before computing the executable UUID and signed page hashes. With `-g`, both Mach-O targets emit a companion DWARF 5 dSYM whose UUID matches the executable. [ADR 0005](adr/0005-macho-runtime-and-argv.md) · [v19.0.0 release notes](RELEASE-v19.0.0.md)
 
 ---
 

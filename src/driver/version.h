@@ -2,6 +2,6 @@
 #define SC_DRIVER_VERSION_H
 
 /* The compiler release. Release commits change only this line. */
-static constexpr char SC_VERSION[] = "18.0.0";
+static constexpr char SC_VERSION[] = "19.0.0";
 
 #endif /* SC_DRIVER_VERSION_H */
