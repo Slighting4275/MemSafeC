@@ -920,6 +920,17 @@ static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
     return sc_check_resolved_type(tc, result, at->span);
 }
 
+static bool sc_resolve_alignment(ScTypeChecker *tc, const ScExpr *query, uint64_t *alignment) {
+    ScType *type = sc_resolve_type(tc, query->type_query.target_type);
+    if (type != nullptr && type->kind == SC_TY_ERROR) return false;
+    if (!sc_alignof_operand_is_complete(type)) {
+        sc_diag_error(tc->ctx->diag, "SC0219", query->span, "alignof requires a complete object type");
+        return false;
+    }
+    *alignment = sc_layout_of(tc->ctx->target, type).align;
+    return true;
+}
+
 static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
     ScArena *a = tc->ctx->arena;
 
@@ -1962,17 +1973,13 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return e->ty;
         }
         case SC_EXPR_TYPE_QUERY: {
-            ScType *rt = sc_resolve_type(tc, e->type_query.target_type);
-            e->type_query.resolved_type = rt;
-            if (e->type_query.alignment && !sc_alignof_operand_is_complete(rt)) {
-                if (rt == nullptr || rt->kind != SC_TY_ERROR) {
-                    sc_diag_error(tc->ctx->diag, "SC0219", e->span, "alignof requires a complete object type");
-                }
-                e->ty = tc->ctx->ty_error;
-                return e->ty;
+            if (e->type_query.alignment) {
+                if (!sc_resolve_alignment(tc, e, &e->type_query.value)) return tc->ctx->ty_error;
+            } else {
+                ScType *rt = sc_resolve_type(tc, e->type_query.target_type);
+                e->type_query.resolved_type = rt;
+                e->type_query.value = sc_layout_of(tc->ctx->target, rt).size;
             }
-            ScLayout layout = sc_layout_of(tc->ctx->target, rt);
-            e->type_query.value = e->type_query.alignment ? layout.align : layout.size;
             e->ty = tc->ctx->ty_usize;
             return e->ty;
         }
@@ -2185,8 +2192,11 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScConstVal *out) {
                 *out = (ScConstVal){ sc_layout_of(target, t).size, et };
                 return true;
             }
-            if (e->ty == nullptr || e->ty->kind == SC_TY_ERROR) return false;
-            *out = (ScConstVal){ e->type_query.value, et };
+            uint64_t alignment = e->type_query.value;
+            /* Bitfield widths are folded while the surrounding record is laid out. */
+            if (e->ty == nullptr && !sc_resolve_alignment(tc, e, &alignment)) return false;
+            if (e->ty != nullptr && e->ty->kind == SC_TY_ERROR) return false;
+            *out = (ScConstVal){ alignment, sc_ctype_of_type(target, tc->ctx->ty_usize) };
             return true;
         }
         case SC_EXPR_SIZEOF_EXPR: {
@@ -2310,7 +2320,6 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
                       "bitfield type must be bool, an integer type, or _BitInt(N) with N <= 64");
         return;
     }
-    if (sc_check_expr(tc, fd->bit_width) == tc->ctx->ty_error) return;
     int64_t w = 0;
     if (!sc_eval_const_int(tc, fd->bit_width, &w)) {
         sc_diag_error(diag, "SC0223", fd->span, "bitfield width must be an integer constant expression");
