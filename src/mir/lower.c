@@ -22,6 +22,12 @@ typedef struct ScMirLabel {
 } ScMirLabel;
 
 
+typedef struct ScUnmarkedCase {
+    const struct ScUnmarkedCase *next;
+    ScSpan span;
+    uint32_t exit_block;
+} ScUnmarkedCase;
+
 typedef struct ScLowerCtx {
     ScArena *arena;
     ScInterner *intern;
@@ -41,6 +47,7 @@ typedef struct ScLowerCtx {
     ScMirJumpTarget break_target;
     ScMirJumpTarget continue_target;
     ScMirLabel *labels;
+    const ScUnmarkedCase *unmarked_cases;
     const ScStmt *arena_region;
 } ScLowerCtx;
 
@@ -1396,39 +1403,48 @@ static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
             lc->break_target = (ScMirJumpTarget){ join_bb };
             sc_enter_scope(lc);
 
-            uint32_t dispatch_bb = lc->cur_block;
-            uint32_t case_bb = s->switch_s.case_count == 0 ? join_bb : sc_mir_add_block(lc->fn);
-            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
+            size_t count = s->switch_s.case_count;
+            uint32_t *entries = count ? sc_arena_alloc_array(lc->arena, uint32_t, count) : nullptr;
+            uint32_t fallback = join_bb;
+            for (size_t ci = 0; ci < count; ++ci) {
+                entries[ci] = sc_mir_add_block(lc->fn);
+                if (s->switch_s.cases[ci].is_default) fallback = entries[ci];
+            }
+            for (size_t ci = 0; ci < count; ++ci) {
                 const ScSwitchCase *c = &s->switch_s.cases[ci];
-                bool has_next = ci + 1 < s->switch_s.case_count;
-                uint32_t next_case = has_next ? sc_mir_add_block(lc->fn) : join_bb;
-                uint32_t next_disp = has_next ? sc_mir_add_block(lc->fn) : join_bb;
-                lc->cur_block = dispatch_bb;
-                sc_mir_term_branch(lc, case_bb, next_disp, c->span);
-
-                lc->cur_block = case_bb;
-                if (!c->is_default && tag_u != SC_LOCAL_NONE) {
+                if (c->is_default) continue;
+                uint32_t next = sc_mir_add_block(lc->fn);
+                uint32_t match = tag_u == SC_LOCAL_NONE ? entries[ci] : sc_mir_add_block(lc->fn);
+                sc_mir_term_branch(lc, match, next, c->span);
+                if (tag_u != SC_LOCAL_NONE) {
+                    /* A preceding case can fall through without matching this label. */
+                    lc->cur_block = match;
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = SC_MIR_ASSUME_TAG,
                         .span = c->span,
                         .src = sc_place_local(tag_u),
                         .tag_val = c->value,
                     });
+                    sc_mir_term_goto(lc, entries[ci], c->span);
                 }
+                lc->cur_block = next;
+            }
+            sc_mir_term_goto(lc, fallback, s->span);
+            for (size_t ci = 0; ci < count; ++ci) {
+                const ScSwitchCase *c = &s->switch_s.cases[ci];
+                lc->cur_block = entries[ci];
                 for (size_t si = 0; si < c->stmt_count; ++si) {
                     sc_lower_stmt(lc, c->stmts[si]);
                 }
-                /* Model C fallthrough and the native backend's case exit. */
-                if (has_next && lc->fn->blocks[lc->cur_block].term.kind == SC_TERM_NONE) {
-                    uint32_t exit_case = sc_mir_add_block(lc->fn);
-                    sc_mir_term_branch(lc, next_case, exit_case, c->span);
-                    lc->cur_block = exit_case;
+                if (ci + 1 < count && c->stmt_count != 0 && !c->fallthrough &&
+                    lc->fn->blocks[lc->cur_block].term.kind == SC_TERM_NONE) {
+                    ScUnmarkedCase *site = sc_arena_alloc(lc->arena, ScUnmarkedCase);
+                    *site = (ScUnmarkedCase){ .next = lc->unmarked_cases, .span = c->span,
+                                              .exit_block = lc->cur_block };
+                    lc->unmarked_cases = site;
                 }
-                sc_mir_term_goto(lc, join_bb, c->span);
-                dispatch_bb = next_disp;
-                case_bb = next_case;
+                sc_mir_term_goto(lc, ci + 1 < count ? entries[ci + 1] : join_bb, c->span);
             }
-            if (s->switch_s.case_count == 0) sc_mir_term_goto(lc, join_bb, s->span);
             sc_leave_scope(lc);
             lc->break_target = old_brk;
             lc->cur_block = join_bb;
@@ -1463,6 +1479,33 @@ static void sc_build_preds(ScMirFunc *fn) {
         } else if (t.kind == SC_TERM_BRANCH) {
             if (t.target < fn->block_count) sc_add_pred(&fn->blocks[t.target], i);
             if (t.false_target < fn->block_count) sc_add_pred(&fn->blocks[t.false_target], i);
+        }
+    }
+}
+
+static void sc_check_fallthrough(ScLowerCtx *lc) {
+    if (lc->unmarked_cases == nullptr) return;
+    const ScMirFunc *fn = lc->fn;
+    bool *seen = sc_arena_alloc_array(lc->arena, bool, fn->block_count);
+    uint32_t *queue = sc_arena_alloc_array(lc->arena, uint32_t, fn->block_count);
+    size_t length = 1;
+    seen[0] = true;
+    queue[0] = 0;
+    for (size_t i = 0; i < length; ++i) {
+        const ScMirTerm *term = &fn->blocks[queue[i]].term;
+        if (term->kind != SC_TERM_GOTO && term->kind != SC_TERM_BRANCH) continue;
+        if (term->target < fn->block_count && !seen[term->target]) {
+            seen[term->target] = true;
+            queue[length++] = term->target;
+        }
+        if (term->kind == SC_TERM_BRANCH && term->false_target < fn->block_count && !seen[term->false_target]) {
+            seen[term->false_target] = true;
+            queue[length++] = term->false_target;
+        }
+    }
+    for (const ScUnmarkedCase *site = lc->unmarked_cases; site != nullptr; site = site->next) {
+        if (seen[site->exit_block]) {
+            sc_diag_error(lc->diag, "SC0124", site->span, "nonempty switch case requires [[fallthrough]] before the next label");
         }
     }
 }
@@ -1534,6 +1577,7 @@ bool sc_lower_to_mir(ScArena *arena,
         sc_lower_stmt(&lc, d->func.body);
         if (!diag->recursion_limit_exceeded) {
             sc_mir_term_return(&lc, d->span);
+            sc_check_fallthrough(&lc);
             sc_build_preds(fn);
         }
         free(lc.vars);

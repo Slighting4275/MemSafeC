@@ -4,6 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct ScLocalTag {
+    ScSymId name;
+    ScDecl *decl;
+    const struct ScLocalTag *in_scope;
+    const struct ScLocalTag *all;
+} ScLocalTag;
+
 typedef struct ScParser {
     ScArena *arena;
     ScInterner *intern;
@@ -16,7 +23,18 @@ typedef struct ScParser {
     ScSymId *typedefs;
     size_t typedef_count;
     size_t typedef_cap;
+    const ScLocalTag *local_tags;
+    const ScLocalTag *block_tags;
+    const ScLocalTag *all_local_tags;
+    size_t local_tag_count;
 } ScParser;
+
+static const ScLocalTag *sc_find_local_tag(const ScParser *p, ScSymId name, const ScLocalTag *stop) {
+    for (const ScLocalTag *tag = p->local_tags; tag != stop; tag = tag->in_scope) {
+        if (tag->name == name) return tag;
+    }
+    return nullptr;
+}
 
 static ScToken sc_peek(const ScParser *p) {
     if (p->pos >= p->len) {
@@ -347,6 +365,14 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             named->named.is_struct_tag = (t.kind == SC_TOK_KW_STRUCT);
             named->named.is_union_tag = (t.kind == SC_TOK_KW_UNION);
             named->named.is_enum_tag = (t.kind == SC_TOK_KW_ENUM);
+            const ScLocalTag *local = sc_find_local_tag(p, tag.sym, nullptr);
+            if (local != nullptr) {
+                if (named->named.is_enum_tag || local->decl->record.is_union != named->named.is_union_tag) {
+                    sc_diag_error(p->diag, "SC0227", tag.span, "record tag uses a different kind in this scope");
+                    return nullptr;
+                }
+                named->named.name = local->decl->name;
+            }
             if (t.kind == SC_TOK_KW_STRUCT) {
                 sc_parse_lifetime_params(p, nullptr, nullptr);
             }
@@ -1173,6 +1199,42 @@ static ScStmt *sc_parse_var_decl(ScParser *p, bool require_semi) {
     return s;
 }
 
+static ScStmt *sc_parse_block_item(ScParser *p) {
+    ScToken kind = sc_peek(p);
+    if ((kind.kind != SC_TOK_KW_STRUCT && kind.kind != SC_TOK_KW_UNION) ||
+        sc_peek_at(p, 1).kind != SC_TOK_IDENT || sc_peek_at(p, 2).kind != SC_TOK_SEMI) {
+        return sc_parse_stmt(p);
+    }
+    sc_advance(p);
+    ScToken name = sc_advance(p);
+    ScToken semi = sc_advance(p);
+    bool is_union = kind.kind == SC_TOK_KW_UNION;
+    const ScLocalTag *prior = sc_find_local_tag(p, name.sym, p->block_tags);
+    if (prior != nullptr && prior->decl->record.is_union != is_union) {
+        sc_diag_error(p->diag, "SC0227", name.span, "forward declaration conflicts with the kind of this tag");
+        return nullptr;
+    }
+    if (prior == nullptr) {
+        /* Backend A emits these opaque types as declarations with unique
+         * names. References have already been bound in their block scope. */
+        char unique[80];
+        ScFileId root = p->toks[p->len - 1].span.file_id;
+        snprintf(unique, sizeof(unique), "_sc_local_tag_%u_%zu", root, p->local_tag_count++);
+        ScDecl *decl = sc_arena_alloc(p->arena, ScDecl);
+        *decl = (ScDecl){ .kind = SC_DECL_STRUCT, .name = sc_intern(p->intern, unique),
+                         .span = name.span, .tag_input = root };
+        decl->record.is_forward = true;
+        decl->record.is_union = is_union;
+        ScLocalTag *tag = sc_arena_alloc(p->arena, ScLocalTag);
+        *tag = (ScLocalTag){ .name = name.sym, .decl = decl, .in_scope = p->local_tags, .all = p->all_local_tags };
+        p->local_tags = p->all_local_tags = tag;
+    }
+    ScStmt *empty = sc_arena_alloc(p->arena, ScStmt);
+    empty->kind = SC_STMT_BLOCK;
+    empty->span = sc_span_merge(kind.span, semi.span);
+    return empty;
+}
+
 static ScStmt *sc_parse_block(ScParser *p) {
     ScToken lb = sc_peek(p);
     if (!sc_expect(p, SC_TOK_LBRACE, "expected '{'")) return nullptr;
@@ -1180,9 +1242,11 @@ static ScStmt *sc_parse_block(ScParser *p) {
     ScStmt **stmts = nullptr;
     size_t count = 0;
     size_t cap = 0;
+    const ScLocalTag *outer = p->block_tags;
+    p->block_tags = p->local_tags;
 
     while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
-        ScStmt *st = sc_parse_stmt(p);
+        ScStmt *st = sc_parse_block_item(p);
         if (st == nullptr) { free(stmts); return nullptr; }
         if (count >= cap) {
             cap = cap == 0 ? 8 : cap * 2;
@@ -1194,6 +1258,8 @@ static ScStmt *sc_parse_block(ScParser *p) {
     }
     ScToken rb = sc_peek(p);
     if (!sc_expect(p, SC_TOK_RBRACE, "expected '}'")) { free(stmts); return nullptr; }
+    p->local_tags = p->block_tags;
+    p->block_tags = outer;
 
     ScStmt *blk = sc_arena_alloc(p->arena, ScStmt);
     blk->kind = SC_STMT_BLOCK;
@@ -1283,19 +1349,13 @@ static ScStmt *sc_parse_stmt_impl(ScParser *p) {
         ScSwitchCase *cases = nullptr;
         size_t ccount = 0;
         size_t ccap = 0;
+        const ScLocalTag *outer = p->block_tags;
+        p->block_tags = p->local_tags;
         while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
             ScSwitchCase sc = { .span = sc_peek(p).span };
             if (sc_match(p, SC_TOK_KW_CASE)) {
-                if (sc_peek(p).kind == SC_TOK_INT_LIT) {
-                    sc.value = (int64_t)sc_advance(p).int_val;
-                } else if (sc_peek(p).kind == SC_TOK_IDENT) {
-                    sc.has_sym = true;
-                    sc.case_sym = sc_advance(p).sym;
-                } else {
-                    sc_diag_error(p->diag, "SC0124", sc_peek(p).span, "expected constant in switch case");
-                    free(cases);
-                    return nullptr;
-                }
+                sc.label = sc_parse_assign(p);
+                if (sc.label == nullptr) { free(cases); return nullptr; }
                 if (!sc_expect(p, SC_TOK_COLON, "expected ':' after case label")) { free(cases); return nullptr; }
             } else if (sc_match(p, SC_TOK_KW_DEFAULT)) {
                 sc.is_default = true;
@@ -1312,7 +1372,28 @@ static ScStmt *sc_parse_stmt_impl(ScParser *p) {
                    sc_peek(p).kind != SC_TOK_KW_DEFAULT &&
                    sc_peek(p).kind != SC_TOK_RBRACE &&
                    sc_peek(p).kind != SC_TOK_EOF) {
-                ScStmt *st = sc_parse_stmt(p);
+                if (sc_peek(p).kind == SC_TOK_LBRACKET2 && sc_peek_at(p, 1).kind == SC_TOK_IDENT &&
+                    strcmp(sc_intern_str(p->intern, sc_peek_at(p, 1).sym), "fallthrough") == 0 &&
+                    sc_peek_at(p, 2).kind == SC_TOK_RBRACKET2) {
+                    ScSpan marker = sc_advance(p).span;
+                    sc_advance(p);
+                    sc_advance(p);
+                    if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after [[fallthrough]]")) {
+                        free(stmts);
+                        free(cases);
+                        return nullptr;
+                    }
+                    ScTokKind next = sc_peek(p).kind;
+                    if (next != SC_TOK_KW_CASE && next != SC_TOK_KW_DEFAULT) {
+                        sc_diag_error(p->diag, "SC0124", marker, "[[fallthrough]] must precede the next switch label");
+                        free(stmts);
+                        free(cases);
+                        return nullptr;
+                    }
+                    sc.fallthrough = true;
+                    break;
+                }
+                ScStmt *st = sc_parse_block_item(p);
                 if (st == nullptr) { free(stmts); free(cases); return nullptr; }
                 if (scount >= scap) {
                     scap = scap == 0 ? 4 : scap * 2;
@@ -1338,6 +1419,8 @@ static ScStmt *sc_parse_stmt_impl(ScParser *p) {
         }
         ScToken rb = sc_peek(p);
         if (!sc_expect(p, SC_TOK_RBRACE, "expected '}' after switch")) { free(cases); return nullptr; }
+        p->local_tags = p->block_tags;
+        p->block_tags = outer;
 
         ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
         s->kind = SC_STMT_SWITCH;
@@ -1542,6 +1625,22 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
     size_t lt_count = 0;
     sc_parse_lifetime_params(p, &lt_params, &lt_count);
 
+    ScToken semi = sc_peek(p);
+    if (sc_match(p, SC_TOK_SEMI)) {
+        if (attrs->is_cell || attrs->is_packed || attrs->tagged_by != SC_SYM_NONE ||
+            attrs->drop_fn != SC_SYM_NONE || attrs->drop_ptr_fn != SC_SYM_NONE || lt_count != 0) {
+            sc_diag_error(p->diag, "SC0118", start, "record layout, ownership and lifetimes belong on the definition");
+            return nullptr;
+        }
+        ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
+        d->kind = SC_DECL_STRUCT;
+        d->name = name.sym;
+        d->span = sc_span_merge(start, semi.span);
+        d->record.is_union = is_union;
+        d->record.is_forward = true;
+        return d;
+    }
+
     if (!sc_expect(p, SC_TOK_LBRACE, "expected '{' in struct/union definition")) return nullptr;
 
     ScFieldDecl *fields = nullptr;
@@ -1737,7 +1836,9 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
 
     /* typedef */
     if (sc_match(p, SC_TOK_KW_TYPEDEF)) {
-        if (sc_peek(p).kind == SC_TOK_KW_STRUCT || sc_peek(p).kind == SC_TOK_KW_UNION) {
+        if ((sc_peek(p).kind == SC_TOK_KW_STRUCT || sc_peek(p).kind == SC_TOK_KW_UNION) &&
+            (sc_peek_at(p, 1).kind == SC_TOK_LBRACE ||
+             (sc_peek_at(p, 1).kind == SC_TOK_IDENT && sc_peek_at(p, 2).kind == SC_TOK_LBRACE))) {
             bool is_union = (sc_advance(p).kind == SC_TOK_KW_UNION);
             ScSymId tag = SC_SYM_NONE;
             if (sc_peek(p).kind == SC_TOK_IDENT) {
@@ -1813,10 +1914,10 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         return d;
     }
 
-    /* Standalone struct/union definition: `struct Foo [<'a>] { ... };` */
+    /* Standalone struct/union definition or forward declaration. */
     if ((sc_peek(p).kind == SC_TOK_KW_STRUCT || sc_peek(p).kind == SC_TOK_KW_UNION) &&
         sc_peek_at(p, 1).kind == SC_TOK_IDENT &&
-        (sc_peek_at(p, 2).kind == SC_TOK_LBRACE ||
+        (sc_peek_at(p, 2).kind == SC_TOK_LBRACE || sc_peek_at(p, 2).kind == SC_TOK_SEMI ||
          (sc_peek_at(p, 2).kind == SC_TOK_LT && sc_peek_at(p, 3).kind == SC_TOK_LIFETIME))) {
         bool is_union = (sc_advance(p).kind == SC_TOK_KW_UNION);
         return sc_parse_record_decl(p, is_union, start, &attrs);
@@ -2017,10 +2118,14 @@ bool sc_parse(ScArena *arena,
         decls[count++] = d;
     }
 
-    out_tu->decl_count = count;
-    if (count > 0) {
-        out_tu->decls = sc_arena_alloc_array(arena, ScDecl *, count);
-        memcpy(out_tu->decls, decls, count * sizeof(ScDecl *));
+    out_tu->decl_count = count + p.local_tag_count;
+    if (out_tu->decl_count > 0) {
+        out_tu->decls = sc_arena_alloc_array(arena, ScDecl *, out_tu->decl_count);
+        size_t index = p.local_tag_count;
+        for (const ScLocalTag *tag = p.all_local_tags; tag != nullptr; tag = tag->all) {
+            out_tu->decls[--index] = tag->decl;
+        }
+        if (count > 0) memcpy(out_tu->decls + p.local_tag_count, decls, count * sizeof(ScDecl *));
     } else {
         out_tu->decls = nullptr;
     }

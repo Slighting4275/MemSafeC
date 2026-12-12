@@ -36,6 +36,7 @@ static int run_bindgen(const ScDriverOptions *o) {
 static void dump_layouts(ScFrontend *fe, const ScTargetInfo *target) {
     for (size_t si_i = 0; si_i < fe->sema.struct_count; ++si_i) {
         ScStructInfo *si = fe->sema.structs[si_i];
+        if (si->value_nesting_depth == 0) continue;
         sc_layout_compute_struct(target, si);
         printf("struct %s size=%llu align=%u\n", sc_intern_str(&fe->intern, si->name),
                (unsigned long long)si->byte_size, si->byte_align);

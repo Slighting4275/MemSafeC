@@ -1354,11 +1354,7 @@ static size_t sc_build_switch(ScVrp *v, const ScStmt *s, size_t next, ScVrpTarge
     targets.brk = next;
     for (size_t i = s->switch_s.case_count; i > 0; --i) {
         const ScSwitchCase *c = &s->switch_s.cases[i - 1];
-        /* Backend A uses C fallthrough. Native currently exits an unbroken
-         * case, so include that edge too and prove facts for both paths. */
-        size_t end = following_case == next ? next :
-            sc_add_block(v, (ScVrpBlock){ .next = following_case, .otherwise = next, .branch = true });
-        size_t entry = end;
+        size_t entry = following_case;
         for (size_t j = c->stmt_count; j > 0; --j) {
             entry = sc_build_cfg(v, c->stmts[j - 1], entry, targets);
         }

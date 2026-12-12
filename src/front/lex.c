@@ -42,6 +42,7 @@ const char *sc_tok_kind_name(ScTokKind kind) {
         case SC_TOK_FLOAT_LIT: return "float literal";
         case SC_TOK_CHAR_LIT: return "char literal";
         case SC_TOK_STR_LIT: return "string literal";
+        case SC_TOK_PP_NUMBER: return "preprocessing number";
         case SC_TOK_KW_AUTO: return "auto";
         case SC_TOK_KW_BOOL: return "bool";
         case SC_TOK_KW_BREAK: return "break";

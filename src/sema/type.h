@@ -49,6 +49,7 @@ typedef struct ScStructInfo {
     uint32_t byte_align;
     uint32_t explicit_align;
     uint32_t value_nesting_depth;
+    size_t completion_order; /* for an explicitly forwarded tag, SIZE_MAX if opaque */
     bool is_packed;
     bool has_padding;
     bool layout_computed;

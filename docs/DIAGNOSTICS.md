@@ -49,7 +49,11 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 
 `SC0008` reports an attempt to link an unchecked foreign object with `--link-obj`. Pass the checked Safe C23 source modules to `build` instead.
 
-`SC0233` reports an incomplete record used as a by-value field. Define the record before embedding it, or use a pointer for a recursive data structure.
+`SC0029` reports a malformed macro definition or invocation, invalid token paste, or unsupported preprocessing condition. Check the argument count and the replacement tokens.
+
+`SC0124` reports an invalid or duplicate `switch` label, an unsupported controlling type, or unmarked fallthrough. A `case` value must be an integer constant expression. Mark intentional fallthrough from a nonempty case with `[[fallthrough]];`.
+
+`SC0233` reports an operation that requires a complete record. Define the record before using its layout, or pass a borrowed pointer to an opaque record.
 
 `SC0234` reports excess elements in an initializer for a fixed-size array or scalar object.
 

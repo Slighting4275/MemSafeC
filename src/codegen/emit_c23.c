@@ -206,7 +206,8 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
             break;
         case SC_TY_STRUCT:
             if (ty->is_const) fputs("const ", em->out);
-            fprintf(em->out, "struct %s", sc_intern_str(em->intern, ty->record->name));
+            fprintf(em->out, "%s %s", ty->record->is_union ? "union" : "struct",
+                    sc_intern_str(em->intern, ty->record->name));
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
         case SC_TY_ENUM:
@@ -1237,24 +1238,37 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             fprintf(em->out, "sc_rt_arena_free(&_sc_arena_%s);\n", sc_intern_str(em->intern, s->arena_op.name));
             break;
         case SC_STMT_SWITCH: {
+            const ScExpr *condition = s->switch_s.cond;
+            ScCType control = sc_ctype_promote(sc_ctype_of_expr(em->sema->target, em->sema->diag, condition));
             sc_indent(em);
             fputs("switch (", em->out);
-            sc_emit_expr(em, s->switch_s.cond, false, nullptr);
-            fputs(") {\n", em->out);
+            if (control.bit_precise) {
+                fprintf(em->out, "(%s_BitInt(%u))(", control.is_u ? "unsigned " : "", control.bits);
+            } else {
+                fprintf(em->out, "(%sint%u_t)(", control.is_u ? "u" : "", control.bits);
+            }
+            sc_emit_expr(em, condition, false, nullptr);
+            fputs(")) {\n", em->out);
             em->indent++;
             for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
                 const ScSwitchCase *c = &s->switch_s.cases[ci];
                 sc_indent(em);
                 if (c->is_default) {
                     fputs("default:\n", em->out);
-                } else if (c->has_sym) {
-                    fprintf(em->out, "case %s:\n", sc_intern_str(em->intern, c->case_sym));
+                } else if (control.is_u && c->value < 0) {
+                    fprintf(em->out, "case %lluULL:\n", (unsigned long long)c->value);
+                } else if (c->value == INT64_MIN) {
+                    fputs("case (-9223372036854775807LL - 1):\n", em->out);
                 } else {
                     fprintf(em->out, "case %lld:\n", (long long)c->value);
                 }
                 em->indent++;
                 for (size_t si = 0; si < c->stmt_count; ++si) {
                     sc_emit_stmt(em, c->stmts[si]);
+                }
+                if (c->fallthrough) {
+                    sc_indent(em);
+                    fputs("[[fallthrough]];\n", em->out);
                 }
                 em->indent--;
             }
@@ -1362,6 +1376,13 @@ bool sc_emit_c23(const ScInterner *intern,
         fputs("};\n\n", out);
     }
 
+    for (size_t i = 0; i < sema->struct_count; ++i) {
+        const ScStructInfo *si = sema->structs[i];
+        if (si->completion_order != 0) {
+            fprintf(out, "%s %s;\n", si->is_union ? "union" : "struct", sc_intern_str(intern, si->name));
+        }
+    }
+
     /* Emit generated slice struct definitions */
     for (size_t i = 0; i < em.slice_count; ++i) {
         const ScSliceTypeReg *sr = &em.slices[i];
@@ -1379,6 +1400,7 @@ bool sc_emit_c23(const ScInterner *intern,
     /* Emit struct definitions (including C-ABI transparent tagged unions) */
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
+        if (si->value_nesting_depth == 0) continue;
         fprintf(out, "struct %s {\n", sc_intern_str(intern, si->name));
         bool in_union = false;
         for (size_t f = 0; f < si->field_count; ++f) {

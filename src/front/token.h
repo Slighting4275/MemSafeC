@@ -17,6 +17,7 @@ typedef enum ScTokKind : uint16_t {
     SC_TOK_FLOAT_LIT,
     SC_TOK_CHAR_LIT,
     SC_TOK_STR_LIT,
+    SC_TOK_PP_NUMBER, /* preprocessing number that is not a language literal */
 
     /* C23 Keywords */
     SC_TOK_KW_AUTO,

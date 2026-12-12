@@ -2453,31 +2453,36 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             break;
         }
         case SC_STMT_SWITCH: {
-            uint32_t cv = lir_lower_expr(lc, s->switch_s.cond);
+            const ScExpr *cond = s->switch_s.cond;
+            uint32_t cv = lir_lower_expr(lc, cond);
+            ScCType type = lir_cty(lc, cond);
+            cv = lir_convert(lc, cv, type, sc_ctype_promote(type));
             uint32_t join_bb = lir_add_bb(lc->fn);
             ScLirJumpTarget outer_break = lc->break_target;
             lc->break_target = (ScLirJumpTarget){ .block = join_bb };
-            uint32_t disp_bb = lc->cur_bb;
-            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
+            size_t count = s->switch_s.case_count;
+            uint32_t *entries = count ? sc_arena_alloc_array(lc->arena, uint32_t, count) : nullptr;
+            uint32_t fallback = join_bb;
+            for (size_t ci = 0; ci < count; ++ci) {
+                entries[ci] = lir_add_bb(lc->fn);
+                if (s->switch_s.cases[ci].is_default) fallback = entries[ci];
+            }
+            for (size_t ci = 0; ci < count; ++ci) {
                 const ScSwitchCase *c = &s->switch_s.cases[ci];
-                uint32_t case_bb = lir_add_bb(lc->fn);
-                uint32_t next_bb = (ci + 1 < s->switch_s.case_count) ? lir_add_bb(lc->fn) : join_bb;
-                lc->cur_bb = disp_bb;
-                if (c->is_default) {
-                    lir_jmp(lc, case_bb);
-                } else {
-                    uint32_t kv = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = kv, .imm = c->value });
-                    uint32_t eq = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_CMP_EQ, .dst = eq, .a = cv, .b = kv });
-                    lir_jnz(lc, eq, case_bb, next_bb);
-                }
-                lc->cur_bb = case_bb;
+                if (c->is_default) continue;
+                uint32_t next = lir_add_bb(lc->fn);
+                uint32_t eq = lir_op2(lc, LIR_CMP_EQ, cv, lir_k(lc, c->value));
+                lir_jnz(lc, eq, entries[ci], next);
+                lc->cur_bb = next;
+            }
+            lir_jmp(lc, fallback);
+            for (size_t ci = 0; ci < count; ++ci) {
+                const ScSwitchCase *c = &s->switch_s.cases[ci];
+                lc->cur_bb = entries[ci];
                 for (size_t si = 0; si < c->stmt_count; ++si) {
                     lir_lower_stmt(lc, c->stmts[si]);
                 }
-                lir_jmp(lc, join_bb);
-                disp_bb = next_bb;
+                lir_jmp(lc, ci + 1 < count ? entries[ci + 1] : join_bb);
             }
             lc->break_target = outer_break;
             lc->cur_bb = join_bb;

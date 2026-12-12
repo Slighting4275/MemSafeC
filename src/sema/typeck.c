@@ -73,6 +73,7 @@ typedef struct ScTypeChecker {
     size_t td_cap;
     ScDecl **earlier_decls;
     size_t earlier_decl_count;
+    size_t decl_order;
     ScEarlyConstant *earlier_constants;
 
     ScType *current_ret_type;
@@ -904,14 +905,25 @@ static uint32_t sc_value_type_nesting(const ScType *type) {
     return arrays + 1;
 }
 
-static bool sc_complete_object_type(const ScType *type) {
+static bool sc_incomplete_record(const ScTypeChecker *tc, const ScType *type) {
+    return type != nullptr && type->kind == SC_TY_STRUCT &&
+           (type->record->value_nesting_depth == 0 || type->record->completion_order > tc->decl_order);
+}
+
+static bool sc_complete_object_type(const ScTypeChecker *tc, const ScType *type) {
     while (type != nullptr && type->kind == SC_TY_ARRAY) {
         if (type->array.len == 0) return false;
         type = type->array.elem;
     }
     if (type == nullptr || type->kind == SC_TY_ERROR || type->kind == SC_TY_FUNC) return false;
     if (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_VOID) return false;
-    return type->kind != SC_TY_STRUCT || type->record->value_nesting_depth != 0;
+    return !sc_incomplete_record(tc, type);
+}
+
+static bool sc_require_complete_record(ScTypeChecker *tc, const ScType *type, ScSpan span) {
+    if (!sc_incomplete_record(tc, type)) return true;
+    sc_diag_error(tc->ctx->diag, "SC0233", span, "operation requires a complete record type");
+    return false;
 }
 
 static ScType *sc_check_resolved_type(ScTypeChecker *tc, ScType *type, ScSpan span) {
@@ -950,7 +962,7 @@ static ScType *sc_resolve_type(ScTypeChecker *tc, const ScAstType *at) {
 static bool sc_resolve_alignment(ScTypeChecker *tc, const ScExpr *query, uint64_t *alignment) {
     ScType *type = sc_resolve_type(tc, query->type_query.target_type);
     if (type != nullptr && type->kind == SC_TY_ERROR) return false;
-    if (!sc_complete_object_type(type)) {
+    if (!sc_complete_object_type(tc, type)) {
         sc_diag_error(tc->ctx->diag, "SC0219", query->span, "alignof requires a complete object type");
         return false;
     }
@@ -965,9 +977,18 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
         case SC_AST_TY_PRIM:
             return sc_make_prim(a, at->prim, at->is_const);
         case SC_AST_TY_NAMED: {
-            ScStructInfo *si = sc_lookup_struct(tc->ctx, at->named.name);
+            bool record_tag = at->named.is_struct_tag || at->named.is_union_tag;
+            if (!record_tag && !at->named.is_enum_tag) {
+                ScType *td = sc_lookup_typedef(tc, at->named.name);
+                if (td != nullptr) return at->is_const ? sc_clone_with_const(a, td, true) : td;
+            }
+            ScStructInfo *si = at->named.is_enum_tag ? nullptr : sc_lookup_struct(tc->ctx, at->named.name);
             if (si != nullptr) {
-                if (si->is_union) {
+                if (record_tag && si->is_union != at->named.is_union_tag) {
+                    sc_diag_error(tc->ctx->diag, "SC0227", at->span, "record tag uses a different kind");
+                    return tc->ctx->ty_error;
+                }
+                if (si->is_union && si->completion_order != SIZE_MAX) {
                     sc_diag_error(tc->ctx->diag, "SC0201", at->span,
                                   "untagged C union is forbidden in safe mode");
                 }
@@ -977,17 +998,13 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
                 t->record = si;
                 return t;
             }
-            ScEnumInfo *ei = sc_lookup_enum(tc->ctx, at->named.name);
+            ScEnumInfo *ei = record_tag ? nullptr : sc_lookup_enum(tc->ctx, at->named.name);
             if (ei != nullptr) {
                 ScType *t = sc_arena_alloc(a, ScType);
                 t->kind = SC_TY_ENUM;
                 t->is_const = at->is_const;
                 t->enum_info = ei;
                 return t;
-            }
-            ScType *td = sc_lookup_typedef(tc, at->named.name);
-            if (td != nullptr) {
-                return at->is_const ? sc_clone_with_const(a, td, true) : td;
             }
             sc_diag_error(tc->ctx->diag, "SC0211", at->span, "unknown type name");
             return tc->ctx->ty_error;
@@ -1003,6 +1020,11 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             t->ptr.is_noescape = at->is_noescape;
             t->ptr.is_static_lt = at->is_static_lt;
             t->ptr.lifetime = at->lifetime;
+            if (t->ptr.is_owned && inner != nullptr && inner->kind == SC_TY_STRUCT &&
+                inner->record->completion_order == SIZE_MAX) {
+                sc_require_complete_record(tc, inner, at->span);
+                return tc->ctx->ty_error;
+            }
             sc_check_array_indirection(tc, inner, t->ptr.is_owned, at->span);
             return t;
         }
@@ -1016,7 +1038,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
                 return tc->ctx->ty_error;
             }
             if (elem == tc->ctx->ty_error) return elem;
-            if (!sc_complete_object_type(elem)) {
+            if (!sc_complete_object_type(tc, elem)) {
                 sc_diag_error(tc->ctx->diag, "SC0233", at->span, "array element must have complete object type");
                 return tc->ctx->ty_error;
             }
@@ -1035,6 +1057,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
         }
         case SC_AST_TY_SLICE: {
             ScType *elem = sc_resolve_type(tc, at->slice.elem);
+            if (!sc_require_complete_record(tc, elem, at->span)) return tc->ctx->ty_error;
             ScType *t = sc_arena_alloc(a, ScType);
             t->kind = SC_TY_SLICE;
             t->is_const = at->is_const;
@@ -1585,7 +1608,7 @@ static bool sc_select_generic(ScTypeChecker *tc, ScExpr *e) {
             continue;
         }
         ScType *type = sc_resolve_type(tc, item->type);
-        if (!sc_complete_object_type(type) || !sc_generic_type_known(type)) {
+        if (!sc_complete_object_type(tc, type) || !sc_generic_type_known(type)) {
             if (type != tc->ctx->ty_error) {
                 sc_diag_error(diag, "SC0244", item->span, "_Generic association requires a complete object type");
             }
@@ -1800,6 +1823,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     e->ty = tc->ctx->ty_error;
                     return e->ty;
                 }
+                if (!sc_require_complete_record(tc, op_ty->ptr.inner, e->span)) return tc->ctx->ty_error;
                 e->ty = op_ty->ptr.inner;
                 return e->ty;
             }
@@ -1896,6 +1920,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             if (cty->kind == SC_TY_FUNC ||
                 (cty->kind == SC_TY_PTR && cty->ptr.inner->kind == SC_TY_FUNC)) {
                 const ScType *fty = (cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
+                if (!sc_require_complete_record(tc, fty->func.ret, e->span)) return tc->ctx->ty_error;
                 if (fty->func.is_foreign) {
                     sc_diag_error(tc->ctx->diag, "SC0226", e->span,
                                   "calls to unchecked foreign functions are disabled");
@@ -1950,6 +1975,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
             const ScStructInfo *si = rec_ty->record;
+            if (!sc_require_complete_record(tc, rec_ty, e->span)) return tc->ctx->ty_error;
             for (size_t i = 0; i < si->field_count; ++i) {
                 if (si->fields[i].name == e->member.field) {
                     ScType *ft = si->fields[i].type;
@@ -2155,6 +2181,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_CAST: {
             ScType *dst = sc_resolve_type(tc, e->cast.target_type);
             ScType *src = sc_check_expr(tc, e->cast.expr);
+            if (!sc_require_complete_record(tc, dst, e->span)) return tc->ctx->ty_error;
             if ((dst->kind == SC_TY_PTR || src->kind == SC_TY_PTR)) {
                 /* Discarding a pointer does not create a new reference. */
                 bool is_void_discard = (dst->kind == SC_TY_PRIM && dst->prim == SC_PRIM_VOID);
@@ -2171,6 +2198,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 if (!sc_resolve_alignment(tc, e, &e->type_query.value)) return tc->ctx->ty_error;
             } else {
                 ScType *rt = sc_resolve_type(tc, e->type_query.target_type);
+                if (!sc_require_complete_record(tc, rt, e->span)) return tc->ctx->ty_error;
                 e->type_query.resolved_type = rt;
                 e->type_query.value = sc_layout_of(tc->ctx->target, rt).size;
             }
@@ -2181,6 +2209,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             ScExpr *operand = e->sizeof_expr.expr;
             ScType *type = sc_check_unevaluated(tc, operand);
             if (type == nullptr || type == tc->ctx->ty_error) return tc->ctx->ty_error;
+            if (!sc_require_complete_record(tc, type, e->span)) return tc->ctx->ty_error;
             if (sc_expr_bitfield(operand) != nullptr) {
                 sc_diag_error(tc->ctx->diag, "SC0224", operand->span, "sizeof cannot be applied to a bitfield");
                 return tc->ctx->ty_error;
@@ -2201,6 +2230,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             ScType *type = e->init_list.type != nullptr
                                ? sc_resolve_type(tc, e->init_list.type)
                                : init_type;
+            if (!sc_require_complete_record(tc, type, e->span)) return tc->ctx->ty_error;
             bool scalar = type != nullptr && (type->kind == SC_TY_PRIM || type->kind == SC_TY_PTR ||
                                               type->kind == SC_TY_ENUM || type->kind == SC_TY_BITINT);
             if (type != nullptr && (type->kind == SC_TY_SLICE || type->kind == SC_TY_FUNC ||
@@ -2265,6 +2295,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                               "arena_alloc references an arena region that is not active in this scope");
             }
             ScType *inner = sc_resolve_type(tc, e->arena_alloc.alloc_type);
+            if (!sc_require_complete_record(tc, inner, e->span)) return tc->ctx->ty_error;
             sc_reject_zeroed(tc, inner, e->span, "this arena allocation");
             ScType *ptr = sc_make_ptr(a, inner, false, false);
             ptr->ptr.lifetime = e->arena_alloc.arena_name;
@@ -2291,8 +2322,8 @@ typedef struct ScConstVal {
 
 typedef enum ScFoldMode {
     SC_FOLD_VALUE,             /* existing Safe C arithmetic, including signed wrap */
-    SC_FOLD_ARRAY_BOUND,       /* checked integer constant expression */
-    SC_FOLD_UNEVALUATED_BOUND, /* validate the operands of a short-circuited expression */
+    SC_FOLD_INTEGER_CONSTANT,  /* checked integer constant expression */
+    SC_FOLD_UNEVALUATED_CONST,  /* validate the operands of a short-circuited expression */
 } ScFoldMode;
 
 static constexpr ScCType sc_fold_int = { SC_C_INT, 32, false, false };
@@ -2329,7 +2360,7 @@ static bool sc_constexpr_value(ScTypeChecker *tc, const ScAstType *ast, const Sc
     ScCType scalar = sc_ctype_of_type(tc->ctx->target, type);
     if (!sc_ctype_is_int(scalar) || scalar.bits > 64) return false;
     ScConstVal value = {};
-    if (!sc_fold(tc, init, SC_FOLD_ARRAY_BOUND, &value)) return false;
+    if (!sc_fold(tc, init, SC_FOLD_INTEGER_CONSTANT, &value)) return false;
     *bits = sc_fold_reduce(value.v, scalar);
     return true;
 }
@@ -2341,7 +2372,7 @@ static bool sc_fold_binary(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, 
     if (op == SC_TOK_AMPAMP || op == SC_TOK_PIPEPIPE) {
         /* the right operand is evaluated only when it decides the result */
         if ((op == SC_TOK_AMPAMP) == (a.v == 0)) {
-            if (mode != SC_FOLD_VALUE && !sc_fold(tc, e->binary.rhs, SC_FOLD_UNEVALUATED_BOUND, &b)) return false;
+            if (mode != SC_FOLD_VALUE && !sc_fold(tc, e->binary.rhs, SC_FOLD_UNEVALUATED_CONST, &b)) return false;
             *out = (ScConstVal){ op == SC_TOK_PIPEPIPE, sc_fold_int };
             return true;
         }
@@ -2353,7 +2384,7 @@ static bool sc_fold_binary(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, 
     if (op == SC_TOK_LSHIFT || op == SC_TOK_RSHIFT) {
         ScCType t = sc_ctype_promote(sc_fold_type(a.t));
         if (t.bits > 64) return false;
-        if (mode == SC_FOLD_UNEVALUATED_BOUND) {
+        if (mode == SC_FOLD_UNEVALUATED_CONST) {
             *out = (ScConstVal){ 0, t };
             return true;
         }
@@ -2363,7 +2394,7 @@ static bool sc_fold_binary(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, 
         uint64_t r = 0;
         if (op == SC_TOK_LSHIFT) {
             uint64_t signed_max = (UINT64_C(1) << (t.bits - 1U)) - 1U;
-            if (mode == SC_FOLD_ARRAY_BOUND && !t.is_u && a.v > signed_max >> b.v) return false;
+            if (mode == SC_FOLD_INTEGER_CONSTANT && !t.is_u && a.v > signed_max >> b.v) return false;
             r = a.v << b.v;
         } else if (t.is_u || (int64_t)a.v >= 0) r = a.v >> b.v;
         else r = ~(~a.v >> b.v); /* arithmetic shift of a negative value */
@@ -2375,7 +2406,7 @@ static bool sc_fold_binary(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, 
     a = sc_fold_conv(a, t);
     b = sc_fold_conv(b, t);
     int64_t sa = (int64_t)a.v, sb = (int64_t)b.v;
-    if (mode == SC_FOLD_ARRAY_BOUND && !t.is_u &&
+    if (mode == SC_FOLD_INTEGER_CONSTANT && !t.is_u &&
         (op == SC_TOK_PLUS || op == SC_TOK_MINUS || op == SC_TOK_STAR)) {
         int64_t value;
         bool overflow = op == SC_TOK_PLUS ? ckd_add(&value, sa, sb)
@@ -2395,7 +2426,7 @@ static bool sc_fold_binary(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, 
         case SC_TOK_CARET: r = a.v ^ b.v; break;
         case SC_TOK_SLASH:
         case SC_TOK_PERCENT:
-            if (mode == SC_FOLD_UNEVALUATED_BOUND) break;
+            if (mode == SC_FOLD_UNEVALUATED_CONST) break;
             if (b.v == 0) return false;
             if (t.is_u) {
                 r = op == SC_TOK_SLASH ? a.v / b.v : a.v % b.v;
@@ -2449,11 +2480,13 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
                 ScEarlyConstant *cached = &tc->earlier_constants[earlier];
                 if (!cached->checked) {
                     cached->checked = true;
-                    size_t saved = tc->earlier_decl_count;
+                    size_t saved = tc->earlier_decl_count, saved_order = tc->decl_order;
                     tc->earlier_decl_count = earlier;
+                    tc->decl_order = earlier;
                     (void)sc_check_expr_as(tc, decl->global.init, e->ty);
                     cached->known = sc_constexpr_value(tc, decl->global.type, e->ty, decl->global.init, &cached->bits);
                     tc->earlier_decl_count = saved;
+                    tc->decl_order = saved_order;
                 }
                 if (!cached->known) return false;
                 bits = cached->bits;
@@ -2474,7 +2507,7 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
         case SC_EXPR_TYPE_QUERY: {
             if (!e->type_query.alignment) {
                 if (mode != SC_FOLD_VALUE) {
-                    if (!sc_complete_object_type(e->type_query.resolved_type)) return false;
+                    if (!sc_complete_object_type(tc, e->type_query.resolved_type)) return false;
                     *out = (ScConstVal){ e->type_query.value, et };
                     return true;
                 }
@@ -2493,7 +2526,7 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             const ScExpr *operand = e->sizeof_expr.expr;
             const ScType *t = operand != nullptr ? operand->ty : nullptr;
             if (t == nullptr || t->kind == SC_TY_ERROR) return false;
-            if (mode != SC_FOLD_VALUE && !sc_complete_object_type(t)) return false;
+            if (mode != SC_FOLD_VALUE && !sc_complete_object_type(tc, t)) return false;
             *out = (ScConstVal){ e->sizeof_expr.value, et };
             return true;
         }
@@ -2519,7 +2552,7 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             switch (e->unary.op) {
                 case SC_TOK_PLUS:  *out = x; return true;
                 case SC_TOK_MINUS:
-                    if (mode == SC_FOLD_ARRAY_BOUND && sc_fold_is_min(x.v, t)) return false;
+                    if (mode == SC_FOLD_INTEGER_CONSTANT && sc_fold_is_min(x.v, t)) return false;
                     *out = (ScConstVal){ sc_fold_reduce(0U - x.v, t), t };
                     return true;
                 case SC_TOK_TILDE: *out = (ScConstVal){ sc_fold_reduce(~x.v, t), t }; return true;
@@ -2534,7 +2567,7 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             /* C evaluates only the chosen arm, but the result has the common type of both */
             if (!sc_fold(tc, c.v != 0 ? e->ternary.then_expr : e->ternary.else_expr, mode, &x)) return false;
             const ScExpr *other = c.v != 0 ? e->ternary.else_expr : e->ternary.then_expr;
-            if (mode != SC_FOLD_VALUE && !sc_fold(tc, other, SC_FOLD_UNEVALUATED_BOUND, &y)) return false;
+            if (mode != SC_FOLD_VALUE && !sc_fold(tc, other, SC_FOLD_UNEVALUATED_CONST, &y)) return false;
             y.t = sc_fold_type(sc_ctype_of_expr(target, tc->ctx->diag, other));
             ScCType t = sc_ctype_common(sc_fold_type(x.t), y.t);
             if (!sc_ctype_is_int(t) || t.bits > 64) return false;
@@ -2564,6 +2597,34 @@ static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out) 
     return true;
 }
 
+static void sc_check_switch_label(ScTypeChecker *tc, ScSwitchCase *cases, size_t index,
+                                  ScCType promoted) {
+    ScSwitchCase *label = &cases[index];
+    if (!label->is_default) {
+        ScType *type = sc_check_unevaluated(tc, label->label);
+        if (type == tc->ctx->ty_error) return;
+        ScConstVal folded = {};
+        if (!sc_ctype_is_int(sc_ctype_of_type(tc->ctx->target, type)) ||
+            !sc_fold(tc, label->label, SC_FOLD_INTEGER_CONSTANT, &folded)) {
+            sc_diag_error(tc->ctx->diag, "SC0124", label->label->span,
+                          "case label must be a valid integer constant expression");
+            return;
+        }
+        if (!sc_ctype_is_int(promoted) || promoted.bits > 64) return;
+        label->value = (int64_t)sc_fold_conv(folded, promoted).v;
+        label->valid_value = true;
+    }
+    for (size_t i = 0; i < index; ++i) {
+        const ScSwitchCase *prior = &cases[i];
+        if (prior->is_default == label->is_default &&
+            (label->is_default || (prior->valid_value && prior->value == label->value))) {
+            sc_diag_error(tc->ctx->diag, "SC0124", label->span, label->is_default
+                          ? "duplicate default label" : "duplicate case value after conversion to the switch type");
+            break;
+        }
+    }
+}
+
 static bool sc_array_bound(ScTypeChecker *tc, ScExpr *expr, ScSpan span, uint64_t *length) {
     if (expr == nullptr) {
         sc_diag_error(tc->ctx->diag, "SC0206", span, "fixed arrays require a specified bound");
@@ -2576,7 +2637,7 @@ static bool sc_array_bound(ScTypeChecker *tc, ScExpr *expr, ScSpan span, uint64_
     if (type == tc->ctx->ty_error) return false;
     ScCType ctype = sc_ctype_of_type(tc->ctx->target, type);
     ScConstVal folded = {};
-    if (!sc_ctype_is_int(ctype) || !sc_fold(tc, expr, SC_FOLD_ARRAY_BOUND, &folded)) {
+    if (!sc_ctype_is_int(ctype) || !sc_fold(tc, expr, SC_FOLD_INTEGER_CONSTANT, &folded)) {
         sc_diag_error(tc->ctx->diag, "SC0206", expr->span,
                       "array bound must be a valid integer constant expression; variable-length arrays are forbidden");
         return false;
@@ -2756,6 +2817,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                               "unsynchronized mutable static variable is forbidden in safe mode");
             }
             ScType *ty = sc_resolve_type(tc, s->var.type);
+            if (!sc_require_complete_record(tc, ty, s->span)) return;
             /* M5d: C23 infers `auto` only for a plain identifier declarator.
              * `auto a[4] = {...}` left a null element type that the native
              * back end then dereferenced (found by the extended fuzz pass). */
@@ -2979,21 +3041,19 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             break;
         case SC_STMT_SWITCH: {
-            (void)sc_check_expr(tc, s->switch_s.cond);
+            ScExpr *cond = s->switch_s.cond;
+            ScType *cond_type = sc_check_expr(tc, cond);
+            ScCType ctype = sc_ctype_promote(sc_ctype_of_expr(tc->ctx->target, tc->ctx->diag, cond));
+            if (cond_type != tc->ctx->ty_error && (!sc_ctype_is_int(ctype) || ctype.bits > 64)) {
+                sc_diag_error(tc->ctx->diag, "SC0124", cond->span,
+                              "switch requires an integer controlling expression up to 64 bits wide");
+            }
             tc->scope_depth++;
             uint32_t outer_break = tc->break_depth;
             tc->break_depth = tc->scope_depth;
             for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
                 ScSwitchCase *c = &s->switch_s.cases[ci];
-                if (!c->is_default && c->has_sym) {
-                    int64_t ev = 0;
-                    if (sc_lookup_enum_val(tc->ctx, c->case_sym, &ev)) {
-                        c->value = ev;
-                    } else {
-                        sc_diag_error(tc->ctx->diag, "SC0212", c->span,
-                                      "undeclared enum constant in switch case");
-                    }
-                }
+                sc_check_switch_label(tc, s->switch_s.cases, ci, ctype);
                 for (size_t si = 0; si < c->stmt_count; ++si) {
                     ScStmt *cs = c->stmts[si];
                     sc_check_stmt(tc, cs);
@@ -3101,33 +3161,46 @@ static bool sc_same_tag_definition(const ScDecl *a, const ScDecl *b) {
  * Compare expanded tokens so a different header macro cannot change a layout
  * after references to it have already been resolved. */
 static bool sc_merge_tags(ScDiagEngine *diag, ScTranslationUnit *tu) {
-    bool *repeated = nullptr;
+    bool *repeated = calloc(tu->decl_count, sizeof(*repeated));
+    if (tu->decl_count != 0 && repeated == nullptr) abort();
     for (size_t i = 0; i < tu->decl_count; ++i) {
-        const ScDecl *decl = tu->decls[i];
+        ScDecl *decl = tu->decls[i];
         if (decl->kind != SC_DECL_STRUCT && decl->kind != SC_DECL_ENUM) continue;
+        bool forward = decl->kind == SC_DECL_STRUCT && decl->record.is_forward;
         for (size_t j = 0; j < i; ++j) {
-            const ScDecl *prior = tu->decls[j];
-            if (prior->kind != decl->kind || prior->name != decl->name) continue;
+            ScDecl *prior = tu->decls[j];
+            if (prior->name != decl->name ||
+                (prior->kind != SC_DECL_STRUCT && prior->kind != SC_DECL_ENUM)) continue;
+            bool prior_forward = prior->kind == SC_DECL_STRUCT && prior->record.is_forward;
+            if (forward || prior_forward) {
+                if (prior->kind != decl->kind || prior->record.is_union != decl->record.is_union) {
+                    sc_diag_error(diag, "SC0227", decl->span, "forward declaration conflicts with the kind of this tag");
+                    free(repeated);
+                    return false;
+                }
+                if (forward) {
+                    repeated[i] = true;
+                } else {
+                    repeated[j] = true;
+                    if (prior->tag_input == decl->tag_input) decl->record.has_forward = true;
+                }
+                continue;
+            }
+            if (prior->kind != decl->kind) continue;
             if (prior->tag_input == decl->tag_input || !sc_same_tag_definition(prior, decl)) {
                 sc_diag_error(diag, "SC0227", decl->span, "conflicting or repeated tag definition");
                 free(repeated);
                 return false;
             }
-            if (repeated == nullptr) {
-                repeated = calloc(tu->decl_count, sizeof(*repeated));
-                if (repeated == nullptr) abort();
-            }
             repeated[i] = true;
         }
     }
-    if (repeated != nullptr) {
-        size_t count = 0;
-        for (size_t i = 0; i < tu->decl_count; ++i) {
-            if (!repeated[i]) tu->decls[count++] = tu->decls[i];
-        }
-        tu->decl_count = count;
-        free(repeated);
+    size_t count = 0;
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        if (!repeated[i]) tu->decls[count++] = tu->decls[i];
     }
+    tu->decl_count = count;
+    free(repeated);
     return true;
 }
 
@@ -3138,6 +3211,7 @@ static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
                       "unsynchronized mutable global variable is forbidden in safe mode");
     }
     ScType *type = sc_resolve_type(tc, d->global.type);
+    if (!sc_require_complete_record(tc, type, d->span)) return;
     d->global.resolved_type = type;
     sc_check_array_storage(tc, type, d->span);
     if (d->global.init != nullptr) {
@@ -3218,7 +3292,7 @@ bool sc_typecheck(ScArena *arena,
                 entry->has_int_constant = true;
             }
         } else if (d->kind == SC_DECL_STRUCT) {
-            if (d->record.is_union) {
+            if (d->record.is_union && !d->record.is_forward) {
                 sc_diag_error(diag, "SC0201", d->span,
                               "untagged C union declaration is forbidden in safe mode");
             }
@@ -3226,8 +3300,9 @@ bool sc_typecheck(ScArena *arena,
             si->name = d->name;
             si->decl_span = d->span;
             si->is_union = d->record.is_union;
+            si->completion_order = d->record.is_forward ? SIZE_MAX : d->record.has_forward ? i : 0;
             si->is_packed = d->record.is_packed;
-            si->is_interior_mutable = d->record.is_cell;
+            si->is_interior_mutable = d->record.is_cell || d->record.is_forward;
             si->tagged_by = d->record.tagged_by;
             si->is_tagged_union = (d->record.tagged_by != SC_SYM_NONE);
             si->drop_fn = d->record.drop_fn;
@@ -3248,6 +3323,7 @@ bool sc_typecheck(ScArena *arena,
     tc.earlier_constants = sc_arena_alloc_array(arena, ScEarlyConstant, tu->decl_count);
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         tc.earlier_decl_count = i;
+        tc.decl_order = i;
         ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_TYPEDEF) {
             ScType *t = sc_resolve_type(&tc, d->typedef_d.type);
@@ -3259,7 +3335,7 @@ bool sc_typecheck(ScArena *arena,
                 tc.td_cap = nc;
             }
             tc.typedefs[tc.td_count++] = (ScTypedefEntry){ .name = d->name, .type = t };
-        } else if (d->kind == SC_DECL_STRUCT) {
+        } else if (d->kind == SC_DECL_STRUCT && !d->record.is_forward) {
             ScStructInfo *si = sc_lookup_struct(out_ctx, d->name);
             uint32_t value_depth = 1;
             si->field_count = d->record.field_count;
@@ -3352,6 +3428,23 @@ bool sc_typecheck(ScArena *arena,
     tc.earlier_decl_count = 0;
 
     if (diag->recursion_limit_exceeded) goto cleanup;
+    /* Reference fields can point to records completed later. Propagate the
+     * interior-mutability flag through these edges before checking functions. */
+    bool changed;
+    do {
+        changed = false;
+        for (size_t i = out_ctx->struct_count; i > 0; --i) {
+            ScStructInfo *record = out_ctx->structs[i - 1];
+            if (record->is_interior_mutable) continue;
+            for (size_t f = 0; f < record->field_count; ++f) {
+                if (sc_type_is_interior_mutable(record->fields[f].type)) {
+                    record->is_interior_mutable = true;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    } while (changed);
     sc_glue_settle_destructors(out_ctx);
 
     /* Pass 3: Register built-in safe intrinsics, function signatures & globals */
@@ -3375,6 +3468,7 @@ bool sc_typecheck(ScArena *arena,
     }
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
+        tc.decl_order = i;
         if (d->kind == SC_DECL_FUNC) {
             if (d->func.is_variadic) {
                 sc_diag_error(diag, "SC0205", d->span,
@@ -3383,6 +3477,7 @@ bool sc_typecheck(ScArena *arena,
             ScType *ft = sc_arena_alloc(arena, ScType);
             ft->kind = SC_TY_FUNC;
             ft->func.ret = sc_resolve_type(&tc, d->func.ret_type);
+            if (d->func.body != nullptr) sc_require_complete_record(&tc, ft->func.ret, d->span);
             if (ft->func.ret != nullptr && ft->func.ret->kind == SC_TY_ARRAY) {
                 sc_diag_error(diag, "SC0214", d->span, "a function cannot return an array by value");
             }
@@ -3421,6 +3516,9 @@ bool sc_typecheck(ScArena *arena,
                         ft->func.params[p] = sc_resolve_type(&tc, param);
                     }
                     d->func.params[p].resolved_type = ft->func.params[p];
+                    if (d->func.body != nullptr) {
+                        sc_require_complete_record(&tc, ft->func.params[p], d->func.params[p].span);
+                    }
                 }
             }
             sc_push_sym(&tc, d->name, ft, true);
@@ -3441,6 +3539,7 @@ bool sc_typecheck(ScArena *arena,
     /* Pass 4: Type-check all function bodies */
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
+        tc.decl_order = i;
         if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
             tc.function = d;
             d->func.vrp_bindings = nullptr;

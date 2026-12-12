@@ -35,6 +35,27 @@ static const Rejection REJECTIONS[] = {
     { "SC0241", "__unsafe int main(void) { return 0; }\n" },
     { "SC0241", "__unsafe extern int f(void); int main(void) { return 0; }\n" },
     { "SC0241", "#define BLOCK __unsafe\nint main(void) { BLOCK { return 0; } }\n" },
+    { "SC0241", "#define CAT(a,b) a ## b\nint main(void) { CAT(__un,safe) { return 0; } }\n" },
+    { "SC0029", "#define ADD(a,b) ((a)+(b))\nint main(void) { return ADD(1); }\n" },
+    { "SC0029", "#define CAT(a,b) a ## b\nint main(void) { return CAT(+, *); }\n" },
+    { "SC0029", "#define CALL(a,a) (a)\nint main(void) { return 0; }\n" },
+    { "SC0124", "int main(void) { int n = 0; switch (n) { case _Generic(n, int: n++): return 1; } return 0; }\n" },
+    { "SC0124", "int main(void) { unsigned n = 0; switch (n) {"
+      " case _Generic(n, unsigned: -1): return 1; case 4294967295U: return 2; } return 0; }\n" },
+    { "SC0124", "int main(int argc, char **argv) { (void)argv; switch (argc) {"
+      " case _Generic(argc, int: 1): if (argc != 1) return 1; default: return 0; } }\n" },
+    { "SC0504", "enum K { A, B }; [[sc::tagged_by(tag)]] struct V { enum K tag;"
+      " union { [[sc::when(A)]] int a; [[sc::when(B)]] int b; }; };"
+      " static int read(const struct V *v) { switch (v->tag) { case A:"
+      " case _Generic(v->tag, enum K: B): return v->b; } return 0; }"
+      " int main(void) { struct V v = { .tag = A, .a = 1 }; return read(&v); }\n" },
+    { "SC0233", "struct Opaque; int main(void) { struct Opaque x; return 0; }\n" },
+    { "SC0233", "struct Opaque; int main(void) { arena A {"
+      " struct Opaque *p = arena_alloc(A, struct Opaque); (void)p; } return 0; }\n" },
+    { "SC0233", "struct Later; static int early(void) { return (int)sizeof(struct Later); }"
+      " struct Later { int value; }; int main(void) { return early(); }\n" },
+    { "SC0233", "struct X { int n; }; int main(void) { struct X; return (int)sizeof(struct X); }\n" },
+    { "SC0227", "struct X; union X; int main(void) { return 0; }\n" },
     { "SC0226", "[[sc::ffi_contract(\"safe\")]] extern int f(void); int main(void) { return f(); }\n" },
     { "SC0226", "int main(void) { (void)malloc(1); return 0; }\n" },
     { "SC0226", "int main(void) { (void)puts(\"hello\"); return 0; }\n" },
@@ -352,6 +373,54 @@ int main(int argc, char **argv) {
         "sc_print(word);\n"
         "return _Generic(n, int: sc_write_stdout, default: sc_read_stdin)(&bytes[0], sizeof(bytes)) == 2 ? 0 : 1; }\n");
     require_checked_program(compiler, source, output, include_dir, "OKOK");
+    write_source(source,
+        "#define ADD(a, b) ((a) + (b))\n"
+        "#define ALIAS ADD\n"
+        "#define ZERO() 0\n"
+        "#define EMPTY()\n"
+        "#define TEXT(x) #x\n"
+        "#define EXPANDED_TEXT(x) TEXT(x)\n"
+        "#define CAT(a, b) a ## b\n"
+        "#define SUM(a, ...) ((a) __VA_OPT__(+ (__VA_ARGS__)))\n"
+        "#define HEADER() \"fixture.h\"\n"
+        "#include HEADER()\n"
+        "#if ADD\n"
+        "#define CHOSEN 0\n"
+        "#elif defined(ADD) && ADD(2, 3) == 5 && (1 || (1 / 0))\n"
+        "#define CHOSEN EXPECTED\n"
+        "#else\n"
+        "#define CHOSEN 1\n"
+        "#endif\n"
+        "int main(void) { int CAT(to, tal) = ALIAS\n"
+        "(ADD(1, 2), SUM(3, 4));\n"
+        "sc_print(TEXT(hello /* space */ world));\n"
+        "sc_print(EXPANDED_TEXT(CAT(5,y)));\n"
+        "sc_print(EXPANDED_TEXT(a EMPTY()b));\n"
+        "return CHOSEN == 7 && total == 10 && SUM(5) == 5 && ZERO() == 0 ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "hello world5ya b");
+    write_source(source,
+        "struct Link; struct Link; union Opaque;\n"
+        "typedef struct Link Link;\n"
+        "static int ready(const Link *link);\n"
+        "static int absent(union Opaque *_Nullable opaque) { return opaque == nullptr; }\n"
+        "struct Value { int value; };\n"
+        "struct Link { struct Value data; Link *_Nullable next; };\n"
+        "static int ready(const Link *link) { return link->data.value; }\n"
+        "int main(void) { Link end = {{9}, nullptr};\n"
+        "{ struct Link; struct Link; struct Link *_Nullable p = nullptr;\n"
+        "  if (p != nullptr) return 1; }\n"
+        "if (sizeof(struct Link) != sizeof(Link)) return 2;\n"
+        "return ready(&end) == 9 && absent(nullptr) ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
+        "enum Number { FOUR = 4 };\n"
+        "int main(void) { int effect = 0; unsigned value = -1;\n"
+        "switch (value) { default: return 1;\n"
+        "case _Generic(effect++, int: -1, default: FOUR): break; }\n"
+        "unsigned char small = 1; switch (small) { case _Generic(small, unsigned char: -1): return 3;\n"
+        "case 1: effect += 2; [[fallthrough]]; case 2: effect += 3; break; default: return 4; }\n"
+        "switch (FOUR) { case _Generic(effect, int: FOUR): return effect == 5 ? 0 : 5; default: return 2; } }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
     char generated[160];
     snprintf(generated, sizeof generated, "%s.c", output);
     REQUIRE(unlink(generated) == 0);

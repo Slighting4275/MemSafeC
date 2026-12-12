@@ -281,8 +281,9 @@ static inline bool sc_place_has_index(const ScExpr *e) {
 
 typedef struct ScSwitchCase {
     bool is_default;
-    bool has_sym;
-    ScSymId case_sym;
+    bool valid_value;
+    bool fallthrough;
+    ScExpr *label;
     int64_t value;
     ScStmt **stmts;
     size_t stmt_count;
@@ -535,6 +536,8 @@ typedef struct ScDecl {
             ScFieldDecl *fields;
             size_t field_count;
             bool is_union;
+            bool is_forward;
+            bool has_forward;
             bool is_cell;
             bool is_packed;
             ScSymId tagged_by;

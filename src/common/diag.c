@@ -169,6 +169,7 @@ void sc_diag_emit(ScDiagEngine *diag,
     }
 
     FILE *out = diag->out;
+    if (out == nullptr) return;
     if (code != nullptr && code[0] != '\0') {
         fprintf(out, "%s[%s]: %s\n", sc_severity_str(severity), code, message);
     } else {
