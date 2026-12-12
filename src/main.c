@@ -9,6 +9,7 @@
 #include "sema/layout.h"
 #include "tools/bindgen.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +43,7 @@ static void dump_layouts(ScFrontend *fe, const ScTargetInfo *target) {
             const ScStructField *sf = &si->fields[f];
             const char *fname = sf->name == SC_SYM_NONE ? "<anon>" : sc_intern_str(&fe->intern, sf->name);
             if (sf->is_bitfield) {
-                printf("  field %s bit=%u width=%u\n", fname, sf->bit_offset, sf->bit_width);
+                printf("  field %s bit=%" PRIu64 " width=%u\n", fname, sf->bit_offset, sf->bit_width);
             } else {
                 printf("  field %s byte=%llu\n", fname, (unsigned long long)sf->byte_offset);
             }

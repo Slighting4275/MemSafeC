@@ -149,6 +149,19 @@ int main(int argc, char **argv) {
         "a[0] = 'A'; b[0] = 'B';\n"
         "return (int)(sc_write_stdout(&a[0], 1) + sc_write_stdout(&b[0], 1)); }\n");
     require_rejection(commands[3], "SC0807", output);
+    write_source(source, "const char bytes[(2147483647L + 1L) - 2147483647L] = {};\n");
+    const char *const win_bound[] = { compiler, "check", "--target=x86_64-windows-msvc", source, nullptr };
+    require_rejection(win_bound, "SC0206", output);
+    Result lp64 = run_command_timeout((const char *const[]){
+        compiler, "check", "--target=x86_64-linux-gnu", source, nullptr }, 30);
+    REQUIRE(lp64.status == 0);
+    free_result(lp64);
+
+    write_source(source, "struct Large { char bytes[1ULL << 29]; unsigned flag : 1; };\n");
+    Result layout = run_command_timeout((const char *const[]){
+        compiler, "check", "--dump-layouts", source, nullptr }, 30);
+    REQUIRE(layout.status == 0 && strstr(layout.out.data, "field flag bit=4294967296 width=1") != nullptr);
+    free_result(layout);
 
     /* Source include paths must reach the checked frontend and stay away from
      * the trusted headers used to compile the emitted C. */
@@ -214,7 +227,9 @@ int main(int argc, char **argv) {
     write_source(source,
         "#include <stdint.h>\n"
         "enum Limits { ROWS = 2 };\n"
-        "constexpr unsigned WIDTH = sizeof(uint32_t) + 1;\n"
+        "enum Mask : unsigned { HIGH = 4294967295U };\n"
+        "const uint32_t seed = 1;\n"
+        "constexpr unsigned WIDTH = sizeof(seed) + 1;\n"
         "typedef uint8_t Row[WIDTH];\n"
         "struct Matrix { Row rows[ROWS + 1]; };\n"
         "const uint8_t input[1 + 2] = {1, 2, 3};\n"
@@ -222,10 +237,14 @@ int main(int argc, char **argv) {
         "static_assert(sizeof(uint8_t[010]) == 8);\n"
         "static_assert(sizeof(uint8_t[1 ? 4 : 1 / 0]) == 4);\n"
         "static_assert(sizeof(uint8_t[sizeof(\"x\")]) == 2);\n"
+        "static_assert(sizeof(uint8_t[(HIGH > 0) + 1]) == 2);\n"
         "int main(void) { constexpr int count = 2; uint8_t bytes[count * alignof(uint64_t)] = {}; struct Matrix m = {};\n"
         "m.rows[2][4] = input[2]; bytes[15] = m.rows[2][4];\n"
         "uint32_t ref = 0; uint8_t scratch[sizeof(ref)] = {};\n"
-        "scratch[3] = 7; return sizeof(bytes) == 16 && bytes[15] == 3 && scratch[3] == 7 ? 0 : 1; }\n");
+        "constexpr unsigned text_width = sizeof(\"x\"); uint8_t text[text_width] = {};\n"
+        "constexpr int n = {3}; uint8_t boxed[n] = {};\n"
+        "scratch[3] = 7; return sizeof(bytes) == 16 && bytes[15] == 3 && scratch[3] == 7 &&\n"
+        "sizeof(text) == text_width && text_width == 2 && sizeof(boxed) == 3 ? 0 : 1; }\n");
     require_checked_program(compiler, source, output, include_dir, "");
     char generated[160];
     snprintf(generated, sizeof generated, "%s.c", output);

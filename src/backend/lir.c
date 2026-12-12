@@ -119,9 +119,9 @@ static void lir_write_le(uint8_t *dst, uint64_t val, uint8_t sz) {
 
 uint8_t lir_scalar_size(const ScTargetInfo *target, ScType *ty);
 
-static void lir_write_bits_le(uint8_t *dst, uint32_t bit_off, uint32_t width, uint64_t val) {
+static void lir_write_bits_le(uint8_t *dst, uint64_t bit_off, uint32_t width, uint64_t val) {
     for (uint32_t i = 0; i < width; ++i) {
-        uint32_t b = bit_off + i;
+        uint64_t b = bit_off + i;
         uint8_t m = (uint8_t)(1U << (b % 8));
         if ((val >> i) & 1U) dst[b / 8] |= m;
         else dst[b / 8] &= (uint8_t)~m;
@@ -1630,11 +1630,8 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             return r;
         }
         case SC_EXPR_SIZEOF_EXPR: {
-            uint64_t sz = e->sizeof_expr.expr != nullptr && e->sizeof_expr.expr->ty != nullptr
-                              ? sc_layout_of(lc->target, e->sizeof_expr.expr->ty).size
-                              : 0;
             uint32_t r = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)sz });
+            lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)e->sizeof_expr.value });
             return r;
         }
         case SC_EXPR_DROP_FREE: {

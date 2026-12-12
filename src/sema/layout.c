@@ -93,16 +93,16 @@ static void sc_layout_compute_bitfield_record(const ScTargetInfo *target, ScStru
                     if (fa > max_align) max_align = fa;
                 }
                 last_nonzero_bf = false;
-                f->bit_offset = (uint32_t)bitpos;
+                f->bit_offset = bitpos;
                 f->byte_offset = bitpos / 8;
                 continue;
             }
             if (last_nonzero_bf && ms_unit_size == fl.size && w <= ms_remaining) {
-                f->bit_offset = (uint32_t)(bitpos - ms_remaining);
+                f->bit_offset = bitpos - ms_remaining;
                 ms_remaining -= w;
             } else {
                 uint64_t off = sc_align_up_u64(bitpos / 8, fa);
-                f->bit_offset = (uint32_t)(off * 8);
+                f->bit_offset = off * 8;
                 bitpos = (off + fl.size) * 8;
                 ms_unit_size = fl.size;
                 ms_remaining = unit_bits - w;
@@ -119,7 +119,7 @@ static void sc_layout_compute_bitfield_record(const ScTargetInfo *target, ScStru
         if (w == 0 || (pos % align_bits) + w > unit_bits) {
             pos = (pos + align_bits - 1) / align_bits * align_bits;
         }
-        f->bit_offset = (uint32_t)pos;
+        f->bit_offset = pos;
         f->byte_offset = pos / 8;
         bitpos = pos + w;
         if (f->name != SC_SYM_NONE) bits_used += w;

@@ -162,7 +162,7 @@ struct ScExpr {
         struct {
             uint64_t val;
             bool is_unsigned;
-            bool is_long;
+            uint8_t long_count;
             bool is_decimal;
         } int_lit;
         double float_val;
@@ -232,6 +232,7 @@ struct ScExpr {
         } type_query;
         struct {
             ScExpr *expr;
+            uint64_t value;
         } sizeof_expr;
         struct {
             ScAstType *type; /* nullptr for bare { ... } */

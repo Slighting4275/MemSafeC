@@ -654,7 +654,7 @@ static ScExpr *sc_parse_primary(ScParser *p) {
             e->span = t.span;
             e->int_lit.val = t.int_val;
             e->int_lit.is_unsigned = t.int_is_unsigned;
-            e->int_lit.is_long = t.int_is_long;
+            e->int_lit.long_count = t.int_long_count;
             e->int_lit.is_decimal = t.int_is_decimal;
             return e;
         }

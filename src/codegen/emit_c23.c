@@ -616,7 +616,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             fprintf(em->out, "%llu%s%s", (unsigned long long)e->int_lit.val,
                     e->int_lit.is_unsigned ? "U" : "",
-                    e->int_lit.is_long ? "LL" : "");
+                    e->int_lit.long_count == 2 ? "LL" : e->int_lit.long_count == 1 ? "L" : "");
             break;
         case SC_EXPR_FLOAT: {
             /* M5c: %.17g prints 1.0 as "1", which C reads as an int, so 1.0 / 2
@@ -706,9 +706,13 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             break;
         case SC_EXPR_SIZEOF_EXPR:
-            fputs("sizeof(", em->out);
-            sc_emit_expr(em, e->sizeof_expr.expr, false, nullptr);
-            fputc(')', em->out);
+            if (e->sizeof_expr.expr->is_array_param) {
+                fprintf(em->out, "((size_t)%llu)", (unsigned long long)e->sizeof_expr.value);
+            } else {
+                fputs("sizeof(", em->out);
+                sc_emit_expr(em, e->sizeof_expr.expr, false, nullptr);
+                fputc(')', em->out);
+            }
             break;
         case SC_EXPR_UNARY: {
             bool trap = em->opts != nullptr && em->opts->trap_overflow;

@@ -438,7 +438,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                     if (src[i] == 'u' || src[i] == 'U') {
                         tok.int_is_unsigned = true;
                     } else {
-                        tok.int_is_long = true;
+                        if (tok.int_long_count < 2) ++tok.int_long_count;
                     }
                     i++;
                 }

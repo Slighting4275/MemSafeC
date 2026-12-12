@@ -38,7 +38,7 @@ typedef struct ScStructField {
     bool is_count_locked; /* Q10: symmetric lock on counted_by/sized_by ptr & len */
     bool is_bitfield;     /* M5b: C23 bitfield member */
     uint8_t bit_width;    /* bitfield width in bits (0 = zero-width separator) */
-    uint32_t bit_offset;  /* bitfield position in bits from the start of the struct */
+    uint64_t bit_offset;  /* bitfield position in bits from the start of the struct */
 } ScStructField;
 
 typedef struct ScStructInfo {

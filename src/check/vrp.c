@@ -316,7 +316,7 @@ static ScValue sc_value_impl(const ScVrp *v, const ScVrpState *s, const ScExpr *
             if ((operand->kind == SC_EXPR_IDENT || operand->kind == SC_EXPR_INDEX ||
                  operand->kind == SC_EXPR_MEMBER || operand->kind == SC_EXPR_CAST) &&
                 !sc_is_array_param_place(operand)) {
-                return sc_constant_value(t, sc_layout_of(v->sema->target, operand->ty).size);
+                return sc_constant_value(t, e->sizeof_expr.value);
             }
             return sc_unknown_value(t);
         }

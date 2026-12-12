@@ -5,6 +5,11 @@
 bool sc_ctype_is_unsigned(const ScTargetInfo *target, const ScType *ty) {
     if (ty == nullptr) return false;
     if (ty->kind == SC_TY_BITINT) return ty->bitint.is_unsigned;
+    if (ty->kind == SC_TY_ENUM) {
+        if (ty->enum_info == nullptr) return false;
+        ScType base = { .kind = SC_TY_PRIM, .prim = ty->enum_info->underlying };
+        return sc_ctype_is_unsigned(target, &base);
+    }
     if (ty->kind != SC_TY_PRIM) return false;
     switch (ty->prim) {
         case SC_PRIM_BOOL:
