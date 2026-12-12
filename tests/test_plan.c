@@ -165,6 +165,7 @@ static const PlanStep PLAN[] = {
     { T, "Running M19 Mach-O runtime ABI and chained bind checks", { "python3", "tests/m19/macho.py", "@bin" } },
     { T, "Running M19 Mach-O checked argv entry checks", { "python3", "tests/m19/macho.py", "@bin", "argv" } },
     { T, "Running M19 Mach-O shipping CLI checks", { "python3", "tests/m19/macho.py", "@bin", "shipping" } },
+    { T, "Running Mach-O owned array checks", { "python3", "tests/m19/macho.py", "@bin", "owned-arrays" } },
     { T, "Running M5d real-world stress gate (Fil-C C23 runner)",
       { "@wf", "missing-tools", "@t/run_m5d_stress_tests" } },
     { T, nullptr, { "@t/run_m5d_stress_tests" } },

@@ -172,6 +172,37 @@ typedef struct StaticCase {
     ""
 
 static const StaticCase STATIC_CASES[] = {
+    { "array ownership: move through array parameter", "SC0307", HDR
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "void f(int64_t *_Owned _Nullable a[2]) { sink(a[0]); }\nint main(void) { return 0; }\n" },
+    { "array ownership: move through slice", "SC0307", HDR
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "void f(int64_t *_Owned _Nullable a[_Slice]) { sink(a[0]); }\nint main(void) { return 0; }\n" },
+    { "array ownership: take with unset index", "SC0301", HDR
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "void f(int64_t *_Owned _Nullable a[2]) { size_t i; sink(_Take(a[i])); }\nint main(void) { return 0; }\n" },
+    { "array ownership: take from a const slot", "SC0229", HDR
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "void f(int64_t * const _Owned _Nullable a[2]) { sink(_Take(a[0])); }\nint main(void) { return 0; }\n" },
+    { "array ownership: overwrite after moving the root in the RHS", "SC0302", HDR
+      "struct Box { int64_t * _Owned _Nullable rows[_Slice] _Owned; };\n"
+      "int64_t *_Owned _Nullable replace(struct Box b) { (void)b; return nullptr; }\n"
+      "void f(struct Box b) { b.rows[0] = replace(b); }\nint main(void) { return 0; }\n" },
+    { "array ownership: owning array without initializer", "SC0301", HDR
+      "int main(void) { int64_t *_Owned _Nullable a[2]; return 0; }\n" },
+    { "array ownership: non-brace initializer", "SC0214", HDR
+      "void f(int64_t *_Owned _Nullable a[2]) { int64_t *_Owned _Nullable b[2] = a; }\n"
+      "int main(void) { return 0; }\n" },
+    { "array ownership: compound literal", "SC0214", HDR
+      "typedef int64_t *_Owned _Nullable Row[2]; int main(void) { (void)(Row){nullptr, nullptr}; return 0; }\n" },
+    { "array ownership: array return", "SC0214", HDR
+      "typedef int64_t *_Owned _Nullable Row[2]; Row f(void); int main(void) { return 0; }\n" },
+    { "array ownership: static storage", "SC0207", HDR
+      "int main(void) { static int64_t * const _Owned _Nullable a[2] = {}; return 0; }\n" },
+    { "array ownership: global storage", "SC0207", HDR
+      "int64_t * const _Owned _Nullable a[2] = {}; int main(void) { return 0; }\n" },
+    { "array ownership: goto skips initialization", "SC0221", HDR
+      "int main(void) { goto out; int64_t *_Owned _Nullable a[2] = {}; out: return 0; }\n" },
     /* (ptr, len) built-ins: Keep with a static extent proof, else __unsafe */
     { "memset past array",        "SC0225", HDR "int main(void) { uint8_t a[4] = {}; sc_memset(a, 1, 4096); return a[0]; }\n" },
     { "memset past &a[k]",        "SC0225", HDR "int main(void) { uint8_t a[16] = {}; sc_memset(&a[8], 0, 9); return 0; }\n" },
@@ -363,6 +394,8 @@ typedef struct TrapCase {
 #define ARGS "int main(int argc, char **argv) { "
 
 static const TrapCase TRAP_CASES[] = {
+    { "glue: indexed take evaluates its slot once", 0, 0, "", HDR
+      "#include \"../../tests/owned_arrays/take.sc\"\n" },
     { "i64 / 0",              TRAP, TRAP, nullptr, HDR ARGS "int64_t d = (int64_t)argc - 1; return (int)(100 / d); }\n" },
     { "i64 /= 0",             TRAP, TRAP, nullptr, HDR ARGS "int64_t x = 100; int64_t d = (int64_t)argc - 1; x /= d; return (int)x; }\n" },
     { "i64 %= 0",             TRAP, TRAP, nullptr, HDR ARGS "int64_t x = 100; int64_t d = (int64_t)argc - 1; x %= d; return (int)x + 5; }\n" },

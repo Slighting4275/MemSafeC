@@ -57,6 +57,7 @@ typedef struct ScStructInfo {
     ScSymId tagged_by;
     uint32_t tag_field_idx;
     bool has_owned_fields;
+    bool has_owning_array;
     bool has_reference_fields;
     bool is_interior_mutable;
     ScSymId drop_fn;
@@ -176,6 +177,23 @@ static inline bool sc_type_is_numeric(const ScType *t) {
     if (t->kind == SC_TY_BITINT) return true;
     if (t->kind != SC_TY_PRIM) return false;
     return sc_type_is_integer(t) || t->prim == SC_PRIM_F32 || t->prim == SC_PRIM_F64;
+}
+
+/* Whether a value held by value needs cleanup. A handle destructor only
+ * runs through an owned pointer, so it does not give an array a drop. */
+static inline bool sc_type_needs_drop(const ScType *t) {
+    while (t != nullptr && t->kind == SC_TY_ARRAY) t = t->array.elem;
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_PTR) return t->ptr.is_owned;
+    if (t->kind == SC_TY_SLICE) return t->slice.is_owned;
+    return t->kind == SC_TY_STRUCT &&
+           (t->record->drop_fn != SC_SYM_NONE || sc_struct_has_glue(t->record));
+}
+
+static inline bool sc_type_contains_owning_array(const ScType *t) {
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_ARRAY) return sc_type_needs_drop(t);
+    return t->kind == SC_TY_STRUCT && t->record->has_owning_array;
 }
 
 static inline bool sc_type_is_owned(const ScType *t) {

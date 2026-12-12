@@ -246,6 +246,21 @@ struct ScExpr {
     };
 };
 
+/* The base whose storage a projection accesses. */
+static inline const ScExpr *sc_place_base(const ScExpr *e) {
+    if (e->kind == SC_EXPR_MEMBER) return e->member.base;
+    if (e->kind == SC_EXPR_INDEX) return e->index.base;
+    if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR) return e->unary.operand;
+    return nullptr;
+}
+
+static inline bool sc_place_has_index(const ScExpr *e) {
+    for (; e != nullptr; e = sc_place_base(e)) {
+        if (e->kind == SC_EXPR_INDEX) return true;
+    }
+    return false;
+}
+
 typedef struct ScSwitchCase {
     bool is_default;
     bool has_sym;

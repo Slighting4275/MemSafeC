@@ -56,6 +56,20 @@ static void sc_reject_move_behind_pointer(ScLowerCtx *lc, const ScExpr *e, const
     }
 }
 
+static void sc_reject_indexed_move(ScLowerCtx *lc, const ScExpr *e, const ScType *ty, bool allow_move) {
+    if (!allow_move || lc->in_unsafe || !sc_type_is_owned(ty) || !sc_place_has_index(e)) return;
+    for (const ScExpr *place = e; place != nullptr; place = sc_place_base(place)) {
+        if (place->is_array_param || (place->kind == SC_EXPR_MEMBER && place->member.is_arrow) ||
+            (place->kind == SC_EXPR_UNARY && place->unary.op == SC_TOK_STAR) ||
+            (place->kind == SC_EXPR_INDEX && place->index.base->ty->kind != SC_TY_ARRAY)) {
+            sc_reject_move_behind_pointer(lc, e, ty, true);
+            return;
+        }
+    }
+    sc_diag_error(lc->diag, "SC0306", e->span,
+                  "cannot move an owned value out of an array element; use _Take on a nullable owned pointer");
+}
+
 static uint32_t sc_mir_add_block(ScMirFunc *fn) {
     if (fn->block_count >= fn->block_cap) {
         uint32_t nc = fn->block_cap == 0 ? 16 : fn->block_cap * 2;
@@ -589,6 +603,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         case SC_EXPR_TAKE: {
             ScMirPlace pl = {};
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
+            if (sc_place_has_index(e->take.place)) (void)sc_lower_expr(lc, e->take.place, nullptr, false);
             if (sc_extract_place(lc, e->take.place, &pl)) {
                 sc_mir_emit(lc, (ScMirStmt){
                     .kind = SC_MIR_TAKE,
@@ -688,11 +703,21 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         case SC_EXPR_BINARY: {
             if (e->binary.op == SC_TOK_EQ) {
                 bool is_ref = sc_type_contains_reference(e->binary.lhs->ty);
-                ScMirPlace storage = sc_ref_place(lc, e->binary.lhs);
+                bool indexed_drop = e->binary.overwrite != nullptr && sc_place_has_index(e->binary.lhs);
+                ScMirPlace storage = {};
+                if (!indexed_drop) storage = sc_ref_place(lc, e->binary.lhs);
                 uint32_t rhs_loc = sc_lower_expr(lc, e->binary.rhs, e->binary.lhs->ty, true);
                 sc_mir_store(lc, rhs_loc, e->binary.lhs->ty, e->binary.rhs->span);
+                if (indexed_drop) storage = sc_ref_place(lc, e->binary.lhs);
                 ScMirPlace lhs_pl = {};
                 bool has_place = sc_extract_place(lc, e->binary.lhs, &lhs_pl);
+                /* The old element may only be read from a live owner, even
+                 * if the new value just consumed that owner. */
+                if (indexed_drop && has_place) {
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_READ_PLACE, .span = e->binary.lhs->span, .src = lhs_pl,
+                    });
+                }
                 if (e->binary.overwrite != nullptr) {
                     /* ADR 0002: whether the place still owns a value is decided
                      * here, after the right-hand side and before the write. A
@@ -804,11 +829,13 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             return tmp;
         }
         case SC_EXPR_MEMBER: {
+            bool indexed = sc_place_has_index(e);
+            if (indexed) sc_reject_indexed_move(lc, e, ty, allow_move);
             uint32_t base_loc = SC_LOCAL_NONE;
             ScMirPlace storage = {};
             bool slice_member = e->member.base->ty->kind == SC_TY_SLICE;
             if (e->member.is_arrow) {
-                sc_reject_move_behind_pointer(lc, e, ty, allow_move);
+                if (!indexed) sc_reject_move_behind_pointer(lc, e, ty, allow_move);
                 sc_check_variant(lc, e);
                 base_loc = sc_lower_expr(lc, e->member.base, nullptr, false);
                 storage = sc_ref_pointee(lc, base_loc);
@@ -833,8 +860,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 if (sc_extract_place(lc, e, &pl)) {
                     /* An owned field read in a move position gives the field
                      * away: the move checker decides whether it may. */
-                    if (pl.has_deref) sc_reject_move_behind_pointer(lc, e, ty, allow_move);
-                    bool moves = allow_move && sc_type_is_owned(ty) && !pl.has_deref;
+                    if (pl.has_deref && !indexed) sc_reject_move_behind_pointer(lc, e, ty, allow_move);
+                    bool moves = allow_move && sc_type_is_owned(ty) && !pl.has_deref && !indexed;
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = moves ? SC_MIR_MOVE : SC_MIR_READ_PLACE,
                         .span = e->span,
@@ -856,6 +883,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             return tmp;
         }
         case SC_EXPR_INDEX: {
+            sc_reject_indexed_move(lc, e, ty, allow_move);
             ScMirPlace base_pl = {};
             bool has_base = sc_extract_place(lc, e->index.base, &base_pl);
             if (has_base) {

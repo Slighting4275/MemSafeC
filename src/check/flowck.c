@@ -93,7 +93,8 @@ static void sc_transfer_flow_block(const ScMirFunc *fn, const ScMirBlock *bb,
                 }
                 break;
             case SC_MIR_TAKE:
-                if (s->src.local < fn->local_count && s->src.field_depth == 0) {
+                if (s->src.local < fn->local_count && s->src.field_depth == 0 &&
+                    !s->src.has_index && !s->src.has_deref) {
                     st[s->src.local].null_st = SC_NULL_NULL;
                 }
                 if (s->dst.local < fn->local_count) {

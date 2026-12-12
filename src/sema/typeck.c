@@ -36,11 +36,17 @@ typedef struct ScTypedefEntry {
     ScType *type;
 } ScTypedefEntry;
 
+typedef struct ScArrayLifetime {
+    uint32_t scope_depth;
+    const struct ScArrayLifetime *prev;
+} ScArrayLifetime;
+
 typedef struct ScJumpSite {
     ScStmt *stmt;
     const ScStmt *arena;
     uint32_t scope_depth;
     ScExitStack exits; /* goto: the cleanup stack at the jump */
+    const ScArrayLifetime *array_lifetime;
     struct ScJumpSite *next;
 } ScJumpSite;
 
@@ -61,6 +67,7 @@ typedef struct ScTypeChecker {
     const ScStmt *current_arena;
     ScJumpSite *labels;
     ScJumpSite *gotos;
+    const ScArrayLifetime *array_lifetime;
     ScDecl *function;
     bool in_defer;
 
@@ -202,6 +209,9 @@ static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address
 
 static void sc_pop_scope(ScTypeChecker *tc) {
     sc_exits_pop(&tc->exits, tc->scope_depth);
+    while (tc->array_lifetime != nullptr && tc->array_lifetime->scope_depth == tc->scope_depth) {
+        tc->array_lifetime = tc->array_lifetime->prev;
+    }
     while (tc->sym_count > 0 && tc->syms[tc->sym_count - 1].scope_depth == tc->scope_depth) {
         tc->sym_count--;
     }
@@ -341,22 +351,12 @@ static ScStmt *sc_glue_if(ScTypeChecker *tc, ScExpr *cond, ScStmt *then_br) {
     return s;
 }
 
-/* Whether a value of type `t` held by value is dropped: owned pointers and
- * slices, and structs with a value destructor or drop glue. A struct with a
- * handle destructor is released only through an owned pointer to it. */
-static bool sc_type_needs_drop(const ScType *t) {
-    if (t->kind == SC_TY_STRUCT) return t->record->drop_fn != SC_SYM_NONE || sc_struct_has_glue(t->record);
-    return sc_type_is_owned(t);
-}
-
 /* ADR 0001 decision 9: no backend drops array elements yet, so an array of
  * values that need dropping (owned pointers or slices, or structs that own
  * something, at any depth of nesting) is an error until it is supported. */
 static void sc_reject_owned_array(ScDiagEngine *diag, const ScType *t, ScSpan span) {
     if (t == nullptr || t->kind != SC_TY_ARRAY) return;
-    const ScType *elem = t->array.elem;
-    while (elem->kind == SC_TY_ARRAY) elem = elem->array.elem;
-    if (sc_type_needs_drop(elem)) {
+    if (sc_type_needs_drop(t)) {
         sc_diag_error(diag, "SC0239", span,
                       "arrays of values that need dropping are not supported yet: no backend would drop the elements");
     }
@@ -563,6 +563,20 @@ static bool sc_place_behind_pointer(const ScExpr *e) {
     while (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) e = e->member.base;
     return e->kind == SC_EXPR_MEMBER || e->kind == SC_EXPR_INDEX ||
            (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR);
+}
+
+static void sc_check_array_storage(ScTypeChecker *tc, const ScType *ty, ScSpan span) {
+    if (sc_type_contains_owning_array(ty)) {
+        sc_diag_error(tc->ctx->diag, "SC0207", span,
+                      "an owning array requires automatic storage, including when held by a struct");
+    }
+}
+
+static void sc_check_array_indirection(ScTypeChecker *tc, const ScType *elem, bool owned, ScSpan span) {
+    if (owned && elem != nullptr && elem->kind == SC_TY_ARRAY && sc_type_needs_drop(elem)) {
+        sc_diag_error(tc->ctx->diag, "SC0214", span,
+                      "an owned pointer or slice cannot own fixed arrays of droppable elements");
+    }
 }
 
 /* The drop of the value an assignment of type `ty` replaces, aimed at the
@@ -916,6 +930,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             t->ptr.is_noescape = at->is_noescape;
             t->ptr.is_static_lt = at->is_static_lt;
             t->ptr.lifetime = at->lifetime;
+            sc_check_array_indirection(tc, inner, t->ptr.is_owned, at->span);
             return t;
         }
         case SC_AST_TY_ARRAY: {
@@ -939,6 +954,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             t->slice.elem = elem;
             t->slice.is_const_elem = at->is_const || elem->is_const;
             t->slice.is_owned = at->is_owned;
+            sc_check_array_indirection(tc, elem, t->slice.is_owned, at->span);
             return t;
         }
         case SC_AST_TY_AUTO:
@@ -967,6 +983,9 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             ScType *fn = sc_arena_alloc(a, ScType);
             fn->kind = SC_TY_FUNC;
             fn->func.ret = sc_resolve_type(tc, at->func_ptr.ret);
+            if (fn->func.ret != nullptr && fn->func.ret->kind == SC_TY_ARRAY) {
+                sc_diag_error(tc->ctx->diag, "SC0214", at->span, "a function cannot return an array by value");
+            }
             fn->func.param_count = at->func_ptr.param_count;
             if (at->func_ptr.param_count > 0) {
                 fn->func.params = sc_arena_alloc_array(a, ScType *, at->func_ptr.param_count);
@@ -1786,12 +1805,13 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_TAKE: {
             ScType *pty = sc_check_expr(tc, e->take.place);
             /* Q12: No partial moves / _Take out of tagged-union payloads */
-            if (!tc->in_unsafe && e->take.place->kind == SC_EXPR_MEMBER) {
-                const ScType *bt = e->take.place->member.base->ty;
+            for (const ScExpr *place = e->take.place; !tc->in_unsafe && place != nullptr; place = sc_place_base(place)) {
+                if (place->kind != SC_EXPR_MEMBER) continue;
+                const ScType *bt = place->member.base->ty;
                 if (bt != nullptr && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
                 if (bt != nullptr && bt->kind == SC_TY_STRUCT && bt->record->is_tagged_union) {
                     for (size_t fi = 0; fi < bt->record->field_count; ++fi) {
-                        if (bt->record->fields[fi].name == e->take.place->member.field &&
+                        if (bt->record->fields[fi].name == place->member.field &&
                             bt->record->fields[fi].is_union_variant) {
                             sc_diag_error(tc->ctx->diag, "SC0305", e->span,
                                           "cannot _Take or partially move out of a tagged-union variant");
@@ -1805,6 +1825,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 e->ty = tc->ctx->ty_error;
                 return e->ty;
             }
+            sc_check_write_target(tc, e->take.place, e->span);
             /* The emptied slot holds nullptr afterwards, which only a
              * _Nullable place may hold (ADR 0001, decision 3). */
             if (!tc->in_unsafe && !pty->ptr.is_nullable) {
@@ -1880,6 +1901,11 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 !sc_check_array_initializer(tc, e, type)) {
                 return tc->ctx->ty_error;
             }
+            if (e->init_list.type != nullptr && type != nullptr && type->kind == SC_TY_ARRAY &&
+                sc_type_needs_drop(type)) {
+                sc_diag_error(tc->ctx->diag, "SC0214", e->span,
+                              "an owning array cannot be a compound literal; initialize a named variable with braces");
+            }
             if (scalar && e->init_list.count > 1) {
                 sc_diag_error(tc->ctx->diag, "SC0234", e->init_list.items[1].span,
                               "too many elements in scalar initializer");
@@ -1904,6 +1930,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     if (covered != nullptr && field < record->field_count) covered[field] = true;
                 }
                 ScType *value_type = sc_check_initializer(tc, item->value, item_type);
+                if (item_type != nullptr && item_type->kind == SC_TY_ARRAY && sc_type_needs_drop(item_type) &&
+                    item->value->kind != SC_EXPR_INIT_LIST) {
+                    sc_diag_error(tc->ctx->diag, "SC0214", item->span, "an owning array requires a brace initializer");
+                }
                 /* A string literal fills a char array in place; C checks its length, not its type. */
                 bool string_fill = item_type != nullptr && item_type->kind == SC_TY_ARRAY && item->value->kind == SC_EXPR_STR;
                 if (item_type != nullptr && !string_fill) sc_check_init_value(tc, item_type, value_type, item->span);
@@ -2347,6 +2377,20 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 if (s->var.is_static) sc_reject_zeroed(tc, ty, s->span, "this static");
             }
             sc_push_sym(tc, s->var.name, ty, s->var.is_const);
+            if (s->var.is_static) {
+                sc_check_array_storage(tc, ty, s->span);
+            } else if (sc_type_contains_owning_array(ty)) {
+                ScArrayLifetime *lifetime = sc_arena_alloc(tc->ctx->arena, ScArrayLifetime);
+                *lifetime = (ScArrayLifetime){ .scope_depth = tc->scope_depth, .prev = tc->array_lifetime };
+                tc->array_lifetime = lifetime;
+            }
+            if (ty->kind == SC_TY_ARRAY && sc_type_needs_drop(ty)) {
+                if (s->var.init == nullptr) {
+                    sc_diag_error(tc->ctx->diag, "SC0301", s->span, "an owning array must be initialized at its declaration");
+                } else if (s->var.init->kind != SC_EXPR_INIT_LIST) {
+                    sc_diag_error(tc->ctx->diag, "SC0214", s->span, "an owning array requires a brace initializer");
+                }
+            }
             sc_reject_owned_array(tc->ctx->diag, ty, s->span);
             if (!s->var.is_static) sc_exit_push_drop(tc, s->var.name, ty, s, s->span);
             if (!s->var.is_static) s->var.vrp_binding = sc_record_vrp_binding(tc, ty);
@@ -2460,7 +2504,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             ScJumpSite **sites = s->kind == SC_STMT_LABEL ? &tc->labels : &tc->gotos;
             ScJumpSite *site = sc_arena_alloc(tc->ctx->arena, ScJumpSite);
             *site = (ScJumpSite){ .stmt = s, .arena = tc->current_arena,
-                                 .scope_depth = tc->scope_depth, .next = *sites };
+                                 .scope_depth = tc->scope_depth, .array_lifetime = tc->array_lifetime, .next = *sites };
             if (s->kind == SC_STMT_GOTO) {
                 /* The label may come later: keep the cleanup stack for the plan. */
                 site->exits = sc_exits_snapshot(&tc->exits, tc->ctx->arena);
@@ -2796,12 +2840,14 @@ bool sc_typecheck(ScArena *arena,
                     if (sc_type_is_owned(ft)) {
                         si->has_owned_fields = true;
                     }
+                    si->has_owning_array |= sc_type_contains_owning_array(ft);
                     sc_reject_owned_array(diag, ft, d->record.fields[f].span);
                     /* ADR 0001 decision 4: the destructor gets a borrow and can
                      * release a field only by _Take, which needs a _Nullable
                      * place (an owned slice it frees through `.ptr`). */
                     if ((d->record.drop_fn != SC_SYM_NONE || d->record.drop_ptr_fn != SC_SYM_NONE) &&
-                        sc_type_is_owned(ft) && !(ft->kind == SC_TY_PTR && ft->ptr.is_nullable) &&
+                        (sc_type_is_owned(ft) || sc_type_contains_owning_array(ft)) &&
+                        !(ft->kind == SC_TY_PTR && ft->ptr.is_nullable) &&
                         ft->kind != SC_TY_SLICE) {
                         sc_diag_error(diag, "SC0238", d->record.fields[f].span,
                                       "an owned field of a struct with a custom destructor must be a _Nullable "
@@ -2860,6 +2906,9 @@ bool sc_typecheck(ScArena *arena,
             ScType *ft = sc_arena_alloc(arena, ScType);
             ft->kind = SC_TY_FUNC;
             ft->func.ret = sc_resolve_type(&tc, d->func.ret_type);
+            if (ft->func.ret != nullptr && ft->func.ret->kind == SC_TY_ARRAY) {
+                sc_diag_error(diag, "SC0214", d->span, "a function cannot return an array by value");
+            }
             d->func.resolved_signature = ft;
             d->func.resolved_ret_type = ft->func.ret;
             ft->func.param_count = d->func.param_count;
@@ -2915,6 +2964,7 @@ bool sc_typecheck(ScArena *arena,
                               "unsynchronized mutable global variable is forbidden in safe mode");
             }
             d->global.resolved_type = sc_resolve_type(&tc, d->global.type);
+            sc_check_array_storage(&tc, d->global.resolved_type, d->span);
             sc_reject_owned_array(diag, d->global.resolved_type, d->span);
             if (d->global.init != nullptr) {
                 ScType *ity = sc_check_initializer(&tc, d->global.init, d->global.resolved_type);
@@ -2994,6 +3044,11 @@ bool sc_typecheck(ScArena *arena,
                 if (label->scope_depth > jump->scope_depth || arena != label->arena) {
                     sc_diag_error(diag, "SC0221", jump->stmt->span,
                                   "goto cannot jump into a nested block or arena scope (Q9)");
+                }
+                const ScArrayLifetime *lifetime = jump->array_lifetime;
+                while (lifetime != nullptr && lifetime->scope_depth > label->scope_depth) lifetime = lifetime->prev;
+                if (lifetime != label->array_lifetime) {
+                    sc_diag_error(diag, "SC0221", jump->stmt->span, "goto cannot cross an owning array's initialization");
                 }
                 jump->stmt->goto_s.target_arena = label->arena;
                 jump->stmt->goto_s.target_depth = label->scope_depth;

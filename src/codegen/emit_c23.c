@@ -655,9 +655,15 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         }
         case SC_EXPR_TAKE:
-            fputs("_Take(", em->out);
-            sc_emit_expr(em, e->take.place, false, nullptr);
-            fputc(')', em->out);
+            if (sc_place_has_index(e->take.place)) {
+                fputs("({ auto _sc_slot = &(", em->out);
+                sc_emit_expr(em, e->take.place, false, nullptr);
+                fputs("); _Take(*_sc_slot); })", em->out);
+            } else {
+                fputs("_Take(", em->out);
+                sc_emit_expr(em, e->take.place, false, nullptr);
+                fputc(')', em->out);
+            }
             break;
         case SC_EXPR_TERNARY:
             fputs("((", em->out);

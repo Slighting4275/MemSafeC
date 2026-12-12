@@ -323,6 +323,22 @@ def pack_traps(image, companion):
     print("PASS [M19 pack] AArch64 Mach-O trap floors 4/1, shared cold exhaustion and unchecked inner byte ops")
 
 
+def owned_arrays(compiler, work):
+    for target in TARGETS:
+        source = "tests/owned_arrays/take.sc"
+        plain = build(compiler, target, work / target, source)
+        debug = build(compiler, target, work / (target + "-g"), source, debug=True)
+        for image in (plain, debug):
+            image.signed()
+            run_entry(image, work, "indexed-take", [], 0)
+        _, off, size = plain.sections["__text"]
+        assert plain.sections["__text"] == debug.sections["__text"]
+        assert plain.data[off:off + size] == debug.data[off:off + size]
+        verification = run("llvm-dwarfdump", "--verify", dsym(debug))
+        assert "No errors." in verification and "warning:" not in verification.lower()
+        print(f"PASS [owned arrays] {target} indexed take, signature, DWARF and text parity")
+
+
 def shipping(compiler, work):
     cli_sources = {
         "sc_inspect": ["report", "elf64", "pe32plus", "macho64", "main"],
@@ -368,4 +384,5 @@ if __name__ == "__main__":
     root.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="m19-", dir=root))
     mode = sys.argv[2] if len(sys.argv) == 3 else "runtime"
-    {"runtime": runtime, "argv": checked_argv, "shipping": shipping}[mode](sys.argv[1], work)
+    {"runtime": runtime, "argv": checked_argv, "shipping": shipping,
+     "owned-arrays": owned_arrays}[mode](sys.argv[1], work)

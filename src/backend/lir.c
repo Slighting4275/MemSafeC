@@ -848,7 +848,14 @@ uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
 static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_IDENT) {
         const ScLirVar *v = lir_lookup_var(lc, e->ident);
-        if (v != nullptr) return v->slot_vreg;
+        if (v != nullptr) {
+            if (!e->is_array_param) return v->slot_vreg;
+            /* The parameter's home holds the caller's array address. */
+            uint32_t addr = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = addr, .a = v->slot_vreg,
+                                      .size_bytes = lc->target->ptr_size, .is_unsigned = true });
+            return addr;
+        }
         const ScLirGlobalVar *gv = lir_lookup_global_var(lc, e->ident);
         if (gv != nullptr) {
             uint32_t r = lir_new_vreg(lc->fn);
@@ -2623,7 +2630,7 @@ bool sc_lir_lower(ScArena *arena,
                 if (pname != SC_SYM_NONE) lir_push_var(&lc, pname, slot, 8);
                 lir_debug_var(&lc, pname, pt, d->func.params[p].span, slot, true, false, 0, true);
             } else {
-                uint8_t sz = lir_scalar_size(target, pt);
+                uint8_t sz = pt->kind == SC_TY_ARRAY ? target->ptr_size : lir_scalar_size(target, pt);
                 uint32_t slot = lir_typed_alloca(&lc, pt, 8, sz);
                 /* float params arrive as single bits: a raw 4-byte store is the in-memory float */
                 lir_emit(&lc, (ScLirInst){ .op = LIR_STORE, .a = slot, .b = pvals[p][0], .size_bytes = sz });
