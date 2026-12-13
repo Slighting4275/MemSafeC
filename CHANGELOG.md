@@ -11,10 +11,9 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
-- `_Generic` can supply a `case` label when its selected expression is an integer constant. Both backends reject duplicate labels after conversion and keep tagged-union narrowing specific to matching case entries.
-- Standalone forward record declarations support file-scope completion and block-scope opaque tags. Layout operations require a complete record.
+- `_Generic` resolves a type match at compile time on both backends. Only the selected expression has runtime effects, including moves and borrows. A selected integer constant can supply a `case` label. Duplicate case values are rejected after conversion to the promoted switch type. Invalid generic associations report `SC0242`, `SC0243`, or `SC0244`.
+- Standalone `struct Tag;` and `union Tag;` declarations introduce incomplete tags. A later definition can complete a file-scope struct. Block-scope declarations introduce opaque tags. Operations that need the record layout require a complete definition.
 - The checked preprocessor expands function-like macros, including nested and variadic calls, `__VA_OPT__`, stringification, and token pasting. The same expansion works in source, conditional directives, and computed includes.
-- `_Generic` selects an expression at compile time on both backends. Matching accounts for target typedefs, qualifiers, and arithmetic types. The full safety pipeline checks the selected expression, including any move or borrow. Duplicate associations, missing matches, and invalid association types report `SC0242`, `SC0243`, and `SC0244`.
 - Fixed arrays accept positive integer constant expressions such as `2 * alignof(uint64_t)`. Both backends use the checked extent for layout and indexing. Invalid bounds, signed overflow, and oversized layouts are rejected. Runtime fuzzing covers the last valid and first invalid index for reads and writes.
 - `alignof(type)` and `_Alignof(type)` return a target-specific `size_t` constant on both backends. They work in static assertions, bitfield widths, and static integer initializers. Invalid type operands report `SC0219`, and expression operands report `SC0110`. [C23 coverage](docs/SPEC.md#q2--dialect-surface--safec23h)
 - `make fuzz-runtime` generates repeatable slice, arena, and ownership cases. Fil-C and native builds each have to match the expected output, bounds trap, or compiler diagnostic. A mismatch preserves the source and a replay command.
@@ -24,6 +23,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Fixed
 
+- Native switches match case values before selecting `default`, regardless of where it appears. Both backends follow explicit `[[fallthrough]];` markers in nonempty cases. Tagged-union narrowing applies to matching dispatch edges, so falling through to another label cannot establish its tag.
 - Native scalar `sc_bit_cast` preserves binary32 representation for direct stores and conversions. The shared frontend rejects aggregate bit casts with `SC0209`.
 - Indexed `_Take` evaluates the slot once across both backends and checks that the index and owner are initialized. Ownership moves through an array index or borrowed view are rejected, and an element overwrite checks that its owner is still live after evaluating the right-hand side.
 - `sc_pack` writes checked `uint8_t` views through `sc_write_stdout`. The call keeps the existing extent and lifetime checks. Built-ins with call-site safety contracts now require direct calls in safe code.
@@ -32,8 +32,9 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Verified
 
-- `make test`, `make safety-test`, and `make fuzz` passed. Compiler fuzzing completed 2,027 inputs without a crash or panic. Runtime fuzzing passed 396 cases across three seeds on Fil-C and native.
-- Live macOS smoke tests passed on Apple Silicon and Intel. Both default and debug builds passed strict signature checks, checked argument and POSIX file I/O tests, and byte-for-byte comparisons for all four CLIs. Debug builds also passed DWARF verification. [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
+- The full Linux-hosted `make test` matrix passed before the final macro whitespace fix. After the fix, `make safety-test` and `make fuzz` passed, including 2,027 compiler inputs and 132 runtime cases. Emitted C and diagnostics matched across all 176 tracked Safe C inputs before and after the fix.
+- Earlier array-bound verification covered 396 runtime cases across three seeds on Fil-C and native.
+- Live macOS smoke tests passed at the earlier `c48620d` checkpoint on Apple Silicon and Intel. Both default and debug builds passed strict signature checks, checked argument and POSIX file I/O tests, and byte-for-byte comparisons for all four CLIs. Debug builds also passed DWARF verification. [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
 
 ## [19.0.0] - 2026-12-11 — M19 Mach-O Checked `argv`
 
