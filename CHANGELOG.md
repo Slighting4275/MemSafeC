@@ -34,6 +34,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Verified
 
+- The lifetime suite passed 66 case pairs at seed 0 and 48 at seed 42 on Fil-C, optimized native, and native with retained bounds checks. The fixed safety gate covers 16 of the seed 0 pairs.
 - The full Linux-hosted `make test` matrix, `make safety-test`, and `make fuzz` passed with the control-flow changes at `a5d8d75`. Seed 0 covered 2,027 compiler fuzz inputs, 132 baseline runtime cases, and 132 control-flow cases. Seed 42 added 96 control-flow cases. Each control-flow case matched its expected outcome under Fil-C, optimized native, and native with retained bounds checks.
 - Emitted C and diagnostics matched across all 176 tracked Safe C inputs before and after the macro whitespace fix.
 - Earlier array-bound verification covered 396 runtime cases across three seeds on Fil-C and native.

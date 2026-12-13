@@ -393,10 +393,13 @@ typedef struct ArenaBorrow {
     unsigned generation, value;
 } ArenaBorrow;
 
+enum { STATIC_GENERATION, FIRST_ARENA_GENERATION };
+
 /* Model a concrete path using only generations and values. A conditional
  * store that does not execute leaves the borrow's generation intact. */
 static ArenaBorrow lifetime_path(LifetimeCase test, unsigned choice, unsigned *generation) {
     ArenaBorrow view = { *generation, test.original };
+    if (test.out_parameter && choice == 0) view = (ArenaBorrow){ STATIC_GENERATION, 0 };
     if (choice < 2) return view;
 
     *generation += test.resets;
@@ -417,9 +420,9 @@ static void lifetime_oracle(LifetimeCase test, unsigned input, Oracle *oracle) {
      * requires a compile-time diagnostic, regardless of the replay input. */
     ArenaBorrow selected = {};
     for (unsigned choice = 0; choice < 4; ++choice) {
-        unsigned generation = 0;
+        unsigned generation = FIRST_ARENA_GENERATION;
         ArenaBorrow view = lifetime_path(test, choice, &generation);
-        if (view.generation != generation) {
+        if (view.generation != STATIC_GENERATION && view.generation != generation) {
             oracle->outcome = REJECT;
             oracle->diagnostic = "SC0406";
         }
@@ -452,7 +455,8 @@ static void generate_lifetime(FILE *file, FILE *helper, uint64_t seed, uint64_t 
               "struct Holder { struct View inner; };\n", file);
     }
     if (test.out_parameter) {
-        fprintf(file, "void transfer(%s *out, const int[_Slice] input, bool replace);\n", view_type);
+        fprintf(file, "static const int stable[1] = {0};\n"
+                      "void transfer(%s *out, const int[_Slice] input, bool replace);\n", view_type);
         fprintf(helper, "void transfer(%s *out, const int[_Slice] input, bool replace) {\n"
                         "    if (replace) %s = input[0..1];\n}\n",
                 view_type, test.nested ? "out->inner.values" : "*out");
@@ -471,9 +475,16 @@ static void generate_lifetime(FILE *file, FILE *helper, uint64_t seed, uint64_t 
                   "    arena A {\n"
                   "        struct Buffer *old = arena_alloc(A, struct Buffer);\n"
                   "        old->data[0] = %u;\n", test.original);
-    const char *initial = "transfer(old->data[0..2], old->data[0..2], false)";
-    if (test.out_parameter) initial = test.nested ? "{{old->data[0..1]}}" : "old->data[0..1]";
-    fprintf(file, "        %s view = %s;\n        if (choice >= 2) {\n", view_type, initial);
+    if (test.out_parameter) {
+        /* The first helper call is the only way the saved borrow can acquire
+         * the old arena's generation. The branch that skips it keeps static storage. */
+        fprintf(file, "        %s view = %s;\n"
+                      "        transfer(&view, old->data[0..2], choice != 0);\n",
+                view_type, test.nested ? "{{stable[0..1]}}" : "stable[0..1]");
+    } else {
+        fprintf(file, "        %s view = transfer(old->data[0..2], old->data[0..2], false);\n", view_type);
+    }
+    fputs("        if (choice >= 2) {\n", file);
     for (unsigned i = 0; i < test.resets; ++i) fputs("            arena reset A;\n", file);
     fprintf(file, "            struct Buffer *fresh = arena_alloc(A, struct Buffer);\n"
                   "            fresh->data[0] = %u;\n"
@@ -503,11 +514,15 @@ typedef struct Attempt {
 static Attempt exercise(const char *compiler, const Backend *backend, const Oracle *oracle,
                         const char *source, const char *helper, const char *executable, const char *emitted) {
     Attempt a = {};
-    const char *command[] = { compiler, "build", "--no-review", backend->flag, NATIVE_TARGET,
-                              "-o", executable, source, nullptr, nullptr, nullptr };
-    size_t next = sizeof command / sizeof *command - 3;
+    const char *const required[] = { compiler, "build", "--no-review", backend->flag, NATIVE_TARGET,
+                                     "-o", executable, source };
+    constexpr size_t required_count = sizeof required / sizeof *required;
+    const char *command[required_count + 3];
+    memcpy(command, required, sizeof required);
+    size_t next = required_count;
     if (helper != nullptr) command[next++] = helper;
-    if (backend->extra_flag != nullptr) command[next] = backend->extra_flag;
+    if (backend->extra_flag != nullptr) command[next++] = backend->extra_flag;
+    command[next] = nullptr;
     a.build = run_command_options(command, (RunOptions){ .seconds = 30, .null_stdin = true });
     if (oracle->outcome == REJECT) {
         char expected[32];
@@ -637,6 +652,6 @@ int main(int argc, char **argv) {
            " (%" PRIu64 " completed, %" PRIu64 " trapped, %" PRIu64 " rejected) on %s\n",
            lifetime || control_flow ? suite : "runtime", seed, first, first + count - 1,
            counts[COMPLETE], counts[TRAP], counts[REJECT],
-           control_flow || lifetime ? "Fil-C, optimized native, and native with retained checks" : "Fil-C and native");
+           backend_count == 3 ? "Fil-C, optimized native, and native with retained checks" : "Fil-C and native");
     return 0;
 }
