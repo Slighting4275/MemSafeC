@@ -33,7 +33,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Verified
 
-- The full Linux-hosted `make test` matrix passed before the final macro whitespace fix. After the fix, `make safety-test` and `make fuzz` passed, including 2,027 compiler inputs and 132 runtime cases. Emitted C and diagnostics matched across all 176 tracked Safe C inputs before and after the fix.
+- The full Linux-hosted `make test` matrix, `make safety-test`, and `make fuzz` passed with the control-flow changes at `a5d8d75`. Seed 0 covered 2,027 compiler fuzz inputs, 132 baseline runtime cases, and 132 control-flow cases. Seed 42 added 96 control-flow cases. Each control-flow case matched its expected outcome under Fil-C, optimized native, and native with retained bounds checks.
+- Emitted C and diagnostics matched across all 176 tracked Safe C inputs before and after the macro whitespace fix.
 - Earlier array-bound verification covered 396 runtime cases across three seeds on Fil-C and native.
 - Live macOS smoke tests passed at the earlier `c48620d` checkpoint on Apple Silicon and Intel. Both default and debug builds passed strict signature checks, checked argument and POSIX file I/O tests, and byte-for-byte comparisons for all four CLIs. Debug builds also passed DWARF verification. [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
 
