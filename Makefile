@@ -320,6 +320,7 @@ safety-test: $(BIN_RELEASE) $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST
 	./$(TEST_DIR)/filcc_workflows pack-safety "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" 0 30
 	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" --control-flow 0 48
+	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" --lifetime 0 32
 
 # Fast behavioral gate to run before tagging, ahead of the full `make test` matrix.
 # It covers the safety audit and regressions that block a release.
@@ -371,7 +372,8 @@ fuzz-runtime: $(BIN_RELEASE) $(TEST_DIR)/runtime_fuzz
 	@case "$$SC_RUNTIME_FUZZ_SUITE" in \
 		baseline) set -- ;; \
 		control-flow) set -- --control-flow ;; \
-		*) printf '%s\n' 'SC_RUNTIME_FUZZ_SUITE must be baseline or control-flow' >&2; exit 2 ;; \
+		lifetime) set -- --lifetime ;; \
+		*) printf '%s\n' 'SC_RUNTIME_FUZZ_SUITE must be baseline, control-flow, or lifetime' >&2; exit 2 ;; \
 	esac; \
 	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" "$$@" "$$SC_RUNTIME_FUZZ_SEED" "$$SC_RUNTIME_FUZZ_COUNT" "$$SC_RUNTIME_FUZZ_START"
 

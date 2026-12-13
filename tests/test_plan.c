@@ -149,6 +149,8 @@ static const PlanStep PLAN[] = {
       { "@t/runtime_fuzz", "@bin", "0", "30" } },
     { T | P, "Checking generated control-flow safety with optimized and retained native bounds checks",
       { "@t/runtime_fuzz", "@bin", "--control-flow", "0", "48" } },
+    { T | P, "Checking cross-file arena borrows against the lifetime model",
+      { "@t/runtime_fuzz", "@bin", "--lifetime", "0", "32" } },
     { P, "Pre-tag: sc_pack failed stdout returns an I/O error", { "@wf", "pack-stdout", "@bin" } },
     { P, "Pre-tag: byte-window traps report the failing operand in GDB", { "@wf", "pack-traps", "@bin" } },
     { P, "Pre-tag: M18b guarded bounds and M18c byte-window trap order", { "@wf", "pack-bounds", "@bin" } },
@@ -259,6 +261,8 @@ static const PlanStep PLAN[] = {
       { "@t/runtime_fuzz", "@bin" } },
     { F, "Comparing generated control-flow cases on Fil-C, optimized native and native with retained checks",
       { "@t/runtime_fuzz", "@bin", "--control-flow" } },
+    { F, "Comparing generated cross-file arena borrows with the lifetime model",
+      { "@t/runtime_fuzz", "@bin", "--lifetime" } },
 };
 #undef T
 #undef P

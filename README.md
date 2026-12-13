@@ -108,14 +108,15 @@ SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer diffe
 
 The release checks exercise Fil-C and native builds. The Linux-hosted Mach-O tests verify both macOS architectures. The checked-build update also passed live smoke tests on Apple Silicon and Intel with signature verification, DWARF verification, checked `argv` traps, and CLI output comparisons. [Safety release requirements](docs/SPEC.md#1-mission--non-negotiable-principles) · [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
 
-`make fuzz-runtime` defaults to 132 cases starting at case 0 with seed 0. The baseline suite checks slice reads and writes, fixed arrays with computed bounds, arena lifetimes, and owned-value cleanup. Select `SC_RUNTIME_FUZZ_SUITE=control-flow` to check tagged-union dispatch and fallthrough, arena resets on one branch, conditional moves and drops, and slice loops whose guards can become stale. `make fuzz` runs both suites.
+`make fuzz-runtime` defaults to 132 cases starting at case 0 with seed 0. The baseline suite checks slice reads and writes, fixed arrays with computed bounds, arena lifetimes, and owned-value cleanup. Select `SC_RUNTIME_FUZZ_SUITE=control-flow` to check tagged-union dispatch and fallthrough, arena resets on one branch, conditional moves and drops, and slice loops whose guards can become stale. Select `SC_RUNTIME_FUZZ_SUITE=lifetime` to check arena-backed borrows passed across source files through returns and conditional out-parameter writes. `make fuzz` runs all three suites.
 
 The control-flow suite checks each expected output, bounds trap, or compiler diagnostic on Fil-C, optimized native, and a native reference executable. Build that reference with `safec23 build --backend=native --retain-bounds-checks`. The option uses scalar loop lowering and keeps per-access bounds checks even when range analysis proves the access safe. [Safety verification rules](docs/SPEC.md#hard-engineering-rules)
 
-Replay a control-flow case by passing its seed and case number. A failure saves the source, results, and replay details under `build/runtime-fuzz.*`.
+Replay a case by passing its suite, seed, and case number. A failure saves the source files, results, and replay details under `build/runtime-fuzz.*`.
 
 ```sh
 make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=control-flow SC_RUNTIME_FUZZ_SEED=42 SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=17
+make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=lifetime SC_RUNTIME_FUZZ_SEED=42 SC_RUNTIME_FUZZ_COUNT=2 SC_RUNTIME_FUZZ_START=16
 ```
 
 `make codegen-identity` compiles every `.sc` test program and multi-file tool with a baseline compiler and with `build/safec23` in 16 configurations: check, emit-C, x86-64 SSE2 and AVX2, trap-overflow, fp-reassociate, AArch64, Win64, and macOS, with and without `-g` where it applies. It compares status, stdout, stderr, and every output byte. The baseline is `build/arch/safec23-baseline`: copy `build/safec23` there from the commit to compare against, with that commit's `include/` and `stdlib/` beside it, or set `IDENTITY_BASELINE`. Use it to check that a refactor does not change generated code. After a commit that changes output on purpose, keep the old compiler under a name with its commit (for example `safec23-baseline-6c67ff9`), copy the new `build/safec23` to `build/arch/safec23-baseline`, and record the move in the changelog.

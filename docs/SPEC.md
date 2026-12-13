@@ -61,6 +61,15 @@ scalar loop lowering and skips the LIR optimizer. The frontend
 still checks ownership, borrowing, and bounds. Replay a control-flow case
 with `make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=control-flow SC_RUNTIME_FUZZ_SEED=0 SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=0`.
 
+The lifetime suite uses an independent model of arena generations to predict
+whether a borrow remains valid on every path. Paired programs pass slices
+through a second source file by return or by conditional out-parameter write,
+including nested struct fields. An arena reset followed by a fresh allocation
+leaves the old borrow stale. The compiler must reject any path to a stale use
+with `SC0406`. Refreshing the borrow on every reset path must compile and read
+the expected value in all three backend configurations. The fixed safety gate
+covers 16 pairs. Use `SC_RUNTIME_FUZZ_SUITE=lifetime` to replay or extend them.
+
 | Reviewed path | Release evidence |
 |---|---|
 | [Value-range bounds proofs](../src/check/vrp.c) and [native access lowering](../src/backend/lir.c) | [Scalar probes](../tests/m18b/scalar.sc) and [generated loop cases](../tests/runtime_fuzz.c) cover wrapped cursors and guards invalidated by shortening a slice. Invalid reads and writes must trap before completing the access. |

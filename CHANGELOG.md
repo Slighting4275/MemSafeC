@@ -11,6 +11,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- The lifetime safety gate models arena generations independently of the compiler. It generates pairs of two-file programs covering returned slices, conditional out-parameter writes, and nested fields. Stale borrows must report `SC0406` and refreshed borrows must produce the expected output. Replay either member with `SC_RUNTIME_FUZZ_SUITE=lifetime`.
 - The safety gate generates tagged-union dispatch, branch-local arena reset, conditional ownership, and slice-loop cases. `build --backend=native --retain-bounds-checks` provides a scalar reference build that retains per-access bounds checks for comparison with optimized native and Fil-C.
 - `_Generic` resolves a type match at compile time on both backends. Only the selected expression has runtime effects, including moves and borrows. A selected integer constant can supply a `case` label. Duplicate case values are rejected after conversion to the promoted switch type. Invalid generic associations report `SC0242`, `SC0243`, or `SC0244`.
 - Standalone `struct Tag;` and `union Tag;` declarations introduce incomplete tags. A later definition can complete a file-scope struct. Block-scope declarations introduce opaque tags. Operations that need the record layout require a complete definition.

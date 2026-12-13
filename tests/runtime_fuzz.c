@@ -384,6 +384,112 @@ static void generate_control(FILE *file, uint64_t seed, uint64_t index, Oracle *
     else generate_slice_loop(file, scenario, &state, round, oracle);
 }
 
+typedef struct LifetimeCase {
+    bool out_parameter, nested, refresh;
+    unsigned resets, original, fallback, replacement;
+} LifetimeCase;
+
+typedef struct ArenaBorrow {
+    unsigned generation, value;
+} ArenaBorrow;
+
+/* Model a concrete path using only generations and values. A conditional
+ * store that does not execute leaves the borrow's generation intact. */
+static ArenaBorrow lifetime_path(LifetimeCase test, unsigned choice, unsigned *generation) {
+    ArenaBorrow view = { *generation, test.original };
+    if (choice < 2) return view;
+
+    *generation += test.resets;
+    ArenaBorrow fallback = { *generation, test.fallback };
+    ArenaBorrow replacement = { *generation, test.replacement };
+    bool replace = choice % 2 != 0;
+    if (test.out_parameter) {
+        if (test.refresh) view = fallback;
+        if (replace) view = replacement;
+    } else if (test.refresh) {
+        view = replace ? replacement : fallback;
+    }
+    return view;
+}
+
+static void lifetime_oracle(LifetimeCase test, unsigned input, Oracle *oracle) {
+    /* Every branch combination is reachable. A stale borrow on any path
+     * requires a compile-time diagnostic, regardless of the replay input. */
+    ArenaBorrow selected = {};
+    for (unsigned choice = 0; choice < 4; ++choice) {
+        unsigned generation = 0;
+        ArenaBorrow view = lifetime_path(test, choice, &generation);
+        if (view.generation != generation) {
+            oracle->outcome = REJECT;
+            oracle->diagnostic = "SC0406";
+        }
+        if (choice == input) selected = view;
+    }
+    oracle->argument[0] = (char)('0' + input);
+    if (oracle->outcome == COMPLETE) snprintf(oracle->output, sizeof oracle->output, "%u\n", selected.value);
+}
+
+static void generate_lifetime(FILE *file, FILE *helper, uint64_t seed, uint64_t index, Oracle *oracle) {
+    /* Adjacent cases share the program shape, input, and values. Only the
+     * refresh of the saved borrow differs between the two programs. */
+    uint64_t pair = index / 2;
+    uint64_t state = seed ^ (pair * UINT64_C(0xd1342543de82ef95));
+    LifetimeCase test = {
+        .out_parameter = pair % 2 != 0,
+        .nested = pair / 2 % 2 != 0,
+        .refresh = index % 2 == 0,
+    };
+    test.resets = 1 + draw(&state) % 3;
+    test.original = 1 + draw(&state) % 100;
+    test.fallback = 101 + draw(&state) % 100;
+    test.replacement = 201 + draw(&state) % 100;
+    lifetime_oracle(test, pair / 4 % 4, oracle);
+
+    const char *view_type = test.nested ? "struct Holder" : "const int[_Slice]";
+    const char *view = test.nested ? "view.inner.values" : "view";
+    if (test.nested) {
+        fputs("struct View { const int[_Slice] values; };\n"
+              "struct Holder { struct View inner; };\n", file);
+    }
+    if (test.out_parameter) {
+        fprintf(file, "void transfer(%s *out, const int[_Slice] input, bool replace);\n", view_type);
+        fprintf(helper, "void transfer(%s *out, const int[_Slice] input, bool replace) {\n"
+                        "    if (replace) %s = input[0..1];\n}\n",
+                view_type, test.nested ? "out->inner.values" : "*out");
+    } else {
+        const char *parameters = "const int[_Slice] first, const int[_Slice] second, bool replace";
+        fprintf(file, "%s transfer(%s);\n", view_type, parameters);
+        fprintf(helper, "%s transfer(%s) {\n"
+                        "    const int[_Slice] chosen = first;\n"
+                        "    if (replace) chosen = second;\n"
+                        "    return %s;\n}\n", view_type, parameters,
+                test.nested ? "(struct Holder){{chosen[0..1]}}" : "chosen[0..1]");
+    }
+    fputs("struct Buffer { int data[3]; };\n", file);
+    argument_main(file);
+    fprintf(file, "    bool replace = choice %% 2 != 0;\n"
+                  "    arena A {\n"
+                  "        struct Buffer *old = arena_alloc(A, struct Buffer);\n"
+                  "        old->data[0] = %u;\n", test.original);
+    const char *initial = "transfer(old->data[0..2], old->data[0..2], false)";
+    if (test.out_parameter) initial = test.nested ? "{{old->data[0..1]}}" : "old->data[0..1]";
+    fprintf(file, "        %s view = %s;\n        if (choice >= 2) {\n", view_type, initial);
+    for (unsigned i = 0; i < test.resets; ++i) fputs("            arena reset A;\n", file);
+    fprintf(file, "            struct Buffer *fresh = arena_alloc(A, struct Buffer);\n"
+                  "            fresh->data[0] = %u;\n"
+                  "            fresh->data[1] = %u;\n", test.fallback, test.replacement);
+    if (test.out_parameter) {
+        if (test.refresh) fprintf(file, "            %s = fresh->data[0..1];\n", view);
+        fputs("            transfer(&view, fresh->data[1..3], replace);\n", file);
+    } else {
+        fprintf(file, "            %stransfer(fresh->data[0..2], fresh->data[1..3], replace);\n",
+                test.refresh ? "view = " : "(void)");
+    }
+    fprintf(file, "        }\n        sc_print_i64(%s[0]);\n"
+                  "        sc_print(\"\\n\");\n"
+                  "    }\n    return 0;\n}\n", view);
+}
+
 static bool same_output(Blob got, const char *expected) {
     return got.size == strlen(expected) && memcmp(got.data, expected, got.size) == 0;
 }
@@ -395,11 +501,14 @@ typedef struct Attempt {
 } Attempt;
 
 static Attempt exercise(const char *compiler, const Backend *backend, const Oracle *oracle,
-                        const char *source, const char *executable, const char *emitted) {
+                        const char *source, const char *helper, const char *executable, const char *emitted) {
     Attempt a = {};
-    a.build = run_command_options((const char *const[]){ compiler, "build", "--no-review", backend->flag,
-        NATIVE_TARGET, "-o", executable, source, backend->extra_flag, nullptr },
-        (RunOptions){ .seconds = 30, .null_stdin = true });
+    const char *command[] = { compiler, "build", "--no-review", backend->flag, NATIVE_TARGET,
+                              "-o", executable, source, nullptr, nullptr, nullptr };
+    size_t next = sizeof command / sizeof *command - 3;
+    if (helper != nullptr) command[next++] = helper;
+    if (backend->extra_flag != nullptr) command[next] = backend->extra_flag;
+    a.build = run_command_options(command, (RunOptions){ .seconds = 30, .null_stdin = true });
     if (oracle->outcome == REJECT) {
         char expected[32];
         snprintf(expected, sizeof expected, "error[%s]:", oracle->diagnostic);
@@ -445,29 +554,37 @@ static bool parse_number(const char *text, uint64_t *value) {
 int main(int argc, char **argv) {
     uint64_t seed = 0, count = 132, first = 0;
     bool control_flow = argc > 2 && strcmp(argv[2], "--control-flow") == 0;
-    int pos = control_flow ? 3 : 2;
+    bool lifetime = argc > 2 && strcmp(argv[2], "--lifetime") == 0;
+    const char *suite = lifetime ? "lifetime" : control_flow ? "control-flow" : "baseline";
+    int pos = control_flow || lifetime ? 3 : 2;
     if (argc < 2 || argc > pos + 3 || (argc > pos && !parse_number(argv[pos], &seed)) ||
         (argc > pos + 1 && (!parse_number(argv[pos + 1], &count) || count == 0)) ||
         (argc > pos + 2 && !parse_number(argv[pos + 2], &first)) || first > UINT64_MAX - (count - 1)) {
-        fputs("Usage: runtime_fuzz COMPILER [--control-flow] [SEED [COUNT [FIRST_CASE]]]\n", stderr);
+        fputs("Usage: runtime_fuzz COMPILER [--control-flow|--lifetime] [SEED [COUNT [FIRST_CASE]]]\n", stderr);
         return 2;
     }
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
     REQUIRE(setenv("SC_BACKEND_WERROR", "1", 1) == 0 && setenv("LC_ALL", "C", 1) == 0);
     char work[] = "build/runtime-fuzz.XXXXXX";
     REQUIRE(mkdtemp(work) != nullptr);
-    char source[128], report_path[128];
+    char source[128], helper[128], report_path[128];
     snprintf(source, sizeof source, "%s/case.sc", work);
+    snprintf(helper, sizeof helper, "%s/helper.sc", work);
     snprintf(report_path, sizeof report_path, "%s/replay.txt", work);
     uint64_t counts[3] = {};
-    size_t backend_count = control_flow ? sizeof BACKENDS / sizeof *BACKENDS : 2;
+    size_t backend_count = control_flow || lifetime ? sizeof BACKENDS / sizeof *BACKENDS : 2;
 
     for (uint64_t i = 0; i < count; ++i) {
         uint64_t index = first + i;
         Oracle oracle = {};
         FILE *input = fopen(source, "w");
         REQUIRE(input != nullptr);
-        if (control_flow) generate_control(input, seed, index, &oracle);
+        if (lifetime) {
+            FILE *support = fopen(helper, "w");
+            REQUIRE(support != nullptr);
+            generate_lifetime(input, support, seed, index, &oracle);
+            REQUIRE(!ferror(support) && fclose(support) == 0);
+        } else if (control_flow) generate_control(input, seed, index, &oracle);
         else generate(input, (Scenario)(index % SCENARIO_COUNT), seed, index, &oracle);
         REQUIRE(!ferror(input) && fclose(input) == 0);
 
@@ -477,7 +594,8 @@ int main(int argc, char **argv) {
             char executable[128], emitted[128];
             snprintf(executable, sizeof executable, "%s/%s", work, BACKENDS[b].name);
             snprintf(emitted, sizeof emitted, "%s/%s.c", work, BACKENDS[b].name);
-            attempts[b] = exercise(argv[1], &BACKENDS[b], &oracle, source, executable, emitted);
+            attempts[b] = exercise(argv[1], &BACKENDS[b], &oracle, source, lifetime ? helper : nullptr,
+                                   executable, emitted);
             matched &= attempts[b].match;
         }
         if (!matched) {
@@ -485,7 +603,7 @@ int main(int argc, char **argv) {
             REQUIRE(report != nullptr);
             static const char *const outcomes[] = { "complete", "trap", "reject" };
             fprintf(report, "suite %s, seed %" PRIu64 ", case %" PRIu64 ", outcome %s, diagnostic %s, input %s\n",
-                    control_flow ? "control-flow" : "baseline", seed, index, outcomes[oracle.outcome],
+                    suite, seed, index, outcomes[oracle.outcome],
                     oracle.diagnostic == nullptr ? "" : oracle.diagnostic, oracle.argument);
             fprintf(report, "Expected stdout\n%s\n", oracle.output);
             for (size_t b = 0; b < backend_count; ++b) {
@@ -494,10 +612,11 @@ int main(int argc, char **argv) {
                 if (attempts[b].launched) record_result(report, "Run", attempts[b].run);
             }
             REQUIRE(!ferror(report) && fclose(report) == 0);
-            fprintf(stderr, "FAIL runtime differential fuzz seed %" PRIu64 ", case %" PRIu64
-                    "\nSaved %s and %s\nReplay: make fuzz-runtime%s SC_RUNTIME_FUZZ_SEED=%" PRIu64
-                    " SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=%" PRIu64 "\n",
-                    seed, index, source, report_path, control_flow ? " SC_RUNTIME_FUZZ_SUITE=control-flow" : "", seed, index);
+            fprintf(stderr, "FAIL %s differential fuzz seed %" PRIu64 ", case %" PRIu64 "\nSaved %s",
+                    suite, seed, index, source);
+            if (lifetime) fprintf(stderr, ", %s", helper);
+            fprintf(stderr, " and %s\nReplay: make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=%s SC_RUNTIME_FUZZ_SEED=%" PRIu64
+                    " SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=%" PRIu64 "\n", report_path, suite, seed, index);
             return 1;
         }
 
@@ -512,11 +631,12 @@ int main(int argc, char **argv) {
             if (attempts[b].launched) free_result(attempts[b].run);
         }
     }
+    REQUIRE(!lifetime || unlink(helper) == 0);
     REQUIRE(unlink(source) == 0 && rmdir(work) == 0);
     printf("PASS %s differential fuzz seed %" PRIu64 ", cases %" PRIu64 "..%" PRIu64
            " (%" PRIu64 " completed, %" PRIu64 " trapped, %" PRIu64 " rejected) on %s\n",
-           control_flow ? "control-flow" : "runtime", seed, first, first + count - 1,
+           lifetime || control_flow ? suite : "runtime", seed, first, first + count - 1,
            counts[COMPLETE], counts[TRAP], counts[REJECT],
-           control_flow ? "Fil-C, optimized native, and native with retained checks" : "Fil-C and native");
+           control_flow || lifetime ? "Fil-C, optimized native, and native with retained checks" : "Fil-C and native");
     return 0;
 }
