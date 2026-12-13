@@ -12,7 +12,7 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 **On `main`**, MemSafeC rejects `__unsafe` and unchecked foreign objects and offers verified edits for supported safety errors. Both backends support target-specific alignment queries and checked fixed array bounds such as `2 * alignof(uint64_t)`. [Unreleased changes](CHANGELOG.md#unreleased)
 
-The safety tests compare control-flow cases on Fil-C, optimized native, and a scalar native build that retains bounds checks at each access. [Testing and replay](#building--testing)
+The safety tests cover control flow and arena lifetimes across source files. They compare Fil-C, optimized native, and a scalar native build that retains bounds checks at each access. [Testing and replay](#building--testing)
 
 `_Generic` selects an expression at compile time and can supply a `case` label when the selected expression is an integer constant. Standalone `struct` and `union` declarations introduce incomplete tags that can be used through borrowed pointers. Function-like macros support variadic arguments, `__VA_OPT__`, stringification, and token pasting. They also expand in `#if`, `#elif`, and `#include`. [C23 coverage](docs/SPEC.md#q2--dialect-surface--safec23h)
 
@@ -110,13 +110,15 @@ The release checks exercise Fil-C and native builds. The Linux-hosted Mach-O tes
 
 `make fuzz-runtime` defaults to 132 cases starting at case 0 with seed 0. The baseline suite checks slice reads and writes, fixed arrays with computed bounds, arena lifetimes, and owned-value cleanup. Select `SC_RUNTIME_FUZZ_SUITE=control-flow` to check tagged-union dispatch and fallthrough, arena resets on one branch, conditional moves and drops, and slice loops whose guards can become stale. Select `SC_RUNTIME_FUZZ_SUITE=lifetime` to check arena-backed borrows passed across source files through returns and conditional out-parameter writes. `make fuzz` runs all three suites.
 
-The control-flow suite checks each expected output, bounds trap, or compiler diagnostic on Fil-C, optimized native, and a native reference executable. Build that reference with `safec23 build --backend=native --retain-bounds-checks`. The option uses scalar loop lowering and keeps per-access bounds checks even when range analysis proves the access safe. [Safety verification rules](docs/SPEC.md#hard-engineering-rules)
+The control-flow and lifetime suites compare Fil-C, optimized native, and a native reference build. Build that reference with `safec23 build --backend=native --retain-bounds-checks`. The option uses scalar loop lowering and keeps per-access bounds checks even when range analysis proves the access safe. [Safety verification rules](docs/SPEC.md#hard-engineering-rules)
 
-Replay a case by passing its suite, seed, and case number. A failure saves the source files, results, and replay details under `build/runtime-fuzz.*`.
+The lifetime model tracks which arena generation each borrow came from. Each generated pair has a refreshed case that must match the expected output and a stale case that must report `SC0406` before execution. `make safety-test` runs 16 pairs.
+
+Replay a case by passing its suite, seed, and case number. In the lifetime suite, start at an even case number and set the count to two to replay both members of a pair. A failure saves the source files, results, and replay details under `build/runtime-fuzz.*`.
 
 ```sh
 make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=control-flow SC_RUNTIME_FUZZ_SEED=42 SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=17
-make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=lifetime SC_RUNTIME_FUZZ_SEED=42 SC_RUNTIME_FUZZ_COUNT=2 SC_RUNTIME_FUZZ_START=16
+make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=lifetime SC_RUNTIME_FUZZ_SEED=42 SC_RUNTIME_FUZZ_COUNT=2 SC_RUNTIME_FUZZ_START=18
 ```
 
 `make codegen-identity` compiles every `.sc` test program and multi-file tool with a baseline compiler and with `build/safec23` in 16 configurations: check, emit-C, x86-64 SSE2 and AVX2, trap-overflow, fp-reassociate, AArch64, Win64, and macOS, with and without `-g` where it applies. It compares status, stdout, stderr, and every output byte. The baseline is `build/arch/safec23-baseline`: copy `build/safec23` there from the commit to compare against, with that commit's `include/` and `stdlib/` beside it, or set `IDENTITY_BASELINE`. Use it to check that a refactor does not change generated code. After a commit that changes output on purpose, keep the old compiler under a name with its commit (for example `safec23-baseline-6c67ff9`), copy the new `build/safec23` to `build/arch/safec23-baseline`, and record the move in the changelog.

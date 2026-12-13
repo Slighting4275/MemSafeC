@@ -11,7 +11,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
-- The lifetime safety gate models arena generations independently of the compiler. It generates pairs of two-file programs covering returned slices, conditional out-parameter writes, and nested fields. Stale borrows must report `SC0406` and refreshed borrows must produce the expected output. Replay either member with `SC_RUNTIME_FUZZ_SUITE=lifetime`.
+- The lifetime safety gate models arena generations independently of the compiler. Its two-file test pairs check returned slices, conditional out-parameter writes, and nested fields. The compiler must report `SC0406` if the program uses a pre-reset borrow after reset. The paired program refreshes the borrow and must produce the expected output. [Replay a pair](README.md#building--testing)
 - The safety gate generates tagged-union dispatch, branch-local arena reset, conditional ownership, and slice-loop cases. `build --backend=native --retain-bounds-checks` provides a scalar reference build that retains per-access bounds checks for comparison with optimized native and Fil-C.
 - `_Generic` resolves a type match at compile time on both backends. Only the selected expression has runtime effects, including moves and borrows. A selected integer constant can supply a `case` label. Duplicate case values are rejected after conversion to the promoted switch type. Invalid generic associations report `SC0242`, `SC0243`, or `SC0244`.
 - Standalone `struct Tag;` and `union Tag;` declarations introduce incomplete tags. A later definition can complete a file-scope struct. Block-scope declarations introduce opaque tags. Operations that need the record layout require a complete definition.
@@ -34,7 +34,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Verified
 
-- The lifetime suite passed 66 case pairs at seed 0 and 48 at seed 42 on Fil-C, optimized native, and native with retained bounds checks. The fixed safety gate covers 16 of the seed 0 pairs.
+- `make safety-test` and `make fuzz` passed with the lifetime suite. Fil-C, optimized native, and native with retained bounds checks each matched the model for 66 pairs at seed 0 and 48 at seed 42. The fixed safety gate covers 16 of the seed 0 pairs.
 - The full Linux-hosted `make test` matrix, `make safety-test`, and `make fuzz` passed with the control-flow changes at `a5d8d75`. Seed 0 covered 2,027 compiler fuzz inputs, 132 baseline runtime cases, and 132 control-flow cases. Seed 42 added 96 control-flow cases. Each control-flow case matched its expected outcome under Fil-C, optimized native, and native with retained bounds checks.
 - Emitted C and diagnostics matched across all 176 tracked Safe C inputs before and after the macro whitespace fix.
 - Earlier array-bound verification covered 396 runtime cases across three seeds on Fil-C and native.
