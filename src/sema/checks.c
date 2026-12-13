@@ -2,9 +2,9 @@
 
 #include "sema/type.h"
 
-ScIndexCheck sc_index_check(const ScExpr *e) {
+ScIndexCheck sc_index_check(const ScExpr *e, bool retain_bounds_checks) {
     if (e->index.cstr_bytes) return SC_INDEX_CSTR;
-    if (e->index.bounds_elided) return SC_INDEX_NONE;
+    if (!retain_bounds_checks && e->index.bounds_elided) return SC_INDEX_NONE;
     if (e->index.crt_argc != nullptr) return SC_INDEX_ARGV;
     const ScType *base = e->index.base->ty;
     if (base != nullptr && base->kind == SC_TY_ARRAY) return SC_INDEX_ARRAY;

@@ -28,6 +28,7 @@ static void sc_print_usage(FILE *out) {
             "  --backend=<mode>     Backend: filcc (default), cc, or native (from-scratch cross-compiler)\n"
             "  --cpu-features=<isa> Native x86-64 only: sse2 (default) or avx2 (requires AVX2 at runtime)\n"
             "  --fp-reassociate    Permit reassociated FP sums and dot products (native build only)\n"
+            "  --retain-bounds-checks  Build a native reference executable with per-access bounds checks\n"
             "  --static-syscall     Emit minimal static Linux syscall CRT (for native ELF64)\n"
             "  --trap-overflow      Trap on signed integer overflow\n"
             "  -g                   Build with debug info (native Linux ELF64, macOS, or C backend)\n"
@@ -74,6 +75,10 @@ static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) 
     }
     if (o->fp_reassociate && !native_build) {
         fputs("error[SC0014]: --fp-reassociate requires build --backend=native\n", err);
+        return 2;
+    }
+    if (o->retain_bounds_checks && !native_build) {
+        fputs("error[SC0015]: --retain-bounds-checks requires build --backend=native\n", err);
         return 2;
     }
     if (o->input_count == 0) {
@@ -155,6 +160,8 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
         } else if (strncmp(arg, "--fp-reassociate=", sizeof "--fp-reassociate=" - 1) == 0) {
             fputs("error[SC0014]: --fp-reassociate does not take a value\n", err);
             return 2;
+        } else if (strcmp(arg, "--retain-bounds-checks") == 0) {
+            o->retain_bounds_checks = true;
         } else if (strcmp(arg, "--static-syscall") == 0) {
             /* Default for native Linux ELF64 */
         } else if (strncmp(arg, "--link-obj=", 11) == 0 || strcmp(arg, "--link-obj") == 0) {

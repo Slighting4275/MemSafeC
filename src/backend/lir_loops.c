@@ -2140,6 +2140,7 @@ static bool lir_lower_byte_window(ScLirLower *lc, const ScStmt *loop) {
  * ------------------------------------------------------------------------- */
 
 bool lir_loop_lower_whole(ScLirLower *lc, const ScStmt *loop, ScLirLoopPlan *plan) {
+    if (lc->prog->retain_bounds_checks) return false;
     if (lir_lower_byte_window(lc, loop)) return true;
     if (loop->kind == SC_STMT_WHILE) {
         lc->loops.preceding_statement = nullptr;
@@ -2150,6 +2151,7 @@ bool lir_loop_lower_whole(ScLirLower *lc, const ScStmt *loop, ScLirLoopPlan *pla
 }
 
 void lir_loop_lower_fast_path(ScLirLower *lc, const ScStmt *loop, const ScLirLoopPlan *plan, uint32_t scalar_bb) {
+    if (lc->prog->retain_bounds_checks) return;
     if (plan->trunc.colors != 0) lir_lower_trunc_loop(lc, &plan->trunc, loop, scalar_bb);
     else lir_lower_vector_loop(lc, loop, scalar_bb);
 }

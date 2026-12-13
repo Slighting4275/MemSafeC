@@ -21,6 +21,7 @@ typedef struct ScNativeOptions {
     bool trap_overflow;
     bool debug_info;
     bool fp_reassociate;
+    bool retain_bounds_checks;
     bool skip_optimizer; /* Lower and allocate only: isolates optimizer faults. */
     const char *const *foreign_objects;
     size_t foreign_object_count;

@@ -12,11 +12,30 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "backend/lir.h"
 #include "driver/frontend.h"
 
 static const char SOURCE[] =
     "#include <stddef.h>\n"
     "#include <stdint.h>\n"
+    "int fixed_array(void) { int data[2] = {5, 9}; return data[1]; }\n"
+    "int guarded_slice(const int[_Slice] s, size_t i) {\n"
+    "    if (i >= s.len) return 0;\n"
+    "    return s[i];\n"
+    "}\n"
+    "int ordered_slice(const int[_Slice] s, size_t i) {\n"
+    "    if (s.len - i < 2) return 0;\n"
+    "    return s[i] + s[i + 1];\n"
+    "}\n"
+    "uint64_t vectorized_slice(const uint32_t[_Slice] s, uint64_t sum) {\n"
+    "    for (size_t i = 0; i < s.len; ++i) sum += s[i];\n"
+    "    return sum;\n"
+    "}\n"
+    "size_t byte_window(const uint8_t[_Slice] s, size_t a, size_t b, size_t count) {\n"
+    "    size_t i = 0;\n"
+    "    while (i < count && s[a + i] == s[b + i]) ++i;\n"
+    "    return i;\n"
+    "}\n"
     "uint16_t ok_while(const uint8_t[_Slice] bytes, size_t pos) {\n"
     "    while (bytes.len - pos >= 2) { uint16_t w = (uint16_t)bytes[pos] | ((uint16_t)bytes[pos + 1] << 8); return w; }\n"
     "    return 0;\n"
@@ -153,6 +172,53 @@ static void walk_stmt(const ScStmt *s) {
     }
 }
 
+static unsigned check_lowered_bounds(ScFrontend *fe, const ScTargetInfo *target, bool retain) {
+    static const struct { const char *function; size_t optimized, retained; ScLirOp fast_path; } expected[] = {
+        { "fixed_array", 0, 1, LIR_NOP },
+        { "guarded_slice", 0, 1, LIR_NOP },
+        { "ordered_slice", 1, 2, LIR_NOP },
+        { "vectorized_slice", 0, 1, LIR_VLOAD },
+        { "byte_window", 2, 2, LIR_MIN_I64 },
+    };
+    ScLirProgram program = { .retain_bounds_checks = retain };
+    unsigned failures = 0;
+    if (!sc_lir_lower(&fe->arena, &fe->intern, &fe->diag, target, &fe->sema, &fe->tu, &program)) {
+        fputs("FAIL lowering the bounds-check probes\n", stderr);
+        sc_lir_destroy(&program);
+        return 1;
+    }
+    for (size_t e = 0; e < sizeof expected / sizeof *expected; ++e) {
+        const ScLirFunc *function = nullptr;
+        for (size_t f = 0; f < program.func_count; ++f) {
+            if (strcmp(sc_intern_str(&fe->intern, program.funcs[f].name), expected[e].function) == 0) {
+                function = &program.funcs[f];
+                break;
+            }
+        }
+        size_t traps = 0;
+        bool found_fast_path = false;
+        if (function != nullptr) {
+            for (size_t b = 0; b < function->block_count; ++b) {
+                const ScLirBlock *block = &function->blocks[b];
+                for (size_t i = 0; i < block->inst_count; ++i) {
+                    traps += block->insts[i].op == LIR_TRAP;
+                    found_fast_path |= expected[e].fast_path != LIR_NOP && block->insts[i].op == expected[e].fast_path;
+                }
+            }
+        }
+        size_t want = retain ? expected[e].retained : expected[e].optimized;
+        bool want_fast_path = !retain && expected[e].fast_path != LIR_NOP;
+        if (function == nullptr || traps != want || found_fast_path != want_fast_path) {
+            fprintf(stderr, "FAIL [%s checks] %s has %zu traps and fast path=%d, expected %zu and %d\n",
+                    retain ? "retained" : "optimized", expected[e].function, traps, found_fast_path,
+                    want, want_fast_path);
+            ++failures;
+        }
+    }
+    sc_lir_destroy(&program);
+    return failures;
+}
+
 int main(void) {
     ScTargetInfo target = {};
     if (!sc_target_parse("x86_64-linux-gnu", &target)) {
@@ -193,8 +259,11 @@ int main(void) {
             ++failures;
         }
     }
+    failures += check_lowered_bounds(&fe, &target, false);
+    failures += check_lowered_bounds(&fe, &target, true);
     sc_frontend_destroy(&fe);
     if (failures != 0) return 1;
     puts("PASS range analysis proves lookahead subscripts after their first checked read, and only then");
+    puts("PASS reference native lowering retains fixed array, guarded slice, ordered lookahead and scalar loop checks");
     return 0;
 }

@@ -394,6 +394,7 @@ typedef struct ScLirProgram {
     bool trap_overflow;
     bool debug_info;
     bool fp_reassociate;
+    bool retain_bounds_checks;
 } ScLirProgram;
 
 [[nodiscard]] bool sc_lir_lower(ScArena *arena,

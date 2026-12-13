@@ -17,7 +17,8 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
                                  char *err, size_t errlen) {
     const ScTargetInfo *target = sema->target;
     *image = (ScNativeImage){ .lir = { .trap_overflow = options->trap_overflow, .debug_info = options->debug_info,
-                                       .fp_reassociate = options->fp_reassociate } };
+                                       .fp_reassociate = options->fp_reassociate,
+                                       .retain_bounds_checks = options->retain_bounds_checks } };
     sc_codeobj_init(&image->obj);
     if (errlen > 0) err[0] = '\0';
 
@@ -25,7 +26,8 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
         snprintf(err, errlen, "native lowering failed");
         return SC_NATIVE_LOWERING_FAILED;
     }
-    if (!options->skip_optimizer) sc_lir_optimize(arena, &image->lir, target);
+    bool optimize = !options->skip_optimizer && !options->retain_bounds_checks;
+    if (optimize) sc_lir_optimize(arena, &image->lir, target);
     if (target->os == SC_OS_MACOS) {
         for (size_t f = 0; f < image->lir.func_count; ++f) {
             const ScLirFunc *fn = &image->lir.funcs[f];
@@ -42,7 +44,7 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
             }
         }
     }
-    sc_lir_select(target, &image->lir, !options->skip_optimizer);
+    sc_lir_select(target, &image->lir, optimize);
     if (!sc_lir_regalloc(arena, target, &image->lir, diag)) {
         snprintf(err, errlen, "native stack layout failed");
         return SC_NATIVE_LOWERING_FAILED;

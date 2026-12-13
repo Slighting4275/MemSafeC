@@ -85,6 +85,10 @@ static void test_options(void) {
     CHECK(p.status == -1 && p.options.debug_info);
     p = parse("build --fp-reassociate a.sc");
     CHECK(p.status == 2 && strstr(p.err, "SC0014") != nullptr);
+    p = parse("build --backend=native --retain-bounds-checks a.sc");
+    CHECK(p.status == -1 && p.options.retain_bounds_checks);
+    p = parse("build --backend=filcc --retain-bounds-checks a.sc");
+    CHECK(p.status == 2 && strstr(p.err, "SC0015") != nullptr);
     p = parse("check --recursion-limit=0 a.sc");
     CHECK(p.status == 2 && strstr(p.err, "SC0002") != nullptr);
     p = parse("check -I");

@@ -905,7 +905,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         }
         case SC_EXPR_INDEX: {
             const ScType *bty = e->index.base->ty;
-            ScIndexCheck check = sc_index_check(e);
+            ScIndexCheck check = sc_index_check(e, false);
             if (check == SC_INDEX_CSTR) {
                 fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);

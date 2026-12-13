@@ -51,9 +51,19 @@ Both backends must independently match the expected output, bounds trap,
 or compile-time diagnostic. On a mismatch it preserves the source, input,
 seed, case number, and results.
 
+The control-flow suite also checks tagged-union dispatch and fallthrough,
+arena borrows that meet a reset branch, conditional moves and drops, and
+array-backed slices shortened by an assignment or call after a loop guard.
+Each case must match its expected outcome in Fil-C, optimized native, and
+a native reference build with `--retain-bounds-checks`. That option retains
+per-access checks even when range analysis proves a subscript safe. It uses
+scalar loop lowering and skips the LIR optimizer. The frontend
+still checks ownership, borrowing, and bounds. Replay a control-flow case
+with `make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=control-flow SC_RUNTIME_FUZZ_SEED=0 SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=0`.
+
 | Reviewed path | Release evidence |
 |---|---|
-| [Value-range bounds proofs](../src/check/vrp.c) and [native access lowering](../src/backend/lir.c) | [Scalar probes](../tests/m18b/scalar.sc) exercise guarded reads and copies, wrapped cursors, and invalidated proofs after shortening a slice. The failing cases must trap without producing output. |
+| [Value-range bounds proofs](../src/check/vrp.c) and [native access lowering](../src/backend/lir.c) | [Scalar probes](../tests/m18b/scalar.sc) and [generated loop cases](../tests/runtime_fuzz.c) cover wrapped cursors and guards invalidated by shortening a slice. Invalid reads and writes must trap before completing the access. |
 | [Native byte-window lowering](../src/backend/lir_loops.c) | [Window probes](../tests/m18c/windows.sc) cover early mismatch, zero iterations, overlapping copies, and first invalid access. The loop executes only over the minimum proven extent and reaches an exhaustion trap if the source loop would access an invalid element. |
 | [Arena invalidation](../src/check/regionck.c) before either backend runs | [Safety gate cases](../tests/no_unsafe.c) require rejection of pre-reset and pre-free views at the byte-output boundary. A fresh allocation after reset must produce the expected bytes and clean up successfully. |
 | [Move checking](../src/check/moveck.c) and [scope exit](../src/sema/exits.c) | [Safety gate cases](../tests/no_unsafe.c) require rejection of use-after-move and jumps across initialization. A valid move and a jump out of an owned scope must each drop the value exactly once. |

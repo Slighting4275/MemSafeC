@@ -818,8 +818,7 @@ uint32_t lir_scale_index(ScLirLower *lc, uint32_t idx, uint64_t elem_sz) {
     return off_v;
 }
 
-/* M6a provides the bounds_elided fact on the typed index. Both array
- * and slice lowering call this only when the proof is absent. */
+/* Check the evaluated index before forming the address of the element. */
 static void lir_emit_index_check(ScLirLower *lc, uint32_t idx, uint32_t len) {
     uint32_t ok = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_LT, .dst = ok, .a = idx, .b = len });
@@ -930,11 +929,13 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
     }
     if (e->kind == SC_EXPR_INDEX) {
         uint32_t idx = lir_lower_expr(lc, e->index.index);
+        bool retain = lc->prog->retain_bounds_checks;
+        ScIndexCheck check = sc_index_check(e, retain);
         if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_SLICE) {
             uint32_t sl_addr = lir_lower_lvalue_addr(lc, e->index.base);
             uint32_t ptr_v = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = ptr_v, .a = sl_addr, .size_bytes = 8, .is_unsigned = true });
-            if (sc_index_check(e) == SC_INDEX_SLICE && !e->index.bounds_after_check) {
+            if (check == SC_INDEX_SLICE && (retain || !e->index.bounds_after_check)) {
                 uint32_t eight = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
                 uint32_t len_addr = lir_new_vreg(lc->fn);
@@ -951,7 +952,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         }
         if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_ARRAY) {
             uint32_t base_addr = lir_lower_lvalue_addr(lc, e->index.base);
-            if (sc_index_check(e) == SC_INDEX_ARRAY) {
+            if (check == SC_INDEX_ARRAY) {
                 /* Emit runtime unsigned bounds trap: if ((uint64_t)idx >= len) trap */
                 uint32_t len_v = lir_new_vreg(lc->fn);
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = len_v, .imm = (int64_t)e->index.base->ty->array.len });
@@ -964,11 +965,11 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             return ptr_v;
         }
         if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_PTR) {
-            if (sc_index_check(e) == SC_INDEX_ARGV) {
+            if (check == SC_INDEX_ARGV) {
                 lir_emit_index_check(lc, idx, lir_lower_expr(lc, e->index.crt_argc));
             }
             uint32_t ptr_v = lir_lower_expr(lc, e->index.base);
-            if (sc_index_check(e) == SC_INDEX_CSTR) lir_emit_index_check(lc, idx, lir_emit_strlen(lc, ptr_v));
+            if (check == SC_INDEX_CSTR) lir_emit_index_check(lc, idx, lir_emit_strlen(lc, ptr_v));
             uint64_t elem_sz = sc_layout_of(lc->target, e->index.base->ty->ptr.inner).size;
             uint32_t off_v = lir_scale_index(lc, idx, elem_sz > 0 ? elem_sz : 1);
             uint32_t elem_ptr = lir_new_vreg(lc->fn);

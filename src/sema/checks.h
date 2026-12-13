@@ -22,7 +22,7 @@ typedef enum ScIndexCheck : uint8_t {
 } ScIndexCheck;
 
 /* The check a subscript expression (SC_EXPR_INDEX) needs. */
-ScIndexCheck sc_index_check(const ScExpr *index);
+ScIndexCheck sc_index_check(const ScExpr *index, bool retain_bounds_checks);
 
 typedef enum ScArithCheck : uint8_t {
     SC_ARITH_NONE,

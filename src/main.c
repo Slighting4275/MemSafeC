@@ -69,7 +69,8 @@ static bool emit_c(ScFrontend *fe, const ScDriverOptions *o) {
 
 static bool build_native(ScFrontend *fe, const ScDriverOptions *o) {
     const ScNativeOptions native = { .trap_overflow = o->trap_overflow, .debug_info = o->debug_info,
-                                     .fp_reassociate = o->fp_reassociate };
+                                     .fp_reassociate = o->fp_reassociate,
+                                     .retain_bounds_checks = o->retain_bounds_checks };
     ScNativeImage image;
     char lerr[512] = {};
     const ScSpan nowhere = sc_span_make(SC_FILE_NONE, 0, 0);

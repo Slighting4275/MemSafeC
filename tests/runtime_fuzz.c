@@ -19,6 +19,14 @@ typedef enum Scenario {
     SCENARIO_COUNT,
 } Scenario;
 
+typedef enum ControlScenario {
+    TAG_DISPATCH, TAG_FALLTHROUGH, TAG_UNPROVEN_VARIANT,
+    ARENA_BRANCH_REFRESH, ARENA_BRANCH_STALE,
+    OWNER_BRANCH_CLEANUP, OWNER_BRANCH_OVERWRITE, OWNER_BRANCH_READ,
+    SLICE_ASSIGN_VALID, SLICE_ASSIGN_TRAP, SLICE_CALL_VALID, SLICE_CALL_TRAP,
+    CONTROL_SCENARIO_COUNT,
+} ControlScenario;
+
 typedef struct Oracle {
     Outcome outcome;
     const char *diagnostic;
@@ -31,6 +39,7 @@ typedef struct Backend {
     const char *name;
     int trap;
     const char *trap_message;
+    const char *extra_flag;
 } Backend;
 
 #if defined(__aarch64__)
@@ -42,8 +51,9 @@ typedef struct Backend {
 #endif
 
 static const Backend BACKENDS[] = {
-    { "--backend=filcc", "filc", SIGTRAP, "llvm trap intrinsic" },
-    { "--backend=native", "native", NATIVE_TRAP, nullptr },
+    { "--backend=filcc", "filc", SIGTRAP, "llvm trap intrinsic", nullptr },
+    { "--backend=native", "native", NATIVE_TRAP, nullptr, nullptr },
+    { "--backend=native", "native-checked", NATIVE_TRAP, nullptr, "--retain-bounds-checks" },
 };
 
 /* SplitMix64 lets each case be reproduced independently of earlier cases. */
@@ -200,6 +210,180 @@ static void generate(FILE *file, Scenario scenario, uint64_t seed, uint64_t inde
     else generate_array(file, scenario, state, oracle);
 }
 
+static void argument_main(FILE *file) {
+    fputs("int main(int argc, char *argv[]) {\n"
+          "    if (argc != 2) return 2;\n"
+          "    int choice = argv[1][0] - '0';\n", file);
+}
+
+static void generate_tagged_switch(FILE *file, ControlScenario scenario, uint64_t *state,
+                                   uint64_t round, Oracle *oracle) {
+    unsigned first = 1 + draw(state) % 200;
+    unsigned second = 201 + draw(state) % 200;
+    unsigned choice = round % (scenario == TAG_DISPATCH ? 3 : 2);
+    oracle->argument[0] = (char)('0' + choice);
+    fputs("enum Kind { FIRST, SECOND, OTHER };\n"
+          "[[sc::tagged_by(tag)]] struct Value { enum Kind tag; union {\n"
+          "    [[sc::when(FIRST)]] int first; [[sc::when(SECOND)]] int second;\n"
+          "}; };\n", file);
+    fputs("static void display(const struct Value *value) {\n"
+          "    switch (value->tag) {\n"
+          "    default: sc_print(\"default\\n\"); break;\n"
+          "    case _Generic(value->tag, enum Kind: FIRST):\n", file);
+    if (scenario == TAG_DISPATCH) {
+        fputs("        sc_print_i64(value->first); break;\n"
+              "    case _Generic(value->tag, enum Kind: SECOND):\n"
+              "        sc_print_i64(value->second); break;\n", file);
+        if (choice == 2) strcpy(oracle->output, "default\n");
+        else snprintf(oracle->output, sizeof oracle->output, "%u", choice == 0 ? first : second);
+    } else if (scenario == TAG_FALLTHROUGH) {
+        fputs("        sc_print_i64(value->first); [[fallthrough]];\n"
+              "    case _Generic(value->tag, enum Kind: SECOND):\n"
+              "        sc_print(\"joined\\n\"); break;\n", file);
+        if (choice == 0) snprintf(oracle->output, sizeof oracle->output, "%ujoined\n", first);
+        else strcpy(oracle->output, "joined\n");
+    } else {
+        if (round % 2 != 0) fputs("        sc_print(\"before\\n\"); [[fallthrough]];\n", file);
+        fputs("    case _Generic(value->tag, enum Kind: SECOND):\n"
+              "        sc_print_i64(value->second); break;\n", file);
+        oracle->outcome = REJECT;
+        oracle->diagnostic = "SC0504";
+    }
+    fputs("    }\n}\n", file);
+    argument_main(file);
+    fprintf(file, "    struct Value value = { .tag = FIRST, .first = %u };\n"
+                  "    if (choice == 1) value = (struct Value){ .tag = SECOND, .second = %u };\n"
+                  "    if (choice == 2) value = (struct Value){ .tag = OTHER };\n"
+                  "    display(&value);\n    return 0;\n}\n", first, second);
+}
+
+static void generate_arena_branch(FILE *file, ControlScenario scenario, uint64_t *state,
+                                  uint64_t round, Oracle *oracle) {
+    unsigned original = 1 + draw(state) % 100;
+    unsigned after_reset = 101 + draw(state) % 100;
+    unsigned common = 201 + draw(state) % 100;
+    bool reset = round % 2 != 0;
+    oracle->argument[0] = reset ? '1' : '0';
+    fputs("struct Buffer { int cells[4]; };\n", file);
+    argument_main(file);
+    fprintf(file, "    arena A {\n"
+                  "        struct Buffer *original = arena_alloc(A, struct Buffer);\n"
+                  "        original->cells[0] = %u;\n"
+                  "        const int[_Slice] view = original->cells[0..4];\n"
+                  "        if (choice != 0) {\n            arena reset A;\n", original);
+    if (scenario == ARENA_BRANCH_STALE) {
+        fputs("        }\n        return view[0];\n    }\n}\n", file);
+        oracle->outcome = REJECT;
+        oracle->diagnostic = "SC0406";
+        return;
+    }
+    fprintf(file, "            struct Buffer *fresh = arena_alloc(A, struct Buffer);\n"
+                  "            fresh->cells[0] = %u;\n"
+                  "            view = fresh->cells[0..4];\n"
+                  "        }\n"
+                  "        sc_print_i64(view[0]);\n"
+                  "        struct Buffer *common = arena_alloc(A, struct Buffer);\n"
+                  "        common->cells[0] = %u;\n"
+                  "        sc_print(\"\\n\"); sc_print_i64(common->cells[0]); sc_print(\"\\n\");\n"
+                  "    }\n    return 0;\n}\n", after_reset, common);
+    snprintf(oracle->output, sizeof oracle->output, "%u\n%u\n", reset ? after_reset : original, common);
+}
+
+static void generate_owner_branch(FILE *file, ControlScenario scenario, uint64_t *state,
+                                  uint64_t round, Oracle *oracle) {
+    unsigned original = 1 + draw(state) % 100;
+    unsigned sibling = 101 + draw(state) % 100;
+    unsigned replacement = 201 + draw(state) % 100;
+    bool move = round % 2 != 0;
+    oracle->argument[0] = move ? '1' : '0';
+    fputs("[[sc::drop(clean)]] struct Token { int value; };\n"
+          "static void clean(struct Token *t) { sc_print_i64(t->value); sc_print(\"\\n\"); }\n", file);
+    argument_main(file);
+    fprintf(file, "    struct Token first = {%u};\n"
+                  "    struct Token sibling = {%u};\n"
+                  "    if (choice != 0) { struct Token moved = first; (void)moved; }\n", original, sibling);
+    switch (scenario) {
+        case OWNER_BRANCH_READ:
+            fputs("    return first.value;\n}\n", file);
+            oracle->outcome = REJECT;
+            oracle->diagnostic = "SC0302";
+            return;
+        case OWNER_BRANCH_OVERWRITE:
+            fprintf(file, "    sc_print(\"join\\n\");\n"
+                          "    first = (struct Token){%u};\n", replacement);
+            if (move) snprintf(oracle->output, sizeof oracle->output, "%u\njoin\n%u\n%u\n", original, sibling, replacement);
+            else snprintf(oracle->output, sizeof oracle->output, "join\n%u\n%u\n%u\n", original, sibling, replacement);
+            break;
+        default:
+            fputs("    sc_print(\"join\\n\");\n", file);
+            if (move) snprintf(oracle->output, sizeof oracle->output, "%u\njoin\n%u\n", original, sibling);
+            else snprintf(oracle->output, sizeof oracle->output, "join\n%u\n%u\n", sibling, original);
+            break;
+    }
+    fputs("    return 0;\n}\n", file);
+}
+
+static void generate_slice_loop(FILE *file, ControlScenario scenario, uint64_t *state,
+                                uint64_t round, Oracle *oracle) {
+    bool trap = scenario == SLICE_ASSIGN_TRAP || scenario == SLICE_CALL_TRAP;
+    bool call = scenario == SLICE_CALL_VALID || scenario == SLICE_CALL_TRAP;
+    bool write = round % 2 != 0;
+    bool replace = trap || round % 4 < 2;
+    unsigned pivot = 1 + draw(state) % 3;
+    unsigned bias = 1 + draw(state) % 100;
+    unsigned replacement_bias = 101 + draw(state) % 100;
+    unsigned shortened = trap ? pivot : pivot + 1;
+    oracle->argument[0] = replace ? '1' : '0';
+    fputs("#include <stddef.h>\n", file);
+    if (call) {
+        fprintf(file, "static void set_view(%sint[_Slice] *out, %sint[_Slice] replacement) {\n"
+                      "    *out = replacement;\n}\n", write ? "" : "const ", write ? "" : "const ");
+    }
+    argument_main(file);
+    fprintf(file, "    int original[6] = {}; int replacement[6] = {};\n"
+                  "    for (size_t j = 0; j < 6; ++j) {\n"
+                  "        original[j] = %u + (int)j; replacement[j] = %u + (int)j;\n"
+                  "    }\n"
+                  "    %sint[_Slice] view = original[0..6];\n"
+                  "    %sint[_Slice] short_view = replacement[0..%u];\n"
+                  "    sc_print(\"before\\n\");\n"
+                  "    for (size_t i = 0; i < view.len; ++i) {\n"
+                  "        if (i == %u && choice != 0) { %s }\n",
+                  bias, replacement_bias, write ? "" : "const ", write ? "" : "const ", shortened, pivot,
+                  call ? "set_view(&view, short_view);" : "view = short_view;");
+    /* The invalid index is still in the backing array. A write-trap case has
+     * no later read from this view that could hide a missing write check. */
+    if (write) fputs("        view[i] = 400 + (int)i;\n        sc_print_u64(i);\n", file);
+    else fputs("        sc_print_i64(view[i]);\n", file);
+    fputs("        sc_print(\"\\n\");\n    }\n", file);
+    if (write && !trap) {
+        fprintf(file, "    sc_print_i64(original[%u]); sc_print(\"\\n\");\n"
+                      "    sc_print_i64(replacement[%u]); sc_print(\"\\n\");\n", pivot, pivot);
+    }
+    fputs("    sc_print(\"after\\n\");\n    return 0;\n}\n", file);
+    strcpy(oracle->output, "before\n");
+    unsigned completed = replace ? shortened : 6;
+    size_t at = strlen(oracle->output);
+    for (unsigned i = 0; i < completed; ++i) {
+        unsigned value = write ? i : i + (replace && i >= pivot ? replacement_bias : bias);
+        at += (size_t)snprintf(oracle->output + at, sizeof oracle->output - at, "%u\n", value);
+    }
+    if (trap) oracle->outcome = TRAP;
+    else if (write) snprintf(oracle->output + at, sizeof oracle->output - at, "%u\n%u\nafter\n",
+                             pivot + (replace ? bias : 400), pivot + (replace ? 400 : replacement_bias));
+    else strcpy(oracle->output + at, "after\n");
+}
+
+static void generate_control(FILE *file, uint64_t seed, uint64_t index, Oracle *oracle) {
+    uint64_t state = seed ^ (index * UINT64_C(0xd1342543de82ef95));
+    ControlScenario scenario = (ControlScenario)(index % CONTROL_SCENARIO_COUNT);
+    uint64_t round = index / CONTROL_SCENARIO_COUNT;
+    if (scenario <= TAG_UNPROVEN_VARIANT) generate_tagged_switch(file, scenario, &state, round, oracle);
+    else if (scenario <= ARENA_BRANCH_STALE) generate_arena_branch(file, scenario, &state, round, oracle);
+    else if (scenario <= OWNER_BRANCH_READ) generate_owner_branch(file, scenario, &state, round, oracle);
+    else generate_slice_loop(file, scenario, &state, round, oracle);
+}
+
 static bool same_output(Blob got, const char *expected) {
     return got.size == strlen(expected) && memcmp(got.data, expected, got.size) == 0;
 }
@@ -214,7 +398,8 @@ static Attempt exercise(const char *compiler, const Backend *backend, const Orac
                         const char *source, const char *executable, const char *emitted) {
     Attempt a = {};
     a.build = run_command_options((const char *const[]){ compiler, "build", "--no-review", backend->flag,
-        NATIVE_TARGET, "-o", executable, source, nullptr }, (RunOptions){ .seconds = 30, .null_stdin = true });
+        NATIVE_TARGET, "-o", executable, source, backend->extra_flag, nullptr },
+        (RunOptions){ .seconds = 30, .null_stdin = true });
     if (oracle->outcome == REJECT) {
         char expected[32];
         snprintf(expected, sizeof expected, "error[%s]:", oracle->diagnostic);
@@ -259,10 +444,12 @@ static bool parse_number(const char *text, uint64_t *value) {
 
 int main(int argc, char **argv) {
     uint64_t seed = 0, count = 132, first = 0;
-    if (argc < 2 || argc > 5 || (argc > 2 && !parse_number(argv[2], &seed)) ||
-        (argc > 3 && (!parse_number(argv[3], &count) || count == 0)) ||
-        (argc > 4 && !parse_number(argv[4], &first)) || first > UINT64_MAX - (count - 1)) {
-        fputs("Usage: runtime_fuzz COMPILER [SEED [COUNT [FIRST_CASE]]]\n", stderr);
+    bool control_flow = argc > 2 && strcmp(argv[2], "--control-flow") == 0;
+    int pos = control_flow ? 3 : 2;
+    if (argc < 2 || argc > pos + 3 || (argc > pos && !parse_number(argv[pos], &seed)) ||
+        (argc > pos + 1 && (!parse_number(argv[pos + 1], &count) || count == 0)) ||
+        (argc > pos + 2 && !parse_number(argv[pos + 2], &first)) || first > UINT64_MAX - (count - 1)) {
+        fputs("Usage: runtime_fuzz COMPILER [--control-flow] [SEED [COUNT [FIRST_CASE]]]\n", stderr);
         return 2;
     }
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
@@ -273,18 +460,20 @@ int main(int argc, char **argv) {
     snprintf(source, sizeof source, "%s/case.sc", work);
     snprintf(report_path, sizeof report_path, "%s/replay.txt", work);
     uint64_t counts[3] = {};
+    size_t backend_count = control_flow ? sizeof BACKENDS / sizeof *BACKENDS : 2;
 
     for (uint64_t i = 0; i < count; ++i) {
         uint64_t index = first + i;
         Oracle oracle = {};
         FILE *input = fopen(source, "w");
         REQUIRE(input != nullptr);
-        generate(input, (Scenario)(index % SCENARIO_COUNT), seed, index, &oracle);
+        if (control_flow) generate_control(input, seed, index, &oracle);
+        else generate(input, (Scenario)(index % SCENARIO_COUNT), seed, index, &oracle);
         REQUIRE(!ferror(input) && fclose(input) == 0);
 
         Attempt attempts[sizeof BACKENDS / sizeof *BACKENDS] = {};
         bool matched = true;
-        for (size_t b = 0; b < sizeof BACKENDS / sizeof *BACKENDS; ++b) {
+        for (size_t b = 0; b < backend_count; ++b) {
             char executable[128], emitted[128];
             snprintf(executable, sizeof executable, "%s/%s", work, BACKENDS[b].name);
             snprintf(emitted, sizeof emitted, "%s/%s.c", work, BACKENDS[b].name);
@@ -295,25 +484,25 @@ int main(int argc, char **argv) {
             FILE *report = fopen(report_path, "w");
             REQUIRE(report != nullptr);
             static const char *const outcomes[] = { "complete", "trap", "reject" };
-            fprintf(report, "seed %" PRIu64 ", case %" PRIu64 ", outcome %s, diagnostic %s, input %s\n",
-                    seed, index, outcomes[oracle.outcome], oracle.diagnostic == nullptr ? "" : oracle.diagnostic,
-                    oracle.argument);
+            fprintf(report, "suite %s, seed %" PRIu64 ", case %" PRIu64 ", outcome %s, diagnostic %s, input %s\n",
+                    control_flow ? "control-flow" : "baseline", seed, index, outcomes[oracle.outcome],
+                    oracle.diagnostic == nullptr ? "" : oracle.diagnostic, oracle.argument);
             fprintf(report, "Expected stdout\n%s\n", oracle.output);
-            for (size_t b = 0; b < sizeof BACKENDS / sizeof *BACKENDS; ++b) {
+            for (size_t b = 0; b < backend_count; ++b) {
                 fprintf(report, "\n%s (%s)\n", BACKENDS[b].name, attempts[b].match ? "pass" : "fail");
                 record_result(report, "Build", attempts[b].build);
                 if (attempts[b].launched) record_result(report, "Run", attempts[b].run);
             }
             REQUIRE(!ferror(report) && fclose(report) == 0);
             fprintf(stderr, "FAIL runtime differential fuzz seed %" PRIu64 ", case %" PRIu64
-                    "\nSaved %s and %s\nReplay: make fuzz-runtime SC_RUNTIME_FUZZ_SEED=%" PRIu64
+                    "\nSaved %s and %s\nReplay: make fuzz-runtime%s SC_RUNTIME_FUZZ_SEED=%" PRIu64
                     " SC_RUNTIME_FUZZ_COUNT=1 SC_RUNTIME_FUZZ_START=%" PRIu64 "\n",
-                    seed, index, source, report_path, seed, index);
+                    seed, index, source, report_path, control_flow ? " SC_RUNTIME_FUZZ_SUITE=control-flow" : "", seed, index);
             return 1;
         }
 
         ++counts[oracle.outcome];
-        for (size_t b = 0; b < sizeof BACKENDS / sizeof *BACKENDS; ++b) {
+        for (size_t b = 0; b < backend_count; ++b) {
             char executable[128], emitted[128];
             snprintf(executable, sizeof executable, "%s/%s", work, BACKENDS[b].name);
             snprintf(emitted, sizeof emitted, "%s/%s.c", work, BACKENDS[b].name);
@@ -324,8 +513,10 @@ int main(int argc, char **argv) {
         }
     }
     REQUIRE(unlink(source) == 0 && rmdir(work) == 0);
-    printf("PASS runtime differential fuzz seed %" PRIu64 ", cases %" PRIu64 "..%" PRIu64
-           " (%" PRIu64 " completed, %" PRIu64 " trapped, %" PRIu64 " rejected) on Fil-C and native\n",
-           seed, first, first + count - 1, counts[COMPLETE], counts[TRAP], counts[REJECT]);
+    printf("PASS %s differential fuzz seed %" PRIu64 ", cases %" PRIu64 "..%" PRIu64
+           " (%" PRIu64 " completed, %" PRIu64 " trapped, %" PRIu64 " rejected) on %s\n",
+           control_flow ? "control-flow" : "runtime", seed, first, first + count - 1,
+           counts[COMPLETE], counts[TRAP], counts[REJECT],
+           control_flow ? "Fil-C, optimized native, and native with retained checks" : "Fil-C and native");
     return 0;
 }

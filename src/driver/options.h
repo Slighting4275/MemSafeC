@@ -42,6 +42,7 @@ typedef struct ScDriverOptions {
     size_t include_dir_count;
     bool trap_overflow;
     bool fp_reassociate;
+    bool retain_bounds_checks;
     bool debug_info;
     bool werror;
     bool dump_layouts;

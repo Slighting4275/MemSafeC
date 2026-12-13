@@ -319,6 +319,7 @@ safety-test: $(BIN_RELEASE) $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST
 	./$(TEST_DIR)/review_test "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/filcc_workflows pack-safety "./$(BIN_RELEASE)"
 	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" 0 30
+	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" --control-flow 0 48
 
 # Fast behavioral gate to run before tagging, ahead of the full `make test` matrix.
 # It covers the safety audit and regressions that block a release.
@@ -361,11 +362,18 @@ fuzz: $(BIN_RELEASE) $(TEST_DIR)/fuzz_m3 $(TEST_DIR)/filcc_workflows $(TEST_DIR)
 SC_RUNTIME_FUZZ_SEED ?= 0
 SC_RUNTIME_FUZZ_COUNT ?= 132
 SC_RUNTIME_FUZZ_START ?= 0
+SC_RUNTIME_FUZZ_SUITE ?= baseline
 fuzz-runtime: export SC_RUNTIME_FUZZ_SEED := $(SC_RUNTIME_FUZZ_SEED)
 fuzz-runtime: export SC_RUNTIME_FUZZ_COUNT := $(SC_RUNTIME_FUZZ_COUNT)
 fuzz-runtime: export SC_RUNTIME_FUZZ_START := $(SC_RUNTIME_FUZZ_START)
+fuzz-runtime: export SC_RUNTIME_FUZZ_SUITE := $(SC_RUNTIME_FUZZ_SUITE)
 fuzz-runtime: $(BIN_RELEASE) $(TEST_DIR)/runtime_fuzz
-	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" "$$SC_RUNTIME_FUZZ_SEED" "$$SC_RUNTIME_FUZZ_COUNT" "$$SC_RUNTIME_FUZZ_START"
+	@case "$$SC_RUNTIME_FUZZ_SUITE" in \
+		baseline) set -- ;; \
+		control-flow) set -- --control-flow ;; \
+		*) printf '%s\n' 'SC_RUNTIME_FUZZ_SUITE must be baseline or control-flow' >&2; exit 2 ;; \
+	esac; \
+	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" "$$@" "$$SC_RUNTIME_FUZZ_SEED" "$$SC_RUNTIME_FUZZ_COUNT" "$$SC_RUNTIME_FUZZ_START"
 
 fuzz-replay: $(TEST_DIR)/fuzz_m3 $(NATIVE_COVERAGE_OBJECTS)
 	./$(TEST_DIR)/fuzz_m3 --replay "$(SC_FUZZ_REPLAY)" "$(NATIVE_COVERAGE_DIR)"
