@@ -506,6 +506,31 @@ static void sc_emit_pin_record(ScEmitter *em, const ScExpr *m) {
 
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty);
 
+static void sc_emit_byte_io(ScEmitter *em, const ScExpr *call, const ScExpr *index) {
+    const ScExtentCheck *check = call->call.extent_check;
+    bool has_fd = check->pointer_args[0] == 1;
+    fputs("({ ", em->out);
+    if (has_fd) {
+        fputs("int32_t _sc_io_fd = (", em->out);
+        sc_emit_expr(em, call->call.args[0], false, nullptr);
+        fputs("); ", em->out);
+    }
+    fputs("auto _sc_io_slice = (", em->out);
+    sc_emit_expr(em, index->index.base, false, nullptr);
+    fputs("); size_t _sc_io_index = (size_t)(", em->out);
+    sc_emit_expr(em, index->index.index, false, nullptr);
+    fputs("); if (_sc_io_index >= _sc_io_slice.len) SC_TRAP(); ", em->out);
+
+    fputs("size_t _sc_io_count = (size_t)(", em->out);
+    sc_emit_expr(em, call->call.args[check->length_arg], false, nullptr);
+    fputs("); if (_sc_io_count > _sc_io_slice.len - _sc_io_index) SC_TRAP(); ", em->out);
+
+    sc_emit_expr(em, call->call.callee, false, nullptr);
+    fputs(has_fd ? "(_sc_io_fd, " : "(", em->out);
+    if (check->stdout_byte_arg) fputs("(const char *)", em->out);
+    fputs("&_sc_io_slice.ptr[_sc_io_index], _sc_io_count); })", em->out);
+}
+
 /* M5c: only a member access at the top of an assignment target or ++/-- operand
  * is in lvalue context; every subexpression of anything else is an rvalue. */
 static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
@@ -866,6 +891,11 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         }
         case SC_EXPR_CALL: {
+            const ScExpr *byte_index = sc_byte_io_subscript(e);
+            if (byte_index != nullptr) {
+                sc_emit_byte_io(em, e, byte_index);
+                break;
+            }
             sc_emit_expr(em, e->call.callee, false, nullptr);
             fputc('(', em->out);
             const ScType *cty = e->call.callee->ty;

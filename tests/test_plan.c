@@ -141,6 +141,7 @@ static const PlanStep PLAN[] = {
       { "@t/spec_limits", "docs/SPEC.md", "src", "tools" } },
     { T | P, "Checking that unchecked code is rejected across compiler entry points",
       { "@t/no_unsafe", "@bin" } },
+    { T | P, "Checking byte-slice extents at the built-in I/O boundary", { "@t/io_extent_test" } },
     { T | P, "Checking terminal review of memory safety suggestions",
       { "@t/review_test", "@bin" } },
     { T | P, "Checking sc_pack round trips and guarded memory access on both backends",

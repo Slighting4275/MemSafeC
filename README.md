@@ -29,7 +29,7 @@ The safety tests cover control flow and arena lifetimes across source files. The
 - **Nullability & C-ABI Tagged Unions:** Non-null pointers by default with flow-sensitive `_Nullable` narrowing (`SC0501`), plus C-ABI transparent `[[sc::tagged_by(tag)]]` and `[[sc::when(ENUM_VAL)]]` tagged unions verified across `switch`/`if` branches (`SC0502`, `SC0504`).
 - **Concurrency Safety:** Structural `Send`/`Sync` checking (`SC0702` rejects non-`Sync` `const` globals such as `[[sc::cell]]`), and `[[sc::guarded_by(mtx)]]` / `[[sc::requires_lock(mtx)]]` (`SC0703`).
 - **Checked source only.** The compiler rejects `__unsafe`, unchecked foreign calls, and the `--link-obj` option. Build all source modules together so MemSafeC can check their calls and ownership. FFI annotations from `safec23 bindgen` document the interface.
-- **Audited built-ins.** Buffer operations such as `sc_memcpy` and `sc_write_stdout` require a proven byte extent. String operations require NUL-terminated string provenance. Use `arena_alloc` in an `arena` block for checked dynamic allocation.
+- **Audited built-ins.** Buffer operations such as `sc_memcpy` and `sc_write_stdout` require a proven byte extent. When `sc_write_stdout` or `sc_read_fd` takes `&view[i]` from a byte slice, both backends check the remaining slice extent again before I/O. String operations require NUL-terminated string provenance. Use `arena_alloc` in an `arena` block for checked dynamic allocation.
 
 ---
 

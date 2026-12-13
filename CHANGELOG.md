@@ -11,6 +11,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- Both backends guard the starting index and remaining byte count before `sc_write_stdout` or `sc_read_fd` uses a pointer into a byte slice. The call still needs a static extent proof. The safety gate checks zero length, exact fit, argument order, and a count that exceeds the subslice while fitting in its backing array.
 - The lifetime safety gate models arena generations independently of the compiler. Its two-file test pairs check returned slices, conditional out-parameter writes, and nested fields. The compiler must report `SC0406` if the program uses a pre-reset borrow after reset. The paired program refreshes the borrow and must produce the expected output. [Replay a pair](README.md#building--testing)
 - The safety gate generates tagged-union dispatch, branch-local arena reset, conditional ownership, and slice-loop cases. `build --backend=native --retain-bounds-checks` provides a scalar reference build that retains per-access bounds checks for comparison with optimized native and Fil-C.
 - `_Generic` resolves a type match at compile time on both backends. Only the selected expression has runtime effects, including moves and borrows. A selected integer constant can supply a `case` label. Duplicate case values are rejected after conversion to the promoted switch type. Invalid generic associations report `SC0242`, `SC0243`, or `SC0244`.

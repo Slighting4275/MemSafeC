@@ -12,6 +12,20 @@ ScIndexCheck sc_index_check(const ScExpr *e, bool retain_bounds_checks) {
     return SC_INDEX_NONE;
 }
 
+const ScExpr *sc_byte_io_subscript(const ScExpr *call) {
+    const ScExtentCheck *check = call->call.extent_check;
+    if (check == nullptr || !check->guard_byte_slice) return nullptr;
+    const ScExpr *buffer = call->call.args[check->pointer_args[0]];
+    if (buffer->kind != SC_EXPR_UNARY || buffer->unary.op != SC_TOK_AMP) return nullptr;
+    const ScExpr *index = buffer->unary.operand;
+    if (index->kind != SC_EXPR_INDEX) return nullptr;
+    const ScType *type = index->index.base->ty;
+    if (type == nullptr || type->kind != SC_TY_SLICE) return nullptr;
+    const ScType *element = type->slice.elem;
+    return element->kind == SC_TY_PRIM && (element->prim == SC_PRIM_CHAR || element->prim == SC_PRIM_U8)
+               ? index : nullptr;
+}
+
 ScArithCheck sc_arith_check(ScTokKind op) {
     switch (op) {
         case SC_TOK_SLASH: case SC_TOK_PERCENT: case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ:

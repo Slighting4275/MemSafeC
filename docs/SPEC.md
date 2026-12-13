@@ -70,8 +70,17 @@ with `SC0406`. Refreshing the borrow on every reset path must compile and read
 the expected value in all three backend configurations. The fixed safety gate
 covers 16 pairs. Use `SC_RUNTIME_FUZZ_SUITE=lifetime` to replay or extend them.
 
+Both backends guard byte-slice calls of `sc_write_stdout` and `sc_read_fd`
+that take `&view[i]`. They evaluate arguments once in source order, capture
+the view's pointer and length together, and check `i < view.len` before
+forming the pointer. After evaluating the byte count, they require it to fit
+in `view.len - i` before invoking I/O. The subscript still needs a valid
+index for a zero-byte transfer. Unproved byte extents report `SC0225`
+during compilation.
+
 | Reviewed path | Release evidence |
 |---|---|
+| [Byte-slice I/O checks](../src/sema/checks.c) | [I/O extent gate](../tests/io_extent_test.c) checks exact fit, zero length, argument order, and a transfer past the view that remains within the backing array. |
 | [Value-range bounds proofs](../src/check/vrp.c) and [native access lowering](../src/backend/lir.c) | [Scalar probes](../tests/m18b/scalar.sc) and [generated loop cases](../tests/runtime_fuzz.c) cover wrapped cursors and guards invalidated by shortening a slice. Invalid reads and writes must trap before completing the access. |
 | [Native byte-window lowering](../src/backend/lir_loops.c) | [Window probes](../tests/m18c/windows.sc) cover early mismatch, zero iterations, overlapping copies, and first invalid access. The loop executes only over the minimum proven extent and reaches an exhaustion trap if the source loop would access an invalid element. |
 | [Arena invalidation](../src/check/regionck.c) before either backend runs | [Safety gate cases](../tests/no_unsafe.c) require rejection of pre-reset and pre-free views at the byte-output boundary. A fresh allocation after reset must produce the expected bytes and clean up successfully. |

@@ -146,6 +146,7 @@ typedef struct ScExtentCheck {
     ScExpr *call;
     int8_t length_arg;
     int8_t pointer_args[2];
+    bool guard_byte_slice;
     bool stdout_byte_arg; /* Backend A adapts an audited uint8_t buffer to the char ABI. */
     bool seen;
     bool proven;
