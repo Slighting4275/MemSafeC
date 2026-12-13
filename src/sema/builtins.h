@@ -92,10 +92,12 @@ typedef enum ScBuiltinType : uint8_t {
 
 /* The prototype the type checker declares and include/safec23.h defines.
  * param_count is the argument count calls must have. */
+enum { SC_BUILTIN_MAX_PARAMS = 3 };
+
 typedef struct ScBuiltinSig {
     ScBuiltinType ret;
     uint8_t param_count;
-    ScBuiltinType params[3];
+    ScBuiltinType params[SC_BUILTIN_MAX_PARAMS];
 } ScBuiltinSig;
 
 typedef struct ScBuiltin {

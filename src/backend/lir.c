@@ -1967,19 +1967,20 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
         abi_cap += (at != nullptr && at->kind == SC_TY_SLICE) ? 2 : 1;
     }
     uint32_t *args = abi_cap > 0 ? sc_arena_alloc_array(lc->arena, uint32_t, abi_cap) : nullptr;
-    const ScExpr *byte_index = sc_byte_io_subscript(e);
-    const ScExtentCheck *extent = e->call.extent_check;
-    uint32_t remaining = SC_VREG_NONE;
+    const ScExpr *subscripts[SC_BUILTIN_MAX_PARAMS] = {};
+    bool guarded = sc_byte_slice_subscripts(e, subscripts);
+    uint32_t remaining[SC_BUILTIN_MAX_PARAMS] = {};
     size_t ai = 0;
     for (size_t i = 0; i < e->call.arg_count; ++i) {
         const ScExpr *ae = e->call.args[i];
-        if (byte_index != nullptr && i == (size_t)extent->pointer_args[0]) {
+        const ScExpr *byte_index = guarded ? subscripts[i] : nullptr;
+        if (byte_index != nullptr) {
             /* Keep the pointer and length from the same evaluated slice. */
             uint32_t ptr, len;
             lir_lower_slice_pair(lc, byte_index->index.base, &ptr, &len);
             uint32_t index = lir_lower_expr(lc, byte_index->index.index);
             lir_emit_index_check(lc, index, len);
-            remaining = lir_op2(lc, LIR_SUB, len, index);
+            remaining[i] = lir_op2(lc, LIR_SUB, len, index);
             args[ai++] = lir_op2(lc, LIR_ADD, ptr, index);
         } else if (ae->ty != nullptr && ae->ty->kind == SC_TY_SLICE) {
             uint32_t ptr_v = SC_VREG_NONE, len_v = SC_VREG_NONE;
@@ -1988,12 +1989,15 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
             args[ai++] = len_v;
         } else {
             uint32_t value = lir_lower_expr(lc, ae);
-            if (byte_index != nullptr) value = lir_coerce(lc, value, ae, e->call.callee->ty->func.params[i]);
+            if (guarded) value = lir_coerce(lc, value, ae, e->call.callee->ty->func.params[i]);
             args[ai++] = value;
         }
     }
-    if (byte_index != nullptr) {
-        lir_trap_unless(lc, lir_op2(lc, LIR_UCMP_LE, args[extent->length_arg], remaining));
+    if (guarded) {
+        uint32_t count = args[e->call.extent_check->length_arg];
+        for (size_t i = 0; i < e->call.arg_count; ++i) {
+            if (subscripts[i] != nullptr) lir_trap_unless(lc, lir_op2(lc, LIR_UCMP_LE, count, remaining[i]));
+        }
     }
     (void)ai;
     uint32_t r = lir_new_vreg(lc->fn);

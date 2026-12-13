@@ -2767,7 +2767,8 @@ static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
         ScExtentCheck *check = sc_arena_alloc(tc->ctx->arena, ScExtentCheck);
         *check = (ScExtentCheck){ .call = call, .length_arg = (int8_t)r->len_arg,
                                   .pointer_args = { (int8_t)r->ptr_args[0], (int8_t)r->ptr_args[1] },
-                                  .guard_byte_slice = builtin->id == SC_BI_WRITE_STDOUT || builtin->id == SC_BI_READ_FD,
+                                  .guard_byte_slice = builtin->id == SC_BI_WRITE_STDOUT ||
+                                                      builtin->id == SC_BI_READ_FD || builtin->id == SC_BI_MEMCPY,
                                   .next = tc->ctx->extent_checks };
         tc->ctx->extent_checks = check;
         call->call.extent_check = check;

@@ -9,6 +9,7 @@
  */
 
 #include "front/ast.h"
+#include "sema/builtins.h"
 #include "sema/ctype.h"
 
 #include <stdint.h>
@@ -24,9 +25,9 @@ typedef enum ScIndexCheck : uint8_t {
 /* The check a subscript expression (SC_EXPR_INDEX) needs. */
 ScIndexCheck sc_index_check(const ScExpr *index, bool retain_bounds_checks);
 
-/* The byte-slice subscript whose index and remaining extent must be checked
- * before issuing a built-in I/O operation. */
-const ScExpr *sc_byte_io_subscript(const ScExpr *call);
+/* Record each byte-slice subscript to guard, indexed by its argument
+ * position. The caller zero-initializes subscripts. */
+bool sc_byte_slice_subscripts(const ScExpr *call, const ScExpr *subscripts[SC_BUILTIN_MAX_PARAMS]);
 
 typedef enum ScArithCheck : uint8_t {
     SC_ARITH_NONE,

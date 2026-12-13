@@ -506,29 +506,40 @@ static void sc_emit_pin_record(ScEmitter *em, const ScExpr *m) {
 
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty);
 
-static void sc_emit_byte_io(ScEmitter *em, const ScExpr *call, const ScExpr *index) {
+static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScExpr *const *subscripts) {
     const ScExtentCheck *check = call->call.extent_check;
-    bool has_fd = check->pointer_args[0] == 1;
     fputs("({ ", em->out);
-    if (has_fd) {
-        fputs("int32_t _sc_io_fd = (", em->out);
-        sc_emit_expr(em, call->call.args[0], false, nullptr);
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        const ScExpr *index = subscripts[i];
+        if (index != nullptr) {
+            fprintf(em->out, "auto _sc_slice%zu = (", i);
+            sc_emit_expr(em, index->index.base, false, nullptr);
+            fprintf(em->out, "); size_t _sc_index%zu = (size_t)(", i);
+            sc_emit_expr(em, index->index.index, false, nullptr);
+            fprintf(em->out, "); if (_sc_index%zu >= _sc_slice%zu.len) SC_TRAP(); ", i, i);
+        }
+        char name[32];
+        snprintf(name, sizeof name, "_sc_arg%zu", i);
+        const ScType *param = call->call.callee->ty->func.params[i];
+        sc_emit_type(em, param, name, false);
+        fputs(" = (", em->out);
+        if (i == 0 && check->stdout_byte_arg) fputs("(const char *)", em->out);
+        if (index != nullptr) fprintf(em->out, "&_sc_slice%zu.ptr[_sc_index%zu]", i, i);
+        else sc_emit_expr(em, call->call.args[i], true, param);
         fputs("); ", em->out);
     }
-    fputs("auto _sc_io_slice = (", em->out);
-    sc_emit_expr(em, index->index.base, false, nullptr);
-    fputs("); size_t _sc_io_index = (size_t)(", em->out);
-    sc_emit_expr(em, index->index.index, false, nullptr);
-    fputs("); if (_sc_io_index >= _sc_io_slice.len) SC_TRAP(); ", em->out);
-
-    fputs("size_t _sc_io_count = (size_t)(", em->out);
-    sc_emit_expr(em, call->call.args[check->length_arg], false, nullptr);
-    fputs("); if (_sc_io_count > _sc_io_slice.len - _sc_io_index) SC_TRAP(); ", em->out);
-
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        if (subscripts[i] != nullptr) {
+            fprintf(em->out, "if (_sc_arg%d > _sc_slice%zu.len - _sc_index%zu) SC_TRAP(); ", check->length_arg, i, i);
+        }
+    }
     sc_emit_expr(em, call->call.callee, false, nullptr);
-    fputs(has_fd ? "(_sc_io_fd, " : "(", em->out);
-    if (check->stdout_byte_arg) fputs("(const char *)", em->out);
-    fputs("&_sc_io_slice.ptr[_sc_io_index], _sc_io_count); })", em->out);
+    fputc('(', em->out);
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        if (i > 0) fputs(", ", em->out);
+        fprintf(em->out, "_sc_arg%zu", i);
+    }
+    fputs("); })", em->out);
 }
 
 /* M5c: only a member access at the top of an assignment target or ++/-- operand
@@ -891,9 +902,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         }
         case SC_EXPR_CALL: {
-            const ScExpr *byte_index = sc_byte_io_subscript(e);
-            if (byte_index != nullptr) {
-                sc_emit_byte_io(em, e, byte_index);
+            const ScExpr *subscripts[SC_BUILTIN_MAX_PARAMS] = {};
+            if (sc_byte_slice_subscripts(e, subscripts)) {
+                sc_emit_byte_slice_call(em, e, subscripts);
                 break;
             }
             sc_emit_expr(em, e->call.callee, false, nullptr);

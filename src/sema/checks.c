@@ -12,10 +12,7 @@ ScIndexCheck sc_index_check(const ScExpr *e, bool retain_bounds_checks) {
     return SC_INDEX_NONE;
 }
 
-const ScExpr *sc_byte_io_subscript(const ScExpr *call) {
-    const ScExtentCheck *check = call->call.extent_check;
-    if (check == nullptr || !check->guard_byte_slice) return nullptr;
-    const ScExpr *buffer = call->call.args[check->pointer_args[0]];
+static const ScExpr *sc_byte_slice_subscript(const ScExpr *buffer) {
     if (buffer->kind != SC_EXPR_UNARY || buffer->unary.op != SC_TOK_AMP) return nullptr;
     const ScExpr *index = buffer->unary.operand;
     if (index->kind != SC_EXPR_INDEX) return nullptr;
@@ -24,6 +21,19 @@ const ScExpr *sc_byte_io_subscript(const ScExpr *call) {
     const ScType *element = type->slice.elem;
     return element->kind == SC_TY_PRIM && (element->prim == SC_PRIM_CHAR || element->prim == SC_PRIM_U8)
                ? index : nullptr;
+}
+
+bool sc_byte_slice_subscripts(const ScExpr *call, const ScExpr *subscripts[SC_BUILTIN_MAX_PARAMS]) {
+    const ScExtentCheck *check = call->call.extent_check;
+    if (check == nullptr || !check->guard_byte_slice || call->call.arg_count > SC_BUILTIN_MAX_PARAMS) return false;
+    bool guarded = false;
+    for (size_t p = 0; p < sizeof check->pointer_args / sizeof check->pointer_args[0]; ++p) {
+        int arg = check->pointer_args[p];
+        if (arg < 0 || (size_t)arg >= call->call.arg_count) continue;
+        subscripts[arg] = sc_byte_slice_subscript(call->call.args[arg]);
+        guarded |= subscripts[arg] != nullptr;
+    }
+    return guarded;
 }
 
 ScArithCheck sc_arith_check(ScTokKind op) {

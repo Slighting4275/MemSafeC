@@ -35,6 +35,29 @@ static const char SOURCE[] =
     "    return 0;\n"
     "}\n";
 
+static const char COPY_SOURCE[] =
+    "#include <stdint.h>\n"
+    "static unsigned mark(unsigned n) { sc_print_u64(n); return n; }\n"
+    "int main(void) {\n"
+    "    uint8_t to[5] = {'x', 'a', 'b', 'c', 'y'};\n"
+    "    uint8_t from[5] = {'X', 'D', 'E', 'F', 'Y'};\n"
+    "#if DST_END\n"
+    "    uint8_t[_Slice] dst = to[1..DST_END];\n"
+    "#define DST &dst[(mark(1) & 0u) + 1u]\n"
+    "#else\n"
+    "#define DST &to[(mark(1) & 0u) + 2u]\n"
+    "#endif\n"
+    "#if SRC_END\n"
+    "    const uint8_t[_Slice] src = from[1..SRC_END];\n"
+    "#define SRC &src[(mark(2) & 0u) + 1u]\n"
+    "#else\n"
+    "#define SRC &from[(mark(2) & 0u) + 2u]\n"
+    "#endif\n"
+    "    sc_memcpy(DST, SRC, (mark(3) & 0u) + COUNT);\n"
+    "    sc_print(\":\"); sc_print_u64(to[2]); sc_print(\":\"); sc_print_u64(to[3]); sc_print(\"\\n\");\n"
+    "    return 0;\n"
+    "}\n";
+
 typedef enum IoCase { EXACT, ZERO, ONE_PAST_VIEW, OUTSIDE_INDEX } IoCase;
 
 typedef struct IoSource {
@@ -42,14 +65,26 @@ typedef struct IoSource {
     ScFrontendSource source;
 } IoSource;
 
-static ScFrontendStage check_source(ScFrontend *fe, IoSource *fixture, const ScTargetInfo *target,
-                                    FILE *diagnostics, unsigned count) {
+static ScFrontendStage check_source(ScFrontend *fe, ScFrontendSource *source, const ScTargetInfo *target,
+                                    FILE *diagnostics) {
+    sc_frontend_init(fe, &(ScFrontendOptions){ .sources = source, .source_count = 1,
+                                               .target = target, .diagnostics = diagnostics });
+    return sc_frontend_run(fe, SC_STAGE_CHECKED);
+}
+
+static ScFrontendStage check_io_source(ScFrontend *fe, IoSource *fixture, const ScTargetInfo *target,
+                                       FILE *diagnostics, unsigned count) {
     int length = snprintf(fixture->text, sizeof fixture->text, "#define COUNT %uu\n%s", count, SOURCE);
     REQUIRE(length > 0 && (size_t)length < sizeof fixture->text);
     fixture->source = (ScFrontendSource){ .path = "io_extent.sc", .text = fixture->text, .length = (size_t)length };
-    sc_frontend_init(fe, &(ScFrontendOptions){ .sources = &fixture->source, .source_count = 1,
-                                               .target = target, .diagnostics = diagnostics });
-    return sc_frontend_run(fe, SC_STAGE_CHECKED);
+    return check_source(fe, &fixture->source, target, diagnostics);
+}
+
+static void increase_literal(ScExpr *value) {
+    REQUIRE(value->kind == SC_EXPR_BINARY && value->binary.op == SC_TOK_PLUS);
+    ScExpr *literal = value->binary.rhs;
+    REQUIRE(literal->kind == SC_EXPR_INT && literal->int_lit.val == 1);
+    literal->int_lit.val = 2;
 }
 
 /* Exercise the runtime checks independently of the static proofs. The slice
@@ -66,30 +101,120 @@ static void change_checked_literal(ScFrontend *fe, IoCase kind) {
             REQUIRE(subscript->kind == SC_EXPR_INDEX);
             value = subscript->index.index;
         }
-        REQUIRE(value->kind == SC_EXPR_BINARY && value->binary.op == SC_TOK_PLUS);
-        ScExpr *literal = value->binary.rhs;
-        REQUIRE(literal->kind == SC_EXPR_INT && literal->int_lit.val == 1);
-        literal->int_lit.val = 2;
+        increase_literal(value);
         ++calls;
     }
     REQUIRE(calls == 2);
 }
 
-static void check_run(const char *program, const char *input, IoCase kind, int trap, bool filc) {
-    static const char *const write_output[] = { "12B:1\n", "12:0\n", "12", "1" };
-    static const char *const read_output[] = { "F12:1:81\n", "F12:0:66\n", "F12", "F1" };
-    const char *expected = input == nullptr ? write_output[kind] : read_output[kind];
-    bool traps = kind == ONE_PAST_VIEW || kind == OUTSIDE_INDEX;
+static void expect_run(const char *program, const char *input, const char *label,
+                       const char *expected, int status, bool filc) {
     Result result = run_command_timeout((const char *const[]){ program, input, nullptr }, 5);
-    if (result.status != (traps ? -trap : 0) || result.out.size != strlen(expected) ||
+    if (result.status != status || result.out.size != strlen(expected) ||
         memcmp(result.out.data, expected, result.out.size) != 0 ||
-        (traps && filc ? strstr(result.err.data, "llvm trap intrinsic") == nullptr : result.err.size != 0)) {
-        fprintf(stderr, "FAIL %s case %u (%s): status %d, stdout <%s>, stderr <%s>\n",
-                program, (unsigned)kind, input == nullptr ? "write" : "read", result.status,
-                result.out.data, result.err.data);
+        (status < 0 && filc ? strstr(result.err.data, "llvm trap intrinsic") == nullptr : result.err.size != 0)) {
+        fprintf(stderr, "FAIL %s (%s): status %d (expected %d), stdout <%s>, stderr <%s>\n",
+                program, label, result.status, status, result.out.data, result.err.data);
         exit(1);
     }
     free_result(result);
+}
+
+static void check_run(const char *program, const char *input, IoCase kind, int trap, bool filc) {
+    static const char *const write_output[] = { "12B:1\n", "12:0\n", "12", "1" };
+    static const char *const read_output[] = { "F12:1:81\n", "F12:0:66\n", "F12", "F1" };
+    bool traps = kind == ONE_PAST_VIEW || kind == OUTSIDE_INDEX;
+    expect_run(program, input, input == nullptr ? "write" : "read",
+               input == nullptr ? write_output[kind] : read_output[kind], traps ? -trap : 0, filc);
+}
+
+static void build_native(ScFrontend *fe, const ScTargetInfo *target, const char *output, bool retain) {
+    const ScNativeOptions options = { .retain_bounds_checks = retain };
+    ScNativeImage image;
+    char error[192];
+    ScNativeStatus status = sc_native_compile(&fe->arena, &fe->intern, &fe->diag, &fe->sema,
+                                              &fe->tu, &options, &image, error, sizeof error);
+    if (status != SC_NATIVE_OK) fprintf(stderr, "%s\n", error);
+    REQUIRE(status == SC_NATIVE_OK);
+    REQUIRE(sc_native_write_executable(&image, target, &fe->intern, &fe->sources, false, output));
+    sc_native_image_destroy(&image);
+}
+
+static void expect_copy_diagnostic(ScFrontendSource *source, const ScTargetInfo *target, const char *code) {
+    FILE *diagnostics = tmpfile();
+    ScFrontend fe;
+    REQUIRE(diagnostics != nullptr && check_source(&fe, source, target, diagnostics) < SC_STAGE_CHECKED);
+    REQUIRE(fe.diag.error_count != 0);
+    rewind(diagnostics);
+    char errors[4096] = {};
+    REQUIRE(fread(errors, 1, sizeof errors - 1, diagnostics) > 0);
+    REQUIRE(strstr(errors, code) != nullptr);
+    sc_frontend_destroy(&fe);
+    REQUIRE(fclose(diagnostics) == 0);
+}
+
+static void check_copy(const ScTargetInfo *target, const char *filc, const char *emitted,
+                       const char *native, int native_trap) {
+    static const struct {
+        const char *label;
+        unsigned dst_end, src_end, count;
+        bool traps;
+        const char *output;
+    } cases[] = {
+        { "short destination",       3, 4, 1, true,  "123" },
+        { "short source",            4, 3, 1, true,  "123" },
+        { "short destination only",  3, 0, 1, true,  "123" },
+        { "short source only",       0, 3, 1, true,  "123" },
+        { "exact fit",               3, 3, 1, false, "123:69:99\n" },
+        { "zero bytes",              3, 3, 0, false, "123:98:99\n" },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        char text[sizeof COPY_SOURCE + 96];
+        int length = snprintf(text, sizeof text, "#define DST_END %u\n#define SRC_END %u\n#define COUNT ",
+                              cases[i].dst_end, cases[i].src_end);
+        REQUIRE(length > 0 && (size_t)length < sizeof text);
+        char *count = text + length;
+        int written = snprintf(count, sizeof text - (size_t)length, "%uu\n%s", cases[i].count, COPY_SOURCE);
+        REQUIRE(written > 0 && (size_t)written < sizeof text - (size_t)length);
+        length += written;
+        REQUIRE(length > 0 && (size_t)length < sizeof text);
+        ScFrontendSource source = { .path = "memcpy_extent.sc", .text = text, .length = (size_t)length };
+        ScFrontend fe;
+        REQUIRE(check_source(&fe, &source, target, stderr) == SC_STAGE_CHECKED);
+        if (cases[i].traps) {
+            *count = '2';
+            expect_copy_diagnostic(&source, target, "error[SC0225]");
+            *count = '1';
+            /* Exercise the runtime guard independently of the static proof.
+             * Two bytes still fit in both backing arrays. */
+            ScExtentCheck *check = fe.sema.extent_checks;
+            REQUIRE(check != nullptr && check->next == nullptr && check->seen && check->proven);
+            increase_literal(check->call->call.args[check->length_arg]);
+        }
+
+        const ScCBackendOptions c = { .compiler = "/opt/fil/bin/filcc", .filc = true, .output_path = filc };
+        REQUIRE(sc_cbackend_build(&fe, &c));
+        expect_run(filc, nullptr, cases[i].label, cases[i].output, cases[i].traps ? -SIGTRAP : 0, true);
+        REQUIRE(unlink(filc) == 0 && unlink(emitted) == 0);
+        for (unsigned retain = 0; retain <= 1; ++retain) {
+            build_native(&fe, target, native, retain != 0);
+            expect_run(native, nullptr, cases[i].label, cases[i].output,
+                       cases[i].traps ? -native_trap : 0, false);
+            REQUIRE(unlink(native) == 0);
+        }
+        sc_frontend_destroy(&fe);
+    }
+    static const char OVERLAP[] =
+        "#include <stdint.h>\n"
+        "int main(void) {\n"
+        "    uint8_t bytes[4] = {};\n"
+        "    uint8_t[_Slice] view = bytes[0..4];\n"
+        "    sc_memcpy(&view[1], &view[0], 2);\n"
+        "    return 0;\n"
+        "}\n";
+    ScFrontendSource overlap = { .path = "memcpy_overlap.sc", .text = OVERLAP, .length = sizeof OVERLAP - 1 };
+    expect_copy_diagnostic(&overlap, target, "error[SC0401]");
+    puts("PASS byte-slice copies check both buffers, zero and exact fit, argument order, and static contracts");
 }
 
 int main(void) {
@@ -116,7 +241,7 @@ int main(void) {
     ScFrontend fe;
     IoSource fixture;
     FILE *diagnostics = tmpfile();
-    REQUIRE(diagnostics != nullptr && check_source(&fe, &fixture, &target, diagnostics, 2) < SC_STAGE_CHECKED);
+    REQUIRE(diagnostics != nullptr && check_io_source(&fe, &fixture, &target, diagnostics, 2) < SC_STAGE_CHECKED);
     REQUIRE(fe.diag.error_count == 2);
     rewind(diagnostics);
     char errors[4096] = {};
@@ -129,7 +254,7 @@ int main(void) {
     int native_trap = target.arch == SC_ARCH_AARCH64 ? SIGTRAP : SIGILL;
     for (IoCase kind = EXACT; kind <= OUTSIDE_INDEX; ++kind) {
         bool zero = kind == ZERO || kind == OUTSIDE_INDEX;
-        REQUIRE(check_source(&fe, &fixture, &target, stderr, zero ? 0 : 1) == SC_STAGE_CHECKED);
+        REQUIRE(check_io_source(&fe, &fixture, &target, stderr, zero ? 0 : 1) == SC_STAGE_CHECKED);
         if (kind == ONE_PAST_VIEW || kind == OUTSIDE_INDEX) change_checked_literal(&fe, kind);
         const char *read_path = kind == ONE_PAST_VIEW ? blocked : input;
         const ScCBackendOptions c = { .compiler = "/opt/fil/bin/filcc", .filc = true, .output_path = filc };
@@ -139,15 +264,7 @@ int main(void) {
         REQUIRE(unlink(filc) == 0 && unlink(emitted) == 0);
 
         for (unsigned retain = 0; retain <= 1; ++retain) {
-            const ScNativeOptions options = { .retain_bounds_checks = retain != 0 };
-            ScNativeImage image;
-            char error[192];
-            ScNativeStatus status = sc_native_compile(&fe.arena, &fe.intern, &fe.diag, &fe.sema,
-                                                       &fe.tu, &options, &image, error, sizeof error);
-            if (status != SC_NATIVE_OK) fprintf(stderr, "%s\n", error);
-            REQUIRE(status == SC_NATIVE_OK);
-            REQUIRE(sc_native_write_executable(&image, &target, &fe.intern, &fe.sources, false, native));
-            sc_native_image_destroy(&image);
+            build_native(&fe, &target, native, retain != 0);
             check_run(native, nullptr, kind, native_trap, false);
             check_run(native, read_path, kind, native_trap, false);
             REQUIRE(unlink(native) == 0);
@@ -155,7 +272,8 @@ int main(void) {
         sc_frontend_destroy(&fe);
     }
 
-    REQUIRE(close(writer) == 0 && unlink(blocked) == 0 && unlink(input) == 0 && rmdir(work) == 0);
     puts("PASS byte-slice I/O checks zero and exact fit, traps before I/O beyond the view, and evaluates arguments in order");
+    check_copy(&target, filc, emitted, native, native_trap);
+    REQUIRE(close(writer) == 0 && unlink(blocked) == 0 && unlink(input) == 0 && rmdir(work) == 0);
     return 0;
 }
