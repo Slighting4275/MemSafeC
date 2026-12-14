@@ -11,6 +11,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- Both backends check the remaining destination byte-slice extent before `sc_memset` and the remaining extent of each byte-slice input before `sc_memcmp`. Both calls still require static extent proofs.
 - Both backends check the remaining source and destination byte-slice extents before `sc_memcpy`. The compiler still requires a static extent proof and rejects overlapping copies.
 - Both backends guard the starting index and remaining byte count before `sc_write_stdout` or `sc_read_fd` uses a pointer into a byte slice. The call still needs a static extent proof. The safety gate checks zero length, exact fit, argument order, and a count that exceeds the subslice while fitting in its backing array.
 - The lifetime safety gate models arena generations independently of the compiler. Its two-file test pairs check returned slices, conditional out-parameter writes, and nested fields. The compiler must report `SC0406` if the program uses a pre-reset borrow after reset. The paired program refreshes the borrow and must produce the expected output. [Replay a pair](README.md#building--testing)

@@ -70,13 +70,14 @@ with `SC0406`. Refreshing the borrow on every reset path must compile and read
 the expected value in all three backend configurations. The fixed safety gate
 covers 16 pairs. Use `SC_RUNTIME_FUZZ_SUITE=lifetime` to replay or extend them.
 
-Both backends guard byte-slice calls of `sc_write_stdout` and `sc_read_fd`
-that take `&view[i]`. They evaluate arguments once in source order, capture
-the view's pointer and length together, and check `i < view.len` before
-forming the pointer. After evaluating the byte count, they require it to fit
-in `view.len - i` before invoking I/O. The subscript still needs a valid
-index for a zero-byte transfer. Unproved byte extents report `SC0225`
-during compilation.
+Both backends guard byte-slice arguments passed as `&view[i]` to
+`sc_write_stdout`, `sc_read_fd`, `sc_memcpy`, `sc_memset`, and `sc_memcmp`.
+They evaluate arguments once in source order, capture each view's pointer
+and length together, and check `i < view.len` before forming the pointer.
+After evaluating the byte count, they require it to fit in `view.len - i`
+for each slice before invoking the built-in. Each subscript still needs a
+valid index for a zero-byte operation. Unproved byte extents report
+`SC0225` during compilation. Overlapping copies still report `SC0401`.
 
 | Reviewed path | Release evidence |
 |---|---|
