@@ -78,6 +78,21 @@ static const Rejection REJECTIONS[] = {
       "int main(void) { arena A { struct Buffer *b = arena_alloc(A, struct Buffer);"
       " const uint8_t[_Slice] view = b->bytes[0..2]; arena free A;"
       " return (int)sc_write_stdout(&view[0], view.len); } }\n" },
+    { "SC0406", "#include \"safec23.h\"\n"
+      "struct Buffer { uint8_t bytes[2]; };\n"
+      "int main(void) { uint8_t out[2] = {}; arena A { struct Buffer *b = arena_alloc(A, struct Buffer);"
+      " const uint8_t[_Slice] view = b->bytes[0..2]; arena reset A;"
+      " sc_memcpy(out, &view[0], view.len); } return 0; }\n" },
+    { "SC0406", "#include \"safec23.h\"\n"
+      "struct Buffer { uint8_t bytes[2]; };\n"
+      "int main(void) { arena A { struct Buffer *b = arena_alloc(A, struct Buffer);"
+      " uint8_t[_Slice] view = b->bytes[0..2]; arena reset A;"
+      " sc_memset(&view[0], 'K', view.len); } return 0; }\n" },
+    { "SC0406", "#include \"safec23.h\"\n"
+      "struct Buffer { uint8_t bytes[2]; };\n"
+      "int main(void) { const uint8_t expected[2] = {}; arena A { struct Buffer *b = arena_alloc(A, struct Buffer);"
+      " const uint8_t[_Slice] view = b->bytes[0..2]; arena reset A;"
+      " return sc_memcmp(expected, &view[0], view.len); } }\n" },
     { "SC0302", "[[sc::drop(clean)]] struct Token { int value; };"
       " void clean(struct Token *t) { (void)t; } void consume(struct Token t) { (void)t; }"
       " int main(void) { struct Token t = {42}; consume(t); return t.value; }\n" },
@@ -251,6 +266,26 @@ int main(int argc, char **argv) {
         "const uint8_t[_Slice] view = fresh->bytes[0..2];\n"
         "int status = sc_write_stdout(&view[0], view.len) == 2 ? 0 : 1; arena free A; return status; } }\n");
     require_checked_program(compiler, source, output, include_dir, "OK");
+    write_source(source,
+        "#include \"safec23.h\"\n"
+        "struct Buffer { uint8_t bytes[2]; };\n"
+        "int main(void) { arena A {\n"
+        "struct Buffer *first = arena_alloc(A, struct Buffer);\n"
+        "uint8_t[_Slice] view = first->bytes[0..2]; view[0] = 'A';\n"
+        "arena reset A; struct Buffer *fresh = arena_alloc(A, struct Buffer);\n"
+        "view = fresh->bytes[0..2]; sc_memset(&view[0], 'K', view.len);\n"
+        "uint8_t out[2] = {}; sc_memcpy(out, &view[0], view.len);\n"
+        "const uint8_t expected[2] = {'K', 'K'};\n"
+        "return out[0] == 'K' && out[1] == 'K' && sc_memcmp(expected, &view[0], view.len) == 0 ? 0 : 1; } }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
+        "#include \"safec23.h\"\n"
+        "struct Buffer { uint8_t bytes[24]; };\n"
+        "static struct Buffer buffer(uint8_t first) { struct Buffer value = {}; value.bytes[0] = first; return value; }\n"
+        "int main(void) { uint8_t bytes[2] = {}; uint8_t[_Slice] view = bytes[0..2];\n"
+        "sc_memcpy(&view[0], buffer('K').bytes, view.len);\n"
+        "return view[0] == 'K' && view[1] == 0 && sc_memcmp(buffer('K').bytes, &view[0], view.len) == 0 ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
     write_source(source,
         "[[sc::drop(clean)]] struct Token { int value; };\n"
         "void clean(struct Token *t) { sc_print_i64(t->value); }\n"

@@ -511,26 +511,40 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScE
     fputs("({ ", em->out);
     for (size_t i = 0; i < call->call.arg_count; ++i) {
         const ScExpr *index = subscripts[i];
-        if (index != nullptr) {
-            fprintf(em->out, "auto _sc_slice%zu = (", i);
-            sc_emit_expr(em, index->index.base, false, nullptr);
-            fprintf(em->out, "); size_t _sc_index%zu = (size_t)(", i);
-            sc_emit_expr(em, index->index.index, false, nullptr);
-            fprintf(em->out, "); if (_sc_index%zu >= _sc_slice%zu.len) SC_TRAP(); ", i, i);
-        }
         char name[32];
+        if (index != nullptr) {
+            snprintf(name, sizeof name, "_sc_slice%zu", i);
+            sc_emit_type(em, index->index.base->ty, name, false);
+            fprintf(em->out, "; size_t _sc_index%zu; ", i);
+        }
         snprintf(name, sizeof name, "_sc_arg%zu", i);
         const ScType *param = call->call.callee->ty->func.params[i];
         sc_emit_type(em, param, name, false);
-        fputs(" = (", em->out);
+        fputs("; ", em->out);
+    }
+
+    /* Keep argument evaluation and the call in one full expression so any
+     * array within a temporary argument lives through the call. */
+    fputc('(', em->out);
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        const ScExpr *index = subscripts[i];
+        if (index != nullptr) {
+            fprintf(em->out, "_sc_slice%zu = (", i);
+            sc_emit_expr(em, index->index.base, false, nullptr);
+            fprintf(em->out, "), _sc_index%zu = (size_t)(", i);
+            sc_emit_expr(em, index->index.index, false, nullptr);
+            fprintf(em->out, "), _sc_index%zu < _sc_slice%zu.len ? (void)0 : SC_TRAP(), ", i, i);
+        }
+        fprintf(em->out, "_sc_arg%zu = (", i);
         if (i == 0 && check->stdout_byte_arg) fputs("(const char *)", em->out);
         if (index != nullptr) fprintf(em->out, "&_sc_slice%zu.ptr[_sc_index%zu]", i, i);
-        else sc_emit_expr(em, call->call.args[i], true, param);
-        fputs("); ", em->out);
+        else sc_emit_expr(em, call->call.args[i], true, call->call.callee->ty->func.params[i]);
+        fputs("), ", em->out);
     }
     for (size_t i = 0; i < call->call.arg_count; ++i) {
         if (subscripts[i] != nullptr) {
-            fprintf(em->out, "if (_sc_arg%d > _sc_slice%zu.len - _sc_index%zu) SC_TRAP(); ", check->length_arg, i, i);
+            fprintf(em->out, "_sc_arg%d <= _sc_slice%zu.len - _sc_index%zu ? (void)0 : SC_TRAP(), ",
+                    check->length_arg, i, i);
         }
     }
     sc_emit_expr(em, call->call.callee, false, nullptr);
@@ -539,7 +553,7 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScE
         if (i > 0) fputs(", ", em->out);
         fprintf(em->out, "_sc_arg%zu", i);
     }
-    fputs("); })", em->out);
+    fputs(")); })", em->out);
 }
 
 /* M5c: only a member access at the top of an assignment target or ++/-- operand
