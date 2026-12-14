@@ -1,0 +1,40 @@
+name: Linux safety gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  safety:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - id: filc
+        uses: ./.github/actions/setup-filc
+      - name: Link Fil-C at the compiler and test runner path
+        shell: bash
+        env:
+          FILC_ROOT: ${{ steps.filc.outputs.root }}
+        run: |
+          sudo ln -sT "$FILC_ROOT" /opt/fil
+          /opt/fil/bin/filcc --version
+      - name: Run safety tests
+        shell: bash
+        run: |
+          mkdir -p build
+          make -j4 safety-test 2>&1 | tee build/safety-test.log
+      - name: Save safety test log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-safety-test-log
+          path: build/safety-test.log
+          if-no-files-found: ignore

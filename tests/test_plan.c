@@ -411,6 +411,9 @@ int run_suite(const char *self, int argc, char **argv) {
         if (sink >= 0) REQUIRE(close(sink) == 0);
         if (status != 0) {
             fprintf(stderr, "FAIL [suite %s] step %zu exited with status %d\n", name, i, status);
+            if (strcmp(step->argv[0], "@wf") != 0 || status < 0 || status == 126 || status == 127) {
+                print_replay_command(args.items);
+            }
             return 1;
         }
     }

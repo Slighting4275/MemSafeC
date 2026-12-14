@@ -384,13 +384,37 @@ clean:
 
 -include $(DEPS)
 
-# Refactor guard: every unit under tests/ and tools/ must compile byte-identically
-# with IDENTITY_BASELINE across all targets, debug and code-generation modes.
+# Refactor guard: compare every unit with a saved compiler or build one from a
+# Git revision in an isolated source and output directory.
 IDENTITY_BASELINE ?= $(BUILD_DIR)/arch/safec23-baseline
+IDENTITY_BASELINE_REV ?=
 
 $(TEST_DIR)/codegen_identity: tests/codegen_identity.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
 
+codegen-identity: private export IDENTITY_BASELINE := $(IDENTITY_BASELINE)
+codegen-identity: private export IDENTITY_BASELINE_REV := $(IDENTITY_BASELINE_REV)
+codegen-identity: private export FILCC := $(FILCC)
 codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
-	./$(TEST_DIR)/codegen_identity "$(IDENTITY_BASELINE)" "./$(BIN_RELEASE)" "$(BUILD_DIR)/codegen-identity"
+	@set -eu; \
+	if [ -z "$$IDENTITY_BASELINE_REV" ]; then \
+		exec "./$(TEST_DIR)/codegen_identity" "$$IDENTITY_BASELINE" "./$(BIN_RELEASE)" "$(BUILD_DIR)/codegen-identity"; \
+	fi; \
+	baseline=$$(git rev-parse --verify --end-of-options "$$IDENTITY_BASELINE_REV^{commit}"); \
+	candidate=$$(git rev-parse --verify HEAD); \
+	changes=$$(git status --porcelain); \
+	printf 'Codegen baseline: %s\nCodegen candidate: %s%s\n' "$$baseline" "$$candidate" "$${changes:+ (working tree changes)}"; \
+	if filcc=$$(command -v "$$FILCC"); then \
+		case "$$filcc" in /*) ;; *) filcc="$$PWD/$$filcc";; esac; \
+	else \
+		filcc=$$FILCC; \
+	fi; \
+	work=$$(mktemp -d "$(abspath $(BUILD_DIR))/codegen-revision.XXXXXX"); \
+	printf 'Codegen work directory: %s\n' "$$work"; \
+	git archive --format=tar --output="$$work/source.tar" "$$baseline"; \
+	tar -xf "$$work/source.tar" -C "$$work"; \
+	rm -- "$$work/source.tar"; \
+	MAKEFLAGS= MFLAGS= MAKEOVERRIDES= make -C "$$work" FILCC="$$filcc" release; \
+	"./$(TEST_DIR)/codegen_identity" "$$work/build/safec23" "./$(BIN_RELEASE)" "$$work/results"; \
+	rm -rf -- "$$work"

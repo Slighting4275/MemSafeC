@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 const char *compiler;
+static char *const *workflow_argv;
 const char *const backend_names[BACKEND_COUNT] = {
     "backend-a", "native-x64", "native-avx2", "native-a64", "native-win64", "filc",
 };
@@ -93,12 +94,46 @@ bool backend_available(TestBackend backend) {
     return backend != BACKEND_AVX2 || native_avx2() || tool_available("qemu-x86_64");
 }
 
+static void print_replay_argument(const char *argument) {
+    fputs(" '", stderr);
+    for (const char *p = argument; *p != '\0'; ++p) {
+        if (*p == '\'') fputs("'\\''", stderr);
+        else fputc(*p, stderr);
+    }
+    fputc('\'', stderr);
+}
+
+void print_replay_command(const char *const argv[]) {
+    fputs("Replay:", stderr);
+    for (size_t i = 0; argv[i] != nullptr; ++i) print_replay_argument(argv[i]);
+    fputc('\n', stderr);
+}
+
+static void replay_failed_workflow(void) {
+    if (workflow_argv == nullptr) return;
+    fputs("Replay:", stderr);
+    for (size_t i = 0; workflow_argv[i] != nullptr; ++i) print_replay_argument(workflow_argv[i]);
+    fputc('\n', stderr);
+}
+
 void require_result(const char *label, Result result, int status, const char *out, const char *err) {
-    if (result.status != status || (out != nullptr && !blob_equal(result.out, (Blob){ (char *)out, strlen(out) })) ||
-        (err != nullptr && strstr(result.err.data, err) == nullptr) ||
-        (err == nullptr && result.err.size != 0)) {
-        fprintf(stderr, "FAIL %s: exit %d, expected %d\n%s%s", label, result.status, status,
-                result.out.data, result.err.data);
+    bool status_ok = result.status == status;
+    bool stdout_ok = out == nullptr || blob_equal(result.out, (Blob){ (char *)out, strlen(out) });
+    bool stderr_ok = err == nullptr ? result.err.size == 0 : strstr(result.err.data, err) != nullptr;
+    if (!status_ok || !stdout_ok || !stderr_ok) {
+        fprintf(stderr, "FAIL %s\n", label);
+        if (!status_ok) fprintf(stderr, "  Exit status mismatch: expected %d, got %d\n", status, result.status);
+        if (!stdout_ok) {
+            fprintf(stderr, "  Stdout mismatch: expected %zu bytes, got %zu\n", strlen(out), result.out.size);
+            fprintf(stderr, "  Expected stdout: <%s>\n", out);
+        }
+        if (!stderr_ok) {
+            if (err == nullptr) fprintf(stderr, "  Unexpected stderr: expected empty, got %zu bytes\n", result.err.size);
+            else fprintf(stderr, "  Stderr mismatch: expected it to contain <%s>\n", err);
+        }
+        if (result.out.size != 0) fprintf(stderr, "  Actual stdout: <%s>\n", result.out.data);
+        if (result.err.size != 0) fprintf(stderr, "  Actual stderr: <%s>\n", result.err.data);
+        free_result(result);
         exit(1);
     }
     free_result(result);
@@ -202,10 +237,13 @@ int main(int argc, char **argv) {
     /* Suites run each step with the caller's environment, as make did. */
     if (argc >= 2 && strcmp(argv[1], "suite") == 0) return run_suite(argv[0], argc - 2, argv + 2);
     REQUIRE(argc >= 3);
+    REQUIRE(atexit(replay_failed_workflow) == 0);
+    workflow_argv = argv;
     const char *mode = argv[1];
     compiler = argv[2];
     REQUIRE(setenv("LC_ALL", "C", 1) == 0 && setenv("SC_BACKEND_WERROR", "1", 1) == 0);
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
     run_workflow(mode, argc - 3, argv + 3);
+    workflow_argv = nullptr;
     return 0;
 }

@@ -25,6 +25,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - The safety gate checks `sc_pack` round trips, bounds traps, arena invalidation, and owner cleanup on Fil-C and native builds. The release matrix uses Fil-C C23 helpers for Mach-O inspection and smoke fixtures.
 - Interactive builds offer verified edits for supported memory safety diagnostics. Select an edit with the arrow keys and Enter to save it and continue the build. Reject leaves the source untouched and ends compilation. Use `--no-review` to disable the terminal menu.
 - Automatic fixed arrays and array fields can hold droppable elements. Scope exit drops each dimension in reverse index order, including active tagged-union variants. Live element overwrites drop the replaced value. An enclosing struct uses its existing whole-value drop flag. Backend A releases owned heap storage, and native runs destructors. `SC0239` is retired. [ADR 0006](docs/adr/0006-owned-fixed-arrays.md)
+- The GitHub Actions Linux safety gate runs `make safety-test` on pull requests and pushes to `main` and saves the test log. It shares one checksum-pinned Fil-C setup with the macOS smoke workflow.
+- `make codegen-identity IDENTITY_BASELINE_REV=<revision>` builds a baseline compiler in an isolated checkout and logs the baseline commit and candidate HEAD. The target accepts compiler wrappers through `FILCC` and still supports saved compiler binaries through `IDENTITY_BASELINE`.
 
 ### Changed
 
@@ -35,6 +37,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Fixed
 
+- Cross-target test failures identify exit status, stdout, and stderr mismatches separately and print a shell-quoted replay command.
 - Nominal C types and machine types now use the same arithmetic conversion rules. A conditional with two `float` arms retains binary32 type. Native mixed integer–`float` expressions round the integer operand to binary32 before arithmetic, comparison, or conversion of the selected conditional arm when the common type is `float`.
 - Backend A keeps temporary arrays alive through guarded byte-slice calls by evaluating arguments, checking extents, and calling the built-in in one C full expression.
 - Native switches match case values before selecting `default`, regardless of where it appears. Both backends follow explicit `[[fallthrough]];` markers in nonempty cases. Tagged-union narrowing applies to matching dispatch edges, so falling through to another label cannot establish its tag.
@@ -46,6 +49,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Verified
 
+- The shared workflow setup passed the safety suite in an Ubuntu 24.04 rehearsal and built smoke artifacts for both macOS architectures. Win64 M16c passed, and revision-based code generation with a Fil-C wrapper matched 165 units across 16 configurations.
 - `make safety-test` and `make -j4 test` passed after both architecture passes, including Win64 M16c. The code-generation corpus matched `1e45e6c` byte-for-byte across 165 units and 16 configurations. The new mixed arithmetic regression also passed under GCC and on native AArch64 and Win64.
 - `make safety-test` and `make fuzz` passed with the lifetime suite. Fil-C, optimized native, and native with retained bounds checks each matched the model for 66 pairs at seed 0 and 48 at seed 42. The fixed safety gate covers 16 of the seed 0 pairs.
 - The full Linux-hosted `make test` matrix, `make safety-test`, and `make fuzz` passed with the control-flow changes at `a5d8d75`. Seed 0 covered 2,027 compiler fuzz inputs, 132 baseline runtime cases, and 132 control-flow cases. Seed 42 added 96 control-flow cases. Each control-flow case matched its expected outcome under Fil-C, optimized native, and native with retained bounds checks.

@@ -28,6 +28,7 @@ bool blob_equal(Blob a, Blob b);
 bool tool_available(const char *name);
 bool native_avx2(void);
 bool backend_available(TestBackend backend);
+void print_replay_command(const char *const argv[]);
 void require_result(const char *label, Result result, int status, const char *out, const char *err);
 void command_ok(const char *const args[]);
 void build_test(TestBackend backend, const char *output, const char *const sources[],

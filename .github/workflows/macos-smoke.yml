@@ -14,16 +14,13 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+      - id: filc
+        uses: ./.github/actions/setup-filc
       - name: Cross-build Mach-O executables
+        env:
+          FILC_ROOT: ${{ steps.filc.outputs.root }}
         run: |
-          filc="$RUNNER_TEMP/filc-0.687-linux-x86_64"
-          curl --fail --location --silent --show-error --retry 3 \
-            https://github.com/pizlonator/fil-c/releases/download/v0.687/filc-0.687-linux-x86_64.tar.xz \
-            --output "$filc.tar.xz"
-          printf '%s  %s\n' aab538401f78a47ab261ee79afed8c6b99e1d4848e263ae159a75b03c1288da1 "$filc.tar.xz" | sha256sum --check
-          tar -xJf "$filc.tar.xz" -C "$RUNNER_TEMP"
-          (cd "$filc" && ./setup.sh)
-          make -j4 FILCC="$filc/build/bin/filcc" release build/tests/filcc_workflows
+          make -j4 FILCC="$FILC_ROOT/bin/filcc" release build/tests/filcc_workflows
           mkdir -p build/macos-smoke
           for target in aarch64-macos x86_64-macos; do
             build/tests/filcc_workflows macos-smoke-build build/safec23 "$target" "build/macos-smoke/$target"

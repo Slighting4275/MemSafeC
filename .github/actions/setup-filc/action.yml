@@ -1,0 +1,28 @@
+name: Set up pinned Fil-C
+description: Install the verified Fil-C build for Ubuntu x86-64
+
+outputs:
+  root:
+    description: Fil-C installation directory containing bin/filcc
+    value: ${{ steps.install.outputs.root }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      run: |
+        if ! command -v patchelf >/dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf
+        fi
+        filc="$RUNNER_TEMP/filc-0.687-linux-x86_64"
+        archive="$filc.tar.xz"
+        curl --fail --location --silent --show-error --retry 3 \
+          https://github.com/pizlonator/fil-c/releases/download/v0.687/filc-0.687-linux-x86_64.tar.xz \
+          --output "$archive"
+        printf '%s  %s\n' aab538401f78a47ab261ee79afed8c6b99e1d4848e263ae159a75b03c1288da1 "$archive" | sha256sum --check
+        tar -xJf "$archive" -C "$RUNNER_TEMP"
+        (cd "$filc" && ./setup.sh)
+        "$filc/build/bin/filcc" --version
+        printf 'root=%s\n' "$filc/build" >> "$GITHUB_OUTPUT"
