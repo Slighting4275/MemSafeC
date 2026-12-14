@@ -8,15 +8,13 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 - **GitLab** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**v19.0.0** brings checked `argv` to native macOS on arm64 and x86-64. All four shipping CLIs run on both architectures. Native Linux and macOS emit DWARF 5, and conditional ownership uses drop flags at scope exits and on whole-variable overwrites. The freeze on new built-ins and intrinsics continues. [M19 specification](docs/SPEC.md#417-m19--mach-o-checked-argv) · [Release notes](docs/RELEASE-v19.0.0.md)
-
-**On `main`**, MemSafeC rejects `__unsafe` and unchecked foreign objects and offers verified edits for supported safety errors. Both backends support target-specific alignment queries and checked fixed array bounds such as `2 * alignof(uint64_t)`. [Unreleased changes](CHANGELOG.md#unreleased)
+**v20.0.0** requires checked source. Code that used `__unsafe` or linked unchecked objects with `--link-obj` can migrate to checked source files and lexical arenas. Interactive builds offer verified edits for supported safety errors. The freeze on new built-ins and intrinsics continues. [Migration guide and runnable example](docs/MIGRATE-v20.0.0.md) · [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.0)
 
 The safety tests cover control flow and arena lifetimes across source files. They compare Fil-C, optimized native, and a scalar native build that retains bounds checks at each access. [Testing and replay](#building--testing)
 
-Both backends use shared decisions for guarded byte-slice calls, checked subscripts, brace-initializer destinations, and drop actions. C arithmetic uses one conversion rule for nominal and machine types. A conditional with two `float` arms stays binary32, and native mixed integer–`float` expressions round integer operands to binary32 when the common type is `float`. [Unreleased changes](CHANGELOG.md#unreleased)
+Both backends use shared decisions for guarded byte-slice calls, checked subscripts, brace-initializer destinations, and drop actions. C arithmetic uses one conversion rule for nominal and machine types. A conditional with two `float` arms stays binary32, and native mixed integer–`float` expressions round integer operands to binary32 when the common type is `float`. [v20.0.0 changes](CHANGELOG.md)
 
-`_Generic` selects an expression at compile time and can supply a `case` label when the selected expression is an integer constant. Standalone `struct` and `union` declarations introduce incomplete tags that can be used through borrowed pointers. Function-like macros support variadic arguments, `__VA_OPT__`, stringification, and token pasting. They also expand in `#if`, `#elif`, and `#include`. [C23 coverage](docs/SPEC.md#q2--dialect-surface--safec23h)
+`_Generic` selects an expression at compile time and can supply a `case` label when the selected expression is an integer constant. Both backends support target-specific alignment queries and checked fixed array bounds such as `2 * alignof(uint64_t)`. Standalone `struct` and `union` declarations introduce incomplete tags that can be used through borrowed pointers. Function-like macros support variadic arguments, `__VA_OPT__`, stringification, and token pasting. They also expand in `#if`, `#elif`, and `#include`. [C23 coverage](docs/SPEC.md#q2--dialect-surface--safec23h)
 
 [`sc_pack`](tools/sc_pack/) compresses and decompresses independent 16 KiB blocks using a byte-oriented LZ77-style codec and IEEE CRC32. The CLI streams binary stdout and reports deterministic metrics on stderr. `make bench-sc-pack` compares native SSE2, AVX2, and QEMU AArch64 against an independent Plain C `-O3` implementation. The verification matrix covers stored and compressed blocks, nine overlap distances, malformed frames, and deliberate bounds traps across six backends. [CLI and frame format](tools/sc_pack/README.md)
 
@@ -144,16 +142,16 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v19.0.0
+make dist DIST_REV=v20.0.0
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
 Alongside the archive, `make dist` writes `safec23-<commit>.tar.gz.sha256` and the release record `safec23-<commit>.release`. The record holds the commit, archive name, byte count, and SHA-256 digest. Use it as the single source for release notes, both wikis, and the download check:
 
 ```sh
-make release-facts DIST_REV=v18.0.0      # Markdown commit, archive, and digest lines
-make verify-release DIST_REV=v18.0.0 RELEASE_URLS="\
-  https://github.com/Slighting4275/MemSafeC/releases/download/v18.0.0 \
+make release-facts DIST_REV=v20.0.0      # Markdown commit, archive, and digest lines
+make verify-release DIST_REV=v20.0.0 RELEASE_URLS="\
+  https://github.com/Slighting4275/MemSafeC/releases/download/v20.0.0 \
   <gitlab-archive-url>,<gitlab-checksum-url>"
 ```
 

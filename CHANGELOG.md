@@ -4,6 +4,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [20.0.0] - 2026-12-14
+
+MemSafeC v20.0.0 requires checked source and expands C23 syntax coverage. The freeze on new built-ins and intrinsics continues. [Migration guide](docs/MIGRATE-v20.0.0.md) · [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.0)
+
 ### Removed
 
 - The compiler rejects `__unsafe` blocks, declarations, and macro expansions with `SC0241`. `--link-obj` rejects unchecked foreign objects with `SC0008`. Raw allocation and unverified foreign calls are disabled. Use checked source modules and lexical arenas instead.
@@ -49,6 +53,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Verified
 
+- The hosted Linux safety gate and live macOS smoke on Apple Silicon and Intel passed at the release commit `fccdccf`. The pre-tag and fuzz gates passed, and code generation matched the pinned compiler for 165 units across 16 configurations. [Linux run](https://github.com/Slighting4275/MemSafeC/actions/runs/49236195098) · [macOS run](https://github.com/Slighting4275/MemSafeC/actions/runs/49240544165)
+- The GitHub and GitLab source archives and checksum files matched byte for byte. A compiler built from the published archive ran the two-file migration example on Fil-C and native x86-64 Linux. [Migration example](docs/MIGRATE-v20.0.0.md#run-the-example)
 - The shared workflow setup passed the safety suite in an Ubuntu 24.04 rehearsal and built smoke artifacts for both macOS architectures. Win64 M16c passed, and revision-based code generation with a Fil-C wrapper matched 165 units across 16 configurations.
 - `make safety-test` and `make -j4 test` passed after both architecture passes, including Win64 M16c. The code-generation corpus matched `1e45e6c` byte-for-byte across 165 units and 16 configurations. The new mixed arithmetic regression also passed under GCC and on native AArch64 and Win64.
 - `make safety-test` and `make fuzz` passed with the lifetime suite. Fil-C, optimized native, and native with retained bounds checks each matched the model for 66 pairs at seed 0 and 48 at seed 42. The fixed safety gate covers 16 of the seed 0 pairs.
