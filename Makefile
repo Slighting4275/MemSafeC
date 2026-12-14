@@ -319,20 +319,14 @@ $(TEST_DIR)/io_extent_test: tests/io_extent_test.c tests/test_process.c tests/te
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
 safety-test: $(BIN_RELEASE) $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/filcc_workflows $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/io_extent_test
-	./$(TEST_DIR)/no_unsafe "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/io_extent_test
-	./$(TEST_DIR)/review_test "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/filcc_workflows pack-safety "./$(BIN_RELEASE)"
-	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" 0 30
-	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" --control-flow 0 48
-	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" --lifetime 0 32
+	./$(TEST_DIR)/filcc_workflows suite safety "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
 # Fast behavioral gate to run before tagging, ahead of the full `make test` matrix.
 # It covers the safety audit and regressions that block a release.
 pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/spec_limits $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/io_extent_test
 	./$(TEST_DIR)/filcc_workflows suite pre-tag "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
-# Every step of `make test`, `make pre-tag` and `make fuzz` is listed in
+# Every step of `make safety-test`, `make test`, `make pre-tag` and `make fuzz` is listed in
 # tests/test_plan.c; this file builds what they run.
 test: $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/io_extent_test
 test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS) $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test $(TEST_DIR)/test_process_test $(TEST_DIR)/driver_test $(TEST_DIR)/ctype_test $(TEST_DIR)/exits_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/builtins_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/lookahead_proof_test

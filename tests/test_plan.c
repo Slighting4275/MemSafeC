@@ -125,7 +125,7 @@ void run_workflow(const char *mode, int argc, char **argv) {
  * banner starts a new section of the log.
  * ------------------------------------------------------------------------- */
 
-enum : uint8_t { SUITE_TEST = 1u << 0, SUITE_PRE_TAG = 1u << 1, SUITE_FUZZ = 1u << 2 };
+enum : uint8_t { SUITE_TEST = 1u << 0, SUITE_PRE_TAG = 1u << 1, SUITE_FUZZ = 1u << 2, SUITE_SAFETY = 1u << 3 };
 
 typedef struct PlanStep {
     uint8_t suites;
@@ -136,21 +136,22 @@ typedef struct PlanStep {
 #define T SUITE_TEST
 #define P SUITE_PRE_TAG
 #define F SUITE_FUZZ
+#define S SUITE_SAFETY
 static const PlanStep PLAN[] = {
     { T | P, "Checking approved coverage limits against the specification",
       { "@t/spec_limits", "docs/SPEC.md", "src", "tools" } },
-    { T | P, "Checking that unchecked code is rejected across compiler entry points",
+    { T | P | S, "Checking that unchecked code is rejected across compiler entry points",
       { "@t/no_unsafe", "@bin" } },
-    { T | P, "Checking byte-slice extents at built-in calls", { "@t/io_extent_test" } },
-    { T | P, "Checking terminal review of memory safety suggestions",
+    { T | P | S, "Checking byte-slice extents at built-in calls", { "@t/io_extent_test" } },
+    { T | P | S, "Checking terminal review of memory safety suggestions",
       { "@t/review_test", "@bin" } },
-    { T | P, "Checking sc_pack round trips and guarded memory access on both backends",
+    { T | P | S, "Checking sc_pack round trips and guarded memory access on both backends",
       { "@wf", "pack-safety", "@bin" } },
-    { T | P, "Checking generated runtime cases against independent safety expectations",
+    { T | P | S, "Checking generated runtime cases against independent safety expectations",
       { "@t/runtime_fuzz", "@bin", "0", "30" } },
-    { T | P, "Checking generated control-flow safety with optimized and retained native bounds checks",
+    { T | P | S, "Checking generated control-flow safety with optimized and retained native bounds checks",
       { "@t/runtime_fuzz", "@bin", "--control-flow", "0", "48" } },
-    { T | P, "Checking cross-file arena borrows against the lifetime model",
+    { T | P | S, "Checking cross-file arena borrows against the lifetime model",
       { "@t/runtime_fuzz", "@bin", "--lifetime", "0", "32" } },
     { P, "Pre-tag: sc_pack failed stdout returns an I/O error", { "@wf", "pack-stdout", "@bin" } },
     { P, "Pre-tag: byte-window traps report the failing operand in GDB", { "@wf", "pack-traps", "@bin" } },
@@ -268,6 +269,7 @@ static const PlanStep PLAN[] = {
 #undef T
 #undef P
 #undef F
+#undef S
 static constexpr size_t PLAN_COUNT = sizeof PLAN / sizeof PLAN[0];
 
 typedef struct SuiteName {
@@ -275,7 +277,9 @@ typedef struct SuiteName {
     uint8_t bit;
 } SuiteName;
 
-static const SuiteName SUITES[] = { { "test", SUITE_TEST }, { "pre-tag", SUITE_PRE_TAG }, { "fuzz", SUITE_FUZZ } };
+static const SuiteName SUITES[] = {
+    { "test", SUITE_TEST }, { "pre-tag", SUITE_PRE_TAG }, { "fuzz", SUITE_FUZZ }, { "safety", SUITE_SAFETY },
+};
 
 /* Extra arguments a workflow step passes after the compiler, with "@targets"
  * counted as the at-least-one coverage target it expands to. */

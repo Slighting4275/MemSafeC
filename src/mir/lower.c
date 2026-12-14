@@ -1,4 +1,5 @@
 #include "mir/lower.h"
+#include "sema/checks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -899,7 +900,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             bool has_base = sc_extract_place(lc, e->index.base, &base_pl);
             if (has_base) {
                 sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->index.base->span, .src = base_pl });
-                if (e->index.cstr_bytes && e->index.base->ty->ptr.is_nullable) {
+                if (sc_index_plan(e, false).kind == SC_INDEX_CSTR && e->index.base->ty->ptr.is_nullable) {
                     sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = base_pl });
                 }
             }
@@ -1095,18 +1096,15 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             if (sc_type_contains_reference(ty)) {
                 sc_mir_ref(lc, SC_REF_ZERO, e->span, place, sc_place_local(SC_LOCAL_NONE));
             }
-            size_t next = 0;
             for (size_t i = 0; i < e->init_list.count; ++i) {
                 const ScInitItem *item = &e->init_list.items[i];
                 ScMirPlace member = place;
-                ScType *item_type = ty;
+                ScType *item_type = item->destination_type;
                 if (ty->kind == SC_TY_STRUCT) {
-                    size_t field = sc_init_field(ty->record, item->field_name, &next);
+                    size_t field = item->destination;
                     if (field >= ty->record->field_count) continue;
-                    item_type = ty->record->fields[field].type;
                     member = sc_ref_project(lc, place, (uint32_t)field);
                 } else if (ty->kind == SC_TY_ARRAY) {
-                    item_type = ty->array.elem;
                     member = sc_ref_project(lc, place, SC_FIELD_ELEMENT);
                 }
                 uint32_t value = sc_lower_expr(lc, item->value, item_type, true);

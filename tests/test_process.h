@@ -17,6 +17,7 @@ typedef struct Blob {
 typedef struct Result {
     Blob out, err;
     int status; /* exit code; -signal; 124 on timeout; 127 exec failed; 126 setup failed */
+    Blob raw_err; /* Original stderr if recognized launcher diagnostics were separated. */
 } Result;
 
 typedef struct RunOptions {
@@ -28,6 +29,14 @@ typedef struct RunOptions {
     int stdout_fd;
 } RunOptions;
 
+typedef enum TestRunner {
+    TEST_RUN_DIRECT,
+    TEST_RUN_QEMU_A64,
+    TEST_RUN_QEMU_X64_MAX,
+    TEST_RUN_WINE,
+    TEST_RUN_FILC,
+} TestRunner;
+
 [[noreturn]] void fail_at(const char *file, int line, const char *check);
 #define REQUIRE(check) do { if (!(check)) fail_at(__FILE__, __LINE__, #check); } while (0)
 
@@ -35,6 +44,9 @@ Result run_command_options(const char *const argv[], RunOptions options);
 Result run_command(const char *const argv[]);
 Result run_command_timeout(const char *const argv[], unsigned seconds);
 Result run_command_with_stdout(const char *const argv[], int stdout_fd);
+Result run_target(TestRunner runner, const char *const argv[], RunOptions options);
+int target_trap_status(TestRunner runner);
+const char *target_trap_message(TestRunner runner);
 void free_result(Result result);
 /* Output of a command that must exit 0 with empty stderr; fails the test otherwise. */
 Blob command_output(const char *const argv[]);

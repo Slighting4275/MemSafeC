@@ -1,5 +1,6 @@
 #include "sema/typeck.h"
 #include "sema/builtins.h"
+#include "sema/checks.h"
 #include "sema/layout.h"
 #include "sema/ctype.h"
 #include "sema/exits.h"
@@ -568,12 +569,9 @@ static const ScExpr *sc_exit_drop_glue(ScTypeChecker *tc, ScSymId name, ScType *
     return nullptr;
 }
 
-/* Record that leaving the current scope drops `name` (a no-op for types
- * without ownership). `decl` is its ScStmt or ScParam. */
-static void sc_exit_push_drop(ScTypeChecker *tc, ScSymId name, ScType *ty, const void *decl, ScSpan span) {
-    if (!sc_type_is_owned(ty)) return;
+static ScExitAction sc_make_drop_action(ScTypeChecker *tc, ScSymId name, ScType *ty, ScSpan span) {
     ScExitAction action = {
-        .kind = SC_EXIT_DROP, .name = name, .type = ty, .decl = decl, .depth = tc->scope_depth,
+        .kind = SC_EXIT_DROP, .name = name, .type = ty, .depth = tc->scope_depth,
         .glue = sc_exit_drop_glue(tc, name, ty, span),
     };
     if (sc_drop_is_deep(ty)) {
@@ -582,6 +580,15 @@ static void sc_exit_push_drop(ScTypeChecker *tc, ScSymId name, ScType *ty, const
             action.drop_destructors = sc_drop_place(tc, sc_glue_ident(tc, name, ty, span), ty, false, 0);
         }
     }
+    return action;
+}
+
+/* Record that leaving the current scope drops `name` (a no-op for types
+ * without ownership). `decl` is its ScStmt or ScParam. */
+static void sc_exit_push_drop(ScTypeChecker *tc, ScSymId name, ScType *ty, const void *decl, ScSpan span) {
+    if (!sc_type_is_owned(ty)) return;
+    ScExitAction action = sc_make_drop_action(tc, name, ty, span);
+    action.decl = decl;
     sc_exits_push(&tc->exits, action);
 }
 
@@ -627,14 +634,9 @@ static void sc_check_array_indirection(ScTypeChecker *tc, const ScType *elem, bo
 static ScExitAction *sc_overwrite_action(ScTypeChecker *tc, ScType *ty, ScSpan span) {
     ScSymId old = sc_intern(tc->ctx->intern, "_sc_old");
     ScExitAction *a = sc_arena_alloc(tc->ctx->arena, ScExitAction);
-    *a = (ScExitAction){
-        .kind = SC_EXIT_DROP, .name = old, .type = ty, .depth = tc->scope_depth,
-        .overwrite = true, .in_value = true, .glue = sc_exit_drop_glue(tc, old, ty, span),
-    };
-    if (sc_drop_is_deep(ty)) {
-        a->drop = sc_drop_place(tc, sc_glue_ident(tc, old, ty, span), ty, true, 0);
-        if (ty->kind == SC_TY_SLICE) a->drop_destructors = sc_drop_place(tc, sc_glue_ident(tc, old, ty, span), ty, false, 0);
-    }
+    *a = sc_make_drop_action(tc, old, ty, span);
+    a->overwrite = true;
+    a->in_value = true;
     return a;
 }
 
@@ -1078,7 +1080,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
                 ScType *recorded = sc_check_unevaluated(tc, operand);
                 if (recorded == nullptr || recorded == tc->ctx->ty_error) return tc->ctx->ty_error;
                 t = sc_arena_alloc(a, ScType);
-                *t = sc_ctype_value_type(tc->ctx->target, operand);
+                *t = sc_ctype_value_type(tc->ctx->target, tc->ctx->diag, operand);
             }
             if (t == nullptr) return tc->ctx->ty_error;
             if (at->typeof_t.unqual) {
@@ -1322,6 +1324,23 @@ static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan spa
     }
 }
 
+/* A field designator sets the position for the next positional initializer. */
+static size_t sc_init_field(const ScStructInfo *record, ScSymId name, size_t *next) {
+    size_t field = *next;
+    if (name != SC_SYM_NONE) {
+        for (field = 0; field < record->field_count; ++field) {
+            if (record->fields[field].name == name) break;
+        }
+    } else {
+        while (field < record->field_count && record->fields[field].is_bitfield &&
+               record->fields[field].name == SC_SYM_NONE) {
+            ++field;
+        }
+    }
+    if (field < record->field_count) *next = field + 1;
+    return field;
+}
+
 /* Materialize implicit braces for subarrays so the checker and native
  * initializer use the same element boundaries. */
 static void sc_group_array_items(ScTypeChecker *tc, ScExpr *list, const ScType *array,
@@ -1496,25 +1515,25 @@ static void sc_check_init_omissions(ScTypeChecker *tc, const ScExpr *list, const
 /* A tagged union built in Safe C23 names its active variant with a
  * constant tag (0 when none is given) and initializes no other variant, so
  * drop glue and variant checks never dispatch on a forged tag. A variant left
- * zeroed must be able to hold zero: not a non-nullable owned pointer.
- * `fields[i]` is the field initializer item i lands in. */
-static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const ScStructInfo *r, const size_t *fields) {
+ * zeroed must be able to hold zero: not a non-nullable owned pointer. */
+static void sc_check_tagged_init(ScTypeChecker *tc, const ScExpr *list, const ScStructInfo *r) {
     ScDiagEngine *diag = tc->ctx->diag;
     const ScInitItem *tag_item = nullptr;
     const ScInitItem *variant_item = nullptr;
     const ScStructField *variant = nullptr;
     for (size_t i = 0; i < list->init_list.count; ++i) {
-        if (fields[i] >= r->field_count) continue;
-        const ScStructField *fd = &r->fields[fields[i]];
+        const ScInitItem *item = &list->init_list.items[i];
+        if (item->destination >= r->field_count) continue;
+        const ScStructField *fd = &r->fields[item->destination];
         if (fd->name == r->tagged_by) {
-            tag_item = &list->init_list.items[i];
+            tag_item = item;
         } else if (fd->is_union_variant) {
             if (variant != nullptr) {
-                sc_diag_error(diag, "SC0504", list->init_list.items[i].span,
+                sc_diag_error(diag, "SC0504", item->span,
                               "a tagged-union initializer may set only one variant");
                 return;
             }
-            variant_item = &list->init_list.items[i];
+            variant_item = item;
             variant = fd;
         }
     }
@@ -1580,7 +1599,7 @@ static bool sc_select_generic(ScTypeChecker *tc, ScExpr *e) {
         sc_diag_error(diag, "SC0244", e->span, "_Generic controlling expression has an unresolved type");
         return false;
     }
-    ScType converted = sc_ctype_value_type(target, e->generic.control);
+    ScType converted = sc_ctype_value_type(target, tc->ctx->diag, e->generic.control);
     converted.is_const = converted.is_volatile = false;
     converted.is_restrict = false;
     ScType element;
@@ -2220,7 +2239,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 e->sizeof_expr.value = tc->ctx->target->ptr_size;
             } else {
                 const ScTargetInfo *target = tc->ctx->target;
-                ScType value_type = sc_ctype_value_type(target, operand);
+                ScType value_type = sc_ctype_value_type(target, tc->ctx->diag, operand);
                 e->sizeof_expr.value = sc_layout_of(target, &value_type).size;
             }
             e->ty = tc->ctx->ty_usize;
@@ -2254,22 +2273,26 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             }
             size_t next_field = 0;
             bool tagged = type != nullptr && type->kind == SC_TY_STRUCT && type->record->is_tagged_union;
-            size_t *fields = tagged ? sc_arena_alloc_array(a, size_t, e->init_list.count + 1) : nullptr;
             bool is_struct = type != nullptr && type->kind == SC_TY_STRUCT;
             bool *covered = is_struct
                                 ? sc_arena_alloc_array(a, bool, type->record->field_count + 1) : nullptr;
             for (size_t i = 0; i < e->init_list.count; ++i) {
                 ScInitItem *item = &e->init_list.items[i];
                 ScType *item_type = scalar ? type : nullptr;
+                item->destination = scalar ? 0 : SIZE_MAX;
                 if (type != nullptr && type->kind == SC_TY_ARRAY) {
                     item_type = type->array.elem;
+                    item->destination = i;
                 } else if (is_struct) {
                     const ScStructInfo *record = type->record;
                     size_t field = sc_init_field(record, item->field_name, &next_field);
-                    if (field < record->field_count) item_type = record->fields[field].type;
-                    if (fields != nullptr) fields[i] = field;
-                    if (covered != nullptr && field < record->field_count) covered[field] = true;
+                    if (field < record->field_count) {
+                        item->destination = field;
+                        item_type = record->fields[field].type;
+                        covered[field] = true;
+                    }
                 }
+                item->destination_type = item_type;
                 ScType *value_type = sc_check_initializer(tc, item->value, item_type);
                 if (item_type != nullptr && item_type->kind == SC_TY_ARRAY && sc_type_needs_drop(item_type) &&
                     item->value->kind != SC_EXPR_INIT_LIST) {
@@ -2280,7 +2303,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 if (item_type != nullptr && !string_fill) sc_check_init_value(tc, item_type, value_type, item->span);
             }
             if (covered != nullptr || (type != nullptr && !is_struct)) sc_check_init_omissions(tc, e, type, covered);
-            if (fields != nullptr) sc_check_tagged_init(tc, e, type->record, fields);
+            if (tagged) sc_check_tagged_init(tc, e, type->record);
             return type != nullptr ? type : tc->ctx->ty_void;
         }
         case SC_EXPR_DROP_FREE: /* built after checking, never parsed */
@@ -2765,14 +2788,8 @@ static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
     }
     if (r->len_arg >= 0 && call->call.extent_check == nullptr) {
         ScExtentCheck *check = sc_arena_alloc(tc->ctx->arena, ScExtentCheck);
-        *check = (ScExtentCheck){ .call = call, .length_arg = (int8_t)r->len_arg,
-                                  .pointer_args = { (int8_t)r->ptr_args[0], (int8_t)r->ptr_args[1] },
-                                  .guard_byte_slice = builtin->id == SC_BI_WRITE_STDOUT ||
-                                                      builtin->id == SC_BI_READ_FD ||
-                                                      builtin->id == SC_BI_MEMCPY ||
-                                                      builtin->id == SC_BI_MEMSET ||
-                                                      builtin->id == SC_BI_MEMCMP,
-                                  .next = tc->ctx->extent_checks };
+        *check = sc_extent_check(call, builtin);
+        check->next = tc->ctx->extent_checks;
         tc->ctx->extent_checks = check;
         call->call.extent_check = check;
     }

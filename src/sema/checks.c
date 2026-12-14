@@ -2,14 +2,16 @@
 
 #include "sema/type.h"
 
-ScIndexCheck sc_index_check(const ScExpr *e, bool retain_bounds_checks) {
-    if (e->index.cstr_bytes) return SC_INDEX_CSTR;
-    if (!retain_bounds_checks && e->index.bounds_elided) return SC_INDEX_NONE;
-    if (e->index.crt_argc != nullptr) return SC_INDEX_ARGV;
+ScIndexPlan sc_index_plan(const ScExpr *e, bool retain_bounds_checks) {
+    if (e->index.cstr_bytes) return (ScIndexPlan){ .kind = SC_INDEX_CSTR, .check_bounds = true };
+    bool check = retain_bounds_checks || !e->index.bounds_elided;
+    if (e->index.crt_argc != nullptr) {
+        return (ScIndexPlan){ .kind = SC_INDEX_ARGV, .check_bounds = check, .argv_count = e->index.crt_argc };
+    }
     const ScType *base = e->index.base->ty;
-    if (base != nullptr && base->kind == SC_TY_ARRAY) return SC_INDEX_ARRAY;
-    if (base != nullptr && base->kind == SC_TY_SLICE) return SC_INDEX_SLICE;
-    return SC_INDEX_NONE;
+    if (base != nullptr && base->kind == SC_TY_ARRAY) return (ScIndexPlan){ SC_INDEX_ARRAY, check, nullptr };
+    if (base != nullptr && base->kind == SC_TY_SLICE) return (ScIndexPlan){ SC_INDEX_SLICE, check, nullptr };
+    return (ScIndexPlan){ .kind = SC_INDEX_RAW };
 }
 
 static const ScExpr *sc_byte_slice_subscript(const ScExpr *buffer) {
@@ -23,17 +25,40 @@ static const ScExpr *sc_byte_slice_subscript(const ScExpr *buffer) {
                ? index : nullptr;
 }
 
-bool sc_byte_slice_subscripts(const ScExpr *call, const ScExpr *subscripts[SC_BUILTIN_MAX_PARAMS]) {
-    const ScExtentCheck *check = call->call.extent_check;
-    if (check == nullptr || !check->guard_byte_slice || call->call.arg_count > SC_BUILTIN_MAX_PARAMS) return false;
-    bool guarded = false;
-    for (size_t p = 0; p < sizeof check->pointer_args / sizeof check->pointer_args[0]; ++p) {
-        int arg = check->pointer_args[p];
+ScExtentCheck sc_extent_check(ScExpr *call, const ScBuiltin *builtin) {
+    const ScBuiltinContract *contract = &builtin->contract;
+    ScExtentCheck check = { .call = call, .length_arg = contract->len_arg };
+    bool guard = builtin->id == SC_BI_WRITE_STDOUT || builtin->id == SC_BI_READ_FD ||
+                 builtin->id == SC_BI_MEMCPY || builtin->id == SC_BI_MEMSET || builtin->id == SC_BI_MEMCMP;
+    for (size_t p = 0; p < sizeof contract->ptr_args / sizeof contract->ptr_args[0]; ++p) {
+        int arg = contract->ptr_args[p];
         if (arg < 0 || (size_t)arg >= call->call.arg_count) continue;
-        subscripts[arg] = sc_byte_slice_subscript(call->call.args[arg]);
-        guarded |= subscripts[arg] != nullptr;
+        check.buffers[check.buffer_count++] = (ScExtentBuffer){
+            .arg = (size_t)arg, .byte_index = guard ? sc_byte_slice_subscript(call->call.args[arg]) : nullptr,
+        };
     }
-    return guarded;
+    return check;
+}
+
+ScByteCallPlan sc_byte_call_plan(const ScExpr *call) {
+    ScByteCallPlan plan = {};
+    const ScExtentCheck *check = call->call.extent_check;
+    if (check == nullptr || call->call.arg_count > SC_BUILTIN_MAX_PARAMS) return plan;
+    bool guarded = false;
+    for (size_t p = 0; p < check->buffer_count; ++p) {
+        const ScExtentBuffer *buffer = &check->buffers[p];
+        plan.indices[buffer->arg] = buffer->byte_index;
+        guarded |= buffer->byte_index != nullptr;
+    }
+    if (!guarded) return plan;
+    plan.length_arg = (size_t)check->length_arg;
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        plan.steps[plan.step_count++] = (ScByteCallStep){ .arg = i, .byte_index = plan.indices[i] };
+    }
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        if (plan.indices[i] != nullptr) plan.steps[plan.step_count++] = (ScByteCallStep){ .arg = i, .check_extent = true };
+    }
+    return plan;
 }
 
 ScArithCheck sc_arith_check(ScTokKind op) {

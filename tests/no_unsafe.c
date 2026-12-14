@@ -347,6 +347,26 @@ int main(int argc, char **argv) {
         "sizeof(wide) == wide_sum && wide_sum == 8 && sizeof(small) == wrapped && wrapped == 1 ? 0 : 1; }\n");
     require_checked_program(compiler, source, output, include_dir, "");
     write_source(source,
+        "static_assert(_Generic(1 ? 1.0f : 2.0f, float: 1, default: 0));\n"
+        "static_assert(sizeof(1 ? 1.0f : 2.0f) == sizeof(float));\n"
+        "static double probe(int choice, int n, float f) { return (choice ? n : f) + 0.0; }\n"
+        "static double mixed(int n, float f) { return (n + f) + 0.0; }\n"
+        "static double large(unsigned long long n, float f) { return (n + f) + 0.0; }\n"
+        "static int equal(int n, float f) { return n == f; }\n"
+        "int main(void) { return probe(1, 16777217, 3.0f) == 16777216.0 &&\n"
+        "probe(0, 16777217, 3.0f) == 3.0 && mixed(16777217, 1.0f) == 16777216.0 &&\n"
+        "large(9223372036854775809ULL, 0.0f) == 9223372036854775808.0 &&\n"
+        "equal(16777217, 16777216.0f) ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
+        "struct Table { int unused; unsigned flags : 3; int grid[2][2]; int tail; };\n"
+        "static const struct Table stored = {.flags = 3, {1, 2, 3, 4}, 9};\n"
+        "int main(void) { struct Table local = {.flags = 5, {{6, 7}, {8}}, 11};\n"
+        "return stored.unused == 0 && stored.flags == 3 && stored.grid[1][1] == 4 && stored.tail == 9 &&\n"
+        "local.unused == 0 && local.flags == 5 && local.grid[0][1] == 7 &&\n"
+        "local.grid[1][0] == 8 && local.grid[1][1] == 0 && local.tail == 11 ? 0 : 1; }\n");
+    require_checked_program(compiler, source, output, include_dir, "");
+    write_source(source,
         "typedef int Number;\n"
         "static int pick_int(int value) { return value + 1; }\n"
         "static int pick_other(int value) { return value + 2; }\n"

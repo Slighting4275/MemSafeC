@@ -26,8 +26,17 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - Interactive builds offer verified edits for supported memory safety diagnostics. Select an edit with the arrow keys and Enter to save it and continue the build. Reject leaves the source untouched and ends compilation. Use `--no-review` to disable the terminal menu.
 - Automatic fixed arrays and array fields can hold droppable elements. Scope exit drops each dimension in reverse index order, including active tagged-union variants. Live element overwrites drop the replaced value. An enclosing struct uses its existing whole-value drop flag. Backend A releases owned heap storage, and native runs destructors. `SC0239` is retired. [ADR 0006](docs/adr/0006-owned-fixed-arrays.md)
 
+### Changed
+
+- Both backends follow the same guarded byte-slice call plan. It evaluates arguments once in source order, checks each starting index before forming a pointer, and checks the remaining extent before the call.
+- Checked subscript lowering retains the access kind and read-only `argv` result even when range analysis removes the bounds check. Cross-file arena checks use summaries of callee reads, writes, and returned provenance.
+- MIR, C emission, and native lowering use the field and element destinations resolved during brace-initializer checking. Scope exits and overwrites share drop-action construction, and both backends read cleanup and drop-flag decisions from the exit plan.
+- `make safety-test` uses the same test plan as the full and pre-tag suites. It runs the same seven commands in the same order. Cross-target workflows share launcher and trap handling. The runner reports the known Wine socket diagnostic separately and retains the original stderr.
+
 ### Fixed
 
+- Nominal C types and machine types now use the same arithmetic conversion rules. A conditional with two `float` arms retains binary32 type. Native mixed integer–`float` expressions round the integer operand to binary32 before arithmetic, comparison, or conversion of the selected conditional arm when the common type is `float`.
+- Backend A keeps temporary arrays alive through guarded byte-slice calls by evaluating arguments, checking extents, and calling the built-in in one C full expression.
 - Native switches match case values before selecting `default`, regardless of where it appears. Both backends follow explicit `[[fallthrough]];` markers in nonempty cases. Tagged-union narrowing applies to matching dispatch edges, so falling through to another label cannot establish its tag.
 - Native scalar `sc_bit_cast` preserves binary32 representation for direct stores and conversions. The shared frontend rejects aggregate bit casts with `SC0209`.
 - Indexed `_Take` evaluates the slot once across both backends and checks that the index and owner are initialized. Ownership moves through an array index or borrowed view are rejected, and an element overwrite checks that its owner is still live after evaluating the right-hand side.
@@ -37,6 +46,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Verified
 
+- `make safety-test` and `make -j4 test` passed after both architecture passes, including Win64 M16c. The code-generation corpus matched `1e45e6c` byte-for-byte across 165 units and 16 configurations. The new mixed arithmetic regression also passed under GCC and on native AArch64 and Win64.
 - `make safety-test` and `make fuzz` passed with the lifetime suite. Fil-C, optimized native, and native with retained bounds checks each matched the model for 66 pairs at seed 0 and 48 at seed 42. The fixed safety gate covers 16 of the seed 0 pairs.
 - The full Linux-hosted `make test` matrix, `make safety-test`, and `make fuzz` passed with the control-flow changes at `a5d8d75`. Seed 0 covered 2,027 compiler fuzz inputs, 132 baseline runtime cases, and 132 control-flow cases. Seed 42 added 96 control-flow cases. Each control-flow case matched its expected outcome under Fil-C, optimized native, and native with retained bounds checks.
 - Emitted C and diagnostics matched across all 176 tracked Safe C inputs before and after the macro whitespace fix.

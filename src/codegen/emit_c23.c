@@ -1,6 +1,7 @@
 #include "codegen/emit_c23.h"
 #include "sema/checks.h"
 #include "sema/ctype.h"
+#include "sema/exits.h"
 #include "sema/layout.h"
 
 #include <math.h>
@@ -281,39 +282,37 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
     }
 }
 
-static void sc_emit_single_drop(ScEmitter *em, ScSymId name, const ScType *type) {
+static void sc_emit_short_drop(ScEmitter *em, ScSymId name, const ScDropPlan *drop) {
+    if (drop->short_drop == SC_SHORT_DROP_NONE) return;
     const char *nm = sc_intern_str(em->intern, name);
-    if (type->kind == SC_TY_PTR && type->ptr.is_owned) {
-        const ScType *inner = type->ptr.inner;
-        sc_indent(em);
-        if (inner->kind == SC_TY_STRUCT && inner->record->drop_ptr_fn != SC_SYM_NONE) {
+    sc_indent(em);
+    switch (drop->short_drop) {
+        case SC_SHORT_DROP_NONE: break;
+        case SC_SHORT_DROP_HANDLE:
             fprintf(em->out, "if (%s != nullptr) { %s(%s); %s = nullptr; }\n",
-                    nm, sc_intern_str(em->intern, inner->record->drop_ptr_fn), nm, nm);
-        } else if (inner->kind == SC_TY_STRUCT && inner->record->drop_fn != SC_SYM_NONE) {
+                    nm, sc_intern_str(em->intern, drop->destructor), nm, nm);
+            break;
+        case SC_SHORT_DROP_POINTER_VALUE:
             fprintf(em->out, "if (%s != nullptr) { %s(%s); SC_FREE_SIZED(%s, sizeof(*%s)); %s = nullptr; }\n",
-                    nm, sc_intern_str(em->intern, inner->record->drop_fn), nm, nm, nm, nm);
-        } else if (inner->kind == SC_TY_PRIM && inner->prim == SC_PRIM_VOID) {
+                    nm, sc_intern_str(em->intern, drop->destructor), nm, nm, nm, nm);
+            break;
+        case SC_SHORT_DROP_POINTER_FREE:
             fprintf(em->out, "if (%s != nullptr) { free(%s); %s = nullptr; }\n", nm, nm, nm);
-        } else {
+            break;
+        case SC_SHORT_DROP_POINTER_SIZED:
             fprintf(em->out, "if (%s != nullptr) { SC_FREE_SIZED(%s, sizeof(*%s)); %s = nullptr; }\n",
                     nm, nm, nm, nm);
-        }
-    } else if (type->kind == SC_TY_SLICE && type->slice.is_owned) {
-        sc_indent(em);
-        fprintf(em->out, "if (%s.ptr != nullptr) { free(%s.ptr); %s.ptr = nullptr; }\n", nm, nm, nm);
-    } else if (type->kind == SC_TY_STRUCT && type->record->drop_fn != SC_SYM_NONE) {
-        sc_indent(em);
-        fprintf(em->out, "%s(&%s);\n", sc_intern_str(em->intern, type->record->drop_fn), nm);
+            break;
+        case SC_SHORT_DROP_SLICE:
+            fprintf(em->out, "if (%s.ptr != nullptr) { free(%s.ptr); %s.ptr = nullptr; }\n", nm, nm, nm);
+            break;
+        case SC_SHORT_DROP_RECORD_VALUE:
+            fprintf(em->out, "%s(&%s);\n", sc_intern_str(em->intern, drop->destructor), nm);
+            break;
     }
 }
 
 static void sc_emit_stmt(ScEmitter *em, const ScStmt *s);
-
-/* Whether Backend A drops this variable at the exit; one that may or may not
- * own its value here is dropped behind its drop flag (ADR 0004). */
-static bool sc_exit_drops(const ScExitAction *a) {
-    return !a->returned && a->owns != SC_OWNS_NO;
-}
 
 /* ADR 0004: a flagged variable's drop flag, `_sc_live_<name>`, declared beside
  * it: true when it starts out holding a value. */
@@ -352,20 +351,17 @@ static void sc_emit_exit(ScEmitter *em, const ScExitPlan *plan) {
                 sc_emit_stmt(em, a->stmt);
                 break;
             case SC_EXIT_DROP: {
-                if (!sc_exit_drops(a)) break;
-                bool tested = a->owns == SC_OWNS_MAYBE;
+                ScDropPlan drop = sc_exit_drop_plan(a);
+                if (drop.guard == SC_DROP_SKIP) break;
+                bool tested = drop.guard != SC_DROP_ALWAYS;
                 if (tested) {
-                    ScSymId name = a->overwrite ? a->overwrite_guard : a->name;
                     sc_indent(em);
-                    fprintf(em->out, "if (%s%s) {\n", a->overwrite ? "" : "_sc_live_",
-                            sc_intern_str(em->intern, name));
+                    fprintf(em->out, "if (%s%s) {\n", drop.guard == SC_DROP_SCOPE_FLAG ? "_sc_live_" : "",
+                            sc_intern_str(em->intern, drop.flag));
                     em->indent++;
                 }
-                if (a->drop != nullptr) {
-                    sc_emit_stmt(em, a->drop);
-                } else {
-                    sc_emit_single_drop(em, a->name, a->type);
-                }
+                if (drop.full_body != nullptr) sc_emit_stmt(em, drop.full_body);
+                else sc_emit_short_drop(em, a->name, &drop);
                 if (tested) {
                     em->indent--;
                     sc_indent(em);
@@ -506,11 +502,11 @@ static void sc_emit_pin_record(ScEmitter *em, const ScExpr *m) {
 
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty);
 
-static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScExpr *const *subscripts) {
+static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScByteCallPlan *plan) {
     const ScExtentCheck *check = call->call.extent_check;
     fputs("({ ", em->out);
     for (size_t i = 0; i < call->call.arg_count; ++i) {
-        const ScExpr *index = subscripts[i];
+        const ScExpr *index = plan->indices[i];
         char name[32];
         if (index != nullptr) {
             snprintf(name, sizeof name, "_sc_slice%zu", i);
@@ -526,8 +522,15 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScE
     /* Keep argument evaluation and the call in one full expression so any
      * array within a temporary argument lives through the call. */
     fputc('(', em->out);
-    for (size_t i = 0; i < call->call.arg_count; ++i) {
-        const ScExpr *index = subscripts[i];
+    for (size_t s = 0; s < plan->step_count; ++s) {
+        const ScByteCallStep *step = &plan->steps[s];
+        size_t i = step->arg;
+        if (step->check_extent) {
+            fprintf(em->out, "_sc_arg%zu <= _sc_slice%zu.len - _sc_index%zu ? (void)0 : SC_TRAP(), ",
+                    plan->length_arg, i, i);
+            continue;
+        }
+        const ScExpr *index = step->byte_index;
         if (index != nullptr) {
             fprintf(em->out, "_sc_slice%zu = (", i);
             sc_emit_expr(em, index->index.base, false, nullptr);
@@ -540,12 +543,6 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScE
         if (index != nullptr) fprintf(em->out, "&_sc_slice%zu.ptr[_sc_index%zu]", i, i);
         else sc_emit_expr(em, call->call.args[i], true, call->call.callee->ty->func.params[i]);
         fputs("), ", em->out);
-    }
-    for (size_t i = 0; i < call->call.arg_count; ++i) {
-        if (subscripts[i] != nullptr) {
-            fprintf(em->out, "_sc_arg%d <= _sc_slice%zu.len - _sc_index%zu ? (void)0 : SC_TRAP(), ",
-                    check->length_arg, i, i);
-        }
     }
     sc_emit_expr(em, call->call.callee, false, nullptr);
     fputc('(', em->out);
@@ -916,9 +913,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         }
         case SC_EXPR_CALL: {
-            const ScExpr *subscripts[SC_BUILTIN_MAX_PARAMS] = {};
-            if (sc_byte_slice_subscripts(e, subscripts)) {
-                sc_emit_byte_slice_call(em, e, subscripts);
+            ScByteCallPlan plan = sc_byte_call_plan(e);
+            if (plan.step_count != 0) {
+                sc_emit_byte_slice_call(em, e, &plan);
                 break;
             }
             sc_emit_expr(em, e->call.callee, false, nullptr);
@@ -960,20 +957,20 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         }
         case SC_EXPR_INDEX: {
             const ScType *bty = e->index.base->ty;
-            ScIndexCheck check = sc_index_check(e, false);
-            if (check == SC_INDEX_CSTR) {
+            ScIndexPlan plan = sc_index_plan(e, false);
+            if (plan.kind == SC_INDEX_CSTR) {
                 fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fputs("); const char *_sc_argtext = ", em->out);
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs("; if (_sc_argi >= sc_strlen(_sc_argtext)) SC_TRAP(); _sc_argtext[_sc_argi]; })", em->out);
-            } else if (e->index.crt_argc != nullptr) {
-                bool checked = check == SC_INDEX_ARGV;
+            } else if (plan.kind == SC_INDEX_ARGV) {
+                bool checked = plan.check_bounds;
                 if (checked) {
                     fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
                     sc_emit_expr(em, e->index.index, false, nullptr);
                     fputs("); if (_sc_argi >= (uint64_t)", em->out);
-                    sc_emit_expr(em, e->index.crt_argc, false, nullptr);
+                    sc_emit_expr(em, plan.argv_count, false, nullptr);
                     fputs(") SC_TRAP(); ", em->out);
                 } else fputc('(', em->out);
                 fputs("(const char *)", em->out);
@@ -983,20 +980,20 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                     sc_emit_expr(em, e->index.index, false, nullptr);
                     fputs("])", em->out);
                 } else fputs("[_sc_argi]; })", em->out);
-            } else if (check == SC_INDEX_ARRAY) {
+            } else if (plan.kind == SC_INDEX_ARRAY && plan.check_bounds) {
                 fputs("(*({ size_t _sc_i = (size_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fprintf(em->out, "); if (_sc_i >= %lluU) SC_TRAP(); &(",
                         (unsigned long long)bty->array.len);
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs(")[_sc_i]; }))", em->out);
-            } else if (check == SC_INDEX_SLICE) {
+            } else if (plan.kind == SC_INDEX_SLICE && plan.check_bounds) {
                 fputs("(*({ auto _sc_s = (", em->out);
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs("); size_t _sc_i = (size_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fputs("); if (_sc_i >= _sc_s.len) SC_TRAP(); &_sc_s.ptr[_sc_i]; }))", em->out);
-            } else if (check == SC_INDEX_NONE && bty != nullptr && bty->kind == SC_TY_SLICE) {
+            } else if (plan.kind == SC_INDEX_SLICE) {
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs(".ptr[", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
@@ -1039,22 +1036,13 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 fputc(')', em->out);
             }
             fputs("{ ", em->out);
-            const ScType *type = e->ty;
-            size_t next = 0;
             for (size_t i = 0; i < e->init_list.count; ++i) {
                 if (i > 0) fputs(", ", em->out);
                 const ScInitItem *item = &e->init_list.items[i];
                 if (item->field_name != SC_SYM_NONE) {
                     fprintf(em->out, ".%s = ", sc_intern_str(em->intern, item->field_name));
                 }
-                const ScType *member = type;
-                if (type != nullptr && type->kind == SC_TY_STRUCT) {
-                    size_t field = sc_init_field(type->record, item->field_name, &next);
-                    member = field < type->record->field_count ? type->record->fields[field].type : nullptr;
-                } else if (type != nullptr && type->kind == SC_TY_ARRAY) {
-                    member = type->array.elem;
-                }
-                sc_emit_expr(em, item->value, true, member);
+                sc_emit_expr(em, item->value, true, item->destination_type);
             }
             fputs(" }", em->out);
             break;
@@ -1076,7 +1064,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         case SC_EXPR_GENERIC: /* type checking must select and erase it */
             abort();
         case SC_EXPR_DROP_FREE: {
-            /* Drop glue frees as sc_emit_single_drop does; the place is non-null. */
+            /* Drop glue frees as the short drop does; the place is non-null. */
             const ScExpr *place = e->drop_free.place;
             if (place->ty->kind == SC_TY_SLICE) {
                 fputs("free(", em->out);

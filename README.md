@@ -14,6 +14,8 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 The safety tests cover control flow and arena lifetimes across source files. They compare Fil-C, optimized native, and a scalar native build that retains bounds checks at each access. [Testing and replay](#building--testing)
 
+Both backends use shared decisions for guarded byte-slice calls, checked subscripts, brace-initializer destinations, and drop actions. C arithmetic uses one conversion rule for nominal and machine types. A conditional with two `float` arms stays binary32, and native mixed integer–`float` expressions round integer operands to binary32 when the common type is `float`. [Unreleased changes](CHANGELOG.md#unreleased)
+
 `_Generic` selects an expression at compile time and can supply a `case` label when the selected expression is an integer constant. Standalone `struct` and `union` declarations introduce incomplete tags that can be used through borrowed pointers. Function-like macros support variadic arguments, `__VA_OPT__`, stringification, and token pasting. They also expand in `#if`, `#elif`, and `#include`. [C23 coverage](docs/SPEC.md#q2--dialect-surface--safec23h)
 
 [`sc_pack`](tools/sc_pack/) compresses and decompresses independent 16 KiB blocks using a byte-oriented LZ77-style codec and IEEE CRC32. The CLI streams binary stdout and reports deterministic metrics on stderr. `make bench-sc-pack` compares native SSE2, AVX2, and QEMU AArch64 against an independent Plain C `-O3` implementation. The verification matrix covers stored and compressed blocks, nine overlap distances, malformed frames, and deliberate bounds traps across six backends. [CLI and frame format](tools/sc_pack/README.md)
@@ -104,7 +106,7 @@ make codegen-identity   # Compare every test program's output with a saved basel
 SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer differential with another program set
 ```
 
-`tests/test_plan.c` lists every step of `make test`, `make pre-tag`, and `make fuzz`, and every `filcc_workflows` mode. `build/tests/filcc_workflows suite list test` prints a suite's steps, and `suite check` fails if a mode is in no suite and not marked as a manual benchmark.
+`tests/test_plan.c` lists the steps for `make safety-test`, `make test`, `make pre-tag`, and `make fuzz`, plus every `filcc_workflows` mode. After building the test runner, use `build/tests/filcc_workflows suite list safety` to inspect the safety gate or `build/tests/filcc_workflows suite check` to validate the plan.
 
 The release checks exercise Fil-C and native builds. The Linux-hosted Mach-O tests verify both macOS architectures. The checked-build update also passed live smoke tests on Apple Silicon and Intel with signature verification, DWARF verification, checked `argv` traps, and CLI output comparisons. [Safety release requirements](docs/SPEC.md#1-mission--non-negotiable-principles) · [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
 

@@ -1,4 +1,5 @@
 #include "check/check.h"
+#include "sema/checks.h"
 #include "sema/ctype.h"
 #include "sema/layout.h"
 
@@ -931,10 +932,8 @@ static bool sc_prove_extent(const ScVrp *v, const ScVrpState *s, const ScExtentC
     ScValue len = sc_value(v, s, call->call.args[check->length_arg]);
     if (len.type.bits == 0) return false;
     len = sc_convert(len, sc_int_type(v, v->sema->ty_usize));
-    for (size_t p = 0; p < 2; ++p) {
-        int arg = check->pointer_args[p];
-        if (arg < 0 || (size_t)arg >= call->call.arg_count) continue;
-        ScValue extent = sc_extent(v, s, call->call.args[arg]);
+    for (size_t p = 0; p < check->buffer_count; ++p) {
+        ScValue extent = sc_extent(v, s, call->call.args[check->buffers[p].arg]);
         if (!sc_proves_order(v, s, len, extent, false)) return false;
     }
     return true;
@@ -997,16 +996,17 @@ static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
             if (ty == nullptr) break;
             ScValue len = sc_unknown_value((ScIntType){});
             ScIntType size_type = sc_int_type(v, v->sema->ty_usize);
-            if (e->index.crt_argc != nullptr) {
-                len = sc_value(v, s, e->index.crt_argc);
-            } else if (ty->kind == SC_TY_ARRAY) {
+            ScIndexPlan plan = sc_index_plan(e, false);
+            if (plan.kind == SC_INDEX_ARGV) {
+                len = sc_value(v, s, plan.argv_count);
+            } else if (plan.kind == SC_INDEX_ARRAY) {
                 if (idx->kind == SC_EXPR_INT && idx->int_lit.val >= ty->array.len) {
                     sc_diag_error(v->sema->diag, "SC0601", e->span, "array index is statically out of bounds");
                     break;
                 }
                 if (!sc_fixed_array(base)) break;
                 len = sc_constant_value(size_type, ty->array.len);
-            } else if (ty->kind == SC_TY_SLICE && base->vrp_binding != nullptr) {
+            } else if (plan.kind == SC_INDEX_SLICE && base->vrp_binding != nullptr) {
                 len = sc_binding_value(v, s, base->vrp_binding);
             }
             ScValue i = sc_value(v, s, idx);

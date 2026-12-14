@@ -131,6 +131,8 @@ typedef struct ScInitItem {
     ScSymId field_name; /* SC_SYM_NONE for positional */
     ScExpr *value;
     ScSpan span;
+    size_t destination; /* Checked field or element index, SIZE_MAX if unresolved. */
+    ScType *destination_type;
 } ScInitItem;
 
 /* Declaration identity and aliasing facts for automatic scalars and slices. */
@@ -142,11 +144,16 @@ typedef struct ScVrpBinding {
     bool written_in_defer;
 } ScVrpBinding;
 
+typedef struct ScExtentBuffer {
+    size_t arg;
+    const ScExpr *byte_index; /* A slice subscript checked again at runtime. */
+} ScExtentBuffer;
+
 typedef struct ScExtentCheck {
     ScExpr *call;
     int8_t length_arg;
-    int8_t pointer_args[2];
-    bool guard_byte_slice;
+    ScExtentBuffer buffers[2];
+    uint8_t buffer_count;
     bool stdout_byte_arg; /* Backend A adapts an audited uint8_t buffer to the char ABI. */
     bool seen;
     bool proven;

@@ -1908,6 +1908,15 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
         }
         case LIR_I2F: {
             x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
+            if (ins->size_bytes == 4) {
+                /* cvtsi2ss xmm0, rax; movd eax, xmm0 */
+                sc_codeobj_emit_u8(out_obj, 0xF3); sc_codeobj_emit_u8(out_obj, 0x48);
+                sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x2A); sc_codeobj_emit_u8(out_obj, 0xC0);
+                sc_codeobj_emit_u8(out_obj, 0x66); sc_codeobj_emit_u8(out_obj, 0x0F);
+                sc_codeobj_emit_u8(out_obj, 0x7E); sc_codeobj_emit_u8(out_obj, 0xC0);
+                x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
+                break;
+            }
             /* cvtsi2sd xmm0, rax; movq rax, xmm0 */
             sc_codeobj_emit_u8(out_obj, 0xF2); sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x2A); sc_codeobj_emit_u8(out_obj, 0xC0);
             sc_codeobj_emit_u8(out_obj, 0x66); sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x7E); sc_codeobj_emit_u8(out_obj, 0xC0);

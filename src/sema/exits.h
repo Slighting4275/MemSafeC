@@ -32,6 +32,37 @@ typedef struct ScExitStack {
 /* The hidden local that tracks the ownership of `name`. */
 ScSymId sc_drop_flag_name(ScInterner *intern, ScSymId name);
 
+typedef enum ScDropGuard {
+    SC_DROP_SKIP,
+    SC_DROP_ALWAYS,
+    SC_DROP_SCOPE_FLAG,
+    SC_DROP_SAVED_FLAG,
+} ScDropGuard;
+
+typedef enum ScShortDrop {
+    SC_SHORT_DROP_NONE,
+    SC_SHORT_DROP_HANDLE,
+    SC_SHORT_DROP_POINTER_VALUE,
+    SC_SHORT_DROP_POINTER_FREE,
+    SC_SHORT_DROP_POINTER_SIZED,
+    SC_SHORT_DROP_SLICE,
+    SC_SHORT_DROP_RECORD_VALUE,
+} ScShortDrop;
+
+typedef struct ScDropPlan {
+    ScDropGuard guard;
+    ScSymId flag;
+    const ScStmt *full_body;
+    ScShortDrop short_drop;
+    ScSymId destructor;
+    const ScStmt *native_body;
+    const ScExpr *native_call;
+    const ScExpr *native_nonnull;
+} ScDropPlan;
+
+/* Decide the cleanup and guard after move checking marks the exit action. */
+ScDropPlan sc_exit_drop_plan(const ScExitAction *action);
+
 /* Record an action for scope `depth` (DEFER and DROP: the current scope;
  * ARENA: the depth of the arena's body). */
 void sc_exits_push(ScExitStack *st, ScExitAction action);

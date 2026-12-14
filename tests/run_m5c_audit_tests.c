@@ -1257,36 +1257,19 @@ static void run_driver_checks(void) {
 /* 6. Narrow integer values across the C ABI boundary                        */
 /* ------------------------------------------------------------------------ */
 
-typedef enum NativeRunner { RUN_DIRECT, RUN_QEMU_A64, RUN_QEMU_X64_MAX, RUN_WINE } NativeRunner;
 
 typedef struct NativeConfig {
     const char *name;
     const char *target;
     const char *cpu; /* nullptr: the target's baseline */
-    NativeRunner runner;
+    TestRunner runner;
 } NativeConfig;
 
 static ScProcResult run_native_config(const NativeConfig *c, const char *exe) {
-    const char *argv[10];
-    size_t n = 0;
-    if (c->runner == RUN_QEMU_A64) {
-        argv[n++] = "qemu-aarch64";
-    } else if (c->runner == RUN_QEMU_X64_MAX) {
-        argv[n++] = "qemu-x86_64";
-        argv[n++] = "-cpu";
-        argv[n++] = "max";
-    } else if (c->runner == RUN_WINE) {
-        argv[n++] = "env";
-        argv[n++] = "WINEDEBUG=-all";
-        argv[n++] = "WINEDLLOVERRIDES=winedbg.exe=d";
-        argv[n++] = "firejail";
-        argv[n++] = "--quiet";
-        argv[n++] = "--deterministic-exit-code";
-        argv[n++] = "/usr/bin/wine";
-    }
-    argv[n++] = exe;
-    argv[n] = nullptr;
-    return run_cmd(argv);
+    Result r = run_target(c->runner, (const char *const[]){ exe, nullptr },
+                          (RunOptions){ .null_stdin = true });
+    free(r.raw_err.data);
+    return (ScProcResult){ .exit_code = r.status, .stdout_buf = r.out.data, .stderr_buf = r.err.data };
 }
 
 /* Run the checked drop glue cases on every native configuration. */
@@ -1304,27 +1287,27 @@ static void run_native_drop_glue(void) {
     }
     bool avx2_direct = host_has_avx2();
     const NativeConfig configs[] = {
-        { "native x86-64 SSE2", "--target=x86_64-linux-gnu", "--cpu-features=sse2", RUN_DIRECT },
+        { "native x86-64 SSE2", "--target=x86_64-linux-gnu", "--cpu-features=sse2", TEST_RUN_DIRECT },
         { "native x86-64 AVX2", "--target=x86_64-linux-gnu", "--cpu-features=avx2",
-          avx2_direct ? RUN_DIRECT : RUN_QEMU_X64_MAX },
-        { "native AArch64 (qemu)", "--target=aarch64-linux-gnu", nullptr, RUN_QEMU_A64 },
-        { "native Win64 (wine)", "--target=x86_64-windows-msvc", nullptr, RUN_WINE },
+          avx2_direct ? TEST_RUN_DIRECT : TEST_RUN_QEMU_X64_MAX },
+        { "native AArch64 (qemu)", "--target=aarch64-linux-gnu", nullptr, TEST_RUN_QEMU_A64 },
+        { "native Win64 (wine)", "--target=x86_64-windows-msvc", nullptr, TEST_RUN_WINE },
     };
     size_t runs = 0, pass = 0;
     for (size_t ci = 0; ci < sizeof configs / sizeof configs[0]; ++ci) {
         const NativeConfig *c = &configs[ci];
-        const char *tool = c->runner == RUN_QEMU_A64     ? "qemu-aarch64"
-                           : c->runner == RUN_QEMU_X64_MAX ? "qemu-x86_64"
-                           : c->runner == RUN_WINE         ? "wine"
+        const char *tool = c->runner == TEST_RUN_QEMU_A64     ? "qemu-aarch64"
+                           : c->runner == TEST_RUN_QEMU_X64_MAX ? "qemu-x86_64"
+                           : c->runner == TEST_RUN_WINE         ? "wine"
                                                            : nullptr;
-        if ((tool != nullptr && !has_tool(tool)) || (c->runner == RUN_WINE && !has_tool("firejail"))) {
+        if ((tool != nullptr && !has_tool(tool)) || (c->runner == TEST_RUN_WINE && !has_tool("firejail"))) {
             printf("SKIP [M5c glue] %s: %s not installed\n", c->name, tool);
             continue;
         }
         for (size_t p = 0; p < programs; ++p) {
             char src[256], exe[256];
             snprintf(src, sizeof src, "%s/glue_%zu.sc", WORK, p);
-            snprintf(exe, sizeof exe, "%s/glue_%zu_%zu%s", WORK, p, ci, c->runner == RUN_WINE ? ".exe" : "");
+            snprintf(exe, sizeof exe, "%s/glue_%zu_%zu%s", WORK, p, ci, c->runner == TEST_RUN_WINE ? ".exe" : "");
             write_text_file(src, glue_src[p]);
             const char *argv[10] = { SC_BIN, "build", "--backend=native", c->target };
             size_t n = 4;

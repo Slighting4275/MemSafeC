@@ -151,6 +151,10 @@ static void test_expressions(void) {
     }
     ScExpr tern = { .kind = SC_EXPR_TERNARY, .ty = &u8t, .ternary = { .cond = &i32v, .then_expr = &u8v, .else_expr = &i64v } };
     CHECK(same(sc_ctype_of_expr(&x64, &diag, &tern), c_i64)); /* ?: has its arms' common type */
+    tern.ty = &f32t;
+    tern.ternary.then_expr = &f32v;
+    tern.ternary.else_expr = &f32v;
+    CHECK(same(sc_ctype_of_expr(&x64, &diag, &tern), c_f32));
     CHECK(diag.recursion_depth == 0);
 }
 

@@ -71,6 +71,15 @@ ScCType sc_ctype_common(ScCType a, ScCType b) {
     return a.bits > b.bits ? a : b;
 }
 
+ScCType sc_ctype_common_float(ScCType a, ScCType b) {
+    bool af = a.kind == SC_C_FLOAT, bf = b.kind == SC_C_FLOAT;
+    if ((af && (bf || sc_ctype_is_int(b))) || (bf && sc_ctype_is_int(a))) {
+        bool wide = (af && a.bits == 64) || (bf && b.bits == 64);
+        return (ScCType){ .kind = SC_C_FLOAT, .bits = wide ? 64 : 32 };
+    }
+    return (ScCType){};
+}
+
 const ScStructField *sc_expr_bitfield(const ScExpr *e) {
     if (e == nullptr || e->kind != SC_EXPR_MEMBER) return nullptr;
     const ScType *bt = e->member.base->ty;
@@ -84,15 +93,6 @@ const ScStructField *sc_expr_bitfield(const ScExpr *e) {
     return nullptr;
 }
 
-static ScCType sc_ctype_of_expr_impl(const ScTargetInfo *t, ScDiagEngine *diag, const ScExpr *e);
-
-ScCType sc_ctype_of_expr(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *e) {
-    if (e == nullptr || !sc_recursion_enter(diag, e->span)) return (ScCType){ SC_C_OTHER, 64, false, false };
-    ScCType result = sc_ctype_of_expr_impl(target, diag, e);
-    sc_recursion_leave(diag);
-    return result;
-}
-
 static ScCType sc_ctype_of_place(const ScTargetInfo *target, const ScExpr *expr, const ScType *type) {
     ScCType declared = sc_ctype_of_type(target, type);
     const ScStructField *field = sc_expr_bitfield(expr);
@@ -103,64 +103,6 @@ static ScCType sc_ctype_of_place(const ScTargetInfo *target, const ScExpr *expr,
         return (ScCType){ SC_C_INT, field->bit_width, declared.is_u, false };
     }
     return declared;
-}
-
-static ScCType sc_ctype_of_expr_impl(const ScTargetInfo *t, ScDiagEngine *diag, const ScExpr *e) {
-    static constexpr ScCType c_int = { SC_C_INT, 32, false, false };
-    static constexpr ScCType c_double = { SC_C_FLOAT, 64, false, false };
-    if (e->kind == SC_EXPR_BINARY) {
-        ScTokKind op = e->binary.op;
-        switch (op) {
-            case SC_TOK_EQEQ: case SC_TOK_BANG_EQ: case SC_TOK_LT: case SC_TOK_LT_EQ:
-            case SC_TOK_GT: case SC_TOK_GT_EQ: case SC_TOK_AMPAMP: case SC_TOK_PIPEPIPE:
-                return c_int;
-            case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_STAR: case SC_TOK_SLASH:
-            case SC_TOK_PERCENT: case SC_TOK_AMP: case SC_TOK_PIPE: case SC_TOK_CARET: {
-                ScCType a = sc_ctype_of_expr(t, diag, e->binary.lhs);
-                ScCType b = sc_ctype_of_expr(t, diag, e->binary.rhs);
-                /* float op float stays float for + - * /; anything else with a float is double */
-                bool f32_op = op == SC_TOK_PLUS || op == SC_TOK_MINUS || op == SC_TOK_STAR || op == SC_TOK_SLASH;
-                if (f32_op && a.kind == SC_C_FLOAT && a.bits == 32 && b.kind == SC_C_FLOAT && b.bits == 32) return a;
-                if (a.kind == SC_C_FLOAT || b.kind == SC_C_FLOAT) return c_double;
-                if (sc_ctype_is_int(a) && sc_ctype_is_int(b)) return sc_ctype_common(a, b);
-                break;
-            }
-            case SC_TOK_LSHIFT: case SC_TOK_RSHIFT: {
-                ScCType a = sc_ctype_of_expr(t, diag, e->binary.lhs);
-                if (sc_ctype_is_int(a)) return sc_ctype_promote(a);
-                break;
-            }
-            default:
-                break; /* assignments have the left operand's type */
-        }
-        return sc_ctype_of_type(t, e->ty);
-    }
-    if (e->kind == SC_EXPR_UNARY) {
-        switch (e->unary.op) {
-            case SC_TOK_BANG:
-                return c_int;
-            case SC_TOK_MINUS: case SC_TOK_PLUS: case SC_TOK_TILDE: {
-                ScCType a = sc_ctype_of_expr(t, diag, e->unary.operand);
-                if (sc_ctype_is_int(a)) return sc_ctype_promote(a);
-                if (a.kind == SC_C_FLOAT) return a;
-                break;
-            }
-            default:
-                break;
-        }
-        return sc_ctype_of_type(t, e->ty);
-    }
-    if (e->kind == SC_EXPR_TERNARY) {
-        ScCType a = sc_ctype_of_expr(t, diag, e->ternary.then_expr);
-        ScCType b = sc_ctype_of_expr(t, diag, e->ternary.else_expr);
-        if ((a.kind == SC_C_FLOAT && (b.kind == SC_C_FLOAT || sc_ctype_is_int(b))) ||
-            (b.kind == SC_C_FLOAT && sc_ctype_is_int(a))) {
-            return c_double;
-        }
-        if (sc_ctype_is_int(a) && sc_ctype_is_int(b)) return sc_ctype_common(a, b);
-        return sc_ctype_of_type(t, e->ty);
-    }
-    return sc_ctype_of_place(t, e, e->ty);
 }
 
 /* Fixed-width spellings describe target typedefs. Equal widths alone do
@@ -233,8 +175,8 @@ bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, co
     }
 }
 
-static ScType sc_generic_promoted_type(const ScTargetInfo *target, const ScExpr *expr) {
-    ScType type = sc_ctype_value_type(target, expr);
+static ScType sc_promoted_operand(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *expr) {
+    ScType type = sc_ctype_value_type(target, diag, expr);
     if (type.kind == SC_TY_ENUM) {
         type = (ScType){ .kind = SC_TY_PRIM, .prim = type.enum_info->underlying };
     }
@@ -245,7 +187,7 @@ static ScType sc_generic_promoted_type(const ScTargetInfo *target, const ScExpr 
     return type;
 }
 
-static uint64_t sc_generic_integer_rank(const ScTargetInfo *target, const ScType *type, ScCType ctype) {
+static uint64_t sc_integer_rank(const ScTargetInfo *target, const ScType *type, ScCType ctype) {
     uint64_t rank = (uint64_t)ctype.bits * 4U;
     if (type->kind == SC_TY_BITINT) return rank;
     switch (sc_generic_primitive(target, type->prim)) {
@@ -255,19 +197,20 @@ static uint64_t sc_generic_integer_rank(const ScTargetInfo *target, const ScType
     }
 }
 
-static ScType sc_generic_common_arithmetic(const ScTargetInfo *target, const ScExpr *a, const ScExpr *b, ScType fallback) {
-    ScType lhs = sc_generic_promoted_type(target, a);
-    ScType rhs = sc_generic_promoted_type(target, b);
+static ScType sc_common_arithmetic(const ScTargetInfo *target, ScDiagEngine *diag,
+                                   const ScExpr *a, const ScExpr *b, ScType fallback, bool permits_float) {
+    ScType lhs = sc_promoted_operand(target, diag, a);
+    ScType rhs = sc_promoted_operand(target, diag, b);
     ScCType l = sc_ctype_of_type(target, &lhs), r = sc_ctype_of_type(target, &rhs);
     if (l.kind == SC_C_OTHER || r.kind == SC_C_OTHER) return fallback;
-    if (l.kind == SC_C_FLOAT || r.kind == SC_C_FLOAT) {
-        bool wide = (l.kind == SC_C_FLOAT && l.bits == 64) || (r.kind == SC_C_FLOAT && r.bits == 64);
-        return (ScType){ .kind = SC_TY_PRIM, .prim = wide ? SC_PRIM_F64 : SC_PRIM_F32 };
+    ScCType floating = sc_ctype_common_float(l, r);
+    if (floating.kind == SC_C_FLOAT) {
+        return (ScType){ .kind = SC_TY_PRIM, .prim = permits_float && floating.bits == 32 ? SC_PRIM_F32 : SC_PRIM_F64 };
     }
-    bool right_higher = sc_generic_integer_rank(target, &rhs, r) > sc_generic_integer_rank(target, &lhs, l);
+    bool right_higher = sc_integer_rank(target, &rhs, r) > sc_integer_rank(target, &lhs, l);
     ScType higher = right_higher ? rhs : lhs;
-    ScCType high = right_higher ? r : l, low = right_higher ? l : r;
-    if (high.is_u == low.is_u || high.is_u || high.bits > low.bits) return higher;
+    ScCType high = right_higher ? r : l;
+    if (!sc_ctype_common(l, r).is_u || high.is_u) return higher;
 
     if (higher.kind == SC_TY_BITINT) higher.bitint.is_unsigned = true;
     else {
@@ -283,8 +226,7 @@ static ScType sc_generic_common_arithmetic(const ScTargetInfo *target, const ScE
 /* The checker's operand types model safety properties. For example the
  * boolean result of a comparison still participates in C type selection
  * as int, and binary arithmetic needs its usual arithmetic conversions. */
-ScType sc_ctype_value_type(const ScTargetInfo *target, const ScExpr *expr) {
-    if (expr->ty == nullptr) return (ScType){ .kind = SC_TY_ERROR };
+static ScType sc_value_type(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *expr) {
     ScType type = *expr->ty;
     if (expr->kind == SC_EXPR_BINARY) {
         switch (expr->binary.op) {
@@ -292,10 +234,11 @@ ScType sc_ctype_value_type(const ScTargetInfo *target, const ScExpr *expr) {
             case SC_TOK_GT: case SC_TOK_GT_EQ: case SC_TOK_AMPAMP: case SC_TOK_PIPEPIPE:
                 return (ScType){ .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
             case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_STAR: case SC_TOK_SLASH:
+                return sc_common_arithmetic(target, diag, expr->binary.lhs, expr->binary.rhs, type, true);
             case SC_TOK_PERCENT: case SC_TOK_AMP: case SC_TOK_PIPE: case SC_TOK_CARET:
-                return sc_generic_common_arithmetic(target, expr->binary.lhs, expr->binary.rhs, type);
+                return sc_common_arithmetic(target, diag, expr->binary.lhs, expr->binary.rhs, type, false);
             case SC_TOK_LSHIFT: case SC_TOK_RSHIFT:
-                return sc_generic_promoted_type(target, expr->binary.lhs);
+                return sc_promoted_operand(target, diag, expr->binary.lhs);
             default: break;
         }
     } else if (expr->kind == SC_EXPR_UNARY) {
@@ -303,11 +246,25 @@ ScType sc_ctype_value_type(const ScTargetInfo *target, const ScExpr *expr) {
             case SC_TOK_BANG:
                 return (ScType){ .kind = SC_TY_PRIM, .prim = SC_PRIM_I32 };
             case SC_TOK_PLUS: case SC_TOK_MINUS: case SC_TOK_TILDE:
-                return sc_generic_promoted_type(target, expr->unary.operand);
+                return sc_promoted_operand(target, diag, expr->unary.operand);
             default: break;
         }
     } else if (expr->kind == SC_EXPR_TERNARY) {
-        return sc_generic_common_arithmetic(target, expr->ternary.then_expr, expr->ternary.else_expr, type);
+        return sc_common_arithmetic(target, diag, expr->ternary.then_expr, expr->ternary.else_expr, type, true);
     }
     return type;
+}
+
+ScType sc_ctype_value_type(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *expr) {
+    if (expr == nullptr || expr->ty == nullptr || !sc_recursion_enter(diag, expr->span)) {
+        return (ScType){ .kind = SC_TY_ERROR };
+    }
+    ScType result = sc_value_type(target, diag, expr);
+    sc_recursion_leave(diag);
+    return result;
+}
+
+ScCType sc_ctype_of_expr(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *expr) {
+    ScType type = sc_ctype_value_type(target, diag, expr);
+    return sc_ctype_of_place(target, expr, &type);
 }

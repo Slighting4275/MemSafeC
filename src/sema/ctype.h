@@ -54,6 +54,9 @@ ScCType sc_ctype_promote(ScCType t);
  * input gives { SC_C_OTHER, 0 }. */
 ScCType sc_ctype_common(ScCType a, ScCType b);
 
+/* Common floating type of two arithmetic operands, or SC_C_OTHER. */
+ScCType sc_ctype_common_float(ScCType a, ScCType b);
+
 /* The bitfield a member expression names, or nullptr. */
 const ScStructField *sc_expr_bitfield(const ScExpr *e);
 
@@ -73,6 +76,6 @@ bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, co
 
 /* The type of a checked expression, retaining names such as long and
  * long long after the usual arithmetic conversions. */
-ScType sc_ctype_value_type(const ScTargetInfo *target, const ScExpr *expr);
+ScType sc_ctype_value_type(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *expr);
 
 #endif /* SC_SEMA_CTYPE_H */

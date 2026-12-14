@@ -14,20 +14,43 @@
 
 #include <stdint.h>
 
-typedef enum ScIndexCheck : uint8_t {
-    SC_INDEX_NONE,  /* Proven in bounds by value-range analysis, or a raw pointer subscript. */
+typedef enum ScIndexKind : uint8_t {
+    SC_INDEX_RAW,
     SC_INDEX_CSTR,  /* A byte of a NUL-terminated CRT argument: index < strlen. */
     SC_INDEX_ARGV,  /* The CRT argument vector: index < argc. */
     SC_INDEX_ARRAY, /* index < the array's length. */
     SC_INDEX_SLICE, /* index < the slice's length. */
-} ScIndexCheck;
+} ScIndexKind;
 
-/* The check a subscript expression (SC_EXPR_INDEX) needs. */
-ScIndexCheck sc_index_check(const ScExpr *index, bool retain_bounds_checks);
+typedef struct ScIndexPlan {
+    ScIndexKind kind;
+    bool check_bounds;
+    const ScExpr *argv_count;
+} ScIndexPlan;
 
-/* Record each byte-slice subscript to guard, indexed by its argument
- * position. The caller zero-initializes subscripts. */
-bool sc_byte_slice_subscripts(const ScExpr *call, const ScExpr *subscripts[SC_BUILTIN_MAX_PARAMS]);
+/* Access kind survives bounds-check elision. */
+ScIndexPlan sc_index_plan(const ScExpr *index, bool retain_bounds_checks);
+
+ScExtentCheck sc_extent_check(ScExpr *call, const ScBuiltin *builtin);
+
+typedef struct ScByteCallStep {
+    size_t arg;
+    const ScExpr *byte_index;
+    bool check_extent;
+} ScByteCallStep;
+
+typedef struct ScByteCallPlan {
+    const ScExpr *indices[SC_BUILTIN_MAX_PARAMS];
+    ScByteCallStep steps[SC_BUILTIN_MAX_PARAMS + 2];
+    size_t step_count;
+    size_t length_arg;
+} ScByteCallPlan;
+
+/* A guarded call evaluates arguments in source order. For a guarded operand,
+ * evaluate the slice and index once and check the index before forming the
+ * pointer. After all arguments are available, check the byte count against
+ * each remaining extent, then dispatch. An unguarded call has no steps. */
+ScByteCallPlan sc_byte_call_plan(const ScExpr *call);
 
 typedef enum ScArithCheck : uint8_t {
     SC_ARITH_NONE,

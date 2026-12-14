@@ -104,7 +104,7 @@ static void change_checked_literal(ScFrontend *fe, IoCase kind) {
         REQUIRE(check->seen && check->proven);
         ScExpr *value = check->call->call.args[check->length_arg];
         if (kind == OUTSIDE_INDEX) {
-            const ScExpr *arg = check->call->call.args[check->pointer_args[0]];
+            const ScExpr *arg = check->call->call.args[check->buffers[0].arg];
             REQUIRE(arg->kind == SC_EXPR_UNARY && arg->unary.op == SC_TOK_AMP);
             const ScExpr *subscript = arg->unary.operand;
             REQUIRE(subscript->kind == SC_EXPR_INDEX);

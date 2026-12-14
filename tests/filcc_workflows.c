@@ -143,30 +143,27 @@ void build_test(TestBackend backend, const char *output, const char *const sourc
     });
 }
 
+static TestRunner test_runner(TestBackend backend) {
+    if (backend == BACKEND_NEON) return TEST_RUN_QEMU_A64;
+    if (backend == BACKEND_AVX2 && !native_avx2()) return TEST_RUN_QEMU_X64_MAX;
+    if (backend == BACKEND_WIN64) return TEST_RUN_WINE;
+    if (backend == BACKEND_FILC) return TEST_RUN_FILC;
+    return TEST_RUN_DIRECT;
+}
+
 Result run_test(TestBackend backend, const char *binary, const char *const arguments[]) {
     Args args = {};
-    if (backend == BACKEND_NEON) add_arg(&args, "qemu-aarch64");
-    if (backend == BACKEND_AVX2 && !native_avx2())
-        append_args(&args, (const char *const[]){ "qemu-x86_64", "-cpu", "max", nullptr });
-    if (backend == BACKEND_WIN64)
-        append_args(&args, (const char *const[]){ "timeout", "-k", "5", "90", "env", "WINEDEBUG=-all",
-            "WINEDLLOVERRIDES=winedbg.exe=d", "firejail", "--quiet", "--deterministic-exit-code", "/usr/bin/wine", nullptr });
     add_arg(&args, binary);
     append_args(&args, arguments);
-    return run_command_timeout(args.items, backend == BACKEND_WIN64 ? 0 : 90);
+    return run_target(test_runner(backend), args.items, (RunOptions){ .seconds = 90 });
 }
 
 int trap_status(TestBackend backend) {
-    if (backend == BACKEND_WIN64) return 29;
-    return backend == BACKEND_NEON || backend == BACKEND_FILC ? -SIGTRAP : -SIGILL;
+    return target_trap_status(test_runner(backend));
 }
 
 const char *trap_message(TestBackend backend) {
-    if (backend == BACKEND_WIN64) return "Unhandled illegal instruction";
-    if (backend == BACKEND_NEON) return "uncaught target signal 5";
-    if (backend == BACKEND_FILC) return "filc safety error: llvm trap intrinsic";
-    if (backend == BACKEND_AVX2 && !native_avx2()) return "uncaught target signal 4";
-    return nullptr;
+    return target_trap_message(test_runner(backend));
 }
 
 void oob_oracle(void) {

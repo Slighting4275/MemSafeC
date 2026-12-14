@@ -46,13 +46,10 @@ void native_build(const char *output, const char *source, const NativeTarget *ta
     checked_command(args);
 }
 
-typedef enum Runner { DIRECT, AARCH64, WINE, AVX_EMULATED } Runner;
 typedef struct Configuration {
     const char *name;
     const NativeTarget *target;
-    Runner runner;
-    int trap;
-    const char *trap_message;
+    TestRunner runner;
     unsigned vector_bits;
 } Configuration;
 
@@ -84,27 +81,8 @@ static void build_fixture(const Configuration *config, const char *source, const
     }
 }
 
-static Result run_fixture(Runner runner, const char *binary, const char *arg) {
-    const char *args[12] = {};
-    size_t n = 0;
-    if (runner == AARCH64) {
-        args[n++] = "qemu-aarch64";
-    } else if (runner == AVX_EMULATED) {
-        args[n++] = "qemu-x86_64";
-        args[n++] = "-cpu";
-        args[n++] = "max";
-    } else if (runner == WINE) {
-        args[n++] = "env";
-        args[n++] = "WINEDEBUG=-all";
-        args[n++] = "WINEDLLOVERRIDES=winedbg.exe=d";
-        args[n++] = "firejail";
-        args[n++] = "--quiet";
-        args[n++] = "--deterministic-exit-code";
-        args[n++] = "/usr/bin/wine";
-    }
-    args[n++] = binary;
-    args[n] = arg;
-    return run_command(args);
+static Result run_fixture(TestRunner runner, const char *binary, const char *arg) {
+    return run_target(runner, (const char *const[]){ binary, arg, nullptr }, (RunOptions){});
 }
 
 static bool host_has_avx2(void) {
@@ -257,8 +235,8 @@ static void check_probe(FILE *log, const Configuration *config, const char *mode
                         const char *arg, const char *output, int status) {
     Result result = run_fixture(config->runner, binary, arg);
     fprintf(log, "%s\t%s\t%s\t%d\n", config->name, mode, arg == nullptr ? "matrix" : arg, result.status);
-    bool stderr_ok = status != 0 && config->trap_message != nullptr
-                         ? strstr(result.err.data, config->trap_message) != nullptr : result.err.size == 0;
+    const char *trap = status != 0 ? target_trap_message(config->runner) : nullptr;
+    bool stderr_ok = trap != nullptr ? strstr(result.err.data, trap) != nullptr : result.err.size == 0;
     if (result.status != status || strcmp(result.out.data, output) != 0 || !stderr_ok) {
         fprintf(stderr, "%s %s %s exit=%d\n%s%s", config->name, mode, arg == nullptr ? "" : arg,
                 result.status, result.out.data, result.err.data);
@@ -273,8 +251,8 @@ static void check_differential(const Configuration *config, FILE *log) {
     build_fixture(config, ELEMENTS, binary, false, false);
     check_probe(log, config, "elementwise", binary, nullptr, "matrix and overlap passed\n", 0);
     check_probe(log, config, "elementwise", binary, "v", "entered\ndone\n", 0);
-    check_probe(log, config, "elementwise", binary, "r", "entered\n", config->trap);
-    check_probe(log, config, "elementwise", binary, "w", "entered\n", config->trap);
+    check_probe(log, config, "elementwise", binary, "r", "entered\n", target_trap_status(config->runner));
+    check_probe(log, config, "elementwise", binary, "w", "entered\n", target_trap_status(config->runner));
     printf("PASS [M13c] %s: %u bit-exact elementwise cases, 32 overlaps, 2 adjacent controls, "
            "2 rounding probes, 1 bounds control and 2 bounds traps\n",
            config->name, LENGTHS * OFFSETS * ELEMENT_KERNELS);
@@ -287,8 +265,8 @@ static void check_differential(const Configuration *config, FILE *log) {
         verify_numeric_matrix(result.out.data, config, width);
         free_result(result);
         fprintf(log, "%s\t%s\tnumeric-matrix\t0\n", config->name, mode);
-        check_probe(log, config, mode, binary, "f", "entered\n", config->trap);
-        check_probe(log, config, mode, binary, "d", "entered\n", config->trap);
+        check_probe(log, config, mode, binary, "f", "entered\n", target_trap_status(config->runner));
+        check_probe(log, config, mode, binary, "d", "entered\n", target_trap_status(config->runner));
         check_probe(log, config, mode, binary, "v", "entered\ndone\n", 0);
         snprintf(binary, sizeof binary, FP_WORK "/edges-%s-%s.exe", config->name, mode);
         build_fixture(config, REDUCTION_EDGES, binary, width != 0, false);
@@ -330,11 +308,11 @@ static void check_scalar_hardening(const Configuration *config, FILE *log) {
     check_probe(log, config, "scalar", binary, nullptr, "scalar hardening passed\n", 0);
     check_probe(log, config, "scalar", binary, "z", "", 0);
     check_probe(log, config, "scalar", binary, "c", "before\nafter\n", 0);
-    check_probe(log, config, "scalar", binary, "u", "before\n", config->trap);
-    check_probe(log, config, "scalar", binary, "w", "before\n", config->trap);
+    check_probe(log, config, "scalar", binary, "u", "before\n", target_trap_status(config->runner));
+    check_probe(log, config, "scalar", binary, "w", "before\n", target_trap_status(config->runner));
     snprintf(binary, sizeof binary, FP_WORK "/scalar-trap-%s.exe", config->name);
     build_fixture(config, fixture, binary, false, true);
-    check_probe(log, config, "scalar", binary, "o", "before\n", config->trap);
+    check_probe(log, config, "scalar", binary, "o", "before\n", target_trap_status(config->runner));
     printf("PASS [M15a] %s affine, zero-trip, wrap, overflow and scalar selection cases\n", config->name);
 }
 
@@ -344,8 +322,8 @@ static void check_narrow_differential(const Configuration *config, FILE *log) {
     build_fixture(config, "tests/m15b/narrow.sc", binary, false, false);
     check_probe(log, config, "narrow", binary, nullptr, "narrow PCM matrix passed\n", 0);
     check_probe(log, config, "narrow", binary, "z", "", 0);
-    check_probe(log, config, "narrow", binary, "t", "before\n", config->trap);
-    check_probe(log, config, "serialize", binary, "s", "before\n", config->trap);
+    check_probe(log, config, "narrow", binary, "t", "before\n", target_trap_status(config->runner));
+    check_probe(log, config, "serialize", binary, "s", "before\n", target_trap_status(config->runner));
     printf("PASS [M15c] %s 272 length/alignment cases including swapped bytes, "
            "zero trip and two unproven traps\n", config->name);
 }
@@ -361,8 +339,8 @@ static void check_stereo_differential(const Configuration *config, FILE *log) {
     }
     check_probe(log, config, "stereo", binary, nullptr, "stereo PCM matrix passed\n", 0);
     check_probe(log, config, "stereo", binary, "z", "", 0);
-    check_probe(log, config, "stereo", binary, "s", "before\n", config->trap);
-    check_probe(log, config, "stereo", binary, "t", "before\n", config->trap);
+    check_probe(log, config, "stereo", binary, "s", "before\n", target_trap_status(config->runner));
+    check_probe(log, config, "stereo", binary, "t", "before\n", target_trap_status(config->runner));
     printf("PASS [M16a] %s 272 length/offset cases in each of five layouts including shared input, "
            "zero trip, short slices and two unproven traps\n", config->name);
 }
@@ -381,15 +359,14 @@ int main(int argc, char **argv) {
         check_integer_baseline(argv[3]);
         return 0;
     }
-    Runner avx_runner = host_has_avx2() ? DIRECT : AVX_EMULATED;
+    TestRunner avx_runner = host_has_avx2() ? TEST_RUN_DIRECT : TEST_RUN_QEMU_X64_MAX;
     const Configuration configs[] = {
-        { "backend-a", nullptr, DIRECT, -SIGILL, nullptr, 0 },
-        { "native-x64", &targets[0], DIRECT, -SIGILL, nullptr, 128 },
-        { "native-avx2", &targets[1], avx_runner, -SIGILL,
-          avx_runner == DIRECT ? nullptr : "uncaught target signal 4", 256 },
-        { "native-a64", &targets[2], AARCH64, -SIGTRAP, "uncaught target signal 5", 128 },
-        { "native-win64", &win64, WINE, 29, "Unhandled illegal instruction", 0 },
-        { "filc", nullptr, DIRECT, -SIGTRAP, "filc safety error: llvm trap intrinsic", 0 },
+        { "backend-a", nullptr, TEST_RUN_DIRECT, 0 },
+        { "native-x64", &targets[0], TEST_RUN_DIRECT, 128 },
+        { "native-avx2", &targets[1], avx_runner, 256 },
+        { "native-a64", &targets[2], TEST_RUN_QEMU_A64, 128 },
+        { "native-win64", &win64, TEST_RUN_WINE, 0 },
+        { "filc", nullptr, TEST_RUN_FILC, 0 },
     };
     if (scalar_only) {
         FILE *log = fopen(FP_WORK "/m15a-results.tsv", "wb");

@@ -850,8 +850,13 @@ static size_t a64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             break;
         case LIR_I2F:
             a64_load_vreg(out_obj, fn, 9, ins->a);
-            a64_emit(out_obj, 0x9E620120U); /* scvtf d0, x9 */
-            a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            if (ins->size_bytes == 4) {
+                a64_emit(out_obj, 0x9E220120U); /* scvtf s0, x9 */
+                a64_emit(out_obj, 0x1E260009U); /* fmov w9, s0 */
+            } else {
+                a64_emit(out_obj, 0x9E620120U); /* scvtf d0, x9 */
+                a64_emit(out_obj, 0x9E660009U); /* fmov x9, d0 */
+            }
             a64_store_vreg(out_obj, fn, ins->dst, 9);
             break;
         case LIR_F2I:

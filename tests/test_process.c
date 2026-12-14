@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -85,8 +86,10 @@ static Result run_command_impl(const char *const argv[], RunOptions options) {
         }
     } while (waited == 0 || (waited < 0 && errno == EINTR));
     REQUIRE(waited == pid && (WIFEXITED(status) || WIFSIGNALED(status)));
-    Result result = { read_stream(out), read_stream(err),
-                      timed_out ? 124 : WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status) };
+    Result result = {
+        .out = read_stream(out), .err = read_stream(err),
+        .status = timed_out ? 124 : WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status),
+    };
     REQUIRE(fclose(out) == 0 && fclose(err) == 0);
     return result;
 }
@@ -105,6 +108,101 @@ Result run_command(const char *const argv[]) {
 
 Result run_command_with_stdout(const char *const argv[], int stdout_fd) {
     return run_command_impl(argv, (RunOptions){ .seconds = 90, .stdout_to_fd = true, .stdout_fd = stdout_fd });
+}
+
+static bool wine_socket_diagnostic(const char *line, size_t length) {
+    static const char PREFIX[] = "wine client error:";
+    static const char SUFFIX[] = ": sendmsg: Socket operation on non-socket";
+    size_t prefix = sizeof PREFIX - 1, suffix = sizeof SUFFIX - 1;
+    if (length <= prefix + suffix || length > prefix + suffix + 8 || memcmp(line, PREFIX, prefix) != 0 ||
+        memcmp(line + length - suffix, SUFFIX, suffix) != 0) return false;
+    for (size_t i = prefix; i < length - suffix; ++i) {
+        char digit = line[i];
+        if (!(digit >= '0' && digit <= '9') && !(digit >= 'a' && digit <= 'f') &&
+            !(digit >= 'A' && digit <= 'F')) return false;
+    }
+    return true;
+}
+
+static void report_wine_diagnostics(Result *result, const char *program) {
+    Blob raw = result->err;
+    char *program_err = nullptr;
+    size_t kept = 0;
+    for (size_t start = 0; start < raw.size;) {
+        const char *line = raw.data + start;
+        const char *end = memchr(line, '\n', raw.size - start);
+        size_t length = end != nullptr ? (size_t)(end - line) : raw.size - start;
+        size_t span = length + (end != nullptr);
+        if (wine_socket_diagnostic(line, length)) {
+            if (program_err == nullptr) {
+                program_err = malloc(raw.size + 1);
+                REQUIRE(program_err != nullptr);
+                memcpy(program_err, raw.data, start);
+                kept = start;
+            }
+            fprintf(stderr, "[Wine launcher for %s] ", program);
+            fwrite(line, 1, length, stderr);
+            fputc('\n', stderr);
+        } else if (program_err != nullptr) {
+            memcpy(program_err + kept, line, span);
+            kept += span;
+        }
+        start += span;
+    }
+    if (program_err != nullptr) {
+        program_err[kept] = '\0';
+        result->raw_err = raw;
+        result->err = (Blob){ program_err, kept };
+    }
+}
+
+Result run_target(TestRunner runner, const char *const argv[], RunOptions options) {
+    static const char *const qemu_a64[] = { "qemu-aarch64", nullptr };
+    static const char *const qemu_x64[] = { "qemu-x86_64", "-cpu", "max", nullptr };
+    static const char *const wine[] = {
+        "env", "WINEDEBUG=-all", "WINEDLLOVERRIDES=winedbg.exe=d",
+        "firejail", "--quiet", "--deterministic-exit-code", "/usr/bin/wine", nullptr,
+    };
+    if (runner == TEST_RUN_DIRECT || runner == TEST_RUN_FILC) return run_command_options(argv, options);
+    const char *const *prefix = runner == TEST_RUN_WINE ? wine
+                               : runner == TEST_RUN_QEMU_A64 ? qemu_a64 : qemu_x64;
+    size_t n = 0, prefix_count = 0, arg_count = 0;
+    while (prefix[prefix_count] != nullptr) ++prefix_count;
+    while (argv[arg_count] != nullptr) ++arg_count;
+    const char **command = malloc((4 + prefix_count + arg_count + 1) * sizeof(*command));
+    REQUIRE(command != nullptr);
+    char seconds[32];
+    if (runner == TEST_RUN_WINE && options.seconds != 0) {
+        /* Let timeout signal the entire Wine process group. */
+        snprintf(seconds, sizeof seconds, "%u", options.seconds);
+        command[n++] = "timeout";
+        command[n++] = "-k";
+        command[n++] = "5";
+        command[n++] = seconds;
+        options.seconds = 0;
+    }
+    memcpy(command + n, prefix, prefix_count * sizeof(*command));
+    memcpy(command + n + prefix_count, argv, (arg_count + 1) * sizeof(*command));
+    Result result = run_command_options(command, options);
+    free(command);
+    if (runner == TEST_RUN_WINE) report_wine_diagnostics(&result, argv[0]);
+    return result;
+}
+
+int target_trap_status(TestRunner runner) {
+    if (runner == TEST_RUN_WINE) return 29;
+    return runner == TEST_RUN_QEMU_A64 || runner == TEST_RUN_FILC ? -SIGTRAP : -SIGILL;
+}
+
+const char *target_trap_message(TestRunner runner) {
+    switch (runner) {
+        case TEST_RUN_WINE: return "Unhandled illegal instruction";
+        case TEST_RUN_QEMU_A64: return "uncaught target signal 5";
+        case TEST_RUN_QEMU_X64_MAX: return "uncaught target signal 4";
+        case TEST_RUN_FILC: return "filc safety error: llvm trap intrinsic";
+        case TEST_RUN_DIRECT: return nullptr;
+    }
+    return nullptr;
 }
 
 int run_command_inherit(const char *const argv[], int stdout_fd) {
@@ -127,6 +225,7 @@ int run_command_inherit(const char *const argv[], int stdout_fd) {
 void free_result(Result result) {
     free(result.out.data);
     free(result.err.data);
+    free(result.raw_err.data);
 }
 
 Blob command_output(const char *const argv[]) {
