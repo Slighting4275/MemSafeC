@@ -2,13 +2,17 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
-## [Unreleased]
+## [20.0.2] - 2026-12-15
 
-- Builds from `main` now report `20.0.1` through `--version`, `-V`, and `--help`. Builds from the published `v20.0.1` source archive display the original `19.0.0` banner.
+### Fixed
+
+- The compiler built from the release archive reports `20.0.2` through `--version`, `-V`, and `--help`. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.2) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.2)
 
 ## [20.0.1] - 2026-12-15
 
 MemSafeC v20.0.1 fixes ownership cleanup for temporary structs. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.1) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.1)
+
+Compilers built from the published v20.0.1 source display `19.0.0` in the version banner.
 
 ### Fixed
 
