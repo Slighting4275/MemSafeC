@@ -4,7 +4,22 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
-- Moving an owned field out of a temporary struct now drops the struct's remaining fields once, at the end of the full expression, on both backends. The code generation comparison uses the v20.0.0 baseline (`fccdccf`).
+- Builds from `main` now report `20.0.1` through `--version`, `-V`, and `--help`. Builds from the published `v20.0.1` source archive display the original `19.0.0` banner.
+
+## [20.0.1] - 2026-12-15
+
+MemSafeC v20.0.1 fixes ownership cleanup for temporary structs. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.1) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.1)
+
+### Fixed
+
+- Moving an owned field out of a temporary struct now drops the remaining fields once at the end of the full expression on both backends. Cleanup calls the declared destructor even when a local variable uses the same name.
+- Calls with temporary captures evaluate arguments from left to right and clean up after the enclosing expression finishes.
+- `_Take` on a temporary field requires binding the struct to a name first. Conditional struct branches must have the same record type.
+
+### Verified
+
+- The full `make test` suite, Windows M13c checks, hosted Linux safety gate, and live Intel and Apple Silicon macOS smoke tests passed against release commit `7178fdb`. Code generation matched the v20.0.0 baseline (`fccdccf`) byte for byte across 165 units and 16 configurations. [Linux run](https://github.com/Slighting4275/MemSafeC/actions/runs/49622544218) · [Intel job](https://github.com/Slighting4275/MemSafeC/actions/runs/49622749922/job/152834976393) · [Apple Silicon job](https://github.com/Slighting4275/MemSafeC/actions/runs/49667680755/job/152983871928)
+- The published source archive and checksum matched the local originals byte for byte on GitHub and GitLab.
 
 ## [20.0.0] - 2026-12-14
 

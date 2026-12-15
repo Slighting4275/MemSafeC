@@ -8,6 +8,10 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 - **GitLab** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
+**v20.0.1** fixes cleanup when an owned field moves out of a temporary struct. Both backends drop the remaining fields once at the end of the full expression. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.1) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.1)
+
+Builds from `main` report `20.0.1` through `--version`, `-V`, and `--help`. Builds from the published `v20.0.1` source archive display the original `19.0.0` banner.
+
 **v20.0.0** requires checked source. Code that used `__unsafe` or linked unchecked objects with `--link-obj` can migrate to checked source files and lexical arenas. Interactive builds offer verified edits for supported safety errors. The freeze on new built-ins and intrinsics continues. [Migration guide and runnable example](docs/MIGRATE-v20.0.0.md) · [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.0)
 
 The safety tests cover control flow and arena lifetimes across source files. They compare Fil-C, optimized native, and a scalar native build that retains bounds checks at each access. [Testing and replay](#building--testing)
@@ -142,16 +146,16 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v20.0.0
+make dist DIST_REV=v20.0.1
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
 Alongside the archive, `make dist` writes `safec23-<commit>.tar.gz.sha256` and the release record `safec23-<commit>.release`. The record holds the commit, archive name, byte count, and SHA-256 digest. Use it as the single source for release notes, both wikis, and the download check:
 
 ```sh
-make release-facts DIST_REV=v20.0.0      # Markdown commit, archive, and digest lines
-make verify-release DIST_REV=v20.0.0 RELEASE_URLS="\
-  https://github.com/Slighting4275/MemSafeC/releases/download/v20.0.0 \
+make release-facts DIST_REV=v20.0.1      # Markdown commit, archive, and digest lines
+make verify-release DIST_REV=v20.0.1 RELEASE_URLS="\
+  https://github.com/Slighting4275/MemSafeC/releases/download/v20.0.1 \
   <gitlab-archive-url>,<gitlab-checksum-url>"
 ```
 
