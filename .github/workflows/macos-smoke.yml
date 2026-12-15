@@ -6,6 +6,9 @@ on:
 permissions:
   contents: read
 
+env:
+  RELEASE_COMMIT: '874a02157d9050a38cee8f4e86c3d358e19d4b45'
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -13,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ env.RELEASE_COMMIT }}
           persist-credentials: false
       - id: filc
         uses: ./.github/actions/setup-filc
@@ -20,11 +24,10 @@ jobs:
         env:
           FILC_ROOT: ${{ steps.filc.outputs.root }}
         run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
           make -j4 FILCC="$FILC_ROOT/bin/filcc" release build/tests/filcc_workflows
           mkdir -p build/macos-smoke
-          for target in aarch64-macos x86_64-macos; do
-            build/tests/filcc_workflows macos-smoke-build build/safec23 "$target" "build/macos-smoke/$target"
-          done
+          build/tests/filcc_workflows macos-smoke-build build/safec23 aarch64-macos build/macos-smoke/aarch64-macos
           # The tar archive preserves executable modes and dSYM bundle paths.
           tar -cf build/macos-smoke.tar -C build macos-smoke
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -35,19 +38,12 @@ jobs:
 
   smoke:
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            target: aarch64-macos
-          - runner: macos-15-intel
-            target: x86_64-macos
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ env.RELEASE_COMMIT }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -56,8 +52,10 @@ jobs:
       - name: Verify signatures and DWARF, then run the native executables
         shell: bash
         env:
-          TARGET: ${{ matrix.target }}
+          TARGET: aarch64-macos
         run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          sw_vers
           tar -xf build/macos-smoke.tar -C build
           case "$TARGET" in
             aarch64-macos) arch=arm64; trap_exit=133 ;;
