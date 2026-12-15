@@ -75,7 +75,7 @@ SC0239 is retired (ADR 0006) and is not reused.
 
 `SC0302` reports using an owned value after it was moved. It also reports writing an owned field of a struct that was moved, on some path or on all of them, for the same reason as `SC0301`.
 
-`SC0306` reports moving an owned field out of a struct that drops its fields, through drop glue or a custom destructor. Moves are tracked per variable, so the struct's drop would release that field a second time. Empty a `_Nullable` pointer field with `_Take`, or move the whole struct.
+`SC0306` reports moving an owned field out of a named struct that drops its fields. It also reports a temporary field move governed by a custom destructor, a projection through a conditional that can select a named struct, or `_Take` on a temporary field. Empty a named `_Nullable` pointer field with `_Take`, or move the whole struct. A temporary struct with compiler-generated drop glue can transfer one owned field and drop its remaining fields at the end of the full expression.
 
 `SC0307` reports moving an owned value out from behind a pointer, outside `__unsafe`: `p->a`, `(*p).a` or `*pp` in a move position. The place belongs to a variable this function cannot see, whose drop would release the value a second time. Empty the place with `_Take`, which leaves `nullptr` behind for that drop to skip.
 

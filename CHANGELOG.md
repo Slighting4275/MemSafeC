@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+- Moving an owned field out of a temporary struct now drops the struct's remaining fields once, at the end of the full expression, on both backends. The code generation comparison uses the v20.0.0 baseline (`fccdccf`).
+
 ## [20.0.0] - 2026-12-14
 
 MemSafeC v20.0.0 requires checked source and expands C23 syntax coverage. The freeze on new built-ins and intrinsics continues. [Migration guide](docs/MIGRATE-v20.0.0.md) · [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.0)

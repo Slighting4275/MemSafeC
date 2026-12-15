@@ -724,6 +724,7 @@ uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e);
 static void lir_store_drop_flag(ScLirLower *lc, ScSymId name, bool live);
 
 static bool lir_is_aggregate_ty(const ScType *ty);
+static uint32_t lir_alloca(ScLirLower *lc, uint64_t bytes);
 static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_dst2);
 void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *e, uint32_t *out_ptr, uint32_t *out_len);
 static void lir_init_into(ScLirLower *lc, uint32_t dst, const ScType *ty, const ScExpr *init);
@@ -848,6 +849,14 @@ uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     /* ADR 0004: an identifier that moves a flagged variable clears its flag. */
     if (e->kind == SC_EXPR_IDENT && e->clears_drop_flag) lir_store_drop_flag(lc, e->ident, false);
     uint32_t result = lir_lower_lvalue_addr_impl(lc, e);
+    const ScTemporaryDrop *capture = e->capture_temporary;
+    if (capture != nullptr && capture->drop_destructors != nullptr) {
+        uint32_t storage = lir_lookup_var(lc, capture->storage)->slot_vreg;
+        uint32_t live = lir_lookup_var(lc, capture->live)->slot_vreg;
+        lir_emit_copy_bytes(lc, storage, result, sc_layout_of(lc->target, e->ty).size);
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = live, .b = lir_k(lc, 1), .size_bytes = 1 });
+        result = storage;
+    }
     lc->span = saved;
     sc_recursion_leave(lc->diag);
     return result;
@@ -891,6 +900,19 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_CALL && e->ty != nullptr &&
         (e->ty->kind == SC_TY_STRUCT || e->ty->kind == SC_TY_SLICE)) {
         return lir_lower_call(lc, e, nullptr); /* address of the call's result buffer */
+    }
+    if (e->kind == SC_EXPR_TERNARY && e->ty->kind == SC_TY_STRUCT) {
+        uint32_t slot = lir_alloca(lc, sc_layout_of(lc->target, e->ty).size);
+        uint32_t yes = lir_add_bb(lc->fn), no = lir_add_bb(lc->fn), join = lir_add_bb(lc->fn);
+        lir_jnz(lc, lir_lower_expr(lc, e->ternary.cond), yes, no);
+        lc->cur_bb = yes;
+        lir_store_value(lc, slot, e->ty, e->ternary.then_expr);
+        lir_jmp(lc, join);
+        lc->cur_bb = no;
+        lir_store_value(lc, slot, e->ty, e->ternary.else_expr);
+        lir_jmp(lc, join);
+        lc->cur_bb = join;
+        return slot;
     }
     if (e->kind == SC_EXPR_MEMBER) {
         uint32_t base_addr = e->member.is_arrow
@@ -2220,6 +2242,40 @@ static void lir_lower_exit(ScLirLower *lc, const ScExitPlan *plan) {
     lc->arena_region = saved_region;
 }
 
+static size_t lir_begin_temporary_drops(ScLirLower *lc, const ScTemporaryDrop *plan) {
+    size_t saved = lc->var_count;
+    for (; plan != nullptr; plan = plan->next) {
+        if (plan->drop_destructors == nullptr) continue;
+        uint64_t size = sc_layout_of(lc->target, plan->type).size;
+        lir_push_var(lc, plan->storage, lir_alloca(lc, size), 8);
+        uint32_t live = lir_alloca(lc, 1);
+        lir_push_var(lc, plan->live, live, 1);
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = live, .b = lir_k(lc, 0), .size_bytes = 1 });
+    }
+    return saved;
+}
+
+static void lir_finish_temporary_drops(ScLirLower *lc, const ScTemporaryDrop *plan, size_t saved) {
+    if (plan == nullptr) return;
+    ScLirDebugScope *scope = lc->debug_scope;
+    /* The generated blocks reuse the call's span. They have no source scope
+     * and can run after that span, including after a variable's initializer. */
+    lc->debug_scope = nullptr;
+    for (; plan != nullptr; plan = plan->next) {
+        if (plan->drop_destructors != nullptr) lir_lower_stmt(lc, plan->drop_destructors);
+    }
+    lc->debug_scope = scope;
+    lc->var_count = saved;
+}
+
+static uint32_t lir_lower_full_expr(ScLirLower *lc, const ScExpr *e) {
+    const ScTemporaryDrop *plan = e->temporary_drops;
+    size_t saved = lir_begin_temporary_drops(lc, plan);
+    uint32_t value = lir_lower_expr(lc, e);
+    lir_finish_temporary_drops(lc, plan, saved);
+    return value;
+}
+
 void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
     switch (s->kind) {
         case SC_STMT_BLOCK: {
@@ -2302,6 +2358,8 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lc->vars[lc->var_count - 1].is_f32 = lir_is_f32(s->var.resolved_type);
             if (s->var.drop_flag) lir_declare_drop_flag(lc, s->var.name, s->span, s->var.init != nullptr, false);
             if (s->var.init != nullptr) {
+                const ScTemporaryDrop *plan = s->var.init->temporary_drops;
+                size_t saved = lir_begin_temporary_drops(lc, plan);
                 if (s->var.init->kind == SC_EXPR_INIT_LIST &&
                     (s->var.resolved_type->kind == SC_TY_ARRAY || s->var.resolved_type->kind == SC_TY_STRUCT)) {
                     lir_init_into(lc, slot, s->var.resolved_type, s->var.init);
@@ -2333,17 +2391,22 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = slot, .b = v, .size_bytes = scalar_sz,
                                               .is_f32 = !raw_f32 && lir_is_f32(s->var.resolved_type) });
                 }
+                lir_finish_temporary_drops(lc, plan, saved);
             }
             break;
         }
         case SC_STMT_EXPR: {
+            const ScExpr *expr = s->expr.expr;
+            const ScTemporaryDrop *plan = expr->temporary_drops;
+            size_t saved = lir_begin_temporary_drops(lc, plan);
             const ScStmt *overwrite = sc_overwrite_body(s);
             if (overwrite != nullptr) lir_lower_stmt(lc, overwrite);
-            else (void)lir_lower_expr(lc, s->expr.expr);
+            else (void)lir_lower_expr(lc, expr);
+            lir_finish_temporary_drops(lc, plan, saved);
             break;
         }
         case SC_STMT_IF: {
-            uint32_t c = lir_lower_expr(lc, s->if_s.cond);
+            uint32_t c = lir_lower_full_expr(lc, s->if_s.cond);
             uint32_t t_bb = lir_add_bb(lc->fn);
             uint32_t e_bb = lir_add_bb(lc->fn);
             uint32_t j_bb = lir_add_bb(lc->fn);
@@ -2375,7 +2438,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lir_jmp(lc, c_bb);
 
             lc->cur_bb = c_bb;
-            uint32_t c = lir_lower_expr(lc, s->while_s.cond);
+            uint32_t c = lir_lower_full_expr(lc, s->while_s.cond);
             lir_jnz(lc, c, b_bb, x_bb);
 
             lc->break_target = outer_break;
@@ -2392,7 +2455,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lir_jmp(lc, c_bb);
 
             lc->cur_bb = c_bb;
-            uint32_t c = lir_lower_expr(lc, s->while_s.cond);
+            uint32_t c = lir_lower_full_expr(lc, s->while_s.cond);
             lir_jnz(lc, c, b_bb, x_bb);
 
             ScLirJumpTarget outer_break = lc->break_target;
@@ -2421,7 +2484,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
 
             lc->cur_bb = c_bb;
             if (s->for_s.cond != nullptr) {
-                uint32_t c = lir_lower_expr(lc, s->for_s.cond);
+                uint32_t c = lir_lower_full_expr(lc, s->for_s.cond);
                 lir_jnz(lc, c, b_bb, x_bb);
             } else {
                 lir_jmp(lc, b_bb);
@@ -2436,7 +2499,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lir_jmp(lc, s_bb);
 
             lc->cur_bb = s_bb;
-            if (s->for_s.step != nullptr) (void)lir_lower_expr(lc, s->for_s.step);
+            if (s->for_s.step != nullptr) (void)lir_lower_full_expr(lc, s->for_s.step);
             lir_jmp(lc, c_bb);
             lc->break_target = outer_break;
             lc->continue_target = outer_continue;
@@ -2453,7 +2516,10 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             if (s->ret.expr != nullptr && lir_is_aggregate_ty(s->ret.expr->ty)) {
                 /* M5a: aggregate return (struct or slice) per the target C ABI. */
                 uint64_t rsz = sc_layout_of(lc->target, s->ret.expr->ty).size;
+                const ScTemporaryDrop *plan = s->ret.expr->temporary_drops;
+                size_t saved = lir_begin_temporary_drops(lc, plan);
                 uint32_t tmp = lir_aggregate_temp(lc, s->ret.expr, s->ret.expr->ty);
+                lir_finish_temporary_drops(lc, plan, saved);
                 lir_lower_exit(lc, &s->exit);
                 if (lc->sig.has_sret && lc->sret_slot != SC_VREG_NONE) {
                     uint32_t dst = lir_new_vreg(lc->fn);
@@ -2468,7 +2534,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             }
             uint32_t rv = SC_VREG_NONE;
             if (s->ret.expr != nullptr) {
-                rv = lir_lower_expr(lc, s->ret.expr);
+                rv = lir_lower_full_expr(lc, s->ret.expr);
                 if (lc->ret_ty != nullptr) rv = lir_coerce(lc, rv, s->ret.expr, lc->ret_ty);
                 if (lc->sig.ret.pass == SC_PASS_DIRECT && lc->sig.ret.is_f32) rv = lir_f64_to_f32(lc, rv);
             }
@@ -2499,7 +2565,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
         }
         case SC_STMT_SWITCH: {
             const ScExpr *cond = s->switch_s.cond;
-            uint32_t cv = lir_lower_expr(lc, cond);
+            uint32_t cv = lir_lower_full_expr(lc, cond);
             ScCType type = lir_cty(lc, cond);
             cv = lir_convert(lc, cv, type, sc_ctype_promote(type));
             uint32_t join_bb = lir_add_bb(lc->fn);

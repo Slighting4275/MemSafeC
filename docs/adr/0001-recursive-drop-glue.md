@@ -1,13 +1,13 @@
-# Recursive drop glue: custom destructors own everything, partial moves go through `_Take`
+# Recursive drop glue for named and temporary structs
 
 **Status: accepted (2026-12-09).**
 
-Item 2 of SPEC Q5 promises **drop glue** for structs without a **custom destructor**, but no backend generated it: a struct's owned fields leaked on every backend, and `T *_Owned` freed its pointee without dropping that pointee's fields. We generate the glue as one function per struct type behind the existing **exit plan**. For it to be sound, we forbid **partial moves** out of structs that have glue and restrict **`_Take`** to `_Nullable` places. That restriction also closes a soundness hole that exists today: `_Take(s.a)` on a non-nullable field followed by `*s.a` type-checks and reads null.
+Item 2 of SPEC Q5 specifies **drop glue** for structs without a **custom destructor**. Scope cleanup uses a generated function per struct type. A partial move out of a temporary uses cleanup for the remaining fields at the end of the full expression. Use **`_Take`** on a `_Nullable` field of a named struct so the emptied field remains valid and its drop can skip it.
 
 ## Decisions
 
 1. **A custom destructor owns everything.** When a struct has `[[sc::drop(fn)]]`, only `fn` runs. The compiler drops none of its fields, whether before or after `fn`. A struct embedded by value that has its own value destructor `g` is dropped by its parent's glue as `g(&outer->inner)`, without going into `inner`'s fields.
-2. **No partial moves out of a struct with drop glue.** A plain move of an owned field out of such a struct is an error. A `_Nullable` pointer field is emptied with `_Take`, and the glue's null check then skips it. Any other owned field moves only when the whole struct moves. Moveck stays per variable. For the same reason, an owned value can't be moved out from behind a pointer (`p->a`, `(*p).a`, `*pp`) in safe mode: the variable that owns the place is out of the function's sight, and its drop would release the value again. `_Take` empties such a place.
+2. **A named struct with drop glue retains ownership of its fields.** A `_Nullable` pointer field is emptied with `_Take`, and the glue's null check then skips it. Any other owned field moves only when the whole named struct moves. Moveck stays per variable. Use `_Take` for an owned pointer field reached through a pointer (`p->a`, `(*p).a`, `*pp`). A temporary struct with compiler-generated drop glue can give away one owned field. Its full-expression cleanup skips the transferred field and drops the remaining fields in reverse declaration order, including fields beside a nested projection. A conditional temporary requires both arms to produce temporary structs of the same type. A custom destructor retains responsibility for every owned field it governs.
 3. **`_Take` accepts only `_Nullable` places in safe mode.** A slot `_Take` empties is then always allowed by its type to hold null.
 4. **Owned fields of a custom-destructor struct must be `_Nullable` pointers or slices.** This holds for both kinds of custom destructor, value (`[[sc::drop]]`) and handle (`[[sc::drop_ptr]]`). The destructor gets a borrow, `struct S *p`, and `_Take(p->f)` is its only way to release `f`. This also applies to a field held by value whose type needs dropping: no `_Nullable` can be written on it, so the field is rejected with the same diagnostic. The fix is a `_Nullable` owned pointer to that type, or dropping the custom destructor so the glue handles the field. Calling the inner type's own destructor by hand was considered and rejected: the compiler could not check it, and types whose cleanup is only drop glue have no name to call.
 5. **The glue goes all the way down.** Dropping a `T *_Owned` drops `*p` first and then frees `p`:
@@ -53,4 +53,3 @@ Item 2 of SPEC Q5 promises **drop glue** for structs without a **custom destruct
 - **Drop on overwrite** (next): `p = mk();` leaks the old value today.
 - **Arrays of owned elements:** completed in [ADR 0006](0006-owned-fixed-arrays.md).
 - **Drop flags:** a struct value that is moved on only some paths is skipped at scope exit, so it leaks rather than being freed twice.
-- **Temporaries:** moving a field out of a call result (`sink(mk().a)`) is accepted, and nothing drops the temporary's other fields, so they leak.

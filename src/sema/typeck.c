@@ -61,11 +61,17 @@ typedef struct ScJumpSite {
     struct ScJumpSite *next;
 } ScJumpSite;
 
+typedef struct ScTemporaryGlue {
+    ScDropGlue glue;
+    struct ScTemporaryGlue *next;
+} ScTemporaryGlue;
+
 typedef struct ScTypeChecker {
     ScSemaContext *ctx;
 
     ScSymEntry *syms;
     size_t sym_count;
+    size_t global_sym_count;
     size_t sym_cap;
     uint32_t scope_depth;
 
@@ -84,6 +90,10 @@ typedef struct ScTypeChecker {
     const ScOwnedLifetime *owned_lifetime;
     ScDecl *function;
     bool in_defer;
+    ScExpr *full_expr;
+    size_t temporary_count;
+    ScTemporaryGlue *temporary_glue;
+    size_t call_sequence_count;
 
     /* Cleanup actions of the scopes entered so far, and where a break and a
      * continue would land (UINT32_MAX outside any loop or switch). */
@@ -531,6 +541,166 @@ static ScStmt *sc_drop_place(ScTypeChecker *tc, ScExpr *place, ScType *ty, bool 
     return nullptr;
 }
 
+/* Drop fields in reverse order. When a field moves out of a returned record,
+ * follow its path inward and drop only the fields beside that path. */
+static ScStmt *sc_drop_record_fields(ScTypeChecker *tc, ScExpr *place,
+                                     const ScSymId *path, size_t count, bool frees) {
+    bool arrow = place->ty->kind == SC_TY_PTR;
+    const ScStructInfo *record = arrow ? place->ty->ptr.inner->record : place->ty->record;
+    size_t capacity = record->field_count > 0 ? record->field_count : 1;
+    ScStmt **drops = sc_arena_alloc_array(tc->ctx->arena, ScStmt *, capacity);
+    size_t n = 0;
+    for (size_t i = record->field_count; i-- > 0;) {
+        const ScStructField *field = &record->fields[i];
+        if (!sc_type_is_owned(field->type)) continue;
+        bool selected = count > 0 && field->name == path[count - 1];
+        if (selected && count == 1) continue;
+        ScExpr *member = sc_glue_new_expr(tc, SC_EXPR_MEMBER, field->type, place->span);
+        member->member = (typeof(member->member)){ .base = place, .field = field->name, .is_arrow = arrow };
+        ScStmt *drop = selected ? sc_drop_record_fields(tc, member, path, count - 1, frees)
+                                : sc_drop_place(tc, member, field->type, frees, 0);
+        if (drop == nullptr) continue;
+        if (field->is_union_variant) {
+            const ScStructField *tag = &record->fields[record->tag_field_idx];
+            ScExpr *tag_value = sc_glue_new_expr(tc, SC_EXPR_MEMBER, tag->type, place->span);
+            tag_value->member = (typeof(tag_value->member)){ .base = place, .field = tag->name, .is_arrow = arrow };
+            ScExpr *when = sc_glue_int(tc, field->when_val, tag->type, place->span);
+            drop = sc_glue_if(tc, sc_glue_binary(tc, SC_TOK_EQEQ, tag_value, when, tc->ctx->ty_bool), drop);
+        }
+        drops[n++] = drop;
+    }
+    return n == 0 && count > 0 ? nullptr : sc_glue_block(tc, drops, n, place->span);
+}
+
+static bool sc_is_temporary_record(const ScExpr *e) {
+    return e->kind == SC_EXPR_CALL || (e->kind == SC_EXPR_INIT_LIST && e->init_list.type != nullptr) ||
+           (e->kind == SC_EXPR_TERNARY && sc_is_temporary_record(e->ternary.then_expr) &&
+            sc_is_temporary_record(e->ternary.else_expr));
+}
+
+static ScDecl *sc_make_glue_function(ScTypeChecker *tc, ScSymId name, ScSymId self,
+                                     ScType *signature, ScStmt *body, ScSpan span) {
+    ScDecl *d = sc_arena_alloc(tc->ctx->arena, ScDecl);
+    d->kind = SC_DECL_FUNC;
+    d->name = name;
+    d->span = span;
+    d->func.params = sc_arena_alloc(tc->ctx->arena, ScParam);
+    d->func.params[0] = (ScParam){ .name = self, .resolved_type = signature->func.params[0], .span = span };
+    d->func.param_count = 1;
+    d->func.resolved_ret_type = tc->ctx->ty_void;
+    d->func.resolved_signature = signature;
+    d->func.body = body;
+    d->func.is_static = true;
+    d->func.is_unsafe = true;
+    return d;
+}
+
+static void sc_plan_temporary_move_in(ScTypeChecker *tc, ScExpr *e, ScExpr *full) {
+    if (e == nullptr || e->ty == nullptr || !sc_type_is_owned(e->ty) || tc->function == nullptr ||
+        tc->unevaluated || tc->initializing_static || tc->checking_array_bound) return;
+    if (e->kind == SC_EXPR_TERNARY) {
+        sc_plan_temporary_move_in(tc, e->ternary.then_expr, full);
+        sc_plan_temporary_move_in(tc, e->ternary.else_expr, full);
+        return;
+    }
+    if (e->kind == SC_EXPR_CAST) {
+        sc_plan_temporary_move_in(tc, e->cast.expr, full);
+        return;
+    }
+
+    ScExpr *base = e;
+    size_t count = 0;
+    bool custom_drop = false;
+    while (base->kind == SC_EXPR_MEMBER && !base->member.is_arrow && base->member.base->ty->kind == SC_TY_STRUCT) {
+        base = base->member.base;
+        const ScStructInfo *record = base->ty->record;
+        custom_drop |= record->drop_fn != SC_SYM_NONE || record->drop_ptr_fn != SC_SYM_NONE;
+        count++;
+    }
+    if (count == 0 || base->capture_temporary != nullptr) return;
+    if (!sc_is_temporary_record(base)) {
+        if (base->kind == SC_EXPR_TERNARY) {
+            sc_diag_error(tc->ctx->diag, "SC0306", e->span,
+                          "moving an owned field through a conditional requires temporary structs on both branches");
+        }
+        return;
+    }
+    if (custom_drop) {
+        sc_diag_error(tc->ctx->diag, "SC0306", e->span,
+                      "use a named value and _Take to move a field governed by a custom destructor");
+        return;
+    }
+
+    ScSymId *path = sc_arena_alloc_array(tc->ctx->arena, ScSymId, count);
+    ScExpr *member = e;
+    for (size_t i = 0; i < count; ++i) {
+        path[i] = member->member.field;
+        member = member->member.base;
+    }
+    ScType *type = sc_glue_record_type(tc, base->ty->record);
+    ScType *signature = sc_glue_fn_type(tc, type->record);
+    ScSymId self = sc_intern(tc->ctx->intern, "_sc_self");
+    ScExpr *self_expr = sc_glue_ident(tc, self, signature->func.params[0], base->span);
+    /* Define cleanup alongside the other glue and resolve its destructor
+     * names at file scope, independently of the expression's local names. */
+    ScTypeChecker glue_checker = *tc;
+    glue_checker.sym_count = tc->global_sym_count;
+    ScStmt *drop = sc_drop_record_fields(&glue_checker, self_expr, path, count, true);
+    if (drop == nullptr) return;
+    ScStmt *destructors = sc_drop_record_fields(&glue_checker, self_expr, path, count, false);
+
+    char name[48];
+    size_t id = tc->temporary_count++;
+    snprintf(name, sizeof name, "_sc_drop_temporary_%zu", id);
+    ScSymId drop_fn = sc_intern(tc->ctx->intern, name);
+    ScTemporaryGlue *glue = sc_arena_alloc(tc->ctx->arena, ScTemporaryGlue);
+    *glue = (ScTemporaryGlue){
+        .glue = {
+            .record = type->record,
+            .with_frees = sc_make_glue_function(tc, drop_fn, self, signature, drop, base->span),
+            .destructors_only = destructors != nullptr
+                ? sc_make_glue_function(tc, drop_fn, self, signature, destructors, base->span) : nullptr,
+        },
+        .next = tc->temporary_glue,
+    };
+    tc->temporary_glue = glue;
+
+    snprintf(name, sizeof name, "_sc_tmp_%zu", id);
+    ScSymId storage = sc_intern(tc->ctx->intern, name);
+    ScExpr *place = sc_glue_ident(tc, storage, type, base->span);
+    place->is_drop_temporary = true;
+    ScSymId live = sc_drop_flag_name(tc->ctx->intern, storage);
+    ScExpr *guard = sc_glue_ident(tc, live, tc->ctx->ty_bool, base->span);
+    ScStmt *call = sc_glue_expr_stmt(tc, sc_glue_call(tc, drop_fn, signature, sc_glue_address_of(tc, place)));
+    ScTemporaryDrop *plan = sc_arena_alloc(tc->ctx->arena, ScTemporaryDrop);
+    *plan = (ScTemporaryDrop){
+        .storage = storage, .live = live, .type = type,
+        .drop = sc_glue_if(tc, guard, call),
+        .next = full->temporary_drops,
+    };
+    if (destructors != nullptr) plan->drop_destructors = plan->drop;
+    base->capture_temporary = plan;
+    full->temporary_drops = plan;
+}
+
+static void sc_plan_temporary_move(ScTypeChecker *tc, ScExpr *e) {
+    sc_plan_temporary_move_in(tc, e, tc->full_expr != nullptr ? tc->full_expr : e);
+}
+
+static void sc_plan_call_sequence(ScTypeChecker *tc, ScExpr *call, const ScType *signature) {
+    const ScExpr *callee = call->call.callee;
+    bool indirect = callee->ty->kind == SC_TY_PTR || callee->kind != SC_EXPR_IDENT;
+    if ((call->call.arg_count < 2 && !indirect) || call->call.arg_count != signature->func.param_count ||
+        sc_byte_call_plan(call).step_count != 0) return;
+    ScCallSequence *plan = sc_arena_alloc(tc->ctx->arena, ScCallSequence);
+    *plan = (ScCallSequence){
+        .id = tc->call_sequence_count++, .call = call, .signature = signature, .indirect = indirect,
+        .next = tc->full_expr->call_sequences,
+    };
+    tc->full_expr->call_sequences = plan;
+    call->call.sequence = plan;
+}
+
 /* A type whose drop is more than one statement Backend A always wrote the
  * same way: it has drop glue somewhere in it. */
 static bool sc_drop_is_deep(const ScType *ty) {
@@ -701,42 +871,11 @@ static ScStmt *sc_overwrite_block(ScTypeChecker *tc, ScExpr *assign) {
  * last declared first; a tagged-union variant only while it is active. */
 static ScDecl *sc_glue_function(ScTypeChecker *tc, const ScStructInfo *r, bool frees) {
     ScSpan span = r->decl_span;
-    ScType *self_type = sc_make_ptr(tc->ctx->arena, sc_glue_record_type(tc, r), false, false);
+    ScType *signature = sc_glue_fn_type(tc, r);
     ScSymId self = sc_intern(tc->ctx->intern, "_sc_self");
-    ScStmt **stmts = sc_arena_alloc_array(tc->ctx->arena, ScStmt *, r->field_count > 0 ? r->field_count : 1);
-    size_t n = 0;
-    for (size_t f = r->field_count; f-- > 0;) {
-        const ScStructField *field = &r->fields[f];
-        if (!sc_type_is_owned(field->type)) continue;
-        ScExpr *place = sc_glue_new_expr(tc, SC_EXPR_MEMBER, field->type, span);
-        place->member = (typeof(place->member)){ .base = sc_glue_ident(tc, self, self_type, span),
-                                                 .field = field->name, .is_arrow = true };
-        ScStmt *drop = sc_drop_place(tc, place, field->type, frees, 0);
-        if (drop == nullptr) continue;
-        if (field->is_union_variant) {
-            const ScStructField *tag = &r->fields[r->tag_field_idx];
-            ScExpr *tag_value = sc_glue_new_expr(tc, SC_EXPR_MEMBER, tag->type, span);
-            tag_value->member = (typeof(tag_value->member)){ .base = sc_glue_ident(tc, self, self_type, span),
-                                                             .field = tag->name, .is_arrow = true };
-            drop = sc_glue_if(tc, sc_glue_binary(tc, SC_TOK_EQEQ, tag_value,
-                                                 sc_glue_int(tc, field->when_val, tag->type, span), tc->ctx->ty_bool),
-                              drop);
-        }
-        stmts[n++] = drop;
-    }
-    ScDecl *d = sc_arena_alloc(tc->ctx->arena, ScDecl);
-    d->kind = SC_DECL_FUNC;
-    d->name = r->glue_name;
-    d->span = span;
-    d->func.params = sc_arena_alloc(tc->ctx->arena, ScParam);
-    d->func.params[0] = (ScParam){ .name = self, .resolved_type = self_type, .span = span };
-    d->func.param_count = 1;
-    d->func.resolved_ret_type = tc->ctx->ty_void;
-    d->func.resolved_signature = sc_glue_fn_type(tc, r);
-    d->func.body = sc_glue_block(tc, stmts, n, span);
-    d->func.is_static = true;
-    d->func.is_unsafe = true;
-    return d;
+    ScExpr *place = sc_glue_ident(tc, self, signature->func.params[0], span);
+    ScStmt *body = sc_drop_record_fields(tc, place, nullptr, 0, frees);
+    return sc_make_glue_function(tc, r->glue_name, self, signature, body, span);
 }
 
 /* Build the glue functions the program's drops run, in type declaration
@@ -744,7 +883,7 @@ static ScDecl *sc_glue_function(ScTypeChecker *tc, const ScStructInfo *r, bool f
  * every field. */
 static void sc_glue_build_functions(ScTypeChecker *tc) {
     ScSemaContext *ctx = tc->ctx;
-    size_t count = 0;
+    size_t count = tc->temporary_count;
     for (size_t i = 0; i < ctx->struct_count; ++i) count += ctx->structs[i]->needs_glue;
     if (count == 0) return;
     ctx->glue = sc_arena_alloc_array(ctx->arena, ScDropGlue, count);
@@ -756,6 +895,10 @@ static void sc_glue_build_functions(ScTypeChecker *tc) {
             .with_frees = sc_glue_function(tc, r, true),
             .destructors_only = r->reaches_destructor ? sc_glue_function(tc, r, false) : nullptr,
         };
+    }
+    ctx->glue_count = count;
+    for (const ScTemporaryGlue *glue = tc->temporary_glue; glue != nullptr; glue = glue->next) {
+        ctx->glue[--count] = glue->glue;
     }
 }
 
@@ -1685,7 +1828,10 @@ static ScType *sc_check_expr_as(ScTypeChecker *tc, ScExpr *e, ScType *init_type)
         e->ty = tc->ctx->ty_error;
         return e->ty;
     }
+    ScExpr *outer = tc->full_expr;
+    if (outer == nullptr) tc->full_expr = e;
     ScType *result = sc_resolve_generic(tc, e) ? sc_check_expr_impl(tc, e, init_type) : tc->ctx->ty_error;
+    tc->full_expr = outer;
     sc_recursion_leave(diag);
     e->ty = sc_check_resolved_type(tc, result, e->span);
     return e->ty;
@@ -1693,6 +1839,7 @@ static ScType *sc_check_expr_as(ScTypeChecker *tc, ScExpr *e, ScType *init_type)
 
 static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     ScType *type = sc_check_expr_as(tc, e, init_type);
+    if (init_type == nullptr || sc_type_is_owned(init_type)) sc_plan_temporary_move(tc, e);
     if (tc->initializing_static && e != nullptr && type != nullptr &&
         (sc_type_is_integer(type) || (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_BOOL))) {
         int64_t value;
@@ -1900,6 +2047,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                  * overwritten. */
                 if (!tc->unevaluated && sc_type_is_owned(lt)) {
                     e->binary.overwrite = sc_overwrite_action(tc, lt, e->span);
+                    sc_plan_temporary_move(tc, e->binary.rhs);
                 }
                 e->ty = lt;
                 return e->ty;
@@ -1929,16 +2077,20 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             tc->checking_callee = (e->call.callee->kind == SC_EXPR_IDENT);
             ScType *cty = sc_check_expr(tc, e->call.callee);
             tc->checking_callee = prev_callee;
+            const ScType *fty = cty->kind == SC_TY_PTR ? cty->ptr.inner : cty;
+            size_t temporary_count = tc->temporary_count;
             for (size_t i = 0; i < e->call.arg_count; ++i) {
-                (void)sc_check_expr(tc, e->call.args[i]);
+                ScExpr *arg = e->call.args[i];
+                (void)sc_check_expr(tc, arg);
+                if (fty->kind == SC_TY_FUNC && i < fty->func.param_count && sc_type_is_owned(fty->func.params[i])) {
+                    sc_plan_temporary_move(tc, arg);
+                }
             }
             if (tc->ctx->diag->recursion_limit_exceeded) return tc->ctx->ty_error;
             if (e->call.callee->kind == SC_EXPR_IDENT) {
                 sc_check_builtin_call(tc, e);
             }
-            if (cty->kind == SC_TY_FUNC ||
-                (cty->kind == SC_TY_PTR && cty->ptr.inner->kind == SC_TY_FUNC)) {
-                const ScType *fty = (cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
+            if (fty->kind == SC_TY_FUNC) {
                 if (!sc_require_complete_record(tc, fty->func.ret, e->span)) return tc->ctx->ty_error;
                 if (fty->func.is_foreign) {
                     sc_diag_error(tc->ctx->diag, "SC0226", e->span,
@@ -1952,6 +2104,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                                   "calling C variadic function is forbidden in safe mode");
                 }
                 sc_check_call_args(tc, e, fty);
+                if (tc->temporary_count != temporary_count) sc_plan_call_sequence(tc, e, fty);
                 e->ty = fty->func.ret;
                 return e->ty;
             }
@@ -2121,6 +2274,15 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         }
         case SC_EXPR_TAKE: {
             ScType *pty = sc_check_expr(tc, e->take.place);
+            const ScExpr *owner = e->take.place;
+            while ((owner->kind == SC_EXPR_MEMBER && !owner->member.is_arrow) ||
+                   (owner->kind == SC_EXPR_INDEX && owner->index.base->ty->kind == SC_TY_ARRAY)) {
+                owner = sc_place_base(owner);
+            }
+            if (sc_is_temporary_record(owner)) {
+                sc_diag_error(tc->ctx->diag, "SC0306", e->span,
+                              "bind a temporary to a name before using _Take on its field");
+            }
             /* Q12: No partial moves / _Take out of tagged-union payloads */
             for (const ScExpr *place = e->take.place; place != nullptr; place = sc_place_base(place)) {
                 if (place->kind != SC_EXPR_MEMBER) continue;
@@ -2156,6 +2318,13 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             (void)sc_check_expr(tc, e->ternary.cond);
             ScType *tty = sc_check_expr(tc, e->ternary.then_expr);
             ScType *ety = sc_check_expr(tc, e->ternary.else_expr);
+            if (tty->kind == SC_TY_STRUCT || ety->kind == SC_TY_STRUCT) {
+                if (tty->kind == ety->kind && tty->record == ety->record) return tty;
+                if (tty != tc->ctx->ty_error && ety != tc->ctx->ty_error) {
+                    sc_diag_error(tc->ctx->diag, "SC0214", e->span, "conditional branches have incompatible struct types");
+                }
+                return tc->ctx->ty_error;
+            }
             if (tty->kind == SC_TY_FUNC) tty = sc_make_ptr(a, tty, false, false);
             if (ety->kind == SC_TY_FUNC) ety = sc_make_ptr(a, ety, false, false);
             ScType *pointers[] = { tty, ety };
@@ -2972,6 +3141,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             if (s->ret.expr != nullptr) {
                 ScType *rty = sc_check_expr(tc, s->ret.expr);
+                if (want != nullptr && sc_type_is_owned(want)) sc_plan_temporary_move(tc, s->ret.expr);
                 if (want != nullptr && rty != tc->ctx->ty_error) {
                     if (want_void ? !(rty->kind == SC_TY_PRIM && rty->prim == SC_PRIM_VOID)
                                   : !sc_assignable_but_null(want, rty, false)) {
@@ -3559,6 +3729,7 @@ bool sc_typecheck(ScArena *arena,
     }
 
     /* Pass 4: Type-check all function bodies */
+    tc.global_sym_count = tc.sym_count;
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         tc.decl_order = i;

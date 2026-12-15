@@ -210,6 +210,26 @@ static const StaticCase STATIC_CASES[] = {
     { "array ownership: move a local element", "SC0306", HDR
       "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
       "int main(void) { int64_t *_Owned _Nullable a[2] = {}; sink(a[0]); return 0; }\n" },
+    { "cannot move a field out of a returned struct with its own destructor", "SC0306", HDR
+      "[[sc::drop(clean)]] struct Box { int64_t *_Owned _Nullable p; };\n"
+      "void clean(struct Box *b) { (void)b; }\n"
+      "struct Box make_box(void) { return (struct Box){ .p = nullptr }; }\n"
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "int main(void) { sink(make_box().p); return 0; }\n" },
+    { "cannot move a field through a conditional that can select a named owner", "SC0306", HDR
+      "struct Box { int64_t *_Owned _Nullable p; };\n"
+      "struct Box make_box(void) { return (struct Box){ .p = nullptr }; }\n"
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "int main(int argc, char **argv) { (void)argv; struct Box box = make_box();\n"
+      "    sink((argc == 1 ? box : make_box()).p); return 0; }\n" },
+    { "_Take requires binding a temporary struct before emptying its field", "SC0306", HDR
+      "struct Box { int64_t *_Owned _Nullable p; };\n"
+      "void sink(int64_t *_Owned _Nullable p) { (void)p; }\n"
+      "int main(void) { sink(_Take(((struct Box){ .p = nullptr }).p)); return 0; }\n" },
+    { "conditional struct branches require the same record type", "SC0214", HDR
+      "struct Left { int32_t value; }; struct Right { int32_t value; };\n"
+      "int main(int argc, char **argv) { (void)argv;\n"
+      "    return (argc == 1 ? (struct Left){1} : (struct Right){2}).value; }\n" },
     { "array ownership: overwrite an unset nested field", "SC0301", HDR
       "struct Box { int64_t *_Owned _Nullable rows[2][2]; };\n"
       "int main(void) { struct Box b; b.rows[0][1] = nullptr; return 0; }\n" },
@@ -435,6 +455,25 @@ static void run_static_cases(void) {
 /* 2. Runtime trap matrix                                                    */
 /* ------------------------------------------------------------------------ */
 
+#define NESTED_TEMPORARY_SOURCE \
+    HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n" \
+    "struct Pair { struct Tok a; struct Tok b; };\n" \
+    "struct Outer { struct Tok left; struct Pair pair; struct Tok right[2]; };\n" \
+    "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); }\n" \
+    "static bool consume(struct Tok t) { return t.v != 0; }\n" \
+    "static struct Outer make_outer(int64_t n) { return (struct Outer){ .left = { .v = n },\n" \
+    "    .pair = { .a = { .v = n + 1 }, .b = { .v = n + 2 } }, .right = { { .v = n + 3 }, { .v = n + 4 } } }; }\n" \
+    "static struct Tok pick(void) { return make_outer(4).pair.a; }\n" \
+    ARGS "(void)argv;\n" \
+    "if (argc == 1 || consume(make_outer(20).pair.a)) sc_print(\"|\");\n" \
+    "if (argc == 1 && consume(make_outer(0).pair.a)) sc_print(\"|\");\n" \
+    "{ struct Tok t = pick(); (void)t.v; sc_print(\"|\"); }\n" \
+    "{ struct Tok t[1] = { make_outer(0).pair.a }; (void)t[0].v; sc_print(\"|\"); }\n" \
+    "{ struct Tok t = { .v = 9 }; t = make_outer(0).pair.a; (void)t.v; sc_print(\"|\"); }\n" \
+    "for (int i = 0; i < 2; i = i + 1) { if (i == 0 && consume(make_outer(0).pair.a)) sc_print(\"|\"); }\n" \
+    "{ struct Tok t = { .v = 9 }; for (t = make_outer(0).pair.a; argc != 1;) break; (void)t.v; sc_print(\"|\"); }\n" \
+    "sc_print(\"\\n\"); return 0; }\n"
+
 typedef struct TrapCase {
     const char *name;
     int plain;          /* expected exit without --trap-overflow (TRAP = any trap) */
@@ -654,6 +693,36 @@ static const TrapCase TRAP_CASES[] = {
       "{ struct Tok u = { .v = 10 }; for (int32_t i = 0; i < 2; i++) { u = (struct Tok){ .v = 11 + i }; } sc_print(\"b\\n\"); }\n"
       "{ struct Tok s = { .v = 19 + argc }; s = same(s); sc_print(\"c\\n\"); }\n"
       "sc_print(\"end\\n\"); return 0; }\n" },
+    { "glue: moving a field of a returned struct drops its remaining fields", 0, 0, "123\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "struct Pair { const int32_t stamp; struct Tok a; struct Tok b; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); }\n"
+      "static struct Pair make_pair(void) { return (struct Pair){ .stamp = 7, .a = { .v = 1 }, .b = { .v = 3 } }; }\n"
+      "static int32_t consume(struct Tok t) { (void)t.v; return 2; }\n"
+      "int main(void) { sc_print_i64(consume(make_pair().a)); sc_print(\"\\n\"); return 0; }\n" },
+    { "glue: nested returned fields in conditions, returns, initializers and overwrites", 0, 0,
+      "|14320|8764|54320|194320|114320|94320|1\n", NESTED_TEMPORARY_SOURCE },
+    { "glue: choosing a field or its temporary struct evaluates one arm", 0, 0, "1234\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { int64_t v; };\n"
+      "struct Pair { struct Tok a; struct Tok b; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); }\n"
+      "static void consume(struct Tok t) { (void)t.v; }\n"
+      "static struct Pair make_pair(int64_t a, int64_t b) { return (struct Pair){ .a = { .v = a }, .b = { .v = b } }; }\n"
+      ARGS "(void)argv;\n"
+      "consume(argc == 1 ? make_pair(1, 2).a : make_pair(7, 8).a);\n"
+      "consume((argc != 1 ? make_pair(9, 9) : (struct Pair){ .a = { .v = 3 }, .b = { .v = 4 } }).a);\n"
+      "sc_print(\"\\n\"); return 0; }\n" },
+    { "glue: temporary arguments evaluate left to right and use the declared destructor", 0, 0, "1243765\n",
+      HDR "[[sc::drop(tok_drop)]] struct Tok { const int64_t v; };\n"
+      "struct Pair { struct Tok a; struct Tok b; };\n"
+      "static void tok_drop(struct Tok *t) { sc_print_i64(t->v); }\n"
+      "static struct Pair make_pair(int64_t n) { sc_print_i64(n);\n"
+      "    return (struct Pair){ .a = { .v = n + 2 }, .b = { .v = n + 4 } }; }\n"
+      "static int64_t consume(struct Tok a, struct Tok b, const int64_t mark[1]) {\n"
+      "    (void)a.v; (void)b.v; return mark[0]; }\n"
+      "int main(void) { int tok_drop = 0; (void)tok_drop;\n"
+      "    sc_print_i64(consume(make_pair(1).a, make_pair(2).a, (const int64_t[1]){7}));\n"
+      "    sc_print(\"\\n\"); return 0; }\n" },
     /* An owned field, a whole struct, a by-value parameter and a tagged union:
      * the old value's drop runs its glue, a union's only for the old variant. */
     { "glue: overwrite fields, structs, a param, a tagged union", 0, 0,
@@ -1339,6 +1408,31 @@ static void run_native_drop_glue(void) {
     }
 }
 
+static void run_temporary_drop_debug(void) {
+    if (!has_tool("llvm-dwarfdump")) {
+        printf("SKIP [M5c glue] temporary drop DWARF check requires llvm-dwarfdump\n");
+        return;
+    }
+    const char *source = WORK "/temporary_drop.sc";
+    const char *image = WORK "/temporary_drop_debug";
+    write_text_file(source, NESTED_TEMPORARY_SOURCE);
+    ScProcResult build = run_cmd((const char *const[]){ SC_BIN, "build", "--backend=native", "-g",
+                                                       "-o", image, source, nullptr });
+    if (build.exit_code != 0) {
+        fail("[M5c glue] temporary drop debug build failed:\n%s", build.stderr_buf);
+        sc_proc_free(&build);
+        return;
+    }
+    sc_proc_free(&build);
+    ScProcResult dwarf = run_cmd((const char *const[]){ "llvm-dwarfdump", "--verify", image, nullptr });
+    if (dwarf.exit_code != 0) {
+        fail("[M5c glue] temporary drop DWARF failed verification:\n%s%s", dwarf.stdout_buf, dwarf.stderr_buf);
+    } else {
+        printf("PASS [M5c glue] temporary drops preserve valid DWARF scopes\n");
+    }
+    sc_proc_free(&dwarf);
+}
+
 int main(void) {
     if (!file_exists(SC_BIN)) {
         fprintf(stderr, "FAIL: %s not built\n", SC_BIN);
@@ -1365,6 +1459,7 @@ int main(void) {
     run_edge_differential();
     run_driver_checks();
     run_native_drop_glue();
+    run_temporary_drop_debug();
 
     if (g_failures != 0) {
         printf("M5c AUDIT GATE FAILED: %d failure(s)\n", g_failures);

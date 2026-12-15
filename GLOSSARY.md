@@ -32,7 +32,7 @@ The ordered list of `defer` blocks, **drops** and arena frees that run when cont
 _Avoid_: cleanup list, drop edges
 
 **Partial move**:
-Moving one field out of a struct while leaving the rest in place. Safe C23 forbids it for a struct that has **drop glue**; the field must be emptied with **`_Take`** instead.
+Moving one field out of a struct while leaving the rest in place. A temporary struct with **drop glue** can transfer the field and drop the rest at the end of the full expression. A nullable owned pointer field of a named struct is emptied with **`_Take`**.
 _Avoid_: field move
 
 **`_Take`**:

@@ -553,11 +553,94 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScB
     fputs(")); })", em->out);
 }
 
+static void sc_emit_call_arg(ScEmitter *em, const ScExpr *call, size_t index, const ScType *param) {
+    bool stdout_byte_arg = index == 0 && call->call.extent_check != nullptr &&
+                           call->call.extent_check->stdout_byte_arg;
+    if (stdout_byte_arg) fputs("(const char *)(", em->out);
+    sc_emit_expr(em, call->call.args[index], true, param);
+    if (stdout_byte_arg) fputc(')', em->out);
+}
+
+static void sc_emit_call_sequence_decls(ScEmitter *em, const ScCallSequence *plan) {
+    for (; plan != nullptr; plan = plan->next) {
+        if (plan->indirect) {
+            ScType *callee_type = plan->call->call.callee->ty;
+            ScType pointer = callee_type->kind == SC_TY_PTR ? *callee_type
+                : (ScType){ .kind = SC_TY_PTR, .ptr.inner = callee_type };
+            pointer.is_const = false;
+            char name[48];
+            snprintf(name, sizeof name, "_sc_callee_%zu", plan->id);
+            sc_indent(em);
+            sc_emit_type(em, &pointer, name, false);
+            fputs(";\n", em->out);
+        }
+        for (size_t i = 0; i < plan->call->call.arg_count; ++i) {
+            const ScType *param = plan->signature->func.params[i];
+            sc_indent(em);
+            fputs("struct { ", em->out);
+            if (param->kind == SC_TY_ARRAY) {
+                fputs("typeof(&((", em->out);
+                sc_emit_type(em, param, nullptr, false);
+                fputs("){})[0]) value", em->out);
+            } else {
+                sc_emit_type(em, param, "value", false);
+            }
+            fprintf(em->out, "; } *_sc_arg_%zu_%zu;\n", plan->id, i);
+        }
+    }
+}
+
+static void sc_emit_sequenced_call(ScEmitter *em, const ScExpr *call) {
+    const ScCallSequence *plan = call->call.sequence;
+    /* Keep the arguments and call in the same expression and scope. Use
+     * initialization so a by-value record may contain const fields. */
+    fputc('(', em->out);
+    if (plan->indirect) {
+        fprintf(em->out, "_sc_callee_%zu = (", plan->id);
+        sc_emit_expr(em, call->call.callee, false, nullptr);
+        fputs("), ", em->out);
+    }
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        fprintf(em->out, "_sc_arg_%zu_%zu = &(typeof(*_sc_arg_%zu_%zu)){ .value = (", plan->id, i, plan->id, i);
+        sc_emit_call_arg(em, call, i, plan->signature->func.params[i]);
+        fputs(") }, ", em->out);
+    }
+    if (plan->indirect) fprintf(em->out, "_sc_callee_%zu", plan->id);
+    else sc_emit_expr(em, call->call.callee, false, nullptr);
+    fputc('(', em->out);
+    for (size_t i = 0; i < call->call.arg_count; ++i) {
+        if (i != 0) fputs(", ", em->out);
+        fprintf(em->out, "_sc_arg_%zu_%zu->value", plan->id, i);
+    }
+    fputs("))", em->out);
+}
+
+static void sc_emit_temporary_decls(ScEmitter *em, const ScTemporaryDrop *plan) {
+    for (; plan != nullptr; plan = plan->next) {
+        /* Copy through the byte member so records containing const fields
+         * need no C assignment. The value member supplies type and alignment. */
+        sc_indent(em);
+        fputs("union { ", em->out);
+        sc_emit_type(em, plan->type, "value", false);
+        fputs("; unsigned char bytes[sizeof(", em->out);
+        sc_emit_type(em, plan->type, nullptr, false);
+        fprintf(em->out, ")]; } %s;\n", sc_intern_str(em->intern, plan->storage));
+        sc_indent(em);
+        fprintf(em->out, "bool %s = false;\n", sc_intern_str(em->intern, plan->live));
+    }
+}
+
+static void sc_emit_temporary_drops(ScEmitter *em, const ScTemporaryDrop *plan) {
+    for (; plan != nullptr; plan = plan->next) sc_emit_stmt(em, plan->drop);
+}
+
 /* M5c: only a member access at the top of an assignment target or ++/-- operand
  * is in lvalue context; every subexpression of anything else is an rvalue. */
-static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
+static void sc_emit_expr_value(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
     bool lv = em->lvalue_ctx;
     if (e != nullptr && e->kind != SC_EXPR_MEMBER) em->lvalue_ctx = false;
+    const ScTemporaryDrop *capture = e != nullptr ? e->capture_temporary : nullptr;
+    if (capture != nullptr) fputs("({ auto _sc_captured = (", em->out);
     if (target_ty != nullptr && target_ty->kind == SC_TY_SLICE && target_ty->slice.is_const_elem &&
         e != nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE && !e->ty->slice.is_const_elem &&
         e->kind != SC_EXPR_SUBSLICE && e->kind != SC_EXPR_TERNARY) {
@@ -569,7 +652,37 @@ static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const
     } else {
         sc_emit_expr_inner(em, e, is_move_pos, target_ty);
     }
+    if (capture != nullptr) {
+        fprintf(em->out, "); __builtin_memcpy(%s.bytes, &_sc_captured, sizeof _sc_captured); "
+                "%s = true; _sc_captured; })", sc_intern_str(em->intern, capture->storage),
+                sc_intern_str(em->intern, capture->live));
+    }
     em->lvalue_ctx = lv;
+}
+
+static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
+    const ScTemporaryDrop *plan = e != nullptr ? e->temporary_drops : nullptr;
+    if (plan == nullptr) {
+        sc_emit_expr_value(em, e, is_move_pos, target_ty);
+        return;
+    }
+    bool yields_value = e->ty->kind != SC_TY_PRIM || e->ty->prim != SC_PRIM_VOID;
+    fputs("({\n", em->out);
+    em->indent++;
+    sc_emit_temporary_decls(em, plan);
+    sc_emit_call_sequence_decls(em, e->call_sequences);
+    sc_indent(em);
+    fputs(yields_value ? "auto _sc_expr_result = (" : "(void)(", em->out);
+    sc_emit_expr_value(em, e, is_move_pos, target_ty);
+    fputs(");\n", em->out);
+    sc_emit_temporary_drops(em, plan);
+    if (yields_value) {
+        sc_indent(em);
+        fputs("_sc_expr_result;\n", em->out);
+    }
+    em->indent--;
+    sc_indent(em);
+    fputs("})", em->out);
 }
 
 /* emits an assignment target or ++/-- operand */
@@ -707,7 +820,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         case SC_EXPR_IDENT: {
             const char *nm = sc_intern_str(em->intern, e->ident);
-            if (e->clears_drop_flag) {
+            if (e->is_drop_temporary) {
+                fprintf(em->out, "%s.value", nm);
+            } else if (e->clears_drop_flag) {
                 /* ADR 0004: the move leaves the variable without a value. */
                 fprintf(em->out, "(_sc_live_%s = false, ", nm);
                 if (e->ty != nullptr && e->ty->kind == SC_TY_PTR && e->ty->ptr.is_owned) fprintf(em->out, "_Take(%s)", nm);
@@ -918,6 +1033,10 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 sc_emit_byte_slice_call(em, e, &plan);
                 break;
             }
+            if (e->call.sequence != nullptr) {
+                sc_emit_sequenced_call(em, e);
+                break;
+            }
             sc_emit_expr(em, e->call.callee, false, nullptr);
             fputc('(', em->out);
             const ScType *cty = e->call.callee->ty;
@@ -926,11 +1045,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 const ScType *pty = (cty != nullptr && cty->kind == SC_TY_FUNC && i < cty->func.param_count)
                                         ? cty->func.params[i]
                                         : nullptr;
-                bool stdout_byte_arg = i == 0 && e->call.extent_check != nullptr &&
-                                       e->call.extent_check->stdout_byte_arg;
-                if (stdout_byte_arg) fputs("(const char *)(", em->out);
-                sc_emit_expr(em, e->call.args[i], true, pty);
-                if (stdout_byte_arg) fputc(')', em->out);
+                sc_emit_call_arg(em, e, i, pty);
             }
             fputc(')', em->out);
             break;
@@ -1111,6 +1226,9 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             break;
         }
         case SC_STMT_VAR: {
+            const ScTemporaryDrop *plan = s->var.init != nullptr ? s->var.init->temporary_drops : nullptr;
+            sc_emit_temporary_decls(em, plan);
+            if (s->var.init != nullptr) sc_emit_call_sequence_decls(em, s->var.init->call_sequences);
             sc_indent(em);
             if (s->var.used_at_compile_time) fputs("[[maybe_unused]] ", em->out);
             if (s->var.is_static) fputs("static ", em->out);
@@ -1118,7 +1236,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             if (s->var.init != nullptr) {
                 fputs(" = ", em->out);
                 em->static_init = s->var.is_static;
-                sc_emit_expr(em, s->var.init, true, s->var.resolved_type);
+                sc_emit_expr_value(em, s->var.init, true, s->var.resolved_type);
                 em->static_init = false;
             } else if (sc_type_is_owned(s->var.resolved_type)) {
                 /* An owned pointer starts null; an owned slice or a droppable
@@ -1126,13 +1244,28 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 fputs(s->var.resolved_type->kind == SC_TY_PTR ? " = nullptr" : " = {}", em->out);
             }
             fputs(";\n", em->out);
+            sc_emit_temporary_drops(em, plan);
             if (s->var.drop_flag) sc_emit_drop_flag_decl(em, s->var.name, s->var.is_static || s->var.init != nullptr, s->var.is_static);
             break;
         }
         case SC_STMT_EXPR: {
             const ScStmt *overwrite = sc_overwrite_body(s);
             if (overwrite != nullptr) {
+                const ScTemporaryDrop *plan = s->expr.expr->temporary_drops;
+                if (plan != nullptr) {
+                    sc_indent(em);
+                    fputs("{\n", em->out);
+                    em->indent++;
+                    sc_emit_temporary_decls(em, plan);
+                    sc_emit_call_sequence_decls(em, s->expr.expr->call_sequences);
+                }
                 sc_emit_stmt(em, overwrite);
+                if (plan != nullptr) {
+                    sc_emit_temporary_drops(em, plan);
+                    em->indent--;
+                    sc_indent(em);
+                    fputs("}\n", em->out);
+                }
                 break;
             }
             sc_indent(em);
@@ -1170,9 +1303,15 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
             sc_emit_stmt(em, s->while_s.body);
             break;
         case SC_STMT_FOR: {
-            /* A declaration the for drops at its end must outlive the loop in
-             * C, so it moves into a block around it. */
-            bool hoist = s->exit.count > 0;
+            /* Statement-style initialization belongs in the surrounding block
+             * when it needs temporary declarations or drops. */
+            const ScStmt *init = s->for_s.init;
+            const ScExpr *value = nullptr;
+            if (init != nullptr) {
+                if (init->kind == SC_STMT_VAR) value = init->var.init;
+                else if (init->kind == SC_STMT_EXPR && sc_overwrite_body(init) != nullptr) value = init->expr.expr;
+            }
+            bool hoist = s->exit.count > 0 || (value != nullptr && value->temporary_drops != nullptr);
             if (hoist) {
                 sc_indent(em);
                 fputs("{\n", em->out);
