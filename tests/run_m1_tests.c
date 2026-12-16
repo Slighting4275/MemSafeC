@@ -234,31 +234,34 @@ static void test_fail_suite(void) {
         if (fp == nullptr) exit(1);
         char line[128] = {};
         if (fgets(line, sizeof(line), fp) == nullptr) exit(1);
-        fclose(fp);
 
         if (strncmp(line, "// EXPECT:", 10) != 0) {
             fprintf(stderr, "FAIL: missing // EXPECT: header in %s\n", f);
             exit(1);
         }
-        char *code = line + 10;
-        while (*code == ' ' || *code == '\t') code++;
-        size_t clen = strlen(code);
-        while (clen > 0 && (code[clen - 1] == '\n' || code[clen - 1] == '\r' || code[clen - 1] == ' ')) {
-            code[--clen] = '\0';
-        }
-
         const char *chk_argv[] = { SC_BIN, "check", f, nullptr };
         ScProcResult r = run_cmd(chk_argv);
         if (r.exit_code == 0) {
-            fprintf(stderr, "FAIL [expected rejection %s] %s: compiler succeeded!\n", code, f);
+            fprintf(stderr, "FAIL [expected rejection] %s: compiler succeeded!\n", f);
             exit(1);
         }
-        if (strstr(r.stderr_buf, code) == nullptr) {
-            fprintf(stderr, "FAIL [wrong diagnostic] %s: expected %s, got:\n%s\n", f, code, r.stderr_buf);
-            exit(1);
-        }
+
+        char first_expected[sizeof line] = {};
+        do {
+            char *expected = line + 10;
+            expected += strspn(expected, " \t");
+            size_t len = strlen(expected);
+            while (len > 0 && strchr("\r\n \t", expected[len - 1]) != nullptr) expected[--len] = '\0';
+            if (len == 0 || strstr(r.stderr_buf, expected) == nullptr) {
+                fprintf(stderr, "FAIL [wrong diagnostic] %s: expected %s, got:\n%s\n", f, expected, r.stderr_buf);
+                exit(1);
+            }
+            if (first_expected[0] == '\0') strcpy(first_expected, expected);
+        } while (fgets(line, sizeof(line), fp) != nullptr && strncmp(line, "// EXPECT:", 10) == 0);
+
+        fclose(fp);
         sc_proc_free(&r);
-        printf("PASS [rejected %s] %s\n", code, f);
+        printf("PASS [rejected %s] %s\n", first_expected, f);
         free(files[i]);
     }
     free(files);
