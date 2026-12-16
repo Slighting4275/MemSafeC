@@ -106,7 +106,7 @@ COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
 
-.PHONY: all release debug install dist test safety-test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-runtime fuzz-replay pre-tag spec-limits release-facts verify-release codegen-identity clean
+.PHONY: all release debug install dist test safety-test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-runtime fuzz-replay pre-tag spec-limits release-facts check-release verify-release codegen-identity clean
 
 all: release
 
@@ -141,6 +141,31 @@ $(BUILD_DIR)/release: tools/release.c $(OBJ_REL_DIR)/backend/sha256.o
 # Markdown commit, archive, and SHA-256 lines for the release notes and both wikis.
 release-facts: $(BUILD_DIR)/release
 	./$(BUILD_DIR)/release facts "$(RELEASE_RECORD)"
+
+# Build the archive intended for publication and compare its banners with its tag.
+check-release: private export DIST_REV := $(DIST_REV)
+check-release: $(BUILD_DIR)/release
+	@set -eu; \
+	if ! printf '%s\n' "$$DIST_REV" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$$'; then \
+		printf '%s\n' 'check-release requires DIST_REV=vMAJOR.MINOR.PATCH' >&2; exit 2; \
+	fi; \
+	commit=$$(git rev-parse --verify "refs/tags/$$DIST_REV^{commit}"); \
+	base="$(BUILD_DIR)/safec23-$$commit"; \
+	./$(BUILD_DIR)/release facts "$$base.release"; \
+	work=$$(mktemp -d "$(BUILD_DIR)/check-release.XXXXXX"); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	tar -xzf "$$base.tar.gz" -C "$$work" --strip-components=1; \
+	$(MAKE) -C "$$work" BUILD_DIR=build release; \
+	expected="safec23 $${DIST_REV#v} "; \
+	for flag in --version -V --help; do \
+		output=$$("$$work/build/safec23" "$$flag"); \
+		banner=$$(printf '%s\n' "$$output" | sed -n '1p'); \
+		case "$$banner" in \
+			"$$expected"*) ;; \
+			*) printf 'FAIL %s %s: expected %s, got %s\n' "$$DIST_REV" "$$flag" "$$expected" "$$banner" >&2; exit 1 ;; \
+		esac; \
+	done; \
+	printf 'PASS %s archive banners match for --version, -V, and --help\n' "$$DIST_REV"
 
 # RELEASE_URLS: one entry per host, either a base URL serving both assets or
 # ARCHIVE_URL,CHECKSUM_URL when the host stores each upload separately (GitLab).

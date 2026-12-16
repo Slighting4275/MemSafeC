@@ -146,11 +146,19 @@ make install PREFIX=/usr/local DESTDIR="$PWD/build/stage"
 
 ```sh
 make dist
-make dist DIST_REV=v20.0.2
 make dist DIST_REV=HEAD SOURCE_DATE_EPOCH=1700000000
 ```
 
-Alongside the archive, `make dist` writes `safec23-<commit>.tar.gz.sha256` and the release record `safec23-<commit>.release`. The record holds the commit, archive name, byte count, and SHA-256 digest. Use it as the single source for release notes, both wikis, and the download check:
+Alongside the archive, `make dist` writes `safec23-<commit>.tar.gz.sha256` and the release record `safec23-<commit>.release`. The record holds the commit, archive name, byte count, and SHA-256 digest.
+
+Before publishing, take the archive and checksum from the `memsafec-release-package` artifact in the [Verify release package workflow](.github/workflows/release-package.yml) for the tag. The workflow makes the artifact available only after building the compiler from that archive and checking that `--version`, `-V`, and `--help` all report the tagged version. When packaging locally, run the same check before uploading either asset.
+
+```sh
+make dist DIST_REV=v20.0.2
+make check-release DIST_REV=v20.0.2
+```
+
+Use the release record for the release notes, both wikis, and the download check after publication.
 
 ```sh
 make release-facts DIST_REV=v20.0.2      # Markdown commit, archive, and digest lines
