@@ -51,7 +51,7 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 
 `SC0015` reports `--retain-bounds-checks` outside a native build. Use the option with `build --backend=native` to build a reference executable for bounds-check comparisons.
 
-`SC0029` reports a malformed macro definition or invocation, invalid token paste, invalid numeric literal after preprocessing, or invalid preprocessing expression. For a macro error, check the arguments and replacement tokens. For an expression error, use an integer expression with valid literals and arithmetic. When a `#embed` limit depends on whether a macro is defined, use a separate `#if` to choose the numeric limit.
+`SC0029` reports a malformed macro definition or invocation, invalid token paste, invalid numeric literal after preprocessing, or invalid preprocessing expression. For a macro error, check the arguments and replacement tokens. Arithmetic diagnostics point to the failing operator and explain how to correct its operands. When a `#embed` limit depends on whether a macro is defined, use a separate `#if` to choose the numeric limit.
 
 `SC0030` reports an unsupported or repeated `#embed` parameter, a missing limit delimiter, or a negative limit. `#embed` accepts one `limit(...)` or `__limit__(...)` parameter with a nonnegative preprocessing integer expression. A limit of zero embeds no bytes.
 

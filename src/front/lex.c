@@ -163,6 +163,30 @@ static bool sc_is_ident_cont(unsigned char c) {
     return isalnum(c) || c == '_';
 }
 
+static size_t sc_scan_pp_number_tail(const char *text, size_t len, size_t pos, bool stop_at_range) {
+    while (pos < len) {
+        unsigned char c = (unsigned char)text[pos];
+        if (stop_at_range && c == '.' && pos + 1 < len && text[pos + 1] == '.') break;
+        if (sc_is_ident_cont(c) || c == '.') {
+            ++pos;
+        } else if ((c == '+' || c == '-') && strchr("eEpP", text[pos - 1]) != nullptr) {
+            ++pos;
+        } else if (c == '\'' && pos + 1 < len && sc_is_ident_cont((unsigned char)text[pos + 1])) {
+            ++pos;
+        } else {
+            break;
+        }
+    }
+    return pos;
+}
+
+bool sc_lex_is_pp_number(const char *text, size_t len) {
+    if (len == 0) return false;
+    size_t first = text[0] == '.' ? 1 : 0;
+    return first < len && isdigit((unsigned char)text[first]) &&
+           sc_scan_pp_number_tail(text, len, first + 1, false) == len;
+}
+
 typedef struct ScKwEntry {
     const char *text;
     ScTokKind kind;
@@ -474,6 +498,10 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                                   invalid_digit ? "invalid digit in octal literal" : "integer literal exceeds 64 bits");
                 }
             }
+            /* A malformed suffix is part of the number, even if it names a macro. */
+            size_t end = sc_scan_pp_number_tail(src, len, i, true);
+            if (end > i) tok.kind = SC_TOK_PP_NUMBER;
+            i = end;
             tok.span.len = (uint32_t)(i - start);
             sc_tokvec_push(out_tokens, tok);
             continue;

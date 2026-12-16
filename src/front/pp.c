@@ -1,6 +1,5 @@
 #include "front/pp.h"
 
-#include <ctype.h>
 #include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -296,22 +295,6 @@ static const char *sc_pp_text(ScPpState *pp, const ScPpToken *token, size_t *len
     return sc_intern_str(pp->intern, sc_intern_n(pp->intern, number, *len));
 }
 
-/* A preprocessing number can survive until another macro stringizes or
- * extends it, even if it is not a valid numeric literal by itself. */
-static bool sc_pp_number(const char *text, size_t len) {
-    if (len == 0) return false;
-    size_t first = text[0] == '.' ? 1 : 0;
-    if (first == len || !isdigit((unsigned char)text[first])) return false;
-    for (size_t i = first + 1; i < len; ++i) {
-        unsigned char c = (unsigned char)text[i];
-        if (isalnum(c) || c == '_' || c == '.') continue;
-        if ((c == '+' || c == '-') && strchr("eEpP", text[i - 1]) != nullptr) continue;
-        if (c == '\'' && i + 1 < len && (isalnum((unsigned char)text[i + 1]) || text[i + 1] == '_')) continue;
-        return false;
-    }
-    return true;
-}
-
 static bool sc_pp_paste(ScPpState *pp, ScSpan span, ScPpToken left, ScPpToken right, ScPpToken *out) {
     if (left.token.kind == SC_TOK_EOF || right.token.kind == SC_TOK_EOF) {
         *out = left.token.kind == SC_TOK_EOF ? right : left;
@@ -339,7 +322,8 @@ static bool sc_pp_paste(ScPpState *pp, ScSpan span, ScPpToken left, ScPpToken ri
     diag.out = nullptr;
     bool ok = sc_lex_file(&source, pp->intern, &diag, file, &tokens) &&
               tokens.len == 2 && tokens.data[0].span.len == a + b;
-    bool pp_number = !ok && sc_pp_number(text, a + b);
+    /* Another macro can complete or stringize an invalid numeric literal. */
+    bool pp_number = !ok && sc_lex_is_pp_number(text, a + b);
     if (ok || pp_number) {
         ScToken lexed = ok ? tokens.data[0] : (ScToken){ .kind = SC_TOK_PP_NUMBER };
         *out = (ScPpToken){ .token = lexed,
@@ -668,12 +652,15 @@ static bool sc_pp_take(ScPpIntegerExpr *expr, ScTokKind kind) {
     return true;
 }
 
-static void sc_pp_integer_error(ScPpIntegerExpr *expr, const char *message) {
+static void sc_pp_integer_error_at(ScPpIntegerExpr *expr, ScSpan span, const char *message, const char *help) {
     if (expr->valid) {
-        sc_diag_emit(expr->pp->diag, SC_DIAG_ERROR, "SC0029", expr->span, message, nullptr, 0, nullptr,
-                     "Use a valid integer constant expression after macro expansion.");
+        sc_diag_emit(expr->pp->diag, SC_DIAG_ERROR, "SC0029", span, message, nullptr, 0, nullptr, help);
     }
     expr->valid = false;
+}
+
+static void sc_pp_integer_error(ScPpIntegerExpr *expr, const char *message) {
+    sc_pp_integer_error_at(expr, expr->span, message, "Use a valid integer constant expression after macro expansion.");
 }
 
 static unsigned sc_pp_precedence(ScTokKind op) {
@@ -692,11 +679,18 @@ static unsigned sc_pp_precedence(ScTokKind op) {
     }
 }
 
-static ScPpValue sc_pp_apply_op(ScPpIntegerExpr *expr, ScTokKind op, ScPpValue left, ScPpValue right,
+static ScPpValue sc_pp_arithmetic_error(ScPpIntegerExpr *expr, ScToken operation, const char *message,
+                                        const char *help) {
+    sc_pp_integer_error_at(expr, operation.span, message, help);
+    return (ScPpValue){};
+}
+
+static ScPpValue sc_pp_apply_op(ScPpIntegerExpr *expr, ScToken operation, ScPpValue left, ScPpValue right,
                                bool evaluate) {
     uint64_t a = left.bits, b = right.bits;
     int64_t sa = (int64_t)a, sb = (int64_t)b, signed_result;
     bool is_unsigned = left.is_unsigned || right.is_unsigned;
+    ScTokKind op = operation.kind;
     switch (op) {
         case SC_TOK_PIPEPIPE: return (ScPpValue){ .bits = a != 0 || b != 0 };
         case SC_TOK_AMPAMP: return (ScPpValue){ .bits = a != 0 && b != 0 };
@@ -712,7 +706,17 @@ static ScPpValue sc_pp_apply_op(ScPpIntegerExpr *expr, ScTokKind op, ScPpValue l
         case SC_TOK_LSHIFT:
         case SC_TOK_RSHIFT:
             if (!evaluate) return (ScPpValue){ 0, left.is_unsigned };
-            if (b >= 64 || (op == SC_TOK_LSHIFT && !left.is_unsigned && a > (uint64_t)INT64_MAX >> b)) break;
+            if (b >= 64) {
+                return sc_pp_arithmetic_error(expr, operation, "invalid shift count in preprocessing integer expression",
+                                              "Use a shift count between 0 and 63.");
+            }
+            if (op == SC_TOK_LSHIFT && !left.is_unsigned) {
+                if (sa < 0) {
+                    return sc_pp_arithmetic_error(expr, operation, "left shift of a negative signed value",
+                                                  "Use a nonnegative operand or an unsigned value.");
+                }
+                if (a > (uint64_t)INT64_MAX >> b) break;
+            }
             return (ScPpValue){ op == SC_TOK_LSHIFT ? a << b :
                                 left.is_unsigned ? a >> b : (uint64_t)(sa >> b), left.is_unsigned };
         case SC_TOK_PLUS:
@@ -727,13 +731,23 @@ static ScPpValue sc_pp_apply_op(ScPpIntegerExpr *expr, ScTokKind op, ScPpValue l
         case SC_TOK_SLASH:
         case SC_TOK_PERCENT:
             if (!evaluate) return (ScPpValue){ 0, is_unsigned };
-            if (b == 0 || (!is_unsigned && sa == INT64_MIN && sb == -1)) break;
+            if (b == 0) {
+                const char *message = op == SC_TOK_SLASH ? "division by zero in preprocessing integer expression" :
+                                                          "remainder by zero in preprocessing integer expression";
+                return sc_pp_arithmetic_error(expr, operation, message, "Use a nonzero divisor.");
+            }
+            if (!is_unsigned && sa == INT64_MIN && sb == -1) {
+                return sc_pp_arithmetic_error(expr, operation, "signed division overflows in preprocessing integer expression",
+                                              "Use a different dividend or divisor for the smallest signed integer.");
+            }
             return (ScPpValue){ op == SC_TOK_SLASH ? (is_unsigned ? a / b : (uint64_t)(sa / sb)) :
                                                     (is_unsigned ? a % b : (uint64_t)(sa % sb)), is_unsigned };
-        default: break;
+        default:
+            sc_pp_integer_error(expr, "unsupported operator in preprocessing integer expression");
+            return (ScPpValue){};
     }
-    sc_pp_integer_error(expr, "invalid arithmetic in preprocessing integer expression");
-    return (ScPpValue){};
+    return sc_pp_arithmetic_error(expr, operation, "signed overflow in preprocessing integer expression",
+                                  "Choose operands that keep the signed result within the 64-bit range.");
 }
 
 static ScPpValue sc_pp_parse_integer_expr(ScPpIntegerExpr *expr, unsigned precedence, bool evaluate);
@@ -759,7 +773,7 @@ static ScPpValue sc_pp_parse_integer_operand(ScPpIntegerExpr *expr, bool evaluat
         }
         if (tok.kind == SC_TOK_PLUS || tok.kind == SC_TOK_MINUS || tok.kind == SC_TOK_TILDE || tok.kind == SC_TOK_BANG) {
             ScPpValue result = sc_pp_parse_integer_expr(expr, 11, evaluate);
-            if (tok.kind == SC_TOK_MINUS) return sc_pp_apply_op(expr, SC_TOK_MINUS, (ScPpValue){}, result, evaluate);
+            if (tok.kind == SC_TOK_MINUS) return sc_pp_apply_op(expr, tok, (ScPpValue){}, result, evaluate);
             if (tok.kind == SC_TOK_TILDE) result.bits = ~result.bits;
             if (tok.kind == SC_TOK_BANG) result = (ScPpValue){ .bits = result.bits == 0 };
             return result;
@@ -776,13 +790,14 @@ static ScPpValue sc_pp_parse_integer_expr(ScPpIntegerExpr *expr, unsigned preced
     }
     ScPpValue left = sc_pp_parse_integer_operand(expr, evaluate);
     while (expr->valid && expr->pos < expr->count) {
-        ScTokKind op = expr->tokens[expr->pos].kind;
-        unsigned next = sc_pp_precedence(op);
+        ScToken operation = expr->tokens[expr->pos];
+        unsigned next = sc_pp_precedence(operation.kind);
         if (next == 0 || next < precedence) break;
         ++expr->pos;
-        bool take_right = !((op == SC_TOK_PIPEPIPE && left.bits != 0) || (op == SC_TOK_AMPAMP && left.bits == 0));
+        bool take_right = !((operation.kind == SC_TOK_PIPEPIPE && left.bits != 0) ||
+                            (operation.kind == SC_TOK_AMPAMP && left.bits == 0));
         ScPpValue right = sc_pp_parse_integer_expr(expr, next + 1, evaluate && take_right);
-        left = sc_pp_apply_op(expr, op, left, right, evaluate);
+        left = sc_pp_apply_op(expr, operation, left, right, evaluate);
     }
     if (expr->valid && precedence == 0 && sc_pp_take(expr, SC_TOK_QUESTION)) {
         ScPpValue yes = sc_pp_parse_integer_expr(expr, 0, evaluate && left.bits != 0);

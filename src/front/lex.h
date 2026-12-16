@@ -10,6 +10,8 @@ void sc_tokvec_init(ScTokenVec *v);
 void sc_tokvec_destroy(ScTokenVec *v);
 void sc_tokvec_push(ScTokenVec *v, ScToken tok);
 
+bool sc_lex_is_pp_number(const char *text, size_t len);
+
 [[nodiscard]] bool sc_lex_file(ScSourceManager *srcmgr,
                                ScInterner *intern,
                                ScDiagEngine *diag,
