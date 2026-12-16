@@ -778,8 +778,22 @@ static ScPpValue sc_pp_condition(ScPpCondition *expr, unsigned precedence, bool 
     return left;
 }
 
+static bool sc_pp_eval_integer_expr(ScPpState *pp, ScSpan span, const ScToken *line, size_t count,
+                                    ScPpValue *result) {
+    ScTokenVec expanded = {};
+    bool ok = sc_pp_expand_source(pp, line, count, &expanded);
+    if (ok) {
+        ScPpCondition expr = { .pp = pp, .tokens = expanded.data, .count = expanded.len, .span = span, .valid = true };
+        *result = sc_pp_condition(&expr, 0, true);
+        if (expr.pos != expr.count) sc_pp_condition_error(&expr, "unexpected token in preprocessing condition");
+        ok = expr.valid;
+    }
+    sc_tokvec_destroy(&expanded);
+    return ok;
+}
+
 static bool sc_pp_eval_if_expr(ScPpState *pp, ScSpan span, const ScToken *line, size_t count, bool *result) {
-    ScTokenVec prepared = {}, expanded = {};
+    ScTokenVec prepared = {};
     ScSymId defined = sc_intern(pp->intern, "defined");
     bool ok = true;
     for (size_t i = 0; i < count; ++i) {
@@ -799,14 +813,9 @@ static bool sc_pp_eval_if_expr(ScPpState *pp, ScSpan span, const ScToken *line, 
         }
         sc_tokvec_push(&prepared, tok);
     }
-    if (ok) ok = sc_pp_expand_source(pp, prepared.data, prepared.len, &expanded);
-    if (ok) {
-        ScPpCondition expr = { .pp = pp, .tokens = expanded.data, .count = expanded.len, .span = span, .valid = true };
-        *result = sc_pp_condition(&expr, 0, true).bits != 0;
-        if (expr.pos != expr.count) sc_pp_condition_error(&expr, "unexpected token in preprocessing condition");
-        ok = expr.valid;
-    }
-    sc_tokvec_destroy(&expanded);
+    ScPpValue value = {};
+    if (ok) ok = sc_pp_eval_integer_expr(pp, span, prepared.data, prepared.len, &value);
+    *result = value.bits != 0;
     sc_tokvec_destroy(&prepared);
     return ok;
 }
@@ -868,6 +877,71 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
     ok = sc_pp_process_file(pp, file, out);
     --pp->include_depth;
     return ok;
+}
+
+static bool sc_pp_embed_parameter_error(ScPpState *pp, ScSpan span, const char *message) {
+    sc_diag_error(pp->diag, "SC0030", span, message);
+    return false;
+}
+
+static bool sc_pp_embed_limit(ScPpState *pp, const ScToken *line, size_t count, uint64_t *limit) {
+    if (count == 0) return true;
+    const char *name = sc_pp_identifier(line[0]) ? sc_intern_str(pp->intern, line[0].sym) : "";
+    if (strcmp(name, "limit") != 0 && strcmp(name, "__limit__") != 0) {
+        return sc_pp_embed_parameter_error(pp, line[0].span, "unsupported #embed parameter; expected limit(...)");
+    }
+    if (count < 2 || line[1].kind != SC_TOK_LPAREN) {
+        return sc_pp_embed_parameter_error(pp, line[0].span, "expected '(' after #embed limit");
+    }
+
+    size_t end = 2, depth = 1;
+    for (; end < count; ++end) {
+        if (line[end].kind == SC_TOK_LPAREN) ++depth;
+        else if (line[end].kind == SC_TOK_RPAREN && --depth == 0) break;
+    }
+    if (end == count) {
+        return sc_pp_embed_parameter_error(pp, line[0].span, "expected ')' after #embed limit expression");
+    }
+    if (end + 1 < count) {
+        return sc_pp_embed_parameter_error(pp, line[end + 1].span, "unsupported or repeated #embed parameter");
+    }
+
+    ScPpValue value;
+    if (!sc_pp_eval_integer_expr(pp, line[0].span, line + 2, end - 2, &value)) return false;
+    if (!value.is_unsigned && (int64_t)value.bits < 0) {
+        return sc_pp_embed_parameter_error(pp, line[0].span, "#embed limit must be nonnegative");
+    }
+    *limit = value.bits;
+    return true;
+}
+
+static bool sc_pp_embed(ScPpState *pp, ScFileId current, ScSpan span,
+                        const ScToken *line, size_t count, ScTokenVec *out) {
+    if (count == 0 || line[0].kind != SC_TOK_STR_LIT) {
+        sc_diag_error(pp->diag, "SC0027", span, "expected quoted file path after #embed");
+        return false;
+    }
+    uint64_t limit = UINT64_MAX;
+    if (!sc_pp_embed_limit(pp, line + 1, count - 1, &limit)) return false;
+
+    ScToken path = line[0];
+    ScFileId file = sc_pp_resolve_include(pp, current, sc_intern_str(pp->intern, path.sym));
+    if (file == SC_FILE_NONE) {
+        sc_diag_error(pp->diag, "SC0028", path.span, "#embed file not found");
+        return false;
+    }
+    const ScSourceFile *resource = sc_srcmgr_get(pp->srcmgr, file);
+    size_t len = limit < resource->len ? (size_t)limit : resource->len;
+    for (size_t i = 0; i < len; ++i) {
+        if (i > 0) sc_tokvec_push(out, (ScToken){ .kind = SC_TOK_COMMA, .span = path.span });
+        sc_tokvec_push(out, (ScToken){
+            .kind = SC_TOK_INT_LIT,
+            .span = path.span,
+            .int_val = (uint8_t)resource->content[i],
+            .int_is_unsigned = true,
+        });
+    }
+    return true;
 }
 
 static bool sc_pp_process_file(ScPpState *pp, ScFileId file_id, ScTokenVec *out) {
@@ -975,31 +1049,8 @@ static bool sc_pp_process_file(ScPpState *pp, ScFileId file_id, ScTokenVec *out)
                     sc_pp_undef(pp, raw.data[line_start + 1].sym);
                 }
             } else if (strcmp(dir_name, "embed") == 0) {
-                if (line_start + 1 >= line_end || raw.data[line_start + 1].kind != SC_TOK_STR_LIT) {
-                    sc_diag_error(pp->diag, "SC0027", dir.span, "expected quoted file path after #embed");
-                    ok = false;
-                    break;
-                }
-                ScToken arg = raw.data[line_start + 1];
-                const char *epath = sc_intern_str(pp->intern, arg.sym);
-                ScFileId eid = sc_pp_resolve_include(pp, file_id, epath);
-                if (eid == SC_FILE_NONE) {
-                    sc_diag_error(pp->diag, "SC0028", arg.span, "#embed file not found");
-                    ok = false;
-                    break;
-                }
-                const ScSourceFile *ef = sc_srcmgr_get(pp->srcmgr, eid);
-                for (size_t k = 0; k < ef->len; ++k) {
-                    if (k > 0) {
-                        sc_tokvec_push(out, (ScToken){ .kind = SC_TOK_COMMA, .span = arg.span });
-                    }
-                    sc_tokvec_push(out, (ScToken){
-                        .kind = SC_TOK_INT_LIT,
-                        .span = arg.span,
-                        .int_val = (uint8_t)ef->content[k],
-                        .int_is_unsigned = true,
-                    });
-                }
+                ok = sc_pp_embed(pp, file_id, dir.span, raw.data + line_start + 1, line_end - line_start - 1, out);
+                if (!ok) break;
             } else if (strcmp(dir_name, "include") == 0) {
                 ok = sc_pp_include(pp, file_id, dir.span, raw.data + line_start + 1, line_end - line_start - 1, out);
                 if (!ok) break;

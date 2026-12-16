@@ -51,7 +51,9 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 
 `SC0015` reports `--retain-bounds-checks` outside a native build. Use the option with `build --backend=native` to build a reference executable for bounds-check comparisons.
 
-`SC0029` reports a malformed macro definition or invocation, invalid token paste, or unsupported preprocessing condition. Check the argument count and the replacement tokens.
+`SC0029` reports a malformed macro definition or invocation, invalid token paste, or invalid preprocessing expression, including a `#embed` limit expression. Check the argument count and the replacement tokens.
+
+`SC0030` reports an unsupported or repeated `#embed` parameter, a missing limit delimiter, or a negative limit. `#embed` accepts one `limit(...)` or `__limit__(...)` parameter with a nonnegative preprocessing integer expression. A limit of zero embeds no bytes.
 
 `SC0124` reports an invalid or duplicate `switch` label, an unsupported controlling type, or unmarked fallthrough. A `case` value must be an integer constant expression. Mark intentional fallthrough from a nonempty case with `[[fallthrough]];`.
 
