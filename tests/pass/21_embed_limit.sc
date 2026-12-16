@@ -1,8 +1,10 @@
 #define BYTE_LIMIT(n) ((n) - 1)
+#define JOIN(a, b) a ## b
 
 int main(void) {
     const unsigned char one[3] = {
-#embed "embed_data.bin" __limit__(BYTE_LIMIT(2))
+#embed "embed_data.bin" __limit__(/* A block comment can span
+                                    physical lines. */ BYTE_LIMIT(JOIN(0x, 2)))
     };
     const unsigned char none[3] = {
 #embed "embed_data.bin" limit(0)

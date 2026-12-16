@@ -272,6 +272,27 @@ static uint64_t sc_parse_escape(const char *src, size_t len, size_t *pos) {
     }
 }
 
+static bool sc_parse_int_suffix(const char *suffix, size_t len, ScToken *tok) {
+    size_t pos = 0;
+    if (pos < len && (suffix[pos] == 'u' || suffix[pos] == 'U')) {
+        tok->int_is_unsigned = true;
+        ++pos;
+    }
+    if (pos < len && (suffix[pos] == 'l' || suffix[pos] == 'L')) {
+        char first = suffix[pos++];
+        tok->int_long_count = 1;
+        if (pos < len && suffix[pos] == first) {
+            tok->int_long_count = 2;
+            ++pos;
+        }
+    }
+    if (!tok->int_is_unsigned && pos < len && (suffix[pos] == 'u' || suffix[pos] == 'U')) {
+        tok->int_is_unsigned = true;
+        ++pos;
+    }
+    return pos == len;
+}
+
 bool sc_lex_file(ScSourceManager *srcmgr,
                  ScInterner *intern,
                  ScDiagEngine *diag,
@@ -328,9 +349,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                     closed = true;
                     break;
                 }
-                if (src[i] == '\n') {
-                    at_bol = true;
-                }
+                /* A block comment is one space, even across physical lines. */
                 i++;
             }
             if (!closed) {
@@ -381,10 +400,13 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             }
             unsigned radix = base == 10 && c == '0' ? 8U : (unsigned)base;
             bool invalid_digit = false, overflow = false;
+            bool previous_digit = false, invalid_separator = false;
 
             while (i < len) {
                 char d = src[i];
                 if (d == '\'') {
+                    invalid_separator |= !previous_digit;
+                    previous_digit = false;
                     i++;
                     continue;
                 }
@@ -394,6 +416,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 else if (d >= 'A' && d <= 'F') digit = (unsigned)(d - 'A' + 10);
                 else break;
                 if (digit >= (unsigned)base) break;
+                previous_digit = true;
                 invalid_digit |= digit >= radix;
                 overflow |= val > (UINT64_MAX - digit) / radix;
                 if (!overflow) val = val * radix + digit;
@@ -437,16 +460,13 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 tok.kind = SC_TOK_FLOAT_LIT;
                 tok.float_val = tok.float_is_f32 ? (double)strtof(fbuf, nullptr) : strtod(fbuf, nullptr);
             } else {
-                /* Integer suffixes: u/U, l/L, ll/LL */
+                size_t suffix_start = i;
                 while (i < len && (src[i] == 'u' || src[i] == 'U' || src[i] == 'l' || src[i] == 'L')) {
-                    if (src[i] == 'u' || src[i] == 'U') {
-                        tok.int_is_unsigned = true;
-                    } else {
-                        if (tok.int_long_count < 2) ++tok.int_long_count;
-                    }
                     i++;
                 }
-                tok.kind = SC_TOK_INT_LIT;
+                bool valid_suffix = sc_parse_int_suffix(src + suffix_start, i - suffix_start, &tok);
+                /* Keep incomplete preprocessing numbers available for token pasting. */
+                tok.kind = previous_digit && !invalid_separator && valid_suffix ? SC_TOK_INT_LIT : SC_TOK_PP_NUMBER;
                 tok.int_val = val;
                 tok.int_is_decimal = (radix == 10);
                 if (invalid_digit || overflow) {

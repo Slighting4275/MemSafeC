@@ -620,9 +620,20 @@ static bool sc_pp_expand_line(ScPpState *pp, const ScToken *raw, size_t count, S
     return ok;
 }
 
+static bool sc_pp_push_source_token(ScPpState *pp, ScTokenVec *out, ScToken token) {
+    if (token.kind == SC_TOK_PP_NUMBER) {
+        sc_diag_emit(pp->diag, SC_DIAG_ERROR, "SC0029", token.span,
+                     "invalid numeric literal after preprocessing", nullptr, 0, nullptr,
+                     "Check the literal's digits, separators, and suffix after macro expansion.");
+        return false;
+    }
+    sc_tokvec_push(out, token);
+    return true;
+}
+
 static bool sc_pp_expand_source(ScPpState *pp, const ScToken *raw, size_t count, ScTokenVec *out) {
     while (count != 0 && (!sc_pp_identifier(*raw) || sc_pp_find_macro(pp, raw->sym) == nullptr)) {
-        sc_tokvec_push(out, *raw++);
+        if (!sc_pp_push_source_token(pp, out, *raw++)) return false;
         --count;
     }
     if (count == 0) return true;
@@ -630,12 +641,8 @@ static bool sc_pp_expand_source(ScPpState *pp, const ScToken *raw, size_t count,
     bool ok = sc_pp_expand_line(pp, raw, count, &expanded);
     if (ok) {
         for (size_t i = 0; i < expanded.len; ++i) {
-            ScToken token = expanded.data[i].token;
-            if (token.kind == SC_TOK_PP_NUMBER) {
-                ok = sc_pp_macro_error(pp, token.span, "expanded preprocessing number is not a valid numeric literal");
-                break;
-            }
-            sc_tokvec_push(out, token);
+            ok = sc_pp_push_source_token(pp, out, expanded.data[i].token);
+            if (!ok) break;
         }
     }
     free(expanded.data);
@@ -647,22 +654,25 @@ typedef struct ScPpValue {
     bool is_unsigned;
 } ScPpValue;
 
-typedef struct ScPpCondition {
+typedef struct ScPpIntegerExpr {
     ScPpState *pp;
     const ScToken *tokens;
     size_t count, pos;
     ScSpan span;
     bool valid;
-} ScPpCondition;
+} ScPpIntegerExpr;
 
-static bool sc_pp_take(ScPpCondition *expr, ScTokKind kind) {
+static bool sc_pp_take(ScPpIntegerExpr *expr, ScTokKind kind) {
     if (expr->pos == expr->count || expr->tokens[expr->pos].kind != kind) return false;
     ++expr->pos;
     return true;
 }
 
-static void sc_pp_condition_error(ScPpCondition *expr, const char *message) {
-    if (expr->valid) sc_pp_macro_error(expr->pp, expr->span, message);
+static void sc_pp_integer_error(ScPpIntegerExpr *expr, const char *message) {
+    if (expr->valid) {
+        sc_diag_emit(expr->pp->diag, SC_DIAG_ERROR, "SC0029", expr->span, message, nullptr, 0, nullptr,
+                     "Use a valid integer constant expression after macro expansion.");
+    }
     expr->valid = false;
 }
 
@@ -682,7 +692,7 @@ static unsigned sc_pp_precedence(ScTokKind op) {
     }
 }
 
-static ScPpValue sc_pp_apply_op(ScPpCondition *expr, ScTokKind op, ScPpValue left, ScPpValue right,
+static ScPpValue sc_pp_apply_op(ScPpIntegerExpr *expr, ScTokKind op, ScPpValue left, ScPpValue right,
                                bool evaluate) {
     uint64_t a = left.bits, b = right.bits;
     int64_t sa = (int64_t)a, sb = (int64_t)b, signed_result;
@@ -722,56 +732,62 @@ static ScPpValue sc_pp_apply_op(ScPpCondition *expr, ScTokKind op, ScPpValue lef
                                                     (is_unsigned ? a % b : (uint64_t)(sa % sb)), is_unsigned };
         default: break;
     }
-    sc_pp_condition_error(expr, "invalid arithmetic in preprocessing condition");
+    sc_pp_integer_error(expr, "invalid arithmetic in preprocessing integer expression");
     return (ScPpValue){};
 }
 
-static ScPpValue sc_pp_condition(ScPpCondition *expr, unsigned precedence, bool evaluate);
+static ScPpValue sc_pp_parse_integer_expr(ScPpIntegerExpr *expr, unsigned precedence, bool evaluate);
 
-static ScPpValue sc_pp_condition_operand(ScPpCondition *expr, bool evaluate) {
+static ScPpValue sc_pp_parse_integer_operand(ScPpIntegerExpr *expr, bool evaluate) {
     if (expr->pos < expr->count) {
         ScToken tok = expr->tokens[expr->pos++];
         if (tok.kind == SC_TOK_LPAREN) {
-            ScPpValue result = sc_pp_condition(expr, 0, evaluate);
-            if (!sc_pp_take(expr, SC_TOK_RPAREN)) sc_pp_condition_error(expr, "expected ')' in preprocessing condition");
+            ScPpValue result = sc_pp_parse_integer_expr(expr, 0, evaluate);
+            if (!sc_pp_take(expr, SC_TOK_RPAREN)) sc_pp_integer_error(expr, "expected ')' in preprocessing integer expression");
             return result;
         }
         if (tok.kind == SC_TOK_INT_LIT || tok.kind == SC_TOK_CHAR_LIT) {
             return (ScPpValue){ tok.int_val, tok.int_is_unsigned ||
                                (tok.kind == SC_TOK_INT_LIT && !tok.int_is_decimal && tok.int_val > INT64_MAX) };
         }
-        if (sc_pp_identifier(tok)) return (ScPpValue){ .bits = tok.kind == SC_TOK_KW_TRUE };
+        if (sc_pp_identifier(tok)) {
+            if (tok.kind == SC_TOK_IDENT && strcmp(sc_intern_str(expr->pp->intern, tok.sym), "defined") == 0) {
+                expr->span = tok.span;
+                sc_pp_integer_error(expr, "use 'defined' directly in #if or #elif and use a numeric value here");
+            }
+            return (ScPpValue){ .bits = tok.kind == SC_TOK_KW_TRUE };
+        }
         if (tok.kind == SC_TOK_PLUS || tok.kind == SC_TOK_MINUS || tok.kind == SC_TOK_TILDE || tok.kind == SC_TOK_BANG) {
-            ScPpValue result = sc_pp_condition(expr, 11, evaluate);
+            ScPpValue result = sc_pp_parse_integer_expr(expr, 11, evaluate);
             if (tok.kind == SC_TOK_MINUS) return sc_pp_apply_op(expr, SC_TOK_MINUS, (ScPpValue){}, result, evaluate);
             if (tok.kind == SC_TOK_TILDE) result.bits = ~result.bits;
             if (tok.kind == SC_TOK_BANG) result = (ScPpValue){ .bits = result.bits == 0 };
             return result;
         }
     }
-    sc_pp_condition_error(expr, "expected an integer expression in preprocessing condition");
+    sc_pp_integer_error(expr, "expected an integer operand in preprocessing expression");
     return (ScPpValue){};
 }
 
-static ScPpValue sc_pp_condition(ScPpCondition *expr, unsigned precedence, bool evaluate) {
+static ScPpValue sc_pp_parse_integer_expr(ScPpIntegerExpr *expr, unsigned precedence, bool evaluate) {
     if (!sc_recursion_enter(expr->pp->diag, expr->span)) {
         expr->valid = false;
         return (ScPpValue){};
     }
-    ScPpValue left = sc_pp_condition_operand(expr, evaluate);
+    ScPpValue left = sc_pp_parse_integer_operand(expr, evaluate);
     while (expr->valid && expr->pos < expr->count) {
         ScTokKind op = expr->tokens[expr->pos].kind;
         unsigned next = sc_pp_precedence(op);
         if (next == 0 || next < precedence) break;
         ++expr->pos;
         bool take_right = !((op == SC_TOK_PIPEPIPE && left.bits != 0) || (op == SC_TOK_AMPAMP && left.bits == 0));
-        ScPpValue right = sc_pp_condition(expr, next + 1, evaluate && take_right);
+        ScPpValue right = sc_pp_parse_integer_expr(expr, next + 1, evaluate && take_right);
         left = sc_pp_apply_op(expr, op, left, right, evaluate);
     }
     if (expr->valid && precedence == 0 && sc_pp_take(expr, SC_TOK_QUESTION)) {
-        ScPpValue yes = sc_pp_condition(expr, 0, evaluate && left.bits != 0);
-        if (!sc_pp_take(expr, SC_TOK_COLON)) sc_pp_condition_error(expr, "expected ':' in preprocessing condition");
-        ScPpValue no = expr->valid ? sc_pp_condition(expr, 0, evaluate && left.bits == 0) : (ScPpValue){};
+        ScPpValue yes = sc_pp_parse_integer_expr(expr, 0, evaluate && left.bits != 0);
+        if (!sc_pp_take(expr, SC_TOK_COLON)) sc_pp_integer_error(expr, "expected ':' in preprocessing integer expression");
+        ScPpValue no = expr->valid ? sc_pp_parse_integer_expr(expr, 0, evaluate && left.bits == 0) : (ScPpValue){};
         left = (ScPpValue){ left.bits != 0 ? yes.bits : no.bits, yes.is_unsigned || no.is_unsigned };
     }
     sc_recursion_leave(expr->pp->diag);
@@ -783,9 +799,9 @@ static bool sc_pp_eval_integer_expr(ScPpState *pp, ScSpan span, const ScToken *l
     ScTokenVec expanded = {};
     bool ok = sc_pp_expand_source(pp, line, count, &expanded);
     if (ok) {
-        ScPpCondition expr = { .pp = pp, .tokens = expanded.data, .count = expanded.len, .span = span, .valid = true };
-        *result = sc_pp_condition(&expr, 0, true);
-        if (expr.pos != expr.count) sc_pp_condition_error(&expr, "unexpected token in preprocessing condition");
+        ScPpIntegerExpr expr = { .pp = pp, .tokens = expanded.data, .count = expanded.len, .span = span, .valid = true };
+        *result = sc_pp_parse_integer_expr(&expr, 0, true);
+        if (expr.pos != expr.count) sc_pp_integer_error(&expr, "unexpected token in preprocessing integer expression");
         ok = expr.valid;
     }
     sc_tokvec_destroy(&expanded);
@@ -880,7 +896,8 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
 }
 
 static bool sc_pp_embed_parameter_error(ScPpState *pp, ScSpan span, const char *message) {
-    sc_diag_error(pp->diag, "SC0030", span, message);
+    sc_diag_emit(pp->diag, SC_DIAG_ERROR, "SC0030", span, message, nullptr, 0, nullptr,
+                 "Use a single limit(...) parameter with a nonnegative integer expression.");
     return false;
 }
 
@@ -903,7 +920,7 @@ static bool sc_pp_embed_limit(ScPpState *pp, const ScToken *line, size_t count, 
         return sc_pp_embed_parameter_error(pp, line[0].span, "expected ')' after #embed limit expression");
     }
     if (end + 1 < count) {
-        return sc_pp_embed_parameter_error(pp, line[end + 1].span, "unsupported or repeated #embed parameter");
+        return sc_pp_embed_parameter_error(pp, line[end + 1].span, "remove the extra #embed parameter");
     }
 
     ScPpValue value;
