@@ -1,6 +1,6 @@
 # Refinement of the executable LIR validator
 
-The checked unit supplies six real functions linked into `check_translation`. It covers affine addition, scaling, equality, constant detection, terminal observation equivalence, and the final LIR decision. The proof establishes these functions’ source semantics on their declared inputs. Parser admission, address bookkeeping, the remainder of LIR evaluation and machine-code validation still require implementation proofs.
+The checked unit supplies six real functions linked into `check_translation`. It covers affine addition, scaling, equality, constant detection, terminal observation equivalence, and the final LIR decision. The proof establishes these functions’ source semantics on their declared inputs. The guarded LIR acceptance proof now discharges the observation premise with source rules for the actual parser and evaluator. Machine-code validation retains its separate scope. [Composed acceptance proof](VALIDATOR_ACCEPTANCE.md)
 
 ## Exact proof subject
 
@@ -19,7 +19,7 @@ The checker matches the public enum and structure declarations and consumes ever
 | `uint64_t` word operations and conversions | Affine helpers use unsigned C23 addition and multiplication modulo $2^{64}$. The supported nonnegative `int` literal conversions are exact. Word shifts, decimal conversion, register index conversion, address arithmetic and the signed production-immediate conversion lie outside the source checker. |
 | `TvStatus` | The declared sum of verified, invalid, and unsupported. Invalid takes precedence over unsupported. Only two successful observations can proceed to the equality branch. A defined terminal trap is an observation on a verified path. An invalid or unsupported parse is a status and supplies no such observation. |
 
-The refinement proof checks the affine and terminal observation rows for the six functions. The relationship for the machine state after parsing and evaluation is a specification for the remaining proof. It requires the real interpreter's register and cell arrays to agree with the model log and its slot layout, including updates after stores and initialization across allocations.
+The six-function proof checks the affine and terminal observation rows. The composed acceptance proof establishes the machine-state relationship after parsing and evaluation, including register freshness, slot containment and initialization after stores. [Acceptance induction](VALIDATOR_ACCEPTANCE.md#checked-composition)
 
 ## The implementation theorems
 
@@ -34,7 +34,7 @@ The refinement proof checks the affine and terminal observation rows for the six
 
 The decision proof covers all nine pairs of status tags. Word, flag and arity inputs in each case remain symbolic. Cases are complete over the declared status datatype. The projection check makes no finite sampling assumption about Word64 values.
 
-Let the two admitted executable observations represent the symbolic results of the mathematical interpreter on two corresponding guarded traces. When the real decision returns verified, the checked projection theorem gives equality of those observations in the mathematical model. The already machine-checked [model acceptance theorem](VALIDATOR_SOUNDNESS.md) then entails equal concrete return values or terminal traps for every admitted Word64 tuple. This is a compositional implication with an explicit premise on the parser and evaluator. Establishing that premise for each real artifact accepted by `check_translation` is the next implementation obligation. The typed interface and optional machine mode impose additional checks beyond the LIR decision.
+Let the two admitted executable observations represent the symbolic results of the mathematical interpreter on two corresponding guarded traces. When the real decision returns verified, the checked projection theorem gives equality of those observations in the mathematical model. The already machine-checked [model acceptance theorem](VALIDATOR_SOUNDNESS.md) then entails equal concrete return values or terminal traps for every admitted Word64 tuple. The [guarded acceptance proof](VALIDATOR_ACCEPTANCE.md) establishes the observation premise for the actual accepted streams. The typed interface and optional machine mode impose additional checks beyond the LIR decision.
 
 ## Trusted rules and proof construction
 

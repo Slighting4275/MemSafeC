@@ -1,6 +1,6 @@
 # Machine-checked soundness of the straight-line LIR validator model
 
-For every admitted arity $0 \le n \le 4$, every tuple $x \in (\mathbb Z/2^{64})^n$, and every pair of admitted guarded LIR traces, equality of the model validator’s symbolic terminal observations implies equality of their concrete terminal observations. The two traces can have different instruction counts, SSA numbering and private layouts. The proof kernel checks the universal acceptance implication and the two structural inductions it uses. A separate proof now connects the executable decision and affine helpers to this model. Establishing the model's guarded observations from the real parser and evaluator remains open. [Implementation refinement](VALIDATOR_REFINEMENT.md)
+For every admitted arity $0 \le n \le 4$, every tuple $x \in (\mathbb Z/2^{64})^n$, and every pair of admitted guarded LIR traces, equality of the model validator’s symbolic terminal observations implies equality of their concrete terminal observations. The two traces can have different instruction counts, SSA numbering and private layouts. The proof kernel checks the universal acceptance implication and the two structural inductions it uses. Separate source checks connect the executable parser, evaluator and decision to this model. [Implementation refinement](VALIDATOR_REFINEMENT.md) · [Composed acceptance proof](VALIDATOR_ACCEPTANCE.md)
 
 ## States and observations
 
@@ -23,7 +23,7 @@ The paper semantics admits typed, straight-line instruction sequences using the 
 | `MUL`, `SHL`, `SHR` | Scale by a proven literal or fixed shift factor, or write a proven literal shift result. | `tv_constant` checks zero variable coefficients. Count guards and C23 unsigned evaluation must implement the declared word operations. |
 | `RET`, `TRAP` | Return the read word or terminate at the trap tag. | `observe` requires the sole terminal at EOF. `check` compares arities, trap tags and, for returns, coefficient vectors. The auxiliary coefficients used by the x86 model start at zero and the LIR cases never assign them. |
 
-The model proof starts from a successfully elaborated abstract program. The table identifies obligations to derive the guards, typing, slot calculations and parser behavior from the executable validator. The artifact bounds of 256 registers, 256 local cells and 1,024 instructions constrain admission and parser resources. The induction theorems apply to arbitrary finite logs and traces.
+The model proof starts from a successfully elaborated abstract program. The table identifies obligations to derive the guards, typing, slot calculations and parser behavior from the executable validator. The acceptance proof checks these over the supported artifact grammar and actual source forms. The artifact bounds of 256 registers, 256 local cells and 1,024 records after the header constrain admission and parser resources. The induction theorems apply to arbitrary finite logs and traces. [Acceptance source rules](VALIDATOR_ACCEPTANCE.md)
 
 ## Checked simulation
 

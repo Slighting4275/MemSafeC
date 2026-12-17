@@ -39,7 +39,8 @@ Positive cases must reach the expected result. Tests for rejection should match 
 | --- | --- |
 | `make verify-invariants` | Checks inventory IDs and linked files, and runs the existing approved coverage-limit check. |
 | `make verify-semantics` | Checks the bounded arithmetic, ownership, loans and arena models, and the Core 5 mutex scheduler and POSIX handoff. |
-| `make verify-proofs` | Checks Core 1 typing and interval certificates, the universal fixed-read lemma, and the artifact-bound LIR witness. |
+| `make verify-proofs` | Checks Core 1 certificates, fixed-array and affine theorems, the guarded LIR acceptance proof, production artifact witnesses and linked-image correspondence. |
+| `make verify-validator-acceptance` | Checks guarded acceptance through the actual LIR parser, evaluator and decision, including the model theorem and its earlier executable refinement. [Source proof](VALIDATOR_ACCEPTANCE.md) |
 | `make verify-backends` | Runs the independent Core 1 corpus with release and debug host compilers and the Core 2–4 comparisons with the release compiler. |
 | `make verify-cross-targets` | Runs the native Core 1 and Core 4 binaries under the existing QEMU and Wine runners. Missing or failing execution tools fail this command. |
 | `make prepare-hardware-probes` | Builds four Core 4 physical target probes and the two expected cleanup traces. Record the actual executions separately. |

@@ -51,6 +51,12 @@ static const Case cases[] = {
     { "operation following terminal", invalid, trap, REJECT },
     { "input invalid takes precedence over output unsupported", invalid, unsupported, REJECT },
     { "output invalid takes precedence over input unsupported", unsupported, invalid, REJECT },
+    { "full Word64 literal", HEADER "1 3\nCONST 1 18446744073709551615 0\nRET 1\n",
+      HEADER "1 3\nCONST 2 18446744073709551615 0\nRET 2\n", ACCEPT },
+    { "one past the decimal Word64 maximum", HEADER "1 2\nCONST 1 18446744073709551616 0\nRET 1\n", trap, REJECT },
+    { "decimal leading zero", HEADER "1 2\nCONST 1 01 0\nRET 1\n", return_one, REJECT },
+    { "header tag must be a complete token", "tv-lir-v1x86_64-linux-gnu first-fold 1 1\nTRAP\n", trap, REJECT },
+    { "separator bytes remain valid", HEADER "1\t2\n \tCONST\t1 1\t0 \r\n\tRET 1 \r\n", return_one, ACCEPT },
 };
 #undef HEADER
 

@@ -110,6 +110,7 @@ typedef struct Gate {
     unsigned translations, unsupported_translations, x86_correspondences;
     unsigned validator_theorems, validator_proof_cases, validator_acceptance_theorems;
     unsigned refined_functions, refinement_theorems, refinement_status_cases;
+    unsigned acceptance_functions, acceptance_chains;
 } Gate;
 
 static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
@@ -137,6 +138,11 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                                 &gate->refined_functions, &gate->refinement_theorems, &gate->refinement_status_cases) != 3 ||
                          gate->refined_functions == 0 || gate->refinement_theorems == 0 ||
                          gate->refinement_status_cases != 9;
+        const char *acceptance = strstr(result.out.data, "PASS validator acceptance source refinement: ");
+        gate->omitted |= acceptance == nullptr ||
+                         sscanf(acceptance, "PASS validator acceptance source refinement: %5u functions, %5u guarded LIR acceptance chain",
+                                &gate->acceptance_functions, &gate->acceptance_chains) != 2 ||
+                         gate->refined_functions != 6 || gate->acceptance_functions != 17 || gate->acceptance_chains != 1;
     }
     FILE *log = open_artifact(dir, gate->target);
     for (size_t i = 0; command[i] != nullptr; ++i) fprintf(log, "%s%s", i == 0 ? "" : " ", command[i]);
@@ -202,14 +208,19 @@ static void record_refinement_inputs(const char *dir) {
     static const char *const inputs[] = {
         "build/tests/translation_values.i", "build/tests/translation_values.o",
         "build/tests/check_validator_refinement", "build/tests/check_translation",
+        "build/tests/translation_input.i", "build/tests/translation_input.o",
+        "build/tests/check_translation.i", "build/tests/check_translation.o",
+        "build/tests/check_validator_input",
     };
     FILE *manifest = open_artifact(dir, "validator-refinement.sha256");
     for (size_t i = 0; i < COUNT(inputs); ++i) {
         const Blob artifact = read_file(inputs[i]);
         digest(manifest, artifact);
         fprintf(manifest, "  %s\n", inputs[i]);
-        if (i == 0) {
-            FILE *subject = open_artifact(dir, "translation_values.i");
+        const char *name = strrchr(inputs[i], '/') + 1;
+        const char *extension = strrchr(name, '.');
+        if (extension != nullptr && strcmp(extension, ".i") == 0) {
+            FILE *subject = open_artifact(dir, name);
             write_blob(subject, artifact);
             REQUIRE(fclose(subject) == 0);
         }
@@ -356,6 +367,9 @@ static int report(bool release, const char *filcc) {
             "  \"validator_source_functions_refined\": %u,\n"
             "  \"validator_source_projection_theorems\": %u,\n"
             "  \"validator_source_status_cases\": %u,\n"
+            "  \"validator_lir_acceptance_path_functions\": 23,\n"
+            "  \"validator_lir_acceptance_path_functions_checked\": %u,\n"
+            "  \"validator_guarded_lir_source_acceptance_chains\": %u,\n"
             "  \"validator_executable_soundness_proven\": false,\n"
             "  \"whole_translation_boundaries_proven\": 0,\n"
             "  \"gates\": [\n",
@@ -365,7 +379,8 @@ static int report(bool release, const char *filcc) {
             proof_evidence.unsupported_translations, proof_evidence.x86_correspondences,
             proof_evidence.validator_theorems, proof_evidence.validator_proof_cases,
             proof_evidence.validator_acceptance_theorems,
-            proof_evidence.refined_functions, proof_evidence.refinement_theorems, proof_evidence.refinement_status_cases);
+            proof_evidence.refined_functions, proof_evidence.refinement_theorems, proof_evidence.refinement_status_cases,
+            proof_evidence.refined_functions + proof_evidence.acceptance_functions, proof_evidence.acceptance_chains);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -392,6 +407,8 @@ static int report(bool release, const char *filcc) {
                       "and %u status cases.\n",
             proof_evidence.refined_functions, proof_evidence.refinement_theorems,
             proof_evidence.refinement_status_cases);
+    fprintf(markdown, "\nGuarded LIR source acceptance: %u of 23 project functions checked, %u acceptance chain.\n",
+            proof_evidence.refined_functions + proof_evidence.acceptance_functions, proof_evidence.acceptance_chains);
     fputs("\nFull validation pending same-source target qualification. "
           "See the environment and per-gate logs.\n", markdown);
     REQUIRE(fclose(json) == 0 && fclose(markdown) == 0);

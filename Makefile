@@ -445,7 +445,7 @@ codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
 	rm -rf -- "$$work"
 
 # Independent verification executables use the same Fil-C C23 build rules.
-.VERIFICATION_PHONY := verify-invariants verify-semantics verify-proofs verify-validator-soundness verify-validator-refinement verify-backends verify-cross-targets verify-optimizations safety-validation verification-report release-validation prepare-hardware-probes
+.VERIFICATION_PHONY := verify-invariants verify-semantics verify-proofs verify-validator-soundness verify-validator-refinement verify-validator-acceptance verify-backends verify-cross-targets verify-optimizations safety-validation verification-report release-validation prepare-hardware-probes
 .PHONY: $(.VERIFICATION_PHONY)
 
 VERIFY_RUNNER := tests/test_process.c tests/test_process.h
@@ -523,7 +523,7 @@ $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/r
 verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
                $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation \
-               $(TEST_DIR)/translation_contracts $(BIN_RELEASE) verify-validator-soundness verify-validator-refinement
+               $(TEST_DIR)/translation_contracts $(BIN_RELEASE) verify-validator-acceptance
 	./$(TEST_DIR)/proof_certificates
 	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
 	./$(TEST_DIR)/check_bounds_theorem verification/fixed_array_bounds.cert
@@ -537,7 +537,7 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
 # An extracted archive can supply its independently verified commit explicitly.
 TRANSLATION_REV = $(or $(shell git rev-parse --verify HEAD 2>/dev/null),unbound)
 
-$(TEST_DIR)/check_translation: verification/check_translation.c verification/translation_model.h verification/translation_x86.c verification/translation_x86.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_values.o
+$(TEST_DIR)/check_translation: $(TEST_DIR)/check_translation.o $(TEST_DIR)/translation_input.o verification/translation_x86.c verification/translation_x86.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
@@ -550,6 +550,24 @@ verify-validator-soundness: $(TEST_DIR)/check_translation_soundness
 
 verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/translation_values.o
 	./$(TEST_DIR)/check_validator_refinement $(TEST_DIR)/translation_values.i
+
+verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
+	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
+
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+
+$(TEST_DIR)/translation_input.i: verification/translation_input.c verification/translation_input.h verification/translation_model.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(filter-out -MMD -MP,$(VERIFY_FLAGS)) -E -P $< -o $@
+
+$(TEST_DIR)/check_translation.i: verification/check_translation.c verification/translation_input.h verification/translation_model.h verification/translation_x86.h verification/evidence.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(filter-out -MMD -MP,$(VERIFY_FLAGS)) -E -P $< -o $@
+
+$(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o: $(TEST_DIR)/%.o: $(TEST_DIR)/%.i
+	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(VERIFY_FLAGS)) -c $< -o $@
 
 $(TEST_DIR)/check_validator_refinement: verification/check_validator_refinement.c verification/validator_logic.c verification/validator_logic.h
 	@mkdir -p $(dir $@)

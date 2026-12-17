@@ -1,0 +1,717 @@
+#include <ctype.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Syntax-directed proof rules for the byte cursor, decimal loop, and slot
+ * arithmetic. Word evaluation is interpreted as a finite guard partition.
+ * This executable never links the functions whose source it checks. */
+enum { SOURCE_LIMIT = 65536, FIELD_LIMIT = 5, WORD_BYTES = 8, SLOT_WORDS = 256 };
+typedef unsigned _BitInt(68) Wide;
+
+typedef struct Token { const char *start; size_t size; } Token;
+typedef struct Source { const char *next; bool rejected; } Source;
+
+static Token token(const char **input) {
+    const char *start = *input;
+    while (isspace((unsigned char)*start)) ++start;
+    const char *end = start;
+    if (*end == '\'' || *end == '"') {
+        const char quote = *end++;
+        while (*end != '\0' && *end != quote) {
+            if (*end == '\\' && end[1] != '\0') ++end;
+            ++end;
+        }
+        if (*end == quote) ++end;
+    } else if (isalnum((unsigned char)*end) || *end == '_') {
+        do ++end; while (isalnum((unsigned char)*end) || *end == '_');
+    } else if (*end != '\0') {
+        ++end;
+        if ((*start == '-' && *end == '>') || (*start == '+' && *end == '+') ||
+            (*start == '|' && *end == '|') || (*start == '&' && *end == '&') ||
+            ((*start == '=' || *start == '!' || *start == '>' || *start == '<') && *end == '=') ||
+            (*start == '<' && *end == '<') || (*start == '>' && *end == '>')) ++end;
+    }
+    *input = end;
+    return (Token){ start, (size_t)(end - start) };
+}
+
+static bool same(Token a, Token b) {
+    return a.size == b.size && memcmp(a.start, b.start, a.size) == 0;
+}
+
+static bool take(Source *source, const char *expected) {
+    const char *next = source->next;
+    if (!same(token(&next), token(&expected))) return false;
+    source->next = next;
+    return true;
+}
+
+static bool need(Source *source, const char *syntax) {
+    if (source->rejected) return false;
+    for (Token expected = token(&syntax); expected.size != 0; expected = token(&syntax)) {
+        if (same(token(&source->next), expected)) continue;
+        source->rejected = true;
+        return false;
+    }
+    return true;
+}
+
+static bool word_literal(Source *source, uint64_t *value) {
+    const bool grouped = take(source, "(");
+    const Token t = token(&source->next);
+    size_t i = 0;
+    uint64_t n = 0;
+    for (; i < t.size && t.start[i] >= '0' && t.start[i] <= '9'; ++i) {
+        const unsigned digit = (unsigned)(t.start[i] - '0');
+        if (n > (UINT64_MAX - digit) / 10) return false;
+        n = n * 10 + digit;
+    }
+    /* Decimal spelling and a C unsigned suffix if present. No implicit
+     * truncation or octal literal enters the proof subject. */
+    if (i == 0 || (i > 1 && t.start[0] == '0')) return false;
+    if (i < t.size) {
+        if (t.start[i] != 'U') return false;
+        ++i;
+        unsigned longs = 0;
+        while (i < t.size && t.start[i] == 'L') {
+            ++i;
+            ++longs;
+        }
+        if (longs > 2) return false;
+    } else if (n > INT32_MAX) return false;
+    if (i != t.size || (grouped && !need(source, ")"))) return false;
+    *value = n;
+    return true;
+}
+
+static bool check_split(Source *source) {
+    if (!need(source, "static bool space ( char byte ) { return")) return false;
+    static const char *const spellings[] = { "' '", "'\\t'", "'\\n'", "'\\r'", "'\\f'", "'\\v'" };
+    unsigned seen = 0;
+    do {
+        if (!need(source, "byte ==")) return false;
+        const Token literal = token(&source->next);
+        unsigned i = 0;
+        for (; i < sizeof spellings / sizeof spellings[0]; ++i) {
+            const char *s = spellings[i];
+            if (same(literal, token(&s))) break;
+        }
+        if (i == sizeof spellings / sizeof spellings[0] || (seen & (1u << i)) != 0) return false;
+        seen |= 1u << i;
+    } while (take(source, "||"));
+    if (seen != (1u << (sizeof spellings / sizeof spellings[0])) - 1u ||
+        !need(source, "; } bool tv_split_record ( char * line , TvFields * fields ) { fields -> count = 0 ;"
+              "for ( ; ; ) { while ( space ( * line ) ) ++ line ; if ( * line == '\\0' ) return true ;"
+              "if ( fields -> count == TV_FIELDS ) return false ; fields -> part [ fields -> count ++ ] = line ;"
+              "while ( * line != '\\0' && ! space ( * line ) ) ++ line ; if ( * line == '\\0' ) return true ;"
+              "* line ++ = '\\0' ; } }")) return false;
+    /* The array write is at the pre-increment count. Its successor fits the
+     * capacity. A byte advance at the last terminator must be impossible. */
+    for (unsigned byte = 0; byte < 256; ++byte) {
+        const bool space_byte = byte == ' ' || byte == '\t' || byte == '\n' ||
+                                byte == '\r' || byte == '\f' || byte == '\v';
+        const bool field_byte = byte != 0 && !space_byte;
+        if ((space_byte && byte == 0) || (field_byte && byte == 0) ||
+            (byte != 0 && space_byte == field_byte)) return false;
+    }
+    const unsigned largest_field_index = FIELD_LIMIT - 1;
+    return largest_field_index < FIELD_LIMIT && largest_field_index + 1 == FIELD_LIMIT;
+}
+
+static bool check_number(Source *source) {
+    uint64_t maximum, quotient_radix, append_radix;
+    if (!need(source, "bool tv_number ( const char * text , uint64_t * value ) {"
+                      "if ( * text == '\\0' || ( text [ 0 ] == '0' && text [ 1 ] != '\\0' ) ) return false ;"
+                      "uint64_t out = 0 ; for ( ; * text != '\\0' ; ++ text ) {"
+                      "if ( * text < '0' || * text > '9' ) return false ;"
+                      "const unsigned digit = ( unsigned ) ( * text - '0' ) ;"
+                      "if ( out > (") || !word_literal(source, &maximum) ||
+        !need(source, "- digit ) /") || !word_literal(source, &quotient_radix) ||
+        !need(source, ") return false ; out = out *") || !word_literal(source, &append_radix) ||
+        !need(source, "+ digit ; } * value = out ; return true ;")) return false;
+    if (!need(source, "}")) return false;
+    if (maximum != UINT64_MAX || quotient_radix != 10 || append_radix != 10) return false;
+    /* Monotone affine append is in range precisely up to the quotient.
+     * Checking the neighboring endpoints proves the cut for all prefixes.
+     * Wide arithmetic can represent 10 * UINT64_MAX + 9. */
+    for (unsigned digit = 0; digit < 10; ++digit) {
+        const uint64_t q = (maximum - digit) / quotient_radix;
+        const Wide last = (Wide)q * append_radix + digit;
+        const Wide first_overflow = ((Wide)q + 1) * append_radix + digit;
+        if (last > maximum || first_overflow <= maximum || q >= maximum) return false;
+    }
+    return true;
+}
+
+static const char *const opcode_names[] = {
+    "ARG", "CONST", "SLOT", "COPY", "LOAD", "STORE", "ADD", "SUB", "MUL", "SHL", "SHR",
+    "RET", "TRAP", "UNSUPPORTED",
+};
+enum { OPCODES = sizeof opcode_names / sizeof opcode_names[0] };
+
+static bool check_opcodes(Source *source) {
+    if (!need(source, "TvOpcode tv_opcode ( const char * text ) { static const char * const names [ ] = {"))
+        return false;
+    for (unsigned i = 0; i < OPCODES; ++i) {
+        const Token value = token(&source->next);
+        const char *name = opcode_names[i];
+        const size_t length = strlen(name);
+        if (value.size != length + 2 || value.start[0] != '"' || value.start[length + 1] != '"' ||
+            memcmp(value.start + 1, name, length) != 0 || !need(source, ",")) return false;
+        for (unsigned j = 0; j < i; ++j)
+            if (strcmp(name, opcode_names[j]) == 0) return false;
+    }
+    return need(source, "} ; static_assert ( sizeof names / sizeof names [ 0 ] == TV_UNKNOWN_OP ) ;"
+                "for ( unsigned i = 0 ; i < TV_UNKNOWN_OP ; ++ i )"
+                "if ( strcmp ( text , names [ i ] ) == 0 ) return ( TvOpcode ) i ; return TV_UNKNOWN_OP ; }");
+}
+
+/* A row denotes a nonnegative affine form on natural-valued machine
+ * metadata, with coordinates constant, base, length, offset, delta, index. */
+enum { COEFFS = 6 };
+typedef struct Form { int term[COEFFS]; } Form;
+
+static bool consequence(Form goal, const Form *premise, const unsigned *weight, unsigned count) {
+    for (unsigned i = 0; i < COEFFS; ++i) {
+        int coefficient = 0;
+        for (unsigned j = 0; j < count; ++j) coefficient += (int)weight[j] * premise[j].term[i];
+        if (coefficient != goal.term[i]) return false;
+    }
+    return true;
+}
+
+static bool check_slots(Source *source) {
+    if (!need(source,
+        "bool tv_slot_index ( unsigned base , unsigned length , unsigned offset , unsigned * index ) {"
+        "if ( offset % TV_WORD_BYTES != 0 || offset / TV_WORD_BYTES >= length ) return false ;"
+        "* index = base + offset / TV_WORD_BYTES ; return true ; }"
+        "bool tv_slot_displace ( unsigned length , unsigned offset , uint64_t displacement , unsigned * next ) {"
+        "if ( displacement > length * TV_WORD_BYTES - offset ) return false ;"
+        "* next = offset + ( unsigned ) displacement ; return true ; }"
+        "bool tv_slot_allocate ( unsigned allocated , uint64_t words , unsigned * next ) {"
+        "if ( words == 0 || words > TV_LOCAL_WORDS - allocated ) return false ;"
+        "* next = allocated + ( unsigned ) words ; return true ; }")) return false;
+    const Form cell[] = {
+        {{ SLOT_WORDS, -1, -1, 0, 0, 0 }},       /* capacity minus slot end */
+        {{ -1, 0, 1, 0, 0, -1 }},                /* quotient strictly below length */
+        {{ 0, 1, 0, 0, 0, 0 }},                  /* base is unsigned */
+        {{ 0, 0, 0, 0, 0, 1 }},                  /* quotient is unsigned */
+    };
+    const Form displace[] = {
+        {{ SLOT_WORDS, 0, -1, 0, 0, 0 }},        /* length at most capacity */
+        {{ 0, 0, WORD_BYTES, -1, 0, 0 }},        /* existing offset inside or one-past */
+        {{ 0, 0, WORD_BYTES, -1, -1, 0 }},       /* checked displacement */
+        {{ 0, 0, 0, 1, 0, 0 }},                  /* offset is unsigned */
+    };
+    const Form allocation[] = {
+        {{ SLOT_WORDS, -1, 0, 0, -1, 0 }},       /* guard with words denoted by delta */
+        {{ 0, 1, 0, 0, 0, 0 }},                  /* allocation cursor is unsigned */
+        {{ -1, 0, 0, 0, 1, 0 }},                 /* positive requested words */
+    };
+    return consequence((Form){{ SLOT_WORDS - 1, -1, 0, 0, 0, -1 }},
+                       cell, (unsigned[]){ 1, 1, 0, 0 }, 4) &&
+           consequence((Form){{ 0, 1, 0, 0, 0, 1 }}, cell, (unsigned[]){ 0, 0, 1, 1 }, 4) &&
+           consequence((Form){{ WORD_BYTES * SLOT_WORDS, 0, 0, -1, 0, 0 }},
+                       displace, (unsigned[]){ WORD_BYTES, 1, 0, 0 }, 4) &&
+           consequence((Form){{ WORD_BYTES * SLOT_WORDS, 0, 0, -1, -1, 0 }},
+                       displace, (unsigned[]){ WORD_BYTES, 0, 1, 0 }, 4) &&
+           consequence((Form){{ WORD_BYTES * SLOT_WORDS, 0, 0, 0, -1, 0 }},
+                       displace, (unsigned[]){ WORD_BYTES, 0, 1, 1 }, 4) &&
+           consequence((Form){{ SLOT_WORDS, -1, 0, 0, -1, 0 }},
+                       allocation, (unsigned[]){ 1, 0, 0 }, 3) &&
+           consequence((Form){{ SLOT_WORDS, 0, 0, 0, -1, 0 }},
+                       allocation, (unsigned[]){ 1, 1, 0 }, 3) &&
+           consequence((Form){{ -1, 1, 0, 0, 1, 0 }}, allocation, (unsigned[]){ 0, 1, 1 }, 3) &&
+           (uint64_t)WORD_BYTES * SLOT_WORDS < UINT32_MAX;
+}
+
+/* Each path is evaluated for all interpretations of the three predicates.
+ * Word values still range over all values satisfying those predicates. */
+enum { LEFT_CONST = 1, RIGHT_CONST = 2, LARGE_SHIFT = 4, VALUATIONS = 8 };
+typedef enum Effect { REJECT, SUM, DIFFERENCE, SCALE_LEFT, SCALE_RIGHT, LEFT_SHIFT, RIGHT_SHIFT } Effect;
+typedef enum Operation { ADD, SUB, MUL, SHL, SHR, OTHER, OP_COUNT } Operation;
+
+static bool guard(Source *source, unsigned *mask) {
+    *mask = 0;
+    do {
+        unsigned bit;
+        bool not = false;
+        if (take(source, "right")) {
+            uint64_t limit;
+            if (!need(source, ". constant >=") || !word_literal(source, &limit) || limit != 64) return false;
+            bit = LARGE_SHIFT;
+        } else {
+            not = take(source, "!");
+            if (!need(source, "tv_constant (")) return false;
+            if (take(source, "left")) bit = LEFT_CONST;
+            else if (take(source, "right")) bit = RIGHT_CONST;
+            else return false;
+            if (!need(source, ")")) return false;
+        }
+        for (unsigned i = 0; i < VALUATIONS; ++i)
+            if (((i & bit) != 0) != not) *mask |= 1u << i;
+    } while (take(source, "||"));
+    return true;
+}
+
+static bool effect(Source *source, Effect *out) {
+    if (take(source, "return")) {
+        *out = REJECT;
+        return need(source, "TV_UNSUPPORTED ;");
+    }
+    if (!need(source, "* value =")) return false;
+    if (take(source, "tv_add")) {
+        if (!need(source, "( left ,")) return false;
+        if (take(source, "right")) *out = SUM;
+        else {
+            uint64_t factor;
+            if (!need(source, "tv_scale ( right ,") || !word_literal(source, &factor) ||
+                factor != UINT64_MAX || !need(source, ")")) return false;
+            *out = DIFFERENCE;
+        }
+        if (!need(source, ")")) return false;
+    } else if (take(source, "tv_scale")) {
+        if (!need(source, "(")) return false;
+        if (take(source, "left")) {
+            if (!need(source, ",")) return false;
+            if (take(source, "right")) {
+                if (!need(source, ". constant")) return false;
+                *out = SCALE_LEFT;
+            } else {
+                uint64_t unit;
+                if (!need(source, "( uint64_t )") || !word_literal(source, &unit) ||
+                    unit != 1 || !need(source, "<< right . constant")) return false;
+                *out = LEFT_SHIFT;
+            }
+        } else {
+            if (!need(source, "right , left . constant")) return false;
+            *out = SCALE_RIGHT;
+        }
+        if (!need(source, ")")) return false;
+    } else {
+        if (!need(source, "( TvAffine ) { . constant = left . constant >> right . constant }")) return false;
+        *out = RIGHT_SHIFT;
+    }
+    return need(source, "; return TV_VERIFIED ;");
+}
+
+static Effect specification(Operation op, unsigned inputs) {
+    const bool left = (inputs & LEFT_CONST) != 0, right = (inputs & RIGHT_CONST) != 0;
+    switch (op) {
+        case ADD: return SUM;
+        case SUB: return DIFFERENCE;
+        case MUL: return right ? SCALE_LEFT : left ? SCALE_RIGHT : REJECT;
+        case SHL: return right && (inputs & LARGE_SHIFT) == 0 ? LEFT_SHIFT : REJECT;
+        case SHR: return left && right && (inputs & LARGE_SHIFT) == 0 ? RIGHT_SHIFT : REJECT;
+        default: return REJECT;
+    }
+}
+
+static bool check_word(Source *source) {
+    static const char *const cases[] = { "case TV_ADD :", "case TV_SUB :", "case TV_MUL :",
+                                         "case TV_SHL :", "case TV_SHR :", "default :" };
+    if (!need(source, "TvStatus tv_eval_word ( TvOpcode op , TvAffine left , TvAffine right , TvAffine * value )"
+                      "{ switch ( op ) {")) return false;
+    for (Operation op = ADD; op < OP_COUNT; ++op) {
+        if (!need(source, cases[op])) return false;
+        unsigned unhandled = (1u << VALUATIONS) - 1u;
+        do {
+            unsigned branch = unhandled;
+            const bool conditional = take(source, "if");
+            if (conditional) {
+                unsigned mask;
+                if (!need(source, "(") || !guard(source, &mask) || !need(source, ")")) return false;
+                branch &= mask;
+            }
+            const bool block = conditional && take(source, "{");
+            Effect actual;
+            if (!effect(source, &actual) || (block && !need(source, "}"))) return false;
+            for (unsigned i = 0; i < VALUATIONS; ++i)
+                if ((branch & (1u << i)) != 0 && actual != specification(op, i)) return false;
+            unhandled &= ~branch;
+            if (!conditional) break;
+        } while (!source->rejected);
+        if (unhandled != 0) return false;
+    }
+    return need(source, "} }");
+}
+
+/* Facts on the successful exit of a source guard. The register and memory
+ * effects consume these facts under the admitted Machine representation. */
+typedef enum Fact {
+    UNUSED_OPERAND = 1u << 0, NEW_ARGUMENT = 1u << 1, SLOT_CAPACITY = 1u << 2,
+    DEFINED_A = 1u << 3, WORD_A = 1u << 4, WORD_B = 1u << 5,
+    LIVE_CELL = 1u << 6, INITIALIZED_CELL = 1u << 7, ADDRESS_A = 1u << 8,
+    LITERAL_B = 1u << 9, RESOLVED_OFFSET = 1u << 10, WORD_RESULT = 1u << 11,
+} Fact;
+
+typedef enum ModelStep {
+    ARGUMENT, LITERAL, ALLOCATE, COPY, READ_CELL, WRITE_CELL, MOVE_ADDRESS, EVAL_WORD, MODEL_STEPS,
+} ModelStep;
+typedef enum Change {
+    WRITE_REGISTER = 1u << 0, CAPTURE = 1u << 1, ALLOCATE_SLOT = 1u << 2, WRITE_LOCAL = 1u << 3,
+} Change;
+typedef struct Transition {
+    unsigned facts, changes;
+    ModelStep step;
+    bool reaches_define;
+} Transition;
+
+static bool assumption(Source *source, Transition *proof, const char *guard, unsigned fact) {
+    if (!need(source, guard)) return false;
+    proof->facts |= fact;
+    return true;
+}
+
+static bool action(Source *source, Transition *proof, const char *body, unsigned facts, unsigned change) {
+    if ((proof->facts & facts) != facts || !need(source, body)) return false;
+    proof->changes |= change;
+    return true;
+}
+
+static bool check_machine_primitives(Source *source) {
+    return need(source,
+        "enum TvReaderLimits { INSTRUCTION_LIMIT = 1024 , LINE_LIMIT = 192 } ;"
+        "typedef enum Kind { UNDEFINED , WORD , ADDRESS } Kind ;"
+        "typedef struct Register { TvAffine value ; Kind kind ; unsigned base , length , offset ; } Register ;"
+        "typedef struct Machine { Register reg [ TV_REGISTER_LIMIT ] ; TvAffine local [ TV_LOCAL_WORDS ] ;"
+        "bool initialized [ TV_LOCAL_WORDS ] ; unsigned vregs , arguments , captured , allocated ; } Machine ;"
+        "static bool define ( Machine * m , uint64_t dst , Register value ) {"
+        "if ( dst >= m -> vregs || m -> reg [ dst ] . kind != UNDEFINED ) return false ;"
+        "m -> reg [ dst ] = value ; return true ; }"
+        "static bool word ( const Machine * m , uint64_t id ) {"
+        "return id < m -> vregs && m -> reg [ id ] . kind == WORD ; }"
+        "static bool local_index ( const Machine * m , uint64_t id , unsigned * index ) {"
+        "if ( id >= m -> vregs || m -> reg [ id ] . kind != ADDRESS ) return false ;"
+        "const Register address = m -> reg [ id ] ;"
+        "return tv_slot_index ( address . base , address . length , address . offset , index ) ; }");
+}
+
+/* A successful operand read establishes the hypothesis of the corresponding
+ * abstract step. Only a store returns directly. All other writes go through
+ * the checked fresh-register transition at the common epilogue. */
+static bool check_transition(Source *s, Transition *p) {
+    switch (p->step) {
+        case ARGUMENT:
+            if (!need(s, "if ( op == TV_ARG ) {") ||
+                !assumption(s, p, "if ( a >= m -> arguments || b != 0 ) return TV_INVALID ;", UNUSED_OPERAND) ||
+                !assumption(s, p, "if ( ( m -> captured & ( 1u << a ) ) != 0 ) return TV_INVALID ;", NEW_ARGUMENT))
+                return false;
+            return action(s, p, "result . value . coefficient [ a ] = 1 ; m -> captured |= 1u << a ; }",
+                          UNUSED_OPERAND | NEW_ARGUMENT, CAPTURE);
+        case LITERAL:
+            return need(s, "else if ( op == TV_CONST ) {") &&
+                   assumption(s, p, "if ( b != 0 ) return TV_INVALID ;", UNUSED_OPERAND) &&
+                   action(s, p, "result . value . constant = a ; }", UNUSED_OPERAND, 0);
+        case ALLOCATE:
+            return need(s, "else if ( op == TV_SLOT ) {") &&
+                   assumption(s, p, "if ( a == 0 || b != 0 || dst >= m -> vregs ) return TV_INVALID ;", UNUSED_OPERAND) &&
+                   assumption(s, p, "unsigned next ; if ( ! tv_slot_allocate ( m -> allocated , a , & next ) )"
+                                    "return TV_UNSUPPORTED ;", SLOT_CAPACITY) &&
+                   action(s, p, "result = ( Register ) { . kind = ADDRESS , . base = m -> allocated ,"
+                                ". length = ( unsigned ) a } ; m -> allocated = next ; }",
+                          UNUSED_OPERAND | SLOT_CAPACITY, ALLOCATE_SLOT);
+        case COPY:
+            return need(s, "else if ( op == TV_COPY ) {") &&
+                   assumption(s, p, "if ( a >= m -> vregs || m -> reg [ a ] . kind == UNDEFINED || b != 0 )"
+                                    "return TV_INVALID ;", UNUSED_OPERAND | DEFINED_A) &&
+                   action(s, p, "result = m -> reg [ a ] ; }", UNUSED_OPERAND | DEFINED_A, 0);
+        case READ_CELL:
+            return need(s, "else if ( op == TV_LOAD ) { unsigned index ;") &&
+                   assumption(s, p, "if ( b != 0 || ! local_index ( m , a , & index ) || ! m -> initialized [ index ] )"
+                                    "return TV_INVALID ;", UNUSED_OPERAND | LIVE_CELL | INITIALIZED_CELL) &&
+                   action(s, p, "result . value = m -> local [ index ] ; }",
+                          UNUSED_OPERAND | LIVE_CELL | INITIALIZED_CELL, 0);
+        case WRITE_CELL:
+            p->reaches_define = false;
+            return need(s, "else if ( op == TV_STORE ) { unsigned index ;") &&
+                   assumption(s, p, "if ( b != 0 || ! word ( m , a ) || ! local_index ( m , dst , & index ) )"
+                                    "return TV_INVALID ;", UNUSED_OPERAND | WORD_A | LIVE_CELL) &&
+                   action(s, p, "m -> local [ index ] = m -> reg [ a ] . value ; m -> initialized [ index ] = true ;"
+                                "return TV_VERIFIED ; }", UNUSED_OPERAND | WORD_A | LIVE_CELL, WRITE_LOCAL);
+        case MOVE_ADDRESS:
+            return assumption(s, p, "else if ( op == TV_ADD && a < m -> vregs && m -> reg [ a ] . kind == ADDRESS ) {",
+                              ADDRESS_A) &&
+                   assumption(s, p, "if ( ! word ( m , b ) ) return TV_INVALID ;"
+                                    "const TvAffine displacement = m -> reg [ b ] . value ;", WORD_B) &&
+                   assumption(s, p, "if ( ! tv_constant ( displacement ) ) return TV_UNSUPPORTED ;", LITERAL_B) &&
+                   assumption(s, p, "result = m -> reg [ a ] ;"
+                                    "if ( ! tv_slot_displace ( result . length , result . offset , displacement . constant ,"
+                                    "& result . offset ) ) return TV_INVALID ; }", RESOLVED_OFFSET) &&
+                   (p->facts & (ADDRESS_A | WORD_B | LITERAL_B | RESOLVED_OFFSET)) ==
+                               (ADDRESS_A | WORD_B | LITERAL_B | RESOLVED_OFFSET);
+        case EVAL_WORD:
+            return need(s, "else if ( op == TV_ADD || op == TV_SUB || op == TV_MUL || op == TV_SHL || op == TV_SHR ) {") &&
+                   assumption(s, p, "if ( ! word ( m , a ) || ! word ( m , b ) ) return TV_INVALID ;", WORD_A | WORD_B) &&
+                   assumption(s, p, "const TvStatus status = tv_eval_word ( op , m -> reg [ a ] . value ,"
+                                    "m -> reg [ b ] . value , & result . value ) ;"
+                                    "if ( status != TV_VERIFIED ) return status ; }", WORD_RESULT) &&
+                   (p->facts & (WORD_A | WORD_B | WORD_RESULT)) == (WORD_A | WORD_B | WORD_RESULT);
+        default:
+            return false;
+    }
+}
+
+static bool check_evaluator(Source *source) {
+    /* Projection to the guarded model. Each branch must meet its typing and
+     * allocation premises and exhibit only the specified observable frame. */
+    static const struct { unsigned premises, frame; } model[MODEL_STEPS] = {
+        [ARGUMENT] = { UNUSED_OPERAND | NEW_ARGUMENT, WRITE_REGISTER | CAPTURE },
+        [LITERAL] = { UNUSED_OPERAND, WRITE_REGISTER },
+        [ALLOCATE] = { UNUSED_OPERAND | SLOT_CAPACITY, WRITE_REGISTER | ALLOCATE_SLOT },
+        [COPY] = { UNUSED_OPERAND | DEFINED_A, WRITE_REGISTER },
+        [READ_CELL] = { UNUSED_OPERAND | LIVE_CELL | INITIALIZED_CELL, WRITE_REGISTER },
+        [WRITE_CELL] = { UNUSED_OPERAND | WORD_A | LIVE_CELL, WRITE_LOCAL },
+        [MOVE_ADDRESS] = { ADDRESS_A | WORD_B | LITERAL_B | RESOLVED_OFFSET, WRITE_REGISTER },
+        [EVAL_WORD] = { WORD_A | WORD_B | WORD_RESULT, WRITE_REGISTER },
+    };
+    if (!need(source,
+          "static TvStatus evaluate ( Machine * m , TvOpcode op , const uint64_t v [ 3 ] ) {"
+          "const uint64_t dst = v [ 0 ] , a = v [ 1 ] , b = v [ 2 ] ; Register result = { . kind = WORD } ;"))
+        return false;
+    Transition paths[MODEL_STEPS] = {};
+    for (ModelStep step = ARGUMENT; step < MODEL_STEPS; ++step) {
+        paths[step] = (Transition){ .step = step, .reaches_define = true };
+        if (!check_transition(source, &paths[step])) return false;
+    }
+    if (!need(source, "else { return TV_UNSUPPORTED ; } return define ( m , dst , result ) ? TV_VERIFIED : TV_INVALID ; }"))
+        return false;
+    for (unsigned step = 0; step < MODEL_STEPS; ++step) {
+        Transition path = paths[step];
+        if (path.reaches_define) path.changes |= WRITE_REGISTER;
+        if ((path.facts & model[step].premises) != model[step].premises || path.changes != model[step].frame)
+            return false;
+    }
+    return true;
+}
+
+static bool eof_check(Source *source) {
+    /* Stream return from the C23 library's exact EOF and error predicates. */
+    return need(source, "fgetc ( input ) == ( - 1 ) && ! ferror ( input )");
+}
+
+typedef enum StreamFact {
+    HEADER_LINE = 1u << 0, HEADER_FIELDS = 1u << 1, HEADER_DOMAIN = 1u << 2,
+    RELATED_PREFIX = 1u << 3, COMPLETE_LINE = 1u << 4, RECORD_FIELDS = 1u << 5,
+    KNOWN_OPCODE = 1u << 6, TERMINAL = 1u << 7, TRAP_RESULT = 1u << 8,
+    RETURN_RESULT = 1u << 9, CONSUMED = 1u << 10, INSTRUCTION = 1u << 11,
+} StreamFact;
+
+static bool derive(unsigned *available, unsigned premises, unsigned conclusion, bool source_rule) {
+    if (!source_rule || (*available & premises) != premises) return false;
+    *available |= conclusion;
+    return true;
+}
+
+static bool check_observer(Source *source) {
+    /* Base of induction. The header is a complete line with exact tokens.
+     * C aggregate zero-initialization gives empty symbolic state, no capture,
+     * and an uninitialized bitmap. The dimensions refine the model domain. */
+    unsigned initial = 0;
+    if (!derive(&initial, 0, HEADER_LINE, need(source,
+        "static TvStatus observe ( FILE * input , TvObservation * observation ) { char line [ LINE_LIMIT ] ;"
+        "if ( fgets ( line , sizeof line , input ) == nullptr ) return TV_INVALID ;")) ||
+        !need(source, "if ( strcmp ( line , \"unsupported\\n\" ) == 0 ) return") || !eof_check(source) ||
+        !need(source, "? TV_UNSUPPORTED : TV_INVALID ;") ||
+        !derive(&initial, HEADER_LINE, HEADER_FIELDS, need(source,
+        "TvFields fields ;"
+        "if ( line [ 0 ] != 't' || strchr ( line , '\\n' ) == nullptr || ! tv_split_record ( line , & fields ) ||"
+        "fields . count != 5 || strcmp ( fields . part [ 0 ] , \"tv-lir-v1\" ) != 0 ) return TV_INVALID ;")) ||
+        !derive(&initial, HEADER_FIELDS, HEADER_DOMAIN, need(source,
+        "if ( strcmp ( fields . part [ 1 ] , \"x86_64-linux-gnu\" ) != 0 ||"
+        "strcmp ( fields . part [ 2 ] , \"first-fold\" ) != 0 ) return TV_UNSUPPORTED ;"
+        "uint64_t n , r ; if ( ! tv_number ( fields . part [ 3 ] , & n ) ||"
+        "! tv_number ( fields . part [ 4 ] , & r ) || r == 0 ) return TV_INVALID ;"
+        "if ( n > TV_ARGUMENTS || r > TV_REGISTER_LIMIT ) return TV_UNSUPPORTED ;")) ||
+        !derive(&initial, HEADER_DOMAIN, RELATED_PREFIX, need(source,
+        "Machine m = { . arguments = ( unsigned ) n , . vregs = ( unsigned ) r } ;"))) return false;
+    /* The loop has exactly two possible successful paths. A terminal
+     * supplies either a trap tag or an existing word, with EOF. A nonterminal
+     * supplies three decimal operands and advances only on a checked step. */
+    const unsigned invariant = HEADER_DOMAIN | RELATED_PREFIX;
+    if ((initial & invariant) != invariant) return false;
+    unsigned iteration = invariant;
+    if (!derive(&iteration, invariant, COMPLETE_LINE, need(source,
+        "for ( unsigned i = 0 ; i < INSTRUCTION_LIMIT ; ++ i ) {"
+        "if ( fgets ( line , sizeof line , input ) == nullptr || strchr ( line , '\\n' ) == nullptr ) return TV_INVALID ;")) ||
+        !derive(&iteration, COMPLETE_LINE, RECORD_FIELDS, need(source,
+        "if ( ! tv_split_record ( line , & fields ) || fields . count == 0 || fields . count > 4 ) return TV_INVALID ;"
+        )) || !derive(&iteration, RECORD_FIELDS, KNOWN_OPCODE, need(source,
+        "const TvOpcode op = tv_opcode ( fields . part [ 0 ] ) ; if ( op == TV_UNSUPPORTED_OP ) return TV_UNSUPPORTED ;")))
+        return false;
+    unsigned terminal = iteration;
+    if (!derive(&terminal, KNOWN_OPCODE | RELATED_PREFIX, TERMINAL, need(source,
+        "if ( op == TV_TRAP || op == TV_RET ) { observation -> trapped = op == TV_TRAP ;"
+        "observation -> arguments = m . arguments ;"))) return false;
+    unsigned trapped = terminal, returned = terminal;
+    if (!derive(&trapped, TERMINAL, TRAP_RESULT, need(source,
+        "if ( observation -> trapped ) { if ( fields . count != 1 ) return TV_INVALID ; } else {"
+        )) || !derive(&returned, TERMINAL | RELATED_PREFIX, RETURN_RESULT, need(source,
+        "uint64_t id ; if ( fields . count != 2 || ! tv_number ( fields . part [ 1 ] , & id ) || ! word ( & m , id ) )"
+        "return TV_INVALID ; observation -> value = m . reg [ id ] . value ; } return"))) return false;
+    const bool complete = eof_check(source) && need(source, "? TV_VERIFIED : TV_INVALID ; }");
+    if (!derive(&trapped, TRAP_RESULT, CONSUMED, complete) ||
+        !derive(&returned, RETURN_RESULT, CONSUMED, complete)) return false;
+    if (!derive(&iteration, RECORD_FIELDS | KNOWN_OPCODE, INSTRUCTION, need(source,
+        "uint64_t v [ 3 ] ; if ( fields . count != 4 ) return TV_INVALID ;"
+        "for ( unsigned j = 0 ; j < 3 ; ++ j ) if ( ! tv_number ( fields . part [ j + 1 ] , & v [ j ] ) ) return TV_INVALID ;")))
+        return false;
+    /* Source step refinement consumes the prior relation and reestablishes
+     * it for the extended trace. No failure reaches the next iteration. */
+    const bool related = (iteration & (invariant | INSTRUCTION)) == (invariant | INSTRUCTION);
+    iteration &= ~(unsigned)RELATED_PREFIX;
+    return derive(&iteration, INSTRUCTION, RELATED_PREFIX, related && need(source,
+           "const TvStatus status = evaluate ( & m , op , v ) ;"
+           "if ( status != TV_VERIFIED ) return status ; } return TV_UNSUPPORTED ; }")) &&
+           (iteration & invariant) == invariant &&
+           (trapped & (TRAP_RESULT | CONSUMED)) == (TRAP_RESULT | CONSUMED) &&
+           (returned & (RETURN_RESULT | CONSUMED)) == (RETURN_RESULT | CONSUMED);
+}
+
+static bool check_pair(Source *source) {
+    return need(source,
+        "static TvStatus read_observation ( const char * path , TvObservation * out ) {"
+        "FILE * file = fopen ( path , \"r\" ) ; if ( file == nullptr ) return TV_INVALID ;"
+        "const TvStatus status = observe ( file , out ) ; return fclose ( file ) == 0 ? status : TV_INVALID ; }"
+        "TvStatus tv_lir_pair ( const char * before , const char * after , TvPair * pair ) {"
+        "* pair = ( TvPair ) { } ;"
+        "pair -> first = read_observation ( before , & pair -> before ) ;"
+        "pair -> second = read_observation ( after , & pair -> after ) ;"
+        "return tv_translation_decision ( pair -> first , pair -> second , pair -> before , pair -> after ) ; }");
+}
+
+static bool verify(const char *unit, bool silent) {
+    const char *start = strstr(unit, "enum TvDimensions");
+    if (start == nullptr) return false;
+    Source source = { .next = start };
+    if (!need(&source,
+          "enum TvDimensions { TV_ARGUMENTS = 4 , TV_SYMBOLS = TV_ARGUMENTS + 6 } ;"
+          "typedef struct TvAffine { uint64_t constant ; uint64_t coefficient [ TV_SYMBOLS ] ; } TvAffine ;"
+          "typedef struct TvObservation { TvAffine value ; unsigned arguments ; bool trapped ; } TvObservation ;"
+          "typedef enum TvStatus { TV_VERIFIED , TV_INVALID , TV_UNSUPPORTED } TvStatus ;"
+          "TvAffine tv_add ( TvAffine a , TvAffine b ) ; TvAffine tv_scale ( TvAffine a , uint64_t factor ) ;"
+          "bool tv_same ( TvAffine a , TvAffine b ) ; bool tv_constant ( TvAffine a ) ;"
+          "bool tv_observations_match ( TvObservation a , TvObservation b ) ;"
+          "TvStatus tv_translation_decision ( TvStatus first , TvStatus second , TvObservation a , TvObservation b ) ;"
+          "enum TvArtifactLimits { TV_FIELDS = 5 , TV_REGISTER_LIMIT = 256 , TV_LOCAL_WORDS = 256 , TV_WORD_BYTES = 8 , } ;"
+          "typedef enum TvOpcode { TV_ARG , TV_CONST , TV_SLOT , TV_COPY , TV_LOAD , TV_STORE , TV_ADD , TV_SUB ,"
+          "TV_MUL , TV_SHL , TV_SHR , TV_RET , TV_TRAP , TV_UNSUPPORTED_OP , TV_UNKNOWN_OP , } TvOpcode ;"
+          "typedef struct TvFields { const char * part [ TV_FIELDS ] ; unsigned count ; } TvFields ;"
+          "typedef struct TvPair { TvObservation before , after ; TvStatus first , second ; } TvPair ;"
+          "bool tv_split_record ( char * line , TvFields * fields ) ;"
+          "bool tv_number ( const char * text , uint64_t * value ) ;"
+          "TvOpcode tv_opcode ( const char * text ) ;"
+          "bool tv_slot_index ( unsigned base , unsigned length , unsigned offset , unsigned * index ) ;"
+          "bool tv_slot_displace ( unsigned length , unsigned offset , uint64_t displacement , unsigned * next ) ;"
+          "bool tv_slot_allocate ( unsigned allocated , uint64_t words , unsigned * next ) ;"
+          "TvStatus tv_eval_word ( TvOpcode op , TvAffine left , TvAffine right , TvAffine * value ) ;"
+          "TvStatus tv_lir_pair ( const char * before , const char * after , TvPair * pair ) ;") ||
+        !check_split(&source) || !check_number(&source) || !check_opcodes(&source) ||
+        !check_slots(&source) || !check_word(&source) || !check_machine_primitives(&source) ||
+        !check_evaluator(&source) || !check_observer(&source) || !check_pair(&source) ||
+        token(&source.next).size != 0) {
+        if (!silent) fprintf(stderr, "Unproved input or transfer source near %.60s\n", source.next);
+        return false;
+    }
+    return true;
+}
+
+static bool string_literal(Source *source) {
+    const Token t = token(&source->next);
+    return t.size >= 2 && t.start[0] == '"' && t.start[t.size - 1] == '"';
+}
+
+static bool diagnostic(Source *source, const char *end) {
+    return string_literal(source) && need(source, end);
+}
+
+/* A source rule for each way the CLI can return successful translation.
+ * The opaque bundle and image calls occur only after this LIR decision,
+ * and the self-test is a disjoint command. Diagnostics contribute no
+ * observation and cannot resume a rejected translation. */
+static bool verify_wrapper(const char *unit) {
+    const char *start = strstr(unit, "static int check(");
+    if (start == nullptr) return false;
+    Source s = { .next = start };
+    if (!need(&s, "static int check ( const char * before , const char * after , const char * directory , bool machine ) {"
+                  "TvPair pair ; const TvStatus decision = tv_lir_pair ( before , after , & pair ) ;"
+                  "const TvObservation a = pair . before , b = pair . after ;"
+                  "if ( decision == TV_INVALID ) { if ( pair . first == TV_INVALID || pair . second == TV_INVALID ) fputs (") ||
+        !diagnostic(&s, ", stderr ) ; else fputs (") ||
+        !diagnostic(&s, ", stderr ) ; return decision ; } if ( decision == TV_UNSUPPORTED ) { puts (") ||
+        !diagnostic(&s, ") ; return decision ; } if ( directory != nullptr && ! check_interface ( directory , a . arguments ) ) {"
+                        "fputs (") ||
+        !diagnostic(&s, ", stderr ) ; return TV_INVALID ; } if ( machine ) {"
+                        "const TvStatus status = tv_x86_image ( directory , b . arguments , b . value , b . trapped ) ;"
+                        "if ( status == TV_UNSUPPORTED ) puts (") ||
+        !diagnostic(&s, ") ; else if ( status == TV_INVALID ) fputs (") ||
+        !diagnostic(&s, ", stderr ) ; else printf (") ||
+        !diagnostic(&s, ", b . arguments ) ; return status ; } printf (") ||
+        !diagnostic(&s, ", a . arguments , a . trapped ? \"trap preserved\" : \"return preserved\" ) ; return TV_VERIFIED ; }"))
+        return false;
+    return need(&s, "int main ( int argc , char * * argv ) {"
+                    "if ( argc == 2 && strcmp ( argv [ 1 ] , \"--x86-self-test\" ) == 0 ) {"
+                    "if ( ! tv_x86_self_test ( ) ) return TV_INVALID ; puts (") &&
+           diagnostic(&s, ") ; return TV_VERIFIED ; }"
+                          "if ( argc == 3 ) return check ( argv [ 1 ] , argv [ 2 ] , nullptr , false ) ;"
+                          "const bool machine = argc == 6 && strcmp ( argv [ 1 ] , \"--machine\" ) == 0 ;"
+                          "if ( argc == 6 && ( machine || strcmp ( argv [ 1 ] , \"--bundle\" ) == 0 ) ) {"
+                          "char before [ EVIDENCE_PATH_CAPACITY ] , after [ EVIDENCE_PATH_CAPACITY ] ;"
+                          "if ( ! translation_evidence_verify ( argv [ 2 ] , argv [ 3 ] , argv [ 4 ] , argv [ 5 ] ) ||"
+                          "! evidence_path ( before , sizeof before , argv [ 2 ] , \"before.lir\" ) ||"
+                          "! evidence_path ( after , sizeof after , argv [ 2 ] , \"after.lir\" ) ) { fputs (") &&
+           diagnostic(&s, ", stderr ) ; return TV_INVALID ; } return check ( before , after , argv [ 2 ] , machine ) ; } fputs (") &&
+           string_literal(&s) && diagnostic(&s, ", stderr ) ; return TV_INVALID ; }") &&
+           token(&s.next).size == 0;
+}
+
+enum { MUTATIONS = 10 };
+static bool reject_mutations(const char *unit) {
+    static char changed[SOURCE_LIMIT];
+    static const struct { const char *before, *after; } edits[MUTATIONS] = {
+        { "fields->count == TV_FIELDS", "fields->count > TV_FIELDS" },
+        { "out * 10 + digit", "out * 9 + digit" },
+        { "\"RET\", \"TRAP\", \"UNSUPPORTED\"", "\"TRAP\", \"RET\", \"UNSUPPORTED\"" },
+        { "offset / TV_WORD_BYTES >= length", "offset / TV_WORD_BYTES > length" },
+        { "right.constant >= 64", "right.constant >= 63" },
+        { "(uint64_t)1 << right.constant", "1 << right.constant" },
+        { "|| !m->initialized[index]", "&& !m->initialized[index]" },
+        { "v[0], a = v[1], b = v[2]", "v[1], a = v[0], b = v[2]" },
+        { "== (-1) && !ferror(input) ? TV_VERIFIED", "!= (-1) && !ferror(input) ? TV_VERIFIED" },
+        { "read_observation(after, &pair->after)", "read_observation(before, &pair->after)" },
+    };
+    for (unsigned i = 0; i < MUTATIONS; ++i) {
+        const char *at = strstr(unit, edits[i].before);
+        if (at == nullptr) return false;
+        const size_t prefix = (size_t)(at - unit), length = strlen(edits[i].after);
+        const char *rest = at + strlen(edits[i].before);
+        if (prefix + length + strlen(rest) >= sizeof changed) return false;
+        memcpy(changed, unit, prefix);
+        memcpy(changed + prefix, edits[i].after, length);
+        strcpy(changed + prefix + length, rest);
+        if (verify(changed, true)) return false;
+    }
+    return true;
+}
+
+static bool read_source(const char *path, char unit[static SOURCE_LIMIT]) {
+    FILE *file = fopen(path, "rb");
+    if (file == nullptr) return false;
+    const size_t bytes = fread(unit, 1, SOURCE_LIMIT - 1, file);
+    const bool complete = feof(file) && !ferror(file);
+    unit[bytes] = '\0';
+    return fclose(file) == 0 && complete && memchr(unit, '\0', bytes) == nullptr;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3) return 2;
+    static char input[SOURCE_LIMIT], wrapper[SOURCE_LIMIT];
+    if (!read_source(argv[1], input) || !read_source(argv[2], wrapper)) return 2;
+    if (!verify(input, false) || !verify_wrapper(wrapper) || !reject_mutations(input)) {
+        fputs("REJECT validator input and transfer refinement\n", stderr);
+        return 1;
+    }
+    puts("PASS validator acceptance source refinement: 17 functions, 1 guarded LIR acceptance chain");
+    printf("PASS %u invalid input or transfer derivations rejected\n", (unsigned)MUTATIONS);
+}
