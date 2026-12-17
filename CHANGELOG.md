@@ -19,6 +19,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 ### Fixed
 
 - The Fil-C backend preserves the supported packed record representation, including the nine-byte integer pair. The frontend rejects unsupported packed fields and borrows that require stronger alignment. Native SysV classification uses actual leaf offsets. [Packed layout and diagnostics](docs/PACKED_LAYOUT.md)
+- Restored the legacy stress runner's address-space limit option. The focused allocation-failure probe continues to apply its limit in the native launcher.
 
 - Guarded-global checks follow resolved bindings and inspect all parts of conditional expressions. A local variable that shadows a guarded global retains its own binding, and checking applies beyond the first 64 guarded declarations.
 - The C arena runtime computes padding from the backing allocation, preserves alignment across chunk growth and reuse, and rejects overflowing size calculations before allocation.

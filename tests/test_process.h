@@ -23,6 +23,7 @@ typedef struct Result {
 typedef struct RunOptions {
     const char *cwd;             /* run in this directory when non-null */
     unsigned seconds;            /* kill after this many seconds; 0 waits forever */
+    unsigned long address_limit; /* legacy launcher RLIMIT_AS, or 0 to leave unchanged */
     bool null_stdin;             /* read stdin from /dev/null instead of inheriting it */
     bool stdout_to_fd;           /* send stdout to stdout_fd instead of capturing it */
     int stdout_fd;
