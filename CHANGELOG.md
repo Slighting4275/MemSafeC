@@ -6,8 +6,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
-- A standalone Fil-C checker validates six actual first-pass LIR transformations over symbolic Word64 inputs. It separately checks six linked x86-64 function spans and explicitly declines unsupported production fragments. [Translation validation](docs/TRANSLATION_VALIDATION.md)
-
+- A standalone Fil-C checker validates six actual first-pass LIR transformations over symbolic Word64 inputs. It separately checks six linked x86-64 function spans and explicitly declines two unsupported production cases. A separate proof checker verifies eight affine transfer identities used in the acceptance argument. [Translation validation](docs/TRANSLATION_VALIDATION.md)
+- The Core 4 oracle checks cleanup on continue and break. The Core 5 model checks a three-actor release/acquire relay. [Reference semantics](docs/SEMANTICS.md)
 - The layout verification increment checks fixed-array reads and writes across the full 32-bit index domain, thirteen affine obligations, and both actual LIR projections of a closed Core 1 probe. [Layout proof scope](docs/AFFINE_SAFETY_PROOFS.md) · [Refinement boundaries](docs/COMPILER_REFINEMENT.md)
 - The Core 4 oracle compares nested early-return cleanup traces. The Core 5 model checks a bounded atomic message-passing case with release and acquire ordering. [Reference semantics](docs/SEMANTICS.md)
 - `make safety-validation` runs the Fil-C-only safety plan and saves Markdown and JSON reports with the source manifest and per-gate logs. Set `VERIFY_CROSS=1` to include QEMU and Wine execution. [Validation guide](docs/SAFETY_VALIDATION.md)
@@ -30,6 +30,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Validation
 
+- All nine gates passed on clean translation candidate `03a98de` with zero omissions. The source archive reproduced byte for byte, rebuilt with Fil-C, and passed the proof gate after extraction. Same-commit physical target qualification remains pending. [Translation candidate report](docs/verification/03a98de.json)
 - All nine gates passed on clean layout candidate `3f12a73` with zero omissions. The source archive and eight native probe binaries reproduced byte for byte. The extracted archive rebuilt with Fil-C and passed the proof gate. [Layout candidate report](docs/verification/3f12a73.json)
 - All nine gates passed on clean candidate `c389bdd` with zero omissions. The source archive reproduced byte for byte. Full release qualification remains pending physical target evidence. [Candidate report](docs/verification/c389bdd.json)
 
