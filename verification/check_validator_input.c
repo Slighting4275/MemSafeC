@@ -60,21 +60,30 @@ static bool need(Source *source, const char *syntax) {
 static bool word_literal(Source *source, uint64_t *value) {
     const bool grouped = take(source, "(");
     const Token t = token(&source->next);
-    size_t i = 0;
+    const bool hexadecimal = t.size > 2 && t.start[0] == '0' && (t.start[1] == 'x' || t.start[1] == 'X');
+    const unsigned base = hexadecimal ? 16 : 10;
+    const size_t first = hexadecimal ? 2 : 0;
+    size_t i = first;
     uint64_t n = 0;
-    for (; i < t.size && t.start[i] >= '0' && t.start[i] <= '9'; ++i) {
-        const unsigned digit = (unsigned)(t.start[i] - '0');
-        if (n > (UINT64_MAX - digit) / 10) return false;
-        n = n * 10 + digit;
+    for (; i < t.size; ++i) {
+        const char byte = t.start[i];
+        unsigned digit;
+        if (byte >= '0' && byte <= '9') digit = (unsigned)(byte - '0');
+        else if (hexadecimal && byte >= 'a' && byte <= 'f') digit = (unsigned)(byte - 'a') + 10;
+        else if (hexadecimal && byte >= 'A' && byte <= 'F') digit = (unsigned)(byte - 'A') + 10;
+        else break;
+        if (n > (UINT64_MAX - digit) / base) return false;
+        n = n * base + digit;
     }
-    /* Decimal spelling and a C unsigned suffix if present. No implicit
-     * truncation or octal literal enters the proof subject. */
-    if (i == 0 || (i > 1 && t.start[0] == '0')) return false;
+    /* A preprocessed C integer literal with an optional unsigned suffix.
+     * Fil-C headers can spell UINT64_MAX in either decimal or hexadecimal.
+     * The artifact's separate decimal grammar is unaffected. */
+    if (i == first || (!hexadecimal && i > 1 && t.start[0] == '0')) return false;
     if (i < t.size) {
-        if (t.start[i] != 'U') return false;
+        if (t.start[i] != 'U' && t.start[i] != 'u') return false;
         ++i;
         unsigned longs = 0;
-        while (i < t.size && t.start[i] == 'L') {
+        while (i < t.size && (t.start[i] == 'L' || t.start[i] == 'l')) {
             ++i;
             ++longs;
         }
@@ -626,6 +635,12 @@ static bool diagnostic(Source *source, const char *end) {
     return string_literal(source) && need(source, end);
 }
 
+static bool error_output(Source *source, const char *end) {
+    if (!string_literal(source) || !need(source, ",")) return false;
+    const bool grouped = take(source, "(");
+    return need(source, "stderr") && (!grouped || need(source, ")")) && need(source, ") ;") && need(source, end);
+}
+
 /* A source rule for each way the CLI can return successful translation.
  * The opaque bundle and image calls occur only after this LIR decision,
  * and the self-test is a disjoint command. Diagnostics contribute no
@@ -638,15 +653,15 @@ static bool verify_wrapper(const char *unit) {
                   "TvPair pair ; const TvStatus decision = tv_lir_pair ( before , after , & pair ) ;"
                   "const TvObservation a = pair . before , b = pair . after ;"
                   "if ( decision == TV_INVALID ) { if ( pair . first == TV_INVALID || pair . second == TV_INVALID ) fputs (") ||
-        !diagnostic(&s, ", stderr ) ; else fputs (") ||
-        !diagnostic(&s, ", stderr ) ; return decision ; } if ( decision == TV_UNSUPPORTED ) { puts (") ||
+        !error_output(&s, "else fputs (") ||
+        !error_output(&s, "return decision ; } if ( decision == TV_UNSUPPORTED ) { puts (") ||
         !diagnostic(&s, ") ; return decision ; } if ( directory != nullptr && ! check_interface ( directory , a . arguments ) ) {"
                         "fputs (") ||
-        !diagnostic(&s, ", stderr ) ; return TV_INVALID ; } if ( machine ) {"
+        !error_output(&s, "return TV_INVALID ; } if ( machine ) {"
                         "const TvStatus status = tv_x86_image ( directory , b . arguments , b . value , b . trapped ) ;"
                         "if ( status == TV_UNSUPPORTED ) puts (") ||
         !diagnostic(&s, ") ; else if ( status == TV_INVALID ) fputs (") ||
-        !diagnostic(&s, ", stderr ) ; else printf (") ||
+        !error_output(&s, "else printf (") ||
         !diagnostic(&s, ", b . arguments ) ; return status ; } printf (") ||
         !diagnostic(&s, ", a . arguments , a . trapped ? \"trap preserved\" : \"return preserved\" ) ; return TV_VERIFIED ; }"))
         return false;
@@ -661,8 +676,8 @@ static bool verify_wrapper(const char *unit) {
                           "if ( ! translation_evidence_verify ( argv [ 2 ] , argv [ 3 ] , argv [ 4 ] , argv [ 5 ] ) ||"
                           "! evidence_path ( before , sizeof before , argv [ 2 ] , \"before.lir\" ) ||"
                           "! evidence_path ( after , sizeof after , argv [ 2 ] , \"after.lir\" ) ) { fputs (") &&
-           diagnostic(&s, ", stderr ) ; return TV_INVALID ; } return check ( before , after , argv [ 2 ] , machine ) ; } fputs (") &&
-           string_literal(&s) && diagnostic(&s, ", stderr ) ; return TV_INVALID ; }") &&
+           error_output(&s, "return TV_INVALID ; } return check ( before , after , argv [ 2 ] , machine ) ; } fputs (") &&
+           string_literal(&s) && error_output(&s, "return TV_INVALID ; }") &&
            token(&s.next).size == 0;
 }
 
@@ -708,8 +723,13 @@ int main(int argc, char **argv) {
     if (argc != 3) return 2;
     static char input[SOURCE_LIMIT], wrapper[SOURCE_LIMIT];
     if (!read_source(argv[1], input) || !read_source(argv[2], wrapper)) return 2;
-    if (!verify(input, false) || !verify_wrapper(wrapper) || !reject_mutations(input)) {
-        fputs("REJECT validator input and transfer refinement\n", stderr);
+    if (!verify(input, false)) return 1;
+    if (!verify_wrapper(wrapper)) {
+        fputs("REJECT validator command and status refinement\n", stderr);
+        return 1;
+    }
+    if (!reject_mutations(input)) {
+        fputs("REJECT validator source proof negative controls\n", stderr);
         return 1;
     }
     puts("PASS validator acceptance source refinement: 17 functions, 1 guarded LIR acceptance chain");
