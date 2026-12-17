@@ -73,7 +73,7 @@ static ScProcResult run_cmd_with_limit(const char *const argv[], rlim_t address_
 
 static ScProcResult run_cmd(const char *const argv[]) { return run_cmd_with_limit(argv, 0); }
 
-static char *read_file(const char *path) {
+static char *read_golden(const char *path) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
         fprintf(stderr, "FAIL: cannot read %s\n", path);
@@ -274,8 +274,8 @@ int main(void) {
     path_in(golden_path, sizeof golden_path, SD, "expected.txt");
     path_in(regress, sizeof regress, SD, "regress.sc");
     path_in(regress_golden, sizeof regress_golden, SD, "regress.expected");
-    char *golden = read_file(golden_path);
-    char *rgolden = read_file(regress_golden);
+    char *golden = read_golden(golden_path);
+    char *rgolden = read_golden(regress_golden);
 
     static const char *const REQUIRED_TOOLS[] = { "cc", "clang", "qemu-aarch64", "firejail", "timeout", "env" };
     for (size_t i = 0; i < sizeof REQUIRED_TOOLS / sizeof REQUIRED_TOOLS[0]; ++i) {

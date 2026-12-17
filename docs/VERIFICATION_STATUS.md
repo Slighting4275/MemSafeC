@@ -58,3 +58,9 @@ The coverage review gives implementation and regression links, mathematical assu
 | Independent external review | Pending. |
 
 [Ten partial-invariant results](PARTIAL_INVARIANT_RESULTS.md) · [Fixed-read lemma](FIXED_ARRAY_PROOF.md) · [Hardware probes](HARDWARE_QUALIFICATION.md)
+
+## Layout correctness increment
+
+- Packed pair size is 9 bytes, alignment is 1, and field offsets are 0 and 1. The two-element array occupies 18 bytes. Fil-C and native runs agree for the supported packed field, copy and by-value operations. Both macOS probes cross-build. Ten invariants remain partial and zero whole invariants qualify through machine proof. [Packed layout and limitations](PACKED_LAYOUT.md)
+- Two fixed-array lemmas cover all 32-bit indices and thirteen affine obligations cover conditional access, subslices, same-width conversion range and packed stride. One independently parsed source probe is checked against both actual LIR projections. Whole production translation boundaries proved remain at zero. [Model theorems](AFFINE_SAFETY_PROOFS.md) · [Refinement boundaries](COMPILER_REFINEMENT.md)
+- The Core 4 oracle checks that early return captures the value before ordered cleanup. The Core 5 message-passing fragment checks twelve abstract candidates and rejects one stale outcome when release and acquire synchronize. Physical target qualification and independent external review remain open. [Reference semantics](SEMANTICS.md)

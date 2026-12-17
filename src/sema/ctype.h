@@ -59,6 +59,7 @@ ScCType sc_ctype_common_float(ScCType a, ScCType b);
 
 /* The bitfield a member expression names, or nullptr. */
 const ScStructField *sc_expr_bitfield(const ScExpr *e);
+bool sc_expr_packed_member(const ScExpr *e);
 
 /*
  * The C type of a type-checked expression: arithmetic gets its operands'

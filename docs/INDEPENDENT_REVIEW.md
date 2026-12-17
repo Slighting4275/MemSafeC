@@ -11,3 +11,5 @@ Review a specific source commit using the [safety model](SAFETY_MODEL.md), [trac
 [Public repository](https://github.com/Slighting4275/MemSafeC) · [Validation methodology](SAFETY_VALIDATION.md)
 
 For this increment, reproduce the [universally quantified fixed-read lemma](FIXED_ARRAY_PROOF.md), the [artifact-bound LIR witness](COMPILER_REFINEMENT.md), and the [results for the ten partial invariants](PARTIAL_INVARIANT_RESULTS.md). Archive the source and manifest together with any [physical target evidence](HARDWARE_QUALIFICATION.md). A reviewer can rerun the independent checker on the retained bundle by passing `--bundle <directory> <compiler> <producer>`. Successful reproduction and independent review are separate records.
+
+For the layout candidate, reproduce the [packed regression](PACKED_LAYOUT.md) and the [fixed-write and affine derivations](AFFINE_SAFETY_PROOFS.md). Compare the independent semantic checks of ordinary and optimized LIR and audit the serialization boundary separately. Use the candidate's compiler and producer digests when verifying the retained certificate bundle.

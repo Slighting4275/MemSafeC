@@ -1649,6 +1649,11 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
     while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
         ScAttrInfo fattr = {};
         sc_parse_attributes(p, &fattr);
+        if (fattr.is_packed) {
+            sc_diag_error(p->diag, "SC0245", sc_peek(p).span, "[[sc::packed]] belongs on a record definition");
+            free(fields);
+            return nullptr;
+        }
         /* Anonymous tagged union block inside a struct: `union { [[sc::when(A)]] int a; ... };` */
         if (!is_union && sc_peek(p).kind == SC_TOK_KW_UNION && sc_peek_at(p, 1).kind == SC_TOK_LBRACE) {
             sc_advance(p); /* union */
@@ -1804,6 +1809,11 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
     sc_parse_attributes(p, &attrs);
 
     ScSpan start = sc_peek(p).span;
+    if (attrs.is_packed && sc_peek(p).kind != SC_TOK_KW_STRUCT &&
+        sc_peek(p).kind != SC_TOK_KW_UNION && sc_peek(p).kind != SC_TOK_KW_TYPEDEF) {
+        sc_diag_error(p->diag, "SC0245", start, "[[sc::packed]] belongs on a record definition");
+        return nullptr;
+    }
 
     /* Top-level static_assert(...) */
     if (sc_peek(p).kind == SC_TOK_KW_STATIC_ASSERT) {
@@ -1896,6 +1906,10 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
                 return d;
             }
         }
+        if (attrs.is_packed) {
+            sc_diag_error(p->diag, "SC0245", start, "[[sc::packed]] belongs on a record definition");
+            return nullptr;
+        }
         ScSymId alias = SC_SYM_NONE;
         ScAstType *ty = sc_parse_type_with_declarator(p, &alias);
         if (ty == nullptr) return nullptr;
@@ -1923,6 +1937,10 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         return sc_parse_record_decl(p, is_union, start, &attrs);
     }
 
+    if (attrs.is_packed) {
+        sc_diag_error(p->diag, "SC0245", start, "[[sc::packed]] belongs on a record definition");
+        return nullptr;
+    }
     bool is_extern = false;
     bool is_static = false;
     bool is_atomic = false;

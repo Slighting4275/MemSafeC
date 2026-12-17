@@ -80,14 +80,24 @@ ScCType sc_ctype_common_float(ScCType a, ScCType b) {
     return (ScCType){};
 }
 
-const ScStructField *sc_expr_bitfield(const ScExpr *e) {
+static const ScStructInfo *sc_member_record(const ScExpr *e) {
     if (e == nullptr || e->kind != SC_EXPR_MEMBER) return nullptr;
     const ScType *bt = e->member.base->ty;
     if (bt != nullptr && e->member.is_arrow && bt->kind == SC_TY_PTR) bt = bt->ptr.inner;
-    if (bt == nullptr || bt->kind != SC_TY_STRUCT) return nullptr;
-    for (size_t i = 0; i < bt->record->field_count; ++i) {
-        if (bt->record->fields[i].name == e->member.field) {
-            return bt->record->fields[i].is_bitfield ? &bt->record->fields[i] : nullptr;
+    return bt != nullptr && bt->kind == SC_TY_STRUCT ? bt->record : nullptr;
+}
+
+bool sc_expr_packed_member(const ScExpr *e) {
+    const ScStructInfo *record = sc_member_record(e);
+    return record != nullptr && record->is_packed;
+}
+
+const ScStructField *sc_expr_bitfield(const ScExpr *e) {
+    const ScStructInfo *record = sc_member_record(e);
+    if (record == nullptr) return nullptr;
+    for (size_t i = 0; i < record->field_count; ++i) {
+        if (record->fields[i].name == e->member.field) {
+            return record->fields[i].is_bitfield ? &record->fields[i] : nullptr;
         }
     }
     return nullptr;

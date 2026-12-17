@@ -268,7 +268,7 @@ static int report(bool release, const char *filcc) {
         run_gate(&gates[i], dir, compiler);
         const bool gate_passed = gates[i].exit_status == 0 && !gates[i].omitted;
         if (strcmp(gates[i].target, "verify-proofs") == 0 && gate_passed) {
-            universal_model_lemmas = 1;
+            universal_model_lemmas = 2;
         }
         passed = passed && gate_passed;
     }
@@ -300,10 +300,12 @@ static int report(bool release, const char *filcc) {
             "  \"fully_validated\": false,\n  \"full_target_evidence\": \"missing\",\n"
             "  \"documented_invariants\": %u,\n  \"regression_links\": %u,\n"
             "  \"partial_regression_links\": %u,\n  \"full_invariant_proofs\": 0,\n"
-            "  \"universal_model_lemmas_checked\": %u,\n  \"whole_translation_boundaries_proven\": 0,\n"
+            "  \"universal_model_lemmas_checked\": %u,\n  \"affine_obligations_checked\": %u,\n"
+            "  \"whole_translation_boundaries_proven\": 0,\n"
             "  \"gates\": [\n",
             stable ? "true" : "false", exact ? "true" : "false", passed ? "true" : "false",
-            inventory.total, inventory.with_regressions, inventory.partial, universal_model_lemmas);
+            inventory.total, inventory.with_regressions, inventory.partial, universal_model_lemmas,
+            universal_model_lemmas != 0 ? 13u : 0u);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -316,8 +318,9 @@ static int report(bool release, const char *filcc) {
                 gate.exit_status != 0 ? "failed" : gate.omitted ? "incomplete" : "passed");
     }
     fputs("\n  ]\n}\n", json);
-    fprintf(markdown, "\nUniversal model lemmas checked: %u. Whole invariants proven: 0. "
-                      "Whole translation boundaries proven: 0.\n", universal_model_lemmas);
+    fprintf(markdown, "\nUniversal fixed-array model lemmas checked: %u. Affine obligations checked: %u. "
+                      "Whole invariants proven: 0. Whole translation boundaries proven: 0.\n",
+            universal_model_lemmas, universal_model_lemmas != 0 ? 13u : 0u);
     fputs("\nFull validation pending same-source target qualification. "
           "See the environment and per-gate logs.\n", markdown);
     REQUIRE(fclose(json) == 0 && fclose(markdown) == 0);

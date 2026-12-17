@@ -47,6 +47,8 @@ Result run_target(TestRunner runner, const char *const argv[], RunOptions option
 int target_trap_status(TestRunner runner);
 const char *target_trap_message(TestRunner runner);
 void free_result(Result result);
+Blob read_file(const char *path);
+void write_file(const char *path, const char *text);
 /* Output of a command that must exit 0 with empty stderr; fails the test otherwise. */
 Blob command_output(const char *const argv[]);
 /* Runs a command with this process's stdin and stderr; returns its status. */

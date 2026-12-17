@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { SLOTS = 6, FIELDS = 2, LOANS = 4 };
+enum { SLOTS = 8, FIELDS = 2, LOANS = 4 };
 typedef struct Place { unsigned slot, field; } Place;
 typedef struct Loan { Place place; bool live, exclusive; unsigned parent; } Loan;
 typedef struct Machine {
@@ -177,6 +177,16 @@ static void reference(FILE *trace, bool consume) {
     inner.active = true;
     ++outer.epoch;
     REQUIRE(!live(b) && !can_store((RegionRef){ &outer, outer.epoch, 14 }, &inner));
+
+    make(&m, 6, 14);
+    make(&m, 7, 15);
+    unsigned returned = consume ? m.value[7][0] : 0;
+    fputs("return inner\n", trace);
+    drop_slot(&m, 7);
+    if (!consume) returned = m.value[6][0];
+    fputs("return outer\n", trace);
+    drop_slot(&m, 6);
+    fprintf(trace, "a%u\n", returned);
     drop_slot(&m, owner.slot);
 }
 
@@ -190,6 +200,12 @@ static const char SOURCE[] =
     "struct Pair pair(void) { return (struct Pair){{3}, {4}}; }\n"
     "void use(struct Ticket t) { (void)t.id; }\n"
     "void use_both(struct Ticket a, struct Ticket b) { (void)a.id; (void)b.id; }\n"
+    "int nested_exit(int early) {\n"
+    "    struct Ticket outer = make(14); defer { sc_print(\"return outer\\n\"); }\n"
+    "    { struct Ticket inner = make(15); defer { sc_print(\"return inner\\n\"); }\n"
+    "      if (early) return inner.id; }\n"
+    "    return outer.id;\n"
+    "}\n"
     "int main(int argc, char **argv) {\n"
     "    (void)argv[0]; struct Ticket current = make(1);\n"
     "    if (argc == 2) use(current);\n"
@@ -202,7 +218,7 @@ static const char SOURCE[] =
     "            { defer { sc_print(\"inner\\n\"); } }\n"
     "            arena reset B; int *fresh = arena_alloc(B, int); *fresh = 13; print_value(3, *fresh);\n"
     "        } print_value(3, *a);\n"
-    "    } return 0;\n"
+    "    } print_value(3, nested_exit(argc == 2)); return 0;\n"
     "}\n";
 
 typedef struct Backend { const char *name, *option, *first, *second; TestRunner runner; } Backend;

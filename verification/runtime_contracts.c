@@ -7,11 +7,6 @@
 #include <string.h>
 #include <sys/resource.h>
 
-static void write_file(const char *path, const char *data) {
-    FILE *file = fopen(path, "wb");
-    REQUIRE(file != nullptr && fputs(data, file) >= 0 && fclose(file) == 0);
-}
-
 static void build(const char *compiler, const char *backend, const char *output, const char *source,
                   const char *option) {
     const char *const argv[] = { compiler, "build", backend, "-o", output, source, option, nullptr };

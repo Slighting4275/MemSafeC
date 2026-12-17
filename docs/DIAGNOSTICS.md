@@ -47,6 +47,10 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 
 `SC0244` reports a type that `_Generic` cannot use. An association must name a complete object type. A pointer to a function or incomplete object type can be used as an association.
 
+`SC0245` reports an unsupported packed representation or an attribute placed outside a record definition. Keep pointer, slice, ownership and other excluded fields in an ordinary record. [Supported packed representations](PACKED_LAYOUT.md)
+
+`SC0246` reports a borrow of a packed field whose type requires more than one byte of alignment. Read or update the field directly, or copy its value into a separately aligned object before borrowing it.
+
 `SC0008` reports an attempt to link an unchecked foreign object with `--link-obj`. Pass the checked Safe C23 source modules to `build` instead.
 
 `SC0015` reports `--retain-bounds-checks` outside a native build. Use the option with `build --backend=native` to build a reference executable for bounds-check comparisons.

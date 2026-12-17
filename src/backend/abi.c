@@ -52,7 +52,6 @@ static void abi_walk(ScLeafWalk *w, const ScType *ty, uint64_t off) {
     switch (ty->kind) {
         case SC_TY_STRUCT: {
             const ScStructInfo *si = ty->record;
-            if (si->is_packed) w->unaligned = true;
             for (size_t f = 0; f < si->field_count; ++f) {
                 const ScStructField *sf = &si->fields[f];
                 if (sf->is_bitfield) {

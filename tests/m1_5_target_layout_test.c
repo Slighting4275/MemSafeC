@@ -1,5 +1,6 @@
 #include "common/arena.h"
 #include "common/target.h"
+#include "backend/abi.h"
 #include "sema/layout.h"
 
 #include <assert.h>
@@ -107,9 +108,51 @@ static void test_struct_layout_and_padding(void) {
     assert(s_llp64.fields[1].byte_offset == 4);
 }
 
+static void test_packed_layout_and_abi(void) {
+    const char *const triples[] = {
+        "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-msvc", "aarch64-macos", "x86_64-macos",
+    };
+    ScType byte = { .kind = SC_TY_PRIM, .prim = SC_PRIM_U8 };
+    ScType word = { .kind = SC_TY_PRIM, .prim = SC_PRIM_U64 };
+    for (size_t i = 0; i < sizeof triples / sizeof triples[0]; ++i) {
+        ScTargetInfo target = {};
+        assert(sc_target_parse(triples[i], &target));
+        ScStructField fields[] = {{ .type = &byte }, { .type = &word }};
+        ScStructInfo record = { .fields = fields, .field_count = 2, .is_packed = true };
+        ScType packed = { .kind = SC_TY_STRUCT, .record = &record };
+        ScType array = { .kind = SC_TY_ARRAY, .array = { .elem = &packed, .len = 2 } };
+        ScLayout layout = sc_layout_of(&target, &packed);
+        assert(layout.size == 9 && layout.align == 1 && !layout.has_padding);
+        assert(fields[0].byte_offset == 0 && fields[1].byte_offset == 1);
+        assert(sc_layout_of(&target, &array).size == 18);
+        ScStructField nested_fields[] = {{ .type = &byte }, { .type = &packed }};
+        ScStructInfo nested_record = { .fields = nested_fields, .field_count = 2 };
+        ScType nested = { .kind = SC_TY_STRUCT, .record = &nested_record };
+        assert(sc_layout_of(&target, &nested).size == 10 && nested_fields[1].byte_offset == 1);
+
+        ScAbiClass argument = sc_abi_classify(&target, &packed, false);
+        ScAbiClass result = sc_abi_classify(&target, &packed, true);
+        if (target.call_conv == SC_CC_SYSV_AMD64) {
+            assert(argument.pass == SC_PASS_STACK_COPY && result.pass == SC_PASS_INDIRECT);
+        } else if (target.call_conv == SC_CC_WIN64) {
+            assert(argument.pass == SC_PASS_INDIRECT && result.pass == SC_PASS_INDIRECT);
+        } else {
+            assert(argument.pass == SC_PASS_DIRECT && argument.part_count == 2);
+            assert(result.pass == SC_PASS_DIRECT && result.part_count == 2);
+        }
+        ScStructField bytes[] = {{ .type = &byte }, { .type = &byte }};
+        ScStructInfo byte_record = { .fields = bytes, .field_count = 2, .is_packed = true };
+        ScType byte_pair = { .kind = SC_TY_STRUCT, .record = &byte_record };
+        assert(sc_abi_classify(&target, &byte_pair, false).pass == SC_PASS_DIRECT);
+        assert(sc_abi_classify(&target, &byte_pair, true).pass == SC_PASS_DIRECT);
+    }
+    puts("PASS packed field offsets, stride and ABI classification on five target descriptions");
+}
+
 int main(void) {
     test_target_triples();
     test_struct_layout_and_padding();
+    test_packed_layout_and_abi();
     puts("PASS: m1_5_target_layout_test (TargetInfo LP64/LLP64, interior/tail/recursive padding)");
     return 0;
 }

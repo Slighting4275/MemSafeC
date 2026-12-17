@@ -142,6 +142,40 @@ static void explore(void) {
            count, count * ACTORS, blocked, terminal);
 }
 
+enum MessageEvent { INIT_PAYLOAD, WRITE_PAYLOAD, WRITE_FLAG, READ_FLAG, READ_PAYLOAD, EVENTS };
+
+static bool payload_read_allowed(bool release, bool acquire, enum MessageEvent reads_from) {
+    bool before[EVENTS][EVENTS] = {};
+    before[INIT_PAYLOAD][WRITE_PAYLOAD] = true;
+    before[INIT_PAYLOAD][READ_PAYLOAD] = true;
+    before[WRITE_PAYLOAD][WRITE_FLAG] = true;
+    before[READ_FLAG][READ_PAYLOAD] = true;
+    before[WRITE_FLAG][READ_FLAG] = release && acquire;
+    for (size_t intermediate = 0; intermediate < EVENTS; ++intermediate)
+        for (size_t earlier = 0; earlier < EVENTS; ++earlier)
+            for (size_t later = 0; later < EVENTS; ++later)
+                before[earlier][later] |= before[earlier][intermediate] && before[intermediate][later];
+    /* With modification order init < write, write-read coherence forbids
+     * an earlier source when write happens before read. */
+    return reads_from == WRITE_PAYLOAD || !before[WRITE_PAYLOAD][READ_PAYLOAD];
+}
+
+static void check_message_passing(void) {
+    unsigned accepted = 0;
+    for (unsigned release = 0; release <= 1; ++release) {
+        for (unsigned acquire = 0; acquire <= 1; ++acquire) {
+            ++accepted; /* Reading the initial flag skips the payload read. */
+            REQUIRE(payload_read_allowed(release, acquire, WRITE_PAYLOAD));
+            ++accepted;
+            const bool stale = payload_read_allowed(release, acquire, INIT_PAYLOAD);
+            REQUIRE(stale == !(release && acquire));
+            accepted += stale;
+        }
+    }
+    REQUIRE(accepted == 11);
+    puts("PASS abstract atomic message passing: 11 of 12 candidates, stale read rejected for release/acquire");
+}
+
 typedef struct Handoff { ScMutex mutex; int value; } Handoff;
 static thread_local int thread_value;
 
@@ -187,5 +221,6 @@ int main(void) {
     REQUIRE(permit(EXCLUSIVE_WORD, SEND) && !permit(EXCLUSIVE_WORD, SYNC));
     thread_value = 7;
     explore();
+    check_message_passing();
     check_posix();
 }

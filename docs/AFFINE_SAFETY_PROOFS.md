@@ -1,0 +1,18 @@
+# Fixed-array writes and affine memory obligations
+
+The [existing fixed-read theorem](FIXED_ARRAY_PROOF.md) and the fixed-write theorem use disjoint partitions of every 32-bit unsigned index. The write rule assumes a live array of three initialized four-byte Words, a valid aligned extent of twelve bytes, exclusive use during the operation, and an already evaluated Word value. For index below 3, it updates just the Word at relative bytes [4i,4i+4) and preserves the other values and the object's identity, generation and liveness. Otherwise it traps before address formation or any update. The write partition establishes dispatch and byte containment. The write-frame obligation below, applied to either ordering of distinct indices, gives disjointness. Preservation of the object's lifetime is conditional on the operational rule changing only the selected cell.
+
+The independent affine checker derives inequalities over mathematical integers. It stores seven signed coefficients for the constant and variables n, i, lo, hi, j and k. The trusted rule is that a nonnegative integer combination of nonnegative premises, plus a nonnegative constant, remains nonnegative. It checks coefficient equality in widened arithmetic. Multipliers and the additional constant are in [0,9]. No exhaustive iteration over Word values is used.
+
+| Scope | Hypotheses and consequences |
+| --- | --- |
+| Word index and arithmetic range | 0 ≤ i < n ≤ 2³²−1 gives 0 ≤ 4i and 4i+4 ≤ 4n ≤ 4(2³²−1). The calculation fits 64-bit arithmetic. With a live correctly aligned four-byte element view and a representable base plus extent, the byte operation lies inside it and the offset preserves alignment. |
+| Write frame | k ≥ i+1 places the end of element i at or before the start of element k. Apply the same inequality after swapping unequal indices when k < i. |
+| Subslice and length | 0 ≤ lo ≤ hi ≤ n gives nonnegative length hi−lo and byte bounds [4lo,4hi] within the parent. The operational rule stores hi−lo in the child view with the same identity and generation. This is a change to the view, so the parent metadata and storage stay intact. |
+| Subslice indexing | 0 ≤ j < hi−lo gives 0 ≤ lo+j < n. The child element names the same Word as the translated index in the parent. |
+| Restricted integer conversion | Under 0 ≤ i < n ≤ 2³²−1, i is within the unsigned Word range and conversion to Word preserves its value. This result leaves signed narrowing and general arithmetic conversions open. |
+| Fixed nine-byte stride | With 0 ≤ i < n ≤ 2³²−1, 9i+1+8 ≤ 9n ≤ 9(2³²−1). The modeled fields occupy [9i,9i+1) and [9i+1,9i+9), and the disjointness rule places the next record at or beyond their end. This proves containment for the abstract packed pair, whose record alignment is one. |
+
+The arithmetic rows establish affine bounds and frame conditions. Equations such as 4lo+4(hi−lo)=4hi, bit-width preservation within range and alignment by divisibility by four justify the listed operational consequences. The formal scope assumes correct source interpretation, representable addresses, valid object authority and suitable permissions. Heap generations, compiler lowering, target instructions, concurrent mutation and Fil-C's execution of the checkers remain separate obligations. An invalid subslice traps before deriving a capability in this model. The affine derivation addresses the successful branch.
+
+Run `make verify-proofs` to check both fixed-array partitions and the thirteen affine obligations. [Affine certificate](../verification/affine_safety.cert) · [Affine checker](../verification/check_affine_theorems.c) · [Write certificate](../verification/fixed_array_write.cert)

@@ -38,7 +38,17 @@ static bool execute(Witness *w, const char *line) {
     }
     if (strcmp(op, "CONST") == 0)
         return define(w, dst, (Register){ NUMBER, imm });
-    if (a >= REGISTER_LIMIT || w->registers[a].kind != ADDRESS) return false;
+    if (a >= REGISTER_LIMIT) return false;
+    if (w->registers[a].kind == NUMBER) {
+        if (b >= REGISTER_LIMIT || w->registers[b].kind != NUMBER || imm != 0 || width != 0) return false;
+        const uint64_t left = w->registers[a].value, right = w->registers[b].value;
+        if (strcmp(op, "ADD") == 0) return define(w, dst, (Register){ NUMBER, left + right });
+        if (right >= 64) return false;
+        if (strcmp(op, "SHL") == 0) return define(w, dst, (Register){ NUMBER, left << right });
+        if (strcmp(op, "SHR") == 0) return define(w, dst, (Register){ NUMBER, left >> right });
+        return false;
+    }
+    if (w->registers[a].kind != ADDRESS) return false;
     const uint64_t off = w->registers[a].value;
     if (strcmp(op, "ADD") == 0) {
         if (b >= REGISTER_LIMIT || w->registers[b].kind != NUMBER ||
@@ -62,7 +72,35 @@ static FILE *artifact(const char *dir, const char *name) {
     return evidence_path(path, sizeof path, dir, name) ? fopen(path, "r") : nullptr;
 }
 
+static bool source_subject(const char *dir, uint32_t cells[CORE_CELL_COUNT], uint32_t operands[2]) {
+    FILE *source = artifact(dir, "source.sc");
+    if (source == nullptr) return false;
+    uint64_t words[CORE_CELL_COUNT], left, right;
+    char probe[192], main[64], canonical[sizeof probe];
+    bool ok = fgets(probe, sizeof probe, source) != nullptr && fgets(main, sizeof main, source) != nullptr &&
+              strcmp(main, "int main(void) { return (int)probe(); }\n") == 0 &&
+              fgetc(source) == EOF && !ferror(source);
+    if (fclose(source) != 0 || !ok) return false;
+    if (sscanf(probe, "unsigned probe(void) { unsigned cells[3] = {%10" SCNu64 "u, %10" SCNu64
+                      "u, %10" SCNu64 "u}; return cells[%10" SCNu64 "u + %10" SCNu64 "u]; }",
+               &words[0], &words[1], &words[2], &left, &right) != 5 ||
+        left > UINT32_MAX || right > UINT32_MAX) return false;
+    for (size_t cell = 0; cell < CORE_CELL_COUNT; ++cell) {
+        if (words[cell] > UINT32_MAX) return false;
+        cells[cell] = (uint32_t)words[cell];
+    }
+    operands[0] = (uint32_t)left;
+    operands[1] = (uint32_t)right;
+    const int length = snprintf(canonical, sizeof canonical,
+                                "unsigned probe(void) { unsigned cells[3] = {%" PRIu32 "u, %" PRIu32
+                                "u, %" PRIu32 "u}; return cells[%" PRIu32 "u + %" PRIu32 "u]; }\n",
+                                cells[0], cells[1], cells[2], operands[0], operands[1]);
+    return length > 0 && (size_t)length < sizeof canonical && strcmp(probe, canonical) == 0;
+}
+
 static bool subject(const char *dir, const RefProof *proof, uint32_t cells[CORE_CELL_COUNT], uint32_t *expected) {
+    uint32_t operands[2];
+    if (!source_subject(dir, cells, operands)) return false;
     FILE *ast = artifact(dir, "typed-ast.txt");
     if (ast == nullptr) return false;
     uintmax_t words[CORE_CELL_COUNT], left, right;
@@ -70,10 +108,9 @@ static bool subject(const char *dir, const RefProof *proof, uint32_t cells[CORE_
     const int read = fscanf(ast, "probe() -> Word\ncells[3] = %10ju %10ju %10ju\n"
                                  "read(add(%10ju, %10ju)) bounds_elided=1 %c",
                             &words[0], &words[1], &words[2], &left, &right, &extra);
-    if (fclose(ast) != 0 || read != 5 || left > UINT32_MAX || right > UINT32_MAX) return false;
+    if (fclose(ast) != 0 || read != 5 || left != operands[0] || right != operands[1]) return false;
     for (size_t cell = 0; cell < CORE_CELL_COUNT; ++cell) {
-        if (words[cell] > UINT32_MAX) return false;
-        cells[cell] = (uint32_t)words[cell];
+        if (words[cell] != cells[cell]) return false;
     }
     const RefTerm source = proof->terms[proof->source], target = proof->terms[proof->target];
     if (source.symbol.op != READ || target.symbol.op != READ || !target.unchecked ||
@@ -88,10 +125,9 @@ static bool subject(const char *dir, const RefProof *proof, uint32_t cells[CORE_
     return true;
 }
 
-bool check_lir_witness(const char *dir, const RefProof *proof) {
-    uint32_t cells[CORE_CELL_COUNT], expected;
-    if (!subject(dir, proof, cells, &expected)) return false;
-    FILE *lir = artifact(dir, "optimized-lir.txt");
+static bool check_projection(const char *dir, const char *name, const uint32_t cells[CORE_CELL_COUNT],
+                             uint32_t expected) {
+    FILE *lir = artifact(dir, name);
     if (lir == nullptr) return false;
 
     Witness w = {};
@@ -112,5 +148,12 @@ bool check_lir_witness(const char *dir, const RefProof *proof) {
     const bool closed = fclose(lir) == 0;
     return closed && ok && ret < REGISTER_LIMIT && w.registers[ret].kind == NUMBER &&
            w.registers[ret].value == expected && w.initialized == (1u << CORE_CELL_COUNT) - 1u &&
-           memcmp(cells, w.cells, sizeof cells) == 0;
+           memcmp(cells, w.cells, sizeof w.cells) == 0;
+}
+
+bool check_lir_witness(const char *dir, const RefProof *proof) {
+    uint32_t cells[CORE_CELL_COUNT], expected;
+    return subject(dir, proof, cells, &expected) &&
+           check_projection(dir, "lowered-lir.txt", cells, expected) &&
+           check_projection(dir, "optimized-lir.txt", cells, expected);
 }

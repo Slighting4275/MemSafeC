@@ -1972,6 +1972,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 if (sc_expr_bitfield(e->unary.operand) != nullptr) {
                     sc_diag_error(tc->ctx->diag, "SC0224", e->span, "cannot take the address of a bitfield member");
                 }
+                if (sc_expr_packed_member(o) && sc_layout_of(tc->ctx->target, op_ty).align > 1) {
+                    sc_diag_error(tc->ctx->diag, "SC0246", e->span,
+                                  "cannot borrow a packed member that requires alignment greater than one byte");
+                }
                 /* A pointer to the tag would write it past the direct-write check. */
                 if (o->kind == SC_EXPR_MEMBER) {
                     const ScType *bt = o->member.base->ty;
@@ -3339,6 +3343,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
 }
 
 static bool sc_same_tag_definition(const ScDecl *a, const ScDecl *b) {
+    if (a->kind == SC_DECL_STRUCT && a->record.is_packed != b->record.is_packed) return false;
     if (a->tag_token_count == 0 || a->tag_token_count != b->tag_token_count) return false;
     for (size_t i = 0; i < a->tag_token_count; ++i) {
         const ScToken *x = &a->tag_tokens[i], *y = &b->tag_tokens[i];
@@ -3396,6 +3401,20 @@ static bool sc_merge_tags(ScDiagEngine *diag, ScTranslationUnit *tu) {
     tu->decl_count = count;
     free(repeated);
     return true;
+}
+
+static bool sc_supported_packed_field(const ScTargetInfo *target, ScType *type) {
+    /* Array indexing and slicing can form pointers to their elements. Each
+     * such element must be usable at the record's one-byte alignment. */
+    if (type->kind == SC_TY_ARRAY && sc_layout_of(target, type).align != 1) return false;
+    for (;;) {
+        if (type->is_volatile) return false;
+        if (type->kind != SC_TY_ARRAY) break;
+        type = type->array.elem;
+    }
+    if (type->kind == SC_TY_ERROR) return true;
+    if (type->kind == SC_TY_STRUCT) return type->record->is_packed && type->record->byte_align == 1;
+    return type->kind == SC_TY_PRIM && sc_type_is_integer(type);
 }
 
 static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
@@ -3534,6 +3553,11 @@ bool sc_typecheck(ScArena *arena,
             ScStructInfo *si = sc_lookup_struct(out_ctx, d->name);
             uint32_t value_depth = 1;
             si->field_count = d->record.field_count;
+            if (si->is_packed && (si->field_count == 0 || d->record.is_cell || si->is_tagged_union ||
+                                  si->drop_fn != SC_SYM_NONE || si->drop_ptr_fn != SC_SYM_NONE)) {
+                sc_diag_error(diag, "SC0245", d->span,
+                              "a packed record must be nonempty and cannot use Cell, tagged unions or custom destruction");
+            }
             if (si->field_count > 0) {
                 si->fields = sc_arena_alloc_array(arena, ScStructField, si->field_count);
                 for (size_t f = 0; f < si->field_count; ++f) {
@@ -3549,6 +3573,11 @@ bool sc_typecheck(ScArena *arena,
                         goto cleanup;
                     } else if (field_depth >= value_depth) {
                         value_depth = field_depth + 1;
+                    }
+                    if (si->is_packed && d->record.fields[f].bit_width == nullptr &&
+                        !sc_supported_packed_field(out_ctx->target, ft)) {
+                        sc_diag_error(diag, "SC0245", d->record.fields[f].span,
+                                      "packed fields require a non-volatile integer, a packed record or an array of byte-aligned such elements");
                     }
                     int64_t wval = 0;
                     if (d->record.fields[f].is_union_variant) {

@@ -215,7 +215,7 @@ valid index for a zero-byte operation. Unproved byte extents report
 - OS primitives (`sync.h`, `arena.h`) in `stdlib/` are isolated behind thin `_WIN32` / `__APPLE__` / `__linux__` shims.
 
 ### Q17 — Target-Driven Struct Layout Engine (`src/sema/layout.c`)
-- Computes exact target-specific `size`, `align`, field byte offsets, and `has_padding` for every type and struct (supporting `alignas(N)` and `[[sc::packed]]`, plus C23 bitfields since v5.1.0 (M5b): Itanium/SysV and AAPCS64 allocation, Apple arm64, and Microsoft x64 allocation).
+- Computes target-specific `size`, `align`, field byte offsets, and `has_padding`. Supported `[[sc::packed]]` definitions have one-byte record and effective member alignment. Both backends preserve the resulting offsets and stride. The frontend rejects unsupported packed member representations and borrows that would require stronger alignment. C23 bitfield layout follows the selected Itanium/SysV, AAPCS64, Apple arm64 or Microsoft x64 allocation rules. [Packed representation and qualification](PACKED_LAYOUT.md)
 - `has_padding` checks **interior alignment gaps**, **trailing tail padding**, AND **recursive field padding**, making `sc_bit_cast` soundness airtight across all 5 targets.
 
 ### Q18 — M4a/M4b SSA LIR, Direct Encoders & Calling-Convention Staging

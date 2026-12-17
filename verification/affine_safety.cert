@@ -1,0 +1,14 @@
+core-affine-v1
+word-start        0  4 0 0 0 0 0 0 0 0
+word-end          0  0 4 0 0 0 0 0 0 0
+word-extent       0  0 0 4 0 0 0 0 0 0
+word-write-frame  0  0 0 0 0 0 0 0 0 4
+subslice-start    0  0 0 0 4 0 0 0 0 0
+subslice-length   0  0 0 0 0 1 0 0 0 0
+subslice-end      0  0 0 0 0 0 4 0 0 0
+subindex-start    0  0 0 0 1 0 0 1 0 0
+subindex-end      0  0 0 0 0 0 1 0 1 0
+word-conversion   1  0 1 1 0 0 0 0 0 0
+packed-end        0  0 9 0 0 0 0 0 0 0
+packed-disjoint   0  0 0 0 0 0 0 0 0 9
+packed-extent     0  0 0 9 0 0 0 0 0 0

@@ -484,7 +484,7 @@ static const char *sc_compound_c(ScTokKind op) {
     }
 }
 
-/* M5c: opens `({` and binds `_sc_s` to the record that holds bitfield member `m`,
+/* Opens `({` and binds `_sc_s` to the record that holds a bitfield or packed member,
  * so the record expression is evaluated exactly once. */
 static void sc_emit_pin_record(ScEmitter *em, const ScExpr *m) {
     if (m->member.is_arrow) {
@@ -744,7 +744,7 @@ static void sc_emit_place_update(ScEmitter *em, const ScExpr *lhs, const ScExpr 
                                  ScArithCheck check, const char *overflow, bool yield_old) {
     const char *place = "(*_sc_p)";
     char bf_place[512];
-    if (sc_expr_bitfield(lhs) != nullptr) {
+    if (sc_expr_bitfield(lhs) != nullptr || sc_expr_packed_member(lhs)) {
         sc_emit_pin_record(em, lhs);
         snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, lhs->member.field));
         place = bf_place;
@@ -1583,7 +1583,8 @@ bool sc_emit_c23(const ScInterner *intern,
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
         if (si->value_nesting_depth == 0) continue;
-        fprintf(out, "struct %s {\n", sc_intern_str(intern, si->name));
+        const char *tag = sc_intern_str(intern, si->name);
+        fprintf(out, "struct %s%s {\n", si->is_packed ? "[[gnu::packed]] " : "", tag);
         bool in_union = false;
         for (size_t f = 0; f < si->field_count; ++f) {
             if (si->fields[f].is_union_variant && !in_union) {
@@ -1605,6 +1606,16 @@ bool sc_emit_c23(const ScInterner *intern,
             fputs("    };\n", out);
         }
         fputs("};\n\n", out);
+        if (si->is_packed) {
+            fprintf(out, "static_assert(sizeof(struct %s) == %llu && alignof(struct %s) == %u, "
+                         "\"packed record size or alignment mismatch\");\n",
+                    tag, (unsigned long long)si->byte_size, tag, (unsigned)si->byte_align);
+            for (size_t f = 0; f < si->field_count; ++f) {
+                fprintf(out, "static_assert(offsetof(struct %s, %s) == %llu, \"packed field offset mismatch\");\n",
+                        tag, sc_intern_str(intern, si->fields[f].name), (unsigned long long)si->fields[f].byte_offset);
+            }
+            fputc('\n', out);
+        }
     }
 
     /* Drop glue prototypes, all before any body, so glue for mutually

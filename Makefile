@@ -196,7 +196,7 @@ $(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
-$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(OBJ_REL_DIR)/common/target.o $(OBJ_REL_DIR)/sema/layout.o
+$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(OBJ_REL_DIR)/common/target.o $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/common/arena.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
@@ -481,9 +481,10 @@ verify-backends: $(BIN_RELEASE) $(BIN_DEBUG) $(TEST_DIR)/reference_validation $(
 	./$(TEST_DIR)/core3_validation ./$(BIN_RELEASE)
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE)
 
-verify-cross-targets: $(BIN_RELEASE) $(TEST_DIR)/reference_validation $(TEST_DIR)/core4_validation
+verify-cross-targets: $(BIN_RELEASE) $(TEST_DIR)/reference_validation $(TEST_DIR)/core4_validation $(TEST_DIR)/packed_layout
 	./$(TEST_DIR)/reference_validation ./$(BIN_RELEASE) --cross
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --cross
+	./$(TEST_DIR)/packed_layout ./$(BIN_RELEASE) --cross
 
 verify-optimizations: $(BIN_RELEASE) $(TEST_DIR)/lir_op_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/lookahead_proof_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/simd_validation
 	./$(TEST_DIR)/lir_op_test
@@ -519,10 +520,13 @@ $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/r
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
-verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement $(TEST_DIR)/check_bounds_theorem $(BIN_RELEASE)
+verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
+               $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems $(BIN_RELEASE)
 	./$(TEST_DIR)/proof_certificates
 	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
 	./$(TEST_DIR)/check_bounds_theorem verification/fixed_array_bounds.cert
+	./$(TEST_DIR)/check_bounds_theorem --write verification/fixed_array_write.cert
+	./$(TEST_DIR)/check_affine_theorems verification/affine_safety.cert
 
 $(TEST_DIR)/verification_coverage: verification/coverage.c stdlib/arena.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
@@ -530,11 +534,12 @@ $(TEST_DIR)/verification_coverage: verification/coverage.c stdlib/arena.h $(VERI
 
 .PHONY: verify-coverage
 
-verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage $(TEST_DIR)/runtime_contracts \
+verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage $(TEST_DIR)/runtime_contracts $(TEST_DIR)/packed_layout \
                  $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/builtins_test $(TEST_DIR)/exits_test \
                  $(TEST_DIR)/ctype_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/driver_test
 	./$(TEST_DIR)/verification_coverage ./$(BIN_RELEASE)
 	./$(TEST_DIR)/runtime_contracts ./$(BIN_RELEASE)
+	./$(TEST_DIR)/packed_layout ./$(BIN_RELEASE)
 	./$(TEST_DIR)/m1_5_target_layout_test
 	./$(TEST_DIR)/builtins_test include/safec23.h
 	./$(TEST_DIR)/exits_test
@@ -555,6 +560,10 @@ $(TEST_DIR)/check_bounds_theorem: verification/check_bounds_theorem.c verificati
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 
+$(TEST_DIR)/check_affine_theorems: verification/check_affine_theorems.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+
 $(TEST_DIR)/core4_validation: verification/core4.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
@@ -565,5 +574,10 @@ $(TEST_DIR)/runtime_contracts: verification/runtime_contracts.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
 
-prepare-hardware-probes: $(BIN_RELEASE) $(TEST_DIR)/core4_validation
+$(TEST_DIR)/packed_layout: verification/packed_layout.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+prepare-hardware-probes: $(BIN_RELEASE) $(TEST_DIR)/core4_validation $(TEST_DIR)/packed_layout
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --prepare
+	./$(TEST_DIR)/packed_layout ./$(BIN_RELEASE) --prepare
