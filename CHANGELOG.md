@@ -20,6 +20,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - The C arena runtime computes padding from the backing allocation, preserves alignment across chunk growth and reuse, and rejects overflowing size calculations before allocation.
 - The preprocessor honors supported `#embed` limits, preserves preprocessing-number boundaries, and points diagnostics at invalid numeric pastes and failing operators. [Diagnostic guide](docs/DIAGNOSTICS.md)
 - The arena overflow regression recognizes the exact abort diagnostics of both supported Fil-C libc builds and still requires the runtime trap.
+- The native allocation-failure probe applies the address-space cap after the Fil-C harness starts the system launcher. It requires `SIGILL` and the exact output emitted before the allocation attempt.
 
 ### Validation
 

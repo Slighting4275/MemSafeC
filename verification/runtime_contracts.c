@@ -66,8 +66,14 @@ static void mapping_failure(const char *compiler, const char *source, const char
     Result normal = run_command_timeout(command, 10);
     REQUIRE(normal.status == 0 && strcmp(normal.out.data, "before\n") == 0 && normal.err.size == 0);
     free_result(normal);
-    Result limited = run_command_options(command, (RunOptions){ .seconds = 10, .address_limit = 32UL << 20 });
-    if (limited.status != -SIGILL) fprintf(stderr, "limited allocation returned %d\n%s", limited.status, limited.err.data);
+    /* Apply RLIMIT_AS in the system launcher so Fil-C can finish its
+       exec preparation before the limit takes effect. */
+    const char *const constrained[] = { "prlimit", "--as=33554432:33554432", "--", output, nullptr };
+    Result limited = run_command_timeout(constrained, 10);
+    if (limited.status != -SIGILL || strcmp(limited.out.data, "before\n") != 0 || limited.err.size != 0) {
+        fprintf(stderr, "limited allocation returned %d\nstdout: %sstderr: %s",
+                limited.status, limited.out.data, limited.err.data);
+    }
     REQUIRE(limited.status == -SIGILL && strcmp(limited.out.data, "before\n") == 0 && limited.err.size == 0);
     free_result(limited);
     puts("PASS MSC-024 native mapping failure traps before the access under a 32 MiB address-space limit");

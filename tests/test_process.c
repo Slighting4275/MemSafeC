@@ -7,7 +7,6 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -56,13 +55,6 @@ static Result run_command_impl(const char *const argv[], RunOptions options) {
             int devnull = open("/dev/null", O_RDONLY);
             if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0) _exit(126);
             close(devnull);
-        }
-        if (options.address_limit != 0) {
-            struct rlimit limit = { .rlim_cur = options.address_limit, .rlim_max = options.address_limit };
-            if (setrlimit(RLIMIT_AS, &limit) != 0) {
-                perror("setrlimit(RLIMIT_AS)");
-                _exit(126);
-            }
         }
         execvp(argv[0], (char *const *)argv);
         _exit(127);
