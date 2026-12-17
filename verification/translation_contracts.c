@@ -27,6 +27,8 @@ static const char equivalent[] =
     "SUB 5 1 4\nCOPY 6 5 0\nRET 6\n";
 static const char trap[] = HEADER "1 1\nTRAP\n";
 static const char return_one[] = HEADER "1 2\nCONST 1 1 0\nRET 1\n";
+static const char invalid[] = HEADER "1 2\nTRAP\nCONST 1 1 0\n";
+static const char unsupported[] = "unsupported\n";
 
 static const Case cases[] = {
     { "disjoint stores, last write, address copy and shift", memory, equivalent, ACCEPT },
@@ -46,7 +48,9 @@ static const Case cases[] = {
         "ADD 3 1 2\nTRAP\n", trap, UNSUPPORTED },
     { "out-of-range shift amount", HEADER "1 4\nARG 1 0 0\nCONST 2 64 0\n"
         "SHL 3 1 2\nRET 3\n", trap, UNSUPPORTED },
-    { "operation following terminal", HEADER "1 2\nTRAP\nCONST 1 1 0\n", trap, REJECT },
+    { "operation following terminal", invalid, trap, REJECT },
+    { "input invalid takes precedence over output unsupported", invalid, unsupported, REJECT },
+    { "output invalid takes precedence over input unsupported", unsupported, invalid, REJECT },
 };
 #undef HEADER
 

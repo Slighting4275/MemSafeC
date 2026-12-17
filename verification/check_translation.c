@@ -8,7 +8,6 @@
 
 enum { REGISTER_LIMIT = 256, INSTRUCTION_LIMIT = 1024, LINE_LIMIT = 192, LOCAL_WORDS = 256, WORD_BYTES = 8 };
 
-typedef enum Status { VERIFIED, INVALID, UNSUPPORTED } Status;
 typedef enum Kind { UNDEFINED, WORD, ADDRESS } Kind;
 
 typedef struct Register {
@@ -23,12 +22,6 @@ typedef struct Machine {
     bool initialized[LOCAL_WORDS];
     unsigned vregs, arguments, captured, allocated;
 } Machine;
-
-typedef struct Observation {
-    TvAffine value;
-    unsigned arguments;
-    bool trapped;
-} Observation;
 
 static bool define(Machine *m, uint64_t dst, Register value) {
     if (dst >= m->vregs || m->reg[dst].kind != UNDEFINED) return false;
@@ -63,110 +56,110 @@ static bool number(const char *text, uint64_t *value) {
     return true;
 }
 
-static Status evaluate(Machine *m, const char *op, const uint64_t v[3]) {
+static TvStatus evaluate(Machine *m, const char *op, const uint64_t v[3]) {
     const uint64_t dst = v[0], a = v[1], b = v[2];
     Register result = { .kind = WORD };
     if (strcmp(op, "ARG") == 0) {
-        if (a >= m->arguments || b != 0) return INVALID;
-        if ((m->captured & (1u << a)) != 0) return INVALID;
+        if (a >= m->arguments || b != 0) return TV_INVALID;
+        if ((m->captured & (1u << a)) != 0) return TV_INVALID;
         result.value.coefficient[a] = 1;
         m->captured |= 1u << a;
     } else if (strcmp(op, "CONST") == 0) {
-        if (b != 0) return INVALID;
+        if (b != 0) return TV_INVALID;
         result.value.constant = a;
     } else if (strcmp(op, "SLOT") == 0) {
-        if (a == 0 || b != 0 || dst >= m->vregs) return INVALID;
-        if (a > LOCAL_WORDS - m->allocated) return UNSUPPORTED;
+        if (a == 0 || b != 0 || dst >= m->vregs) return TV_INVALID;
+        if (a > LOCAL_WORDS - m->allocated) return TV_UNSUPPORTED;
         result = (Register){ .kind = ADDRESS, .base = m->allocated, .length = (unsigned)a };
         m->allocated += (unsigned)a;
     } else if (strcmp(op, "COPY") == 0) {
-        if (a >= m->vregs || m->reg[a].kind == UNDEFINED || b != 0) return INVALID;
+        if (a >= m->vregs || m->reg[a].kind == UNDEFINED || b != 0) return TV_INVALID;
         result = m->reg[a];
     } else if (strcmp(op, "LOAD") == 0) {
         unsigned index;
-        if (b != 0 || !local_index(m, a, &index) || !m->initialized[index]) return INVALID;
+        if (b != 0 || !local_index(m, a, &index) || !m->initialized[index]) return TV_INVALID;
         result.value = m->local[index];
     } else if (strcmp(op, "STORE") == 0) {
         unsigned index;
-        if (b != 0 || !word(m, a) || !local_index(m, dst, &index)) return INVALID;
+        if (b != 0 || !word(m, a) || !local_index(m, dst, &index)) return TV_INVALID;
         m->local[index] = m->reg[a].value;
         m->initialized[index] = true;
-        return VERIFIED;
+        return TV_VERIFIED;
     } else if (strcmp(op, "ADD") == 0 && a < m->vregs && m->reg[a].kind == ADDRESS) {
-        if (!word(m, b)) return INVALID;
+        if (!word(m, b)) return TV_INVALID;
         const TvAffine displacement = m->reg[b].value;
-        if (!tv_constant(displacement)) return UNSUPPORTED;
+        if (!tv_constant(displacement)) return TV_UNSUPPORTED;
         result = m->reg[a];
-        if (displacement.constant > result.length * WORD_BYTES - result.offset) return INVALID;
+        if (displacement.constant > result.length * WORD_BYTES - result.offset) return TV_INVALID;
         result.offset += (unsigned)displacement.constant;
     } else if (strcmp(op, "ADD") == 0 || strcmp(op, "SUB") == 0 ||
                strcmp(op, "MUL") == 0 || strcmp(op, "SHL") == 0 || strcmp(op, "SHR") == 0) {
-        if (!word(m, a) || !word(m, b)) return INVALID;
+        if (!word(m, a) || !word(m, b)) return TV_INVALID;
         const TvAffine left = m->reg[a].value, right = m->reg[b].value;
         if (strcmp(op, "ADD") == 0) result.value = tv_add(left, right);
         else if (strcmp(op, "SUB") == 0) result.value = tv_add(left, tv_scale(right, UINT64_MAX));
         else if (strcmp(op, "MUL") == 0) {
             if (tv_constant(right)) result.value = tv_scale(left, right.constant);
             else if (tv_constant(left)) result.value = tv_scale(right, left.constant);
-            else return UNSUPPORTED;
+            else return TV_UNSUPPORTED;
         } else {
-            if (!tv_constant(right) || right.constant >= 64) return UNSUPPORTED;
+            if (!tv_constant(right) || right.constant >= 64) return TV_UNSUPPORTED;
             if (strcmp(op, "SHL") == 0) result.value = tv_scale(left, UINT64_C(1) << right.constant);
             else {
-                if (!tv_constant(left)) return UNSUPPORTED;
+                if (!tv_constant(left)) return TV_UNSUPPORTED;
                 result.value.constant = left.constant >> right.constant;
             }
         }
     } else {
-        return UNSUPPORTED;
+        return TV_UNSUPPORTED;
     }
-    return define(m, dst, result) ? VERIFIED : INVALID;
+    return define(m, dst, result) ? TV_VERIFIED : TV_INVALID;
 }
 
-static Status observe(FILE *input, Observation *observation) {
+static TvStatus observe(FILE *input, TvObservation *observation) {
     char line[LINE_LIMIT];
-    if (fgets(line, sizeof line, input) == nullptr) return INVALID;
-    if (strcmp(line, "unsupported\n") == 0) return fgetc(input) == EOF && !ferror(input) ? UNSUPPORTED : INVALID;
+    if (fgets(line, sizeof line, input) == nullptr) return TV_INVALID;
+    if (strcmp(line, "unsupported\n") == 0) return fgetc(input) == EOF && !ferror(input) ? TV_UNSUPPORTED : TV_INVALID;
     char target[40], stage[24], args[24], vregs[24], extra;
     if (sscanf(line, "tv-lir-v1 %39s %23s %23s %23s %c", target, stage, args, vregs, &extra) != 4 ||
-        strchr(line, '\n') == nullptr) return INVALID;
-    if (strcmp(target, "x86_64-linux-gnu") != 0 || strcmp(stage, "first-fold") != 0) return UNSUPPORTED;
+        strchr(line, '\n') == nullptr) return TV_INVALID;
+    if (strcmp(target, "x86_64-linux-gnu") != 0 || strcmp(stage, "first-fold") != 0) return TV_UNSUPPORTED;
     uint64_t n, r;
-    if (!number(args, &n) || !number(vregs, &r) || r == 0) return INVALID;
-    if (n > TV_ARGUMENTS || r > REGISTER_LIMIT) return UNSUPPORTED;
+    if (!number(args, &n) || !number(vregs, &r) || r == 0) return TV_INVALID;
+    if (n > TV_ARGUMENTS || r > REGISTER_LIMIT) return TV_UNSUPPORTED;
     Machine m = { .arguments = (unsigned)n, .vregs = (unsigned)r };
     for (unsigned i = 0; i < INSTRUCTION_LIMIT; ++i) {
-        if (fgets(line, sizeof line, input) == nullptr || strchr(line, '\n') == nullptr) return INVALID;
+        if (fgets(line, sizeof line, input) == nullptr || strchr(line, '\n') == nullptr) return TV_INVALID;
         char op[20], token[3][24];
         const int fields = sscanf(line, "%19s %23s %23s %23s %c", op, token[0], token[1], token[2], &extra);
-        if (fields <= 0 || fields > 4) return INVALID;
-        if (strcmp(op, "UNSUPPORTED") == 0) return UNSUPPORTED;
+        if (fields <= 0 || fields > 4) return TV_INVALID;
+        if (strcmp(op, "UNSUPPORTED") == 0) return TV_UNSUPPORTED;
         if (strcmp(op, "TRAP") == 0 || strcmp(op, "RET") == 0) {
             observation->trapped = strcmp(op, "TRAP") == 0;
             observation->arguments = m.arguments;
             if (observation->trapped) {
-                if (fields != 1) return INVALID;
+                if (fields != 1) return TV_INVALID;
             } else {
                 uint64_t id;
-                if (fields != 2 || !number(token[0], &id) || !word(&m, id)) return INVALID;
+                if (fields != 2 || !number(token[0], &id) || !word(&m, id)) return TV_INVALID;
                 observation->value = m.reg[id].value;
             }
-            return fgetc(input) == EOF && !ferror(input) ? VERIFIED : INVALID;
+            return fgetc(input) == EOF && !ferror(input) ? TV_VERIFIED : TV_INVALID;
         }
         uint64_t v[3];
-        if (fields != 4) return INVALID;
-        for (unsigned j = 0; j < 3; ++j) if (!number(token[j], &v[j])) return INVALID;
-        const Status status = evaluate(&m, op, v);
-        if (status != VERIFIED) return status;
+        if (fields != 4) return TV_INVALID;
+        for (unsigned j = 0; j < 3; ++j) if (!number(token[j], &v[j])) return TV_INVALID;
+        const TvStatus status = evaluate(&m, op, v);
+        if (status != TV_VERIFIED) return status;
     }
-    return UNSUPPORTED;
+    return TV_UNSUPPORTED;
 }
 
-static Status read_observation(const char *path, Observation *out) {
+static TvStatus read_observation(const char *path, TvObservation *out) {
     FILE *file = fopen(path, "r");
-    if (file == nullptr) return INVALID;
-    const Status status = observe(file, out);
-    return fclose(file) == 0 ? status : INVALID;
+    if (file == nullptr) return TV_INVALID;
+    const TvStatus status = observe(file, out);
+    return fclose(file) == 0 ? status : TV_INVALID;
 }
 
 static bool check_interface(const char *directory, unsigned arguments) {
@@ -182,24 +175,21 @@ static bool check_interface(const char *directory, unsigned arguments) {
 }
 
 static int check(const char *before, const char *after, const char *directory, bool machine) {
-    Observation a = {}, b = {};
-    const Status first = read_observation(before, &a), second = read_observation(after, &b);
-    if (first == INVALID || second == INVALID) {
-        fputs("INVALID translation artifact\n", stderr);
-        return INVALID;
+    TvObservation a = {}, b = {};
+    const TvStatus first = read_observation(before, &a), second = read_observation(after, &b);
+    const TvStatus decision = tv_translation_decision(first, second, a, b);
+    if (decision == TV_INVALID) {
+        if (first == TV_INVALID || second == TV_INVALID) fputs("INVALID translation artifact\n", stderr);
+        else fputs("REJECT translation changes observable behavior\n", stderr);
+        return decision;
     }
-    if (first == UNSUPPORTED || second == UNSUPPORTED) {
+    if (decision == TV_UNSUPPORTED) {
         puts("UNSUPPORTED translation fragment");
-        return UNSUPPORTED;
-    }
-    if (a.arguments != b.arguments || a.trapped != b.trapped ||
-        (!a.trapped && !tv_same(a.value, b.value))) {
-        fputs("REJECT translation changes observable behavior\n", stderr);
-        return INVALID;
+        return decision;
     }
     if (directory != nullptr && !check_interface(directory, a.arguments)) {
         fputs("INVALID typed interface for translation\n", stderr);
-        return INVALID;
+        return TV_INVALID;
     }
     if (machine) {
         const TvStatus status = tv_x86_image(directory, b.arguments, b.value, b.trapped);
@@ -210,14 +200,14 @@ static int check(const char *before, const char *after, const char *directory, b
     }
     printf("PASS translation for all Word64 assignments to %u symbolic arguments (%s)\n",
            a.arguments, a.trapped ? "trap preserved" : "return preserved");
-    return VERIFIED;
+    return TV_VERIFIED;
 }
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--x86-self-test") == 0) {
-        if (!tv_x86_self_test()) return INVALID;
+        if (!tv_x86_self_test()) return TV_INVALID;
         puts("PASS x86 model tests: zero flag, branch, trap, unknown opcode and protected caller stack");
-        return VERIFIED;
+        return TV_VERIFIED;
     }
     if (argc == 3) return check(argv[1], argv[2], nullptr, false);
     const bool machine = argc == 6 && strcmp(argv[1], "--machine") == 0;
@@ -227,11 +217,11 @@ int main(int argc, char **argv) {
             !evidence_path(before, sizeof before, argv[2], "before.lir") ||
             !evidence_path(after, sizeof after, argv[2], "after.lir")) {
             fputs("INVALID translation evidence identity\n", stderr);
-            return INVALID;
+            return TV_INVALID;
         }
         return check(before, after, argv[2], machine);
     }
     fputs("usage: check_translation BEFORE AFTER | --bundle DIR COMPILER PRODUCER SOURCE_COMMIT\n"
           "       check_translation --machine DIR COMPILER PRODUCER SOURCE_COMMIT\n", stderr);
-    return INVALID;
+    return TV_INVALID;
 }

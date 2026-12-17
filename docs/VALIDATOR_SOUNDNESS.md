@@ -1,6 +1,6 @@
 # Machine-checked soundness of the straight-line LIR validator model
 
-For every admitted arity $0 \le n \le 4$, every tuple $x \in (\mathbb Z/2^{64})^n$, and every pair of admitted guarded LIR traces, equality of the model validator’s symbolic terminal observations implies equality of their concrete terminal observations. The two traces can have different instruction counts, SSA numbering and private layouts. The proof kernel checks the universal acceptance implication and the two structural inductions it uses. The correspondence between this mathematical model and the executable artifact validator remains a separate obligation.
+For every admitted arity $0 \le n \le 4$, every tuple $x \in (\mathbb Z/2^{64})^n$, and every pair of admitted guarded LIR traces, equality of the model validator’s symbolic terminal observations implies equality of their concrete terminal observations. The two traces can have different instruction counts, SSA numbering and private layouts. The proof kernel checks the universal acceptance implication and the two structural inductions it uses. A separate proof now connects the executable decision and affine helpers to this model. Establishing the model's guarded observations from the real parser and evaluator remains open. [Implementation refinement](VALIDATOR_REFINEMENT.md)
 
 ## States and observations
 

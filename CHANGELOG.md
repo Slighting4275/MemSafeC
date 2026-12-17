@@ -6,6 +6,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- Check refinement of six actual validator functions from the preprocessed C23 unit that Fil-C compiles for the executable. The checker covers arithmetic helpers, observation equality and all nine prior-status combinations in the final LIR decision. Source-level parser and full evaluator refinement remain open. [Implementation refinement](docs/VALIDATOR_REFINEMENT.md)
 - An independent Fil-C kernel checks nine model theorems across 25 proof cases, including universal acceptance for guarded straight-line Word64 LIR. The checked lookup and trace inductions cover affine words, private local writes and return or trap observations. Twelve executable admission cases cover the model interface, and the x86-64 validator corroborates linked function extents against unwind records. Executable soundness and whole-pass proofs remain open. [Soundness proof](docs/VALIDATOR_SOUNDNESS.md)
 - A standalone Fil-C checker validates six actual first-pass LIR transformations over symbolic Word64 inputs. It separately checks six linked x86-64 function spans and explicitly declines two unsupported production cases. A separate proof checker verifies eight affine transfer identities used in the acceptance argument. [Translation validation](docs/TRANSLATION_VALIDATION.md)
 - The Core 4 oracle checks cleanup on continue and break. The Core 5 model checks a three-actor release/acquire relay. [Reference semantics](docs/SEMANTICS.md)
