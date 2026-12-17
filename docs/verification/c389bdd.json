@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "base_commit": "c389bddbc0dc5bc25c02af10cc6af8bc56cdaed3",
+  "input_manifest_sha256": "b1ad7f0d1601d633ccbf673460d81340b3857c453e2ba9ba42393ed3e353cd10",
+  "stable_inputs": true,
+  "clean_commit": true,
+  "local_gates_passed": true,
+  "fully_validated": false,
+  "full_target_evidence": "missing",
+  "documented_invariants": 28,
+  "regression_links": 28,
+  "partial_regression_links": 10,
+  "full_invariant_proofs": 0,
+  "universal_model_lemmas_checked": 1,
+  "whole_translation_boundaries_proven": 0,
+  "gates": [
+    {"name": "verify-invariants", "exit_status": 0, "omitted_cases": false},
+    {"name": "verify-semantics", "exit_status": 0, "omitted_cases": false},
+    {"name": "verify-proofs", "exit_status": 0, "omitted_cases": false},
+    {"name": "verify-backends", "exit_status": 0, "omitted_cases": false},
+    {"name": "verify-optimizations", "exit_status": 0, "omitted_cases": false},
+    {"name": "verify-coverage", "exit_status": 0, "omitted_cases": false},
+    {"name": "safety-test", "exit_status": 0, "omitted_cases": false},
+    {"name": "verify-cross-targets", "exit_status": 0, "omitted_cases": false},
+    {"name": "verify-vector-targets", "exit_status": 0, "omitted_cases": false}
+  ]
+}

@@ -12,12 +12,17 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - A standalone C23 verifier accepts Core 1 equivalence certificates for selected folds, branch simplification, and fixed-array check removal. The producer observes a checked AST and counts traps in ordinary and retained-check LIR. The certificates establish equivalence in the model. Production compiler stage proofs remain open. [Refinement prototype](docs/COMPILER_REFINEMENT.md)
 - Core 4 adds ownership and cleanup trace comparisons, including conditional moves, replacement before destruction, and nested arenas. Core 5 adds bounded mutex scheduling and a Fil-C POSIX mutex and thread-local isolation probe. [Reference semantics](docs/SEMANTICS.md)
 - A standalone Fil-C checker verifies the fixed-array read rule across the full 32-bit index domain. A separate checker validates one artifact-bound optimized LIR projection and rejects a one-past load. [Fixed-array proof](docs/FIXED_ARRAY_PROOF.md) · [Artifact-bound refinement](docs/COMPILER_REFINEMENT.md)
+- The Fil-C validation plan runs seven additional unit suites and checks short reads, EOF, invalid descriptors, and forced native arena allocation failure. The qualification tools build reproducible Core 4 probes for Linux AArch64, Windows x86-64, and both macOS architectures. [Partial-invariant results](docs/PARTIAL_INVARIANT_RESULTS.md) · [Hardware qualification](docs/HARDWARE_QUALIFICATION.md)
 
 ### Fixed
 
 - Guarded-global checks follow resolved bindings and inspect all parts of conditional expressions. A local variable that shadows a guarded global retains its own binding, and checking applies beyond the first 64 guarded declarations.
 - The C arena runtime computes padding from the backing allocation, preserves alignment across chunk growth and reuse, and rejects overflowing size calculations before allocation.
 - The preprocessor honors supported `#embed` limits, preserves preprocessing-number boundaries, and points diagnostics at invalid numeric pastes and failing operators. [Diagnostic guide](docs/DIAGNOSTICS.md)
+
+### Validation
+
+- All nine gates passed on clean candidate `c389bdd` with zero omissions. The source archive reproduced byte for byte. Full release qualification remains pending physical target evidence. [Candidate report](docs/verification/c389bdd.json)
 
 ## [20.0.2] - 2026-12-15
 
