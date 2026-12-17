@@ -4,17 +4,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Return the smallest aligned end at or above used + bytes, within limit. */
-static inline bool sc_native_aligned_extent(uint64_t used, uint64_t bytes, uint64_t align,
-                                            uint64_t limit, uint64_t *end) {
-    if (align == 0 || (align & (align - 1)) != 0 || used > limit || bytes > limit - used) {
-        return false;
-    }
-    uint64_t extent = used + bytes;
-    uint64_t padding = (0 - extent) & (align - 1);
-    if (padding > limit - extent) return false;
-    *end = extent + padding;
-    return true;
-}
+enum ScNativeStorage { SC_NATIVE_ARENA_HEADER = 16, SC_NATIVE_ARENA_MIN = 65536 };
+
+typedef struct ScNativeArenaPlan {
+    uint64_t object_bytes;
+    uint64_t mapping_bytes;
+} ScNativeArenaPlan;
+
+/* Return the smallest aligned end at or above used + bytes, within limit.
+ * Both planners leave the result object unchanged on failure. */
+[[nodiscard]] bool sc_native_aligned_extent(uint64_t used, uint64_t bytes, uint64_t align,
+                                            uint64_t limit, uint64_t *end);
+[[nodiscard]] bool sc_native_plan_arena(uint64_t bytes, uint64_t align, uint64_t page,
+                                        ScNativeArenaPlan *plan);
 
 #endif

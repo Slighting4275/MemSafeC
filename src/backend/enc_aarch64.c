@@ -441,11 +441,12 @@ static uint32_t a64_compare(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *
  * a64_load_vreg / a64_store_vreg only touch x16/x17 internally.
  * ------------------------------------------------------------------------- */
 
-/* ldr/str with scaled unsigned 12-bit offset: kind 'x' (64-bit GPR), 'd' (double), 's' (single) */
+/* ldr/str with scaled unsigned 12-bit offset: x/w (GPR), d/s (FP). */
 static void a64_ldst_off(ScCodeObj *o, bool is_load, char kind, uint32_t rt, uint32_t rn, uint32_t off) {
     uint32_t base, scale;
     if (kind == 'd')      { base = is_load ? 0xFD400000U : 0xFD000000U; scale = 8; }
     else if (kind == 's') { base = is_load ? 0xBD400000U : 0xBD000000U; scale = 4; }
+    else if (kind == 'w') { base = is_load ? 0xB9400000U : 0xB9000000U; scale = 4; }
     else                  { base = is_load ? 0xF9400000U : 0xF9000000U; scale = 8; }
     if (off % scale != 0 || off / scale >= 4096) {
         a64_mov_imm64(o, 16, off);
@@ -497,7 +498,7 @@ static void a64_emit_abi_call(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst
         if (l->file != SC_ABI_STACK) continue;
         if (l->from_mem) {
             a64_load_vreg(o, fn, 10, ins->args[k]);
-            a64_ldst_off(o, true, 'x', 9, 10, l->mem_off);
+            a64_ldst_off(o, true, l->width == 4 ? 'w' : 'x', 9, 10, l->mem_off);
         } else {
             a64_load_vreg(o, fn, 9, ins->args[k]);
         }

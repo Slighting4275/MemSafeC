@@ -51,6 +51,8 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 
 `SC0246` reports a borrow of a packed field whose type requires more than one byte of alignment. Read or update the field directly, or copy its value into a separately aligned object before borrowing it.
 
+`SC0112` reports an unsupported explicit alignment specifier when a declaration uses `alignas` or `_Alignas`. Use the type's target-derived alignment, which can be queried with `alignof(type)`. [Native storage limits](NATIVE_ABI_CORRESPONDENCE.md)
+
 `SC0008` reports an attempt to link an unchecked foreign object with `--link-obj`. Pass the checked Safe C23 source modules to `build` instead.
 
 `SC0015` reports `--retain-bounds-checks` outside a native build. Use the option with `build --backend=native` to build a reference executable for bounds-check comparisons.

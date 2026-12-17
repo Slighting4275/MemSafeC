@@ -24,6 +24,8 @@
 
 ## Native alignment evidence
 
+The production correspondence increment adds machine-decoded scalar spill and reload checks, mixed-aggregate carrier probes and an encoded release-failure regression. The source checker checks two production storage-planning helpers against their arithmetic contracts. The native probes execute on Linux x86-64, QEMU AArch64 and Wine Win64. The macOS evidence consists of cross-built code and decoding. MSC-015, MSC-024 and MSC-026 remain partial. [Requirements and evidence](NATIVE_ABI_CORRESPONDENCE.md)
+
 - The probe decodes eight generated frames per configuration in optimized and retained-check scalar builds across all five target descriptions. Execution yields 23 observations per configuration on direct Linux x86-64, QEMU AArch64 and Wine Win64. Both macOS configurations are encoding and cross-link evidence. AArch64 runs a 4,106-parameter stack call and Win64 runs a 524-parameter call that exercises the outgoing stack guard-page probe.
 - The machine checker verifies seven conditional affine obligations and the four padding induction cases. The validation harness exercises the production extent helper over 20,607 residues at low and high addresses and measures 42 Fil-C runtime arena requests with alignments from 1 through 64 bytes.
 - Ten invariants remain partial. MSC-015 gains concrete stack and allocation evidence. MSC-024 gains two independently triggered Linux mapping failure checks. Whole invariant proofs, whole production translation boundary proofs, and independent external review remain at zero. [Qualification details and proof scope](NATIVE_ALIGNMENT.md)

@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "alignment_rules.h"
+
 /* Syntax-directed proof rules for the byte cursor, decimal loop, and slot
  * arithmetic. Word evaluation is interpreted as a finite guard partition.
  * This executable never links the functions whose source it checks. */
@@ -719,8 +721,76 @@ static bool read_source(const char *path, char unit[static SOURCE_LIMIT]) {
     return fclose(file) == 0 && complete && memchr(unit, '\0', bytes) == nullptr;
 }
 
+static bool verify_storage(const char *unit) {
+    const char *start = strstr(unit, "enum ScNativeStorage");
+    if (start == nullptr) return false;
+    Source source = { .next = start };
+    if (!need(&source,
+        "enum ScNativeStorage { SC_NATIVE_ARENA_HEADER = 16 , SC_NATIVE_ARENA_MIN = 65536 } ;"
+        "typedef struct ScNativeArenaPlan { uint64_t object_bytes ; uint64_t mapping_bytes ; } ScNativeArenaPlan ;"
+        "[ [ nodiscard ] ] bool sc_native_aligned_extent ( uint64_t used , uint64_t bytes , uint64_t align ,"
+        "uint64_t limit , uint64_t * end ) ;"
+        "[ [ nodiscard ] ] bool sc_native_plan_arena ( uint64_t bytes , uint64_t align , uint64_t page ,"
+        "ScNativeArenaPlan * plan ) ;"
+        "bool sc_native_aligned_extent ( uint64_t used , uint64_t bytes , uint64_t align ,"
+        "uint64_t limit , uint64_t * end ) {"
+        "if ( align == 0 || ( align & ( align - 1 ) ) != 0 || used > limit || bytes > limit - used )"
+        "{ return false ; } uint64_t extent = used + bytes ;"
+        "uint64_t padding = ( 0 - extent ) & ( align - 1 ) ;"
+        "if ( padding > limit - extent ) return false ; * end = extent + padding ; return true ; }"
+        "bool sc_native_plan_arena ( uint64_t bytes , uint64_t align , uint64_t page , ScNativeArenaPlan * plan ) {"
+        "if ( align == 0 || align > 8 || ( align & ( align - 1 ) ) != 0 || page < 8 ||"
+        "page > SC_NATIVE_ARENA_MIN || ( page & ( page - 1 ) ) != 0 ) return false ;"
+        "const uint64_t limit =")) return false;
+    uint64_t word_max;
+    if (!word_literal(&source, &word_max) || word_max != UINT64_MAX ||
+        !need(&source, "/ 2 ; uint64_t padded , mapped ;"
+              "if ( ! sc_native_aligned_extent ( 0 , bytes == 0 ? 8 : bytes , 8 , limit , & padded ) ||"
+              "! sc_native_aligned_extent ( SC_NATIVE_ARENA_HEADER , padded , page , limit , & mapped ) )"
+              "return false ; * plan = ( ScNativeArenaPlan ) { . object_bytes = padded ,"
+              ". mapping_bytes = mapped < SC_NATIVE_ARENA_MIN ? SC_NATIVE_ARENA_MIN : mapped } ;"
+              "return true ; }") || token(&source.next).size != 0) return false;
+
+    /* Coordinates: constant, used, bytes, padding, limit, extent.
+     * On the successful left-to-right path, subtractions are natural and
+     * the guards supply the bounds required by each subsequent operation. */
+    static const Form premises[] = {
+        {{ 0, -1,  0,  0,  1,  0 }}, /* limit - used */
+        {{ 0, -1, -1,  0,  1,  0 }}, /* limit - used - bytes */
+        {{ 0,  1,  1,  0,  0, -1 }}, /* used + bytes = extent */
+        {{ 0,  0,  0, -1,  1, -1 }}, /* limit - extent - padding */
+        {{ 0,  0,  0,  1,  0,  0 }}, /* padding is unsigned */
+        {{ 0, -1, -1,  0,  0,  1 }}, /* extent = used + bytes */
+    };
+    return consequence((Form){{ 0, 0, 0, 0, 1, -1 }}, premises, (unsigned[]){ 0, 1, 1, 0, 0, 0 }, 6) &&
+           consequence((Form){{ 0, -1, -1, -1, 1, 0 }}, premises, (unsigned[]){ 0, 0, 0, 1, 0, 1 }, 6) &&
+           check_padding_induction();
+}
+
+static int storage_refinement(const char *path) {
+    static char unit[SOURCE_LIMIT];
+    if (!read_source(path, unit) || !verify_storage(unit)) {
+        fputs("REJECT native storage source refinement\n", stderr);
+        return 1;
+    }
+    static const struct { const char *text; char reversed; } mutations[] = {
+        { "> limit - extent", '<' }, { "< SC_NATIVE_ARENA_MIN ?", '>' },
+    };
+    for (size_t i = 0; i < sizeof mutations / sizeof mutations[0]; ++i) {
+        char *at = strstr(unit, mutations[i].text);
+        if (at == nullptr) return 1;
+        char original = *at;
+        *at = mutations[i].reversed;
+        if (verify_storage(unit)) return 1;
+        *at = original;
+    }
+    puts("PASS native storage source refinement: 2 functions, 2 source mutations rejected");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
+    if (strcmp(argv[1], "--native-storage") == 0) return storage_refinement(argv[2]);
     static char input[SOURCE_LIMIT], wrapper[SOURCE_LIMIT];
     if (!read_source(argv[1], input) || !read_source(argv[2], wrapper)) return 2;
     if (!verify(input, false)) return 1;

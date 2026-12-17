@@ -239,6 +239,26 @@ static bool abi_stack_copy(ScArena *arena, ScAbiArgLocs *a, uint32_t *nsaa, uint
     return true;
 }
 
+/* Darwin's named HFA fallback uses consecutive element-width slots at
+ * the aggregate's natural alignment. Generic AAPCS64 pads to eight bytes. */
+static bool abi_apple_hfa_stack(ScArena *arena, ScAbiArgLocs *a, uint32_t *nsaa, uint32_t limit) {
+    uint64_t start, end;
+    if (!sc_native_aligned_extent(0, *nsaa, a->cls.align, limit, &start) ||
+        !sc_native_aligned_extent(start, a->cls.size, a->cls.align, limit, &end)) return false;
+    a->cls.pass = SC_PASS_STACK_COPY;
+    a->loc_count = a->cls.part_count;
+    a->locs = abi_locs(arena, a->loc_count);
+    for (uint32_t k = 0; k < a->loc_count; ++k) {
+        const ScAbiPart *part = &a->cls.parts[k];
+        a->locs[k] = (ScLirAbiLoc){
+            .file = SC_ABI_STACK, .width = part->width, .from_mem = true,
+            .mem_off = part->offset, .stack_off = (uint32_t)start + part->offset,
+        };
+    }
+    *nsaa = (uint32_t)end;
+    return true;
+}
+
 static bool abi_stack_scalar(uint32_t *nsaa, uint32_t size, bool apple, uint32_t limit, ScLirAbiLoc *loc) {
     uint32_t slot = 8;
     if (apple && size > 0 && size < 8) slot = size;
@@ -352,8 +372,8 @@ bool sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
             if (a->cls.parts[p].file == SC_ABI_GPR) need_g++; else need_f++;
         }
         uint32_t g0 = ngrn;
-        if (!is_x86 && a->cls.is_aggregate && a->cls.align >= 16 && need_g == 2) {
-            g0 = abi_align_up(ngrn, 2); /* AAPCS64 C.8: 16-byte aligned composites start at an even GPR */
+        if (!is_x86 && !apple && a->cls.is_aggregate && a->cls.align >= 16 && need_g == 2) {
+            g0 = abi_align_up(ngrn, 2); /* Generic AAPCS64 C.10 */
         }
         bool fits = (g0 + need_g <= max_gpr) && (nsrn + need_f <= max_fpr);
         if (!fits) {
@@ -362,7 +382,9 @@ bool sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
                 if (need_g > 0) ngrn = max_gpr; /* AAPCS64 C.13 */
             }
             if (a->cls.is_aggregate) {
-                if (!abi_stack_copy(arena, a, &nsaa, stack_limit)) return false;
+                if (apple && need_f != 0) {
+                    if (!abi_apple_hfa_stack(arena, a, &nsaa, stack_limit)) return false;
+                } else if (!abi_stack_copy(arena, a, &nsaa, stack_limit)) return false;
             } else {
                 a->locs = abi_locs(arena, 1);
                 a->loc_count = 1;

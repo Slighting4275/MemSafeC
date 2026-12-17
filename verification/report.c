@@ -112,6 +112,7 @@ typedef struct Gate {
     unsigned refined_functions, refinement_theorems, refinement_status_cases;
     unsigned acceptance_functions, acceptance_chains;
     unsigned alignment_obligations, padding_induction_cases;
+    unsigned native_storage_functions, native_storage_mutations;
 } Gate;
 
 static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
@@ -149,6 +150,11 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          sscanf(alignment, "PASS native alignment: %5u affine obligations, %u padding induction cases",
                                 &gate->alignment_obligations, &gate->padding_induction_cases) != 2 ||
                          gate->alignment_obligations != 7 || gate->padding_induction_cases != 4;
+        const char *storage = strstr(result.out.data, "PASS native storage source refinement: ");
+        gate->omitted |= storage == nullptr ||
+                         sscanf(storage, "PASS native storage source refinement: %u functions, %u source mutations rejected",
+                                &gate->native_storage_functions, &gate->native_storage_mutations) != 2 ||
+                         gate->native_storage_functions != 2 || gate->native_storage_mutations != 2;
     }
     FILE *log = open_artifact(dir, gate->target);
     for (size_t i = 0; command[i] != nullptr; ++i) fprintf(log, "%s%s", i == 0 ? "" : " ", command[i]);
@@ -217,6 +223,7 @@ static void record_refinement_inputs(const char *dir) {
         "build/tests/translation_input.i", "build/tests/translation_input.o",
         "build/tests/check_translation.i", "build/tests/check_translation.o",
         "build/tests/check_validator_input",
+        "build/obj-release/backend/native_storage.i", "build/obj-release/backend/native_storage.o",
     };
     FILE *manifest = open_artifact(dir, "validator-refinement.sha256");
     for (size_t i = 0; i < COUNT(inputs); ++i) {
@@ -368,6 +375,7 @@ static int report(bool release, const char *filcc) {
             "  \"universal_model_lemmas_checked\": %u,\n  \"affine_obligations_checked\": %u,\n"
             "  \"native_alignment_affine_obligations_checked\": %u,\n"
             "  \"native_alignment_padding_induction_cases_checked\": %u,\n"
+            "  \"native_storage_functions_refined\": %u,\n  \"native_storage_source_mutations_rejected\": %u,\n"
             "  \"validated_production_translations\": %u,\n  \"unsupported_production_translations\": %u,\n"
             "  \"linked_x86_correspondences\": %u,\n"
             "  \"validator_model_theorems\": %u,\n  \"validator_model_proof_cases\": %u,\n"
@@ -384,7 +392,8 @@ static int report(bool release, const char *filcc) {
             stable ? "true" : "false", exact ? "true" : "false", passed ? "true" : "false",
             inventory.total, inventory.with_regressions, inventory.partial, universal_model_lemmas,
             universal_model_lemmas != 0 ? 13u : 0u, proof_evidence.alignment_obligations,
-            proof_evidence.padding_induction_cases, proof_evidence.translations,
+            proof_evidence.padding_induction_cases, proof_evidence.native_storage_functions,
+            proof_evidence.native_storage_mutations, proof_evidence.translations,
             proof_evidence.unsupported_translations, proof_evidence.x86_correspondences,
             proof_evidence.validator_theorems, proof_evidence.validator_proof_cases,
             proof_evidence.validator_acceptance_theorems,
@@ -407,6 +416,8 @@ static int report(bool release, const char *filcc) {
             universal_model_lemmas, universal_model_lemmas != 0 ? 13u : 0u);
     fprintf(markdown, "\nNative alignment model: %u affine obligations and %u padding induction cases checked.\n",
             proof_evidence.alignment_obligations, proof_evidence.padding_induction_cases);
+    fprintf(markdown, "\nNative storage source refinement: %u functions checked and %u mutations rejected.\n",
+            proof_evidence.native_storage_functions, proof_evidence.native_storage_mutations);
     fprintf(markdown, "\nProduction first-pass translations validated: %u. Unsupported: %u. "
                       "Linked x86-64 function correspondences checked: %u.\n",
             proof_evidence.translations, proof_evidence.unsupported_translations, proof_evidence.x86_correspondences);

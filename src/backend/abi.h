@@ -14,8 +14,8 @@
  *   AAPCS64         HFA (1..4 float/double members) in v registers, composites
  *                   of 16 bytes or less in GPRs, larger composites by pointer
  *                   to a caller copy, sret in x8.
- *   Apple AAPCS64   as AAPCS64, but scalar stack arguments are packed at their
- *                   natural size and alignment.
+ *   Apple AAPCS64   compact named scalar and HFA stack arguments, with no
+ *                   even-register requirement for 16-byte aligned arguments.
  */
 
 #include "backend/lir.h"
@@ -53,7 +53,7 @@ typedef struct ScAbiClass {
 /* Location of one argument after register assignment. */
 typedef struct ScAbiArgLocs {
     ScAbiClass cls;
-    /* DIRECT: one loc per part. STACK_COPY: one 8-byte STACK loc per word.
+    /* DIRECT: one loc per part. STACK_COPY: one STACK loc per word or HFA element.
      * INDIRECT: one loc for the pointer. Scalars: one loc. */
     ScLirAbiLoc *locs;
     uint32_t loc_count;

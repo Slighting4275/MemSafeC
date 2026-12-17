@@ -10,6 +10,8 @@ Both backends preserve the supported packed integer layout. The byte-plus-64-bit
 
 The native alignment probe decodes generated stack frames and observes actual local, ABI argument, return and arena addresses. The Fil-C proof checker separately checks the alignment arithmetic model. [Evidence and remaining qualification requirements](docs/NATIVE_ALIGNMENT.md)
 
+The native ABI probe decodes spills and reloads, checks selected aggregate carriers, and exercises failed arena release. The source checker uses the actual preprocessed release input for both storage-planning helpers. [Production correspondence and OS contracts](docs/NATIVE_ABI_CORRESPONDENCE.md)
+
 All nine validation gates passed on clean candidate `e713828` with zero omissions. A Fil-C rebuild from the reproducible source archive replayed all 16 sealed translation checks and reproduced the three preprocessed proof subjects and 16 native alignment probe binaries. Native alignment evidence includes physical Linux x86-64, QEMU AArch64, Wine Win64, and cross-builds for both macOS architectures. Full release qualification remains pending same-commit physical runs on Linux AArch64, Windows x86-64, and both macOS architectures. [Candidate report](docs/verification/e713828.json) · [Hardware qualification procedure](docs/HARDWARE_QUALIFICATION.md)
 
 - **GitHub** [Repository](https://github.com/Slighting4275/MemSafeC) · [Wiki](https://github.com/Slighting4275/MemSafeC/wiki)

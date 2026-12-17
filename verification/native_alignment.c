@@ -335,6 +335,34 @@ static void check_extent_implementation(void) {
     printf("PASS production extent helper: %zu residues at low and high addresses\n", residues);
 }
 
+static void check_arena_plan(void) {
+    static const uint64_t sizes[] = { 0, 1, 7, 8, 9, 65520, 65521, 65600, INT32_MAX, INT64_MAX };
+    static const uint64_t pages[] = { 4096, 16384 };
+    size_t checked = 0;
+    for (size_t i = 0; i < sizeof pages / sizeof pages[0]; ++i) {
+        for (size_t j = 0; j < sizeof sizes / sizeof sizes[0]; ++j) {
+            for (uint64_t align = 1; align <= 8; align *= 2) {
+                uint64_t bytes = sizes[j] > 0 ? sizes[j] : 8;
+                uint64_t padded = ((bytes + 7) / 8) * 8;
+                uint64_t rounded = ((16 + padded + pages[i] - 1) / pages[i]) * pages[i];
+                uint64_t mapping = rounded < 65536 ? 65536 : rounded;
+                ScNativeArenaPlan plan = { 1, 1 };
+                bool fits = mapping <= INT64_MAX;
+                REQUIRE(sc_native_plan_arena(sizes[j], align, pages[i], &plan) == fits);
+                REQUIRE(plan.object_bytes == (fits ? padded : 1));
+                REQUIRE(plan.mapping_bytes == (fits ? mapping : 1));
+                ++checked;
+            }
+        }
+    }
+    ScNativeArenaPlan ignored;
+    REQUIRE(!sc_native_plan_arena(8, 16, 4096, &ignored));
+    REQUIRE(!sc_native_plan_arena(8, 8, 0, &ignored));
+    REQUIRE(!sc_native_plan_arena(8, 8, 12000, &ignored));
+    REQUIRE(!sc_native_plan_arena(8, 8, 131072, &ignored));
+    printf("PASS native arena plan: %zu production size/alignment/page cases and four rejected preconditions\n", checked);
+}
+
 /* Keep the fixture generated as compiler input. AArch64 exercises the first
  * 64-bit outgoing store beyond the scaled immediate range. Win64 exercises
  * the outgoing guard-page probe as well as the fixed-frame probe. */
@@ -450,6 +478,7 @@ int main(int argc, char **argv) {
     }
     if (local) {
         check_extent_implementation();
+        check_arena_plan();
         check_runtime_arena();
         check_emitted(dir, argv[1], argv[2]);
         reject_unrepresentable_signature(dir, argv[1]);

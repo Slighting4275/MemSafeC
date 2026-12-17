@@ -81,6 +81,21 @@ static void mapping_failure(const char *compiler, const char *source, const char
     puts("PASS MSC-024 native initial mapping and growth fail with the defined trap before storage is handed out");
 }
 
+static void reject_explicit_alignment(const char *compiler, const char *source) {
+    const char *samples[] = {
+        "alignas(32) struct Big { long word; }; int main(void) { return 0; }",
+        "int main(void) { _Alignas(16) int value = 1; return value; }",
+    };
+    for (size_t i = 0; i < sizeof samples / sizeof samples[0]; ++i) {
+        write_file(source, samples[i]);
+        Result check = run_command_timeout((const char *const[]){ compiler, "check", source, nullptr }, 10);
+        REQUIRE(check.status == 1 && strstr(check.err.data, "SC0112") != nullptr &&
+                strstr(check.err.data, "explicit object alignment is not supported") != nullptr);
+        free_result(check);
+    }
+    puts("PASS MSC-015 unsupported explicit alignment rejected in file and block scope");
+}
+
 int main(int argc, char **argv) {
     REQUIRE(argc == 2);
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
@@ -90,4 +105,5 @@ int main(int argc, char **argv) {
     snprintf(output, sizeof output, "%s/image", dir);
     read_contract(argv[1], source, output, dir);
     mapping_failure(argv[1], source, output);
+    reject_explicit_alignment(argv[1], source);
 }

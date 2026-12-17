@@ -64,6 +64,7 @@ CODEGEN_SRCS := \
 
 BACKEND_SRCS := \
 	src/backend/abi.c \
+	src/backend/native_storage.c \
 	src/backend/lir.c \
 	src/backend/lir_builtins.c \
 	src/backend/lir_op.c \
@@ -189,6 +190,13 @@ $(OBJ_DBG_DIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_DEBUG) -c -o $@ $<
 
+$(OBJ_REL_DIR)/backend/native_storage.i: src/backend/native_storage.c src/backend/native_storage.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(filter-out -MMD -MP,$(CFLAGS_RELEASE)) -E -P $< -o $@
+
+$(OBJ_REL_DIR)/backend/native_storage.o: $(OBJ_REL_DIR)/backend/native_storage.i
+	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+
 # ---------------------------------------------------------------------------
 # Test targets (unit + Fil-C C23 smoke + Fil-C OOB oracle + M1 end-to-end)
 # ---------------------------------------------------------------------------
@@ -196,7 +204,7 @@ $(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
-$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(OBJ_REL_DIR)/common/target.o $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/common/arena.o
+$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(OBJ_REL_DIR)/common/target.o $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/backend/native_storage.o $(OBJ_REL_DIR)/common/arena.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
 
@@ -481,11 +489,12 @@ verify-backends: $(BIN_RELEASE) $(BIN_DEBUG) $(TEST_DIR)/reference_validation $(
 	./$(TEST_DIR)/core3_validation ./$(BIN_RELEASE)
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE)
 
-verify-cross-targets: $(BIN_RELEASE) $(TEST_DIR)/reference_validation $(TEST_DIR)/core4_validation $(TEST_DIR)/packed_layout $(TEST_DIR)/native_alignment
+verify-cross-targets: $(BIN_RELEASE) $(TEST_DIR)/reference_validation $(TEST_DIR)/core4_validation $(TEST_DIR)/packed_layout $(TEST_DIR)/native_alignment $(TEST_DIR)/native_abi
 	./$(TEST_DIR)/reference_validation ./$(BIN_RELEASE) --cross
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --cross
 	./$(TEST_DIR)/packed_layout ./$(BIN_RELEASE) --cross
 	./$(TEST_DIR)/native_alignment --cross ./$(BIN_RELEASE)
+	./$(TEST_DIR)/native_abi --cross
 
 verify-optimizations: $(BIN_RELEASE) $(TEST_DIR)/lir_op_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/lookahead_proof_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/simd_validation
 	./$(TEST_DIR)/lir_op_test
@@ -531,6 +540,7 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
 	./$(TEST_DIR)/check_bounds_theorem --write verification/fixed_array_write.cert
 	./$(TEST_DIR)/check_affine_theorems verification/affine_safety.cert
 	./$(TEST_DIR)/check_affine_theorems --alignment verification/alignment_safety.cert
+	./$(TEST_DIR)/check_validator_input --native-storage $(OBJ_REL_DIR)/backend/native_storage.i
 	./$(TEST_DIR)/check_translation_rules verification/translation_rules.cert
 	./$(TEST_DIR)/translation_contracts ./$(TEST_DIR)/check_translation
 	./$(TEST_DIR)/check_translation --x86-self-test
@@ -556,7 +566,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/alignment_rules.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 
@@ -601,13 +611,14 @@ $(TEST_DIR)/verification_coverage: verification/coverage.c stdlib/arena.h $(VERI
 
 .PHONY: verify-coverage
 
-verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage $(TEST_DIR)/runtime_contracts $(TEST_DIR)/packed_layout $(TEST_DIR)/native_alignment \
+verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage $(TEST_DIR)/runtime_contracts $(TEST_DIR)/packed_layout $(TEST_DIR)/native_alignment $(TEST_DIR)/native_abi \
                  $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/builtins_test $(TEST_DIR)/exits_test \
                  $(TEST_DIR)/ctype_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/driver_test
 	./$(TEST_DIR)/verification_coverage ./$(BIN_RELEASE)
 	./$(TEST_DIR)/runtime_contracts ./$(BIN_RELEASE)
 	./$(TEST_DIR)/packed_layout ./$(BIN_RELEASE)
 	./$(TEST_DIR)/native_alignment ./$(BIN_RELEASE) "$(FILCC)"
+	./$(TEST_DIR)/native_abi
 	./$(TEST_DIR)/m1_5_target_layout_test
 	./$(TEST_DIR)/builtins_test include/safec23.h
 	./$(TEST_DIR)/exits_test
@@ -628,7 +639,7 @@ $(TEST_DIR)/check_bounds_theorem: verification/check_bounds_theorem.c verificati
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 
-$(TEST_DIR)/check_affine_theorems: verification/check_affine_theorems.c
+$(TEST_DIR)/check_affine_theorems: verification/check_affine_theorems.c verification/alignment_rules.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 
@@ -650,7 +661,12 @@ $(TEST_DIR)/native_alignment: verification/native_alignment.c stdlib/arena.h $(V
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@ $(filter %.c %.o,$^)
 
-prepare-hardware-probes: $(BIN_RELEASE) $(TEST_DIR)/core4_validation $(TEST_DIR)/packed_layout $(TEST_DIR)/native_alignment
+$(TEST_DIR)/native_abi: verification/native_abi.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+prepare-hardware-probes: $(BIN_RELEASE) $(TEST_DIR)/core4_validation $(TEST_DIR)/packed_layout $(TEST_DIR)/native_alignment $(TEST_DIR)/native_abi
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --prepare
 	./$(TEST_DIR)/packed_layout ./$(BIN_RELEASE) --prepare
 	./$(TEST_DIR)/native_alignment --prepare "$(TRANSLATION_REV)" ./$(BIN_RELEASE) "$(FILCC)"
+	./$(TEST_DIR)/native_abi --prepare "$(TRANSLATION_REV)" ./$(BIN_RELEASE)

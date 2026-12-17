@@ -1,12 +1,51 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include "arena.h"
 #include "test_process.h"
 
 #include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <unistd.h>
+
+static unsigned fault_at, allocation_calls;
+static void *temporary_header;
+
+static void *arena_malloc(size_t size) {
+    if (fault_at == 0) return malloc(size);
+    if (++allocation_calls == fault_at) {
+        puts(fault_at == 1 ? "chunk header allocation failed" : "chunk data allocation failed");
+        REQUIRE(fflush(stdout) == 0);
+        return nullptr;
+    }
+    REQUIRE(allocation_calls == 1);
+    temporary_header = malloc(size);
+    REQUIRE(temporary_header != nullptr);
+    return temporary_header;
+}
+
+static void arena_free(void *memory) {
+    if (fault_at != 0) {
+        REQUIRE(allocation_calls == 2 && memory == temporary_header && memory != nullptr);
+        temporary_header = nullptr;
+        puts("temporary chunk header released");
+        REQUIRE(fflush(stdout) == 0);
+    }
+    free(memory);
+}
+
+#define malloc arena_malloc
+#define free arena_free
+#include "arena.h"
+#undef free
+#undef malloc
+
+static bool reported_abort(Result result) {
+    /* The two supported Fil-C libc variants differ in the diagnostic spelling. */
+    return result.status == target_trap_status(TEST_RUN_FILC) &&
+           (strstr(result.err.data, "filc user error: abort(3) called.\n") == result.err.data ||
+            strstr(result.err.data, "filc user error: abort() called\n") == result.err.data);
+}
 
 static void check_arena(const char *self) {
     ScRtArena arena = sc_rt_arena_new(32);
@@ -28,18 +67,25 @@ static void check_arena(const char *self) {
     REQUIRE((uintptr_t)fresh % 64 == 0 && fresh[0] == 0);
     sc_rt_arena_free(&arena);
     Result invalid = run_command_timeout((const char *const[]){ self, "--overflow", nullptr }, 5);
-    /* Both Fil-C libc variants report abort with SIGTRAP. Their diagnostic
-       headers differ in the spelling of abort. */
-    const bool reported_abort =
-        strstr(invalid.err.data, "filc user error: abort(3) called.\n") == invalid.err.data ||
-        strstr(invalid.err.data, "filc user error: abort() called\n") == invalid.err.data;
-    if (invalid.status != target_trap_status(TEST_RUN_FILC) || !reported_abort) {
+    if (!reported_abort(invalid)) {
         fprintf(stderr, "arena overflow exited with status %d\n%s", invalid.status, invalid.err.data);
     }
-    REQUIRE(invalid.status == target_trap_status(TEST_RUN_FILC));
-    REQUIRE(reported_abort);
+    REQUIRE(reported_abort(invalid));
     free_result(invalid);
     puts("PASS MSC-015/024 C arena alignment, zeroing, growth, reuse, and oversized allocation failure");
+}
+
+static void check_arena_faults(const char *self) {
+    static const struct { const char *flag, *trace; } failures[] = {
+        { "--fail-chunk-header", "chunk header allocation failed\n" },
+        { "--fail-chunk-data", "chunk data allocation failed\ntemporary chunk header released\n" },
+    };
+    for (size_t i = 0; i < sizeof failures / sizeof failures[0]; ++i) {
+        Result fault = run_command_timeout((const char *const[]){ self, failures[i].flag, nullptr }, 5);
+        REQUIRE(reported_abort(fault) && strcmp(fault.out.data, failures[i].trace) == 0);
+        free_result(fault);
+    }
+    puts("PASS MSC-024 C arena header/data allocation failures abort and release partial metadata");
 }
 
 static void write_fixture(const char *path, const char *text) {
@@ -125,12 +171,18 @@ int main(int argc, char **argv) {
         ScRtArena arena = sc_rt_arena_new(32);
         return sc_rt_arena_alloc(&arena, SIZE_MAX, 64) == nullptr;
     }
+    if (strcmp(argv[1], "--fail-chunk-header") == 0 || strcmp(argv[1], "--fail-chunk-data") == 0) {
+        fault_at = strcmp(argv[1], "--fail-chunk-header") == 0 ? 1 : 2;
+        ScRtArena arena = sc_rt_arena_new(32);
+        return sc_rt_arena_alloc(&arena, 7, 8) == nullptr;
+    }
     char tmp[] = "build/coverage.XXXXXX";
     REQUIRE(mkdtemp(tmp) != nullptr);
     char path[128], generated[128];
     snprintf(path, sizeof path, "%s/probe.sc", tmp);
     snprintf(generated, sizeof generated, "%s/probe.c", tmp);
     check_arena(argv[0]);
+    check_arena_faults(argv[0]);
     check_threads(argv[1], path);
     check_restrict(argv[1], path, generated);
 }

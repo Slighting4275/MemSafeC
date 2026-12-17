@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "alignment_rules.h"
+
 /* Each row denotes a nonnegative affine polynomial over mathematical
  * integers. Coefficients are ordered as constant, n, i, lo, hi, j, k. */
 enum { COEFFICIENTS = 7, PREMISES = 9, MAX_WEIGHT = 9 };
@@ -87,21 +89,6 @@ static bool check(FILE *certificate, const char *schema, const Affine hypotheses
     return fscanf(certificate, " %c", &extra) == EOF && !ferror(certificate);
 }
 
-/* Induction over the low bits. At the first bit negation (~r + 1)
- * carries one and addition (r + negation) carries zero. At each bit the
- * two carries stay complementary and the emitted sum bit is zero. */
-static bool checks_padding_induction(void) {
-    for (unsigned negate_carry = 0; negate_carry <= 1; ++negate_carry) {
-        unsigned sum_carry = 1 - negate_carry;
-        for (unsigned bit = 0; bit <= 1; ++bit) {
-            unsigned negate = (1 - bit) + negate_carry;
-            unsigned sum = bit + (negate & 1u) + sum_carry;
-            if ((sum & 1u) != 0 || (negate >> 1) + (sum >> 1) != 1) return false;
-        }
-    }
-    return true;
-}
-
 int main(int argc, char **argv) {
     bool alignment = argc == 3 && strcmp(argv[1], "--alignment") == 0;
     if (argc != 2 && !alignment) return 2;
@@ -118,7 +105,7 @@ int main(int argc, char **argv) {
     const unsigned bad_weight[PREMISES] = { 0, 3 };
     const unsigned negative_weight[PREMISES] = { 0, UINT32_MAX };
     if (alignment) {
-        if (!checks_padding_induction() || proves(alignment_premises, &alignment_goals[3], bad_weight, 0)) return 1;
+        if (!check_padding_induction() || proves(alignment_premises, &alignment_goals[3], bad_weight, 0)) return 1;
         printf("PASS native alignment: %zu affine obligations, 4 padding induction cases\n", count);
     } else {
         if (proves(premises, &goals[1], bad_weight, 0) || proves(premises, &goals[1], negative_weight, 0) ||

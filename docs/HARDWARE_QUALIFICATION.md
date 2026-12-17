@@ -27,3 +27,12 @@ build/tests/native_alignment --check-output <target-triple> observed <observed-s
 ~~~
 
 The checker prints a JSON output-verification record. Attach it to the original manifest and the execution record with OS, kernel, hardware, execution method, commands, exit status and artifact digests. Keep raw address logs as local qualification evidence unless a reviewer needs them. Output verification establishes the expected behavior of that capture. Platform classification comes from the execution record. [Frame and allocation evidence](NATIVE_ALIGNMENT.md)
+
+`make prepare-hardware-probes` also creates `build/native-abi.*/`. Its manifest binds the exact source revision, compiler and producer hashes, fixture, expected stdout and two configurations for each of the four physical targets. For each configuration, the plain executable exercises the production callee and the observed executable uses entry probes that read the expected argument carriers and supply a mixed return. Run both without arguments on the matching machine. Require exit zero, empty stderr and exact `abi-expected.stdout`, then independently check captured stdout on the Fil-C review host:
+
+~~~text
+build/tests/native_abi --check-output <target-triple> plain <plain-stdout>
+build/tests/native_abi --check-output <target-triple> observed <observed-stdout>
+~~~
+
+Attach a machine-readable execution record with `source_commit`, `target`, `configuration`, `subject`, `artifact_sha256`, `stdout_sha256`, `stderr_sha256`, `exit_status`, `machine_model`, `cpu`, `os_version`, `kernel_version`, `execution_method` and the checker output. Valid execution classifications are physical, virtualized, emulated, compatibility layer, cross-built and missing. Record any translation software and version. The manifest's missing execution status stays separate from output replay and cross-build records. [ABI and spill evidence](NATIVE_ABI_CORRESPONDENCE.md)

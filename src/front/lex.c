@@ -72,6 +72,7 @@ const char *sc_tok_kind_name(ScTokKind kind) {
         case SC_TOK_KW_SIGNED: return "signed";
         case SC_TOK_KW_SIZEOF: return "sizeof";
         case SC_TOK_KW_ALIGNOF: return "alignof";
+        case SC_TOK_KW_ALIGNAS: return "alignas";
         case SC_TOK_KW_GENERIC: return "_Generic";
         case SC_TOK_KW_STATIC: return "static";
         case SC_TOK_KW_STATIC_ASSERT: return "static_assert";
@@ -224,6 +225,8 @@ static const ScKwEntry SC_KEYWORDS[] = {
     { "sizeof",        SC_TOK_KW_SIZEOF },
     { "alignof",       SC_TOK_KW_ALIGNOF },
     { "_Alignof",      SC_TOK_KW_ALIGNOF },
+    { "alignas",       SC_TOK_KW_ALIGNAS },
+    { "_Alignas",      SC_TOK_KW_ALIGNAS },
     { "_Generic",      SC_TOK_KW_GENERIC },
     { "static",        SC_TOK_KW_STATIC },
     { "static_assert", SC_TOK_KW_STATIC_ASSERT },

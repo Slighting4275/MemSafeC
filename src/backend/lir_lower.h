@@ -40,8 +40,6 @@ typedef struct ScLirGlobalVar {
 
 /* M5d: a native arena is a chain of mapped chunks; each chunk starts with a
  * header holding the next chunk's address and the chunk's own size. */
-static constexpr int64_t LIR_ARENA_CHUNK = 65536;
-static constexpr int64_t LIR_ARENA_HDR = 16;
 
 typedef struct ScLirArenaRegion {
     const ScStmt *stmt;

@@ -128,6 +128,7 @@ static bool sc_starts_type(const ScParser *p) {
         case SC_TOK_KW_TYPEOF:
         case SC_TOK_KW_TYPEOF_UNQUAL:
         case SC_TOK_KW_BITINT:
+        case SC_TOK_KW_ALIGNAS:
         case SC_TOK_KW_CONST:
         case SC_TOK_KW_CONSTEXPR:
         case SC_TOK_KW_VOLATILE:
@@ -311,6 +312,9 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->bitint.bits = (uint32_t)width.int_val;
             at->bitint.is_unsigned = saw_unsigned;
             return at;
+        } else if (t.kind == SC_TOK_KW_ALIGNAS) {
+            sc_diag_error(p->diag, "SC0112", t.span, "explicit object alignment is not supported in Safe C23");
+            return nullptr;
         } else if (t.kind == SC_TOK_KW_CONST || t.kind == SC_TOK_KW_CONSTEXPR) {
             is_const = true;
             is_constexpr |= t.kind == SC_TOK_KW_CONSTEXPR;

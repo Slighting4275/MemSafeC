@@ -1706,16 +1706,10 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 return r;
             }
             ScLayout layout = sc_layout_of(lc->target, e->ty->ptr.inner);
-            uint64_t aligned_sz, start, need;
-            uint32_t align = layout.align < 8 ? 8 : layout.align;
-            uint32_t page = lc->target->page_size;
+            ScNativeArenaPlan plan;
             /* The invariant of the chunk list is an eight-byte-aligned cursor.
              * Current checked object types require at most that alignment. */
-            if (align > 8 || page < 8 || LIR_ARENA_CHUNK % page != 0 ||
-                !sc_native_aligned_extent(0, layout.size == 0 ? 8 : layout.size, align,
-                                          INT64_MAX, &aligned_sz) ||
-                !sc_native_aligned_extent(0, LIR_ARENA_HDR, align, INT64_MAX, &start) ||
-                !sc_native_aligned_extent(start, aligned_sz, page, INT64_MAX, &need)) {
+            if (!sc_native_plan_arena(layout.size, layout.align, lc->target->page_size, &plan)) {
                 sc_diag_error(lc->diag, "SC0807", e->span, "unsupported native arena size or alignment");
                 lc->unsupported = true;
                 return lir_k(lc, 0);
@@ -1728,7 +1722,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = off0, .a = reg->off_slot, .size_bytes = 8 });
             uint32_t cap0 = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cap0, .a = reg->cap_slot, .size_bytes = 8 });
-            uint32_t sz_v = lir_k(lc, (int64_t)aligned_sz);
+            uint32_t sz_v = lir_k(lc, (int64_t)plan.object_bytes);
             uint32_t past_end = lir_op2(lc, LIR_UCMP_GT, off0, cap0);
             uint32_t remaining = lir_op2(lc, LIR_SUB, cap0, off0);
             uint32_t too_small = lir_op2(lc, LIR_UCMP_GT, sz_v, remaining);
@@ -1738,8 +1732,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             lir_jnz(lc, full, grow_bb, ok_bb);
 
             lc->cur_bb = grow_bb;
-            int64_t new_cap = need > (uint64_t)LIR_ARENA_CHUNK ? (int64_t)need : LIR_ARENA_CHUNK;
-            uint32_t ncap_v = lir_k(lc, new_cap);
+            uint32_t ncap_v = lir_k(lc, (int64_t)plan.mapping_bytes);
             uint32_t nbase = lir_arena_map(lc, ncap_v);
             uint32_t old_base = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = old_base, .a = reg->base_slot, .size_bytes = 8 });
@@ -1747,7 +1740,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_op2(lc, LIR_ADD, nbase, lir_k(lc, 8)), .b = ncap_v, .size_bytes = 8 });
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->base_slot, .b = nbase, .size_bytes = 8 });
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->cap_slot, .b = ncap_v, .size_bytes = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = lir_k(lc, (int64_t)start), .size_bytes = 8 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = lir_k(lc, SC_NATIVE_ARENA_HEADER), .size_bytes = 8 });
             lir_jmp(lc, ok_bb);
 
             lc->cur_bb = ok_bb;
@@ -2134,7 +2127,7 @@ void lir_lower_stmt(ScLirLower *lc, const ScStmt *s) {
 
 static void lir_free_arena_chain(ScLirLower *lc, const ScLirArenaRegion *region) {
     if (lc->fn->blocks[lc->cur_bb].term.kind != LIR_TERM_NONE) return;
-    /* Unmap the whole chain: while (c) { n = c[0]; munmap(c, c[8]); c = n; } */
+    /* Release each chunk before removing it from the chain. */
     uint32_t head_bb = lir_add_bb(lc->fn);
     uint32_t body_bb = lir_add_bb(lc->fn);
     uint32_t done_bb = lir_add_bb(lc->fn);
@@ -2152,6 +2145,7 @@ static void lir_free_arena_chain(ScLirLower *lc, const ScLirArenaRegion *region)
     lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = csz, .a = lir_op2(lc, LIR_ADD, c2, lir_k(lc, 8)), .size_bytes = 8 });
     uint32_t rc = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_MUNMAP, .dst = rc, .a = c2, .b = csz });
+    lir_trap_unless(lc, lir_op2(lc, LIR_CMP_EQ, rc, lir_k(lc, 0)));
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = region->base_slot, .b = next, .size_bytes = 8 });
     lir_jmp(lc, head_bb);
     lc->cur_bb = done_bb;
@@ -2327,7 +2321,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
         case SC_STMT_DEFER:
             break; /* runs where an exit plan names it */
         case SC_STMT_ARENA: {
-            uint32_t cap_v = lir_k(lc, LIR_ARENA_CHUNK);
+            uint32_t cap_v = lir_k(lc, SC_NATIVE_ARENA_MIN);
             uint32_t base = lir_arena_map(lc, cap_v);
             /* Chunk header: [0] next chunk (0: mmap memory is zeroed), [8] size. */
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_op2(lc, LIR_ADD, base, lir_k(lc, 8)), .b = cap_v, .size_bytes = 8 });
@@ -2336,7 +2330,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = base_slot, .b = base, .size_bytes = 8 });
             uint32_t off_slot = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = off_slot, .imm = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = off_slot, .b = lir_k(lc, LIR_ARENA_HDR), .size_bytes = 8 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = off_slot, .b = lir_k(lc, SC_NATIVE_ARENA_HEADER), .size_bytes = 8 });
             uint32_t cap_slot = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = cap_slot, .imm = 8 });
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = cap_slot, .b = cap_v, .size_bytes = 8 });
@@ -2810,7 +2804,7 @@ bool sc_lir_lower(ScArena *arena,
                     lir_emit_copy_bytes(&lc, slot, pvals[p][0], ssz);
                 } else {
                     for (uint32_t j = 0; j < a->loc_count; ++j) {
-                        uint8_t w = (a->locs[j].file == SC_ABI_FPR && a->locs[j].width == 4) ? 4 : 8;
+                        uint8_t w = a->locs[j].width;
                         lir_emit(&lc, (ScLirInst){ .op = LIR_STORE, .a = lir_addr_off(&lc, slot, a->locs[j].mem_off),
                                                    .b = pvals[p][j], .size_bytes = w });
                     }
