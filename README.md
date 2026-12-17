@@ -4,6 +4,8 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
+`make safety-validation` runs the Fil-C-only validation plan. It combines regression tests, independent reference comparisons, bounded state exploration, and checks of Core 1 term certificates. The coverage review tracks 28 permanent safety invariants, with ten entries still marked partial. Full compiler refinement and release qualification remain open. [Verification dashboard](docs/VERIFICATION_STATUS.md) · [Coverage review](docs/SAFETY_COVERAGE_REVIEW.md) · [Contributing](CONTRIBUTING.md)
+
 - **GitHub** [Repository](https://github.com/Slighting4275/MemSafeC) · [Wiki](https://github.com/Slighting4275/MemSafeC/wiki)
 - **GitLab** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
@@ -93,11 +95,13 @@ Native SSE2, AVX2 and NEON builds vectorize RGB/BGRA unpacking, planar color tra
 
 Requires Fil-C (`/opt/fil/bin/filcc`) on Linux `x86_64`.
 
-The compiler, test and benchmark runners, and archive packager build with Fil-C C23. The test suite also uses GCC and Clang for independent references and foreign ABI objects. The `.sc` files are Safe C23 programs compiled by `safec23` during those tests.
+The compiler, validation tools, and archive packager build with Fil-C C23. The `.sc` fixtures are inputs to MemSafeC. The historical compatibility suite retains GCC and Clang comparisons and foreign ABI fixtures pending migration. [Fil-C-only validation guide](docs/SAFETY_VALIDATION.md)
 
 ```sh
 make          # Build release compiler (filcc -std=c23 -O2 -g -Wall -Wextra -Werror)
 make debug    # Build debug compiler   (filcc -std=c23 -O0 -g -fno-inline)
+make safety-validation  # Run the Fil-C-only gates and save verification reports
+VERIFY_CROSS=1 make safety-validation  # Include the existing QEMU and Wine runners
 make safety-test  # Verify rejected programs, runtime bounds traps, and sc_pack round trips
 make test     # Run the full compiler and cross-target verification suite
 make pre-tag  # Run the safety audit, release regressions, and coverage-limit check
@@ -110,7 +114,7 @@ SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer diffe
 
 `tests/test_plan.c` lists the steps for `make safety-test`, `make test`, `make pre-tag`, and `make fuzz`, plus every `filcc_workflows` mode. After building the test runner, use `build/tests/filcc_workflows suite list safety` to inspect the safety gate or `build/tests/filcc_workflows suite check` to validate the plan.
 
-GitHub Actions runs the Linux safety gate on pull requests and pushes to `main` and retains `safety-test.log`. The Linux gate and macOS smoke build share a checksum-pinned Fil-C setup. Failed cross-target assertions identify each exit status, stdout, or stderr mismatch and print a shell-quoted replay command. [Linux safety workflow](.github/workflows/safety.yml)
+GitHub Actions runs `make safety-validation` on Linux for pull requests and pushes to `main`. It saves the source manifest, environment, gate logs, and Markdown and JSON reports as a workflow artifact. Tag packaging depends on the Linux gate and the Intel and Apple Silicon macOS smoke jobs. [Linux safety workflow](.github/workflows/safety.yml) · [Package verification](.github/workflows/release-package.yml)
 
 The release checks exercise Fil-C and native builds. The Linux-hosted Mach-O tests verify both macOS architectures. The checked-build update also passed live smoke tests on Apple Silicon and Intel with signature verification, DWARF verification, checked `argv` traps, and CLI output comparisons. [Safety release requirements](docs/SPEC.md#1-mission--non-negotiable-principles) · [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
 

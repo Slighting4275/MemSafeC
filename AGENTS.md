@@ -1,0 +1,9 @@
+# MemSafeC repository instructions
+
+Implement executable project code in strict ISO C23 and compile it exclusively with Fil-C. Use `/opt/fil/bin/filcc` by default with `-std=c23 -Wall -Wextra -Werror`. An explicit toolchain path must also point to Fil-C. Preserve compatible release, debug and instrumentation options.
+
+This applies to compiler and runtime changes, verification, proof checking, reference interpretation, regressions, benchmarks, static analysis, code generation, reports, development tools, automation, build helpers and packaging. Author executable logic in C23. Keep build and CI configuration declarative. Documentation, data formats and existing Safe C23 source fixtures are permitted. Safe C23 fixtures test supported input behavior. Preserve the standalone native backend, checked-source-only policy, deterministic cleanup, existing test criteria and the freeze on unnecessary built-ins.
+
+Use `make safety-validation` for the Fil-C-only validation plan. Legacy compatibility suites contain external-toolchain comparisons from earlier releases. Preserve their regression cases and migrate them to the Fil-C workflow with equivalent executable checks. Do not run a foreign compiler as a workaround. Record the exact scope of a proof, exhaustive state-space result or regression run and link it to stable safety invariant IDs. Full validation requires current, matching release and platform evidence.
+
+[Architecture](docs/SPEC.md) · [Safety validation](docs/SAFETY_VALIDATION.md)

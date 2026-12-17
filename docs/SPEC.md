@@ -12,11 +12,12 @@
 `safec23` is a standalone compiler for the **Safe C23** dialect, written in C23 and built with **Fil-C (`filcc`)**. It checks ownership, borrowing, lifetimes, and bounds. The native backend emits executables directly, and the C backend lowers checked programs to C23.
 
 ### Three Roles of Fil-C
-1. **Memory-Safe Host Compiler:** Every source file of `safec23` compiles with `filcc -std=c23 -Wall -Wextra -Werror`, guaranteeing zero buffer overflows, UAF, or pointer corruption in the compiler itself via InvisiCaps and FUGC.
+1. **Host compiler.** Build `safec23` with `filcc -std=c23 -Wall -Wextra -Werror`. The host executable relies on Fil-C's runtime safety mechanisms and their trusted dependencies.
 2. **Safety Specification Benchmark (GIMSO):** Fil-C's *Garbage In, Memory Safety Out* standard defines complete memory safety: spatial bounds, temporal validity (UAF / double-free), pointer provenance & type confusion, function-pointer integrity, null safety, uninitialized reads, and concurrency/data-race freedom.
 3. **Differential oracle.** Use Fil-C to run emitted C23 and compare behavior with native output.
 
 ### Hard Engineering Rules
+- **Fil-C project policy.** Implement executable compiler, runtime, validation, proof, benchmark, build, packaging and automation code in strict C23. Build exclusively with Fil-C, using `/opt/fil/bin/filcc` by default and `-std=c23 -Wall -Wextra -Werror`. Keep CI and build configuration declarative. Safe C23 fixtures exercise the checked compiler. Native output remains a first-class backend. [Repository instructions](../AGENTS.md) · [Contribution policy](../CONTRIBUTING.md)
 - **Standalone:** Do NOT fork Clang/LLVM and do NOT depend on `zig cc`, MinGW, or `osxcross` for cross-compilation. Keep the compiler lean, modular, and fast to build under `filcc`.
 - **C23 First:** ISO C23 baseline—no K&R declarations, trigraphs, implicit `int`, or non-two's-complement assumptions.
 - Native safe binaries use deterministic destruction. Static proofs can eliminate redundant runtime checks.

@@ -37,30 +37,47 @@ static inline ScRtArena sc_rt_arena_new(size_t chunk_size) {
     };
 }
 
+static inline size_t sc_rt_arena_padding(const uint8_t *base, size_t used, size_t align) {
+    /* The target's byte address is used only to compute padding. The
+     * returned pointer is derived from the original allocation. */
+    return (size_t)(0 - ((uintptr_t)base + used)) & (align - 1);
+}
+
 static inline void *sc_rt_arena_alloc(ScRtArena *a, size_t size, size_t align) {
     if (align == 0) align = alignof(max_align_t);
     if (size == 0) size = 1;
-    if (a->head != nullptr) {
-        size_t rem = a->head->used % align;
-        size_t off = rem == 0 ? a->head->used : a->head->used + (align - rem);
-        if (off + size <= a->head->cap) {
-            a->head->used = off + size;
-            void *p = a->head->data + off;
+    if ((align & (align - 1)) != 0) abort();
+    ScRtArenaChunk *head = a->head;
+    if (head != nullptr) {
+        size_t pad = sc_rt_arena_padding(head->data, head->used, align);
+        size_t remaining = head->cap - head->used;
+        if (pad <= remaining && size <= remaining - pad) {
+            size_t off = head->used + pad;
+            head->used = off + size;
+            void *p = head->data + off;
             memset(p, 0, size);
             return p;
         }
     }
     size_t cap = a->chunk_size >= size ? a->chunk_size : size;
+    const size_t slack = align > alignof(max_align_t) ? align - 1 : 0;
+    if (slack > SIZE_MAX - cap) abort();
+    cap += slack;
     ScRtArenaChunk *c = malloc(sizeof(ScRtArenaChunk));
     if (c == nullptr) abort();
     c->data = malloc(cap);
-    if (c->data == nullptr) abort();
+    if (c->data == nullptr) {
+        free(c);
+        abort();
+    }
+    const size_t off = sc_rt_arena_padding(c->data, 0, align);
     c->next = a->head;
     c->cap = cap;
-    c->used = size;
+    c->used = off + size;
     a->head = c;
-    memset(c->data, 0, size);
-    return c->data;
+    void *p = c->data + off;
+    memset(p, 0, size);
+    return p;
 }
 
 static inline void sc_rt_arena_free(ScRtArena *a) {

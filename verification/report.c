@@ -1,0 +1,331 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "backend/sha256.h"
+#include "test_process.h"
+
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <unistd.h>
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+typedef struct Inventory {
+    unsigned total, with_regressions, partial;
+} Inventory;
+
+static void check_links(const char *line) {
+    const char *start = line;
+    while ((start = strstr(start, "](")) != nullptr) {
+        start += 2;
+        const char *end = start + strcspn(start, "#)");
+        REQUIRE(*end != '\0');
+        const char *scheme = strstr(start, "://");
+        if (end == start || (scheme != nullptr && scheme < end)) {
+            continue;
+        }
+        char path[256];
+        const int count = snprintf(path, sizeof path, "docs/%.*s", (int)(end - start), start);
+        REQUIRE(count > 0 && (size_t)count < sizeof path);
+        if (access(path, F_OK) != 0) {
+            fprintf(stderr, "Missing traceability link %s\n", path);
+            exit(EXIT_FAILURE);
+        }
+    }
+}
+
+static Inventory check_inventory(void) {
+    FILE *file = fopen("docs/SAFETY_INVARIANTS.md", "r");
+    REQUIRE(file != nullptr);
+    size_t capacity = 0;
+    char *line = nullptr;
+    Inventory out = {};
+    while (getline(&line, &capacity, file) >= 0) {
+        if (strncmp(line, "| MSC-", 6) != 0) continue;
+        char id[12];
+        const int count = snprintf(id, sizeof id, "| MSC-%03u |", ++out.total);
+        REQUIRE(count > 0 && (size_t)count < sizeof id);
+        REQUIRE(strncmp(line, id, (size_t)count) == 0);
+        REQUIRE(strstr(line, "](../src/") != nullptr || strstr(line, "](../include/") != nullptr);
+
+        const char *last = strrchr(line, '|');
+        REQUIRE(last != nullptr);
+        const char *evidence = last - 1;
+        while (*evidence != '|') --evidence;
+        REQUIRE(strstr(evidence, "](../tests/") != nullptr);
+        if (strncmp(evidence, "| Partial.", 10) == 0) ++out.partial;
+        ++out.with_regressions;
+        check_links(line);
+    }
+    REQUIRE(out.total != 0 && feof(file) && !ferror(file));
+    REQUIRE(fclose(file) == 0);
+    free(line);
+    printf("PASS invariant inventory: %u invariants, %u with regression links, %u marked partial\n",
+           out.total, out.with_regressions, out.partial);
+    return out;
+}
+
+static void json_string(FILE *file, const char *value) {
+    fputc('"', file);
+    for (const unsigned char *c = (const unsigned char *)value; *c != 0; ++c) {
+        if (*c < ' ') fprintf(file, "\\u%04x", (unsigned)*c);
+        else {
+            if (*c == '"' || *c == '\\') fputc('\\', file);
+            fputc(*c, file);
+        }
+    }
+    fputc('"', file);
+}
+
+static FILE *open_artifact(const char *dir, const char *name) {
+    char path[256];
+    int length = snprintf(path, sizeof path, "%s/%s", dir, name);
+    REQUIRE(length > 0 && (size_t)length < sizeof path);
+    FILE *file = fopen(path, "w");
+    REQUIRE(file != nullptr);
+    return file;
+}
+
+static void write_blob(FILE *file, Blob blob) {
+    REQUIRE(fwrite(blob.data, 1, blob.size, file) == blob.size);
+}
+
+static bool has_omission(Blob output) {
+    const char *line = output.data;
+    while (*line != '\0') {
+        if (strncmp(line, "SKIP", 4) == 0) return true;
+        const char *next = strchr(line, '\n');
+        if (next == nullptr) break;
+        line = next + 1;
+    }
+    return false;
+}
+
+typedef struct Gate {
+    const char *target;
+    int exit_status;
+    bool omitted;
+} Gate;
+
+static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
+    printf("Running %s\n", gate->target);
+    fflush(stdout);
+    const char *const command[] = { "make", "--no-print-directory", filcc_arg, gate->target, nullptr };
+    Result result = run_command_timeout(command, 300);
+    gate->exit_status = result.status;
+    gate->omitted = has_omission(result.out) || has_omission(result.err);
+    FILE *log = open_artifact(dir, gate->target);
+    for (size_t i = 0; command[i] != nullptr; ++i) fprintf(log, "%s%s", i == 0 ? "" : " ", command[i]);
+    fprintf(log, "\nExit status %d\n\n[stdout]\n", result.status);
+    write_blob(log, result.out);
+    fputs("\n[stderr]\n", log);
+    write_blob(log, result.err);
+    REQUIRE(fclose(log) == 0);
+    printf("%s %s\n", result.status != 0 ? "FAIL" : gate->omitted ? "INCOMPLETE" : "PASS", gate->target);
+    free_result(result);
+}
+
+static void record_host(const char *dir, const char *filcc, bool cross) {
+    FILE *host = open_artifact(dir, "environment");
+    struct utsname platform;
+    REQUIRE(uname(&platform) == 0);
+    fprintf(host, "OS %s %s %s\nISA %s\n", platform.sysname, platform.release,
+            platform.version, platform.machine);
+    const char *const tools[] = { filcc, "/opt/fil/bin/filcc" };
+    for (size_t i = 0; i < COUNT(tools); ++i) {
+        fprintf(host, "\n%s --version\n", tools[i]);
+        Blob version = command_output((const char *const[]){ tools[i], "--version", nullptr });
+        REQUIRE(strstr(version.data, "Fil-C") != nullptr);
+        write_blob(host, version);
+        free(version.data);
+    }
+    if (cross) {
+        const char *const runners[] = { "qemu-aarch64", "qemu-x86_64", "/usr/bin/wine", "firejail" };
+        for (size_t i = 0; i < COUNT(runners); ++i) {
+            const char *const command[] = { runners[i], "--version", nullptr };
+            Result version = run_command_timeout(command, 15);
+            fprintf(host, "\n%s --version (status %d)\n", runners[i], version.status);
+            write_blob(host, version.out);
+            write_blob(host, version.err);
+            free_result(version);
+        }
+    }
+    const char *const paths[] = { "/etc/os-release", "/proc/cpuinfo" };
+    for (size_t i = 0; i < COUNT(paths); ++i) {
+        FILE *source = fopen(paths[i], "r");
+        fprintf(host, "\n%s\n", paths[i]);
+        if (source == nullptr) {
+            fputs("unavailable\n", host);
+            continue;
+        }
+        char buffer[4096];
+        size_t bytes;
+        while ((bytes = fread(buffer, 1, sizeof buffer, source)) != 0) {
+            REQUIRE(fwrite(buffer, 1, bytes, host) == bytes);
+        }
+        REQUIRE(!ferror(source) && fclose(source) == 0);
+    }
+    REQUIRE(fclose(host) == 0);
+}
+
+static void digest(FILE *file, Blob blob) {
+    uint8_t hash[32];
+    sc_sha256((const uint8_t *)blob.data, blob.size, hash);
+    for (size_t i = 0; i < sizeof hash; ++i) fprintf(file, "%02x", (unsigned)hash[i]);
+}
+
+static void snapshot(const char *dir, const char *name, char hash[65]) {
+    const char *const command[] = { "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", nullptr };
+    Blob paths = command_output(command);
+    char *manifest = nullptr;
+    size_t length = 0;
+    FILE *memory = open_memstream(&manifest, &length);
+    REQUIRE(memory != nullptr);
+    for (size_t offset = 0; offset < paths.size;) {
+        const char *path = paths.data + offset;
+        const size_t path_length = strlen(path);
+        REQUIRE(path_length != 0 && path_length < paths.size - offset);
+        offset += path_length + 1;
+        struct stat info;
+        if (lstat(path, &info) != 0) {
+            REQUIRE(errno == ENOENT);
+            fputs("missing ", memory);
+        } else {
+            REQUIRE(S_ISREG(info.st_mode) || S_ISLNK(info.st_mode));
+            REQUIRE(info.st_size >= 0 && (uintmax_t)info.st_size < SIZE_MAX);
+            const size_t count = (size_t)info.st_size;
+            char *bytes = malloc(count + 1);
+            REQUIRE(bytes != nullptr);
+            if (S_ISLNK(info.st_mode)) {
+                REQUIRE(readlink(path, bytes, count + 1) == info.st_size);
+            } else {
+                FILE *source = fopen(path, "rb");
+                REQUIRE(source != nullptr);
+                REQUIRE(fread(bytes, 1, count, source) == count && fgetc(source) == EOF && !ferror(source));
+                REQUIRE(fclose(source) == 0);
+            }
+            const char *mode = S_ISLNK(info.st_mode) ? "120000" : (info.st_mode & S_IXUSR) ? "100755" : "100644";
+            fprintf(memory, "%s ", mode);
+            digest(memory, (Blob){ bytes, count });
+            fputc(' ', memory);
+            free(bytes);
+        }
+        json_string(memory, path);
+        fputc('\n', memory);
+    }
+    free(paths.data);
+    REQUIRE(fclose(memory) == 0);
+    FILE *saved = open_artifact(dir, name);
+    write_blob(saved, (Blob){ manifest, length });
+    REQUIRE(fclose(saved) == 0);
+    uint8_t binary[32];
+    sc_sha256((const uint8_t *)manifest, length, binary);
+    for (size_t i = 0; i < sizeof binary; ++i) snprintf(hash + i * 2, 3, "%02x", (unsigned)binary[i]);
+    free(manifest);
+}
+
+static int report(bool release, const char *filcc) {
+    const Inventory inventory = check_inventory();
+    const char *cross_setting = getenv("VERIFY_CROSS");
+    const bool cross = cross_setting != nullptr && strcmp(cross_setting, "1") == 0;
+    REQUIRE(cross_setting == nullptr || cross || strcmp(cross_setting, "0") == 0);
+    char dir[] = "build/verification.XXXXXX";
+    REQUIRE(mkdtemp(dir) != nullptr);
+    printf("Verification artifacts in %s\n", dir);
+    record_host(dir, filcc, cross);
+    const char *const revision_cmd[] = { "git", "rev-parse", "HEAD", nullptr };
+    const char *const status_cmd[] = { "git", "status", "--porcelain=v1", "--untracked-files=all", nullptr };
+    Blob revision = command_output(revision_cmd);
+    REQUIRE(revision.size != 0 && revision.data[revision.size - 1] == '\n');
+    revision.data[revision.size - 1] = '\0';
+    Blob before = command_output(status_cmd);
+    char snapshot_before[65], snapshot_after[65];
+    snapshot(dir, "source-before", snapshot_before);
+    FILE *source_log = open_artifact(dir, "source-status");
+    fputs("Before validation\n", source_log);
+    write_blob(source_log, before);
+
+    char compiler[4096];
+    int length = snprintf(compiler, sizeof compiler, "FILCC=%s", filcc);
+    REQUIRE(length > 0 && (size_t)length < sizeof compiler);
+    Gate gates[] = {
+        { .target = "verify-invariants" },
+        { .target = "verify-semantics" },
+        { .target = "verify-proofs" },
+        { .target = "verify-backends" },
+        { .target = "verify-optimizations" },
+        { .target = "verify-coverage" },
+        { .target = "safety-test" },
+        { .target = "verify-cross-targets" },
+        { .target = "verify-vector-targets" },
+    };
+    const size_t gate_count = cross ? COUNT(gates) : COUNT(gates) - 2;
+    bool passed = true;
+    for (size_t i = 0; i < gate_count; ++i) {
+        run_gate(&gates[i], dir, compiler);
+        passed = passed && gates[i].exit_status == 0 && !gates[i].omitted;
+    }
+
+    Blob after = command_output(status_cmd);
+    Blob final_revision = command_output(revision_cmd);
+    snapshot(dir, "source-after", snapshot_after);
+    const bool stable = strcmp(snapshot_before, snapshot_after) == 0 &&
+                        revision.size == final_revision.size &&
+                        strncmp(revision.data, final_revision.data, revision.size - 1) == 0;
+    const bool exact = before.size == 0 && after.size == 0 && stable;
+    passed = passed && stable;
+    fputs("\nAfter validation\n", source_log);
+    write_blob(source_log, after);
+    REQUIRE(fclose(source_log) == 0);
+    free(before.data);
+    free(after.data);
+    free(final_revision.data);
+
+    FILE *json = open_artifact(dir, "report.json");
+    FILE *markdown = open_artifact(dir, "report.md");
+    fputs("{\n  \"schema_version\": 1,\n  \"base_commit\": ", json);
+    json_string(json, revision.data);
+    fputs(",\n  \"input_manifest_sha256\": ", json);
+    json_string(json, snapshot_before);
+    fprintf(json,
+            ",\n  \"stable_inputs\": %s,\n  \"clean_commit\": %s,\n  \"local_gates_passed\": %s,\n"
+            "  \"fully_validated\": false,\n  \"full_target_evidence\": \"missing\",\n"
+            "  \"documented_invariants\": %u,\n  \"regression_links\": %u,\n"
+            "  \"partial_regression_links\": %u,\n  \"full_invariant_proofs\": 0,\n  \"gates\": [\n",
+            stable ? "true" : "false", exact ? "true" : "false", passed ? "true" : "false",
+            inventory.total, inventory.with_regressions, inventory.partial);
+    fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
+                      "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
+    for (size_t i = 0; i < gate_count; ++i) {
+        Gate gate = gates[i];
+        fputs(i == 0 ? "    {\"name\": " : ",\n    {\"name\": ", json);
+        json_string(json, gate.target);
+        fprintf(json, ", \"exit_status\": %d, \"omitted_cases\": %s}",
+                gate.exit_status, gate.omitted ? "true" : "false");
+        fprintf(markdown, "| [%s](%s) | %s |\n", gate.target, gate.target,
+                gate.exit_status != 0 ? "failed" : gate.omitted ? "incomplete" : "passed");
+    }
+    fputs("\n  ]\n}\n", json);
+    fputs("\nFull validation pending same-source target qualification. "
+          "See the environment and per-gate logs.\n", markdown);
+    REQUIRE(fclose(json) == 0 && fclose(markdown) == 0);
+    free(revision.data);
+    if (release) {
+        if (!exact) fputs("Release validation requires a stable, clean candidate commit.\n", stderr);
+        if (!passed) fputs("Release validation has failed or incomplete local gates.\n", stderr);
+        fputs("Release validation incomplete. Same-source target qualification is pending.\n", stderr);
+        return EXIT_FAILURE;
+    }
+    return passed ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "inventory") == 0) {
+        check_inventory();
+        return EXIT_SUCCESS;
+    }
+    REQUIRE(argc == 3 && (strcmp(argv[1], "run") == 0 || strcmp(argv[1], "release") == 0));
+    return report(strcmp(argv[1], "release") == 0, argv[2]);
+}

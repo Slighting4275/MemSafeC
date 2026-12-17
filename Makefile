@@ -443,3 +443,98 @@ codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
 	MAKEFLAGS= MFLAGS= MAKEOVERRIDES= make -C "$$work" FILCC="$$filcc" release; \
 	"./$(TEST_DIR)/codegen_identity" "$$work/build/safec23" "./$(BIN_RELEASE)" "$$work/results"; \
 	rm -rf -- "$$work"
+
+# Independent verification executables use the same Fil-C C23 build rules.
+.VERIFICATION_PHONY := verify-invariants verify-semantics verify-proofs verify-backends verify-cross-targets verify-optimizations safety-validation verification-report release-validation
+.PHONY: $(.VERIFICATION_PHONY)
+
+VERIFY_RUNNER := tests/test_process.c tests/test_process.h
+VERIFY_FLAGS := $(CFLAGS_RELEASE) -Itests
+
+$(TEST_DIR)/reference_validation: verification/reference.c verification/core.h verification/certificate.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+$(TEST_DIR)/verification_model: verification/model.c verification/core.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+$(TEST_DIR)/proof_certificates: verification/proof_test.c verification/certificate.c verification/certificate.h verification/core.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+$(TEST_DIR)/verification_report: verification/report.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+verify-invariants: $(TEST_DIR)/verification_report spec-limits
+	./$(TEST_DIR)/verification_report inventory
+
+verify-semantics: $(TEST_DIR)/verification_model
+	./$(TEST_DIR)/verification_model
+
+
+verify-backends: $(BIN_RELEASE) $(BIN_DEBUG) $(TEST_DIR)/reference_validation $(TEST_DIR)/core2_validation $(TEST_DIR)/core3_validation
+	./$(TEST_DIR)/reference_validation ./$(BIN_RELEASE)
+	./$(TEST_DIR)/reference_validation ./$(BIN_DEBUG)
+	./$(TEST_DIR)/core2_validation ./$(BIN_RELEASE)
+	./$(TEST_DIR)/core3_validation ./$(BIN_RELEASE)
+
+verify-cross-targets: $(BIN_RELEASE) $(TEST_DIR)/reference_validation
+	./$(TEST_DIR)/reference_validation ./$(BIN_RELEASE) --cross
+
+verify-optimizations: $(BIN_RELEASE) $(TEST_DIR)/lir_op_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/lookahead_proof_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/simd_validation
+	./$(TEST_DIR)/lir_op_test
+	./$(TEST_DIR)/lir_values_test
+	./$(TEST_DIR)/select_test
+	./$(TEST_DIR)/loop_facts_test
+	./$(TEST_DIR)/lookahead_proof_test
+	./$(TEST_DIR)/simd_validation
+	./$(TEST_DIR)/runtime_fuzz ./$(BIN_RELEASE) --control-flow 0 48
+
+safety-validation: verification-report
+
+verification-report: $(TEST_DIR)/verification_report
+	+./$(TEST_DIR)/verification_report run "$(FILCC)"
+
+release-validation: $(TEST_DIR)/verification_report
+	+./$(TEST_DIR)/verification_report release "$(FILCC)"
+
+$(TEST_DIR)/simd_validation: verification/simd.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+.PHONY: verify-vector-targets
+
+verify-vector-targets: $(TEST_DIR)/simd_validation
+	./$(TEST_DIR)/simd_validation --extended
+
+$(TEST_DIR)/check_refinement: verification/check_refinement.c verification/refinement.c verification/refinement.h verification/certificate.c verification/certificate.h verification/core.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+$(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/refinement.h verification/core.h $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement
+verify-proofs:
+	./$(TEST_DIR)/proof_certificates
+	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement
+
+$(TEST_DIR)/verification_coverage: verification/coverage.c stdlib/arena.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@ $(filter %.c,$^)
+
+.PHONY: verify-coverage
+
+verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage
+	./$(TEST_DIR)/verification_coverage ./$(BIN_RELEASE)
+
+$(TEST_DIR)/core2_validation: verification/core2.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+$(TEST_DIR)/core3_validation: verification/core3.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)

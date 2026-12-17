@@ -1,0 +1,44 @@
+# MemSafeC verification dashboard
+
+**Full release qualification is pending.** The local evidence here comes from a working tree based on `d756f9de123b70d712bf81b969a73d31c3ef8033`, including existing preprocessing edits. The tracked history contains earlier release evidence with a different scope. There is no successfully validated clean commit recorded under this framework yet.
+
+| Measure | Current evidence |
+| --- | --- |
+| Documented safety invariants | 28 permanent IDs |
+| Invariants with regression links | 28. Ten entries identify partial coverage explicitly. Link counts measure traceability and do not imply all linked tests ran in the Fil-C-only gate. |
+| Complete safety invariants with machine-checked proofs | 0 |
+| Compiler refinement proofs | 0 whole stage boundaries. One production typed-AST and LIR observation is associated with a checked model certificate. |
+| Mathematically modeled fragments | Core 1 fixed reads and pure Word expressions, Core 2 restricted integers and control, one Core 3 initialized record and slice scope, bounded ownership and reborrowing, and a sequentially consistent abstract mutex. |
+| Machine-checked certificate scope | Core 1 Word interval, nonzero divisor and fixed three-element array bounds rules, for the submitted symbolic expression and input-domain hypotheses. Three accepted interval certificates and eight rejected variants. The refinement consumer accepted two term equivalence certificates and rejected seven mutations. |
+| Exhaustive bounded verification | 944 reachable ownership model states and 20,768 transitions over 22 actions. The abstract mutex model explores 17 states and 34 scheduler attempts. The arithmetic gate checks 65,536 pairs each for modular addition and division, plus 257 indices. |
+| Backend reference coverage | Eight Core 1 source programs and four input values. The local gate runs 128 comparisons for each of the release and debug host compilers. Core 2 adds 144 comparisons with 27 expected traps. Core 3 adds 12 comparisons with 6 traps. The Core 1 cross-target probes add 64 comparisons via QEMU and Wine. |
+| Optimization coverage | Requirements and regression links for 13 categories. The local gate checks instruction selection, range and lookahead analysis, LIR classification and def-use, and control-flow parity. The vector probe asserts selected blocks in the allocated LIR and executes the image produced by that same compilation. |
+| Trusted computing base | Shared checked frontend, IRs and transformations, Fil-C host, native and C23 backends, runtime, library, build inputs and platform services. The evidence additionally trusts the C23 models, certificate checker and runner. |
+| Independent external review | No independent external review recorded. |
+| Last fully validated commit | None recorded. |
+
+[Invariant matrix](SAFETY_INVARIANTS.md) · [Reference rules and proof boundary](SEMANTICS.md) · [Optimization report](OPTIMIZATION_VALIDATION.md) · [TCB details](TRUSTED_COMPUTING_BASE.md)
+
+## Target evidence
+
+Local execution used Arch Linux x86-64, kernel `7.3.8-arch1-1`, Intel Core Ultra 9 288V, and `/opt/fil/bin/filcc` 0.687, revision `36f07a2f8f8141b3488d7ca20a680fd629886eeb`. The host compiler release build uses `-O2 -g`, and its debug build uses `-O0 -g -fno-inline`. Both have strict C23 and the required warning policy. Host compiler build modes are distinct from debug information in generated platform binaries.
+
+| Target | Observed mode and configuration | Unavailable or pending |
+| --- | --- | --- |
+| Linux x86-64 | Physical host. Core 1 Fil-C driver build and emitted C23 at Fil-C `-O3`, native scalar with retained checks and native optimized, with two host compiler build modes. Vector probes select SSE2 and AVX2 on hardware. The AVX2 probe also runs under QEMU `-cpu max`. | Wider arithmetic, optimization and runtime matrix. |
+| Linux AArch64 | QEMU 11.1.4 guest execution. Core 1 native static-syscall and a native NEON vector probe. | Physical hardware runs, same-source native debug/ABI coverage and target Fil-C. |
+| Windows x86-64 | Wine 11.23 Staging compatibility execution. Core 1 native optimized PE32+ output. | Physical Windows execution, same-source SIMD/ABI qualification and target Fil-C. |
+| macOS x86-64 | The same-commit Intel runner is configured in GitHub Actions. | No current runner result. |
+| macOS Apple Silicon | The same-commit arm64 runner is configured in GitHub Actions. | No current runner result. |
+
+Remaining work includes the legacy suite migration, runtime failure and library precondition audits, weak-memory and synchronization semantics, expansion of the reference and certificate models, a refinement link to the actual compiler, and target release records. Capturing a log on one target does not qualify another target or a different revision.
+
+[Reproduction and roadmap](SAFETY_VALIDATION.md) · [Independent review package](INDEPENDENT_REVIEW.md)
+
+## Scope of the advanced increment
+
+The model-checked fragments have traceability to 12 IDs (MSC-001, MSC-002, MSC-003, MSC-004, MSC-009, MSC-010, MSC-012, MSC-013, MSC-014, MSC-016, MSC-020 and MSC-021). This is a count of invariant links to finite model properties, including properties of abstract state transitions and data. These runs do not establish the complete compiler invariants. The machine-checked equality and bounds results cover model obligations for MSC-001, MSC-013, MSC-014 and MSC-025. They share the trusted inference rules and leave the actual production translation relationship open.
+
+The coverage review gives implementation and regression links, mathematical assumptions and explicit remaining acceptance criteria for all 28 IDs. New direct regression evidence exists for alignment and overflow handling, Cell attributes and Sync, guarded expression traversal, guarded declaration inventory, and native LIR bounds observation. The ten explicitly partial entries remain open. The physical Linux x86-64 qualification report can be associated with a clean isolated candidate. Cross-target runner results qualify their declared emulated configurations only. Same-candidate results on physical Linux AArch64, Windows x86-64 and both macOS architectures remain pending.
+
+[Coverage review](SAFETY_COVERAGE_REVIEW.md) · [Refinement prototype](COMPILER_REFINEMENT.md)

@@ -34,6 +34,7 @@ typedef struct ScSymEntry {
     bool has_int_constant;
     bool is_array_param;
     ScVrpBinding *vrp_binding;
+    ScSymId required_guard;
 } ScSymEntry;
 
 typedef struct ScTypedefEntry {
@@ -1928,6 +1929,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             e->ty = sym->type;
             if (!tc->unevaluated && e->ty->kind == SC_TY_FUNC && !tc->checking_callee) e->ty->func.address_taken = true;
             e->vrp_binding = sym->vrp_binding;
+            e->required_guard = sym->required_guard;
             e->is_array_param = sym->is_array_param;
             if ((tc->checking_array_bound || tc->unevaluated) && sym->local_decl != nullptr) {
                 sym->local_decl->var.used_at_compile_time = true;
@@ -3415,6 +3417,7 @@ static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
         sc_reject_zeroed(tc, type, d->span, "this global");
     }
     ScSymEntry *entry = sc_push_sym(tc, d->name, type, d->global.is_const);
+    entry->required_guard = d->global.guarded_by;
     uint64_t bits;
     if (sc_constexpr_value(tc, d->global.type, type, d->global.init, &bits)) {
         entry->int_constant = bits;

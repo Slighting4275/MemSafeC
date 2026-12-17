@@ -8,7 +8,14 @@ permissions:
   contents: read
 
 jobs:
+  safety:
+    uses: ./.github/workflows/safety.yml
+
+  macos:
+    uses: ./.github/workflows/macos-smoke.yml
+
   package:
+    needs: [safety, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

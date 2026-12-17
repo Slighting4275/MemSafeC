@@ -186,6 +186,7 @@ struct ScExpr {
     uint64_t static_int_value;
     bool has_static_int_value; /* Folded integer expression used to initialize static storage. */
     ScVrpBinding *vrp_binding; /* Only on identifier expressions. */
+    ScSymId required_guard; /* Resolved guarded-global identifier; zero for other bindings. */
     bool is_array_param; /* C passes an array parameter as a pointer. */
     bool float_is_f32; /* A floating literal with the f suffix. */
     /* Drop flags (ADR 0004), set by the move checker: an identifier that

@@ -2,6 +2,21 @@
 
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `make safety-validation` runs the Fil-C-only safety plan and saves Markdown and JSON reports with the source manifest and per-gate logs. Set `VERIFY_CROSS=1` to include QEMU and Wine execution. [Validation guide](docs/SAFETY_VALIDATION.md)
+- The safety model, trusted computing base, and coverage review trace all 28 permanent invariants to implementation, regression evidence, and remaining acceptance criteria. Ten entries have explicitly partial coverage. [Verification dashboard](docs/VERIFICATION_STATUS.md) · [Coverage review](docs/SAFETY_COVERAGE_REVIEW.md)
+- Independent reference cases cover restricted Core 2 integer arithmetic, conversions, and control flow, plus a Core 3 initialized record, slice, and cleanup trace. Bounded ownership exploration covers reborrows and independently refreshed arena references. A separate two-actor model checks abstract mutex interleavings. [Reference semantics](docs/SEMANTICS.md)
+- A standalone C23 verifier accepts Core 1 equivalence certificates for selected folds, branch simplification, and fixed-array check removal. The producer observes a checked AST and counts traps in ordinary and retained-check LIR. The certificates establish equivalence in the model. Production compiler stage proofs remain open. [Refinement prototype](docs/COMPILER_REFINEMENT.md)
+
+### Fixed
+
+- Guarded-global checks follow resolved bindings and inspect all parts of conditional expressions. A local variable that shadows a guarded global retains its own binding, and checking applies beyond the first 64 guarded declarations.
+- The C arena runtime computes padding from the backing allocation, preserves alignment across chunk growth and reuse, and rejects overflowing size calculations before allocation.
+- The preprocessor honors supported `#embed` limits, preserves preprocessing-number boundaries, and points diagnostics at invalid numeric pastes and failing operators. [Diagnostic guide](docs/DIAGNOSTICS.md)
+
 ## [20.0.2] - 2026-12-15
 
 ### Fixed

@@ -7,8 +7,8 @@
  *     - Primitives & enums: Send + Sync
  *     - [[sc::cell]] (interior-mutable) structs: Send (if fields Send), NEVER Sync
  * - Requires all `const` globals to be Sync (prevents `static const Cell` data races)
- * - Enforces `[[sc::guarded_by(mtx)]]` on globals: accessing a guarded global outside
- *   `__unsafe` requires an enclosing `[[sc::requires_lock(mtx)]]` function.
+ * - A guarded global access requires a matching `[[sc::requires_lock(mtx)]]`
+ *   function contract. The annotation does not acquire an operating-system lock.
  */
 
 typedef struct ScSyncRecord {
@@ -62,15 +62,8 @@ static bool sc_type_is_sync(ScDiagEngine *diag, ScSpan span, const ScType *ty,
     return result;
 }
 
-typedef struct ScGuardedGlobal {
-    ScSymId var_name;
-    ScSymId mutex_name;
-} ScGuardedGlobal;
-
 typedef struct ScThreadCtx {
     ScDiagEngine *diag;
-    ScGuardedGlobal guarded[64];
-    size_t guarded_count;
     ScSymId held_lock;
     bool in_unsafe;
 } ScThreadCtx;
@@ -79,23 +72,23 @@ static void sc_thread_expr(ScThreadCtx *tc, const ScExpr *e) {
     if (e == nullptr) return;
     switch (e->kind) {
         case SC_EXPR_IDENT:
-            if (!tc->in_unsafe) {
-                for (size_t i = 0; i < tc->guarded_count; ++i) {
-                    if (tc->guarded[i].var_name == e->ident &&
-                        tc->guarded[i].mutex_name != tc->held_lock) {
-                        sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0703", e->span,
-                                     "access to [[sc::guarded_by]] variable requires holding its mutex",
-                                     nullptr, 0,
-                                     "variable is protected by a mutex that is not held in this function",
-                                     "annotate the function with [[sc::requires_lock(...)]] or acquire the lock");
-                    }
-                }
+            if (!tc->in_unsafe && e->required_guard != SC_SYM_NONE && e->required_guard != tc->held_lock) {
+                sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0703", e->span,
+                             "access to [[sc::guarded_by]] variable requires holding its mutex",
+                             nullptr, 0,
+                             "variable is protected by a mutex that is not held in this function",
+                             "annotate the function with [[sc::requires_lock(...)]] or acquire the lock");
             }
             break;
         case SC_EXPR_UNARY: sc_thread_expr(tc, e->unary.operand); break;
         case SC_EXPR_BINARY:
             sc_thread_expr(tc, e->binary.lhs);
             sc_thread_expr(tc, e->binary.rhs);
+            break;
+        case SC_EXPR_TERNARY:
+            sc_thread_expr(tc, e->ternary.cond);
+            sc_thread_expr(tc, e->ternary.then_expr);
+            sc_thread_expr(tc, e->ternary.else_expr);
             break;
         case SC_EXPR_CALL:
             sc_thread_expr(tc, e->call.callee);
@@ -183,12 +176,6 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
                          "use _Atomic or [[sc::guarded_by(mutex)]] for shared mutable state");
         }
 
-        if (d->global.guarded_by != SC_SYM_NONE && tc.guarded_count < 64) {
-            tc.guarded[tc.guarded_count++] = (ScGuardedGlobal){
-                .var_name = d->name,
-                .mutex_name = d->global.guarded_by,
-            };
-        }
     }
 
     for (size_t i = 0; i < tu->decl_count; ++i) {

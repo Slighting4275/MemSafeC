@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -19,22 +20,16 @@ jobs:
           persist-credentials: false
       - id: filc
         uses: ./.github/actions/setup-filc
-      - name: Link Fil-C at the compiler and test runner path
-        shell: bash
+      - name: Link the pinned Fil-C installation
         env:
           FILC_ROOT: ${{ steps.filc.outputs.root }}
-        run: |
-          sudo ln -sT "$FILC_ROOT" /opt/fil
-          /opt/fil/bin/filcc --version
-      - name: Run safety tests
-        shell: bash
-        run: |
-          mkdir -p build
-          make -j4 safety-test 2>&1 | tee build/safety-test.log
-      - name: Save safety test log
+        run: sudo ln -sT "$FILC_ROOT" /opt/fil
+      - name: Run Fil-C safety validation
+        run: make -j4 safety-validation
+      - name: Save validation records
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: linux-safety-test-log
-          path: build/safety-test.log
+          name: linux-safety-validation
+          path: build/verification.*/
           if-no-files-found: ignore
