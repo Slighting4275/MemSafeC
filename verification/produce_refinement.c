@@ -1,16 +1,20 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "backend/lir.h"
+#include "backend/native.h"
 #include "driver/frontend.h"
 #include "core.h"
+#include "evidence.h"
 #include "refinement.h"
 #include "test_process.h"
 
 #include <inttypes.h>
 #include <stdlib.h>
+#include <string.h>
 
 static const char SOURCE[] =
-    "unsigned probe(void) { unsigned cells[3] = {7u, 9u, 11u}; return cells[1u + 1u]; }\n";
+    "unsigned probe(void) { unsigned cells[3] = {7u, 9u, 11u}; return cells[1u + 1u]; }\n"
+    "int main(void) { return (int)probe(); }\n";
 
 static bool word_type(const ScType *type) {
     return type != nullptr && type->kind == SC_TY_PRIM && type->prim == SC_PRIM_U32;
@@ -21,10 +25,63 @@ static uint32_t word_literal(const ScExpr *expr) {
     return (uint32_t)expr->int_lit.val;
 }
 
-static void check_lowering(ScFrontend *fe, const ScTargetInfo *target, bool retain) {
+static FILE *open_artifact(const char *dir, const char *name) {
+    char path[EVIDENCE_PATH_CAPACITY];
+    REQUIRE(evidence_path(path, sizeof path, dir, name));
+    FILE *file = fopen(path, "wb");
+    REQUIRE(file != nullptr);
+    return file;
+}
+
+static void bytes_artifact(const char *dir, const char *name, const void *data, size_t size) {
+    FILE *file = open_artifact(dir, name);
+    REQUIRE(fwrite(data, 1, size, file) == size && fclose(file) == 0);
+}
+
+static void record_lir(const char *dir, const char *name, const ScLirProgram *lir) {
+    FILE *file = open_artifact(dir, name);
+    for (size_t f = 0; f < lir->func_count; ++f) {
+        const ScLirFunc *fn = &lir->funcs[f];
+        fprintf(file, "function %zu\n", f);
+        for (size_t b = 0; b < fn->block_count; ++b) {
+            const ScLirBlock *block = &fn->blocks[b];
+            fprintf(file, "block %u\n", block->id);
+            for (size_t i = 0; i < block->inst_count; ++i) {
+                const ScLirInst *ins = &block->insts[i];
+                fprintf(file, "%s dst=%u a=%u b=%u imm=%" PRId64 " width=%u dead=%u\n",
+                        sc_lir_op_name(ins->op), ins->dst, ins->a, ins->b, ins->imm,
+                        (unsigned)ins->size_bytes, (unsigned)ins->is_dead);
+            }
+            fprintf(file, "term %u cond=%u goto=%u else=%u ret=%u\n", (unsigned)block->term.kind,
+                    block->term.cond, block->term.target, block->term.false_target, block->term.ret_val);
+        }
+    }
+    REQUIRE(!ferror(file) && fclose(file) == 0);
+}
+
+static void record_mir(const char *dir, const ScMirProgram *mir) {
+    FILE *file = open_artifact(dir, "mir.txt");
+    for (size_t f = 0; f < mir->func_count; ++f) {
+        const ScMirFunc *fn = &mir->funcs[f];
+        fprintf(file, "function %zu locals %u\n", f, fn->local_count);
+        for (size_t b = 0; b < fn->block_count; ++b) {
+            const ScMirBlock *block = &fn->blocks[b];
+            fprintf(file, "block %u\n", block->id);
+            for (size_t i = 0; i < block->stmt_count; ++i) {
+                const ScMirStmt *stmt = &block->stmts[i];
+                fprintf(file, "stmt %u dst=%u src=%u\n", (unsigned)stmt->kind, stmt->dst.local, stmt->src.local);
+            }
+            fprintf(file, "term %u goto=%u else=%u cond=%u\n", (unsigned)block->term.kind,
+                    block->term.target, block->term.false_target, block->term.cond_local);
+        }
+    }
+    REQUIRE(!ferror(file) && fclose(file) == 0);
+}
+
+static void check_lowering(ScFrontend *fe, const ScTargetInfo *target, const char *dir, bool retain) {
     ScLirProgram lir = { .retain_bounds_checks = retain };
     REQUIRE(sc_lir_lower(&fe->arena, &fe->intern, &fe->diag, target, &fe->sema, &fe->tu, &lir));
-    REQUIRE(lir.func_count == 1);
+    REQUIRE(lir.func_count == 2);
     const ScLirFunc *fn = &lir.funcs[0];
     size_t traps = 0;
     for (size_t b = 0; b < fn->block_count; ++b) {
@@ -33,11 +90,12 @@ static void check_lowering(ScFrontend *fe, const ScTargetInfo *target, bool reta
         }
     }
     REQUIRE(traps == (retain ? 1u : 0u));
+    if (!retain) record_lir(dir, "lowered-lir.txt", &lir);
     sc_lir_destroy(&lir);
 }
 
-static RefProof produce(ScFrontend *fe) {
-    REQUIRE(fe->tu.decl_count == 1 && fe->tu.decls[0]->kind == SC_DECL_FUNC);
+static RefProof produce(ScFrontend *fe, const char *dir) {
+    REQUIRE(fe->tu.decl_count == 2 && fe->tu.decls[0]->kind == SC_DECL_FUNC);
     const ScDecl *fn = fe->tu.decls[0];
     REQUIRE(fn->func.param_count == 0 && word_type(fn->func.resolved_ret_type));
     const ScStmt *block = fn->func.body;
@@ -50,12 +108,16 @@ static RefProof produce(ScFrontend *fe) {
     REQUIRE(array->kind == SC_EXPR_IDENT && array->ident == decl->var.name &&
             array->ty->kind == SC_TY_ARRAY && array->ty->array.len == CORE_CELL_COUNT);
     REQUIRE(decl->var.init->kind == SC_EXPR_INIT_LIST && decl->var.init->init_list.count == CORE_CELL_COUNT);
+    FILE *ast = open_artifact(dir, "typed-ast.txt");
+    fprintf(ast, "probe() -> Word\ncells[%u] = ", CORE_CELL_COUNT);
     for (size_t i = 0; i < CORE_CELL_COUNT; ++i) {
         REQUIRE(decl->var.init->init_list.items[i].destination == i);
-        (void)word_literal(decl->var.init->init_list.items[i].value);
+        fprintf(ast, "%s%" PRIu32, i == 0 ? "" : " ", word_literal(decl->var.init->init_list.items[i].value));
     }
     REQUIRE(sum->kind == SC_EXPR_BINARY && sum->binary.op == SC_TOK_PLUS && word_type(sum->ty));
     const uint32_t a = word_literal(sum->binary.lhs), b = word_literal(sum->binary.rhs);
+    fprintf(ast, "\nread(add(%" PRIu32 ", %" PRIu32 ")) bounds_elided=1\n", a, b);
+    REQUIRE(!ferror(ast) && fclose(ast) == 0);
     const uint32_t folded = (uint32_t)((uint64_t)a + b);
     return (RefProof){
         .terms = {
@@ -109,7 +171,10 @@ static void run_checker(const char *checker, const char *path, int expected) {
 }
 
 int main(int argc, char **argv) {
-    REQUIRE(argc == 2);
+    REQUIRE(argc == 3);
+    char dir[] = "build/refinement.XXXXXX";
+    REQUIRE(mkdtemp(dir) != nullptr);
+    bytes_artifact(dir, "source.sc", SOURCE, sizeof SOURCE - 1);
     ScTargetInfo target;
     REQUIRE(sc_target_parse("x86_64-linux-gnu", &target));
     const ScFrontendSource source = { .path = "refinement.sc", .text = SOURCE, .length = sizeof SOURCE - 1 };
@@ -117,17 +182,78 @@ int main(int argc, char **argv) {
     ScFrontend fe;
     sc_frontend_init(&fe, &options);
     REQUIRE(sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED);
-    const RefProof original = produce(&fe);
-    check_lowering(&fe, &target, true);
-    check_lowering(&fe, &target, false);
+    const RefProof original = produce(&fe, dir);
+    record_mir(dir, &fe.mir);
+    check_lowering(&fe, &target, dir, true);
+    check_lowering(&fe, &target, dir, false);
+    ScNativeImage image;
+    char diagnostic[512];
+    const ScNativeOptions native_options = {};
+    const ScNativeStatus status = sc_native_compile(&fe.arena, &fe.intern, &fe.diag, &fe.sema, &fe.tu,
+                                                    &native_options, &image, diagnostic, sizeof diagnostic);
+    if (status != SC_NATIVE_OK) fputs(diagnostic, stderr);
+    REQUIRE(status == SC_NATIVE_OK);
+    record_lir(dir, "optimized-lir.txt", &image.lir);
+    bytes_artifact(dir, "native-code.bin", image.obj.code, image.obj.code_len);
+    char executable[128], source_path[128], cli_path[128];
+    REQUIRE(evidence_path(executable, sizeof executable, dir, "native-image"));
+    REQUIRE(evidence_path(source_path, sizeof source_path, dir, "source.sc"));
+    REQUIRE(evidence_path(cli_path, sizeof cli_path, dir, "driver-image"));
+    REQUIRE(sc_native_write_executable(&image, &target, &fe.intern, &fe.sources, false, executable));
+    sc_native_image_destroy(&image);
     sc_frontend_destroy(&fe);
+    Result built = run_command_timeout((const char *const[]){
+        argv[2], "build", "--backend=native", "--no-review", "-o", cli_path, source_path, nullptr,
+    }, 25);
+    if (built.status != 0) fprintf(stderr, "%s%s", built.out.data, built.err.data);
+    REQUIRE(built.status == 0 && evidence_same_file(executable, cli_path));
+    free_result(built);
+    Result ran = run_command_timeout((const char *const[]){ executable, nullptr }, 10);
+    REQUIRE(ran.status == 11 && ran.out.size == 0 && ran.err.size == 0);
+    free_result(ran);
 
-    char dir[] = "build/refinement.XXXXXX";
-    REQUIRE(mkdtemp(dir) != nullptr);
+    Blob version = command_output((const char *const[]){ argv[2], "--version", nullptr });
+    bytes_artifact(dir, "compiler-version.txt", version.data, version.size);
+    free(version.data);
     char path[128];
     snprintf(path, sizeof path, "%s/accepted", dir);
     write_certificate(path, &original);
     run_checker(argv[1], path, 0);
+    REQUIRE(evidence_seal(dir, argv[2], argv[0]));
+    Result bound = run_command_timeout((const char *const[]){ argv[1], "--bundle", dir, argv[2], argv[0], nullptr }, 10);
+    REQUIRE(bound.status == 0);
+    free_result(bound);
+    bound = run_command_timeout((const char *const[]){ argv[1], "--bundle", dir, argv[0], argv[0], nullptr }, 10);
+    REQUIRE(bound.status == 1);
+    free_result(bound);
+    char typed[128], saved[128];
+    REQUIRE(evidence_path(typed, sizeof typed, dir, "typed-ast.txt"));
+    REQUIRE(evidence_path(saved, sizeof saved, dir, "typed-ast.saved"));
+    REQUIRE(rename(typed, saved) == 0);
+    bytes_artifact(dir, "typed-ast.txt", "different\n", sizeof "different\n" - 1);
+    bound = run_command_timeout((const char *const[]){ argv[1], "--bundle", dir, argv[2], argv[0], nullptr }, 10);
+    REQUIRE(bound.status == 1);
+    free_result(bound);
+    REQUIRE(rename(saved, typed) == 0 && evidence_verify(dir, argv[2], argv[0]));
+
+    static const char bad_lir[] =
+        "function 0\nblock 0\n"
+        "ALLOCA dst=0 a=4294967295 b=4294967295 imm=12 width=8 dead=0\n"
+        "CONST dst=1 a=4294967295 b=4294967295 imm=12 width=0 dead=0\n"
+        "ADD dst=2 a=0 b=1 imm=0 width=0 dead=0\n"
+        "LOAD dst=3 a=2 b=4294967295 imm=0 width=4 dead=0\n"
+        "term 3 cond=0 goto=0 else=0 ret=3\n";
+    char lir_path[128];
+    REQUIRE(evidence_path(lir_path, sizeof lir_path, dir, "optimized-lir.txt"));
+    REQUIRE(rename(lir_path, saved) == 0);
+    bytes_artifact(dir, "optimized-lir.txt", bad_lir, sizeof bad_lir - 1);
+    REQUIRE(evidence_seal(dir, argv[2], argv[0]));
+    bound = run_command_timeout((const char *const[]){ argv[1], "--bundle", dir, argv[2], argv[0], nullptr }, 10);
+    REQUIRE(bound.status == 1);
+    REQUIRE(strstr(bound.err.data, "LIR witness rejected") != nullptr);
+    free_result(bound);
+    REQUIRE(rename(saved, lir_path) == 0 && evidence_seal(dir, argv[2], argv[0]));
+    puts("PASS bound LIR witness and driver image; different compiler, altered AST and resealed one-past load rejected");
 
     snprintf(path, sizeof path, "%s/rejected", dir);
     RefProof changed = original;

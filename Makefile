@@ -445,7 +445,7 @@ codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
 	rm -rf -- "$$work"
 
 # Independent verification executables use the same Fil-C C23 build rules.
-.VERIFICATION_PHONY := verify-invariants verify-semantics verify-proofs verify-backends verify-cross-targets verify-optimizations safety-validation verification-report release-validation
+.VERIFICATION_PHONY := verify-invariants verify-semantics verify-proofs verify-backends verify-cross-targets verify-optimizations safety-validation verification-report release-validation prepare-hardware-probes
 .PHONY: $(.VERIFICATION_PHONY)
 
 VERIFY_RUNNER := tests/test_process.c tests/test_process.h
@@ -470,18 +470,20 @@ $(TEST_DIR)/verification_report: verification/report.c $(VERIFY_RUNNER) $(OBJ_RE
 verify-invariants: $(TEST_DIR)/verification_report spec-limits
 	./$(TEST_DIR)/verification_report inventory
 
-verify-semantics: $(TEST_DIR)/verification_model
+verify-semantics: $(TEST_DIR)/verification_model $(TEST_DIR)/core5_validation
 	./$(TEST_DIR)/verification_model
+	./$(TEST_DIR)/core5_validation
 
-
-verify-backends: $(BIN_RELEASE) $(BIN_DEBUG) $(TEST_DIR)/reference_validation $(TEST_DIR)/core2_validation $(TEST_DIR)/core3_validation
+verify-backends: $(BIN_RELEASE) $(BIN_DEBUG) $(TEST_DIR)/reference_validation $(TEST_DIR)/core2_validation $(TEST_DIR)/core3_validation $(TEST_DIR)/core4_validation
 	./$(TEST_DIR)/reference_validation ./$(BIN_RELEASE)
 	./$(TEST_DIR)/reference_validation ./$(BIN_DEBUG)
 	./$(TEST_DIR)/core2_validation ./$(BIN_RELEASE)
 	./$(TEST_DIR)/core3_validation ./$(BIN_RELEASE)
+	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE)
 
-verify-cross-targets: $(BIN_RELEASE) $(TEST_DIR)/reference_validation
+verify-cross-targets: $(BIN_RELEASE) $(TEST_DIR)/reference_validation $(TEST_DIR)/core4_validation
 	./$(TEST_DIR)/reference_validation ./$(BIN_RELEASE) --cross
+	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --cross
 
 verify-optimizations: $(BIN_RELEASE) $(TEST_DIR)/lir_op_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/lookahead_proof_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/simd_validation
 	./$(TEST_DIR)/lir_op_test
@@ -509,18 +511,18 @@ $(TEST_DIR)/simd_validation: verification/simd.c $(VERIFY_RUNNER) $(LIB_REL_OBJS
 verify-vector-targets: $(TEST_DIR)/simd_validation
 	./$(TEST_DIR)/simd_validation --extended
 
-$(TEST_DIR)/check_refinement: verification/check_refinement.c verification/refinement.c verification/refinement.h verification/certificate.c verification/certificate.h verification/core.h
-	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
-
-$(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/refinement.h verification/core.h $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+$(TEST_DIR)/check_refinement: verification/check_refinement.c verification/refinement.c verification/refinement.h verification/certificate.c verification/certificate.h verification/core.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o verification/lir_witness.c verification/lir_witness.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
-verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement
-verify-proofs:
+$(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/refinement.h verification/core.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement $(TEST_DIR)/check_bounds_theorem $(BIN_RELEASE)
 	./$(TEST_DIR)/proof_certificates
-	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement
+	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
+	./$(TEST_DIR)/check_bounds_theorem verification/fixed_array_bounds.cert
 
 $(TEST_DIR)/verification_coverage: verification/coverage.c stdlib/arena.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
@@ -528,8 +530,18 @@ $(TEST_DIR)/verification_coverage: verification/coverage.c stdlib/arena.h $(VERI
 
 .PHONY: verify-coverage
 
-verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage
+verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage $(TEST_DIR)/runtime_contracts \
+                 $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/builtins_test $(TEST_DIR)/exits_test \
+                 $(TEST_DIR)/ctype_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/driver_test
 	./$(TEST_DIR)/verification_coverage ./$(BIN_RELEASE)
+	./$(TEST_DIR)/runtime_contracts ./$(BIN_RELEASE)
+	./$(TEST_DIR)/m1_5_target_layout_test
+	./$(TEST_DIR)/builtins_test include/safec23.h
+	./$(TEST_DIR)/exits_test
+	./$(TEST_DIR)/ctype_test
+	./$(TEST_DIR)/drop_glue_test
+	./$(TEST_DIR)/drop_overwrite_test
+	./$(TEST_DIR)/driver_test
 
 $(TEST_DIR)/core2_validation: verification/core2.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
@@ -538,3 +550,20 @@ $(TEST_DIR)/core2_validation: verification/core2.c $(VERIFY_RUNNER)
 $(TEST_DIR)/core3_validation: verification/core3.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+$(TEST_DIR)/check_bounds_theorem: verification/check_bounds_theorem.c verification/core.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+
+$(TEST_DIR)/core4_validation: verification/core4.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+$(TEST_DIR)/core5_validation: verification/core5.c stdlib/sync.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -pthread -o $@ $(filter %.c,$^)
+$(TEST_DIR)/runtime_contracts: verification/runtime_contracts.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+prepare-hardware-probes: $(BIN_RELEASE) $(TEST_DIR)/core4_validation
+	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --prepare

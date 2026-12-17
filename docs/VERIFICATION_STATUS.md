@@ -1,6 +1,6 @@
 # MemSafeC verification dashboard
 
-**Full release qualification is pending.** The local evidence here comes from a working tree based on `d756f9de123b70d712bf81b969a73d31c3ef8033`, including existing preprocessing edits. The tracked history contains earlier release evidence with a different scope. There is no successfully validated clean commit recorded under this framework yet.
+**Full release qualification is pending.** Published main at `4a7ec73` is the implementation baseline. The reference candidate is `1feb6746ad64256631008200ec864ae0e16746d7`. The isolated successor carries the documented store-before-drop correction and the evidence listed below.
 
 | Measure | Current evidence |
 | --- | --- |
@@ -42,3 +42,18 @@ The model-checked fragments have traceability to 12 IDs (MSC-001, MSC-002, MSC-0
 The coverage review gives implementation and regression links, mathematical assumptions and explicit remaining acceptance criteria for all 28 IDs. New direct regression evidence exists for alignment and overflow handling, Cell attributes and Sync, guarded expression traversal, guarded declaration inventory, and native LIR bounds observation. The ten explicitly partial entries remain open. The physical Linux x86-64 qualification report can be associated with a clean isolated candidate. Cross-target runner results qualify their declared emulated configurations only. Same-candidate results on physical Linux AArch64, Windows x86-64 and both macOS architectures remain pending.
 
 [Coverage review](SAFETY_COVERAGE_REVIEW.md) · [Refinement prototype](COMPILER_REFINEMENT.md)
+
+## Completion and refinement increment
+
+| Measure | Increment evidence |
+| --- | --- |
+| Whole invariants qualified / partial | 0 claimed fully qualified / 10 tracked as partial. All 28 retain regression traceability. |
+| Machine-checked universal model theorems | One Core 1 fixed-read lemma covering the full 32-bit index domain in two symbolic leaves. Whole compiler invariant proofs remain at 0. |
+| Translation evidence | One closed Core 1 typed-AST/optimized-LIR projection checked independently. One native image matched the driver image byte for byte and executed with the expected result. Whole compiler-stage proofs remain at 0. |
+| Core 4 | Two conditional paths compared on Fil-C, retained-bound native and optimized native. The cross-target gate adds both paths on QEMU AArch64 and Wine Win64. |
+| Core 5 | 67 reachable states, 134 scheduler choices, 30 blocked acquires, and 4 terminal states. Fil-C POSIX lock handoff and thread-local isolation have direct runtime probes. |
+| Existing gate coverage | Seven legacy Fil-C unit suites are now in the focused plan, with zero/short/EOF/error reads and a forced native mapping failure. |
+| Physical qualification | Direct Linux x86-64 execution only. Reproducible cross-built probes for Linux AArch64, Windows x86-64, macOS Intel and macOS Apple Silicon are ready for physical runs. |
+| Independent external review | Pending. |
+
+[Ten partial-invariant results](PARTIAL_INVARIANT_RESULTS.md) · [Fixed-read lemma](FIXED_ARRAY_PROOF.md) · [Hardware probes](HARDWARE_QUALIFICATION.md)

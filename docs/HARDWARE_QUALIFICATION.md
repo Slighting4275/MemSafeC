@@ -1,0 +1,16 @@
+# Physical hardware qualification probes
+
+Build the C23 runner and generate checked-source probes from the clean candidate with `make prepare-hardware-probes`. The output directory `build/hardware-probes.*/` contains four target executables, the checked ownership source, and the two byte-exact expected stdout files. Keep the candidate revision, input manifest, Fil-C version, artifact SHA-256 values and build log with the copied probes.
+
+| Physical target | Probe |
+| --- | --- |
+| Linux AArch64 | `core4-linux-arm64` |
+| Windows x86-64 | `core4-windows.exe` |
+| macOS Intel | `core4-macos-intel` |
+| macOS Apple Silicon | `core4-macos-arm64` |
+
+On the matching physical system, invoke the probe with no arguments and then with the single argument `move`. Capture raw stdout and stderr and the process exit status. Expect exit zero, empty stderr, and stdout matching `retain.stdout` or `move.stdout` respectively. The stdout includes move/destruction order, conditional overwrite, left-to-right argument evaluation, and arena and scope cleanup. Preserve stdout as bytes when capturing it on Windows. Keep execute permissions when transferring Unix files.
+
+Include system architecture and hardware model, OS and kernel version, virtualization and translation settings, and the candidate and executable digests in the record. Report direct physical execution, virtualization, and emulation separately. Wine, QEMU, Rosetta, and hosted VMs do not count as physical execution. A native probe pair is one part of the target matrix. Full qualification also requires the applicable compiler, SIMD, runtime, ABI, and package evidence listed in the [validation guide](SAFETY_VALIDATION.md). Only ask external reviewers to run binaries they can reproduce and identify from the same candidate.
+
+The first preparation run cross-built all four files. Local direct execution covers Linux x86-64. Same-candidate physical execution of the four remote-target probes remains pending.

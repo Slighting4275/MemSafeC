@@ -1,9 +1,12 @@
 #include "refinement.h"
+#include "evidence.h"
+#include "lir_witness.h"
 
 #include <ctype.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* One versioned, bounded decimal record. Parse into uintmax_t before
  * conversion and validate the range of every field in its destination type. */
@@ -57,11 +60,22 @@ static bool load(FILE *file, RefProof *proof) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        fputs("usage: check_refinement CERTIFICATE\n", stderr);
+    char bound_path[EVIDENCE_PATH_CAPACITY];
+    const char *certificate = nullptr;
+    if (argc == 2) {
+        certificate = argv[1];
+    } else if (argc == 5 && strcmp(argv[1], "--bundle") == 0) {
+        if (!evidence_verify(argv[2], argv[3], argv[4]) ||
+            !evidence_path(bound_path, sizeof bound_path, argv[2], "accepted")) {
+            fputs("refinement artifact mismatch\n", stderr);
+            return 1;
+        }
+        certificate = bound_path;
+    } else {
+        fputs("usage: check_refinement CERTIFICATE | --bundle DIRECTORY COMPILER PRODUCER\n", stderr);
         return 2;
     }
-    FILE *file = fopen(argv[1], "r");
+    FILE *file = fopen(certificate, "r");
     if (file == nullptr) return 2;
     RefProof proof = {};
     const bool parsed = load(file, &proof);
@@ -71,6 +85,10 @@ int main(int argc, char **argv) {
     }
     if (!ref_check(&proof)) {
         fputs("refinement rejected\n", stderr);
+        return 1;
+    }
+    if (argc == 5 && !check_lir_witness(argv[2], &proof)) {
+        fputs("Core 1 LIR witness rejected\n", stderr);
         return 1;
     }
     printf("PASS Core 1 refinement %zu -> %zu over [%" PRIu32 ",%" PRIu32 "], %zu steps\n",

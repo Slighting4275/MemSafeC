@@ -9,3 +9,5 @@ Review a specific source commit using the [safety model](SAFETY_MODEL.md), [trac
 5. The maintainer records the review scope, evidence, dates and disposition in the dashboard or an associated incident or release record. Record independence and attribution only when confirmed. Keep original failing results and the rerun at the revised commit.
 
 [Public repository](https://github.com/Slighting4275/MemSafeC) · [Validation methodology](SAFETY_VALIDATION.md)
+
+For this increment, reproduce the [universally quantified fixed-read lemma](FIXED_ARRAY_PROOF.md), the [artifact-bound LIR witness](COMPILER_REFINEMENT.md), and the [results for the ten partial invariants](PARTIAL_INVARIANT_RESULTS.md). Archive the source and manifest together with any [physical target evidence](HARDWARE_QUALIFICATION.md). A reviewer can rerun the independent checker on the retained bundle by passing `--bundle <directory> <compiler> <producer>`. Successful reproduction and independent review are separate records.

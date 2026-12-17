@@ -34,3 +34,5 @@ This review joins each permanent ID to its requirement, implementation and prior
 | MSC-028 | Evaluated operands preserve source order and only selected branches execute. Core 1 lazy selection has a term proof and Core 3 tests cleanup effects before a result. | Expand observable traces for effectful operands, short-circuiting, control-flow edges, native/C ordering, and first-failure location. |
 
 The ten partial entries remain partial. Six received direct additional evidence in this milestone (MSC-015, MSC-017, MSC-019, MSC-020, MSC-021 and MSC-024). The Core 1 refinement and LIR observation extend MSC-025 and MSC-026. MSC-023 and MSC-027 retain their earlier evidence and open criteria. [New regressions](../verification/coverage.c) · [Stage-boundary review](COMPILER_REFINEMENT.md)
+
+The [partial-invariant results](PARTIAL_INVARIANT_RESULTS.md) record the new tests, model boundaries and remaining mathematical obligations for each of the ten open IDs. None were promoted to fully covered.

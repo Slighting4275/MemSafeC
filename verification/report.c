@@ -263,9 +263,14 @@ static int report(bool release, const char *filcc) {
     };
     const size_t gate_count = cross ? COUNT(gates) : COUNT(gates) - 2;
     bool passed = true;
+    unsigned universal_model_lemmas = 0;
     for (size_t i = 0; i < gate_count; ++i) {
         run_gate(&gates[i], dir, compiler);
-        passed = passed && gates[i].exit_status == 0 && !gates[i].omitted;
+        const bool gate_passed = gates[i].exit_status == 0 && !gates[i].omitted;
+        if (strcmp(gates[i].target, "verify-proofs") == 0 && gate_passed) {
+            universal_model_lemmas = 1;
+        }
+        passed = passed && gate_passed;
     }
 
     Blob after = command_output(status_cmd);
@@ -276,6 +281,7 @@ static int report(bool release, const char *filcc) {
                         strncmp(revision.data, final_revision.data, revision.size - 1) == 0;
     const bool exact = before.size == 0 && after.size == 0 && stable;
     passed = passed && stable;
+    if (!stable) universal_model_lemmas = 0;
     fputs("\nAfter validation\n", source_log);
     write_blob(source_log, after);
     REQUIRE(fclose(source_log) == 0);
@@ -293,9 +299,11 @@ static int report(bool release, const char *filcc) {
             ",\n  \"stable_inputs\": %s,\n  \"clean_commit\": %s,\n  \"local_gates_passed\": %s,\n"
             "  \"fully_validated\": false,\n  \"full_target_evidence\": \"missing\",\n"
             "  \"documented_invariants\": %u,\n  \"regression_links\": %u,\n"
-            "  \"partial_regression_links\": %u,\n  \"full_invariant_proofs\": 0,\n  \"gates\": [\n",
+            "  \"partial_regression_links\": %u,\n  \"full_invariant_proofs\": 0,\n"
+            "  \"universal_model_lemmas_checked\": %u,\n  \"whole_translation_boundaries_proven\": 0,\n"
+            "  \"gates\": [\n",
             stable ? "true" : "false", exact ? "true" : "false", passed ? "true" : "false",
-            inventory.total, inventory.with_regressions, inventory.partial);
+            inventory.total, inventory.with_regressions, inventory.partial, universal_model_lemmas);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -308,6 +316,8 @@ static int report(bool release, const char *filcc) {
                 gate.exit_status != 0 ? "failed" : gate.omitted ? "incomplete" : "passed");
     }
     fputs("\n  ]\n}\n", json);
+    fprintf(markdown, "\nUniversal model lemmas checked: %u. Whole invariants proven: 0. "
+                      "Whole translation boundaries proven: 0.\n", universal_model_lemmas);
     fputs("\nFull validation pending same-source target qualification. "
           "See the environment and per-gate logs.\n", markdown);
     REQUIRE(fclose(json) == 0 && fclose(markdown) == 0);
