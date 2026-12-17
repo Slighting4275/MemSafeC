@@ -216,10 +216,29 @@ static void build_backend(const char *compiler, const Backend *backend, const ch
     free_result(build);
 }
 
+static void build_optimized_c23(const char *compiler, const char *binary, const char *source) {
+    char emitted[192];
+    const int length = snprintf(emitted, sizeof emitted, "%s.c", binary);
+    REQUIRE(length > 0 && (size_t)length < sizeof emitted);
+    const char *const emit[] = { compiler, "emit-c", "--no-review", "-o", emitted, source, nullptr };
+    Result result = run_command_timeout(emit, 30);
+    if (result.status != 0) fprintf(stderr, "%s%s", result.out.data, result.err.data);
+    REQUIRE(result.status == 0);
+    free_result(result);
+    const char *const compile[] = { "/opt/fil/bin/filcc", "-std=c23", "-O3", "-fwrapv",
+                                    "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
+                                    "-o", binary, emitted, nullptr };
+    result = run_command_timeout(compile, 30);
+    if (result.status != 0) fprintf(stderr, "%s%s", result.out.data, result.err.data);
+    REQUIRE(result.status == 0);
+    free_result(result);
+}
+
 static void compare(const char *compiler, const Backend *backend, const char *dir, const char *source) {
     char binary[160];
     snprintf(binary, sizeof binary, "%s/%s", dir, backend->name);
-    build_backend(compiler, backend, binary, source);
+    if (backend->option == nullptr) build_optimized_c23(compiler, binary, source);
+    else build_backend(compiler, backend, binary, source);
     for (unsigned consume = 0; consume < 2; ++consume) {
         char *trace = nullptr;
         size_t bytes = 0;
@@ -274,6 +293,7 @@ int main(int argc, char **argv) {
     REQUIRE(argc == 2 || strcmp(argv[2], "--cross") == 0);
     const Backend local[] = {
         { "filc", "--backend=filcc", nullptr, nullptr, TEST_RUN_FILC },
+        { "c23-filc-O3", nullptr, nullptr, nullptr, TEST_RUN_FILC },
         { "native-retained", "--backend=native", "--retain-bounds-checks", nullptr, TEST_RUN_DIRECT },
         { "native-optimized", "--backend=native", nullptr, nullptr, TEST_RUN_DIRECT },
     };

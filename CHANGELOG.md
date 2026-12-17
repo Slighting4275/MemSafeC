@@ -10,6 +10,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - The safety model, trusted computing base, and coverage review trace all 28 permanent invariants to implementation, regression evidence, and remaining acceptance criteria. Ten entries have explicitly partial coverage. [Verification dashboard](docs/VERIFICATION_STATUS.md) · [Coverage review](docs/SAFETY_COVERAGE_REVIEW.md)
 - Independent reference cases cover restricted Core 2 integer arithmetic, conversions, and control flow, plus a Core 3 initialized record, slice, and cleanup trace. Bounded ownership exploration covers reborrows and independently refreshed arena references. A separate two-actor model checks abstract mutex interleavings. [Reference semantics](docs/SEMANTICS.md)
 - A standalone C23 verifier accepts Core 1 equivalence certificates for selected folds, branch simplification, and fixed-array check removal. The producer observes a checked AST and counts traps in ordinary and retained-check LIR. The certificates establish equivalence in the model. Production compiler stage proofs remain open. [Refinement prototype](docs/COMPILER_REFINEMENT.md)
+- Core 4 adds ownership and cleanup trace comparisons, including conditional moves, replacement before destruction, and nested arenas. Core 5 adds bounded mutex scheduling and a Fil-C POSIX mutex and thread-local isolation probe. [Reference semantics](docs/SEMANTICS.md)
+- A standalone Fil-C checker verifies the fixed-array read rule across the full 32-bit index domain. A separate checker validates one artifact-bound optimized LIR projection and rejects a one-past load. [Fixed-array proof](docs/FIXED_ARRAY_PROOF.md) · [Artifact-bound refinement](docs/COMPILER_REFINEMENT.md)
 
 ### Fixed
 

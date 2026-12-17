@@ -103,6 +103,8 @@ bool check_lir_witness(const char *dir, const RefProof *proof) {
         if (strncmp(line, "term ", 5) == 0) {
             char extra;
             ok = sscanf(line, "term 3 cond=0 goto=0 else=0 ret=%10" SCNu64 " %c", &ret, &extra) == 1;
+            /* A second block would extend the interpreted probe function. */
+            ok = ok && fgets(line, sizeof line, lir) != nullptr && strcmp(line, "function 1\n") == 0;
             break;
         }
         ok = execute(&w, line);

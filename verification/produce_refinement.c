@@ -236,17 +236,26 @@ int main(int argc, char **argv) {
     free_result(bound);
     REQUIRE(rename(saved, typed) == 0 && evidence_verify(dir, argv[2], argv[0]));
 
-    static const char bad_lir[] =
-        "function 0\nblock 0\n"
-        "ALLOCA dst=0 a=4294967295 b=4294967295 imm=12 width=8 dead=0\n"
-        "CONST dst=1 a=4294967295 b=4294967295 imm=12 width=0 dead=0\n"
-        "ADD dst=2 a=0 b=1 imm=0 width=0 dead=0\n"
-        "LOAD dst=3 a=2 b=4294967295 imm=0 width=4 dead=0\n"
-        "term 3 cond=0 goto=0 else=0 ret=3\n";
+    static const char one_past_read[] =
+        "CONST dst=120 a=4294967295 b=4294967295 imm=12 width=0 dead=0\n"
+        "ADD dst=121 a=0 b=120 imm=0 width=0 dead=0\n"
+        "LOAD dst=122 a=121 b=4294967295 imm=0 width=4 dead=0\n";
     char lir_path[128];
     REQUIRE(evidence_path(lir_path, sizeof lir_path, dir, "optimized-lir.txt"));
     REQUIRE(rename(lir_path, saved) == 0);
-    bytes_artifact(dir, "optimized-lir.txt", bad_lir, sizeof bad_lir - 1);
+    FILE *valid_lir = fopen(saved, "r");
+    FILE *bad_lir = open_artifact(dir, "optimized-lir.txt");
+    REQUIRE(valid_lir != nullptr);
+    char line[180];
+    bool added = false;
+    while (fgets(line, sizeof line, valid_lir) != nullptr) {
+        if (!added && strncmp(line, "term ", 5) == 0) {
+            REQUIRE(fputs(one_past_read, bad_lir) >= 0);
+            added = true;
+        }
+        REQUIRE(fputs(line, bad_lir) >= 0);
+    }
+    REQUIRE(added && !ferror(valid_lir) && fclose(valid_lir) == 0 && fclose(bad_lir) == 0);
     REQUIRE(evidence_seal(dir, argv[2], argv[0]));
     bound = run_command_timeout((const char *const[]){ argv[1], "--bundle", dir, argv[2], argv[0], nullptr }, 10);
     REQUIRE(bound.status == 1);

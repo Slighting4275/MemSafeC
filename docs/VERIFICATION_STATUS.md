@@ -50,7 +50,7 @@ The coverage review gives implementation and regression links, mathematical assu
 | Whole invariants qualified / partial | 0 claimed fully qualified / 10 tracked as partial. All 28 retain regression traceability. |
 | Machine-checked universal model theorems | One Core 1 fixed-read lemma covering the full 32-bit index domain in two symbolic leaves. Whole compiler invariant proofs remain at 0. |
 | Translation evidence | One closed Core 1 typed-AST/optimized-LIR projection checked independently. One native image matched the driver image byte for byte and executed with the expected result. Whole compiler-stage proofs remain at 0. |
-| Core 4 | Two conditional paths compared on Fil-C, retained-bound native and optimized native. The cross-target gate adds both paths on QEMU AArch64 and Wine Win64. |
+| Core 4 | Two conditional paths compared on the Fil-C driver, emitted C23 at Fil-C `-O3`, retained-bound native and optimized native. The cross-target gate adds both paths on QEMU AArch64 and Wine Win64. |
 | Core 5 | 67 reachable states, 134 scheduler choices, 30 blocked acquires, and 4 terminal states. Fil-C POSIX lock handoff and thread-local isolation have direct runtime probes. |
 | Existing gate coverage | Seven legacy Fil-C unit suites are now in the focused plan, with zero/short/EOF/error reads and a forced native mapping failure. |
 | Physical qualification | Direct Linux x86-64 execution only. Reproducible cross-built probes for Linux AArch64, Windows x86-64, macOS Intel and macOS Apple Silicon are ready for physical runs. |

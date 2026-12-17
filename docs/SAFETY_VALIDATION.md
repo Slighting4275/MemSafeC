@@ -38,10 +38,11 @@ Positive cases must reach the expected result. Tests for rejection should match 
 | Command | Evidence |
 | --- | --- |
 | `make verify-invariants` | Checks inventory IDs and linked files, and runs the existing approved coverage-limit check. |
-| `make verify-semantics` | Checks the bounded arithmetic sample and explores all reachable states in the declared ownership, loans and arena model. |
-| `make verify-proofs` | Checks concrete certificates against the documented Core 1 typing and interval rules and rejects invalid submissions. |
-| `make verify-backends` | Runs the independent Core 1 reference corpus with release and debug host compilers. |
-| `make verify-cross-targets` | Runs the native Core 1 binaries under the existing QEMU and Wine runners. Missing or failing execution tools fail this command. |
+| `make verify-semantics` | Checks the bounded arithmetic, ownership, loans and arena models, and the Core 5 mutex scheduler and POSIX handoff. |
+| `make verify-proofs` | Checks Core 1 typing and interval certificates, the universal fixed-read lemma, and the artifact-bound LIR witness. |
+| `make verify-backends` | Runs the independent Core 1 corpus with release and debug host compilers and the Core 2–4 comparisons with the release compiler. |
+| `make verify-cross-targets` | Runs the native Core 1 and Core 4 binaries under the existing QEMU and Wine runners. Missing or failing execution tools fail this command. |
+| `make prepare-hardware-probes` | Builds four Core 4 physical target probes and the two expected cleanup traces. Record the actual executions separately. |
 | `make verify-optimizations` | Runs native LIR, selection, range and lookahead regressions, scalar and SSE2 execution, and the deterministic control-flow suite. |
 | `make verify-vector-targets` | Runs selected AVX2 and NEON probes under the corresponding QEMU runners. |
 | `make safety-validation` or `make verification-report` | Runs the focused Linux plan, preserves commands and outcomes, and emits JSON and Markdown reports with before/after input hashes and host information in `build/verification.*/`. Use `VERIFY_CROSS=1 make safety-validation` to include both emulator gates. |
