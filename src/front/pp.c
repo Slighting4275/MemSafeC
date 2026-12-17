@@ -28,6 +28,7 @@ typedef struct ScPpState {
 
     uint32_t include_depth;
     size_t expansion_work;
+    ScSymId defined;
     ScSymId va_args;
     ScSymId va_opt;
 } ScPpState;
@@ -101,6 +102,11 @@ static bool sc_pp_macro_error(ScPpState *pp, ScSpan span, const char *message) {
 static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *line, size_t count) {
     if (count == 0 || !sc_pp_identifier(line[0])) {
         return sc_pp_macro_error(pp, directive, "expected a macro name after #define");
+    }
+    if (line[0].sym == pp->defined) {
+        sc_diag_emit(pp->diag, SC_DIAG_ERROR, "SC0029", line[0].span, "'defined' cannot be used as a macro name",
+                     nullptr, 0, nullptr, "Rename the macro and update its uses.");
+        return false;
     }
     ScMacro macro = { .name = line[0].sym };
     size_t pos = 1;
@@ -206,7 +212,7 @@ typedef struct ScPpHide {
 
 typedef struct ScPpToken {
     ScToken token;
-    ScSpan spelling;
+    ScSpan spelling; /* Original token or '##' site when generated_spelling is set. */
     ScSymId generated_spelling;
     const ScPpHide *hide;
     bool paste_operator;
@@ -295,12 +301,13 @@ static const char *sc_pp_text(ScPpState *pp, const ScPpToken *token, size_t *len
     return sc_intern_str(pp->intern, sc_intern_n(pp->intern, number, *len));
 }
 
-static bool sc_pp_paste(ScPpState *pp, ScSpan span, ScPpToken left, ScPpToken right, ScPpToken *out) {
+static bool sc_pp_paste(ScPpState *pp, const ScPpToken *paste, ScPpToken left, ScPpToken right, ScPpToken *out) {
     if (left.token.kind == SC_TOK_EOF || right.token.kind == SC_TOK_EOF) {
         *out = left.token.kind == SC_TOK_EOF ? right : left;
         out->token.has_leading_space = left.token.has_leading_space;
         return true;
     }
+    ScSpan span = paste->token.span;
     size_t a, b;
     const char *first = sc_pp_text(pp, &left, &a);
     const char *second = sc_pp_text(pp, &right, &b);
@@ -328,6 +335,7 @@ static bool sc_pp_paste(ScPpState *pp, ScSpan span, ScPpToken left, ScPpToken ri
     if (ok || pp_number) {
         ScToken lexed = ok ? tokens.data[0] : (ScToken){ .kind = SC_TOK_PP_NUMBER };
         *out = (ScPpToken){ .token = lexed,
+                            .spelling = paste->spelling,
                             .generated_spelling = sc_intern_n(pp->intern, text, a + b),
                             .hide = sc_pp_intersect(pp, left.hide, right.hide) };
         out->token.span = span;
@@ -450,7 +458,7 @@ static bool sc_pp_finish_pastes(ScPpState *pp, ScSpan call, ScPpTokens *tokens) 
             if (used == 0 || i + 1 == tokens->len || tokens->data[i + 1].paste_operator) {
                 return sc_pp_macro_error(pp, call, "'##' requires tokens on both sides");
             }
-            if (!sc_pp_paste(pp, call, tokens->data[used - 1], tokens->data[++i], &tokens->data[used - 1])) {
+            if (!sc_pp_paste(pp, &current, tokens->data[used - 1], tokens->data[++i], &tokens->data[used - 1])) {
                 return false;
             }
         } else {
@@ -605,25 +613,35 @@ static bool sc_pp_expand_line(ScPpState *pp, const ScToken *raw, size_t count, S
     return ok;
 }
 
-static bool sc_pp_validate_source_token(ScPpState *pp, ScToken token) {
-    if (token.kind == SC_TOK_PP_NUMBER) {
-        sc_diag_emit(pp->diag, SC_DIAG_ERROR, "SC0029", token.span,
-                     "invalid numeric literal after preprocessing", nullptr, 0, nullptr,
-                     "Check the literal's digits, separators, and suffix after macro expansion.");
+static void sc_pp_token_error(ScPpState *pp, const ScPpToken *token, const char *message, const char *help) {
+    ScSpan span = token->token.span, spelling = token->spelling;
+    const char *location = token->generated_spelling == SC_SYM_NONE ? "token in the macro definition" :
+                                                                     "token formed by this '##'";
+    ScDiagLabel label = { .span = spelling, .message = location };
+    bool show_spelling = spelling.file_id != SC_FILE_NONE &&
+                         (spelling.file_id != span.file_id || spelling.offset != span.offset || spelling.len != span.len);
+    sc_diag_emit(pp->diag, SC_DIAG_ERROR, "SC0029", span, message, &label, show_spelling ? 1 : 0, nullptr, help);
+}
+
+static bool sc_pp_validate_source_token(ScPpState *pp, const ScPpToken *token) {
+    if (token->token.kind == SC_TOK_PP_NUMBER) {
+        sc_pp_token_error(pp, token, "invalid numeric literal after preprocessing",
+                          "Check the literal's digits, separators, and suffix after macro expansion.");
         return false;
     }
     return true;
 }
 
-static bool sc_pp_push_source_token(ScPpState *pp, ScTokenVec *out, ScToken token) {
+static bool sc_pp_push_source_token(ScPpState *pp, ScTokenVec *out, const ScPpToken *token) {
     if (!sc_pp_validate_source_token(pp, token)) return false;
-    sc_tokvec_push(out, token);
+    sc_tokvec_push(out, token->token);
     return true;
 }
 
 static bool sc_pp_expand_source(ScPpState *pp, const ScToken *raw, size_t count, ScTokenVec *out) {
     while (count != 0 && (!sc_pp_identifier(*raw) || sc_pp_find_macro(pp, raw->sym) == nullptr)) {
-        if (!sc_pp_push_source_token(pp, out, *raw++)) return false;
+        ScPpToken token = { .token = *raw++ };
+        if (!sc_pp_push_source_token(pp, out, &token)) return false;
         --count;
     }
     if (count == 0) return true;
@@ -631,7 +649,7 @@ static bool sc_pp_expand_source(ScPpState *pp, const ScToken *raw, size_t count,
     bool ok = sc_pp_expand_line(pp, raw, count, &expanded);
     if (ok) {
         for (size_t i = 0; i < expanded.len; ++i) {
-            ok = sc_pp_push_source_token(pp, out, expanded.data[i].token);
+            ok = sc_pp_push_source_token(pp, out, &expanded.data[i]);
             if (!ok) break;
         }
     }
@@ -660,12 +678,8 @@ static bool sc_pp_take(ScPpIntegerExpr *expr, ScTokKind kind) {
 
 static void sc_pp_integer_error(ScPpIntegerExpr *expr, const ScPpToken *token, const char *message, const char *help) {
     if (!expr->valid) return;
-    ScSpan span = token == nullptr ? expr->span : token->token.span;
-    ScSpan spelling = token == nullptr ? (ScSpan){} : token->spelling;
-    ScDiagLabel label = { .span = spelling, .message = "token in the macro definition" };
-    bool show_spelling = spelling.file_id != SC_FILE_NONE &&
-                         (spelling.file_id != span.file_id || spelling.offset != span.offset || spelling.len != span.len);
-    sc_diag_emit(expr->pp->diag, SC_DIAG_ERROR, "SC0029", span, message, &label, show_spelling ? 1 : 0, nullptr, help);
+    ScPpToken fallback = { .token = { .span = expr->span } };
+    sc_pp_token_error(expr->pp, token == nullptr ? &fallback : token, message, help);
     expr->valid = false;
 }
 
@@ -796,7 +810,7 @@ static ScPpValue sc_pp_parse_integer_operand(ScPpIntegerExpr *expr, bool evaluat
             return (ScPpValue){};
         }
         if (sc_pp_identifier(tok)) {
-            if (tok.kind == SC_TOK_IDENT && strcmp(sc_intern_str(expr->pp->intern, tok.sym), "defined") == 0) {
+            if (tok.kind == SC_TOK_IDENT && tok.sym == expr->pp->defined) {
                 sc_pp_integer_error(expr, operand, "'defined' requires a direct #if or #elif expression",
                                     "Use a macro that expands to an integer here.");
             }
@@ -851,7 +865,7 @@ static bool sc_pp_eval_integer_expr(ScPpState *pp, ScSpan span, const ScToken *l
                                     ScPpValue *result) {
     ScPpTokens expanded = {};
     bool ok = sc_pp_expand_line(pp, line, count, &expanded);
-    for (size_t i = 0; ok && i < expanded.len; ++i) ok = sc_pp_validate_source_token(pp, expanded.data[i].token);
+    for (size_t i = 0; ok && i < expanded.len; ++i) ok = sc_pp_validate_source_token(pp, &expanded.data[i]);
     if (ok) {
         ScPpIntegerExpr expr = { .pp = pp, .tokens = expanded.data, .count = expanded.len, .span = span, .valid = true };
         *result = sc_pp_parse_integer_expr(&expr, 0, true);
@@ -867,11 +881,10 @@ static bool sc_pp_eval_integer_expr(ScPpState *pp, ScSpan span, const ScToken *l
 
 static bool sc_pp_eval_if_expr(ScPpState *pp, ScSpan span, const ScToken *line, size_t count, bool *result) {
     ScTokenVec prepared = {};
-    ScSymId defined = sc_intern(pp->intern, "defined");
     bool ok = true;
     for (size_t i = 0; i < count; ++i) {
         ScToken tok = line[i];
-        if (tok.kind == SC_TOK_IDENT && tok.sym == defined) {
+        if (tok.kind == SC_TOK_IDENT && tok.sym == pp->defined) {
             ++i;
             bool parens = i < count && line[i].kind == SC_TOK_LPAREN;
             if (parens) ++i;
@@ -1164,6 +1177,7 @@ bool sc_preprocess_file(ScArena *arena,
         .intern = intern,
         .diag = diag,
         .opts = opts,
+        .defined = sc_intern(intern, "defined"),
         .va_args = sc_intern(intern, "__VA_ARGS__"),
         .va_opt = sc_intern(intern, "__VA_OPT__"),
     };

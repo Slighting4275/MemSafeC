@@ -1,6 +1,6 @@
 # MemSafeC verification dashboard
 
-**Full release qualification is pending.** Published main at `4a7ec73` is the implementation baseline. The reference candidate is `1feb6746ad64256631008200ec864ae0e16746d7`. The isolated successor carries the documented store-before-drop correction and the evidence listed below.
+**Full release qualification is pending.** The isolated successor starts from published main at `4a7ec73`, carries forward the preprocessing implementation and regressions from reference candidate `1feb6746ad64256631008200ec864ae0e16746d7`, and retains the documented store-before-drop correction.
 
 | Measure | Current evidence |
 | --- | --- |
