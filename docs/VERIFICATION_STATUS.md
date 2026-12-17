@@ -15,7 +15,7 @@
 | Optimization coverage | Requirements and regression links for 13 categories. The local gate checks instruction selection, range and lookahead analysis, LIR classification and def-use, and control-flow parity. The vector probe asserts selected blocks in the allocated LIR and executes the image produced by that same compilation. |
 | Trusted computing base | Shared checked frontend, IRs and transformations, Fil-C host, native and C23 backends, runtime, library, build inputs and platform services. The evidence additionally trusts the C23 models, certificate checker and runner. |
 | Independent external review | No independent external review recorded. |
-| Latest recorded nine-gate result | `c389bddbc0dc5bc25c02af10cc6af8bc56cdaed3`. Nine passed, zero omitted, with clean and stable inputs. [Machine-readable report](verification/c389bdd.json) |
+| Latest recorded nine-gate result | `3f12a73a82f41822b3c1cac66204ebad5d3a2d53`. Nine passed, zero omitted, with clean and stable inputs. [Layout candidate report](verification/3f12a73.json) · [Previous candidate report](verification/c389bdd.json) |
 | Last fully validated commit | None recorded. |
 
 [Invariant matrix](SAFETY_INVARIANTS.md) · [Reference rules and proof boundary](SEMANTICS.md) · [Optimization report](OPTIMIZATION_VALIDATION.md) · [TCB details](TRUSTED_COMPUTING_BASE.md)
