@@ -14,6 +14,7 @@ typedef struct Cpu {
     bool zero_known, zero;
 } Cpu;
 typedef struct Bytes { const uint8_t *begin; size_t length, pc; } Bytes;
+typedef struct LinkedCode { Bytes text, frames; uint64_t address; } LinkedCode;
 typedef struct Operand { unsigned reg; int64_t address; bool memory; } Operand;
 
 static uint64_t little(const uint8_t *bytes, size_t width) {
@@ -38,9 +39,9 @@ static int64_t signed_immediate(uint64_t value, unsigned width) {
     return value < (uint64_t)(wide / 2) ? (int64_t)value : (int64_t)value - wide;
 }
 
-/* Independently locate the executable .text bytes, then check their file and
- * virtual mapping against a loadable non-writable executable segment. */
-static bool text_bytes(const uint8_t *image, size_t length, Bytes *text) {
+/* Check file and virtual mappings against loadable segments. Unwind records
+ * supply a second linked-image description of the chosen function extent. */
+static bool linked_code(const uint8_t *image, size_t length, LinkedCode *code) {
     static const uint8_t ident[] = { 0x7f, 'E', 'L', 'F', 2, 1, 1 };
     if (length < 64 || memcmp(image, ident, sizeof ident) != 0 ||
         little(image + 16, 2) != 2 || little(image + 18, 2) != 62) return false;
@@ -67,26 +68,62 @@ static bool text_bytes(const uint8_t *image, size_t length, Bytes *text) {
     }
     const uint8_t *names = image + sh + names_index * 64u;
     const uint64_t strings = little(names + 24, 8), string_length = little(names + 32, 8);
-    if (!within(strings, string_length, length)) return false;
+    if (little(names + 4, 4) != 3 || !within(strings, string_length, length)) return false;
     for (unsigned i = 0; i < scount; ++i) {
         const uint8_t *s = image + sh + i * 64u;
         const uint64_t name = little(s, 4);
-        if (!within(name, sizeof ".text", string_length) ||
-            memcmp(image + strings + name, ".text", sizeof ".text") != 0) continue;
+        const bool text = within(name, sizeof ".text", string_length) &&
+                          memcmp(image + strings + name, ".text", sizeof ".text") == 0;
+        const bool frames = within(name, sizeof ".eh_frame", string_length) &&
+                            memcmp(image + strings + name, ".eh_frame", sizeof ".eh_frame") == 0;
+        if (!text && !frames) continue;
+        Bytes *bytes = text ? &code->text : &code->frames;
         const uint64_t addr = little(s + 16, 8), off = little(s + 24, 8), size = little(s + 32, 8);
-        if (little(s + 4, 4) != 1 || little(s + 8, 8) != 6 || !within(off, size, length)) return false;
+        if (bytes->begin != nullptr || little(s + 4, 4) != 1 ||
+            little(s + 8, 8) != (text ? 6u : 2u) || size == 0 || !within(off, size, length)) return false;
         for (unsigned j = 0; j < pcount; ++j) {
             const uint8_t *p = image + ph + j * 56u;
             const uint64_t file_offset = little(p + 8, 8), virtual_base = little(p + 16, 8);
             const uint64_t file_size = little(p + 32, 8), memory_size = little(p + 40, 8);
-            if (little(p, 4) != 1 || little(p + 4, 4) != 5 || off < file_offset || addr < virtual_base ||
+            if (little(p, 4) != 1 || little(p + 4, 4) != (text ? 5u : 4u) ||
+                off < file_offset || addr < virtual_base ||
                 addr - virtual_base != off - file_offset || !within(file_offset, file_size, length) ||
                 !within(off - file_offset, size, file_size) || !within(addr - virtual_base, size, memory_size))
                 continue;
-            *text = (Bytes){ image + off, (size_t)size, 0 };
-            return true;
+            *bytes = (Bytes){ image + off, (size_t)size, 0 };
+            if (text) code->address = addr;
+            break;
         }
-        return false;
+        if (bytes->begin == nullptr) return false;
+    }
+    return code->text.begin != nullptr && code->frames.begin != nullptr;
+}
+
+/* DWARF32 .eh_frame with a version-1 zR/absolute-64 CIE at offset zero.
+ * Only the location and range matter here. CFA programs remain unmodeled. */
+static bool frame_matches(LinkedCode code, uint64_t offset, uint64_t size) {
+    Bytes frames = code.frames;
+    static const uint8_t cie[] = { 0, 0, 0, 0, 1, 'z', 'R', 0, 1, 0x78, 16, 1, 0 };
+    uint64_t length;
+    if (!take(&frames, 4, &length) || length < sizeof cie || !within(frames.pc, length, frames.length) ||
+        memcmp(frames.begin + frames.pc, cie, sizeof cie) != 0) return false;
+    frames.pc += (size_t)length;
+    uint64_t previous_end = 0;
+    bool matched = false;
+    while (take(&frames, 4, &length)) {
+        if (length == 0) return frames.pc == frames.length && matched;
+        if (length < 21 || !within(frames.pc, length, frames.length)) return false;
+        const size_t cie_distance = frames.pc, record_end = frames.pc + (size_t)length;
+        uint64_t reference, address, extent, augmentation;
+        if (!take(&frames, 4, &reference) || reference != cie_distance ||
+            !take(&frames, 8, &address) || !take(&frames, 8, &extent) ||
+            !take(&frames, 1, &augmentation) || augmentation != 0 || address < code.address || extent == 0)
+            return false;
+        const uint64_t start = address - code.address;
+        if (start < previous_end || !within(start, extent, code.text.length)) return false;
+        if (start == offset && extent == size) matched = true;
+        previous_end = start + extent;
+        frames.pc = record_end;
     }
     return false;
 }
@@ -296,10 +333,11 @@ TvStatus tv_x86_image(const char *directory, unsigned arguments, TvAffine expect
     if (image == nullptr) { fclose(file); return TV_INVALID; }
     const size_t length = fread(image, 1, IMAGE_LIMIT, file);
     const bool complete = feof(file) && !ferror(file), closed = fclose(file) == 0;
-    Bytes text;
+    LinkedCode code = {};
     TvStatus status = TV_INVALID;
-    if (complete && closed && text_bytes(image, length, &text) && within(offset, size, text.length)) {
-        status = execute((Bytes){ text.begin + offset, (size_t)size, 0 }, arguments, expected, trapped);
+    if (complete && closed && linked_code(image, length, &code) && within(offset, size, code.text.length) &&
+        frame_matches(code, offset, size)) {
+        status = execute((Bytes){ code.text.begin + offset, (size_t)size, 0 }, arguments, expected, trapped);
     }
     free(image);
     return status;

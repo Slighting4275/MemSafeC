@@ -1,0 +1,21 @@
+tv-validator-soundness-v1
+literal direct
+dot lit $w $x = $w
+mapped-choice cases $b0
+dot if-a $b0 $a $b $x = if-w $b0 dot $a $x dot $b $x
+lookup induct $s unfold-lift
+get-w lift $s $x $k = dot get-a $s $k $x
+constant-read direct
+get-w lift $s $x $k = $w
+get-a $s $k = lit $w
+expression cases $e
+eval-w $e lift $s $x $x = dot eval-a $e $s $x
+step cases $i
+step-w $i lift $s $x $x = lift step-a $i $s $x
+trace induct $p
+run-w $p lift $s $x $x = lift run-a $p $s $x
+terminal cases $t
+obs-w $t lift $s $x = obs-lift obs-a $t $s $x
+acceptance direct
+obs-w $t run-w $p lift NilA $x $x = obs-w $u run-w $q lift NilA $x $x
+obs-a $t run-a $p NilA = obs-a $u run-a $q NilA

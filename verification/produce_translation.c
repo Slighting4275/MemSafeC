@@ -211,6 +211,23 @@ static void mutate_machine(const char *const command[], const ScCodeObj *code, c
     puts("PASS x86 checker rejected a changed machine return despite matching images and a rebuilt manifest");
 }
 
+static void mutate_span(const char *const command[], const ScFuncSpan *span, size_t text_size) {
+    char path[EVIDENCE_PATH_CAPACITY], saved[EVIDENCE_PATH_CAPACITY];
+    const char *directory = command[2];
+    path_in(path, directory, "machine-span.txt");
+    path_in(saved, directory, "saved-span.txt");
+    REQUIRE(span->end_off < text_size && rename(path, saved) == 0);
+    FILE *file = fopen(path, "wb");
+    REQUIRE(file != nullptr && fprintf(file, "x86-span-v1 %u %u\n", span->start_off,
+                                      span->end_off - span->start_off + 1u) > 0 && fclose(file) == 0);
+    REQUIRE(translation_evidence_seal(directory, command[3], command[4], command[5]));
+    Result result = run_command_timeout(command, 25);
+    REQUIRE(result.status == 1 && strstr(result.err.data, "REJECT x86-64") != nullptr);
+    free_result(result);
+    REQUIRE(rename(saved, path) == 0 && translation_evidence_seal(directory, command[3], command[4], command[5]));
+    puts("PASS x86 checker rejected a resealed span extending beyond the linked unwind range");
+}
+
 static bool word_type(const ScType *type) {
     return type != nullptr && type->kind == SC_TY_PRIM && type->prim == SC_PRIM_ULLONG;
 }
@@ -287,9 +304,12 @@ int main(int argc, char **argv) {
                    &cases[i]);
         require_status((const char *const[]){ argv[1], "--machine", dir, argv[2], argv[0], argv[3], nullptr },
                        cases[i].expected);
-        if (strcmp(cases[i].name, "tv_constant") == 0)
+        if (strcmp(cases[i].name, "tv_constant") == 0) {
             mutate_machine((const char *const[]){ argv[1], "--machine", dir, argv[2], argv[0], argv[3], nullptr },
                            &image.obj, span);
+            mutate_span((const char *const[]){ argv[1], "--machine", dir, argv[2], argv[0], argv[3], nullptr },
+                        span, image.obj.code_len);
+        }
         if (cases[i].expected == 0) ++accepted;
         else ++unsupported;
     }

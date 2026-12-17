@@ -108,6 +108,7 @@ typedef struct Gate {
     int exit_status;
     bool omitted;
     unsigned translations, unsupported_translations, x86_correspondences;
+    unsigned validator_theorems, validator_proof_cases, validator_acceptance_theorems;
 } Gate;
 
 static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
@@ -122,6 +123,13 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
         gate->omitted |= summary == nullptr ||
                          sscanf(summary, "PASS production translation summary: %5u accepted, %5u unsupported, %5u x86-64 correspondences",
                                 &gate->translations, &gate->unsupported_translations, &gate->x86_correspondences) != 3;
+        const char *soundness = strstr(result.out.data, "PASS validator model: ");
+        gate->omitted |= soundness == nullptr ||
+                         sscanf(soundness, "PASS validator model: %5u theorems, %5u proof cases, %5u acceptance theorem",
+                                &gate->validator_theorems, &gate->validator_proof_cases,
+                                &gate->validator_acceptance_theorems) != 3 ||
+                         gate->validator_theorems == 0 || gate->validator_proof_cases == 0 ||
+                         gate->validator_acceptance_theorems != 1;
     }
     FILE *log = open_artifact(dir, gate->target);
     for (size_t i = 0; command[i] != nullptr; ++i) fprintf(log, "%s%s", i == 0 ? "" : " ", command[i]);
@@ -315,12 +323,17 @@ static int report(bool release, const char *filcc) {
             "  \"universal_model_lemmas_checked\": %u,\n  \"affine_obligations_checked\": %u,\n"
             "  \"validated_production_translations\": %u,\n  \"unsupported_production_translations\": %u,\n"
             "  \"linked_x86_correspondences\": %u,\n"
+            "  \"validator_model_theorems\": %u,\n  \"validator_model_proof_cases\": %u,\n"
+            "  \"validator_model_acceptance_theorems\": %u,\n"
+            "  \"validator_executable_soundness_proven\": false,\n"
             "  \"whole_translation_boundaries_proven\": 0,\n"
             "  \"gates\": [\n",
             stable ? "true" : "false", exact ? "true" : "false", passed ? "true" : "false",
             inventory.total, inventory.with_regressions, inventory.partial, universal_model_lemmas,
             universal_model_lemmas != 0 ? 13u : 0u, proof_evidence.translations,
-            proof_evidence.unsupported_translations, proof_evidence.x86_correspondences);
+            proof_evidence.unsupported_translations, proof_evidence.x86_correspondences,
+            proof_evidence.validator_theorems, proof_evidence.validator_proof_cases,
+            proof_evidence.validator_acceptance_theorems);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -339,6 +352,10 @@ static int report(bool release, const char *filcc) {
     fprintf(markdown, "\nProduction first-pass translations validated: %u. Unsupported: %u. "
                       "Linked x86-64 function correspondences checked: %u.\n",
             proof_evidence.translations, proof_evidence.unsupported_translations, proof_evidence.x86_correspondences);
+    fprintf(markdown, "\nValidator model theorems: %u across %u proof cases, including %u acceptance theorem. "
+                      "Executable validator soundness proof: pending.\n",
+            proof_evidence.validator_theorems, proof_evidence.validator_proof_cases,
+            proof_evidence.validator_acceptance_theorems);
     fputs("\nFull validation pending same-source target qualification. "
           "See the environment and per-gate logs.\n", markdown);
     REQUIRE(fclose(json) == 0 && fclose(markdown) == 0);

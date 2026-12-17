@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+- Machine-check the guarded straight-line LIR validator model’s acceptance theorem with an independent Fil-C kernel. The checked trace and lookup inductions cover affine words, private local writes and return or trap observations. Add executable admission contracts and corroborate linked x86-64 function extents against unwind records.
+
 ### Added
 
 - A standalone Fil-C checker validates six actual first-pass LIR transformations over symbolic Word64 inputs. It separately checks six linked x86-64 function spans and explicitly declines two unsupported production cases. A separate proof checker verifies eight affine transfer identities used in the acceptance argument. [Translation validation](docs/TRANSLATION_VALIDATION.md)

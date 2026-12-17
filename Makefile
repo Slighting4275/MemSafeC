@@ -445,7 +445,7 @@ codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
 	rm -rf -- "$$work"
 
 # Independent verification executables use the same Fil-C C23 build rules.
-.VERIFICATION_PHONY := verify-invariants verify-semantics verify-proofs verify-backends verify-cross-targets verify-optimizations safety-validation verification-report release-validation prepare-hardware-probes
+.VERIFICATION_PHONY := verify-invariants verify-semantics verify-proofs verify-validator-soundness verify-backends verify-cross-targets verify-optimizations safety-validation verification-report release-validation prepare-hardware-probes
 .PHONY: $(.VERIFICATION_PHONY)
 
 VERIFY_RUNNER := tests/test_process.c tests/test_process.h
@@ -522,13 +522,15 @@ $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/r
 
 verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
-               $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation $(BIN_RELEASE)
+               $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation \
+               $(TEST_DIR)/translation_contracts $(BIN_RELEASE) verify-validator-soundness
 	./$(TEST_DIR)/proof_certificates
 	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
 	./$(TEST_DIR)/check_bounds_theorem verification/fixed_array_bounds.cert
 	./$(TEST_DIR)/check_bounds_theorem --write verification/fixed_array_write.cert
 	./$(TEST_DIR)/check_affine_theorems verification/affine_safety.cert
 	./$(TEST_DIR)/check_translation_rules verification/translation_rules.cert
+	./$(TEST_DIR)/translation_contracts ./$(TEST_DIR)/check_translation
 	./$(TEST_DIR)/check_translation --x86-self-test
 	./$(TEST_DIR)/produce_translation ./$(TEST_DIR)/check_translation ./$(BIN_RELEASE) "$(TRANSLATION_REV)"
 
@@ -542,6 +544,17 @@ $(TEST_DIR)/check_translation: verification/check_translation.c verification/tra
 $(TEST_DIR)/check_translation_rules: verification/check_translation_rules.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+
+verify-validator-soundness: $(TEST_DIR)/check_translation_soundness
+	./$(TEST_DIR)/check_translation_soundness verification/validator_soundness.cert
+
+$(TEST_DIR)/check_translation_soundness: verification/check_translation_soundness.c verification/soundness_model.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+
+$(TEST_DIR)/translation_contracts: verification/translation_contracts.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
 
 $(TEST_DIR)/produce_translation: verification/produce_translation.c $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
 	@mkdir -p $(dir $@)
