@@ -1,0 +1,8 @@
+native-alignment-affine-v1
+used-within-capacity  0  0 1 1 1 0 0 0 0 0
+unrounded-end-fits    0  0 0 1 1 0 0 0 0 0
+start-address-fits    0  0 1 1 1 1 0 0 0 0
+end-address-fits      0  0 0 0 1 1 0 0 0 0
+extent-monotone       0  0 1 1 0 0 0 0 0 0
+frame-separation      0  0 0 1 0 0 0 0 0 0
+nonnegative-address   0  1 0 0 0 0 1 0 0 0

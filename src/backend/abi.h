@@ -75,7 +75,7 @@ typedef struct ScAbiSig {
 [[nodiscard]] ScAbiClass sc_abi_classify(const ScTargetInfo *target, const ScType *ty, bool is_return);
 
 /* Compute the full signature: classifications plus register/stack assignment. */
-void sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *target,
+[[nodiscard]] bool sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *target,
                         const ScType *ret_ty, ScType *const *param_tys, size_t param_count,
                         ScAbiSig *out);
 

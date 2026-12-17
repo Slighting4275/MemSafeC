@@ -24,6 +24,6 @@ A Fil-C probe with a byte followed by a stored pointer did lay out the field at 
 | Cross-target execution | Matched on QEMU AArch64 and Wine Win64 |
 | Independent C field offsets | The emitted assertions compile using Fil-C's standard C23 `offsetof`. Checked Safe C23 has no general `offsetof` operator. Native field offsets also have direct target layout tests. |
 
-The target tests cover five modeled target descriptions. Physical AArch64, Win64, and both macOS ABI execution are pending. MSC-015 remains partial for the wider alignment contract, including other object representations, stack alignment and production proof obligations. MSC-027 still requires independent boundary and physical target evidence.
+The target tests cover five modeled target descriptions. The native alignment probe additionally measures the packed stride and nested member addresses using the generated program's actual addresses. Physical AArch64, Win64 and both macOS runs remain pending. MSC-015 retains broader stack, allocator and production proof obligations. MSC-027 also requires independent boundary and physical target evidence. [Native alignment qualification](NATIVE_ALIGNMENT.md)
 
 [Layout regression](../verification/packed.sc) · [Target and ABI tests](../tests/m1_5_target_layout_test.c) · [Packed diagnostics](DIAGNOSTICS.md)

@@ -212,6 +212,7 @@ typedef struct ScLirInst {
     uint32_t a;
     uint32_t b;
     int64_t imm;
+    uint32_t stack_align; /* Required base alignment for LIR_ALLOCA, zero for an ordinary slot. */
     uint8_t size_bytes; /* Memory element width, or 4 for binary32 FP arithmetic. */
     uint8_t vector_lanes;
     uint8_t lane_bytes; /* Logical lanes can span multiple SIMD registers after widening. */

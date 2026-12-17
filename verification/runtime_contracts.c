@@ -52,26 +52,33 @@ static void mapping_failure(const char *compiler, const char *source, const char
         "struct Large { uint8_t bytes[67108864]; };\n"
         "int main(void) {\n"
         "    sc_write_stdout(\"before\\n\", 7u);\n"
-        "    arena A { struct Large *p = arena_alloc(A, struct Large); p->bytes[0u] = 42u;\n"
+        "    arena A { sc_write_stdout(\"open\\n\", 5u);\n"
+        "        struct Large *p = arena_alloc(A, struct Large); p->bytes[0u] = 42u;\n"
         "        return p->bytes[0u] == 42u ? 0 : 9; }\n"
         "}\n";
     write_file(source, program);
     build(compiler, "--backend=native", output, source, "--static-syscall");
     const char *const command[] = { output, nullptr };
     Result normal = run_command_timeout(command, 10);
-    REQUIRE(normal.status == 0 && strcmp(normal.out.data, "before\n") == 0 && normal.err.size == 0);
+    REQUIRE(normal.status == 0 && strcmp(normal.out.data, "before\nopen\n") == 0 && normal.err.size == 0);
     free_result(normal);
     /* Apply RLIMIT_AS in the system launcher so Fil-C can finish its
        exec preparation before the limit takes effect. */
     const char *const constrained[] = { "prlimit", "--as=33554432:33554432", "--", output, nullptr };
     Result limited = run_command_timeout(constrained, 10);
-    if (limited.status != -SIGILL || strcmp(limited.out.data, "before\n") != 0 || limited.err.size != 0) {
+    if (limited.status != -SIGILL || strcmp(limited.out.data, "before\nopen\n") != 0 || limited.err.size != 0) {
         fprintf(stderr, "limited allocation returned %d\nstdout: %sstderr: %s",
                 limited.status, limited.out.data, limited.err.data);
     }
-    REQUIRE(limited.status == -SIGILL && strcmp(limited.out.data, "before\n") == 0 && limited.err.size == 0);
+    REQUIRE(limited.status == -SIGILL && strcmp(limited.out.data, "before\nopen\n") == 0 && limited.err.size == 0);
     free_result(limited);
-    puts("PASS MSC-024 native mapping failure traps before the access under a 32 MiB address-space limit");
+    /* Linux also applies RLIMIT_DATA to writable anonymous mappings. The
+       static probe can start with this limit, but its initial arena cannot. */
+    const char *const no_data[] = { "prlimit", "--data=0:0", "--", output, nullptr };
+    Result entry = run_command_timeout(no_data, 10);
+    REQUIRE(entry.status == -SIGILL && strcmp(entry.out.data, "before\n") == 0 && entry.err.size == 0);
+    free_result(entry);
+    puts("PASS MSC-024 native initial mapping and growth fail with the defined trap before storage is handed out");
 }
 
 int main(int argc, char **argv) {

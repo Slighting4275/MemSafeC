@@ -22,6 +22,12 @@
 
 [Invariant matrix](SAFETY_INVARIANTS.md) · [Reference rules and proof boundary](SEMANTICS.md) · [Optimization report](OPTIMIZATION_VALIDATION.md) · [TCB details](TRUSTED_COMPUTING_BASE.md)
 
+## Native alignment evidence
+
+- The probe decodes eight generated frames per configuration in optimized and retained-check scalar builds across all five target descriptions. Execution yields 23 observations per configuration on direct Linux x86-64, QEMU AArch64 and Wine Win64. Both macOS configurations are encoding and cross-link evidence. AArch64 runs a 4,106-parameter stack call and Win64 runs a 524-parameter call that exercises the outgoing stack guard-page probe.
+- The machine checker verifies seven conditional affine obligations and the four padding induction cases. The validation harness exercises the production extent helper over 20,607 residues at low and high addresses and measures 42 Fil-C runtime arena requests with alignments from 1 through 64 bytes.
+- Ten invariants remain partial. MSC-015 gains concrete stack and allocation evidence. MSC-024 gains two independently triggered Linux mapping failure checks. Whole invariant proofs, whole production translation boundary proofs, and independent external review remain at zero. [Qualification details and proof scope](NATIVE_ALIGNMENT.md)
+
 ## Target evidence
 
 Local execution used Arch Linux x86-64, kernel `7.3.8-arch1-1`, Intel Core Ultra 9 288V, and `/opt/fil/bin/filcc` 0.687, revision `36f07a2f8f8141b3488d7ca20a680fd629886eeb`. The host compiler release build uses `-O2 -g`, and its debug build uses `-O0 -g -fno-inline`. Both have strict C23 and the required warning policy. Host compiler build modes are distinct from debug information in generated platform binaries.

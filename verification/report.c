@@ -111,6 +111,7 @@ typedef struct Gate {
     unsigned validator_theorems, validator_proof_cases, validator_acceptance_theorems;
     unsigned refined_functions, refinement_theorems, refinement_status_cases;
     unsigned acceptance_functions, acceptance_chains;
+    unsigned alignment_obligations, padding_induction_cases;
 } Gate;
 
 static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
@@ -143,6 +144,11 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          sscanf(acceptance, "PASS validator acceptance source refinement: %5u functions, %5u guarded LIR acceptance chain",
                                 &gate->acceptance_functions, &gate->acceptance_chains) != 2 ||
                          gate->refined_functions != 6 || gate->acceptance_functions != 17 || gate->acceptance_chains != 1;
+        const char *alignment = strstr(result.out.data, "PASS native alignment: ");
+        gate->omitted |= alignment == nullptr ||
+                         sscanf(alignment, "PASS native alignment: %5u affine obligations, %u padding induction cases",
+                                &gate->alignment_obligations, &gate->padding_induction_cases) != 2 ||
+                         gate->alignment_obligations != 7 || gate->padding_induction_cases != 4;
     }
     FILE *log = open_artifact(dir, gate->target);
     for (size_t i = 0; command[i] != nullptr; ++i) fprintf(log, "%s%s", i == 0 ? "" : " ", command[i]);
@@ -360,6 +366,8 @@ static int report(bool release, const char *filcc) {
             "  \"documented_invariants\": %u,\n  \"regression_links\": %u,\n"
             "  \"partial_regression_links\": %u,\n  \"full_invariant_proofs\": 0,\n"
             "  \"universal_model_lemmas_checked\": %u,\n  \"affine_obligations_checked\": %u,\n"
+            "  \"native_alignment_affine_obligations_checked\": %u,\n"
+            "  \"native_alignment_padding_induction_cases_checked\": %u,\n"
             "  \"validated_production_translations\": %u,\n  \"unsupported_production_translations\": %u,\n"
             "  \"linked_x86_correspondences\": %u,\n"
             "  \"validator_model_theorems\": %u,\n  \"validator_model_proof_cases\": %u,\n"
@@ -375,7 +383,8 @@ static int report(bool release, const char *filcc) {
             "  \"gates\": [\n",
             stable ? "true" : "false", exact ? "true" : "false", passed ? "true" : "false",
             inventory.total, inventory.with_regressions, inventory.partial, universal_model_lemmas,
-            universal_model_lemmas != 0 ? 13u : 0u, proof_evidence.translations,
+            universal_model_lemmas != 0 ? 13u : 0u, proof_evidence.alignment_obligations,
+            proof_evidence.padding_induction_cases, proof_evidence.translations,
             proof_evidence.unsupported_translations, proof_evidence.x86_correspondences,
             proof_evidence.validator_theorems, proof_evidence.validator_proof_cases,
             proof_evidence.validator_acceptance_theorems,
@@ -396,6 +405,8 @@ static int report(bool release, const char *filcc) {
     fprintf(markdown, "\nUniversal fixed-array model lemmas checked: %u. Affine obligations checked: %u. "
                       "Whole invariants proven: 0. Whole translation boundaries proven: 0.\n",
             universal_model_lemmas, universal_model_lemmas != 0 ? 13u : 0u);
+    fprintf(markdown, "\nNative alignment model: %u affine obligations and %u padding induction cases checked.\n",
+            proof_evidence.alignment_obligations, proof_evidence.padding_induction_cases);
     fprintf(markdown, "\nProduction first-pass translations validated: %u. Unsupported: %u. "
                       "Linked x86-64 function correspondences checked: %u.\n",
             proof_evidence.translations, proof_evidence.unsupported_translations, proof_evidence.x86_correspondences);

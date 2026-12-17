@@ -8,6 +8,8 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 Both backends preserve the supported packed integer layout. The byte-plus-64-bit pair occupies 9 bytes with alignment 1 and a 9-byte array stride. The frontend rejects unsupported packed fields and borrows that would require stronger alignment. [Packed layout contract](docs/PACKED_LAYOUT.md)
 
+The native alignment probe decodes generated stack frames and observes actual local, ABI argument, return and arena addresses. The Fil-C proof checker separately checks the alignment arithmetic model. [Evidence and remaining qualification requirements](docs/NATIVE_ALIGNMENT.md)
+
 All nine validation gates passed on clean candidate `d6d9b75` with zero omissions. The source archive reproduced byte for byte, and a Fil-C rebuild from the extracted archive replayed the proofs and sealed translation evidence with matching preprocessed proof subjects. Physical execution evidence is available for Linux x86-64. Same-commit physical qualification for Linux AArch64, Windows x86-64, and both macOS architectures remains pending. [Candidate report](docs/verification/d6d9b75.json) · [Hardware qualification procedure](docs/HARDWARE_QUALIFICATION.md)
 
 - **GitHub** [Repository](https://github.com/Slighting4275/MemSafeC) · [Wiki](https://github.com/Slighting4275/MemSafeC/wiki)

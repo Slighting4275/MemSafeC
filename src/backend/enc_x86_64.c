@@ -416,12 +416,16 @@ static void x64_win_exit(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins
     sc_codeobj_emit_u8(o, 0x0F); sc_codeobj_emit_u8(o, 0x0B); /* ud2 */
 }
 
+static void x64_emit_win64_chkstk(ScCodeObj *o, uint32_t frame_size);
+
 /* Full C-ABI call sequence for LIR_CALL / LIR_CALL_INDIRECT. */
 static void x64_emit_abi_call(ScCodeObj *o, const ScTargetInfo *target, const ScLirFunc *fn,
                               const ScLirInst *ins, bool indirect) {
     uint32_t shadow = target->shadow_space;
     uint32_t stack_alloc = (shadow + (uint32_t)ins->imm + 15U) & ~15U;
-    if (stack_alloc > 0) {
+    if (target->stack_probe_size != 0 && stack_alloc > target->stack_probe_size) {
+        x64_emit_win64_chkstk(o, stack_alloc);
+    } else if (stack_alloc > 0) {
         sc_codeobj_emit_u8(o, 0x48); sc_codeobj_emit_u8(o, 0x81);
         sc_codeobj_emit_u8(o, 0xEC); sc_codeobj_emit_u32(o, stack_alloc); /* sub rsp, imm32 */
     }

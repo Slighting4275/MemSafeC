@@ -16,3 +16,14 @@ Include system architecture and hardware model, OS and kernel version, virtualiz
 The first preparation run cross-built all four files. Local direct execution covers Linux x86-64. Same-candidate physical execution of the four remote-target probes remains pending.
 
 `make prepare-hardware-probes` also creates a `build/packed-layout.*/` directory with four `packed-*` target executables, `packed.sc` and `packed.stdout`. Run each corresponding binary once with no arguments. Expect exit zero, empty stderr and the exact measurements printed in `packed.stdout`. Retain the executable checksum and host record alongside the ownership results. [Packed layout contract](PACKED_LAYOUT.md)
+
+The same command creates `build/native-alignment.*/` with a checked source fixture, Fil-C version record, and an `alignment-manifest.json` for optimized and retained-check scalar builds on each of the four targets. Each configuration has a plain image and an observation image. The manifest records the exact source commit, producer and compiler checksums, execution status, target, configuration and both image checksums. Verify the checksums before running the two images. The manifest starts with missing execution evidence.
+
+Run each image with no arguments on the matching system. Preserve all 23 stdout lines as bytes, stderr, and the exit status. Require empty stderr and exit zero. The observation image prints actual addresses and therefore varies with address randomization. On a Fil-C review host, check each captured output with the same-candidate tool:
+
+~~~text
+build/tests/native_alignment --check-output <target-triple> plain <plain-stdout>
+build/tests/native_alignment --check-output <target-triple> observed <observed-stdout>
+~~~
+
+The checker prints a JSON output-verification record. Attach it to the original manifest and the execution record with OS, kernel, hardware, execution method, commands, exit status and artifact digests. Keep raw address logs as local qualification evidence unless a reviewer needs them. Output verification establishes the expected behavior of that capture. Platform classification comes from the execution record. [Frame and allocation evidence](NATIVE_ALIGNMENT.md)

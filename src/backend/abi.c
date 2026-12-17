@@ -1,4 +1,5 @@
 #include "backend/abi.h"
+#include "backend/native_storage.h"
 
 #include "sema/layout.h"
 
@@ -218,38 +219,44 @@ static ScLirAbiLoc *abi_locs(ScArena *arena, uint32_t n) {
 }
 
 /* Stack-copy an aggregate: one 8-byte STACK loc per word. */
-static void abi_stack_copy(ScArena *arena, ScAbiArgLocs *a, uint32_t *nsaa, uint32_t align16) {
-    uint32_t words = (uint32_t)((a->cls.size + 7) / 8);
-    if (align16) *nsaa = abi_align_up(*nsaa, 16);
+static bool abi_stack_copy(ScArena *arena, ScAbiArgLocs *a, uint32_t *nsaa, uint32_t limit) {
+    uint64_t start, size, end;
+    uint32_t align = a->cls.align >= 16 ? 16 : 8;
+    if (!sc_native_aligned_extent(0, *nsaa, align, limit, &start) ||
+        !sc_native_aligned_extent(0, a->cls.size, 8, limit, &size) ||
+        !sc_native_aligned_extent(start, size, 8, limit, &end)) return false;
+    uint32_t words = (uint32_t)(size / 8);
     a->cls.pass = SC_PASS_STACK_COPY;
     a->locs = abi_locs(arena, words);
     a->loc_count = words;
     for (uint32_t k = 0; k < words; ++k) {
         a->locs[k] = (ScLirAbiLoc){
             .file = SC_ABI_STACK, .width = 8, .from_mem = true,
-            .mem_off = k * 8, .stack_off = *nsaa + k * 8,
+            .mem_off = k * 8, .stack_off = (uint32_t)start + k * 8,
         };
     }
-    *nsaa += words * 8;
+    *nsaa = (uint32_t)end;
+    return true;
 }
 
-static ScLirAbiLoc abi_stack_scalar(uint32_t *nsaa, uint32_t size, bool apple) {
+static bool abi_stack_scalar(uint32_t *nsaa, uint32_t size, bool apple, uint32_t limit, ScLirAbiLoc *loc) {
     uint32_t slot = 8;
     if (apple && size > 0 && size < 8) slot = size;
-    *nsaa = abi_align_up(*nsaa, slot);
-    ScLirAbiLoc l = { .file = SC_ABI_STACK, .width = (uint8_t)slot, .stack_off = *nsaa };
-    *nsaa += slot;
-    return l;
+    uint64_t end;
+    if (!sc_native_aligned_extent(*nsaa, slot, slot, limit, &end)) return false;
+    *loc = (ScLirAbiLoc){ .file = SC_ABI_STACK, .width = (uint8_t)slot, .stack_off = (uint32_t)end - slot };
+    *nsaa = (uint32_t)end;
+    return true;
 }
 
-void sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
+bool sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
                         const ScType *ret_ty, ScType *const *param_tys, size_t param_count,
                         ScAbiSig *out) {
+    /* Leave space for the saved FP/return address and the Win64 home area
+     * in signed displacements. Leave the outgoing reservation 16-aligned. */
+    uint32_t stack_limit = ((uint32_t)INT32_MAX - 16 - t->shadow_space) & ~UINT32_C(15);
     memset(out, 0, sizeof(*out));
     out->ret = sc_abi_classify(t, ret_ty, true);
-    out->arg_count = param_count;
-    out->args = sc_arena_alloc_array(arena, ScAbiArgLocs, param_count > 0 ? param_count : 1);
-    memset(out->args, 0, sizeof(ScAbiArgLocs) * (param_count > 0 ? param_count : 1));
 
     bool is_x86 = (t->arch == SC_ARCH_X86_64);
     bool apple = (t->call_conv == SC_CC_APPLE_AAPCS64);
@@ -285,6 +292,10 @@ void sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
     }
 
     /* ---- Parameters ---- */
+    if (t->call_conv == SC_CC_WIN64 && param_count > stack_limit / 8 + (4 - ngrn)) return false;
+    out->arg_count = param_count;
+    out->args = sc_arena_alloc_array(arena, ScAbiArgLocs, param_count > 0 ? param_count : 1);
+    memset(out->args, 0, sizeof(ScAbiArgLocs) * (param_count > 0 ? param_count : 1));
     for (size_t i = 0; i < param_count; ++i) {
         ScAbiArgLocs *a = &out->args[i];
         a->cls = sc_abi_classify(t, param_tys[i], false);
@@ -317,7 +328,7 @@ void sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
         const uint32_t max_fpr = 8;
 
         if (a->cls.pass == SC_PASS_STACK_COPY) {
-            abi_stack_copy(arena, a, &nsaa, a->cls.align >= 16);
+            if (!abi_stack_copy(arena, a, &nsaa, stack_limit)) return false;
             continue;
         }
         if (a->cls.pass == SC_PASS_INDIRECT) {
@@ -329,7 +340,7 @@ void sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
                                             .reg = is_x86 ? SYSV_GPR[ngrn] : (uint8_t)ngrn };
                 ngrn++;
             } else {
-                a->locs[0] = abi_stack_scalar(&nsaa, 8, false);
+                if (!abi_stack_scalar(&nsaa, 8, false, stack_limit, &a->locs[0])) return false;
                 if (!is_x86) ngrn = max_gpr;
             }
             continue;
@@ -351,11 +362,11 @@ void sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
                 if (need_g > 0) ngrn = max_gpr; /* AAPCS64 C.13 */
             }
             if (a->cls.is_aggregate) {
-                abi_stack_copy(arena, a, &nsaa, a->cls.align >= 16);
+                if (!abi_stack_copy(arena, a, &nsaa, stack_limit)) return false;
             } else {
                 a->locs = abi_locs(arena, 1);
                 a->loc_count = 1;
-                a->locs[0] = abi_stack_scalar(&nsaa, a->cls.scalar_size, apple);
+                if (!abi_stack_scalar(&nsaa, a->cls.scalar_size, apple, stack_limit, &a->locs[0])) return false;
                 if (a->cls.is_f32 && !apple) a->locs[0].width = 8;
             }
             continue;
@@ -379,4 +390,5 @@ void sc_abi_compute_sig(ScArena *arena, const ScTargetInfo *t,
 
     out->stack_bytes = abi_align_up(nsaa, 8);
     out->fpr_used = (uint8_t)(nsrn > 8 ? 8 : nsrn);
+    return true;
 }

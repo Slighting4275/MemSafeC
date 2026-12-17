@@ -447,15 +447,27 @@ static void a64_ldst_off(ScCodeObj *o, bool is_load, char kind, uint32_t rt, uin
     if (kind == 'd')      { base = is_load ? 0xFD400000U : 0xFD000000U; scale = 8; }
     else if (kind == 's') { base = is_load ? 0xBD400000U : 0xBD000000U; scale = 4; }
     else                  { base = is_load ? 0xF9400000U : 0xF9000000U; scale = 8; }
-    a64_emit(o, base | (((off / scale) & 0xFFFU) << 10) | (rn << 5) | rt);
+    if (off % scale != 0 || off / scale >= 4096) {
+        a64_mov_imm64(o, 16, off);
+        a64_three_regs(o, 0x8B000000U, 16, rn, 16); /* add x16, Xn, x16 */
+        rn = 16;
+        off = 0;
+    }
+    a64_emit(o, base | ((off / scale) << 10) | (rn << 5) | rt);
 }
 
 /* str w/x9 to [sp, #off] with the given width (Apple AAPCS64 packs small scalars) */
 static void a64_store_sp_x9(ScCodeObj *o, uint32_t off, uint8_t width) {
-    if (width == 1)      a64_emit(o, 0x390003E9U | ((off & 0xFFFU) << 10));
-    else if (width == 2) a64_emit(o, 0x790003E9U | (((off / 2) & 0xFFFU) << 10));
-    else if (width == 4) a64_emit(o, 0xB90003E9U | (((off / 4) & 0xFFFU) << 10));
-    else                 a64_emit(o, 0xF90003E9U | (((off / 8) & 0xFFFU) << 10));
+    uint32_t rn = 31;
+    if (off % width != 0 || off / width >= 4096) {
+        a64_mov_imm64(o, 16, off);
+        a64_emit(o, 0x8B3063F0U); /* add x16, sp, x16, uxtx */
+        rn = 16;
+        off = 0;
+    }
+    uint32_t op = width == 1 ? 0x39000000U : width == 2 ? 0x79000000U :
+                  width == 4 ? 0xB9000000U : 0xF9000000U;
+    a64_emit(o, op | ((off / width) << 10) | (rn << 5) | 9);
 }
 
 static void a64_fmov_to_fpr(ScCodeObj *o, uint32_t vreg_idx, uint32_t gpr, uint8_t width) {

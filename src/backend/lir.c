@@ -1,4 +1,5 @@
 #include "backend/lir_lower.h"
+#include "backend/native_storage.h"
 #include "sema/exits.h"
 
 uint32_t lir_add_rodata(ScLirProgram *prog, const char *s, size_t len) {
@@ -544,8 +545,13 @@ void lir_trap_unless(ScLirLower *lc, uint32_t ok) {
 static uint32_t lir_arena_map(ScLirLower *lc, uint32_t len) {
     uint32_t base = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = LIR_SYSCALL_MMAP, .dst = base, .a = len });
-    uint32_t biased = lir_op2(lc, LIR_ADD, base, lir_k(lc, 4095));
-    lir_trap_unless(lc, lir_op2(lc, LIR_UCMP_GE, biased, lir_k(lc, 4096)));
+    uint32_t page_mask = lir_k(lc, (int64_t)lc->target->page_size - 1);
+    uint32_t residue = lir_op2(lc, LIR_AND, base, page_mask);
+    uint32_t aligned = lir_op2(lc, LIR_CMP_EQ, residue, lir_k(lc, 0));
+    uint32_t nonzero = lir_op2(lc, LIR_CMP_NE, base, lir_k(lc, 0));
+    uint32_t last_base = lir_op2(lc, LIR_SUB, lir_k(lc, -1), len);
+    uint32_t fits = lir_op2(lc, LIR_UCMP_LE, base, last_base);
+    lir_trap_unless(lc, lir_op2(lc, LIR_AND, aligned, lir_op2(lc, LIR_AND, nonzero, fits)));
     return base;
 }
 
@@ -724,6 +730,7 @@ uint32_t lir_lower_expr(ScLirLower *lc, const ScExpr *e);
 static void lir_store_drop_flag(ScLirLower *lc, ScSymId name, bool live);
 
 static bool lir_is_aggregate_ty(const ScType *ty);
+static uint32_t lir_alloca_aligned(ScLirLower *lc, uint64_t bytes, uint32_t align);
 static uint32_t lir_alloca(ScLirLower *lc, uint64_t bytes);
 static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_dst2);
 void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *e, uint32_t *out_ptr, uint32_t *out_len);
@@ -887,7 +894,8 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_INIT_LIST && e->ty != nullptr) {
         ScLayout lay = sc_layout_of(lc->target, e->ty);
         uint32_t tmp = lir_new_vreg(lc->fn);
-        lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = tmp, .imm = (int64_t)(lay.size > 0 ? lay.size : 8) });
+        lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = tmp, .imm = (int64_t)(lay.size > 0 ? lay.size : 8),
+                                 .stack_align = lay.align });
         if (e->ty->kind == SC_TY_STRUCT || e->ty->kind == SC_TY_ARRAY) {
             lir_init_into(lc, tmp, e->ty, e);
         } else if (e->init_list.count == 0) {
@@ -902,7 +910,8 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         return lir_lower_call(lc, e, nullptr); /* address of the call's result buffer */
     }
     if (e->kind == SC_EXPR_TERNARY && e->ty->kind == SC_TY_STRUCT) {
-        uint32_t slot = lir_alloca(lc, sc_layout_of(lc->target, e->ty).size);
+        ScLayout layout = sc_layout_of(lc->target, e->ty);
+        uint32_t slot = lir_alloca_aligned(lc, layout.size, layout.align);
         uint32_t yes = lir_add_bb(lc->fn), no = lir_add_bb(lc->fn), join = lir_add_bb(lc->fn);
         lir_jnz(lc, lir_lower_expr(lc, e->ternary.cond), yes, no);
         lc->cur_bb = yes;
@@ -1696,11 +1705,21 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
                 return r;
             }
-            uint64_t elem_sz = (e->ty != nullptr && e->ty->kind == SC_TY_PTR)
-                                   ? sc_layout_of(lc->target, e->ty->ptr.inner).size
-                                   : 8;
-            if (elem_sz == 0) elem_sz = 8;
-            uint64_t aligned_sz = (elem_sz + 7ULL) & ~7ULL;
+            ScLayout layout = sc_layout_of(lc->target, e->ty->ptr.inner);
+            uint64_t aligned_sz, start, need;
+            uint32_t align = layout.align < 8 ? 8 : layout.align;
+            uint32_t page = lc->target->page_size;
+            /* The invariant of the chunk list is an eight-byte-aligned cursor.
+             * Current checked object types require at most that alignment. */
+            if (align > 8 || page < 8 || LIR_ARENA_CHUNK % page != 0 ||
+                !sc_native_aligned_extent(0, layout.size == 0 ? 8 : layout.size, align,
+                                          INT64_MAX, &aligned_sz) ||
+                !sc_native_aligned_extent(0, LIR_ARENA_HDR, align, INT64_MAX, &start) ||
+                !sc_native_aligned_extent(start, aligned_sz, page, INT64_MAX, &need)) {
+                sc_diag_error(lc->diag, "SC0807", e->span, "unsupported native arena size or alignment");
+                lc->unsupported = true;
+                return lir_k(lc, 0);
+            }
 
             /* M5d: arenas grow by chained chunks, like Backend A's runtime
              * (stdlib/arena.h). Before v5.3.0 a native arena was one fixed
@@ -1710,13 +1729,15 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             uint32_t cap0 = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cap0, .a = reg->cap_slot, .size_bytes = 8 });
             uint32_t sz_v = lir_k(lc, (int64_t)aligned_sz);
-            uint32_t full = lir_op2(lc, LIR_UCMP_GT, lir_op2(lc, LIR_ADD, off0, sz_v), cap0);
+            uint32_t past_end = lir_op2(lc, LIR_UCMP_GT, off0, cap0);
+            uint32_t remaining = lir_op2(lc, LIR_SUB, cap0, off0);
+            uint32_t too_small = lir_op2(lc, LIR_UCMP_GT, sz_v, remaining);
+            uint32_t full = lir_op2(lc, LIR_OR, past_end, too_small);
             uint32_t grow_bb = lir_add_bb(lc->fn);
             uint32_t ok_bb = lir_add_bb(lc->fn);
             lir_jnz(lc, full, grow_bb, ok_bb);
 
             lc->cur_bb = grow_bb;
-            uint64_t need = (aligned_sz + LIR_ARENA_HDR + 4095ULL) & ~4095ULL;
             int64_t new_cap = need > (uint64_t)LIR_ARENA_CHUNK ? (int64_t)need : LIR_ARENA_CHUNK;
             uint32_t ncap_v = lir_k(lc, new_cap);
             uint32_t nbase = lir_arena_map(lc, ncap_v);
@@ -1726,7 +1747,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_op2(lc, LIR_ADD, nbase, lir_k(lc, 8)), .b = ncap_v, .size_bytes = 8 });
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->base_slot, .b = nbase, .size_bytes = 8 });
             lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->cap_slot, .b = ncap_v, .size_bytes = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = lir_k(lc, LIR_ARENA_HDR), .size_bytes = 8 });
+            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = lir_k(lc, (int64_t)start), .size_bytes = 8 });
             lir_jmp(lc, ok_bb);
 
             lc->cur_bb = ok_bb;
@@ -1828,23 +1849,26 @@ static void lir_lower_slice_pair_impl(ScLirLower *lc, const ScExpr *ae, uint32_t
     *out_len = len_v;
 }
 
-static uint32_t lir_round8(uint64_t v) {
-    return (uint32_t)((v + 7ULL) & ~7ULL);
-}
-
 static bool lir_is_aggregate_ty(const ScType *ty) {
     return ty != nullptr && (ty->kind == SC_TY_STRUCT || ty->kind == SC_TY_SLICE);
 }
 
-static uint32_t lir_alloca(ScLirLower *lc, uint64_t bytes) {
+static uint32_t lir_alloca_aligned(ScLirLower *lc, uint64_t bytes, uint32_t align) {
     uint32_t slot = lir_new_vreg(lc->fn);
-    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)lir_round8(bytes > 0 ? bytes : 8) });
+    /* Checked object sizes are at most INT32_MAX. Retain ABI word padding. */
+    uint64_t padded = bytes == 0 ? 8 : (bytes + 7) & ~UINT64_C(7);
+    lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)padded, .stack_align = align });
     return slot;
+}
+
+static uint32_t lir_alloca(ScLirLower *lc, uint64_t bytes) {
+    return lir_alloca_aligned(lc, bytes, 8);
 }
 
 static uint32_t lir_typed_alloca(ScLirLower *lc, const ScType *ty, uint64_t bytes, uint8_t width) {
     uint32_t slot = lir_new_vreg(lc->fn);
     lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)bytes,
+                              .stack_align = sc_layout_of(lc->target, (ScType *)ty).align,
                               .size_bytes = width,
                               .narrow_slot = width < 8 && !ty->is_volatile && sc_type_is_integer(ty),
                               .is_unsigned = lir_is_unsigned(lc->target, ty),
@@ -1863,9 +1887,10 @@ uint32_t lir_addr_off(ScLirLower *lc, uint32_t base, uint64_t off) {
 
 /* Materialize an aggregate (struct or slice) value into a fresh temp padded to
  * a multiple of 8 bytes, so ABI moves can always transfer whole 8-byte words. */
-static uint32_t lir_aggregate_temp(ScLirLower *lc, const ScExpr *ae, const ScType *ty) {
-    uint64_t sz = sc_layout_of(lc->target, (ScType *)ty).size;
-    uint32_t tmp = lir_alloca(lc, sz);
+static uint32_t lir_aggregate_temp(ScLirLower *lc, const ScExpr *ae, const ScType *ty, uint32_t min_align) {
+    ScLayout layout = sc_layout_of(lc->target, (ScType *)ty);
+    uint32_t align = layout.align < min_align ? min_align : layout.align;
+    uint32_t tmp = lir_alloca_aligned(lc, layout.size, align);
     if (ty->kind == SC_TY_SLICE) {
         uint32_t p = SC_VREG_NONE, l = SC_VREG_NONE;
         lir_lower_slice_pair(lc, ae, &p, &l);
@@ -1873,7 +1898,7 @@ static uint32_t lir_aggregate_temp(ScLirLower *lc, const ScExpr *ae, const ScTyp
         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_addr_off(lc, tmp, 8), .b = l, .size_bytes = 8 });
     } else {
         uint32_t src = lir_lower_lvalue_addr(lc, ae);
-        if (src != SC_VREG_NONE) lir_emit_copy_bytes(lc, tmp, src, sz);
+        if (src != SC_VREG_NONE) lir_emit_copy_bytes(lc, tmp, src, layout.size);
     }
     return tmp;
 }
@@ -1913,14 +1938,19 @@ static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
     const ScType *rty = has_fty ? fty->func.ret : e->ty;
 
     ScAbiSig sig;
-    sc_abi_compute_sig(lc->arena, lc->target, rty, ptys, n, &sig);
+    if (!sc_abi_compute_sig(lc->arena, lc->target, rty, ptys, n, &sig)) {
+        sc_diag_error(lc->diag, "SC0807", e->span, "native call arguments exceed the signed stack offset range");
+        lc->unsupported = true;
+        return lir_k(lc, 0);
+    }
 
     /* Q6: strict left-to-right argument evaluation. */
     uint32_t *vals = sc_arena_alloc_array(lc->arena, uint32_t, n > 0 ? n : 1);
     for (size_t i = 0; i < n; ++i) {
         const ScExpr *ae = e->call.args[i];
         if (sig.args[i].cls.is_aggregate) {
-            vals[i] = lir_aggregate_temp(lc, ae, ptys[i]);
+            bool win_copy = lc->target->call_conv == SC_CC_WIN64 && sig.args[i].cls.pass == SC_PASS_INDIRECT;
+            vals[i] = lir_aggregate_temp(lc, ae, ptys[i], win_copy ? 16 : 8);
         } else {
             uint32_t v = lir_lower_expr(lc, ae);
             v = lir_coerce(lc, v, ae, ptys[i]);
@@ -1933,7 +1963,10 @@ static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
 
     bool agg_ret = sig.ret.is_aggregate && sig.ret.pass != SC_PASS_VOID;
     uint32_t ret_buf = SC_VREG_NONE;
-    if (agg_ret || sig.has_sret) ret_buf = lir_alloca(lc, sig.ret.size);
+    if (agg_ret || sig.has_sret) {
+        uint32_t align = sig.has_sret && lc->target->call_conv == SC_CC_WIN64 ? 16 : sig.ret.align;
+        ret_buf = lir_alloca_aligned(lc, sig.ret.size, align);
+    }
 
     size_t cnt = (sig.has_sret ? 1U : 0U) + ((agg_ret && !sig.has_sret) ? 1U : 0U);
     for (size_t i = 0; i < n; ++i) cnt += sig.args[i].loc_count;
@@ -2246,8 +2279,8 @@ static size_t lir_begin_temporary_drops(ScLirLower *lc, const ScTemporaryDrop *p
     size_t saved = lc->var_count;
     for (; plan != nullptr; plan = plan->next) {
         if (plan->drop_destructors == nullptr) continue;
-        uint64_t size = sc_layout_of(lc->target, plan->type).size;
-        lir_push_var(lc, plan->storage, lir_alloca(lc, size), 8);
+        ScLayout layout = sc_layout_of(lc->target, plan->type);
+        lir_push_var(lc, plan->storage, lir_alloca_aligned(lc, layout.size, layout.align), 8);
         uint32_t live = lir_alloca(lc, 1);
         lir_push_var(lc, plan->live, live, 1);
         lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = live, .b = lir_k(lc, 0), .size_bytes = 1 });
@@ -2518,7 +2551,7 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                 uint64_t rsz = sc_layout_of(lc->target, s->ret.expr->ty).size;
                 const ScTemporaryDrop *plan = s->ret.expr->temporary_drops;
                 size_t saved = lir_begin_temporary_drops(lc, plan);
-                uint32_t tmp = lir_aggregate_temp(lc, s->ret.expr, s->ret.expr->ty);
+                uint32_t tmp = lir_aggregate_temp(lc, s->ret.expr, s->ret.expr->ty, 8);
                 lir_finish_temporary_drops(lc, plan, saved);
                 lir_lower_exit(lc, &s->exit);
                 if (lc->sig.has_sret && lc->sret_slot != SC_VREG_NONE) {
@@ -2737,7 +2770,10 @@ bool sc_lir_lower(ScArena *arena,
         for (size_t p = 0; p < np; ++p) ptys[p] = d->func.params[p].resolved_type;
         lc.ret_ty = d->func.resolved_ret_type;
         lc.sret_slot = SC_VREG_NONE;
-        sc_abi_compute_sig(arena, target, d->func.resolved_ret_type, ptys, np, &lc.sig);
+        if (!sc_abi_compute_sig(arena, target, d->func.resolved_ret_type, ptys, np, &lc.sig)) {
+            sc_diag_error(diag, "SC0807", d->span, "native parameters exceed the signed stack offset range");
+            return false;
+        }
         fn->inline_scalar_return = !d->func.is_variadic && !lc.sig.has_sret && !lc.sig.ret.is_aggregate;
 
         uint32_t sret_in = SC_VREG_NONE;
@@ -2769,7 +2805,7 @@ bool sc_lir_lower(ScArena *arena,
             ScSymId pname = d->func.params[p].name;
             if (a->cls.is_aggregate) {
                 uint64_t ssz = a->cls.size;
-                uint32_t slot = lir_alloca(&lc, ssz);
+                uint32_t slot = lir_alloca_aligned(&lc, ssz, a->cls.align);
                 if (a->cls.pass == SC_PASS_INDIRECT) {
                     lir_emit_copy_bytes(&lc, slot, pvals[p][0], ssz);
                 } else {

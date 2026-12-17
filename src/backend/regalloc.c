@@ -1,11 +1,7 @@
 #include "backend/cfg.h"
+#include "backend/native_storage.h"
 
 #include <stdlib.h>
-
-static uint64_t ra_align_up(uint64_t v, uint32_t a) {
-    uint64_t rem = v % a;
-    return rem == 0 ? v : v + (a - rem);
-}
 
 typedef struct ScLiveBlock {
     ScBitSet use, def, in, out;
@@ -508,8 +504,12 @@ bool sc_lir_reg_convention(const ScTargetInfo *target, ScLirRegConvention *out) 
     return true;
 }
 
-static bool ra_check_frame(ScDiagEngine *diag, ScSpan span, uint64_t bytes) {
-    if (bytes <= INT32_MAX) return true;
+static bool ra_reserve(ScDiagEngine *diag, ScSpan span, uint64_t *used, uint64_t bytes, uint32_t align) {
+    if (align > 16 || (align & (align - 1)) != 0) {
+        sc_diag_error(diag, "SC0807", span, "native stack storage requires unsupported alignment");
+        return false;
+    }
+    if (sc_native_aligned_extent(*used, bytes, align < 8 ? 8 : align, INT32_MAX, used)) return true;
     sc_diag_error(diag, "SC0807", span, "native stack frame exceeds the signed offset range");
     return false;
 }
@@ -557,8 +557,7 @@ bool sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
                 if (ins->is_dead) continue;
                 if (ins->op == LIR_ALLOCA && ins->dst < n) {
                     uint64_t sz = ins->imm > 0 ? (uint64_t)ins->imm : 8;
-                    cur_off += ra_align_up(sz, 8);
-                    if (!ra_check_frame(diag, fn->span, cur_off)) return false;
+                    if (!ra_reserve(diag, fn->span, &cur_off, sz, ins->stack_align)) return false;
                     fn->ra.alloca_slot[ins->dst] = -(int32_t)cur_off;
                 }
             }
@@ -571,15 +570,13 @@ bool sc_lir_regalloc(ScArena *arena, const ScTargetInfo *target, ScLirProgram *p
                 (fn->ra.remat != nullptr && fn->ra.remat[v].active)) {
                 fn->ra.vreg_to_slot[v] = 0;
             } else {
-                cur_off += 8;
-                if (!ra_check_frame(diag, fn->span, cur_off)) return false;
+                if (!ra_reserve(diag, fn->span, &cur_off, 8, 8)) return false;
                 fn->ra.vreg_to_slot[v] = -(int32_t)cur_off;
             }
         }
 
         /* Add Win64 32-byte shadow space and align frame to 16 bytes */
-        cur_off = ra_align_up(cur_off + target->shadow_space, 16);
-        if (!ra_check_frame(diag, fn->span, cur_off)) return false;
+        if (!ra_reserve(diag, fn->span, &cur_off, target->shadow_space, 16)) return false;
         fn->ra.frame_size = (uint32_t)cur_off;
         if (fn->debug_vars != nullptr) ra_record_debug_liveness(arena, fn);
     }
