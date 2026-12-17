@@ -4,10 +4,9 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
-- Machine-check the guarded straight-line LIR validator model’s acceptance theorem with an independent Fil-C kernel. The checked trace and lookup inductions cover affine words, private local writes and return or trap observations. Add executable admission contracts and corroborate linked x86-64 function extents against unwind records.
-
 ### Added
 
+- An independent Fil-C kernel checks nine model theorems across 25 proof cases, including universal acceptance for guarded straight-line Word64 LIR. The checked lookup and trace inductions cover affine words, private local writes and return or trap observations. Twelve executable admission cases cover the model interface, and the x86-64 validator corroborates linked function extents against unwind records. Executable soundness and whole-pass proofs remain open. [Soundness proof](docs/VALIDATOR_SOUNDNESS.md)
 - A standalone Fil-C checker validates six actual first-pass LIR transformations over symbolic Word64 inputs. It separately checks six linked x86-64 function spans and explicitly declines two unsupported production cases. A separate proof checker verifies eight affine transfer identities used in the acceptance argument. [Translation validation](docs/TRANSLATION_VALIDATION.md)
 - The Core 4 oracle checks cleanup on continue and break. The Core 5 model checks a three-actor release/acquire relay. [Reference semantics](docs/SEMANTICS.md)
 - The layout verification increment checks fixed-array reads and writes across the full 32-bit index domain, thirteen affine obligations, and both actual LIR projections of a closed Core 1 probe. [Layout proof scope](docs/AFFINE_SAFETY_PROOFS.md) · [Refinement boundaries](docs/COMPILER_REFINEMENT.md)
@@ -32,6 +31,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Validation
 
+- All nine gates passed on clean soundness candidate `1322b86` with zero omissions. Two source archives and eight cross-built hardware probes reproduced byte for byte. The extracted archive rebuilt with Fil-C and passed the proof gate and sealed-artifact replay. Same-commit physical target qualification remains pending. [Soundness candidate report](docs/verification/1322b86.json)
 - All nine gates passed on clean translation candidate `03a98de` with zero omissions. The source archive reproduced byte for byte, rebuilt with Fil-C, and passed the proof gate after extraction. Same-commit physical target qualification remains pending. [Translation candidate report](docs/verification/03a98de.json)
 - All nine gates passed on clean layout candidate `3f12a73` with zero omissions. The source archive and eight native probe binaries reproduced byte for byte. The extracted archive rebuilt with Fil-C and passed the proof gate. [Layout candidate report](docs/verification/3f12a73.json)
 - All nine gates passed on clean candidate `c389bdd` with zero omissions. The source archive reproduced byte for byte. Full release qualification remains pending physical target evidence. [Candidate report](docs/verification/c389bdd.json)
