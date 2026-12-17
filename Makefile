@@ -521,12 +521,31 @@ $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/r
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
 verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
-               $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems $(BIN_RELEASE)
+               $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
+               $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation $(BIN_RELEASE)
 	./$(TEST_DIR)/proof_certificates
 	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
 	./$(TEST_DIR)/check_bounds_theorem verification/fixed_array_bounds.cert
 	./$(TEST_DIR)/check_bounds_theorem --write verification/fixed_array_write.cert
 	./$(TEST_DIR)/check_affine_theorems verification/affine_safety.cert
+	./$(TEST_DIR)/check_translation_rules verification/translation_rules.cert
+	./$(TEST_DIR)/check_translation --x86-self-test
+	./$(TEST_DIR)/produce_translation ./$(TEST_DIR)/check_translation ./$(BIN_RELEASE) "$(TRANSLATION_REV)"
+
+# An extracted archive can supply its independently verified commit explicitly.
+TRANSLATION_REV = $(or $(shell git rev-parse --verify HEAD 2>/dev/null),unbound)
+
+$(TEST_DIR)/check_translation: verification/check_translation.c verification/translation_model.h verification/translation_x86.c verification/translation_x86.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+$(TEST_DIR)/check_translation_rules: verification/check_translation_rules.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+
+$(TEST_DIR)/produce_translation: verification/produce_translation.c $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
 $(TEST_DIR)/verification_coverage: verification/coverage.c stdlib/arena.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)

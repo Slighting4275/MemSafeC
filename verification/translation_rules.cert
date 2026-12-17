@@ -1,0 +1,9 @@
+tv-ring-rules-v1
+add-base    ab+            ba+
+add-step    ab+cd+x*+      acx*+bdx*++
+sub-step    ab-cd-x*+      acx*+bdx*+-
+scale-step  ab*cb*x*+      acx*+b*
+add-zero    a0+            a
+scale-zero  a0*            0
+scale-one   a1*            a
+sub-as-add  ab-            ab01-*+

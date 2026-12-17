@@ -187,6 +187,11 @@ static void reference(FILE *trace, bool consume) {
     fputs("return outer\n", trace);
     drop_slot(&m, 6);
     fprintf(trace, "a%u\n", returned);
+    for (unsigned id = 20; id <= 21; ++id) {
+        make(&m, 7, id);
+        fputs("loop scope\n", trace);
+        drop_slot(&m, 7);
+    }
     drop_slot(&m, owner.slot);
 }
 
@@ -206,6 +211,13 @@ static const char SOURCE[] =
     "      if (early) return inner.id; }\n"
     "    return outer.id;\n"
     "}\n"
+    "void leave_loops(void) {\n"
+    "    for (int i = 0; i < 3; ++i) {\n"
+    "        struct Ticket item = make(20 + i); defer { sc_print(\"loop scope\\n\"); }\n"
+    "        if (i == 0) continue;\n"
+    "        break;\n"
+    "    }\n"
+    "}\n"
     "int main(int argc, char **argv) {\n"
     "    (void)argv[0]; struct Ticket current = make(1);\n"
     "    if (argc == 2) use(current);\n"
@@ -218,7 +230,7 @@ static const char SOURCE[] =
     "            { defer { sc_print(\"inner\\n\"); } }\n"
     "            arena reset B; int *fresh = arena_alloc(B, int); *fresh = 13; print_value(3, *fresh);\n"
     "        } print_value(3, *a);\n"
-    "    } print_value(3, nested_exit(argc == 2)); return 0;\n"
+    "    } print_value(3, nested_exit(argc == 2)); leave_loops(); return 0;\n"
     "}\n";
 
 typedef struct Backend { const char *name, *option, *first, *second; TestRunner runner; } Backend;

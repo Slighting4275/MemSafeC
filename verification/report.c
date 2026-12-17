@@ -107,6 +107,7 @@ typedef struct Gate {
     const char *target;
     int exit_status;
     bool omitted;
+    unsigned translations, unsupported_translations, x86_correspondences;
 } Gate;
 
 static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
@@ -116,6 +117,12 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
     Result result = run_command_timeout(command, 300);
     gate->exit_status = result.status;
     gate->omitted = has_omission(result.out) || has_omission(result.err);
+    if (strcmp(gate->target, "verify-proofs") == 0 && result.status == 0) {
+        const char *summary = strstr(result.out.data, "PASS production translation summary: ");
+        gate->omitted |= summary == nullptr ||
+                         sscanf(summary, "PASS production translation summary: %5u accepted, %5u unsupported, %5u x86-64 correspondences",
+                                &gate->translations, &gate->unsupported_translations, &gate->x86_correspondences) != 3;
+    }
     FILE *log = open_artifact(dir, gate->target);
     for (size_t i = 0; command[i] != nullptr; ++i) fprintf(log, "%s%s", i == 0 ? "" : " ", command[i]);
     fprintf(log, "\nExit status %d\n\n[stdout]\n", result.status);
@@ -264,11 +271,13 @@ static int report(bool release, const char *filcc) {
     const size_t gate_count = cross ? COUNT(gates) : COUNT(gates) - 2;
     bool passed = true;
     unsigned universal_model_lemmas = 0;
+    Gate proof_evidence = {};
     for (size_t i = 0; i < gate_count; ++i) {
         run_gate(&gates[i], dir, compiler);
         const bool gate_passed = gates[i].exit_status == 0 && !gates[i].omitted;
         if (strcmp(gates[i].target, "verify-proofs") == 0 && gate_passed) {
             universal_model_lemmas = 2;
+            proof_evidence = gates[i];
         }
         passed = passed && gate_passed;
     }
@@ -281,7 +290,10 @@ static int report(bool release, const char *filcc) {
                         strncmp(revision.data, final_revision.data, revision.size - 1) == 0;
     const bool exact = before.size == 0 && after.size == 0 && stable;
     passed = passed && stable;
-    if (!stable) universal_model_lemmas = 0;
+    if (!stable) {
+        universal_model_lemmas = 0;
+        proof_evidence = (Gate){};
+    }
     fputs("\nAfter validation\n", source_log);
     write_blob(source_log, after);
     REQUIRE(fclose(source_log) == 0);
@@ -301,11 +313,14 @@ static int report(bool release, const char *filcc) {
             "  \"documented_invariants\": %u,\n  \"regression_links\": %u,\n"
             "  \"partial_regression_links\": %u,\n  \"full_invariant_proofs\": 0,\n"
             "  \"universal_model_lemmas_checked\": %u,\n  \"affine_obligations_checked\": %u,\n"
+            "  \"validated_production_translations\": %u,\n  \"unsupported_production_translations\": %u,\n"
+            "  \"linked_x86_correspondences\": %u,\n"
             "  \"whole_translation_boundaries_proven\": 0,\n"
             "  \"gates\": [\n",
             stable ? "true" : "false", exact ? "true" : "false", passed ? "true" : "false",
             inventory.total, inventory.with_regressions, inventory.partial, universal_model_lemmas,
-            universal_model_lemmas != 0 ? 13u : 0u);
+            universal_model_lemmas != 0 ? 13u : 0u, proof_evidence.translations,
+            proof_evidence.unsupported_translations, proof_evidence.x86_correspondences);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -321,6 +336,9 @@ static int report(bool release, const char *filcc) {
     fprintf(markdown, "\nUniversal fixed-array model lemmas checked: %u. Affine obligations checked: %u. "
                       "Whole invariants proven: 0. Whole translation boundaries proven: 0.\n",
             universal_model_lemmas, universal_model_lemmas != 0 ? 13u : 0u);
+    fprintf(markdown, "\nProduction first-pass translations validated: %u. Unsupported: %u. "
+                      "Linked x86-64 function correspondences checked: %u.\n",
+            proof_evidence.translations, proof_evidence.unsupported_translations, proof_evidence.x86_correspondences);
     fputs("\nFull validation pending same-source target qualification. "
           "See the environment and per-gate logs.\n", markdown);
     REQUIRE(fclose(json) == 0 && fclose(markdown) == 0);

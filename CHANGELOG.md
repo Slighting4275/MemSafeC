@@ -6,6 +6,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- A standalone Fil-C checker validates six actual first-pass LIR transformations over symbolic Word64 inputs. It separately checks six linked x86-64 function spans and explicitly declines unsupported production fragments. [Translation validation](docs/TRANSLATION_VALIDATION.md)
+
 - The layout verification increment checks fixed-array reads and writes across the full 32-bit index domain, thirteen affine obligations, and both actual LIR projections of a closed Core 1 probe. [Layout proof scope](docs/AFFINE_SAFETY_PROOFS.md) · [Refinement boundaries](docs/COMPILER_REFINEMENT.md)
 - The Core 4 oracle compares nested early-return cleanup traces. The Core 5 model checks a bounded atomic message-passing case with release and acquire ordering. [Reference semantics](docs/SEMANTICS.md)
 - `make safety-validation` runs the Fil-C-only safety plan and saves Markdown and JSON reports with the source manifest and per-gate logs. Set `VERIFY_CROSS=1` to include QEMU and Wine execution. [Validation guide](docs/SAFETY_VALIDATION.md)

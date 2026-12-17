@@ -143,21 +143,47 @@ static void explore(void) {
 }
 
 enum MessageEvent { INIT_PAYLOAD, WRITE_PAYLOAD, WRITE_FLAG, READ_FLAG, READ_PAYLOAD, EVENTS };
+enum { MAX_EVENTS = 7 };
+
+static void close_before(bool before[MAX_EVENTS][MAX_EVENTS], size_t count) {
+    for (size_t intermediate = 0; intermediate < count; ++intermediate)
+        for (size_t earlier = 0; earlier < count; ++earlier)
+            for (size_t later = 0; later < count; ++later)
+                before[earlier][later] |= before[earlier][intermediate] && before[intermediate][later];
+}
 
 static bool payload_read_allowed(bool release, bool acquire, enum MessageEvent reads_from) {
-    bool before[EVENTS][EVENTS] = {};
+    bool before[MAX_EVENTS][MAX_EVENTS] = {};
     before[INIT_PAYLOAD][WRITE_PAYLOAD] = true;
     before[INIT_PAYLOAD][READ_PAYLOAD] = true;
     before[WRITE_PAYLOAD][WRITE_FLAG] = true;
     before[READ_FLAG][READ_PAYLOAD] = true;
     before[WRITE_FLAG][READ_FLAG] = release && acquire;
-    for (size_t intermediate = 0; intermediate < EVENTS; ++intermediate)
-        for (size_t earlier = 0; earlier < EVENTS; ++earlier)
-            for (size_t later = 0; later < EVENTS; ++later)
-                before[earlier][later] |= before[earlier][intermediate] && before[intermediate][later];
+    close_before(before, EVENTS);
     /* With modification order init < write, write-read coherence forbids
      * an earlier source when write happens before read. */
     return reads_from == WRITE_PAYLOAD || !before[WRITE_PAYLOAD][READ_PAYLOAD];
+}
+
+static void check_relay(void) {
+    enum { PAYLOAD, FIRST_RELEASE, FIRST_ACQUIRE, SECOND_RELEASE, SECOND_ACQUIRE, READ, CHAIN };
+    unsigned accepted = 0;
+    for (unsigned first = 0; first < 2; ++first) {
+        for (unsigned second = 0; second < 2; ++second) {
+            bool before[MAX_EVENTS][MAX_EVENTS] = {};
+            before[PAYLOAD][FIRST_RELEASE] = true;
+            before[FIRST_RELEASE][FIRST_ACQUIRE] = first != 0;
+            before[FIRST_ACQUIRE][SECOND_RELEASE] = true;
+            before[SECOND_RELEASE][SECOND_ACQUIRE] = second != 0;
+            before[SECOND_ACQUIRE][READ] = true;
+            close_before(before, CHAIN);
+            const bool stale = !before[PAYLOAD][READ];
+            REQUIRE(stale == !(first && second));
+            accepted += 1 + stale;
+        }
+    }
+    REQUIRE(accepted == 7);
+    puts("PASS abstract three-actor relay: 7 of 8 outcomes, two synchronizes-with edges exclude stale payload");
 }
 
 static void check_message_passing(void) {
@@ -222,5 +248,6 @@ int main(void) {
     thread_value = 7;
     explore();
     check_message_passing();
+    check_relay();
     check_posix();
 }

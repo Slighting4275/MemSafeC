@@ -1,0 +1,306 @@
+#include "translation_x86.h"
+#include "evidence.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { RAX = 0, RSP = 4, RBP = 5, STACK_TOP = 4096, WORD = 8, IMAGE_LIMIT = 1024 * 1024 };
+typedef enum Kind { UNKNOWN, INTEGER, STACK_ADDRESS } Kind;
+typedef struct Value { TvAffine form; int64_t address; Kind kind; } Value;
+typedef struct Cpu {
+    Value reg[16], stack[STACK_TOP / WORD];
+    bool zero_known, zero;
+} Cpu;
+typedef struct Bytes { const uint8_t *begin; size_t length, pc; } Bytes;
+typedef struct Operand { unsigned reg; int64_t address; bool memory; } Operand;
+
+static uint64_t little(const uint8_t *bytes, size_t width) {
+    uint64_t out = 0;
+    for (size_t i = 0; i < width; ++i) out |= (uint64_t)bytes[i] << (i * 8u);
+    return out;
+}
+
+static bool within(uint64_t offset, uint64_t width, uint64_t length) {
+    return offset <= length && width <= length - offset;
+}
+
+static bool take(Bytes *code, size_t width, uint64_t *out) {
+    if (!within(code->pc, width, code->length)) return false;
+    *out = little(code->begin + code->pc, width);
+    code->pc += width;
+    return true;
+}
+
+static int64_t signed_immediate(uint64_t value, unsigned width) {
+    const int64_t wide = INT64_C(1) << (width * 8u);
+    return value < (uint64_t)(wide / 2) ? (int64_t)value : (int64_t)value - wide;
+}
+
+/* Independently locate the executable .text bytes, then check their file and
+ * virtual mapping against a loadable non-writable executable segment. */
+static bool text_bytes(const uint8_t *image, size_t length, Bytes *text) {
+    static const uint8_t ident[] = { 0x7f, 'E', 'L', 'F', 2, 1, 1 };
+    if (length < 64 || memcmp(image, ident, sizeof ident) != 0 ||
+        little(image + 16, 2) != 2 || little(image + 18, 2) != 62) return false;
+    const uint64_t ph = little(image + 32, 8), sh = little(image + 40, 8);
+    const unsigned pcount = (unsigned)little(image + 56, 2), scount = (unsigned)little(image + 60, 2);
+    const unsigned names_index = (unsigned)little(image + 62, 2);
+    if (pcount > 32 || little(image + 54, 2) != 56 || little(image + 58, 2) != 64 || names_index >= scount ||
+        !within(ph, pcount * 56u, length) || !within(sh, scount * 64u, length)) return false;
+    for (unsigned i = 0; i < pcount; ++i) {
+        const uint8_t *p = image + ph + i * 56u;
+        const uint64_t type = little(p, 4);
+        if (type == 2 || type == 3) return false; /* dynamic linking and interpreter are outside the model */
+        if (type != 1) continue;
+        const uint64_t start = little(p + 16, 8), size = little(p + 40, 8);
+        if (!within(start, size, UINT64_MAX) ||
+            !within(little(p + 8, 8), little(p + 32, 8), length) ||
+            little(p + 32, 8) > size) return false;
+        for (unsigned j = 0; j < i; ++j) {
+            const uint8_t *other = image + ph + j * 56u;
+            if (little(other, 4) != 1) continue;
+            const uint64_t base = little(other + 16, 8), extent = little(other + 40, 8);
+            if (size != 0 && extent != 0 && start < base + extent && base < start + size) return false;
+        }
+    }
+    const uint8_t *names = image + sh + names_index * 64u;
+    const uint64_t strings = little(names + 24, 8), string_length = little(names + 32, 8);
+    if (!within(strings, string_length, length)) return false;
+    for (unsigned i = 0; i < scount; ++i) {
+        const uint8_t *s = image + sh + i * 64u;
+        const uint64_t name = little(s, 4);
+        if (!within(name, sizeof ".text", string_length) ||
+            memcmp(image + strings + name, ".text", sizeof ".text") != 0) continue;
+        const uint64_t addr = little(s + 16, 8), off = little(s + 24, 8), size = little(s + 32, 8);
+        if (little(s + 4, 4) != 1 || little(s + 8, 8) != 6 || !within(off, size, length)) return false;
+        for (unsigned j = 0; j < pcount; ++j) {
+            const uint8_t *p = image + ph + j * 56u;
+            const uint64_t file_offset = little(p + 8, 8), virtual_base = little(p + 16, 8);
+            const uint64_t file_size = little(p + 32, 8), memory_size = little(p + 40, 8);
+            if (little(p, 4) != 1 || little(p + 4, 4) != 5 || off < file_offset || addr < virtual_base ||
+                addr - virtual_base != off - file_offset || !within(file_offset, file_size, length) ||
+                !within(off - file_offset, size, file_size) || !within(addr - virtual_base, size, memory_size))
+                continue;
+            *text = (Bytes){ image + off, (size_t)size, 0 };
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+static Value constant(uint64_t word) {
+    return (Value){ .kind = INTEGER, .form.constant = word };
+}
+
+static Value symbol(unsigned index) {
+    Value value = { .kind = INTEGER };
+    value.form.coefficient[index] = 1;
+    return value;
+}
+
+static bool operand(Bytes *code, const Cpu *cpu, unsigned rex, uint64_t modrm, Operand *out) {
+    const unsigned mod = (unsigned)modrm >> 6;
+    unsigned base = (unsigned)modrm & 7u;
+    if (mod == 3) {
+        *out = (Operand){ .reg = base + ((rex & 1u) << 3) };
+        return true;
+    }
+    if (base == 4) {
+        uint64_t sib;
+        if (!take(code, 1, &sib) || sib != 0x24 || (rex & 2u) != 0) return false; /* no index */
+        base = 4;
+    }
+    if ((mod == 0 && base == 5) || cpu->reg[base + ((rex & 1u) << 3)].kind != STACK_ADDRESS) return false;
+    const unsigned width = mod == 1 ? 1 : mod == 2 ? 4 : 0;
+    uint64_t displacement = 0;
+    if (!take(code, width, &displacement)) return false;
+    const int64_t address = cpu->reg[base + ((rex & 1u) << 3)].address +
+                            (width != 0 ? signed_immediate(displacement, width) : 0);
+    *out = (Operand){ .memory = true, .address = address };
+    return true;
+}
+
+static Value *location(Cpu *cpu, Operand operand) {
+    if (!operand.memory) return &cpu->reg[operand.reg];
+    const int64_t address = operand.address;
+    if (cpu->reg[RSP].kind != STACK_ADDRESS || address < cpu->reg[RSP].address ||
+        address < 0 || address >= STACK_TOP || address % WORD != 0) return nullptr;
+    return &cpu->stack[(unsigned)address / WORD];
+}
+
+static bool set_register(Cpu *cpu, unsigned reg, Value value) {
+    if (value.kind == UNKNOWN) return false;
+    if (value.kind == STACK_ADDRESS && (value.address < 0 || value.address > STACK_TOP)) return false;
+    if (reg == RSP && (value.kind != STACK_ADDRESS || value.address % WORD != 0)) return false;
+    cpu->reg[reg] = value;
+    return true;
+}
+
+static bool same_result(const Cpu *cpu, TvAffine expected) {
+    static const unsigned saved[] = { 3, RBP, 12, 13, 14, 15 };
+    if (cpu->reg[RSP].kind != STACK_ADDRESS || cpu->reg[RSP].address != STACK_TOP ||
+        cpu->reg[RAX].kind != INTEGER || !tv_same(cpu->reg[RAX].form, expected)) return false;
+    for (unsigned i = 0; i < sizeof saved / sizeof saved[0]; ++i) {
+        Value reg = cpu->reg[saved[i]];
+        if (reg.kind != INTEGER || !tv_same(reg.form, symbol(TV_ARGUMENTS + i).form)) return false;
+    }
+    return true;
+}
+
+static TvStatus execute(Bytes code, unsigned arguments, TvAffine expected, bool trapped) {
+    static const unsigned arg[] = { 7, 6, 2, 1 }, saved[] = { 3, RBP, 12, 13, 14, 15 };
+    Cpu cpu = {};
+    cpu.reg[RSP] = (Value){ .address = STACK_TOP, .kind = STACK_ADDRESS };
+    for (unsigned i = 0; i < arguments; ++i) cpu.reg[arg[i]] = symbol(i);
+    for (unsigned i = 0; i < sizeof saved / sizeof saved[0]; ++i) cpu.reg[saved[i]] = symbol(TV_ARGUMENTS + i);
+    while (code.pc < code.length) {
+        uint64_t op, next, imm;
+        if (!take(&code, 1, &op)) return TV_INVALID;
+        unsigned rex = 0;
+        if (op >= 0x40 && op <= 0x4f) {
+            rex = (unsigned)op;
+            if (!take(&code, 1, &op)) return TV_INVALID;
+        }
+        const bool wide = (rex & 8u) != 0;
+        if (rex == 0 && op == 0xc3)
+            return !trapped && same_result(&cpu, expected) ? TV_VERIFIED : TV_INVALID;
+        if (rex == 0 && (op == 0x55 || op == 0x5d)) {
+            Value sp = cpu.reg[RSP];
+            if (op == 0x55) {
+                sp.address -= WORD;
+                if (!set_register(&cpu, RSP, sp)) return TV_INVALID;
+                cpu.stack[(unsigned)sp.address / WORD] = cpu.reg[RBP];
+            } else {
+                if (sp.address >= STACK_TOP ||
+                    !set_register(&cpu, RBP, cpu.stack[(unsigned)sp.address / WORD])) return TV_INVALID;
+                sp.address += WORD;
+                if (!set_register(&cpu, RSP, sp)) return TV_INVALID;
+            }
+            continue;
+        }
+        if (rex == 0 && op == 0x90) continue;
+        if (op >= 0xb8 && op <= 0xbf) {
+            if (!take(&code, wide ? 8 : 4, &imm) ||
+                !set_register(&cpu, (unsigned)(op - 0xb8) + ((rex & 1u) << 3), constant(imm))) return TV_INVALID;
+            continue;
+        }
+        if (op == 0x0f) {
+            if (!take(&code, 1, &next)) return TV_INVALID;
+            if (rex == 0 && next == 0x0b) return trapped ? TV_VERIFIED : TV_INVALID;
+            if (rex == 0 && (next == 0x84 || next == 0x85)) {
+                if (!take(&code, 4, &imm)) return TV_INVALID;
+                if (!cpu.zero_known) return TV_UNSUPPORTED;
+                const int64_t displacement = signed_immediate(imm, 4);
+                if (displacement < 0 || (uint64_t)displacement >= code.length - code.pc) return TV_UNSUPPORTED;
+                if (cpu.zero == (next == 0x84)) code.pc += (size_t)displacement;
+                continue;
+            }
+            if (next != 0xaf) return TV_UNSUPPORTED;
+            op = 0x0faf;
+        }
+        if (!wide || (op != 0x01 && op != 0x29 && op != 0x81 && op != 0x83 &&
+                      op != 0x85 && op != 0x89 && op != 0x8b && op != 0x8d && op != 0x0faf)) return TV_UNSUPPORTED;
+        uint64_t modrm;
+        if (!take(&code, 1, &modrm)) return TV_INVALID;
+        const unsigned group = (unsigned)(modrm >> 3) & 7u;
+        const unsigned reg = group + ((rex & 4u) << 1);
+        Operand rm;
+        if (!operand(&code, &cpu, rex, modrm, &rm)) return TV_UNSUPPORTED;
+        if (op == 0x8d) {
+            if (!rm.memory || !set_register(&cpu, reg, (Value){ .kind = STACK_ADDRESS, .address = rm.address }))
+                return TV_INVALID;
+            continue;
+        }
+        Value *other = location(&cpu, rm);
+        if (other == nullptr) return TV_INVALID;
+        const Value right = cpu.reg[reg], left = *other;
+        if (op == 0x8b) {
+            if (!set_register(&cpu, reg, left)) return TV_INVALID;
+        } else if (op == 0x89) {
+            if (right.kind == UNKNOWN) return TV_INVALID;
+            if (rm.memory) *other = right;
+            else if (!set_register(&cpu, rm.reg, right)) return TV_INVALID;
+        } else if (op == 0x85) {
+            if (rm.memory || reg != rm.reg || left.kind != INTEGER) return TV_UNSUPPORTED;
+            cpu.zero_known = tv_constant(left.form);
+            cpu.zero = left.form.constant == 0;
+        } else if ((op == 0x81 || op == 0x83) && (group == 0 || group == 5)) {
+            const unsigned width = op == 0x81 ? 4 : 1;
+            if (rm.memory || !take(&code, width, &imm)) return TV_UNSUPPORTED;
+            const int64_t amount = signed_immediate(imm, width) * (group == 5 ? -1 : 1);
+            Value value = left;
+            if (left.kind == STACK_ADDRESS) value.address += amount;
+            else if (left.kind == INTEGER) value.form.constant += (uint64_t)amount;
+            if (!set_register(&cpu, rm.reg, value)) return TV_INVALID;
+            cpu.zero_known = false;
+        } else {
+            if (rm.memory || left.kind != INTEGER || right.kind != INTEGER) return TV_UNSUPPORTED;
+            Value result = { .kind = INTEGER };
+            unsigned destination = rm.reg;
+            if (op == 0x01) result.form = tv_add(left.form, right.form);
+            else if (op == 0x29) result.form = tv_add(left.form, tv_scale(right.form, UINT64_MAX));
+            else if (op == 0x0faf) {
+                destination = reg;
+                if (tv_constant(left.form)) result.form = tv_scale(right.form, left.form.constant);
+                else if (tv_constant(right.form)) result.form = tv_scale(left.form, right.form.constant);
+                else return TV_UNSUPPORTED;
+            } else return TV_UNSUPPORTED;
+            if (!set_register(&cpu, destination, result)) return TV_INVALID;
+            cpu.zero_known = false;
+        }
+    }
+    return TV_INVALID;
+}
+
+bool tv_x86_self_test(void) {
+    /* Set a known zero flag, skip an unreachable trap, return 42. */
+    static const uint8_t branch[] = {
+        0xb8, 0, 0, 0, 0,              /* mov eax, 0 */
+        0x48, 0x85, 0xc0,             /* test rax, rax */
+        0x0f, 0x84, 2, 0, 0, 0,       /* jz over the next instruction */
+        0x0f, 0x0b,                   /* ud2 */
+        0xb8, 42, 0, 0, 0, 0xc3,      /* mov eax, 42; ret */
+    };
+    static const uint8_t trap[] = { 0x0f, 0x0b };
+    static const uint8_t unknown[] = { 0x0f, 0x05 };
+    static const uint8_t caller_stack_write[] = { 0x48, 0x89, 0x3c, 0x24, 0xc3 };
+    return execute((Bytes){ branch, sizeof branch, 0 }, 0, (TvAffine){ .constant = 42 }, false) == TV_VERIFIED &&
+           execute((Bytes){ branch, sizeof branch, 0 }, 0, (TvAffine){ .constant = 43 }, false) == TV_INVALID &&
+           execute((Bytes){ trap, sizeof trap, 0 }, 0, (TvAffine){}, true) == TV_VERIFIED &&
+           execute((Bytes){ trap, sizeof trap, 0 }, 0, (TvAffine){}, false) == TV_INVALID &&
+           execute((Bytes){ unknown, sizeof unknown, 0 }, 0, (TvAffine){}, false) == TV_UNSUPPORTED &&
+           execute((Bytes){ caller_stack_write, sizeof caller_stack_write, 0 }, 1, (TvAffine){}, false) == TV_INVALID;
+}
+
+TvStatus tv_x86_image(const char *directory, unsigned arguments, TvAffine expected, bool trapped) {
+    char path[EVIDENCE_PATH_CAPACITY];
+    if (arguments > TV_ARGUMENTS || !evidence_path(path, sizeof path, directory, "machine-span.txt"))
+        return TV_INVALID;
+    FILE *file = fopen(path, "r");
+    if (file == nullptr) return TV_INVALID;
+    uint64_t offset, size;
+    char trailing;
+    const bool span = fscanf(file, "x86-span-v1 %9" SCNu64 " %9" SCNu64 " %c", &offset, &size, &trailing) == 2 &&
+                      feof(file) && !ferror(file);
+    char producer_image[EVIDENCE_PATH_CAPACITY];
+    if (fclose(file) != 0 || !span || size == 0 ||
+        !evidence_path(producer_image, sizeof producer_image, directory, "native-image") ||
+        !evidence_path(path, sizeof path, directory, "driver-image") ||
+        !evidence_same_file(producer_image, path)) return TV_INVALID;
+    file = fopen(path, "rb");
+    if (file == nullptr) return TV_INVALID;
+    uint8_t *image = malloc(IMAGE_LIMIT);
+    if (image == nullptr) { fclose(file); return TV_INVALID; }
+    const size_t length = fread(image, 1, IMAGE_LIMIT, file);
+    const bool complete = feof(file) && !ferror(file), closed = fclose(file) == 0;
+    Bytes text;
+    TvStatus status = TV_INVALID;
+    if (complete && closed && text_bytes(image, length, &text) && within(offset, size, text.length)) {
+        status = execute((Bytes){ text.begin + offset, (size_t)size, 0 }, arguments, expected, trapped);
+    }
+    free(image);
+    return status;
+}

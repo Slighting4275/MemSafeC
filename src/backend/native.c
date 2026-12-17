@@ -27,7 +27,8 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
         return SC_NATIVE_LOWERING_FAILED;
     }
     bool optimize = !options->skip_optimizer && !options->retain_bounds_checks;
-    if (optimize) sc_lir_optimize(arena, &image->lir, target);
+    if (optimize) sc_lir_optimize_observed(arena, &image->lir, target, options->observe_first_fold,
+                                           options->observation_context);
     if (target->os == SC_OS_MACOS) {
         for (size_t f = 0; f < image->lir.func_count; ++f) {
             const ScLirFunc *fn = &image->lir.funcs[f];

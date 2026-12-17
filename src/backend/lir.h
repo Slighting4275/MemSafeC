@@ -406,6 +406,11 @@ typedef struct ScLirProgram {
                                 ScLirProgram *out_prog);
 
 void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target);
+/* A read-only observation of the first function-local optimization, before
+ * slot promotion or inlining. Only verification callers supply an observer. */
+typedef void (*ScLirFoldObserver)(const ScLirFunc *fn, size_t index, bool after, void *context);
+void sc_lir_optimize_observed(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target,
+                              ScLirFoldObserver observer, void *context);
 uint8_t sc_lir_vector_bytes(const ScTargetInfo *target);
 
 /* Op descriptions (lir_op.c). */

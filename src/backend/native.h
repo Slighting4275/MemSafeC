@@ -25,6 +25,8 @@ typedef struct ScNativeOptions {
     bool skip_optimizer; /* Lower and allocate only: isolates optimizer faults. */
     const char *const *foreign_objects;
     size_t foreign_object_count;
+    ScLirFoldObserver observe_first_fold;
+    void *observation_context;
 } ScNativeOptions;
 
 typedef enum ScNativeStatus : uint8_t {

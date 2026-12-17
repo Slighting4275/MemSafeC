@@ -1,0 +1,44 @@
+# Native translation validation
+
+MemSafeC observes the first function-local LIR optimization invocation in the normal native compiler. The observation begins immediately before `sc_opt_func` and ends immediately after it, before promotion, inlining and register allocation. The invocation combines constant folding, simple identities, copy propagation and dead-code marking. This validator follows the separation between an optimizer and a consumer that checks its output. CompCert uses a posteriori validation with a separately verified checker for selected passes. [CompCert pass and proof inventory](https://compcert.org/doc/index.html) · [Rideau and Leroy on translation validation](https://xavierleroy.org/publi/validation-regalloc.pdf)
+
+## Artifact language and outcome
+
+The standalone `check_translation` program does not link the compiler frontend, optimizer, register allocator, encoder or LIR definitions. The first artifact line is `tv-lir-v1 x86_64-linux-gnu first-fold <arguments> <vregs>`. It describes a terminating straight-line SSA fragment with at most four Word64 arguments, 256 value registers and 1,024 instructions. Each instruction records its opcode and three canonical unsigned decimal operands. A terminal `RET id` or `TRAP` ends the artifact. An out-of-scope artifact produces exit 2 and an explicit `UNSUPPORTED`. Invalid artifacts and unequal outcomes produce exit 1. Only exit 0 supplies an accepted check.
+
+| Form | Meaning |
+| --- | --- |
+| `ARG dst ordinal 0` | Capture one immutable incoming Word64 argument by logical SysV ordinal. Distinct captures cannot reuse the ordinal. |
+| `CONST dst bits 0`, `COPY dst src 0` | Define a Word64 constant or copy an existing word or local address. |
+| `ADD dst a b`, `SUB dst a b` | Word arithmetic modulo 2⁶⁴. Addition also supports a private local address on the left and a provably constant nonnegative byte offset on the right. |
+| `MUL dst a b` | Multiply modulo 2⁶⁴ with at least one operand proved constant. |
+| `SHL dst a b`, `SHR dst a b` | Unsigned shifts by a proved constant below 64. Right shift also requires a constant value. This admits constant narrow-then-extend patterns. |
+| `SLOT dst words 0` | Create distinct uninitialized local words within a 256-word budget. Each local element occupies eight bytes. |
+| `LOAD dst address 0`, `STORE address value 0` | Read an initialized local word or write a Word64 to one aligned in-bounds local cell. |
+| `RET id`, `TRAP` | Return a Word64 or take the model's terminal trap. Private locals are unobservable outside the function. |
+
+Words and local addresses have separate kinds. An address cannot be returned or stored as a Word64. Each SSA definition is single assignment. Local memory accesses must be aligned, contained and initialized before reading. A proven one-past local address may exist as a value without being dereferenced. Calls, volatile effects, externally observable writes, checked-overflow operations, symbolic local offsets, general integer conversions, nonlinear symbolic multiplication, and production control flow including the trap CFG produce unsupported results. The artifact language has a terminal trap rule for standalone checks. The current exporter supports production snapshots with scalar returns.
+
+## Soundness argument
+
+Let R be the ring of 64-bit words modulo 2⁶⁴ and let x contain the universally quantified argument tuple. The validator represents a Word64 value as coefficients `(c, a₁, …, aₙ)` with denotation `c + Σ aᵢxᵢ` in R. The theorem for the artifact model is that if both fragments are accepted with equal observations, then for every x each has the same terminal trap or returns the same Word64.
+
+Apply induction on the ordered instructions separately to each fragment. The induction invariant maps every defined register and initialized local cell to its canonical value for all x, with each local capability naming the same abstract allocation and offset as in concrete evaluation. Literal and argument cases initialize this invariant. Addition, subtraction and constant scaling preserve it using the ring identities checked by `check_translation_rules`. The certificate contains exact base, accumulation-step, and identity equations, and the checker proves them by monomial normalization over R. A fixed left shift is scaling by `2^count` by the word definition. A right shift is accepted only when the operands are already constants. Each fresh slot is distinct; checked loads and stores preserve the invariant by replacing or retrieving exactly one cell. Copy preserves the entire typed value. At either terminal there is no outgoing hidden effect. Equality of coefficients implies equality for every argument tuple; equal trap outcomes have the same termination rule. A zero tuple and unit argument tuples also distinguish unequal affine forms.
+
+The polynomial checker machine-checks eight universally quantified transfer identities, including the base and inductive step equations used in this argument. The composition by induction, parser/decoder correspondence, and correctness of the executable Fil-C validator remain explicit proof obligations. Individual translation checks, the transfer-rule proofs, and a whole-pass proof have separate coverage. Whole production boundaries proved remain zero.
+
+The checked rules use modular unsigned arithmetic, bounded exponent fields and exact coefficient comparison. The kernel relies on ring algebra, the source language's defined Word64 operations, the declared typing and memory rules, and correct Fil-C execution. There are no unchecked premises supplied by a transformation certificate. [Transfer-rule certificate](../verification/translation_rules.cert) · [Rule checker](../verification/check_translation_rules.c)
+
+## Capturing and binding evidence
+
+The checked frontend supplies the fixture and its scalar declarations. A read-only observation records actual instructions immediately before and after the production invocation. Structurally unsupported operations are explicitly marked, and already dead instructions are omitted as inactive. The standalone consumer checks the resulting records. It does not call the optimizer or its def-use tables. The exporter, pre-selection scalar interpretation, and translation from full LIR to the artifact grammar remain trusted. This does not prove typed AST or MIR fidelity. The earlier closed-source typed-AST and LIR witness remains available.
+
+The manifest binds the source commit label, source bytes, compiler and producer hashes, compiler version, target, default optimization configuration, both LIR artifacts, the typed Word64 interface projection, the function byte span and both linked images. The release report separately attests a clean stable source snapshot. A verified extracted archive can supply its exact revision as `TRANSLATION_REV`. Without Git or an explicit revision the functional checks use an `unbound` label. A manifest establishes identity against the chosen inputs, while authenticity of the exporter, compiler build and source commit association remains a verification assumption. [Artifact format and TCB](TRUSTED_COMPUTING_BASE.md)
+
+## Linked x86-64 correspondence
+
+The same independent consumer can decode instructions from the driver-linked ELF64 executable. It locates the executable `.text` bytes through the ELF section and load headers and interprets the producer's per-function offset and length. Function-span fidelity, loader semantics and entry into the stated SysV function are assumptions. An independent run of the driver also reproduces the image emitted with the observer enabled.
+
+The model tracks 64-bit words, zero-extending 32-bit immediate moves, private stack addresses, the initialized stack frame, SysV callee-saved registers and RAX. It supports the observed register and memory moves, LEA, push/pop of the frame register, addition, subtraction, affine multiplication, return and deliberate UD2. Forward conditional branches are admitted only for a known zero flag from the supported TEST form. Unsupported encodings, symbolic conditions, out-of-frame accesses and changes to caller-visible registers or return behavior cannot pass. The decoder returns unsupported for instruction forms outside this scope. It covers neither the ELF startup path nor the wider x86-64 ISA, and no AArch64 instruction is modeled here.
+
+The six accepted functions have matched first-pass observations and linked-image behavior over all admitted Word64 inputs. The nonlinear product and dynamic branch fixtures are explicitly unsupported. A changed machine immediate is rejected even when both images match each other and the manifest is rebuilt. Decoder regression cases check known flags, a forward branch, traps, an unrecognized operation and a write beyond the private frame. [Standalone validator](../verification/check_translation.c) · [x86-64 model](../verification/translation_x86.c)

@@ -367,10 +367,13 @@ static void sc_opt_func(ScLirFunc *fn) {
     free(copy_of);
 }
 
-void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target) {
+void sc_lir_optimize_observed(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target,
+                              ScLirFoldObserver observer, void *context) {
     for (size_t i = 0; i < prog->func_count; ++i) {
         ScLirFunc *fn = &prog->funcs[i];
+        if (observer != nullptr) observer(fn, i, false, context);
         sc_opt_func(fn);
+        if (observer != nullptr) observer(fn, i, true, context);
         sc_lir_promote_stack(fn);
         sc_opt_func(fn);
     }
@@ -390,4 +393,8 @@ void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *tar
         sc_lir_rotate_loops(fn);
     }
     free(inlined);
+}
+
+void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target) {
+    sc_lir_optimize_observed(arena, prog, target, nullptr, nullptr);
 }

@@ -9,5 +9,7 @@ bool evidence_path(char *out, size_t size, const char *dir, const char *name);
 bool evidence_seal(const char *dir, const char *compiler, const char *producer);
 bool evidence_verify(const char *dir, const char *compiler, const char *producer);
 bool evidence_same_file(const char *first, const char *second);
+bool translation_evidence_seal(const char *dir, const char *compiler, const char *producer, const char *commit);
+bool translation_evidence_verify(const char *dir, const char *compiler, const char *producer, const char *commit);
 
 #endif
