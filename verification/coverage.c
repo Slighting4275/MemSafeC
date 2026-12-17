@@ -28,8 +28,16 @@ static void check_arena(const char *self) {
     REQUIRE((uintptr_t)fresh % 64 == 0 && fresh[0] == 0);
     sc_rt_arena_free(&arena);
     Result invalid = run_command_timeout((const char *const[]){ self, "--overflow", nullptr }, 5);
+    /* Both Fil-C libc variants report abort with SIGTRAP. Their diagnostic
+       headers differ in the spelling of abort. */
+    const bool reported_abort =
+        strstr(invalid.err.data, "filc user error: abort(3) called.\n") == invalid.err.data ||
+        strstr(invalid.err.data, "filc user error: abort() called\n") == invalid.err.data;
+    if (invalid.status != target_trap_status(TEST_RUN_FILC) || !reported_abort) {
+        fprintf(stderr, "arena overflow exited with status %d\n%s", invalid.status, invalid.err.data);
+    }
     REQUIRE(invalid.status == target_trap_status(TEST_RUN_FILC));
-    REQUIRE(strstr(invalid.err.data, "filc user error: abort(3) called.") != nullptr);
+    REQUIRE(reported_abort);
     free_result(invalid);
     puts("PASS MSC-015/024 C arena alignment, zeroing, growth, reuse, and oversized allocation failure");
 }

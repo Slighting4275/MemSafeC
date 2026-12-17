@@ -19,6 +19,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - Guarded-global checks follow resolved bindings and inspect all parts of conditional expressions. A local variable that shadows a guarded global retains its own binding, and checking applies beyond the first 64 guarded declarations.
 - The C arena runtime computes padding from the backing allocation, preserves alignment across chunk growth and reuse, and rejects overflowing size calculations before allocation.
 - The preprocessor honors supported `#embed` limits, preserves preprocessing-number boundaries, and points diagnostics at invalid numeric pastes and failing operators. [Diagnostic guide](docs/DIAGNOSTICS.md)
+- The arena overflow regression recognizes the exact abort diagnostics of both supported Fil-C libc builds and still requires the runtime trap.
 
 ### Validation
 
