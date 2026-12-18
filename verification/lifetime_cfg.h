@@ -95,17 +95,85 @@ static unsigned lifetime_step(const LifetimeGraph *g,LifetimeEvent event,
     return held[0]|(held[1]<<3);
 }
 
-static unsigned lifetime_path_errors(const LifetimeGraph *graph) {
+/* Alpha of one concrete occurrence. Pack the same coordinates consumed
+ * by demand_before. Empty, valid and invalid bindings remain distinct. */
+static unsigned lifetime_alpha(unsigned state) {
+    unsigned facts=0;
+    for (unsigned h=0;h<2;h++) {
+        unsigned value=(state>>(3*h))&7u, id=value&3u;
+        CHECK(id || !value);
+        if (id) facts|=((1u<<(id-1))|((value&4u)<<1))<<(4*h);
+    }
+    return facts;
+}
+
+static unsigned lifetime_row(const ScBorrowState *s) {
+    unsigned facts=0;
+    for (unsigned l=0;l<4;l++) {
+        CHECK(s->loans[l].num_words==1 && !(s->loans[l].words[0]>>s->loans[l].num_bits));
+        unsigned row=(unsigned)s->loans[l].words[0]|((unsigned)s->invalid[l]<<3);
+        if (l<2) CHECK(!row);
+        else facts|=row<<(4*(l-2));
+    }
+    return facts;
+}
+
+/* Observe the very same production solver used by sc_check_borrows_func.
+ * Compare its entire IN and OUT projection, including the dead predecessor.
+ * Independently transpose each block against every singleton output query. */
+static void lifetime_solution(ScArena *arena,const LifetimeGraph *g,const ScMirFunc *fn,
+                              const unsigned *entry,const unsigned *exit_facts) {
+    ScLoan loans[3]={};
+    uint32_t map[6][2]={},*maps[6]={},count=0;
+    ScBorrowState in[6]={},out[6]={},scratch={};
+    for (unsigned b=0;b<6;b++) {
+        maps[b]=map[b];
+        for (unsigned j=0;j<g->counts[b];j++) {
+            const ScMirStmt *s=&fn->blocks[b].stmts[j];
+            if (s->kind!=SC_MIR_BORROW) continue;
+            CHECK(count<3 && count==g->events[b][j].issue);
+            loans[count]=(ScLoan){.id=count,.is_mut=s->is_mut,.place=s->src};
+            map[b][j]=count++;
+        }
+    }
+    sc_bstate_alloc(arena,&scratch,4,count);
+    for (unsigned b=0;b<6;b++) {
+        sc_bstate_alloc(arena,&in[b],4,count);
+        sc_bstate_alloc(arena,&out[b],4,count);
+        CHECK(!lifetime_row(&in[b]) && !lifetime_row(&out[b]));
+    }
+    sc_solve_borrow_states(fn,loans,count,maps,in,out,&scratch);
+    for (unsigned b=0;b<6;b++) {
+        unsigned input=lifetime_row(&in[b]),output=lifetime_row(&out[b]);
+        CHECK(input==entry[b] && output==exit_facts[b]);
+        unsigned joined=0;
+        for (unsigned p=0;p<6;p++)
+            if (g->successors[p]&(1u<<b)) joined|=lifetime_row(&out[p]);
+        CHECK(input==joined);
+        for (unsigned bit=1;bit<256;bit<<=1) {
+            unsigned need=bit;
+            for (unsigned j=g->counts[b];j--;) need=demand_before(g,g->events[b][j],need,false);
+            CHECK(!!(need&(input|256u))==!!(output&bit));
+        }
+        sc_bstate_copy(&scratch,&in[b],4);
+        CHECK(!sc_transfer_borrow_block(fn,&fn->blocks[b],loans,count,maps[b],&scratch,nullptr));
+        CHECK(sc_bstate_equals(&scratch,&out[b],4));
+    }
+}
+
+static unsigned lifetime_path_errors(const LifetimeGraph *graph,unsigned *entry,unsigned *exit_facts) {
     bool seen[6][64]={};
     unsigned queue[6*64], head=0, tail=1, errors=0;
     queue[0]=0; seen[0][0]=true;
     while (head<tail) {
         unsigned node=queue[head++], block=node/64, state=node%64;
+        entry[block]|=lifetime_alpha(state);
         for (unsigned i=0;i<graph->counts[block];++i) {
             bool invalid_use=false;
             state=lifetime_step(graph,graph->events[block][i],state,&invalid_use);
             if (invalid_use) errors|=1u<<block;
         }
+        exit_facts[block]|=lifetime_alpha(state);
         for (unsigned next=0;next<6;++next)
             if ((graph->successors[block]&(1u<<next))&&!seen[next][state]) {
                 seen[next][state]=true;
@@ -186,7 +254,9 @@ static void production_lifetime_cfg(void) {
         FILE *diagnostics=tmpfile();
         CHECK(diagnostics);
         ScDiagEngine diag={.srcmgr=&sources,.out=diagnostics};
-        unsigned concrete=lifetime_path_errors(&g);
+        unsigned entry[6]={},exit_facts[6]={};
+        unsigned concrete=lifetime_path_errors(&g,entry,exit_facts);
+        lifetime_solution(&arena,&g,&fn,entry,exit_facts);
         CHECK(demand_errors(&g)==concrete);
         sc_check_borrows_func(&arena,&diag,&fn);
         CHECK(!concrete || diag.error_count!=0);
@@ -204,6 +274,7 @@ static void production_lifetime_cfg(void) {
         sc_arena_destroy(&arena);
     }
     sc_srcmgr_destroy(&sources);
+    puts("PASS production fixed points: 49152 boundary states, 196608 transposed coordinates");
     printf("PASS collecting lifetime paths: 4096 CFGs, %u concrete rejects, %u conservative rejects\n",
            concrete_reject,conservative_reject);
 }

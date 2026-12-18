@@ -1033,9 +1033,13 @@ static int liveness_proof(void) {
 
 #include "ownership_rules.h"
 #include "loan_state_rules.h"
+#include "borrow_transfer_rules.h"
+#include "borrow_solver_rules.h"
 
 int main(int argc, char **argv) {
     if (argc==4 && !strcmp(argv[1],"--loan-state")) return loan_state_proof(argv[2],argv[3]);
+    if (argc==5 && !strcmp(argv[1],"--borrow-transfer"))
+        return borrow_transfer_proof(argv[2],argv[3]) || sweep_proof(argv[2],argv[3]) || decision_proof(argv[3]) || return_proof(argv[4]);
     if (argc == 12 && strcmp(argv[1], "--ownership") == 0) return ownership_refinement(argv + 2);
     if (argc == 3 && strcmp(argv[1], "--bitset") == 0) {
         static char unit[512 * 1024];

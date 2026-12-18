@@ -156,6 +156,7 @@ static void sc_invalidate_conflicting(ScBorrowState *st,
             /* Conflict if either the access is a write OR the loan is mutable */
             if (is_write || ln->is_mut) {
                 st->invalid[l] = true;
+                st->invalid_is_arena[l] = false;
                 st->invalid_span[l] = conflict_span;
                 st->invalid_msg[l] = reason;
                 break;
@@ -369,6 +370,32 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
     return growth;
 }
 
+/* IN starts with parameter seeds and OUT at bottom. A sweep must repeat
+ * for ancestry growth even when the responsible holder dies in the block.
+ * The caller owns all rows, including the disjoint scratch state. */
+static void sc_solve_borrow_states(const ScMirFunc *fn, ScLoan *loans, uint32_t n_loans,
+                                   uint32_t **stmt_maps, ScBorrowState *in_st,
+                                   ScBorrowState *out_st, ScBorrowState *tmp) {
+    uint32_t n_blocks = fn->block_count;
+    uint32_t n_locals = fn->local_count;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (uint32_t b = 0; b < n_blocks; ++b) {
+            const ScMirBlock *bb = &fn->blocks[b];
+            for (size_t p = 0; p < bb->pred_count; ++p) {
+                (void)sc_bstate_join(&in_st[b], &out_st[bb->preds[p]], n_locals);
+            }
+            sc_bstate_copy(tmp, &in_st[b], n_locals);
+            changed |= sc_transfer_borrow_block(fn, bb, loans, n_loans, stmt_maps[b], tmp, nullptr);
+            if (!sc_bstate_equals(&out_st[b], tmp, n_locals)) {
+                sc_bstate_copy(&out_st[b], tmp, n_locals);
+                changed = true;
+            }
+        }
+    }
+}
+
 static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMirFunc *fn) {
     if (fn->block_count == 0 || fn->local_count == 0) {
         return;
@@ -439,22 +466,7 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
         sc_bitset_set(&in_st[0].loans[l], lid++);
     }
 
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (uint32_t b = 0; b < n_blocks; ++b) {
-            const ScMirBlock *bb = &fn->blocks[b];
-            for (size_t p = 0; p < bb->pred_count; ++p) {
-                (void)sc_bstate_join(&in_st[b], &out_st[bb->preds[p]], n_locals);
-            }
-            sc_bstate_copy(&tmp, &in_st[b], n_locals);
-            changed |= sc_transfer_borrow_block(fn, bb, loans, n_loans, stmt_maps[b], &tmp, nullptr);
-            if (!sc_bstate_equals(&out_st[b], &tmp, n_locals)) {
-                sc_bstate_copy(&out_st[b], &tmp, n_locals);
-                changed = true;
-            }
-        }
-    }
+    sc_solve_borrow_states(fn, loans, n_loans, stmt_maps, in_st, out_st, &tmp);
 
     /* Final diagnostic pass */
     for (uint32_t b = 0; b < n_blocks; ++b) {

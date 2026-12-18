@@ -309,6 +309,13 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS bitset union and equality source") &&
             strstr(result.out.data,"PASS frontend authority: 19 paths") &&
             strstr(result.out.data,"PASS authority induction, 8 row widths and cyclic ancestry") &&
+            strstr(result.out.data,"PASS returned origin projection: prefix union and unknown fallback, cardinality mutant rejected") &&
+            strstr(result.out.data,"PASS borrow transfer induction: 7 source bodies, 7 semantic mutants rejected") &&
+            strstr(result.out.data,"PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected") &&
+            strstr(result.out.data,"PASS borrow diagnostic induction and direct block transpose, wrong identifier rejected") &&
+            strstr(result.out.data,"PASS rebound diagnostic provenance: SC0403 then SC0401, stable replay") &&
+            strstr(result.out.data,"PASS cyclic production ancestry: joined parents, closure, arena exit and stable sweep") &&
+            strstr(result.out.data,"PASS production fixed points: 49152 boundary states, 196608 transposed coordinates") &&
             strstr(result.out.data,"PASS loan state source induction: 5 bodies, 3 semantic mutants rejected") &&
             strstr(result.out.data,"PASS lifetime model partitions: 256 recursive equations and 1024 storage atom cases") &&
             strstr(result.out.data,"PASS recursive region summaries: 256 call graphs, 512 return relations") &&
@@ -429,6 +436,18 @@ static void record_refinement_inputs(const char *dir) {
         free(artifact.data);
     }
     REQUIRE(fclose(manifest) == 0);
+    static const char *const borrow_inputs[] = {
+        "verification/borrow_decisions.h","verification/borrow_transfer_rules.h",
+        "verification/borrow_solver_rules.h","verification/ownership_test.c",
+    };
+    manifest=open_artifact(dir,"borrow-refinement.sha256");
+    for (size_t i=0;i<COUNT(borrow_inputs);++i) {
+        Blob artifact=read_file(borrow_inputs[i]);
+        digest(manifest,artifact);
+        fprintf(manifest,"  %s\n",borrow_inputs[i]);
+        free(artifact.data);
+    }
+    REQUIRE(fclose(manifest)==0);
     static const char *const authority_inputs[] = {
         "verification/authority_rules.h","verification/authority_cases.h","verification/loan_state_rules.h",
     };

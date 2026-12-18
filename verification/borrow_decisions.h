@@ -1,0 +1,79 @@
+/* The same holder first loses an arena loan, then receives an unrelated
+ * binding. An ordinary conflict must not reuse arena provenance. */
+static void borrow_decisions(ScArena *arena) {
+    ScSourceManager sources;
+    sc_srcmgr_init(&sources);
+    ScFileId file=sc_srcmgr_add_buffer(&sources,"rebind.sc","use\nnext\n",9);
+    ScStmt region={};
+    ScMirStmt statements[]={
+        {.kind=SC_MIR_BORROW,.src.local=0,.dst.local=1,.arena_region=&region},
+        {.kind=SC_MIR_ARENA_EXIT,.arena_region=&region},
+        {.kind=SC_MIR_DEREF_READ,.src.local=1,.span=sc_span_make(file,0,3)},
+        {.kind=SC_MIR_BORROW,.src.local=2,.dst.local=1},
+        {.kind=SC_MIR_WRITE_PLACE,.dst.local=2},
+        {.kind=SC_MIR_RETURN_VAL,.src.local=1,.span=sc_span_make(file,4,8)}
+    };
+    ScMirBlock block={.stmts=statements,.stmt_count=6};
+    ScMirFunc fn={.local_count=3,.blocks=&block,.block_count=1};
+    char logs[2][4096]={};
+    for (unsigned i=0;i<2;i++) {
+        FILE *out=tmpfile();
+        CHECK(out);
+        ScDiagEngine diag={.srcmgr=&sources,.out=out};
+        sc_check_borrows_func(arena,&diag,&fn);
+        CHECK(diag.error_count==2 && fflush(out)==0 && fseek(out,0,SEEK_SET)==0);
+        CHECK(fread(logs[i],1,sizeof logs[i]-1,out)<sizeof logs[i]-1 && feof(out));
+        CHECK(fclose(out)==0);
+        char *first=strstr(logs[i],"error[SC0403]"),*second=strstr(logs[i],"error[SC0401]");
+        if (!first || !second) fprintf(stderr,"%s",logs[i]);
+        CHECK(first && second && first<second);
+        char *location=strstr(first,"rebind.sc:1:1");
+        CHECK(location && location<second && strstr(second,"rebind.sc:2:1"));
+    }
+    CHECK(!strcmp(logs[0],logs[1]));
+    sc_srcmgr_destroy(&sources);
+    puts("PASS rebound diagnostic provenance: SC0403 then SC0401, stable replay");
+}
+
+/* An entry seed and a loop-carried alternative both reach the same
+ * derivation. Holder 2 receives 0 or 2, 3 receives 1, 4 receives 2.
+ * Static 1 <-> 2 is a cycle even though every dynamic parent is older. */
+static void borrow_cycle(ScArena *arena) {
+    ScStmt region={};
+    ScLoan loans[3]={
+        {.place={.local=0},.arena_region=&region},
+        {.id=1,.place={.local=2,.has_deref=true},.ancestors=sc_bitset_new(arena,3)},
+        {.id=2,.place={.local=3,.has_deref=true},.ancestors=sc_bitset_new(arena,3)}
+    };
+    ScMirStmt entry={.kind=SC_MIR_BORROW,.src=loans[0].place,.dst.local=2};
+    ScMirStmt body[]={
+        {.kind=SC_MIR_BORROW,.src=loans[1].place,.dst.local=3},
+        {.kind=SC_MIR_BORROW,.src=loans[2].place,.dst.local=4},
+        {.kind=SC_MIR_COPY_BORROW,.src.local=4,.dst.local=2}
+    };
+    ScMirStmt leave={.kind=SC_MIR_ARENA_EXIT,.arena_region=&region};
+    uint32_t incoming[]={0,1},back=1,ids[]={0,1,2,0},*maps[]={ids,ids+1,ids};
+    ScMirBlock blocks[]={
+        {.stmt_count=1,.stmts=&entry},
+        {.id=1,.stmt_count=3,.stmts=body,.preds=incoming,.pred_count=2},
+        {.id=2,.stmt_count=1,.stmts=&leave,.preds=&back,.pred_count=1}
+    };
+    ScMirFunc fn={.local_count=5,.blocks=blocks,.block_count=3};
+    ScBorrowState in[3]={},out[3]={},tmp={};
+    sc_bstate_alloc(arena,&tmp,5,3);
+    for (unsigned b=0;b<3;b++) {
+        sc_bstate_alloc(arena,&in[b],5,3);
+        sc_bstate_alloc(arena,&out[b],5,3);
+    }
+    sc_solve_borrow_states(&fn,loans,3,maps,in,out,&tmp);
+    CHECK(in[1].loans[2].words[0]==5 && out[1].loans[3].words[0]==2 && out[1].loans[4].words[0]==4);
+    CHECK(loans[1].ancestors.words[0]==7 && loans[2].ancestors.words[0]==7);
+    for (unsigned h=2;h<=4;h++)
+        CHECK(!in[2].invalid[h] && out[2].invalid[h] && out[2].invalid_is_arena[h]);
+    for (unsigned b=0;b<3;b++) {
+        sc_bstate_copy(&tmp,&in[b],5);
+        CHECK(!sc_transfer_borrow_block(&fn,&blocks[b],loans,3,maps[b],&tmp,nullptr));
+        CHECK(sc_bstate_equals(&tmp,&out[b],5));
+    }
+    puts("PASS cyclic production ancestry: joined parents, closure, arena exit and stable sweep");
+}

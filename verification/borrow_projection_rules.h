@@ -117,7 +117,7 @@ static bool verify_borrow_projection_source(const char *unit) {
         "for (uint32_t k = 0; k < n_loans; ++k) { if (!sc_bitset_test(&st->loans[l], k)) { continue; }"
         "const ScLoan *ln = &loans[k]; if (!sc_place_conflicts(ln->place, access_place) && !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) { continue; }"
         "if (!is_write && ln->is_two_phase) { continue; } if (is_write || ln->is_mut) {"
-        "st->invalid[l] = true; st->invalid_span[l] = conflict_span; st->invalid_msg[l] = reason; break; } } } }");
+        "st->invalid[l] = true; st->invalid_is_arena[l] = false; st->invalid_span[l] = conflict_span; st->invalid_msg[l] = reason; break; } } } }");
 }
 
 static bool verify_borrow_projection_sites(const char *unit) {
