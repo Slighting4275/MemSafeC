@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Interprocedural lifetimes (MSC-024)
+
+- Include writes through aliased formal members when resolving call effects. Preserve argument origins during simultaneous result replacement.
+- Skip empty ancestry word tails while keeping parent comparison order.
+- Add [call induction and regression checks](docs/INTERPROCEDURAL.md) and [validation results](docs/verification/e374243.md).
+
 - Track imported aggregate and pointee references, preserve overlapping indirect reads and check disjoint projections through copied parents. [MSC-024 results](docs/verification/3350c99.md) include 22 paired cases and the remaining alias assumptions.
 
 ### MSC-024 shared storage

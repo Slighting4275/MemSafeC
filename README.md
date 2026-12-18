@@ -22,6 +22,8 @@ The frontend cleanup checker adds conditional ordered plan selection, ownership 
 
 The ownership-dataflow increment checks conditional runtime flag correspondence, the complete original 7/7 exit and 12/12 move-analysis source inventories, and scoped temporary and borrow projection. Eight additional independent destructor traces matched across four local backend configurations. [Drop-flag proof scope](docs/FRONTEND_DROP_FLAGS.md)
 
+[Interprocedural borrowing](docs/INTERPROCEDURAL.md) covers shared argument storage, simultaneous reference results and recursive effects. Run `make verify-interprocedural` for the focused checks. [Validation and remaining contracts](docs/verification/e374243.md).
+
 [Canonical roots and borrowing](docs/CANONICAL_ROOTS.md) covers imported reference leaves, overlapping indirect loads and sibling conflicts through copied parents. Run `make verify-canonical-roots`. The [validation record](docs/verification/3350c99.md) separates local checks from pending physical qualification.
 
 [Shared storage at 8b7656d](docs/verification/8b7656d.md) covers aggregate-held references, indirect stores and slice uses. Run `make verify-origin-completeness` for the [conditional proof and regressions](docs/ORIGIN_COMPLETENESS.md). MSC-024 remains partial.

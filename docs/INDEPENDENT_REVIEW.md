@@ -1,5 +1,7 @@
 # Independent safety review package
 
+For [e374243](verification/e374243.md), use permission-preserving extraction and REPLAY.md. Verify all 18 borrow subjects including the three call headers, and replay each tree against its own producer manifests. The [effect ledger](verification/call-effects.tsv) lists conditional boundaries.
+
 For [3350c99](verification/3350c99.md), extract with tar -xpzf in a fresh directory and follow REPLAY.md. The 15 borrow inputs include three canonical-root subjects. Keep raw host differences for all three builds.
 
 The [8b7656d record](verification/8b7656d.md#distribution-and-independent-replay) adds four origin headers to the borrow manifest. Use permission-preserving extraction and the packaged REPLAY.md. The source revision and its subsequent report have distinct commit identities.

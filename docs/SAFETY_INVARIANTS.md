@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+The [e374243 review](verification/e374243.md) extends MSC-024 with conditional caller-side alias closure and prefix effects. All 28 identifiers retain their acceptance criteria and classifications.
+
 The [3350c99 review](verification/3350c99.md) preserves all 28 criteria. Formal leaf seeds and first-edge comparisons support MSC-004, MSC-005, MSC-006, MSC-016 and MSC-024 under the [declared domain](verification/root-domain.tsv). No partial classification changes.
 
 The [ace8984 review](verification/ace8984.md#original-invariants) relates the production transfer rules and caller theorem to these same requirements. All ten partial classifications remain.

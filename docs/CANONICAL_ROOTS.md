@@ -1,5 +1,7 @@
 # Canonical roots and first-edge conflicts
 
+[Interprocedural substitution](INTERPROCEDURAL.md) extends this result to aligned caller member rows. [Updated scope](verification/call-domain.tsv).
+
 Revision `3350c99aba2ee0917931be26ce6b9db779c86191`. Read alongside
 [the original closure](ORIGIN_COMPLETENESS.md), [the domain and S05 matrix](verification/root-domain.tsv),
 [the cumulative ledger](verification/storage-dependencies.tsv) and [the inventory](verification/root-function-inventory.tsv).

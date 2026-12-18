@@ -1,0 +1,15 @@
+{
+  "commit": "e374243ed3a1e5eb308e64b3a30a88542df61db0",
+  "scope": "conditional positive effect closure and bounded production observations",
+  "whole_program_proof": false,
+  "definitions": 1312, "patterns": 217, "structural": 67, "restricted": 58, "conditional": 46, "bounded": 63, "executable": 0,
+  "historical_decisions": {"accepted":37,"rejected":54},
+  "call_gate": {"accepted":15,"SC0401":15,"corrected":[25,27,29]},
+  "supplemental_defer": {"accepted":1,"SC0401":1},
+  "retained_old_source_conservative_rejections":1,
+  "rings": {"prefixes":70,"return_checks":599,"write_checks":1195,"exit_checks":1195,"read_checks":641,"extra_path_facts":8749},
+  "member_paths":16,"extra_member_sets":4,
+  "release_make_exit":2,"local_gates_passed":9,"omissions":0,
+  "host_objects_identical":51,"host_objects":113,"host_tools_identical":4,"host_tools":57,
+  "release_qualified": false
+}
