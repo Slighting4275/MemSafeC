@@ -1,0 +1,12 @@
+{
+ "implementation":"9ce402e2059d27cca9f60897d69920cb4d3202d4",
+ "commands":{"verify-frontend-preservation":0,"verify-summary-equivalence":0,"benchmark-summary-scaling":0,"verify-surviving-effects":0,"verify-destructor-effects":0,"verify-interprocedural":0,"verify-canonical-roots":0,"verify-origin-completeness":0,"verify-alias-correspondence":0,"verify-proofs":0,"safety-validation":0,"prepare-hardware-probes":0,"release-validation":2,"codegen-identity-default":2,"codegen-identity-parent":0,"build_b":0,"build_c":0},
+ "inventory":{"definitions":1321,"patterns":227,"structural":88,"restricted":79,"conditional":57,"bounded":84,"executable_proofs":0},
+ "enum_members":132,"S10_complete":false,"rule_rejections":21,"instance_rejections":25,
+ "route":{"inputs":32,"events":5045,"branches":974,"deferred":143,"blocks":23,"terminal_trap_cases":0},
+ "cleanup_statements":17,"depths":[0,1,2,4,7,8,9,10,16,32,64],
+ "historical":{"accepted":86,"rejected":103,"differences":0},
+ "updates":{"accepted":44,"SC0401":24,"changed":14},
+ "reproducible":{"objects":51,"tools":4,"varying_host":115,"preprocessing":224,"validator":16,"borrow":33},
+ "cpu3_ring_median_ms":[4.651,4.635],"frontend_peak_KiB":[144656,146656]
+}

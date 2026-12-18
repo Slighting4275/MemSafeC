@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+[Frontend preservation](FRONTEND_PRESERVATION.md) decomposes S10 into [24 obligations](verification/frontend-obligations.tsv). Predecessor inversion supports propagation under the graph contract. All 28 invariant identifiers and ten partial classifications remain unchanged.
+
 [8bfda55](verification/8bfda55.md) preserves the 28 invariant IDs and ten partial classifications. The [call operator](VERIFIED_SCALING.md) refines the S11 step feeding S12.10 and S12.11.
 
 [833a041](verification/833a041.md) extends conditional S11 and S12 coverage. All 28 invariant identifiers and the ten partial qualifications remain unchanged.

@@ -1,0 +1,133 @@
+category	ordinal	identifier	production	case_routes	case_labels_checked	complete_case_refinements	open_case_semantics	scalar_hits	cleanup_hits	depth_subjects	observations	boundary
+ScPrimKind	0	SC_PRIM_VOID	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	1	SC_PRIM_BOOL	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	2	SC_PRIM_CHAR	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	3	SC_PRIM_I8	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	4	SC_PRIM_U8	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	5	SC_PRIM_I16	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	6	SC_PRIM_U16	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	7	SC_PRIM_I32	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	8	SC_PRIM_U32	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	9	SC_PRIM_LONG	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	10	SC_PRIM_ULONG	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	11	SC_PRIM_LLONG	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	12	SC_PRIM_ULLONG	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	13	SC_PRIM_I64	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	14	SC_PRIM_U64	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	15	SC_PRIM_ISIZE	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	16	SC_PRIM_USIZE	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	17	SC_PRIM_F32	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScPrimKind	18	SC_PRIM_F64	sc_check_expr	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	0	SC_AST_TY_PRIM	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	1	SC_AST_TY_NAMED	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	2	SC_AST_TY_PTR	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	3	SC_AST_TY_ARRAY	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	4	SC_AST_TY_SLICE	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	5	SC_AST_TY_AUTO	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	6	SC_AST_TY_TYPEOF	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	7	SC_AST_TY_BITINT	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScAstTypeKind	8	SC_AST_TY_FUNC_PTR	sc_resolve_type	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	0	SC_TY_ERROR	sc_lower_expr_impl	0	0	0	0	0	0	0	rejected before checked analysis	companion or representation
+ScTypeKind	1	SC_TY_PRIM	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	2	SC_TY_STRUCT	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	3	SC_TY_ENUM	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	4	SC_TY_PTR	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	5	SC_TY_ARRAY	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	6	SC_TY_SLICE	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	7	SC_TY_BITINT	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	8	SC_TY_NULLPTR	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScTypeKind	9	SC_TY_FUNC	sc_lower_expr_impl	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScDeclKind	0	SC_DECL_FUNC	sc_lower_to_mir	0	0	0	0	0	0	0	body if present -> function entry	companion or representation
+ScDeclKind	1	SC_DECL_STRUCT	sc_lower_to_mir	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScDeclKind	2	SC_DECL_ENUM	sc_lower_to_mir	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScDeclKind	3	SC_DECL_TYPEDEF	sc_lower_to_mir	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScDeclKind	4	SC_DECL_GLOBAL	sc_lower_to_mir	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScDeclKind	5	SC_DECL_STATIC_ASSERT	sc_lower_to_mir	0	0	0	0	0	0	0	type or declaration metadata, no standalone event	companion or representation
+ScIndexKind	0	SC_INDEX_RAW	sc_lower_expr_impl	0	0	0	0	0	0	0	index metadata, coarse element projection	companion or representation
+ScIndexKind	1	SC_INDEX_CSTR	sc_lower_expr_impl	0	0	0	0	0	0	0	index metadata, coarse element projection	companion or representation
+ScIndexKind	2	SC_INDEX_ARGV	sc_lower_expr_impl	0	0	0	0	0	0	0	index metadata, coarse element projection	companion or representation
+ScIndexKind	3	SC_INDEX_ARRAY	sc_lower_expr_impl	0	0	0	0	0	0	0	index metadata, coarse element projection	companion or representation
+ScIndexKind	4	SC_INDEX_SLICE	sc_lower_expr_impl	0	0	0	0	0	0	0	index metadata, coarse element projection	companion or representation
+ScExitOwns	0	SC_OWNS_UNKNOWN	sc_exit_drop_plan	0	0	0	0	0	0	0	guard classification, requires dynamic selection	companion or representation
+ScExitOwns	1	SC_OWNS_YES	sc_exit_drop_plan	0	0	0	0	0	0	0	guard classification, requires dynamic selection	companion or representation
+ScExitOwns	2	SC_OWNS_NO	sc_exit_drop_plan	0	0	0	0	0	0	0	guard classification, requires dynamic selection	companion or representation
+ScExitOwns	3	SC_OWNS_MAYBE	sc_exit_drop_plan	0	0	0	0	0	0	0	guard classification, requires dynamic selection	companion or representation
+ScExitKind	0	SC_EXIT_DEFER	sc_lower_exit	1	1	0	1	0	0	0	evaluate deferred body	operand and path completeness
+ScExitKind	1	SC_EXIT_DROP	sc_lower_exit	1	1	0	1	0	0	0	select live nonreturned declaration	operand and path completeness
+ScExitKind	2	SC_EXIT_ARENA	sc_lower_exit	1	1	0	1	0	0	0	release arena	operand and path completeness
+ScExprKind	0	SC_EXPR_INT	sc_lower_expr_impl	1	1	0	1	1286	0	0	literal -> INIT	operand and path completeness
+ScExprKind	1	SC_EXPR_FLOAT	sc_lower_expr_impl	1	1	0	1	0	0	0	literal -> INIT	operand and path completeness
+ScExprKind	2	SC_EXPR_BOOL	sc_lower_expr_impl	1	1	0	1	0	0	0	literal -> INIT	operand and path completeness
+ScExprKind	3	SC_EXPR_CHAR	sc_lower_expr_impl	1	1	0	1	0	0	0	literal -> INIT	operand and path completeness
+ScExprKind	4	SC_EXPR_STR	sc_lower_expr_impl	1	1	0	1	0	0	0	static bytes -> INIT ADDRESS	operand and path completeness
+ScExprKind	5	SC_EXPR_NULLPTR	sc_lower_expr_impl	1	1	0	1	0	0	0	null -> INIT	operand and path completeness
+ScExprKind	6	SC_EXPR_IDENT	sc_lower_expr_impl	1	1	0	1	881	0	0	lookup -> READ or MOVE plus applicable USE	operand and path completeness
+ScExprKind	7	SC_EXPR_UNARY	sc_lower_expr_impl	1	1	0	1	0	0	0	operand -> borrow/read/update/deref with reference companions	operand and path completeness
+ScExprKind	8	SC_EXPR_BINARY	sc_lower_expr_impl	1	1	0	1	1508	0	0	assignment or compound or short circuit or ordered operands -> result	operand and path completeness
+ScExprKind	9	SC_EXPR_TERNARY	sc_lower_expr_impl	1	1	0	1	32	0	0	condition -> selected arm -> join INIT and applicable REF	operand and path completeness
+ScExprKind	10	SC_EXPR_CALL	sc_lower_expr_impl	1	1	0	1	32	0	0	callee and ordered arguments -> CALL with snapshots	operand and path completeness
+ScExprKind	11	SC_EXPR_MEMBER	sc_lower_expr_impl	1	1	0	1	0	0	0	base -> projected read or move and applicable load	operand and path completeness
+ScExprKind	12	SC_EXPR_INDEX	sc_lower_expr_impl	1	1	0	1	0	0	0	base and index -> bounds and access	operand and path completeness
+ScExprKind	13	SC_EXPR_SUBSLICE	sc_lower_expr_impl	1	1	0	1	0	0	0	view and bounds -> bounds and derived view	operand and path completeness
+ScExprKind	14	SC_EXPR_TAKE	sc_lower_expr_impl	1	1	0	1	0	0	0	selected owner -> TAKE	operand and path completeness
+ScExprKind	15	SC_EXPR_BIT_CAST	sc_lower_expr_impl	1	1	0	1	0	0	0	operand -> conversion and applicable transfer	operand and path completeness
+ScExprKind	16	SC_EXPR_CAST	sc_lower_expr_impl	1	1	0	1	0	0	0	operand -> conversion and applicable transfer	operand and path completeness
+ScExprKind	17	SC_EXPR_TYPE_QUERY	sc_lower_expr_impl	1	1	0	1	0	0	0	unevaluated -> INIT	operand and path completeness
+ScExprKind	18	SC_EXPR_SIZEOF_EXPR	sc_lower_expr_impl	1	1	0	1	0	0	0	unevaluated -> INIT	operand and path completeness
+ScExprKind	19	SC_EXPR_INIT_LIST	sc_lower_expr_impl	1	1	0	1	0	0	0	aggregate temporary -> ordered member stores	operand and path completeness
+ScExprKind	20	SC_EXPR_ARENA_ALLOC	sc_lower_expr_impl	1	1	0	1	0	0	0	size and allocation -> arena origin	operand and path completeness
+ScExprKind	21	SC_EXPR_DROP_FREE	sc_lower_expr_impl	1	1	0	1	0	0	0	internal glue only	operand and path completeness
+ScExprKind	22	SC_EXPR_GENERIC	sc_lower_expr_impl	1	1	0	1	0	0	0	earlier generic selection	operand and path completeness
+ScStmtKind	0	SC_STMT_BLOCK	sc_lower_stmt_impl	1	1	0	1	584	0	0	enter -> ordered statements -> exit and pop	operand and path completeness
+ScStmtKind	1	SC_STMT_VAR	sc_lower_stmt_impl	1	1	0	1	64	0	0	reserve -> initializer -> INIT or MOVE and companions -> bind	operand and path completeness
+ScStmtKind	2	SC_STMT_EXPR	sc_lower_stmt_impl	1	1	0	1	589	0	0	evaluate with discarded result	operand and path completeness
+ScStmtKind	3	SC_STMT_IF	sc_lower_stmt_impl	1	1	0	1	504	0	0	test -> selected arm -> join	operand and path completeness
+ScStmtKind	4	SC_STMT_WHILE	sc_lower_stmt_impl	1	1	0	1	32	0	0	header test -> body -> header	operand and path completeness
+ScStmtKind	5	SC_STMT_DO_WHILE	sc_lower_stmt_impl	1	1	0	1	0	0	0	body -> test -> repeat or leave	operand and path completeness
+ScStmtKind	6	SC_STMT_FOR	sc_lower_stmt_impl	1	1	0	1	0	0	0	initializer -> test -> body -> step -> test	operand and path completeness
+ScStmtKind	7	SC_STMT_RETURN	sc_lower_stmt_impl	1	1	0	1	32	0	0	evaluate -> RETURN_VAL if present -> cleanup -> RETURN	operand and path completeness
+ScStmtKind	8	SC_STMT_BREAK	sc_lower_stmt_impl	1	1	0	1	23	0	0	cleanup -> break target	operand and path completeness
+ScStmtKind	9	SC_STMT_CONTINUE	sc_lower_stmt_impl	1	1	0	1	68	0	0	cleanup -> continue target	operand and path completeness
+ScStmtKind	10	SC_STMT_GOTO	sc_lower_stmt_impl	1	1	0	1	0	0	0	cleanup -> label	operand and path completeness
+ScStmtKind	11	SC_STMT_LABEL	sc_lower_stmt_impl	1	1	0	1	0	0	0	bind block -> child	operand and path completeness
+ScStmtKind	12	SC_STMT_SWITCH	sc_lower_stmt_impl	1	1	0	1	0	0	0	selector -> case chain -> selected arm or fallback	operand and path completeness
+ScStmtKind	13	SC_STMT_DEFER	sc_lower_stmt_impl	1	1	0	1	143	0	0	register now -> evaluate at selected exit	operand and path completeness
+ScStmtKind	14	SC_STMT_ARENA	sc_lower_stmt_impl	1	1	0	1	0	0	0	enter -> body -> exit	operand and path completeness
+ScStmtKind	15	SC_STMT_ARENA_RESET	sc_lower_stmt_impl	1	1	0	1	0	0	0	resolve arena -> reset epoch	operand and path completeness
+ScStmtKind	16	SC_STMT_ARENA_FREE	sc_lower_stmt_impl	1	1	0	1	0	0	0	resolve arena -> expire	operand and path completeness
+ScStmtKind	17	SC_STMT_STATIC_ASSERT	sc_lower_stmt_impl	1	1	0	1	0	0	0	compile time only	operand and path completeness
+ScMirStmtKind	0	SC_MIR_INIT	sc_mir_emit	0	0	0	0	2922	6	0	initialize destination, separate reference event	companion or representation
+ScMirStmtKind	1	SC_MIR_MOVE	sc_mir_emit	0	0	0	0	0	2	0	consume source and transfer to destination	companion or representation
+ScMirStmtKind	2	SC_MIR_TAKE	sc_mir_emit	0	0	0	0	0	0	0	take and replace with null	companion or representation
+ScMirStmtKind	3	SC_MIR_BORROW	sc_mir_emit	0	0	0	0	0	0	11	create loan with mode and place	companion or representation
+ScMirStmtKind	4	SC_MIR_COPY_BORROW	sc_mir_emit	0	0	0	0	0	0	0	copy binding and invalidity	companion or representation
+ScMirStmtKind	5	SC_MIR_READ_PLACE	sc_mir_emit	0	0	0	0	1470	2	11	initialized place read	companion or representation
+ScMirStmtKind	6	SC_MIR_WRITE_PLACE	sc_mir_emit	0	0	0	0	589	0	0	write and invalidate conflicting loans	companion or representation
+ScMirStmtKind	7	SC_MIR_DEREF_READ	sc_mir_emit	0	0	0	0	0	0	0	observe pointer and read pointee	companion or representation
+ScMirStmtKind	8	SC_MIR_DEREF_WRITE	sc_mir_emit	0	0	0	0	0	0	0	observe pointer and mutate pointee	companion or representation
+ScMirStmtKind	9	SC_MIR_NULL_CHECK	sc_mir_emit	0	0	0	0	0	0	0	require non-null	companion or representation
+ScMirStmtKind	10	SC_MIR_ASSUME_NONNULL	sc_mir_emit	0	0	0	0	0	0	0	refine non-null	companion or representation
+ScMirStmtKind	11	SC_MIR_ASSUME_NULL	sc_mir_emit	0	0	0	0	0	0	0	refine null	companion or representation
+ScMirStmtKind	12	SC_MIR_TAG_CHECK	sc_mir_emit	0	0	0	0	0	0	0	require matching tag	companion or representation
+ScMirStmtKind	13	SC_MIR_ASSUME_TAG	sc_mir_emit	0	0	0	0	0	0	0	refine tag	companion or representation
+ScMirStmtKind	14	SC_MIR_RESET_TAG	sc_mir_emit	0	0	0	0	0	0	0	forget tag	companion or representation
+ScMirStmtKind	15	SC_MIR_ARENA_ENTER	sc_mir_emit	0	0	0	0	0	1	0	open epoch	companion or representation
+ScMirStmtKind	16	SC_MIR_ARENA_EXIT	sc_mir_emit	0	0	0	0	0	1	0	expire region	companion or representation
+ScMirStmtKind	17	SC_MIR_ARENA_RESET	sc_mir_emit	0	0	0	0	0	0	0	invalidate epoch	companion or representation
+ScMirStmtKind	18	SC_MIR_ARENA_FREE	sc_mir_emit	0	0	0	0	0	0	0	expire storage	companion or representation
+ScMirStmtKind	19	SC_MIR_BOUNDS_CHECK	sc_mir_emit	0	0	0	0	0	0	0	spatial observation	companion or representation
+ScMirStmtKind	20	SC_MIR_CALL	sc_mir_emit	0	0	0	0	32	2	0	argument demand -> activation -> continuation and result	companion or representation
+ScMirStmtKind	21	SC_MIR_DROP	sc_mir_emit	0	0	0	0	0	2	0	guarded demand and mutation plus destruction	companion or representation
+ScMirStmtKind	22	SC_MIR_RETURN_VAL	sc_mir_emit	0	0	0	0	32	1	0	escape and return demand	companion or representation
+ScMirStmtKind	23	SC_MIR_REF	sc_mir_emit	0	0	0	0	0	0	11	reference suboperation	companion or representation
+ScMirStmtKind	24	SC_MIR_NONNULL_STORE	sc_mir_emit	0	0	0	0	0	0	0	require non-null source	companion or representation
+ScMirRefKind	0	SC_REF_COPY	sc_mir_ref	0	0	0	0	0	0	0	copy origins	companion or representation
+ScMirRefKind	1	SC_REF_ADDRESS	sc_mir_ref	0	0	0	0	0	0	11	form address	companion or representation
+ScMirRefKind	2	SC_REF_LOAD	sc_mir_ref	0	0	0	0	0	0	0	load origins	companion or representation
+ScMirRefKind	3	SC_REF_STORE	sc_mir_ref	0	0	0	0	0	0	0	store origins	companion or representation
+ScMirRefKind	4	SC_REF_USE	sc_mir_ref	0	0	0	0	0	0	0	observe value	companion or representation
+ScMirRefKind	5	SC_REF_ZERO	sc_mir_ref	0	0	0	0	0	0	0	zero leaves	companion or representation
+ScMirTermKind	0	SC_TERM_NONE	sc_build_preds	0	0	0	0	0	0	0	unterminated or unreachable	companion or representation
+ScMirTermKind	1	SC_TERM_GOTO	sc_build_preds	0	0	0	0	749	0	0	one target	companion or representation
+ScMirTermKind	2	SC_TERM_BRANCH	sc_build_preds	0	0	0	0	974	0	0	selected target	companion or representation
+ScMirTermKind	3	SC_TERM_RETURN	sc_build_preds	0	0	0	0	32	0	0	no successor	companion or representation

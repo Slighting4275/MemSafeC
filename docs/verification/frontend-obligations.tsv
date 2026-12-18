@@ -1,0 +1,25 @@
+id	forms_and_required_prior_premise	production	prior_evidence	new_discharge	remaining	class
+S10.1	typed checked syntax has classified constructors	sc_check_expr sc_check_stmt	SPEC	enum roster checked against preprocessed definitions	well-formed trees and type elaboration	structural
+S10.2	lookup selects youngest visible declaration and pops restore suffix	sc_push_var sc_lookup_var sc_lookup_decl sc_leave_scope	place grammar	option step and shadowed route	unique IDs and all cleanup captures	conditional step
+S10.3	expressions preserve selected child order	sc_lower_expr_impl	block transfer	compound word and logical destination checks	other operand routes and child semantics	conditional branch
+S10.4	statements compose ordered subtraces	sc_lower_stmt_impl	control fixture	scalar block interpreter	all dispatch bodies	instance
+S10.5	place differences require real unblocked distinction	sc_extract_place_impl sc_ref_project	S03 S05	prefix implication and 11 paths	mixed dereference and indexing alignment	conditional step
+S10.6	borrow mode and origin companion identify same place	sc_ref_place sc_lower_expr_impl	S06	shared address and direct reads at depth	implicit reborrows and arbitrary holders	instance
+S10.7	moves transfer live obligations	sc_lower_expr_impl sc_lower_stmt_impl	moveck	two owner initializations in cleanup	all partial moves	instance
+S10.8	initializations precede required reads	sc_mir_emit sc_lower_stmt_impl	initialization solver	scalar route and cleanup order	arbitrary path initialization	instance
+S10.9	aggregate and element access observes address effects	sc_ref_place_impl sc_extract_place	S05	nested index mutation regressions	all layouts and aggregate transfers	bounded
+S10.10	slices preserve base and range	sc_ref_array sc_ref_place_impl	canonical roots	no new semantic discharge	bounds and subslice extraction	open
+S10.11	call evaluates actuals in required order	sc_lower_expr_impl	S11	scalar call operands	aggregate and two-phase reservation	instance
+S10.12	call result and return operand match source	sc_lower_stmt_impl sc_lower_expr_impl	S11	conditional scalar call and return	opaque calls and escaping origins	instance
+S10.13	temporary identity spans required lifetime	sc_mir_add_local sc_lower_expr_impl	S12.6	scalar temporary consistency	dynamic ownership and expiration	instance
+S10.14	replacement snapshots precede install and old destruction follows	sc_mir_store sc_lower_expr_impl	S12.7	retain previous evidence	general post-install observations	open
+S10.15	selected branch includes only required children	sc_mir_term_branch sc_lower_expr_impl	flow grammar	logical branch truth and prefix derivation	condition value and general child simulation	conditional branch
+S10.16	back edges restore header relation	sc_lower_stmt_impl	S08	relational base and step plus while routes	concrete invariant per loop	conditional step
+S10.17	switch dispatch and fallthrough select proper edge	sc_lower_stmt_impl	flow grammar	dispatch presence only	case evaluation and cleanup	structural
+S10.18	jump reaches legal label after exits	sc_mir_label_block sc_lower_stmt_impl	flow grammar	dispatch presence only	general label and depth correctness	structural
+S10.19	selected exit plan reaches ordered cleanup	sc_lower_exit sc_exits_plan	S12	early return sequence	all depth choices and exclusions	instance
+S10.20	defer evaluates on exit before applicable drops	sc_lower_exit	S12	reverse calls and declaration targets	body effects and guarded invocation	instance
+S10.21	arena closes after dependent cleanup	sc_lower_exit sc_lower_stmt_impl	S14 S15	enter and final exit	cross-scope dependencies and reset	instance
+S10.22	termination retains preceding events only	sc_lower_expr_impl sc_lower_exit	S12.14	stop prefix rule	trap mapping and runtime effects	conditional step
+S10.23	predecessors exactly invert in-range outgoing edges	sc_add_pred sc_build_preds	flow grammar	ordered unique inversion with coincident arms	valid generated targets and allocation	conditional source
+S10.24	every projected prefix has matching events and state	sc_lower_to_mir	S03-S12	sequence choice and loop composition on supplied fragments	all primitive correspondences and correlated state	open

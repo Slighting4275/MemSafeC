@@ -1,5 +1,7 @@
 # MemSafeC (`safec23`)
 
+[Frontend preservation](docs/FRONTEND_PRESERVATION.md) checks how source operations become safety MIR events. Run `make verify-frontend-preservation` to replay the checks. Compound bitwise and shift assignments and updates inside array indices now report conflicts that earlier builds missed. See the [validation report](docs/verification/9ce402e.md) for examples and proof limits.
+
 [Verified summary scaling](docs/VERIFIED_SCALING.md) cut the measured 16-leaf recursive solve from 102.646 to 4.549 ms. Run `make verify-summary-equivalence` for correctness and `make benchmark-summary-scaling` for timings. [Validation and limits](docs/verification/8bfda55.md).
 
 A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compiler is written in strict C23 (`-std=c23`) and built with **Fil-C** (`/opt/fil/bin/filcc`).

@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Safety MIR update events (MSC-024)
+
+- Preserve writes from `&=`, `|=`, `^=`, `<<=` and `>>=` and evaluate the operand place of increments and decrements. Fourteen newly tested live-borrow conflicts now produce SC0401.
+- Build unique predecessor lists in source order with a tail check.
+- Add [frontend verification](docs/FRONTEND_PRESERVATION.md), including independent scalar traces, cleanup order, projection depth and a checked constructor inventory.
+
 ### Indexed shared writers (MSC-024)
 
 - Prepare caller relationships once per entry snapshot and retire fired writer ranges per row. The [measured comparison](docs/verification/scaling-performance.md) includes the 16-leaf ring and dense unknown inputs.

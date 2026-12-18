@@ -1,5 +1,7 @@
 # Independent safety review package
 
+For [9ce402e](verification/9ce402e.md), extract with tar -xpzf, follow REPLAY.md, verify all 33 borrow inputs and compare both frontend.tsv and frontend.trace. Inspect the [24 S10 obligations](verification/frontend-obligations.tsv) before interpreting coverage.
+
 For [8bfda55](verification/8bfda55.md), use permission-preserving extraction and the packaged REPLAY.md. Include --scaling and check all 30 borrow subjects. The [comparison matrix](verification/matrix.tsv) is separate from semantic validation.
 
 For [833a041](verification/833a041.md), extract with tar -xpzf and follow REPLAY.md. Check both --destructor and --surviving against the five packaged production inputs. Compare host binaries independently of the sealed behavioral replay.

@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[9ce402e](verification/9ce402e.md) passed nine gates with zero omissions. [Frontend evidence](FRONTEND_PRESERVATION.md) adds conditional predecessor inversion and bounded translation checks. The [1,321 definitions](verification/frontend-function-inventory.tsv) include 227 explicit patterns, 88 structural, 79 restricted, 57 conditional whole-source and 84 bounded results. Complete executable proofs remain zero. S10 and physical qualification remain open.
+
 [8bfda55](verification/8bfda55.md) passed all nine gates with zero omissions. [Indexed propagation](VERIFIED_SCALING.md) preserves the represented closure. The [1,321 definitions](verification/scaling-function-inventory.tsv) include 226 patterns, 80 structural, 71 restricted, 55 conditional whole-source and 76 bounded executions. Complete executable proofs remain zero. Same-source physical qualification is pending.
 
 [833a041](verification/833a041.md) passed nine gates with zero omissions. [Surviving effects](SURVIVING_EFFECTS.md) adds two conditional source results. Among [1,317 definitions](verification/surviving-function-inventory.tsv), counts are 222 patterns, 76 structural, 67 restricted transfer, 53 conditional whole-source, 72 bounded executions and zero complete executable proofs. Full qualification remains pending.

@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[Frontend checks](FRONTEND_PRESERVATION.md) add verification/frontend_rules.h and verification/frontend_model.h. Trust includes the grammar-to-rule mapping, predicate lifting, checked-tree integrity, location and ID provenance and the independent interpreter. No production artifact export or additional runtime dependency is required.
+
 [Summary scaling](VERIFIED_SCALING.md) adds the source and Boolean case checks in verification/scaling_rules.h. Trust includes the mapping from C to those propositions, the written induction over the range permutation, stable entry and topology, helper contracts and valid arithmetic. The differential collector and timing drivers supply finite evidence only.
 
 [Surviving effects](SURVIVING_EFFECTS.md) trusts the Boolean coordinate encoding, selector partition, two-bit normal-path algebra and restricted C decoder in verification/surviving_rules.h. The forward collector, frontend fixtures and trace interpreter supply finite comparisons. Typed projection fidelity, complete events and arbitrary surviving heap changes remain assumptions.
