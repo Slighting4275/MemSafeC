@@ -1,0 +1,4 @@
+subject	before_min	before_med	before_max	before_iqr	after_min	after_med	after_max	after_iqr	delta_ms	delta_pct	speedup	prepare_ms	ranges	index_bytes	observation
+construct	120.7760	123.2400	126.0040	1.6410	119.2720	123.6580	126.7480	2.2670	0.4180	0.34	1.00	0.0000	0	0	3107
+replay	28.6370	29.2470	30.3050	0.7020	28.6610	29.7810	30.1200	0.7610	0.5340	1.83	0.98	0.0000	0	0	3107
+joint	61.3760	63.5740	68.7760	3.9880	61.8970	64.6350	67.4650	3.5510	1.0610	1.67	0.98	0.0000	0	0	10000

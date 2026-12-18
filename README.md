@@ -1,5 +1,7 @@
 # MemSafeC (`safec23`)
 
+[Unified frontend simulation](docs/FRONTEND_SIMULATION.md) checks how selected expression, statement and cleanup steps compose across finite execution prefixes. Run `make verify-frontend-simulation` to replay the derivations and test both backends. See the [results and open assumptions](docs/verification/1e39f51.md).
+
 [Statement semantics](docs/STATEMENT_SEMANTICS.md) covers loop targets, switch fallthrough, jumps and cleanup. Run `make verify-statement-semantics` to compare generated source paths with safety MIR and both backends. The [run report](docs/verification/995428f.md) separates local checks from release qualification.
 
 [Expression semantics](docs/EXPRESSION_SEMANTICS.md) covers nested slice evaluation, checked call bodies and owned replacement. Run `make verify-expression-semantics` to compare selected source evaluations with safety MIR and both backends. See the [measurements and remaining assumptions](docs/verification/7bef746.md).

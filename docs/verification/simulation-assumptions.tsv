@@ -1,0 +1,25 @@
+id	before	simulation_change	classification	residual_contract
+S10.1	checked node validity	typed clause premises checked	preserved	source typing and well-formed finite derivation
+S10.2	youngest binding and freshness	binding closure and reverse scans	reduced	fresh names and well-bracketed stack
+S10.3	child composition by hand	E cuts for selected expressions	model induction	primitive evaluation and order selection
+S10.4	sequence composition by hand	L and S mutual cuts	model induction	correct selected continuation
+S10.5	path composition	D field and index cuts	reduced	barriers and concrete path interpretation
+S10.6	companion origins	bounds propagate pointwise	preserved	authority and common loan key
+S10.7	move responsibility	leaf ownership invariant	reduced	paired token recipient
+S10.8	initialization and flags	leaf closure and product bounds	reduced	actual write and kill semantics
+S10.9	aggregate recursion	G selected leaf list	model induction	layout and leaf correspondence
+S10.10	backing extent supplied	E three arguments then q	preserved	descriptor lifetime and range validity
+S10.11	argument binding	two-child call cuts	reduced	argument mapping and reservation
+S10.12	return capture before cleanup	R and frame composition	reduced	result key and output summary extraction
+S10.13	expiration list	T composition and fresh occurrence checks	reduced	lifetime selection and generated identities
+S10.14	replacement token handoff	capture install destroy composition	reduced	distinct captured key and surviving writes
+S10.15	selected child cuts	branch and short rules	model induction	guard truth and production successor
+S10.16	finite header induction written	W F and P recursion	model induction	header restoration in local edges
+S10.17	switch continuation equations	switch and fall cuts	reduced	tag evidence and dispatch choice
+S10.18	ancestry walk by hand	ancestry closure and H traversal	reduced	unique parent chain and comparison truth
+S10.19	cleanup list composition	K recursion	model induction	correct exit partition and eligibility
+S10.20	deferred key stability	fresh head and current bit plus nested probes	reduced	renaming freshness and runtime address maps
+S10.21	arena lifecycle mapping	o S K z composition	preserved	epoch and dependent cleanup mapping
+S10.22	terminal prefix by hand	X ends in p	model induction	first terminal primitive semantics
+S10.23	selected edge and inversion	prefix cut on live edges	preserved	outgoing edge legality and predecessor contracts
+S10.24	arbitrary prefix induction written	P zero and extension plus paired inclusion	model induction	joint entry and primitive preservation at each actual source step

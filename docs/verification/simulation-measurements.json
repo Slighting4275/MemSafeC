@@ -1,0 +1,12 @@
+{
+  "implementation": "1e39f51927d0385e72efe295089c8619b3e7caa7",
+  "report": "1e39f51.json",
+  "certificate": {"relations":14,"clauses":70,"invariants":4,"invalid_certificates":22,"local_mutations":8,"invariant_mutations":8,"conditional":true},
+  "joint_paths": {"units":1,"bodies":4,"admitted":24,"unsupported":0,"resource_limited":0,"returns":24,"terminal":0,"constructions":166,"operand_instances":1240,"events":2475,"branches":228,"defers":78,"calls":286,"callee_steps":1716,"rejected_mutations":24,"differences":0},
+  "separate_backend_fixtures": {"constant":"3","combined":"34","nested":"78645436","cleanup":"27324855631","terminal":"273248556","terminal_status":37},
+  "regression":{"accepted":136,"rejected":133,"changed":0,"parent_codegen_comparisons":2928},
+  "inventory":{"definitions":1323,"patterns":231,"structural":100,"transfer":85,"conditional":67,"bounded":96,"complete_executable":0},
+  "release":{"passed_gates":9,"omitted":0,"reporter":1,"make":2,"qualified":false},
+  "identical_across_three":{"objects":[46,113],"tools":[4,57],"validator_i":[16,16],"borrow":[54,54],"frontend":[27,27],"statement":[17,18],"simulation":[14,15]},
+  "proof_scope":"Finite selected derivations given typed primitive correspondence and related entry"
+}

@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[Unified simulation](FRONTEND_SIMULATION.md) trusts the grammar, primitive contracts, ordinal proof checker, finite transition definitions and invariant checker. Replay checks the supplied derivation independently of the producer. Instance evidence additionally trusts the evaluator, production object access and comparison harness.
+
 [Statement verification](STATEMENT_SEMANTICS.md) additionally trusts the Boolean abstraction, rule checker, checked-node access, event comparator, deterministic generator and fixture oracles in verification/statement_rules.h, frontend_model.h and statement_model.h. The source matcher reads Fil-C preprocessing. Correct token interpretation, endpoint synchronization, export fidelity and general C execution remain assumptions. No new inference primitive enters the kernel.
 
 [Expression verification](EXPRESSION_SEMANTICS.md) additionally trusts the checked-record accessors, scalar evaluator, affine certificate construction, Boolean rule encodings, source recognizers, trace matching and probe contracts. The independent scalar interpretation consumes shared checked syntax. General type elaboration, provenance, runtime and executable correspondence remain open.

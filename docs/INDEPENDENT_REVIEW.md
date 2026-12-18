@@ -1,5 +1,7 @@
 # Independent safety review package
 
+For [1e39f51](verification/1e39f51.md), verify SHA256SUMS after permission-preserving extraction. Follow REPLAY.md to check the archived frontend.cert with the separately built validator before regenerating traces. See [inference rules](FRONTEND_SIMULATION.md).
+
 For [995428f](verification/995428f.md), use the matching distribution and the local review archive. Extract with `tar -xpzf` into an empty directory, run `sha256sum -c SHA256SUMS` there and follow REPLAY.md. Run `make verify-statement-semantics` in the extracted source and compare build/tests/statement.trace and statement-routes.tsv with the packaged evidence. Preserve the original binaries when checking rebuilt artifacts.
 
 For [7bef746](verification/7bef746.md), extract the review archive with `tar -xpzf`, check SHA256SUMS and follow REPLAY.md. Run `make verify-expression-semantics` from the clean implementation tree. Review the [24 assumptions](verification/expression-assumptions.tsv) separately from the generated [selector roster](verification/expression-routes.tsv).

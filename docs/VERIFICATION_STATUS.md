@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[1e39f51](verification/1e39f51.md) passed all nine gates with zero omissions. [Conditional induction](FRONTEND_SIMULATION.md) covers selected finite derivations. The inventory now records 67 conditional refinements and zero executable proofs. Full target qualification remains pending.
+
 [995428f](verification/995428f.md) passed nine local gates with zero omitted cases. [Statement correspondence](STATEMENT_SEMANTICS.md) covers selected continuation and cleanup rules. The [inventory](verification/statement-function-inventory.tsv) records 1,323 definitions, 231 patterns, 98 structural checks, 83 restricted transfers, 64 conditional refinements, 94 bounded executions and zero executable proofs. MSC-024 remains partial.
 
 [7bef746](verification/7bef746.md) passed nine local gates with zero omissions. [Expression correspondence](EXPRESSION_SEMANTICS.md) adds conditional range, overwrite and composition results. The [1,323 definitions](verification/expression-function-inventory.tsv) include 229 patterns, 95 structural, 82 restricted, 60 conditional whole-source and 91 bounded results. Complete executable proofs remain zero. General S10 and physical qualification remain open.

@@ -4,10 +4,15 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Unified frontend simulation (MSC-024)
+
+- Fixed Fil-C compilation when a constant return leaves a renamed hiding declaration unused. Both backends now print 3 on the original deferred-read example and retain 34 when returning the inner value.
+- Added `make verify-frontend-certificates` for conditional induction and `make verify-frontend-simulation` for combined source, MIR and backend checks. [Scope and replay](docs/FRONTEND_SIMULATION.md)
+
 ### Statement control flow and cleanup (MSC-024)
 
 - A goto into a sibling block now reports SC0221 even when both scopes have equal depth. This prevents a jump from bypassing registered cleanup.
-- Deferred reads retain their original lexical binding when a later declaration hides it. Generated C can now diagnose a genuinely unused hiding variable.
+- Deferred reads retain their original lexical binding when a later declaration hides it.
 - Added `make verify-statement-semantics` for continuation rules, source-to-MIR path comparisons and backend cleanup observations. See the [results and limits](docs/verification/995428f.md).
 
 ### Expression ordering (MSC-024)
