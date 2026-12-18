@@ -501,6 +501,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/primitive_registry.tsv","verification/primitive_producer.h","verification/primitive_rules.h",
         "verification/primitive_cases.h","verification/primitive_source.h","verification/primitive_witness.h",
         "verification/primitive_stop.h","verification/primitive_stop.sc","verification/primitive_unused.sc",
+        "verification/primitive_order.sc",
         "build/tests/primitive.rules","build/tests/primitive.cert","build/tests/primitive.tsv","build/tests/primitive.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");

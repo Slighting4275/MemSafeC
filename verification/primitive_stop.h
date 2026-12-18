@@ -49,6 +49,7 @@ static void pr_stop(FILE *io,bool emit,ScTargetInfo *target,PrGraph *g){
         g->node[cut].e.callee=SC_SYM_NONE;
         REQUIRE(!pr_check(g,f,&proof));
         ex_execute(path,"primitive-stop",37,"");
+        ex_execute("verification/primitive_order.sc","primitive-order",0,"123456");
         Result r=run_command((const char *[]){"build/safec23","build","--backend=filcc","--no-review",
             "verification/primitive_unused.sc","-o","build/tests/primitive-unused",nullptr});
         REQUIRE(r.status==1&&r.err.data&&strstr(r.err.data,"unused variable")&&strstr(r.err.data,"unrelated"));

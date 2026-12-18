@@ -971,6 +971,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 case SC_TOK_STAR_EQ:  ovf_mac = "SC_OVF_MUL"; ovf_compound = true; break;
                 default: break;
             }
+            const ScExpr *index = op == SC_TOK_EQ && e->binary.lhs->kind == SC_EXPR_INDEX
+                                      ? e->binary.lhs->index.index : nullptr;
+            while (index && index->kind == SC_EXPR_CAST) index = index->cast.expr;
             const char *compound = int_operands ? sc_compound_c(op) : nullptr;
             if (compound != nullptr) {
                 sc_emit_place_update(em, e->binary.lhs, e->binary.rhs, compound, sc_arith_check(op),
@@ -994,6 +997,13 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 fputs("_sc_a ", em->out);
                 fputs(sc_binop_c(op), em->out);
                 fputs(" _sc_b; })", em->out);
+            } else if (index && index->kind == SC_EXPR_CALL) {
+                /* Plain C assignment does not sequence the subscript before the value. */
+                fputs("({ auto _sc_dest = &(", em->out);
+                sc_emit_lvalue(em, e->binary.lhs);
+                fputs("); (*_sc_dest = ", em->out);
+                sc_emit_expr(em, e->binary.rhs, true, e->binary.lhs->ty);
+                fputs("); })", em->out);
             } else if (int_operands && sc_emit_is_comparison(op) && !em->static_init) {
                 sc_emit_int_compare(em, e);
             } else {

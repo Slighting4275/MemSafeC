@@ -1530,6 +1530,11 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                     }
                     return p_v;
                 }
+                /* Evaluate a subscript call once, including its bounds check, before the RHS. */
+                const ScExpr *index = e->binary.lhs->kind == SC_EXPR_INDEX ? e->binary.lhs->index.index : nullptr;
+                while (index && index->kind == SC_EXPR_CAST) index = index->cast.expr;
+                bool early = index && index->kind == SC_EXPR_CALL;
+                uint32_t address = early ? lir_lower_lvalue_addr(lc, e->binary.lhs) : SC_VREG_NONE;
                 bool raw_f32 = lir_is_f32(e->binary.lhs->ty) &&
                                (lir_f32_binary_op(lc, e->binary.rhs) != LIR_NOP ||
                                 (e->binary.rhs->kind == SC_EXPR_BIT_CAST && lir_is_f32(e->binary.rhs->ty)));
@@ -1539,7 +1544,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 if (bf != nullptr) {
                     return lir_bf_write(lc, lir_bf_base(lc, e->binary.lhs), bf, val);
                 }
-                uint32_t addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
+                uint32_t addr = early ? address : lir_lower_lvalue_addr(lc, e->binary.lhs);
                 if (addr != SC_VREG_NONE) {
                     lir_emit(lc, (ScLirInst){
                         .op = LIR_STORE, .a = addr, .b = val,
