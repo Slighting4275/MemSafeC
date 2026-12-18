@@ -320,6 +320,9 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS root precision: 18 loop, 6 combined, 24 alternative, 8 extra uses, 4 necessary uses") &&
             strstr(result.out.data,"PASS root frontend: 11 accepted and 11 SC0401 decisions") &&
             strstr(result.out.data,"PASS root collector: 140 exact, 36 conservative, 4 incoming leaves") &&
+            strstr(result.out.data,"PASS writer equivalence: indexed join, pending rank, upper bound and closure, 25 rejections") &&
+            strstr(result.out.data,"PASS summary replacement: returned new binding, exit 2") &&
+            strstr(result.out.data,"PASS indexed closure: 147456 rows, 1769472 relations") &&
             strstr(result.out.data,"PASS surviving induction: overwrite coverage, prefix mutation and backward demand, 21 rejections") &&
             strstr(result.out.data,"PASS surviving collector: 32768 graph cases") &&
             strstr(result.out.data,"PASS surviving frontend: 16 accepted and 16 SC0401 decisions") &&
@@ -468,6 +471,8 @@ static void record_refinement_inputs(const char *dir) {
         "verification/call_cases.h","verification/call_rules.h","verification/call_collect.h",
         "verification/destructor_cases.h","verification/destructor_rules.h","verification/destructor_trace.sc",
         "verification/surviving_cases.h","verification/surviving_rules.h","verification/surviving_collect.h","verification/surviving_trace.sc",
+        "verification/scaling_rules.h","verification/scaling_model.h","verification/validated_closure.h",
+        "verification/summary_replacement.sc","verification/summary_scaling.h",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

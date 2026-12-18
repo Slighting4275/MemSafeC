@@ -360,6 +360,14 @@ int main(void) {
     destructor_execution();
     survivor_cases();
     survivor_trace();
+    Result compiled=run_command((const char *[]){"build/safec23","build","--backend=native","--no-review",
+        "verification/summary_replacement.sc","-o","build/tests/summary-replacement",nullptr});
+    REQUIRE(compiled.status==0);
+    free_result(compiled);
+    Result replaced=run_command((const char *[]){"build/tests/summary-replacement",nullptr});
+    REQUIRE(replaced.status==2&&!replaced.out.size&&!replaced.err.size);
+    free_result(replaced);
+    puts("PASS summary replacement: returned new binding, exit 2");
     static const char fixture[]="verification/lifetime_control.sc";
     ScTargetInfo target;
     REQUIRE(sc_target_parse("x86_64-linux-gnu",&target));

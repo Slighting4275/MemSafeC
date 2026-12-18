@@ -121,6 +121,19 @@ typedef struct ScRegionSummary {
 } ScRegionSummary;
 
 typedef struct ScRegionProgram ScRegionProgram;
+/* Caller scratch. Only coordinates survive between row evaluations.
+ * Self-recursive calls can extend the write rows between substitutions. */
+typedef struct ScRegionBinding {
+    const ScBitSet *actual;
+    ScRegionView single;
+    bool present, unknown, multiple;
+} ScRegionBinding;
+
+typedef struct ScRegionWriter {
+    uint32_t trigger, own, first, count;
+} ScRegionWriter;
+
+typedef enum { SC_ROW_ONLY, SC_NEW_CALL, SC_INDEXED } ScRegionBatch;
 
 typedef struct ScRegionCheck {
     const ScMirFunc *fn;
@@ -143,6 +156,10 @@ typedef struct ScRegionCheck {
     ScBitSet mapped;
     ScBitSet *call_entry;
     ScBitSet call_inputs, active_inputs;
+    ScRegionBinding *bindings;
+    ScRegionWriter *writers;
+    size_t binding_cap, writer_cap, writer_count;
+    ScRegionBatch batch;
     bool *call_written;
     ScRegionSummary summary;
     ScBitSet *outputs;
@@ -897,6 +914,96 @@ static bool sc_region_shared_member(const ScRegionCheck *check, const ScBitSet *
     }
     return false;
 }
+static bool sc_region_nonempty(const ScBitSet *row) {
+    for (uint32_t w = 0; w < row->num_words; ++w)
+        if (row->words[w]) return true;
+    return false;
+}
+
+static ScRegionBinding sc_region_binding(const ScRegionCheck *check, const ScBitSet *actual) {
+    ScRegionBinding binding = { .actual = actual };
+    for (uint32_t id = 0; id < check->origin_count; ++id) {
+        if (id == SC_REGION_NULL || !sc_bitset_test(actual, id)) continue;
+        if (binding.present) binding.multiple = true;
+        binding.present = true;
+        if (id == SC_REGION_UNKNOWN) {
+            binding.unknown = true;
+            break;
+        }
+        binding.single = check->origins[id].view;
+    }
+    return binding;
+}
+
+static void sc_region_add_writer(ScRegionCheck *check, ScRegionWriter writer) {
+    if (check->writer_count == check->writer_cap) {
+        if (check->writer_cap > SIZE_MAX / 2 / sizeof(ScRegionWriter)) abort();
+        size_t cap = check->writer_cap ? 2 * check->writer_cap : 8;
+        ScRegionWriter *rows = sc_arena_alloc_array(check->scratch, ScRegionWriter, cap);
+        if (check->writer_count) memcpy(rows, check->writers, check->writer_count * sizeof(*rows));
+        check->writers = rows;
+        check->writer_cap = cap;
+    }
+    check->writers[check->writer_count++] = writer;
+}
+
+/* Prepare once per frozen entry. Outputs are unique by (arg, leaf).
+ * No test of a mutable effect bit belongs in this index. */
+static void sc_region_index_writers(ScRegionCheck *check, const ScBitSet *entry,
+                                    const ScMirStmt *call, const ScRegionSummary *summary) {
+    check->writer_count = 0;
+    if (summary->output_count > check->binding_cap) {
+        size_t cap = summary->output_count;
+        if (cap > SIZE_MAX / 2 / sizeof(ScRegionBinding)) abort();
+        check->binding_cap = 2 * cap;
+        check->bindings = sc_arena_alloc_array(check->scratch, ScRegionBinding, check->binding_cap);
+    }
+    for (uint32_t p = 0; p < summary->output_count; ++p) {
+        const ScRegionOutput *out = &summary->outputs[p];
+        const ScBitSet *actual = sc_region_argument_leaf(check, entry, call, out->arg, out->leaf);
+        check->bindings[p] = sc_region_binding(check, actual);
+    }
+    ScRegionBinding left = {};
+    for (uint32_t k = 0; k < summary->input_count; ++k) {
+        const ScRegionInput *in = &summary->inputs[k];
+        if (in->member == SC_LOCAL_NONE) continue;
+        const ScBitSet *actual = sc_region_argument_leaf(check, entry, call, in->arg, in->leaf);
+        if (actual != left.actual) left = sc_region_binding(check, actual);
+        if (!left.present) continue;
+        uint32_t own = UINT32_MAX;
+        for (uint32_t p = 0; p < summary->output_count; ++p) {
+            const ScRegionOutput *out = &summary->outputs[p];
+            if (out->arg == in->arg && out->leaf == in->leaf && in->member < out->effect_count)
+                own = out->first_effect + in->member;
+        }
+        for (uint32_t p = 0; p < summary->output_count; ++p) {
+            const ScRegionOutput *out = &summary->outputs[p];
+            if (out->arg == in->arg && out->leaf == in->leaf) continue;
+            ScRegionBinding right = check->bindings[p];
+            if (!right.present || !out->effect_count) continue;
+            ScRegionWriter edge = {SC_REGION_NULL + 1 + k, own, out->first_effect, 1};
+            if (left.unknown || right.unknown) {
+                edge.count = out->effect_count;
+                sc_region_add_writer(check, edge);
+            } else if (!left.multiple && !right.multiple) {
+                if (in->member >= sc_region_width(left.single)) continue;
+                uint32_t slot = left.single.slot + in->member;
+                if (slot < right.single.slot) continue;
+                uint32_t j = slot - right.single.slot;
+                if (j >= sc_region_width(right.single) || j >= out->effect_count) continue;
+                edge.first += j;
+                sc_region_add_writer(check, edge);
+            } else {
+                for (uint32_t j = 0; j < out->effect_count; ++j) {
+                    if (!sc_region_shared_member(check, actual, in->member, right.actual, j)) continue;
+                    edge.first = out->first_effect + j;
+                    sc_region_add_writer(check, edge);
+                }
+            }
+        }
+    }
+}
+
 
 /* Close a callee row under actual aliases before either region or
  * loan substitution. Scratch is caller-owned, consumed before reuse,
@@ -904,7 +1011,12 @@ static bool sc_region_shared_member(const ScRegionCheck *check, const ScBitSet *
 static const ScBitSet *sc_region_call_inputs(ScRegionCheck *check, const ScBitSet *entry,
                                              const ScMirStmt *call, const ScRegionSummary *summary,
                                              const ScBitSet *origins) {
-    if (summary->output_count < 2 || !sc_bitset_count(origins)) return origins;
+    if (summary->output_count < 2 || !sc_region_nonempty(origins)) return origins;
+    if (check->batch != SC_INDEXED) {
+        sc_region_index_writers(check, entry, call, summary);
+        if (check->batch == SC_NEW_CALL) check->batch = SC_INDEXED;
+    }
+    if (!check->writer_count) return origins;
     ScBitSet *row = &check->call_inputs;
     if (row->num_words < origins->num_words) *row = sc_bitset_new(check->scratch, origins->num_bits);
     ScBitSet active = *row;
@@ -912,35 +1024,28 @@ static const ScBitSet *sc_region_call_inputs(ScRegionCheck *check, const ScBitSe
     active.num_words = origins->num_words;
     check->active_inputs = active;
     sc_region_copy(&check->active_inputs, origins);
+    /* Compact untriggered ranges in place. A fired range stays satisfied
+     * for this row. Restore the full permutation on the next evaluation. */
+    size_t pending = check->writer_count;
     bool changed;
     do {
         changed = false;
-        for (uint32_t k = 0; k < summary->input_count; ++k) {
-            const ScRegionInput *in = &summary->inputs[k];
-            if (in->member == SC_LOCAL_NONE) continue;
-            bool feeds = sc_bitset_test(&active, SC_REGION_NULL + 1 + k);
-            /* A strong local store can remove the formal member bit
-             * before a load. Its replacement can still be superseded
-             * through a different, aliased output on the same path. */
-            for (uint32_t p = 0; !feeds && p < summary->output_count; ++p) {
-                const ScRegionOutput *own = &summary->outputs[p];
-                if (own->arg == in->arg && own->leaf == in->leaf && in->member < own->effect_count)
-                    feeds = sc_bitset_intersects(&active, &summary->effects[own->first_effect + in->member].writes);
+        size_t i = 0;
+        while (i < pending) {
+            ScRegionWriter edge = check->writers[i];
+            if (!sc_bitset_test(&active, edge.trigger) &&
+                (edge.own == UINT32_MAX || !sc_bitset_intersects(&active, &summary->effects[edge.own].writes))) {
+                ++i;
+                continue;
             }
-            if (!feeds) continue;
-            const ScBitSet *left = sc_region_argument_leaf(check, entry, call, in->arg, in->leaf);
-            for (uint32_t o = 0; o < summary->output_count; ++o) {
-                const ScRegionOutput *out = &summary->outputs[o];
-                if (in->arg == out->arg && in->leaf == out->leaf) continue;
-                const ScBitSet *right = sc_region_argument_leaf(check, entry, call, out->arg, out->leaf);
-                for (uint32_t j = 0; j < out->effect_count; ++j) {
-                    const ScBitSet *writes = &summary->effects[out->first_effect + j].writes;
-                    if (sc_bitset_count(writes) && sc_region_shared_member(check, left, in->member, right, j))
-                        changed |= sc_bitset_union_with(&active, writes);
-                }
+            check->writers[i] = check->writers[--pending];
+            check->writers[pending] = edge;
+            for (uint32_t j = 0; j < edge.count; ++j) {
+                const ScBitSet *writes = &summary->effects[edge.first + j].writes;
+                changed |= sc_bitset_union_with(&active, writes);
             }
         }
-    } while (changed);
+    } while (changed && pending);
     return &check->active_inputs;
 }
 
@@ -1123,6 +1228,7 @@ static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStm
     }
     const ScRegionSummary *summary = &callee->summary;
     const ScBitSet *entry = state;
+    check->batch = SC_NEW_CALL;
     if (summary->output_count != 0) {
         /* All substitutions observe the state at call entry, even if two out
          * arguments can address the same caller storage. */
@@ -1149,7 +1255,7 @@ static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStm
         sc_region_mutations(check, &check->mapped, field);
     }
     if (summary->output_count != 0) sc_region_call_writes(check, entry, state, stmt, summary, diag);
-    if (!summary->may_return) return false;
+    if (!summary->may_return) { check->batch = SC_ROW_ONLY; return false; }
     /* Calls without output effects still need simultaneous replacement.
      * Gather only the result lanes when entry aliases state. */
     ScBitSet *result = entry == state ? check->call_entry : state;
@@ -1161,6 +1267,7 @@ static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStm
             sc_region_copy(value, &check->unknown);
         }
     }
+    check->batch = SC_ROW_ONLY;
     if (result != state) {
         for (uint32_t i = 0; i < sc_region_width(dst); ++i)
             sc_region_copy(&state[dst.slot + i], &result[dst.slot + i]);
@@ -1344,6 +1451,7 @@ static void sc_region_export_call(ScRegionCheck *check, const ScBitSet *state, S
     ScLoanCall *call = sc_arena_alloc(check->export_arena, ScLoanCall);
     call->reads = sc_arena_alloc_array(check->export_arena, ScLoanRange *, s->call_arg_count);
     s->loan_call = call;
+    check->batch = SC_NEW_CALL;
     const ScBitSet *reads = sc_region_call_inputs(check, state, s, summary, &summary->reads);
     for (uint32_t j = 0; j < summary->input_count; ++j) {
         const ScRegionInput *in = &summary->inputs[j];
@@ -1353,7 +1461,7 @@ static void sc_region_export_call(ScRegionCheck *check, const ScBitSet *state, S
             sc_type_is_reference(check->fn->locals[local].type)) continue;
         sc_region_input_holders(check, state, s, in, &call->reads[in->arg]);
     }
-    if (!summary->may_return) return;
+    if (!summary->may_return) { check->batch = SC_ROW_ONLY; return; }
     ScLoanEffect **tail = &call->effects;
     uint32_t count = 0;
     ScRegionView dst = sc_region_local_view(check, s->dst);
@@ -1402,6 +1510,7 @@ static void sc_region_export_call(ScRegionCheck *check, const ScBitSet *state, S
         tail = &row->next;
         ++count;
     }
+    check->batch = SC_ROW_ONLY;
     if (count > check->export_fn->loan_scratch) check->export_fn->loan_scratch = count;
 }
 

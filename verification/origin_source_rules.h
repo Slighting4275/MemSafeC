@@ -98,6 +98,7 @@ static bool origin_region_body(const char *unit) {
         "ScLoanCall *call = ((ScLoanCall *)sc_arena_calloc_aligned((check->export_arena), 1, sizeof(ScLoanCall), alignof(ScLoanCall))); "
         "call->reads = ((ScLoanRange * *)sc_arena_calloc_aligned((check->export_arena), (s->call_arg_count), sizeof(ScLoanRange *), alignof(ScLoanRange *))); "
         "s->loan_call = call; "
+        "check->batch = SC_NEW_CALL; "
         "const ScBitSet *reads = sc_region_call_inputs(check, state, s, summary, &summary->reads); "
         "for (uint32_t j = 0; j < summary->input_count; ++j) { "
         "const ScRegionInput *in = &summary->inputs[j]; "
@@ -107,7 +108,7 @@ static bool origin_region_body(const char *unit) {
         "sc_type_is_reference(check->fn->locals[local].type)) continue; "
         "sc_region_input_holders(check, state, s, in, &call->reads[in->arg]); "
         "} "
-        "if (!summary->may_return) return; "
+        "if (!summary->may_return) { check->batch = SC_ROW_ONLY; return; } "
         "ScLoanEffect **tail = &call->effects; "
         "uint32_t count = 0; "
         "ScRegionView dst = sc_region_local_view(check, s->dst); "
@@ -156,6 +157,7 @@ static bool origin_region_body(const char *unit) {
         "tail = &row->next; "
         "++count; "
         "} "
+        "check->batch = SC_ROW_ONLY; "
         "if (count > check->export_fn->loan_scratch) check->export_fn->loan_scratch = count; "
         "}")) return false;
     if (!cleanup_body(unit, "static void sc_region_export_flow(ScRegionCheck *check, const ScBitSet *state, ScMirStmt *s) {",

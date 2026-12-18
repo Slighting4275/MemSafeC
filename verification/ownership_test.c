@@ -249,8 +249,12 @@ static void temporaries(ScArena *arena, ScInterner *intern) {
 #include "root_collect.h"
 #include "call_collect.h"
 #include "surviving_collect.h"
+#include "scaling_model.h"
 
-int main(void) {
+#include "summary_scaling.h"
+int main(int argc,char **argv) {
+    if(argc==2&&!strcmp(argv[1],"--benchmark"))return scaling_benchmark();
+    CHECK(argc==1);
     ScArena arena;
     ScInterner intern;
     sc_arena_init(&arena,4096);
@@ -266,6 +270,7 @@ int main(void) {
     collect_roots(&arena);
     call_collect(&arena);
     surviving_collect(&arena);
+    scaling_model(&arena);
     borrow_cycle(&arena);
     markings();
     transfers(&arena);
