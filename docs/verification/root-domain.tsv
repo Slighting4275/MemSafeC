@@ -1,0 +1,20 @@
+id	category	result	boundary
+S05.1	single direct storage and incoming leaves	conditional source refinement	formal lanes and scalar bindings seeded, independent caller aliases need alignment
+S05.2	fields including nested siblings	conditional induction	aligned parent and contained derivations with certified disjoint field layouts
+S05.3	arrays and arrays of records	conservative projection	element identity collapsed, dynamic bounds and layout required
+S05.4	slices and shifted slices	conditional affine	requires correct backing offset and stride before erasure
+S05.5	aggregate-held references	conditional source refinement	specified incoming spans and transfers, initialized active leaf premise
+S05.6	indirect store and nested references	conditional source and bounded	snapshot for address and indirect loads, reseed non-contained dereference
+S05.7	cross-holder sibling paths	conditional induction	copied parent through common site, incomparable histories outstanding
+S05.8	multiple origins and destinations	conditional induction	union retains alternatives given complete targets
+S05.9	loop-carried references	conditional induction	finite prefixes, event fidelity required
+S05.10	returned references	conditional substitution	requires supplied selected rows and call effects
+S05.11	reused allocations and arenas	checked model	runtime generation and reset contract
+S05.12	unknown backing	bounded and conditional	unresolved store to unresolved load, mixed known and unknown aliases open
+S05	imported reference arguments	conditional source refinement	names formal inputs without proving alias separation
+S06	descendant conflict	conditional induction	contained first edge, imported modes bounded from above
+S10	frontend	bounded executions	arbitrary companions outstanding
+S11	recursive calls	bounded executions	general summary derivation outstanding
+S11	external calls	trusted external contract	all observable reads writes and escapes supplied
+S12	destructors	conditional	user effects and cleanup demand required
+S23	unsupported language operations	unsupported	no semantic theorem or new admission

@@ -1,5 +1,7 @@
 # Independent safety review package
 
+For [3350c99](verification/3350c99.md), extract with tar -xpzf in a fresh directory and follow REPLAY.md. The 15 borrow inputs include three canonical-root subjects. Keep raw host differences for all three builds.
+
 The [8b7656d record](verification/8b7656d.md#distribution-and-independent-replay) adds four origin headers to the borrow manifest. Use permission-preserving extraction and the packaged REPLAY.md. The source revision and its subsequent report have distinct commit identities.
 
 The [e804788 review](verification/e804788.md) adds three storage subjects to the borrow manifest. Use REPLAY.md in the local archive for permission-preserving extraction and replay. [Assumptions](verification/storage-dependencies.tsv) include the unresolved common-origin and event obligations.

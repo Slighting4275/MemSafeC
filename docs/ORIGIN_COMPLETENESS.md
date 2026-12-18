@@ -1,5 +1,7 @@
 # Shared storage and cross-holder origins
 
+[Canonical roots](CANONICAL_ROOTS.md) extends these nine rules with input seeds and copied-parent conflict witnesses. The table below records the earlier baseline.
+
 This extends [the storage model](STORAGE_CORRESPONDENCE.md) and
 [the 25 statement equations](BLOCK_TRANSFER.md) for implementation
 `8b7656d710e9232128f48a0166fae8867db805e4`. Run

@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+The [3350c99 review](verification/3350c99.md) preserves all 28 criteria. Formal leaf seeds and first-edge comparisons support MSC-004, MSC-005, MSC-006, MSC-016 and MSC-024 under the [declared domain](verification/root-domain.tsv). No partial classification changes.
+
 The [ace8984 review](verification/ace8984.md#original-invariants) relates the production transfer rules and caller theorem to these same requirements. All ten partial classifications remain.
 
 The [ebe86f1 invariant review](verification/ebe86f1.md#invariant-review) maps the new borrow source results and their boundaries to these same 28 requirements. No partial classification changes.

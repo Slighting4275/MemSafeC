@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[3350c99](verification/3350c99.md) passed all nine local gates with zero omissions. Physical qualification remains pending. [Canonical roots](CANONICAL_ROOTS.md) adds four conditional source refinements. The [1,310 definitions](verification/root-function-inventory.tsv) have 215 explicit patterns, 61 structural classifications, 52 restricted transfers, 40 conditional whole-source refinements, 57 bounded executions and zero complete executable proofs. These counts overlap.
+
 [8b7656d](verification/8b7656d.md) passed nine local gates with zero omissions. Same-commit physical evidence is missing. [Origin correspondence](ORIGIN_COMPLETENESS.md) proves closure for represented issues and frozen projections. [1309 definitions](verification/origin-function-inventory.tsv) include 214 explicit patterns, 57 structural classifications, 48 restricted transfers, 36 conditional whole-source judgments, 53 bounded executions and zero complete executable proofs. These categories overlap.
 
 The [storage assessment](verification/e804788.md) records the [conditional overlap and path argument](STORAGE_CORRESPONDENCE.md) and [open dependencies](verification/storage-dependencies.tsv).

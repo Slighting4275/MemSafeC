@@ -1,5 +1,7 @@
 # Trusted computing base
 
+The [canonical-root argument](CANONICAL_ROOTS.md) trusts the C transcription of guard and scan semantics, Boolean closure and affine kernel, grammar admission and Fil-C. It replaces the need to assume distinct address and result buffers for indirect region reads and supplies a copied-parent witness for aligned contained derivations. Caller alias contracts, layout, hidden demand and scratch validity remain explicit in the [ledger](verification/storage-dependencies.tsv).
+
 The [block and caller theorem](BLOCK_TRANSFER.md) now derives the local monotone transfer contract for the restricted production grammar. The source decoder, rule semantics, memory and diagnostic contracts, region analysis, MIR completeness, alias coverage and runtime services remain trust boundaries.
 
 The [borrow refinement](BORROW_REFINEMENT.md) reduces assumptions about thirteen source bodies under restricted C semantics. Trust remains in the source reader, rule interpretation, statement and call contracts, origin and epoch coverage and the two frontend projections. The solver theorem assumes monotone silent block transfer.

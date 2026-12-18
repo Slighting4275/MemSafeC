@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+- Track imported aggregate and pointee references, preserve overlapping indirect reads and check disjoint projections through copied parents. [MSC-024 results](docs/verification/3350c99.md) include 22 paired cases and the remaining alias assumptions.
+
 ### MSC-024 shared storage
 
 - Carry loan sets and invalidations through projected aggregate leaves, indirect stores and supplied call summaries.
