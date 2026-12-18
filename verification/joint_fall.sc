@@ -1,0 +1,1 @@
+enum Kind {A=0,B=1}; [[sc::tagged_by(tag)]] struct V {enum Kind tag; union{[[sc::when(A)]] int a;[[sc::when(B)]] int b;};};int test(const struct V *p){switch(p->tag){case A:sc_print_i64(7);[[fallthrough]];case B:return p->b;default:return 0;}} int main(void){return 0;}

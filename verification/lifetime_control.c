@@ -353,10 +353,12 @@ static void final_pass(const ScLirFunc *fn,size_t index,ScLirPassKind pass,void 
 #include "frontend_model.h"
 #include "expression_model.h"
 #include "statement_model.h"
+#include "simulation_model.h"
 int main(void) {
     frontend_preservation();
     expression_tests();
     statement_tests();
+    simulation_tests();
     authority_cases();
     storage_cases();
     origin_cases();

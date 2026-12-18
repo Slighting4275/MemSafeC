@@ -328,6 +328,10 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS expression rules:") &&
             strstr(result.out.data,"PASS statement rules:") && strstr(result.out.data,"PASS statement paths: 64 returns, 428 nodes, 4700 visits, 10556 events, 1640 branches, 348 iterations, 176 switches, 48 falls, 144 jumps, 372 defers, 320 blocks, 16 mutations") &&
             strstr(result.out.data,"PASS statement targets: 4 exit plans, 2 tag matches, 8 diagnostic cases, 5 paths per backend including exit 37") &&
+            strstr(result.out.data,"PASS simulation induction: 70 constructors, 14 relations, 22 invalid certificates and 8 local mutations rejected, 4 inductive invariants with 8 negative checks") &&
+            strstr(result.out.data,"PASS joint paths: 24 returns, 166 constructions, 1240 binding checks, 2475 events, 228 branches, 78 defers, 286 calls, 1716 callee steps, 24 rejected instances") &&
+            strstr(result.out.data,"PASS deferred binding: constant 3, nested 78645436 on both backends") &&
+            strstr(result.out.data,"PASS correlated cleanup: 27324855631, terminal 273248556 exit 37, SC0401 and SC0504") &&
             strstr(result.out.data,"PASS expression pairs: 6 accepted and 6 SC0401 decisions, 5 arithmetic boundaries") &&
             strstr(result.out.data,"PASS slice and replacement: 30940 ranges, 39 view and 12 replacement statements, 22 rejected mutations") &&
             strstr(result.out.data,"PASS writer equivalence: indexed join, pending rank, upper bound and closure, 25 rejections") &&
@@ -487,6 +491,10 @@ static void record_refinement_inputs(const char *dir) {
         "verification/expression_rules.h","verification/expression_scalar.h","verification/expression_model.h",
         "verification/expression_views.h","verification/expression.sc","verification/expression_order.sc","build/obj-release/sema/checks.i",
         "verification/statement_rules.h","verification/statement_model.h","verification/statement.sc",
+        "verification/simulation_rules.h","verification/simulation_producer.h","verification/simulation_invariant.h",
+        "verification/simulation_model.h","verification/deferred_return.sc","verification/deferred_nested.sc",
+        "verification/joint_cleanup.sc","verification/joint_conflict.sc","verification/joint_match.sc","verification/joint_fall.sc",
+        "build/tests/frontend.cert",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

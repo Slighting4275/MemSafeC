@@ -1046,8 +1046,12 @@ static int liveness_proof(void) {
 #include "frontend_rules.h"
 #include "expression_rules.h"
 #include "statement_rules.h"
+#include "simulation_rules.h"
+#include "simulation_producer.h"
 
 int main(int argc, char **argv) {
+    if (argc==3 && !strcmp(argv[1],"--derive-simulation")) return sim_entry(argv+2,true);
+    if (argc==6 && !strcmp(argv[1],"--check-simulation")) return sim_entry(argv+2,false);
     if (argc==7 && !strcmp(argv[1],"--expressions")) return expression_proof(argv+2);
     if (argc==5 && !strcmp(argv[1],"--statements")) return statement_proof(argv+2);
     if (argc==5 && !strcmp(argv[1],"--frontend")) return frontend_proof(argv+2);

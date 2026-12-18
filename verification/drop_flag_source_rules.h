@@ -205,7 +205,7 @@ static bool verify_flag_c_sites(const char *unit) {
         cleanup_body(stmt, "case SC_STMT_VAR: {",
         "const ScTemporaryDrop *plan = s->var.init != nullptr ? s->var.init->temporary_drops : nullptr;"
         "sc_emit_temporary_decls(em, plan); if (s->var.init != nullptr) sc_emit_call_sequence_decls(em, s->var.init->call_sequences);"
-        "sc_indent(em); if (s->var.used_at_compile_time) fputs(\"[[maybe_unused]] \", em->out);"
+        "sc_indent(em); if (s->var.used_at_compile_time || s->var.renamed_for_defer) fputs(\"[[maybe_unused]] \", em->out);"
         "if (s->var.is_static) fputs(\"static \", em->out);"
         "sc_emit_type(em, s->var.resolved_type, sc_intern_str(em->intern, s->var.name), false);"
         "if (s->var.init != nullptr) { fputs(\" = \", em->out); em->static_init = s->var.is_static;"

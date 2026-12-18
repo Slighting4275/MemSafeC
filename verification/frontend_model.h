@@ -5,6 +5,7 @@ typedef struct { uint32_t value; const void *key; } FrontValue;
 typedef struct {
     ScSymId name;
     FrontValue cell;
+    size_t instance;
 } FrontBinding;
 typedef struct {
     ScMirStmtKind op;
@@ -14,6 +15,7 @@ typedef struct {
     ScSymId callee;
     bool branch,taken;
     const ScStmt *region;
+    size_t source_instance,dest_instance;
 } FrontEvent;
 typedef struct {
     FrontBinding *env;
@@ -22,6 +24,7 @@ typedef struct {
     const ScFrontend *fe;
     FILE *audit;
     unsigned level;
+    size_t constructions;
     size_t depth,count;
     unsigned deferred;
     unsigned executions,iterations,falls,jumps,switches;
@@ -39,9 +42,14 @@ static FrontBinding *front_lookup(FrontRun *r,ScSymId name) {
 }
 static void front_push(FrontRun *r,ScSymId name,const void *decl,uint32_t value) {
     if(r->depth==r->bindings)r->env=ex_grow(r->env,&r->bindings,sizeof *r->env);
-    r->env[r->depth++]=(FrontBinding){name,{value,decl}};
+    r->env[r->depth++]=(FrontBinding){name,{value,decl},++r->constructions};
 }
 static void front_event(FrontRun *r,FrontEvent event) {
+    for(size_t i=r->depth;i;i--){
+        const FrontBinding *b=r->env+i-1;
+        if(event.src==b->cell.key)event.source_instance=b->instance;
+        if(event.dst==b->cell.key)event.dest_instance=b->instance;
+    }
     if(r->count==r->events)r->trace=ex_grow(r->trace,&r->events,sizeof *r->trace);
     r->trace[r->count++]=event;
 }
@@ -335,7 +343,8 @@ static bool front_place(const ScMirFunc *f,const void **names,ScMirPlace p,const
     }
     return names[p.local]==key;
 }
-static bool front_path(const ScMirFunc *f,const FrontRun *r,FILE *out,const void **keys){
+static bool front_path(const ScMirFunc *f,const FrontRun *r,FILE *out,const void **keys,size_t *instance){
+    size_t serial=0;
     size_t i=0;
     unsigned block=0;
     for(size_t steps=0;steps<=(r->count+1)*f->block_count;steps++){
@@ -350,6 +359,10 @@ static bool front_path(const ScMirFunc *f,const FrontRun *r,FILE *out,const void
             if((e->src||s->kind==SC_MIR_INIT||s->kind==SC_MIR_WRITE_PLACE)&&
                !front_place(f,keys,s->src,e->src,nullptr))return false;
             if(e->dst&&!front_place(f,keys,s->dst,e->dst,e->temporary))return false;
+            if(e->source_instance&&(s->src.local>=f->local_count||instance[s->src.local]!=e->source_instance))return false;
+            if(s->kind==SC_MIR_INIT&&s->dst.local<f->local_count&&!f->locals[s->dst.local].is_temp)
+                instance[s->dst.local]=++serial;
+            if(e->dest_instance&&(s->dst.local>=f->local_count||instance[s->dst.local]!=e->dest_instance))return false;
             if(e->op==SC_MIR_CALL){
                 if(s->callee_name!=e->callee||s->call_arg_count!=2||!s->call_args||!s->ref_args)return false;
                 for(unsigned k=0;k<2;k++)
@@ -375,7 +388,10 @@ static bool front_match(const ScMirFunc *f,const FrontRun *r,FILE *out){
     if(!front_cfg(f)||f->local_count>1048576)return false;
     const void **keys=calloc(f->local_count?f->local_count:1,sizeof *keys);
     REQUIRE(keys);
-    bool ok=front_path(f,r,out,keys);
+    size_t *instance=calloc(f->local_count?f->local_count:1,sizeof *instance);
+    REQUIRE(instance);
+    bool ok=front_path(f,r,out,keys,instance);
+    free(instance);
     free(keys);
     return ok;
 }

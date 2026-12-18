@@ -3094,6 +3094,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             ScSymEntry *entry = sc_push_sym(tc, s->var.name, ty, s->var.is_const);
             entry->local_decl = s;
             if (rename) {
+                s->var.renamed_for_defer = true;
                 ScInterner *in = tc->ctx->intern;
                 uint32_t before = in->count;
                 char buf[64];

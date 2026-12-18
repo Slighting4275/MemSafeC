@@ -431,6 +431,7 @@ struct ScStmt {
             bool is_const;
             bool is_static;
             bool used_at_compile_time;
+            bool renamed_for_defer; /* A deferred use still names the outer binding. */
             bool drop_flag; /* ADR 0004: it has a drop flag, set by the move checker */
         } var;
         struct {
