@@ -2,6 +2,34 @@
 
 #include "sema/layout.h"
 
+/* Checked expression trees are depth limited. Inspect only the address
+ * computation, including calls below arithmetic and conditional indices. */
+bool sc_address_calls(const ScExpr *e) {
+    while (e) {
+        switch (e->kind) {
+            case SC_EXPR_CALL: return true;
+            case SC_EXPR_CAST: e = e->cast.expr; break;
+            case SC_EXPR_UNARY: e = e->unary.operand; break;
+            case SC_EXPR_MEMBER: e = e->member.base; break;
+            case SC_EXPR_INDEX:
+                if (sc_address_calls(e->index.index)) return true;
+                e = e->index.base;
+                break;
+            case SC_EXPR_BINARY:
+                if (sc_address_calls(e->binary.lhs)) return true;
+                e = e->binary.rhs;
+                break;
+            case SC_EXPR_TERNARY:
+                if (sc_address_calls(e->ternary.cond) ||
+                    sc_address_calls(e->ternary.then_expr)) return true;
+                e = e->ternary.else_expr;
+                break;
+            default: return false;
+        }
+    }
+    return false;
+}
+
 bool sc_ctype_is_unsigned(const ScTargetInfo *target, const ScType *ty) {
     if (ty == nullptr) return false;
     if (ty->kind == SC_TY_BITINT) return ty->bitint.is_unsigned;

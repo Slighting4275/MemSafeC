@@ -84,6 +84,7 @@ static void pr_stmt(PrGraph *g,const ScStmt *s);
 static void pr_block(PrGraph *g,const ScStmt *s,bool function){
     unsigned base=g->depth;
     const ScStmt **stack=nullptr;
+    unsigned registered[PR_LIMIT];
     size_t cap=0,n=0,at=0;
     pr_silent(g,'h',s->span);
     REQUIRE(s->kind==SC_STMT_BLOCK&&!s->block.is_unsafe);
@@ -92,6 +93,8 @@ static void pr_block(PrGraph *g,const ScStmt *s,bool function){
         const ScStmt *x=s->block.stmts[i];
         if(x->kind==SC_STMT_DEFER){
             if(n==cap)stack=ex_grow(stack,&cap,sizeof *stack);
+            REQUIRE(n<PR_LIMIT);
+            registered[n]=g->depth;
             stack[n++]=x->defer_s.body;
             pr_silent(g,'f',x->span);
         }else if(function&&i+1==s->block.count){
@@ -103,6 +106,7 @@ static void pr_block(PrGraph *g,const ScStmt *s,bool function){
     }
     while(n){
         const ScStmt *body=stack[--n];
+        g->depth=registered[n];
         front_action(exit,&at,SC_EXIT_DEFER,body);
         pr_silent(g,'s',body->span);
         pr_stmt(g,body);

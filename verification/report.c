@@ -331,6 +331,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS primitive contracts: 24 symbols, 70 historical and 7 additional clauses, 4 closed relations, 27 negative checks") &&
             strstr(result.out.data,"PASS primitive terminal: 12 cuts, external exit 37, 2 mutations, unrelated unused rejected") &&
             strstr(result.out.data,"PASS primitive witnesses: 9 CFGs, 546 cuts, 553 edges, 219 silent, 16 splits, 56 paths, 168 visits, 8600 steps, 5096 observations, 787 rejected") &&
+            strstr(result.out.data,"PASS GD1 9 bodies 546 cuts both move fixed points ") &&
             strstr(result.out.data,"PASS simulation induction: 70 constructors, 14 relations, 22 invalid certificates and 8 local mutations rejected, 4 inductive invariants with 8 negative checks") &&
             strstr(result.out.data,"PASS joint paths: 24 returns, 166 constructions, 1240 binding checks, 2475 events, 228 branches, 78 defers, 286 calls, 1716 callee steps, 24 rejected instances") &&
             strstr(result.out.data,"PASS deferred binding: constant 3, nested 78645436 on both backends") &&
@@ -502,6 +503,8 @@ static void record_refinement_inputs(const char *dir) {
         "verification/primitive_cases.h","verification/primitive_source.h","verification/primitive_witness.h",
         "verification/primitive_stop.h","verification/primitive_stop.sc","verification/primitive_unused.sc",
         "verification/primitive_order.sc",
+        "verification/general.h","verification/general_order.sc","verification/primitive_state.h","build/tests/general.cert",
+        "verification/general_recursive.sc","build/tests/recur.cert",
         "build/tests/primitive.rules","build/tests/primitive.cert","build/tests/primitive.tsv","build/tests/primitive.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");

@@ -355,7 +355,15 @@ static void final_pass(const ScLirFunc *fn,size_t index,ScLirPassKind pass,void 
 #include "statement_model.h"
 #include "simulation_model.h"
 #include "primitive_cases.h"
+#include "general.h"
 int main(int argc,char **argv) {
+    if(argc==4&&!strcmp(argv[1],"--general-replay")){gd_run(argv[2],argv[3],false);return 0;}
+    if(argc==4&&!strcmp(argv[1],"--general-derive")){
+        gd_run(argv[2],argv[3],true);
+        gd_run(argv[2],argv[3],false);
+        return 0;
+    }
+    if(argc==2&&!strcmp(argv[1],"--general")){pr_generate();gd_tests();return 0;}
     if(argc==2&&!strcmp(argv[1],"--primitive")){pr_tests();return 0;}
     if(argc==2&&!strcmp(argv[1],"--primitive-benchmark")){pr_run(nullptr,false,true);return 0;}
     if(argc==3&&!strcmp(argv[1],"--primitive-replay")){pr_run(argv[2],false,false);return 0;}
@@ -365,6 +373,7 @@ int main(int argc,char **argv) {
     statement_tests();
     simulation_tests();
     pr_tests();
+    gd_tests();
     authority_cases();
     storage_cases();
     origin_cases();

@@ -273,6 +273,6 @@ int main(int argc,char **argv) {
     for (size_t r=0;r<sizeof paths/sizeof paths[0];++r) free(rules[r].data);
     fprintf(stderr,"definitions=%zu pattern=%u region=%u structural=%u transfer=%u admitted=%u finite=%u complete-executable=0 outstanding=%zu\n",
         count,matched,regional,structural,transfer,admitted,finite,count);
-    REQUIRE(regional==57+6+2+1+4+4 && count==1323 && matched==231 && structural==103 &&
+    REQUIRE(regional==57+6+2+1+4+4 && count==1323+1 && matched==231 && structural==103 &&
             transfer==88 && admitted==71 && finite==99);
 }

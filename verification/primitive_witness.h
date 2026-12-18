@@ -5,7 +5,7 @@ static bool pr_zero(char r){return r&&strchr("hgfsvd",r)!=nullptr;}
 
 /* Untrusted proposal. Walk the selected spine in syntax order, remembering
  * a block position at each source cut. Acceptance checks ALL arcs. */
-static void pr_propose(const PrGraph *g,const ScMirFunc *f,PrProof *proof){
+static void pr_map(bool late_goto,const PrGraph *g,const ScMirFunc *f,PrProof *proof){
     bool seen[PR_LIMIT]={};
     unsigned work[PR_LIMIT]={},tail=1;
     *proof=(PrProof){};
@@ -15,6 +15,7 @@ static void pr_propose(const PrGraph *g,const ScMirFunc *f,PrProof *proof){
         const PrNode *a=&g->node[i];
         PrPos p=proof->at[i];
         for(unsigned k=0;;k++){
+            if(late_goto&&a->rule=='g')break;
             REQUIRE(k<=f->block_count&&p.block<f->block_count);
             const ScMirBlock *b=f->blocks+p.block;
             if(p.pc!=b->stmt_count||b->term.kind!=SC_TERM_GOTO)break;
@@ -34,6 +35,9 @@ static void pr_propose(const PrGraph *g,const ScMirFunc *f,PrProof *proof){
         }
     }
     REQUIRE(tail==g->count);
+}
+static void pr_propose(const PrGraph *g,const ScMirFunc *f,PrProof *proof){
+    pr_map(false,g,f,proof);
 }
 static bool pr_reaches(const ScMirFunc *f,PrPos p,PrPos goal){
     for(unsigned n=0;n<=f->block_count;n++){
