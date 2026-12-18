@@ -1,5 +1,7 @@
 # MSC-024 storage correspondence at e804788
 
+The [origin extension](ORIGIN_COMPLETENESS.md) adds leaf transfer before ordinary dispatch and call rows inside CALL. The following baseline describes the preceding revision.
+
 The result is conditional inclusion at every reachable finite prefix. It is useful even for a nonterminating loop. It does not establish that all source programs produce faithful events. See [dependencies and qualification](verification/storage-dependencies.tsv), [production inventory](verification/storage-function-inventory.tsv), [block equations](BLOCK_TRANSFER.md) and [loan semantics](LOAN_AUTHORITY.md).
 
 ## Independent operational domain

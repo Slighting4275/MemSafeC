@@ -1,5 +1,7 @@
 # Independent safety review package
 
+The [8b7656d record](verification/8b7656d.md#distribution-and-independent-replay) adds four origin headers to the borrow manifest. Use permission-preserving extraction and the packaged REPLAY.md. The source revision and its subsequent report have distinct commit identities.
+
 The [e804788 review](verification/e804788.md) adds three storage subjects to the borrow manifest. Use REPLAY.md in the local archive for permission-preserving extraction and replay. [Assumptions](verification/storage-dependencies.tsv) include the unresolved common-origin and event obligations.
 
 The [ace8984 review package](verification/ace8984.md) includes the extended five-file borrow manifest, the [operation matrix](BLOCK_TRANSFER.md), the instrumented benchmark sources and replay instructions. Check the decision rules and the assumptions connecting the two frontend projections separately.

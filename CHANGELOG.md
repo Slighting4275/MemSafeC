@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 shared storage
+
+- Carry loan sets and invalidations through projected aggregate leaves, indirect stores and supplied call summaries.
+- Check slice element accesses and preserve the evaluated base of a subslice during reassignment.
+- Add [origin closure and regression checks](docs/ORIGIN_COMPLETENESS.md) to the existing proof gate. See the [validation record](docs/verification/8b7656d.md).
+
 - Corrected sibling-field and invalidated nested reads through named pointers. Added [storage correspondence checks](docs/STORAGE_CORRESPONDENCE.md) to proof validation and recorded [local results](docs/verification/e804788.md).
 
 ### Added

@@ -80,3 +80,12 @@ The solver still depends on complete issue, projection, demand and cleanup extra
 ## Storage simulation at e804788
 
 [Storage correspondence](STORAGE_CORRESPONDENCE.md) reuses affine addition and the restricted C source reader. Trust includes matching the instrumented rule templates to the meaning of C operations, memory and layout contracts and the written induction lifting pointwise checks. Physical root alignment, complete origin and use events, summaries and cleanup effects remain [explicit dependencies](verification/storage-dependencies.tsv). A successful replay cannot independently certify Fil-C or operating-system behavior.
+
+## Shared storage at 8b7656d
+
+The [proof boundary](ORIGIN_COMPLETENESS.md#dependency-graph-and-trust)
+adds operator decoding, Boolean transfer interpretation and finite closure
+over the origin and carrier coordinates. Source grammar and mutation checks
+guard this interpretation. The C loop arguments, root coverage at entry,
+region summary derivation, frontend event completeness and independent
+kernel review remain explicit obligations.

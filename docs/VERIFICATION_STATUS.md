@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[8b7656d](verification/8b7656d.md) passed nine local gates with zero omissions. Same-commit physical evidence is missing. [Origin correspondence](ORIGIN_COMPLETENESS.md) proves closure for represented issues and frozen projections. [1309 definitions](verification/origin-function-inventory.tsv) include 214 explicit patterns, 57 structural classifications, 48 restricted transfers, 36 conditional whole-source judgments, 53 bounded executions and zero complete executable proofs. These categories overlap.
+
 The [storage assessment](verification/e804788.md) records the [conditional overlap and path argument](STORAGE_CORRESPONDENCE.md) and [open dependencies](verification/storage-dependencies.tsv).
 
 The [production transfer assessment](verification/ace8984.md) records the [MIR matrix and conditional composition](BLOCK_TRANSFER.md). All 25 MIR kinds have explicit borrow semantics. The solver result is conditional on well-formed inputs and helper contracts. Ten invariants remain partial.
