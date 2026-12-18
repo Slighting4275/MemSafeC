@@ -328,6 +328,7 @@ static bool admit_region_inputs(const char *unit) {
 static bool admit_mir_flow(const char *unit) {
     if (!cleanup_body(unit, "static uint32_t sc_mir_add_block(ScMirFunc *fn) {",
         "if (fn->block_count >= fn->block_cap) { "
+        "if (fn->block_cap > 2147483647u) abort(); "
         "uint32_t nc = fn->block_cap == 0 ? 16 : fn->block_cap * 2; "
         "ScMirBlock *nb = realloc(fn->blocks, nc * sizeof(ScMirBlock)); "
         "if (nb == nullptr) abort(); "
@@ -384,6 +385,7 @@ static bool admit_mir_flow(const char *unit) {
         "} "
         "}")) return false;
     if (!cleanup_body(unit, "static void sc_enter_scope(ScLowerCtx *lc) {",
+        "if (lc->scope_depth == 4294967295u) abort(); "
         "ScMirScope *scope = ((ScMirScope *)sc_arena_calloc_aligned((lc->arena), 1, sizeof(ScMirScope), alignof(ScMirScope))); "
         "*scope = (ScMirScope){ .parent = lc->scope, .depth = ++lc->scope_depth }; "
         "lc->scope = scope; "

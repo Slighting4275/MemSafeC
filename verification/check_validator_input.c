@@ -1048,8 +1048,12 @@ static int liveness_proof(void) {
 #include "statement_rules.h"
 #include "simulation_rules.h"
 #include "simulation_producer.h"
+#include "primitive_rules.h"
+#include "primitive_producer.h"
 
 int main(int argc, char **argv) {
+    if(argc==3&&!strcmp(argv[1],"--derive-atoms"))return atom_run(argv+2,true);
+    if(argc==6&&!strcmp(argv[1],"--check-atoms"))return atom_run(argv+2,false);
     if (argc==3 && !strcmp(argv[1],"--derive-simulation")) return sim_entry(argv+2,true);
     if (argc==6 && !strcmp(argv[1],"--check-simulation")) return sim_entry(argv+2,false);
     if (argc==7 && !strcmp(argv[1],"--expressions")) return expression_proof(argv+2);

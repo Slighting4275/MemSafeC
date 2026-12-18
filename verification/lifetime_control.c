@@ -354,11 +354,17 @@ static void final_pass(const ScLirFunc *fn,size_t index,ScLirPassKind pass,void 
 #include "expression_model.h"
 #include "statement_model.h"
 #include "simulation_model.h"
-int main(void) {
+#include "primitive_cases.h"
+int main(int argc,char **argv) {
+    if(argc==2&&!strcmp(argv[1],"--primitive")){pr_tests();return 0;}
+    if(argc==2&&!strcmp(argv[1],"--primitive-benchmark")){pr_run(nullptr,false,true);return 0;}
+    if(argc==3&&!strcmp(argv[1],"--primitive-replay")){pr_run(argv[2],false,false);return 0;}
+    REQUIRE(argc==1);
     frontend_preservation();
     expression_tests();
     statement_tests();
     simulation_tests();
+    pr_tests();
     authority_cases();
     storage_cases();
     origin_cases();

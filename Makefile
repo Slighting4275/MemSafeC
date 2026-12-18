@@ -602,7 +602,7 @@ $(TEST_DIR)/ownership_test: verification/ownership_test.c verification/borrow_de
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $< $(filter-out $(addprefix $(OBJ_REL_DIR)/,$(addsuffix .o,$(OWNERSHIP_UNITS))),$(LIB_REL_OBJS))
 
-$(TEST_DIR)/lifetime_control: verification/lifetime_control.c verification/authority_cases.h verification/lifetime_ast.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/storage_cases.h verification/origin_cases.h verification/root_cases.h verification/call_cases.h verification/destructor_cases.h verification/destructor_trace.sc verification/surviving_cases.h verification/surviving_trace.sc verification/summary_replacement.sc verification/frontend_model.h verification/frontend.sc verification/expression_scalar.h verification/expression.sc verification/expression_model.h verification/expression_views.h verification/expression_order.sc verification/statement_model.h verification/statement.sc verification/simulation_model.h verification/deferred_return.sc verification/deferred_nested.sc verification/joint_cleanup.sc verification/joint_conflict.sc verification/joint_match.sc verification/joint_fall.sc
+$(TEST_DIR)/lifetime_control: verification/lifetime_control.c verification/authority_cases.h verification/lifetime_ast.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/storage_cases.h verification/origin_cases.h verification/root_cases.h verification/call_cases.h verification/destructor_cases.h verification/destructor_trace.sc verification/surviving_cases.h verification/surviving_trace.sc verification/summary_replacement.sc verification/frontend_model.h verification/frontend.sc verification/expression_scalar.h verification/expression.sc verification/expression_model.h verification/expression_views.h verification/expression_order.sc verification/statement_model.h verification/statement.sc verification/simulation_model.h verification/deferred_return.sc verification/deferred_nested.sc verification/joint_cleanup.sc verification/joint_conflict.sc verification/joint_match.sc verification/joint_fall.sc verification/primitive_source.h verification/primitive_witness.h verification/primitive_cases.h verification/primitive_stop.h verification/primitive_stop.sc verification/primitive_unused.sc
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
@@ -638,6 +638,8 @@ verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof
 	./$(TEST_DIR)/check_validator_input --statements $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck.i $(TEST_DIR)/statement-routes.tsv
 	./$(TEST_DIR)/check_validator_input --derive-simulation $(TEST_DIR)/frontend.cert
 	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --derive-atoms $(TEST_DIR)/primitive.rules
+	./$(TEST_DIR)/check_validator_input --check-atoms $(TEST_DIR)/primitive.rules $(OBJ_REL_DIR)/mir/lower.i verification/primitive_registry.tsv $(TEST_DIR)/primitive.tsv
 	./$(TEST_DIR)/ownership_test
 	./$(TEST_DIR)/lifetime_control
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --drop-flags
@@ -722,7 +724,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h verification/frontend_rules.h verification/expression_rules.h verification/statement_rules.h verification/simulation_rules.h verification/simulation_producer.h verification/simulation_invariant.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h verification/frontend_rules.h verification/expression_rules.h verification/statement_rules.h verification/simulation_rules.h verification/simulation_producer.h verification/simulation_invariant.h verification/primitive_rules.h verification/primitive_producer.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 
@@ -845,6 +847,8 @@ verify-frontend-simulation: verify-statement-semantics
 verify-frontend-certificates: $(BIN_RELEASE) $(TEST_DIR)/check_validator_input
 	./$(TEST_DIR)/check_validator_input --derive-simulation $(TEST_DIR)/frontend.cert
 	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --derive-atoms $(TEST_DIR)/primitive.rules
+	./$(TEST_DIR)/check_validator_input --check-atoms $(TEST_DIR)/primitive.rules $(OBJ_REL_DIR)/mir/lower.i verification/primitive_registry.tsv $(TEST_DIR)/primitive.tsv
 
 .PHONY: verify-statement-semantics
 verify-statement-semantics: verify-expression-semantics
@@ -887,5 +891,12 @@ verify-alias-correspondence: $(BIN_RELEASE) $(TEST_DIR)/check_validator_input $(
 	./$(TEST_DIR)/check_validator_input --statements $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck.i $(TEST_DIR)/statement-routes.tsv
 	./$(TEST_DIR)/check_validator_input --derive-simulation $(TEST_DIR)/frontend.cert
 	./$(TEST_DIR)/check_validator_input --check-simulation $(TEST_DIR)/frontend.cert $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --derive-atoms $(TEST_DIR)/primitive.rules
+	./$(TEST_DIR)/check_validator_input --check-atoms $(TEST_DIR)/primitive.rules $(OBJ_REL_DIR)/mir/lower.i verification/primitive_registry.tsv $(TEST_DIR)/primitive.tsv
 	./$(TEST_DIR)/ownership_test
 	./$(TEST_DIR)/lifetime_control
+
+.PHONY: verify-primitive-refinement
+verify-primitive-refinement: verify-frontend-certificates $(TEST_DIR)/lifetime_control
+	./$(TEST_DIR)/lifetime_control --primitive
+	./$(TEST_DIR)/lifetime_control --primitive-replay $(TEST_DIR)/primitive.cert

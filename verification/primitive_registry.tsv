@@ -1,0 +1,25 @@
+id	meaning	query	source_requires	MIR_requires	source_step	abstract_step	word	production	evidence	open
+v	pure value	scalar	total operator	companions split	compute bits	preserve storage	empty	sc_lower_expr_impl	5,9	purity and overflow on other routes
+r	read	leaf	live initialized	resolved place	observe	demand	read	sc_lower_expr_impl sc_ref_use sc_named_field_read	5,9	indirect reads and authority
+b	select	guard	evaluated predicate	typed successors	select arm	follow truth edge	branch	sc_mir_term_condition sc_mir_term_branch	4,8,9	guard fidelity outside scalar model
+q	form reference	root	live backing	valid projection	create loan	include origin	borrow/ref	sc_ref_array sc_ref_indirect sc_ref_snapshot	7,8	general origin and authority
+d	project	path	valid component	matching root	extend path	keep prefix	address companions	sc_ref_project sc_ref_member sc_extract_place_impl	7,8,9	physical layout and dynamic index
+w	install	key	RHS available	valid slot	write	set init and origins	write/tag reset	sc_mir_store sc_lower_expr_impl sc_region_store	7,8,9	indirect effects and flags
+c	capture	receiver or result	live value	selected operand	save identity	retain demand	drop demand or return	sc_lower_expr_impl sc_lower_stmt_impl	7,9	receiver correspondence
+u	destroy	snapshot	eligible guard	selected action	consume key	clear guard	effects	sc_lower_exit sc_region_record_write	7,8	glue progress and mutations
+m	move	token	unique owner	valid destination	change owner	transfer flag	move	sc_lower_stmt_impl sc_loan_assign	7,8	partial aggregate ownership
+a	call boundary	actuals	ordered arguments	bound parameters	push fresh frame	apply summary	call	sc_lower_expr_impl sc_region_call_inputs	5,9	full callee and frame alignment
+t	construct	temp	fresh occurrence	typed temporary	record key	initialize	init	sc_mir_add_local sc_ref_snapshot	7,8,9	expiration and dynamic freshness
+k	complete call	outputs	normal completion	summary available	expose effects	collect writes	call effects	sc_region_call_writes	3,5	body completeness
+x	frame exit	continuation	capture and cleanup done	return terminator	pop frame	return edge	return	sc_mir_term_return sc_region_exit_summary	8,9	caller resumption
+i	bind	declaration	fresh identity	local exists	append binding	attach declaration	init	sc_push_var sc_lookup_var sc_lookup_decl sc_lookup_sym	4,7,8,9	general environment construction
+h	scope entry	scope	valid parent	storage available	push child	link parent	empty	sc_enter_scope	4,8,9	arena allocation and depth
+g	scope exit	scope	cleanup complete	active suffix	remove frame	restore prefix	empty	sc_leave_scope	7,8,9	plan completeness
+f	register defer	action	resolved bindings	live scope	push action	record exit plan	empty	sc_check_stmt sc_exits_plan	4,9	all registration paths
+s	select defer	action	exited scope	plan membership	pop latest	lower body	body companions	sc_lower_exit	5,9	abrupt exits and nested effects
+o	open arena	epoch	fresh region	lexical owner	open	valid region	enter	sc_lower_stmt_impl	7,9	runtime service
+z	release arena	epoch	no dependents	region identified	close	invalidate	exit/free	sc_lower_exit sc_lower_stmt_impl	7,9	physical release
+y	reset arena	epoch	no dependents	active region	advance generation	invalidate	reset	sc_lower_stmt_impl	7,9	physical reuse
+j	transfer	position	legal target	valid edge	resume	successor	goto	sc_mir_term_goto sc_mir_label_block sc_build_preds	8,9	all outgoing targets
+l	single live step	operation	concrete nonterminal rule	verified underlying rule	one named operation	same underlying rule	underlying word	sc_lower_stmt_impl	6,9	no opaque fallback admitted
+p	single terminal step	operation	identified termination	cut at last observation	stop	no live continuation	terminal prefix	sc_lower_expr_impl sc_lower_exit	2,5,7	external trap and service contracts

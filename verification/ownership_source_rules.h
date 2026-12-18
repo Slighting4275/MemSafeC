@@ -194,6 +194,7 @@ static bool admit_places(const char *unit) {
     if (!admit_local_creation(unit)) return false;
     if (!cleanup_body(unit, "static void sc_push_var(ScLowerCtx *lc, ScSymId name, uint32_t local_id, const void *decl) {",
         "if (lc->var_count >= lc->var_cap) { "
+        "if (lc->var_cap > (size_t)-1 / sizeof(ScScopeVar) / 2) abort(); "
         "size_t nc = lc->var_cap == 0 ? 32 : lc->var_cap * 2; "
         "ScScopeVar *nv = realloc(lc->vars, nc * sizeof(ScScopeVar)); "
         "if (nv == nullptr) abort(); "

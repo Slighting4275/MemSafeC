@@ -328,6 +328,9 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS expression rules:") &&
             strstr(result.out.data,"PASS statement rules:") && strstr(result.out.data,"PASS statement paths: 64 returns, 428 nodes, 4700 visits, 10556 events, 1640 branches, 348 iterations, 176 switches, 48 falls, 144 jumps, 372 defers, 320 blocks, 16 mutations") &&
             strstr(result.out.data,"PASS statement targets: 4 exit plans, 2 tag matches, 8 diagnostic cases, 5 paths per backend including exit 37") &&
+            strstr(result.out.data,"PASS primitive contracts: 24 symbols, 70 historical and 7 additional clauses, 4 closed relations, 27 negative checks") &&
+            strstr(result.out.data,"PASS primitive terminal: 12 cuts, external exit 37, 2 mutations, unrelated unused rejected") &&
+            strstr(result.out.data,"PASS primitive witnesses: 9 CFGs, 546 cuts, 553 edges, 219 silent, 16 splits, 56 paths, 168 visits, 8600 steps, 5096 observations, 787 rejected") &&
             strstr(result.out.data,"PASS simulation induction: 70 constructors, 14 relations, 22 invalid certificates and 8 local mutations rejected, 4 inductive invariants with 8 negative checks") &&
             strstr(result.out.data,"PASS joint paths: 24 returns, 166 constructions, 1240 binding checks, 2475 events, 228 branches, 78 defers, 286 calls, 1716 callee steps, 24 rejected instances") &&
             strstr(result.out.data,"PASS deferred binding: constant 3, nested 78645436 on both backends") &&
@@ -495,6 +498,10 @@ static void record_refinement_inputs(const char *dir) {
         "verification/simulation_model.h","verification/deferred_return.sc","verification/deferred_nested.sc",
         "verification/joint_cleanup.sc","verification/joint_conflict.sc","verification/joint_match.sc","verification/joint_fall.sc",
         "build/tests/frontend.cert",
+        "verification/primitive_registry.tsv","verification/primitive_producer.h","verification/primitive_rules.h",
+        "verification/primitive_cases.h","verification/primitive_source.h","verification/primitive_witness.h",
+        "verification/primitive_stop.h","verification/primitive_stop.sc","verification/primitive_unused.sc",
+        "build/tests/primitive.rules","build/tests/primitive.cert","build/tests/primitive.tsv","build/tests/primitive.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

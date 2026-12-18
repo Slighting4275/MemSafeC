@@ -80,6 +80,7 @@ static void sc_reject_indexed_move(ScLowerCtx *lc, const ScExpr *e, const ScType
 
 static uint32_t sc_mir_add_block(ScMirFunc *fn) {
     if (fn->block_count >= fn->block_cap) {
+        if (fn->block_cap > 2147483647u) abort();
         uint32_t nc = fn->block_cap == 0 ? 16 : fn->block_cap * 2;
         ScMirBlock *nb = realloc(fn->blocks, nc * sizeof(ScMirBlock));
         if (nb == nullptr) abort();
@@ -191,6 +192,7 @@ static void sc_mir_term_return(ScLowerCtx *lc, ScSpan span) {
 
 static void sc_push_var(ScLowerCtx *lc, ScSymId name, uint32_t local_id, const void *decl) {
     if (lc->var_count >= lc->var_cap) {
+        if (lc->var_cap > (size_t)-1 / sizeof(ScScopeVar) / 2) abort();
         size_t nc = lc->var_cap == 0 ? 32 : lc->var_cap * 2;
         ScScopeVar *nv = realloc(lc->vars, nc * sizeof(ScScopeVar));
         if (nv == nullptr) abort();
@@ -217,6 +219,7 @@ static uint32_t sc_lookup_var(const ScLowerCtx *lc, ScSymId name) {
 
 
 static void sc_enter_scope(ScLowerCtx *lc) {
+    if (lc->scope_depth == 4294967295u) abort();
     ScMirScope *scope = sc_arena_alloc(lc->arena, ScMirScope);
     *scope = (ScMirScope){ .parent = lc->scope, .depth = ++lc->scope_depth };
     lc->scope = scope;
