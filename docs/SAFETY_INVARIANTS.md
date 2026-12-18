@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+The [ebe86f1 invariant review](verification/ebe86f1.md#invariant-review) maps the new borrow source results and their boundaries to these same 28 requirements. No partial classification changes.
+
 IDs are permanent. A revision may clarify a requirement, narrow a claim with a recorded technical reason, or add a new ID. Preserve retired IDs and their history. Code paths indicate implementation responsibility. Evidence named here exercises particular instances of a rule. Check the [dashboard](VERIFICATION_STATUS.md) for execution status and proof scope.
 
 C denotes compile-time enforcement, R runtime enforcement, and T a contract of the trusted computing base. The requirement column gives the documented contract together with its controlling engineering specification. The evidence column names specific an automated check can locate. A partial entry identifies a missing part of the evidence.

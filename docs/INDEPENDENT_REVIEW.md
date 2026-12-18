@@ -1,5 +1,7 @@
 # Independent safety review package
 
+The [ebe86f1 local review](verification/ebe86f1.md) includes REPLAY.md, three raw host trees, two sealed replay sets, permission-sensitive extraction and a separate four-file borrow manifest. Review the [new source judgments](BORROW_REFINEMENT.md#new-source-judgments) alongside the full preprocessed production subjects.
+
 Review a specific source commit using the [safety model](SAFETY_MODEL.md), [traceability matrix](SAFETY_INVARIANTS.md), [reference semantics](SEMANTICS.md), [trusted computing base](TRUSTED_COMPUTING_BASE.md), [optimization obligations](OPTIMIZATION_VALIDATION.md) and [verification dashboard](VERIFICATION_STATUS.md). These files describe the current model and compiler boundaries. The current work has no recorded independent external review or fully validated release.
 
 1. Obtain the exact candidate commit from the public repository or the maintainer's candidate bundle, verify its commit and any source archive checksum, and start with a clean checkout. Record the source revision, Fil-C version, OS, CPU, machine or emulator, and compiler options for each run. The [repository README](../README.md) gives the normal installation and build process.

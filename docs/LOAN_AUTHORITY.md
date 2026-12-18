@@ -1,5 +1,7 @@
 # Loan authority and the production fixed point
 
+See the [production borrow refinement](BORROW_REFINEMENT.md) for the subsequent solver argument, return masks, conflict folds and diagnostic selection.
+
 This is a conditional theorem for the [Q5 and Q6](SPEC.md) rules and the direct holder fragment of [semantic preservation](SEMANTIC_PRESERVATION.md). The candidate is adf85801b4c8825707331ebe936fe35dbbe9329b. See [execution and limitations](verification/adf8580.md).
 
 ## What changed in production

@@ -1,5 +1,7 @@
 # Trusted computing base
 
+The [borrow refinement](BORROW_REFINEMENT.md) reduces assumptions about thirteen source bodies under restricted C semantics. Trust remains in the source reader, rule interpretation, statement and call contracts, origin and epoch coverage and the two frontend projections. The solver theorem assumes monotone silent block transfer.
+
 This inventory describes the trust required to turn accepted source into a safe executable. An execution configuration uses the shared rows and its selected backend, runtime and platform. Independent validation has a separate trust boundary.
 
 | Component | Safety responsibility and assumptions |

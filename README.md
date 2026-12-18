@@ -22,6 +22,8 @@ The frontend cleanup checker adds conditional ordered plan selection, ownership 
 
 The ownership-dataflow increment checks conditional runtime flag correspondence, the complete original 7/7 exit and 12/12 move-analysis source inventories, and scoped temporary and borrow projection. Eight additional independent destructor traces matched across four local backend configurations. [Drop-flag proof scope](docs/FRONTEND_DROP_FLAGS.md)
 
+Clean implementation `ebe86f1` extends [production borrow refinement](docs/BORROW_REFINEMENT.md) and corrects stale diagnostic provenance. All nine local gates passed. [Measured results and remaining qualification requirements](docs/verification/ebe86f1.md)
+
 Clean implementation `adf8580` adds derived loan ancestry, returned origin tracking and [conditional borrow-state refinements](docs/LOAN_AUTHORITY.md). All nine local gates passed without omissions. [Validation and open requirements](docs/verification/adf8580.md) include host binary differences and missing physical evidence.
 
 Clean implementation `847db35` passed all nine local gates without omissions. It adds a backward lifetime demand check, multiword borrow-state checks and symbolic Word64 validation for the control and destructor fixtures. MSC-024 remains partial. [Measured report](docs/verification/847db35.md) · [Proof scope](docs/SEMANTIC_PRESERVATION.md) · [Compiler independence assessment](docs/SELF_HOSTING_ASSESSMENT.md)
