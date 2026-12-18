@@ -42,6 +42,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Validation
 
+- Candidate `641a645` passed all nine Fil-C gates with zero omissions and stable, clean inputs. An extracted-source rebuild reproduced six proof inputs and 44 target binaries, replayed 16 sealed translation outcomes, and checked the new allocation bundle. Ten invariants remain partial. Same-commit physical target qualification remains pending. [Candidate report](docs/verification/641a645.json)
+
 - All nine gates passed on clean guarded acceptance candidate `d6d9b75` with zero omissions. Two source archives, three preprocessed proof subjects and eight cross-built hardware probes reproduced byte for byte. The extracted archive rebuilt with Fil-C and replayed the proofs and all 16 sealed artifact checks with their expected statuses. Same-commit physical target qualification remains pending. [Acceptance candidate report](docs/verification/d6d9b75.json)
 - All nine gates passed on clean refinement candidate `17f9e14` with zero omissions. Two source archives, the preprocessed proof subject, and eight cross-built hardware probes reproduced byte for byte. The extracted archive rebuilt with Fil-C and passed the proof gate and sealed-artifact replay. Same-commit physical target qualification remains pending. [Refinement candidate report](docs/verification/17f9e14.json)
 - All nine gates passed on clean soundness candidate `1322b86` with zero omissions. Two source archives and eight cross-built hardware probes reproduced byte for byte. The extracted archive rebuilt with Fil-C and passed the proof gate and sealed-artifact replay. Same-commit physical target qualification remains pending. [Soundness candidate report](docs/verification/1322b86.json)
