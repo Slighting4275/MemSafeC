@@ -1,16 +1,30 @@
 # MemSafeC (`safec23`)
 
+A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compiler is written in strict C23 (`-std=c23`) and built with **Fil-C** (`/opt/fil/bin/filcc`).
+
+MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
+
 [Statement semantics](docs/STATEMENT_SEMANTICS.md) covers loop targets, switch fallthrough, jumps and cleanup. Run `make verify-statement-semantics` to compare generated source paths with safety MIR and both backends. The [run report](docs/verification/995428f.md) separates local checks from release qualification.
 
 [Expression semantics](docs/EXPRESSION_SEMANTICS.md) covers nested slice evaluation, checked call bodies and owned replacement. Run `make verify-expression-semantics` to compare selected source evaluations with safety MIR and both backends. See the [measurements and remaining assumptions](docs/verification/7bef746.md).
 
 [Frontend preservation](docs/FRONTEND_PRESERVATION.md) checks how source operations become safety MIR events. Run `make verify-frontend-preservation` to replay the checks. Compound bitwise and shift assignments and updates inside array indices now report conflicts that earlier builds missed. See the [validation report](docs/verification/9ce402e.md) for examples and proof limits.
 
-[Verified summary scaling](docs/VERIFIED_SCALING.md) cut the measured 16-leaf recursive solve from 102.646 to 4.549 ms. Run `make verify-summary-equivalence` for correctness and `make benchmark-summary-scaling` for timings. [Validation and limits](docs/verification/8bfda55.md).
+## Recursive borrow analysis on main
 
-A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compiler is written in strict C23 (`-std=c23`) and built with **Fil-C** (`/opt/fil/bin/filcc`).
+When several arguments can refer to the same storage, a write through one can affect a read through another. MemSafeC now identifies those relationships once per call snapshot and reuses them as it checks each possible reference origin.
 
-MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
+On the **16-leaf recursive benchmark**, median analysis time fell from **102.646 ms to 4.549 ms** (22.56× faster). The separate benchmark of 50,000 function analyses took 0.46% longer. All 189 historical borrowing cases produced identical decisions and diagnostics.
+
+The [validation report](docs/verification/8bfda55.md) records nine passing gates with zero omissions. Full release qualification still requires physical target testing on the same commit. This work is unreleased.
+
+| Task | Command | Evidence |
+|---|---|---|
+| Compare the original and optimized analyses | `make verify-summary-equivalence` | [Equivalence argument and limits](docs/VERIFIED_SCALING.md) |
+| Measure the current compiler | `make benchmark-summary-scaling` | [Paired timings and memory use](docs/verification/scaling-performance.md) |
+
+<details>
+<summary>Earlier verification milestones and checks</summary>
 
 See [surviving storage](docs/SURVIVING_EFFECTS.md) for destructor mutations and when a returned reference can shed an earlier origin. Run `make verify-surviving-effects`. [Validation and remaining limits](docs/verification/833a041.md).
 
@@ -51,6 +65,10 @@ Clean implementation `adf8580` adds derived loan ancestry, returned origin track
 Clean implementation `847db35` passed all nine local gates without omissions. It adds a backward lifetime demand check, multiword borrow-state checks and symbolic Word64 validation for the control and destructor fixtures. MSC-024 remains partial. [Measured report](docs/verification/847db35.md) · [Proof scope](docs/SEMANTIC_PRESERVATION.md) · [Compiler independence assessment](docs/SELF_HOSTING_ASSESSMENT.md)
 
 Clean implementation `8927295` passed all nine local gates with zero omissions. New production tests cover 256 recursive region graphs, 512 return relations, 2,048 indirect loads, 8,192 shared call-effect cases and 4,096 concrete lifetime CFGs. The checked AST, safety MIR and original and optimized LIR agree on the admitted 32-input control subject. A restricted destructor-body write matches its scalar effect model. All baseline verification denominators were preserved, and source and supplemental executable reproduction passed. General host-tool reproducibility remains open. Full qualification still requires general mathematical correspondence, independent review and same-commit physical execution on the remaining targets. [Qualification record](docs/verification/8927295.md) · [Lifetime and control specification](docs/GENERAL_LIFETIMES.md) · [Previous deterministic evidence](docs/verification/2d7a0b3.md)
+
+</details>
+
+## Repositories and releases
 
 - **GitHub** [Repository](https://github.com/Slighting4275/MemSafeC) · [Wiki](https://github.com/Slighting4275/MemSafeC/wiki)
 - **GitLab** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
