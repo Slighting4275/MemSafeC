@@ -324,6 +324,10 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS frontend cleanup: 17 ordered statements, 18 rejected mutations") &&
             strstr(result.out.data,"PASS frontend paths: 32 inputs, 5045 events, 974 branches, 143 deferred executions, 23 blocks") &&
             strstr(result.out.data,"PASS frontend projections: 11 depths, 44 accepted and 24 SC0401 decisions") &&
+            strstr(result.out.data,"PASS expression translations: 62 bodies, 180 calls, 2246 nodes, 3750 steps, result 117") &&
+            strstr(result.out.data,"PASS expression rules:") &&
+            strstr(result.out.data,"PASS expression pairs: 6 accepted and 6 SC0401 decisions, 5 arithmetic boundaries") &&
+            strstr(result.out.data,"PASS slice and replacement: 30940 ranges, 39 view and 12 replacement statements, 22 rejected mutations") &&
             strstr(result.out.data,"PASS writer equivalence: indexed join, pending rank, upper bound and closure, 25 rejections") &&
             strstr(result.out.data,"PASS summary replacement: returned new binding, exit 2") &&
             strstr(result.out.data,"PASS indexed closure: 147456 rows, 1769472 relations") &&
@@ -478,6 +482,8 @@ static void record_refinement_inputs(const char *dir) {
         "verification/scaling_rules.h","verification/scaling_model.h","verification/validated_closure.h",
         "verification/summary_replacement.sc","verification/summary_scaling.h",
         "verification/frontend_model.h","verification/frontend_rules.h","verification/frontend.sc",
+        "verification/expression_rules.h","verification/expression_scalar.h","verification/expression_model.h",
+        "verification/expression_views.h","verification/expression.sc","verification/expression_order.sc","build/obj-release/sema/checks.i",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

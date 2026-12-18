@@ -115,7 +115,7 @@ static bool front_assignment(const char *unit) {
 static bool front_dispatch(const char *unit) {
     Source unary={.next=strstr(unit,"if (e->unary.op == SC_TOK_PLUSPLUS ||")};
     if(!unary.next||!need(&unary,"if(e->unary.op==SC_TOK_PLUSPLUS||e->unary.op==SC_TOK_MINUSMINUS){"
-        "(void)sc_ref_place(lc,e->unary.operand); ScMirPlace pl={};"
+        "ScMirPlace storage=sc_ref_place(lc,e->unary.operand); ScMirPlace pl={};"
         "if(sc_extract_place(lc,e->unary.operand,&pl)){sc_mir_emit(lc,(ScMirStmt){"
         ".kind=SC_MIR_READ_PLACE,.span=e->span,.src=pl,});sc_mir_emit(lc,(ScMirStmt){"
         ".kind=SC_MIR_WRITE_PLACE,.span=e->span,.dst=pl,.src=sc_place_local(SC_LOCAL_NONE),});}"))return false;
@@ -128,7 +128,7 @@ static bool front_dispatch(const char *unit) {
     return end&&s.next&&s.next<end&&need(&s,
         "if(sc_is_assign_tok(e->binary.op)){ ScMirPlace storage=sc_ref_place(lc,e->binary.lhs);"
         "(void)sc_lower_expr(lc,e->binary.rhs,nullptr,false); ScMirPlace lhs_pl={};"
-        "if(sc_extract_place(lc,e->binary.lhs,&lhs_pl)){if(lhs_pl.has_deref){"
+        "if(sc_extract_place(lc,e->binary.lhs,&lhs_pl)||sc_computed_pointer(lc,storage,&lhs_pl)){if(lhs_pl.has_deref){"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_NULL_CHECK,.span=e->span,.src=sc_place_local(lhs_pl.local)});"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_DEREF_WRITE,.span=e->span,.dst=lhs_pl,.src=storage});"
         "}else{sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_READ_PLACE,.span=e->span,.src=lhs_pl});"
@@ -230,7 +230,7 @@ static int frontend_proof(char **argv) {
     if(!read_preprocessed(argv[0],unit,sizeof unit)||!read_preprocessed(argv[1],types,sizeof types))return 2;
     if(!admit_mir_flow(unit)||!admit_places(unit)||!front_assignment(types)||!front_dispatch(unit))return 1;
     if(!front_short_circuit(unit)||!front_inverse(0)||front_inverse(1))return 1;
-    if(!reject_cleanup_mutation(unit,"(void)sc_ref_place(lc, e->unary.operand);",6,'X',front_dispatch))return 1;
+    if(!reject_cleanup_mutation(unit,"ScMirPlace storage = sc_ref_place(lc, e->unary.operand);",6,'X',front_dispatch))return 1;
     if(!reject_cleanup_mutation(unit,"conjunction ? rhs : done",14,'d',front_short_circuit))return 1;
     if(!front_composition(0))return 1;
     for(unsigned i=1;i<=3;i++)if(front_composition(i))return 1;

@@ -589,6 +589,18 @@ static bool sc_named_field_read(const ScLowerCtx *lc, const ScExpr *e, ScMirPlac
            out->local < lc->fn->local_count && out->field_depth != 0;
 }
 
+/* Structural extraction cannot name a pointer returned by a call. Its
+ * evaluated holder is still available. Keep the full reference path for
+ * region analysis and use a conservative root for borrow conflicts. */
+static bool sc_computed_pointer(const ScLowerCtx *lc, ScMirPlace storage, ScMirPlace *out) {
+    if (!storage.has_deref || storage.local >= lc->fn->local_count ||
+        lc->fn->locals[storage.local].type->kind != SC_TY_PTR) return false;
+    *out = sc_place_local(storage.local);
+    out->has_deref = true;
+    out->has_index = storage.has_index;
+    return true;
+}
+
 static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
     ScType *ty = e->ty != nullptr ? e->ty : lc->sema->ty_i32;
 
@@ -727,7 +739,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
                 /* Place extraction is structural. Evaluate index expressions and
                  * pointer-producing operands once before the outer update. */
-                (void)sc_ref_place(lc, e->unary.operand);
+                ScMirPlace storage = sc_ref_place(lc, e->unary.operand);
                 ScMirPlace pl = {};
                 if (sc_extract_place(lc, e->unary.operand, &pl)) {
                     sc_mir_emit(lc, (ScMirStmt){
@@ -742,6 +754,12 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         .src = sc_place_local(SC_LOCAL_NONE),
                     });
                 }
+                else if (sc_computed_pointer(lc, storage, &pl)) {
+                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span,
+                        .src = sc_place_local(pl.local) });
+                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span,
+                        .dst = pl, .src = storage });
+                }
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
                 sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
                 return tmp;
@@ -755,13 +773,15 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             if (e->binary.op == SC_TOK_EQ) {
                 bool is_ref = sc_type_contains_reference(e->binary.lhs->ty);
                 bool indexed_drop = e->binary.overwrite != nullptr && sc_place_has_index(e->binary.lhs);
+                /* ADR 0002: a replacement evaluates its RHS before the slot. */
                 ScMirPlace storage = {};
-                if (!indexed_drop) storage = sc_ref_place(lc, e->binary.lhs);
+                if (e->binary.overwrite == nullptr) storage = sc_ref_place(lc, e->binary.lhs);
                 uint32_t rhs_loc = sc_lower_expr(lc, e->binary.rhs, e->binary.lhs->ty, true);
                 sc_mir_store(lc, rhs_loc, e->binary.lhs->ty, e->binary.rhs->span);
-                if (indexed_drop) storage = sc_ref_place(lc, e->binary.lhs);
+                if (e->binary.overwrite != nullptr) storage = sc_ref_place(lc, e->binary.lhs);
                 ScMirPlace lhs_pl = {};
-                bool has_place = sc_extract_place(lc, e->binary.lhs, &lhs_pl);
+                bool has_place = sc_extract_place(lc, e->binary.lhs, &lhs_pl) ||
+                    sc_computed_pointer(lc, storage, &lhs_pl);
                 /* The old element may only be read from a live owner, even
                  * if the new value just consumed that owner. */
                 if (indexed_drop && has_place) {
@@ -857,7 +877,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 ScMirPlace storage = sc_ref_place(lc, e->binary.lhs);
                 (void)sc_lower_expr(lc, e->binary.rhs, nullptr, false);
                 ScMirPlace lhs_pl = {};
-                if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
+                if (sc_extract_place(lc, e->binary.lhs, &lhs_pl) ||
+                    sc_computed_pointer(lc, storage, &lhs_pl)) {
                     if (lhs_pl.has_deref) {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(lhs_pl.local) });
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = lhs_pl, .src = storage });

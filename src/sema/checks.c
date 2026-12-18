@@ -114,3 +114,22 @@ ScArithPlan sc_arith_plan_negate(ScCType operand, bool trap_overflow) {
     ScCType p = sc_ctype_promote(operand);
     return sc_arith_plan(SC_TOK_MINUS, p, p, trap_overflow);
 }
+
+/* The address of a named fixed array cannot change. Otherwise keep the
+ * compact bounds-first form only for side-effect-free named paths and
+ * literals. Computed bases must run before either bound, even on a trap. */
+bool sc_subslice_capture_first(const ScExpr *e) {
+    const ScExpr *base = e->subslice.base;
+    if (base->kind == SC_EXPR_IDENT && base->ty->kind == SC_TY_ARRAY) return false;
+    const ScExpr *parts[] = {base, e->subslice.lo, e->subslice.hi};
+    for (size_t i = 0; i < 3; ++i) {
+        const ScExpr *p = parts[i];
+        while (p->kind == SC_EXPR_MEMBER) {
+            if (p->ty->is_volatile) return true;
+            p = p->member.base;
+        }
+        if (p->ty->is_volatile) return true;
+        if (p->kind != SC_EXPR_IDENT && p->kind != SC_EXPR_INT) return true;
+    }
+    return false;
+}

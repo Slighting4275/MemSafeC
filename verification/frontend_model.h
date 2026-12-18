@@ -1,6 +1,7 @@
 /* Independent scalar checked-tree evaluator. Emit obligations before consulting MIR.
  * A name resolves in the dynamic stack. A declaration is a pointer, never a spelling. */
-typedef struct { int value; const void *key; } FrontValue;
+#include "expression_scalar.h"
+typedef struct { uint32_t value; const void *key; } FrontValue;
 typedef struct {
     ScSymId name;
     FrontValue cell;
@@ -14,34 +15,40 @@ typedef struct {
     bool branch,taken;
 } FrontEvent;
 typedef struct {
-    FrontBinding env[32];
-    FrontEvent trace[2048];
+    FrontBinding *env;
+    FrontEvent *trace;
+    size_t bindings,events;
+    const ScFrontend *fe;
+    FILE *audit;
+    unsigned level;
     size_t depth,count;
     unsigned deferred;
-    int result;
+    uint32_t result;
 } FrontRun;
 static FrontBinding *front_lookup(FrontRun *r,ScSymId name) {
     for(size_t i=r->depth;i;i--)if(r->env[i-1].name==name)return &r->env[i-1];
     REQUIRE(false);
     return nullptr;
 }
-static void front_push(FrontRun *r,ScSymId name,const void *decl,int value) {
-    REQUIRE(r->depth<32);
+static void front_push(FrontRun *r,ScSymId name,const void *decl,uint32_t value) {
+    if(r->depth==r->bindings)r->env=ex_grow(r->env,&r->bindings,sizeof *r->env);
     r->env[r->depth++]=(FrontBinding){name,{value,decl}};
 }
 static void front_event(FrontRun *r,FrontEvent event) {
-    REQUIRE(r->count<2048);
+    if(r->count==r->events)r->trace=ex_grow(r->trace,&r->events,sizeof *r->trace);
     r->trace[r->count++]=event;
 }
-static void front_test(FrontRun *r,const ScExpr *e,int v) {
+static void front_test(FrontRun *r,const ScExpr *e,uint32_t v) {
     front_event(r,(FrontEvent){.span=e->span,.branch=true,.taken=v!=0});
 }
 static unsigned front_expr_hits[256],front_stmt_hits[256],front_mir_hits[256],front_term_hits[256];
+static uint32_t front_invoke(FrontRun *,const ScExpr *,uint32_t,uint32_t);
 static FrontValue front_eval(FrontRun *r,const ScExpr *e) {
-    front_expr_hits[e->kind]++;
+    REQUIRE(e&&ex_scalar(e->ty));
+    if(!r->level)front_expr_hits[e->kind]++;
     FrontValue v={.key=e};
     switch(e->kind){
-    case SC_EXPR_INT:v.value=(int)e->int_lit.val;break;
+    case SC_EXPR_INT:v.value=(uint32_t)e->int_lit.val;break;
     case SC_EXPR_IDENT:{
         FrontValue id=front_lookup(r,e->ident)->cell;
         front_event(r,(FrontEvent){.op=SC_MIR_READ_PLACE,.span=e->span,.src=id.key});
@@ -53,11 +60,11 @@ static FrontValue front_eval(FrontRun *r,const ScExpr *e) {
         FrontValue b=front_eval(r,e->call.args[1]);
         front_event(r,(FrontEvent){.op=SC_MIR_CALL,.span=e->span,.dst=e,.temporary=e,
             .callee=e->call.callee->ident,.arg={a.key,b.key}});
-        v.value=a.value+b.value;
+        v.value=front_invoke(r,e,a.value,b.value);
         return v;
     }
     case SC_EXPR_TERNARY:{
-        int c=front_eval(r,e->ternary.cond).value;
+        uint32_t c=front_eval(r,e->ternary.cond).value;
         front_test(r,e->ternary.cond,c);
         const ScExpr *arm=c?e->ternary.then_expr:e->ternary.else_expr;
         FrontValue x=front_eval(r,arm);
@@ -65,34 +72,59 @@ static FrontValue front_eval(FrontRun *r,const ScExpr *e) {
         v.value=x.value;
         return v;
     }
+    case SC_EXPR_UNARY:{
+        ScTokKind op=e->unary.op;
+        const ScExpr *arg=e->unary.operand;
+        if(op==SC_TOK_PLUSPLUS||op==SC_TOK_MINUSMINUS){
+            REQUIRE(arg->kind==SC_EXPR_IDENT);
+            FrontValue *cell=&front_lookup(r,arg->ident)->cell;
+            front_event(r,(FrontEvent){.op=SC_MIR_READ_PLACE,.span=e->span,.src=cell->key});
+            uint32_t old=cell->value;
+            cell->value=ex_cast(op==SC_TOK_PLUSPLUS?old+1:old-1,arg->ty->prim);
+            front_event(r,(FrontEvent){.op=SC_MIR_WRITE_PLACE,.span=e->span,.dst=cell->key});
+            v.value=e->unary.is_postfix?old:cell->value;
+        }else{
+            uint32_t a=front_eval(r,arg).value;
+            REQUIRE(op==SC_TOK_TILDE||op==SC_TOK_MINUS||op==SC_TOK_PLUS||op==SC_TOK_BANG);
+            v.value=op==SC_TOK_TILDE?~a:op==SC_TOK_MINUS?0u-a:op==SC_TOK_BANG?!a:a;
+        }
+        break;
+    }
+    case SC_EXPR_CAST:v.value=ex_cast(front_eval(r,e->cast.expr).value,e->ty->prim);break;
+    case SC_EXPR_BOOL:v.value=e->bool_val;break;
+    case SC_EXPR_CHAR:v.value=(uint32_t)e->char_val;break;
     case SC_EXPR_BINARY:{
         ScTokKind op=e->binary.op;
         const ScExpr *l=e->binary.lhs,*right=e->binary.rhs;
         if(op==SC_TOK_AMPAMP||op==SC_TOK_PIPEPIPE){
-            int x=front_eval(r,l).value;
-            front_test(r,l,x);
+            uint32_t x=front_eval(r,l).value;
+            front_test(r,l,x!=0);
             v.value=op==SC_TOK_AMPAMP?(x&&front_eval(r,right).value):(x||front_eval(r,right).value);
-        }else if(op==SC_TOK_AMP||op==SC_TOK_PLUS){
-            int a=front_eval(r,l).value;
-            int b=front_eval(r,right).value;
-            v.value=op==SC_TOK_AMP?(a&b):a+b;
-        }else{
+            break;
+        }
+        bool update=ex_compound(op)||op==SC_TOK_EQ;
+        uint32_t a=0;
+        if(!update)a=front_eval(r,l).value;
+        FrontValue y=front_eval(r,right);
+        FrontValue *cell=nullptr;
+        if(update){
             REQUIRE(l->kind==SC_EXPR_IDENT);
-            FrontValue *x=&front_lookup(r,l->ident)->cell;
-            int y=front_eval(r,right).value;
-            front_event(r,(FrontEvent){.op=SC_MIR_READ_PLACE,.span=e->span,.src=x->key});
-            switch(op){
-            case SC_TOK_PLUS_EQ:x->value+=y;break;
-            case SC_TOK_MINUS_EQ:x->value-=y;break;
-            case SC_TOK_AMP_EQ:x->value&=y;break;
-            case SC_TOK_PIPE_EQ:x->value|=y;break;
-            case SC_TOK_CARET_EQ:x->value^=y;break;
-            case SC_TOK_LSHIFT_EQ:x->value<<=y;break;
-            case SC_TOK_RSHIFT_EQ:x->value>>=y;break;
-            default:REQUIRE(false);
+            cell=&front_lookup(r,l->ident)->cell;
+            if(op==SC_TOK_EQ){
+                cell->value=ex_cast(y.value,l->ty->prim);
+                front_event(r,(FrontEvent){.op=SC_MIR_WRITE_PLACE,.span=e->span,.dst=cell->key,.src=y.key});
+                front_event(r,(FrontEvent){.op=SC_MIR_RESET_TAG,.span=e->span,.dst=cell->key});
+                return (FrontValue){cell->value,y.key};
             }
-            v.value=x->value;
-            front_event(r,(FrontEvent){.op=SC_MIR_WRITE_PLACE,.span=e->span,.dst=x->key});
+            a=cell->value;
+            front_event(r,(FrontEvent){.op=SC_MIR_READ_PLACE,.span=e->span,.src=cell->key});
+        }
+        bool shift=op==SC_TOK_LSHIFT||op==SC_TOK_RSHIFT||op==SC_TOK_LSHIFT_EQ||op==SC_TOK_RSHIFT_EQ;
+        bool u=l->ty->prim==SC_PRIM_U32||(!shift&&right->ty->prim==SC_PRIM_U32);
+        REQUIRE(ex_op(op,a,y.value,u,&v.value)==EX_OK);
+        if(cell){
+            cell->value=v.value=ex_cast(v.value,l->ty->prim);
+            front_event(r,(FrontEvent){.op=SC_MIR_WRITE_PLACE,.span=e->span,.dst=cell->key});
         }
         break;
     }
@@ -103,17 +135,18 @@ static FrontValue front_eval(FrontRun *r,const ScExpr *e) {
 }
 typedef enum { NEXT_STEP, LEAVE_LOOP, BACK_EDGE, RETURNED } FrontExit;
 static FrontExit front_stmt(FrontRun *r,const ScStmt *s) {
-    front_stmt_hits[s->kind]++;
+    if(!r->level)front_stmt_hits[s->kind]++;
     switch(s->kind){
     case SC_STMT_BLOCK:{
         size_t base=r->depth,n=0;
-        const ScStmt *pending[16];
+        size_t capacity=0;
+        const ScStmt **pending=nullptr;
         FrontExit exit=NEXT_STEP;
         for(size_t i=0;i<s->block.count && exit==NEXT_STEP;i++){
             const ScStmt *item=s->block.stmts[i];
             if(item->kind==SC_STMT_DEFER){
-                front_stmt_hits[item->kind]++;
-                REQUIRE(n<16);
+                if(!r->level)front_stmt_hits[item->kind]++;
+                if(n==capacity)pending=ex_grow(pending,&capacity,sizeof *pending);
                 pending[n++]=item->defer_s.body;
             }else exit=front_stmt(r,item);
         }
@@ -121,25 +154,27 @@ static FrontExit front_stmt(FrontRun *r,const ScStmt *s) {
             r->deferred++;
             REQUIRE(front_stmt(r,pending[--n])==NEXT_STEP);
         }
+        free(pending);
         r->depth=base;
         return exit;
     }
     case SC_STMT_VAR:{
         FrontValue x=front_eval(r,s->var.init);
-        front_push(r,s->var.name,s,x.value);
+        REQUIRE(ex_scalar(s->var.resolved_type));
+        front_push(r,s->var.name,s,ex_cast(x.value,s->var.resolved_type->prim));
         front_event(r,(FrontEvent){.op=SC_MIR_INIT,.span=s->span,.src=x.key,.dst=s});
         break;
     }
     case SC_STMT_EXPR:(void)front_eval(r,s->expr.expr);break;
     case SC_STMT_IF:{
-        int b=front_eval(r,s->if_s.cond).value;
+        uint32_t b=front_eval(r,s->if_s.cond).value;
         front_test(r,s->if_s.cond,b);
         const ScStmt *arm=b?s->if_s.then_br:s->if_s.else_br;
         return arm?front_stmt(r,arm):NEXT_STEP;
     }
     case SC_STMT_WHILE:
         for(;;){
-            int b=front_eval(r,s->while_s.cond).value;
+            uint32_t b=front_eval(r,s->while_s.cond).value;
             front_test(r,s->while_s.cond,b);
             if(!b)break;
             FrontExit x=front_stmt(r,s->while_s.body);
@@ -196,9 +231,7 @@ static bool front_place(const ScMirFunc *f,const void **names,ScMirPlace p,const
     }
     return names[p.local]==key;
 }
-static bool front_match(const ScMirFunc *f,const FrontRun *r,FILE *out) {
-    const void *keys[256]={};
-    if(!front_cfg(f)||f->local_count>256)return false;
+static bool front_path(const ScMirFunc *f,const FrontRun *r,FILE *out,const void **keys){
     size_t i=0;
     unsigned block=0;
     for(size_t steps=0;steps<=(r->count+1)*f->block_count;steps++){
@@ -232,6 +265,54 @@ static bool front_match(const ScMirFunc *f,const FrontRun *r,FILE *out) {
         }else return false;
     }
     return false;
+}
+static bool front_match(const ScMirFunc *f,const FrontRun *r,FILE *out){
+    if(!front_cfg(f)||f->local_count>1048576)return false;
+    const void **keys=calloc(f->local_count?f->local_count:1,sizeof *keys);
+    REQUIRE(keys);
+    bool ok=front_path(f,r,out,keys);
+    free(keys);
+    return ok;
+}
+static void front_release(FrontRun *r){
+    free(r->env);
+    free(r->trace);
+}
+static const ScDecl *ex_resolve(const ScFrontend *fe,ScSymId name){
+    const ScDecl *body=nullptr;
+    for(size_t i=0;i<fe->tu.decl_count;i++){
+        const ScDecl *d=fe->tu.decls[i];
+        if(d->kind==SC_DECL_FUNC&&d->name==name&&d->func.body){
+            if(body)return nullptr;
+            body=d;
+        }
+    }
+    return body;
+}
+static unsigned ex_calls,ex_steps;
+static uint32_t front_invoke(FrontRun *caller,const ScExpr *e,uint32_t a,uint32_t b){
+    const ScFrontend *fe=caller->fe;
+    const ScDecl *d=ex_resolve(fe,e->call.callee->ident);
+    REQUIRE(d&&d->func.param_count==2&&caller->level<64&&ex_scalar(d->func.resolved_ret_type));
+    FrontRun frame={.fe=fe,.level=caller->level+1,.audit=caller->audit};
+    for(unsigned i=0;i<2;i++){
+        const ScParam *p=d->func.params+i;
+        REQUIRE(ex_scalar(p->resolved_type));
+        front_push(&frame,p->name,p,ex_cast(i?b:a,p->resolved_type->prim));
+        front_event(&frame,(FrontEvent){.op=SC_MIR_INIT,.span=p->span,.dst=p});
+    }
+    REQUIRE(front_stmt(&frame,d->func.body)==RETURNED);
+    const ScMirFunc *f=nullptr;
+    for(size_t i=0;i<fe->mir.func_count;i++)
+        if(fe->mir.funcs[i].name==d->name)f=fe->mir.funcs+i;
+    if(frame.audit){
+        fprintf(frame.audit,"activation %u %u %u %u %u\n",++ex_calls,frame.level,d->span.offset,a,b);
+        ex_steps+=frame.count;
+    }
+    REQUIRE(f&&front_match(f,&frame,frame.audit));
+    uint32_t result=ex_cast(frame.result,d->func.resolved_ret_type->prim);
+    front_release(&frame);
+    return result;
 }
 static void front_open(ScFrontend *fe,const ScFrontendSource *input,ScTargetInfo *target) {
     sc_frontend_init(fe,&(ScFrontendOptions){.sources=input,.source_count=1,.target=target,.diagnostics=stderr});
@@ -325,11 +406,12 @@ static void front_routes(ScTargetInfo *target,FILE *out) {
     for(int n=0;n<32;n++){
         static FrontRun r;
         memset(&r,0,sizeof r);
+        r.fe=&fe;
         const ScParam *p=d->func.params;
         front_push(&r,p->name,p,n);
         front_event(&r,(FrontEvent){.op=SC_MIR_INIT,.span=p->span,.dst=p});
         REQUIRE(front_stmt(&r,d->func.body)==RETURNED);
-        fprintf(out,"route %d %d %zu\n",n,r.result,r.count);
+        fprintf(out,"route %d %u %zu\n",n,r.result,r.count);
         REQUIRE(front_match(f,&r,out));
         for(size_t j=0;j<r.count;j++){
             if(r.trace[j].branch)branches++;
@@ -368,6 +450,7 @@ static void front_routes(ScTargetInfo *target,FILE *out) {
             b->stmt_count++;
             REQUIRE(front_match(f,&r,nullptr));
         }
+        front_release(&r);
     }
     printf("PASS frontend paths: 32 inputs, %u events, %u branches, %u deferred executions, %u blocks\n",
            events,branches,clean,f->block_count);

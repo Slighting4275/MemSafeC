@@ -1779,8 +1779,12 @@ void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *ae, uint32_t *out_ptr, u
 
 static void lir_lower_slice_pair_impl(ScLirLower *lc, const ScExpr *ae, uint32_t *out_ptr, uint32_t *out_len) {
     if (ae->kind == SC_EXPR_SUBSLICE) {
-        uint32_t lo = lir_lower_expr(lc, ae->subslice.lo);
-        uint32_t hi = lir_lower_expr(lc, ae->subslice.hi);
+        bool capture = sc_subslice_capture_first(ae);
+        uint32_t lo = SC_VREG_NONE, hi = SC_VREG_NONE;
+        if (!capture) {
+            lo = lir_lower_expr(lc, ae->subslice.lo);
+            hi = lir_lower_expr(lc, ae->subslice.hi);
+        }
         uint32_t base_ptr = SC_VREG_NONE;
         uint32_t base_len = SC_VREG_NONE;
         uint64_t elem_sz = sc_layout_of(lc->target, ae->ty->slice.elem).size;
@@ -1790,6 +1794,10 @@ static void lir_lower_slice_pair_impl(ScLirLower *lc, const ScExpr *ae, uint32_t
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = base_len, .imm = (int64_t)ae->subslice.base->ty->array.len });
         } else {
             lir_lower_slice_pair(lc, ae->subslice.base, &base_ptr, &base_len);
+        }
+        if (capture) {
+            lo = lir_lower_expr(lc, ae->subslice.lo);
+            hi = lir_lower_expr(lc, ae->subslice.hi);
         }
         uint32_t bad1 = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_GT, .dst = bad1, .a = lo, .b = hi });

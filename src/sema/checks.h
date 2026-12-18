@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 
+bool sc_subslice_capture_first(const ScExpr *e);
 /* Shared by type checking and safety MIR, including bitwise updates. */
 bool sc_is_assign_tok(ScTokKind op);
 

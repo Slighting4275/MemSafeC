@@ -1126,18 +1126,26 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             char sname[128] = {};
             sc_format_slice_name(em->intern, sl_ty, sname, sizeof(sname));
             const ScType *bty = e->subslice.base->ty;
-            fputs("({ size_t _sc_lo = (size_t)(", em->out);
+            bool capture = sc_subslice_capture_first(e);
+            if (capture) {
+                fputs("({ auto _sc_base = (", em->out);
+                sc_emit_expr(em, e->subslice.base, false, nullptr);
+                fputs(bty->kind == SC_TY_ARRAY ? ") + 0; " : "); ", em->out);
+            } else fputs("({ ", em->out);
+            fputs("size_t _sc_lo = (size_t)(", em->out);
             sc_emit_expr(em, e->subslice.lo, false, nullptr);
             fputs("); size_t _sc_hi = (size_t)(", em->out);
             sc_emit_expr(em, e->subslice.hi, false, nullptr);
             if (bty != nullptr && bty->kind == SC_TY_ARRAY) {
                 fprintf(em->out, "); if (_sc_lo > _sc_hi || _sc_hi > %lluU) SC_TRAP(); (%s){ .ptr = &(",
                         (unsigned long long)bty->array.len, sname);
-                sc_emit_expr(em, e->subslice.base, false, nullptr);
+                if (capture) fputs("_sc_base", em->out);
+                else sc_emit_expr(em, e->subslice.base, false, nullptr);
                 fputs(")[_sc_lo], .len = _sc_hi - _sc_lo }; })", em->out);
             } else {
                 fputs("); auto _sc_b = (", em->out);
-                sc_emit_expr(em, e->subslice.base, false, nullptr);
+                if (capture) fputs("_sc_base", em->out);
+                else sc_emit_expr(em, e->subslice.base, false, nullptr);
                 fprintf(em->out, "); if (_sc_lo > _sc_hi || _sc_hi > _sc_b.len) SC_TRAP(); (%s){ .ptr = _sc_b.ptr + _sc_lo, .len = _sc_hi - _sc_lo }; })",
                         sname);
             }

@@ -131,6 +131,13 @@ static unsigned classification(const Definition *d) {
         {"src/backend/lir.c","lir_lower_expr_impl",STRUCTURAL},
         {"src/backend/lir.c","lir_lower_stmt_impl",STRUCTURAL},
         {"src/backend/lir.c","lir_lower_exit",STRUCTURAL},
+        {"src/mir/lower.c","sc_mir_emit",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/mir/lower.c","sc_mir_store",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/mir/lower.c","sc_ref_snapshot",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/mir/lower.c","sc_ref_array",STRUCTURAL|FINITE},
+        {"src/mir/lower.c","sc_ref_member",STRUCTURAL|FINITE},
+        {"src/mir/lower.c","sc_computed_pointer",STRUCTURAL|FINITE},
+        {"src/sema/checks.c","sc_subslice_capture_first",STRUCTURAL|FINITE},
         {"src/sema/typeck.c","sc_is_assign_tok",STRUCTURAL|TRANSFER|FINITE},
         {"src/mir/lower.c","sc_add_pred",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/mir/lower.c","sc_build_preds",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
@@ -258,6 +265,6 @@ int main(int argc,char **argv) {
     for (size_t r=0;r<sizeof paths/sizeof paths[0];++r) free(rules[r].data);
     fprintf(stderr,"definitions=%zu pattern=%u region=%u structural=%u transfer=%u admitted=%u finite=%u complete-executable=0 outstanding=%zu\n",
         count,matched,regional,structural,transfer,admitted,finite,count);
-    REQUIRE(regional==57+6+2+1+4+4 && count==1321 && matched==227 && structural==88 &&
-            transfer==79 && admitted==57 && finite==84);
+    REQUIRE(regional==57+6+2+1+4+4 && count==1323 && matched==229 && structural==95 &&
+            transfer==82 && admitted==60 && finite==91);
 }
