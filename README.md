@@ -12,6 +12,8 @@ The native alignment probe decodes generated stack frames and observes actual lo
 
 The native ABI probe decodes spills and reloads, checks selected aggregate carriers, and exercises failed arena release. The source checker uses the actual preprocessed release input for both storage-planning helpers. [Production correspondence and OS contracts](docs/NATIVE_ABI_CORRESPONDENCE.md)
 
+The arena lifecycle checks cover ownership transitions, interval arithmetic and selected production C23 and LIR source. An independent register allocation validator checks production liveness, live storage, coalescing and call preservation for three scalar x86-64 subjects. One also has linked-machine evidence. [Arena and register allocation correspondence](docs/ARENA_REGALLOC_CORRESPONDENCE.md)
+
 All nine validation gates passed on clean candidate `fe273c4` with zero omissions. A Fil-C rebuild from the reproducible source archive matched all 16 sealed translation check outcomes, four preprocessed proof subjects, and 40 physical-target probe binaries. Native ABI evidence includes physical Linux x86-64, QEMU AArch64, Wine Win64, and cross-builds for both macOS architectures. Full release qualification remains pending same-commit physical runs on Linux AArch64, Windows x86-64, and both macOS architectures. [Candidate report](docs/verification/fe273c4.json) · [Hardware qualification procedure](docs/HARDWARE_QUALIFICATION.md)
 
 - **GitHub** [Repository](https://github.com/Slighting4275/MemSafeC) · [Wiki](https://github.com/Slighting4275/MemSafeC/wiki)

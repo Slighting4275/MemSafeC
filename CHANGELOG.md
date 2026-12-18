@@ -6,6 +6,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- Check abstract arena ownership transitions and arithmetic, replay the actual preprocessed arena runtime and native lowering, and validate three production register allocations. Independently interpret one linked x86-64 function alongside the existing six translation subjects. [Arena and register allocation correspondence](docs/ARENA_REGALLOC_CORRESPONDENCE.md)
+
 - Check production native spill displacements and selected aggregate ABI carriers, including compact Apple ARM64 HFA stack fallback. Check source refinement of the actual C23 extent and arena planners. Native arena release now traps before advancing its chunk chain on a failed OS release. [ABI and allocator evidence](docs/NATIVE_ABI_CORRESPONDENCE.md)
 - Candidate `fe273c4` passed all nine gates with zero omissions. The extracted-source rebuild reproduced four preprocessed proof subjects and 40 target probe binaries. The independent checker matched all 16 sealed translation outcomes. Physical target qualification remains pending. [Candidate report](docs/verification/fe273c4.json)
 - Validate native frame instructions and observe call, stack-object and arena addresses in generated executables. Add seven alignment obligations to the affine proof checker and check the padding induction. The evidence distinguishes direct Linux execution, QEMU, Wine and macOS cross-builds. [Native alignment qualification](docs/NATIVE_ALIGNMENT.md)
@@ -27,6 +29,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - The Fil-C validation plan runs seven additional unit suites and checks short reads, EOF, invalid descriptors, and forced native arena allocation failure. The qualification tools build reproducible Core 4 probes for Linux AArch64, Windows x86-64, and both macOS architectures. [Partial-invariant results](docs/PARTIAL_INVARIANT_RESULTS.md) · [Hardware qualification](docs/HARDWARE_QUALIFICATION.md)
 
 ### Fixed
+
+- Publish initialized C arena storage after zeroing and advance the chunk list after release. Reject native arena lowering when the bound region is absent. [Runtime contracts](docs/ARENA_REGALLOC_CORRESPONDENCE.md#production-subject-and-os-assumptions)
 
 - The Fil-C backend preserves the supported packed record representation, including the nine-byte integer pair. The frontend rejects unsupported packed fields and borrows that require stronger alignment. Native SysV classification uses actual leaf offsets. [Packed layout and diagnostics](docs/PACKED_LAYOUT.md)
 - Restored the legacy stress runner's address-space limit option. The focused allocation-failure probe continues to apply its limit in the native launcher.

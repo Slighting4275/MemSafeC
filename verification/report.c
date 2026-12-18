@@ -113,6 +113,8 @@ typedef struct Gate {
     unsigned acceptance_functions, acceptance_chains;
     unsigned alignment_obligations, padding_induction_cases;
     unsigned native_storage_functions, native_storage_mutations;
+    unsigned arena_rules, arena_implications, c_arena_functions, native_arena_functions, native_arena_sites, arena_mutations;
+    unsigned allocations, unsupported_allocations, allocation_machine, allocation_mutations;
 } Gate;
 
 static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
@@ -155,6 +157,25 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          sscanf(storage, "PASS native storage source refinement: %u functions, %u source mutations rejected",
                                 &gate->native_storage_functions, &gate->native_storage_mutations) != 2 ||
                          gate->native_storage_functions != 2 || gate->native_storage_mutations != 2;
+        const char *arena = strstr(result.out.data, "PASS arena lifecycle proof: ");
+        gate->omitted |= arena == nullptr ||
+                         sscanf(arena, "PASS arena lifecycle proof: %u ownership rules and %u affine implications",
+                                &gate->arena_rules, &gate->arena_implications) != 2 ||
+                         gate->arena_rules != 16 || gate->arena_implications != 4;
+        const char *arena_source = strstr(result.out.data, "PASS arena source refinement: ");
+        gate->omitted |= arena_source == nullptr ||
+                         sscanf(arena_source, "PASS arena source refinement: %u C runtime functions, %u native lowering functions, %u native dispatch sites, %u mutations rejected",
+                                &gate->c_arena_functions, &gate->native_arena_functions, &gate->native_arena_sites,
+                                &gate->arena_mutations) != 4 ||
+                         gate->c_arena_functions != 5 || gate->native_arena_functions != 4 ||
+                         gate->native_arena_sites != 3 || gate->arena_mutations != 2;
+        const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
+        gate->omitted |= allocation == nullptr ||
+                         sscanf(allocation, "PASS production register allocation summary: %u accepted, %u unsupported, %u linked machine subject, %u mutations rejected",
+                                &gate->allocations, &gate->unsupported_allocations, &gate->allocation_machine,
+                                &gate->allocation_mutations) != 4 ||
+                         gate->allocations != 3 || gate->unsupported_allocations != 1 ||
+                         gate->allocation_machine != 1 || gate->allocation_mutations != 2;
     }
     FILE *log = open_artifact(dir, gate->target);
     for (size_t i = 0; command[i] != nullptr; ++i) fprintf(log, "%s%s", i == 0 ? "" : " ", command[i]);
@@ -224,6 +245,9 @@ static void record_refinement_inputs(const char *dir) {
         "build/tests/check_translation.i", "build/tests/check_translation.o",
         "build/tests/check_validator_input",
         "build/obj-release/backend/native_storage.i", "build/obj-release/backend/native_storage.o",
+        "build/tests/arena_lifecycle.i", "build/tests/arena_lifecycle",
+        "build/obj-release/backend/lir.i", "build/obj-release/backend/lir.o",
+        "build/tests/check_regalloc", "build/tests/produce_regalloc",
     };
     FILE *manifest = open_artifact(dir, "validator-refinement.sha256");
     for (size_t i = 0; i < COUNT(inputs); ++i) {
@@ -387,8 +411,7 @@ static int report(bool release, const char *filcc) {
             "  \"validator_lir_acceptance_path_functions_checked\": %u,\n"
             "  \"validator_guarded_lir_source_acceptance_chains\": %u,\n"
             "  \"validator_executable_soundness_proven\": false,\n"
-            "  \"whole_translation_boundaries_proven\": 0,\n"
-            "  \"gates\": [\n",
+            "  \"whole_translation_boundaries_proven\": 0,\n",
             stable ? "true" : "false", exact ? "true" : "false", passed ? "true" : "false",
             inventory.total, inventory.with_regressions, inventory.partial, universal_model_lemmas,
             universal_model_lemmas != 0 ? 13u : 0u, proof_evidence.alignment_obligations,
@@ -399,6 +422,18 @@ static int report(bool release, const char *filcc) {
             proof_evidence.validator_acceptance_theorems,
             proof_evidence.refined_functions, proof_evidence.refinement_theorems, proof_evidence.refinement_status_cases,
             proof_evidence.refined_functions + proof_evidence.acceptance_functions, proof_evidence.acceptance_chains);
+    fprintf(json, "  \"arena_ownership_rules_checked\": %u,\n  \"arena_affine_implications_checked\": %u,\n"
+                  "  \"arena_c_runtime_functions_refined\": %u,\n  \"arena_native_functions_refined\": %u,\n"
+                  "  \"arena_native_dispatch_sites_checked\": %u,\n  \"arena_source_mutations_rejected\": %u,\n"
+                  "  \"register_allocations_validated\": %u,\n  \"register_allocations_unsupported\": %u,\n"
+                  "  \"register_allocation_linked_subjects_checked\": %u,\n  \"register_allocation_mutations_rejected\": %u,\n"
+                  "  \"gates\": [\n",
+            proof_evidence.arena_rules, proof_evidence.arena_implications,
+            proof_evidence.c_arena_functions,
+            proof_evidence.native_arena_functions + proof_evidence.native_storage_functions,
+            proof_evidence.native_arena_sites, proof_evidence.arena_mutations,
+            proof_evidence.allocations, proof_evidence.unsupported_allocations,
+            proof_evidence.allocation_machine, proof_evidence.allocation_mutations);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -418,6 +453,14 @@ static int report(bool release, const char *filcc) {
             proof_evidence.alignment_obligations, proof_evidence.padding_induction_cases);
     fprintf(markdown, "\nNative storage source refinement: %u functions checked and %u mutations rejected.\n",
             proof_evidence.native_storage_functions, proof_evidence.native_storage_mutations);
+    fprintf(markdown, "\nArena lifecycle checked %u ownership rules and %u affine implications. "
+                      "Source checks cover %u C runtime helpers, %u whole native helpers including storage planning, and %u native dispatch sites.\n",
+            proof_evidence.arena_rules, proof_evidence.arena_implications, proof_evidence.c_arena_functions,
+            proof_evidence.native_arena_functions + proof_evidence.native_storage_functions, proof_evidence.native_arena_sites);
+    fprintf(markdown, "\nRegister allocation accepted %u production subjects and reported %u unsupported. "
+                      "Linked function checks passed for %u subject. Negative controls rejected: %u.\n",
+            proof_evidence.allocations, proof_evidence.unsupported_allocations,
+            proof_evidence.allocation_machine, proof_evidence.allocation_mutations);
     fprintf(markdown, "\nProduction first-pass translations validated: %u. Unsupported: %u. "
                       "Linked x86-64 function correspondences checked: %u.\n",
             proof_evidence.translations, proof_evidence.unsupported_translations, proof_evidence.x86_correspondences);

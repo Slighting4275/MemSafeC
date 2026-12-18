@@ -1701,9 +1701,9 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 reg = reg->prev;
             }
             if (reg == nullptr) {
-                uint32_t r = lir_new_vreg(lc->fn);
-                lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
-                return r;
+                sc_diag_error(lc->diag, "SC0807", e->span, "native arena allocation has no active region");
+                lc->unsupported = true;
+                return lir_k(lc, 0);
             }
             ScLayout layout = sc_layout_of(lc->target, e->ty->ptr.inner);
             ScNativeArenaPlan plan;
@@ -2350,7 +2350,12 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
         case SC_STMT_ARENA_RESET:
         case SC_STMT_ARENA_FREE: {
             const ScLirArenaRegion *region = lc->arena_region;
-            while (region->stmt != s->arena_op.region) region = region->prev;
+            while (region != nullptr && region->stmt != s->arena_op.region) region = region->prev;
+            if (region == nullptr) {
+                sc_diag_error(lc->diag, "SC0807", s->span, "native arena operation has no active region");
+                lc->unsupported = true;
+                break;
+            }
             if (s->kind == SC_STMT_ARENA_RESET) {
                 lir_reset_arena(lc, region);
             } else {

@@ -788,7 +788,76 @@ static int storage_refinement(const char *path) {
     return 0;
 }
 
+#include "arena_source_rules.h"
+
+static bool read_preprocessed(const char *path, char *unit, size_t limit) {
+    FILE *file = fopen(path, "rb");
+    if (file == nullptr) return false;
+    size_t length = fread(unit, 1, limit - 1, file);
+    bool complete = feof(file) && !ferror(file);
+    if (fclose(file) != 0 || !complete || memchr(unit, '\0', length) != nullptr) return false;
+    unit[length] = '\0';
+    char *out = unit;
+    const char *in = unit;
+    while (*in != '\0') {
+        const char *line = strchr(in, '\n');
+        size_t bytes = line == nullptr ? strlen(in) : (size_t)(line - in) + 1;
+        /* Ignore only Fil-C's location records, never preprocessor logic. */
+        if (!(bytes >= 3 && in[0] == '#' && in[1] == ' ' && isdigit((unsigned char)in[2]))) {
+            memmove(out, in, bytes);
+            out += bytes;
+        }
+        in += bytes;
+    }
+    *out = '\0';
+    return true;
+}
+
+static int arena_refinement(const char *runtime, const char *lowering) {
+    static char c[512 * 1024], lir[512 * 1024];
+    if (!read_preprocessed(runtime, c, sizeof c) || !read_preprocessed(lowering, lir, sizeof lir)) return 2;
+    if (!verify_c_arena(c) || !verify_native_entry(lir) || !verify_native_pop(lir) ||
+        !verify_native_commit(lir) || !verify_native_scope(lir) || !verify_arena_invariants()) {
+        fprintf(stderr, "REJECT arena source or invariant derivation (C=%d entry=%d pop=%d commit=%d scope=%d laws=%d)\n",
+                verify_c_arena(c), verify_native_entry(lir), verify_native_pop(lir),
+                verify_native_commit(lir), verify_native_scope(lir), verify_arena_invariants());
+        return 1;
+    }
+    char *space = strstr(c, "pad <= remaining");
+    char *release = strstr(lir, "LIR_CMP_EQ, rc, lir_k(lc, 0)");
+    if (space == nullptr || release == nullptr) return 1;
+    space[4] = '>';
+    if (verify_c_arena(c)) return 1;
+    release[8] = 'N';
+    release[9] = 'E';
+    if (verify_native_pop(lir)) return 1;
+    printf("PASS arena lifecycle proof: %zu ownership rules and 4 affine implications\n",
+           sizeof arena_transitions / sizeof arena_transitions[0]);
+    puts("PASS arena source refinement: 5 C runtime functions, 4 native lowering functions, 3 native dispatch sites, 2 mutations rejected");
+    return 0;
+}
+
+static int liveness_proof(void) {
+    /* Pointwise Boolean rule shared by every word of every block's set.
+     * A backward update is monotone in each successor's demand. A use
+     * always creates demand; an intervening definition kills it. */
+    for (unsigned use = 0; use < 2; ++use)
+        for (unsigned def = 0; def < 2; ++def)
+            for (unsigned before = 0; before < 4; ++before)
+                for (unsigned after = 0; after < 4; ++after) {
+                    if ((before & after) != before) continue;
+                    unsigned old_in = use | ((before != 0) & (1u - def));
+                    unsigned new_in = use | ((after != 0) & (1u - def));
+                    if (old_in > new_in || (use != 0 && new_in != 1) || (use == 0 && def != 0 && new_in != 0))
+                        return 1;
+                }
+    puts("PASS liveness model: pointwise transfer, definition kill and monotonic successor join");
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--liveness") == 0) return liveness_proof();
+    if (argc == 4 && strcmp(argv[1], "--arena") == 0) return arena_refinement(argv[2], argv[3]);
     if (argc != 3) return 2;
     if (strcmp(argv[1], "--native-storage") == 0) return storage_refinement(argv[2]);
     static char input[SOURCE_LIMIT], wrapper[SOURCE_LIMIT];

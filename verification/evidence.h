@@ -11,5 +11,6 @@ bool evidence_verify(const char *dir, const char *compiler, const char *producer
 bool evidence_same_file(const char *first, const char *second);
 bool translation_evidence_seal(const char *dir, const char *compiler, const char *producer, const char *commit);
 bool translation_evidence_verify(const char *dir, const char *compiler, const char *producer, const char *commit);
+bool allocation_evidence(const char *dir, const char *compiler, const char *producer, const char *commit, bool write);
 
 #endif

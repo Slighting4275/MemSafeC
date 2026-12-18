@@ -27,6 +27,7 @@ typedef struct ScNativeOptions {
     size_t foreign_object_count;
     ScLirFoldObserver observe_first_fold;
     void *observation_context;
+    void (*observe_allocation)(const ScLirProgram *program, bool after, void *context);
 } ScNativeOptions;
 
 typedef enum ScNativeStatus : uint8_t {

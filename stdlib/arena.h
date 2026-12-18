@@ -53,9 +53,9 @@ static inline void *sc_rt_arena_alloc(ScRtArena *a, size_t size, size_t align) {
         size_t remaining = head->cap - head->used;
         if (pad <= remaining && size <= remaining - pad) {
             size_t off = head->used + pad;
-            head->used = off + size;
             void *p = head->data + off;
             memset(p, 0, size);
+            head->used = off + size;
             return p;
         }
     }
@@ -74,21 +74,20 @@ static inline void *sc_rt_arena_alloc(ScRtArena *a, size_t size, size_t align) {
     c->next = a->head;
     c->cap = cap;
     c->used = off + size;
-    a->head = c;
     void *p = c->data + off;
     memset(p, 0, size);
+    a->head = c;
     return p;
 }
 
 static inline void sc_rt_arena_free(ScRtArena *a) {
-    ScRtArenaChunk *cur = a->head;
-    while (cur != nullptr) {
+    while (a->head != nullptr) {
+        ScRtArenaChunk *cur = a->head;
         ScRtArenaChunk *next = cur->next;
         free(cur->data);
         free(cur);
-        cur = next;
+        a->head = next;
     }
-    a->head = nullptr;
 }
 
 #endif /* SC_STDLIB_ARENA_H */

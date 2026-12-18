@@ -22,6 +22,10 @@
 
 [Invariant matrix](SAFETY_INVARIANTS.md) · [Reference rules and proof boundary](SEMANTICS.md) · [Optimization report](OPTIMIZATION_VALIDATION.md) · [TCB details](TRUSTED_COMPUTING_BASE.md)
 
+## Arena and register allocation evidence
+
+The arena model checks 16 ownership transitions and four affine implications in addition to the existing padding induction. The production checker covers five whole C runtime helpers, six whole native helpers including the two existing planners, and three additional native lowering sites. The lifecycle passes on Fil-C and native Linux x86-64. Three actual register allocation subjects pass the independent checker, and one is explicitly unsupported. One accepted subject also passes independent linked x86-64 evaluation. Whole invariant, whole production boundary and independent review counts remain zero. [Scope, requirements and replay](ARENA_REGALLOC_CORRESPONDENCE.md)
+
 ## Native alignment evidence
 
 The production correspondence increment adds machine-decoded scalar spill and reload checks, mixed-aggregate carrier probes and an encoded release-failure regression. The source checker checks two production storage-planning helpers against their arithmetic contracts. The native probes execute on Linux x86-64, QEMU AArch64 and Wine Win64. The macOS evidence consists of cross-built code and decoding. MSC-015, MSC-024 and MSC-026 remain partial. [Requirements and evidence](NATIVE_ABI_CORRESPONDENCE.md)

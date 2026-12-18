@@ -80,26 +80,47 @@ bool evidence_verify(const char *dir, const char *compiler, const char *producer
     return manifest(dir, compiler, producer, false);
 }
 
-static bool translation_manifest(const char *dir, const char *compiler, const char *producer,
-                                 const char *commit, bool write) {
-    static const char *const files[] = { "source.sc", "before.lir", "after.lir", "compiler-version.txt",
-                                         "native-image", "driver-image", "machine-span.txt", "typed-interface.txt" };
+static bool bundle_manifest(const char *dir, const char *compiler, const char *producer,
+                            const char *commit, bool write, const char *name, const char *configuration,
+                            const char *const files[], size_t count) {
     if (strcmp(commit, "unbound") != 0 &&
         (strlen(commit) != 40 || strspn(commit, "0123456789abcdef") != 40)) return false;
     char path[EVIDENCE_PATH_CAPACITY];
-    if (!evidence_path(path, sizeof path, dir, "translation.manifest")) return false;
+    if (!evidence_path(path, sizeof path, dir, name)) return false;
     FILE *file = fopen(path, write ? "w" : "r");
     if (file == nullptr) return false;
     char expected[128], line[128];
-    snprintf(expected, sizeof expected, "tv-bundle-v1 x86_64-linux-gnu first-fold default %s\n", commit);
+    snprintf(expected, sizeof expected, "%s %s\n", configuration, commit);
     bool ok = write ? fputs(expected, file) >= 0 :
                       fgets(line, sizeof line, file) != nullptr && strcmp(expected, line) == 0;
     ok = ok && record(file, write, "compiler", compiler) && record(file, write, "producer", producer);
-    for (size_t i = 0; ok && i < sizeof files / sizeof files[0]; ++i) {
+    for (size_t i = 0; ok && i < count; ++i) {
         ok = evidence_path(path, sizeof path, dir, files[i]) && record(file, write, files[i], path);
     }
     if (!write && ok) ok = fgetc(file) == EOF && !ferror(file);
     return fclose(file) == 0 && ok;
+}
+
+static bool translation_manifest(const char *dir, const char *compiler, const char *producer,
+                                 const char *commit, bool write) {
+    static const char *const files[] = { "source.sc", "before.lir", "after.lir", "compiler-version.txt",
+                                         "native-image", "driver-image", "machine-span.txt", "typed-interface.txt" };
+    return bundle_manifest(dir, compiler, producer, commit, write, "translation.manifest",
+                           "tv-bundle-v1 x86_64-linux-gnu first-fold default", files, sizeof files / sizeof files[0]);
+}
+
+bool allocation_evidence(const char *dir, const char *compiler, const char *producer,
+                         const char *commit, bool write) {
+    static const char *const files[] = {
+        "source.sc",
+        "affine/before-allocation.lir", "affine/after-allocation.lir", "affine/allocation.homes",
+        "pressure/before-allocation.lir", "pressure/after-allocation.lir", "pressure/allocation.homes",
+        "counter/before-allocation.lir", "counter/after-allocation.lir", "counter/allocation.homes",
+        "relay/before-allocation.lir", "relay/after-allocation.lir",
+        "affine/native-image", "affine/driver-image", "affine/machine-span.txt",
+    };
+    return bundle_manifest(dir, compiler, producer, commit, write, "allocation.manifest",
+                           "ra-bundle-v1 x86_64-linux-gnu native default", files, sizeof files / sizeof files[0]);
 }
 
 bool translation_evidence_seal(const char *dir, const char *compiler, const char *producer, const char *commit) {
