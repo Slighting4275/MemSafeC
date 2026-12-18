@@ -255,6 +255,7 @@ int main(void) {
     authority_induction();
     authority_rows(&arena);
     borrow_decisions(&arena);
+    borrow_call_order(&arena);
     borrow_cycle(&arena);
     markings();
     transfers(&arena);
