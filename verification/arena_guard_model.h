@@ -1,14 +1,7 @@
 #ifndef MSC_VERIFICATION_ARENA_GUARD_MODEL_H
 #define MSC_VERIFICATION_ARENA_GUARD_MODEL_H
 
-/* Symbolic Word64 guard semantics. The three predicates are represented by
- * truth tables over arbitrary Boolean assignments. No Word64 values are
- * sampled. A successful derivation is stronger than checking only the
- * feasible combinations of the three predicates. */
-enum { GUARD_ALIGNED=0xaa, GUARD_NONZERO=0xcc, GUARD_FITS=0xf0 };
-typedef enum GuardKind { GUARD_UNKNOWN, GUARD_RAW, GUARD_CONST, GUARD_RESIDUE, GUARD_BOOL, GUARD_LOW_BOOL } GuardKind;
-typedef struct GuardValue { GuardKind kind; uint64_t value; } GuardValue;
-typedef struct GuardFlags { int zero, below_equal; } GuardFlags;
+#include "arena_guard_logic.h"
 typedef struct GuardState {
     GuardValue regs[16], slots[ARENA_STACK/8];
     GuardFlags flags;
@@ -20,23 +13,6 @@ static GuardValue *guard_location(GuardState *s, ArenaOperand o) {
     if (o.address < s->stack_low || o.address >= arena_stack_entry() ||
         (o.address-arena_stack_base)%8 != 0) return nullptr;
     return &s->slots[(o.address-arena_stack_base)/8];
-}
-static int guard_not(int truth) { return truth < 0 ? -1 : truth ^ 255; }
-
-static GuardFlags guard_compare(GuardValue left, GuardValue right, uint64_t length) {
-    GuardFlags f = {-1,-1};
-    if (right.kind != GUARD_CONST) return f;
-    if (left.kind == GUARD_RAW && right.value == 0)
-        return (GuardFlags){guard_not(GUARD_NONZERO),guard_not(GUARD_NONZERO)};
-    if (left.kind == GUARD_RAW && right.value == UINT64_MAX-length)
-        f.below_equal = GUARD_FITS;
-    if (left.kind == GUARD_RESIDUE && right.value == 0)
-        return (GuardFlags){GUARD_ALIGNED,GUARD_ALIGNED};
-    if (left.kind == GUARD_BOOL && right.value == 0)
-        return (GuardFlags){guard_not((int)left.value),guard_not((int)left.value)};
-    if (left.kind == GUARD_CONST)
-        return (GuardFlags){left.value == right.value ? 255 : 0,left.value <= right.value ? 255 : 0};
-    return f;
 }
 static int guard_condition(GuardFlags f, unsigned cc) {
     switch (cc) {
@@ -102,7 +78,7 @@ static TvStatus arena_guard(Bytes code, bool mapping, uint64_t length,
                 int yes=guard_destination(taken), no=guard_destination(code);
                 if (yes<0 || no<0 || yes==no) return TV_INVALID;
                 int accepted=yes==0 ? truth : guard_not(truth);
-                return accepted==(mapping ? (GUARD_ALIGNED&GUARD_NONZERO&GUARD_FITS) : guard_not(GUARD_NONZERO))
+                return accepted==guard_expected(mapping)
                        ? TV_VERIFIED : TV_INVALID;
             }
             if (op!=0xb6 && (op<0x94 || op>0x97)) return TV_UNSUPPORTED;

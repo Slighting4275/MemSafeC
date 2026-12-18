@@ -205,6 +205,20 @@ $(OBJ_REL_DIR)/backend/lir.i: src/backend/lir.c Makefile
 $(OBJ_REL_DIR)/backend/lir.o: $(OBJ_REL_DIR)/backend/lir.i
 	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
 
+$(OBJ_REL_DIR)/check/regionck.i: src/check/regionck.c Makefile
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/check/regionck.d -MT $@ -E $< -o $@
+
+$(OBJ_REL_DIR)/check/regionck.o: $(OBJ_REL_DIR)/check/regionck.i
+	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+
+$(OBJ_REL_DIR)/mir/lower.i: src/mir/lower.c Makefile
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/mir/lower.d -MT $@ -E $< -o $@
+
+$(OBJ_REL_DIR)/mir/lower.o: $(OBJ_REL_DIR)/mir/lower.i
+	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+
 # ---------------------------------------------------------------------------
 # Test targets (unit + Fil-C C23 smoke + Fil-C OOB oracle + M1 end-to-end)
 # ---------------------------------------------------------------------------
@@ -543,6 +557,7 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
                $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation \
                $(TEST_DIR)/translation_contracts $(TEST_DIR)/produce_regalloc $(TEST_DIR)/check_regalloc \
                $(TEST_DIR)/arena_lifecycle $(TEST_DIR)/arena_lifecycle_native $(TEST_DIR)/arena_lifecycle_scalar \
+               $(TEST_DIR)/produce_arena_lir $(TEST_DIR)/check_arena_lir \
                $(TEST_DIR)/check_arena_x86 $(BIN_RELEASE) verify-validator-acceptance
 	./$(TEST_DIR)/proof_certificates
 	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
@@ -552,6 +567,7 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
 	./$(TEST_DIR)/check_affine_theorems --alignment verification/alignment_safety.cert
 	./$(TEST_DIR)/check_validator_input --native-storage $(OBJ_REL_DIR)/backend/native_storage.i
 	./$(TEST_DIR)/check_validator_input --arena $(TEST_DIR)/arena_lifecycle.i $(OBJ_REL_DIR)/backend/lir.i
+	./$(TEST_DIR)/check_validator_input --arena-frontend $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --liveness
 	./$(TEST_DIR)/arena_lifecycle
 	./$(TEST_DIR)/arena_lifecycle_native
@@ -562,9 +578,10 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
 	./$(TEST_DIR)/translation_contracts ./$(TEST_DIR)/check_translation
 	./$(TEST_DIR)/check_translation --x86-self-test
 	./$(TEST_DIR)/produce_translation ./$(TEST_DIR)/check_translation ./$(BIN_RELEASE) "$(TRANSLATION_REV)"
+	./$(TEST_DIR)/produce_arena_lir ./$(TEST_DIR)/check_arena_lir ./$(BIN_RELEASE) "$(TRANSLATION_REV)" $(TEST_DIR)/arena_lifecycle_native
 	./$(TEST_DIR)/produce_regalloc ./$(TEST_DIR)/check_regalloc ./$(BIN_RELEASE) "$(TRANSLATION_REV)"
 
-$(TEST_DIR)/check_regalloc: verification/check_regalloc.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h) verification/evidence.h
+$(TEST_DIR)/check_regalloc: verification/check_regalloc.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h) verification/evidence.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
@@ -590,14 +607,14 @@ $(TEST_DIR)/arena_lifecycle_scalar: verification/arena_lifecycle.sc $(BIN_RELEAS
 	@mkdir -p $(dir $@)
 	./$(BIN_RELEASE) build --backend=native --retain-bounds-checks --no-review -o $@ $<
 
-$(TEST_DIR)/check_arena_x86: verification/check_arena_x86.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h)
+$(TEST_DIR)/check_arena_x86: verification/check_arena_x86.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
 # An extracted archive can supply its independently verified commit explicitly.
 TRANSLATION_REV = $(or $(shell git rev-parse --verify HEAD 2>/dev/null),unbound)
 
-$(TEST_DIR)/check_translation: $(TEST_DIR)/check_translation.o $(TEST_DIR)/translation_input.o verification/translation_x86.c verification/translation_x86.h verification/arena_x86_model.h verification/arena_guard_model.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_values.o
+$(TEST_DIR)/check_translation: $(TEST_DIR)/check_translation.o $(TEST_DIR)/translation_input.o verification/translation_x86.c verification/translation_x86.h verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
@@ -614,7 +631,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 
@@ -650,6 +667,14 @@ $(TEST_DIR)/translation_contracts: verification/translation_contracts.c $(VERIFY
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
 
 $(TEST_DIR)/produce_translation: verification/produce_translation.c $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+$(TEST_DIR)/produce_arena_lir: verification/produce_arena_lir.c $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+$(TEST_DIR)/check_arena_lir: verification/check_arena_lir.c verification/arena_lir.h verification/arena_lir_construction.h verification/arena_lir_passes.h verification/arena_lir_composition.h verification/arena_arithmetic_rules.h verification/affine_consequence.h verification/arena_chain_rules.h verification/arena_rules.h verification/alignment_rules.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 

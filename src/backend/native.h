@@ -28,6 +28,7 @@ typedef struct ScNativeOptions {
     ScLirFoldObserver observe_first_fold;
     void *observation_context;
     void (*observe_allocation)(const ScLirProgram *program, bool after, void *context);
+    ScLirPassObserver observe_optimization_pass;
 } ScNativeOptions;
 
 typedef enum ScNativeStatus : uint8_t {

@@ -28,7 +28,7 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
     }
     bool optimize = !options->skip_optimizer && !options->retain_bounds_checks;
     if (optimize) sc_lir_optimize_observed(arena, &image->lir, target, options->observe_first_fold,
-                                           options->observation_context);
+                                           options->observe_optimization_pass, options->observation_context);
     if (target->os == SC_OS_MACOS) {
         for (size_t f = 0; f < image->lir.func_count; ++f) {
             const ScLirFunc *fn = &image->lir.funcs[f];

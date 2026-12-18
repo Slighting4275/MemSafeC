@@ -368,33 +368,45 @@ static void sc_opt_func(ScLirFunc *fn) {
 }
 
 void sc_lir_optimize_observed(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target,
-                              ScLirFoldObserver observer, void *context) {
+                              ScLirFoldObserver observer, ScLirPassObserver pass_observer, void *context) {
     for (size_t i = 0; i < prog->func_count; ++i) {
         ScLirFunc *fn = &prog->funcs[i];
         if (observer != nullptr) observer(fn, i, false, context);
         sc_opt_func(fn);
         if (observer != nullptr) observer(fn, i, true, context);
+        if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_FIRST_FOLD, context);
         sc_lir_promote_stack(fn);
+        if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_PROMOTE_STACK, context);
         sc_opt_func(fn);
+        if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_FOLD_PROMOTED, context);
     }
 
     bool *inlined = calloc(prog->func_count == 0 ? 1 : prog->func_count, sizeof(*inlined));
     if (inlined == nullptr) abort();
     sc_lir_inline(arena, prog, target, inlined);
+    if (pass_observer != nullptr)
+        for (size_t i = 0; i < prog->func_count; ++i)
+            pass_observer(&prog->funcs[i], i, SC_LIR_INLINE_PASS, context);
     for (size_t i = 0; i < prog->func_count; ++i) {
         ScLirFunc *fn = &prog->funcs[i];
         if (inlined[i]) {
             sc_opt_func(fn);
+            if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_FOLD_INLINED, context);
             sc_lir_promote_stack(fn);
+            if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_PROMOTE_INLINED, context);
             sc_opt_func(fn);
+            if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_FOLD_REPROMOTED, context);
         }
         sc_lir_hoist_loops(fn);
+        if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_HOIST, context);
         sc_opt_func(fn);
+        if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_FOLD_HOISTED, context);
         sc_lir_rotate_loops(fn);
+        if (pass_observer != nullptr) pass_observer(fn, i, SC_LIR_ROTATE, context);
     }
     free(inlined);
 }
 
 void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target) {
-    sc_lir_optimize_observed(arena, prog, target, nullptr, nullptr);
+    sc_lir_optimize_observed(arena, prog, target, nullptr, nullptr, nullptr);
 }

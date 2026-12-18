@@ -123,6 +123,14 @@ bool allocation_evidence(const char *dir, const char *compiler, const char *prod
                            "ra-bundle-v1 x86_64-linux-gnu native default", files, sizeof files / sizeof files[0]);
 }
 
+bool arena_lir_evidence(const char *dir,const char *compiler,const char *producer,const char *commit,bool write) {
+    static const char *const files[]={"source.sc","before.lir","after.lir","pass-fold.lir","pass-promote.lir",
+                                      "pass-refold.lir","pass-inline.lir","pass-hoist.lir","pass-hoist-fold.lir",
+                                      "pass-rotate.lir","native-image","driver-image"};
+    return bundle_manifest(dir,compiler,producer,commit,write,"arena-lir.manifest",
+                           "arena-lir-v1 x86_64-linux-gnu optimization-pipeline default",files,sizeof files/sizeof files[0]);
+}
+
 bool translation_evidence_seal(const char *dir, const char *compiler, const char *producer, const char *commit) {
     return translation_manifest(dir, compiler, producer, commit, true);
 }

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "alignment_rules.h"
+#include "affine_consequence.h"
 
 /* Syntax-directed proof rules for the byte cursor, decimal loop, and slot
  * arithmetic. Word evaluation is interpreted as a finite guard partition.
@@ -176,20 +177,6 @@ static bool check_opcodes(Source *source) {
     return need(source, "} ; static_assert ( sizeof names / sizeof names [ 0 ] == TV_UNKNOWN_OP ) ;"
                 "for ( unsigned i = 0 ; i < TV_UNKNOWN_OP ; ++ i )"
                 "if ( strcmp ( text , names [ i ] ) == 0 ) return ( TvOpcode ) i ; return TV_UNKNOWN_OP ; }");
-}
-
-/* A row denotes a nonnegative affine form on natural-valued machine
- * metadata, with coordinates constant, base, length, offset, delta, index. */
-enum { COEFFS = 6 };
-typedef struct Form { int term[COEFFS]; } Form;
-
-static bool consequence(Form goal, const Form *premise, const unsigned *weight, unsigned count) {
-    for (unsigned i = 0; i < COEFFS; ++i) {
-        int coefficient = 0;
-        for (unsigned j = 0; j < count; ++j) coefficient += (int)weight[j] * premise[j].term[i];
-        if (coefficient != goal.term[i]) return false;
-    }
-    return true;
 }
 
 static bool check_slots(Source *source) {
@@ -789,6 +776,7 @@ static int storage_refinement(const char *path) {
 }
 
 #include "arena_source_rules.h"
+#include "arena_frontend_rules.h"
 
 static bool read_preprocessed(const char *path, char *unit, size_t limit) {
     FILE *file = fopen(path, "rb");
@@ -847,6 +835,24 @@ static int arena_refinement(const char *runtime, const char *lowering) {
     return 0;
 }
 
+static int arena_frontend_refinement(const char *path,const char *mir_path) {
+    static char unit[512 * 1024], mir[512 * 1024];
+    if (!read_preprocessed(path,unit,sizeof unit) || !read_preprocessed(mir_path,mir,sizeof mir)) return 2;
+    if (!verify_region_arena(unit) || !verify_epoch_projection() || !verify_mir_arena(mir)) {
+        fputs("REJECT arena frontend origin transfer\n",stderr);
+        return 1;
+    }
+    char *guard=strstr(unit,"allocation->arena != arena");
+    if (guard==nullptr) return 1;
+    char *cmp=strstr(guard,"!=");
+    if (cmp==nullptr) return 1;
+    cmp[0]='=';
+    if (verify_region_arena(unit)) return 1;
+    puts("PASS arena frontend epoch projection: 9 scoped source functions, 1 mutation rejected");
+    puts("PASS arena MIR routing: lexical regions, allocation, reset, free, return, break, continue and goto cleanup");
+    return 0;
+}
+
 static int liveness_proof(void) {
     /* Pointwise Boolean rule shared by every word of every block's set.
      * A backward update is monotone in each successor's demand. A use
@@ -868,6 +874,7 @@ static int liveness_proof(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--liveness") == 0) return liveness_proof();
     if (argc == 4 && strcmp(argv[1], "--arena") == 0) return arena_refinement(argv[2], argv[3]);
+    if (argc == 4 && strcmp(argv[1],"--arena-frontend")==0) return arena_frontend_refinement(argv[2],argv[3]);
     if (argc != 3) return 2;
     if (strcmp(argv[1], "--native-storage") == 0) return storage_refinement(argv[2]);
     static char input[SOURCE_LIMIT], wrapper[SOURCE_LIMIT];

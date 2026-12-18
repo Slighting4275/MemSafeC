@@ -117,6 +117,12 @@ typedef struct Gate {
     unsigned arena_induction_base, arena_induction_steps, arena_induction_rejected;
     unsigned arena_machine_scenarios, arena_machine_steps, arena_map_positions, arena_release_positions;
     unsigned arena_scalar_scenarios, arena_scalar_steps, arena_scalar_maps, arena_scalar_releases;
+    unsigned arena_lir_blocks, arena_lir_instructions, arena_lir_folds, arena_lir_identities, arena_lir_redirects, arena_lir_dead;
+    unsigned arena_lir_init, arena_lir_growth, arena_lir_drain, arena_lir_reset;
+    unsigned arena_lir_maps, arena_lir_releases, arena_lir_folded_maps, arena_lir_folded_releases;
+    unsigned arena_lir_slots, arena_lir_loads, arena_lir_stores, arena_lir_hoists, arena_lir_rotations, arena_lir_unchanged;
+    unsigned arena_frontend_functions, arena_frontend_mutations, arena_lir_mutations;
+    bool arena_composed;
     unsigned allocations, unsupported_allocations, allocation_machine, allocation_mutations;
 } Gate;
 
@@ -202,6 +208,36 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          gate->arena_scalar_maps != 5 || gate->arena_scalar_releases != 5 ||
                          strstr(arena_scalar,"PASS symbolic linked arena guards: all Word64 results at 5 map and 5 release event positions") == nullptr ||
                          strstr(arena_scalar,"PASS arena instruction negative controls: 2 rejected and 1 unsupported") == nullptr;
+        const char *fold = strstr(result.out.data,"PASS arena first-fold equivalence: ");
+        const char *construction = strstr(result.out.data,"PASS arena LIR construction: ");
+        const char *guards = strstr(result.out.data,"PASS arena LIR symbolic guards: ");
+        const char *promotion = strstr(result.out.data,"PASS arena stack promotion: ");
+        const char *passes = strstr(result.out.data,"PASS arena optimizer composition: ");
+        const char *frontend = strstr(result.out.data,"PASS arena frontend epoch projection: ");
+        const char *mutations = strstr(result.out.data,"PASS arena LIR composition negative controls: ");
+        gate->arena_composed = strstr(result.out.data,"PASS arena lifecycle proof composition: init, fit, grow, reset and destroy, including terminal branches") != nullptr &&
+                               strstr(result.out.data,"PASS arena optimized artifact image matches linked lifecycle subject") != nullptr &&
+                               strstr(result.out.data,"PASS arena MIR routing: lexical regions, allocation, reset, free, return, break, continue and goto cleanup") != nullptr;
+        gate->omitted |= !gate->arena_composed || fold == nullptr ||
+            sscanf(fold,"PASS arena first-fold equivalence: %u blocks, %u instructions, %u literal folds, %u identities, %u operand rewrites, %u dead definitions",
+                   &gate->arena_lir_blocks,&gate->arena_lir_instructions,&gate->arena_lir_folds,&gate->arena_lir_identities,&gate->arena_lir_redirects,&gate->arena_lir_dead)!=6 ||
+            gate->arena_lir_blocks!=83 || gate->arena_lir_instructions!=441 || gate->arena_lir_folds!=17 || gate->arena_lir_identities!=3 || gate->arena_lir_redirects!=3 || gate->arena_lir_dead!=33 ||
+            construction==nullptr || sscanf(construction,"PASS arena LIR construction: %u initial maps, %u growth/commit fragments, %u drain loops, %u reset tails",
+                   &gate->arena_lir_init,&gate->arena_lir_growth,&gate->arena_lir_drain,&gate->arena_lir_reset)!=4 ||
+            gate->arena_lir_init!=2 || gate->arena_lir_growth!=5 || gate->arena_lir_drain!=8 || gate->arena_lir_reset!=1 ||
+            guards==nullptr || sscanf(guards,"PASS arena LIR symbolic guards: %u map and %u release sites before folding, %u map and %u release sites after folding",
+                   &gate->arena_lir_maps,&gate->arena_lir_releases,&gate->arena_lir_folded_maps,&gate->arena_lir_folded_releases)!=4 ||
+            gate->arena_lir_maps!=7 || gate->arena_lir_releases!=8 || gate->arena_lir_folded_maps!=7 || gate->arena_lir_folded_releases!=8 ||
+            promotion==nullptr || sscanf(promotion,"PASS arena stack promotion: %u private slots, %u loads, %u stores",
+                   &gate->arena_lir_slots,&gate->arena_lir_loads,&gate->arena_lir_stores)!=3 ||
+            gate->arena_lir_slots!=14 || gate->arena_lir_loads!=56 || gate->arena_lir_stores!=47 ||
+            passes==nullptr || sscanf(passes,"PASS arena optimizer composition: %u literal relocations, %u rotated edges, %u unchanged passes",
+                   &gate->arena_lir_hoists,&gate->arena_lir_rotations,&gate->arena_lir_unchanged)!=3 ||
+            gate->arena_lir_hoists!=24 || gate->arena_lir_rotations!=8 || gate->arena_lir_unchanged!=3 ||
+            frontend==nullptr || sscanf(frontend,"PASS arena frontend epoch projection: %u scoped source functions, %u mutation rejected",
+                   &gate->arena_frontend_functions,&gate->arena_frontend_mutations)!=2 ||
+            gate->arena_frontend_functions!=9 || gate->arena_frontend_mutations!=1 ||
+            mutations==nullptr || sscanf(mutations,"PASS arena LIR composition negative controls: %u rejected",&gate->arena_lir_mutations)!=1 || gate->arena_lir_mutations!=6;
         const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
         gate->omitted |= allocation == nullptr ||
                          sscanf(allocation, "PASS production register allocation summary: %u accepted, %u unsupported, %u linked machine subject, %u mutations rejected",
@@ -282,6 +318,9 @@ static void record_refinement_inputs(const char *dir) {
         "build/tests/arena_lifecycle_native", "build/tests/check_arena_x86",
         "build/tests/arena_lifecycle_scalar",
         "build/obj-release/backend/lir.i", "build/obj-release/backend/lir.o",
+        "build/obj-release/check/regionck.i", "build/obj-release/check/regionck.o",
+        "build/obj-release/mir/lower.i", "build/obj-release/mir/lower.o",
+        "build/tests/check_arena_lir", "build/tests/produce_arena_lir",
         "build/tests/check_regalloc", "build/tests/produce_regalloc",
     };
     FILE *manifest = open_artifact(dir, "validator-refinement.sha256");
@@ -469,8 +508,7 @@ static int report(bool release, const char *filcc) {
                   "  \"arena_scalar_map_positions\": %u,\n  \"arena_scalar_release_positions\": %u,\n"
                   "  \"arena_linux_raw_error_implication_checked\": %s,\n  \"arena_native_address_implication_checked\": %s,\n"
                   "  \"register_allocations_validated\": %u,\n  \"register_allocations_unsupported\": %u,\n"
-                  "  \"register_allocation_linked_subjects_checked\": %u,\n  \"register_allocation_mutations_rejected\": %u,\n"
-                  "  \"gates\": [\n",
+                  "  \"register_allocation_linked_subjects_checked\": %u,\n  \"register_allocation_mutations_rejected\": %u,\n",
             proof_evidence.arena_rules, proof_evidence.arena_implications,
             proof_evidence.c_arena_functions,
             proof_evidence.native_arena_functions + proof_evidence.native_storage_functions,
@@ -485,6 +523,28 @@ static int report(bool release, const char *filcc) {
             proof_evidence.arena_induction_steps ? "true" : "false", proof_evidence.arena_induction_steps ? "true" : "false",
             proof_evidence.allocations, proof_evidence.unsupported_allocations,
             proof_evidence.allocation_machine, proof_evidence.allocation_mutations);
+    fprintf(json,"  \"arena_original_whole_functions_refined\": %u,\n"
+                 "  \"arena_lir_blocks\": %u,\n  \"arena_lir_instructions\": %u,\n"
+                 "  \"arena_lir_literal_folds\": %u,\n  \"arena_lir_identity_rewrites\": %u,\n"
+                 "  \"arena_lir_operand_rewrites\": %u,\n  \"arena_lir_dead_definitions\": %u,\n"
+                 "  \"arena_lir_initial_maps\": %u,\n  \"arena_lir_growth_fragments\": %u,\n"
+                 "  \"arena_lir_drain_loops\": %u,\n  \"arena_lir_reset_tails\": %u,\n"
+                 "  \"arena_lir_symbolic_map_sites\": %u,\n  \"arena_lir_symbolic_release_sites\": %u,\n"
+                 "  \"arena_lir_promoted_slots\": %u,\n  \"arena_lir_promoted_loads\": %u,\n  \"arena_lir_promoted_stores\": %u,\n"
+                 "  \"arena_lir_literal_relocations\": %u,\n  \"arena_lir_rotated_edges\": %u,\n  \"arena_lir_unchanged_passes\": %u,\n"
+                 "  \"arena_lir_validated_pass_instances\": %u,\n  \"arena_lir_composition_checked\": %s,\n"
+                 "  \"arena_frontend_scoped_functions\": %u,\n  \"arena_frontend_mutations_rejected\": %u,\n"
+                 "  \"arena_lir_mutations_rejected\": %u,\n  \"gates\": [\n",
+            proof_evidence.native_arena_functions==7 && proof_evidence.native_storage_functions==2 ? 6u:0u,
+            proof_evidence.arena_lir_blocks,proof_evidence.arena_lir_instructions,proof_evidence.arena_lir_folds,
+            proof_evidence.arena_lir_identities,proof_evidence.arena_lir_redirects,proof_evidence.arena_lir_dead,
+            proof_evidence.arena_lir_init,proof_evidence.arena_lir_growth,proof_evidence.arena_lir_drain,proof_evidence.arena_lir_reset,
+            proof_evidence.arena_lir_maps,proof_evidence.arena_lir_releases,proof_evidence.arena_lir_slots,
+            proof_evidence.arena_lir_loads,proof_evidence.arena_lir_stores,proof_evidence.arena_lir_hoists,
+            proof_evidence.arena_lir_rotations,proof_evidence.arena_lir_unchanged,
+            proof_evidence.arena_composed && !proof_evidence.omitted && proof_evidence.exit_status==0 ? 7u:0u,
+            proof_evidence.arena_composed && !proof_evidence.omitted && proof_evidence.exit_status==0 ? "true":"false",
+            proof_evidence.arena_frontend_functions,proof_evidence.arena_frontend_mutations,proof_evidence.arena_lir_mutations);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -515,6 +575,16 @@ static int report(bool release, const char *filcc) {
     fprintf(markdown, "\nRetained-check scalar arena fixture: %u scenarios, %u instruction steps and %u map and %u release positions.\n",
             proof_evidence.arena_scalar_scenarios, proof_evidence.arena_scalar_steps,
             proof_evidence.arena_scalar_maps, proof_evidence.arena_scalar_releases);
+    fprintf(markdown,"\nArena LIR: %u blocks, %u original instructions, %u initial maps, %u growth fragments, %u drain loops and %u reset tails. "
+                     "Symbolic guards at %u map and %u release sites. Optimizer evidence: %u private slots, %u loads, %u stores, %u moved literals, %u rotated edges, %u unchanged passes. "
+                     "Conditional proof composition checked: %s. Scoped frontend functions checked: %u. Arena LIR negative controls rejected: %u.\n",
+            proof_evidence.arena_lir_blocks,proof_evidence.arena_lir_instructions,proof_evidence.arena_lir_init,
+            proof_evidence.arena_lir_growth,proof_evidence.arena_lir_drain,proof_evidence.arena_lir_reset,
+            proof_evidence.arena_lir_maps,proof_evidence.arena_lir_releases,proof_evidence.arena_lir_slots,
+            proof_evidence.arena_lir_loads,proof_evidence.arena_lir_stores,proof_evidence.arena_lir_hoists,
+            proof_evidence.arena_lir_rotations,proof_evidence.arena_lir_unchanged,
+            proof_evidence.arena_composed && !proof_evidence.omitted && proof_evidence.exit_status==0 ? "yes":"no",
+            proof_evidence.arena_frontend_functions,proof_evidence.arena_lir_mutations);
     fprintf(markdown, "\nRegister allocation accepted %u production subjects and reported %u unsupported. "
                       "Linked function checks passed for %u subject. Negative controls rejected: %u.\n",
             proof_evidence.allocations, proof_evidence.unsupported_allocations,

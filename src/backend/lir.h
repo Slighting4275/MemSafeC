@@ -410,8 +410,14 @@ void sc_lir_optimize(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *tar
 /* A read-only observation of the first function-local optimization, before
  * slot promotion or inlining. Only verification callers supply an observer. */
 typedef void (*ScLirFoldObserver)(const ScLirFunc *fn, size_t index, bool after, void *context);
+typedef enum ScLirPassKind {
+    SC_LIR_FIRST_FOLD, SC_LIR_PROMOTE_STACK, SC_LIR_FOLD_PROMOTED, SC_LIR_INLINE_PASS,
+    SC_LIR_FOLD_INLINED, SC_LIR_PROMOTE_INLINED, SC_LIR_FOLD_REPROMOTED,
+    SC_LIR_HOIST, SC_LIR_FOLD_HOISTED, SC_LIR_ROTATE
+} ScLirPassKind;
+typedef void (*ScLirPassObserver)(const ScLirFunc *fn, size_t index, ScLirPassKind pass, void *context);
 void sc_lir_optimize_observed(ScArena *arena, ScLirProgram *prog, const ScTargetInfo *target,
-                              ScLirFoldObserver observer, void *context);
+                              ScLirFoldObserver observer, ScLirPassObserver pass_observer, void *context);
 uint8_t sc_lir_vector_bytes(const ScTargetInfo *target);
 
 /* Op descriptions (lir_op.c). */

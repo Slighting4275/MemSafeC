@@ -18,7 +18,8 @@ enum ArenaFact {
     TAIL, HEAD, SEPARATED, OWN_HEAD, APPENDED, STAGE_VALID,
     POST_CHAIN, POST_LEDGER, POST_EPOCH, POST_STAGE, POST_ACCESS,
     INITIALIZED_RETURN, DRAIN_DECREASE, TERMINAL_LEDGER, RELEASE_FAILED,
-    ACTIVE_EPOCH, RETIRED_EPOCH, POST_ACTIVE, POST_RETIRED, POST_EMPTY_STAGE, POST_VALID_STAGE, POST_EMPTY_CHAIN
+    ACTIVE_EPOCH, RETIRED_EPOCH, POST_ACTIVE, POST_RETIRED, POST_EMPTY_STAGE, POST_VALID_STAGE, POST_EMPTY_CHAIN,
+    POST_NONEMPTY_CHAIN
 };
 #define AF(f) (UINT64_C(1) << (f))
 
@@ -30,7 +31,7 @@ enum ArenaInferenceId {
     RELEASE_CHAIN, RELEASE_LEDGER, RELEASE_DECREASE,
     FRAME_CHAIN, FRAME_LEDGER, FRAME_EPOCH,
     RETIRE_EPOCH, FRESH_EPOCH, NO_RESULT, RETURN_RANGE, TERMINAL_ACCESS, TERMINAL_RELEASE,
-    FRAME_RETIRED_EPOCH, FRAME_EMPTY_CHAIN
+    FRAME_RETIRED_EPOCH, FRAME_EMPTY_CHAIN, FRAME_NONEMPTY_CHAIN
 };
 static const ArenaInference arena_inferences[] = {
     [NIL_CHAIN] = {AF(EMPTY), AF(CHAIN)},
@@ -43,7 +44,7 @@ static const ArenaInference arena_inferences[] = {
     /* Append a range at the cursor, using the checked arithmetic lemmas.
      * The old tail and old allocations remain framed. */
     [EXTEND_HEAD] = {AF(HEAD)|AF(FIT)|AF(ALIGNMENT)|AF(ZERO_SUFFIX), AF(APPENDED)},
-    [REBUILD_CHAIN] = {AF(TAIL)|AF(SEPARATED)|AF(APPENDED), AF(POST_CHAIN)},
+    [REBUILD_CHAIN] = {AF(TAIL)|AF(SEPARATED)|AF(APPENDED), AF(POST_CHAIN)|AF(POST_NONEMPTY_CHAIN)},
     /* An external map supplies a fresh token and zero-filled extent.
      * Freshness is relative to all live mappings and the retired identities. */
     [MAP_STAGE] = {AF(MAP_RESOURCE)|AF(MAP_FRESH)|AF(MAP_EXTENT)|AF(MAP_ZERO)|AF(NONE_STAGED),
@@ -53,7 +54,7 @@ static const ArenaInference arena_inferences[] = {
     /* Cons introduction: the staged mapping is fresh and its initialized
      * header points to the old chain. Transfer, rather than duplicate, its
      * token from the staging slot to that cons cell. */
-    [INSTALL_CHAIN] = {AF(CHAIN)|AF(STAGED)|AF(HEADER_WRITTEN), AF(POST_CHAIN)|AF(POST_STAGE)|AF(POST_EMPTY_STAGE)},
+    [INSTALL_CHAIN] = {AF(CHAIN)|AF(STAGED)|AF(HEADER_WRITTEN), AF(POST_CHAIN)|AF(POST_STAGE)|AF(POST_EMPTY_STAGE)|AF(POST_NONEMPTY_CHAIN)},
     [INSTALL_LEDGER] = {AF(LEDGER)|AF(STAGED)|AF(HEADER_WRITTEN), AF(POST_LEDGER)},
     /* A successful status alone cannot derive OWN_HEAD. It is obtained
      * by inversion of the independent allocator-owned resource ledger. */
@@ -67,6 +68,7 @@ static const ArenaInference arena_inferences[] = {
     [RETIRE_EPOCH] = {AF(EPOCH)|AF(ACTIVE_EPOCH)|AF(RETIRE), AF(POST_EPOCH)|AF(POST_RETIRED)},
     [FRESH_EPOCH] = {AF(EPOCH)|AF(RETIRED_EPOCH)|AF(EMPTY)|AF(REOPEN), AF(POST_EPOCH)|AF(POST_ACTIVE)},
     [FRAME_EMPTY_CHAIN] = {AF(EMPTY)|AF(KEEP_CHAIN)|AF(POST_CHAIN), AF(POST_EMPTY_CHAIN)},
+    [FRAME_NONEMPTY_CHAIN] = {AF(NONEMPTY)|AF(KEEP_CHAIN)|AF(POST_CHAIN), AF(POST_NONEMPTY_CHAIN)},
     [NO_RESULT] = {AF(NO_PUBLICATION), AF(POST_ACCESS)},
     [RETURN_RANGE] = {AF(APPENDED)|AF(POST_CHAIN)|AF(POST_LEDGER)|AF(POST_ACTIVE), AF(POST_ACCESS)|AF(INITIALIZED_RETURN)},
     /* The terminal state holds unresolved cleanup obligations. On a failed
@@ -98,15 +100,24 @@ static const ArenaDerivation arena_derivations[] = {
     {STOP, {DECOMPOSE,HEAD_AUTHORITY,TERMINAL_RELEASE}, 3, true}
 };
 
-static bool arena_derive(ArenaFacts facts, const enum ArenaInferenceId *steps,
-                         size_t count, ArenaFacts goal) {
+static inline bool arena_infer(ArenaFacts *facts,ArenaInference rule) {
+    if ((*facts & rule.premises) != rule.premises) return false;
+    *facts |= rule.conclusion;
+    return true;
+}
+
+static bool arena_derive_facts(ArenaFacts *facts, const enum ArenaInferenceId *steps,
+                               size_t count, ArenaFacts goal) {
     for (size_t i = 0; i < count; ++i) {
         if ((unsigned)steps[i] >= sizeof arena_inferences / sizeof arena_inferences[0]) return false;
         ArenaInference rule = arena_inferences[steps[i]];
-        if ((facts & rule.premises) != rule.premises) return false;
-        facts |= rule.conclusion;
+        if (!arena_infer(facts,rule)) return false;
     }
-    return (facts & goal) == goal;
+    return (*facts & goal) == goal;
+}
+
+static bool arena_derive(ArenaFacts facts, const enum ArenaInferenceId *steps,size_t count,ArenaFacts goal) {
+    return arena_derive_facts(&facts,steps,count,goal);
 }
 
 /* The abstract transition relation's independent effect/precondition
