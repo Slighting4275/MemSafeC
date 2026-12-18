@@ -16,9 +16,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - Build unique predecessor lists in source order with a tail check.
 - Add [frontend verification](docs/FRONTEND_PRESERVATION.md), including independent scalar traces, cleanup order, projection depth and a checked constructor inventory.
 
-### Indexed shared writers (MSC-024)
+### Faster recursive borrow analysis (MSC-024)
 
-- Prepare caller relationships once per entry snapshot and retire fired writer ranges per row. The [measured comparison](docs/verification/scaling-performance.md) includes the 16-leaf ring and dense unknown inputs.
+- Reuse shared-storage relationships within each call and skip writer ranges that have already contributed to the current row. The [16-leaf recursive benchmark](docs/verification/scaling-performance.md) improved from 102.646 ms to 4.549 ms median CPU time. Peak memory for the expanded benchmark matrix rose by 4,532 KiB.
+- Add `make verify-summary-equivalence` and `make benchmark-summary-scaling`. All 189 historical borrowing decisions and diagnostics matched the previous compiler. [Validation and remaining qualification requirements](docs/verification/8bfda55.md).
 
 ### Surviving storage (MSC-024)
 
