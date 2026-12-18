@@ -1020,7 +1020,10 @@ static int liveness_proof(void) {
     return 0;
 }
 
+#include "ownership_rules.h"
+
 int main(int argc, char **argv) {
+    if (argc == 12 && strcmp(argv[1], "--ownership") == 0) return ownership_refinement(argv + 2);
     if (argc == 3 && strcmp(argv[1], "--borrow-projection") == 0)
         return borrow_projection_refinement(argv[2]);
     if (argc == 8 && strcmp(argv[1], "--drop-flags") == 0)

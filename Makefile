@@ -241,7 +241,11 @@ $(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+$(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
+
+$(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
 	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
@@ -577,7 +581,13 @@ $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/r
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
-verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
+# Exercise the private transfer and glue constructors in a separate test.
+OWNERSHIP_UNITS := check/borrowck check/regionck check/moveck sema/typeck
+$(TEST_DIR)/ownership_test: verification/ownership_test.c $(addprefix src/,$(addsuffix .c,$(OWNERSHIP_UNITS))) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $< $(filter-out $(addprefix $(OBJ_REL_DIR)/,$(addsuffix .o,$(OWNERSHIP_UNITS))),$(LIB_REL_OBJS))
+
+verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
                $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation \
                $(TEST_DIR)/translation_contracts $(TEST_DIR)/produce_regalloc $(TEST_DIR)/check_regalloc \
@@ -596,6 +606,8 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
 	./$(TEST_DIR)/check_validator_input --cleanup $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i
 	./$(TEST_DIR)/check_validator_input --drop-flags $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --borrow-projection $(OBJ_REL_DIR)/check/borrowck.i
+	./$(TEST_DIR)/check_validator_input --ownership $(addprefix $(OBJ_REL_DIR)/,common/intern.i front/parse.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits.i check/moveck.i codegen/emit_c23.i)
+	./$(TEST_DIR)/ownership_test
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --drop-flags
 	./$(TEST_DIR)/check_validator_input --liveness
 	./$(TEST_DIR)/arena_lifecycle
@@ -625,8 +637,26 @@ $(TEST_DIR)/arena_lifecycle.c: verification/arena_lifecycle.sc $(BIN_RELEASE)
 $(TEST_DIR)/arena_lifecycle.i: $(TEST_DIR)/arena_lifecycle.c stdlib/arena.h include/safec23.h
 	$(FILCC) $(STD) $(WARN) -O3 -fwrapv -Iinclude -Istdlib -E $< -o $@
 
-$(TEST_DIR)/arena_lifecycle: $(TEST_DIR)/arena_lifecycle.i
-	$(FILCC) $(STD) $(WARN) -O3 -fwrapv -o $@ $<
+# Fil-C 0.687 varies range-check placement in the inlined drain loop.
+# Retain the forward check schedule and the full optimized C23 build.
+ARENA_C_FLAGS := $(STD) $(WARN) -O3 -fwrapv
+ARENA_C_CODEGEN := $(ARENA_C_FLAGS) -mllvm -filc-propagate-checks-backward=false
+$(TEST_DIR)/arena_lifecycle.o: $(TEST_DIR)/arena_lifecycle.i Makefile
+	$(FILCC) $(ARENA_C_CODEGEN) -c $< -o $@
+
+$(TEST_DIR)/arena_lifecycle: $(TEST_DIR)/arena_lifecycle.o
+	$(FILCC) $(ARENA_C_FLAGS) -o $@ $<
+
+.PHONY: verify-arena-rebuild
+verify-arena-rebuild: $(TEST_DIR)/arena_lifecycle
+	$(FILCC) $(ARENA_C_FLAGS) -Iinclude -Istdlib -E $<.c -o $<.repeat.i
+	cmp $<.i $<.repeat.i
+	$(FILCC) $(ARENA_C_CODEGEN) -c $<.repeat.i -o $<.repeat.o
+	cmp $<.o $<.repeat.o
+	$(FILCC) $(ARENA_C_FLAGS) -o $<.repeat $<.repeat.o
+	cmp $< $<.repeat
+	./$<.repeat
+	@echo "PASS arena C rebuild: identical preprocessing, object and executable"
 
 $(TEST_DIR)/arena_lifecycle_native: verification/arena_lifecycle.sc $(BIN_RELEASE)
 	@mkdir -p $(dir $@)
@@ -660,7 +690,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 

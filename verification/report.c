@@ -130,6 +130,7 @@ typedef struct Gate {
     unsigned flag_construction_functions, flag_dispatch_sites, flag_source_mutations, flag_missing_premises;
     unsigned flag_runtime_traces, borrow_functions, borrow_place_functions, borrow_dispatch_sites, borrow_mutations;
     bool flag_conditional;
+    bool ownership_composed, arena_rebuilt;
     unsigned allocations, unsupported_allocations, allocation_machine, allocation_mutations;
 } Gate;
 
@@ -283,6 +284,13 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                    &gate->borrow_functions, &gate->borrow_place_functions, &gate->borrow_dispatch_sites, &gate->borrow_mutations) != 4 ||
             gate->borrow_functions != 4 || gate->borrow_place_functions != 1 ||
             gate->borrow_dispatch_sites != 3 || gate->borrow_mutations != 4;
+        gate->ownership_composed = gate->flag_conditional && gate->cleanup_conditional && gate->arena_composed &&
+            strstr(result.out.data, "PASS production borrow solver: 16 back-edge diagnostic cases") &&
+            strstr(result.out.data, "PASS ownership composition: binding, loan fixed point, alias effects, temporary destruction and arena drain") &&
+            strstr(result.out.data, "PASS ownership sources: 53 additional bodies, 7 mutations and 16 missing premises rejected") &&
+            strstr(result.out.data, "PASS production ownership checks: 256 markings, 24576 transfers, 256 alias writes, 18 captures");
+        gate->arena_rebuilt = strstr(result.out.data, "PASS arena C rebuild: identical preprocessing, object and executable") != nullptr;
+        gate->omitted |= !gate->ownership_composed || !gate->arena_rebuilt;
         const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
         gate->omitted |= allocation == nullptr ||
                          sscanf(allocation, "PASS production register allocation summary: %u accepted, %u unsupported, %u linked machine subject, %u mutations rejected",
@@ -360,6 +368,11 @@ static void record_refinement_inputs(const char *dir) {
         "build/tests/check_validator_input",
         "build/obj-release/backend/native_storage.i", "build/obj-release/backend/native_storage.o",
         "build/tests/arena_lifecycle.i", "build/tests/arena_lifecycle",
+        "build/tests/arena_lifecycle.c", "build/tests/arena_lifecycle.o",
+        "build/tests/arena_lifecycle.repeat.i", "build/tests/arena_lifecycle.repeat.o",
+        "build/tests/arena_lifecycle.repeat", "build/tests/ownership_test",
+        "build/obj-release/front/parse.i", "build/obj-release/front/parse.o",
+        "build/obj-release/common/intern.i", "build/obj-release/common/intern.o",
         "build/tests/arena_lifecycle_native", "build/tests/check_arena_x86",
         "build/tests/arena_lifecycle_scalar",
         "build/obj-release/backend/lir.i", "build/obj-release/backend/lir.o",
@@ -600,6 +613,7 @@ static int report(bool release, const char *filcc) {
                  "  \"move_analysis_functions_checked\": %u,\n  \"move_analysis_functions_total\": 12,\n"
                  "  \"borrow_projection_functions\": %u,\n  \"borrow_place_functions\": %u,\n"
                  "  \"borrow_projection_dispatch_sites\": %u,\n  \"borrow_projection_mutations_rejected\": %u,\n"
+                 "  \"ownership_conditional_composition_checked\": %s,\n  \"arena_c_rebuild_identical\": %s,\n"
                  "  \"gates\": [\n",
             proof_evidence.native_arena_functions==7 && proof_evidence.native_storage_functions==2 ? 6u:0u,
             proof_evidence.arena_lir_blocks,proof_evidence.arena_lir_instructions,proof_evidence.arena_lir_folds,
@@ -623,7 +637,9 @@ static int report(bool release, const char *filcc) {
             proof_evidence.cleanup_exit_functions + proof_evidence.flag_exit_functions,
             proof_evidence.cleanup_move_functions + proof_evidence.flag_move_functions,
             proof_evidence.borrow_functions, proof_evidence.borrow_place_functions,
-            proof_evidence.borrow_dispatch_sites, proof_evidence.borrow_mutations);
+            proof_evidence.borrow_dispatch_sites, proof_evidence.borrow_mutations,
+            proof_evidence.ownership_composed && !proof_evidence.omitted && proof_evidence.exit_status == 0 ? "true" : "false",
+            proof_evidence.arena_rebuilt && proof_evidence.exit_status == 0 ? "true" : "false");
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {

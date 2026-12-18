@@ -24,6 +24,8 @@
 
 ## Arena and register allocation evidence
 
+The [ownership composition](OWNERSHIP_CORRESPONDENCE.md) extends the conditional frontend and LIR results and adds a mandatory byte-for-byte supplemental C rebuild.
+
 The ownership-dataflow increment adds concrete-to-must/may projection, runtime flag-event induction, remaining exit and move source rules, conditional temporary capture/destructor routing, and scoped borrow projection. The original 7-exit and 12-move function inventories are now fully source-checked in the specified domains, with eight matching flag traces. Actual runtime effect and complete frontend-to-binary correspondence remain conditional. The extracted source reproduced thirteen preprocessing inputs, nine LIR snapshots, both native arena images and 44 cross-target binaries. Repeated identical Fil-C compilations of the supplemental C-emission lifecycle program produced differing executable bytes; each saved variant passed its runtime check. [Drop-flag proof specification and inventory](FRONTEND_DROP_FLAGS.md) · [Measured validation and reproduction](verification/4a7a2dc.md)
 
 The frontend cleanup increment adds conditional ordered exit-plan selection, guard and finite dataflow derivations. The proof gate checks 26 corresponding production function bodies and eight selected dispatch sites, replacement and remaining aggregate field routing, and reuses the open-region drain induction. Eleven source mutations and twelve missing-premise derivations rejected. Full cleanup effect and ownership/borrow flag correspondence, lowering fidelity and MSC-024 qualification remain open. [Frontend specification, proof scope and inventory](FRONTEND_CLEANUP.md) · [Measured validation and reproducibility](verification/fcc7b59.md)
