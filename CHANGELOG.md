@@ -44,6 +44,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Validation
 
+- Candidate `32ad56d` passed all nine Fil-C gates with zero omissions and clean, stable inputs. The arena proof checker covered nine dedicated native helper bodies and the conditional abstract lifecycle induction. Independent linked checks covered symbolic guards at 20 event positions and 44 concrete scenarios across optimized and retained-check scalar images. The extracted build reproduced six proof subjects, both Linux lifecycle images and 44 cross-target binaries, and replayed the previous sealed evidence. MSC-024 remains partial. Same-commit physical qualification is pending. [Candidate report](docs/verification/32ad56d.json)
+
 - Candidate `641a645` passed all nine Fil-C gates with zero omissions and stable, clean inputs. An extracted-source rebuild reproduced six proof inputs and 44 target binaries, replayed 16 sealed translation outcomes, and checked the new allocation bundle. Ten invariants remain partial. Same-commit physical target qualification remains pending. [Candidate report](docs/verification/641a645.json)
 
 - All nine gates passed on clean guarded acceptance candidate `d6d9b75` with zero omissions. Two source archives, three preprocessed proof subjects and eight cross-built hardware probes reproduced byte for byte. The extracted archive rebuilt with Fil-C and replayed the proofs and all 16 sealed artifact checks with their expected statuses. Same-commit physical target qualification remains pending. [Acceptance candidate report](docs/verification/d6d9b75.json)

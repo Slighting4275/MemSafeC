@@ -1,6 +1,6 @@
 # MemSafeC verification dashboard
 
-**Full release qualification is pending.** The latest recorded candidate, `641a645`, adds arena lifecycle source checks and independent production register allocation validation. Physical target evidence remains incomplete.
+**Full release qualification is pending.** The latest recorded candidate, `32ad56d`, adds whole dedicated arena helper source checks, conditional abstract lifecycle induction, and linked guard and instruction evidence for optimized and retained-check scalar Linux images. Physical target evidence remains incomplete.
 
 | Measure | Current evidence |
 | --- | --- |
@@ -17,7 +17,7 @@
 | Optimization coverage | Requirements and regression links for 13 categories. The local gate checks instruction selection, range and lookahead analysis, LIR classification and def-use, and control-flow parity. The vector probe asserts selected blocks in the allocated LIR and executes the image produced by that same compilation. |
 | Trusted computing base | Shared checked frontend, IRs and transformations, Fil-C host, native and C23 backends, runtime, library, build inputs and platform services. The evidence additionally trusts the C23 models, certificate checker and runner. |
 | Independent external review | No independent external review recorded. |
-| Latest recorded nine-gate result | `641a6457156e385a78ac55e6dc2e6413d4966d25`. Nine passed, zero omitted, with clean and stable inputs. [Arena and register allocation candidate report](verification/641a645.json) · [ABI and allocator candidate report](verification/fe273c4.json) · [Native alignment candidate report](verification/e713828.json) · [Acceptance candidate report](verification/d6d9b75.json) · [Refinement candidate report](verification/17f9e14.json) · [Soundness candidate report](verification/1322b86.json) · [Translation candidate report](verification/03a98de.json) · [Layout candidate report](verification/3f12a73.json) · [Earlier candidate report](verification/c389bdd.json) |
+| Latest recorded nine-gate result | `32ad56d2ae930a8b47762f6fd1e25d6923110510`. Nine passed, zero omitted, with clean and stable inputs. [MSC-024 native arena candidate report](verification/32ad56d.json) · [Arena and register allocation candidate report](verification/641a645.json) · [ABI and allocator candidate report](verification/fe273c4.json) · [Native alignment candidate report](verification/e713828.json) · [Acceptance candidate report](verification/d6d9b75.json) · [Refinement candidate report](verification/17f9e14.json) · [Soundness candidate report](verification/1322b86.json) · [Translation candidate report](verification/03a98de.json) · [Layout candidate report](verification/3f12a73.json) · [Earlier candidate report](verification/c389bdd.json) |
 | Last fully validated commit | None recorded. |
 
 [Invariant matrix](SAFETY_INVARIANTS.md) · [Reference rules and proof boundary](SEMANTICS.md) · [Optimization report](OPTIMIZATION_VALIDATION.md) · [TCB details](TRUSTED_COMPUTING_BASE.md)
