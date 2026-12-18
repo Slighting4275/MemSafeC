@@ -542,7 +542,7 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
                $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation \
                $(TEST_DIR)/translation_contracts $(TEST_DIR)/produce_regalloc $(TEST_DIR)/check_regalloc \
-               $(TEST_DIR)/arena_lifecycle $(TEST_DIR)/arena_lifecycle_native $(BIN_RELEASE) verify-validator-acceptance
+               $(TEST_DIR)/arena_lifecycle $(TEST_DIR)/arena_lifecycle_native $(TEST_DIR)/check_arena_x86 $(BIN_RELEASE) verify-validator-acceptance
 	./$(TEST_DIR)/proof_certificates
 	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
 	./$(TEST_DIR)/check_bounds_theorem verification/fixed_array_bounds.cert
@@ -554,13 +554,14 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
 	./$(TEST_DIR)/check_validator_input --liveness
 	./$(TEST_DIR)/arena_lifecycle
 	./$(TEST_DIR)/arena_lifecycle_native
+	./$(TEST_DIR)/check_arena_x86 $(TEST_DIR)/arena_lifecycle_native
 	./$(TEST_DIR)/check_translation_rules verification/translation_rules.cert
 	./$(TEST_DIR)/translation_contracts ./$(TEST_DIR)/check_translation
 	./$(TEST_DIR)/check_translation --x86-self-test
 	./$(TEST_DIR)/produce_translation ./$(TEST_DIR)/check_translation ./$(BIN_RELEASE) "$(TRANSLATION_REV)"
 	./$(TEST_DIR)/produce_regalloc ./$(TEST_DIR)/check_regalloc ./$(BIN_RELEASE) "$(TRANSLATION_REV)"
 
-$(TEST_DIR)/check_regalloc: verification/check_regalloc.c verification/translation_x86.c verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h) verification/evidence.h
+$(TEST_DIR)/check_regalloc: verification/check_regalloc.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h) verification/evidence.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
@@ -582,10 +583,14 @@ $(TEST_DIR)/arena_lifecycle_native: verification/arena_lifecycle.sc $(BIN_RELEAS
 	@mkdir -p $(dir $@)
 	./$(BIN_RELEASE) build --backend=native --no-review -o $@ $<
 
+$(TEST_DIR)/check_arena_x86: verification/check_arena_x86.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
 # An extracted archive can supply its independently verified commit explicitly.
 TRANSLATION_REV = $(or $(shell git rev-parse --verify HEAD 2>/dev/null),unbound)
 
-$(TEST_DIR)/check_translation: $(TEST_DIR)/check_translation.o $(TEST_DIR)/translation_input.o verification/translation_x86.c verification/translation_x86.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_values.o
+$(TEST_DIR)/check_translation: $(TEST_DIR)/check_translation.o $(TEST_DIR)/translation_input.o verification/translation_x86.c verification/translation_x86.h verification/arena_x86_model.h verification/arena_guard_model.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
@@ -602,7 +607,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 

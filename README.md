@@ -14,6 +14,8 @@ The native ABI probe decodes spills and reloads, checks selected aggregate carri
 
 The arena lifecycle checks cover ownership transitions, interval arithmetic and selected production C23 and LIR source. An independent register allocation validator checks production liveness, live storage, coalescing and call preservation for three scalar x86-64 subjects. One also has linked-machine evidence. [Arena and register allocation correspondence](docs/ARENA_REGALLOC_CORRESPONDENCE.md)
 
+The native arena refinement checks nine dedicated arena helpers, an abstract conditional lifecycle induction, and the linked Linux x86-64 arena fixture. The independent decoder checks selected map and release guards over all Word64 results and separately replays successful and failing concrete service traces. [MSC-024 qualification](docs/NATIVE_ARENA_REFINEMENT.md)
+
 All nine validation gates passed on clean candidate `641a645` with zero omissions. A Fil-C rebuild from the reproducible source archive matched six preprocessed proof subjects and 44 target probe binaries, including four supplemental arena lifecycle probes. Independently rebuilt checkers replayed all 16 sealed translation outcomes and the new register allocation bundle. Execution evidence includes physical Linux x86-64, QEMU AArch64, and Wine Win64. Both macOS targets were cross-built. Full release qualification remains pending same-commit physical runs on Linux AArch64, Windows x86-64, and both macOS architectures. [Candidate report](docs/verification/641a645.json) · [Hardware qualification procedure](docs/HARDWARE_QUALIFICATION.md)
 
 - **GitHub** [Repository](https://github.com/Slighting4275/MemSafeC) · [Wiki](https://github.com/Slighting4275/MemSafeC/wiki)

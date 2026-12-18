@@ -1287,6 +1287,63 @@ static uint32_t lir_place_update(ScLirLower *lc, LirPlace p, ScTokKind op, uint3
     return res;
 }
 
+static uint32_t lir_lower_arena_alloc(ScLirLower *lc, const ScExpr *e) {
+    const ScLirArenaRegion *reg = lc->arena_region;
+    while (reg != nullptr && reg->stmt != e->arena_alloc.region) {
+        reg = reg->prev;
+    }
+    if (reg == nullptr) {
+        sc_diag_error(lc->diag, "SC0807", e->span, "native arena allocation has no active region");
+        lc->unsupported = true;
+        return lir_k(lc, 0);
+    }
+    ScLayout layout = sc_layout_of(lc->target, e->ty->ptr.inner);
+    ScNativeArenaPlan plan;
+    /* The invariant of the chunk list is an eight-byte-aligned cursor.
+     * Current checked object types require at most that alignment. */
+    if (!sc_native_plan_arena(layout.size, layout.align, lc->target->page_size, &plan)) {
+        sc_diag_error(lc->diag, "SC0807", e->span, "unsupported native arena size or alignment");
+        lc->unsupported = true;
+        return lir_k(lc, 0);
+    }
+
+    /* M5d: arenas grow by chained chunks, like Backend A's runtime
+     * (stdlib/arena.h). Before v5.3.0 a native arena was one fixed
+     * 64 KiB mapping and trapped when full, where Backend A grew. */
+    uint32_t off0 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = off0, .a = reg->off_slot, .size_bytes = 8 });
+    uint32_t cap0 = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cap0, .a = reg->cap_slot, .size_bytes = 8 });
+    uint32_t sz_v = lir_k(lc, (int64_t)plan.object_bytes);
+    uint32_t past_end = lir_op2(lc, LIR_UCMP_GT, off0, cap0);
+    uint32_t remaining = lir_op2(lc, LIR_SUB, cap0, off0);
+    uint32_t too_small = lir_op2(lc, LIR_UCMP_GT, sz_v, remaining);
+    uint32_t full = lir_op2(lc, LIR_OR, past_end, too_small);
+    uint32_t grow_bb = lir_add_bb(lc->fn);
+    uint32_t ok_bb = lir_add_bb(lc->fn);
+    lir_jnz(lc, full, grow_bb, ok_bb);
+
+    lc->cur_bb = grow_bb;
+    uint32_t ncap_v = lir_k(lc, (int64_t)plan.mapping_bytes);
+    uint32_t nbase = lir_arena_map(lc, ncap_v);
+    uint32_t old_base = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = old_base, .a = reg->base_slot, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = nbase, .b = old_base, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_op2(lc, LIR_ADD, nbase, lir_k(lc, 8)), .b = ncap_v, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->base_slot, .b = nbase, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->cap_slot, .b = ncap_v, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = lir_k(lc, SC_NATIVE_ARENA_HEADER), .size_bytes = 8 });
+    lir_jmp(lc, ok_bb);
+
+    lc->cur_bb = ok_bb;
+    uint32_t cur_off = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur_off, .a = reg->off_slot, .size_bytes = 8 });
+    uint32_t base = lir_new_vreg(lc->fn);
+    lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = base, .a = reg->base_slot, .size_bytes = 8 });
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = lir_op2(lc, LIR_ADD, cur_off, sz_v), .size_bytes = 8 });
+    return lir_op2(lc, LIR_ADD, base, cur_off);
+}
+
 static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
     /* M5d: C 6.3.2.1p3 array-to-pointer decay. An array lvalue in rvalue
      * position is its address; loading from it read the first 8 elements as a
@@ -1695,62 +1752,8 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
             return r;
         }
-        case SC_EXPR_ARENA_ALLOC: {
-            const ScLirArenaRegion *reg = lc->arena_region;
-            while (reg != nullptr && reg->stmt != e->arena_alloc.region) {
-                reg = reg->prev;
-            }
-            if (reg == nullptr) {
-                sc_diag_error(lc->diag, "SC0807", e->span, "native arena allocation has no active region");
-                lc->unsupported = true;
-                return lir_k(lc, 0);
-            }
-            ScLayout layout = sc_layout_of(lc->target, e->ty->ptr.inner);
-            ScNativeArenaPlan plan;
-            /* The invariant of the chunk list is an eight-byte-aligned cursor.
-             * Current checked object types require at most that alignment. */
-            if (!sc_native_plan_arena(layout.size, layout.align, lc->target->page_size, &plan)) {
-                sc_diag_error(lc->diag, "SC0807", e->span, "unsupported native arena size or alignment");
-                lc->unsupported = true;
-                return lir_k(lc, 0);
-            }
-
-            /* M5d: arenas grow by chained chunks, like Backend A's runtime
-             * (stdlib/arena.h). Before v5.3.0 a native arena was one fixed
-             * 64 KiB mapping and trapped when full, where Backend A grew. */
-            uint32_t off0 = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = off0, .a = reg->off_slot, .size_bytes = 8 });
-            uint32_t cap0 = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cap0, .a = reg->cap_slot, .size_bytes = 8 });
-            uint32_t sz_v = lir_k(lc, (int64_t)plan.object_bytes);
-            uint32_t past_end = lir_op2(lc, LIR_UCMP_GT, off0, cap0);
-            uint32_t remaining = lir_op2(lc, LIR_SUB, cap0, off0);
-            uint32_t too_small = lir_op2(lc, LIR_UCMP_GT, sz_v, remaining);
-            uint32_t full = lir_op2(lc, LIR_OR, past_end, too_small);
-            uint32_t grow_bb = lir_add_bb(lc->fn);
-            uint32_t ok_bb = lir_add_bb(lc->fn);
-            lir_jnz(lc, full, grow_bb, ok_bb);
-
-            lc->cur_bb = grow_bb;
-            uint32_t ncap_v = lir_k(lc, (int64_t)plan.mapping_bytes);
-            uint32_t nbase = lir_arena_map(lc, ncap_v);
-            uint32_t old_base = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = old_base, .a = reg->base_slot, .size_bytes = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = nbase, .b = old_base, .size_bytes = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_op2(lc, LIR_ADD, nbase, lir_k(lc, 8)), .b = ncap_v, .size_bytes = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->base_slot, .b = nbase, .size_bytes = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->cap_slot, .b = ncap_v, .size_bytes = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = lir_k(lc, SC_NATIVE_ARENA_HEADER), .size_bytes = 8 });
-            lir_jmp(lc, ok_bb);
-
-            lc->cur_bb = ok_bb;
-            uint32_t cur_off = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = cur_off, .a = reg->off_slot, .size_bytes = 8 });
-            uint32_t base = lir_new_vreg(lc->fn);
-            lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = base, .a = reg->base_slot, .size_bytes = 8 });
-            lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = reg->off_slot, .b = lir_op2(lc, LIR_ADD, cur_off, sz_v), .size_bytes = 8 });
-            return lir_op2(lc, LIR_ADD, base, cur_off);
-        }
+        case SC_EXPR_ARENA_ALLOC:
+            return lir_lower_arena_alloc(lc, e);
         default: {
             uint32_t r = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
@@ -2224,6 +2227,14 @@ static void lir_lower_drop(ScLirLower *lc, const ScDropPlan *drop) {
     lc->cur_bb = join_bb;
 }
 
+static void lir_lower_arena_exit(ScLirLower *lc, const ScExitAction *a) {
+    const ScLirArenaRegion *region = lc->arena_region;
+    while (region != nullptr && region->stmt != a->stmt) region = region->prev;
+    if (region == nullptr) return;
+    lir_free_arena_chain(lc, region);
+    lc->arena_region = region->prev; /* later cleanup runs outside it */
+}
+
 /* Lower the exit plan for this edge, testing flags only for conditional drops. */
 static void lir_lower_exit(ScLirLower *lc, const ScExitPlan *plan) {
     const ScLirArenaRegion *saved_region = lc->arena_region;
@@ -2256,14 +2267,9 @@ static void lir_lower_exit(ScLirLower *lc, const ScExitPlan *plan) {
                 lc->cur_bb = done_bb;
                 break;
             }
-            case SC_EXIT_ARENA: {
-                const ScLirArenaRegion *region = lc->arena_region;
-                while (region != nullptr && region->stmt != a->stmt) region = region->prev;
-                if (region == nullptr) break;
-                lir_free_arena_chain(lc, region);
-                lc->arena_region = region->prev; /* later cleanup runs outside it */
+            case SC_EXIT_ARENA:
+                lir_lower_arena_exit(lc, a);
                 break;
-            }
         }
     }
     lc->arena_region = saved_region;
@@ -2303,23 +2309,8 @@ static uint32_t lir_lower_full_expr(ScLirLower *lc, const ScExpr *e) {
     return value;
 }
 
-void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
+static void lir_lower_arena_stmt(ScLirLower *lc, const ScStmt *s) {
     switch (s->kind) {
-        case SC_STMT_BLOCK: {
-            bool was_unsafe = lc->in_unsafe;
-            lc->in_unsafe |= s->block.is_unsafe;
-            lc->scope_depth++;
-            lir_loop_lower_statements(lc, s);
-            lir_lower_exit(lc, &s->exit);
-            while (lc->var_count > 0 && lc->vars[lc->var_count - 1].scope_depth == lc->scope_depth) {
-                lc->var_count--;
-            }
-            lc->scope_depth--;
-            lc->in_unsafe = was_unsafe;
-            break;
-        }
-        case SC_STMT_DEFER:
-            break; /* runs where an exit plan names it */
         case SC_STMT_ARENA: {
             uint32_t cap_v = lir_k(lc, SC_NATIVE_ARENA_MIN);
             uint32_t base = lir_arena_map(lc, cap_v);
@@ -2363,6 +2354,32 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
             }
             break;
         }
+        default: abort();
+    }
+}
+
+void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
+    switch (s->kind) {
+        case SC_STMT_BLOCK: {
+            bool was_unsafe = lc->in_unsafe;
+            lc->in_unsafe |= s->block.is_unsafe;
+            lc->scope_depth++;
+            lir_loop_lower_statements(lc, s);
+            lir_lower_exit(lc, &s->exit);
+            while (lc->var_count > 0 && lc->vars[lc->var_count - 1].scope_depth == lc->scope_depth) {
+                lc->var_count--;
+            }
+            lc->scope_depth--;
+            lc->in_unsafe = was_unsafe;
+            break;
+        }
+        case SC_STMT_DEFER:
+            break; /* runs where an exit plan names it */
+        case SC_STMT_ARENA:
+        case SC_STMT_ARENA_RESET:
+        case SC_STMT_ARENA_FREE:
+            lir_lower_arena_stmt(lc, s);
+            break;
         case SC_STMT_VAR: {
             if (s->var.resolved_type->is_volatile) sc_lir_mark(lc->fn, SC_LIR_VOLATILE_ACCESS);
             ScLayout lay = sc_layout_of(lc->target, s->var.resolved_type);

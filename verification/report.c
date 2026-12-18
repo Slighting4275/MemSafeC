@@ -114,6 +114,8 @@ typedef struct Gate {
     unsigned alignment_obligations, padding_induction_cases;
     unsigned native_storage_functions, native_storage_mutations;
     unsigned arena_rules, arena_implications, c_arena_functions, native_arena_functions, native_arena_sites, arena_mutations;
+    unsigned arena_induction_base, arena_induction_steps, arena_induction_rejected;
+    unsigned arena_machine_scenarios, arena_machine_steps, arena_map_positions, arena_release_positions;
     unsigned allocations, unsupported_allocations, allocation_machine, allocation_mutations;
 } Gate;
 
@@ -167,8 +169,25 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          sscanf(arena_source, "PASS arena source refinement: %u C runtime functions, %u native lowering functions, %u native dispatch sites, %u mutations rejected",
                                 &gate->c_arena_functions, &gate->native_arena_functions, &gate->native_arena_sites,
                                 &gate->arena_mutations) != 4 ||
-                         gate->c_arena_functions != 5 || gate->native_arena_functions != 4 ||
-                         gate->native_arena_sites != 3 || gate->arena_mutations != 2;
+                         gate->c_arena_functions != 5 || gate->native_arena_functions != 7 ||
+                         gate->native_arena_sites != 3 || gate->arena_mutations != 4;
+        const char *chain = strstr(result.out.data, "PASS arena chain induction: ");
+        gate->omitted |= chain == nullptr ||
+                         sscanf(chain, "PASS arena chain induction: %u base, %u transition schemas, %u rejected derivations",
+                                &gate->arena_induction_base, &gate->arena_induction_steps, &gate->arena_induction_rejected) != 3 ||
+                         gate->arena_induction_base != 1 || gate->arena_induction_steps != 16 ||
+                         gate->arena_induction_rejected != 3 ||
+                         strstr(result.out.data,"PASS Linux raw mapping errors excluded by the checked end guard") == nullptr ||
+                         strstr(result.out.data,"PASS native arena address extent implication") == nullptr;
+        const char *arena_machine = strstr(result.out.data,"PASS linked arena instruction replay: ");
+        gate->omitted |= arena_machine == nullptr ||
+                         sscanf(arena_machine,"PASS linked arena instruction replay: %u scenarios, %u instruction steps, %u map and %u release positions",
+                                &gate->arena_machine_scenarios, &gate->arena_machine_steps, &gate->arena_map_positions,
+                                &gate->arena_release_positions) != 4 ||
+                         gate->arena_machine_scenarios != 22 || gate->arena_machine_steps == 0 ||
+                         gate->arena_map_positions != 5 || gate->arena_release_positions != 5 ||
+                         strstr(result.out.data,"PASS symbolic linked arena guards: all Word64 results at 5 map and 5 release event positions") == nullptr ||
+                         strstr(result.out.data,"PASS arena instruction negative controls: 2 rejected and 1 unsupported") == nullptr;
         const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
         gate->omitted |= allocation == nullptr ||
                          sscanf(allocation, "PASS production register allocation summary: %u accepted, %u unsupported, %u linked machine subject, %u mutations rejected",
@@ -246,6 +265,7 @@ static void record_refinement_inputs(const char *dir) {
         "build/tests/check_validator_input",
         "build/obj-release/backend/native_storage.i", "build/obj-release/backend/native_storage.o",
         "build/tests/arena_lifecycle.i", "build/tests/arena_lifecycle",
+        "build/tests/arena_lifecycle_native", "build/tests/check_arena_x86",
         "build/obj-release/backend/lir.i", "build/obj-release/backend/lir.o",
         "build/tests/check_regalloc", "build/tests/produce_regalloc",
     };
@@ -424,7 +444,13 @@ static int report(bool release, const char *filcc) {
             proof_evidence.refined_functions + proof_evidence.acceptance_functions, proof_evidence.acceptance_chains);
     fprintf(json, "  \"arena_ownership_rules_checked\": %u,\n  \"arena_affine_implications_checked\": %u,\n"
                   "  \"arena_c_runtime_functions_refined\": %u,\n  \"arena_native_functions_refined\": %u,\n"
+                  "  \"arena_native_dedicated_functions_total\": 9,\n"
                   "  \"arena_native_dispatch_sites_checked\": %u,\n  \"arena_source_mutations_rejected\": %u,\n"
+                  "  \"arena_induction_base_cases\": %u,\n  \"arena_induction_step_schemas\": %u,\n  \"arena_induction_rejected_derivations\": %u,\n"
+                  "  \"arena_linked_instruction_scenarios\": %u,\n  \"arena_linked_instruction_steps\": %u,\n"
+                  "  \"arena_linked_map_positions\": %u,\n  \"arena_linked_release_positions\": %u,\n"
+                  "  \"arena_symbolic_guard_event_positions\": %u,\n"
+                  "  \"arena_linux_raw_error_implication_checked\": %s,\n  \"arena_native_address_implication_checked\": %s,\n"
                   "  \"register_allocations_validated\": %u,\n  \"register_allocations_unsupported\": %u,\n"
                   "  \"register_allocation_linked_subjects_checked\": %u,\n  \"register_allocation_mutations_rejected\": %u,\n"
                   "  \"gates\": [\n",
@@ -432,6 +458,11 @@ static int report(bool release, const char *filcc) {
             proof_evidence.c_arena_functions,
             proof_evidence.native_arena_functions + proof_evidence.native_storage_functions,
             proof_evidence.native_arena_sites, proof_evidence.arena_mutations,
+            proof_evidence.arena_induction_base, proof_evidence.arena_induction_steps, proof_evidence.arena_induction_rejected,
+            proof_evidence.arena_machine_scenarios, proof_evidence.arena_machine_steps,
+            proof_evidence.arena_map_positions, proof_evidence.arena_release_positions,
+            proof_evidence.arena_map_positions + proof_evidence.arena_release_positions,
+            proof_evidence.arena_induction_steps ? "true" : "false", proof_evidence.arena_induction_steps ? "true" : "false",
             proof_evidence.allocations, proof_evidence.unsupported_allocations,
             proof_evidence.allocation_machine, proof_evidence.allocation_mutations);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
@@ -457,6 +488,10 @@ static int report(bool release, const char *filcc) {
                       "Source checks cover %u C runtime helpers, %u whole native helpers including storage planning, and %u native dispatch sites.\n",
             proof_evidence.arena_rules, proof_evidence.arena_implications, proof_evidence.c_arena_functions,
             proof_evidence.native_arena_functions + proof_evidence.native_storage_functions, proof_evidence.native_arena_sites);
+    fprintf(markdown, "\nArena abstract trace induction: %u base case and %u preservation schemas checked. "
+                      "Linked Linux x86-64 arena fixture: %u scenarios and %u instruction steps across %u map and %u release positions.\n",
+            proof_evidence.arena_induction_base, proof_evidence.arena_induction_steps, proof_evidence.arena_machine_scenarios,
+            proof_evidence.arena_machine_steps, proof_evidence.arena_map_positions, proof_evidence.arena_release_positions);
     fprintf(markdown, "\nRegister allocation accepted %u production subjects and reported %u unsupported. "
                       "Linked function checks passed for %u subject. Negative controls rejected: %u.\n",
             proof_evidence.allocations, proof_evidence.unsupported_allocations,

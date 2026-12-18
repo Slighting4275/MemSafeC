@@ -6,6 +6,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Added
 
+- Factor the three arena-specific native lowering paths into dedicated source-checkable functions. Check the abstract arena trace induction, raw Linux error exclusion, actual address bounds, and symbolic map and release guards in the linked Linux lifecycle fixture. Replay every mapping and release position in two concrete layouts. [MSC-024 proof and evidence](docs/NATIVE_ARENA_REFINEMENT.md)
+
 - Check abstract arena ownership transitions and arithmetic, replay the actual preprocessed arena runtime and native lowering, and validate three production register allocations. Independently interpret one linked x86-64 function alongside the existing six translation subjects. [Arena and register allocation correspondence](docs/ARENA_REGALLOC_CORRESPONDENCE.md)
 
 - Check production native spill displacements and selected aggregate ABI carriers, including compact Apple ARM64 HFA stack fallback. Check source refinement of the actual C23 extent and arena planners. Native arena release now traps before advancing its chunk chain on a failed OS release. [ABI and allocator evidence](docs/NATIVE_ABI_CORRESPONDENCE.md)

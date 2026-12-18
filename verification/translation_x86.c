@@ -101,7 +101,7 @@ static bool linked_code(const uint8_t *image, size_t length, LinkedCode *code) {
 
 /* DWARF32 .eh_frame with a version-1 zR/absolute-64 CIE at offset zero.
  * Only the location and range matter here. CFA programs remain unmodeled. */
-static bool frame_matches(LinkedCode code, uint64_t offset, uint64_t size) {
+static bool frame_extent(LinkedCode code, uint64_t offset, uint64_t *size) {
     Bytes frames = code.frames;
     static const uint8_t cie[] = { 0, 0, 0, 0, 1, 'z', 'R', 0, 1, 0x78, 16, 1, 0 };
     uint64_t length;
@@ -121,11 +121,103 @@ static bool frame_matches(LinkedCode code, uint64_t offset, uint64_t size) {
             return false;
         const uint64_t start = address - code.address;
         if (start < previous_end || !within(start, extent, code.text.length)) return false;
-        if (start == offset && extent == size) matched = true;
+        if (start == offset) {
+            *size = extent;
+            matched = true;
+        }
         previous_end = start + extent;
         frames.pc = record_end;
     }
     return false;
+}
+
+static bool frame_matches(LinkedCode code, uint64_t offset, uint64_t size) {
+    uint64_t observed;
+    return frame_extent(code, offset, &observed) && observed == size;
+}
+
+#include "arena_x86_model.h"
+
+TvStatus tv_x86_arena_image(const char *path) {
+    FILE *file = fopen(path, "rb");
+    if (file == nullptr) return TV_INVALID;
+    uint8_t *image = malloc(IMAGE_LIMIT);
+    if (image == nullptr) { fclose(file); return TV_INVALID; }
+    size_t length = fread(image, 1, IMAGE_LIMIT, file);
+    bool complete = feof(file) && !ferror(file);
+    bool closed = fclose(file) == 0;
+    LinkedCode code = {};
+    /* The static Linux entry stub loads arguments, aligns the stack, calls
+     * main, and forwards its return to exit_group. Check those exact bytes
+     * and obtain main's extent independently from the linked unwind table. */
+    static const uint8_t prefix[] = {0x48,0x8b,0x3c,0x24,0x48,0x8d,0x74,0x24,0x08,0x48,0x83,0xe4,0xf0,0xe8};
+    static const uint8_t suffix[] = {0x89,0xc7,0xb8,0xe7,0,0,0,0x0f,0x05,0x0f,0x0b};
+    TvStatus status = TV_INVALID;
+    if (complete && closed && linked_code(image,length,&code) && little(image+24,8) == code.address &&
+        within(0,sizeof prefix+4+sizeof suffix,code.text.length) &&
+        memcmp(code.text.begin,prefix,sizeof prefix) == 0 &&
+        memcmp(code.text.begin+sizeof prefix+4,suffix,sizeof suffix) == 0 &&
+        frame_matches(code,0,sizeof prefix+4+sizeof suffix)) {
+        int64_t start = (int64_t)(sizeof prefix+4) + signed_immediate(little(code.text.begin+sizeof prefix,4),4);
+        uint64_t size;
+        if (start > 0 && frame_extent(code,(uint64_t)start,&size) && within((uint64_t)start,size,code.text.length)) {
+            Bytes function = {code.text.begin+start,(size_t)size,0};
+            size_t scenarios = 0, instructions = 0;
+            status = TV_VERIFIED;
+            for (unsigned layout = 0; layout < 2 && status == TV_VERIFIED; ++layout) {
+                for (unsigned failure = 0; failure <= sizeof lifecycle_services/sizeof lifecycle_services[0]; ++failure) {
+                    size_t steps = 0;
+                    status = arena_execute(function,layout,failure,&steps);
+                    if (status != TV_VERIFIED) {
+                        fprintf(stderr,"arena instruction replay failed: layout %u, failure %u, executed %zu instructions\n",layout,failure,steps);
+                        break;
+                    }
+                    instructions += steps;
+                    ++scenarios;
+                }
+            }
+            if (status == TV_VERIFIED) {
+                printf("PASS linked arena instruction replay: %zu scenarios, %zu instruction steps, 5 map and 5 release positions\n",scenarios,instructions);
+                puts("PASS symbolic linked arena guards: all Word64 results at 5 map and 5 release event positions");
+                uint8_t *body = image + (function.begin-image);
+                static const uint8_t protection[] = {0xba,3,0,0,0,0x41,0xba,0x22};
+                size_t steps = 0;
+                bool changed = false;
+                for (size_t at = 0; within(at,sizeof protection,function.length); ++at) {
+                    if (memcmp(body+at,protection,sizeof protection) != 0) continue;
+                    body[at+1] = 1;
+                    status = arena_execute(function,0,0,&steps) == TV_INVALID ? TV_VERIFIED : TV_INVALID;
+                    body[at+1] = 3;
+                    changed = true;
+                    break;
+                }
+                if (!changed) status = TV_INVALID;
+                static const uint8_t map_call[] = {0xb8,9,0,0,0,0x0f,0x05};
+                bool inverted = false;
+                for (size_t at = 0; within(at,sizeof map_call,function.length); ++at) {
+                    if (memcmp(body+at,map_call,sizeof map_call) != 0) continue;
+                    Bytes guard = function;
+                    guard.pc = at+sizeof map_call;
+                    size_t branch;
+                    uint64_t bp = arena_stack_entry()-8;
+                    if (arena_guard(guard,true,65536,arena_stack_base,bp,&branch) != TV_VERIFIED) break;
+                    body[branch] ^= 1u;
+                    if (arena_guard(guard,true,65536,arena_stack_base,bp,nullptr) != TV_INVALID) status = TV_INVALID;
+                    body[branch] ^= 1u;
+                    inverted = true;
+                    break;
+                }
+                if (!inverted) status = TV_INVALID;
+                uint8_t original = body[0];
+                body[0] = 0xcc; /* outside the decoder's admitted instruction set */
+                if (arena_execute(function,0,0,&steps) != TV_UNSUPPORTED) status = TV_INVALID;
+                body[0] = original;
+                if (status == TV_VERIFIED) puts("PASS arena instruction negative controls: 2 rejected and 1 unsupported");
+            }
+        }
+    }
+    free(image);
+    return status;
 }
 
 static Value constant(uint64_t word) {

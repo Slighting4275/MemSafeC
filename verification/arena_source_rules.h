@@ -2,6 +2,7 @@
 #define MSC_VERIFICATION_ARENA_SOURCE_RULES_H
 
 #include "arena_rules.h"
+#include "arena_chain_rules.h"
 
 static bool verify_c_arena(const char *unit) {
     const char *start = strstr(unit, "static inline size_t sc_os_page_size");
@@ -43,8 +44,13 @@ static bool verify_c_arena(const char *unit) {
 
 static bool verify_native_entry(const char *unit) {
     const char *start = strstr(unit, "void lir_trap_unless(ScLirLower *lc, uint32_t ok) {");
-    if (start == nullptr) return false;
-    Source s = { .next = start };
+    const char *constants = strstr(unit, "enum ScNativeStorage");
+    const char *region = strstr(unit, "typedef struct ScLirArenaRegion");
+    if (start == nullptr || constants == nullptr || region == nullptr) return false;
+    Source s = { .next = start }, layout = { .next = constants }, binding = { .next = region };
+    if (!need(&layout, "enum ScNativeStorage { SC_NATIVE_ARENA_HEADER = 16 , SC_NATIVE_ARENA_MIN = 65536 } ;") ||
+        !need(&binding, "typedef struct ScLirArenaRegion { const ScStmt * stmt ; const struct ScLirArenaRegion * prev ;"
+                        "uint32_t base_slot ; uint32_t off_slot ; uint32_t cap_slot ; } ScLirArenaRegion ;")) return false;
     return need(&s,
         "void lir_trap_unless ( ScLirLower * lc , uint32_t ok ) {"
         "uint32_t ok_bb = lir_add_bb ( lc -> fn ) ; uint32_t trap_bb = lir_add_bb ( lc -> fn ) ;"
@@ -94,11 +100,14 @@ static bool verify_native_pop(const char *unit) {
 }
 
 static bool verify_native_commit(const char *unit) {
-    const char *start = strstr(unit, "case SC_EXPR_ARENA_ALLOC: {");
-    if (start == nullptr) return false;
-    Source s = { .next = start };
+    const char *start = strstr(unit, "static uint32_t lir_lower_arena_alloc(ScLirLower *lc, const ScExpr *e) {");
+    const char *dispatch = strstr(unit, "case SC_EXPR_ARENA_ALLOC:");
+    if (start == nullptr || dispatch == nullptr) return false;
+    Source s = { .next = start }, adapter = { .next = dispatch };
+    if (!need(&adapter, "case SC_EXPR_ARENA_ALLOC : return lir_lower_arena_alloc ( lc , e ) ;")) return false;
     return need(&s,
-        "case SC_EXPR_ARENA_ALLOC : { const ScLirArenaRegion * reg = lc -> arena_region ;"
+        "static uint32_t lir_lower_arena_alloc ( ScLirLower * lc , const ScExpr * e ) {"
+        "const ScLirArenaRegion * reg = lc -> arena_region ;"
         "while ( reg != nullptr && reg -> stmt != e -> arena_alloc . region ) { reg = reg -> prev ; }"
         "if ( reg == nullptr ) { sc_diag_error ( lc -> diag , \"SC0807\" , e -> span ,"
         "\"native arena allocation has no active region\" ) ; lc -> unsupported = true ; return lir_k ( lc , 0 ) ; }"
@@ -137,11 +146,25 @@ static bool verify_native_commit(const char *unit) {
 }
 
 static bool verify_native_scope(const char *unit) {
-    const char *start = strstr(unit, "case SC_STMT_ARENA: {");
-    const char *exit = strstr(unit, "case SC_EXIT_ARENA: {");
-    if (start == nullptr || exit == nullptr) return false;
-    Source s = { .next = start }, cleanup = { .next = exit };
+    const char *start = strstr(unit, "static void lir_lower_arena_stmt(ScLirLower *lc, const ScStmt *s) {");
+    const char *exit = strstr(unit, "static void lir_lower_arena_exit(ScLirLower *lc, const ScExitAction *a) {");
+    const char *dispatch = strstr(unit, "void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {");
+    const char *cleanup_dispatch = strstr(unit, "case SC_EXIT_ARENA:");
+    const char *exit_plan = strstr(unit, "static void lir_lower_exit(ScLirLower *lc, const ScExitPlan *plan) {");
+    if (start == nullptr || exit == nullptr || dispatch == nullptr ||
+        cleanup_dispatch == nullptr || exit_plan == nullptr) return false;
+    dispatch = strstr(dispatch, "case SC_STMT_ARENA:");
+    if (dispatch == nullptr) return false;
+    Source s = { .next = start }, cleanup = { .next = exit }, adapter = { .next = dispatch };
+    Source cleanup_adapter = { .next = cleanup_dispatch }, plan = { .next = exit_plan };
+    if (!need(&adapter, "case SC_STMT_ARENA : case SC_STMT_ARENA_RESET : case SC_STMT_ARENA_FREE : lir_lower_arena_stmt ( lc , s ) ; break ;") ||
+        !need(&cleanup_adapter, "case SC_EXIT_ARENA : lir_lower_arena_exit ( lc , a ) ; break ; } } lc -> arena_region = saved_region ; }") ||
+        !need(&plan, "static void lir_lower_exit ( ScLirLower * lc , const ScExitPlan * plan ) {"
+                     "const ScLirArenaRegion * saved_region = lc -> arena_region ;"
+                     "for ( uint32_t i = 0 ; i < plan -> count ; ++ i ) {"
+                     "const ScExitAction * a = & plan -> actions [ i ] ; switch ( a -> kind ) {")) return false;
     return need(&s,
+        "static void lir_lower_arena_stmt ( ScLirLower * lc , const ScStmt * s ) { switch ( s -> kind ) {"
         "case SC_STMT_ARENA : { uint32_t cap_v = lir_k ( lc , SC_NATIVE_ARENA_MIN ) ;"
         "uint32_t base = lir_arena_map ( lc , cap_v ) ;"
         "lir_emit ( lc , ( ScLirInst ) { . op = LIR_STORE , . a = lir_op2 ( lc , LIR_ADD , base , lir_k ( lc , 8 ) ) ,"
@@ -166,12 +189,13 @@ static bool verify_native_scope(const char *unit) {
         "if ( region == nullptr ) { sc_diag_error ( lc -> diag , \"SC0807\" , s -> span ,"
         "\"native arena operation has no active region\" ) ; lc -> unsupported = true ; break ; }"
         "if ( s -> kind == SC_STMT_ARENA_RESET ) { lir_reset_arena ( lc , region ) ; }"
-        "else { lir_free_arena_chain ( lc , region ) ; } break ; }") &&
+        "else { lir_free_arena_chain ( lc , region ) ; } break ; } default : abort ( ) ; } }") &&
         need(&cleanup,
-        "case SC_EXIT_ARENA : { const ScLirArenaRegion * region = lc -> arena_region ;"
+        "static void lir_lower_arena_exit ( ScLirLower * lc , const ScExitAction * a ) {"
+        "const ScLirArenaRegion * region = lc -> arena_region ;"
         "while ( region != nullptr && region -> stmt != a -> stmt ) region = region -> prev ;"
-        "if ( region == nullptr ) break ; lir_free_arena_chain ( lc , region ) ;"
-        "lc -> arena_region = region -> prev ; break ; }");
+        "if ( region == nullptr ) return ; lir_free_arena_chain ( lc , region ) ;"
+        "lc -> arena_region = region -> prev ; }");
 }
 
 static bool verify_arena_invariants(void) {
@@ -183,11 +207,35 @@ static bool verify_arena_invariants(void) {
         {{ 0,-1,-1,-1, 1, 0 }}, /* successful fit, including padding */
         {{ 0, 1, 0, 0, 0, 0 }}, /* cursor >= 0 */
     };
-    return consequence((Form){{ 0, 1, 1, 0, 0,-1 }}, premise, (unsigned[]){1,1,0,0,0}, 5) &&
+    const bool arithmetic = consequence((Form){{ 0, 1, 1, 0, 0,-1 }}, premise, (unsigned[]){1,1,0,0,0}, 5) &&
            consequence((Form){{-1, 0, 1, 1, 0, 0 }}, premise, (unsigned[]){0,1,1,0,0}, 5) &&
            consequence((Form){{-1, 0, 0, 0, 1,-1 }}, premise, (unsigned[]){1,1,1,1,0}, 5) &&
            consequence((Form){{ 0, 0, 0,-1, 1, 0 }}, premise, (unsigned[]){0,1,0,1,1}, 5) &&
-           check_padding_induction() && arena_ownership_proof();
+           check_padding_induction();
+    return arithmetic && arena_chain_theorem(arithmetic);
+}
+
+/* Linux maps encode -errno as 2^64-e, for 1 <= e <= 4095.
+ * The guard's fit predicate implies e >= length+1 on that domain.
+ * These three integer inequalities derive the contradiction -61442 >= 0. */
+static bool verify_linux_mapping_guard(void) {
+    const Form premises[] = {
+        {{-65536,1,0,0,0,0}},     /* length >= 65536 */
+        {{4095,0,-1,0,0,0}},      /* e <= 4095 */
+        {{-1,-1,1,0,0,0}}       /* hypothetical accepted end */
+    };
+    return consequence((Form){{-61442,0,0,0,0,0}}, premises, (unsigned[]){1,1,1}, 3);
+}
+
+static bool verify_native_address_extent(void) {
+    /* Coordinates: constant, maximum address, base, map length, cursor,
+     * padded allocation size. Combine the mapping guard and successful fit
+     * to bound the actual end address, without evaluating a wrapping sum. */
+    const Form premises[] = {
+        {{0,1,-1,-1,0,0}},
+        {{0,0,0,1,-1,-1}}
+    };
+    return consequence((Form){{0,1,-1,0,-1,-1}}, premises, (unsigned[]){1,1}, 2);
 }
 
 #endif

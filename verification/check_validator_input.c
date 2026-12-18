@@ -817,7 +817,8 @@ static int arena_refinement(const char *runtime, const char *lowering) {
     static char c[512 * 1024], lir[512 * 1024];
     if (!read_preprocessed(runtime, c, sizeof c) || !read_preprocessed(lowering, lir, sizeof lir)) return 2;
     if (!verify_c_arena(c) || !verify_native_entry(lir) || !verify_native_pop(lir) ||
-        !verify_native_commit(lir) || !verify_native_scope(lir) || !verify_arena_invariants()) {
+        !verify_native_commit(lir) || !verify_native_scope(lir) || !verify_arena_invariants() ||
+        !verify_linux_mapping_guard() || !verify_native_address_extent()) {
         fprintf(stderr, "REJECT arena source or invariant derivation (C=%d entry=%d pop=%d commit=%d scope=%d laws=%d)\n",
                 verify_c_arena(c), verify_native_entry(lir), verify_native_pop(lir),
                 verify_native_commit(lir), verify_native_scope(lir), verify_arena_invariants());
@@ -825,15 +826,24 @@ static int arena_refinement(const char *runtime, const char *lowering) {
     }
     char *space = strstr(c, "pad <= remaining");
     char *release = strstr(lir, "LIR_CMP_EQ, rc, lir_k(lc, 0)");
-    if (space == nullptr || release == nullptr) return 1;
+    char *link = strstr(lir, ".b = old_base, .size_bytes = 8");
+    char *adapter = strstr(lir, "lir_lower_arena_exit(lc, a);");
+    if (space == nullptr || release == nullptr || link == nullptr || adapter == nullptr) return 1;
     space[4] = '>';
     if (verify_c_arena(c)) return 1;
     release[8] = 'N';
     release[9] = 'E';
     if (verify_native_pop(lir)) return 1;
+    link[5] = 'n';
+    if (verify_native_commit(lir)) return 1;
+    adapter[0] = 'x';
+    if (verify_native_scope(lir)) return 1;
     printf("PASS arena lifecycle proof: %zu ownership rules and 4 affine implications\n",
            sizeof arena_transitions / sizeof arena_transitions[0]);
-    puts("PASS arena source refinement: 5 C runtime functions, 4 native lowering functions, 3 native dispatch sites, 2 mutations rejected");
+    puts("PASS arena chain induction: 1 base, 16 transition schemas, 3 rejected derivations");
+    puts("PASS Linux raw mapping errors excluded by the checked end guard");
+    puts("PASS native arena address extent implication");
+    puts("PASS arena source refinement: 5 C runtime functions, 7 native lowering functions, 3 native dispatch sites, 4 mutations rejected");
     return 0;
 }
 
