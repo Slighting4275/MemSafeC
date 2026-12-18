@@ -1,5 +1,7 @@
 # MSC-024 frontend cleanup correspondence
 
+The follow-on [runtime drop-flag correspondence](FRONTEND_DROP_FLAGS.md) extends this conditional theorem and the stable exit and move-analysis source inventories to 7/7 and 12/12 respectively. This document records the original 26-body and eight-site scope.
+
 The starting compiler is `f9fcf8d7c133621511d97934ac84391bcee6421a`. This increment preserves its compiler implementation, language and backend behavior. It adds syntax-directed rules over actual production preprocessing inputs and conditional order, ownership, dataflow and arena-composition derivations. MSC-024 remains partial. The [previous composition](ARENA_COMPOSITION.md), [source safety invariants](SAFETY_INVARIANTS.md) and [original acceptance review](SAFETY_COVERAGE_REVIEW.md) remain applicable.
 
 ## Semantic domains

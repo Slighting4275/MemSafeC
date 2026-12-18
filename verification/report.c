@@ -126,6 +126,10 @@ typedef struct Gate {
     unsigned cleanup_exit_functions, cleanup_move_functions, cleanup_construction_functions;
     unsigned cleanup_emission_functions, cleanup_mutations, cleanup_dispatch_sites;
     bool cleanup_conditional;
+    unsigned flag_exit_functions, flag_move_functions, flag_native_functions, flag_c_functions;
+    unsigned flag_construction_functions, flag_dispatch_sites, flag_source_mutations, flag_missing_premises;
+    unsigned flag_runtime_traces, borrow_functions, borrow_place_functions, borrow_dispatch_sites, borrow_mutations;
+    bool flag_conditional;
     unsigned allocations, unsupported_allocations, allocation_machine, allocation_mutations;
 } Gate;
 
@@ -256,6 +260,29 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             gate->cleanup_mutations != 11 || cleanup_edges == nullptr ||
             sscanf(cleanup_edges, "PASS cleanup scope-edge routing: %u scoped dispatch sites", &gate->cleanup_dispatch_sites) != 1 ||
             gate->cleanup_dispatch_sites != 8;
+        const char *flag_source = strstr(result.out.data, "PASS drop flag source increment: ");
+        const char *flag_negative = strstr(result.out.data, "PASS drop flag negative controls: ");
+        const char *flag_trace = strstr(result.out.data, "PASS runtime drop flag traces: ");
+        const char *borrow = strstr(result.out.data, "PASS borrow projection: ");
+        gate->flag_conditional =
+            strstr(result.out.data, "PASS drop flag projection: concrete occupancy inclusion, join and transfer induction") != nullptr &&
+            strstr(result.out.data, "PASS drop flag conditional correspondence: declaration, assignment, move, take, retirement and temporary activation") != nullptr;
+        gate->omitted |= !gate->flag_conditional || flag_source == nullptr || flag_negative == nullptr ||
+            sscanf(flag_source, "PASS drop flag source increment: %u exit functions, %u move functions, %u native functions, %u C functions, %u construction functions, %u dispatch sites",
+                   &gate->flag_exit_functions, &gate->flag_move_functions, &gate->flag_native_functions,
+                   &gate->flag_c_functions, &gate->flag_construction_functions, &gate->flag_dispatch_sites) != 6 ||
+            gate->flag_exit_functions != 2 || gate->flag_move_functions != 4 ||
+            gate->flag_native_functions != 6 || gate->flag_c_functions != 4 ||
+            gate->flag_construction_functions != 4 || gate->flag_dispatch_sites != 10 ||
+            sscanf(flag_negative, "PASS drop flag negative controls: %u source mutations and %u missing premises rejected",
+                   &gate->flag_source_mutations, &gate->flag_missing_premises) != 2 ||
+            gate->flag_source_mutations != 12 || gate->flag_missing_premises != 10 ||
+            flag_trace == nullptr || sscanf(flag_trace, "PASS runtime drop flag traces: %u matching event traces", &gate->flag_runtime_traces) != 1 ||
+            gate->flag_runtime_traces != 8 || borrow == nullptr ||
+            sscanf(borrow, "PASS borrow projection: %u borrow functions, %u place comparison, %u dispatch sites, %u source mutations rejected",
+                   &gate->borrow_functions, &gate->borrow_place_functions, &gate->borrow_dispatch_sites, &gate->borrow_mutations) != 4 ||
+            gate->borrow_functions != 4 || gate->borrow_place_functions != 1 ||
+            gate->borrow_dispatch_sites != 3 || gate->borrow_mutations != 4;
         const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
         gate->omitted |= allocation == nullptr ||
                          sscanf(allocation, "PASS production register allocation summary: %u accepted, %u unsupported, %u linked machine subject, %u mutations rejected",
@@ -340,10 +367,12 @@ static void record_refinement_inputs(const char *dir) {
         "build/obj-release/mir/lower.i", "build/obj-release/mir/lower.o",
         "build/obj-release/sema/exits.i", "build/obj-release/sema/exits.o",
         "build/obj-release/check/moveck.i", "build/obj-release/check/moveck.o",
+        "build/obj-release/check/borrowck.i", "build/obj-release/check/borrowck.o",
         "build/obj-release/sema/typeck.i", "build/obj-release/sema/typeck.o",
         "build/obj-release/codegen/emit_c23.i", "build/obj-release/codegen/emit_c23.o",
         "build/tests/check_arena_lir", "build/tests/produce_arena_lir",
         "build/tests/check_regalloc", "build/tests/produce_regalloc",
+        "build/tests/core4_validation",
     };
     FILE *manifest = open_artifact(dir, "validator-refinement.sha256");
     for (size_t i = 0; i < COUNT(inputs); ++i) {
@@ -560,7 +589,18 @@ static int report(bool release, const char *filcc) {
                  "  \"cleanup_conditional_plan_checked\": %s,\n"
                  "  \"cleanup_exit_functions_checked\": %u,\n  \"cleanup_move_functions_checked\": %u,\n"
                  "  \"cleanup_construction_functions_checked\": %u,\n  \"cleanup_emission_functions_checked\": %u,\n"
-                 "  \"cleanup_dispatch_sites_checked\": %u,\n  \"cleanup_mutations_rejected\": %u,\n  \"gates\": [\n",
+                 "  \"cleanup_dispatch_sites_checked\": %u,\n  \"cleanup_mutations_rejected\": %u,\n"
+                 "  \"drop_flag_conditional_correspondence_checked\": %s,\n"
+                 "  \"drop_flag_additional_exit_functions\": %u,\n  \"drop_flag_additional_move_functions\": %u,\n"
+                 "  \"drop_flag_native_functions_checked\": %u,\n  \"drop_flag_c_functions_checked\": %u,\n"
+                 "  \"drop_flag_construction_functions_checked\": %u,\n  \"drop_flag_dispatch_sites_checked\": %u,\n"
+                 "  \"drop_flag_mutations_rejected\": %u,\n  \"drop_flag_missing_premises_rejected\": %u,\n"
+                 "  \"drop_flag_runtime_traces\": %u,\n"
+                 "  \"exit_planning_functions_checked\": %u,\n  \"exit_planning_functions_total\": 7,\n"
+                 "  \"move_analysis_functions_checked\": %u,\n  \"move_analysis_functions_total\": 12,\n"
+                 "  \"borrow_projection_functions\": %u,\n  \"borrow_place_functions\": %u,\n"
+                 "  \"borrow_projection_dispatch_sites\": %u,\n  \"borrow_projection_mutations_rejected\": %u,\n"
+                 "  \"gates\": [\n",
             proof_evidence.native_arena_functions==7 && proof_evidence.native_storage_functions==2 ? 6u:0u,
             proof_evidence.arena_lir_blocks,proof_evidence.arena_lir_instructions,proof_evidence.arena_lir_folds,
             proof_evidence.arena_lir_identities,proof_evidence.arena_lir_redirects,proof_evidence.arena_lir_dead,
@@ -574,7 +614,16 @@ static int report(bool release, const char *filcc) {
             proof_evidence.cleanup_conditional && !proof_evidence.omitted && proof_evidence.exit_status == 0 ? "true" : "false",
             proof_evidence.cleanup_exit_functions, proof_evidence.cleanup_move_functions,
             proof_evidence.cleanup_construction_functions, proof_evidence.cleanup_emission_functions,
-            proof_evidence.cleanup_dispatch_sites, proof_evidence.cleanup_mutations);
+            proof_evidence.cleanup_dispatch_sites, proof_evidence.cleanup_mutations,
+            proof_evidence.flag_conditional && !proof_evidence.omitted && proof_evidence.exit_status == 0 ? "true" : "false",
+            proof_evidence.flag_exit_functions, proof_evidence.flag_move_functions, proof_evidence.flag_native_functions,
+            proof_evidence.flag_c_functions, proof_evidence.flag_construction_functions, proof_evidence.flag_dispatch_sites,
+            proof_evidence.flag_source_mutations, proof_evidence.flag_missing_premises,
+            proof_evidence.flag_runtime_traces,
+            proof_evidence.cleanup_exit_functions + proof_evidence.flag_exit_functions,
+            proof_evidence.cleanup_move_functions + proof_evidence.flag_move_functions,
+            proof_evidence.borrow_functions, proof_evidence.borrow_place_functions,
+            proof_evidence.borrow_dispatch_sites, proof_evidence.borrow_mutations);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -622,6 +671,19 @@ static int report(bool release, const char *filcc) {
             proof_evidence.cleanup_exit_functions, proof_evidence.cleanup_move_functions,
             proof_evidence.cleanup_construction_functions, proof_evidence.cleanup_emission_functions,
             proof_evidence.cleanup_dispatch_sites, proof_evidence.cleanup_mutations);
+    fprintf(markdown, "\nConditional runtime drop flag correspondence checked: %s. "
+                     "Additional source checks cover %u exit, %u move, %u native, %u C and %u construction functions "
+                     "and %u scoped dispatch sites. Rejected %u source mutations and %u missing premises.\n",
+            proof_evidence.flag_conditional && !proof_evidence.omitted && proof_evidence.exit_status == 0 ? "yes" : "no",
+            proof_evidence.flag_exit_functions, proof_evidence.flag_move_functions, proof_evidence.flag_native_functions,
+            proof_evidence.flag_c_functions, proof_evidence.flag_construction_functions, proof_evidence.flag_dispatch_sites,
+            proof_evidence.flag_source_mutations, proof_evidence.flag_missing_premises);
+    fprintf(markdown, "\nRuntime drop flag reference observations matched: %u. "
+                     "Borrow projection checks: %u borrow functions, %u place comparison functions, "
+                     "%u dispatch sites and %u rejected source mutations.\n",
+            proof_evidence.flag_runtime_traces, proof_evidence.borrow_functions,
+            proof_evidence.borrow_place_functions, proof_evidence.borrow_dispatch_sites,
+            proof_evidence.borrow_mutations);
     fprintf(markdown, "\nRegister allocation accepted %u production subjects and reported %u unsupported. "
                       "Linked function checks passed for %u subject. Negative controls rejected: %u.\n",
             proof_evidence.allocations, proof_evidence.unsupported_allocations,

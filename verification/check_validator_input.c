@@ -779,6 +779,9 @@ static int storage_refinement(const char *path) {
 #include "arena_frontend_rules.h"
 #include "cleanup_rules.h"
 #include "cleanup_source_rules.h"
+#include "drop_flag_rules.h"
+#include "drop_flag_source_rules.h"
+#include "borrow_projection_rules.h"
 
 static bool read_preprocessed(const char *path, char *unit, size_t limit) {
     FILE *file = fopen(path, "rb");
@@ -921,6 +924,84 @@ static int cleanup_refinement(const char *exits_path, const char *move_path, con
     return 0;
 }
 
+static int drop_flag_refinement(const char *exits_path, const char *move_path, const char *type_path,
+                                const char *lir_path, const char *emitter_path, const char *mir_path) {
+    static char exits[512 * 1024], moves[512 * 1024], types[1024 * 1024];
+    static char lir[512 * 1024], emitter[512 * 1024], mir[512 * 1024];
+    if (!read_preprocessed(exits_path, exits, sizeof exits) ||
+        !read_preprocessed(move_path, moves, sizeof moves) ||
+        !read_preprocessed(type_path, types, sizeof types) ||
+        !read_preprocessed(lir_path, lir, sizeof lir) ||
+        !read_preprocessed(emitter_path, emitter, sizeof emitter) ||
+        !read_preprocessed(mir_path, mir, sizeof mir)) return 2;
+    bool projection = flag_projection_induction();
+    bool path = flag_path_induction();
+    bool diagnostics = flag_readable_induction();
+    bool temporary = flag_temporary_induction();
+    bool exit_helpers = verify_flag_exit_helpers(exits);
+    bool move_helpers = verify_flag_move_helpers(moves) && verify_flag_mir_sites(mir) &&
+                        verify_cleanup_move(moves) && verify_cleanup_annotations(moves);
+    bool native = verify_flag_native_helpers(lir) && verify_flag_native_sites(lir) &&
+                  verify_flag_overwrite_selector(lir);
+    bool c = verify_flag_c_helpers(emitter) && verify_flag_c_sites(emitter) &&
+             verify_flag_overwrite_selector(emitter);
+    bool construction = verify_flag_temporary_construction(types) && verify_flag_overwrite_selector(types) &&
+                        verify_cleanup_construction(types) && verify_cleanup_fields(types);
+    bool prior = cleanup_order_induction() && cleanup_ownership_induction() &&
+                 cleanup_dataflow_induction() && cleanup_region_order() && cleanup_arena_bridge() &&
+                 verify_cleanup_stack(exits) && verify_cleanup_planner(exits) && verify_cleanup_guard(exits) &&
+                 verify_cleanup_lir(lir) && verify_cleanup_emitter(emitter) && verify_mir_arena(mir);
+    ArenaFacts facts = (projection ? DF(DF_PROJECTION) : 0) | (path ? DF(DF_PATH) : 0) |
+                       (diagnostics ? DF(DF_DIAGNOSTICS) : 0) | (temporary ? DF(DF_TEMPORARY) : 0) |
+                       (exit_helpers ? DF(DF_EXIT_SOURCE) : 0) | (move_helpers ? DF(DF_MOVE_SOURCE) : 0) |
+                       (native ? DF(DF_NATIVE_SOURCE) : 0) | (c ? DF(DF_C_SOURCE) : 0) |
+                       (construction ? DF(DF_CONSTRUCTION_SOURCE) : 0) | (prior ? DF(DF_PREVIOUS_CLEANUP) : 0);
+    if (!flag_check_derivation(facts)) {
+        fprintf(stderr, "REJECT drop flag proof (projection=%d path=%d diagnostics=%d temporary=%d exits=%d moves=%d native=%d C=%d construction=%d prior=%d)\n",
+                projection, path, diagnostics, temporary, exit_helpers, move_helpers, native, c, construction, prior);
+        return 1;
+    }
+    if (!reject_cleanup_mutation(exits, "static constexpr char prefix[] = \"_sc_live_\";", 35, 'x', verify_flag_exit_helpers) ||
+        !reject_cleanup_mutation(exits, "*st = (ScExitStack){};", 1, 'x', verify_flag_exit_helpers) ||
+        !reject_cleanup_mutation(moves, "if (st[loc] == SC_MV_MOVED)", 12, '!', verify_flag_move_helpers) ||
+        !reject_cleanup_mutation(moves, "s->src.field_depth == 0 || s->src.has_deref", 19, '!', verify_flag_move_helpers) ||
+        !reject_cleanup_mutation(moves, "now == SC_MV_INIT || now == SC_MV_UNREACHABLE", 4, '!', verify_flag_move_helpers) ||
+        !reject_cleanup_mutation(lir, ".imm = live ? 1 : 0", 14, '0', verify_flag_native_helpers) ||
+        !reject_cleanup_mutation(lir, "lir_store_drop_flag(lc, e->binary.lhs->ident, true);", 45, 'X', verify_flag_native_helpers) ||
+        !reject_cleanup_mutation(emitter, "bool _sc_live_%s = %s;", 15, 'X', verify_flag_c_helpers) ||
+        !reject_cleanup_mutation(emitter, "_sc_live_%s = false, ", 14, 'X', verify_flag_c_sites) ||
+        !reject_cleanup_mutation(types, "base->capture_temporary = plan;", 24, '!', verify_flag_temporary_construction) ||
+        !reject_cleanup_mutation(types, "return drop->owns == SC_OWNS_YES ? body : nullptr;", 18, '!', verify_flag_overwrite_selector) ||
+        !reject_cleanup_mutation(mir, ".origin = (ScExpr *)e,", 1, 'X', verify_flag_mir_sites)) {
+        fputs("REJECT drop flag source mutation control\n", stderr);
+        return 1;
+    }
+    puts("PASS drop flag projection: concrete occupancy inclusion, join and transfer induction");
+    puts("PASS drop flag conditional correspondence: declaration, assignment, move, take, retirement and temporary activation");
+    puts("PASS drop flag source increment: 2 exit functions, 4 move functions, 6 native functions, 4 C functions, 4 construction functions, 10 dispatch sites");
+    puts("PASS drop flag negative controls: 12 source mutations and 10 missing premises rejected");
+    return 0;
+}
+
+static int borrow_projection_refinement(const char *path) {
+    static char unit[512 * 1024];
+    if (!read_preprocessed(path, unit, sizeof unit)) return 2;
+    if (!borrow_projection_induction() || !borrow_conflict_induction() ||
+        !verify_borrow_projection_source(unit) || !verify_borrow_projection_sites(unit)) {
+        fputs("REJECT borrow projection proof\n", stderr);
+        return 1;
+    }
+    if (!reject_cleanup_mutation(unit, "a.fields[i] != b.fields[i]", 12, '=', verify_borrow_projection_source) ||
+        !reject_cleanup_mutation(unit, "src->invalid[l] && !dst->invalid[l]", 19, ' ', verify_borrow_projection_source) ||
+        !reject_cleanup_mutation(unit, "if (!is_write && ln->is_two_phase)", 4, ' ', verify_borrow_projection_source) ||
+        !reject_cleanup_mutation(unit, "loans[k].arena_region == s->arena_region", 22, '!', verify_borrow_projection_sites)) {
+        fputs("REJECT borrow projection mutation controls\n", stderr);
+        return 1;
+    }
+    puts("PASS borrow projection: 4 borrow functions, 1 place comparison, 3 dispatch sites, 4 source mutations rejected");
+    return 0;
+}
+
 static int liveness_proof(void) {
     /* Pointwise Boolean rule shared by every word of every block's set.
      * A backward update is monotone in each successor's demand. A use
@@ -940,6 +1021,10 @@ static int liveness_proof(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "--borrow-projection") == 0)
+        return borrow_projection_refinement(argv[2]);
+    if (argc == 8 && strcmp(argv[1], "--drop-flags") == 0)
+        return drop_flag_refinement(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
     if (argc == 7 && strcmp(argv[1], "--cleanup") == 0)
         return cleanup_refinement(argv[2], argv[3], argv[4], argv[5], argv[6]);
     if (argc == 2 && strcmp(argv[1], "--liveness") == 0) return liveness_proof();

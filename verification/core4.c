@@ -262,7 +262,8 @@ static void build_optimized_c23(const char *compiler, const char *binary, const 
     free_result(result);
 }
 
-static void compare(const char *compiler, const Backend *backend, const char *dir, const char *source) {
+static void compare(const char *compiler, const Backend *backend, const char *dir, const char *source,
+                    void (*interpret)(FILE *, bool)) {
     char binary[160];
     snprintf(binary, sizeof binary, "%s/%s", dir, backend->name);
     if (backend->option == nullptr) build_optimized_c23(compiler, binary, source);
@@ -272,7 +273,7 @@ static void compare(const char *compiler, const Backend *backend, const char *di
         size_t bytes = 0;
         FILE *out = open_memstream(&trace, &bytes);
         REQUIRE(out != nullptr);
-        reference(out, consume != 0);
+        interpret(out, consume != 0);
         REQUIRE(fclose(out) == 0);
         Result run = run_target(backend->runner, (const char *const[]){ binary, consume ? "move" : nullptr, nullptr },
                                 (RunOptions){ .seconds = 25, .null_stdin = true });
@@ -284,6 +285,77 @@ static void compare(const char *compiler, const Backend *backend, const char *di
         free(trace);
         free_result(run);
     }
+}
+
+/* Separate from the original Core 4 subject, whose hardware artifacts and
+ * trace accounting remain intact. The reference tracks optional owner
+ * tokens and their observable destruction, independently of runtime flags. */
+static const char FLAG_SOURCE[] =
+    "[[sc::drop(clean)]] struct Ticket { int id; };\n"
+    "void event(bool drop, int n) { if (drop) sc_print(\"d\"); else sc_print(\"m\"); sc_print_i64(n); sc_print(\"\\n\"); }\n"
+    "void clean(struct Ticket *t) { event(true, t->id); }\n"
+    "struct Ticket make(int n) { event(false, n); return (struct Ticket){n}; }\n"
+    "void use(struct Ticket t) { (void)t.id; }\n"
+    "void replace(bool choose) {\n"
+    "    struct Ticket t; if (choose) t = make(30);\n"
+    "    t = make(31); if (choose) use(t);\n"
+    "}\n"
+    "void iteration(bool choose) {\n"
+    "    for (int i = 0; i < 3; ++i) {\n"
+    "        struct Ticket item;\n"
+    "        if (i != 1) { item = make(40 + i); if (choose) use(item); }\n"
+    "        if (i == 0) continue; if (i == 2) break;\n"
+    "    }\n"
+    "}\n"
+    "void early(bool choose) { struct Ticket item; if (choose) item = make(50); if (choose) return; }\n"
+    "int main(int argc, char **argv) { (void)argv[0]; bool choose = argc == 2;\n"
+    "    replace(choose); iteration(choose); early(choose); return 0;\n"
+    "}\n";
+
+static void flag_reference(FILE *trace, bool consume) {
+    Machine state = {.trace = trace};
+    if (consume) make(&state, 0, 30);
+    unsigned old;
+    make(&state, 1, 31);
+    REQUIRE(move(&state, (Place){1, 0}, (Place){0, 0}, &old));
+    drop_value(&state, old);
+    if (consume) {
+        unsigned captured;
+        REQUIRE(move(&state, (Place){0, 0}, (Place){1, 0}, &captured) && captured == 0);
+        drop_slot(&state, 1);
+    }
+    drop_slot(&state, 0);
+    for (unsigned i = 0; i < 3; ++i) {
+        if (i != 1) {
+            make(&state, 0, 40 + i);
+            if (consume) {
+                unsigned captured;
+                REQUIRE(move(&state, (Place){0, 0}, (Place){1, 0}, &captured) && captured == 0);
+                drop_slot(&state, 1);
+            }
+        }
+        drop_slot(&state, 0);
+    }
+    if (consume) make(&state, 0, 50);
+    drop_slot(&state, 0);
+}
+
+static void check_flag_traces(const char *compiler, const Backend *backends, size_t count) {
+    char dir[] = "build/drop-flag-traces.XXXXXX", source[128];
+    REQUIRE(mkdtemp(dir) != nullptr);
+    snprintf(source, sizeof source, "%s/flags.sc", dir);
+    FILE *out = fopen(source, "w");
+    REQUIRE(out != nullptr && fputs(FLAG_SOURCE, out) >= 0 && fclose(out) == 0);
+    for (unsigned choose = 0; choose < 2; ++choose) {
+        char expected[128];
+        snprintf(expected, sizeof expected, "%s/%s.stdout", dir, choose ? "consume" : "retain");
+        out = fopen(expected, "w");
+        REQUIRE(out != nullptr);
+        flag_reference(out, choose != 0);
+        REQUIRE(!ferror(out) && fclose(out) == 0);
+    }
+    for (size_t i = 0; i < count; ++i) compare(compiler, &backends[i], dir, source, flag_reference);
+    printf("PASS runtime drop flag traces: %zu matching event traces in %s\n", 2 * count, dir);
 }
 
 static void prepare(const char *compiler) {
@@ -318,7 +390,7 @@ int main(int argc, char **argv) {
         prepare(argv[1]);
         return 0;
     }
-    REQUIRE(argc == 2 || strcmp(argv[2], "--cross") == 0);
+    REQUIRE(argc == 2 || strcmp(argv[2], "--cross") == 0 || strcmp(argv[2], "--drop-flags") == 0);
     const Backend local[] = {
         { "filc", "--backend=filcc", nullptr, nullptr, TEST_RUN_FILC },
         { "c23-filc-O3", nullptr, nullptr, nullptr, TEST_RUN_FILC },
@@ -329,6 +401,10 @@ int main(int argc, char **argv) {
         { "core4-linux-arm64", "--backend=native", "--target=aarch64-linux-gnu", "--static-syscall", TEST_RUN_QEMU_A64 },
         { "core4-windows.exe", "--backend=native", "--target=x86_64-windows-msvc", nullptr, TEST_RUN_WINE },
     };
+    if (argc == 3 && strcmp(argv[2], "--drop-flags") == 0) {
+        check_flag_traces(argv[1], local, sizeof local / sizeof local[0]);
+        return 0;
+    }
     const Backend *backends = argc == 3 ? cross : local;
     const size_t count = argc == 3 ? sizeof cross / sizeof cross[0] : sizeof local / sizeof local[0];
     char dir[] = "build/core4.XXXXXX";
@@ -337,6 +413,6 @@ int main(int argc, char **argv) {
     snprintf(source, sizeof source, "%s/ownership.sc", dir);
     FILE *out = fopen(source, "w");
     REQUIRE(out != nullptr && fputs(SOURCE, out) >= 0 && fclose(out) == 0);
-    for (size_t i = 0; i < count; ++i) compare(argv[1], &backends[i], dir, source);
+    for (size_t i = 0; i < count; ++i) compare(argv[1], &backends[i], dir, source, reference);
     printf("PASS Core 4 ownership and cleanup: %zu matching event traces in %s\n", 2 * count, dir);
 }
