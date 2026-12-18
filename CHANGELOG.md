@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 independent source semantics (GD2)
+
+- Fixed destination call detection through bit casts and subslice operands. The bit-cast regression changed from `213` to `123` on both backends.
+- Added an independent source reader, scalar execution and MIR checker, a two-loan production check and offline replay with negative tests. See [GD2 scope](docs/INDEPENDENT_SEMANTICS.md).
+- Pinned the Fil-C driver and disabled implicit compilation and linking. [Legacy external comparisons](docs/FILC_POLICY.md) fail closed.
+- [All nine local gates passed](docs/verification/308bd26.md). Physical qualification remains pending.
+
 ### MSC-024 general derivation
 
 - Sequence calls inside arithmetic and conditional indices and projected assignment addresses before the assigned value.

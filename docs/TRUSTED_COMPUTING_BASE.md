@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD2 replay](INDEPENDENT_SEMANTICS.md#replay-and-trust) adds a trusted raw-byte grammar and action checker. It removes the GD1 extractor from the expectation path for the selected subjects. Production solvers, stable inputs, compiler execution and the [Fil-C policy](FILC_POLICY.md) remain trust boundaries.
+
 The [GD1 replay boundary](GENERAL_DERIVATION.md) includes the shared checked-tree readers, lexical extraction and interpretation of the move domain. Recomputing the solution removes trust in proposed initialization facts. It leaves host execution and general elaboration open.
 
 [Primitive replay](PRIMITIVE_REFINEMENT.md) trusts the quotient definitions and closure checker, source graph extraction, checked-tree and MIR access, key comparisons, projected-event rules and terminal service contract. It validates a proposed cut map against both representations. Shared extractor errors and omitted semantics remain possible.

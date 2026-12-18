@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[GD2](verification/308bd26.md) passed all nine local gates on clean commit 308bd26. Full qualification remains pending. The [restricted independent source judgment](INDEPENDENT_SEMANTICS.md) preserves all existing partial classifications.
+
 [0b9c208](verification/0b9c208.md) passed all nine local gates with no omissions. [GD1](GENERAL_DERIVATION.md) strengthens direct scalar initialization and scope correspondence. Ten invariants remain partial and physical qualification is pending.
 
 [32d71fd](verification/32d71fd.md) checks [selected primitive transitions](PRIMITIVE_REFINEMENT.md). The [inventory](verification/primitive-function-inventory.tsv) records 71 conditional whole-source refinements and zero complete executable proofs. See the [S10 ledger](verification/primitive-assumptions.tsv) and [validation JSON](verification/32d71fd.json).

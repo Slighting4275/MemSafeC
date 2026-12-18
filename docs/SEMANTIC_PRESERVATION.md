@@ -1,5 +1,7 @@
 # MSC-024 semantic preservation for 847db35
 
+[Independent GD2 source semantics](INDEPENDENT_SEMANTICS.md) checks a scalar fragment against production MIR and separately compares executable results. The [dependency ledger](verification/gd2-premises.tsv) retains open projection, alias, effect and destruction obligations.
+
 [GD1](GENERAL_DERIVATION.md) adds two checked projections of each active scalar key onto the actual must and may solutions. The separate loan and owner product still needs an embedding in production traces.
 
 [Primitive transition evidence](PRIMITIVE_REFINEMENT.md#dependency-graph) checks the local edges of selected cyclic graphs. [General execution correspondence](verification/primitive-assumptions.tsv) still requires complete extraction and simultaneous representation of the analysis facts on a common history.

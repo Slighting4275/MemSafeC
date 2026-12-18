@@ -4,9 +4,11 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
-## On main · unreleased
+## Unreleased
 
 ### Assignment order
+
+A call inside a bit-cast index now runs before the right-hand side. The [GD2 regression](verification/gd2_order.sc) prints `123` on both backends.
 
 For an assignment such as `a[index()] = value()`, both backends now call `index()` before `value()`. The [validation report](docs/verification/32d71fd.md) covers the fix and the limits of the source-to-MIR checks.
 The [general derivation update](docs/verification/0b9c208.md) extends this ordering to calls inside arithmetic and conditional indices and field projections. Both backends print `123456789` for the [extended example](verification/general_order.sc).
@@ -20,12 +22,15 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
+[GD2](docs/INDEPENDENT_SEMANTICS.md) reads source bytes independently and checks scalar bindings, ordered operands, branch paths and deferred cleanup against production safety MIR. See the [measured scope and remaining qualification work](docs/verification/308bd26.md).
+
 [GD1](docs/GENERAL_DERIVATION.md) checks active scalar locals against both production move analyses at branch joins and loop back edges. [Implementation 0b9c208](docs/verification/0b9c208.md) passed all nine local gates. Physical target qualification remains open.
 
 The checker verifies how selected expression, statement and cleanup steps fit together across any finite number of steps. The result depends on each primitive operation preserving the required safety observations. [Open assumptions](docs/verification/simulation-assumptions.tsv)
 
 | What to check | Command | Details |
 |---|---|---|
+| Replay independent scalar derivations | `make verify-gd2` | [Certificate format](docs/INDEPENDENT_SEMANTICS.md) |
 | Check active locals and cleanup stacks | `make verify-general-derivation` | [Scope and assumptions](docs/GENERAL_DERIVATION.md) |
 | Replay primitive rules and source-to-MIR witnesses | `make verify-primitive-refinement` | [Primitive refinement](docs/PRIMITIVE_REFINEMENT.md) |
 | Replay the induction certificate | `make verify-frontend-certificates` | [Rules and scope](docs/FRONTEND_SIMULATION.md) |
@@ -181,7 +186,7 @@ Native SSE2, AVX2 and NEON builds vectorize RGB/BGRA unpacking, planar color tra
 
 ## Building & Testing
 
-Requires Fil-C (`/opt/fil/bin/filcc`) on Linux `x86_64`.
+Requires [the pinned Fil-C 0.687 driver](docs/FILC_POLICY.md) on Linux x86-64. Legacy foreign-compiler comparison targets including `test` and `pre-tag` are blocked under this policy. Their historical results below remain part of the record.
 
 The compiler, validation tools, and archive packager build with Fil-C C23. The `.sc` fixtures are inputs to MemSafeC. The historical compatibility suite retains GCC and Clang comparisons and foreign ABI fixtures pending migration. [Fil-C-only validation guide](docs/SAFETY_VALIDATION.md)
 
@@ -191,9 +196,9 @@ make debug    # Build debug compiler   (filcc -std=c23 -O0 -g -fno-inline)
 make safety-validation  # Run the Fil-C-only gates and save verification reports
 VERIFY_CROSS=1 make safety-validation  # Include the existing QEMU and Wine runners
 make safety-test  # Verify rejected programs, runtime bounds traps, and sc_pack round trips
-make test     # Run the full compiler and cross-target verification suite
-make pre-tag  # Run the safety audit, release regressions, and coverage-limit check
-make bench    # Run Fil-C C23 performance benchmark vs plain C (-O3) and Fil-C
+make verify-filc-policy  # Check the driver, required flags and implicit rule guards
+make verify-gd2         # Reconstruct source obligations and replay the certificate
+make bench    # Compare plain and generated C through Fil-C
 make fuzz     # Run compiler mutation fuzzing and generated runtime cases
 make fuzz-runtime  # Compare generated runtime cases on Fil-C and native
 make codegen-identity   # Compare every test program's output with a saved baseline compiler, byte for byte

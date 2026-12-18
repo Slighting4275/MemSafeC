@@ -1,5 +1,7 @@
 # Safety validation and implementation roadmap
 
+Use the [pinned Fil-C policy](FILC_POLICY.md) and [GD2 replay](INDEPENDENT_SEMANTICS.md). The [308bd26 gate report](verification/308bd26.json) records the clean implementation candidate.
+
 ## Baseline review
 
 The baseline checkout was `d756f9d` with existing preprocessing edits. The shared frontend implements type, range, thread, move, borrow, region and flow checking. Both code generation paths use the checked source. Existing test categories include positive and negative language cases, structural IR and encoding tests, exact trap and diagnostic regressions, cross-backend differential execution, generated lifetime/control-flow expectations, ABI comparisons, debugger checks, and emulator and native target smoke tests.

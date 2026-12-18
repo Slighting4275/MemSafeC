@@ -1,5 +1,7 @@
 # Independent safety review package
 
+[GD2 review materials](verification/308bd26.md) include a source distribution, two extracted builds, a review archive and [offline replay instructions](INDEPENDENT_SEMANTICS.md#replay-and-trust). External review is still required.
+
 The [GD1 review package](verification/0b9c208.md) includes two independent extracted builds and replay instructions. Internal replay does not fulfill the independent external review requirement.
 
 For [32d71fd](verification/32d71fd.md), use REPLAY.md in the review archive, then [check the two PR1 files](PRIMITIVE_REFINEMENT.md#source-correspondence-and-replay) against the extracted compiler objects. Compare the [ledger](verification/primitive-ledger.tsv) with the source obligations before extrapolating beyond the measured graphs.

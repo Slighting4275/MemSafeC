@@ -1,6 +1,6 @@
 # MemSafeC repository instructions
 
-Implement executable project code in strict ISO C23 and compile it exclusively with Fil-C. Use `/opt/fil/bin/filcc` by default with `-std=c23 -Wall -Wextra -Werror`. An explicit toolchain path must also point to Fil-C. Preserve compatible release, debug and instrumentation options.
+Implement executable project code in strict ISO C23 and compile it exclusively with Fil-C. Use only `/opt/fil/bin/filcc` 0.687 with `-std=c23 -Wall -Wextra -Werror`. Run `make verify-filc-policy` and retain the driver pin, disabled implicit rules and strict flags through recursive and extracted builds. See [build policy](docs/FILC_POLICY.md). Preserve compatible release, debug and instrumentation options.
 
 This applies to compiler and runtime changes, verification, proof checking, reference interpretation, regressions, benchmarks, static analysis, code generation, reports, development tools, automation, build helpers and packaging. Author executable logic in C23. Keep build and CI configuration declarative. Documentation, data formats and existing Safe C23 source fixtures are permitted. Safe C23 fixtures test supported input behavior. Preserve the standalone native backend, checked-source-only policy, deterministic cleanup, existing test criteria and the freeze on unnecessary built-ins.
 

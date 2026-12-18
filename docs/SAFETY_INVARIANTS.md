@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+[GD2 evidence for MSC-024](verification/308bd26.md) retains the 28 identifiers and ten partial classifications.
+
 [GD1 evidence for MSC-024](verification/0b9c208.md) preserves all permanent identifiers and classifications. Its [assumption ledger](verification/general-premises.tsv) separates local initialization checks from the remaining production correspondence requirements.
 
 [MSC-024 primitive refinement](PRIMITIVE_REFINEMENT.md) supplies a conditional finite-walk result for S10.24 and four model invariants. See the [primitive ledger](verification/primitive-ledger.tsv) for residual requirements. No permanent safety status changes.
