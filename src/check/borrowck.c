@@ -391,6 +391,8 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                     "value moved here while borrowed");
                 break;
             case SC_MIR_DROP:
+                for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next)
+                    sc_report_if_invalid(diag, st, loans, n_loans, r->first, n_locals, s->span);
                 sc_invalidate_conflicting(
                     st, n_locals, loans, n_loans, s->dst, true,
                     SC_LOCAL_NONE, s->span,

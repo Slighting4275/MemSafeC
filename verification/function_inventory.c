@@ -179,6 +179,11 @@ static unsigned classification(const Definition *d) {
         {"src/check/regionck.c","sc_region_storage",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_address",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/borrowck.c","sc_projected_conflict",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/check/regionck.c","sc_region_drop_reads",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/sema/exits.c","sc_exits_plan",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/sema/exits.c","sc_exit_drop_plan",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/sema/typeck.c","sc_type_reaches_destructor",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/sema/typeck.c","sc_glue_settle_destructors",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_add_summary",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_record_write",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_exit_summary",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
@@ -237,5 +242,5 @@ int main(int argc,char **argv) {
     for (size_t r=0;r<sizeof paths/sizeof paths[0];++r) free(rules[r].data);
     fprintf(stderr,"definitions=%zu pattern=%u region=%u structural=%u transfer=%u admitted=%u finite=%u complete-executable=0 outstanding=%zu\n",
         count,matched,regional,structural,transfer,admitted,finite,count);
-    REQUIRE(regional==57+6+2);
+    REQUIRE(regional==57+6+2+1);
 }

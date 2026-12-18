@@ -10,7 +10,7 @@ static const MirRule mir_rules[]={
     {"ASSUME_NONNULL",""},{"ASSUME_NULL",""},{"TAG_CHECK",""},
     {"ASSUME_TAG",""},{"RESET_TAG",""},{"ARENA_ENTER",""},
     {"ARENA_EXIT","MEV"},{"ARENA_RESET",""},{"ARENA_FREE",""},
-    {"BOUNDS_CHECK",""},{"CALL","DDMWWAACSV"},{"DROP","W"},
+    {"BOUNDS_CHECK",""},{"CALL","DDMWWAACSV"},{"DROP","DW"},
     {"RETURN_VAL","D"},{"REF","CUV"},{"NONNULL_STORE",""}
 };
 enum { MIR_RULES=sizeof mir_rules/sizeof *mir_rules };

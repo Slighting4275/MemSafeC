@@ -775,6 +775,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         .kind = SC_MIR_DROP,
                         .span = e->span,
                         .dst = tracked ? lhs_pl : sc_place_local(SC_LOCAL_NONE),
+                        .src = storage, /* old reference lanes, including indirect destinations */
                         .exit_action = e->binary.overwrite,
                     });
                 }

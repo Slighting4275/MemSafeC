@@ -144,6 +144,7 @@ typedef struct ScMirStmt {
     ScMirRefKind ref_kind;
     const ScLoanFlow *loan_flow;
     const ScLoanCall *loan_call;
+    ScLoanRange *drop_reads; /* Hidden member uses from selected destructor summaries. */
     ScExitAction *exit_action; /* For DROP: the exit plan action it lowers */
     /* For a MOVE out of a variable: the identifier; for an assignment's
      * WRITE_PLACE: the assignment. The move checker marks drop flags on it. */

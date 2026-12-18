@@ -320,6 +320,9 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS root precision: 18 loop, 6 combined, 24 alternative, 8 extra uses, 4 necessary uses") &&
             strstr(result.out.data,"PASS root frontend: 11 accepted and 11 SC0401 decisions") &&
             strstr(result.out.data,"PASS root collector: 140 exact, 36 conservative, 4 incoming leaves") &&
+            strstr(result.out.data,"PASS destructor induction: token conservation, ordered guards, member demand, glue closure, 20 rejected mutations") &&
+            strstr(result.out.data,"PASS destructor demand: 18 accepted, 16 SC0401, 2 SC0406") &&
+            strstr(result.out.data,"PASS cleanup traces: 2 backends, 25 normal drops and 16 defers each, 6 terminal prefixes") &&
             strstr(result.out.data,"PASS call frontend: 15 accepted and 15 SC0401 decisions") &&
             strstr(result.out.data,"PASS activation paths: 70 prefixes, 599 returns, 1195 writes, 1195 exits, 641 demands, 8749 alternate facts") &&
             strstr(result.out.data,"PASS call mapping: 16 concrete aliases, 4 conservative sets, simultaneous swap, unresolved member, 129 scan positions") &&
@@ -459,6 +462,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/origin_rules.h","verification/origin_source_rules.h","verification/origin_collect.h","verification/origin_cases.h",
         "verification/root_cases.h","verification/root_rules.h","verification/root_collect.h",
         "verification/call_cases.h","verification/call_rules.h","verification/call_collect.h",
+        "verification/destructor_cases.h","verification/destructor_rules.h","verification/destructor_trace.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

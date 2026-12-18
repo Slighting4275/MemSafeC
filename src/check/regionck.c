@@ -1312,6 +1312,44 @@ static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFu
         }
 }
 
+/* Interpret the self parameter against the dying value, before its lanes
+ * are replaced. Generated glue descends by value only. Array elements
+ * share a region layout. Never recurse through an owning pointer graph. */
+static void sc_region_drop_reads(ScRegionCheck *check, const ScBitSet *state, ScMirStmt *stmt,
+                                 ScRegionView view, ScDiagEngine *diag) {
+    uint32_t width = sc_region_width(view);
+    if (!width) return;
+    const ScType *type = view.layout->type;
+    bool coarse = view.layout->coarse;
+    if (!coarse && type->kind == SC_TY_ARRAY) {
+        sc_region_drop_reads(check, state, stmt, sc_region_child(view, SC_FIELD_ELEMENT), diag);
+        return;
+    }
+    if (!coarse && type->kind != SC_TY_STRUCT) return;
+    if (!coarse && type->record->drop_fn == SC_SYM_NONE) {
+        if (!sc_struct_has_glue(type->record)) return;
+        for (uint32_t i = view.layout->field_count; i-- > 0;) {
+            if (sc_type_is_owned(type->record->fields[i].type))
+                sc_region_drop_reads(check, state, stmt, sc_region_child(view, i), diag);
+        }
+        return;
+    }
+    const ScRegionCheck *body = coarse ? nullptr : sc_region_callee(check->program, type->record->drop_fn);
+    /* A missing body or incompatible self layout cannot prove any lane unused. */
+    const ScRegionSummary *summary = body ? &body->summary : nullptr;
+    bool precise = summary && summary->output_count == 1 && summary->outputs[0].arg == 0 &&
+                   summary->outputs[0].effect_count == width && body->fn->locals[0].type->kind == SC_TY_PTR &&
+                   body->fn->locals[0].type->ptr.inner->kind == SC_TY_STRUCT &&
+                   body->fn->locals[0].type->ptr.inner->record == type->record;
+    uint32_t first = precise ? body->locals[0].parameters[0].first_input : 0;
+    for (uint32_t i = 0; i < width; ++i) {
+        if (precise && !sc_bitset_test(&summary->reads, first + i)) continue;
+        if (diag && check->export_fn)
+            sc_region_leaf_holder(check, &stmt->drop_reads, view.slot + i, false);
+        (void)sc_region_read_value(check, &state[view.slot + i], diag, stmt->span);
+    }
+}
+
 static bool sc_region_transfer(ScRegionCheck *check, const ScMirBlock *block,
                                ScBitSet *state, ScDiagEngine *diag) {
     for (size_t i = 0; i < block->stmt_count; ++i) {
@@ -1319,6 +1357,23 @@ static bool sc_region_transfer(ScRegionCheck *check, const ScMirBlock *block,
         if (diag != nullptr && check->export_fn != nullptr) sc_region_export_flow(check, state, &block->stmts[i]);
         ScRegionView dst = sc_region_local_view(check, stmt->dst);
         switch (stmt->kind) {
+            case SC_MIR_DROP: {
+                const ScExitAction *action = stmt->exit_action;
+                if ((!diag && !check->summarize) || !action || action->returned ||
+                    action->owns == SC_OWNS_NO || !sc_type_contains_reference(action->type)) break;
+                ScMirStmt *event = &block->stmts[i];
+                if (diag && check->export_fn) event->drop_reads = nullptr;
+                ScMirPlace place = action->overwrite ? stmt->src : stmt->dst;
+                if (!place.has_deref) {
+                    sc_region_drop_reads(check, state, event, sc_region_local_view(check, place), diag);
+                } else {
+                    const ScBitSet *targets = sc_region_pointer(check, state, place.local);
+                    for (uint32_t id = 0; id < check->origin_count; ++id)
+                        if (sc_bitset_test(targets, id))
+                            sc_region_drop_reads(check, state, event, sc_region_target_view(check, id, place), diag);
+                }
+                break;
+            }
             case SC_MIR_CALL:
                 if (!sc_region_call(check, state, stmt, diag)) return false;
                 break;
