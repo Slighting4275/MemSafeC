@@ -1036,8 +1036,10 @@ static int liveness_proof(void) {
 #include "borrow_transfer_rules.h"
 #include "borrow_solver_rules.h"
 #include "borrow_block_rules.h"
+#include "storage_rules.h"
 
 int main(int argc, char **argv) {
+    if (argc==5 && !strcmp(argv[1],"--storage")) return storage_proof(argv[2],argv[3],argv[4]);
     if (argc==4 && !strcmp(argv[1],"--loan-state")) return loan_state_proof(argv[2],argv[3]);
     if (argc==5 && !strcmp(argv[1],"--borrow-transfer"))
         return borrow_transfer_proof(argv[2],argv[3]) || sweep_proof(argv[2],argv[3]) || decision_proof(argv[3]) || return_proof(argv[4]) || block_proof(argv[2],argv[3]);

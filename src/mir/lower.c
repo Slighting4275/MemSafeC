@@ -502,6 +502,14 @@ static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e, const ScMir
             return sc_place_local(SC_LOCAL_NONE);
         case SC_EXPR_UNARY:
             if (e->unary.op == SC_TOK_STAR) {
+                if (array != nullptr && e->unary.operand->kind == SC_EXPR_IDENT) {
+                    sc_ref_use(lc, array->local, e->unary.operand->span);
+                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK,
+                        .span = e->span, .src = sc_place_local(array->local) });
+                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE,
+                        .span = e->span, .src = *array });
+                    return sc_ref_pointee(lc, sc_ref_snapshot(lc, array->local, e->span));
+                }
                 return sc_ref_indirect(lc, e->unary.operand);
             }
             break;
@@ -556,6 +564,25 @@ static ScMirPlace sc_ref_projected_place(ScLowerCtx *lc, const ScExpr *e, const 
 
 static ScMirPlace sc_ref_place(ScLowerCtx *lc, const ScExpr *e) {
     return sc_ref_projected_place(lc, e, nullptr);
+}
+
+/* Only a chain of ordinary fields through one named pointer can reuse
+ * its holder as the base. Other expressions need normal evaluation. */
+static bool sc_named_field_read(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out) {
+    const ScExpr *part = e;
+    while (part->kind == SC_EXPR_MEMBER) {
+        const ScType *type = part->member.base->ty;
+        if (part->member.is_arrow) type = type->ptr.inner;
+        if (type->kind != SC_TY_STRUCT || type->record->is_union || type->record->is_tagged_union) return false;
+        if (part->member.is_arrow) {
+            return part->member.base->kind == SC_EXPR_IDENT && sc_extract_place(lc, e, out) &&
+                   out->local < lc->fn->local_count && out->field_depth != 0;
+        }
+        part = part->member.base;
+    }
+    return part->kind == SC_EXPR_UNARY && part->unary.op == SC_TOK_STAR &&
+           part->unary.operand->kind == SC_EXPR_IDENT && sc_extract_place(lc, e, out) &&
+           out->local < lc->fn->local_count && out->field_depth != 0;
 }
 
 static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
@@ -851,7 +878,13 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             uint32_t base_loc = SC_LOCAL_NONE;
             ScMirPlace storage = {};
             bool slice_member = e->member.base->ty->kind == SC_TY_SLICE;
-            if (e->member.is_arrow) {
+            ScMirPlace field = {};
+            bool projected = sc_named_field_read(lc, e, &field);
+            if (projected) {
+                sc_reject_move_behind_pointer(lc, e, ty, allow_move);
+                storage = sc_ref_projected_place(lc, e, &field);
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = e->span, .src = field });
+            } else if (e->member.is_arrow) {
                 if (!indexed) sc_reject_move_behind_pointer(lc, e, ty, allow_move);
                 sc_check_variant(lc, e);
                 base_loc = sc_lower_expr(lc, e->member.base, nullptr, false);
@@ -893,7 +926,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 if (slice_member) {
                     sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), sc_ref_pointee(lc, base_loc));
                 } else {
-                    sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), sc_ref_member(lc, storage, e));
+                    sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp),
+                               projected ? storage : sc_ref_member(lc, storage, e));
                     sc_ref_use(lc, tmp, e->span);
                 }
             }
