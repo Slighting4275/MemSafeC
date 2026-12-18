@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[833a041](verification/833a041.md) passed nine gates with zero omissions. [Surviving effects](SURVIVING_EFFECTS.md) adds two conditional source results. Among [1,317 definitions](verification/surviving-function-inventory.tsv), counts are 222 patterns, 76 structural, 67 restricted transfer, 53 conditional whole-source, 72 bounded executions and zero complete executable proofs. Full qualification remains pending.
+
 [92aab3d](verification/92aab3d.md) passed nine gates with zero omissions. Physical qualification remains pending. [Cleanup effects](DESTRUCTOR_EFFECTS.md) adds five conditional source results. The [1,313 definitions](verification/destructor-function-inventory.tsv) include 218 explicit patterns, 72 structural, 63 restricted transfer, 51 conditional whole-source and 68 bounded execution classifications. These overlap. Complete executable proofs remain at zero.
 
 [e374243](verification/e374243.md) passed all nine local gates with zero omissions. Same-commit physical evidence is missing. [Caller substitution](INTERPROCEDURAL.md) adds six conditional source results. The [1,312 definitions](verification/call-function-inventory.tsv) have 217 explicit patterns, 67 structural classifications, 58 restricted transfers, 46 conditional whole-source refinements, 63 bounded executions and zero complete executable proofs. These classifications overlap.

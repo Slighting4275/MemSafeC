@@ -4,6 +4,8 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
+See [surviving storage](docs/SURVIVING_EFFECTS.md) for destructor mutations and when a returned reference can shed an earlier origin. Run `make verify-surviving-effects`. [Validation and remaining limits](docs/verification/833a041.md).
+
 See [destructor effects](docs/DESTRUCTOR_EFFECTS.md) for how implicit cleanup keeps borrows live. Run `make verify-destructor-effects` for the dedicated check and see the [qualification report](docs/verification/92aab3d.md) for its limits.
 
 `make safety-validation` runs the Fil-C-only validation plan. `make verify-validator-acceptance` checks the acceptance-relevant behavior of all 23 project functions on the direct guarded LIR path, using the same preprocessed C23 source Fil-C compiles. The parser, evaluator and decision source rules compose with the universal Word64 model theorem. Production IR export, machine-code decoding and whole compiler translation boundaries retain separate obligations. [Source acceptance proof](docs/VALIDATOR_ACCEPTANCE.md) · [Verification dashboard](docs/VERIFICATION_STATUS.md) · [Contributing](CONTRIBUTING.md)

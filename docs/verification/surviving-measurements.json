@@ -1,0 +1,15 @@
+{
+  "implementation": "833a0413b99f27a531a7c804b3ec32de222933db",
+  "scope": "conditional source and algebra plus bounded executions",
+  "definitions": 1317, "patterns": 222, "structural": 76, "restricted": 67,
+  "conditional_whole_source": 53, "bounded": 72, "complete_executable_proofs": 0,
+  "historical": {"accepted":70,"rejected":87,"additional_path_relative_facts":8749},
+  "new": {"accepted":16,"SC0401":16,"parent_rejected_candidate_accepted":[0,2],
+          "parent_accepted_candidate_rejected":[13,17,19,21,23,25,27,29,31]},
+  "graphs":32768,"covered":11840,"coverage_is_return_witness":false,
+  "output_scenarios":256,"writes":384,"origin_inclusions":1024,"unchanged":520,
+  "extra_origin_bits":384,"diagnostics_in_output_model":null,
+  "backends":2,"normal_writes_each":13,"terminal_writes_each":2,"trace_mismatches":0,
+  "new_rejection_checks":21,"historical_conservative_subject":"accepted",
+  "general_destructor_heap_transformer":"outstanding","qualified":false
+}

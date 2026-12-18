@@ -1,5 +1,7 @@
 # MSC-024 production block and caller composition
 
+The [surviving-effects extension](SURVIVING_EFFECTS.md) composes represented DROP writes with the earlier ancestry and block rules. The 25-kind classification is unchanged.
+
 Implementation ace89846cb1a2afabeb0b563b7715ad11f5b1759. Read with the [state definitions and earlier source judgments](BORROW_REFINEMENT.md), [Q6](SPEC.md), [loan authority](LOAN_AUTHORITY.md), [semantic preservation](SEMANTIC_PRESERVATION.md) and [measured results](verification/ace8984.md). This argument concerns the borrow projection of well-formed MIR. It makes no blanket claim about the accuracy of lowering or the correctness of every region summary.
 
 ## Production subjects and replay

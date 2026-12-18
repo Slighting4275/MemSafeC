@@ -1,5 +1,7 @@
 # Independent safety review package
 
+For [833a041](verification/833a041.md), extract with tar -xpzf and follow REPLAY.md. Check both --destructor and --surviving against the five packaged production inputs. Compare host binaries independently of the sealed behavioral replay.
+
 For [92aab3d](verification/92aab3d.md) follow REPLAY.md after permission-preserving extraction. Include all 21 borrow subjects, the destructor proof and all three producer-specific sealed replays.
 
 For [e374243](verification/e374243.md), use permission-preserving extraction and REPLAY.md. Verify all 18 borrow subjects including the three call headers, and replay each tree against its own producer manifests. The [effect ledger](verification/call-effects.tsv) lists conditional boundaries.

@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[Surviving effects](SURVIVING_EFFECTS.md) trusts the Boolean coordinate encoding, selector partition, two-bit normal-path algebra and restricted C decoder in verification/surviving_rules.h. The forward collector, frontend fixtures and trace interpreter supply finite comparisons. Typed projection fidelity, complete events and arbitrary surviving heap changes remain assumptions.
+
 [Cleanup effects](DESTRUCTOR_EFFECTS.md) additionally trusts the source decoders and finite transition interpretation in destructor_rules.h, the manual connection to C execution and, for bounded traces, destructor_cases.h and the process harness. Complete body extraction and external effects remain open.
 
 The [call proof](INTERPROCEDURAL.md) additionally trusts call_rules.h for the paired membership encoding, Boolean closure and bit routing, the manual loop interpretations and the mapping of emitted operations to effect witnesses. Complete body extraction, opaque contracts, destructor demand and the host toolchain remain open. See the [S11 ledger](verification/call-effects.tsv).

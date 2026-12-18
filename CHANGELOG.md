@@ -4,6 +4,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Surviving storage (MSC-024)
+
+- MSC-024 tracks writes through destructor members, checks overlapping output origins and admits proven same-leaf replacement for returned loans. [Validation](docs/verification/833a041.md) records the recursive analysis cost and remaining qualification gaps.
+
 ### Destructor effects (MSC-024)
 
 - Check represented reference members read during cleanup, including nested helper calls and overwrites. Diagnose stale borrows and expired arena views.

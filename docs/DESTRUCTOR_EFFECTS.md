@@ -1,5 +1,7 @@
 # Cleanup effects and lifetime demand
 
+[Surviving storage](SURVIVING_EFFECTS.md) extends the read theorem to represented write authority, with a separate normal-path certificate for returned loans.
+
 The [S12 ledger](verification/destructor-effects.tsv) separates the universal conditional rules from production observations. Read this with [interprocedural semantics](INTERPROCEDURAL.md), [storage](STORAGE_CORRESPONDENCE.md), [block transfer](BLOCK_TRANSFER.md) and the existing frontend cleanup and flag contracts. The previous domains remain in force.
 
 ## Concrete machine

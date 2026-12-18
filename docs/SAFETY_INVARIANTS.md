@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+[833a041](verification/833a041.md) extends conditional S11 and S12 coverage. All 28 invariant identifiers and the ten partial qualifications remain unchanged.
+
 [92aab3d](verification/92aab3d.md) adds conditional [cleanup results](verification/destructor-effects.tsv) for MSC-024. All 28 identifiers and the ten partial classifications remain unchanged.
 
 The [e374243 review](verification/e374243.md) extends MSC-024 with conditional caller-side alias closure and prefix effects. All 28 identifiers retain their acceptance criteria and classifications.
