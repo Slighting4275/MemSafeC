@@ -2,8 +2,8 @@
  * MemSafeC Performance Benchmark Harness — Pure ISO C23 (built with Fil-C)
  *
  * Compares execution time on the same 51.2M-operation numerical array/slice kernel:
- *   1. Plain unannotated C (cc -O3)
- *   2. MemSafeC Backend A (safec23 emit-c -> cc -O3 -fwrapv, VRP elided + restrict)
+ *   1. Plain unannotated C (filcc -O3)
+ *   2. MemSafeC Backend A (safec23 emit-c -> filcc -O3 -fwrapv, VRP elided + restrict)
  *   3. MemSafeC Fil-C Hardened (safec23 verify-filc)
  *   4. MemSafeC Backend B (safec23 build --backend=native, from-scratch x86-64)
  */
@@ -133,13 +133,13 @@ int main(void) {
         "}\n");
 
     /* 1. Build Plain C (-O3) */
-    const char *b1[] = { "cc", "-std=c23", "-O3", "-o", bin_plain, plain_c, nullptr };
+    const char *b1[] = { "/opt/fil/bin/filcc", "-std=c23", "-O3", "-Wall", "-Wextra", "-Werror", "-o", bin_plain, plain_c, nullptr };
     if (run_sync(b1) != 0) { fputs("FAIL: plain C build\n", stderr); return 1; }
 
-    /* 2. Build MemSafeC Backend A (emit-c -> cc -O3 -fwrapv) */
+    /* 2. Build MemSafeC Backend A (emit-c -> filcc -O3 -fwrapv) */
     const char *e2[] = { "./build/safec23", "emit-c", "-o", emitted_c, safec_sc, nullptr };
     if (run_sync(e2) != 0) { fputs("FAIL: safec23 emit-c\n", stderr); return 1; }
-    const char *b2[] = { "cc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
+    const char *b2[] = { "/opt/fil/bin/filcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
                          "-o", bin_safec, emitted_c, nullptr };
     if (run_sync(b2) != 0) { fputs("FAIL: safec23 emitted C build\n", stderr); return 1; }
 

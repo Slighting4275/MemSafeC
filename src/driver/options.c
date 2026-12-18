@@ -25,7 +25,7 @@ static void sc_print_usage(FILE *out) {
             "  -o <path>            Output file path\n"
             "  -I <dir>             Add header include directory\n"
             "  --target=<triple>    Target ABI (%s)\n"
-            "  --backend=<mode>     Backend: filcc (default), cc, or native (from-scratch cross-compiler)\n"
+            "  --backend=<mode>     Backend: filcc (default) or native (from-scratch cross-compiler)\n"
             "  --cpu-features=<isa> Native x86-64 only: sse2 (default) or avx2 (requires AVX2 at runtime)\n"
             "  --fp-reassociate    Permit reassociated FP sums and dot products (native build only)\n"
             "  --retain-bounds-checks  Build a native reference executable with per-access bounds checks\n"

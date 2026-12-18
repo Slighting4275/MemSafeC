@@ -8,9 +8,14 @@ bool sc_address_calls(const ScExpr *e) {
     while (e) {
         switch (e->kind) {
             case SC_EXPR_CALL: return true;
+            case SC_EXPR_BIT_CAST:
             case SC_EXPR_CAST: e = e->cast.expr; break;
             case SC_EXPR_UNARY: e = e->unary.operand; break;
             case SC_EXPR_MEMBER: e = e->member.base; break;
+            case SC_EXPR_SUBSLICE:
+                if (sc_address_calls(e->subslice.base) || sc_address_calls(e->subslice.lo)) return true;
+                e = e->subslice.hi;
+                break;
             case SC_EXPR_INDEX:
                 if (sc_address_calls(e->index.index)) return true;
                 e = e->index.base;

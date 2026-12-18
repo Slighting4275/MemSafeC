@@ -106,6 +106,11 @@ static int sc_run_argv(char *const argv[]) {
 }
 
 bool sc_cbackend_build(ScFrontend *fe, const ScCBackendOptions *o) {
+    if (!o->filc || !o->compiler || strcmp(o->compiler, "/opt/fil/bin/filcc")) {
+        sc_diag_error(&fe->diag, "SC0801", sc_span_make(SC_FILE_NONE, 0, 0),
+                      "Fil-C policy requires --backend=filcc or --backend=native");
+        return false;
+    }
     const ScSpan nowhere = sc_span_make(SC_FILE_NONE, 0, 0);
     char c_path[512] = {};
     snprintf(c_path, sizeof(c_path), "%s.c", o->output_path);

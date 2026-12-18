@@ -3,7 +3,38 @@
 # All compiler binaries and test artifacts are built into build/ (never /tmp,
 # which may be mounted noexec).
 
+# No implicit host compilation or linking, including remake of makefiles.
+override MAKEFLAGS += -rR
+.SUFFIXES:
+ifneq ($(origin CC),default)
+ifneq ($(origin CC),undefined)
+ifneq ($(value CC),/opt/fil/bin/filcc)
+$(error Fil-C policy: invalid CC)
+endif
+endif
+endif
+override CC := /opt/fil/bin/filcc
 FILCC ?= /opt/fil/bin/filcc
+ifneq ($(value FILCC),/opt/fil/bin/filcc)
+$(error Fil-C policy: invalid FILCC)
+endif
+override FILCC := /opt/fil/bin/filcc
+export FILCC
+export CC
+$(foreach v,STD WARN INC HOST_DEBUG CFLAGS_RELEASE CFLAGS_DEBUG VERIFY_FLAGS ARENA_C_FLAGS ARENA_C_CODEGEN,$(if $(filter-out undefined,$(origin $(v))),$(error Fil-C policy: externally set $(v))))
+ifneq ($(firstword $(shell /usr/bin/sha256sum /opt/fil/bin/filcc)),3adfd123321cffc83bf9b81f56023afdc3e667247937bde0eee5a1ed3a8635cc)
+$(error Fil-C policy: missing or unrecognized driver)
+endif
+override FILC_ID := $(shell /opt/fil/bin/filcc --version)
+ifeq ($(findstring Fil-C 0.687 git@github.com:pizlonator/fil-c 36f07a2f8f8141b3488d7ca20a680fd629886eeb,$(FILC_ID)),)
+$(error Fil-C policy: incompatible revision)
+endif
+$(info Fil-C policy: $(FILCC) $(FILC_ID))
+
+# Legacy foreign-compiler comparators cannot be run by a Fil-C-only build.
+ifneq ($(filter test pre-tag fuzz-replay bench-sc-wav bench-sc-img bench-sc-pack,$(MAKECMDGOALS)),)
+$(error Fil-C policy: legacy external comparisons require porting. Use safety-validation)
+endif
 PREFIX ?= /usr/local
 DESTDIR ?=
 DIST_REV ?= HEAD
@@ -323,14 +354,8 @@ $(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
-define native_coverage_rule
-$(NATIVE_COVERAGE_DIR)/$(1)/%.o: tests/native_coverage/%.c
-	@mkdir -p $$(dir $$@)
-	clang --target=$(1) -std=c23 -O1 -ffreestanding -fno-builtin -fno-stack-protector \
-	  -fno-unwind-tables -fno-asynchronous-unwind-tables $$(if $$(filter x86_64-windows-msvc,$(1)),-mno-stack-arg-probe,-fPIE -fvisibility=hidden) \
-	  -c $$< -o $$@
-endef
-$(foreach target,$(NATIVE_COVERAGE_TARGETS),$(eval $(call native_coverage_rule,$(target))))
+$(NATIVE_COVERAGE_OBJECTS):
+	$(error Fil-C policy: external freestanding objects unavailable)
 
 test bench pre-tag: export SC_BACKEND_WERROR := 1
 
@@ -642,6 +667,7 @@ verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof
 	./$(TEST_DIR)/check_validator_input --check-atoms $(TEST_DIR)/primitive.rules $(OBJ_REL_DIR)/mir/lower.i verification/primitive_registry.tsv $(TEST_DIR)/primitive.tsv
 	./$(TEST_DIR)/ownership_test
 	./$(TEST_DIR)/lifetime_control
+	./$(TEST_DIR)/gd1_negative
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --drop-flags
 	./$(TEST_DIR)/check_validator_input --liveness
 	./$(TEST_DIR)/arena_lifecycle
@@ -906,3 +932,26 @@ verify-general-derivation verify-primitive-extraction verify-correlated-state ve
 verify-production-replay: $(TEST_DIR)/lifetime_control $(BIN_RELEASE)
 	./$(TEST_DIR)/lifetime_control --general
 	./$(TEST_DIR)/lifetime_control --general-replay $(TEST_DIR)/primitive.sc $(TEST_DIR)/general.cert
+
+.PHONY: verify-filc-policy verify-gd2 verify-independent-semantics verify-gd2-syntax verify-gd2-branches verify-gd2-state verify-gd2-cleanup verify-gd2-replay
+$(TEST_DIR)/filc_policy: verification/filc_policy.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+verify-filc-policy: $(TEST_DIR)/filc_policy
+	./$(TEST_DIR)/filc_policy
+
+$(TEST_DIR)/gd2: verification/gd2.c verification/gd2_syntax.h verification/gd2_machine.h verification/gd2_order.h verification/gd2_loan.h src/check/borrowck.c src/check/moveck.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter-out $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o src/check/borrowck.c src/check/moveck.c,$(filter %.c %.o,$^))
+
+verify-independent-semantics verify-gd2-syntax verify-gd2-branches verify-gd2-state verify-gd2-cleanup verify-gd2-replay: verify-gd2
+verify-gd2: $(TEST_DIR)/gd2 $(BIN_RELEASE)
+	./$(TEST_DIR)/gd2 derive $(TEST_DIR)/gd2.cert
+	./$(TEST_DIR)/gd2 replay $(TEST_DIR)/gd2.cert
+	./$(TEST_DIR)/gd2 reject $(TEST_DIR)/gd2.cert
+
+verify-proofs: verify-filc-policy verify-gd2 $(TEST_DIR)/gd1_negative
+
+$(TEST_DIR)/gd1_negative: verification/gd1_negative.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)

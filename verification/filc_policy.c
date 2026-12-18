@@ -1,0 +1,52 @@
+#include "test_process.h"
+#include <stdlib.h>
+#include <string.h>
+
+static bool command(const char *line){
+    const char *driver="/opt/fil/bin/filcc ";
+    return !strncmp(line,driver,strlen(driver)) && strstr(line," -std=c23 ") &&
+           strstr(line," -Wall -Wextra -Werror ") && !strstr(line," -Wno-") &&
+           !strstr(line," -fno-") && !strstr(line," -mllvm ") && !strstr(line," -w ");
+}
+int main(void){
+    const char *bad[]={"FILCC=/missing","FILCC=unapproved","CC=unapproved",
+        "STD=-std=c17","WARN=-Wall","CFLAGS_RELEASE=-O2","CFLAGS_DEBUG=-g",
+        "VERIFY_FLAGS=-w","ARENA_C_CODEGEN=-O3","HOST_DEBUG="};
+    for(size_t i=0;i<sizeof bad/sizeof *bad;i++){
+        Result r=run_command((const char *[]){"make","-n",bad[i],"release",nullptr});
+        REQUIRE(r.status==2&&strstr(r.err.data,"Fil-C policy:"));
+        free_result(r);
+    }
+    /* Existing source, absent output. Without -rR the builtin link rule
+     * would select a compiler. Dry runs never execute the rule. */
+    const char *probes[]={"verification/filc_policy","verification/filc_policy.o"};
+    for(unsigned i=0;i<2;i++){
+        Result r=run_command((const char *[]){"make","-n",probes[i],nullptr});
+        REQUIRE(r.status==2&&!strstr(r.out.data," -o "));
+        free_result(r);
+    }
+    Result r=run_command((const char *[]){"make","-Bn","release","debug","build/tests/filc_policy",nullptr});
+    REQUIRE(!r.status);
+    unsigned count=0;
+    for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
+        if(!strstr(p," -o "))continue;
+        char *debug=strstr(p," -fno-inline ");
+        if(debug)memset(debug+1,' ',strlen("-fno-inline"));
+        REQUIRE(command(p));
+        REQUIRE(strstr(p," -O2 -g ")||(debug&&strstr(p," -O0 -g ")));
+        count++;
+    }
+    free_result(r);
+    REQUIRE(count>=113);
+    Blob source=read_file("Makefile");
+    REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
+    for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){
+        if(*p!='\t')continue;
+        REQUIRE(!strstr(p,"gcc ")&&!strstr(p,"clang ")&&!strstr(p,"\tcc ")&&!strstr(p,"$(CC)"));
+        if(strstr(p,"$(FILCC) ")&&strstr(p," -o "))
+            REQUIRE(strstr(p,"CFLAGS_")||strstr(p,"VERIFY_FLAGS")||strstr(p,"ARENA_C_")||
+                    strstr(p,"$(STD) $(WARN)"));
+    }
+    free(source.data);
+    printf("PASS Fil-C policy: %u dry-run commands, 10 overrides and 2 implicit rules rejected\n",count);
+}
