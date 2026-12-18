@@ -1,0 +1,25 @@
+id	meaning	production	evidence	open	before	after
+v	pure value	sc_lower_expr_impl	5,9	purity and overflow on other routes	assumed erased computation	checked silent cut with separate INIT on scalar results, totality supplied
+r	read	sc_lower_expr_impl sc_ref_use sc_named_field_read	5,9	indirect reads and authority	assumed event word	checked direct identifier and old-value place keys
+b	select	sc_mir_term_condition sc_mir_term_branch	4,8,9	guard fidelity outside scalar model	selected successor supplied	both successors checked on graphs, Boolean membership law
+q	form reference	sc_ref_array sc_ref_indirect sc_ref_snapshot	7,8	general origin and authority	formation and layout supplied	epoch observation only in model, actual formation still supplied
+d	project	sc_ref_project sc_ref_member sc_extract_place_impl	7,8,9	physical layout and dynamic index	place extraction supplied	empty direct destination and model distinction, no arbitrary index proof
+w	install	sc_mir_store sc_lower_expr_impl sc_region_store	7,8,9	indirect effects and flags	write word supplied	direct companion sequence and separate model installation
+c	capture	sc_lower_expr_impl sc_lower_stmt_impl	7,9	receiver correspondence	snapshot supplied	return operand checked and separate model captured bit
+u	destroy	sc_lower_exit sc_region_record_write	7,8	glue progress and mutations	destruction supplied	abstract ordinary and terminal flag transitions only
+m	move	sc_lower_stmt_impl sc_loan_assign	7,8	partial aggregate ownership	transfer supplied	abstract transfer and reacquisition only
+a	call boundary	sc_lower_expr_impl sc_region_call_inputs	5,9	full callee and frame alignment	entry supplied	two ordered argument keys and callee checked, no general frame proof
+t	construct	sc_mir_add_local sc_ref_snapshot	7,8,9	expiration and dynamic freshness	creation supplied	scalar temporary and INIT checked, separate model incoming bit
+k	complete call	sc_region_call_writes	3,5	body completeness	summary supplied	unchanged S11 application premises
+x	frame exit	sc_mir_term_return sc_region_exit_summary	8,9	caller resumption	return supplied	normal return terminator matched on generated graphs
+i	bind	sc_push_var sc_lookup_var sc_lookup_decl sc_lookup_sym	4,7,8,9	general environment construction	binding supplied	suffix invariant, append refinement and initialized key
+h	scope entry	sc_enter_scope	4,8,9	arena allocation and depth	lexical entry supplied	guarded depth increment refinement and silent cut
+g	scope exit	sc_leave_scope	7,8,9	plan completeness	lexical restoration supplied	suffix invariant and removal refinement
+f	register defer	sc_check_stmt sc_exits_plan	4,9	all registration paths	registration supplied	checked registration stack for generated blocks
+s	select defer	sc_lower_exit	5,9	abrupt exits and nested effects	selection supplied	checked action identity and deferred body entry
+o	open arena	sc_lower_stmt_impl	7,9	runtime service	arena creation supplied	ENTER matched plus separate abstract open bit
+z	release arena	sc_lower_exit sc_lower_stmt_impl	7,9	physical release	arena release supplied	EXIT matched plus separate abstract release guard
+y	reset arena	sc_lower_stmt_impl	7,9	physical reuse	arena reset supplied	RESET matched plus separate abstract reset guard
+j	transfer	sc_mir_term_goto sc_mir_label_block sc_build_preds	8,9	all outgoing targets	target supplied	finite silent goto paths checked between cut positions
+l	single live step	sc_lower_stmt_impl	6,9	no opaque fallback admitted	named step supplied	one classified edge per live step, no arbitrary path atom
+p	single terminal step	sc_lower_expr_impl sc_lower_exit	2,5,7	external trap and service contracts	terminal service supplied	last exit call checked, external termination unchanged

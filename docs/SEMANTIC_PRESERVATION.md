@@ -1,5 +1,7 @@
 # MSC-024 semantic preservation for 847db35
 
+[Primitive transition evidence](PRIMITIVE_REFINEMENT.md#dependency-graph) checks the local edges of selected cyclic graphs. [General execution correspondence](verification/primitive-assumptions.tsv) still requires complete extraction and simultaneous representation of the analysis facts on a common history.
+
 The later [frontend simulation](FRONTEND_SIMULATION.md) connects expression and statement cut rules to mutual induction and finite prefix extension. The conditional source-to-MIR result is separate from the backend observations below.
 
 The [statement dependency argument](STATEMENT_SEMANTICS.md) connects S10 child evaluation to lexical target selection, S14 cleanup, S15 epochs, predecessor inversion and path inclusion. The [before and after ledger](verification/statement-assumptions.tsv) records which edges still require supplied witnesses.

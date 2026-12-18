@@ -1,0 +1,25 @@
+id	residual_contract	primitive_evidence	disposition	remaining
+S10.1	source typing and well-formed finite derivation	reconstruct typed source graph on pinned inputs	reduced	instance extractor and type validity
+S10.2	fresh names and well-bracketed stack	outer bit invariant and complete push/pop predicates	reduced	current activation and well-bracketed depths
+S10.3	primitive evaluation and order selection	DEw and DErw cuts plus key checks	reduced	purity and remaining side effects
+S10.4	correct selected continuation	each checked cut composes at successor	reduced	AST interpretation and general abrupt statements
+S10.5	barriers and concrete path interpretation	distinction implies full distinction	closed in quotient	correct component stream and layout
+S10.6	authority and common loan key	no new origin-to-authority bridge	unchanged	reborrow and physical alias
+S10.7	paired token recipient	responsibility preservation under enabled moves	closed in quotient	extraction of real transfers
+S10.8	actual write and kill semantics	initialized scalar destinations matched	instance	definite initialization in general
+S10.9	layout and leaf correspondence	direct index call precedes RHS on paired probe	reduced	other effectful addresses
+S10.10	descriptor lifetime and range validity	historical interval arithmetic retained	unchanged	general backing generation
+S10.11	argument mapping and reservation	two arguments checked in order	instance	other signatures and external effects
+S10.12	result key and output summary extraction	call destination and capture checked	instance	origin and return cleanup generality
+S10.13	lifetime selection and generated identities	INIT temporary keys matched	instance	fresh dynamic construction and expiry
+S10.14	distinct captured key and surviving writes	capture install destroy flags	closed in quotient	destructor effects and surviving aliases
+S10.15	guard truth and production successor	both branch successors matched	instance	truth supplied by concrete evaluator
+S10.16	header restoration in local edges	while cycle endpoint rechecked	closed on graph	arithmetic feasibility and full state
+S10.17	tag evidence and dispatch choice	historical tagged entry distinction	unchanged	all case transitions
+S10.18	unique parent chain and comparison truth	historical ancestry and goto	unchanged	full source label coverage
+S10.19	correct exit partition and eligibility	registered suffix selected	instance	other abrupt exits
+S10.20	renaming freshness and runtime address maps	selected deferred statement cuts	instance	general registration and execution progress
+S10.21	epoch and dependent cleanup mapping	demand blocks invalidation	closed in quotient	generation extraction and service validity
+S10.22	first terminal primitive semantics	last call has no dynamic successor	instance plus external	exit service and other traps
+S10.23	outgoing edge legality and predecessor contracts	goto closure and fresh block predicate	reduced	general outgoing edges
+S10.24	joint entry and primitive preservation at each actual source step	live cuts and explicit terminal call	closed on graph	joint state and source derivation existence in general

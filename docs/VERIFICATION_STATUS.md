@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[32d71fd](verification/32d71fd.md) checks [selected primitive transitions](PRIMITIVE_REFINEMENT.md). The [inventory](verification/primitive-function-inventory.tsv) records 71 conditional whole-source refinements and zero complete executable proofs. See the [S10 ledger](verification/primitive-assumptions.tsv) and [validation JSON](verification/32d71fd.json).
+
 [1e39f51](verification/1e39f51.md) passed all nine gates with zero omissions. [Conditional induction](FRONTEND_SIMULATION.md) covers selected finite derivations. The inventory now records 67 conditional refinements and zero executable proofs. Full target qualification remains pending.
 
 [995428f](verification/995428f.md) passed nine local gates with zero omitted cases. [Statement correspondence](STATEMENT_SEMANTICS.md) covers selected continuation and cleanup rules. The [inventory](verification/statement-function-inventory.tsv) records 1,323 definitions, 231 patterns, 98 structural checks, 83 restricted transfers, 64 conditional refinements, 94 bounded executions and zero executable proofs. MSC-024 remains partial.

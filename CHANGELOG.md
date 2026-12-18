@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Primitive transition refinement (MSC-024)
+
+- Fixed direct subscript calls in scalar assignments so the index runs before the assigned value on both backends, including through casts. Added a regression that checks the printed order.
+- Guarded MIR block growth, lexical binding capacity and scope depth against overflow.
+- Added [primitive contracts and replay](docs/PRIMITIVE_REFINEMENT.md) for four abstract machines and selected production control graphs. See [32d71fd](docs/verification/32d71fd.md) for scope and validation.
+
 ### Unified frontend simulation (MSC-024)
 
 - Fixed Fil-C compilation when a constant return leaves a renamed hiding declaration unused. Both backends now print 3 on the original deferred-read example and retain 34 when returning the inner value.

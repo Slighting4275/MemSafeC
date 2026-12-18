@@ -1,5 +1,7 @@
 # MemSafeC (`safec23`)
 
+[Primitive refinement](docs/PRIMITIVE_REFINEMENT.md) checks ordered safety MIR events on selected source graphs, including loop back edges. Run `make verify-primitive-refinement` to generate and replay the proofs and test both backends. The [validation record](docs/verification/32d71fd.md) lists the remaining assumptions.
+
 [Unified frontend simulation](docs/FRONTEND_SIMULATION.md) checks how selected expression, statement and cleanup steps compose across finite execution prefixes. Run `make verify-frontend-simulation` to replay the derivations and test both backends. See the [results and open assumptions](docs/verification/1e39f51.md).
 
 [Statement semantics](docs/STATEMENT_SEMANTICS.md) covers loop targets, switch fallthrough, jumps and cleanup. Run `make verify-statement-semantics` to compare generated source paths with safety MIR and both backends. The [run report](docs/verification/995428f.md) separates local checks from release qualification.

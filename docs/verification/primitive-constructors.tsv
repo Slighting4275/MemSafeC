@@ -1,0 +1,78 @@
+version	constructor	sort	premises	primitive	children	route	interpretation_and_boundary
+v1	literal	E	v	v	-	expr	pure bits only, use scalar-result for INIT
+v1	read	E	r	r	-	expr	direct read, references need companions
+v1	unary	E	Ev	v	E	expr	unary computation after operand, updates need read/write
+v1	binary	E	EEv	v	EE	expr	left then right, use binary-result for INIT
+v1	select	E	EbE	b	EE	expr	selected child only, arm temporary separate
+v1	short	E	Eb	b	E	expr	short edge only, result materialization separate
+v1	address	E	Dq	q	D	place	address after place evaluation, borrow authority required
+v1	subslice	E	EEEq	q	EEE	place	slice base then bounds, check and backing companions required
+v1	store	E	EDw	w	ED	expr	RHS before D only for inert destination or justified RHS-first route
+v1	compound	E	EDrw	rw	ED	expr	direct inert D only, use place-compound for address effects
+v1	replace	E	EDcwu	cwu	ED	expr	owned RHS then slot then old demand, install and delayed drop
+v1	move	E	Dm	m	D	expr	owner key needed after place, _Take needs nullable effects
+v1	call	E	EEaSkx	akx	EES	call	two actuals then body, activation and completion supplied
+v1	temporary	E	Et	t	E	expr	result then temporary, requires fresh site
+v1	convert	E	Ev	v	E	expr	conversion after operand, promotion contract
+v1	root	D	r	r	-	place	root with real observation only
+v1	field	D	Dd	d	D	place	extend path, barrier and layout inputs
+v1	index	D	DEd	d	DE	place	base then index, bounds and terminal split
+v1	aggregate-empty	G	-	-	-	expr	no leaves, container init separate
+v1	aggregate-leaf	G	EG	-	EG	expr	one ordered leaf then remaining leaves
+v1	aggregate	E	Gt	t	G	expr	post-materialization only, initial container INIT not modeled by this row
+v1	temps-empty	T	-	-	-	exit	no expirations
+v1	expire	T	uT	u	T	exit	eligible temporary then suffix
+v1	empty	L	-	-	-	stmt	no selected statements
+v1	sequence	L	SL	-	SL	stmt	normal head then selected suffix
+v1	block	S	hLKg	hg	LK	stmt	enter, selected sequence, cleanup, pop
+v1	expression	S	ET	-	ET	stmt	expression then applicable expiration
+v1	declare	S	Ei	i	E	stmt	initialized local only
+v1	branch	S	EbS	b	ES	stmt	guard then one arm
+v1	skip	S	Eb	b	E	stmt	untaken arm without else
+v1	register	S	f	f	-	exit	register resolved body only
+v1	static	S	-	-	-	stmt	compile-time success required
+v1	arena	S	oSKz	oz	SK	stmt	open, body, remaining cleanup, automatic close
+v1	reset	S	y	y	-	stmt	reset current valid epoch
+v1	release	S	z	z	-	stmt	explicit free subject to availability
+v1	clean-empty	K	-	-	-	exit	empty selected plan
+v1	deferred	K	sSK	s	SK	exit	select pending body, execute then remainder
+v1	drop	K	uK	u	K	exit	eligible drop then remaining plan
+v1	arena-exit	K	zK	z	K	exit	release after dependents then outer actions
+v1	capture	R	EcK	c	EK	exit	evaluate result then capture and cleanup
+v1	void-return	R	K	-	K	exit	void return plan only
+v1	function	S	LR	-	LR	call	selected sequence then return, frame exit separate
+v1	base-frame	A	i	i	-	call	bind one input, other formals supplied
+v1	activate	A	Aai	ai	A	call	caller stack then fresh activation and binding
+v1	pop-frame	A	Ax	x	A	call	return to matching caller supplied
+v1	here	H	-	-	-	exit	no outward traversal
+v1	parent	H	KgH	g	KH	exit	one plan then pop and continue outward
+v1	same-label	S	j	j	-	stmt	same scope transfer, legal label supplied
+v1	ancestor-label	S	Hj	j	H	stmt	exit suffix before ancestor transfer
+v1	while-entry	S	jW	j	W	stmt	goto initial header
+v1	while-exit	W	Eb	b	E	stmt	false test
+v1	while-next	W	EbSKjW	bj	ESKW	stmt	true test body and remaining edge cleanup before back edge
+v1	while-break	W	EbSKj	bj	ESK	stmt	selected break body then edge cleanup and exit
+v1	while-continue	W	EbSKjW	bj	ESKW	stmt	continue after cleanup to header
+v1	do-entry	S	SKjW	j	SKW	stmt	mandatory first body then condition, early exit separate
+v1	for-entry	S	hSFKg	hg	SFK	stmt	for scope with initializer and final cleanup
+v1	for-exit	F	Eb	b	E	stmt	false test, no step
+v1	for-next	F	EbSKEjF	bj	ESKEF	stmt	normal body cleanup before step and back edge
+v1	for-continue	F	EbSKEjF	bj	ESKEF	stmt	continue passes through increment
+v1	for-break	F	EbSKj	bj	ESK	stmt	break bypasses step
+v1	switch	S	EbL	b	EL	stmt	selector and selected entry, comparison chain supplied
+v1	fall	L	SjL	j	SL	stmt	case completion and explicit fall edge, no tag proof
+v1	prefix-zero	P	-	-	-	prefix	empty related cut
+v1	prefix-expression	P	PE	-	PE	prefix	extend by normal expression
+v1	prefix-statement	P	PS	-	PS	prefix	extend by selected statement
+v1	prefix-edge	P	PKj	j	PK	prefix	extend by remaining cleanup and transfer
+v1	prefix-activation	P	Pa	a	P	prefix	entry only, mapping supplied
+v1	prefix-return	P	PRx	x	PR	prefix	capture and cleanup then frame return
+v1	prefix-primitive	P	Pl	l	P	prefix	one named live operation only
+v1	terminal	X	Pp	p	P	prefix	last external call or justified trap, no normal suffix
+PR1	direct-root	D	-	-	-	place	direct scalar address without value read
+PR1	plain-store	E	DEw	w	DE	expr	effectful destination before RHS, reset companion
+PR1	place-compound	E	DErw	rw	DE	expr	destination before RHS then read and write, result temporary separate
+PR1	scalar-result	E	vt	vt	-	expr	pure result then temporary INIT
+PR1	binary-result	E	EEvt	vt	EE	expr	two scalar operands then pure computation and INIT
+PR1	two-argument-summary	E	EEa	a	EE	call	ordered actuals then atomic summary observation
+PR1	defer-step	K	sS	s	S	exit	single selected deferred body

@@ -1,42 +1,42 @@
-identifier	labels	checked_labels	complete_case_refinements	prior_scalar_hits	prior_cleanup_hits	composition_schema	local_premise_or_exclusion	listed_route_rows
-SC_EXPR_ARENA_ALLOC	1	1	0	0	0	outside	arena allocation contract	5
-SC_EXPR_BINARY	1	1	0	1508	0	binary/select/short/store/compound/replace	order and update route	70
-SC_EXPR_BIT_CAST	1	1	0	0	0	outside	bit representation	14
-SC_EXPR_BOOL	1	1	0	0	0	literal	boolean value	1
-SC_EXPR_CALL	1	1	0	32	0	call	two selected arguments and frame	33
-SC_EXPR_CAST	1	1	0	0	0	convert	value conversion	1
-SC_EXPR_CHAR	1	1	0	0	0	literal	character conversion	1
-SC_EXPR_DROP_FREE	1	1	0	0	0	outside	release contract	1
-SC_EXPR_FLOAT	1	1	0	0	0	outside	floating semantics	1
-SC_EXPR_GENERIC	1	1	0	0	0	outside	compile time selection	1
-SC_EXPR_IDENT	1	1	0	881	0	read	binding and live read	20
-SC_EXPR_INDEX	1	1	0	0	0	index	index evaluation and range	24
-SC_EXPR_INIT_LIST	1	1	0	0	0	aggregate	ordered leaf list	19
-SC_EXPR_INT	1	1	0	1286	0	literal	constant	1
-SC_EXPR_MEMBER	1	1	0	0	0	field	projection and barrier	44
-SC_EXPR_NULLPTR	1	1	0	0	0	literal	null representation	1
-SC_EXPR_SIZEOF_EXPR	1	1	0	0	0	outside	unevaluated operand	9
-SC_EXPR_STR	1	1	0	0	0	outside	string storage	1
-SC_EXPR_SUBSLICE	1	1	0	0	0	subslice	base bounds and descriptor	21
-SC_EXPR_TAKE	1	1	0	0	0	move	token recipient	7
-SC_EXPR_TERNARY	1	1	0	32	0	select	guard and selected arm	22
-SC_EXPR_TYPE_QUERY	1	1	0	0	0	outside	compile time type	1
-SC_EXPR_UNARY	1	1	0	0	0	unary/address	operator and reference	52
-SC_STMT_ARENA	1	1	0	0	0	arena	epoch	4
-SC_STMT_ARENA_FREE	1	1	0	0	0	release	eligibility	3
-SC_STMT_ARENA_RESET	1	1	0	0	0	reset	invalidations	1
-SC_STMT_BLOCK	1	1	0	584	0	block	selected sequence and plan	7
-SC_STMT_BREAK	1	1	0	23	0	while-break/for-break	selected target	1
-SC_STMT_CONTINUE	1	1	0	68	0	while-continue/for-continue	selected target	5
-SC_STMT_DEFER	1	1	0	143	0	register/deferred	binding and execution time	1
-SC_STMT_DO_WHILE	1	1	0	0	0	do-entry	mandatory body	9
-SC_STMT_EXPR	1	1	0	589	0	expression	expiration list	2
-SC_STMT_FOR	1	1	0	0	0	for-entry	selected initializer and increment	20
-SC_STMT_GOTO	1	1	0	0	0	same-label/ancestor-label	ancestry and label	4
-SC_STMT_IF	1	1	0	504	0	branch/skip	condition truth	24
-SC_STMT_LABEL	1	1	0	0	0	prefix-edge	boundary supplied	4
-SC_STMT_RETURN	1	1	0	32	0	capture/void-return	correct return key	8
-SC_STMT_STATIC_ASSERT	1	1	0	0	0	static	compile time success	1
-SC_STMT_SWITCH	1	1	0	0	0	switch/fall	dispatch and tag	29
-SC_STMT_VAR	1	1	0	64	0	declare	initialized declaration	22
-SC_STMT_WHILE	1	1	0	32	0	while-entry	selected header	9
+identifier	labels	checked_labels	complete_case_refinements	prior_scalar_hits	prior_cleanup_hits	composition_schema	local_premise_or_exclusion	listed_route_rows	primitive_refinement
+SC_EXPR_ARENA_ALLOC	1	1	0	0	0	outside	arena allocation contract	5	no new cut witness
+SC_EXPR_BINARY	1	1	0	1508	0	binary/select/short/store/compound/replace	order and update route	70	checked scalar cut on generated route
+SC_EXPR_BIT_CAST	1	1	0	0	0	outside	bit representation	14	no new cut witness
+SC_EXPR_BOOL	1	1	0	0	0	literal	boolean value	1	no new cut witness
+SC_EXPR_CALL	1	1	0	32	0	call	two selected arguments and frame	33	checked scalar cut on generated route
+SC_EXPR_CAST	1	1	0	0	0	convert	value conversion	1	no new cut witness
+SC_EXPR_CHAR	1	1	0	0	0	literal	character conversion	1	no new cut witness
+SC_EXPR_DROP_FREE	1	1	0	0	0	outside	release contract	1	no new cut witness
+SC_EXPR_FLOAT	1	1	0	0	0	outside	floating semantics	1	no new cut witness
+SC_EXPR_GENERIC	1	1	0	0	0	outside	compile time selection	1	no new cut witness
+SC_EXPR_IDENT	1	1	0	881	0	read	binding and live read	20	checked scalar cut on generated route
+SC_EXPR_INDEX	1	1	0	0	0	index	index evaluation and range	24	backend order comparison only
+SC_EXPR_INIT_LIST	1	1	0	0	0	aggregate	ordered leaf list	19	no new cut witness
+SC_EXPR_INT	1	1	0	1286	0	literal	constant	1	checked scalar cut on generated route
+SC_EXPR_MEMBER	1	1	0	0	0	field	projection and barrier	44	no new cut witness
+SC_EXPR_NULLPTR	1	1	0	0	0	literal	null representation	1	no new cut witness
+SC_EXPR_SIZEOF_EXPR	1	1	0	0	0	outside	unevaluated operand	9	no new cut witness
+SC_EXPR_STR	1	1	0	0	0	outside	string storage	1	no new cut witness
+SC_EXPR_SUBSLICE	1	1	0	0	0	subslice	base bounds and descriptor	21	no new cut witness
+SC_EXPR_TAKE	1	1	0	0	0	move	token recipient	7	no new cut witness
+SC_EXPR_TERNARY	1	1	0	32	0	select	guard and selected arm	22	no new cut witness
+SC_EXPR_TYPE_QUERY	1	1	0	0	0	outside	compile time type	1	no new cut witness
+SC_EXPR_UNARY	1	1	0	0	0	unary/address	operator and reference	52	no new cut witness
+SC_STMT_ARENA	1	1	0	0	0	arena	epoch	4	generated route with checked successor relation
+SC_STMT_ARENA_FREE	1	1	0	0	0	release	eligibility	3	no new cut witness
+SC_STMT_ARENA_RESET	1	1	0	0	0	reset	invalidations	1	generated route with checked successor relation
+SC_STMT_BLOCK	1	1	0	584	0	block	selected sequence and plan	7	generated route with checked successor relation
+SC_STMT_BREAK	1	1	0	23	0	while-break/for-break	selected target	1	no new cut witness
+SC_STMT_CONTINUE	1	1	0	68	0	while-continue/for-continue	selected target	5	no new cut witness
+SC_STMT_DEFER	1	1	0	143	0	register/deferred	binding and execution time	1	generated route with checked successor relation
+SC_STMT_DO_WHILE	1	1	0	0	0	do-entry	mandatory body	9	no new cut witness
+SC_STMT_EXPR	1	1	0	589	0	expression	expiration list	2	generated route with checked successor relation
+SC_STMT_FOR	1	1	0	0	0	for-entry	selected initializer and increment	20	no new cut witness
+SC_STMT_GOTO	1	1	0	0	0	same-label/ancestor-label	ancestry and label	4	no new cut witness
+SC_STMT_IF	1	1	0	504	0	branch/skip	condition truth	24	generated route with checked successor relation
+SC_STMT_LABEL	1	1	0	0	0	prefix-edge	boundary supplied	4	no new cut witness
+SC_STMT_RETURN	1	1	0	32	0	capture/void-return	correct return key	8	generated route with checked successor relation
+SC_STMT_STATIC_ASSERT	1	1	0	0	0	static	compile time success	1	no new cut witness
+SC_STMT_SWITCH	1	1	0	0	0	switch/fall	dispatch and tag	29	no new cut witness
+SC_STMT_VAR	1	1	0	64	0	declare	initialized declaration	22	generated route with checked successor relation
+SC_STMT_WHILE	1	1	0	32	0	while-entry	selected header	9	generated route with checked successor relation
