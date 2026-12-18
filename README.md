@@ -1,5 +1,7 @@
 # MemSafeC (`safec23`)
 
+[Verified summary scaling](docs/VERIFIED_SCALING.md) cut the measured 16-leaf recursive solve from 102.646 to 4.549 ms. Run `make verify-summary-equivalence` for correctness and `make benchmark-summary-scaling` for timings. [Validation and limits](docs/verification/8bfda55.md).
+
 A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compiler is written in strict C23 (`-std=c23`) and built with **Fil-C** (`/opt/fil/bin/filcc`).
 
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)

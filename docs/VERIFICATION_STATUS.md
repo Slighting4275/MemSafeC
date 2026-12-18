@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[8bfda55](verification/8bfda55.md) passed all nine gates with zero omissions. [Indexed propagation](VERIFIED_SCALING.md) preserves the represented closure. The [1,321 definitions](verification/scaling-function-inventory.tsv) include 226 patterns, 80 structural, 71 restricted, 55 conditional whole-source and 76 bounded executions. Complete executable proofs remain zero. Same-source physical qualification is pending.
+
 [833a041](verification/833a041.md) passed nine gates with zero omissions. [Surviving effects](SURVIVING_EFFECTS.md) adds two conditional source results. Among [1,317 definitions](verification/surviving-function-inventory.tsv), counts are 222 patterns, 76 structural, 67 restricted transfer, 53 conditional whole-source, 72 bounded executions and zero complete executable proofs. Full qualification remains pending.
 
 [92aab3d](verification/92aab3d.md) passed nine gates with zero omissions. Physical qualification remains pending. [Cleanup effects](DESTRUCTOR_EFFECTS.md) adds five conditional source results. The [1,313 definitions](verification/destructor-function-inventory.tsv) include 218 explicit patterns, 72 structural, 63 restricted transfer, 51 conditional whole-source and 68 bounded execution classifications. These overlap. Complete executable proofs remain at zero.

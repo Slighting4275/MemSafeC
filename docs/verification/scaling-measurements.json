@@ -1,0 +1,15 @@
+{
+  "implementation": "8bfda5536a5414fe4d09806fc7a2c4463b7f33a8",
+  "baseline": "833a0413b99f27a531a7c804b3ec32de222933db",
+  "regionck_i_sha256": "35b5855467e781d2db59914fc26f35c9142d397fca3ce11eeef7eadf47ab5110",
+  "runs_per_side": 9, "warmups": 1, "cpu": 3,
+  "ring16_cpu_ms": [102.646,4.549], "speedup": 22.56,
+  "function_cpu_ms": [304.924,306.321],
+  "matrix_peak_kib": [43024,47556], "ordinary_peak_kib": [45216,45008],
+  "exploratory_parent128_wall_limit_seconds": 45, "exploratory_parent128_status": 124,
+  "rows": 147456, "relations": 1769472, "model_additions": 1016546, "boundary_bits": 1443,
+  "negative_checks": 25, "historical_accepts": 86, "historical_rejections": 103, "decision_differences": 0,
+  "definitions": 1321, "patterns": 226, "structural": 80, "restricted": 71, "conditional": 55, "bounded": 76, "executable_proofs": 0,
+  "identical_objects": 50, "identical_tools": 4, "different_host_files": 116,
+  "validation": {"summary":0,"benchmark":0,"surviving":0,"destructor":0,"interprocedural":0,"roots":0,"origin":0,"alias":0,"proofs":0,"safety":0,"probes":0,"release":2,"gates_passed":9,"omitted":0,"fully_qualified":false}
+}

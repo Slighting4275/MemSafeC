@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+[8bfda55](verification/8bfda55.md) preserves the 28 invariant IDs and ten partial classifications. The [call operator](VERIFIED_SCALING.md) refines the S11 step feeding S12.10 and S12.11.
+
 [833a041](verification/833a041.md) extends conditional S11 and S12 coverage. All 28 invariant identifiers and the ten partial qualifications remain unchanged.
 
 [92aab3d](verification/92aab3d.md) adds conditional [cleanup results](verification/destructor-effects.tsv) for MSC-024. All 28 identifiers and the ten partial classifications remain unchanged.

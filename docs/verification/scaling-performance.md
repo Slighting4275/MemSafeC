@@ -1,0 +1,32 @@
+# Shared-writer scaling measurements
+
+Intel Core Ultra 9 288V, eight logical CPUs. Fil-C 0.687 revision 36f07a2f8f8141b3488d7ca20a680fd629886eeb, strict C23, -Wall -Wextra -Werror -O2 -g -fdebug-compilation-dir=. Historical values are context only. Fresh paired measurements compare the surviving-effects code to 8bfda55. One warmup per side followed by nine measured pairs alternating order on CPU 3 before qualification builds. CPU milliseconds from clock, RSS in KiB. [Complete paired matrix](matrix.tsv) and [ordinary workloads](ordinary.tsv) contain minima, medians, maxima, IQR (sorted elements 7 minus 3), deltas, ratios and observations. No timing threshold in validation. Host bytes can vary.
+
+|16-leaf ring|CPU median ms|Range|IQR|Ratio to fresh parent|
+|---|---:|---|---:|---:|
+|Historical before surviving effects|6.527|historical| | |
+|Published surviving effects|104.715|historical| | |
+|Fresh parent|102.646|102.472–103.816|0.739|1|
+|Indexed candidate|4.549|4.379–4.754|0.113|22.56× faster|
+
+Both compute 576 returns, 1,152 writes, 1,152 exits, 576 reads and 8,640 extra path-relative facts in five rounds. The modeled payload is 7,776 persistent and 55,680 temporary bytes before index storage. The entire matrix peaked at 43,024 then 47,556 KiB (+4,532). The ordinary benchmark peaked at 45,216 then 45,008 (−208). These process maxima include allocator and tool overhead. They do not isolate the ring. Previous 40,548 principal and 193,824 nested cleanup peaks remain historical. MIR, exit action and loan range layouts remain 248, 88 and 24 bytes. Complete function analysis (50,000) moved from 304.924 to 306.321 ms (+0.46%). Repeated groups after the first four ordinary rows are 8, 32 and 128 sites. The full compiler check across 189 fixtures took 1206.731 and 1168.800 child CPU ms once. Repeating the first 19 checks gave medians 113.850 and 109.905 ms. All statuses, stdout and stderr matched.
+
+## Attribution and alternatives
+
+[Separate instrumented counts](scaling-counts.tsv) use replay/profile.c and instrumented includes. Both runs construct four summaries, perform 24 solves, evaluate 72 calls and request 5,064 rows. The parent repeated the existential pair search even when all relevant destinations were disjoint. Its 172,032 comparisons entered the inner candidate scan 22,880,256 times. The candidate prepares 63 batches. Singleton arithmetic proves there are no edges here, avoiding every such scan and all 5,061 closure passes. Bit tests fall from 46,686,504 to 1,141,368. Both retain 53,208 unions including 13,982 unchanged. Counted words cover population and union/intersection operands, excluding descriptor and other accesses. Allocation requests remain 2,756 with measured byte totals 136,156 and 136,700. The ring has no destructor mutation rows. Mutation correctness relies also on the collector and diagnostic gates. Counts measure the combined change. Individual optimization timing shares are unmeasured.
+
+The earlier local fast path still repeated relationship queries. A dense matrix reserves space for disjoint pairs. A reverse index of own write bits would need rebuilding after self growth. A global cache also needs invalidation on entry changes. The chosen range list keeps only topology, and tests unresolved active dependencies again after growth. Unchanged sweep counts and the elimination of disjoint checks did not justify changing recursive scheduling.
+
+## Scaling and limits
+
+Ring labels encode functions, width, arguments, outputs. Matrix labels encode width n and shape. Each uses 128/n batches of 16 closures with a hash over every result word. Shape 0 is disjoint, 1 coincident, 2 shifted by half with alternate empty writes, 3 two possible destinations, 4 unknown with dense initial bits. Preparation time is included and separately sampled for the candidate, including clock overhead. Ring rows have no separate preparation sample. At width 128 ratios are 888.50, 392.39, 121.66, 37.92 and 2.96 respectively. Short timings are resolution sensitive. At width one shape 2 costs 0.208 versus 0.185 ms. Multiple witnesses keep a costly fallback and unknown ranges can still expand quadratically.
+
+Supplemental one-shot wider four-function solves ran during validation on CPU 7. At widths 32 and 64 parent/candidate CPU ms were 1626.559/28.800 and 12759.338/99.494 with identical summary digests. Candidate width 128 took 374.262 ms. The parent reached a separate 45 s wall budget (status 124, 22.806 user seconds), so there is no matched observation there. See replay/wide.log. No gate used this limit.
+
+## Bounds
+
+Let I count inputs, O outputs, E total effect lanes, R caller origins, K callee bits, W callee words, A active bits, Q queries per call and P closure passes. Old per-row worst-case time is O(W + P I (O W + E (W + R²))). Sparse A can reduce firings but full coordinate loops still visit inactive bits. The pair predicate scans R by R. Old passes are bounded by K−A+1. The index uses at most D ≤ I E ranges expanding to J ≤ I E lane visits. For G input descriptor runs and M input/peer lane pairs needing fallback, preparation costs O((O+G)R + I O + M R² + D). Over Q queries add O(Q W (1 + P D + J)), with P at most min(D+1,K−A+1) for each row. A disjoint batch only needs the nonempty guard after preparation. Mapping still scans K coordinates and pays the original projection and caller bitset costs per active input. Diagnostic export has a separate batch. Sum per-call bounds over C visits across B blocks and local CFG passes of F functions in S summary sweeps plus replay. Neither the block transfers outside substitution nor the number of sweeps changes.
+
+Extra capacity O(O+D) is per caller scratch high water plus constant check fields. Bindings cost 40 bytes each with doubled capacity and ranges cost 16 with geometric growth from eight. Old arena buffers retained before reclamation total less than one further final capacity per array. The existing active row costs O(W). Index bytes in the table count current backing only, from 160 for disjoint to 4,256 at 256 ranges. Calls with fewer than two outputs or only empty requests allocate no index. No persistent per-summary matrix.
+
+An [independent rebuild comparison](scaling-rebuild.tsv) on CPU 7 during cross validation gave 178.061 versus 7.283 ms (24.45×) with the same ring observation. This sensitivity check has different background load and affinity. Its samples are separate from the principal measurements.

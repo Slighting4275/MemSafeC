@@ -1,5 +1,7 @@
 # Independent safety review package
 
+For [8bfda55](verification/8bfda55.md), use permission-preserving extraction and the packaged REPLAY.md. Include --scaling and check all 30 borrow subjects. The [comparison matrix](verification/matrix.tsv) is separate from semantic validation.
+
 For [833a041](verification/833a041.md), extract with tar -xpzf and follow REPLAY.md. Check both --destructor and --surviving against the five packaged production inputs. Compare host binaries independently of the sealed behavioral replay.
 
 For [92aab3d](verification/92aab3d.md) follow REPLAY.md after permission-preserving extraction. Include all 21 borrow subjects, the destructor proof and all three producer-specific sealed replays.

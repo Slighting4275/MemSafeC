@@ -1,5 +1,7 @@
 # Calls, retained references and recursive summaries
 
+[Indexed propagation](VERIFIED_SCALING.md) preserves the shared-writer operator under the existing substitution premises.
+
 [Destructor effects](DESTRUCTOR_EFFECTS.md) extends S11.10 for represented self-member demand. General surviving writes, opaque effects and physical execution remain open.
 
 This extension to [canonical storage](CANONICAL_ROOTS.md) applies to implementation e374243.

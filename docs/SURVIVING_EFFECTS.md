@@ -1,5 +1,7 @@
 # MSC-024 • Surviving storage after cleanup
 
+[Indexed propagation](VERIFIED_SCALING.md) preserves the shared-writer operator under the existing substitution premises.
+
 This extends [destructor demand](DESTRUCTOR_EFFECTS.md), [call substitution](INTERPROCEDURAL.md) and [canonical roots](CANONICAL_ROOTS.md). The new guarantees concern represented mutation authority and a restricted removal from a returned loan row. General heap simulation remains open.
 
 ## Concrete observations

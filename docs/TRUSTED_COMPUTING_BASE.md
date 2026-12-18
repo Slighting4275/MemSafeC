@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[Summary scaling](VERIFIED_SCALING.md) adds the source and Boolean case checks in verification/scaling_rules.h. Trust includes the mapping from C to those propositions, the written induction over the range permutation, stable entry and topology, helper contracts and valid arithmetic. The differential collector and timing drivers supply finite evidence only.
+
 [Surviving effects](SURVIVING_EFFECTS.md) trusts the Boolean coordinate encoding, selector partition, two-bit normal-path algebra and restricted C decoder in verification/surviving_rules.h. The forward collector, frontend fixtures and trace interpreter supply finite comparisons. Typed projection fidelity, complete events and arbitrary surviving heap changes remain assumptions.
 
 [Cleanup effects](DESTRUCTOR_EFFECTS.md) additionally trusts the source decoders and finite transition interpretation in destructor_rules.h, the manual connection to C execution and, for bounded traces, destructor_cases.h and the process harness. Complete body extraction and external effects remain open.
