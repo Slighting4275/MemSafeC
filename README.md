@@ -1,22 +1,54 @@
 # MemSafeC (`safec23`)
 
-[General derivation](docs/GENERAL_DERIVATION.md) checks active local identities against both production move analyses on a restricted scalar domain. Run `make verify-general-derivation`. The [candidate report](docs/verification/0b9c208.md) records the successful local gates and outstanding physical qualification.
-
-[Primitive refinement](docs/PRIMITIVE_REFINEMENT.md) checks ordered safety MIR events on selected source graphs, including loop back edges. Run `make verify-primitive-refinement` to generate and replay the proofs and test both backends. The [validation record](docs/verification/32d71fd.md) lists the remaining assumptions.
-
-[Unified frontend simulation](docs/FRONTEND_SIMULATION.md) checks how selected expression, statement and cleanup steps compose across finite execution prefixes. Run `make verify-frontend-simulation` to replay the derivations and test both backends. See the [results and open assumptions](docs/verification/1e39f51.md).
-
-[Statement semantics](docs/STATEMENT_SEMANTICS.md) covers loop targets, switch fallthrough, jumps and cleanup. Run `make verify-statement-semantics` to compare generated source paths with safety MIR and both backends. The [run report](docs/verification/995428f.md) separates local checks from release qualification.
-
-[Expression semantics](docs/EXPRESSION_SEMANTICS.md) covers nested slice evaluation, checked call bodies and owned replacement. Run `make verify-expression-semantics` to compare selected source evaluations with safety MIR and both backends. See the [measurements and remaining assumptions](docs/verification/7bef746.md).
-
-[Frontend preservation](docs/FRONTEND_PRESERVATION.md) checks how source operations become safety MIR events. Run `make verify-frontend-preservation` to replay the checks. Compound bitwise and shift assignments and updates inside array indices now report conflicts that earlier builds missed. See the [validation report](docs/verification/9ce402e.md) for examples and proof limits.
-
-[Verified summary scaling](docs/VERIFIED_SCALING.md) cut the measured 16-leaf recursive solve from 102.646 to 4.549 ms. Run `make verify-summary-equivalence` for correctness and `make benchmark-summary-scaling` for timings. [Validation and limits](docs/verification/8bfda55.md).
-
 A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compiler is written in strict C23 (`-std=c23`) and built with **Fil-C** (`/opt/fil/bin/filcc`).
 
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
+
+## On main · unreleased
+
+### Assignment order
+
+For an assignment such as `a[index()] = value()`, both backends now call `index()` before `value()`. The [validation report](docs/verification/32d71fd.md) covers the fix and the limits of the source-to-MIR checks.
+The [general derivation update](docs/verification/0b9c208.md) extends this ordering to calls inside arithmetic and conditional indices and field projections. Both backends print `123456789` for the [extended example](verification/general_order.sc).
+
+
+### Deferred reads and cleanup
+
+A deferred expression keeps the declaration visible when you register it and reads its current value at scope exit. In the [constant-return example](verification/deferred_return.sc), the inner `x` is unused. Both backends now build the program and print **3** with strict warnings enabled. The compiler still runs initializers and cleanup for the inner declaration.
+
+[Implementation 1e39f51](docs/verification/1e39f51.md) passed all nine local gates with zero omissions. All 269 historical decisions matched. Full release qualification still requires physical target evidence for the same revision.
+
+### Frontend verification
+
+[GD1](docs/GENERAL_DERIVATION.md) checks active scalar locals against both production move analyses at branch joins and loop back edges. [Implementation 0b9c208](docs/verification/0b9c208.md) passed all nine local gates. Physical target qualification remains open.
+
+The checker verifies how selected expression, statement and cleanup steps fit together across any finite number of steps. The result depends on each primitive operation preserving the required safety observations. [Open assumptions](docs/verification/simulation-assumptions.tsv)
+
+| What to check | Command | Details |
+|---|---|---|
+| Check active locals and cleanup stacks | `make verify-general-derivation` | [Scope and assumptions](docs/GENERAL_DERIVATION.md) |
+| Replay primitive rules and source-to-MIR witnesses | `make verify-primitive-refinement` | [Primitive refinement](docs/PRIMITIVE_REFINEMENT.md) |
+| Replay the induction certificate | `make verify-frontend-certificates` | [Rules and scope](docs/FRONTEND_SIMULATION.md) |
+| Compare source execution, safety MIR and both backends | `make verify-frontend-simulation` | [Measured results](docs/verification/1e39f51.md) |
+| Loops, jumps, switch fallthrough and cleanup | `make verify-statement-semantics` | [Statement semantics](docs/STATEMENT_SEMANTICS.md) |
+| Nested slices, scalar calls and replacement order | `make verify-expression-semantics` | [Expression semantics](docs/EXPRESSION_SEMANTICS.md) |
+| Compound assignments and index updates | `make verify-frontend-preservation` | [Frontend checks](docs/verification/9ce402e.md) |
+
+### Recursive borrow analysis
+
+When several arguments can refer to the same storage, a write through one can affect a read through another. MemSafeC now identifies those relationships once per call snapshot and reuses them as it checks each possible reference origin.
+
+On the **16-leaf recursive benchmark**, median analysis time fell from **102.646 ms to 4.549 ms** (22.56× faster). The separate benchmark of 50,000 function analyses took 0.46% longer. All 189 historical borrowing cases produced identical decisions and diagnostics.
+
+The [original report](docs/verification/8bfda55.md) covers the optimization. The [primitive refinement run](docs/verification/primitive-scaling.tsv) measured 4.706 ms on the parent and 4.663 ms on the primitive refinement update.
+
+| Task | Command | Evidence |
+|---|---|---|
+| Compare the original and optimized analyses | `make verify-summary-equivalence` | [Equivalence argument and limits](docs/VERIFIED_SCALING.md) |
+| Measure the current compiler | `make benchmark-summary-scaling` | [Paired timings and memory use](docs/verification/scaling-performance.md) |
+
+<details>
+<summary>Earlier verification milestones and checks</summary>
 
 See [surviving storage](docs/SURVIVING_EFFECTS.md) for destructor mutations and when a returned reference can shed an earlier origin. Run `make verify-surviving-effects`. [Validation and remaining limits](docs/verification/833a041.md).
 
@@ -57,6 +89,10 @@ Clean implementation `adf8580` adds derived loan ancestry, returned origin track
 Clean implementation `847db35` passed all nine local gates without omissions. It adds a backward lifetime demand check, multiword borrow-state checks and symbolic Word64 validation for the control and destructor fixtures. MSC-024 remains partial. [Measured report](docs/verification/847db35.md) · [Proof scope](docs/SEMANTIC_PRESERVATION.md) · [Compiler independence assessment](docs/SELF_HOSTING_ASSESSMENT.md)
 
 Clean implementation `8927295` passed all nine local gates with zero omissions. New production tests cover 256 recursive region graphs, 512 return relations, 2,048 indirect loads, 8,192 shared call-effect cases and 4,096 concrete lifetime CFGs. The checked AST, safety MIR and original and optimized LIR agree on the admitted 32-input control subject. A restricted destructor-body write matches its scalar effect model. All baseline verification denominators were preserved, and source and supplemental executable reproduction passed. General host-tool reproducibility remains open. Full qualification still requires general mathematical correspondence, independent review and same-commit physical execution on the remaining targets. [Qualification record](docs/verification/8927295.md) · [Lifetime and control specification](docs/GENERAL_LIFETIMES.md) · [Previous deterministic evidence](docs/verification/2d7a0b3.md)
+
+</details>
+
+## Repositories and releases
 
 - **GitHub** [Repository](https://github.com/Slighting4275/MemSafeC) · [Wiki](https://github.com/Slighting4275/MemSafeC/wiki)
 - **GitLab** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
