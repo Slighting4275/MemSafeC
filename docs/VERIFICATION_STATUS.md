@@ -103,3 +103,7 @@ The coverage review gives implementation and regression links, mathematical assu
 ## MSC-024 ownership and client paths
 
 [Additional source inventory and theorem](FRONTEND_FLOW.md) extends the [binding candidate](OWNERSHIP_CORRESPONDENCE.md) with 68 additional body patterns, an indirect-origin and demand argument, conditional effect traces and a finite check of the arena client's control flow. The original nine-gate criteria and every historical denominator remain applicable. MSC-024 is partial.
+
+## General lifetime and control increment
+
+The [lifetime and control correspondence](GENERAL_LIFETIMES.md) adds independent normal-return equations and collecting path checks, actual production region and loan solver execution, and a checked AST/safety-MIR/native-LIR control and destructor subject. [Function inventory](verification/lifetime-function-inventory.tsv) preserves separate production evidence classifications. The general alias, suspended-parent, lifetime-summary and complete lowering obligations remain conditional.

@@ -1,6 +1,7 @@
 #ifndef MSC_FLOW_RULES_H
 #define MSC_FLOW_RULES_H
 #include "flow_source_rules.h"
+#include "lifetime_model.h"
 
 /* One arbitrary backing atom. A concrete witness through a reference
  * may use either predecessor. Output substitution uses the entry snapshot,
@@ -185,6 +186,8 @@ static bool verify_flow(char units[][1024*1024],ArenaFacts previous) {
     if (!flow_derive(facts)) return false;
     for (unsigned i=0;i<F_ORIGIN;i++) if (flow_derive(facts & ~CL(i))) return false;
     puts("PASS frontend flow: 68 bodies, 4 mutations and 9 missing premises rejected");
+    if (!lifetime_summary_model() || !lifetime_atom_model()) return false;
+    puts("PASS lifetime model partitions: 256 recursive equations and 1024 storage atom cases");
     return true;
 }
 #endif

@@ -237,6 +237,9 @@ static void temporaries(ScArena *arena, ScInterner *intern) {
     }
 }
 
+#include "lifetime_production.h"
+#include "lifetime_cfg.h"
+
 int main(void) {
     ScArena arena;
     ScInterner intern;
@@ -248,6 +251,10 @@ int main(void) {
     alias_writes(&arena);
     indirect_calls(&arena);
     temporaries(&arena,&intern);
+    recursive_lifetimes();
+    shared_storage_loads();
+    shared_call_effects();
+    production_lifetime_cfg();
     sc_intern_destroy(&intern);
     sc_arena_destroy(&arena);
     puts("PASS production ownership checks: 256 markings, 24576 transfers, 256 alias writes, 18 captures");

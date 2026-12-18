@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <time.h>
 #include <unistd.h>
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -130,7 +131,8 @@ typedef struct Gate {
     unsigned flag_construction_functions, flag_dispatch_sites, flag_source_mutations, flag_missing_premises;
     unsigned flag_runtime_traces, borrow_functions, borrow_place_functions, borrow_dispatch_sites, borrow_mutations;
     bool flag_conditional;
-    bool ownership_composed, arena_rebuilt, flow_checked;
+    bool ownership_composed, arena_rebuilt, flow_checked, lifetimes_checked;
+    double elapsed_seconds;
     unsigned allocations, unsupported_allocations, allocation_machine, allocation_mutations;
 } Gate;
 
@@ -138,7 +140,11 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
     printf("Running %s\n", gate->target);
     fflush(stdout);
     const char *const command[] = { "make", "--no-print-directory", filcc_arg, gate->target, nullptr };
+    struct timespec start,end;
+    REQUIRE(clock_gettime(CLOCK_MONOTONIC,&start)==0);
     Result result = run_command_timeout(command, 300);
+    REQUIRE(clock_gettime(CLOCK_MONOTONIC,&end)==0);
+    gate->elapsed_seconds=(double)(end.tv_sec-start.tv_sec)+(double)(end.tv_nsec-start.tv_nsec)/1000000000.0;
     gate->exit_status = result.status;
     gate->omitted = has_omission(result.out) || has_omission(result.err);
     if (strcmp(gate->target, "verify-proofs") == 0 && result.status == 0) {
@@ -297,6 +303,14 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS arena client paths: 64 observations before and after optimization") &&
             strstr(result.out.data,"PASS arena client negative controls: 2 rejected");
         gate->omitted |= !gate->ownership_composed || !gate->arena_rebuilt || !gate->flow_checked;
+        gate->lifetimes_checked=gate->flow_checked &&
+            strstr(result.out.data,"PASS lifetime model partitions: 256 recursive equations and 1024 storage atom cases") &&
+            strstr(result.out.data,"PASS recursive region summaries: 256 call graphs, 512 return relations") &&
+            strstr(result.out.data,"PASS shared storage projections: 2048 indirect loads") &&
+            strstr(result.out.data,"PASS shared call effects: 8192 entry-snapshot and colliding-output cases") &&
+            strstr(result.out.data,"PASS collecting lifetime paths: 4096 CFGs,") &&
+            strstr(result.out.data,"PASS general control subject: 32 AST-MIR routes, 64 LIR control and 64 destructor observations, linked execution");
+        gate->omitted |= !gate->lifetimes_checked;
         const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
         gate->omitted |= allocation == nullptr ||
                          sscanf(allocation, "PASS production register allocation summary: %u accepted, %u unsupported, %u linked machine subject, %u mutations rejected",
@@ -408,6 +422,19 @@ static void record_refinement_inputs(const char *dir) {
         free(artifact.data);
     }
     REQUIRE(fclose(manifest) == 0);
+    static const char *const lifetime_inputs[] = {
+        "verification/lifetime_control.sc", "build/tests/lifetime_control",
+        "build/tests/lifetime-control.lir", "build/tests/lifetime-control.mir",
+        "build/tests/lifetime-control.trace", "build/tests/lifetime-control",
+    };
+    manifest=open_artifact(dir,"lifetime-refinement.sha256");
+    for (size_t i=0;i<COUNT(lifetime_inputs);++i) {
+        Blob artifact=read_file(lifetime_inputs[i]);
+        digest(manifest,artifact);
+        fprintf(manifest,"  %s\n",lifetime_inputs[i]);
+        free(artifact.data);
+    }
+    REQUIRE(fclose(manifest)==0);
 }
 
 static void snapshot(const char *dir, const char *name, char hash[65]) {
@@ -647,15 +674,22 @@ static int report(bool release, const char *filcc) {
             proof_evidence.arena_rebuilt && proof_evidence.exit_status == 0 ? "true" : "false");
     bool flow=proof_evidence.flow_checked && !proof_evidence.omitted && proof_evidence.exit_status==0;
     fprintf(json,"  \"frontend_flow_additional_bodies\": %u,\n  \"arena_client_masks\": %u,\n"
-                 "  \"region_call_input_pairs\": %u,\n  \"gates\": [\n",flow?68u:0u,flow?64u:0u,flow?2048u:0u);
+                 "  \"region_call_input_pairs\": %u,\n",flow?68u:0u,flow?64u:0u,flow?2048u:0u);
+    bool life=flow && proof_evidence.lifetimes_checked;
+    fprintf(json,"  \"recursive_region_graphs\": %u,\n  \"recursive_return_relations\": %u,\n"
+                 "  \"shared_storage_loads\": %u,\n  \"shared_call_effect_cases\": %u,\n"
+                 "  \"collecting_lifetime_cfgs\": %u,\n  \"general_control_routes\": %u,\n"
+                 "  \"general_lir_control_observations\": %u,\n  \"destructor_body_observations\": %u,\n  \"gates\": [\n",
+            life?256u:0u,life?512u:0u,life?2048u:0u,life?8192u:0u,life?4096u:0u,
+            life?32u:0u,life?64u:0u,life?64u:0u);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
         Gate gate = gates[i];
         fputs(i == 0 ? "    {\"name\": " : ",\n    {\"name\": ", json);
         json_string(json, gate.target);
-        fprintf(json, ", \"exit_status\": %d, \"omitted_cases\": %s}",
-                gate.exit_status, gate.omitted ? "true" : "false");
+        fprintf(json, ", \"exit_status\": %d, \"omitted_cases\": %s, \"elapsed_seconds\": %.3f}",
+                gate.exit_status, gate.omitted ? "true" : "false",gate.elapsed_seconds);
         fprintf(markdown, "| [%s](%s) | %s |\n", gate.target, gate.target,
                 gate.exit_status != 0 ? "failed" : gate.omitted ? "incomplete" : "passed");
     }

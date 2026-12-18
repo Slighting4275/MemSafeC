@@ -517,6 +517,14 @@ $(TEST_DIR)/compare_host: verification/compare_host.c $(VERIFY_RUNNER) $(OBJ_REL
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
+$(TEST_DIR)/host_dependencies: verification/host_dependencies.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
+$(TEST_DIR)/function_inventory: verification/function_inventory.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
 $(TEST_DIR)/reference_validation: verification/reference.c verification/core.h verification/certificate.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
@@ -590,9 +598,13 @@ $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/r
 
 # Exercise the private transfer and glue constructors in a separate test.
 OWNERSHIP_UNITS := check/borrowck check/regionck check/moveck sema/typeck
-$(TEST_DIR)/ownership_test: verification/ownership_test.c $(addprefix src/,$(addsuffix .c,$(OWNERSHIP_UNITS))) $(LIB_REL_OBJS)
+$(TEST_DIR)/ownership_test: verification/ownership_test.c verification/lifetime_production.h verification/lifetime_model.h verification/lifetime_cfg.h $(addprefix src/,$(addsuffix .c,$(OWNERSHIP_UNITS))) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $< $(filter-out $(addprefix $(OBJ_REL_DIR)/,$(addsuffix .o,$(OWNERSHIP_UNITS))),$(LIB_REL_OBJS))
+
+$(TEST_DIR)/lifetime_control: verification/lifetime_control.c verification/lifetime_ast.h $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
 verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
@@ -600,7 +612,7 @@ verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof
                $(TEST_DIR)/translation_contracts $(TEST_DIR)/produce_regalloc $(TEST_DIR)/check_regalloc \
                $(TEST_DIR)/arena_lifecycle $(TEST_DIR)/arena_lifecycle_native $(TEST_DIR)/arena_lifecycle_scalar \
                $(TEST_DIR)/produce_arena_lir $(TEST_DIR)/check_arena_lir \
-               $(TEST_DIR)/check_arena_x86 $(TEST_DIR)/core4_validation $(BIN_RELEASE) verify-validator-acceptance
+               $(TEST_DIR)/check_arena_x86 $(TEST_DIR)/core4_validation $(TEST_DIR)/lifetime_control $(BIN_RELEASE) verify-validator-acceptance
 	./$(TEST_DIR)/proof_certificates
 	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
 	./$(TEST_DIR)/check_bounds_theorem verification/fixed_array_bounds.cert
@@ -615,6 +627,7 @@ verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof
 	./$(TEST_DIR)/check_validator_input --borrow-projection $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --ownership $(addprefix $(OBJ_REL_DIR)/,common/intern.i front/parse.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits.i check/moveck.i codegen/emit_c23.i)
 	./$(TEST_DIR)/ownership_test
+	./$(TEST_DIR)/lifetime_control
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --drop-flags
 	./$(TEST_DIR)/check_validator_input --liveness
 	./$(TEST_DIR)/arena_lifecycle
@@ -697,7 +710,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 

@@ -36,3 +36,5 @@ C denotes compile-time enforcement, R runtime enforcement, and T a contract of t
 | MSC-028 | Side effects of evaluated operands occur once in source order. Short-circuiting and structured control flow evaluate only their selected paths, including checks and cleanup. [Q6–Q9](SPEC.md#q6--mir-place-model-evaluation-order--polonius-borrow-checking) | C R T | [MIR](../src/mir/lower.c), [exits](../src/sema/exits.c), [C23 emitter](../src/codegen/emit_c23.c), [native lowering](../src/backend/lir.c) | [I/O argument sequencing](../tests/io_extent_test.c), [integration tests](../tests/run_m1_tests.c), [control-flow generator](../tests/runtime_fuzz.c) |
 
 [Coverage review and remaining acceptance criteria for all 28 IDs](SAFETY_COVERAGE_REVIEW.md)
+
+[General lifetime and control correspondence](GENERAL_LIFETIMES.md) adds measured conditional evidence for MSC-002 through MSC-006, MSC-008 through MSC-012, MSC-016 and MSC-028. The original acceptance criteria, invariant IDs and regression classifications above continue to apply. The qualification status of the ten partial invariants is recorded separately in the increment's review.
