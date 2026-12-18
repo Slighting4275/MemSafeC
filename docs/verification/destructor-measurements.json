@@ -1,0 +1,15 @@
+{
+ "implementation":"92aab3d092379005410a6480790ffd53aa70144d",
+ "parent_implementation":"e374243ed3a1e5eb308e64b3a30a88542df61db0",
+ "command_exit":{"verify-destructor-effects":0,"verify-interprocedural":0,"verify-canonical-roots":0,"verify-origin-completeness":0,"verify-alias-correspondence":0,"verify-proofs":0,"safety-validation":0,"prepare-hardware-probes":0,"release-validation":2,"codegen-identity":0,"extracted":0,"third":0},
+ "gates_passed":9,"omitted":0,"physical_complete":false,
+ "inventory":{"definitions":1313,"pattern":218,"structural":72,"transfer":63,"conditional":51,"bounded":68,"complete":0},
+ "conditional_proof_mutants_rejected":20,
+ "historical":{"accept":52,"reject":69},
+ "new":{"parent_accept":34,"candidate_accept":18,"SC0401":16,"SC0406":2,"changed":[1,3,5,7,9,11,15,17,19,21,23,25,29,31,33,35]},
+ "trace_per_backend":{"required_normal_invocations":25,"observed_normal_invocations":25,"defers":16,"terminal_prefixes":3},
+ "equal_counts":{"preprocessing":224,"host_objects":46,"tools54":4,"tools57":4,"supplemental_objects":100,"supplemental_images":100,"native_lifecycle":2,"target_programs":44,"lir":9,"borrow_inputs":21,"new_native_trace":1,"new_emitted_c":1,"new_filcc_image":0},
+ "sealed_per_tree":{"accepted":24,"unsupported":4},
+ "summary_extra_facts":8749,"summary_diagnostic_sites_in_ring":0,
+ "unrestricted_cleanup_proved":false
+}

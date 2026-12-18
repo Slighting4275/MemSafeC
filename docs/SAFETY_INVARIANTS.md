@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+[92aab3d](verification/92aab3d.md) adds conditional [cleanup results](verification/destructor-effects.tsv) for MSC-024. All 28 identifiers and the ten partial classifications remain unchanged.
+
 The [e374243 review](verification/e374243.md) extends MSC-024 with conditional caller-side alias closure and prefix effects. All 28 identifiers retain their acceptance criteria and classifications.
 
 The [3350c99 review](verification/3350c99.md) preserves all 28 criteria. Formal leaf seeds and first-edge comparisons support MSC-004, MSC-005, MSC-006, MSC-016 and MSC-024 under the [declared domain](verification/root-domain.tsv). No partial classification changes.

@@ -1,20 +1,20 @@
-id	category	result	boundary	call_evidence	call_boundary
-S05.1	single direct storage and incoming leaves	conditional source refinement	formal lanes and scalar bindings seeded, independent caller aliases need alignment	formal leaf substitution and member edge scan	aligned caller slots or explicit unknown
-S05.2	fields including nested siblings	conditional induction	aligned parent and contained derivations with certified disjoint field layouts	projected addresses use existing layouts	compatible offsets
-S05.3	arrays and arrays of records	conservative projection	element identity collapsed, dynamic bounds and layout required	existing element collapse	no per-index disjointness gain
-S05.4	slices and shifted slices	conditional affine	requires correct backing offset and stride before erasure	frozen descriptor binding	backing and shifted offset contract
-S05.5	aggregate-held references	conditional source refinement	specified incoming spans and transfers, initialized active leaf premise	aggregate return and output rows checked in rings	valid initialized leaf maps
-S05.6	indirect store and nested references	conditional source and bounded	snapshot for address and indirect loads, reseed non-contained dereference	weak unresolved lane and precise targeted effects	deeper untracked pointees
-S05.7	cross-holder sibling paths	conditional induction	copied parent through common site, incomparable histories outstanding	caller-specific member closure for represented imports	unrepresented independent aliases
-S05.8	multiple origins and destinations	conditional induction	union retains alternatives given complete targets	conditional target masks checked	target completeness
-S05.9	loop-carried references	conditional induction	finite prefixes, event fidelity required	positive closure under recursive composition	complete local body events
-S05.10	returned references	conditional substitution	requires supplied selected rows and call effects	conditional construction plus simultaneous replacement	all returned sources represented
-S05.11	reused allocations and arenas	checked model	runtime generation and reset contract	generation preserved by reference interpretation	allocator contract
-S05.12	unknown backing	bounded and conditional	unresolved store to unresolved load, mixed known and unknown aliases open	unknown endpoint enables member edge	missing actual and mixed hidden storage
-S05	imported reference arguments	conditional source refinement	names formal inputs without proving alias separation	conditional formal relation	independent unseen caller aliases
-S06	descendant conflict	conditional induction	contained first edge, imported modes bounded from above	conditional descendant transport	complete cross-call loan creation
-S10	frontend	bounded executions	arbitrary companions outstanding	structural call case plus bounded subjects	nested effects and exit fidelity
-S11	recursive calls	bounded executions	general summary derivation outstanding	least positive equations plus bounded rings	arbitrary body derivation
-S11	external calls	trusted external contract	all observable reads writes and escapes supplied	trusted external contract	opaque effects
-S12	destructors	conditional	user effects and cleanup demand required	unchanged	destructor event coverage
-S23	unsupported language operations	unsupported	no semantic theorem or new admission	unsupported	no new admission
+id	category	result	boundary	call_evidence	call_boundary	cleanup_result_and_limit
+S05.1	single direct storage and incoming leaves	conditional source refinement	formal lanes and scalar bindings seeded, independent caller aliases need alignment	formal leaf substitution and member edge scan	aligned caller slots or explicit unknown	Retain previous result and boundary
+S05.2	fields including nested siblings	conditional induction	aligned parent and contained derivations with certified disjoint field layouts	projected addresses use existing layouts	compatible offsets	Retain previous result and boundary
+S05.3	arrays and arrays of records	conservative projection	element identity collapsed, dynamic bounds and layout required	existing element collapse	no per-index disjointness gain	Retain previous result and boundary
+S05.4	slices and shifted slices	conditional affine	requires correct backing offset and stride before erasure	frozen descriptor binding	backing and shifted offset contract	Retain previous result and boundary
+S05.5	aggregate-held references	conditional source refinement	specified incoming spans and transfers, initialized active leaf premise	aggregate return and output rows checked in rings	valid initialized leaf maps	Represented self-member uses included, pointer graph open
+S05.6	indirect store and nested references	conditional source and bounded	snapshot for address and indirect loads, reseed non-contained dereference	weak unresolved lane and precise targeted effects	deeper untracked pointees	Overwrite observes represented targets, target completeness open
+S05.7	cross-holder sibling paths	conditional induction	copied parent through common site, incomparable histories outstanding	caller-specific member closure for represented imports	unrepresented independent aliases	Retain previous result and boundary
+S05.8	multiple origins and destinations	conditional induction	union retains alternatives given complete targets	conditional target masks checked	target completeness	Retain previous result and boundary
+S05.9	loop-carried references	conditional induction	finite prefixes, event fidelity required	positive closure under recursive composition	complete local body events	Retain previous result and boundary
+S05.10	returned references	conditional substitution	requires supplied selected rows and call effects	conditional construction plus simultaneous replacement	all returned sources represented	Retain previous result and boundary
+S05.11	reused allocations and arenas	checked model	runtime generation and reset contract	generation preserved by reference interpretation	allocator contract	SC0406 on hidden reset and free use, runtime freshness assumed
+S05.12	unknown backing	bounded and conditional	unresolved store to unresolved load, mixed known and unknown aliases open	unknown endpoint enables member edge	missing actual and mixed hidden storage	All represented lanes on coarse layouts, unknown is no loan
+S05	imported reference arguments	conditional source refinement	names formal inputs without proving alias separation	conditional formal relation	independent unseen caller aliases	Retain previous result and boundary
+S06	descendant conflict	conditional induction	contained first edge, imported modes bounded from above	conditional descendant transport	complete cross-call loan creation	Hidden demand tests prior invalidity, mode and ancestry contracts retained
+S10	frontend	bounded executions	arbitrary companions outstanding	structural call case plus bounded subjects	nested effects and exit fidelity	DROP exports old projection, residual temporary observations open
+S11	recursive calls	bounded executions	general summary derivation outstanding	least positive equations plus bounded rings	arbitrary body derivation	Retain previous result and boundary
+S11	external calls	trusted external contract	all observable reads writes and escapes supplied	trusted external contract	opaque effects	Retain previous result and boundary
+S12	destructors	conditional	user effects and cleanup demand required	unchanged	destructor event coverage	See destructor-effects.tsv for 18 qualified obligations
+S23	unsupported language operations	unsupported	no semantic theorem or new admission	unsupported	no new admission	Retain previous result and boundary

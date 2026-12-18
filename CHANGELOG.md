@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Destructor effects (MSC-024)
+
+- Check represented reference members read during cleanup, including nested helper calls and overwrites. Diagnose stale borrows and expired arena views.
+- Add [cleanup induction and trace replay](docs/DESTRUCTOR_EFFECTS.md) with 36 regression cases and normal and terminal behavior on both backends.
+
 ### Interprocedural lifetimes (MSC-024)
 
 - Include writes through aliased formal members when resolving call effects. Preserve argument origins during simultaneous result replacement.

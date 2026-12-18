@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[Cleanup effects](DESTRUCTOR_EFFECTS.md) additionally trusts the source decoders and finite transition interpretation in destructor_rules.h, the manual connection to C execution and, for bounded traces, destructor_cases.h and the process harness. Complete body extraction and external effects remain open.
+
 The [call proof](INTERPROCEDURAL.md) additionally trusts call_rules.h for the paired membership encoding, Boolean closure and bit routing, the manual loop interpretations and the mapping of emitted operations to effect witnesses. Complete body extraction, opaque contracts, destructor demand and the host toolchain remain open. See the [S11 ledger](verification/call-effects.tsv).
 
 The [canonical-root argument](CANONICAL_ROOTS.md) trusts the C transcription of guard and scan semantics, Boolean closure and affine kernel, grammar admission and Fil-C. It replaces the need to assume distinct address and result buffers for indirect region reads and supplies a copied-parent witness for aligned contained derivations. Caller alias contracts, layout, hidden demand and scratch validity remain explicit in the [ledger](verification/storage-dependencies.tsv).

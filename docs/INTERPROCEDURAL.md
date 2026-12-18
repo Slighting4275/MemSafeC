@@ -1,5 +1,7 @@
 # Calls, retained references and recursive summaries
 
+[Destructor effects](DESTRUCTOR_EFFECTS.md) extends S11.10 for represented self-member demand. General surviving writes, opaque effects and physical execution remain open.
+
 This extension to [canonical storage](CANONICAL_ROOTS.md) applies to implementation e374243.
 Run make verify-interprocedural. The call checks also run under verify-proofs.
 The [ledger](verification/call-domain.tsv) retains the previous domain. The

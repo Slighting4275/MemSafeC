@@ -54,7 +54,7 @@ Names omit SC_MIR_. Each row is one statement's ordered postcondition on this pr
 | WRITE_PLACE | F(destination,true,–). | Initialization and replacement effects separately checked. |
 | MOVE | F(source,true,–). | Ownership transfer and source consumption. |
 | TAKE | F(source,true,–). | Source null replacement and destination ownership. |
-| DROP | F(destination,true,–). | Guard, leaf state and destructor contract. |
+| DROP | Check each exported drop_reads holder for prior invalidity, then F(destination,true,–). | Guard, leaf state and [destructor contract](DESTRUCTOR_EFFECTS.md). |
 | DEREF_READ | On projected access F(source,false,source holder), then U(source holder) even without projection. | Valid reference and pointee. |
 | DEREF_WRITE | On projected access F(destination,true,destination holder), then U(destination holder). | Mutable authority and storage validity. |
 | CALL | Observe and activate, apply continuation conflicts, then extend and bind returned reference as below. | Argument and result type, mode, lifetime and effect contracts. |
