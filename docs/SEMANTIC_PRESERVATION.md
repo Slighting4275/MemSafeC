@@ -1,5 +1,7 @@
 # MSC-024 semantic preservation for 847db35
 
+Later [expression dependency edges](EXPRESSION_SEMANTICS.md) run from S10.1 and S03–S06 to S10.5–10, from S11 to call cuts and S12 to overwrite cuts, then through S10.15 and S10.22 to S10.24. S07–S09 still require compatible witnesses and all operator-local observations. The historical derivations below retain their original scope.
+
 The [loan authority extension](LOAN_AUTHORITY.md) updates the production representation after this historical assessment.
 
 This extends [general lifetimes](GENERAL_LIFETIMES.md), [frontend flow](FRONTEND_FLOW.md), [drop flags](FRONTEND_DROP_FLAGS.md) and [arena composition](ARENA_COMPOSITION.md). The previous denominators remain separate. All universal arguments below are mathematical derivations. The C checker discharges the indicated local obligations and translation instances. It does not formalize the entire metatheory.

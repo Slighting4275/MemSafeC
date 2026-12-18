@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[7bef746](verification/7bef746.md) passed nine local gates with zero omissions. [Expression correspondence](EXPRESSION_SEMANTICS.md) adds conditional range, overwrite and composition results. The [1,323 definitions](verification/expression-function-inventory.tsv) include 229 patterns, 95 structural, 82 restricted, 60 conditional whole-source and 91 bounded results. Complete executable proofs remain zero. General S10 and physical qualification remain open.
+
 [9ce402e](verification/9ce402e.md) passed nine gates with zero omissions. [Frontend evidence](FRONTEND_PRESERVATION.md) adds conditional predecessor inversion and bounded translation checks. The [1,321 definitions](verification/frontend-function-inventory.tsv) include 227 explicit patterns, 88 structural, 79 restricted, 57 conditional whole-source and 84 bounded results. Complete executable proofs remain zero. S10 and physical qualification remain open.
 
 [8bfda55](verification/8bfda55.md) passed all nine gates with zero omissions. [Indexed propagation](VERIFIED_SCALING.md) preserves the represented closure. The [1,321 definitions](verification/scaling-function-inventory.tsv) include 226 patterns, 80 structural, 71 restricted, 55 conditional whole-source and 76 bounded executions. Complete executable proofs remain zero. Same-source physical qualification is pending.

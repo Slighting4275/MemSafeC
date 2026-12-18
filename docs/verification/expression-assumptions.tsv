@@ -1,0 +1,25 @@
+id	before	established_here	class	remaining
+S10.1	type checking supplies complete tree	scalar admission checks children including dead arms, earlier bindings, direct signatures and supported operators	instance	tree storage, promotion and complete type rules
+S10.2	visible symbol equals intended declaration	fresh parameter keys per invocation and independent lexical lookup	instance	all shadow and cleanup contexts
+S10.3	ordered children supplied	check selected evaluations and compose adjacent child implications	conditional rule and instances	operator-local proofs for all paths
+S10.4	arbitrary statement fragments supplied	generated initialized blocks and final return checked	instance	general statements
+S10.5	evaluated destination has a structural place	computed pointer fallback retains the evaluated holder	branch and instance	physical aliases and general path construction
+S10.6	borrow and address share a root	nested address and backing tied to temporary in actual MIR	instance	general reborrows and authority
+S10.7	owned receiver is captured correctly	single-bit capture and pending token transfer when eligible	conditional pointwise	production eligibility and all moves
+S10.8	emit and store observations supplied	append and nonnull-store guard for open blocks	conditional source	initialization of all leaves
+S10.9	indexed place observes child effects	two indexed reads and selected constant array leaves checked	instance	dynamic mixed projections
+S10.10	base and range preservation open	affine nesting and width containment, paired backing observations and base-first execution	conditional arithmetic and instances	layout, complete alias coverage and all lowerings
+S10.11	fixture actuals interpreted independently of body	two actual keys and parameter values checked through nested calls	instance	arbitrary signatures, reservations and transfers
+S10.12	fixed two-argument result assumed addition	evaluate resolved checked scalar definition and bind result	instance	external, reference and aggregate returns
+S10.13	all temporary intervals supplied	fresh reference snapshot under helper contract plus call-local matching	conditional source and instances	escape and all expiration boundaries
+S10.14	old observation and later execution open	separate saved and installed bits, alias read law and two overwrite routes	conditional pointwise and instances	general retained effects, flags, overlap
+S10.15	correct selected child supplied	choice cut, both children checked statically, only selected effects compared	conditional rule and instances	all type-specific merges
+S10.16	loop relation supplied	historical header and prefix checks retained	unchanged	per-loop invariants
+S10.17	switch route supplied	historical dispatch retained	unchanged	case semantics
+S10.18	jump cut supplied	historical dispatch retained	unchanged	all jump targets
+S10.19	exit-plan premise	final owner drop in direct probe	instance	all selected plans
+S10.20	deferred effects supplied	historical defer paths rechecked	unchanged	general defer and destruction
+S10.21	epochs supplied	descriptor transformation leaves epoch unchanged	conditional descriptor	actual release and freshness
+S10.22	pre-trap effects supplied	terminal cut and stop before outer bound on both backends	conditional rule and instances	all terminal operations
+S10.23	valid successor references	existing predecessor inversion rechecked	unchanged	source edge completeness
+S10.24	projected fragments and joint relation supplied	child cut, singleton witness under union, dynamic frame comparisons	conditional rule and instances	common storage witness, all local transitions and executions

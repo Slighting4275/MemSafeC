@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[Expression verification](EXPRESSION_SEMANTICS.md) additionally trusts the checked-record accessors, scalar evaluator, affine certificate construction, Boolean rule encodings, source recognizers, trace matching and probe contracts. The independent scalar interpretation consumes shared checked syntax. General type elaboration, provenance, runtime and executable correspondence remain open.
+
 [Frontend checks](FRONTEND_PRESERVATION.md) add verification/frontend_rules.h and verification/frontend_model.h. Trust includes the grammar-to-rule mapping, predicate lifting, checked-tree integrity, location and ID provenance and the independent interpreter. No production artifact export or additional runtime dependency is required.
 
 [Summary scaling](VERIFIED_SCALING.md) adds the source and Boolean case checks in verification/scaling_rules.h. Trust includes the mapping from C to those propositions, the written induction over the range permutation, stable entry and topology, helper contracts and valid arithmetic. The differential collector and timing drivers supply finite evidence only.

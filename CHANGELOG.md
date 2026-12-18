@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Expression ordering (MSC-024)
+
+- Evaluate effectful subslice bases before the bounds on both backends. An inner terminal bound now prevents evaluation of the outer bounds.
+- Evaluate the replacement before the owned destination in safety MIR and retain indirect writes through computed pointers.
+- Add `make verify-expression-semantics` for checked scalar call bodies, nested ranges and replacement probes. [Evidence and limits](docs/verification/7bef746.md).
+
 ### Safety MIR update events (MSC-024)
 
 - Preserve writes from `&=`, `|=`, `^=`, `<<=` and `>>=` and evaluate the operand place of increments and decrements. Fourteen newly tested live-borrow conflicts now produce SC0401.

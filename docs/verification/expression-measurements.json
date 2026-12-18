@@ -1,0 +1,17 @@
+{
+  "commit": "7bef74623fa652e420df030fccece7f9fb07405f",
+  "archives": {"source_sha256":"dbbaad02bcc3d39074eee5e49d38766cc3eb8361d2b6c3d81cced8f4699a06a3","review_sha256":"fc868a431c14e5cf1e0fbfdf083bd526d31d6180f74e7edac1deb7e077e37aab","checksums":3024,"permission_comparisons":3521,"reconstructed_identical":true},
+  "parent_implementation": "9ce402e2059d27cca9f60897d69920cb4d3202d4",
+  "start": "bd6dbbeb3a8743491743039b92c06dc6ca5441e3",
+  "parent_compiler_sha256": "30f8de9d94595694b3a768a1b21958dcf883c94726e106ee7cb068e865e6376d",
+  "inventory": {"definitions":1323,"patterns":229,"structural":95,"restricted":82,"conditional":60,"bounded":91,"complete_executable":0},
+  "dispatch": {"labels":23,"selectors":80,"listed_calls":247},
+  "regressions": {"historical":[130,127],"new_pairs":[6,6],"decision_differences":0,"codegen_identical":2928},
+  "scalar": {"generated_bodies":62,"admitted":62,"unsupported":0,"limited":0,"nodes":2246,"calls":180,"statement_records":3630,"decisions":120,"edges":401,"result":117},
+  "views": {"nested_ranges":30940,"max_length":12,"strides":[1,2,4,8,16],"statements":39,"direct_install_records":12,"mutant_rejections":22},
+  "probes": {"backends":["native","filcc"],"prior_normal":"34123344677","normal":"12343344677","prior_prefix":"98","terminal_prefix":"8","terminal_status":37,"computed_install":"12344"},
+  "rules": {"affine_negative":8,"joint_negative":7,"cut_negative":3,"helper_negative":4,"source_negative":5,"general_simulation_proved":false},
+  "reproduction": {"preprocessed":224,"validator_i":16,"borrow_inputs":40,"objects_equal":51,"objects":113,"tools_equal":5,"tools":57,"differing_host":114,"expression_frontend_and_same_box":27,"sealed_expected":28,"sealed_unsupported":4,"hardware_hashes":80,"runtime_hashes":17},
+  "exit_status": {"verify-expression-semantics":0,"verify-frontend-preservation":0,"verify-summary-equivalence":0,"benchmark-summary-scaling":0,"verify-surviving-effects":0,"verify-destructor-effects":0,"verify-interprocedural":0,"verify-canonical-roots":0,"verify-origin-completeness":0,"verify-alias-correspondence":0,"verify-proofs":0,"safety-validation":0,"prepare-hardware-probes":0,"codegen-identity":0,"clean_build_b":0,"clean_build_c":0,"release_report":1,"release-validation":2},
+  "release": {"passed_local_gates":9,"omitted":0,"same_source_target_qualification":"pending"}
+}

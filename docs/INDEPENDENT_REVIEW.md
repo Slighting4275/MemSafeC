@@ -1,5 +1,7 @@
 # Independent safety review package
 
+For [7bef746](verification/7bef746.md), extract the review archive with `tar -xpzf`, check SHA256SUMS and follow REPLAY.md. Run `make verify-expression-semantics` from the clean implementation tree. Review the [24 assumptions](verification/expression-assumptions.tsv) separately from the generated [selector roster](verification/expression-routes.tsv).
+
 For [9ce402e](verification/9ce402e.md), extract with tar -xpzf, follow REPLAY.md, verify all 33 borrow inputs and compare both frontend.tsv and frontend.trace. Inspect the [24 S10 obligations](verification/frontend-obligations.tsv) before interpreting coverage.
 
 For [8bfda55](verification/8bfda55.md), use permission-preserving extraction and the packaged REPLAY.md. Include --scaling and check all 30 borrow subjects. The [comparison matrix](verification/matrix.tsv) is separate from semantic validation.

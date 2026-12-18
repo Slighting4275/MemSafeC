@@ -1,0 +1,351 @@
+owner	ordinal	selector	condition_or_callee
+SC_EXPR_INT	1	case	outer
+SC_EXPR_FLOAT	2	case	outer
+SC_EXPR_BOOL	3	case	outer
+SC_EXPR_CHAR	4	case	outer
+SC_EXPR_STR	5	case	outer
+SC_EXPR_NULLPTR	6	case	outer
+SC_EXPR_TYPE_QUERY	7	case	outer
+SC_EXPR_SIZEOF_EXPR	8	case	outer
+SC_EXPR_SIZEOF_EXPR	0	call	sc_mir_add_local
+SC_EXPR_SIZEOF_EXPR	0	call	sc_mir_emit
+SC_EXPR_SIZEOF_EXPR	0	call	sc_place_local
+SC_EXPR_SIZEOF_EXPR	0	call	sc_place_local
+SC_EXPR_SIZEOF_EXPR	1	if	 (e->kind == SC_EXPR_STR)
+SC_EXPR_SIZEOF_EXPR	0	call	sc_mir_ref
+SC_EXPR_SIZEOF_EXPR	0	call	sc_place_local
+SC_EXPR_SIZEOF_EXPR	0	call	sc_place_local
+SC_EXPR_IDENT	9	case	outer
+SC_EXPR_IDENT	0	call	sc_lookup_var
+SC_EXPR_IDENT	2	if	 (id == SC_LOCAL_NONE)
+SC_EXPR_IDENT	3	if	 (!sc_type_is_reference(ty))
+SC_EXPR_IDENT	0	call	sc_mir_add_local
+SC_EXPR_IDENT	0	call	sc_mir_emit
+SC_EXPR_IDENT	0	call	sc_place_local
+SC_EXPR_IDENT	0	call	sc_place_local
+SC_EXPR_IDENT	0	call	sc_mir_ref
+SC_EXPR_IDENT	0	call	sc_place_local
+SC_EXPR_IDENT	0	call	sc_place_local
+SC_EXPR_IDENT	4	if	 (ty->kind != SC_TY_ARRAY && sc_type_contains_reference(ty))
+SC_EXPR_IDENT	0	call	sc_ref_use
+SC_EXPR_IDENT	5	if	 (allow_move && ty->kind != SC_TY_ARRAY && sc_type_is_owned(lc->fn->locals[id].type))
+SC_EXPR_IDENT	0	call	sc_mir_add_local
+SC_EXPR_IDENT	0	call	sc_mir_emit
+SC_EXPR_IDENT	0	call	sc_place_local
+SC_EXPR_IDENT	0	call	sc_place_local
+SC_EXPR_IDENT	0	call	sc_mir_emit
+SC_EXPR_IDENT	0	call	sc_place_local
+SC_EXPR_TAKE	10	case	outer
+SC_EXPR_TAKE	0	call	sc_mir_add_local
+SC_EXPR_TAKE	6	if	 (sc_place_has_index(e->take.place))
+SC_EXPR_TAKE	0	call	sc_lower_expr
+SC_EXPR_TAKE	7	if	 (sc_extract_place(lc, e->take.place, &pl))
+SC_EXPR_TAKE	0	call	sc_mir_emit
+SC_EXPR_TAKE	0	call	sc_place_local
+SC_EXPR_UNARY	11	case	outer
+SC_EXPR_UNARY	8	if	 (e->unary.op == SC_TOK_AMP)
+SC_EXPR_UNARY	0	call	sc_extract_place
+SC_EXPR_UNARY	0	call	sc_ref_projected_place
+SC_EXPR_UNARY	9	?	                ScMirPlace storage = sc_ref_projected_place(lc, operand, projected ?
+SC_EXPR_UNARY	0	call	sc_mir_add_local
+SC_EXPR_UNARY	10	if	 (expected_ty != nullptr && expected_ty->kind == SC_TY_PTR &&                     expected_ty->ptr.inner->is_const)
+SC_EXPR_UNARY	11	if	 (ty->kind == SC_TY_PTR && ty->ptr.inner->is_const)
+SC_EXPR_UNARY	12	if	 (sc_extract_place(lc, e->unary.operand, &pl))
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_mir_ref
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	13	if	 (e->unary.op == SC_TOK_STAR)
+SC_EXPR_UNARY	0	call	sc_reject_move_behind_pointer
+SC_EXPR_UNARY	0	call	sc_lower_expr
+SC_EXPR_UNARY	14	if	 (ptr_loc != SC_LOCAL_NONE)
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_mir_add_local
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	15	if	 (sc_type_contains_reference(ty))
+SC_EXPR_UNARY	0	call	sc_mir_ref
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_ref_pointee
+SC_EXPR_UNARY	0	call	sc_ref_use
+SC_EXPR_UNARY	16	if	 (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS)
+SC_EXPR_UNARY	0	call	sc_ref_place
+SC_EXPR_UNARY	17	if	 (sc_extract_place(lc, e->unary.operand, &pl))
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	18	if	 (sc_computed_pointer(lc, storage, &pl))
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_mir_add_local
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_lower_expr
+SC_EXPR_UNARY	0	call	sc_mir_add_local
+SC_EXPR_UNARY	0	call	sc_mir_emit
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_UNARY	0	call	sc_place_local
+SC_EXPR_BINARY	12	case	outer
+SC_EXPR_BINARY	19	if	 (e->binary.op == SC_TOK_EQ)
+SC_EXPR_BINARY	0	call	sc_type_contains_reference
+SC_EXPR_BINARY	0	call	sc_place_has_index
+SC_EXPR_BINARY	20	if	 (e->binary.overwrite == nullptr)
+SC_EXPR_BINARY	0	call	sc_ref_place
+SC_EXPR_BINARY	0	call	sc_lower_expr
+SC_EXPR_BINARY	0	call	sc_mir_store
+SC_EXPR_BINARY	21	if	 (e->binary.overwrite != nullptr)
+SC_EXPR_BINARY	0	call	sc_ref_place
+SC_EXPR_BINARY	0	call	sc_extract_place
+SC_EXPR_BINARY	0	call	sc_computed_pointer
+SC_EXPR_BINARY	22	if	 (indexed_drop && has_place)
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	23	if	 (e->binary.overwrite != nullptr)
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	24	?	                        .dst = tracked ?
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	25	if	 (has_place)
+SC_EXPR_BINARY	26	if	 (lhs_pl.has_deref)
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	27	if	 (lt != nullptr && (lt->kind == SC_TY_STRUCT || lt->kind == SC_TY_ARRAY))
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	28	if	 (lhs_pl.field_depth == 0)
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	29	if	 (rhs_loc != SC_LOCAL_NONE && lhs_pl.field_depth == 0 && !lhs_pl.has_index &&                             (sc_type_is_mut_borrow(lc->fn->locals[rhs_loc].type) ||                              sc_type_is_shared_borrow(lc->fn->locals[rhs_loc].type)))
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	30	if	 (is_ref)
+SC_EXPR_BINARY	0	call	sc_mir_ref
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	31	if	 (e->binary.op == SC_TOK_AMPAMP || e->binary.op == SC_TOK_PIPEPIPE)
+SC_EXPR_BINARY	0	call	sc_lower_expr
+SC_EXPR_BINARY	0	call	sc_mir_add_block
+SC_EXPR_BINARY	0	call	sc_mir_add_block
+SC_EXPR_BINARY	0	call	sc_mir_term_condition
+SC_EXPR_BINARY	32	?	                sc_mir_term_condition(lc, e->binary.lhs, conjunction ?
+SC_EXPR_BINARY	33	?	                sc_mir_term_condition(lc, e->binary.lhs, conjunction ? rhs : done, conjunction ?
+SC_EXPR_BINARY	0	call	sc_lower_expr
+SC_EXPR_BINARY	0	call	sc_mir_term_goto
+SC_EXPR_BINARY	0	call	sc_mir_add_local
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	34	if	 (sc_is_assign_tok(e->binary.op))
+SC_EXPR_BINARY	0	call	sc_ref_place
+SC_EXPR_BINARY	0	call	sc_lower_expr
+SC_EXPR_BINARY	35	if	 (sc_extract_place(lc, e->binary.lhs, &lhs_pl) ||                     sc_computed_pointer(lc, storage, &lhs_pl))
+SC_EXPR_BINARY	36	if	 (lhs_pl.has_deref)
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	0	call	sc_mir_add_local
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	0	call	sc_lower_expr
+SC_EXPR_BINARY	0	call	sc_lower_expr
+SC_EXPR_BINARY	0	call	sc_mir_add_local
+SC_EXPR_BINARY	0	call	sc_mir_emit
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_BINARY	0	call	sc_place_local
+SC_EXPR_MEMBER	13	case	outer
+SC_EXPR_MEMBER	0	call	sc_place_has_index
+SC_EXPR_MEMBER	37	if	 (indexed)
+SC_EXPR_MEMBER	0	call	sc_reject_indexed_move
+SC_EXPR_MEMBER	0	call	sc_named_field_read
+SC_EXPR_MEMBER	38	if	 (projected)
+SC_EXPR_MEMBER	0	call	sc_reject_move_behind_pointer
+SC_EXPR_MEMBER	0	call	sc_ref_projected_place
+SC_EXPR_MEMBER	0	call	sc_mir_emit
+SC_EXPR_MEMBER	39	if	 (e->member.is_arrow)
+SC_EXPR_MEMBER	40	if	 (!indexed)
+SC_EXPR_MEMBER	0	call	sc_reject_move_behind_pointer
+SC_EXPR_MEMBER	0	call	sc_check_variant
+SC_EXPR_MEMBER	0	call	sc_lower_expr
+SC_EXPR_MEMBER	0	call	sc_ref_pointee
+SC_EXPR_MEMBER	41	if	 (base_loc != SC_LOCAL_NONE)
+SC_EXPR_MEMBER	0	call	sc_mir_emit
+SC_EXPR_MEMBER	0	call	sc_place_local
+SC_EXPR_MEMBER	0	call	sc_mir_emit
+SC_EXPR_MEMBER	42	if	 (slice_member)
+SC_EXPR_MEMBER	0	call	sc_lower_expr
+SC_EXPR_MEMBER	0	call	sc_ref_place
+SC_EXPR_MEMBER	0	call	sc_check_variant
+SC_EXPR_MEMBER	43	if	 (sc_extract_place(lc, e, &pl))
+SC_EXPR_MEMBER	44	if	 (pl.has_deref && !indexed)
+SC_EXPR_MEMBER	0	call	sc_reject_move_behind_pointer
+SC_EXPR_MEMBER	0	call	sc_type_is_owned
+SC_EXPR_MEMBER	0	call	sc_mir_emit
+SC_EXPR_MEMBER	45	?	                        .kind = moves ?
+SC_EXPR_MEMBER	0	call	sc_place_local
+SC_EXPR_MEMBER	0	call	sc_mir_add_local
+SC_EXPR_MEMBER	0	call	sc_mir_emit
+SC_EXPR_MEMBER	0	call	sc_place_local
+SC_EXPR_MEMBER	0	call	sc_place_local
+SC_EXPR_MEMBER	46	if	 (sc_type_contains_reference(ty))
+SC_EXPR_MEMBER	47	if	 (slice_member)
+SC_EXPR_MEMBER	0	call	sc_mir_ref
+SC_EXPR_MEMBER	0	call	sc_place_local
+SC_EXPR_MEMBER	0	call	sc_ref_pointee
+SC_EXPR_MEMBER	0	call	sc_mir_ref
+SC_EXPR_MEMBER	0	call	sc_place_local
+SC_EXPR_MEMBER	48	?	                               projected ?
+SC_EXPR_MEMBER	0	call	sc_ref_member
+SC_EXPR_MEMBER	0	call	sc_ref_use
+SC_EXPR_INDEX	14	case	outer
+SC_EXPR_INDEX	0	call	sc_reject_indexed_move
+SC_EXPR_INDEX	0	call	sc_extract_place
+SC_EXPR_INDEX	49	if	 (has_base)
+SC_EXPR_INDEX	0	call	sc_mir_emit
+SC_EXPR_INDEX	50	if	 (sc_index_plan(e, false).kind == SC_INDEX_CSTR && e->index.base->ty->ptr.is_nullable)
+SC_EXPR_INDEX	0	call	sc_mir_emit
+SC_EXPR_INDEX	51	?	                ?
+SC_EXPR_INDEX	0	call	sc_ref_array
+SC_EXPR_INDEX	0	call	sc_ref_indirect
+SC_EXPR_INDEX	0	call	sc_lower_expr
+SC_EXPR_INDEX	0	call	sc_mir_emit
+SC_EXPR_INDEX	52	if	 (e->index.base->ty->kind == SC_TY_SLICE)
+SC_EXPR_INDEX	53	?	                ScMirPlace access = has_base && e->index.base->kind == SC_EXPR_IDENT ?
+SC_EXPR_INDEX	0	call	sc_mir_emit
+SC_EXPR_INDEX	0	call	sc_mir_add_local
+SC_EXPR_INDEX	0	call	sc_mir_emit
+SC_EXPR_INDEX	0	call	sc_place_local
+SC_EXPR_INDEX	0	call	sc_place_local
+SC_EXPR_INDEX	54	if	 (sc_type_contains_reference(ty))
+SC_EXPR_INDEX	0	call	sc_mir_ref
+SC_EXPR_INDEX	0	call	sc_place_local
+SC_EXPR_INDEX	0	call	sc_ref_project
+SC_EXPR_INDEX	0	call	sc_ref_use
+SC_EXPR_SUBSLICE	15	case	outer
+SC_EXPR_SUBSLICE	0	call	sc_extract_place
+SC_EXPR_SUBSLICE	55	if	 (base->ty->kind != SC_TY_ARRAY)
+SC_EXPR_SUBSLICE	0	call	sc_ref_indirect
+SC_EXPR_SUBSLICE	56	if	 (has_pl && base_pl.has_deref && !base_pl.has_index && base->kind == SC_EXPR_MEMBER)
+SC_EXPR_SUBSLICE	0	call	sc_ref_projected_place
+SC_EXPR_SUBSLICE	0	call	sc_ref_array
+SC_EXPR_SUBSLICE	0	call	sc_lower_expr
+SC_EXPR_SUBSLICE	0	call	sc_lower_expr
+SC_EXPR_SUBSLICE	0	call	sc_mir_emit
+SC_EXPR_SUBSLICE	0	call	sc_mir_add_local
+SC_EXPR_SUBSLICE	57	if	 (has_pl)
+SC_EXPR_SUBSLICE	58	if	 (base->ty->kind == SC_TY_SLICE && !sc_type_is_owned(base->ty))
+SC_EXPR_SUBSLICE	59	if	 (expected_ty != nullptr && expected_ty->kind == SC_TY_SLICE &&                     expected_ty->slice.is_const_elem)
+SC_EXPR_SUBSLICE	0	call	sc_mir_emit
+SC_EXPR_SUBSLICE	0	call	sc_place_local
+SC_EXPR_SUBSLICE	0	call	sc_mir_emit
+SC_EXPR_SUBSLICE	0	call	sc_place_local
+SC_EXPR_SUBSLICE	0	call	sc_place_local
+SC_EXPR_SUBSLICE	0	call	sc_mir_ref
+SC_EXPR_SUBSLICE	0	call	sc_place_local
+SC_EXPR_TERNARY	16	case	outer
+SC_EXPR_TERNARY	0	call	sc_lower_expr
+SC_EXPR_TERNARY	0	call	sc_mir_add_local
+SC_EXPR_TERNARY	0	call	sc_mir_add_block
+SC_EXPR_TERNARY	0	call	sc_mir_add_block
+SC_EXPR_TERNARY	0	call	sc_mir_add_block
+SC_EXPR_TERNARY	0	call	sc_mir_term_condition
+SC_EXPR_TERNARY	60	for	 (size_t i = 0; i < 2; ++i)
+SC_EXPR_TERNARY	61	if	 (ty->kind == SC_TY_ARRAY)
+SC_EXPR_TERNARY	0	call	sc_ref_array
+SC_EXPR_TERNARY	0	call	sc_lower_expr
+SC_EXPR_TERNARY	0	call	sc_mir_emit
+SC_EXPR_TERNARY	0	call	sc_place_local
+SC_EXPR_TERNARY	0	call	sc_place_local
+SC_EXPR_TERNARY	62	if	 (ty->kind != SC_TY_ARRAY && sc_type_contains_reference(ty))
+SC_EXPR_TERNARY	0	call	sc_mir_ref
+SC_EXPR_TERNARY	0	call	sc_place_local
+SC_EXPR_TERNARY	0	call	sc_place_local
+SC_EXPR_TERNARY	63	if	 (ty->kind == SC_TY_ARRAY)
+SC_EXPR_TERNARY	0	call	sc_mir_ref
+SC_EXPR_TERNARY	0	call	sc_place_local
+SC_EXPR_TERNARY	0	call	sc_mir_term_goto
+SC_EXPR_CALL	17	case	outer
+SC_EXPR_CALL	64	if	 (e->call.arg_count > 0)
+SC_EXPR_CALL	0	call	sc_arena_calloc_aligned
+SC_EXPR_CALL	0	call	sc_arena_calloc_aligned
+SC_EXPR_CALL	65	if	 (callee_ty != nullptr && callee_ty->kind == SC_TY_PTR)
+SC_EXPR_CALL	0	call	sc_lower_expr
+SC_EXPR_CALL	66	for	 (size_t i = 0; i < e->call.arg_count; ++i)
+SC_EXPR_CALL	67	if	 (callee_ty != nullptr && callee_ty->kind == SC_TY_FUNC &&                     i < callee_ty->func.param_count)
+SC_EXPR_CALL	68	if	 (i == 0 && e->call.arg_count > 1 &&                     e->call.args[i]->kind == SC_EXPR_UNARY &&                     e->call.args[i]->unary.op == SC_TOK_AMP &&                     param_ty != nullptr && sc_type_is_mut_borrow(param_ty))
+SC_EXPR_CALL	0	call	sc_mir_add_local
+SC_EXPR_CALL	69	if	 (sc_extract_place(lc, e->call.args[i]->unary.operand, &pl))
+SC_EXPR_CALL	0	call	sc_mir_emit
+SC_EXPR_CALL	0	call	sc_place_local
+SC_EXPR_CALL	0	call	sc_mir_ref
+SC_EXPR_CALL	0	call	sc_place_local
+SC_EXPR_CALL	0	call	sc_ref_place
+SC_EXPR_CALL	0	call	sc_lower_expr
+SC_EXPR_CALL	70	if	 (arg->ty->kind == SC_TY_ARRAY && param_ty != nullptr &&                         (param_ty->kind == SC_TY_PTR || param_ty->kind == SC_TY_ARRAY))
+SC_EXPR_CALL	0	call	sc_arena_calloc_aligned
+SC_EXPR_CALL	0	call	sc_ref_array
+SC_EXPR_CALL	0	call	sc_mir_add_local
+SC_EXPR_CALL	0	call	sc_mir_ref
+SC_EXPR_CALL	0	call	sc_place_local
+SC_EXPR_CALL	71	if	 (sc_extract_place(lc, arg, &array))
+SC_EXPR_CALL	0	call	sc_mir_emit
+SC_EXPR_CALL	0	call	sc_type_is_owned
+SC_EXPR_CALL	0	call	sc_lower_expr
+SC_EXPR_CALL	0	call	sc_mir_store
+SC_EXPR_CALL	0	call	sc_ref_snapshot
+SC_EXPR_CALL	0	call	sc_mir_add_local
+SC_EXPR_CALL	72	?	            ScSymId cname = direct ?
+SC_EXPR_CALL	0	call	sc_mir_emit
+SC_EXPR_CALL	0	call	sc_place_local
+SC_EXPR_CAST	18	case	outer
+SC_EXPR_BIT_CAST	19	case	outer
+SC_EXPR_BIT_CAST	0	call	sc_lower_expr
+SC_EXPR_BIT_CAST	0	call	sc_mir_add_local
+SC_EXPR_BIT_CAST	73	if	 (src_loc != SC_LOCAL_NONE && sc_type_is_owned(ty))
+SC_EXPR_BIT_CAST	0	call	sc_mir_emit
+SC_EXPR_BIT_CAST	0	call	sc_place_local
+SC_EXPR_BIT_CAST	0	call	sc_place_local
+SC_EXPR_BIT_CAST	0	call	sc_mir_emit
+SC_EXPR_BIT_CAST	0	call	sc_place_local
+SC_EXPR_BIT_CAST	0	call	sc_place_local
+SC_EXPR_BIT_CAST	74	if	 (sc_type_is_reference(ty))
+SC_EXPR_BIT_CAST	0	call	sc_mir_ref
+SC_EXPR_BIT_CAST	0	call	sc_place_local
+SC_EXPR_BIT_CAST	0	call	sc_place_local
+SC_EXPR_INIT_LIST	20	case	outer
+SC_EXPR_INIT_LIST	0	call	sc_mir_add_local
+SC_EXPR_INIT_LIST	0	call	sc_place_local
+SC_EXPR_INIT_LIST	0	call	sc_mir_emit
+SC_EXPR_INIT_LIST	0	call	sc_place_local
+SC_EXPR_INIT_LIST	75	if	 (sc_type_contains_reference(ty))
+SC_EXPR_INIT_LIST	0	call	sc_mir_ref
+SC_EXPR_INIT_LIST	0	call	sc_place_local
+SC_EXPR_INIT_LIST	76	for	 (size_t i = 0; i < e->init_list.count; ++i)
+SC_EXPR_INIT_LIST	77	if	 (ty->kind == SC_TY_STRUCT)
+SC_EXPR_INIT_LIST	78	if	 (field >= ty->record->field_count)
+SC_EXPR_INIT_LIST	0	call	sc_ref_project
+SC_EXPR_INIT_LIST	79	if	 (ty->kind == SC_TY_ARRAY)
+SC_EXPR_INIT_LIST	0	call	sc_ref_project
+SC_EXPR_INIT_LIST	0	call	sc_lower_expr
+SC_EXPR_INIT_LIST	0	call	sc_mir_store
+SC_EXPR_INIT_LIST	80	if	 (sc_type_contains_reference(item_type))
+SC_EXPR_INIT_LIST	0	call	sc_mir_ref
+SC_EXPR_INIT_LIST	0	call	sc_place_local
+SC_EXPR_GENERIC	21	case	outer
+SC_EXPR_DROP_FREE	22	case	outer
+SC_EXPR_ARENA_ALLOC	23	case	outer
+SC_EXPR_ARENA_ALLOC	0	call	sc_mir_add_local
+SC_EXPR_ARENA_ALLOC	0	call	sc_mir_emit
+SC_EXPR_ARENA_ALLOC	0	call	sc_place_local
+SC_EXPR_ARENA_ALLOC	0	call	sc_place_local
