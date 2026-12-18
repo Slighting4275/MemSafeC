@@ -23,6 +23,7 @@ typedef struct ScMirPlace {
     uint32_t local;
     uint32_t fields[SC_MAX_PLACE_DEPTH];
     uint8_t field_depth;
+    uint8_t overlap_at; /* One-based first overlapping variant selector, or zero. */
     bool has_deref;
     bool has_index;
     const ScMirFieldPath *ref_path; /* Full projection for region analysis */
@@ -45,6 +46,7 @@ static inline bool sc_place_conflicts(ScMirPlace a, ScMirPlace b) {
     }
     uint8_t min_d = a.field_depth < b.field_depth ? a.field_depth : b.field_depth;
     for (uint8_t i = 0; i < min_d; ++i) {
+        if (a.overlap_at == i + 1 || b.overlap_at == i + 1) return true;
         if (a.fields[i] != b.fields[i]) {
             return false; /* Disjoint struct fields! */
         }
@@ -202,6 +204,7 @@ typedef struct ScMirFunc {
     uint32_t local_count;
     uint32_t local_cap;
     uint32_t loan_slots;   /* Extra reference-bearing leaves */
+    ScLoanRange *incoming; /* Non-scalar formal leaves and tracked pointee leaves */
     uint32_t loan_scratch; /* Largest parallel assignment */
 
     ScMirBlock *blocks;

@@ -296,6 +296,8 @@ static bool sc_extract_place_impl(const ScLowerCtx *lc, const ScExpr *e, ScMirPl
         if (rec_ty != nullptr && rec_ty->kind == SC_TY_STRUCT && base.field_depth < SC_MAX_PLACE_DEPTH) {
             for (size_t i = 0; i < rec_ty->record->field_count; ++i) {
                 if (rec_ty->record->fields[i].name == e->member.field) {
+                    if (!base.overlap_at && (rec_ty->record->is_union || rec_ty->record->fields[i].is_union_variant))
+                        base.overlap_at = base.field_depth + 1;
                     base.fields[base.field_depth++] = (uint32_t)i;
                     break;
                 }

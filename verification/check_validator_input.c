@@ -1037,6 +1037,7 @@ static int liveness_proof(void) {
 #include "borrow_solver_rules.h"
 #include "borrow_block_rules.h"
 #include "origin_rules.h"
+#include "root_rules.h"
 #include "storage_rules.h"
 
 int main(int argc, char **argv) {

@@ -317,6 +317,10 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS origin frontend: 14 accepted and 24 SC0401 decisions") &&
             strstr(result.out.data,"PASS origin induction: 9 rules") &&
             strstr(result.out.data,"PASS origin collector: 38 points, 132 bindings, 28 ancestors, 48 invalid obligations, 48 extra invalid facts") &&
+            strstr(result.out.data,"PASS root precision: 18 loop, 6 combined, 24 alternative, 8 extra uses, 4 necessary uses") &&
+            strstr(result.out.data,"PASS root frontend: 11 accepted and 11 SC0401 decisions") &&
+            strstr(result.out.data,"PASS root collector: 140 exact, 36 conservative, 4 incoming leaves") &&
+            strstr(result.out.data,"PASS canonical roots: seed, target image, first edge and conflict induction") &&
             strstr(result.out.data,"PASS borrow composition: 25 MIR kinds, block prefix, site mapping, program decision, 7 rejected mutations") &&
             strstr(result.out.data,"PASS borrow transfer induction: 7 source bodies, 7 semantic mutants rejected") &&
             strstr(result.out.data,"PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected") &&
@@ -449,6 +453,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/borrow_solver_rules.h","verification/ownership_test.c","verification/borrow_block_rules.h",
         "verification/storage_rules.h","verification/storage_collect.h","verification/storage_cases.h",
         "verification/origin_rules.h","verification/origin_source_rules.h","verification/origin_collect.h","verification/origin_cases.h",
+        "verification/root_cases.h","verification/root_rules.h","verification/root_collect.h",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

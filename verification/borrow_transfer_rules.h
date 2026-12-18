@@ -42,7 +42,7 @@ static bool borrow_decode(const char *bits,const char *unit,BorrowCode *p) {
     need(&s,";}if(a.local!=b.local){return");
     p->different=loan_literal(&s);
     need(&s,";}uint8_t min_d=a.field_depth<b.field_depth?a.field_depth:b.field_depth;"
-        "for(uint8_t i=0;i<min_d;++i){if(a.fields[i]");
+        "for(uint8_t i=0;i<min_d;++i){if(a.overlap_at==i+1||b.overlap_at==i+1)return true;if(a.fields[i]");
     p->equal_field=borrow_choice(&s,"==","!=");
     need(&s,"b.fields[i]){return");
     p->diverged=loan_literal(&s);
@@ -53,19 +53,22 @@ static bool borrow_decode(const char *bits,const char *unit,BorrowCode *p) {
     if (!s.next) return false;
     need(&s,"static bool sc_extend_ancestry(ScLoan *loans,uint32_t site,const ScBitSet *parents){"
         "ScBitSet *row=&loans[site].ancestors;bool changed=sc_bitset_union_with(row,parents);"
+        "if(loans[site].parents.words!=nullptr)changed|=sc_bitset_union_with(&loans[site].parents,parents);"
         "for(uint32_t k=0;k<parents->num_bits;++k){if(sc_bitset_test(parents,k)");
     p->parent_or=borrow_choice(&s,"||","&&");
     need(&s,"loans[k].ancestors.words!=nullptr){changed");
     p->replace_gain=!take(&s,"|");
     need(&s,"=sc_bitset_union_with(row,&loans[k].ancestors);}}return changed;}");
+    s=(Source){.next=strstr(unit,"static bool sc_ancestor_conflict(")};
+    if (!s.next) return false;
     need(&s,"static bool sc_ancestor_conflict(const ScLoan *loans,const ScLoan *child,"
         "const ScBorrowState *st,uint32_t count,ScMirPlace access){"
         "const ScBitSet *row=&child->ancestors;if(row->words==nullptr)return");
     p->empty=loan_literal(&s);
     need(&s,";if(access.has_deref && access.local<count && sc_bitset_intersects(row,&st->loans[access.local])){"
-        "if(access.local!=child->place.local");
+        "if(sc_place_conflicts(child->place,access)");
     p->alias_and=borrow_choice(&s,"&&","||");
-    need(&s,"sc_place_conflicts(child->place,access))return");
+    need(&s,"sc_projected_conflict(loans,child,&st->loans[access.local],access))return");
     p->alias_hit=loan_literal(&s);
     need(&s,";}for(uint32_t k=0;k<row->num_bits;++k){if(sc_bitset_test(row,k)");
     p->root_or=borrow_choice(&s,"||","&&");
@@ -130,6 +133,7 @@ static bool borrow_steps(BorrowCode p) {
         bool region=(p.region_or?(member||a):(member&&a))?p.region_hit:b;
         bool root=(p.root_or?(member||a):(member&&a))?p.root_hit:b;
         if (region!=((member&&a)||b) || root!=((member&&a)||b)) return false;
+        /* Here distinct and other stand for the direct and projected hits. */
         bool early=deref_match && (p.alias_and?(distinct&&other):(distinct||other));
         if ((early?p.alias_hit:root)!=((deref_match&&(distinct||other))||root)) return false;
 
@@ -174,7 +178,7 @@ static int borrow_transfer_proof(const char *bit_path,const char *borrow_path) {
         !borrow_mutant(bits,unit,unit,"if (a.fields[i]","!=","==") ||
         !borrow_mutant(bits,unit,unit,"changed |= sc_bitset_union_with(row","|="," =") ||
         !borrow_mutant(bits,unit,unit,"static bool sc_ancestor_in_region(","&&","||") ||
-        !borrow_mutant(bits,unit,unit,"access.local != child->place.local","||","&&") ||
+        !borrow_mutant(bits,unit,unit,"sc_place_conflicts(child->place, access)","||","&&") ||
         !borrow_mutant(bits,unit,unit,"if (is_write || ln->is_mut)","||","&&")) return 1;
     puts("PASS borrow transfer induction: 7 source bodies, 7 semantic mutants rejected");
     return 0;

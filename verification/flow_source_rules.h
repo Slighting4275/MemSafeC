@@ -98,6 +98,7 @@ static bool admit_region_inputs(const char *unit) {
         "return sc_region_project(check->locals[place.local].view, place.ref_path); "
         "}")) return false;
     if (!cleanup_body(unit, "static ScRegionView sc_region_target_view(const ScRegionCheck *check, uint32_t id, ScMirPlace place) {",
+        "if(id==SC_REGION_UNKNOWN)return check->unknown_memory;"
         "return sc_region_project(check->origins[id].view, place.ref_path); "
         "}")) return false;
     if (!cleanup_body(unit, "static const ScBitSet *sc_region_untracked(const ScRegionCheck *check, uint32_t local) {",

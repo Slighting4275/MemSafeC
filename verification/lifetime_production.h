@@ -96,6 +96,9 @@ static void shared_storage_loads(void) {
     ScMirLocal mir_locals[3]={{.type=&reference},{.type=&reference},{.type=&reference}};
     ScMirFunc fn={.locals=mir_locals,.local_count=3};
     ScBitSet state[11];
+    ScBitSet gather[11];
+    ck.call_entry=gather;
+    for (unsigned i=0;i<11;++i) gather[i]=sc_bitset_new(&arena,16);
     for (unsigned i=0;i<11;++i) state[i]=sc_bitset_new(&arena,16);
     ck.fn=&fn; ck.locals=locals; ck.origins=origins; ck.origin_count=16;
     ck.unknown=sc_bitset_new(&arena,16); ck.combined=sc_bitset_new(&arena,16);

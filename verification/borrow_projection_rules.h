@@ -78,6 +78,7 @@ static bool borrow_conflict_induction(void) {
 static bool verify_borrow_projection_source(const char *unit) {
     if (!cleanup_body(unit, "static bool sc_extend_ancestry(ScLoan *loans, uint32_t site, const ScBitSet *parents) {",
         "ScBitSet *row=&loans[site].ancestors; bool changed=sc_bitset_union_with(row,parents);"
+        "if(loans[site].parents.words!=nullptr)changed|=sc_bitset_union_with(&loans[site].parents,parents);"
         "for(uint32_t k=0;k<parents->num_bits;++k){"
         "if(sc_bitset_test(parents,k) && loans[k].ancestors.words!=nullptr){"
         "changed |= sc_bitset_union_with(row,&loans[k].ancestors);}}return changed;}")) return false;
@@ -88,14 +89,14 @@ static bool verify_borrow_projection_source(const char *unit) {
         "const ScBorrowState *st,uint32_t count,ScMirPlace access){"
         "const ScBitSet *row=&child->ancestors; if(row->words==nullptr)return false;"
         "if(access.has_deref && access.local<count && sc_bitset_intersects(row,&st->loans[access.local])){"
-        "if(access.local!=child->place.local || sc_place_conflicts(child->place,access))return true;}"
+        "if(sc_place_conflicts(child->place,access)||sc_projected_conflict(loans,child,&st->loans[access.local],access))return true;}"
         "for(uint32_t k=0;k<row->num_bits;++k){"
         "if(sc_bitset_test(row,k) && sc_place_conflicts(loans[k].place,access))return true;}return false;}")) return false;
     return cleanup_body(unit, "static inline bool sc_place_conflicts(ScMirPlace a, ScMirPlace b) {",
         "if (a.local == SC_LOCAL_NONE || b.local == SC_LOCAL_NONE) { return false; }"
         "if (a.local != b.local) { return false; }"
         "uint8_t min_d = a.field_depth < b.field_depth ? a.field_depth : b.field_depth;"
-        "for (uint8_t i = 0; i < min_d; ++i) { if (a.fields[i] != b.fields[i]) { return false; } } return true; }") &&
+        "for (uint8_t i = 0; i < min_d; ++i) { if(a.overlap_at==i+1||b.overlap_at==i+1)return true; if (a.fields[i] != b.fields[i]) { return false; } } return true; }") &&
         cleanup_body(unit, "static void sc_bstate_copy(ScBorrowState *dst, const ScBorrowState *src, uint32_t n_locals) {",
         "for (uint32_t l = 0; l < n_locals; ++l) { if (dst->loans[l].num_words > 0) {"
         "memcpy(dst->loans[l].words, src->loans[l].words, dst->loans[l].num_words * sizeof(uint64_t)); }"

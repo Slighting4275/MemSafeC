@@ -23,6 +23,7 @@
 typedef struct ScLoan {
     uint32_t id;
     ScBitSet ancestors;
+    ScBitSet parents; /* Direct edges retain the projection coordinate system. */
     ScMirPlace place;
     bool is_mut;
     bool is_two_phase;
@@ -44,12 +45,35 @@ typedef struct ScBorrowState {
 static bool sc_extend_ancestry(ScLoan *loans, uint32_t site, const ScBitSet *parents) {
     ScBitSet *row = &loans[site].ancestors;
     bool changed = sc_bitset_union_with(row, parents);
+    if (loans[site].parents.words != nullptr) changed |= sc_bitset_union_with(&loans[site].parents, parents);
     for (uint32_t k = 0; k < parents->num_bits; ++k) {
         if (sc_bitset_test(parents, k) && loans[k].ancestors.words != nullptr) {
             changed |= sc_bitset_union_with(row, &loans[k].ancestors);
         }
     }
     return changed;
+}
+
+/* A copied parent supplies the same coordinate system. Test each
+ * possible first step out of that parent. An abstract edge can contribute
+ * excess hits, but a disjoint final step cannot hide an earlier hit.
+ * Return sites have no projection and cover the whole parent. */
+static bool sc_projected_conflict(const ScLoan *loans, const ScLoan *child,
+                                  const ScBitSet *parents, ScMirPlace access) {
+    if (child->parents.words == nullptr || sc_bitset_intersects(&child->parents, parents)) {
+        ScMirPlace path = child->place;
+        path.local = access.local;
+        if (sc_place_conflicts(path, access)) return true;
+    }
+    for (uint32_t k = 0; k < child->ancestors.num_bits; ++k) {
+        if (!sc_bitset_test(&child->ancestors, k)) continue;
+        const ScBitSet *row = &loans[k].parents;
+        if (row->words == nullptr || !sc_bitset_intersects(row, parents)) continue;
+        ScMirPlace path = loans[k].place;
+        path.local = access.local;
+        if (sc_place_conflicts(path, access)) return true;
+    }
+    return false;
 }
 
 /* The ordinary direct place comparison handles the immediate holder.
@@ -61,7 +85,8 @@ static bool sc_ancestor_conflict(const ScLoan *loans, const ScLoan *child,
     if (row->words == nullptr) return false;
     if (access.has_deref && access.local < count &&
         sc_bitset_intersects(row, &st->loans[access.local])) {
-        if (access.local != child->place.local || sc_place_conflicts(child->place, access)) return true;
+        if (sc_place_conflicts(child->place, access) ||
+            sc_projected_conflict(loans, child, &st->loans[access.local], access)) return true;
     }
     for (uint32_t k = 0; k < row->num_bits; ++k) {
         if (sc_bitset_test(row, k) && sc_place_conflicts(loans[k].place, access)) return true;
@@ -491,15 +516,17 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
             }
         }
     }
-    if (n_loans == 0) {
-        return;
-    }
 
     /* A parameter has authority without a local issue statement. Its
      * placeholder identifies an incoming reference, never a storage root. */
     for (uint32_t l = 0; fn->locals != nullptr && l < fn->local_count; ++l) {
         if (fn->locals[l].is_param && sc_type_is_reference(fn->locals[l].type)) ++n_loans;
     }
+    for (const ScLoanRange *r = fn->incoming; r != nullptr; r = r->next) {
+        if (r->width > UINT32_MAX - n_loans) abort();
+        n_loans += r->width;
+    }
+    if (!n_loans) return;
     ScLoan *loans = sc_arena_alloc_array(arena, ScLoan, n_loans);
     uint32_t **stmt_maps = sc_arena_alloc_array(arena, uint32_t *, fn->block_count);
     uint32_t lid = 0;
@@ -515,6 +542,7 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
                 loans[lid] = (ScLoan){
                     .id = lid,
                     .ancestors = returned || bb->stmts[i].src.has_deref ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
+                    .parents = returned || bb->stmts[i].src.has_deref ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
                     .place = returned ? sc_place_local(SC_LOCAL_NONE) : bb->stmts[i].src,
                     .is_mut = returned ? sc_type_is_mut_borrow(fn->locals[bb->stmts[i].dst.local].type) : bb->stmts[i].is_mut,
                     .is_two_phase = bb->stmts[i].is_two_phase,
@@ -548,6 +576,14 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
         sc_bitset_set(&in_st[0].loans[l], lid++);
     }
 
+    /* A symbolic input identifies an incoming value, not a proof of
+     * disjointness. Mutable is an upper bound for conflict checks only. */
+    for (const ScLoanRange *r = fn->incoming; r != nullptr; r = r->next) {
+        for (uint32_t i = 0; i < r->width; ++i) {
+            loans[lid] = (ScLoan){ .id = lid, .place = sc_place_local(SC_LOCAL_NONE), .is_mut = true };
+            sc_bitset_set(&in_st[0].loans[r->first + i], lid++);
+        }
+    }
     sc_solve_borrow_states(fn, loans, n_loans, stmt_maps, in_st, out_st, &tmp);
 
     /* Final diagnostic pass */

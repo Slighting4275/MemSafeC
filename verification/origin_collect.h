@@ -3,6 +3,7 @@
  * Older child instances are overwritten before use on a back edge. */
 static void collect_origins(ScArena *arena) {
     unsigned points=0,bindings=0,ancestors=0,bad=0,extra=0;
+    unsigned back=0,both=0,path=0,used=0,actual=0;
     for(unsigned epoch=1;epoch<=2;epoch++) {
         ScLoan loans[3]={};
         ScMirStmt init[2]={},store[2]={};
@@ -37,6 +38,24 @@ static void collect_origins(ScArena *arena) {
             sc_bstate_alloc(arena,&out[i],8,3);
         }
         sc_solve_borrow_states(&fn,loans,3,maps,in,out,&tmp);
+        ScSourceManager sources;
+        sc_srcmgr_init(&sources);
+        ScFileId file=sc_srcmgr_add_buffer(&sources,"collector.sc","a",1);
+        FILE *sink=tmpfile();
+        CHECK(sink);
+        ScDiagEngine diag={.srcmgr=&sources,.out=sink};
+        for(unsigned pc=0;pc<6;pc++){
+            for(size_t j=0;j<blocks[pc].stmt_count;j++) blocks[pc].stmts[j].span=sc_span_make(file,0,1);
+            sc_bstate_copy(&tmp,&in[pc],8);
+            CHECK(!sc_transfer_borrow_block(&fn,&blocks[pc],loans,3,maps[pc],&tmp,&diag));
+            CHECK(sc_bstate_equals(&tmp,&out[pc],8));
+            CHECK(diag.error_count==(pc>=3));
+        }
+        char log[4096]={};
+        CHECK(fflush(sink)==0 && fseek(sink,0,SEEK_SET)==0);
+        CHECK(fread(log,1,sizeof log-1,sink)>0 && strstr(log,"error[SC0401]"));
+        CHECK(fclose(sink)==0);
+        sc_srcmgr_destroy(&sources);
         /* Concrete state uses 0 for absent and 1,2 for distinct roots.
          * Merge only identical states, independent of production joins. */
         bool seen[6][3][3][2]={};
@@ -75,6 +94,11 @@ static void collect_origins(ScArena *arena) {
                 CHECK(sc_bitset_test(&s->loans[h],root-1));
                 bool conflict=w&&byte_overlap(first,root==1?first:second);
                 CHECK(!conflict||s->invalid[h]);
+                if(!conflict&&s->invalid[h]){
+                    if(!w&&root==1)back++; else if(!w)both++; else path++;
+                    used+=pc==3&&h==7;
+                }
+                actual+=pc==3&&h==7&&conflict;
                 bad+=conflict; extra+=!conflict&&s->invalid[h]; ++bindings;
             }
             if(c) {
@@ -84,6 +108,8 @@ static void collect_origins(ScArena *arena) {
             }
         }
     }
+    CHECK(back==18&&both==6&&path==24&&used==8&&actual==4);
+    printf("PASS root precision: %u loop, %u combined, %u alternative, %u extra uses, %u necessary uses\n",back,both,path,used,actual);
     printf("PASS origin collector: %u points, %u bindings, %u ancestors, %u invalid obligations, %u extra invalid facts\n",
            points,bindings,ancestors,bad,extra);
     /* A right shift would overwrite the second input without gather. */
