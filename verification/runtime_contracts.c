@@ -17,20 +17,34 @@ static void build(const char *compiler, const char *backend, const char *output,
 }
 
 static void read_contract(const char *compiler, const char *source, const char *output, const char *dir) {
-    static const char program[] =
+    static const char format[] =
         "#include <stdint.h>\n"
         "int main(int argc, char **argv) {\n"
         "    if (argc != 2) return 1;\n"
         "    int fd = sc_open_read(argv[1u]); if (fd < 0) return 2;\n"
         "    uint8_t bytes[5] = {65, 66, 67, 68, 69}; uint8_t[_Slice] view = bytes[1u..4u];\n"
         "    int64_t n = sc_read_fd(fd, &view[0u], 0u); if (n != 0 || bytes[1u] != 66u) return 3;\n"
+        "%s"
         "    n = sc_read_fd(fd, &view[0u], 3u);\n"
         "    if (n != 2 || bytes[0u] != 65u || bytes[3u] != 68u || bytes[4u] != 69u) return 4;\n"
+        "%s"
         "    if (sc_write_stdout(&view[0u], 2u) != 2) return 5;\n"
         "    n = sc_read_fd(fd, &view[0u], 1u); if (n != 0 || view[0u] != 79u) return 6;\n"
         "    if (sc_close_fd(fd) != 0) return 7;\n"
         "    return sc_read_fd(-1, &view[0u], 1u) < 0 && view[0u] == 79u ? 0 : 8;\n"
         "}\n";
+    char program[2048];
+    /* The original subject reuses an exclusive view after inspecting
+     * the backing array. Keep that program as a diagnostic control. */
+    int size = snprintf(program, sizeof program, format, "", "");
+    REQUIRE(size > 0 && (size_t)size < sizeof program);
+    write_file(source, program);
+    Result stale = run_command((const char *[]){ compiler, "check", source, nullptr });
+    REQUIRE(stale.status == 1 && strstr(stale.err.data, "error[SC0401]"));
+    free_result(stale);
+    const char renew[] = "    view = bytes[1u..4u];\n";
+    size = snprintf(program, sizeof program, format, renew, renew);
+    REQUIRE(size > 0 && (size_t)size < sizeof program);
     char input[160];
     snprintf(input, sizeof input, "%s/input", dir);
     write_file(input, "OK");
