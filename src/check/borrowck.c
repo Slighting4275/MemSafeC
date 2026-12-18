@@ -393,6 +393,14 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
             case SC_MIR_DROP:
                 for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next)
                     sc_report_if_invalid(diag, st, loans, n_loans, r->first, n_locals, s->span);
+                for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next) {
+                    if (!r->writes_through) continue;
+                    ScMirPlace through = sc_place_local(r->first);
+                    if (r->written_field) through.fields[through.field_depth++] = r->written_field - 1;
+                    through.has_deref = true;
+                    sc_invalidate_conflicting(st, n_locals, loans, n_loans, through, true, r->first,
+                        s->span, "parent borrow mutated during destruction");
+                }
                 sc_invalidate_conflicting(
                     st, n_locals, loans, n_loans, s->dst, true,
                     SC_LOCAL_NONE, s->span,

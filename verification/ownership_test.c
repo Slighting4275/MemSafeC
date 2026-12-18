@@ -248,6 +248,7 @@ static void temporaries(ScArena *arena, ScInterner *intern) {
 #include "origin_collect.h"
 #include "root_collect.h"
 #include "call_collect.h"
+#include "surviving_collect.h"
 
 int main(void) {
     ScArena arena;
@@ -264,6 +265,7 @@ int main(void) {
     collect_origins(&arena);
     collect_roots(&arena);
     call_collect(&arena);
+    surviving_collect(&arena);
     borrow_cycle(&arena);
     markings();
     transfers(&arena);

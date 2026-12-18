@@ -790,7 +790,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         sc_mir_emit(lc, (ScMirStmt){
                             .kind = SC_MIR_DEREF_WRITE,
                             .span = e->span,
-                            .dst = lhs_pl,
+                            .dst = lhs_pl, .src = storage,
                         });
                         /* A whole value stored through a pointer may replace a
                          * tagged union some pointer variable's test narrowed. */
@@ -853,13 +853,13 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             if (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ ||
                 e->binary.op == SC_TOK_STAR_EQ || e->binary.op == SC_TOK_SLASH_EQ ||
                 e->binary.op == SC_TOK_PERCENT_EQ) {
-                (void)sc_ref_place(lc, e->binary.lhs);
+                ScMirPlace storage = sc_ref_place(lc, e->binary.lhs);
                 (void)sc_lower_expr(lc, e->binary.rhs, nullptr, false);
                 ScMirPlace lhs_pl = {};
                 if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
                     if (lhs_pl.has_deref) {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(lhs_pl.local) });
-                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = lhs_pl });
+                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = lhs_pl, .src = storage });
                     } else {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->span, .src = lhs_pl });
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_WRITE_PLACE, .span = e->span, .dst = lhs_pl,

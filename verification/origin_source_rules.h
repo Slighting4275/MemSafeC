@@ -147,7 +147,8 @@ static bool origin_region_body(const char *unit) {
         "const ScBitSet *returned = sc_region_call_inputs(check, state, s, summary, &summary->returns[i]); "
         "for (uint32_t j = 0; j < summary->input_count; ++j) { "
         "const ScRegionInput *in = &summary->inputs[j]; "
-        "if (in->arg < s->call_arg_count && sc_bitset_test(returned, SC_REGION_NULL + 1 + j)) "
+        "if (in->arg < s->call_arg_count && sc_bitset_test(returned, SC_REGION_NULL + 1 + j) && "
+        "!(row->returned_parent && sc_region_replaced(check, state, s, callee, in, returned))) "
         "sc_region_input_holders(check, state, s, in, &row->sources); "
         "} "
         "if (!row->returned_parent) sc_region_leaf_holder(check, &row->destinations, dst.slot + i, false); "
@@ -220,7 +221,8 @@ static bool origin_region_body(const char *unit) {
         "for (uint32_t b = 0; b < fn->block_count; ++b) "
         "for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) { "
         "fn->blocks[b].stmts[i].loan_flow = nullptr; "
-        "fn->blocks[b].stmts[i].loan_call = nullptr; "
+        "if (fn->blocks[b].stmts[i].kind == SC_MIR_DROP) fn->blocks[b].stmts[i].drop_reads = nullptr; "
+        "else fn->blocks[b].stmts[i].loan_call = nullptr; "
         "} "
         "}")) return false;
     return true;

@@ -349,6 +349,7 @@ static void final_pass(const ScLirFunc *fn,size_t index,ScLirPassKind pass,void 
 #include "root_cases.h"
 #include "call_cases.h"
 #include "destructor_cases.h"
+#include "surviving_cases.h"
 int main(void) {
     authority_cases();
     storage_cases();
@@ -357,6 +358,8 @@ int main(void) {
     call_cases();
     destructor_cases();
     destructor_execution();
+    survivor_cases();
+    survivor_trace();
     static const char fixture[]="verification/lifetime_control.sc";
     ScTargetInfo target;
     REQUIRE(sc_target_parse("x86_64-linux-gnu",&target));

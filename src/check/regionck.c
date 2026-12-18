@@ -113,6 +113,8 @@ typedef struct ScRegionSummary {
     ScRegionEffect *effects;
     uint32_t effect_count;
     ScBitSet reads;
+    ScBitSet mutates; /* Lazy prefix row, indexed by formal origins. */
+    uint16_t *written_fields; /* One common first field or zero for the whole object. */
     ScBitSet *returns;
     uint32_t return_count;
     bool may_return;
@@ -915,7 +917,17 @@ static const ScBitSet *sc_region_call_inputs(ScRegionCheck *check, const ScBitSe
         changed = false;
         for (uint32_t k = 0; k < summary->input_count; ++k) {
             const ScRegionInput *in = &summary->inputs[k];
-            if (in->member == SC_LOCAL_NONE || !sc_bitset_test(&active, SC_REGION_NULL + 1 + k)) continue;
+            if (in->member == SC_LOCAL_NONE) continue;
+            bool feeds = sc_bitset_test(&active, SC_REGION_NULL + 1 + k);
+            /* A strong local store can remove the formal member bit
+             * before a load. Its replacement can still be superseded
+             * through a different, aliased output on the same path. */
+            for (uint32_t p = 0; !feeds && p < summary->output_count; ++p) {
+                const ScRegionOutput *own = &summary->outputs[p];
+                if (own->arg == in->arg && own->leaf == in->leaf && in->member < own->effect_count)
+                    feeds = sc_bitset_intersects(&active, &summary->effects[own->first_effect + in->member].writes);
+            }
+            if (!feeds) continue;
             const ScBitSet *left = sc_region_argument_leaf(check, entry, call, in->arg, in->leaf);
             for (uint32_t o = 0; o < summary->output_count; ++o) {
                 const ScRegionOutput *out = &summary->outputs[o];
@@ -1078,6 +1090,30 @@ static void sc_region_opaque_call(ScRegionCheck *check, ScBitSet *state, const S
     }
 }
 
+/* A mutation records access through an input, including an input loaded
+ * from self. This is independent of the value left in the target. */
+static void sc_region_mutations(ScRegionCheck *check, const ScBitSet *targets, uint16_t field) {
+    if (!check->summarize) return;
+    ScBitSet *row = &check->summary.mutates;
+    for (uint32_t i = 0; i < check->summary.input_count; ++i) {
+        uint32_t id = SC_REGION_NULL + 1 + i;
+        if (!sc_bitset_test(targets, id)) continue;
+        if (!row->words) {
+            *row = sc_bitset_new(check->scratch, check->origin_count);
+            check->summary.written_fields = sc_arena_alloc_array(check->scratch, uint16_t, check->summary.input_count);
+        }
+        uint16_t *selection = &check->summary.written_fields[i];
+        if (sc_bitset_test(row, id)) {
+            if (!*selection || *selection == field) continue;
+            *selection = 0;
+        } else {
+            *selection = field;
+        }
+        sc_bitset_set(row, id);
+        check->summary_changed = true;
+    }
+}
+
 static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStmt *stmt, ScDiagEngine *diag) {
     const ScRegionCheck *callee = sc_region_callee(check->program, stmt->callee_name);
     ScRegionView dst = sc_region_local_view(check, stmt->dst);
@@ -1097,6 +1133,20 @@ static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStm
     if (diag != nullptr || check->summarize) {
         sc_region_substitute(check, entry, stmt, summary, &summary->reads, &check->mapped);
         if (sc_region_read_value(check, &check->mapped, diag, stmt->span)) diag = nullptr;
+    }
+    if (check->summarize && summary->mutates.words) {
+        sc_region_substitute(check, entry, stmt, summary, &summary->mutates, &check->mapped);
+        /* Preserve a field only for one unprojected source. Multiple
+         * input paths (including alias feeds) require the whole root. */
+        uint16_t field = 0;
+        if (sc_bitset_count(&summary->mutates) == 1 && summary->output_count < 2) {
+            for (uint32_t j = 0; j < summary->input_count; ++j) {
+                if (summary->inputs[j].projection == 0 &&
+                    sc_bitset_test(&summary->mutates, SC_REGION_NULL + 1 + j))
+                    field = summary->written_fields[j];
+            }
+        }
+        sc_region_mutations(check, &check->mapped, field);
     }
     if (summary->output_count != 0) sc_region_call_writes(check, entry, state, stmt, summary, diag);
     if (!summary->may_return) return false;
@@ -1173,6 +1223,119 @@ static void sc_region_input_holders(ScRegionCheck *check, const ScBitSet *state,
     }
 }
 
+/* Resolve the address temporary used by a member load/store to an
+ * unmodified formal. Only a whole scalar member of a unique local
+ * record is eligible. The caller target is frozen at diagnostic replay. */
+static bool sc_region_same_leaf(const ScRegionCheck *check, const ScBitSet *state,
+                                const ScMirStmt *call, const ScMirFunc *fn, const ScMirBlock *block,
+                                size_t index, ScMirPlace place, uint32_t root, uint32_t member) {
+    if (!place.has_deref || !place.ref_path || place.has_index || place.overlap_at) return false;
+    uint32_t p = place.local;
+    if (p >= fn->local_count) return false;
+    if (!fn->locals[p].is_param) {
+        if (!fn->locals[p].is_temp) return false;
+        while (index) {
+            const ScMirStmt *copy = &block->stmts[--index];
+            if (copy->kind != SC_MIR_REF || copy->dst.local != p) continue;
+            if (copy->ref_kind != SC_REF_COPY || copy->src.has_deref || copy->src.ref_path) return false;
+            p = copy->src.local;
+            break;
+        }
+    }
+    if (p >= fn->local_count || !fn->locals[p].is_param || p >= call->call_arg_count) return false;
+    const ScType *type = fn->locals[p].type;
+    ScRegionView base = check->origins[root].view;
+    if (type->kind != SC_TY_PTR || type->ptr.inner->kind != SC_TY_STRUCT ||
+        type->ptr.inner->record != base.layout->type->record) return false;
+    const ScBitSet *actual = sc_region_argument_leaf(check, state, call, p, 0);
+    if (sc_bitset_count(actual) != 1 || !sc_bitset_test(actual, root)) return false;
+    ScRegionView leaf = sc_region_project(base, place.ref_path);
+    return !leaf.weak && sc_region_width(leaf) == 1 && leaf.slot == base.slot + member &&
+           !leaf.layout->coarse && sc_type_is_reference(leaf.layout->type);
+}
+
+/* Compute reachability WITHOUT a complete store. Each block emits
+ * either its incoming bit or false. A read before the first store
+ * witnesses a surviving entry alternative. */
+static bool sc_region_covered(const ScMirFunc *fn, const bool *kills, const bool *early) {
+    bool *open = calloc(fn->block_count, sizeof(bool));
+    if (!open) abort();
+    bool changed, covered = true;
+    do {
+        changed = false;
+        for (uint32_t b = 0; b < fn->block_count; ++b) {
+            const ScMirBlock *block = &fn->blocks[b];
+            bool path = b == 0;
+            for (size_t i = 0; i < block->pred_count; ++i) path |= open[block->preds[i]];
+            if (!path) continue;
+            if (early[b] || (!kills[b] && block->term.kind == SC_TERM_RETURN)) covered = false;
+            if (!kills[b] && !open[b]) open[b] = changed = true;
+        }
+    } while (changed);
+    free(open);
+    return covered;
+}
+
+/* A normal-return certificate for the returned loan row only. Preserve
+ * all store sources (even if superseded). No may row is used as a kill. */
+static bool sc_region_replaced(const ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *call,
+                               const ScRegionCheck *callee, const ScRegionInput *in, const ScBitSet *returned) {
+    const ScMirFunc *fn = callee->fn;
+    if (!fn || !fn->block_count || !callee->summary.may_return || in->member == SC_LOCAL_NONE ||
+        in->arg >= call->call_arg_count || in->leaf || callee->summary.output_count < 2) return false;
+    const ScBitSet *actual = sc_region_argument_leaf(check, state, call, in->arg, 0);
+    if (sc_bitset_count(actual) != 1) return false;
+    uint32_t root = 0;
+    while (root < check->origin_count && !sc_bitset_test(actual, root)) ++root;
+    if (root == check->origin_count || check->origins[root].kind != SC_REGION_LOCAL) return false;
+    ScRegionView view = check->origins[root].view;
+    if (view.weak || in->member >= sc_region_width(view) || view.layout->coarse ||
+        view.layout->type->kind != SC_TY_STRUCT || view.origin != check->locals[check->origins[root].local].view.origin)
+        return false;
+    bool *kills = calloc(fn->block_count, sizeof(bool));
+    bool *early = calloc(fn->block_count, sizeof(bool));
+    if (!kills || !early) abort();
+    bool valid = true, loaded = false;
+    for (uint32_t b = 0; valid && b < fn->block_count; ++b) {
+        const ScMirBlock *block = &fn->blocks[b];
+        for (size_t i = 0; valid && i < block->stmt_count; ++i) {
+            const ScMirStmt *s = &block->stmts[i];
+            switch (s->kind) {
+                case SC_MIR_REF:
+                    if (s->ref_kind == SC_REF_USE) break;
+                    if (s->ref_kind == SC_REF_COPY) {
+                        valid = s->dst.local < fn->local_count && fn->locals[s->dst.local].is_temp &&
+                                !s->src.has_deref && !s->src.ref_path;
+                        break;
+                    }
+                    if (s->ref_kind == SC_REF_LOAD) {
+                        loaded = true;
+                        early[b] |= !kills[b];
+                        valid = s->dst.local < fn->local_count && fn->locals[s->dst.local].is_temp &&
+                                sc_region_same_leaf(check, state, call, fn, block, i, s->src, root, in->member);
+                        break;
+                    }
+                    uint32_t src = s->src.local;
+                    valid = s->ref_kind == SC_REF_STORE && src < fn->local_count && src < call->call_arg_count &&
+                            fn->locals[src].is_param && sc_type_is_reference(fn->locals[src].type) &&
+                            !s->src.has_deref && !s->src.ref_path &&
+                            sc_region_same_leaf(check, state, call, fn, block, i, s->dst, root, in->member) &&
+                            sc_bitset_test(returned, callee->locals[src].parameters[0].origin);
+                    kills[b] |= valid;
+                    break;
+                case SC_MIR_INIT: case SC_MIR_READ_PLACE: case SC_MIR_NULL_CHECK:
+                case SC_MIR_DEREF_READ: case SC_MIR_DEREF_WRITE: case SC_MIR_NONNULL_STORE:
+                case SC_MIR_RETURN_VAL: case SC_MIR_BOUNDS_CHECK: break;
+                default: valid = false; break;
+            }
+        }
+    }
+    bool result = valid && loaded && sc_region_covered(fn, kills, early);
+    free(early);
+    free(kills);
+    return result;
+}
+
 static void sc_region_export_call(ScRegionCheck *check, const ScBitSet *state, ScMirStmt *s) {
     const ScRegionCheck *callee = sc_region_callee(check->program, s->callee_name);
     if (!callee || !s->call_arg_count) return;
@@ -1230,7 +1393,8 @@ static void sc_region_export_call(ScRegionCheck *check, const ScBitSet *state, S
         const ScBitSet *returned = sc_region_call_inputs(check, state, s, summary, &summary->returns[i]);
         for (uint32_t j = 0; j < summary->input_count; ++j) {
             const ScRegionInput *in = &summary->inputs[j];
-            if (in->arg < s->call_arg_count && sc_bitset_test(returned, SC_REGION_NULL + 1 + j))
+            if (in->arg < s->call_arg_count && sc_bitset_test(returned, SC_REGION_NULL + 1 + j) &&
+                !(row->returned_parent && sc_region_replaced(check, state, s, callee, in, returned)))
                 sc_region_input_holders(check, state, s, in, &row->sources);
         }
         if (!row->returned_parent) sc_region_leaf_holder(check, &row->destinations, dst.slot + i, false);
@@ -1308,7 +1472,8 @@ static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFu
     for (uint32_t b = 0; b < fn->block_count; ++b)
         for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {
             fn->blocks[b].stmts[i].loan_flow = nullptr;
-            fn->blocks[b].stmts[i].loan_call = nullptr;
+            if (fn->blocks[b].stmts[i].kind == SC_MIR_DROP) fn->blocks[b].stmts[i].drop_reads = nullptr;
+            else fn->blocks[b].stmts[i].loan_call = nullptr;
         }
 }
 
@@ -1343,9 +1508,15 @@ static void sc_region_drop_reads(ScRegionCheck *check, const ScBitSet *state, Sc
                    body->fn->locals[0].type->ptr.inner->record == type->record;
     uint32_t first = precise ? body->locals[0].parameters[0].first_input : 0;
     for (uint32_t i = 0; i < width; ++i) {
-        if (precise && !sc_bitset_test(&summary->reads, first + i)) continue;
-        if (diag && check->export_fn)
+        bool writes = !precise || (summary->mutates.words && sc_bitset_test(&summary->mutates, first + i));
+        uint16_t field = precise && writes ? summary->written_fields[first + i - (SC_REGION_NULL + 1)] : 0;
+        if (writes) sc_region_mutations(check, &state[view.slot + i], field);
+        if (precise && !sc_bitset_test(&summary->reads, first + i) && !writes) continue;
+        if (diag && check->export_fn) {
             sc_region_leaf_holder(check, &stmt->drop_reads, view.slot + i, false);
+            stmt->drop_reads->writes_through = writes;
+            stmt->drop_reads->written_field = field;
+        }
         (void)sc_region_read_value(check, &state[view.slot + i], diag, stmt->span);
     }
 }
@@ -1357,6 +1528,16 @@ static bool sc_region_transfer(ScRegionCheck *check, const ScMirBlock *block,
         if (diag != nullptr && check->export_fn != nullptr) sc_region_export_flow(check, state, &block->stmts[i]);
         ScRegionView dst = sc_region_local_view(check, stmt->dst);
         switch (stmt->kind) {
+            case SC_MIR_DEREF_WRITE: {
+                if (!check->summarize) break;
+                ScMirPlace access = stmt->src.has_deref ? stmt->src : stmt->dst;
+                const ScMirFieldPath *path = access.ref_path;
+                while (path && path->parent) path = path->parent;
+                uint16_t field = path && !stmt->dst.overlap_at && !access.has_index && path->field < UINT16_MAX
+                    ? (uint16_t)(path->field + 1) : 0;
+                sc_region_mutations(check, sc_region_pointer(check, state, access.local), field);
+                break;
+            }
             case SC_MIR_DROP: {
                 const ScExitAction *action = stmt->exit_action;
                 if ((!diag && !check->summarize) || !action || action->returned ||

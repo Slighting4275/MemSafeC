@@ -28,9 +28,15 @@ static bool destructor_visitor(const char *unit) {
         "body->fn->locals[0].type->ptr.inner->record == type->record; "
         "uint32_t first = precise ? body->locals[0].parameters[0].first_input : 0; "
         "for (uint32_t i = 0; i < width; ++i) { "
-        "if (precise && !sc_bitset_test(&summary->reads, first + i)) continue; "
-        "if (diag && check->export_fn) "
+        "bool writes = !precise || (summary->mutates.words && sc_bitset_test(&summary->mutates, first + i)); "
+        "uint16_t field = precise && writes ? summary->written_fields[first + i - (SC_REGION_NULL + 1)] : 0; "
+        "if (writes) sc_region_mutations(check, &state[view.slot + i], field); "
+        "if (precise && !sc_bitset_test(&summary->reads, first + i) && !writes) continue; "
+        "if (diag && check->export_fn) { "
         "sc_region_leaf_holder(check, &stmt->drop_reads, view.slot + i, false); "
+        "stmt->drop_reads->writes_through = writes; "
+        "stmt->drop_reads->written_field = field; "
+        "} "
         "(void)sc_region_read_value(check, &state[view.slot + i], diag, stmt->span); "
         "} "
         "} "
@@ -127,7 +133,7 @@ static bool destructor_demand(const char *r,unsigned fault) {
     Source s={.next=strstr(r,"if (precise && !sc_bitset_test(&summary->reads")};
     if(!s.next||!need(&s,"if(precise"))return false;
     bool either=borrow_choice(&s,"||","&&");
-    if(!need(&s,"!sc_bitset_test(&summary->reads,first+i))continue;"))return false;
+    if(!need(&s,"!sc_bitset_test(&summary->reads,first+i)&&!writes)continue;"))return false;
     unsigned pairs=1,prior;
     /* A checked local observation, or no observation. */
     for(unsigned m=0;m<4;m++){
@@ -202,7 +208,7 @@ static int destructor_proof(char **paths) {
        !flag_path_induction()||!origin_induction(ORIGIN_RULES,0)||!call_induction(CALL_STEPS+2))return 1;
     for(unsigned i=1;i<=10;i++)if(destructor_token(i))return 1;
     for(unsigned i=1;i<=6;i++)if(destructor_demand(r,i))return 1;
-    if(!reject_cleanup_mutation(r,"first + i)) continue;",0,'X',destructor_visitor)||
+    if(!reject_cleanup_mutation(r,"first + i) && !writes) continue;",0,'X',destructor_visitor)||
        !reject_cleanup_mutation(e,"SC_EXIT_DEFER, SC_EXIT_DROP, SC_EXIT_ARENA };",8,'X',destructor_order)||
        !reject_cleanup_mutation(t,"sc_type_is_owned(r->fields[f].type) && sc_type_reaches_destructor",0,'X',destructor_types)||
        !reject_cleanup_mutation(b,"r = s->drop_reads",0,'X',admit_solver))return 1;

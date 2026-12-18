@@ -320,6 +320,10 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS root precision: 18 loop, 6 combined, 24 alternative, 8 extra uses, 4 necessary uses") &&
             strstr(result.out.data,"PASS root frontend: 11 accepted and 11 SC0401 decisions") &&
             strstr(result.out.data,"PASS root collector: 140 exact, 36 conservative, 4 incoming leaves") &&
+            strstr(result.out.data,"PASS surviving induction: overwrite coverage, prefix mutation and backward demand, 21 rejections") &&
+            strstr(result.out.data,"PASS surviving collector: 32768 graph cases") &&
+            strstr(result.out.data,"PASS surviving frontend: 16 accepted and 16 SC0401 decisions") &&
+            strstr(result.out.data,"PASS surviving traces: 2 backends, 13 normal writes and 2 terminal writes each") &&
             strstr(result.out.data,"PASS destructor induction: token conservation, ordered guards, member demand, glue closure, 20 rejected mutations") &&
             strstr(result.out.data,"PASS destructor demand: 18 accepted, 16 SC0401, 2 SC0406") &&
             strstr(result.out.data,"PASS cleanup traces: 2 backends, 25 normal drops and 16 defers each, 6 terminal prefixes") &&
@@ -463,6 +467,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/root_cases.h","verification/root_rules.h","verification/root_collect.h",
         "verification/call_cases.h","verification/call_rules.h","verification/call_collect.h",
         "verification/destructor_cases.h","verification/destructor_rules.h","verification/destructor_trace.sc",
+        "verification/surviving_cases.h","verification/surviving_rules.h","verification/surviving_collect.h","verification/surviving_trace.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

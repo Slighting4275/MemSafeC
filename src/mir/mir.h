@@ -102,6 +102,8 @@ typedef struct ScLoanRange {
     uint32_t first;
     uint32_t width;
     bool weak;
+    bool writes_through; /* DROP member may mutate its backing storage. */
+    uint16_t written_field; /* One-based, zero covers the backing object. */
     struct ScLoanRange *next;
 } ScLoanRange;
 
@@ -143,8 +145,10 @@ typedef struct ScMirStmt {
     size_t call_arg_count;
     ScMirRefKind ref_kind;
     const ScLoanFlow *loan_flow;
-    const ScLoanCall *loan_call;
-    ScLoanRange *drop_reads; /* Hidden member uses from selected destructor summaries. */
+    union { /* Disjoint statement kinds, initialized by region export. */
+        const ScLoanCall *loan_call; /* CALL */
+        ScLoanRange *drop_reads;    /* DROP */
+    };
     ScExitAction *exit_action; /* For DROP: the exit plan action it lowers */
     /* For a MOVE out of a variable: the identifier; for an assignment's
      * WRITE_PLACE: the assignment. The move checker marks drop flags on it. */

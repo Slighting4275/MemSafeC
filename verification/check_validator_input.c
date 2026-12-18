@@ -1041,8 +1041,10 @@ static int liveness_proof(void) {
 #include "call_rules.h"
 #include "storage_rules.h"
 #include "destructor_rules.h"
+#include "surviving_rules.h"
 
 int main(int argc, char **argv) {
+    if (argc==7 && !strcmp(argv[1],"--surviving")) return survival_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--destructor")) return destructor_proof(argv+2);
     if (argc==5 && !strcmp(argv[1],"--storage")) return storage_proof(argv[2],argv[3],argv[4]);
     if (argc==4 && !strcmp(argv[1],"--loan-state")) return loan_state_proof(argv[2],argv[3]);
