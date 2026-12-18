@@ -167,11 +167,11 @@ static void test_pass_suite(void) {
         }
         free(code);
 
-        const char *gcc_argv[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror",
+        const char *filc_o3_argv[] = { "/opt/fil/bin/filcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror",
                                    "-Iinclude", "-Istdlib", "-fsyntax-only", c_out, nullptr };
-        r = run_cmd(gcc_argv);
+        r = run_cmd(filc_o3_argv);
         if (r.exit_code != 0) {
-            fprintf(stderr, "FAIL [GCC Backend A] %s:\n%s\n", f, r.stderr_buf);
+            fprintf(stderr, "FAIL [Fil-C O3 Backend A] %s:\n%s\n", f, r.stderr_buf);
             exit(1);
         }
         sc_proc_free(&r);
@@ -214,7 +214,7 @@ static void test_pass_suite(void) {
         }
         sc_proc_free(&r);
 
-        printf("PASS [GCC + default build + verify-filc] %s\n", f);
+        printf("PASS [Fil-C O3 + default build + verify-filc] %s\n", f);
         free(files[i]);
     }
     free(files);
@@ -311,7 +311,7 @@ static void test_vrp_reassignment_traps(void) {
             exit(1);
         }
         sc_proc_free(&r);
-        const char *cc[] = { "cc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
+        const char *cc[] = { "/opt/fil/bin/filcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror", "-Iinclude", "-Istdlib",
                              "-o", bin, emitted, nullptr };
         r = run_cmd(cc);
         if (r.exit_code != 0) {
@@ -321,8 +321,8 @@ static void test_vrp_reassignment_traps(void) {
         sc_proc_free(&r);
         const char *run[] = { bin, nullptr };
         r = run_cmd(run);
-        if (r.term_sig != SIGILL) {
-            fprintf(stderr, "FAIL [VRP bounds trap] %s: expected SIGILL, got exit %d signal %d\n",
+        if (r.term_sig != SIGTRAP) {
+            fprintf(stderr, "FAIL [VRP bounds trap] %s: expected SIGTRAP, got exit %d signal %d\n",
                     cases[i], r.exit_code, r.term_sig);
             exit(1);
         }
@@ -401,25 +401,25 @@ static void test_vrp_cfg(void) {
 
     const char *native = "build/m1_tests/cfg_positive_native";
     const char *oracle = "build/m1_tests/cfg_positive_filc";
-    const char *gcc = "build/m1_tests/cfg_positive_gcc";
-    const char *trap = "build/m1_tests/cfg_checked_gcc";
+    const char *filc_o3 = "build/m1_tests/cfg_positive_filc_o3";
+    const char *trap = "build/m1_tests/cfg_checked_filc_o3";
     const char *build_native[] = { SC_BIN, "build", "--backend=native", "-o", native, positive, nullptr };
     const char *build_oracle[] = { SC_BIN, "verify-filc", "-o", oracle, positive, nullptr };
-    const char *build_gcc[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
-                                "-o", gcc, positive_c, nullptr };
-    const char *build_trap[] = { "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
+    const char *build_filc_o3[] = { "/opt/fil/bin/filcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror", "-Iinclude", "-Istdlib",
+                                "-o", filc_o3, positive_c, nullptr };
+    const char *build_trap[] = { "/opt/fil/bin/filcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror", "-Iinclude", "-Istdlib",
                                  "-o", trap, checked_c, nullptr };
     expect_command_result(build_native, 0, 0, "native build");
     expect_command_result(build_oracle, 0, 0, "Fil-C build");
-    expect_command_result(build_gcc, 0, 0, "GCC build");
-    expect_command_result(build_trap, 0, 0, "GCC build with retained checks");
-    const char *const bins[] = { native, oracle, gcc };
+    expect_command_result(build_filc_o3, 0, 0, "Fil-C O3 build");
+    expect_command_result(build_trap, 0, 0, "Fil-C O3 build with retained checks");
+    const char *const bins[] = { native, oracle, filc_o3 };
     for (size_t i = 0; i < sizeof bins / sizeof bins[0]; ++i) {
         const char *run[] = { bins[i], nullptr };
         expect_command_result(run, 0, 0, bins[i]);
     }
     const char *run_trap[] = { trap, nullptr };
-    expect_command_result(run_trap, -SIGILL, SIGILL, "bounds trap after an aliasing write");
+    expect_command_result(run_trap, -SIGTRAP, SIGTRAP, "bounds trap after an aliasing write");
 
     const char *invalid[] = { SC_BIN, "check", "tests/vrp/invalid_extent.sc", nullptr };
     ScProcResult r = run_cmd(invalid);

@@ -5,7 +5,7 @@
  *    (byte codecs over slices, 48-byte structs by value, bitfield headers, an
  *    arena-allocated tree, a tagged-union VM and FFI calls through reviewed
  *    contracts). Its output must equal tests/stress/expected.txt on:
- *      - Backend A (cc), linking ffi_impl.c,
+ *      - Backend A (Fil-C build), linking ffi_impl.c,
  *      - native x86-64 and native AArch64 (qemu-aarch64), each linking a
  *        Clang ELF64 object of ffi_impl.c,
  *      - native PE32+ under wine (firejail), linking a Clang COFF object,
@@ -277,7 +277,7 @@ int main(void) {
     char *golden = read_golden(golden_path);
     char *rgolden = read_golden(regress_golden);
 
-    static const char *const REQUIRED_TOOLS[] = { "cc", "clang", "qemu-aarch64", "firejail", "timeout", "env" };
+    static const char *const REQUIRED_TOOLS[] = { "/opt/fil/bin/filcc", "qemu-aarch64", "firejail", "timeout", "env" };
     for (size_t i = 0; i < sizeof REQUIRED_TOOLS / sizeof REQUIRED_TOOLS[0]; ++i) {
         if (!has_tool(REQUIRED_TOOLS[i])) fail("[M5d tools] required tool missing: %s", REQUIRED_TOOLS[i]);
     }
@@ -299,7 +299,7 @@ int main(void) {
         int runner;          /* 0 direct, 1 qemu-aarch64, 2 wine */
     } Config;
     Config cfgs[] = {
-        { "Backend A (cc)", "build", "--backend=cc", nullptr, "build/m5d_gate/st_cc", 0 },
+        { "Backend A (Fil-C build)", "build", "--backend=filcc", nullptr, "build/m5d_gate/st_cc", 0 },
         { "native x86-64", "build", "--backend=native", nullptr, "build/m5d_gate/st_x64", 0 },
         { "native AArch64 (qemu)", "build", "--backend=native", "--target=aarch64-linux-gnu", "build/m5d_gate/st_a64", 1 },
         { "native PE32+ (wine)", "build", "--backend=native", "--target=x86_64-windows-msvc", "build/m5d_gate/st_win.exe", 2 },

@@ -173,7 +173,7 @@ void build_test(TestBackend backend, const char *output, const char *const sourc
     append_args(&args, sources);
     command_ok(args.items);
     if (backend == BACKEND_CC) command_ok((const char *const[]){
-        "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Werror",
+        "/opt/fil/bin/filcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror",
         "-Iinclude", "-Istdlib", "-o", output, emitted, nullptr,
     });
 }
@@ -182,7 +182,7 @@ static TestRunner test_runner(TestBackend backend) {
     if (backend == BACKEND_NEON) return TEST_RUN_QEMU_A64;
     if (backend == BACKEND_AVX2 && !native_avx2()) return TEST_RUN_QEMU_X64_MAX;
     if (backend == BACKEND_WIN64) return TEST_RUN_WINE;
-    if (backend == BACKEND_FILC) return TEST_RUN_FILC;
+    if (backend == BACKEND_FILC || backend == BACKEND_CC) return TEST_RUN_FILC;
     return TEST_RUN_DIRECT;
 }
 

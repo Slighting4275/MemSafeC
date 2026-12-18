@@ -131,16 +131,15 @@ static void generate_cases(const char *work) {
 static void compile_reference(const char *work, bool arm) {
     Path dest, log;
     path_format(dest, "%s/plain-%s", work, arm ? "a64" : "x64");
-    bool cross = arm && !tool_available("aarch64-linux-gnu-gcc");
-    const char *cc = !arm ? "gcc" : cross ? "zig" : "aarch64-linux-gnu-gcc";
+    REQUIRE(!arm);
+    const char *cc = "/opt/fil/bin/filcc";
     Args args = {};
     add_arg(&args, cc);
-    if (cross) append_args(&args, (const char *const[]){ "cc", "-target", "aarch64-linux-musl", nullptr });
     append_args(&args, (const char *const[]){ arm ? "-static" : "-march=x86-64", "-std=c23", "-O3",
         "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-o", dest, "tests/bench/sc_img_reference.c", nullptr });
     command_ok(args.items);
     path_format(log, "%s/plain-%s-toolchain.txt", work, arm ? "a64" : "x64");
-    Blob version = command_output((const char *const[]){ cc, cross ? "version" : "--version", nullptr });
+    Blob version = command_output((const char *const[]){ cc, "--version", nullptr });
     put_blob(log, version);
     free(version.data);
 }
@@ -315,7 +314,7 @@ static void img_bench(const char *const *baseline, size_t baseline_count) {
     work_dir(work, baseline_count == 0 ? "build/m16b" : baseline_count == 1 ? "build/m16c" : "build/m16c2", "bench");
     printf("sc_img benchmark directory: %s\n", work);
     compile_reference(work, false);
-    compile_reference(work, true);
+    fputs("UNSUPPORTED AArch64 plain C timing\n",stderr);
     for (size_t i = 0; i < sizeof img_targets / sizeof img_targets[0]; ++i) {
         const ImgTarget *target = &img_targets[i];
         path_format(native, "%s/%s", work, target->name);
@@ -352,6 +351,7 @@ static void img_bench(const char *const *baseline, size_t baseline_count) {
             bool arm = target->backend == BACKEND_NEON;
             path_format(native, "%s/%s", work, target->name);
             for (size_t ref = 0; ref <= baseline_count; ++ref) {
+                if (arm && !ref) continue;
                 const char *label = labels[ref];
                 if (ref == 0) path_format(plain, "%s/%s", work, target->plain);
                 else path_format(plain, "%s/%s-%s", work, label, target->name);
@@ -387,6 +387,7 @@ static void img_bench(const char *const *baseline, size_t baseline_count) {
     }
     REQUIRE(fclose(log) == 0);
     printf("Raw CPU 1 pairs, checksums, and stderr metrics: %s\n", work);
+    exit(2); /* The full timing matrix includes foreign AArch64 C. */
 }
 
 static void img_profile(const char *work, const char *profile, bool arm) {

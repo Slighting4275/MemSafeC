@@ -8,6 +8,12 @@ bool sc_address_calls(const ScExpr *e) {
     while (e) {
         switch (e->kind) {
             case SC_EXPR_CALL: return true;
+            case SC_EXPR_TAKE: e = e->take.place; break;
+            case SC_EXPR_INIT_LIST:
+                for (size_t i = 0; i < e->init_list.count; ++i) {
+                    if (sc_address_calls(e->init_list.items[i].value)) return true;
+                }
+                return false;
             case SC_EXPR_BIT_CAST:
             case SC_EXPR_CAST: e = e->cast.expr; break;
             case SC_EXPR_UNARY: e = e->unary.operand; break;
@@ -29,7 +35,11 @@ bool sc_address_calls(const ScExpr *e) {
                     sc_address_calls(e->ternary.then_expr)) return true;
                 e = e->ternary.else_expr;
                 break;
-            default: return false;
+            case SC_EXPR_INT: case SC_EXPR_FLOAT: case SC_EXPR_BOOL:
+            case SC_EXPR_CHAR: case SC_EXPR_STR: case SC_EXPR_NULLPTR:
+            case SC_EXPR_IDENT: case SC_EXPR_TYPE_QUERY: case SC_EXPR_SIZEOF_EXPR:
+            case SC_EXPR_ARENA_ALLOC: case SC_EXPR_DROP_FREE: case SC_EXPR_GENERIC:
+                return false;
         }
     }
     return false;

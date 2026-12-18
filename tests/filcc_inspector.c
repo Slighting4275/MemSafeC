@@ -121,7 +121,7 @@ void inspector_workflow(bool debug) {
             path_format(emitted, "%s/inspect.c", tests.work);
             command_ok((const char *const[]){ compiler, "emit-c", "-o", emitted,
                 sources[0], sources[1], sources[2], sources[3], sources[4], nullptr });
-            command_ok((const char *const[]){ "gcc", "-std=c23", "-O3", "-g", "-fwrapv", "-Wall", "-Wextra",
+            command_ok((const char *const[]){ "/opt/fil/bin/filcc", "-std=c23", "-O3", "-g", "-fwrapv", "-Wall", "-Wextra", "-Wno-unused-function",
                 "-Werror", "-Iinclude", "-Istdlib", "-o", tests.binaries[b], emitted, nullptr });
         } else {
             const char *const flags[] = { debug && (b == BACKEND_SSE2 || b == BACKEND_NEON) ? "-g" : nullptr, nullptr };

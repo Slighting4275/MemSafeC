@@ -25,7 +25,7 @@ int main(void){
         REQUIRE(r.status==2&&!strstr(r.out.data," -o "));
         free_result(r);
     }
-    Result r=run_command((const char *[]){"make","-Bn","release","debug","build/tests/filc_policy",nullptr});
+    Result r=run_command((const char *[]){"make","-Bn","release","debug","build/tests/filc_policy","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/gd3_ctype.i","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
     REQUIRE(!r.status);
     unsigned count=0;
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
@@ -37,7 +37,7 @@ int main(void){
         count++;
     }
     free_result(r);
-    REQUIRE(count>=113);
+    REQUIRE(count>=132);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){

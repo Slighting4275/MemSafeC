@@ -31,10 +31,6 @@ $(error Fil-C policy: incompatible revision)
 endif
 $(info Fil-C policy: $(FILCC) $(FILC_ID))
 
-# Legacy foreign-compiler comparators cannot be run by a Fil-C-only build.
-ifneq ($(filter test pre-tag fuzz-replay bench-sc-wav bench-sc-img bench-sc-pack,$(MAKECMDGOALS)),)
-$(error Fil-C policy: legacy external comparisons require porting. Use safety-validation)
-endif
 PREFIX ?= /usr/local
 DESTDIR ?=
 DIST_REV ?= HEAD
@@ -355,7 +351,8 @@ $(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c
 	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
 
 $(NATIVE_COVERAGE_OBJECTS):
-	$(error Fil-C policy: external freestanding objects unavailable)
+	@echo "UNSUPPORTED missing retained foreign object $@" >&2
+	@exit 2
 
 test bench pre-tag: export SC_BACKEND_WERROR := 1
 
@@ -441,7 +438,7 @@ pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/spec_limits $(TE
 # Every step of `make safety-test`, `make test`, `make pre-tag` and `make fuzz` is listed in
 # tests/test_plan.c; this file builds what they run.
 test: $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/io_extent_test
-test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(NATIVE_COVERAGE_OBJECTS) $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test $(TEST_DIR)/test_process_test $(TEST_DIR)/driver_test $(TEST_DIR)/ctype_test $(TEST_DIR)/exits_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/builtins_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/lookahead_proof_test
+test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test $(TEST_DIR)/test_process_test $(TEST_DIR)/driver_test $(TEST_DIR)/ctype_test $(TEST_DIR)/exits_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/builtins_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/lookahead_proof_test
 	./$(TEST_DIR)/filcc_workflows suite test "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
@@ -488,7 +485,7 @@ fuzz-runtime: $(BIN_RELEASE) $(TEST_DIR)/runtime_fuzz
 	esac; \
 	./$(TEST_DIR)/runtime_fuzz "./$(BIN_RELEASE)" "$$@" "$$SC_RUNTIME_FUZZ_SEED" "$$SC_RUNTIME_FUZZ_COUNT" "$$SC_RUNTIME_FUZZ_START"
 
-fuzz-replay: $(TEST_DIR)/fuzz_m3 $(NATIVE_COVERAGE_OBJECTS)
+fuzz-replay: $(TEST_DIR)/fuzz_m3 $(BIN_RELEASE)
 	./$(TEST_DIR)/fuzz_m3 --replay "$(SC_FUZZ_REPLAY)" "$(NATIVE_COVERAGE_DIR)"
 
 clean:
@@ -955,3 +952,38 @@ verify-proofs: verify-filc-policy verify-gd2 $(TEST_DIR)/gd1_negative
 $(TEST_DIR)/gd1_negative: verification/gd1_negative.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+
+GD3_TOOLS := $(addprefix $(TEST_DIR)/gd3_,check extract state address decisions)
+$(TEST_DIR)/gd3_check: verification/gd3_check.c verification/gd3_format.h $(wildcard src/*/*.h)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+$(TEST_DIR)/gd3_extract: verification/gd3_extract.c verification/gd3_format.h $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+$(TEST_DIR)/gd3_state: verification/gd3_state.c src/check/borrowck.c src/check/moveck.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter-out $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o src/check/borrowck.c src/check/moveck.c,$(filter %.c %.o,$^))
+$(TEST_DIR)/gd3_address: verification/gd3_address.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+$(TEST_DIR)/gd3_decisions: verification/gd3_decisions.c $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+$(TEST_DIR)/gd3_ctype.i: src/sema/ctype.c $(OBJ_REL_DIR)/sema/ctype.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -E $< -o $@
+
+GD3_CHECKS := verify-gd3-predicates verify-predicate-edges verify-cross-projection verify-aggregate-ownership verify-partial-moves verify-destruction-eligibility verify-reborrow-demand verify-gd3-replay
+.PHONY: verify-gd3 $(GD3_CHECKS) verify-historical-decisions verify-filc-legacy
+$(GD3_CHECKS): verify-gd3
+verify-gd3: $(GD3_TOOLS) $(BIN_RELEASE) $(TEST_DIR)/gd3_ctype.i
+	./$(TEST_DIR)/gd3_address $(TEST_DIR)/gd3_ctype.i
+	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd3.c verification/gd3.sc
+	./$(TEST_DIR)/gd3_extract verification/gd3.sc $(TEST_DIR)/gd3.cert
+	./$(TEST_DIR)/gd3_check verification/gd3.sc $(TEST_DIR)/gd3.c $(TEST_DIR)/gd3.cert
+	./$(TEST_DIR)/gd3_state
+verify-filc-legacy: verify-filc-policy $(TEST_DIR)/filcc_workflows $(TEST_DIR)/bench_sc_wav
+verify-proofs: verify-gd3 verify-filc-legacy
+# The corpus contains outputs of the lifetime, simulation and primitive runs.
+verify-historical-decisions: verify-proofs verification/gd3_decisions.list
+	./$(TEST_DIR)/gd3_decisions "$(IDENTITY_BASELINE)" ./$(BIN_RELEASE) $(shell cat verification/gd3_decisions.list)

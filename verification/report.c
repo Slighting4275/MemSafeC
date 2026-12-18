@@ -331,6 +331,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS primitive contracts: 24 symbols, 70 historical and 7 additional clauses, 4 closed relations, 27 negative checks") &&
             strstr(result.out.data,"PASS primitive terminal: 12 cuts, external exit 37, 2 mutations, unrelated unused rejected") &&
             strstr(result.out.data,"PASS primitive witnesses: 9 CFGs, 546 cuts, 553 edges, 219 silent, 16 splits, 56 paths, 168 visits, 8600 steps, 5096 observations, 787 rejected") &&
+            strstr(result.out.data,"PASS GD3 predicates") && strstr(result.out.data,"PASS GD3 state") &&
             strstr(result.out.data,"PASS GD2 replay") && strstr(result.out.data,"PASS GD2 rejection") &&
             strstr(result.out.data,"PASS Fil-C policy") &&
             strstr(result.out.data,"PASS GD1 9 bodies 546 cuts both move fixed points ") &&
@@ -511,6 +512,9 @@ static void record_refinement_inputs(const char *dir) {
         "verification/gd2_order.h","verification/gd1_negative.c",
         "verification/gd2_loan.h","verification/gd2_loan.sc",
         "verification/gd2.sc","verification/gd2_order.sc","verification/filc_policy.c","build/tests/gd2.cert",
+        "verification/gd3.sc","verification/gd3_state.sc","verification/gd3_order.sc","verification/gd3_format.h",
+        "verification/gd3_extract.c","verification/gd3_check.c","verification/gd3_address.c","verification/gd3_state.c",
+        "build/tests/gd3.cert","build/tests/gd3.c","build/tests/gd3_ctype.i",
         "build/tests/primitive.rules","build/tests/primitive.cert","build/tests/primitive.tsv","build/tests/primitive.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");

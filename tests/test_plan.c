@@ -394,6 +394,7 @@ int run_suite(const char *self, int argc, char **argv) {
         fputs("FAIL [suite] needs COMPILER TEST_DIR COVERAGE_DIR and at least one coverage target\n", stderr);
         return 2;
     }
+    unsigned unsupported=0, failures=0;
     const SuiteContext ctx = { .self = self, .compiler = argv[1], .test_dir = argv[2], .coverage_dir = argv[3],
                                .target_count = argc - 4, .targets = argv + 4 };
     for (size_t i = 0; i < PLAN_COUNT; ++i) {
@@ -409,14 +410,18 @@ int run_suite(const char *self, int argc, char **argv) {
         REQUIRE(!quiet || sink >= 0);
         int status = run_command_inherit(args.items, sink);
         if (sink >= 0) REQUIRE(close(sink) == 0);
+        if (status==2 && (!strcmp(step->argv[0],"@t/run_m5b_bitfield_tests") ||
+             (!strcmp(step->argv[0],"@wf") && (!strncmp(step->argv[1],"macho-",6)||!strcmp(step->argv[1],"native-coverage"))))) { ++unsupported;continue; }
         if (status != 0) {
             fprintf(stderr, "FAIL [suite %s] step %zu exited with status %d\n", name, i, status);
             if (strcmp(step->argv[0], "@wf") != 0 || status < 0 || status == 126 || status == 127) {
                 print_replay_command(args.items);
             }
-            return 1;
+            if(bit==SUITE_SAFETY||bit==SUITE_FUZZ)return 1;
+            ++failures;
         }
     }
+    if(unsupported||failures){fprintf(stderr,"INCOMPLETE %s failures %u unsupported %u\n",name,failures,unsupported);return failures?1:2;}
     printf("PASS [suite %s]\n", name);
     return 0;
 }

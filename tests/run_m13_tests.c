@@ -76,7 +76,7 @@ static void build_fixture(const Configuration *config, const char *source, const
         REQUIRE(snprintf(c, sizeof c, "%s.c", output) < (int)sizeof c);
         checked_command((const char *const[]){ compiler, "emit-c", "-o", c, source,
             trap_overflow ? "--trap-overflow" : nullptr, nullptr });
-        checked_command((const char *const[]){ "gcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra",
+        checked_command((const char *const[]){ "/opt/fil/bin/filcc", "-std=c23", "-O3", "-fwrapv", "-Wall", "-Wextra", "-Wno-unused-function",
              "-Werror", "-Iinclude", "-Istdlib", "-o", output, c, nullptr });
     }
 }

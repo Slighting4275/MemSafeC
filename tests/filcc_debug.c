@@ -432,7 +432,7 @@ static void m11b(const char *probe) {
     make_dir(work);
     Path test;
     path_format(test, "%s/backend-a", work);
-    command_ok((const char *const[]){ compiler, "build", "--backend=cc", "-g", "-o", test, variables, nullptr });
+    command_ok((const char *const[]){ compiler, "build", "--backend=filcc", "-g", "-o", test, variables, nullptr });
     command_ok((const char *const[]){ test, nullptr });
     Blob c = read_file(test);
     REQUIRE(section(c, ".debug_info").data.size != 0);

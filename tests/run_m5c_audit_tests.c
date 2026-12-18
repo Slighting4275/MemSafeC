@@ -9,7 +9,7 @@
  *    a Keep built-in is accepted.
  *
  * 2. Runtime traps: division, remainder, shift, bounds and --trap-overflow
- *    probes give the same exit status (value or trap) on Backend A (cc),
+ *    probes give the same exit status (value or trap) on Backend A (Fil-C build),
  *    native x86-64, native AArch64 (qemu-aarch64) and the --verify-filc oracle,
  *    with and without --trap-overflow.
  *
@@ -99,7 +99,7 @@ typedef struct Backend {
 } Backend;
 
 static Backend g_backends[] = {
-    { BK_CC,         "Backend A (cc)",            true  },
+    { BK_CC,         "Backend A (Fil-C build)",            true  },
     { BK_NATIVE_X64, "native x86-64",             true  },
     { BK_NATIVE_A64, "native AArch64 (qemu)",     false },
     { BK_FILC,       "--verify-filc oracle",      false },
@@ -115,7 +115,7 @@ static int build_for(const Backend *b, const char *src_path, const char *out_pat
         argv[n++] = "verify-filc";
     } else {
         argv[n++] = "build";
-        argv[n++] = b->kind == BK_CC ? "--backend=cc" : "--backend=native";
+        argv[n++] = b->kind == BK_CC ? "--backend=filcc" : "--backend=native";
         if (b->kind == BK_NATIVE_A64) argv[n++] = "--target=aarch64-linux-gnu";
     }
     if (trap_ovf) argv[n++] = "--trap-overflow";

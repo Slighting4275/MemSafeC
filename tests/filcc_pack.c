@@ -72,16 +72,9 @@ static void audit_result(FILE *log, const char *target, const char *mode, const 
 }
 
 static void compile_reference(const char *output, bool arm) {
-    if (arm && tool_available("aarch64-linux-gnu-gcc")) {
-        command_ok((const char *const[]){ "aarch64-linux-gnu-gcc", "-static", "-std=c23", "-O3", "-Wall", "-Wextra",
-            "-Werror", "-o", output, "tools/sc_pack/reference.c", nullptr });
-    } else if (arm) {
-        command_ok((const char *const[]){ "zig", "cc", "-target", "aarch64-linux-musl", "-static", "-std=c23", "-O3",
-            "-Wall", "-Wextra", "-Werror", "-o", output, "tools/sc_pack/reference.c", nullptr });
-    } else {
-        command_ok((const char *const[]){ "gcc", "-march=x86-64", "-std=c23", "-O3", "-Wall", "-Wextra", "-Werror",
-            "-o", output, "tools/sc_pack/reference.c", nullptr });
-    }
+    REQUIRE(!arm);
+    command_ok((const char *const[]){ "/opt/fil/bin/filcc", "-std=c23", "-O3", "-Wall", "-Wextra", "-Werror",
+        "-o", output, "tools/sc_pack/reference.c", nullptr });
 }
 
 static uint8_t noise(uint32_t *state) {
@@ -521,7 +514,7 @@ static void pack_bench(const char *baseline) {
     path_format(report, "%s/captured.stderr", work);
     for (size_t i = 0; i < 2; ++i) {
         path_format(plain[i], "%s/plain-%s", work, i == 0 ? "x86" : "a64");
-        compile_reference(plain[i], i == 1);
+        if (!i) compile_reference(plain[i], false);
     }
     for (size_t i = 0; i < 3; ++i) {
         path_format(targets[i], "%s/%s", work, pack_targets[i].name);
@@ -562,6 +555,7 @@ static void pack_bench(const char *baseline) {
         const char *source = op == 0 ? raw : frame;
         for (size_t i = 0; i < 3; ++i) {
             bool arm = pack_targets[i].backend == BACKEND_NEON;
+            if (arm && baseline == nullptr) { fputs("UNSUPPORTED AArch64 plain C timing\n", stderr); continue; }
             /* Slot 2 reruns the reference binary as a same-binary control. */
             const char *base_image = baseline == nullptr ? plain[arm] : baseline_targets[i];
             const char *const images[] = { base_image, targets[i], base_image };
@@ -593,6 +587,7 @@ static void pack_bench(const char *baseline) {
     }
     REQUIRE(fclose(log) == 0);
     printf("sc_pack CPU-1 pairs, checksums and stderr metrics %s\n", work);
+    if (!baseline) exit(2); /* No foreign AArch64 C timing. */
 }
 
 void pack_workflow(const char *mode, const char *baseline) {

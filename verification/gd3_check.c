@@ -1,0 +1,194 @@
+/* Standalone GD3 verifier. Only enum definitions are imported from the
+ * compiler. No frontend, optimizer, emitter or proposal code is linked. */
+#include "backend/lir.h"
+#include "mir/mir.h"
+#include "gd3_format.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define guard(x) do{if(!(x))return false;}while(0)
+static Image image;
+static char input[8192],generated[16384];
+static size_t load(const char *path,void *buf,size_t size){
+    FILE *f=fopen(path,"rb");
+    if(!f)exit(4);
+    size_t n=fread(buf,1,size,f);
+    if(fgetc(f)!=EOF)exit(3);
+    if(ferror(f)||fclose(f))exit(4);
+    return n;
+}
+typedef struct { int signed_order,unsigned_order; } World;
+/* Split by high bits. Same high bit gives one common trichotomy.
+ * Distinct high bits give opposite strict orders. */
+static const World worlds[]={{-1,-1},{0,0},{1,1},{-1,1},{1,-1}};
+typedef struct { const char *token; Word ast; unsigned mask; } Rule;
+static const Rule rules[]={
+    {"<",SC_TOK_LT,1},{"<=",SC_TOK_LT_EQ,3},{">",SC_TOK_GT,4},
+    {">=",SC_TOK_GT_EQ,6},{"==",SC_TOK_EQEQ,2},{"!=",SC_TOK_BANG_EQ,5}
+};
+typedef enum { Empty, X, Y, Pointer, Boolean, Constant } Tag;
+typedef struct {Tag tag;Word bits;} Value;
+static bool compare(Word op,Value a,Value b,World w,bool *answer){
+    guard((a.tag==X||a.tag==Y)&&(b.tag==X||b.tag==Y));
+    int sign=(a.tag==b.tag)?0:a.tag==X?1:-1;
+    int s=sign*w.signed_order,u=sign*w.unsigned_order;
+    switch(op){
+    case LIR_CMP_EQ:*answer=s==0;break;
+    case LIR_CMP_NE:*answer=s!=0;break;
+    case LIR_CMP_LT:*answer=s<0;break;
+    case LIR_CMP_LE:*answer=s<=0;break;
+    case LIR_CMP_GT:*answer=s>0;break;
+    case LIR_CMP_GE:*answer=s>=0;break;
+    case LIR_UCMP_LT:*answer=u<0;break;
+    case LIR_UCMP_LE:*answer=u<=0;break;
+    case LIR_UCMP_GT:*answer=u>0;break;
+    case LIR_UCMP_GE:*answer=u>=0;break;
+    default:return false;
+    }
+    return true;
+}
+static bool run(const Program *p,World w,Word expected){
+    Value r[REGS]={},slot[REGS]={};
+    bool visited[BLOCKS]={};
+    Word b=0,n=p->regs;
+    guard(n&&n<=REGS&&p->count&&p->count<=BLOCKS);
+    for(;;){
+        guard(b<p->count&&!visited[b]);visited[b]=true;
+        const Block *q=p->bb+b;
+        guard(q->n<=OPS);
+        for(Word j=0;j<q->n;j++){
+            Ins s=q->code[j];
+            guard(!s.trap);
+            Value a=s.a<n?r[s.a]:(Value){},v=s.b<n?r[s.b]:(Value){},z={};
+            switch(s.op){
+            case LIR_NOP:continue;
+            case LIR_ARG:guard(s.bytes==8&&(s.imm==7||s.imm==6));z.tag=s.imm==6?Y:X;break;
+            case LIR_CONST:z=(Value){Constant,s.imm};break;
+            case LIR_ALLOCA:guard(s.imm==8&&s.bytes==8);z=(Value){Pointer,s.dst};break;
+            case LIR_STORE:
+                guard(a.tag==Pointer&&s.bytes==8&&!s.imm&&v.tag!=Empty);
+                slot[a.bits]=v;continue;
+            case LIR_LOAD:guard(a.tag==Pointer&&s.bytes==8&&!s.imm);z=slot[a.bits];break;
+            case LIR_COPY:z=a;break;
+            case LIR_NOT:guard(a.tag==Boolean);z=(Value){Boolean,!a.bits};break;
+            default:{
+                bool result;
+                guard(!s.bytes&&compare(s.op,a,v,w,&result));
+                z=(Value){Boolean,result};break;
+            }}
+            guard(s.dst<n&&r[s.dst].tag==Empty&&z.tag!=Empty);
+            r[s.dst]=z;
+        }
+        if(q->kind==LIR_TERM_RET)
+            return q->ret<n&&r[q->ret].tag==Constant&&r[q->ret].bits==expected;
+        if(q->kind==LIR_TERM_JMP)b=q->t;
+        else{
+            guard(q->kind==LIR_TERM_JNZ&&q->cond<n&&r[q->cond].tag==Boolean);
+            b=r[q->cond].bits?q->t:q->f;
+        }
+    }
+}
+static bool event(Ins s,Word op,Word pos,Word src,Word dst){
+    return s.op==op&&s.imm==pos&&s.a==src&&s.dst==dst;
+}
+static bool mir(const Subject *s){
+    const Block *q=s->mir;
+    guard(s->count==4&&q->n==5&&q->kind==SC_TERM_BRANCH&&q->cond==s->operands[0]);
+    guard(q->t&&q->f&&q->t<4&&q->f<4&&q->t!=q->f);
+    for(unsigned i=0;i<2;i++){
+        guard(event(q->code[i],SC_MIR_INIT,s->positions[i],SC_LOCAL_NONE,i));
+        guard(event(q->code[i+2],SC_MIR_READ_PLACE,s->operands[i],i,0));
+        const Block *a=q+(i?q->f:q->t);
+        guard(a->kind==SC_TERM_RETURN&&a->cond==s->returns[i]&&a->n==2);
+        guard(event(a->code[0],SC_MIR_INIT,s->literals[i],SC_LOCAL_NONE,3+i));
+        guard(event(a->code[1],SC_MIR_RETURN_VAL,s->returns[i],3+i,0));
+    }
+    return event(q->code[4],SC_MIR_INIT,s->operands[0],SC_LOCAL_NONE,2);
+}
+static bool take(const char **pos,const char *text){
+    size_t len=strlen(text);
+    if(strncmp(*pos,text,len))return false;
+    *pos+=len;return true;
+}
+static const Rule *operation(const char **pos){
+    for(unsigned k=6;k;k--){
+        const Rule *r=rules+k-1;
+        if(take(pos,r->token))return r;
+    }
+    return nullptr;
+}
+static bool verify(void){
+    guard(image.version==1);
+    const char *p=input,*c=generated;
+    guard(take(&c,"/* Generated by safec23 (Backend A: Optimizing C23 Emitter) */\n#include \"safec23.h\"\n#include \"arena.h\"\n#include <math.h>\n#include <stdbool.h>\n#include <stdckdint.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n\n"));
+    unsigned coverage=0;
+    for(unsigned j=0;j<FUNCTIONS;j++){
+        Subject *s=image.fn+j;
+        guard(take(&p,"int ")&&take(&c,"int32_t "));
+        Word name=0;
+        while(*p>='a'&&*p<='z'){guard(*p==*c&&name<(1ULL<<48));name=name*256+*p++;c++;}
+        guard(name&&s->name==name&&take(&p,"(")&&take(&c,"("));
+        for(unsigned i=0;i<j;i++)guard(name!=image.fn[i].name);
+        bool uns=*p=='u';
+        const char *ty=uns?"uint64_t ":"int64_t ";
+        for(unsigned i=0;i<2;i++){
+            guard((Word)(p-input)==s->positions[i]&&take(&p,ty)&&take(&c,"[[maybe_unused]] ")&&take(&c,ty));
+            guard(s->params[i]==(uns?SC_PRIM_U64:SC_PRIM_I64));
+            guard(take(&p,i?"y)":"x, ")&&take(&c,i?"y)":"x, "));
+        }
+        guard(s->x=='x'&&s->y=='y'&&take(&p," { if ("));
+        guard((Word)(p-input)==s->operands[0]&&take(&p,"x "));
+        const Rule *r=operation(&p);
+        guard(r&&s->op==r->ast&&take(&p," ")&&(Word)(p-input)==s->operands[1]&&take(&p,"y) { "));
+        coverage|=1u<<((unsigned)(r-rules)+6*uns);
+        guard(take(&c,"\n{\n    if ((({ auto _sc_cmp_a = +(x); auto _sc_cmp_b = +(y); typeof(_sc_cmp_a + _sc_cmp_b) _sc_cmp_x = _sc_cmp_a, _sc_cmp_y = _sc_cmp_b; _sc_cmp_x "));
+        const Rule *cr=operation(&c);
+        guard(cr&&take(&c," _sc_cmp_y; })) != 0)\n    {\n        "));
+        for(unsigned i=0;i<2;i++){
+            guard(s->returns[i]==(Word)(p-input)&&take(&p,"return ")&&take(&c,"return "));
+            guard(s->literals[i]==(Word)(p-input)&&s->values[i]==(i?29u:17u));
+            guard(take(&p,i?"29; } }\n":"17; } else { "));
+            guard(take(&c,i?"29;\n    }\n}\n\n":"17;\n    }\n    else\n    {\n        "));
+        }
+        guard(mir(s));
+        for(unsigned k=0;k<5;k++){
+            World w=worlds[k];
+            unsigned bit=1u<<(1+(uns?w.unsigned_order:w.signed_order));
+            bool truth=(bit&r->mask)!=0;
+            guard(truth==((bit&cr->mask)!=0));
+            for(unsigned a=0;a<2;a++)guard(run(s->native+a,w,truth?17:29));
+        }
+    }
+    return coverage==4095&&take(&p,"int main(void) { return sl(1,2); }\n")&&!*p&&
+        take(&c,"int32_t main(void)\n{\n    return sl(1, 2);\n}\n\n")&&!*c;
+}
+static bool negatives(void){
+    Subject *f=image.fn;
+    Ins *orig=f->native[0].bb[0].code,*opt=f->native[1].bb[0].code;
+    Word *bad[]={&image.version,&f->name,&f->op,&f->params[1],&f->positions[1],
+        &f->operands[0],&f->returns[0],&f->mir[0].code[2].a,&f->mir[0].t,
+        &f->mir[1].n,&orig[2].imm,&orig[7].bytes,&orig[8].op,&opt[8].a,
+        &f->native[0].bb[0].cond,&f->native[1].bb[0].f,&f->native[1].bb[1].code[0].imm};
+    for(unsigned i=0;i<sizeof bad/sizeof *bad;i++){
+        *bad[i]^=1;guard(!verify());*bad[i]^=1;
+    }
+    Word save=opt[8].op;opt[8].op=LIR_UCMP_LT;guard(!verify());
+    opt[8].op=LIR_CMP_GE;
+    Block *b=f->native[1].bb;
+    Word t=b->t;b->t=b->f;b->f=t;guard(verify());
+    b->f=b->t;b->t=t;opt[8].op=save;
+    Word x=opt[8].a,y=opt[8].b;
+    opt[8].a=y;opt[8].b=x;guard(!verify());
+    opt[8].op=LIR_CMP_GT;guard(verify());
+    opt[8].a=x;opt[8].b=y;opt[8].op=save;
+    char *cmp=strstr(generated,"_sc_cmp_x < ");guard(cmp);
+    cmp[10]='>';guard(!verify());cmp[10]='<';
+    return verify();
+}
+int main(int argc,char **argv){
+    if(argc!=4)return 4;
+    size_t a=load(argv[1],input,sizeof input-1),b=load(argv[2],generated,sizeof generated-1);
+    if(!a||!b||memchr(input,0,a)||memchr(generated,0,b)||load(argv[3],&image,sizeof image)!=sizeof image)return 1;
+    if(!verify()||!negatives())return 1;
+    printf("PASS GD3 predicates 12 guards 5 order classes 120 LIR paths 20 mutations %zu bytes\n",sizeof image);
+}

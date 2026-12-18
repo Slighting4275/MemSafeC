@@ -101,19 +101,17 @@ static void wav_bench(const char *generator, const char *bench) {
     }
 
     FILE *cases = wav_cases(work, generator);
-    for (size_t arm = 0; arm < 2; ++arm) {
-        bool gcc = !arm || tool_available("aarch64-linux-gnu-gcc");
-        const char *cc = !arm ? "gcc" : gcc ? "aarch64-linux-gnu-gcc" : "zig";
+    for (size_t arm = 0; arm < 1; ++arm) {
+        const char *cc = "/opt/fil/bin/filcc";
         const char *arch = arm ? "a64" : "x64";
         path_format(image, "%s/plain-%s", work, arch);
         Args compile = {};
         add_arg(&compile, cc);
-        if (!gcc) append_args(&compile, (const char *const[]){ "cc", "-target", "aarch64-linux-musl", nullptr });
         add_arg(&compile, arm ? "-static" : "-march=x86-64");
         append_args(&compile, (const char *const[]){ "-std=c23", "-O3", "-ffp-contract=off", "-Wall", "-Wextra",
             "-Werror", "-o", image, "tests/bench/sc_wav_reference.c", nullptr });
         command_ok(compile.items);
-        Blob version = command_output((const char *const[]){ cc, gcc ? "--version" : "version", nullptr });
+        Blob version = command_output((const char *const[]){ cc, "--version", nullptr });
         path_format(path, "%s/plain-%s-toolchain.txt", work, arch);
         put_blob(path, version);
         free(version.data);
@@ -147,6 +145,7 @@ static void wav_bench(const char *generator, const char *bench) {
     fputs(summary.data, stdout);
     free(summary.data);
     printf("Raw CPU 1 pairs, checksums, and stderr metrics: %s\n", work);
+    exit(2); /* Full matrix requires AArch64 reference. */
 }
 
 static void reject(const char *label, const char *diagnostic, const char *const sources[]) {
@@ -200,6 +199,7 @@ static void link_error(const char *target, const char *output, int status, const
 }
 
 static void native_coverage(const char *object_root, int count, char **names) {
+    bool missing=false;
     Path work, checked;
     work_dir(work, "build/tests", "m6c-boundary");
     path_format(checked, "%s/main.sc", work);
@@ -224,13 +224,14 @@ static void native_coverage(const char *object_root, int count, char **names) {
         for (size_t j = 0; j < sizeof objects / sizeof *objects; ++j) {
             Path object, option;
             path_format(object, "%s/%s/%s", object_root, name, objects[j]);
-            REQUIRE(access(object, R_OK) == 0);
+            if(access(object,R_OK)){fprintf(stderr,"UNSUPPORTED missing retained %s\n",object); missing=true; continue;}
             path_format(option, "--link-obj=%s", object);
             link_error(target, rejected, 2, "error[SC0008]", (const char *const[]){ option, fragment, nullptr });
         }
         link_error(target, rejected, 1, "error[SC0226]", (const char *const[]){ checked, nullptr });
-        printf("PASS [M6c %s] checked modules build and unchecked entry, data, allocator and source calls are rejected\n", name);
+        if(!missing)printf("PASS [M6c %s] checked modules build and unchecked entry, data, allocator and source calls are rejected\n", name);
     }
+    if(missing)exit(2);
 }
 
 static void cli_image(Path image, const char *work, TestBackend backend, const char *case_name) {
@@ -293,7 +294,7 @@ static void cli_io(void) {
         require_result("stable path copy", run_test(b, image, (const char *const[]){ data, nullptr }), 0, "", nullptr);
         cli_image(image, work, b, "argument_byte");
         require_result("argument byte", run_test(b, image, (const char *const[]){ "X", nullptr }), 0, "", nullptr);
-        require_result("argument terminator", run_test(b, image, (const char *const[]){ "", nullptr }), -SIGILL, nullptr, nullptr);
+        require_result("argument terminator", run_test(b, image, (const char *const[]){ "", nullptr }), trap_status(b), nullptr, trap_message(b));
     }
     const TestBackend io[] = { BACKEND_CC, BACKEND_WIN64 };
     for (size_t i = 0; i < sizeof io / sizeof io[0]; ++i) {
