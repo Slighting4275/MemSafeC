@@ -542,7 +542,8 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
                $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation \
                $(TEST_DIR)/translation_contracts $(TEST_DIR)/produce_regalloc $(TEST_DIR)/check_regalloc \
-               $(TEST_DIR)/arena_lifecycle $(TEST_DIR)/arena_lifecycle_native $(TEST_DIR)/check_arena_x86 $(BIN_RELEASE) verify-validator-acceptance
+               $(TEST_DIR)/arena_lifecycle $(TEST_DIR)/arena_lifecycle_native $(TEST_DIR)/arena_lifecycle_scalar \
+               $(TEST_DIR)/check_arena_x86 $(BIN_RELEASE) verify-validator-acceptance
 	./$(TEST_DIR)/proof_certificates
 	./$(TEST_DIR)/produce_refinement ./$(TEST_DIR)/check_refinement ./$(BIN_RELEASE)
 	./$(TEST_DIR)/check_bounds_theorem verification/fixed_array_bounds.cert
@@ -555,6 +556,8 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
 	./$(TEST_DIR)/arena_lifecycle
 	./$(TEST_DIR)/arena_lifecycle_native
 	./$(TEST_DIR)/check_arena_x86 $(TEST_DIR)/arena_lifecycle_native
+	./$(TEST_DIR)/arena_lifecycle_scalar
+	./$(TEST_DIR)/check_arena_x86 $(TEST_DIR)/arena_lifecycle_scalar
 	./$(TEST_DIR)/check_translation_rules verification/translation_rules.cert
 	./$(TEST_DIR)/translation_contracts ./$(TEST_DIR)/check_translation
 	./$(TEST_DIR)/check_translation --x86-self-test
@@ -582,6 +585,10 @@ $(TEST_DIR)/arena_lifecycle: $(TEST_DIR)/arena_lifecycle.i
 $(TEST_DIR)/arena_lifecycle_native: verification/arena_lifecycle.sc $(BIN_RELEASE)
 	@mkdir -p $(dir $@)
 	./$(BIN_RELEASE) build --backend=native --no-review -o $@ $<
+
+$(TEST_DIR)/arena_lifecycle_scalar: verification/arena_lifecycle.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) build --backend=native --retain-bounds-checks --no-review -o $@ $<
 
 $(TEST_DIR)/check_arena_x86: verification/check_arena_x86.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h)
 	@mkdir -p $(dir $@)

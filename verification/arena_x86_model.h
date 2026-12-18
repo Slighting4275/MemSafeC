@@ -113,15 +113,22 @@ static bool arena_operand(Bytes *code, ArenaMachine *m, unsigned rex, uint64_t m
         *out = (ArenaOperand){.reg = base + ((rex & 1u) << 3)};
         return true;
     }
+    uint64_t scaled=0;
     if (base == 4) {
         uint64_t sib;
-        if (!take(code,1,&sib) || sib != 0x24 || (rex & 2u)) return false;
+        if (!take(code,1,&sib)) return false;
+        base=(unsigned)(sib&7);
+        unsigned index=(unsigned)((sib>>3)&7);
+        if (index!=4 || (rex&2u)) {
+            if (!arena_get(m,index+((rex&2u)<<2),8,&scaled)) return false;
+            scaled <<= (unsigned)(sib>>6);
+        }
     }
     if (mod == 0 && base == 5) return false;
     uint64_t addr, disp = 0;
     unsigned width = mod == 1 ? 1 : mod == 2 ? 4 : 0;
     if (!arena_get(m,base+((rex & 1u)<<3),8,&addr) || !take(code,width,&disp)) return false;
-    *out = (ArenaOperand){.address = addr+(width ? (uint64_t)signed_immediate(disp,width) : 0),.memory = true};
+    *out = (ArenaOperand){.address = addr+scaled+(width ? (uint64_t)signed_immediate(disp,width) : 0),.memory = true};
     return true;
 }
 static bool arena_read_operand(ArenaMachine *m, ArenaOperand o, unsigned width, uint64_t *value) {
@@ -142,6 +149,8 @@ static bool arena_branch(Bytes *code, uint64_t disp) {
 }
 static bool arena_condition(const ArenaMachine *m, unsigned cc) {
     switch (cc) {
+        case 2: return m->carry;
+        case 3: return !m->carry;
         case 4: return m->zero;
         case 5: return !m->zero;
         case 6: return m->zero || m->carry;
@@ -263,7 +272,7 @@ static TvStatus arena_execute(Bytes code, unsigned layout, unsigned failure, siz
                 if (!arena_syscall(&m)) break;
                 continue;
             }
-            if (!rex && (op == 0x84 || op == 0x85)) {
+            if (!rex && (op == 0x82 || op == 0x83 || op == 0x84 || op == 0x85)) {
                 if (!m.flags || !take(&code,4,&imm)) break;
                 if (arena_condition(&m,(unsigned)(op&15)) && !arena_branch(&code,imm)) break;
                 continue;
@@ -284,7 +293,10 @@ static TvStatus arena_execute(Bytes code, unsigned layout, unsigned failure, siz
         }
         if (op != 0x01 && op != 0x09 && op != 0x21 && op != 0x29 && op != 0x31 &&
             op != 0x39 && op != 0x81 && op != 0x83 && op != 0x85 && op != 0x88 &&
-            op != 0x89 && op != 0x8a && op != 0x8b && op != 0xc7) { status = TV_UNSUPPORTED; break; }
+            op != 0x89 && op != 0x8a && op != 0x8b && op != 0x8d && op != 0xc7 && op != 0xd3) {
+            status = TV_UNSUPPORTED;
+            break;
+        }
         if (!take(&code,1,&raw)) break;
         ArenaOperand o;
         if (!arena_operand(&code,&m,rex,raw,&o)) { status = TV_UNSUPPORTED; break; }
@@ -302,6 +314,11 @@ static TvStatus arena_execute(Bytes code, unsigned layout, unsigned failure, siz
             arena_set(&m,reg,width,right);
             continue;
         }
+        if (op == 0x8d) {
+            if (width != 8 || !o.memory) { status = TV_UNSUPPORTED; break; }
+            arena_set(&m,reg,8,o.address);
+            continue;
+        }
         if (op == 0xc7) {
             if (group != 0 || !take(&code,4,&imm) ||
                 !arena_write_operand(&m,o,width,(uint64_t)signed_immediate(imm,4))) break;
@@ -314,6 +331,25 @@ static TvStatus arena_execute(Bytes code, unsigned layout, unsigned failure, siz
             continue;
         }
         if (!arena_read_operand(&m,o,width,&left)) break;
+        if (op == 0xd3) {
+            if (width != 8 || (group != 4 && group != 5) || !arena_get(&m,1,1,&right)) {
+                status = TV_UNSUPPORTED;
+                break;
+            }
+            unsigned shift=(unsigned)(right&63);
+            if (shift == 0) continue;
+            if (group == 4) {
+                result=left<<shift;
+                m.carry=((left>>(64-shift))&1u)!=0;
+            } else {
+                result=left>>shift;
+                m.carry=((left>>(shift-1))&1u)!=0;
+            }
+            m.flags=true;
+            m.zero=result==0;
+            if (!arena_write_operand(&m,o,width,result)) break;
+            continue;
+        }
         if (op == 0x81 || op == 0x83) {
             unsigned n = op == 0x81 ? 4 : 1;
             if (!take(&code,n,&imm)) break;
@@ -346,6 +382,7 @@ static TvStatus arena_execute(Bytes code, unsigned layout, unsigned failure, siz
     }
 done:
     if (*steps_out == ARENA_STEP_LIMIT && status == TV_INVALID) status = TV_UNSUPPORTED;
+    if (status == TV_UNSUPPORTED) fprintf(stderr,"arena instruction model stopped near byte %zu\n",code.pc);
     for (unsigned i = 0; i < ARENA_MAPS; ++i) free(m.maps[i].bytes);
     return status;
 }

@@ -163,6 +163,10 @@ static TvStatus arena_guard(Bytes code, bool mapping, uint64_t length,
                 if (!guard_writable(o)) return TV_UNSUPPORTED;
                 *dst=value;
             }
+        } else if (group==5 && dst->kind==GUARD_CONST && right.kind==GUARD_CONST && guard_writable(o)) {
+            uint64_t old=dst->value;
+            dst->value=old-right.value;
+            s.flags=(GuardFlags){dst->value==0 ? 255 : 0, old<=right.value ? 255 : 0};
         } else return TV_UNSUPPORTED;
     }
     return TV_UNSUPPORTED;
