@@ -1,5 +1,7 @@
 # MemSafeC (`safec23`)
 
+[Statement semantics](docs/STATEMENT_SEMANTICS.md) covers loop targets, switch fallthrough, jumps and cleanup. Run `make verify-statement-semantics` to compare generated source paths with safety MIR and both backends. The [run report](docs/verification/995428f.md) separates local checks from release qualification.
+
 [Expression semantics](docs/EXPRESSION_SEMANTICS.md) covers nested slice evaluation, checked call bodies and owned replacement. Run `make verify-expression-semantics` to compare selected source evaluations with safety MIR and both backends. See the [measurements and remaining assumptions](docs/verification/7bef746.md).
 
 [Frontend preservation](docs/FRONTEND_PRESERVATION.md) checks how source operations become safety MIR events. Run `make verify-frontend-preservation` to replay the checks. Compound bitwise and shift assignments and updates inside array indices now report conflicts that earlier builds missed. See the [validation report](docs/verification/9ce402e.md) for examples and proof limits.

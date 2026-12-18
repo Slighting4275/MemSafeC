@@ -1,0 +1,155 @@
+owner	ordinal	selector	condition_or_callee
+SC_STMT_BLOCK	1	case	outer
+SC_STMT_BLOCK	1	if	 (s->block.is_unsafe)
+SC_STMT_BLOCK	0	call	sc_enter_scope
+SC_STMT_BLOCK	2	for	 (size_t i = 0; i < s->block.count; ++i)
+SC_STMT_BLOCK	0	call	sc_lower_stmt
+SC_STMT_BLOCK	0	call	sc_lower_exit
+SC_STMT_BLOCK	0	call	sc_leave_scope
+SC_STMT_VAR	2	case	outer
+SC_STMT_VAR	3	?	            ScType *ty = s->var.resolved_type != nullptr ?
+SC_STMT_VAR	0	call	sc_mir_add_local
+SC_STMT_VAR	4	if	 (s->var.init != nullptr)
+SC_STMT_VAR	0	call	sc_lower_expr
+SC_STMT_VAR	0	call	sc_mir_store
+SC_STMT_VAR	5	if	 (rhs != SC_LOCAL_NONE && sc_type_is_owned(ty))
+SC_STMT_VAR	0	call	sc_mir_emit
+SC_STMT_VAR	0	call	sc_place_local
+SC_STMT_VAR	0	call	sc_place_local
+SC_STMT_VAR	0	call	sc_mir_emit
+SC_STMT_VAR	0	call	sc_place_local
+SC_STMT_VAR	0	call	sc_place_local
+SC_STMT_VAR	6	if	 (rhs != SC_LOCAL_NONE &&                         (sc_type_is_mut_borrow(ty) || sc_type_is_shared_borrow(ty)))
+SC_STMT_VAR	0	call	sc_mir_emit
+SC_STMT_VAR	0	call	sc_place_local
+SC_STMT_VAR	0	call	sc_place_local
+SC_STMT_VAR	7	if	 (sc_type_contains_reference(ty))
+SC_STMT_VAR	0	call	sc_mir_ref
+SC_STMT_VAR	0	call	sc_place_local
+SC_STMT_VAR	0	call	sc_place_local
+SC_STMT_VAR	0	call	sc_push_var
+SC_STMT_EXPR	3	case	outer
+SC_STMT_EXPR	0	call	sc_lower_expr
+SC_STMT_IF	4	case	outer
+SC_STMT_IF	0	call	sc_lower_expr
+SC_STMT_IF	0	call	sc_match_null_cmp
+SC_STMT_IF	0	call	sc_match_tag_cmp
+SC_STMT_IF	0	call	sc_mir_add_block
+SC_STMT_IF	0	call	sc_mir_add_block
+SC_STMT_IF	0	call	sc_mir_add_block
+SC_STMT_IF	0	call	sc_mir_term_condition
+SC_STMT_IF	8	if	 (has_null_cmp)
+SC_STMT_IF	0	call	sc_mir_emit
+SC_STMT_IF	9	?	                    .kind = is_neq ?
+SC_STMT_IF	0	call	sc_place_local
+SC_STMT_IF	10	if	 (has_tag_cmp)
+SC_STMT_IF	0	call	sc_mir_emit
+SC_STMT_IF	0	call	sc_place_local
+SC_STMT_IF	0	call	sc_lower_stmt
+SC_STMT_IF	0	call	sc_mir_term_goto
+SC_STMT_IF	11	if	 (has_null_cmp)
+SC_STMT_IF	0	call	sc_mir_emit
+SC_STMT_IF	12	?	                    .kind = is_neq ?
+SC_STMT_IF	0	call	sc_place_local
+SC_STMT_IF	13	if	 (s->if_s.else_br != nullptr)
+SC_STMT_IF	0	call	sc_lower_stmt
+SC_STMT_IF	0	call	sc_mir_term_goto
+SC_STMT_DO_WHILE	5	case	outer
+SC_STMT_DO_WHILE	0	call	sc_mir_add_block
+SC_STMT_DO_WHILE	0	call	sc_mir_add_block
+SC_STMT_DO_WHILE	0	call	sc_mir_add_block
+SC_STMT_DO_WHILE	0	call	sc_mir_term_goto
+SC_STMT_DO_WHILE	0	call	sc_lower_stmt
+SC_STMT_DO_WHILE	0	call	sc_mir_term_goto
+SC_STMT_DO_WHILE	0	call	sc_lower_expr
+SC_STMT_DO_WHILE	0	call	sc_mir_term_condition
+SC_STMT_WHILE	6	case	outer
+SC_STMT_WHILE	0	call	sc_mir_add_block
+SC_STMT_WHILE	0	call	sc_mir_add_block
+SC_STMT_WHILE	0	call	sc_mir_add_block
+SC_STMT_WHILE	0	call	sc_mir_term_goto
+SC_STMT_WHILE	0	call	sc_lower_expr
+SC_STMT_WHILE	0	call	sc_mir_term_condition
+SC_STMT_WHILE	0	call	sc_lower_stmt
+SC_STMT_WHILE	0	call	sc_mir_term_goto
+SC_STMT_FOR	7	case	outer
+SC_STMT_FOR	0	call	sc_enter_scope
+SC_STMT_FOR	14	if	 (s->for_s.init != nullptr)
+SC_STMT_FOR	0	call	sc_lower_stmt
+SC_STMT_FOR	0	call	sc_mir_add_block
+SC_STMT_FOR	0	call	sc_mir_add_block
+SC_STMT_FOR	0	call	sc_mir_add_block
+SC_STMT_FOR	0	call	sc_mir_add_block
+SC_STMT_FOR	0	call	sc_mir_term_goto
+SC_STMT_FOR	15	if	 (s->for_s.cond != nullptr)
+SC_STMT_FOR	0	call	sc_lower_expr
+SC_STMT_FOR	0	call	sc_mir_term_condition
+SC_STMT_FOR	0	call	sc_mir_term_goto
+SC_STMT_FOR	0	call	sc_lower_stmt
+SC_STMT_FOR	0	call	sc_mir_term_goto
+SC_STMT_FOR	16	if	 (s->for_s.step != nullptr)
+SC_STMT_FOR	0	call	sc_lower_expr
+SC_STMT_FOR	0	call	sc_mir_term_goto
+SC_STMT_FOR	0	call	sc_lower_exit
+SC_STMT_FOR	0	call	sc_leave_scope
+SC_STMT_RETURN	8	case	outer
+SC_STMT_RETURN	17	if	 (s->ret.expr != nullptr)
+SC_STMT_RETURN	0	call	sc_lower_expr
+SC_STMT_RETURN	0	call	sc_mir_store
+SC_STMT_RETURN	0	call	sc_mir_emit
+SC_STMT_RETURN	0	call	sc_place_local
+SC_STMT_RETURN	0	call	sc_lower_exit
+SC_STMT_RETURN	0	call	sc_mir_term_return
+SC_STMT_BREAK	9	case	outer
+SC_STMT_CONTINUE	10	case	outer
+SC_STMT_CONTINUE	18	?	            ScMirJumpTarget target = s->kind == SC_STMT_BREAK ?
+SC_STMT_CONTINUE	19	if	 (target.block != SC_BLOCK_NONE)
+SC_STMT_CONTINUE	0	call	sc_lower_exit
+SC_STMT_CONTINUE	0	call	sc_mir_term_goto
+SC_STMT_LABEL	11	case	outer
+SC_STMT_LABEL	0	call	sc_mir_label_block
+SC_STMT_LABEL	0	call	sc_mir_term_goto
+SC_STMT_LABEL	0	call	sc_lower_stmt
+SC_STMT_GOTO	12	case	outer
+SC_STMT_GOTO	0	call	sc_lower_exit
+SC_STMT_GOTO	0	call	sc_mir_term_goto
+SC_STMT_GOTO	0	call	sc_mir_label_block
+SC_STMT_ARENA	13	case	outer
+SC_STMT_ARENA	0	call	sc_mir_emit
+SC_STMT_ARENA	0	call	sc_lower_stmt
+SC_STMT_ARENA	0	call	sc_mir_emit
+SC_STMT_ARENA_RESET	14	case	outer
+SC_STMT_ARENA_FREE	15	case	outer
+SC_STMT_ARENA_FREE	0	call	sc_mir_emit
+SC_STMT_ARENA_FREE	20	?	                .kind = s->kind == SC_STMT_ARENA_RESET ?
+SC_STMT_SWITCH	16	case	outer
+SC_STMT_SWITCH	0	call	sc_lower_expr
+SC_STMT_SWITCH	0	call	sc_tag_test_subject
+SC_STMT_SWITCH	0	call	sc_mir_add_block
+SC_STMT_SWITCH	0	call	sc_enter_scope
+SC_STMT_SWITCH	21	?	            uint32_t *entries = count ?
+SC_STMT_SWITCH	0	call	sc_arena_calloc_aligned
+SC_STMT_SWITCH	22	for	 (size_t ci = 0; ci < count; ++ci)
+SC_STMT_SWITCH	0	call	sc_mir_add_block
+SC_STMT_SWITCH	23	if	 (s->switch_s.cases[ci].is_default)
+SC_STMT_SWITCH	24	for	 (size_t ci = 0; ci < count; ++ci)
+SC_STMT_SWITCH	25	if	 (c->is_default)
+SC_STMT_SWITCH	0	call	sc_mir_add_block
+SC_STMT_SWITCH	26	?	                uint32_t match = tag_u == SC_LOCAL_NONE ?
+SC_STMT_SWITCH	0	call	sc_mir_add_block
+SC_STMT_SWITCH	0	call	sc_mir_term_branch
+SC_STMT_SWITCH	27	if	 (tag_u != SC_LOCAL_NONE)
+SC_STMT_SWITCH	0	call	sc_mir_emit
+SC_STMT_SWITCH	0	call	sc_place_local
+SC_STMT_SWITCH	0	call	sc_mir_term_goto
+SC_STMT_SWITCH	0	call	sc_mir_term_goto
+SC_STMT_SWITCH	28	for	 (size_t ci = 0; ci < count; ++ci)
+SC_STMT_SWITCH	29	for	 (size_t si = 0; si < c->stmt_count; ++si)
+SC_STMT_SWITCH	0	call	sc_lower_stmt
+SC_STMT_SWITCH	30	if	 (ci + 1 < count && c->stmt_count != 0 && !c->fallthrough &&                     lc->fn->blocks[lc->cur_block].term.kind == SC_TERM_NONE)
+SC_STMT_SWITCH	0	call	sc_arena_calloc_aligned
+SC_STMT_SWITCH	0	call	sc_mir_term_goto
+SC_STMT_SWITCH	31	?	                sc_mir_term_goto(lc, ci + 1 < count ?
+SC_STMT_SWITCH	0	call	sc_leave_scope
+SC_STMT_DEFER	17	case	outer
+SC_STMT_STATIC_ASSERT	18	case	outer

@@ -1,0 +1,4 @@
+subject	before_min	before_med	before_max	before_iqr	after_min	after_med	after_max	after_iqr	delta_ms	delta_pct	speedup	prepare_ms	ranges	index_bytes	observation
+admission	11.8360	12.1010	12.5150	0.3290	11.9570	12.1760	12.8850	0.3670	0.0750	0.62	0.99	0.0000	0	0	224600
+interpret-and-match	64.7590	67.1330	70.3720	1.9810	64.1360	67.0670	68.2960	1.8690	-0.0660	-0.10	1.00	0.0000	0	0	62600
+statement-match	19.4830	21.0030	22.1960	1.2720	18.5500	21.5860	22.9850	1.5340	0.5830	2.78	0.97	0.0000	0	0	121960

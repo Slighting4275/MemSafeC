@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+The [statement review](verification/995428f.md) retains all 28 identifiers and ten partial classifications. [S10 assumptions](verification/statement-assumptions.tsv) separate the new control-flow evidence from outstanding general preservation.
+
 The [MSC-024 expression review](verification/7bef746.md) adds conditional S10 evidence without changing any invariant identifier or qualification class.
 
 [Frontend preservation](FRONTEND_PRESERVATION.md) decomposes S10 into [24 obligations](verification/frontend-obligations.tsv). Predecessor inversion supports propagation under the graph contract. All 28 invariant identifiers and ten partial classifications remain unchanged.

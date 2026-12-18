@@ -1,0 +1,22 @@
+{
+  "implementation": "995428ff2d0e78fa9a981dbddff1b958144bed22",
+  "base": "40e6d7d087d2dcbd71cbd587ce3ffdab98e969d9",
+  "release_report": "995428f.json",
+  "production": {"definitions":1323,"patterns":231,"structural":98,"restricted":83,"conditional":64,"bounded":94,"complete":0},
+  "dispatch": {"labels":18,"selectors":31,"calls":105},
+  "rejections": {"statement_rules_and_source":22,"translation_mutants":16},
+  "generated": {"units":1,"bodies":8,"inputs_per_body":8,"unsupported":0,"limited":0,"disagreements":0,"statement_nodes":428,"visits":4700,"events":10556,"branches":1640,"iterations":348,"switches":176,"fallthroughs":48,"jumps":144,"defers":372,"blocks":320,"returns":64},
+  "separate_fixture": {"plans":4,"drop_release_pairs":6,"tag_matches":2,"diagnostic_cases":8,"normal_per_backend":4,"terminal_per_backend":1,"terminal_exit":37},
+  "additional_tag_probes": {"fallthrough_read":"SC0504","match_only_read":"accepted"},
+  "additional_unused_shadow_probe": {"native_output":"3","filcc":"unused-variable error"},
+  "historical_decisions":{"accepted":136,"rejected":133,"mismatches":0,"slice_accepted":6,"slice_rejected":6},
+  "codegen_identity":2928,
+  "source_sha256":"c1a00e25e12f58dcfd6a519167070e072ad3f6b41f24b16da53e30c89b20e1a9",
+  "review_sha256":"8c1afeea2d6559d2d3ea72461a440a947be828cdbf9be522e43a2ce9ce1cb17f",
+  "packaged_checksums":2783,"mode_comparisons":3019,"byte_identical_reconstruction":true,
+  "passed_local_gates":9,"omitted_cases":0,"release_make_status":2,"qualification_block":"same-source target qualification pending",
+  "identical_of_total":{"preprocessed":[224,224],"validator_i":[16,16],"borrow":[43,43],"objects":[45,113],"historical_tools":[4,54],"tools":[4,57],"frontend":[27,27],"statement":[17,18],"native_lifecycle":[2,2],"arena_lir":[9,9],"cross":[44,44],"supplemental_objects":[100,100],"supplemental_executables":[100,100]},
+  "sealed_per_build":{"accepted":24,"expected_unsupported":4},
+  "full_statement_simulation":false,
+  "qualified":false
+}

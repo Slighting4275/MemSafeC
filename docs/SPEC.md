@@ -166,7 +166,7 @@ valid index for a zero-byte operation. Unproved byte extents report
   - Non-reentrant/unsafe libc functions (`gets`, `strcpy`, `strcat`, `sprintf`, `strtok`, `rand`, `localtime`, `strerror`, `tmpnam`)
 
 ### Q9 — Structured `goto` and `switch`
-- A `goto` runs drop glue and `defer` blocks in the scopes it exits. A jump cannot enter a nested block or arena, or skip or repeat an owned variable's declaration in a scope that survives the jump (`SC0221`). The rule protects the variable and its implicit drop flag.
+- A `goto` runs drop glue and `defer` blocks in the scopes it exits. A jump may target the current block or an enclosing scope. It cannot enter a sibling block, nested block or arena, or skip or repeat an owned variable's declaration in a scope that survives the jump (`SC0221`). The rule protects the variable and its implicit drop flag.
 - **`switch`:** Structured only—`case`/`default` labels only at the top level of the `switch` body; explicit `[[fallthrough]];` required for non-empty fallthrough.
 
 ### Q10 — Slices (`T[_Slice]`) & `counted_by` / `sized_by` Invariants

@@ -1,5 +1,7 @@
 # Independent safety review package
 
+For [995428f](verification/995428f.md), use the matching distribution and the local review archive. Extract with `tar -xpzf` into an empty directory, run `sha256sum -c SHA256SUMS` there and follow REPLAY.md. Run `make verify-statement-semantics` in the extracted source and compare build/tests/statement.trace and statement-routes.tsv with the packaged evidence. Preserve the original binaries when checking rebuilt artifacts.
+
 For [7bef746](verification/7bef746.md), extract the review archive with `tar -xpzf`, check SHA256SUMS and follow REPLAY.md. Run `make verify-expression-semantics` from the clean implementation tree. Review the [24 assumptions](verification/expression-assumptions.tsv) separately from the generated [selector roster](verification/expression-routes.tsv).
 
 For [9ce402e](verification/9ce402e.md), extract with tar -xpzf, follow REPLAY.md, verify all 33 borrow inputs and compare both frontend.tsv and frontend.trace. Inspect the [24 S10 obligations](verification/frontend-obligations.tsv) before interpreting coverage.

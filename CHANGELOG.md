@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Statement control flow and cleanup (MSC-024)
+
+- A goto into a sibling block now reports SC0221 even when both scopes have equal depth. This prevents a jump from bypassing registered cleanup.
+- Deferred reads retain their original lexical binding when a later declaration hides it. Generated C can now diagnose a genuinely unused hiding variable.
+- Added `make verify-statement-semantics` for continuation rules, source-to-MIR path comparisons and backend cleanup observations. See the [results and limits](docs/verification/995428f.md).
+
 ### Expression ordering (MSC-024)
 
 - Evaluate effectful subslice bases before the bounds on both backends. An inner terminal bound now prevents evaluation of the outer bounds.

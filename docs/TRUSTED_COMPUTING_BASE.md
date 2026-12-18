@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[Statement verification](STATEMENT_SEMANTICS.md) additionally trusts the Boolean abstraction, rule checker, checked-node access, event comparator, deterministic generator and fixture oracles in verification/statement_rules.h, frontend_model.h and statement_model.h. The source matcher reads Fil-C preprocessing. Correct token interpretation, endpoint synchronization, export fidelity and general C execution remain assumptions. No new inference primitive enters the kernel.
+
 [Expression verification](EXPRESSION_SEMANTICS.md) additionally trusts the checked-record accessors, scalar evaluator, affine certificate construction, Boolean rule encodings, source recognizers, trace matching and probe contracts. The independent scalar interpretation consumes shared checked syntax. General type elaboration, provenance, runtime and executable correspondence remain open.
 
 [Frontend checks](FRONTEND_PRESERVATION.md) add verification/frontend_rules.h and verification/frontend_model.h. Trust includes the grammar-to-rule mapping, predicate lifting, checked-tree integrity, location and ID provenance and the independent interpreter. No production artifact export or additional runtime dependency is required.

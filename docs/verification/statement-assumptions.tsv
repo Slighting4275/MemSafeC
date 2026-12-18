@@ -1,0 +1,25 @@
+id	before	reduced_by_statement_work	remaining_status
+S10.1	checked syntax trusted	checked statement wrapper scope construction and matching 18 labels	parser and typing partial
+S10.2	source bindings assumed	stable checked keys under later hiding plus paired deferred read	other bindings and emitted names conditional
+S10.3	child effects supplied	condition observations compared against scalar evaluation	general expressions partial
+S10.4	ordered statement fragments supplied	cut membership law plus source program counter and abrupt outcomes	ordered child fragments and common state conditional
+S10.5	projections supplied	local declaration comparison on repeated visits	physical and indirect paths partial
+S10.6	borrow events supplied	no new universal discharge	origin and authority companions partial
+S10.7	move selection supplied	drop receiver checked on four abrupt edges	partial and returned ownership partial
+S10.8	initialized bindings supplied	initialization source and destination checked on generated traces	definite initialization conditional
+S10.9	aggregate access supplied	owned token receiver selection exercised	general aggregate routes partial
+S10.10	slice witness supplied	earlier slice checks rerun	physical range and dynamic descriptors partial
+S10.11	argument order supplied	historical call checks retained	arbitrary calls partial
+S10.12	return continuation supplied	guarded return terminator and operand capture route checked	returned loans and outputs conditional
+S10.13	temporary lifetime supplied	repeated local and scalar temporary keys compared	full temporary lifetime partial
+S10.14	replacement theorem conditional	expression ordering checks retained	external surviving storage partial
+S10.15	condition successor supplied	literal versus branch transfer and selected traces	guard evaluation partial
+S10.16	back edges supplied	loop role equations and three matched production arms	header state stability conditional
+S10.17	dispatch assumed	case cons and default fallback law with tagged fallthrough fixture	tag validity and mutation partial
+S10.18	depth assumed sufficient	ancestor test replaces depth-only rule and label paths checked	arbitrary registration crossings partial
+S10.19	exit depth supplied	registration partition and scoped action identities compared	plan completeness and runtime flags conditional
+S10.20	deferred binding supplied	execution-time reads and LIFO traces with shadowing fix	all deferred bodies partial
+S10.21	arena continuation supplied	region and abrupt exit actions checked on nested arenas	epochs and runtime services conditional
+S10.22	termination supplied	exit 37 prefix checked per backend	arbitrary terminal paths partial
+S10.23	outgoing successors supplied	conditional helper refinements plus predecessor subset and cardinality	whole dispatcher partial
+S10.24	joint fragments supplied	endpoint obligation and pathwise join laws plus shared scalar trace	full correlated state partial

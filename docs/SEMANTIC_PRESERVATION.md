@@ -1,5 +1,7 @@
 # MSC-024 semantic preservation for 847db35
 
+The [statement dependency argument](STATEMENT_SEMANTICS.md) connects S10 child evaluation to lexical target selection, S14 cleanup, S15 epochs, predecessor inversion and path inclusion. The [before and after ledger](verification/statement-assumptions.tsv) records which edges still require supplied witnesses.
+
 Later [expression dependency edges](EXPRESSION_SEMANTICS.md) run from S10.1 and S03–S06 to S10.5–10, from S11 to call cuts and S12 to overwrite cuts, then through S10.15 and S10.22 to S10.24. S07–S09 still require compatible witnesses and all operator-local observations. The historical derivations below retain their original scope.
 
 The [loan authority extension](LOAN_AUTHORITY.md) updates the production representation after this historical assessment.
