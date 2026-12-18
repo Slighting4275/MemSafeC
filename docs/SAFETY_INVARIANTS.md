@@ -42,3 +42,5 @@ C denotes compile-time enforcement, R runtime enforcement, and T a contract of t
 The [8927295 qualification record](verification/8927295.md#permanent-invariant-qualification) records the previous and new evidence and remaining mathematical, implementation, hardware and external-review obligations for each of the ten explicitly partial entries.
 
 The [847db35 assessment](verification/847db35.md#qualification-decision) records the ten partial invariant decisions and preserves all 28 identifiers. Direct demand and restricted scalar effect evidence extend MSC-024 and MSC-025 without changing the release requirements.
+
+The [adf8580 review of all 28 records](verification/adf8580.md#invariant-review) adds derived loan and borrow-state evidence under the original criteria. All ten partial classifications remain.

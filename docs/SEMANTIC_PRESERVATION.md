@@ -1,5 +1,7 @@
 # MSC-024 semantic preservation for 847db35
 
+The [loan authority extension](LOAN_AUTHORITY.md) updates the production representation after this historical assessment.
+
 This extends [general lifetimes](GENERAL_LIFETIMES.md), [frontend flow](FRONTEND_FLOW.md), [drop flags](FRONTEND_DROP_FLAGS.md) and [arena composition](ARENA_COMPOSITION.md). The previous denominators remain separate. All universal arguments below are mathematical derivations. The C checker discharges the indicated local obligations and translation instances. It does not formalize the entire metatheory.
 
 ## Abstract interpretation and production contract
