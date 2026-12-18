@@ -17,6 +17,56 @@ typedef struct LifetimeGraph {
     LifetimeLoan loans[3];
 } LifetimeGraph;
 
+/* Transpose of direct loan propagation. Four predicates per holder:
+ * three site memberships and invalidity. Bit 8 is the constant true
+ * (reachable) fact. A demanded generated site consumes that fact. */
+static unsigned demand_before(const LifetimeGraph *g,LifetimeEvent e,unsigned need,bool observe) {
+    unsigned dst=4*e.dst, src=4*e.src;
+    if (e.op==LifeCopy)
+        return (need & ~(15u<<dst)) | (((need>>dst)&15u)<<src);
+    if (e.op==LifeUse || e.op==LifeReturn)
+        return observe ? need|(8u<<src) : need;
+    if (e.op==LifeSilent) return need;
+    bool issue=e.op==LifeIssue;
+    if (issue) {
+        if (need & (1u<<(dst+e.issue))) need|=256;
+        need &= ~(15u<<dst);
+    }
+    unsigned object=issue?g->loans[e.issue].object:e.src;
+    bool exclusive=e.op==LifeWrite || (issue && g->loans[e.issue].exclusive);
+    for (unsigned h=0;h<8;h+=4) if (need & (8u<<h))
+        for (unsigned k=0;k<3;k++)
+            if (g->loans[k].object==object && (exclusive || g->loans[k].exclusive))
+                need|=1u<<(h+k);
+    return need;
+}
+
+static unsigned demand_errors(const LifetimeGraph *g) {
+    unsigned errors=0;
+    for (unsigned target=3;target<=4;target++) {
+        unsigned in[6]={},strict=0;
+        bool changed;
+        do {
+            changed=false;
+            for (unsigned b=6;b--;) {
+                unsigned need=0;
+                for (unsigned j=0;j<6;j++)
+                    if (g->successors[b] & (1u<<j)) need|=in[j];
+                for (unsigned i=g->counts[b];i--;)
+                    need=demand_before(g,g->events[b][i],need,b==target);
+                CHECK(!(in[b] & ~need));
+                if (need!=in[b]) {
+                    CHECK(++strict<=6*9);
+                    changed=true;
+                    in[b]=need;
+                }
+            }
+        } while (changed);
+        if (in[0]&256) errors|=1u<<target;
+    }
+    return errors;
+}
+
 /* Encoded holder values: zero for no loan, 1..3 for valid sites,
  * 5..7 for invalid sites. Bit 2 is the invalidity marker. */
 static unsigned lifetime_step(const LifetimeGraph *g,LifetimeEvent event,
@@ -137,6 +187,7 @@ static void production_lifetime_cfg(void) {
         CHECK(diagnostics);
         ScDiagEngine diag={.srcmgr=&sources,.out=diagnostics};
         unsigned concrete=lifetime_path_errors(&g);
+        CHECK(demand_errors(&g)==concrete);
         sc_check_borrows_func(&arena,&diag,&fn);
         CHECK(!concrete || diag.error_count!=0);
         CHECK(fflush(diagnostics)==0 && fseek(diagnostics,0,SEEK_SET)==0);

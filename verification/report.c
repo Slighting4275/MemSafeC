@@ -304,11 +304,15 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS arena client negative controls: 2 rejected");
         gate->omitted |= !gate->ownership_composed || !gate->arena_rebuilt || !gate->flow_checked;
         gate->lifetimes_checked=gate->flow_checked &&
+            strstr(result.out.data,"PASS independent frame placement: 16384 abstract inputs") &&
+            strstr(result.out.data,"PASS symbolic lifetime induction obligations and production joins") &&
+            strstr(result.out.data,"PASS bitset union and equality source") &&
             strstr(result.out.data,"PASS lifetime model partitions: 256 recursive equations and 1024 storage atom cases") &&
             strstr(result.out.data,"PASS recursive region summaries: 256 call graphs, 512 return relations") &&
             strstr(result.out.data,"PASS shared storage projections: 2048 indirect loads") &&
             strstr(result.out.data,"PASS shared call effects: 8192 entry-snapshot and colliding-output cases") &&
             strstr(result.out.data,"PASS collecting lifetime paths: 4096 CFGs,") &&
+            strstr(result.out.data,"PASS affine Word64 control and destructor LIR partitions") &&
             strstr(result.out.data,"PASS general control subject: 32 AST-MIR routes, 64 LIR control and 64 destructor observations, linked execution");
         gate->omitted |= !gate->lifetimes_checked;
         const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
@@ -422,6 +426,19 @@ static void record_refinement_inputs(const char *dir) {
         free(artifact.data);
     }
     REQUIRE(fclose(manifest) == 0);
+    static const char *const semantic_inputs[] = {
+        "build/obj-release/common/bitset.i","verification/semantic_rules.h",
+        "verification/frame_reference.h","verification/lifetime_cfg.h",
+        "verification/lifetime_ast.h","verification/lifetime_control.c",
+    };
+    manifest=open_artifact(dir,"semantic-refinement.sha256");
+    for (size_t i=0;i<COUNT(semantic_inputs);++i) {
+        Blob artifact=read_file(semantic_inputs[i]);
+        digest(manifest,artifact);
+        fprintf(manifest,"  %s\n",semantic_inputs[i]);
+        free(artifact.data);
+    }
+    REQUIRE(fclose(manifest)==0);
     static const char *const lifetime_inputs[] = {
         "verification/lifetime_control.sc", "build/tests/lifetime_control",
         "build/tests/lifetime-control.lir", "build/tests/lifetime-control.mir",

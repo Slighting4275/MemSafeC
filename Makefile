@@ -244,11 +244,11 @@ $(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
+$(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+$(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
 	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
@@ -598,7 +598,7 @@ $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/r
 
 # Exercise the private transfer and glue constructors in a separate test.
 OWNERSHIP_UNITS := check/borrowck check/regionck check/moveck sema/typeck
-$(TEST_DIR)/ownership_test: verification/ownership_test.c verification/lifetime_production.h verification/lifetime_model.h verification/lifetime_cfg.h $(addprefix src/,$(addsuffix .c,$(OWNERSHIP_UNITS))) $(LIB_REL_OBJS)
+$(TEST_DIR)/ownership_test: verification/ownership_test.c verification/frame_reference.h verification/semantic_rules.h verification/lifetime_production.h verification/lifetime_model.h verification/lifetime_cfg.h $(addprefix src/,$(addsuffix .c,$(OWNERSHIP_UNITS))) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $< $(filter-out $(addprefix $(OBJ_REL_DIR)/,$(addsuffix .o,$(OWNERSHIP_UNITS))),$(LIB_REL_OBJS))
 
@@ -626,6 +626,7 @@ verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof
 	./$(TEST_DIR)/check_validator_input --drop-flags $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --borrow-projection $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --ownership $(addprefix $(OBJ_REL_DIR)/,common/intern.i front/parse.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits.i check/moveck.i codegen/emit_c23.i)
+	./$(TEST_DIR)/check_validator_input --bitset $(OBJ_REL_DIR)/common/bitset.i
 	./$(TEST_DIR)/ownership_test
 	./$(TEST_DIR)/lifetime_control
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --drop-flags

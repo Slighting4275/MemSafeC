@@ -983,6 +983,17 @@ static int drop_flag_refinement(const char *exits_path, const char *move_path, c
     return 0;
 }
 
+static bool bitset_source(const char *unit) {
+    return cleanup_body(unit,"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {",
+        "uint32_t n = dst->num_words < src->num_words ? dst->num_words : src->num_words;"
+        "bool changed = false; for (uint32_t i = 0; i < n; ++i) {"
+        "uint64_t old = dst->words[i]; uint64_t updated = old | src->words[i];"
+        "if (updated != old) { dst->words[i] = updated; changed = true; } } return changed; }") &&
+        cleanup_body(unit,"bool sc_bitset_equals(const ScBitSet *a, const ScBitSet *b) {",
+        "if (a->num_bits != b->num_bits) { return false; } if (a->num_words == 0) { return true; }"
+        "return memcmp(a->words, b->words, a->num_words * sizeof(uint64_t)) == 0; }");
+}
+
 static int borrow_projection_refinement(const char *path) {
     static char unit[512 * 1024];
     if (!read_preprocessed(path, unit, sizeof unit)) return 2;
@@ -1024,6 +1035,14 @@ static int liveness_proof(void) {
 
 int main(int argc, char **argv) {
     if (argc == 12 && strcmp(argv[1], "--ownership") == 0) return ownership_refinement(argv + 2);
+    if (argc == 3 && strcmp(argv[1], "--bitset") == 0) {
+        static char unit[512 * 1024];
+        if (!read_preprocessed(argv[2],unit,sizeof unit) || !bitset_source(unit) ||
+            !reject_cleanup_mutation(unit,"old | src->words[i]",4,'&',bitset_source) ||
+            !reject_cleanup_mutation(unit,"a->num_bits != b->num_bits",12,'=',bitset_source)) return 1;
+        puts("PASS bitset union and equality source, 2 mutations rejected");
+        return 0;
+    }
     if (argc == 3 && strcmp(argv[1], "--borrow-projection") == 0)
         return borrow_projection_refinement(argv[2]);
     if (argc == 8 && strcmp(argv[1], "--drop-flags") == 0)

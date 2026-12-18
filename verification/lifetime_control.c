@@ -150,6 +150,8 @@ enum { MAX_REG=512, SLOT=128, MEMORY=(MAX_REG+1)*SLOT };
 typedef struct ScalarMemory {
     unsigned char bytes[MEMORY], initialized[MEMORY], live[MEMORY];
     uint64_t values[MAX_REG];
+    /* Each value is constant + slope * q for n = residue + 32*q. */
+    uint64_t slope[MAX_REG], memory_slope[MEMORY/8], argument_slope;
     bool defined[MAX_REG];
     unsigned object_writes;
 } ScalarMemory;
@@ -226,8 +228,29 @@ static void scalar_step(ScalarMemory *m,const ScLirInst *ins,uint64_t arg) {
             break;
         default: fprintf(stderr,"unsupported control LIR operation %s\n",sc_lir_op_name(ins->op)); REQUIRE(false);
     }
+    uint64_t x=ins->a==SC_VREG_NONE?0:m->slope[ins->a];
+    uint64_t y=ins->b==SC_VREG_NONE?0:m->slope[ins->b];
+    uint64_t slope=0;
+    switch (ins->op) {
+        case LIR_ARG: slope=m->argument_slope; break;
+        case LIR_COPY: slope=x; break;
+        case LIR_LOAD:
+            REQUIRE(!x && !(a%8) && ins->size_bytes==8);
+            slope=m->memory_slope[a/8]; break;
+        case LIR_STORE:
+            REQUIRE(!x && !(a%8) && ins->size_bytes==8);
+            m->memory_slope[a/8]=y; break;
+        case LIR_ADD: slope=x+y; break;
+        case LIR_SUB: slope=x-y; break;
+        case LIR_MUL: REQUIRE(!x || !y); slope=x*b+y*a; break;
+        case LIR_AND:
+            REQUIRE((!x && !y) || (!y && b<32 && !(x%32)) || (!x && a<32 && !(y%32)));
+            break;
+        default: REQUIRE(!x && !y);
+    }
     if (ins->dst!=SC_VREG_NONE) {
         REQUIRE(ins->dst<MAX_REG);
+        m->slope[ins->dst]=slope;
         m->values[ins->dst]=value; m->defined[ins->dst]=true;
     }
 }
@@ -237,10 +260,12 @@ static uint64_t check_lir(const ScLirFunc *fn,unsigned n,bool destructor) {
     ScalarMemory *m=calloc(1,sizeof *m);
     REQUIRE(m);
     uint64_t arg=n;
+    m->argument_slope=destructor?0:32;
     if (destructor) {
         arg=8;
         memset(m->live+arg,1,8);
         store_word(m,arg,8,n);
+        m->memory_slope[arg/8]=32;
     }
     unsigned b=0;
     uint64_t observed=0;
@@ -254,6 +279,7 @@ static uint64_t check_lir(const ScLirFunc *fn,unsigned n,bool destructor) {
         if (term.kind==LIR_TERM_JMP) { b=term.target; continue; }
         if (term.kind==LIR_TERM_JNZ) {
             REQUIRE(term.cond<MAX_REG && m->defined[term.cond]);
+            REQUIRE(!m->slope[term.cond]);
             b=m->values[term.cond]?term.target:term.false_target;
             continue;
         }
@@ -261,8 +287,10 @@ static uint64_t check_lir(const ScLirFunc *fn,unsigned n,bool destructor) {
         if (destructor) {
             REQUIRE(term.ret_val==SC_VREG_NONE && m->object_writes==1);
             observed=load_word(m,arg,8);
+            REQUIRE(m->memory_slope[arg/8]==(n&1?96u:32u));
         } else {
             REQUIRE(term.ret_val<MAX_REG && m->defined[term.ret_val] && m->object_writes==0);
+            REQUIRE(!m->slope[term.ret_val]);
             observed=m->values[term.ret_val];
         }
         returned=true;
@@ -357,7 +385,7 @@ int main(void) {
     for (unsigned n=0;n<32;++n) {
         ScSpan spans[2];
         context.routes[n]=source_route(body,n,spans);
-        AstState state={.fuel=4096};
+        AstState state={.fuel=4096,.parameter=control->func.params[0].name};
         state.defer_bodies[0]=child(child(body,2,SC_STMT_WHILE)->while_s.body,0,SC_STMT_DEFER)->defer_s.body;
         state.defer_bodies[1]=child(child(body,6,SC_STMT_BLOCK),0,SC_STMT_DEFER)->defer_s.body;
         ast_declare(&state,control->func.params[0].name,n);
@@ -366,6 +394,7 @@ int main(void) {
         for (unsigned i=0;i<state.cleanup_count;++i) REQUIRE(state.cleanups[i]==context.routes[n].cleanups[i]);
         AstState effect={.fuel=256,.destructor=true,.parameter=clean->func.params[0].name,
                          .member=sc_intern(&fe.intern,"value"),.object=n};
+        ast_effect_partition(&effect,clean->func.body);
         REQUIRE(ast_statement(&effect,clean->func.body)==AstNormal && effect.object_writes==1 &&
                 effect.object==(n&1?n*3+1:n+2));
         check_mir(mir,&context.routes[n],spans);
@@ -400,5 +429,6 @@ int main(void) {
     free_result(run);
     sc_native_image_destroy(&image);
     sc_frontend_destroy(&fe);
+    puts("PASS affine Word64 control and destructor LIR partitions");
     puts("PASS general control subject: 32 AST-MIR routes, 64 LIR control and 64 destructor observations, linked execution");
 }

@@ -240,11 +240,16 @@ static void temporaries(ScArena *arena, ScInterner *intern) {
 #include "lifetime_production.h"
 #include "lifetime_cfg.h"
 
+#include "frame_reference.h"
+#include "semantic_rules.h"
+
 int main(void) {
     ScArena arena;
     ScInterner intern;
     sc_arena_init(&arena,4096);
     sc_intern_init(&intern,&arena,16);
+    frame_reference();
+    semantic_rules(&arena);
     markings();
     transfers(&arena);
     loop_joins(&arena);

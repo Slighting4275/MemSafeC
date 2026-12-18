@@ -25,7 +25,7 @@ static uint64_t *ast_binding(AstState *s,ScSymId name) {
 }
 
 static uint64_t *ast_place(AstState *s,const ScExpr *e) {
-    if (e->kind==SC_EXPR_IDENT) return ast_binding(s,e->ident);
+    if (e->kind==SC_EXPR_IDENT) { REQUIRE(e->ident!=s->parameter); return ast_binding(s,e->ident); }
     REQUIRE(s->destructor && e->kind==SC_EXPR_MEMBER && e->member.is_arrow &&
             e->member.field==s->member && e->member.base->kind==SC_EXPR_IDENT &&
             e->member.base->ident==s->parameter);
@@ -48,6 +48,11 @@ static uint64_t ast_expr(AstState *s,const ScExpr *e) {
         }
         case SC_EXPR_BINARY: {
             ScTokKind op=e->binary.op;
+            if (!s->destructor && op==SC_TOK_AMP && e->binary.lhs->kind==SC_EXPR_IDENT &&
+                e->binary.lhs->ident==s->parameter) {
+                REQUIRE(!e->binary.overwrite && e->binary.rhs->kind==SC_EXPR_INT && e->binary.rhs->int_lit.val<32);
+                return *ast_binding(s,s->parameter) & e->binary.rhs->int_lit.val;
+            }
             REQUIRE(!e->binary.overwrite);
             if (op==SC_TOK_EQ) {
                 uint64_t *p=ast_place(s,e->binary.lhs);
@@ -186,5 +191,40 @@ static AstExit ast_statement(AstState *s,const ScStmt *stmt) {
     }
     REQUIRE(stmt->exit.count==0);
     return AstNormal;
+}
+
+/* Coefficient of q in the selected destructor expression. The ordinary
+ * evaluator supplies its constant term. Only multiplication by a literal
+ * and addition over unsigned long long are admitted. */
+static uint64_t ast_slope(AstState *s,const ScExpr *e) {
+    REQUIRE(e && e->ty && !e->temporary_drops && !e->capture_temporary);
+    if (e->kind==SC_EXPR_INT) return 0;
+    REQUIRE(e->ty->kind==SC_TY_PRIM && e->ty->prim==SC_PRIM_ULLONG);
+    if (e->kind==SC_EXPR_MEMBER) {
+        REQUIRE(ast_place(s,e)==&s->object);
+        return 32;
+    }
+    REQUIRE(e->kind==SC_EXPR_BINARY && !e->binary.overwrite);
+    uint64_t x=ast_slope(s,e->binary.lhs);
+    if (e->binary.op==SC_TOK_PLUS) return x+ast_slope(s,e->binary.rhs);
+    REQUIRE(e->binary.op==SC_TOK_STAR && e->binary.rhs->kind==SC_EXPR_INT);
+    return x*e->binary.rhs->int_lit.val;
+}
+
+static void ast_effect_partition(AstState *s,const ScStmt *body) {
+    REQUIRE(body->kind==SC_STMT_BLOCK && body->block.count==1 && !body->exit.count);
+    const ScStmt *test=body->block.stmts[0];
+    REQUIRE(test->kind==SC_STMT_IF);
+    const ScExpr *guard=test->if_s.cond;
+    REQUIRE(guard->kind==SC_EXPR_BINARY && guard->binary.op==SC_TOK_AMP &&
+            ast_slope(s,guard->binary.lhs)==32 && guard->binary.lhs->kind==SC_EXPR_MEMBER &&
+            guard->binary.rhs->kind==SC_EXPR_INT && guard->binary.rhs->int_lit.val==1);
+    bool odd=s->object&1;
+    const ScStmt *branch=odd?test->if_s.then_br:test->if_s.else_br;
+    REQUIRE(branch && branch->kind==SC_STMT_EXPR);
+    const ScExpr *write=branch->expr.expr;
+    REQUIRE(write->kind==SC_EXPR_BINARY && write->binary.op==SC_TOK_EQ &&
+            ast_place(s,write->binary.lhs)==&s->object &&
+            ast_slope(s,write->binary.rhs)==(odd?96u:32u));
 }
 #endif
