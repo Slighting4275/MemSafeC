@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+The [ace8984 review](verification/ace8984.md#original-invariants) relates the production transfer rules and caller theorem to these same requirements. All ten partial classifications remain.
+
 The [ebe86f1 invariant review](verification/ebe86f1.md#invariant-review) maps the new borrow source results and their boundaries to these same 28 requirements. No partial classification changes.
 
 IDs are permanent. A revision may clarify a requirement, narrow a claim with a recorded technical reason, or add a new ID. Preserve retired IDs and their history. Code paths indicate implementation responsibility. Evidence named here exercises particular instances of a rule. Check the [dashboard](VERIFICATION_STATUS.md) for execution status and proof scope.

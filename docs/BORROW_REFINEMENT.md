@@ -1,5 +1,7 @@
 # Production borrow refinement at ebe86f1
 
+The subsequent [block and caller composition](BLOCK_TRANSFER.md) supplies the monotone block premise below for the admitted MIR domain and records the updated source positions.
+
 This extends [loan authority](LOAN_AUTHORITY.md), [semantic preservation](SEMANTIC_PRESERVATION.md), the [frontend dependency graph](FRONTEND_FLOW.md) and [Q6](SPEC.md#q6--mir-place-model-evaluation-order--polonius-borrow-checking). [Validation](verification/ebe86f1.md) distinguishes machine checks, conditional arguments and observations. The historical [1,294](verification/semantic-function-inventory.tsv) and [1,298](verification/authority-function-inventory.tsv) inventories remain intact.
 
 ## Architecture and dependency graph

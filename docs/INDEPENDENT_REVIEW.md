@@ -1,5 +1,7 @@
 # Independent safety review package
 
+The [ace8984 review package](verification/ace8984.md) includes the extended five-file borrow manifest, the [operation matrix](BLOCK_TRANSFER.md), the instrumented benchmark sources and replay instructions. Check the decision rules and the assumptions connecting the two frontend projections separately.
+
 The [ebe86f1 local review](verification/ebe86f1.md) includes REPLAY.md, three raw host trees, two sealed replay sets, permission-sensitive extraction and a separate four-file borrow manifest. Review the [new source judgments](BORROW_REFINEMENT.md#new-source-judgments) alongside the full preprocessed production subjects.
 
 Review a specific source commit using the [safety model](SAFETY_MODEL.md), [traceability matrix](SAFETY_INVARIANTS.md), [reference semantics](SEMANTICS.md), [trusted computing base](TRUSTED_COMPUTING_BASE.md), [optimization obligations](OPTIMIZATION_VALIDATION.md) and [verification dashboard](VERIFICATION_STATUS.md). These files describe the current model and compiler boundaries. The current work has no recorded independent external review or fully validated release.

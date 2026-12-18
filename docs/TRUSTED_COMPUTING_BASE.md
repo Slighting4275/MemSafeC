@@ -1,5 +1,7 @@
 # Trusted computing base
 
+The [block and caller theorem](BLOCK_TRANSFER.md) now derives the local monotone transfer contract for the restricted production grammar. The source decoder, rule semantics, memory and diagnostic contracts, region analysis, MIR completeness, alias coverage and runtime services remain trust boundaries.
+
 The [borrow refinement](BORROW_REFINEMENT.md) reduces assumptions about thirteen source bodies under restricted C semantics. Trust remains in the source reader, rule interpretation, statement and call contracts, origin and epoch coverage and the two frontend projections. The solver theorem assumes monotone silent block transfer.
 
 This inventory describes the trust required to turn accepted source into a safe executable. An execution configuration uses the shared rows and its selected backend, runtime and platform. Independent validation has a separate trust boundary.
