@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+The [storage assessment](verification/e804788.md) records the [conditional overlap and path argument](STORAGE_CORRESPONDENCE.md) and [open dependencies](verification/storage-dependencies.tsv).
+
 The [production transfer assessment](verification/ace8984.md) records the [MIR matrix and conditional composition](BLOCK_TRANSFER.md). All 25 MIR kinds have explicit borrow semantics. The solver result is conditional on well-formed inputs and helper contracts. Ten invariants remain partial.
 
 The [borrow refinement assessment](verification/ebe86f1.md) distinguishes [conditional solver and source results](BORROW_REFINEMENT.md) from the 49,152 boundary projections checked on 4,096 graphs. Host tools still vary. The ten partial invariants remain partial.
@@ -25,8 +27,10 @@ The previous [semantic preservation assessment](verification/847db35.md) records
 | Optimization coverage | Requirements and regression links for 13 categories. Seven actual arena optimizer instances have independently checked semantics in the restricted fixture domain. The local gate also checks instruction selection, range and lookahead analysis, LIR classification and def-use, and control-flow parity. The vector probe asserts selected blocks in the allocated LIR and executes the image produced by that same compilation. |
 | Trusted computing base | Shared checked frontend, IRs and transformations, Fil-C host, native and C23 backends, runtime, library, build inputs and platform services. The evidence additionally trusts the C23 models, certificate checker and runner. |
 | Independent external review | No independent external review recorded. |
-| Latest recorded nine-gate result | [ace8984](verification/ace8984.json) passed all nine locally with no omissions. Cross-target execution took 130.918 seconds. Same-commit physical evidence remains incomplete. |
-| Compiler definition inventory | [1,299 definitions](verification/block-function-inventory.tsv), 203 patterns, 38 structural subjects, 37 restricted transfers, 25 conditional whole-source refinements, 37 bounded production executions and zero complete executable proofs. |
+| Latest recorded nine-gate result | [e804788](verification/e804788.json) passed all nine locally with zero omissions. Cross-target execution took 130.174 seconds. Physical evidence remains incomplete. |
+| Prior block-transfer result | [ace8984](verification/ace8984.json) passed all nine locally with no omissions. Cross-target execution took 130.918 seconds. Same-commit physical evidence remains incomplete. |
+| Compiler definition inventory | [1,300 definitions](verification/storage-function-inventory.tsv), 205 patterns, 47 structural subjects, 43 restricted transfers, 34 conditional whole-source refinements, 43 bounded executions and zero complete executable proofs. Classifications overlap. |
+| Prior block-transfer inventory | [1,299 definitions](verification/block-function-inventory.tsv), 203 patterns, 38 structural subjects, 37 restricted transfers, 25 conditional whole-source refinements, 37 bounded production executions and zero complete executable proofs. |
 | Prior borrow refinement run | [ebe86f1](verification/ebe86f1.json) passed all nine locally with no omissions. Cross-target execution took 132.233 seconds. Same-commit physical evidence remains incomplete. |
 | Prior borrow refinement inventory | [1,299 definitions](verification/borrow-function-inventory.tsv), 201 patterns, 33 structural subjects, 34 restricted transfers, 20 conditional whole-source refinements, 34 bounded production executions, zero complete executable proofs. |
 | Prior loan authority run | [adf8580](verification/adf8580.json) passed all nine locally, including the cross gate in 154.015 seconds. Release status remains incomplete. |

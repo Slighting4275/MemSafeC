@@ -1,5 +1,7 @@
 # Independent safety review package
 
+The [e804788 review](verification/e804788.md) adds three storage subjects to the borrow manifest. Use REPLAY.md in the local archive for permission-preserving extraction and replay. [Assumptions](verification/storage-dependencies.tsv) include the unresolved common-origin and event obligations.
+
 The [ace8984 review package](verification/ace8984.md) includes the extended five-file borrow manifest, the [operation matrix](BLOCK_TRANSFER.md), the instrumented benchmark sources and replay instructions. Check the decision rules and the assumptions connecting the two frontend projections separately.
 
 The [ebe86f1 local review](verification/ebe86f1.md) includes REPLAY.md, three raw host trees, two sealed replay sets, permission-sensitive extraction and a separate four-file borrow manifest. Review the [new source judgments](BORROW_REFINEMENT.md#new-source-judgments) alongside the full preprocessed production subjects.

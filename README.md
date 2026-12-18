@@ -22,6 +22,8 @@ The frontend cleanup checker adds conditional ordered plan selection, ownership 
 
 The ownership-dataflow increment checks conditional runtime flag correspondence, the complete original 7/7 exit and 12/12 move-analysis source inventories, and scoped temporary and borrow projection. Eight additional independent destructor traces matched across four local backend configurations. [Drop-flag proof scope](docs/FRONTEND_DROP_FLAGS.md)
 
+[Storage correspondence at e804788](docs/verification/e804788.md) covers projected member reads, conditional storage simulation and independent path observations. Run `make verify-alias-correspondence` for the focused checks. MSC-024 remains partial.
+
 Clean implementation `ace8984` makes all 25 MIR borrow cases explicit and adds [conditional block and caller refinement](docs/BLOCK_TRANSFER.md). All nine local gates passed without omissions. [Validation and remaining dependencies](docs/verification/ace8984.md)
 
 Clean implementation `ebe86f1` extends [production borrow refinement](docs/BORROW_REFINEMENT.md) and corrects stale diagnostic provenance. All nine local gates passed. [Measured results and remaining qualification requirements](docs/verification/ebe86f1.md)

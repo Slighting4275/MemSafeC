@@ -48,3 +48,5 @@ The [8927295 qualification record](verification/8927295.md#permanent-invariant-q
 The [847db35 assessment](verification/847db35.md#qualification-decision) records the ten partial invariant decisions and preserves all 28 identifiers. Direct demand and restricted scalar effect evidence extend MSC-024 and MSC-025 without changing the release requirements.
 
 The [adf8580 review of all 28 records](verification/adf8580.md#invariant-review) adds derived loan and borrow-state evidence under the original criteria. All ten partial classifications remain.
+
+The [e804788 qualification review](verification/e804788.md#original-invariants) revisits all 28 IDs. Aligned field separation and selected indirect loads support MSC-004, MSC-005, MSC-013, MSC-016 and MSC-024 under the [storage contracts](STORAGE_CORRESPONDENCE.md). The ten partial classifications remain unchanged.

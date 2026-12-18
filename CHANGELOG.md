@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+- Corrected sibling-field and invalidated nested reads through named pointers. Added [storage correspondence checks](docs/STORAGE_CORRESPONDENCE.md) to proof validation and recorded [local results](docs/verification/e804788.md).
+
 ### Added
 
 - Independently check the actual native arena LIR construction fragments and all seven optimizer instances in the Linux lifecycle subject. Compose conditional lifecycle, memory and trap preservation through folding, private-slot promotion, literal hoisting and loop-test rotation. Check scoped region epoch transfers and MIR cleanup routing using production preprocessed C23. [Proof scope and replay](docs/ARENA_COMPOSITION.md)
