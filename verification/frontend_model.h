@@ -13,6 +13,7 @@ typedef struct {
     const ScExpr *temporary;
     ScSymId callee;
     bool branch,taken;
+    const ScStmt *region;
 } FrontEvent;
 typedef struct {
     FrontBinding *env;
@@ -23,6 +24,12 @@ typedef struct {
     unsigned level;
     size_t depth,count;
     unsigned deferred;
+    unsigned executions,iterations,falls,jumps,switches;
+    ScSymId jump;
+    const ScStmt *arena;
+    ScSpan abrupt;
+    const ScStmt *edge;
+    size_t consumed;
     uint32_t result;
 } FrontRun;
 static FrontBinding *front_lookup(FrontRun *r,ScSymId name) {
@@ -39,6 +46,7 @@ static void front_event(FrontRun *r,FrontEvent event) {
     r->trace[r->count++]=event;
 }
 static void front_test(FrontRun *r,const ScExpr *e,uint32_t v) {
+    if(e->kind==SC_EXPR_INT||e->kind==SC_EXPR_BOOL)return;
     front_event(r,(FrontEvent){.span=e->span,.branch=true,.taken=v!=0});
 }
 static unsigned front_expr_hits[256],front_stmt_hits[256],front_mir_hits[256],front_term_hits[256];
@@ -133,8 +141,18 @@ static FrontValue front_eval(FrontRun *r,const ScExpr *e) {
     front_event(r,(FrontEvent){.op=SC_MIR_INIT,.span=e->span,.dst=e,.temporary=e});
     return v;
 }
-typedef enum { NEXT_STEP, LEAVE_LOOP, BACK_EDGE, RETURNED } FrontExit;
+typedef enum { NEXT_STEP, LEAVE_LOOP, BACK_EDGE, RETURNED, JUMPING } FrontExit;
+static void front_action(const ScExitPlan *p,size_t *at,ScExitKind kind,const ScStmt *stmt){
+    REQUIRE(*at<p->count&&p->actions[*at].kind==kind&&p->actions[*at].stmt==stmt);
+    ++*at;
+}
+static void front_arrive(FrontRun *r){
+    REQUIRE(r->edge&&r->consumed==r->edge->exit.count);
+    r->edge=nullptr;r->consumed=0;
+}
 static FrontExit front_stmt(FrontRun *r,const ScStmt *s) {
+    REQUIRE(s&&++r->executions<=1048576);
+    if(s->kind==SC_STMT_BREAK||s->kind==SC_STMT_CONTINUE||s->kind==SC_STMT_GOTO||s->kind==SC_STMT_RETURN){r->abrupt=s->span;r->edge=s;r->consumed=0;}
     if(!r->level)front_stmt_hits[s->kind]++;
     switch(s->kind){
     case SC_STMT_BLOCK:{
@@ -142,18 +160,34 @@ static FrontExit front_stmt(FrontRun *r,const ScStmt *s) {
         size_t capacity=0;
         const ScStmt **pending=nullptr;
         FrontExit exit=NEXT_STEP;
-        for(size_t i=0;i<s->block.count && exit==NEXT_STEP;i++){
+        for(size_t pc=0;pc<s->block.count && exit==NEXT_STEP;){
+            size_t i=pc++;
             const ScStmt *item=s->block.stmts[i];
             if(item->kind==SC_STMT_DEFER){
                 if(!r->level)front_stmt_hits[item->kind]++;
                 if(n==capacity)pending=ex_grow(pending,&capacity,sizeof *pending);
                 pending[n++]=item->defer_s.body;
             }else exit=front_stmt(r,item);
+            if(exit==JUMPING){
+                for(size_t k=0;k<s->block.count;k++){
+                    const ScStmt *label=s->block.stmts[k];
+                    if(label->kind!=SC_STMT_LABEL||label->label_s.label!=r->jump)continue;
+                    /* This sublanguage admits only jumps preserving the binding prefix. */
+                    for(size_t j=k<i?k:i;j<(k<i?i:k);j++)
+                        REQUIRE(s->block.stmts[j]->kind!=SC_STMT_VAR&&s->block.stmts[j]->kind!=SC_STMT_DEFER);
+                    front_arrive(r);
+                    pc=k;exit=NEXT_STEP;r->jump=SC_SYM_NONE;break;
+                }
+            }
         }
+        size_t local=0;
         while(n){
+            if(exit==NEXT_STEP)front_action(&s->exit,&local,SC_EXIT_DEFER,pending[n-1]);
+            else front_action(&r->edge->exit,&r->consumed,SC_EXIT_DEFER,pending[n-1]);
             r->deferred++;
             REQUIRE(front_stmt(r,pending[--n])==NEXT_STEP);
         }
+        if(exit==NEXT_STEP)REQUIRE(local==s->exit.count);
         free(pending);
         r->depth=base;
         return exit;
@@ -172,19 +206,81 @@ static FrontExit front_stmt(FrontRun *r,const ScStmt *s) {
         const ScStmt *arm=b?s->if_s.then_br:s->if_s.else_br;
         return arm?front_stmt(r,arm):NEXT_STEP;
     }
-    case SC_STMT_WHILE:
-        for(;;){
-            uint32_t b=front_eval(r,s->while_s.cond).value;
-            front_test(r,s->while_s.cond,b);
-            if(!b)break;
-            FrontExit x=front_stmt(r,s->while_s.body);
-            if(x==LEAVE_LOOP)break;
-            if(x==RETURNED)return x;
-        }
-        break;
     case SC_STMT_BREAK:return LEAVE_LOOP;
     case SC_STMT_CONTINUE:return BACK_EDGE;
+    case SC_STMT_WHILE:
+    case SC_STMT_DO_WHILE:
+    case SC_STMT_FOR:{
+        bool counted=s->kind==SC_STMT_FOR;
+        size_t base=r->depth;
+        const ScExpr *cond=counted?s->for_s.cond:s->while_s.cond;
+        if(counted&&s->for_s.init)REQUIRE(front_stmt(r,s->for_s.init)==NEXT_STEP);
+        bool first=s->kind==SC_STMT_DO_WHILE;
+        FrontExit x=NEXT_STEP;
+        for(;;){
+            if(!first&&cond){
+                uint32_t b=front_eval(r,cond).value;
+                front_test(r,cond,b);
+                if(!b)break;
+            }
+            first=false;
+            r->iterations++;
+            x=front_stmt(r,counted?s->for_s.body:s->while_s.body);
+            if(x==LEAVE_LOOP){front_arrive(r);x=NEXT_STEP;break;}
+            if(x!=NEXT_STEP&&x!=BACK_EDGE)break;
+            if(x==BACK_EDGE)front_arrive(r);
+            x=NEXT_STEP;
+            if(counted&&s->for_s.step)(void)front_eval(r,s->for_s.step);
+        }
+        r->depth=base;
+        return x;
+    }
+    case SC_STMT_SWITCH:{
+        uint32_t selector=front_eval(r,s->switch_s.cond).value;
+        size_t n=s->switch_s.case_count,choice=n,base=r->depth;
+        r->switches++;
+        for(size_t k=0;k<n;k++){
+            const ScSwitchCase *c=s->switch_s.cases+k;
+            if(c->is_default){choice=k;continue;}
+            REQUIRE(c->label&&c->label->kind==SC_EXPR_INT&&c->label->int_lit.val<=INT32_MAX);
+            bool selected=selector==c->label->int_lit.val;
+            front_event(r,(FrontEvent){.span=c->span,.branch=true,.taken=selected});
+            if(selected){choice=k;break;}
+        }
+        FrontExit x=NEXT_STEP;
+        for(size_t k=choice;k<n&&x==NEXT_STEP;k++){
+            const ScSwitchCase *c=s->switch_s.cases+k;
+            for(size_t j=0;j<c->stmt_count&&x==NEXT_STEP;j++)x=front_stmt(r,c->stmts[j]);
+            if(x==NEXT_STEP&&k+1<n){
+                REQUIRE(c->fallthrough||!c->stmt_count);
+                r->falls++;
+            }
+        }
+        r->depth=base;
+        if(x==LEAVE_LOOP)front_arrive(r);
+        return x==LEAVE_LOOP?NEXT_STEP:x;
+    }
+    case SC_STMT_LABEL:return front_stmt(r,s->label_s.stmt);
+    case SC_STMT_GOTO:r->jump=s->goto_s.label;r->jumps++;return JUMPING;
+    case SC_STMT_STATIC_ASSERT:break;
+    case SC_STMT_ARENA:{
+        const ScStmt *outer=r->arena;
+        r->arena=s;
+        front_event(r,(FrontEvent){.op=SC_MIR_ARENA_ENTER,.span=s->span,.region=s});
+        FrontExit x=front_stmt(r,s->arena_s.body);
+        if(x!=NEXT_STEP)front_action(&r->edge->exit,&r->consumed,SC_EXIT_ARENA,s);
+        front_event(r,(FrontEvent){.op=SC_MIR_ARENA_EXIT,.span=x==NEXT_STEP?s->span:r->abrupt,.region=s});
+        r->arena=outer;
+        return x;
+    }
+    case SC_STMT_ARENA_RESET:
+    case SC_STMT_ARENA_FREE:
+        REQUIRE(r->arena&&s->arena_op.name==r->arena->arena_s.name);
+        front_event(r,(FrontEvent){.op=s->kind==SC_STMT_ARENA_FREE?SC_MIR_ARENA_FREE:SC_MIR_ARENA_RESET,
+                                   .span=s->span,.region=r->arena});
+        break;
     case SC_STMT_RETURN:{
+        if(!s->ret.expr)return RETURNED;
         FrontValue x=front_eval(r,s->ret.expr);
         front_event(r,(FrontEvent){.op=SC_MIR_RETURN_VAL,.span=s->span,.src=x.key});
         r->result=x.value;
@@ -195,28 +291,36 @@ static FrontExit front_stmt(FrontRun *r,const ScStmt *s) {
     return NEXT_STEP;
 }
 
-/* Reconstruct the inverse relation by destination, independently of insertion order. */
+
+/* Check each listed incoming edge against the origin, then compare the
+ * cardinalities. Strict ordering rules out duplicates in any one list. */
 static bool front_cfg(const ScMirFunc *f) {
-    if(!f->block_count)return false;
+    if(!f->block_count||!f->blocks)return false;
+    uint64_t in=0,out=0;
     for(unsigned i=0;i<f->block_count;i++){
-        const ScMirBlock *b=&f->blocks[i];
+        const ScMirBlock *b=f->blocks+i;
         ScMirTerm t=b->term;
-        if(b->id!=i||t.kind>SC_TERM_RETURN||
-          ((t.kind==SC_TERM_GOTO||t.kind==SC_TERM_BRANCH)&&t.target>=f->block_count)||
-          (t.kind==SC_TERM_BRANCH&&t.false_target>=f->block_count))return false;
-        size_t n=0;
-        for(unsigned j=0;j<f->block_count;j++){
-            ScMirTerm u=f->blocks[j].term;
-            if((u.kind==SC_TERM_GOTO&&u.target==i)||
-               (u.kind==SC_TERM_BRANCH&&(u.target==i||u.false_target==i))){
-                if(n>=b->pred_count||b->preds[n++]!=j)return false;
+        if(b->id!=i||t.kind>SC_TERM_RETURN||b->pred_count>b->pred_cap||
+           (b->pred_count&&!b->preds)||b->stmt_count>b->stmt_cap||(b->stmt_count&&!b->stmts))return false;
+        if(t.kind==SC_TERM_GOTO||t.kind==SC_TERM_BRANCH){
+            if(t.target>=f->block_count)return false;
+            out++;
+            if(t.kind==SC_TERM_BRANCH){
+                if(t.false_target>=f->block_count)return false;
+                out+=t.target!=t.false_target;
             }
         }
-        if(n!=b->pred_count)return false;
+        for(size_t j=0;j<b->pred_count;j++){
+            uint32_t p=b->preds[j];
+            if(p>=f->block_count||(j&&b->preds[j-1]>=p))return false;
+            ScMirTerm u=f->blocks[p].term;
+            if(!((u.kind==SC_TERM_GOTO&&u.target==i)||
+               (u.kind==SC_TERM_BRANCH&&(u.target==i||u.false_target==i))))return false;
+            in++;
+        }
     }
-    return true;
+    return in==out;
 }
-
 static bool front_place(const ScMirFunc *f,const void **names,ScMirPlace p,const void *key,const ScExpr *definition) {
     if(!key)return p.local==SC_LOCAL_NONE;
     if(p.local>=f->local_count||p.field_depth||p.has_deref||p.has_index||p.ref_path||p.overlap_at)return false;
@@ -240,6 +344,7 @@ static bool front_path(const ScMirFunc *f,const FrontRun *r,FILE *out,const void
             if(i==r->count)return false;
             const FrontEvent *e=&r->trace[i++];
             const ScMirStmt *s=&b->stmts[j];
+            if(e->region&&s->arena_region!=e->region)return false;
             if(e->branch||e->op!=s->kind||e->span.offset!=s->span.offset||
                e->span.file_id!=s->span.file_id||e->span.len!=s->span.len)return false;
             if((e->src||s->kind==SC_MIR_INIT||s->kind==SC_MIR_WRITE_PLACE)&&

@@ -143,9 +143,12 @@ static unsigned classification(const Definition *d) {
         {"src/mir/lower.c","sc_build_preds",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/mir/lower.c","sc_lookup_var",STRUCTURAL|TRANSFER|FINITE},
         {"src/mir/lower.c","sc_leave_scope",STRUCTURAL|TRANSFER|FINITE},
-        {"src/mir/lower.c","sc_mir_term_goto",STRUCTURAL|TRANSFER|FINITE},
-        {"src/mir/lower.c","sc_mir_term_branch",STRUCTURAL|TRANSFER|FINITE},
-        {"src/mir/lower.c","sc_mir_term_return",STRUCTURAL|TRANSFER|FINITE},
+        {"src/mir/lower.c","sc_mir_term_goto",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/mir/lower.c","sc_mir_term_branch",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/mir/lower.c","sc_mir_term_return",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/mir/lower.c","sc_mir_term_condition",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/mir/lower.c","sc_lower_stmt",STRUCTURAL|FINITE},
+        {"src/sema/typeck.c","sc_check_stmt",STRUCTURAL|FINITE},
         {"src/mir/lower.c","sc_lower_stmt_impl",STRUCTURAL},
         {"src/mir/lower.c","sc_lower_exit",STRUCTURAL},
         {"src/mir/lower.c","sc_lower_expr_impl",STRUCTURAL},
@@ -265,6 +268,6 @@ int main(int argc,char **argv) {
     for (size_t r=0;r<sizeof paths/sizeof paths[0];++r) free(rules[r].data);
     fprintf(stderr,"definitions=%zu pattern=%u region=%u structural=%u transfer=%u admitted=%u finite=%u complete-executable=0 outstanding=%zu\n",
         count,matched,regional,structural,transfer,admitted,finite,count);
-    REQUIRE(regional==57+6+2+1+4+4 && count==1323 && matched==229 && structural==95 &&
-            transfer==82 && admitted==60 && finite==91);
+    REQUIRE(regional==57+6+2+1+4+4 && count==1323 && matched==231 && structural==98 &&
+            transfer==83 && admitted==64 && finite==94);
 }

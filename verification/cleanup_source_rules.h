@@ -187,6 +187,7 @@ static bool verify_cleanup_construction(const char *unit) {
         cleanup_body(unit, "static void sc_exit_mark_shadowed(const ScTypeChecker *tc, ScExitAction *actions, size_t count) {",
         "for (size_t i = 0; i < count; ++i) { if (actions[i].kind != SC_EXIT_DROP) continue;"
         "const ScSymEntry *sym = sc_lookup_sym(tc, actions[i].name);"
+        "if(sym!=nullptr&&sym->name!=actions[i].name)sym=sc_lookup_sym(tc,sym->name);"
         "actions[i].shadowed = sym == nullptr || sym->scope_depth != actions[i].depth; } }") &&
         cleanup_body(unit, "static void sc_exit_check_plan(ScTypeChecker *tc, ScExitPlan plan, ScSpan span) {",
         "for (uint32_t i = 0; i < plan.count; ++i) { if (plan.actions[i].kind != SC_EXIT_DROP || !plan.actions[i].shadowed) continue;"
@@ -293,7 +294,9 @@ static bool verify_cleanup_edges(const char *unit) {
         "if (target != (4294967295U)) s->exit = sc_exit_plan_here(tc, target, true, s->span); break; }") &&
         cleanup_body(stmt, "const ScStmt *arena = jump->arena;",
         "while (arena != nullptr && arena != label->arena) arena = arena->arena_s.parent_arena;"
-        "if (label->scope_depth > jump->scope_depth || arena != label->arena) {"
+        "const ScJumpScope *scope = jump->scope;"
+        "while(scope!=nullptr&&scope->depth>label->scope_depth)scope=scope->parent;"
+        "if (label->scope_depth > jump->scope_depth || scope != label->scope || arena != label->arena) {"
         "sc_diag_error(diag, \"SC0221\", jump->stmt->span, \"goto cannot jump into a nested block or arena scope (Q9)\"); }"
         "const ScOwnedLifetime *lifetime = jump->owned_lifetime;"
         "while (lifetime != nullptr && lifetime->scope_depth > label->scope_depth) lifetime = lifetime->prev;"

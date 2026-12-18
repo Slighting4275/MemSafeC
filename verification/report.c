@@ -326,6 +326,8 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS frontend projections: 11 depths, 44 accepted and 24 SC0401 decisions") &&
             strstr(result.out.data,"PASS expression translations: 62 bodies, 180 calls, 2246 nodes, 3750 steps, result 117") &&
             strstr(result.out.data,"PASS expression rules:") &&
+            strstr(result.out.data,"PASS statement rules:") && strstr(result.out.data,"PASS statement paths: 64 returns, 428 nodes, 4700 visits, 10556 events, 1640 branches, 348 iterations, 176 switches, 48 falls, 144 jumps, 372 defers, 320 blocks, 16 mutations") &&
+            strstr(result.out.data,"PASS statement targets: 4 exit plans, 2 tag matches, 8 diagnostic cases, 5 paths per backend including exit 37") &&
             strstr(result.out.data,"PASS expression pairs: 6 accepted and 6 SC0401 decisions, 5 arithmetic boundaries") &&
             strstr(result.out.data,"PASS slice and replacement: 30940 ranges, 39 view and 12 replacement statements, 22 rejected mutations") &&
             strstr(result.out.data,"PASS writer equivalence: indexed join, pending rank, upper bound and closure, 25 rejections") &&
@@ -484,6 +486,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/frontend_model.h","verification/frontend_rules.h","verification/frontend.sc",
         "verification/expression_rules.h","verification/expression_scalar.h","verification/expression_model.h",
         "verification/expression_views.h","verification/expression.sc","verification/expression_order.sc","build/obj-release/sema/checks.i",
+        "verification/statement_rules.h","verification/statement_model.h","verification/statement.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

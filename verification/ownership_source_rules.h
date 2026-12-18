@@ -338,7 +338,7 @@ static bool admit_slots(const char *unit) {
 static bool admit_effects(const char *unit) {
     if (!cleanup_body(unit, "static const ScSymEntry *sc_lookup_sym(const ScTypeChecker *tc, ScSymId name) {",
         "for (size_t i = tc->sym_count; i > 0; --i) { "
-        "if (tc->syms[i - 1].name == name) { "
+        "if (tc->syms[i - 1].name == name ||(tc->syms[i-1].local_decl&&tc->syms[i-1].local_decl->var.name==name)) { "
         "return &tc->syms[i - 1]; "
         "} "
         "} "

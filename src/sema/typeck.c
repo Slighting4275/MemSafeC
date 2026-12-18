@@ -53,7 +53,15 @@ typedef struct ScOwnedLifetime {
     const struct ScOwnedLifetime *prev;
 } ScOwnedLifetime;
 
+/* Depth alone cannot distinguish two sibling blocks. Keep paths alive
+ * until forward jumps have been resolved at function completion. */
+typedef struct ScJumpScope {
+    const struct ScJumpScope *parent;
+    uint32_t depth;
+} ScJumpScope;
+
 typedef struct ScJumpSite {
+    const ScJumpScope *scope;
     ScStmt *stmt;
     const ScStmt *arena;
     uint32_t scope_depth;
@@ -87,6 +95,7 @@ typedef struct ScTypeChecker {
     ScType *current_ret_type;
     const ScStmt *current_arena;
     ScJumpSite *labels;
+    const ScJumpScope *jump_scope;
     ScJumpSite *gotos;
     const ScOwnedLifetime *owned_lifetime;
     ScDecl *function;
@@ -230,7 +239,8 @@ static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address
     }
     if (place->kind != SC_EXPR_IDENT) return;
     for (size_t i = tc->sym_count; i > 0; --i) {
-        if (tc->syms[i - 1].name == place->ident) {
+        if (tc->syms[i - 1].name == place->ident ||
+            (tc->syms[i - 1].local_decl && tc->syms[i - 1].local_decl->var.name == place->ident)) {
             tc->decl_mutated[tc->syms[i - 1].decl_id] = true;
             return;
         }
@@ -252,7 +262,8 @@ static void sc_pop_scope(ScTypeChecker *tc) {
 
 static const ScSymEntry *sc_lookup_sym(const ScTypeChecker *tc, ScSymId name) {
     for (size_t i = tc->sym_count; i > 0; --i) {
-        if (tc->syms[i - 1].name == name) {
+        if (tc->syms[i - 1].name == name ||
+            (tc->syms[i - 1].local_decl && tc->syms[i - 1].local_decl->var.name == name)) {
             return &tc->syms[i - 1];
         }
     }
@@ -909,6 +920,8 @@ static void sc_exit_mark_shadowed(const ScTypeChecker *tc, ScExitAction *actions
     for (size_t i = 0; i < count; ++i) {
         if (actions[i].kind != SC_EXIT_DROP) continue;
         const ScSymEntry *sym = sc_lookup_sym(tc, actions[i].name);
+        /* Hidden-owner admission still uses the source spelling. */
+        if (sym != nullptr && sym->name != actions[i].name) sym = sc_lookup_sym(tc, sym->name);
         actions[i].shadowed = sym == nullptr || sym->scope_depth != actions[i].depth;
     }
 }
@@ -1927,6 +1940,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
             e->ty = sym->type;
+            if (sym->local_decl != nullptr) e->ident = sym->local_decl->var.name;
             if (!tc->unevaluated && e->ty->kind == SC_TY_FUNC && !tc->checking_callee) e->ty->func.address_taken = true;
             e->vrp_binding = sym->vrp_binding;
             e->required_guard = sym->required_guard;
@@ -2991,7 +3005,14 @@ static void sc_check_stmt(ScTypeChecker *tc, ScStmt *s) {
     if (s == nullptr) return;
     ScDiagEngine *diag = tc->ctx->diag;
     if (!sc_recursion_enter(diag, s->span)) return;
+    const ScJumpScope *parent = tc->jump_scope;
+    if (s->kind == SC_STMT_BLOCK || s->kind == SC_STMT_FOR || s->kind == SC_STMT_SWITCH) {
+        ScJumpScope *scope = sc_arena_alloc(tc->ctx->arena, ScJumpScope);
+        *scope = (ScJumpScope){ .parent = parent, .depth = tc->scope_depth + 1 };
+        tc->jump_scope = scope;
+    }
     sc_check_stmt_impl(tc, s);
+    tc->jump_scope = parent;
     sc_recursion_leave(diag);
 }
 
@@ -3065,8 +3086,24 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 /* A static has no definite-init tracking: it starts zero-filled. */
                 if (s->var.is_static) sc_reject_zeroed(tc, ty, s->span, "this static");
             }
+            /* A deferred body can run while a later declaration is still
+             * visible. Give the hiding local a fresh lowering name, keeping
+             * its source name for lookup and redeclaration diagnostics. */
+            bool rename = tc->function != nullptr && tc->function->func.has_defer &&
+                          sc_lookup_sym(tc, s->var.name) != nullptr;
             ScSymEntry *entry = sc_push_sym(tc, s->var.name, ty, s->var.is_const);
             entry->local_decl = s;
+            if (rename) {
+                ScInterner *in = tc->ctx->intern;
+                uint32_t before = in->count;
+                char buf[64];
+                for (uint32_t suffix = 0; ; ++suffix) {
+                    snprintf(buf, sizeof buf, "_sc_local_%u_%u", entry->decl_id, suffix);
+                    s->var.name = sc_intern(in, buf);
+                    if (s->var.name > before) break;
+                    if (suffix == UINT32_MAX) abort();
+                }
+            }
             uint64_t bits;
             if (sc_constexpr_value(tc, s->var.type, ty, s->var.init, &bits)) {
                 entry->int_constant = bits;
@@ -3199,7 +3236,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             ScJumpSite **sites = s->kind == SC_STMT_LABEL ? &tc->labels : &tc->gotos;
             ScJumpSite *site = sc_arena_alloc(tc->ctx->arena, ScJumpSite);
-            *site = (ScJumpSite){ .stmt = s, .arena = tc->current_arena,
+            *site = (ScJumpSite){ .stmt = s, .arena = tc->current_arena, .scope = tc->jump_scope,
                                  .scope_depth = tc->scope_depth, .owned_lifetime = tc->owned_lifetime, .next = *sites };
             if (s->kind == SC_STMT_GOTO) {
                 /* The label may come later: keep the cleanup stack for the plan. */
@@ -3828,7 +3865,9 @@ bool sc_typecheck(ScArena *arena,
                 }
                 const ScStmt *arena = jump->arena;
                 while (arena != nullptr && arena != label->arena) arena = arena->arena_s.parent_arena;
-                if (label->scope_depth > jump->scope_depth || arena != label->arena) {
+                const ScJumpScope *scope = jump->scope;
+                while (scope != nullptr && scope->depth > label->scope_depth) scope = scope->parent;
+                if (label->scope_depth > jump->scope_depth || scope != label->scope || arena != label->arena) {
                     sc_diag_error(diag, "SC0221", jump->stmt->span,
                                   "goto cannot jump into a nested block or arena scope (Q9)");
                 }
