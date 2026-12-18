@@ -14,6 +14,9 @@
 
 #include <stdint.h>
 
+/* Shared by type checking and safety MIR, including bitwise updates. */
+bool sc_is_assign_tok(ScTokKind op);
+
 typedef enum ScIndexKind : uint8_t {
     SC_INDEX_RAW,
     SC_INDEX_CSTR,  /* A byte of a NUL-terminated CRT argument: index < strlen. */

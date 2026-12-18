@@ -320,6 +320,10 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS root precision: 18 loop, 6 combined, 24 alternative, 8 extra uses, 4 necessary uses") &&
             strstr(result.out.data,"PASS root frontend: 11 accepted and 11 SC0401 decisions") &&
             strstr(result.out.data,"PASS root collector: 140 exact, 36 conservative, 4 incoming leaves") &&
+            strstr(result.out.data,"PASS frontend rules: enum dispatch") &&
+            strstr(result.out.data,"PASS frontend cleanup: 17 ordered statements, 18 rejected mutations") &&
+            strstr(result.out.data,"PASS frontend paths: 32 inputs, 5045 events, 974 branches, 143 deferred executions, 23 blocks") &&
+            strstr(result.out.data,"PASS frontend projections: 11 depths, 44 accepted and 24 SC0401 decisions") &&
             strstr(result.out.data,"PASS writer equivalence: indexed join, pending rank, upper bound and closure, 25 rejections") &&
             strstr(result.out.data,"PASS summary replacement: returned new binding, exit 2") &&
             strstr(result.out.data,"PASS indexed closure: 147456 rows, 1769472 relations") &&
@@ -473,6 +477,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/surviving_cases.h","verification/surviving_rules.h","verification/surviving_collect.h","verification/surviving_trace.sc",
         "verification/scaling_rules.h","verification/scaling_model.h","verification/validated_closure.h",
         "verification/summary_replacement.sc","verification/summary_scaling.h",
+        "verification/frontend_model.h","verification/frontend_rules.h","verification/frontend.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

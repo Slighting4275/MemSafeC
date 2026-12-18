@@ -1043,8 +1043,10 @@ static int liveness_proof(void) {
 #include "destructor_rules.h"
 #include "surviving_rules.h"
 #include "scaling_rules.h"
+#include "frontend_rules.h"
 
 int main(int argc, char **argv) {
+    if (argc==5 && !strcmp(argv[1],"--frontend")) return frontend_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--scaling")) return scaling_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--surviving")) return survival_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--destructor")) return destructor_proof(argv+2);

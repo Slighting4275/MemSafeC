@@ -350,7 +350,9 @@ static void final_pass(const ScLirFunc *fn,size_t index,ScLirPassKind pass,void 
 #include "call_cases.h"
 #include "destructor_cases.h"
 #include "surviving_cases.h"
+#include "frontend_model.h"
 int main(void) {
+    frontend_preservation();
     authority_cases();
     storage_cases();
     origin_cases();

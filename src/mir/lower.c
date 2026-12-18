@@ -725,6 +725,9 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 return tmp;
             }
             if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
+                /* Place extraction is structural. Evaluate index expressions and
+                 * pointer-producing operands once before the outer update. */
+                (void)sc_ref_place(lc, e->unary.operand);
                 ScMirPlace pl = {};
                 if (sc_extract_place(lc, e->unary.operand, &pl)) {
                     sc_mir_emit(lc, (ScMirStmt){
@@ -850,9 +853,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 return tmp;
             }
             /* Compound assignment (+=, -=, etc.) */
-            if (e->binary.op == SC_TOK_PLUS_EQ || e->binary.op == SC_TOK_MINUS_EQ ||
-                e->binary.op == SC_TOK_STAR_EQ || e->binary.op == SC_TOK_SLASH_EQ ||
-                e->binary.op == SC_TOK_PERCENT_EQ) {
+            if (sc_is_assign_tok(e->binary.op)) {
                 ScMirPlace storage = sc_ref_place(lc, e->binary.lhs);
                 (void)sc_lower_expr(lc, e->binary.rhs, nullptr, false);
                 ScMirPlace lhs_pl = {};
@@ -1506,9 +1507,9 @@ static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
 }
 
 static void sc_add_pred(ScMirBlock *bb, uint32_t pred) {
-    for (size_t i = 0; i < bb->pred_count; ++i) {
-        if (bb->preds[i] == pred) return;
-    }
+    /* sc_build_preds visits sources in increasing order. Only a branch
+     * whose arms coincide can repeat the last source. */
+    if (bb->pred_count && bb->preds[bb->pred_count - 1] == pred) return;
     if (bb->pred_count >= bb->pred_cap) {
         size_t nc = bb->pred_cap == 0 ? 4 : bb->pred_cap * 2;
         uint32_t *np = realloc(bb->preds, nc * sizeof(uint32_t));

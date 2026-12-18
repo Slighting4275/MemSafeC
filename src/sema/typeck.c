@@ -992,7 +992,7 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
 static ScType *sc_check_unevaluated(ScTypeChecker *tc, ScExpr *expr);
 static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call);
 
-static bool sc_is_assign_tok(ScTokKind op) {
+bool sc_is_assign_tok(ScTokKind op) {
     switch (op) {
         case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
         case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:

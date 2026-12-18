@@ -602,7 +602,7 @@ $(TEST_DIR)/ownership_test: verification/ownership_test.c verification/borrow_de
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $< $(filter-out $(addprefix $(OBJ_REL_DIR)/,$(addsuffix .o,$(OWNERSHIP_UNITS))),$(LIB_REL_OBJS))
 
-$(TEST_DIR)/lifetime_control: verification/lifetime_control.c verification/authority_cases.h verification/lifetime_ast.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/storage_cases.h verification/origin_cases.h verification/root_cases.h verification/call_cases.h verification/destructor_cases.h verification/destructor_trace.sc verification/surviving_cases.h verification/surviving_trace.sc verification/summary_replacement.sc
+$(TEST_DIR)/lifetime_control: verification/lifetime_control.c verification/authority_cases.h verification/lifetime_ast.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/storage_cases.h verification/origin_cases.h verification/root_cases.h verification/call_cases.h verification/destructor_cases.h verification/destructor_trace.sc verification/surviving_cases.h verification/surviving_trace.sc verification/summary_replacement.sc verification/frontend_model.h verification/frontend.sc
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
@@ -633,6 +633,7 @@ verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof
 	./$(TEST_DIR)/check_validator_input --destructor $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --scaling $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --frontend $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck.i $(TEST_DIR)/frontend.tsv
 	./$(TEST_DIR)/ownership_test
 	./$(TEST_DIR)/lifetime_control
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --drop-flags
@@ -717,7 +718,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h verification/frontend_rules.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 
@@ -834,6 +835,9 @@ prepare-hardware-probes: $(BIN_RELEASE) $(TEST_DIR)/core4_validation $(TEST_DIR)
 benchmark-summary-scaling: $(TEST_DIR)/ownership_test
 	./$(TEST_DIR)/ownership_test --benchmark
 
+.PHONY: verify-frontend-preservation
+verify-frontend-preservation: verify-summary-equivalence
+
 .PHONY: verify-summary-equivalence
 verify-summary-equivalence: verify-surviving-effects
 
@@ -861,5 +865,6 @@ verify-alias-correspondence: $(BIN_RELEASE) $(TEST_DIR)/check_validator_input $(
 	./$(TEST_DIR)/check_validator_input --destructor $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --scaling $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --frontend $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/sema/typeck.i $(TEST_DIR)/frontend.tsv
 	./$(TEST_DIR)/ownership_test
 	./$(TEST_DIR)/lifetime_control

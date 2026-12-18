@@ -1,0 +1,468 @@
+/* Independent scalar checked-tree evaluator. Emit obligations before consulting MIR.
+ * A name resolves in the dynamic stack. A declaration is a pointer, never a spelling. */
+typedef struct { int value; const void *key; } FrontValue;
+typedef struct {
+    ScSymId name;
+    FrontValue cell;
+} FrontBinding;
+typedef struct {
+    ScMirStmtKind op;
+    ScSpan span;
+    const void *dst,*src,*arg[2];
+    const ScExpr *temporary;
+    ScSymId callee;
+    bool branch,taken;
+} FrontEvent;
+typedef struct {
+    FrontBinding env[32];
+    FrontEvent trace[2048];
+    size_t depth,count;
+    unsigned deferred;
+    int result;
+} FrontRun;
+static FrontBinding *front_lookup(FrontRun *r,ScSymId name) {
+    for(size_t i=r->depth;i;i--)if(r->env[i-1].name==name)return &r->env[i-1];
+    REQUIRE(false);
+    return nullptr;
+}
+static void front_push(FrontRun *r,ScSymId name,const void *decl,int value) {
+    REQUIRE(r->depth<32);
+    r->env[r->depth++]=(FrontBinding){name,{value,decl}};
+}
+static void front_event(FrontRun *r,FrontEvent event) {
+    REQUIRE(r->count<2048);
+    r->trace[r->count++]=event;
+}
+static void front_test(FrontRun *r,const ScExpr *e,int v) {
+    front_event(r,(FrontEvent){.span=e->span,.branch=true,.taken=v!=0});
+}
+static unsigned front_expr_hits[256],front_stmt_hits[256],front_mir_hits[256],front_term_hits[256];
+static FrontValue front_eval(FrontRun *r,const ScExpr *e) {
+    front_expr_hits[e->kind]++;
+    FrontValue v={.key=e};
+    switch(e->kind){
+    case SC_EXPR_INT:v.value=(int)e->int_lit.val;break;
+    case SC_EXPR_IDENT:{
+        FrontValue id=front_lookup(r,e->ident)->cell;
+        front_event(r,(FrontEvent){.op=SC_MIR_READ_PLACE,.span=e->span,.src=id.key});
+        return id;
+    }
+    case SC_EXPR_CALL:{
+        REQUIRE(e->call.arg_count==2 && e->call.callee->kind==SC_EXPR_IDENT);
+        FrontValue a=front_eval(r,e->call.args[0]);
+        FrontValue b=front_eval(r,e->call.args[1]);
+        front_event(r,(FrontEvent){.op=SC_MIR_CALL,.span=e->span,.dst=e,.temporary=e,
+            .callee=e->call.callee->ident,.arg={a.key,b.key}});
+        v.value=a.value+b.value;
+        return v;
+    }
+    case SC_EXPR_TERNARY:{
+        int c=front_eval(r,e->ternary.cond).value;
+        front_test(r,e->ternary.cond,c);
+        const ScExpr *arm=c?e->ternary.then_expr:e->ternary.else_expr;
+        FrontValue x=front_eval(r,arm);
+        front_event(r,(FrontEvent){.op=SC_MIR_INIT,.span=arm->span,.dst=e,.temporary=e,.src=x.key});
+        v.value=x.value;
+        return v;
+    }
+    case SC_EXPR_BINARY:{
+        ScTokKind op=e->binary.op;
+        const ScExpr *l=e->binary.lhs,*right=e->binary.rhs;
+        if(op==SC_TOK_AMPAMP||op==SC_TOK_PIPEPIPE){
+            int x=front_eval(r,l).value;
+            front_test(r,l,x);
+            v.value=op==SC_TOK_AMPAMP?(x&&front_eval(r,right).value):(x||front_eval(r,right).value);
+        }else if(op==SC_TOK_AMP||op==SC_TOK_PLUS){
+            int a=front_eval(r,l).value;
+            int b=front_eval(r,right).value;
+            v.value=op==SC_TOK_AMP?(a&b):a+b;
+        }else{
+            REQUIRE(l->kind==SC_EXPR_IDENT);
+            FrontValue *x=&front_lookup(r,l->ident)->cell;
+            int y=front_eval(r,right).value;
+            front_event(r,(FrontEvent){.op=SC_MIR_READ_PLACE,.span=e->span,.src=x->key});
+            switch(op){
+            case SC_TOK_PLUS_EQ:x->value+=y;break;
+            case SC_TOK_MINUS_EQ:x->value-=y;break;
+            case SC_TOK_AMP_EQ:x->value&=y;break;
+            case SC_TOK_PIPE_EQ:x->value|=y;break;
+            case SC_TOK_CARET_EQ:x->value^=y;break;
+            case SC_TOK_LSHIFT_EQ:x->value<<=y;break;
+            case SC_TOK_RSHIFT_EQ:x->value>>=y;break;
+            default:REQUIRE(false);
+            }
+            v.value=x->value;
+            front_event(r,(FrontEvent){.op=SC_MIR_WRITE_PLACE,.span=e->span,.dst=x->key});
+        }
+        break;
+    }
+    default:REQUIRE(false);
+    }
+    front_event(r,(FrontEvent){.op=SC_MIR_INIT,.span=e->span,.dst=e,.temporary=e});
+    return v;
+}
+typedef enum { NEXT_STEP, LEAVE_LOOP, BACK_EDGE, RETURNED } FrontExit;
+static FrontExit front_stmt(FrontRun *r,const ScStmt *s) {
+    front_stmt_hits[s->kind]++;
+    switch(s->kind){
+    case SC_STMT_BLOCK:{
+        size_t base=r->depth,n=0;
+        const ScStmt *pending[16];
+        FrontExit exit=NEXT_STEP;
+        for(size_t i=0;i<s->block.count && exit==NEXT_STEP;i++){
+            const ScStmt *item=s->block.stmts[i];
+            if(item->kind==SC_STMT_DEFER){
+                front_stmt_hits[item->kind]++;
+                REQUIRE(n<16);
+                pending[n++]=item->defer_s.body;
+            }else exit=front_stmt(r,item);
+        }
+        while(n){
+            r->deferred++;
+            REQUIRE(front_stmt(r,pending[--n])==NEXT_STEP);
+        }
+        r->depth=base;
+        return exit;
+    }
+    case SC_STMT_VAR:{
+        FrontValue x=front_eval(r,s->var.init);
+        front_push(r,s->var.name,s,x.value);
+        front_event(r,(FrontEvent){.op=SC_MIR_INIT,.span=s->span,.src=x.key,.dst=s});
+        break;
+    }
+    case SC_STMT_EXPR:(void)front_eval(r,s->expr.expr);break;
+    case SC_STMT_IF:{
+        int b=front_eval(r,s->if_s.cond).value;
+        front_test(r,s->if_s.cond,b);
+        const ScStmt *arm=b?s->if_s.then_br:s->if_s.else_br;
+        return arm?front_stmt(r,arm):NEXT_STEP;
+    }
+    case SC_STMT_WHILE:
+        for(;;){
+            int b=front_eval(r,s->while_s.cond).value;
+            front_test(r,s->while_s.cond,b);
+            if(!b)break;
+            FrontExit x=front_stmt(r,s->while_s.body);
+            if(x==LEAVE_LOOP)break;
+            if(x==RETURNED)return x;
+        }
+        break;
+    case SC_STMT_BREAK:return LEAVE_LOOP;
+    case SC_STMT_CONTINUE:return BACK_EDGE;
+    case SC_STMT_RETURN:{
+        FrontValue x=front_eval(r,s->ret.expr);
+        front_event(r,(FrontEvent){.op=SC_MIR_RETURN_VAL,.span=s->span,.src=x.key});
+        r->result=x.value;
+        return RETURNED;
+    }
+    default:REQUIRE(false);
+    }
+    return NEXT_STEP;
+}
+
+/* Reconstruct the inverse relation by destination, independently of insertion order. */
+static bool front_cfg(const ScMirFunc *f) {
+    if(!f->block_count)return false;
+    for(unsigned i=0;i<f->block_count;i++){
+        const ScMirBlock *b=&f->blocks[i];
+        ScMirTerm t=b->term;
+        if(b->id!=i||t.kind>SC_TERM_RETURN||
+          ((t.kind==SC_TERM_GOTO||t.kind==SC_TERM_BRANCH)&&t.target>=f->block_count)||
+          (t.kind==SC_TERM_BRANCH&&t.false_target>=f->block_count))return false;
+        size_t n=0;
+        for(unsigned j=0;j<f->block_count;j++){
+            ScMirTerm u=f->blocks[j].term;
+            if((u.kind==SC_TERM_GOTO&&u.target==i)||
+               (u.kind==SC_TERM_BRANCH&&(u.target==i||u.false_target==i))){
+                if(n>=b->pred_count||b->preds[n++]!=j)return false;
+            }
+        }
+        if(n!=b->pred_count)return false;
+    }
+    return true;
+}
+
+static bool front_place(const ScMirFunc *f,const void **names,ScMirPlace p,const void *key,const ScExpr *definition) {
+    if(!key)return p.local==SC_LOCAL_NONE;
+    if(p.local>=f->local_count||p.field_depth||p.has_deref||p.has_index||p.ref_path||p.overlap_at)return false;
+    const ScMirLocal *l=&f->locals[p.local];
+    if(l->id!=p.local)return false;
+    if(!l->is_temp)return !definition&&l->decl==key;
+    if(definition){
+        if(definition!=key)return false;
+        const ScExpr *e=definition;
+        if(l->span.offset!=e->span.offset || l->span.len!=e->span.len)return false;
+        if(!names[p.local])names[p.local]=key;
+    }
+    return names[p.local]==key;
+}
+static bool front_match(const ScMirFunc *f,const FrontRun *r,FILE *out) {
+    const void *keys[256]={};
+    if(!front_cfg(f)||f->local_count>256)return false;
+    size_t i=0;
+    unsigned block=0;
+    for(size_t steps=0;steps<=(r->count+1)*f->block_count;steps++){
+        const ScMirBlock *b=&f->blocks[block];
+        for(size_t j=0;j<b->stmt_count;j++){
+            if(i==r->count)return false;
+            const FrontEvent *e=&r->trace[i++];
+            const ScMirStmt *s=&b->stmts[j];
+            if(e->branch||e->op!=s->kind||e->span.offset!=s->span.offset||
+               e->span.file_id!=s->span.file_id||e->span.len!=s->span.len)return false;
+            if((e->src||s->kind==SC_MIR_INIT||s->kind==SC_MIR_WRITE_PLACE)&&
+               !front_place(f,keys,s->src,e->src,nullptr))return false;
+            if(e->dst&&!front_place(f,keys,s->dst,e->dst,e->temporary))return false;
+            if(e->op==SC_MIR_CALL){
+                if(s->callee_name!=e->callee||s->call_arg_count!=2||!s->call_args||!s->ref_args)return false;
+                for(unsigned k=0;k<2;k++)
+                    if(s->call_args[k]!=s->ref_args[k]||
+                       !front_place(f,keys,(ScMirPlace){.local=s->call_args[k]},e->arg[k],nullptr))return false;
+            }
+            if(out)front_mir_hits[s->kind]++;
+            if(out)fprintf(out,"event %u %zu %u %u %u %u\n",block,j,(unsigned)e->op,e->span.offset,s->src.local,s->dst.local);
+        }
+        ScMirTerm t=b->term;
+        if(out)front_term_hits[t.kind]++;
+        if(out)fprintf(out,"edge %u %u %u %u\n",block,(unsigned)t.kind,t.target,t.false_target);
+        if(t.kind==SC_TERM_RETURN)return i==r->count;
+        if(t.kind==SC_TERM_GOTO)block=t.target;
+        else if(t.kind==SC_TERM_BRANCH){
+            if(i==r->count||!r->trace[i].branch||r->trace[i].span.offset!=t.span.offset)return false;
+            block=r->trace[i++].taken?t.target:t.false_target;
+        }else return false;
+    }
+    return false;
+}
+static void front_open(ScFrontend *fe,const ScFrontendSource *input,ScTargetInfo *target) {
+    sc_frontend_init(fe,&(ScFrontendOptions){.sources=input,.source_count=1,.target=target,.diagnostics=stderr});
+    REQUIRE(sc_frontend_run(fe,SC_STAGE_CHECKED)==SC_STAGE_CHECKED);
+    for(size_t i=0;i<fe->mir.func_count;i++)REQUIRE(front_cfg(&fe->mir.funcs[i]));
+}
+/* The fixture has two interleaved defer and owned registrations. Derive
+ * their order from syntax independently of the attached exit plan. */
+static bool front_cleanup(const ScDecl *d,const ScMirFunc *f) {
+    const ScStmt *root=d->func.body;
+    if(root->kind!=SC_STMT_BLOCK||root->block.count!=1||f->block_count!=1)return false;
+    const ScStmt *arena=root->block.stmts[0];
+    if(arena->kind!=SC_STMT_ARENA)return false;
+    const ScStmt *body=arena->arena_s.body;
+    if(body->kind!=SC_STMT_BLOCK||body->block.count!=5)return false;
+    ScStmt **items=body->block.stmts;
+    const ScStmt *ret=items[4];
+    if(ret->kind!=SC_STMT_RETURN||ret->exit.count!=5)return false;
+    const ScMirBlock *b=f->blocks;
+    const ScMirStmt *v=b->stmts;
+    if(b->stmt_count!=17||b->term.kind!=SC_TERM_RETURN||v[0].kind!=SC_MIR_INIT||
+       v[1].kind!=SC_MIR_ARENA_ENTER||v[1].arena_region!=arena)return false;
+    if(v[8].kind!=SC_MIR_READ_PLACE||v[8].src.local!=0||
+       v[9].kind!=SC_MIR_RETURN_VAL||v[9].src.local!=0)return false;
+    for(unsigned k=0;k<2;k++){
+        unsigned j=1-k;
+        const ScStmt *var=items[2*j],*defer=items[2*j+1];
+        if(var->kind!=SC_STMT_VAR||defer->kind!=SC_STMT_DEFER)return false;
+        const ScMirStmt *init=v+2+3*j,*move=init+2,*call=v+11+2*k,*drop=v+14+k;
+        if(init->kind!=SC_MIR_INIT||init[1].kind!=SC_MIR_INIT||move->kind!=SC_MIR_MOVE||
+           move->src.local!=init->dst.local||move->src.local>=f->local_count||
+           !f->locals[move->src.local].is_temp||move->dst.local>=f->local_count||
+           f->locals[move->dst.local].decl!=var)return false;
+        const ScStmt *deferred=defer->defer_s.body;
+        if(deferred->kind!=SC_STMT_BLOCK||deferred->block.count!=1||
+           deferred->block.stmts[0]->kind!=SC_STMT_EXPR)return false;
+        const ScExpr *e=deferred->block.stmts[0]->expr.expr;
+        if(e->kind!=SC_EXPR_CALL||e->call.callee->kind!=SC_EXPR_IDENT||
+           call->kind!=SC_MIR_CALL||call->span.offset!=e->span.offset||
+           call->callee_name!=e->call.callee->ident||call->call_arg_count!=1)return false;
+        if(k?(call[-1].kind!=SC_MIR_READ_PLACE||call->call_args[0]!=0||call[-1].src.local!=0):
+             (call[-1].kind!=SC_MIR_INIT||call->call_args[0]!=call[-1].dst.local))return false;
+        ScExitAction *plan=ret->exit.actions;
+        if(plan[k].kind!=SC_EXIT_DEFER||plan[k].stmt!=deferred||
+           plan[k+2].kind!=SC_EXIT_DROP||plan[k+2].decl!=var||plan[k+2].returned||
+           drop->kind!=SC_MIR_DROP||drop->dst.local!=move->dst.local||
+           drop->exit_action!=plan+k+2)return false;
+    }
+    return ret->exit.actions[4].kind==SC_EXIT_ARENA&&ret->exit.actions[4].stmt==arena&&
+           v[16].kind==SC_MIR_ARENA_EXIT&&v[16].arena_region==arena;
+}
+static void front_cleanup_test(ScFrontend *fe,FILE *out) {
+    const ScDecl *d=nullptr;
+    for(size_t i=0;i<fe->tu.decl_count;i++){
+        const ScDecl *x=fe->tu.decls[i];
+        if(x->kind==SC_DECL_FUNC&&x->func.body&&!strcmp(sc_intern_str(&fe->intern,x->name),"cleanup"))d=x;
+    }
+    REQUIRE(d);
+    ScMirFunc *f=nullptr;
+    for(size_t i=0;i<fe->mir.func_count;i++)if(fe->mir.funcs[i].name==d->name)f=fe->mir.funcs+i;
+    REQUIRE(f&&front_cleanup(d,f));
+    ScMirStmt *v=f->blocks[0].stmts;
+    for(unsigned i=0;i<17;i++){
+        fprintf(out,"cleanup %u %u %u\n",i,(unsigned)v[i].kind,v[i].span.offset);
+        ScMirStmtKind old=v[i].kind;
+        v[i].kind=SC_MIR_TAKE;
+        REQUIRE(!front_cleanup(d,f));
+        v[i].kind=old;
+    }
+    ScExitAction *saved=v[14].exit_action;
+    v[14].exit_action=v[15].exit_action;
+    REQUIRE(!front_cleanup(d,f));
+    v[14].exit_action=saved;
+    REQUIRE(front_cleanup(d,f));
+}
+static void front_routes(ScTargetInfo *target,FILE *out) {
+    ScFrontend fe;
+    front_open(&fe,&(ScFrontendSource){.path="verification/frontend.sc"},target);
+    front_cleanup_test(&fe,out);
+    puts("PASS frontend cleanup: 17 ordered statements, 18 rejected mutations");
+    const ScDecl *d=nullptr;
+    ScMirFunc *f=nullptr;
+    for(size_t i=0;i<fe.tu.decl_count;i++){
+        const ScDecl *x=fe.tu.decls[i];
+        if(x->kind==SC_DECL_FUNC && x->func.body && !strcmp(sc_intern_str(&fe.intern,x->name),"route"))d=x;
+    }
+    REQUIRE(d&&d->func.param_count==1);
+    for(size_t i=0;i<fe.mir.func_count;i++)if(fe.mir.funcs[i].name==d->name)f=&fe.mir.funcs[i];
+    REQUIRE(f&&f->block_count>1);
+    unsigned events=0,branches=0,clean=0;
+    for(int n=0;n<32;n++){
+        static FrontRun r;
+        memset(&r,0,sizeof r);
+        const ScParam *p=d->func.params;
+        front_push(&r,p->name,p,n);
+        front_event(&r,(FrontEvent){.op=SC_MIR_INIT,.span=p->span,.dst=p});
+        REQUIRE(front_stmt(&r,d->func.body)==RETURNED);
+        fprintf(out,"route %d %d %zu\n",n,r.result,r.count);
+        REQUIRE(front_match(f,&r,out));
+        for(size_t j=0;j<r.count;j++){
+            if(r.trace[j].branch)branches++;
+            else events++;
+        }
+        clean+=r.deferred;
+        if(n==3){
+            ScMirBlock *b=f->blocks;
+            REQUIRE(b->stmt_count>=4&&b->term.kind==SC_TERM_GOTO);
+            ScMirStmt *s=b->stmts;
+            unsigned to=b->term.target;
+            b->term.target=f->block_count;
+            REQUIRE(!front_match(f,&r,nullptr));
+            b->term.target=to;
+            ScMirBlock *succ=f->blocks+to;
+            REQUIRE(succ->pred_count);
+            succ->pred_count--;
+            REQUIRE(!front_match(f,&r,nullptr));
+            succ->pred_count++;
+            ScMirStmt saved=s[1];
+            s[1].dst=s[2].dst;
+            REQUIRE(!front_match(f,&r,nullptr));
+            s[1]=saved;
+            s[1].dst.field_depth=1;
+            REQUIRE(!front_match(f,&r,nullptr));
+            s[1]=saved;
+            s[1]=s[2];s[2]=saved;
+            REQUIRE(!front_match(f,&r,nullptr));
+            s[2]=s[1];s[1]=saved;
+            const void *decl=f->locals[0].decl;
+            f->locals[0].decl=nullptr;
+            REQUIRE(!front_match(f,&r,nullptr));
+            f->locals[0].decl=decl;
+            b->stmt_count--;
+            REQUIRE(!front_match(f,&r,nullptr));
+            b->stmt_count++;
+            REQUIRE(front_match(f,&r,nullptr));
+        }
+    }
+    printf("PASS frontend paths: 32 inputs, %u events, %u branches, %u deferred executions, %u blocks\n",
+           events,branches,clean,f->block_count);
+    sc_frontend_destroy(&fe);
+}
+static void front_depth(ScTargetInfo *target,FILE *out,unsigned n) {
+    char path[96];
+    snprintf(path,sizeof path,"build/tests/frontend-depth-%u.sc",n);
+    FILE *file=fopen(path,"w");
+    REQUIRE(file);
+    fputs("typedef int D0;\n",file);
+    for(unsigned d=1;d<=n;d++)
+        fprintf(file,"typedef struct D%u { int pad; D%u inner; } D%u;\n",d,d-1,d);
+    fprintf(file,"int inspect(D%u root) { const int *p=&root",n);
+    for(unsigned d=0;d<n;d++)fputs(".inner",file);
+    fputs("; return *p; }\nint main(void){return 0;}\n",file);
+    REQUIRE(!fclose(file));
+    ScFrontend fe;
+    front_open(&fe,&(ScFrontendSource){.path=path},target);
+    const ScMirFunc *fn=nullptr;
+    for(size_t k=0;k<fe.mir.func_count;k++)
+        if(!strcmp(sc_intern_str(&fe.intern,fe.mir.funcs[k].name),"inspect"))fn=&fe.mir.funcs[k];
+    REQUIRE(fn&&fn->block_count==1&&fn->local_count&&fn->locals[0].is_param);
+    const ScMirBlock *b=fn->blocks;
+    unsigned seen=0;
+    for(size_t i=0;i<b->stmt_count;i++){
+        const ScMirStmt *s=&b->stmts[i];
+        if(s->kind!=SC_MIR_BORROW)continue;
+        REQUIRE(i&&i+1<b->stmt_count&&!s->is_mut&&!s->is_two_phase);
+        const ScMirStmt *read=s-1,*addr=s+1;
+        REQUIRE(read->kind==SC_MIR_READ_PLACE&&addr->kind==SC_MIR_REF&&addr->ref_kind==SC_REF_ADDRESS);
+        REQUIRE(s->dst.local==addr->dst.local && s->dst.local<fn->local_count && fn->locals[s->dst.local].is_temp);
+        REQUIRE(s->src.local==0&&read->src.local==0&&addr->src.local==0);
+        REQUIRE(s->src.field_depth==(n>8?8:n)&&read->src.field_depth==s->src.field_depth);
+        for(unsigned j=0;j<s->src.field_depth;j++)REQUIRE(s->src.fields[j]==1&&read->src.fields[j]==1);
+        const ScMirFieldPath *p=addr->src.ref_path;
+        for(unsigned j=0;j<n;j++){REQUIRE(p&&p->field==1);p=p->parent;}
+        REQUIRE(!p);
+        fprintf(out,"projection %u %u %u\n",n,s->src.field_depth,s->dst.local);
+        seen++;
+    }
+    REQUIRE(seen==1);
+    sc_frontend_destroy(&fe);
+}
+static void front_updates(void) {
+    for(unsigned i=0;i<8;i++){
+        char path[96];
+        snprintf(path,sizeof path,"build/tests/frontend-index-%u.sc",i);
+        FILE *f=fopen(path,"w");
+        REQUIRE(f);
+        fprintf(f,"int main(void){ int a[3]={1,2,3}; unsigned x=1; const unsigned *p=&x; %s a[x%s]%s; return %s; }\n",
+                i&1?"":"int y=*p;",i&2?"++":"--",i&4?"++":"--",i&1?"*p":"y");
+        REQUIRE(!fclose(f));
+        Result t=run_command((const char *[]){"build/safec23","check",path,nullptr});
+        if(i&1)REQUIRE(t.status==1&&strstr(t.err.data,"SC0401"));
+        else REQUIRE(!t.status);
+        free_result(t);
+    }
+    const char *ops[]={"+=","-=","*=","/=","%=","&=","|=","^=","<<=",">>="};
+    for(unsigned op=0;op<10;op++)for(unsigned mode=0;mode<6;mode++){
+        char path[96];
+        snprintf(path,sizeof path,"build/tests/frontend-update-%u-%u.sc",op,mode);
+        FILE *f=fopen(path,"w");
+        REQUIRE(f);
+        if(mode>=4){
+            fprintf(f,"int main(void){ int x=7; int *p=&x; const int *c=&*p; %s *p %s 1; return %s; }\n",
+                mode==4?"int y=*c;":"",ops[op],mode==4?"y":"*c");
+        }else{
+        fprintf(f,"struct Pair { int x; int y; };\nint main(void){ struct Pair s={7,3}; const int *p=&s.x; ");
+        if(mode==0)fputs("int z=*p; ",f);
+        if(mode==3)fputs("if (0) ",f);
+        fprintf(f,"s.%s %s 1; return %s; }\n",mode==1?"y":"x",ops[op],mode==0?"z":"*p");
+        }
+        REQUIRE(!fclose(f));
+        Result t=run_command((const char *[]){"build/safec23","check",path,nullptr});
+        if(mode==2||mode==5)REQUIRE(t.status==1&&strstr(t.err.data,"SC0401"));
+        else REQUIRE(t.status==0);
+        free_result(t);
+    }
+}
+static void frontend_preservation(void) {
+    ScTargetInfo target;
+    REQUIRE(sc_target_parse("x86_64-linux-gnu",&target));
+    FILE *out=fopen("build/tests/frontend.trace","w");
+    REQUIRE(out);
+    front_routes(&target,out);
+    for(unsigned i=0;i<256;i++){
+        if(front_expr_hits[i])fprintf(out,"hits ScExprKind %u %u\n",i,front_expr_hits[i]);
+        if(front_stmt_hits[i])fprintf(out,"hits ScStmtKind %u %u\n",i,front_stmt_hits[i]);
+        if(front_mir_hits[i])fprintf(out,"hits ScMirStmtKind %u %u\n",i,front_mir_hits[i]);
+        if(front_term_hits[i])fprintf(out,"hits ScMirTermKind %u %u\n",i,front_term_hits[i]);
+    }
+    unsigned depths[]={0,1,2,4,7,8,9,10,16,32,64};
+    for(unsigned i=0;i<sizeof depths/sizeof *depths;i++)front_depth(&target,out,depths[i]);
+    REQUIRE(!fclose(out));
+    front_updates();
+    puts("PASS frontend projections: 11 depths, 44 accepted and 24 SC0401 decisions");
+}

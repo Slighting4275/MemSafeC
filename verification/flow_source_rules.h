@@ -418,9 +418,7 @@ static bool admit_mir_flow(const char *unit) {
         "return sc_ref_projected_place(lc, e, nullptr); "
         "}")) return false;
     if (!cleanup_body(unit, "static void sc_add_pred(ScMirBlock *bb, uint32_t pred) {",
-        "for (size_t i = 0; i < bb->pred_count; ++i) { "
-        "if (bb->preds[i] == pred) return; "
-        "} "
+        "if (bb->pred_count && bb->preds[bb->pred_count - 1] == pred) return; "
         "if (bb->pred_count >= bb->pred_cap) { "
         "size_t nc = bb->pred_cap == 0 ? 4 : bb->pred_cap * 2; "
         "uint32_t *np = realloc(bb->preds, nc * sizeof(uint32_t)); "
