@@ -289,6 +289,8 @@ static bool ownership_routing(const char *mir) {
         "else { tmp=sc_lower_expr(lc,e->call.args[i],param_ty,false); } arg_locs[i]=tmp; ref_args[i]=tmp; }");
 }
 
+#include "flow_rules.h"
+
 static int ownership_refinement(char **paths) {
     static char units[7][1024 * 1024];
     static const struct {
@@ -334,6 +336,7 @@ static int ownership_refinement(char **paths) {
     }
     for (unsigned i = 0; i < BOUND; ++i)
         if (ownership_derive(facts & ~CL(i))) return 1;
+    if (!verify_flow(units,facts)) return 1;
     puts("PASS ownership composition: binding, loan fixed point, alias effects, temporary destruction and arena drain");
     puts("PASS ownership sources: 53 additional bodies, 7 mutations and 16 missing premises rejected");
     return 0;

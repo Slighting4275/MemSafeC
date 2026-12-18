@@ -99,3 +99,7 @@ The coverage review gives implementation and regression links, mathematical assu
 
 - The standalone Fil-C proof kernel checks arithmetic transport, word-log lookup, typed writes, trace composition and terminal observations. The executable correspondence has a written specification and 12 contract cases. Five invalid derivations exercise the kernel's rejection paths. [Proof and correspondence](VALIDATOR_SOUNDNESS.md)
 - Six production first-pass pairs and six linked SysV bodies remain validated. Two production functions remain unsupported. The machine checker now corroborates each accepted span with its linked unwind record. No whole production pass or complete safety invariant gained a proof. [Pass and artifact coverage](TRANSLATION_VALIDATION.md) · [Outstanding invariant obligations](TRANSLATION_QUALIFICATION.md)
+
+## MSC-024 ownership and client paths
+
+[Additional source inventory and theorem](FRONTEND_FLOW.md) extends the [binding candidate](OWNERSHIP_CORRESPONDENCE.md) with 68 additional body patterns, an indirect-origin and demand argument, conditional effect traces and a finite check of the arena client's control flow. The original nine-gate criteria and every historical denominator remain applicable. MSC-024 is partial.

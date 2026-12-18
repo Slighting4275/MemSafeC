@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "arena_frontend_paths.h"
 
 typedef struct Capture {
     const char *dir;
@@ -160,6 +161,7 @@ int main(int argc,char **argv) {
     ScFrontend fe;
     sc_frontend_init(&fe,&(ScFrontendOptions){.sources=&source,.source_count=1,.target=&target,.diagnostics=stderr});
     REQUIRE(sc_frontend_run(&fe,SC_STAGE_CHECKED)==SC_STAGE_CHECKED);
+    check_client_frontend(&fe);
     Capture context={.dir=root,.intern=&fe.intern};
     ScNativeImage image;
     char error[256];
@@ -211,6 +213,20 @@ int main(int argc,char **argv) {
     mutate(root,"pass-rotate.lir","BRANCH 378 25 26\n","BRANCH 378 26 25\n");
     replay(root,argv,1);
     restore(root,"pass-rotate.lir");
+    /* Both snapshots agree, but choose the wrong scope transition or
+     * return an incorrect value on the first early exit. */
+    static const char *const changes[][2]={
+        {"BRANCH 153 21 22\n","BRANCH 153 22 21\n"},
+        {"CONST 154 4294967295 4294967295 1\n","CONST 154 4294967295 4294967295 3\n"}
+    };
+    for (unsigned i=0;i<2;i++) {
+        mutate(root,"before.lir",changes[i][0],changes[i][1]);
+        mutate(root,"after.lir",changes[i][0],changes[i][1]);
+        replay(root,argv,1);
+        restore(root,"before.lir");
+        restore(root,"after.lir");
+    }
+    puts("PASS arena client negative controls: 2 rejected");
     REQUIRE(arena_lir_evidence(root,argv[2],argv[0],argv[3],true));
     puts("PASS arena LIR composition negative controls: 6 rejected");
     printf("Production arena LIR artifacts in %s\n",root);

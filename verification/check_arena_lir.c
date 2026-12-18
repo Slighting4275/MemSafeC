@@ -17,6 +17,7 @@ typedef struct AlCounts {
 #include "arena_lir_construction.h"
 #include "arena_lir_composition.h"
 #include "arena_lir_passes.h"
+#include "arena_paths.h"
 
 static bool symbol_equal(Symbol a,Symbol b) { return a.constant==b.constant && a.word==b.word; }
 static Symbol literal(uint64_t word) { return (Symbol){true,word}; }
@@ -134,6 +135,7 @@ static TvStatus verify_passes(const char *dir,AlProgram *p,AlProgram *q,AlPassCo
             TvStatus status=read_file_lir(previous,p);
             if (status==TV_VERIFIED) status=read_file_lir(current,q);
             if (status!=TV_VERIFIED) return status;
+            if (i==7 && !client_paths(q)) return TV_INVALID;
             bool ok=i==2?check_promotion(p,q,counts):i==5?check_hoist(p,q,counts):check_rotation(p,q,counts);
             if (!ok) {
                 fprintf(stderr,"arena pass obligations failed at %s\n",names[i]);
@@ -156,6 +158,7 @@ static TvStatus validate(const char *dir) {
     if (s==TV_VERIFIED) s=read_file_lir(after,q);
     if (s==TV_VERIFIED) s=same_blocks(p,q,&counts);
     if (s==TV_VERIFIED) s=check_construction(p,&counts,true);
+    if (s==TV_VERIFIED && !client_paths(p)) s=TV_INVALID;
     if (s==TV_VERIFIED) s=dead_removal(q,&counts);
     AlCounts after_counts={};
     if (s==TV_VERIFIED) s=check_construction(q,&after_counts,false);
@@ -171,6 +174,7 @@ static TvStatus validate(const char *dir) {
                counts.init,counts.growth,counts.drain,counts.reset);
         printf("PASS arena LIR symbolic guards: %u map and %u release sites before folding, %u map and %u release sites after folding\n",
                counts.maps,counts.releases,after_counts.maps,after_counts.releases);
+        puts("PASS arena client paths: 64 observations before and after optimization");
         puts("PASS arena lifecycle proof composition: init, fit, grow, reset and destroy, including terminal branches");
         printf("PASS arena stack promotion: %u private slots, %u loads, %u stores\n",passes.slots,passes.loads,passes.stores);
         printf("PASS arena optimizer composition: %u literal relocations, %u rotated edges, %u unchanged passes\n",

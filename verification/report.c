@@ -130,7 +130,7 @@ typedef struct Gate {
     unsigned flag_construction_functions, flag_dispatch_sites, flag_source_mutations, flag_missing_premises;
     unsigned flag_runtime_traces, borrow_functions, borrow_place_functions, borrow_dispatch_sites, borrow_mutations;
     bool flag_conditional;
-    bool ownership_composed, arena_rebuilt;
+    bool ownership_composed, arena_rebuilt, flow_checked;
     unsigned allocations, unsupported_allocations, allocation_machine, allocation_mutations;
 } Gate;
 
@@ -290,7 +290,13 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data, "PASS ownership sources: 53 additional bodies, 7 mutations and 16 missing premises rejected") &&
             strstr(result.out.data, "PASS production ownership checks: 256 markings, 24576 transfers, 256 alias writes, 18 captures");
         gate->arena_rebuilt = strstr(result.out.data, "PASS arena C rebuild: identical preprocessing, object and executable") != nullptr;
-        gate->omitted |= !gate->ownership_composed || !gate->arena_rebuilt;
+        gate->flow_checked = gate->ownership_composed &&
+            strstr(result.out.data,"PASS frontend flow: 68 bodies, 4 mutations and 9 missing premises rejected") &&
+            strstr(result.out.data,"PASS production call projections: 2048 input pairs and 16 scope relations") &&
+            strstr(result.out.data,"PASS arena frontend paths: 64 typed AST, exit-plan and MIR observations") &&
+            strstr(result.out.data,"PASS arena client paths: 64 observations before and after optimization") &&
+            strstr(result.out.data,"PASS arena client negative controls: 2 rejected");
+        gate->omitted |= !gate->ownership_composed || !gate->arena_rebuilt || !gate->flow_checked;
         const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
         gate->omitted |= allocation == nullptr ||
                          sscanf(allocation, "PASS production register allocation summary: %u accepted, %u unsupported, %u linked machine subject, %u mutations rejected",
@@ -613,8 +619,7 @@ static int report(bool release, const char *filcc) {
                  "  \"move_analysis_functions_checked\": %u,\n  \"move_analysis_functions_total\": 12,\n"
                  "  \"borrow_projection_functions\": %u,\n  \"borrow_place_functions\": %u,\n"
                  "  \"borrow_projection_dispatch_sites\": %u,\n  \"borrow_projection_mutations_rejected\": %u,\n"
-                 "  \"ownership_conditional_composition_checked\": %s,\n  \"arena_c_rebuild_identical\": %s,\n"
-                 "  \"gates\": [\n",
+                 "  \"ownership_conditional_composition_checked\": %s,\n  \"arena_c_rebuild_identical\": %s,\n",
             proof_evidence.native_arena_functions==7 && proof_evidence.native_storage_functions==2 ? 6u:0u,
             proof_evidence.arena_lir_blocks,proof_evidence.arena_lir_instructions,proof_evidence.arena_lir_folds,
             proof_evidence.arena_lir_identities,proof_evidence.arena_lir_redirects,proof_evidence.arena_lir_dead,
@@ -640,6 +645,9 @@ static int report(bool release, const char *filcc) {
             proof_evidence.borrow_dispatch_sites, proof_evidence.borrow_mutations,
             proof_evidence.ownership_composed && !proof_evidence.omitted && proof_evidence.exit_status == 0 ? "true" : "false",
             proof_evidence.arena_rebuilt && proof_evidence.exit_status == 0 ? "true" : "false");
+    bool flow=proof_evidence.flow_checked && !proof_evidence.omitted && proof_evidence.exit_status==0;
+    fprintf(json,"  \"frontend_flow_additional_bodies\": %u,\n  \"arena_client_masks\": %u,\n"
+                 "  \"region_call_input_pairs\": %u,\n  \"gates\": [\n",flow?68u:0u,flow?64u:0u,flow?2048u:0u);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {

@@ -11,8 +11,11 @@ STD   := -std=c23
 WARN  := -Wall -Wextra -Werror
 INC   := -Isrc -Iinclude
 
-CFLAGS_RELEASE := $(STD) -O2 -g $(WARN) $(INC) -MMD -MP
-CFLAGS_DEBUG   := $(STD) -O0 -g -fno-inline $(WARN) $(INC) -MMD -MP
+# Host sources are relative to the source root. Retain full debug records
+# without baking the worktree's absolute path into DW_AT_comp_dir.
+HOST_DEBUG := -g -fdebug-compilation-dir=.
+CFLAGS_RELEASE := $(STD) -O2 $(HOST_DEBUG) $(WARN) $(INC) -MMD -MP
+CFLAGS_DEBUG   := $(STD) -O0 $(HOST_DEBUG) -fno-inline $(WARN) $(INC) -MMD -MP
 
 BUILD_DIR   := build
 OBJ_REL_DIR := $(BUILD_DIR)/obj-release
@@ -510,6 +513,10 @@ codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
 VERIFY_RUNNER := tests/test_process.c tests/test_process.h
 VERIFY_FLAGS := $(CFLAGS_RELEASE) -Itests
 
+$(TEST_DIR)/compare_host: verification/compare_host.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+
 $(TEST_DIR)/reference_validation: verification/reference.c verification/core.h verification/certificate.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
@@ -690,7 +697,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 
@@ -729,11 +736,11 @@ $(TEST_DIR)/produce_translation: verification/produce_translation.c $(VERIFY_RUN
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/produce_arena_lir: verification/produce_arena_lir.c $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
+$(TEST_DIR)/produce_arena_lir: verification/produce_arena_lir.c verification/arena_frontend_paths.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 
-$(TEST_DIR)/check_arena_lir: verification/check_arena_lir.c verification/arena_lir.h verification/arena_lir_construction.h verification/arena_lir_passes.h verification/arena_lir_composition.h verification/arena_arithmetic_rules.h verification/affine_consequence.h verification/arena_chain_rules.h verification/arena_rules.h verification/alignment_rules.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o
+$(TEST_DIR)/check_arena_lir: verification/check_arena_lir.c verification/arena_lir.h verification/arena_paths.h verification/arena_lir_construction.h verification/arena_lir_passes.h verification/arena_lir_composition.h verification/arena_arithmetic_rules.h verification/affine_consequence.h verification/arena_chain_rules.h verification/arena_rules.h verification/alignment_rules.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
 

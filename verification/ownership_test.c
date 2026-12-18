@@ -118,6 +118,44 @@ static void loop_joins(ScArena *arena) {
     }
 }
 
+/* Pass a projected pointer through a call. Both possible referents carry
+ * two independent leaves. Check entry-state substitution, including the
+ * case in which two paths converge on one backing origin. */
+static void indirect_calls(ScArena *arena) {
+    ScRegionLayout pair={.slots=2,.origins=3}, pointer={.slots=1,.origins=1};
+    ScRegionOrigin origins[10]={};
+    ScRegionLocal locals[]={{.view={.layout=&pointer}}};
+    ScMirFunc fn={.local_count=1};
+    ScRegionCheck check={.fn=&fn,.locals=locals,.origin_count=10,.origins=origins};
+    origins[3].view=(ScRegionView){.slot=1,.origin=3,.layout=&pair};
+    origins[6].view=(ScRegionView){.slot=3,.origin=6,.layout=&pair};
+    ScBitSet entry[5],out=sc_bitset_new(arena,10);
+    for (unsigned i=0;i<5;i++) entry[i]=sc_bitset_new(arena,10);
+    uint32_t arg=0;
+    ScMirStmt call={.kind=SC_MIR_CALL,.ref_args=&arg,.call_arg_count=1};
+    for (unsigned bits=0;bits<2048;bits++) {
+        unsigned member=bits&1, roots=(bits>>1)&3;
+        entry[0].words[0]=((roots&1)?8:0)|((roots&2)?64:0);
+        for (unsigned i=0;i<4;i++) entry[1+i].words[0]=((bits>>(3+2*i))&3)<<3;
+        ScRegionInput in={.member=member};
+        sc_bitset_clear_all(&out);
+        sc_region_substitute_input(&check,entry,&call,&in,&out);
+        uint64_t want=0;
+        if (roots&1) want|=entry[1+member].words[0];
+        if (roots&2) want|=entry[3+member].words[0];
+        CHECK(out.words[0]==want);
+        in=(ScRegionInput){.member=SC_LOCAL_NONE,.projection=member+1,.address_count=3};
+        sc_bitset_clear_all(&out);
+        sc_region_substitute_input(&check,entry,&call,&in,&out);
+        CHECK(out.words[0]==(entry[0].words[0]<<(member+1)));
+    }
+    ScMirScope root={},left={&root,1},right={&root,1},deep={&left,2};
+    const ScMirScope *scope[]={&root,&left,&right,&deep};
+    for (unsigned i=0;i<4;i++) for (unsigned j=0;j<4;j++)
+        CHECK(sc_scope_encloses(scope[i],scope[j])==(i==0 || i==j || (i==1 && j==3)));
+    puts("PASS production call projections: 2048 input pairs and 16 scope relations");
+}
+
 static void alias_writes(ScArena *arena) {
     ScRegionLayout layout = {.slots=1,.origins=1};
     ScRegionOrigin origins[2] = {};
@@ -208,6 +246,7 @@ int main(void) {
     transfers(&arena);
     loop_joins(&arena);
     alias_writes(&arena);
+    indirect_calls(&arena);
     temporaries(&arena,&intern);
     sc_intern_destroy(&intern);
     sc_arena_destroy(&arena);
