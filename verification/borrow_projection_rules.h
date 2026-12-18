@@ -90,8 +90,9 @@ static bool verify_borrow_projection_source(const char *unit) {
         "const ScBitSet *row=&child->ancestors; if(row->words==nullptr)return false;"
         "if(access.has_deref && access.local<count && sc_bitset_intersects(row,&st->loans[access.local])){"
         "if(sc_place_conflicts(child->place,access)||sc_projected_conflict(loans,child,&st->loans[access.local],access))return true;}"
-        "for(uint32_t k=0;k<row->num_bits;++k){"
-        "if(sc_bitset_test(row,k) && sc_place_conflicts(loans[k].place,access))return true;}return false;}")) return false;
+        "for(uint32_t w=0;w<row->num_words;++w){uint64_t pending=row->words[w];"
+        "for(uint32_t k=64*w;pending!=0;++k,pending>>=1){"
+        "if((pending&1) && sc_place_conflicts(loans[k].place,access))return true;}}return false;}")) return false;
     return cleanup_body(unit, "static inline bool sc_place_conflicts(ScMirPlace a, ScMirPlace b) {",
         "if (a.local == SC_LOCAL_NONE || b.local == SC_LOCAL_NONE) { return false; }"
         "if (a.local != b.local) { return false; }"

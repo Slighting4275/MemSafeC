@@ -169,7 +169,7 @@ static void shared_call_effects(void) {
         state[i]=sc_bitset_new(&arena,5);
         entry[i]=sc_bitset_new(&arena,5);
     }
-    ScRegionCheck ck={.fn=&caller,.program=&program,.origins=origins,.origin_count=5,
+    ScRegionCheck ck={.scratch=&arena,.fn=&caller,.program=&program,.origins=origins,.origin_count=5,
         .locals=locals,.slot_count=5,.call_entry=entry,.call_written=written,
         .mapped=sc_bitset_new(&arena,5),.unknown=sc_bitset_new(&arena,5)};
     origins[3].view=(ScRegionView){.layout=&layout,.slot=2};

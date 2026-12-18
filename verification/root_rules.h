@@ -6,13 +6,13 @@ static bool root_body(const char *b){
         "if(child->parents.words==nullptr||sc_bitset_intersects(&child->parents,parents)){"
         "ScMirPlace path=child->place;path.local=access.local;"
         "if(sc_place_conflicts(path,access))return true;}"
-        "for(uint32_t k=0;k<child->ancestors.num_bits;++k){"
-        "if(!sc_bitset_test(&child->ancestors,k))continue;"
+        "for(uint32_t w=0;w<child->ancestors.num_words;++w){uint64_t pending=child->ancestors.words[w];for(uint32_t k=64*w;pending!=0;++k,pending>>=1){"
+        "if(!(pending&1))continue;"
         "const ScBitSet *row=&loans[k].parents;"
         "if(row->words==nullptr||!sc_bitset_intersects(row,parents))continue;"
         "ScMirPlace path=loans[k].place;path.local=access.local;"
         "if(sc_place_conflicts(path,access))return true;}"
-        "return false;}");
+        "}return false;}");
 }
 
 /* Symbolic coordinate of a seed row, then of a possibly self-aliased

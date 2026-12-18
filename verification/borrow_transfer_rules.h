@@ -70,11 +70,12 @@ static bool borrow_decode(const char *bits,const char *unit,BorrowCode *p) {
     p->alias_and=borrow_choice(&s,"&&","||");
     need(&s,"sc_projected_conflict(loans,child,&st->loans[access.local],access))return");
     p->alias_hit=loan_literal(&s);
-    need(&s,";}for(uint32_t k=0;k<row->num_bits;++k){if(sc_bitset_test(row,k)");
+    need(&s,";}for(uint32_t w=0;w<row->num_words;++w){uint64_t pending=row->words[w];"
+        "for(uint32_t k=64*w;pending!=0;++k,pending>>=1){if((pending&1)");
     p->root_or=borrow_choice(&s,"||","&&");
     need(&s,"sc_place_conflicts(loans[k].place,access))return");
     p->root_hit=loan_literal(&s);
-    need(&s,";}return");
+    need(&s,";}}return");
     p->root_end=loan_literal(&s);
     need(&s,";}static bool sc_ancestor_in_region(const ScLoan *loans,const ScLoan *child,const ScStmt *region){"
         "const ScBitSet *row=&child->ancestors;for(uint32_t k=0;k<row->num_bits;++k){if(sc_bitset_test(row,k)");

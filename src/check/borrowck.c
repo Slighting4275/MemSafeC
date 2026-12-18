@@ -65,13 +65,16 @@ static bool sc_projected_conflict(const ScLoan *loans, const ScLoan *child,
         path.local = access.local;
         if (sc_place_conflicts(path, access)) return true;
     }
-    for (uint32_t k = 0; k < child->ancestors.num_bits; ++k) {
-        if (!sc_bitset_test(&child->ancestors, k)) continue;
-        const ScBitSet *row = &loans[k].parents;
-        if (row->words == nullptr || !sc_bitset_intersects(row, parents)) continue;
-        ScMirPlace path = loans[k].place;
-        path.local = access.local;
-        if (sc_place_conflicts(path, access)) return true;
+    for (uint32_t w = 0; w < child->ancestors.num_words; ++w) {
+        uint64_t pending = child->ancestors.words[w];
+        for (uint32_t k = 64 * w; pending != 0; ++k, pending >>= 1) {
+            if (!(pending & 1)) continue;
+            const ScBitSet *row = &loans[k].parents;
+            if (row->words == nullptr || !sc_bitset_intersects(row, parents)) continue;
+            ScMirPlace path = loans[k].place;
+            path.local = access.local;
+            if (sc_place_conflicts(path, access)) return true;
+        }
     }
     return false;
 }
@@ -88,8 +91,11 @@ static bool sc_ancestor_conflict(const ScLoan *loans, const ScLoan *child,
         if (sc_place_conflicts(child->place, access) ||
             sc_projected_conflict(loans, child, &st->loans[access.local], access)) return true;
     }
-    for (uint32_t k = 0; k < row->num_bits; ++k) {
-        if (sc_bitset_test(row, k) && sc_place_conflicts(loans[k].place, access)) return true;
+    for (uint32_t w = 0; w < row->num_words; ++w) {
+        uint64_t pending = row->words[w];
+        for (uint32_t k = 64 * w; pending != 0; ++k, pending >>= 1) {
+            if ((pending & 1) && sc_place_conflicts(loans[k].place, access)) return true;
+        }
     }
     return false;
 }

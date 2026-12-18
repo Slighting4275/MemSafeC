@@ -230,7 +230,7 @@ static int storage_proof(const char *lower,const char *region,const char *borrow
     if (!load_steps(r)||!alias_bridge(false,false)||alias_bridge(true,false)||alias_bridge(false,true)) return 1;
     if (!projection_steps(l)||!view_steps(r)||!storage_intervals()||!storage_authority()||
         storage_simulation(false,true)||storage_simulation(true,false)) return 1;
-    if(!origin_proof(l,r,b)||!root_proof(r,b))return 1;
+    if(!origin_proof(l,r,b)||!root_proof(r,b)||!call_proof(l,r,b))return 1;
     if (!reject_cleanup_mutation(l,"place.has_index |=",16,' ',projection_steps)||
         !reject_cleanup_mutation(l,".kind = SC_MIR_DEREF_READ, .span = e->span, .src = field",15,'X',projection_steps)||
         !reject_cleanup_mutation(r,"view.origin + child.origin",12,'-',view_steps)||
