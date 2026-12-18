@@ -130,7 +130,7 @@ static bool compose_transport(ArenaFacts facts) {
         if (!arena_infer(&facts,transport_rules[n])) return false;
     return (facts&TF(TRANSPORTED))!=0;
 }
-static bool compose_arena_translation(void) {
+static inline bool compose_arena_translation(void) {
     const ArenaFacts derived=TF(BLOCK_SIM)|TF(CFG_EDGES)|TF(TERMINALS)|TF(DEAD_PROJECTION)|
                              TF(ARENA_SLOTS_RETAINED)|TF(CONSTRUCTION)|TF(LIFECYCLE)|
                              TF(PROMOTION_SIM)|TF(HOIST_SIM)|TF(ROTATION_SIM)|TF(UNCHANGED_PASSES);

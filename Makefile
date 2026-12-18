@@ -219,6 +219,27 @@ $(OBJ_REL_DIR)/mir/lower.i: src/mir/lower.c Makefile
 $(OBJ_REL_DIR)/mir/lower.o: $(OBJ_REL_DIR)/mir/lower.i
 	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
 
+# These are also the actual release compiler inputs consumed by the cleanup
+# source rules. Keep the preprocessing header dependencies.
+$(OBJ_REL_DIR)/sema/exits.i: src/sema/exits.c Makefile
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/sema/exits.d -MT $@ -E $< -o $@
+
+$(OBJ_REL_DIR)/check/moveck.i: src/check/moveck.c Makefile
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/check/moveck.d -MT $@ -E $< -o $@
+
+$(OBJ_REL_DIR)/sema/typeck.i: src/sema/typeck.c Makefile
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/sema/typeck.d -MT $@ -E $< -o $@
+
+$(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
+
+$(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
+
 # ---------------------------------------------------------------------------
 # Test targets (unit + Fil-C C23 smoke + Fil-C OOB oracle + M1 end-to-end)
 # ---------------------------------------------------------------------------
@@ -568,6 +589,7 @@ verify-proofs: $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TES
 	./$(TEST_DIR)/check_validator_input --native-storage $(OBJ_REL_DIR)/backend/native_storage.i
 	./$(TEST_DIR)/check_validator_input --arena $(TEST_DIR)/arena_lifecycle.i $(OBJ_REL_DIR)/backend/lir.i
 	./$(TEST_DIR)/check_validator_input --arena-frontend $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/mir/lower.i
+	./$(TEST_DIR)/check_validator_input --cleanup $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i
 	./$(TEST_DIR)/check_validator_input --liveness
 	./$(TEST_DIR)/arena_lifecycle
 	./$(TEST_DIR)/arena_lifecycle_native
@@ -631,7 +653,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
 

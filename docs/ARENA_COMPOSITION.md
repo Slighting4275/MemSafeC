@@ -48,6 +48,8 @@ The lifecycle composition in `arena_lir_composition.h` imports the existing arit
 
 ## Frontend correspondence
 
+The [frontend cleanup increment](FRONTEND_CLEANUP.md) extends the selection and guard boundary using the actual exit planner, move solver, construction and emission preprocessing subjects. Its conditional arena bridge reuses the drain induction below the ordered cleanup boundary. Complete entry-state correspondence and general lowering fidelity remain open.
+
 The source checker reads the actual preprocessed `check/regionck.i` and `mir/lower.i` used in release objects. It checks the arena lookup, view width, fill, read-value, read, invalidate, check-open, lifetime and allocate functions in their admitted source grammar. The mathematical projection erases exactly origins belonging to the retired arena and joins a stale marker whenever one was erased. Pointwise Boolean transfer establishes the prefix invariant, including preservation of unrelated arena origins and stale markers. The may-origin join preserves any stale path. Allocation moves recent site origins to their older-site equivalents and creates a fresh current-epoch view. Reset allows a new allocation, free closes the binding, and stale reads and closed operations retain their diagnostics. The MIR routing checks lexical enter/exit, allocation, explicit reset/free and cleanup before return, break, continue and goto. Valid region tables, bitset storage and view layouts, sound origin and allocation classification, complete dataflow analysis, borrowing, exit-plan generation and nested scope-depth decisions remain assumptions. The restricted source proof and regression tests provide additional local evidence for these cases.
 
 ## MSC-024 original acceptance review

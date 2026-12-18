@@ -777,6 +777,8 @@ static int storage_refinement(const char *path) {
 
 #include "arena_source_rules.h"
 #include "arena_frontend_rules.h"
+#include "cleanup_rules.h"
+#include "cleanup_source_rules.h"
 
 static bool read_preprocessed(const char *path, char *unit, size_t limit) {
     FILE *file = fopen(path, "rb");
@@ -853,6 +855,72 @@ static int arena_frontend_refinement(const char *path,const char *mir_path) {
     return 0;
 }
 
+static bool reject_cleanup_mutation(char *unit, const char *original, size_t offset,
+                                    char replacement, bool (*verify_source)(const char *)) {
+    char *position = strstr(unit, original);
+    if (position == nullptr || offset >= strlen(original) || position[offset] == replacement) return false;
+    char old = position[offset];
+    position[offset] = replacement;
+    bool rejected = !verify_source(unit);
+    position[offset] = old;
+    return rejected;
+}
+
+static int cleanup_refinement(const char *exits_path, const char *move_path, const char *type_path,
+                              const char *lir_path, const char *emitter_path) {
+    static char exits[512 * 1024], moves[512 * 1024], types[1024 * 1024];
+    static char lir[512 * 1024], emitter[512 * 1024];
+    if (!read_preprocessed(exits_path, exits, sizeof exits) ||
+        !read_preprocessed(move_path, moves, sizeof moves) ||
+        !read_preprocessed(type_path, types, sizeof types) ||
+        !read_preprocessed(lir_path, lir, sizeof lir) ||
+        !read_preprocessed(emitter_path, emitter, sizeof emitter)) return 2;
+    bool order = cleanup_order_induction();
+    bool ownership = cleanup_ownership_induction();
+    bool flow = cleanup_dataflow_induction();
+    bool planner = verify_cleanup_planner(exits);
+    bool guard = verify_cleanup_guard(exits);
+    bool stack = verify_cleanup_stack(exits);
+    bool move = verify_cleanup_move(moves) && verify_cleanup_annotations(moves);
+    bool construction = verify_cleanup_construction(types) && cleanup_replacement_induction() &&
+                        verify_cleanup_registration(types) && verify_cleanup_edges(types);
+    bool fields = verify_cleanup_fields(types) && cleanup_leaf_induction();
+    bool lowering = verify_cleanup_lir(lir) && verify_cleanup_emitter(emitter) &&
+                    cleanup_region_order() && cleanup_arena_bridge();
+    ArenaFacts facts = (order ? CL(CLEAN_ORDER_LAW) : 0) |
+                       (ownership ? CL(CLEAN_OWNERSHIP_LAW) : 0) |
+                       (flow ? CL(CLEAN_DATAFLOW_LAW) : 0) |
+                       (planner ? CL(CLEAN_PLANNER_SOURCE) : 0) |
+                       (guard ? CL(CLEAN_GUARD_SOURCE) : 0) |
+                       (stack ? CL(CLEAN_STACK_SOURCE) : 0) |
+                       (move ? CL(CLEAN_MOVE_SOURCE) : 0);
+    if (!cleanup_check_derivation(facts) || !construction || !fields || !lowering) {
+        fprintf(stderr, "REJECT cleanup proof (order=%d ownership=%d dataflow=%d planner=%d guard=%d stack=%d move=%d construction=%d fields=%d lowering=%d)\n",
+                order, ownership, flow, planner, guard, stack, move, construction, fields, lowering);
+        return 1;
+    }
+    if (!reject_cleanup_mutation(exits, ".depth > target_depth", 7, '<', verify_cleanup_planner) ||
+        !reject_cleanup_mutation(exits, "SC_EXIT_DEFER, SC_EXIT_DROP, SC_EXIT_ARENA };", 8, 'X', verify_cleanup_planner) ||
+        !reject_cleanup_mutation(exits, "&& !with_arenas", 3, ' ', verify_cleanup_planner) ||
+        !reject_cleanup_mutation(exits, "action->returned || action->owns", 8, 'x', verify_cleanup_guard) ||
+        !reject_cleanup_mutation(exits, "SC_DROP_SAVED_FLAG : SC_DROP_SCOPE_FLAG", 8, 'X', verify_cleanup_guard) ||
+        !reject_cleanup_mutation(moves, "a->owns != now", 8, '=', verify_cleanup_move) ||
+        !reject_cleanup_mutation(types, "stmts[n++] = sc_glue_var(tc, old, ty, place);", 27, 'X', verify_cleanup_construction) ||
+        !reject_cleanup_mutation(types, "if (selected && count == 1) continue;", 22, '!', verify_cleanup_fields) ||
+        !reject_cleanup_mutation(lir, "lir_jnz(lc, live, drop_bb, done_bb);", 16, 'X', verify_cleanup_lir) ||
+        !reject_cleanup_mutation(emitter, "drop.guard != SC_DROP_ALWAYS", 11, '=', verify_cleanup_emitter) ||
+        !reject_cleanup_mutation(types, "s->exit = sc_exit_plan_here(tc, target, true, s->span);", 37, 'X', verify_cleanup_edges)) {
+        fputs("REJECT cleanup source mutation control\n", stderr);
+        return 1;
+    }
+    puts("PASS cleanup conditional plan derivation: scope order, live obligation, finite dataflow");
+    puts("PASS cleanup source correspondence: 5 exit functions, 8 move functions, 7 construction functions, 6 emission functions, 11 mutations rejected");
+    puts("PASS cleanup scope-edge routing: 8 scoped dispatch sites");
+    puts("PASS cleanup conditional emission: captured replacement, remaining fields, temporary completion and arena ordering");
+    puts("PASS cleanup arena bridge: open-region drain induction and 5 missing entry premises rejected");
+    return 0;
+}
+
 static int liveness_proof(void) {
     /* Pointwise Boolean rule shared by every word of every block's set.
      * A backward update is monotone in each successor's demand. A use
@@ -872,6 +940,8 @@ static int liveness_proof(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 7 && strcmp(argv[1], "--cleanup") == 0)
+        return cleanup_refinement(argv[2], argv[3], argv[4], argv[5], argv[6]);
     if (argc == 2 && strcmp(argv[1], "--liveness") == 0) return liveness_proof();
     if (argc == 4 && strcmp(argv[1], "--arena") == 0) return arena_refinement(argv[2], argv[3]);
     if (argc == 4 && strcmp(argv[1],"--arena-frontend")==0) return arena_frontend_refinement(argv[2],argv[3]);

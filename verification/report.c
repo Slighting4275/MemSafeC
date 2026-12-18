@@ -123,6 +123,9 @@ typedef struct Gate {
     unsigned arena_lir_slots, arena_lir_loads, arena_lir_stores, arena_lir_hoists, arena_lir_rotations, arena_lir_unchanged;
     unsigned arena_frontend_functions, arena_frontend_mutations, arena_lir_mutations;
     bool arena_composed;
+    unsigned cleanup_exit_functions, cleanup_move_functions, cleanup_construction_functions;
+    unsigned cleanup_emission_functions, cleanup_mutations, cleanup_dispatch_sites;
+    bool cleanup_conditional;
     unsigned allocations, unsupported_allocations, allocation_machine, allocation_mutations;
 } Gate;
 
@@ -238,6 +241,21 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                    &gate->arena_frontend_functions,&gate->arena_frontend_mutations)!=2 ||
             gate->arena_frontend_functions!=9 || gate->arena_frontend_mutations!=1 ||
             mutations==nullptr || sscanf(mutations,"PASS arena LIR composition negative controls: %u rejected",&gate->arena_lir_mutations)!=1 || gate->arena_lir_mutations!=6;
+        const char *cleanup = strstr(result.out.data, "PASS cleanup source correspondence: ");
+        const char *cleanup_edges = strstr(result.out.data, "PASS cleanup scope-edge routing: ");
+        gate->cleanup_conditional =
+            strstr(result.out.data, "PASS cleanup conditional plan derivation: scope order, live obligation, finite dataflow") != nullptr &&
+            strstr(result.out.data, "PASS cleanup conditional emission: captured replacement, remaining fields, temporary completion and arena ordering") != nullptr &&
+            strstr(result.out.data, "PASS cleanup arena bridge: open-region drain induction and 5 missing entry premises rejected") != nullptr;
+        gate->omitted |= !gate->cleanup_conditional || cleanup == nullptr ||
+            sscanf(cleanup, "PASS cleanup source correspondence: %u exit functions, %u move functions, %u construction functions, %u emission functions, %u mutations rejected",
+                   &gate->cleanup_exit_functions, &gate->cleanup_move_functions, &gate->cleanup_construction_functions,
+                   &gate->cleanup_emission_functions, &gate->cleanup_mutations) != 5 ||
+            gate->cleanup_exit_functions != 5 || gate->cleanup_move_functions != 8 ||
+            gate->cleanup_construction_functions != 7 || gate->cleanup_emission_functions != 6 ||
+            gate->cleanup_mutations != 11 || cleanup_edges == nullptr ||
+            sscanf(cleanup_edges, "PASS cleanup scope-edge routing: %u scoped dispatch sites", &gate->cleanup_dispatch_sites) != 1 ||
+            gate->cleanup_dispatch_sites != 8;
         const char *allocation = strstr(result.out.data, "PASS production register allocation summary: ");
         gate->omitted |= allocation == nullptr ||
                          sscanf(allocation, "PASS production register allocation summary: %u accepted, %u unsupported, %u linked machine subject, %u mutations rejected",
@@ -320,6 +338,10 @@ static void record_refinement_inputs(const char *dir) {
         "build/obj-release/backend/lir.i", "build/obj-release/backend/lir.o",
         "build/obj-release/check/regionck.i", "build/obj-release/check/regionck.o",
         "build/obj-release/mir/lower.i", "build/obj-release/mir/lower.o",
+        "build/obj-release/sema/exits.i", "build/obj-release/sema/exits.o",
+        "build/obj-release/check/moveck.i", "build/obj-release/check/moveck.o",
+        "build/obj-release/sema/typeck.i", "build/obj-release/sema/typeck.o",
+        "build/obj-release/codegen/emit_c23.i", "build/obj-release/codegen/emit_c23.o",
         "build/tests/check_arena_lir", "build/tests/produce_arena_lir",
         "build/tests/check_regalloc", "build/tests/produce_regalloc",
     };
@@ -534,7 +556,11 @@ static int report(bool release, const char *filcc) {
                  "  \"arena_lir_literal_relocations\": %u,\n  \"arena_lir_rotated_edges\": %u,\n  \"arena_lir_unchanged_passes\": %u,\n"
                  "  \"arena_lir_validated_pass_instances\": %u,\n  \"arena_lir_composition_checked\": %s,\n"
                  "  \"arena_frontend_scoped_functions\": %u,\n  \"arena_frontend_mutations_rejected\": %u,\n"
-                 "  \"arena_lir_mutations_rejected\": %u,\n  \"gates\": [\n",
+                 "  \"arena_lir_mutations_rejected\": %u,\n"
+                 "  \"cleanup_conditional_plan_checked\": %s,\n"
+                 "  \"cleanup_exit_functions_checked\": %u,\n  \"cleanup_move_functions_checked\": %u,\n"
+                 "  \"cleanup_construction_functions_checked\": %u,\n  \"cleanup_emission_functions_checked\": %u,\n"
+                 "  \"cleanup_dispatch_sites_checked\": %u,\n  \"cleanup_mutations_rejected\": %u,\n  \"gates\": [\n",
             proof_evidence.native_arena_functions==7 && proof_evidence.native_storage_functions==2 ? 6u:0u,
             proof_evidence.arena_lir_blocks,proof_evidence.arena_lir_instructions,proof_evidence.arena_lir_folds,
             proof_evidence.arena_lir_identities,proof_evidence.arena_lir_redirects,proof_evidence.arena_lir_dead,
@@ -544,7 +570,11 @@ static int report(bool release, const char *filcc) {
             proof_evidence.arena_lir_rotations,proof_evidence.arena_lir_unchanged,
             proof_evidence.arena_composed && !proof_evidence.omitted && proof_evidence.exit_status==0 ? 7u:0u,
             proof_evidence.arena_composed && !proof_evidence.omitted && proof_evidence.exit_status==0 ? "true":"false",
-            proof_evidence.arena_frontend_functions,proof_evidence.arena_frontend_mutations,proof_evidence.arena_lir_mutations);
+            proof_evidence.arena_frontend_functions,proof_evidence.arena_frontend_mutations,proof_evidence.arena_lir_mutations,
+            proof_evidence.cleanup_conditional && !proof_evidence.omitted && proof_evidence.exit_status == 0 ? "true" : "false",
+            proof_evidence.cleanup_exit_functions, proof_evidence.cleanup_move_functions,
+            proof_evidence.cleanup_construction_functions, proof_evidence.cleanup_emission_functions,
+            proof_evidence.cleanup_dispatch_sites, proof_evidence.cleanup_mutations);
     fprintf(markdown, "# MemSafeC validation record\n\nBase commit `%s`\n\nClean commit evidence: %s.\n\n"
                       "| Gate | Result |\n| --- | --- |\n", revision.data, exact ? "yes" : "no");
     for (size_t i = 0; i < gate_count; ++i) {
@@ -585,6 +615,13 @@ static int report(bool release, const char *filcc) {
             proof_evidence.arena_lir_rotations,proof_evidence.arena_lir_unchanged,
             proof_evidence.arena_composed && !proof_evidence.omitted && proof_evidence.exit_status==0 ? "yes":"no",
             proof_evidence.arena_frontend_functions,proof_evidence.arena_lir_mutations);
+    fprintf(markdown, "\nConditional frontend cleanup plan checked: %s. "
+                     "Source checks cover %u exit, %u move, %u construction and %u emission functions "
+                     "with %u additional dispatch sites. Rejected source mutations: %u.\n",
+            proof_evidence.cleanup_conditional && !proof_evidence.omitted && proof_evidence.exit_status == 0 ? "yes" : "no",
+            proof_evidence.cleanup_exit_functions, proof_evidence.cleanup_move_functions,
+            proof_evidence.cleanup_construction_functions, proof_evidence.cleanup_emission_functions,
+            proof_evidence.cleanup_dispatch_sites, proof_evidence.cleanup_mutations);
     fprintf(markdown, "\nRegister allocation accepted %u production subjects and reported %u unsupported. "
                       "Linked function checks passed for %u subject. Negative controls rejected: %u.\n",
             proof_evidence.allocations, proof_evidence.unsupported_allocations,
