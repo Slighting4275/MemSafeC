@@ -1,5 +1,7 @@
 # Trusted computing base
 
+The [GD1 replay boundary](GENERAL_DERIVATION.md) includes the shared checked-tree readers, lexical extraction and interpretation of the move domain. Recomputing the solution removes trust in proposed initialization facts. It leaves host execution and general elaboration open.
+
 [Primitive replay](PRIMITIVE_REFINEMENT.md) trusts the quotient definitions and closure checker, source graph extraction, checked-tree and MIR access, key comparisons, projected-event rules and terminal service contract. It validates a proposed cut map against both representations. Shared extractor errors and omitted semantics remain possible.
 
 [Unified simulation](FRONTEND_SIMULATION.md) trusts the grammar, primitive contracts, ordinal proof checker, finite transition definitions and invariant checker. Replay checks the supplied derivation independently of the producer. Instance evidence additionally trusts the evaluator, production object access and comparison harness.

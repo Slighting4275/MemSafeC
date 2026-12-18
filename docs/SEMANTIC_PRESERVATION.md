@@ -1,5 +1,7 @@
 # MSC-024 semantic preservation for 847db35
 
+[GD1](GENERAL_DERIVATION.md) adds two checked projections of each active scalar key onto the actual must and may solutions. The separate loan and owner product still needs an embedding in production traces.
+
 [Primitive transition evidence](PRIMITIVE_REFINEMENT.md#dependency-graph) checks the local edges of selected cyclic graphs. [General execution correspondence](verification/primitive-assumptions.tsv) still requires complete extraction and simultaneous representation of the analysis facts on a common history.
 
 The later [frontend simulation](FRONTEND_SIMULATION.md) connects expression and statement cut rules to mutual induction and finite prefix extension. The conditional source-to-MIR result is separate from the backend observations below.

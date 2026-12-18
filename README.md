@@ -1,5 +1,7 @@
 # MemSafeC (`safec23`)
 
+[General derivation](docs/GENERAL_DERIVATION.md) checks active local identities against both production move analyses on a restricted scalar domain. Run `make verify-general-derivation`. The [candidate report](docs/verification/0b9c208.md) records the successful local gates and outstanding physical qualification.
+
 [Primitive refinement](docs/PRIMITIVE_REFINEMENT.md) checks ordered safety MIR events on selected source graphs, including loop back edges. Run `make verify-primitive-refinement` to generate and replay the proofs and test both backends. The [validation record](docs/verification/32d71fd.md) lists the remaining assumptions.
 
 [Unified frontend simulation](docs/FRONTEND_SIMULATION.md) checks how selected expression, statement and cleanup steps compose across finite execution prefixes. Run `make verify-frontend-simulation` to replay the derivations and test both backends. See the [results and open assumptions](docs/verification/1e39f51.md).

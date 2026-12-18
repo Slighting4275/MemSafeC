@@ -1,0 +1,4 @@
+subject	before_min	before_med	before_max	before_iqr	after_min	after_med	after_max	after_iqr	delta_ms	delta_pct	speedup	prepare_ms	ranges	index_bytes	observation
+lower-shadow-0	3.8700	4.1090	5.7310	0.3930	3.8820	4.1720	4.5470	0.2970	0.0630	1.53	0.98	0.0000	0	0	18206478276019477825
+emit-shadow	253.9440	256.7040	267.4560	8.7290	252.1700	256.9140	264.3520	9.2180	0.2100	0.08	1.00	0.0000	0	0	5
+check-shadow-0	9.3940	10.2280	10.5820	0.7290	9.4390	9.6490	10.7550	0.5470	-0.5790	-5.66	1.06	0.0000	0	0	928912058578241

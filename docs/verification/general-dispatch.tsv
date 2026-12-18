@@ -1,0 +1,25 @@
+id	GD1_production_routes	identified	structural_PR1	implementation_full	bounded_PR1	mathematical_local	conditional	unsupported_in_GD1	residual
+v	literal|ordinary binary|compound result	3	3	0	3	3	3	0	scalar totality and purity
+r	identifier|compound old destination	2	2	0	2	2	2	0	physical access, other projections
+b	if|while	2	2	0	2	2	2	0	guard truth and short circuit
+q	none	0	0	0	0	0	0	1	no reference-bearing values
+d	direct place before assignment	1	1	0	1	1	1	0	actual indirection and layout
+w	plain write plus reset|compound write	2	2	0	2	2	2	0	overwrite and guarded writes
+c	final scalar return capture	1	1	0	1	1	1	0	owned snapshot and cleanup effects
+u	none	0	0	0	0	0	0	1	no owned destruction in graph
+m	none	0	0	0	0	0	0	1	no owned transfer in graph
+a	direct two scalar arguments	1	1	0	1	1	1	0	inter-frame substitution
+t	literal result|ordinary binary result|compound result	3	3	0	3	3	3	0	full expression expiry
+k	none	0	0	0	0	0	0	1	completion folded into atomic call
+x	function return terminator	1	1	0	1	1	1	0	caller continuation
+i	parameter|initialized local	2	2	0	2	2	2	0	general declarations
+h	block entry	1	1	0	1	1	1	0	dynamic storage allocation
+g	block exit	1	1	0	1	1	1	0	abrupt suffixes
+f	block registration	1	1	0	1	1	1	0	arbitrary registration
+s	reverse suffix selection	1	1	0	1	1	1	0	arbitrary exits
+o	lexical arena	1	1	0	1	1	1	0	allocator freshness
+y	innermost reset	1	1	0	1	1	1	0	physical generation
+z	lexical exit	1	1	0	1	1	1	0	physical release
+j	none	0	0	0	0	0	0	1	goto closure checked on edges only
+l	none	0	0	0	0	0	0	1	composition over named cuts only
+p	none	0	0	0	0	0	0	1	separate PR1 terminal proof

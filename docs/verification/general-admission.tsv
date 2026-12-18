@@ -1,0 +1,15 @@
+syntax	admission	remaining
+INT IDENT	scalar literal and lexical local or parameter	value semantics and external declarations
+BINARY	+ < == or direct = += without overwrite	other operations, overflow, short circuit, projected effects
+CALL	direct identifier with two scalar arguments and scalar output, atomic	body effects, recursion stack, opaque contracts
+FLOAT BOOL CHAR STR NULLPTR UNARY TERNARY CAST BIT_CAST SIZEOF_EXPR TYPE_QUERY	excluded	value, selection, conversion and unevaluated semantics
+MEMBER INDEX SUBSLICE TAKE INIT_LIST ARENA_ALLOC DROP_FREE	excluded	physical projection, partial aggregate and dependent lifetime
+GENERIC	only already selected replacement if admitted	selection correctness
+BLOCK VAR EXPR	safe block, initialized nonstatic scalar, admitted expression	other storage classes, omitted initialization
+IF WHILE	binary guard and block arms, both successors	guard truth, invariant discovery outside GD1
+RETURN	final value return of function only	abrupt exits and borrowed returns
+DEFER	block registration, syntax body admitted, exact plan suffix	abrupt exits, destruction, progress
+ARENA ARENA_RESET	nested lexical arena and reset of innermost only	no allocation generation or dependents in GD1 graphs
+DO_WHILE FOR BREAK CONTINUE GOTO LABEL SWITCH ARENA_FREE STATIC_ASSERT	excluded	other loop cuts, target legality, fallthrough, release and static elaboration
+function	non-main definition, two scalar parameters and scalar result, nonempty selected set	driver main outside claim, external definitions opaque
+environment	checked stable file, pr_source lexical lookup, exact exit plan, GD1 size and MIR locals <=1024, PR1 map and GD1 acceptance	input preprocessing and arbitrary graph witness existence

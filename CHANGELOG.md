@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 general derivation
+
+- Sequence calls inside arithmetic and conditional indices and projected assignment addresses before the assigned value.
+- Replay active declarations, temporary demand and cleanup stacks against both move fixed points. Check the restricted loan and ownership product and direct drop decisions. See the [measured report](docs/verification/0b9c208.md).
+
+
 ### Primitive transition refinement (MSC-024)
 
 - Fixed direct subscript calls in scalar assignments so the index runs before the assigned value on both backends, including through casts. Added a regression that checks the printed order.

@@ -1,5 +1,7 @@
 # Independent safety review package
 
+The [GD1 review package](verification/0b9c208.md) includes two independent extracted builds and replay instructions. Internal replay does not fulfill the independent external review requirement.
+
 For [32d71fd](verification/32d71fd.md), use REPLAY.md in the review archive, then [check the two PR1 files](PRIMITIVE_REFINEMENT.md#source-correspondence-and-replay) against the extracted compiler objects. Compare the [ledger](verification/primitive-ledger.tsv) with the source obligations before extrapolating beyond the measured graphs.
 
 For [1e39f51](verification/1e39f51.md), verify SHA256SUMS after permission-preserving extraction. Follow REPLAY.md to check the archived frontend.cert with the separately built validator before regenerating traces. See [inference rules](FRONTEND_SIMULATION.md).

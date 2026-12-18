@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[0b9c208](verification/0b9c208.md) passed all nine local gates with no omissions. [GD1](GENERAL_DERIVATION.md) strengthens direct scalar initialization and scope correspondence. Ten invariants remain partial and physical qualification is pending.
+
 [32d71fd](verification/32d71fd.md) checks [selected primitive transitions](PRIMITIVE_REFINEMENT.md). The [inventory](verification/primitive-function-inventory.tsv) records 71 conditional whole-source refinements and zero complete executable proofs. See the [S10 ledger](verification/primitive-assumptions.tsv) and [validation JSON](verification/32d71fd.json).
 
 [1e39f51](verification/1e39f51.md) passed all nine gates with zero omissions. [Conditional induction](FRONTEND_SIMULATION.md) covers selected finite derivations. The inventory now records 67 conditional refinements and zero executable proofs. Full target qualification remains pending.
