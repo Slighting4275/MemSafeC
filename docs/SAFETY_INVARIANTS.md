@@ -40,3 +40,5 @@ C denotes compile-time enforcement, R runtime enforcement, and T a contract of t
 [General lifetime and control correspondence](GENERAL_LIFETIMES.md) adds measured conditional evidence for MSC-002 through MSC-006, MSC-008 through MSC-012, MSC-016 and MSC-028. The original acceptance criteria, invariant IDs and regression classifications above continue to apply. The qualification status of the ten partial invariants is recorded separately in the increment's review.
 
 The [8927295 qualification record](verification/8927295.md#permanent-invariant-qualification) records the previous and new evidence and remaining mathematical, implementation, hardware and external-review obligations for each of the ten explicitly partial entries.
+
+The [847db35 assessment](verification/847db35.md#qualification-decision) records the ten partial invariant decisions and preserves all 28 identifiers. Direct demand and restricted scalar effect evidence extend MSC-024 and MSC-025 without changing the release requirements.
