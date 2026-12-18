@@ -1,6 +1,6 @@
 # MemSafeC verification dashboard
 
-**Full release qualification is pending.** The latest recorded candidate, `4a7a2dc`, adds conditional initialization and runtime drop-flag correspondence, scoped temporary and borrow rules, and eight matching destructor traces. Complete source-to-binary refinement and physical target evidence remain incomplete.
+**Full release qualification is pending.** Clean candidate `2d7a0b3` passed all nine gates with stable inputs and no omissions. Its conditional frontend results cover additional indirect-origin, activation and destructor-effect rules and a concrete arena client. General host reproduction failed on 109 of 167 host artifacts. [Qualification matrix](verification/2d7a0b3.md) · [Host measurements](verification/2d7a0b3-host.md) · [Proof obligations](verification/2d7a0b3-lemmas.md)
 
 | Measure | Current evidence |
 | --- | --- |
@@ -17,7 +17,7 @@
 | Optimization coverage | Requirements and regression links for 13 categories. Seven actual arena optimizer instances have independently checked semantics in the restricted fixture domain. The local gate also checks instruction selection, range and lookahead analysis, LIR classification and def-use, and control-flow parity. The vector probe asserts selected blocks in the allocated LIR and executes the image produced by that same compilation. |
 | Trusted computing base | Shared checked frontend, IRs and transformations, Fil-C host, native and C23 backends, runtime, library, build inputs and platform services. The evidence additionally trusts the C23 models, certificate checker and runner. |
 | Independent external review | No independent external review recorded. |
-| Latest recorded nine-gate result | `4a7a2dc57ebe1b8231b33c414dc71f2d33f6cf60`. Nine passed, zero omitted, with clean and stable inputs. [Drop-flag candidate report](verification/4a7a2dc.json) · [Frontend cleanup candidate report](verification/fcc7b59.json) · [MSC-024 compositional candidate report](verification/f9fcf8d.json) · [Native arena candidate report](verification/32ad56d.json) · [Arena and register allocation candidate report](verification/641a645.json) · [ABI and allocator candidate report](verification/fe273c4.json) · [Native alignment candidate report](verification/e713828.json) · [Acceptance candidate report](verification/d6d9b75.json) · [Refinement candidate report](verification/17f9e14.json) · [Soundness candidate report](verification/1322b86.json) · [Translation candidate report](verification/03a98de.json) · [Layout candidate report](verification/3f12a73.json) · [Earlier candidate report](verification/c389bdd.json) |
+| Latest recorded nine-gate result | [`2d7a0b3dea9747a337d097384d17b252669718c3`](verification/2d7a0b3.json). Nine passed, zero omitted, with clean and stable inputs. [Drop-flag candidate report](verification/4a7a2dc.json) · [Frontend cleanup candidate report](verification/fcc7b59.json) · [MSC-024 compositional candidate report](verification/f9fcf8d.json) · [Native arena candidate report](verification/32ad56d.json) · [Arena and register allocation candidate report](verification/641a645.json) · [ABI and allocator candidate report](verification/fe273c4.json) · [Native alignment candidate report](verification/e713828.json) · [Acceptance candidate report](verification/d6d9b75.json) · [Refinement candidate report](verification/17f9e14.json) · [Soundness candidate report](verification/1322b86.json) · [Translation candidate report](verification/03a98de.json) · [Layout candidate report](verification/3f12a73.json) · [Earlier candidate report](verification/c389bdd.json) |
 | Last fully validated commit | None recorded. |
 
 [Invariant matrix](SAFETY_INVARIANTS.md) · [Reference rules and proof boundary](SEMANTICS.md) · [Optimization report](OPTIMIZATION_VALIDATION.md) · [TCB details](TRUSTED_COMPUTING_BASE.md)
@@ -46,7 +46,7 @@ The production correspondence increment adds machine-decoded scalar spill and re
 
 ## Target evidence
 
-Local execution used Arch Linux x86-64, kernel `7.3.8-arch1-1`, Intel Core Ultra 9 288V, and `/opt/fil/bin/filcc` 0.687, revision `36f07a2f8f8141b3488d7ca20a680fd629886eeb`. The host compiler release build uses `-O2 -g`, and its debug build uses `-O0 -g -fno-inline`. Both have strict C23 and the required warning policy. Host compiler build modes are distinct from debug information in generated platform binaries.
+Local execution used Arch Linux x86-64, kernel `7.3.8-arch1-1`, Intel Core Ultra 9 288V, and `/opt/fil/bin/filcc` 0.687, revision `36f07a2f8f8141b3488d7ca20a680fd629886eeb`. The host compiler release build uses `-O2 -g`, and its debug build uses `-O0 -g -fno-inline`. Both use `-fdebug-compilation-dir=.` with strict C23 and the required warning policy. Host compiler build modes are distinct from debug information in generated platform binaries.
 
 | Target | Observed mode and configuration | Unavailable or pending |
 | --- | --- | --- |
