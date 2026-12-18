@@ -1,6 +1,6 @@
 # MemSafeC verification dashboard
 
-**Full release qualification is pending.** The latest recorded candidate, `e713828`, validates native frame and arena alignment while retaining the guarded LIR acceptance evidence. Physical target evidence remains incomplete.
+**Full release qualification is pending.** The latest recorded candidate, `fe273c4`, adds decoded spill and aggregate ABI evidence and source refinement for the native extent and arena planners. Physical target evidence remains incomplete.
 
 | Measure | Current evidence |
 | --- | --- |
@@ -17,7 +17,7 @@
 | Optimization coverage | Requirements and regression links for 13 categories. The local gate checks instruction selection, range and lookahead analysis, LIR classification and def-use, and control-flow parity. The vector probe asserts selected blocks in the allocated LIR and executes the image produced by that same compilation. |
 | Trusted computing base | Shared checked frontend, IRs and transformations, Fil-C host, native and C23 backends, runtime, library, build inputs and platform services. The evidence additionally trusts the C23 models, certificate checker and runner. |
 | Independent external review | No independent external review recorded. |
-| Latest recorded nine-gate result | `e7138285c6792bdd3f1d5e1792cc584e0c949f53`. Nine passed, zero omitted, with clean and stable inputs. [Native alignment candidate report](verification/e713828.json) · [Acceptance candidate report](verification/d6d9b75.json) · [Refinement candidate report](verification/17f9e14.json) · [Soundness candidate report](verification/1322b86.json) · [Translation candidate report](verification/03a98de.json) · [Layout candidate report](verification/3f12a73.json) · [Earlier candidate report](verification/c389bdd.json) |
+| Latest recorded nine-gate result | `fe273c44e2629de56e20606fbaf6013104265c5a`. Nine passed, zero omitted, with clean and stable inputs. [ABI and allocator candidate report](verification/fe273c4.json) · [Native alignment candidate report](verification/e713828.json) · [Acceptance candidate report](verification/d6d9b75.json) · [Refinement candidate report](verification/17f9e14.json) · [Soundness candidate report](verification/1322b86.json) · [Translation candidate report](verification/03a98de.json) · [Layout candidate report](verification/3f12a73.json) · [Earlier candidate report](verification/c389bdd.json) |
 | Last fully validated commit | None recorded. |
 
 [Invariant matrix](SAFETY_INVARIANTS.md) · [Reference rules and proof boundary](SEMANTICS.md) · [Optimization report](OPTIMIZATION_VALIDATION.md) · [TCB details](TRUSTED_COMPUTING_BASE.md)
