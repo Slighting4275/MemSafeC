@@ -1194,7 +1194,36 @@ static bool sc_region_solve(ScRegionCheck *check, ScDiagEngine *diag) {
     return check->summary_changed;
 }
 
-bool sc_check_regions(ScDiagEngine *diag, const ScMirProgram *prog) {
+/* Export only the formal argument indices. Region bitsets themselves
+ * belong to the scratch arena and must never escape it. */
+static void sc_region_return_sources(ScArena *storage, ScRegionProgram *program, const ScMirFunc *fn) {
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        ScMirBlock *block = &fn->blocks[b];
+        for (size_t i = 0; i < block->stmt_count; ++i) {
+            ScMirStmt *s = &block->stmts[i];
+            if (s->kind != SC_MIR_CALL || !s->call_arg_count || s->dst.local >= fn->local_count ||
+                !sc_type_is_reference(fn->locals[s->dst.local].type)) continue;
+            s->return_sources = sc_arena_alloc_array(storage, bool, s->call_arg_count);
+            const ScRegionCheck *callee = sc_region_callee(program, s->callee_name);
+            const ScRegionSummary *summary = callee ? &callee->summary : nullptr;
+            bool unknown = !summary || summary->return_count != 1;
+            if (!unknown) {
+                const ScBitSet *result = &summary->returns[0];
+                unknown = sc_bitset_test(result, SC_REGION_UNKNOWN);
+                for (uint32_t j = 0; j < summary->input_count; ++j) {
+                    uint32_t arg = summary->inputs[j].arg;
+                    if (arg < s->call_arg_count && sc_bitset_test(result, SC_REGION_NULL + 1 + j))
+                        s->return_sources[arg] = true;
+                }
+            }
+            if (unknown) {
+                for (size_t a = 0; a < s->call_arg_count; ++a) s->return_sources[a] = true;
+            }
+        }
+    }
+}
+
+bool sc_check_regions(ScArena *storage, ScDiagEngine *diag, const ScMirProgram *prog) {
     ScArena arena;
     sc_arena_init(&arena, 4096);
     ScRegionProgram program = {
@@ -1234,6 +1263,7 @@ bool sc_check_regions(ScDiagEngine *diag, const ScMirProgram *prog) {
     } while (changed);
 
     for (size_t i = 0; i < program.count; ++i) (void)sc_region_solve(&program.functions[i], diag);
+    for (size_t i = 0; i < program.count; ++i) sc_region_return_sources(storage, &program, program.functions[i].fn);
     for (size_t i = 0; i < program.count; ++i) free(program.functions[i].origins);
     sc_arena_destroy(&arena);
     return !sc_diag_has_errors(diag);

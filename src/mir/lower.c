@@ -525,7 +525,7 @@ static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e, const ScMir
             if (!e->member.is_arrow) {
                 place = sc_ref_projected_place(lc, e->member.base, array);
             } else if (array != nullptr && e->member.base->kind == SC_EXPR_IDENT) {
-                /* Computing a subslice reads this array field, not the whole
+                /* Computing a projected address reads this field, not the whole
                  * pointee. Keep the pointer use for lifetime checks and the
                  * projected read for overlap and move checks. */
                 sc_ref_use(lc, array->local, e->member.base->span);
@@ -628,7 +628,12 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
         }
         case SC_EXPR_UNARY: {
             if (e->unary.op == SC_TOK_AMP) {
-                ScMirPlace storage = sc_ref_place(lc, e->unary.operand);
+                const ScExpr *operand = e->unary.operand;
+                ScMirPlace field = {};
+                bool projected = operand->kind == SC_EXPR_MEMBER && operand->member.is_arrow &&
+                    operand->member.base->kind == SC_EXPR_IDENT && sc_extract_place(lc, operand, &field) &&
+                    field.local < lc->fn->local_count && field.field_depth > 0;
+                ScMirPlace storage = sc_ref_projected_place(lc, operand, projected ? &field : nullptr);
                 ScMirPlace pl = {};
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
                 bool want_mut = true;
@@ -672,7 +677,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = SC_MIR_DEREF_READ,
                         .span = e->span,
-                        .src = sc_place_local(ptr_loc),
+                        .src = { .local = ptr_loc, .has_deref = true },
                     });
                 }
                 uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
@@ -753,7 +758,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         sc_mir_emit(lc, (ScMirStmt){
                             .kind = SC_MIR_DEREF_WRITE,
                             .span = e->span,
-                            .dst = sc_place_local(lhs_pl.local),
+                            .dst = lhs_pl,
                         });
                         /* A whole value stored through a pointer may replace a
                          * tagged union some pointer variable's test narrowed. */
@@ -822,7 +827,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 if (sc_extract_place(lc, e->binary.lhs, &lhs_pl)) {
                     if (lhs_pl.has_deref) {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(lhs_pl.local) });
-                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = sc_place_local(lhs_pl.local) });
+                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = lhs_pl });
                     } else {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->span, .src = lhs_pl });
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_WRITE_PLACE, .span = e->span, .dst = lhs_pl,
@@ -860,7 +865,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = SC_MIR_DEREF_READ,
                         .span = e->span,
-                        .src = sc_place_local(base_loc),
+                        .src = { .local = base_loc, .has_deref = true },
                     });
                 }
             } else if (slice_member) {

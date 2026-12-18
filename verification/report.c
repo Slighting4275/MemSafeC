@@ -307,6 +307,9 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS independent frame placement: 16384 abstract inputs") &&
             strstr(result.out.data,"PASS symbolic lifetime induction obligations and production joins") &&
             strstr(result.out.data,"PASS bitset union and equality source") &&
+            strstr(result.out.data,"PASS frontend authority: 19 paths") &&
+            strstr(result.out.data,"PASS authority induction, 8 row widths and cyclic ancestry") &&
+            strstr(result.out.data,"PASS loan state source induction: 5 bodies, 3 semantic mutants rejected") &&
             strstr(result.out.data,"PASS lifetime model partitions: 256 recursive equations and 1024 storage atom cases") &&
             strstr(result.out.data,"PASS recursive region summaries: 256 call graphs, 512 return relations") &&
             strstr(result.out.data,"PASS shared storage projections: 2048 indirect loads") &&
@@ -426,6 +429,17 @@ static void record_refinement_inputs(const char *dir) {
         free(artifact.data);
     }
     REQUIRE(fclose(manifest) == 0);
+    static const char *const authority_inputs[] = {
+        "verification/authority_rules.h","verification/authority_cases.h","verification/loan_state_rules.h",
+    };
+    manifest=open_artifact(dir,"authority-refinement.sha256");
+    for (size_t i=0;i<COUNT(authority_inputs);++i) {
+        Blob artifact=read_file(authority_inputs[i]);
+        digest(manifest,artifact);
+        fprintf(manifest,"  %s\n",authority_inputs[i]);
+        free(artifact.data);
+    }
+    REQUIRE(fclose(manifest)==0);
     static const char *const semantic_inputs[] = {
         "build/obj-release/common/bitset.i","verification/semantic_rules.h",
         "verification/frame_reference.h","verification/lifetime_cfg.h",

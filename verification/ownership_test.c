@@ -242,6 +242,7 @@ static void temporaries(ScArena *arena, ScInterner *intern) {
 
 #include "frame_reference.h"
 #include "semantic_rules.h"
+#include "authority_rules.h"
 
 int main(void) {
     ScArena arena;
@@ -250,6 +251,8 @@ int main(void) {
     sc_intern_init(&intern,&arena,16);
     frame_reference();
     semantic_rules(&arena);
+    authority_induction();
+    authority_rows(&arena);
     markings();
     transfers(&arena);
     loop_joins(&arena);

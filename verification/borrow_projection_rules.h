@@ -76,6 +76,21 @@ static bool borrow_conflict_induction(void) {
 }
 
 static bool verify_borrow_projection_source(const char *unit) {
+    if (!cleanup_body(unit, "static bool sc_extend_ancestry(ScLoan *loans, uint32_t site, const ScBitSet *parents) {",
+        "ScBitSet *row=&loans[site].ancestors; bool changed=sc_bitset_union_with(row,parents);"
+        "for(uint32_t k=0;k<parents->num_bits;++k){"
+        "if(sc_bitset_test(parents,k) && loans[k].ancestors.words!=nullptr){"
+        "changed |= sc_bitset_union_with(row,&loans[k].ancestors);}}return changed;}")) return false;
+    if (!cleanup_body(unit, "static bool sc_ancestor_in_region(const ScLoan *loans, const ScLoan *child, const ScStmt *region) {",
+        "const ScBitSet *row=&child->ancestors; for(uint32_t k=0;k<row->num_bits;++k){"
+        "if(sc_bitset_test(row,k) && loans[k].arena_region==region)return true;}return false;}")) return false;
+    if (!cleanup_body(unit, "static bool sc_ancestor_conflict(const ScLoan *loans, const ScLoan *child,",
+        "const ScBorrowState *st,uint32_t count,ScMirPlace access){"
+        "const ScBitSet *row=&child->ancestors; if(row->words==nullptr)return false;"
+        "if(access.has_deref && access.local<count && sc_bitset_intersects(row,&st->loans[access.local])){"
+        "if(access.local!=child->place.local || sc_place_conflicts(child->place,access))return true;}"
+        "for(uint32_t k=0;k<row->num_bits;++k){"
+        "if(sc_bitset_test(row,k) && sc_place_conflicts(loans[k].place,access))return true;}return false;}")) return false;
     return cleanup_body(unit, "static inline bool sc_place_conflicts(ScMirPlace a, ScMirPlace b) {",
         "if (a.local == SC_LOCAL_NONE || b.local == SC_LOCAL_NONE) { return false; }"
         "if (a.local != b.local) { return false; }"
@@ -100,20 +115,24 @@ static bool verify_borrow_projection_source(const char *unit) {
         "uint32_t skip_local, ScSpan conflict_span, const char *reason) {"
         "for (uint32_t l = 0; l < n_locals; ++l) { if (l == skip_local || st->invalid[l]) { continue; }"
         "for (uint32_t k = 0; k < n_loans; ++k) { if (!sc_bitset_test(&st->loans[l], k)) { continue; }"
-        "const ScLoan *ln = &loans[k]; if (!sc_place_conflicts(ln->place, access_place)) { continue; }"
+        "const ScLoan *ln = &loans[k]; if (!sc_place_conflicts(ln->place, access_place) && !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) { continue; }"
         "if (!is_write && ln->is_two_phase) { continue; } if (is_write || ln->is_mut) {"
         "st->invalid[l] = true; st->invalid_span[l] = conflict_span; st->invalid_msg[l] = reason; break; } } } }");
 }
 
 static bool verify_borrow_projection_sites(const char *unit) {
-    const char *transfer = strstr(unit, "static void sc_transfer_borrow_block(const ScMirFunc *fn,");
+    const char *transfer = strstr(unit, "static bool sc_transfer_borrow_block(const ScMirFunc *fn,");
     if (transfer == nullptr) return false;
     return cleanup_body(transfer, "case SC_MIR_BORROW: {",
         "uint32_t lid = stmt_loan_map[i]; if (lid >= n_loans) break; const ScLoan *ln = &loans[lid];"
+        "bool derived = ln->ancestors.words != nullptr && ln->place.local < n_locals;"
+        "if (derived) {growth |= sc_extend_ancestry(loans, lid, &st->loans[ln->place.local]);"
+        "sc_report_if_invalid(diag, st, loans, n_loans, ln->place.local, n_locals, s->span);}"
         "if (!ln->is_two_phase) { sc_invalidate_conflicting(st, n_locals, loans, n_loans, ln->place, ln->is_mut,"
         "s->dst.local, s->span, ln->is_mut ? \"conflicting mutable borrow occurs here\" : \"conflicting shared borrow occurs here\"); }"
         "if (s->dst.local < n_locals) { sc_bitset_clear_all(&st->loans[s->dst.local]);"
         "sc_bitset_set(&st->loans[s->dst.local], lid); st->invalid[s->dst.local] = false; } break; }"
+        "case SC_MIR_REF: if (s->ref_kind != SC_REF_COPY) break; [[fallthrough]];"
         "case SC_MIR_COPY_BORROW: {"
         "if (s->dst.local < n_locals && s->src.local < n_locals && s->dst.local != s->src.local) {"
         "sc_bitset_clear_all(&st->loans[s->dst.local]);"
@@ -123,7 +142,7 @@ static bool verify_borrow_projection_sites(const char *unit) {
         "st->invalid_span[s->dst.local] = st->invalid_span[s->src.local];"
         "st->invalid_msg[s->dst.local] = st->invalid_msg[s->src.local]; } break; }"
         "case SC_MIR_ARENA_EXIT: { for (uint32_t l = 0; l < n_locals; ++l) { if (st->invalid[l]) continue;"
-        "for (uint32_t k = 0; k < n_loans; ++k) { if (sc_bitset_test(&st->loans[l], k) && loans[k].arena_region == s->arena_region) {"
+        "for (uint32_t k = 0; k < n_loans; ++k) { if (sc_bitset_test(&st->loans[l], k) && (loans[k].arena_region == s->arena_region || sc_ancestor_in_region(loans, &loans[k], s->arena_region))) {"
         "st->invalid[l] = true; st->invalid_is_arena[l] = true; st->invalid_span[l] = s->span;"
         "st->invalid_msg[l] = \"arena region exited here\"; break; } } } break; }");
 }

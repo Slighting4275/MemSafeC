@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 
 typedef struct Expr {
@@ -281,6 +285,59 @@ static void check_backend(const char *compiler, const char *dir, const char *sou
     }
 }
 
+/* Only cross-reference fixtures run in parallel. One writer per fixture,
+ * distinct Wine servers and scratch directories, separate failure streams.
+ * Each of the four inputs still gets its own isolated target launch. */
+static void check_partition(const char *compiler,const char *dir,const Backend *backends,
+                            size_t backend_count,size_t start,size_t stride) {
+    for (size_t i=start;i<sizeof FIXTURES/sizeof FIXTURES[0];i+=stride) {
+        const Fixture *fixture=&FIXTURES[i];
+        char source[256];
+        int length=snprintf(source,sizeof source,"%s/%s.sc",dir,fixture->name);
+        REQUIRE(length>0 && (size_t)length<sizeof source);
+        write_source(source,fixture->tree);
+        for (size_t b=0;b<backend_count;b++) check_backend(compiler,dir,source,&backends[b],fixture);
+    }
+}
+
+static void cross_partitions(const char *compiler,const char *dir,size_t backend_count) {
+    enum { WORKERS=3 };
+    pid_t children[WORKERS];
+    FILE *logs[WORKERS];
+    char *root=getcwd(nullptr,0);
+    REQUIRE(root && fflush(nullptr)==0);
+    for (unsigned i=0;i<WORKERS;i++) {
+        logs[i]=tmpfile();
+        REQUIRE(logs[i]);
+        children[i]=fork();
+        REQUIRE(children[i]>=0);
+        if (!children[i]) {
+            REQUIRE(dup2(fileno(logs[i]),STDERR_FILENO)>=0);
+            char prefix[4096],tmp[4096];
+            int n=snprintf(prefix,sizeof prefix,"%s/%s/wine-%u",root,dir,i);
+            int m=snprintf(tmp,sizeof tmp,"%s/%s/tmp-%u",root,dir,i);
+            REQUIRE(n>0 && (size_t)n<sizeof prefix && m>0 && (size_t)m<sizeof tmp);
+            REQUIRE(mkdir(prefix,0700)==0 && mkdir(tmp,0700)==0);
+            REQUIRE(setenv("WINEPREFIX",prefix,1)==0 && setenv("TMPDIR",tmp,1)==0);
+            check_partition(compiler,dir,CROSS_BACKENDS,backend_count,i,WORKERS);
+            _exit(0);
+        }
+    }
+    free(root);
+    bool passed=true;
+    for (unsigned i=0;i<WORKERS;i++) {
+        int status;
+        pid_t waited;
+        do waited=waitpid(children[i],&status,0); while (waited<0 && errno==EINTR);
+        REQUIRE(waited==children[i]);
+        if (!WIFEXITED(status) || WEXITSTATUS(status)!=0) passed=false;
+        REQUIRE(fseek(logs[i],0,SEEK_SET)==0);
+        int ch;
+        while ((ch=fgetc(logs[i]))!=EOF) REQUIRE(fputc(ch,stderr)!=EOF);
+        REQUIRE(!ferror(logs[i]) && fclose(logs[i])==0);
+    }
+    REQUIRE(passed);
+}
 int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "interpret") == 0) return interpret(argc - 2, argv + 2);
     REQUIRE(argc == 2 || (argc == 3 && strcmp(argv[2], "--cross") == 0));
@@ -291,16 +348,8 @@ int main(int argc, char **argv) {
     char dir[] = "build/reference.XXXXXX";
     REQUIRE(mkdtemp(dir) != nullptr);
     printf("Reference sources and executables in %s\n", dir);
-    for (size_t i = 0; i < sizeof FIXTURES / sizeof FIXTURES[0]; ++i) {
-        const Fixture *fixture = &FIXTURES[i];
-        char source[256];
-        int length = snprintf(source, sizeof source, "%s/%s.sc", dir, fixture->name);
-        REQUIRE(length > 0 && (size_t)length < sizeof source);
-        write_source(source, fixture->tree);
-        for (size_t b = 0; b < backend_count; ++b) {
-            check_backend(argv[1], dir, source, &backends[b], fixture);
-        }
-    }
+    if (argc==3) cross_partitions(argv[1],dir,backend_count);
+    else check_partition(argv[1],dir,backends,backend_count,0,1);
     printf("PASS reference parity: %zu programs x 4 inputs x %zu backend configurations\n",
            sizeof FIXTURES / sizeof FIXTURES[0], backend_count);
 }

@@ -343,7 +343,9 @@ static void final_pass(const ScLirFunc *fn,size_t index,ScLirPassKind pass,void 
     if (pass==SC_LIR_ROTATE) observe(fn,context,true);
 }
 
+#include "authority_cases.h"
 int main(void) {
+    authority_cases();
     static const char fixture[]="verification/lifetime_control.sc";
     ScTargetInfo target;
     REQUIRE(sc_target_parse("x86_64-linux-gnu",&target));

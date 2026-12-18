@@ -16,12 +16,13 @@
  *   - invalid_span[local] & invalid_reason[local]: exact conflict site
  *
  * Errors are emitted LAZILY only when an invalidated borrow is later dereferenced,
- * passed to a call, or returned — giving full Non-Lexical Lifetimes (NLL) + Polonius
- * precision in a single clean forward dataflow pass.
+ * passed to a call, reborrowed, or returned. May joins intentionally lose
+ * path correlations. Ancestry growth also participates in convergence.
  */
 
 typedef struct ScLoan {
     uint32_t id;
+    ScBitSet ancestors;
     ScMirPlace place;
     bool is_mut;
     bool is_two_phase;
@@ -36,6 +37,45 @@ typedef struct ScBorrowState {
     ScSpan *invalid_span;     /* [n_locals] */
     const char **invalid_msg; /* [n_locals] */
 } ScBorrowState;
+
+/* Positive-length may ancestry, indexed by stable MIR issue sites.
+ * Only dereferenced and returned issues allocate rows. Grow them in the same finite
+ * iteration as the holder sets, including when no block output changes. */
+static bool sc_extend_ancestry(ScLoan *loans, uint32_t site, const ScBitSet *parents) {
+    ScBitSet *row = &loans[site].ancestors;
+    bool changed = sc_bitset_union_with(row, parents);
+    for (uint32_t k = 0; k < parents->num_bits; ++k) {
+        if (sc_bitset_test(parents, k) && loans[k].ancestors.words != nullptr) {
+            changed |= sc_bitset_union_with(row, &loans[k].ancestors);
+        }
+    }
+    return changed;
+}
+
+/* The ordinary direct place comparison handles the immediate holder.
+ * A root access can also conflict with a loan reached through an arbitrary
+ * number of derived holders. A copied parent retains the same site. */
+static bool sc_ancestor_conflict(const ScLoan *loans, const ScLoan *child,
+                                 const ScBorrowState *st, uint32_t count, ScMirPlace access) {
+    const ScBitSet *row = &child->ancestors;
+    if (row->words == nullptr) return false;
+    if (access.has_deref && access.local < count &&
+        sc_bitset_intersects(row, &st->loans[access.local])) {
+        if (access.local != child->place.local || sc_place_conflicts(child->place, access)) return true;
+    }
+    for (uint32_t k = 0; k < row->num_bits; ++k) {
+        if (sc_bitset_test(row, k) && sc_place_conflicts(loans[k].place, access)) return true;
+    }
+    return false;
+}
+
+static bool sc_ancestor_in_region(const ScLoan *loans, const ScLoan *child, const ScStmt *region) {
+    const ScBitSet *row = &child->ancestors;
+    for (uint32_t k = 0; k < row->num_bits; ++k) {
+        if (sc_bitset_test(row, k) && loans[k].arena_region == region) return true;
+    }
+    return false;
+}
 
 static void sc_bstate_alloc(ScArena *arena, ScBorrowState *bs,
                             uint32_t n_locals, uint32_t n_loans) {
@@ -105,7 +145,8 @@ static void sc_invalidate_conflicting(ScBorrowState *st,
                 continue;
             }
             const ScLoan *ln = &loans[k];
-            if (!sc_place_conflicts(ln->place, access_place)) {
+            if (!sc_place_conflicts(ln->place, access_place) &&
+                !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) {
                 continue;
             }
             /* Two-phase borrows allow shared reads before activation */
@@ -171,14 +212,15 @@ static void sc_report_if_invalid(ScDiagEngine *diag,
     }
 }
 
-static void sc_transfer_borrow_block(const ScMirFunc *fn,
+static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                                      const ScMirBlock *bb,
-                                     const ScLoan *loans,
+                                     ScLoan *loans,
                                      uint32_t n_loans,
                                      const uint32_t *stmt_loan_map,
                                      ScBorrowState *st,
                                      ScDiagEngine *diag) {
     uint32_t n_locals = fn->local_count;
+    bool growth = false;
     for (size_t i = 0; i < bb->stmt_count; ++i) {
         const ScMirStmt *s = &bb->stmts[i];
         switch (s->kind) {
@@ -186,6 +228,11 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                 uint32_t lid = stmt_loan_map[i];
                 if (lid >= n_loans) break;
                 const ScLoan *ln = &loans[lid];
+                bool derived = ln->ancestors.words != nullptr && ln->place.local < n_locals;
+                if (derived) {
+                    growth |= sc_extend_ancestry(loans, lid, &st->loans[ln->place.local]);
+                    sc_report_if_invalid(diag, st, loans, n_loans, ln->place.local, n_locals, s->span);
+                }
                 if (!ln->is_two_phase) {
                     sc_invalidate_conflicting(
                         st, n_locals, loans, n_loans, ln->place, ln->is_mut,
@@ -200,6 +247,9 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                 }
                 break;
             }
+            case SC_MIR_REF:
+                if (s->ref_kind != SC_REF_COPY) break;
+                [[fallthrough]];
             case SC_MIR_COPY_BORROW: {
                 if (s->dst.local < n_locals && s->src.local < n_locals && s->dst.local != s->src.local) {
                     sc_bitset_clear_all(&st->loans[s->dst.local]);
@@ -215,7 +265,7 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                 for (uint32_t l = 0; l < n_locals; ++l) {
                     if (st->invalid[l]) continue;
                     for (uint32_t k = 0; k < n_loans; ++k) {
-                        if (sc_bitset_test(&st->loans[l], k) && loans[k].arena_region == s->arena_region) {
+                        if (sc_bitset_test(&st->loans[l], k) && (loans[k].arena_region == s->arena_region || sc_ancestor_in_region(loans, &loans[k], s->arena_region))) {
                             st->invalid[l] = true;
                             st->invalid_is_arena[l] = true;
                             st->invalid_span[l] = s->span;
@@ -252,9 +302,17 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                     "value dropped here while borrowed");
                 break;
             case SC_MIR_DEREF_READ:
+                if (s->src.has_deref) {
+                    sc_invalidate_conflicting(st, n_locals, loans, n_loans, s->src, false,
+                        s->src.local, s->span, "parent borrow read here");
+                }
                 sc_report_if_invalid(diag, st, loans, n_loans, s->src.local, n_locals, s->span);
                 break;
             case SC_MIR_DEREF_WRITE:
+                if (s->dst.has_deref) {
+                    sc_invalidate_conflicting(st, n_locals, loans, n_loans, s->dst, true,
+                        s->dst.local, s->span, "parent borrow written here");
+                }
                 sc_report_if_invalid(diag, st, loans, n_loans, s->dst.local, n_locals, s->span);
                 break;
             case SC_MIR_CALL:
@@ -273,6 +331,31 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                         }
                     }
                 }
+                /* Implicit reborrow effects apply to continuation demand.
+                 * All argument uses precede the call body. Explicit two-phase
+                 * reservations above still activate in argument order. */
+                for (size_t a = 0; a < s->call_arg_count; ++a) {
+                    uint32_t arg = s->call_args[a];
+                    if (arg < n_locals && s->callee_type != nullptr && s->callee_type->kind == SC_TY_FUNC &&
+                        a < s->callee_type->func.param_count && sc_type_is_mut_borrow(s->callee_type->func.params[a])) {
+                        ScMirPlace through = sc_place_local(arg);
+                        through.has_deref = true;
+                        sc_invalidate_conflicting(st, n_locals, loans, n_loans, through, true, arg,
+                            s->span, "parent borrow passed for mutation here");
+                    }
+                }
+                if (s->return_sources != nullptr) {
+                    uint32_t site = stmt_loan_map[i];
+                    uint32_t dst = s->dst.local;
+                    for (size_t a = 0; a < s->call_arg_count; ++a) {
+                        uint32_t src = s->ref_args[a];
+                        if (!s->return_sources[a] || src >= n_locals) continue;
+                        growth |= sc_extend_ancestry(loans, site, &st->loans[src]);
+                    }
+                    sc_bitset_clear_all(&st->loans[dst]);
+                    sc_bitset_set(&st->loans[dst], site);
+                    st->invalid[dst] = false;
+                }
                 break;
             case SC_MIR_RETURN_VAL: {
                 uint32_t ret = s->src.local;
@@ -283,6 +366,7 @@ static void sc_transfer_borrow_block(const ScMirFunc *fn,
                 break;
         }
     }
+    return growth;
 }
 
 static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMirFunc *fn) {
@@ -294,7 +378,7 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
     uint32_t n_loans = 0;
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {
-            if (fn->blocks[b].stmts[i].kind == SC_MIR_BORROW) {
+            if (fn->blocks[b].stmts[i].kind == SC_MIR_BORROW || fn->blocks[b].stmts[i].return_sources != nullptr) {
                 n_loans++;
             }
         }
@@ -303,6 +387,11 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
         return;
     }
 
+    /* A parameter has authority without a local issue statement. Its
+     * placeholder identifies an incoming reference, never a storage root. */
+    for (uint32_t l = 0; fn->locals != nullptr && l < fn->local_count; ++l) {
+        if (fn->locals[l].is_param && sc_type_is_reference(fn->locals[l].type)) ++n_loans;
+    }
     ScLoan *loans = sc_arena_alloc_array(arena, ScLoan, n_loans);
     uint32_t **stmt_maps = sc_arena_alloc_array(arena, uint32_t *, fn->block_count);
     uint32_t lid = 0;
@@ -312,12 +401,14 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
                            ? sc_arena_alloc_array(arena, uint32_t, bb->stmt_count)
                            : nullptr;
         for (size_t i = 0; i < bb->stmt_count; ++i) {
-            if (bb->stmts[i].kind == SC_MIR_BORROW) {
+            bool returned = bb->stmts[i].return_sources != nullptr;
+            if (bb->stmts[i].kind == SC_MIR_BORROW || returned) {
                 stmt_maps[b][i] = lid;
                 loans[lid] = (ScLoan){
                     .id = lid,
-                    .place = bb->stmts[i].src,
-                    .is_mut = bb->stmts[i].is_mut,
+                    .ancestors = returned || bb->stmts[i].src.has_deref ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
+                    .place = returned ? sc_place_local(SC_LOCAL_NONE) : bb->stmts[i].src,
+                    .is_mut = returned ? sc_type_is_mut_borrow(fn->locals[bb->stmts[i].dst.local].type) : bb->stmts[i].is_mut,
                     .is_two_phase = bb->stmts[i].is_two_phase,
                     .arena_region = bb->stmts[i].arena_region,
                     .origin_span = bb->stmts[i].span,
@@ -340,6 +431,14 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
         sc_bstate_alloc(arena, &out_st[b], n_locals, n_loans);
     }
 
+    for (uint32_t l = 0; fn->locals != nullptr && l < n_locals; ++l) {
+        const ScMirLocal *local = &fn->locals[l];
+        if (!local->is_param || !sc_type_is_reference(local->type)) continue;
+        loans[lid] = (ScLoan){ .id = lid, .place = sc_place_local(SC_LOCAL_NONE),
+            .is_mut = sc_type_is_mut_borrow(local->type), .origin_span = local->span };
+        sc_bitset_set(&in_st[0].loans[l], lid++);
+    }
+
     bool changed = true;
     while (changed) {
         changed = false;
@@ -349,7 +448,7 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
                 (void)sc_bstate_join(&in_st[b], &out_st[bb->preds[p]], n_locals);
             }
             sc_bstate_copy(&tmp, &in_st[b], n_locals);
-            sc_transfer_borrow_block(fn, bb, loans, n_loans, stmt_maps[b], &tmp, nullptr);
+            changed |= sc_transfer_borrow_block(fn, bb, loans, n_loans, stmt_maps[b], &tmp, nullptr);
             if (!sc_bstate_equals(&out_st[b], &tmp, n_locals)) {
                 sc_bstate_copy(&out_st[b], &tmp, n_locals);
                 changed = true;
@@ -365,7 +464,7 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
 }
 
 bool sc_check_borrows(ScArena *arena, ScDiagEngine *diag, const ScMirProgram *prog) {
-    bool regions_ok = sc_check_regions(diag, prog);
+    bool regions_ok = sc_check_regions(arena, diag, prog);
     for (size_t i = 0; i < prog->func_count; ++i) {
         sc_check_borrows_func(arena, diag, &prog->funcs[i]);
     }

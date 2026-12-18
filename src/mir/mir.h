@@ -109,6 +109,7 @@ typedef struct ScMirStmt {
     const ScType *callee_type; /* Resolved function signature, including indirect calls */
     uint32_t *call_args;      /* Local IDs of call args */
     uint32_t *ref_args;       /* Argument values at their evaluation points */
+    bool *return_sources;      /* May-return arguments for a reference result, from region solving. */
     size_t call_arg_count;
     ScMirRefKind ref_kind;
     ScExitAction *exit_action; /* For DROP: the exit plan action it lowers */

@@ -134,11 +134,15 @@ static unsigned classification(const Definition *d) {
         {"src/mir/lower.c","sc_lower_stmt_impl",STRUCTURAL},
         {"src/mir/lower.c","sc_lower_exit",STRUCTURAL},
         {"src/mir/lower.c","sc_lower_expr_impl",STRUCTURAL},
-        {"src/common/bitset.c","sc_bitset_union_with",STRUCTURAL|TRANSFER|FINITE},
-        {"src/common/bitset.c","sc_bitset_equals",STRUCTURAL|TRANSFER|FINITE},
-        {"src/check/borrowck.c","sc_bstate_copy",STRUCTURAL|TRANSFER|FINITE},
-        {"src/check/borrowck.c","sc_bstate_join",STRUCTURAL|TRANSFER|FINITE},
-        {"src/check/borrowck.c","sc_bstate_equals",STRUCTURAL|TRANSFER|FINITE},
+        {"src/common/bitset.c","sc_bitset_union_with",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/common/bitset.c","sc_bitset_equals",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/check/borrowck.c","sc_extend_ancestry",TRANSFER|FINITE},
+        {"src/check/borrowck.c","sc_ancestor_in_region",FINITE},
+        {"src/check/borrowck.c","sc_ancestor_conflict",FINITE},
+        {"src/check/regionck.c","sc_region_return_sources",FINITE},
+        {"src/check/borrowck.c","sc_bstate_copy",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/check/borrowck.c","sc_bstate_join",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/check/borrowck.c","sc_bstate_equals",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/moveck.c","sc_mark_drop_flags",TRANSFER|FINITE},
         {"src/check/moveck.c","sc_record_owns",TRANSFER|FINITE},
         {"src/check/borrowck.c","sc_transfer_borrow_block",TRANSFER|FINITE},
@@ -178,7 +182,7 @@ int main(int argc,char **argv) {
         if (duplicates==1) for (size_t r=0;r<sizeof paths/sizeof paths[0];++r)
             token|=body_pattern(rules[r].data,entry->name);
         bool region=!strcmp(entry->file,"src/check/regionck.c");
-        regional+=region;
+        regional+=region && strcmp(entry->name,"sc_region_return_sources")!=0;
         unsigned evidence=classification(entry);
         bool pattern=token||region||(evidence&STRUCTURAL && !(strstr(entry->name,"_impl") ||
             !strcmp(entry->name,"lir_lower_exit") || !strcmp(entry->name,"sc_lower_exit")));
