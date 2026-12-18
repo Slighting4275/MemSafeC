@@ -12,8 +12,9 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### Unified frontend simulation (MSC-024)
 
-- Fixed Fil-C compilation when a constant return leaves a renamed hiding declaration unused. Both backends now print 3 on the original deferred-read example and retain 34 when returning the inner value.
-- Added `make verify-frontend-certificates` for conditional induction and `make verify-frontend-simulation` for combined source, MIR and backend checks. [Scope and replay](docs/FRONTEND_SIMULATION.md)
+- Fixed a Fil-C build failure when a later declaration hides a variable used by `defer` and a constant return leaves the new declaration unused. The [original example](verification/deferred_return.sc) now prints `3` on both backends. Initializers and cleanup still run, and unrelated unused locals still trigger `-Werror`.
+- Added `make verify-frontend-certificates` to replay conditional induction proofs for finite execution prefixes. [Proof rules and limits](docs/FRONTEND_SIMULATION.md)
+- Added `make verify-frontend-simulation`. Across 24 generated paths, the checker matched 2,475 ordered safety-MIR events and rejected 24 altered binding traces. [Validation report](docs/verification/1e39f51.md)
 
 ### Statement control flow and cleanup (MSC-024)
 
@@ -33,9 +34,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - Build unique predecessor lists in source order with a tail check.
 - Add [frontend verification](docs/FRONTEND_PRESERVATION.md), including independent scalar traces, cleanup order, projection depth and a checked constructor inventory.
 
-### Indexed shared writers (MSC-024)
+### Faster recursive borrow analysis (MSC-024)
 
-- Prepare caller relationships once per entry snapshot and retire fired writer ranges per row. The [measured comparison](docs/verification/scaling-performance.md) includes the 16-leaf ring and dense unknown inputs.
+- Reuse shared-storage relationships within each call and skip writer ranges that have already contributed to the current row. The [16-leaf recursive benchmark](docs/verification/scaling-performance.md) improved from 102.646 ms to 4.549 ms median CPU time. Peak memory for the expanded benchmark matrix rose by 4,532 KiB.
+- Add `make verify-summary-equivalence` and `make benchmark-summary-scaling`. All 189 historical borrowing decisions and diagnostics matched the previous compiler. [Validation and remaining qualification requirements](docs/verification/8bfda55.md).
 
 ### Surviving storage (MSC-024)
 
