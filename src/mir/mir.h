@@ -94,6 +94,34 @@ typedef struct ScMirScope {
     uint32_t depth;
 } ScMirScope;
 
+/* Region analysis exports only holder IDs. Gather all inputs before
+ * scattering any output, even for aliased aggregate assignments. */
+typedef struct ScLoanRange {
+    uint32_t first;
+    uint32_t width;
+    bool weak;
+    struct ScLoanRange *next;
+} ScLoanRange;
+
+/* One substitution row per return or written reference leaf. A scalar
+ * reference result adds parents to the ordinary returned-loan site. */
+typedef struct ScLoanEffect {
+    ScLoanRange *sources;
+    ScLoanRange *destinations;
+    bool returned_parent;
+    struct ScLoanEffect *next;
+} ScLoanEffect;
+
+typedef struct ScLoanCall {
+    ScLoanRange **reads;
+    ScLoanEffect *effects;
+} ScLoanCall;
+
+typedef struct ScLoanFlow {
+    ScLoanRange *inputs;
+    ScLoanRange *outputs;
+    uint32_t width;
+} ScLoanFlow;
 typedef struct ScMirStmt {
     ScMirStmtKind kind;
     ScSpan span;
@@ -112,6 +140,8 @@ typedef struct ScMirStmt {
     bool *return_sources;      /* May-return arguments for a reference result, from region solving. */
     size_t call_arg_count;
     ScMirRefKind ref_kind;
+    const ScLoanFlow *loan_flow;
+    const ScLoanCall *loan_call;
     ScExitAction *exit_action; /* For DROP: the exit plan action it lowers */
     /* For a MOVE out of a variable: the identifier; for an assignment's
      * WRITE_PLACE: the assignment. The move checker marks drop flags on it. */
@@ -171,6 +201,8 @@ typedef struct ScMirFunc {
     ScMirLocal *locals;
     uint32_t local_count;
     uint32_t local_cap;
+    uint32_t loan_slots;   /* Extra reference-bearing leaves */
+    uint32_t loan_scratch; /* Largest parallel assignment */
 
     ScMirBlock *blocks;
     uint32_t block_count;

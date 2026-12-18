@@ -165,13 +165,13 @@ static bool load_steps(const char *unit) {
     const char *start=strstr(unit,"static void sc_region_load(");
     if (!start) return false;
     Source filter={.next=strstr(start,"if (id == SC_REGION_NULL")};
-    Source merge={.next=strstr(start,"sc_region_write_values(check, state, dst, backing,")};
+    Source merge={.next=strstr(start,"sc_region_write_values(check, state, state, dst, backing,")};
     Source known={.next=strstr(start,"bool known = origin->kind")};
     if(!filter.next||!merge.next||!known.next) return false;
     need(&filter,"if(id==SC_REGION_NULL");
     bool wrong_skip=borrow_choice(&filter,"&&","||");
     if (!need(&filter,"!sc_bitset_test(address,id))continue;")) return false;
-    need(&merge,"sc_region_write_values(check,state,dst,backing,&check->unknown,");
+    need(&merge,"sc_region_write_values(check,state,state,dst,backing,&check->unknown,");
     bool weak=loan_literal(&merge);
     if (!need(&merge,");")) return false;
     need(&known,"bool known=origin->kind==SC_REGION_PARAM");
@@ -230,6 +230,7 @@ static int storage_proof(const char *lower,const char *region,const char *borrow
     if (!load_steps(r)||!alias_bridge(false,false)||alias_bridge(true,false)||alias_bridge(false,true)) return 1;
     if (!projection_steps(l)||!view_steps(r)||!storage_intervals()||!storage_authority()||
         storage_simulation(false,true)||storage_simulation(true,false)) return 1;
+    if(!origin_proof(l,r,b))return 1;
     if (!reject_cleanup_mutation(l,"place.has_index |=",16,' ',projection_steps)||
         !reject_cleanup_mutation(l,".kind = SC_MIR_DEREF_READ, .span = e->span, .src = field",15,'X',projection_steps)||
         !reject_cleanup_mutation(r,"view.origin + child.origin",12,'-',view_steps)||

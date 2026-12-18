@@ -315,6 +315,8 @@ static bool sc_extract_place_impl(const ScLowerCtx *lc, const ScExpr *e, ScMirPl
         ScMirPlace base = {};
         if (!sc_extract_place(lc, e->index.base, &base)) return false;
         base.has_index = true;
+        if (e->index.base->ty->kind == SC_TY_SLICE && !sc_type_is_owned(e->index.base->ty))
+            base.has_deref = true;
         *out = base;
         return true;
     }
@@ -947,6 +949,11 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 ? sc_ref_array(lc, e->index.base) : sc_ref_indirect(lc, e->index.base);
             (void)sc_lower_expr(lc, e->index.index, nullptr, false);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
+            if (e->index.base->ty->kind == SC_TY_SLICE) {
+                ScMirPlace access = has_base && e->index.base->kind == SC_EXPR_IDENT ? base_pl : storage;
+                access.has_deref = true;
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = e->span, .src = access });
+            }
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
             if (sc_type_contains_reference(ty)) {
@@ -972,6 +979,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             if (has_pl) {
+                if (base->ty->kind == SC_TY_SLICE && !sc_type_is_owned(base->ty)) base_pl = storage;
                 bool want_mut = (ty->kind == SC_TY_SLICE && !ty->slice.is_const_elem);
                 if (expected_ty != nullptr && expected_ty->kind == SC_TY_SLICE &&
                     expected_ty->slice.is_const_elem) {

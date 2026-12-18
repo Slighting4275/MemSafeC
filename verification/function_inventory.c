@@ -175,6 +175,16 @@ static unsigned classification(const Definition *d) {
         {"src/check/regionck.c","sc_region_call_writes",TRANSFER|FINITE},
         {"src/check/regionck.c","sc_region_call",TRANSFER|FINITE},
         {"src/check/regionck.c","sc_region_solve",TRANSFER|FINITE},
+        {"src/check/regionck.c","sc_region_store",STRUCTURAL|TRANSFER|FINITE},
+        {"src/check/borrowck.c","sc_loan_assign",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/check/borrowck.c","sc_apply_loan_flow",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/check/borrowck.c","sc_apply_loan_call",STRUCTURAL|TRANSFER|FINITE},
+        {"src/check/regionck.c","sc_region_bind_holders",STRUCTURAL|FINITE},
+        {"src/check/regionck.c","sc_region_range",STRUCTURAL|FINITE},
+        {"src/check/regionck.c","sc_region_leaf_holder",STRUCTURAL|FINITE},
+        {"src/check/regionck.c","sc_region_input_holders",STRUCTURAL|FINITE},
+        {"src/check/regionck.c","sc_region_export_flow",STRUCTURAL|TRANSFER|FINITE},
+        {"src/check/regionck.c","sc_region_export_call",STRUCTURAL|FINITE},
     };
     for (size_t i=0;i<sizeof subjects/sizeof subjects[0];++i)
         if (!strcmp(d->file,subjects[i].file) && !strcmp(d->name,subjects[i].name)) return subjects[i].evidence;
@@ -217,5 +227,5 @@ int main(int argc,char **argv) {
     for (size_t r=0;r<sizeof paths/sizeof paths[0];++r) free(rules[r].data);
     fprintf(stderr,"definitions=%zu pattern=%u region=%u structural=%u transfer=%u admitted=%u finite=%u complete-executable=0 outstanding=%zu\n",
         count,matched,regional,structural,transfer,admitted,finite,count);
-    REQUIRE(regional==57);
+    REQUIRE(regional==57+6);
 }

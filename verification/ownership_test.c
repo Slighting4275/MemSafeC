@@ -245,6 +245,7 @@ static void temporaries(ScArena *arena, ScInterner *intern) {
 #include "authority_rules.h"
 #include "borrow_decisions.h"
 #include "storage_collect.h"
+#include "origin_collect.h"
 
 int main(void) {
     ScArena arena;
@@ -258,6 +259,7 @@ int main(void) {
     borrow_decisions(&arena);
     borrow_call_order(&arena);
     compare_storage_paths(&arena);
+    collect_origins(&arena);
     borrow_cycle(&arena);
     markings();
     transfers(&arena);

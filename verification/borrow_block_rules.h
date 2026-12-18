@@ -10,7 +10,7 @@ static const MirRule mir_rules[]={
     {"ASSUME_NONNULL",""},{"ASSUME_NULL",""},{"TAG_CHECK",""},
     {"ASSUME_TAG",""},{"RESET_TAG",""},{"ARENA_ENTER",""},
     {"ARENA_EXIT","MEV"},{"ARENA_RESET",""},{"ARENA_FREE",""},
-    {"BOUNDS_CHECK",""},{"CALL","DMWWACSV"},{"DROP","W"},
+    {"BOUNDS_CHECK",""},{"CALL","DDMWWAACSV"},{"DROP","W"},
     {"RETURN_VAL","D"},{"REF","CUV"},{"NONNULL_STORE",""}
 };
 enum { MIR_RULES=sizeof mir_rules/sizeof *mir_rules };
@@ -79,7 +79,7 @@ static bool block_word(const char *unit) {
     if (!need(&e,"} ScMirStmtKind;")) return false;
     Source s={.next=strstr(start,"bool growth =")};
     if (!s.next || !need(&s,"bool growth = false; for(size_t i=0;i<bb->stmt_count;++i){"
-        "const ScMirStmt *s=&bb->stmts[i];switch(s->kind){")) return false;
+        "const ScMirStmt *s=&bb->stmts[i];if(s->loan_flow!=nullptr)sc_apply_loan_flow(st,n_locals,s->loan_flow);switch(s->kind){")) return false;
     bool seen[MIR_RULES]={};
     size_t cursor[MIR_RULES]={};
     unsigned active=0, gains=0;
@@ -107,7 +107,9 @@ static bool block_word(const char *unit) {
         }
         char op=0;
         if (take(&s,"growth")) {
-            if (!need(&s,"|=sc_extend_ancestry(")) return false;
+            if (!need(&s,"|=")) return false;
+            if (!take(&s,"sc_extend_ancestry") && !need(&s,"sc_apply_loan_call")) return false;
+            if (!need(&s,"(")) return false;
             ++gains; op='A';
         } else if (take(&s,"sc_report_if_invalid")) op='D';
         else if (take(&s,"sc_bitset_clear_all")) op='C';
@@ -139,7 +141,7 @@ static bool block_word(const char *unit) {
     }
     for (int i=0;i<MIR_RULES;i++)
         if (!seen[i] || mir_rules[i].word[cursor[i]]) return false;
-    return !active && gains==2 && need(&s,"} return growth;}");
+    return !active && gains==3 && need(&s,"} return growth;}");
 }
 
 /* The memset contract gives zero for every bit in the initialized
@@ -356,7 +358,7 @@ static int block_proof(const char *bits_path,const char *unit_path) {
     if (site_rank(1,0,0) || site_rank(0,1,2)) return 1;
     if (!reject_cleanup_mutation(bits,"memset(bs->words, 0,",18,'1',issue_bits) ||
         !reject_cleanup_mutation(bits,"bit / 64U] |=",11,'^',issue_bits) ||
-        !reject_cleanup_mutation(unit,"growth |= sc_extend",7,' ',block_word) ||
+        !reject_cleanup_mutation(unit,"growth |= sc_extend_ancestry(loans, lid",7,' ',block_word) ||
         !reject_cleanup_mutation(unit,"SC_MIR_NONNULL_STORE,",7,'X',block_word) ||
         !reject_cleanup_mutation(unit,"s->ref_kind !=",12,'=',prefix_steps) ||
         !caller_mutant(unit,"if (bb->stmts[i].kind == SC_MIR_BORROW ","&&") ||

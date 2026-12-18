@@ -213,6 +213,68 @@ static void sc_report_if_invalid(ScDiagEngine *diag,
     }
 }
 
+/* A strong copy clears the old binding. A weak copy keeps an earlier
+ * failure witness, independent of how many additional sites arrive. */
+static void sc_loan_assign(ScBorrowState *st, uint32_t dst, uint32_t src, bool weak) {
+    if (dst == src) return;
+    if (!weak) {
+        sc_bitset_clear_all(&st->loans[dst]);
+        st->invalid[dst] = false;
+    }
+    (void)sc_bitset_union_with(&st->loans[dst], &st->loans[src]);
+    if (st->invalid[src] && !st->invalid[dst]) {
+        st->invalid[dst] = true;
+        st->invalid_is_arena[dst] = st->invalid_is_arena[src];
+        st->invalid_span[dst] = st->invalid_span[src];
+        st->invalid_msg[dst] = st->invalid_msg[src];
+    }
+}
+
+/* The final temporary is the union used by a collapsed layout.
+ * Scratch is outside the persistent block state. */
+static void sc_apply_loan_flow(ScBorrowState *st, uint32_t base, const ScLoanFlow *flow) {
+    uint32_t combined = base + flow->width;
+    for (uint32_t i = base; i <= combined; ++i) {
+        sc_bitset_clear_all(&st->loans[i]);
+        st->invalid[i] = false;
+    }
+    for (const ScLoanRange *r = flow->inputs; r != nullptr; r = r->next) {
+        for (uint32_t i = 0; i < r->width; ++i) {
+            uint32_t dst = r->width == flow->width ? base + i : combined;
+            sc_loan_assign(st, dst, r->first + i, true);
+        }
+    }
+    for (uint32_t i = base; i < combined; ++i) sc_loan_assign(st, i, combined, true);
+    for (uint32_t i = base; i < combined; ++i) sc_loan_assign(st, combined, i, true);
+    for (const ScLoanRange *r = flow->outputs; r != nullptr; r = r->next) {
+        for (uint32_t i = 0; i < r->width; ++i) {
+            uint32_t src = r->width == flow->width ? base + i : combined;
+            sc_loan_assign(st, r->first + i, src, r->weak);
+        }
+    }
+}
+
+static bool sc_apply_loan_call(ScBorrowState *st, uint32_t base, const ScLoanCall *call,
+                               ScLoan *loans, uint32_t site) {
+    bool growth = false;
+    uint32_t tmp = base;
+    for (const ScLoanEffect *row = call->effects; row != nullptr; row = row->next) {
+        sc_bitset_clear_all(&st->loans[tmp]);
+        st->invalid[tmp] = false;
+        for (const ScLoanRange *r = row->sources; r != nullptr; r = r->next)
+            sc_loan_assign(st, tmp, r->first, true);
+        ++tmp;
+    }
+    tmp = base;
+    for (const ScLoanEffect *row = call->effects; row != nullptr; row = row->next) {
+        if (row->returned_parent) growth |= sc_extend_ancestry(loans, site, &st->loans[tmp]);
+        for (const ScLoanRange *r = row->destinations; r != nullptr; r = r->next)
+            sc_loan_assign(st, r->first, tmp, r->weak);
+        ++tmp;
+    }
+    return growth;
+}
+
 static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                                      const ScMirBlock *bb,
                                      ScLoan *loans,
@@ -220,10 +282,11 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                                      const uint32_t *stmt_loan_map,
                                      ScBorrowState *st,
                                      ScDiagEngine *diag) {
-    uint32_t n_locals = fn->local_count;
+    uint32_t n_locals = fn->local_count + fn->loan_slots;
     bool growth = false;
     for (size_t i = 0; i < bb->stmt_count; ++i) {
         const ScMirStmt *s = &bb->stmts[i];
+        if (s->loan_flow != nullptr) sc_apply_loan_flow(st, n_locals, s->loan_flow);
         switch (s->kind) {
             case SC_MIR_BORROW: {
                 uint32_t lid = stmt_loan_map[i];
@@ -320,6 +383,10 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                 for (size_t a = 0; a < s->call_arg_count; ++a) {
                     uint32_t arg = s->call_args[a];
                     sc_report_if_invalid(diag, st, loans, n_loans, arg, n_locals, s->span);
+                    if (s->loan_call != nullptr) {
+                        for (const ScLoanRange *r = s->loan_call->reads[a]; r != nullptr; r = r->next)
+                            sc_report_if_invalid(diag, st, loans, n_loans, r->first, n_locals, s->span);
+                    }
                     /* Activate any two-phase borrow on call */
                     if (arg < n_locals) {
                         for (uint32_t k = 0; k < n_loans; ++k) {
@@ -345,6 +412,8 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                             s->span, "parent borrow passed for mutation here");
                     }
                 }
+                if (s->loan_call != nullptr)
+                    growth |= sc_apply_loan_call(st, n_locals, s->loan_call, loans, stmt_loan_map[i]);
                 if (s->return_sources != nullptr) {
                     uint32_t site = stmt_loan_map[i];
                     uint32_t dst = s->dst.local;
@@ -389,7 +458,7 @@ static void sc_solve_borrow_states(const ScMirFunc *fn, ScLoan *loans, uint32_t 
                                    uint32_t **stmt_maps, ScBorrowState *in_st,
                                    ScBorrowState *out_st, ScBorrowState *tmp) {
     uint32_t n_blocks = fn->block_count;
-    uint32_t n_locals = fn->local_count;
+    uint32_t n_locals = fn->local_count + fn->loan_slots;
     bool changed = true;
     while (changed) {
         changed = false;
@@ -460,17 +529,18 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
     }
 
     uint32_t n_blocks = fn->block_count;
-    uint32_t n_locals = fn->local_count;
+    uint32_t n_locals = fn->local_count + fn->loan_slots;
     ScBorrowState *in_st = sc_arena_alloc_array(arena, ScBorrowState, n_blocks);
     ScBorrowState *out_st = sc_arena_alloc_array(arena, ScBorrowState, n_blocks);
     ScBorrowState tmp = {};
-    sc_bstate_alloc(arena, &tmp, n_locals, n_loans);
+    if (fn->loan_scratch >= UINT32_MAX - n_locals) abort();
+    sc_bstate_alloc(arena, &tmp, n_locals + fn->loan_scratch + 1, n_loans);
     for (uint32_t b = 0; b < n_blocks; ++b) {
         sc_bstate_alloc(arena, &in_st[b], n_locals, n_loans);
         sc_bstate_alloc(arena, &out_st[b], n_locals, n_loans);
     }
 
-    for (uint32_t l = 0; fn->locals != nullptr && l < n_locals; ++l) {
+    for (uint32_t l = 0; fn->locals != nullptr && l < fn->local_count; ++l) {
         const ScMirLocal *local = &fn->locals[l];
         if (!local->is_param || !sc_type_is_reference(local->type)) continue;
         loans[lid] = (ScLoan){ .id = lid, .place = sc_place_local(SC_LOCAL_NONE),

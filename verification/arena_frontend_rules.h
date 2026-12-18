@@ -36,7 +36,7 @@ static bool verify_region_arena(const char *unit) {
         "if ( diag == nullptr && ! check -> summarize ) return false ;"
         "for ( uint32_t id = SC_REGION_NULL + 1 ; id < check -> origin_count ; ++ id ) {"
         "const ScRegionOrigin * origin = & check -> origins [ id ] ; if ( ! sc_bitset_test ( value , id ) ) continue ;"
-        "if ( check -> summarize && origin -> kind == SC_REGION_PARAM && origin -> input_member != SC_LOCAL_NONE &&"
+        "if ( check -> summarize && origin -> kind == SC_REGION_PARAM && (origin->input_member!=SC_LOCAL_NONE||!sc_type_is_reference(check->fn->locals[origin->local].type)) &&"
         "! sc_bitset_test ( & check -> summary . reads , id ) ) { sc_bitset_set ( & check -> summary . reads , id ) ;"
         "check -> summary_changed = true ; }"
         "if ( diag != nullptr && ( origin -> kind == SC_REGION_RESET || origin -> kind == SC_REGION_FREED ) ) {"
@@ -75,7 +75,7 @@ static bool verify_region_arena(const char *unit) {
         "for ( uint32_t slot = 1 ; slot < check -> slot_count ; ++ slot ) { for ( uint32_t i = 0 ; i < recent . layout -> origins ; ++ i ) {"
         "if ( ! sc_bitset_test ( & state [ slot ] , recent . origin + i ) ) continue ;"
         "sc_bitset_clear ( & state [ slot ] , recent . origin + i ) ; sc_bitset_set ( & state [ slot ] , older . origin + i ) ; } }"
-        "sc_region_write_values ( check , state , older , recent , & check -> unknown , true ) ;"
+        "sc_region_write_values ( check , state , state , older , recent , & check -> unknown , true ) ;"
         "sc_region_fill ( state , recent , SC_REGION_NULL ) ; sc_region_fill ( state , check -> locals [ stmt -> dst . local ] . view , recent . origin ) ; }");
 }
 

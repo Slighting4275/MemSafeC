@@ -314,6 +314,9 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS storage simulation: projection, epoch, overlap, origin and demand steps, 5 missing premises and 8 mutations rejected") &&
             strstr(result.out.data,"PASS storage collecting: 41 reachable points, 18 production inputs, 61 binding checks, 1 concrete and 1 conservative alarms") &&
             strstr(result.out.data,"PASS storage frontend: 5 accepted MIR projections and 7 SC0401 decisions") &&
+            strstr(result.out.data,"PASS origin frontend: 14 accepted and 24 SC0401 decisions") &&
+            strstr(result.out.data,"PASS origin induction: 9 rules") &&
+            strstr(result.out.data,"PASS origin collector: 38 points, 132 bindings, 28 ancestors, 48 invalid obligations, 48 extra invalid facts") &&
             strstr(result.out.data,"PASS borrow composition: 25 MIR kinds, block prefix, site mapping, program decision, 7 rejected mutations") &&
             strstr(result.out.data,"PASS borrow transfer induction: 7 source bodies, 7 semantic mutants rejected") &&
             strstr(result.out.data,"PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected") &&
@@ -445,6 +448,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/borrow_decisions.h","verification/borrow_transfer_rules.h",
         "verification/borrow_solver_rules.h","verification/ownership_test.c","verification/borrow_block_rules.h",
         "verification/storage_rules.h","verification/storage_collect.h","verification/storage_cases.h",
+        "verification/origin_rules.h","verification/origin_source_rules.h","verification/origin_collect.h","verification/origin_cases.h",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");
     for (size_t i=0;i<COUNT(borrow_inputs);++i) {

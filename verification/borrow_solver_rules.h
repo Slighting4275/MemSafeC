@@ -35,7 +35,7 @@ static bool sweep_decode(const char *bits,const char *unit,SweepCode *p) {
     if (!s.next) return false;
     need(&s,"static void sc_solve_borrow_states(const ScMirFunc *fn,ScLoan *loans,uint32_t n_loans,"
         "uint32_t **stmt_maps,ScBorrowState *in_st,ScBorrowState *out_st,ScBorrowState *tmp){"
-        "uint32_t n_blocks=fn->block_count;uint32_t n_locals=fn->local_count;bool changed=");
+        "uint32_t n_blocks=fn->block_count;uint32_t n_locals=fn->local_count+fn->loan_slots;bool changed=");
     p->run=loan_literal(&s);
     need(&s,";while(changed){changed=");
     p->reset=loan_literal(&s);
