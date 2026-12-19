@@ -10,6 +10,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - Skip predecessor joins when the predecessor output is unchanged. Keep ancestry refresh and diagnostic order.
 - Add independent replay of the guarded sibling copy and eight allocation failure traces, plus loop and post-cleanup conflict regressions. [Evidence and limitations](docs/GD10_REFERENCE.md)
 - Implementation `25a7274` recovered the required surviving origin masks 3 and 12. All nine local gates passed with zero omissions, 321 historical decisions matched, and the 330-byte GD10 certificate rejected 661 malformed inputs. Physical qualification and independent review remain pending. [Validation report](docs/verification/gd10/report.md)
+- In the 1,024-holder workload, predecessor joins fell from 4,104 to 3,077 while the solver retained 1,026 rounds. Paired confirmation CPU times fell by 5.1% on CPU 3 and 4.5% on CPU 7. [Measurements](docs/verification/gd10/report.md#performance)
+- Extended runtime evidence with controlled header and backing allocation failures, alignment and overflow guards, and terminal failure observations. Matched 2,928 historical code-generation comparisons and retained all 576 GD8 diagnostic classifications. Both independent source rebuilds and extracted certificate replay passed. MSC-024 remains partial. [Runtime coverage](docs/verification/gd10/runtime.tsv) · [Reproduction and qualification results](docs/verification/gd10/results.json)
 
 ### MSC-024 storage correspondence and borrowing performance (GD9)
 

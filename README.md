@@ -10,9 +10,15 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 In the [guarded copy](verification/gd10_case.sc), either cell can retain its original reference or acquire its sibling's reference during cleanup. The borrow checker now derives both possible origins and reports `SC0401` if a conflicting write occurs before the subsequent read. Both execution backends print `35753537`.
 
+The GD9 solver recorded only origin masks 1 and 4 for the two surviving references. GD10 derives the required masks 3 and 12, preserving the sibling fields' origins. In the [loop regression](verification/gd10_loop.sc), cleanup can also install a reference that survives an arena release. Both backends print `337` for the tested loop lengths.
+
 Run `make -j6 verify-gd10 verify-filc-policy` for the guarded copy, loop-carried references, allocation failure probes and independent certificate replay. Implementation `25a7274` passed all nine local qualification gates with zero omissions, and 2,928 historical code-generation comparisons matched GD9.
 
+The standalone 330-byte certificate rejected 661 malformed inputs. Runtime probes exercise header and backing allocation failure, alignment, overflow and successful zero-initialized arena claims. [Verification results](docs/verification/gd10/results.json)
+
 Skipping unchanged predecessor joins reduced the 1,024-holder benchmark from 5,803.860 to 5,506.514 ms on CPU 3 and from 8,478.314 to 8,098.785 ms on CPU 7 in the paired confirmation measurements. MSC-024 remains partial. General destructor effects, runtime service correspondence, physical qualification and external review retain open requirements. [Mathematical scope and replay](docs/GD10_REFERENCE.md) · [Validation and measurements](docs/verification/gd10/report.md)
+
+Read the walkthrough on the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Destructor-Reference-Substitution) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Destructor-Reference-Substitution).
 
 ### How GD9 tracks destructor reads and writes
 
