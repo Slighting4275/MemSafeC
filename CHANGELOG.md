@@ -3,11 +3,12 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
-### MSC-024 occurrence and strong updates (GD16)
+### MSC-024 repeated arena allocations and strong updates (GD16)
 
-- Move prior loan and invalidity information to the older arena object summary before reusing recent storage. Preserve each reference-bearing sibling independently.
-- Check arbitrary finite histories of the recent and older partition, including collapsed stores and demand. Refine target dispatch under explicit representation contracts.
-- Discharge the capacity padding bound. General source occurrence coverage and release authority remain open. See the [GD16 report](docs/verification/gd16/report.md).
+- Fixed a gap in borrow checking when a loop allocates again at the same arena site. The compiler now preserves each older field’s loan origins and invalidation status before reusing the analysis entries for the newest object.
+- Added `make verify-gd16` to check when a write may replace an origin set and when a later read still needs an earlier origin. The 56-byte certificate passed replay and 112 rejection checks.
+- Proved that arena alignment padding fits the reserved space. Two destructor helper proofs still depend on valid analysis rows.
+- Passed all nine local gates on `773f444` with zero omissions. All 321 saved decisions matched GD15. General release authority, four physical target runs and independent assessment remain open. [GD16 qualification record](docs/verification/gd16/report.md)
 
 ### MSC-024 proof replay (GD15)
 

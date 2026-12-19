@@ -6,9 +6,13 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
-### Arena references across repeated allocations
+### Keeping references across repeated arena allocations (GD16)
 
-GD16 preserves references held by earlier objects when a loop allocates again at the same arena site. Run `make verify-gd16` to check the occurrence and demand proof, production transfer and padding bound. The [GD16 dashboard](docs/verification/gd16/report.md) lists the remaining release-authority and qualification requirements.
+A loop can allocate three objects at the same line and still read the first one afterward. In the [GD16 example](verification/gd16.sc), that read must return `7`. MemSafeC now carries the previous object’s reference information into the group of older objects before tracking the newest one. Updating the newest object can then leave the older references intact.
+
+Run `make -j6 verify-filc-policy verify-gd16` with Fil-C 0.687. The [GitHub walkthrough](https://github.com/Slighting4275/MemSafeC/wiki/Repeated-Arena-Allocations) and [GitLab walkthrough](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Repeated-Arena-Allocations) explain why the program could return the right answer even when the analysis lost a reference.
+
+All nine local gates passed on `773f444` with zero omissions. **MSC-024 remains partial.** The proof covers repeated allocations at a modeled site. General release authority across calls and cleanup is still open. [Proof scope and results](docs/verification/gd16/report.md)
 
 ### When can cleanup discard a reference? (GD15)
 
