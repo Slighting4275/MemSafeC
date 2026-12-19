@@ -1,0 +1,23 @@
+{
+  "implementation": "25a7274c2890bb1093db9baa0a8c2937920929fc",
+  "parent": "07bb84c29d4250b68e110d628595418e9aa5dd80",
+  "starting_tip": "430547d6462d3f2ce8b9ac3ba6b14c1d2e7c68b4",
+  "baseline": "756decb0767d89801df4d8f1201cb57bd66bc240",
+  "qualification": "partial",
+  "legacy": {"test":{"make":2,"failed":0,"unsupported":4},"pre_tag":{"make":2,"failed":0,"unsupported":3},"fuzz":{"make":2,"encoded":261,"SC0024":33,"SC0226":24,"SC0806":3},"parity_rows":294,"qemu_pairs":60},
+  "review": {"file":"build/final/msc024-review-25a7274.tar.gz","bytes":904088696,"sha256":"2fce7c86171afd1a2b691b2312b174d12b95ef18ee419bf9fd6dbd849c568d87","checksums":13599,"modes":14307,"detached":2445,"logical":5601819757,"unique":2842679897,"repeated":2759139860,"allocated":2931589120,"reconstructed_identically":true,"offline_status":0},
+  "inclusion": {"source":"verification/gd10_case.sc","parent_masks":[1,4],"required_masks":[3,12],"production_masks":[3,12],"siblings":[2,8],"output":"35753537","loop_output":"337","supplemental_static_probe":"SC0802"},
+  "original_requirements": "completion.tsv",
+  "packages": "packages.tsv",
+  "invariants": 28,
+  "partial": [15,17,19,20,21,23,24,25,26,27],
+  "gates": "gates.json",
+  "release": {"reporter":1,"make":2,"missing":"same-source physical qualification"},
+  "policy": {"commands":172,"invalid":10,"implicit":2,"unintended_observed":0,"installed_hashes":17},
+  "proof": {"bytes":330,"refusals":661,"weak":216,"strong":36,"universal_families":0,"conditional_functions":79,"restricted_properties":95,"supplemental_arguments":["sc_apply_drop_transfers","sc_rt_arena_alloc"]},
+  "inherited_rows": {"strengthened":2,"unchanged":62,"unrestricted_discharges":0,"new_trusted_interfaces":5,"closed_subject_only":"GD9-04"},
+  "supplemental": {"drop_cfgs":4096,"endpoint_checks":131072,"lir_model_failures_per_target":3264,"emitted_c_failures":272,"unsafe_schedules_rejected":23327},
+  "solver": {"width":1024,"rounds":1026,"transfers":3077,"skipped":1027,"queries":5272602,"folds":1032,"joins":[4104,3077],"cpu3_ms":[5803.860,5506.514],"cpu7_ms":[8478.314,8098.785]},
+  "diagnostics": {"required_conflicts":240,"accepted":222,"conservative":114,"unsupported":0,"unexplained":0},
+  "reproduction": {"source_sha256":"19b3af39027d2f3a5d7052019fe81316403f4651e46c3a7d5a3e876cc5f58f0f","source_bytes":3016810,"builds":3,"paths":522,"identical":365,"differing_instances_retained":471,"known_gd10_losses":0,"hardware_hashes":80,"codegen_matches":2928,"sealed_per_tree":{"ok":24,"expected_unsupported":4}}
+}

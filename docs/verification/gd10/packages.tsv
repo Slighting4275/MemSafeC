@@ -1,0 +1,8 @@
+id	criterion	consumes	before	evidence	remaining	next	after
+M1	live initialized aligned compatible current storage at lowered calls	024-B1	Partially established	GD10 origin and demand equations and conditional guarded cleanup	all reachable alias paths and generations	check indirect caller preconditions at release	Partially established
+M2	failure preserves safe state or terminal prefix	024-A2	Partially established	initial and growth header backing alignment and size prefixes	complete service outcome semantics	prove unmap guard and no continuation on failure	Partially established
+P1	production runtime realizes service transitions	024-A1,M2	Partially established	Fil-C runtime header injection and null pages	run all target shims with failing services	validate native error normalization per ABI	Partially established
+P2	linked callers establish preconditions	024-B1,M1	Partially established	corrected implicit transfer and surviving read masks	linked layout extraction and lifetime joins	prove stable projection mapping across helper calls	Partially established
+V1	fresh per-runtime resource and OS failure campaign	024-A3,P1,P2	Partially established	gd10_services plus runtime_contracts	missing independent release and host-call failures	test each supported failure at its real boundary	Partially established
+H1	same-source physical execution	Hardware,V1	Blocked by external hardware	local Linux x86-64	physical Linux arm64 Windows x64 and both macOS targets	run probes on matching systems	Blocked by external hardware
+R1	external assessment of evidence and assumptions	Review,H1	Pending independent review	local replay	independent evaluation	deliver frozen evidence when authorized	Pending independent review

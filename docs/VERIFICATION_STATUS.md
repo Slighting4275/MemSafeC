@@ -1,6 +1,6 @@
 # MemSafeC verification dashboard
 
-[GD9 storage correspondence](GD9_STORAGE.md) passed the nine local gates. A supplemental conditional sibling reference copy fails production origin inclusion. The corrected masks are experimental. MSC-024 remains partial.
+[GD10](GD10_REFERENCE.md) derives both surviving reference masks in the conditional sibling copy that failed [GD9](GD9_STORAGE.md). General destructor correspondence and per-runtime failure qualification remain partial. [Seven work packages](verification/gd10/packages.tsv) · [Measurements](verification/gd10/report.md)
 [GD8](verification/d307b29.md) checks conditional aliases and hidden demand on 229 solver boundaries. Two additional conditional range-construction refinements bring the total to 78. MSC-024 remains partial. [Exact domain](ALIAS_SENSITIVE_DEMAND.md)
 
 [GD7 loan multiplicity](LOAN_MULTIPLICITY.md) checks a repeated borrowing site, two surviving holders and heap cleanup in the same loop. The [clean candidate](verification/cfbea8e.md) passed nine gates. MSC-024 and nine other invariants remain partial. [Machine-readable results](verification/gd7-results.json)

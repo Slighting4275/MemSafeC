@@ -1,0 +1,23 @@
+fields=1 requests=786 bytes=169947 chunks=13 peak=204336
+holders-1 2.183000 6
+fields=2 requests=934 bytes=202870 chunks=13 peak=228768
+holders-2 2.117000 16
+fields=4 requests=1230 bytes=268716 chunks=15 peak=277632
+holders-4 2.510000 48
+fields=8 requests=1822 bytes=400408 chunks=17 peak=375360
+holders-8 4.475000 160
+fields=16 requests=3006 bytes=663798 chunks=20 peak=574944
+holders-16 6.795000 576
+fields=32 requests=5374 bytes=1200094 chunks=30 peak=1039680
+holders-32 17.173000 2176
+fields=64 requests=10110 bytes=2316574 chunks=52 peak=1911840
+holders-64 43.156000 8448
+fields=128 requests=19582 bytes=4637474 chunks=103 peak=3709344
+holders-128 134.114000 33280
+fields=256 requests=38526 bytes=9703282 chunks=273 peak=7247104
+holders-256 509.356000 132096
+fields=512 requests=76414 bytes=21530642 chunks=819 peak=14367664
+holders-512 2153.893000 526336
+fields=1024 requests=152190 bytes=51968362 chunks=2886 peak=28550928
+holders-1024 12047.758000 2101248
+elapsed 26.375 user 14.536 system 0.428 maxrssKiB 170960 status 0

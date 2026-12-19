@@ -1,0 +1,5 @@
+id	original_definition	before	after	new_evidence	remaining
+024-A1	../gd9/completion.tsv#024-A1	partial	partial	header contracts and loop executions	full service and host-call coverage
+024-A2	../gd9/completion.tsv#024-A2	partial	partial	representable claim and terminal failure schemas for the covered fragment	every reachable failure branch and linked caller
+024-A3	../gd9/completion.tsv#024-A3	partial	partial	independent header and backing injection plus model failures	OS and resource failures independently per runtime
+024-B1	../gd9/completion.tsv#024-B1	partial	partial	corrected surviving reference observations and replay	valid generation authority and layout at all actual service edges

@@ -25,3 +25,5 @@ For [GD8](docs/ALIAS_SENSITIVE_DEMAND.md), run `make verify-gd8` and `make verif
 Run `make -j6 verify-gd7 verify-historical-decisions IDENTITY_BASELINE=/path/to/verified/gd6/safec23` and the [GD7 replay](docs/LOAN_MULTIPLICITY.md). Include a case where one holder dies while a sibling from the same site is still used. Check the conflicting write and the permitted write after the final read. For changed call effects, exercise aliased inputs and outputs. Keep the [legacy outcomes](docs/verification/gd7/legacy.tsv) separate from the nine gates.
 
 For changes to loan roots or scheduling, follow the [GD9 equivalence argument](docs/GD9_STORAGE.md). Keep the original predecessor order, the first invalidation reason and every alias-sensitive fallback under differential test.
+
+For destructor changes run `make -j6 verify-gd10 verify-gd9-solver verify-filc-policy`. Check surviving reads, invalidations, unchanged siblings and the terminal prefixes. Derive expectations from the [source semantics](docs/GD10_REFERENCE.md) before changing a certificate digest.

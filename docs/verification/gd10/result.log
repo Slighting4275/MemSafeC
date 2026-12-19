@@ -1,0 +1,3 @@
+growth 0 reached 18 arithmetic states
+growth 1 reached 20 arithmetic states
+one safe schedule, 23327 unsafe schedules refused, six missing arithmetic guards refused

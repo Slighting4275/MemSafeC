@@ -24,6 +24,8 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
+**GD10 tracks references copied by a destructor into surviving storage.** In the [guarded copy](verification/gd10_case.sc), either cell can retain its original reference or acquire its sibling's reference. The checker now reports `SC0401` if the program mutates the new backing value before either read. Both execution backends still print `35753537`. Run `make -j6 verify-gd10` for this case, a loop with arena cleanup and allocator failure tests. [Scope and verification](docs/GD10_REFERENCE.md)
+
 **GD9 checks where nested references are stored and which ones a destructor uses.** In the GD9 example, a guard decides whether cleanup copies an integer from one referenced cell into another. The independent checker derives both holder identities from the source and compares them with the production borrowing observations. [Example](verification/gd9.sc) · [Verification and replay](docs/GD9_STORAGE.md)
 
 The borrow checker skips transfers whose inputs and loan ancestry are unchanged and rules out impossible conflicts by loan root. At 128 projected holders, median CPU time fell from 2,268 to 108 ms on CPU 3 and from 2,249 to 127 ms on CPU 7 over nine alternating GD8/GD9 pairs. [CPU 3 measurements](docs/verification/gd9/scale3.tsv) · [CPU 7 measurements](docs/verification/gd9/scale7.tsv)

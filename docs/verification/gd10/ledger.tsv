@@ -1,0 +1,9 @@
+id	parent	status	meaning	production	evidence	discharge
+GD9-04	refuted	strengthened	copied sibling survives selected DROP	sc_drop_instantiate and sc_apply_drop_transfers	gd10.cert closed source	all lowering and caller substitutions
+GD-10	partial	strengthened	hidden reads and writes transport surviving loans	sc_region_drop_reads	gd10_loop and gd10_case	recursive helper and partial drop effects
+GD8-11	open	strengthened	packed indirect paths preserve source and destination identity	sc_drop_collect_stmt and sc_region_project	gd10_extract and prior holder lemma	mutable pointer retargeting and general alias abstraction
+T10-O	new	trusted	observer captures solver endpoints and adjacent transfer identities	gd10_extract	gd10.cert	direct extraction refinement
+T10-C	new	trusted	closed-source decoder schedule and pointwise calculus implemented correctly	gd10_check	661 refusals	independent checker validation
+T10-F	new	trusted	allocation seams only replace named calls and preserve monitored state	gd10_services	8 child exits and payload probes	compare real host failures independently
+T10-L	new	trusted	LIR interpreter instruction and frame model is faithful on the executed fragment	sc_lir_lower sc_lir_optimize	case.log loop.log	prove operand widths inline locations and trap simulation
+T10-S	new	trusted	supplemental rule decoding and bit transition checker implement their stated calculi	sc_rt_arena_alloc sc_apply_drop_transfers	result.log rule.log	independent validation of C checkers and helper contracts

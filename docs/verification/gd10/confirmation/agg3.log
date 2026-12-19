@@ -1,0 +1,81 @@
+run 0 host 0
+construct 6.004000 1099511627776
+destroy 1.633000 1099513724928
+elapsed 0.017 user 0.007 system 0.009 maxrssKiB 47320 status 0
+run 0 host 1
+construct 7.723000 1099511627776
+destroy 1.393000 1099513724928
+elapsed 0.018 user 0.008 system 0.008 maxrssKiB 47176 status 0
+run 1 host 1
+construct 5.583000 1099511627776
+destroy 1.555000 1099513724928
+elapsed 0.016 user 0.006 system 0.009 maxrssKiB 47236 status 0
+run 1 host 0
+construct 6.010000 1099511627776
+destroy 1.450000 1099513724928
+elapsed 0.016 user 0.006 system 0.010 maxrssKiB 47196 status 0
+run 2 host 0
+construct 5.666000 1099511627776
+destroy 1.552000 1099513724928
+elapsed 0.016 user 0.006 system 0.009 maxrssKiB 47240 status 0
+run 2 host 1
+construct 5.735000 1099511627776
+destroy 1.541000 1099513724928
+elapsed 0.016 user 0.005 system 0.010 maxrssKiB 47236 status 0
+run 3 host 1
+construct 5.769000 1099511627776
+destroy 1.512000 1099513724928
+elapsed 0.016 user 0.007 system 0.008 maxrssKiB 49280 status 0
+run 3 host 0
+construct 5.507000 1099511627776
+destroy 1.420000 1099513724928
+elapsed 0.015 user 0.006 system 0.009 maxrssKiB 47164 status 0
+run 4 host 0
+construct 5.431000 1099511627776
+destroy 1.491000 1099513724928
+elapsed 0.015 user 0.007 system 0.008 maxrssKiB 47188 status 0
+run 4 host 1
+construct 5.500000 1099511627776
+destroy 1.567000 1099513724928
+elapsed 0.015 user 0.008 system 0.007 maxrssKiB 47236 status 0
+run 5 host 1
+construct 5.614000 1099511627776
+destroy 1.692000 1099513724928
+elapsed 0.016 user 0.008 system 0.007 maxrssKiB 47236 status 0
+run 5 host 0
+construct 5.853000 1099511627776
+destroy 1.528000 1099513724928
+elapsed 0.015 user 0.005 system 0.010 maxrssKiB 47196 status 0
+run 6 host 0
+construct 5.611000 1099511627776
+destroy 1.478000 1099513724928
+elapsed 0.015 user 0.005 system 0.010 maxrssKiB 49288 status 0
+run 6 host 1
+construct 5.559000 1099511627776
+destroy 1.438000 1099513724928
+elapsed 0.015 user 0.005 system 0.009 maxrssKiB 47180 status 0
+run 7 host 1
+construct 5.454000 1099511627776
+destroy 1.542000 1099513724928
+elapsed 0.015 user 0.007 system 0.008 maxrssKiB 47236 status 0
+run 7 host 0
+construct 5.567000 1099511627776
+destroy 1.546000 1099513724928
+elapsed 0.015 user 0.006 system 0.009 maxrssKiB 47188 status 0
+run 8 host 0
+construct 5.628000 1099511627776
+destroy 1.472000 1099513724928
+elapsed 0.015 user 0.006 system 0.009 maxrssKiB 47236 status 0
+run 8 host 1
+construct 5.769000 1099511627776
+destroy 1.515000 1099513724928
+elapsed 0.015 user 0.006 system 0.009 maxrssKiB 47196 status 0
+run 9 host 1
+construct 5.669000 1099511627776
+destroy 1.446000 1099513724928
+elapsed 0.015 user 0.008 system 0.007 maxrssKiB 47168 status 0
+run 9 host 0
+construct 5.549000 1099511627776
+destroy 1.521000 1099513724928
+elapsed 0.015 user 0.007 system 0.008 maxrssKiB 47240 status 0
+peak 49288 49280
