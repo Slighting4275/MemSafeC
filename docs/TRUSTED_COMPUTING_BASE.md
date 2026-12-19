@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD13](GD13_RELEASE.md) replaces the supplied read result for the GD12 native callee with execution of its lowered instructions on the admitted paths. Fil-C, source and artifact extraction, interpretation of the admitted instructions, layout, the selected event relation and platform service contracts remain trusted.
+
 [GD12](GD12_AUTHORITY.md) trusts Fil-C execution, the diagnostic and generated-C observers, the closed input grammar, preprocessor fidelity, stream contracts and local resource-limit behavior. The exact bitset count now follows from widened arithmetic for every uint32_t input.
 
 [GD4](CONDITION_WITNESSES.md) adds verification-only lowering callbacks, the observation writer and the standalone condition interpreter. The mixed-width transfer checker runs against live graphs. Its register, slot and conversion rules and the host C implementation remain trusted. See the [added dependencies](verification/gd4/gd4-new.tsv).

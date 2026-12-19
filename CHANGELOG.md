@@ -3,6 +3,12 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 allocation membership and host writes (GD13)
+
+- Configure output streams before installing their descriptors and close the acquired stream on setup failure. Keep the original buffered flush regressions.
+- Interpret the actual `Watch` destructor in the native arena loop and check the inlined loads after optimization.
+- Check subrange containment by carry induction and projected demand by relational preimage. [Scope and replay](docs/GD13_RELEASE.md).
+
 ### MSC-024 release authority (GD12)
 
 - Widen bitset sizing before rounding up to prevent a wrapped word count for the largest 63 unsigned 32-bit widths.

@@ -1,0 +1,17 @@
+Fil-C policy: /opt/fil/bin/filcc clang version 20.1.8 (Fil-C 0.687 git@github.com:pizlonator/fil-c 36f07a2f8f8141b3488d7ca20a680fd629886eeb) Target: x86_64-unknown-linux-gnu Thread model: posix InstalledDir: /opt/fil/bin Build config: +assertions
+cat build/final/region-head.h build/final/region-tail.h | cmp - src/check/regionck.c
+build/final/body x86_64-linux-gnu
+formal 5 read only, actual slot 9 holder 30 arena origins 1
+x86_64-linux-gnu show.ref holder 30
+build/final/body aarch64-linux-gnu
+formal 5 read only, actual slot 9 holder 30 arena origins 1
+aarch64-linux-gnu show.ref holder 30
+build/final/body x86_64-windows-msvc
+formal 5 read only, actual slot 9 holder 30 arena origins 1
+x86_64-windows-msvc show.ref holder 30
+build/final/body x86_64-macos
+formal 5 read only, actual slot 9 holder 30 arena origins 1
+x86_64-macos show.ref holder 30
+build/final/body aarch64-macos
+formal 5 read only, actual slot 9 holder 30 arena origins 1
+aarch64-macos show.ref holder 30

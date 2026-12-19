@@ -1,0 +1,6 @@
+elapsed 0.006 user 0.000 system 0.004 maxrssKiB 30672 status 0
+GD13 318 bytes, projection closure and demand inclusion passed
+elapsed 0.004 user 0.000 system 0.004 maxrssKiB 32844 status 0
+GD13 318 bytes, projection closure and demand inclusion passed
+GD13 637 refusals, 5.195 us/replay, 1.764 ms campaign
+elapsed 0.011 user 0.009 system 0.002 maxrssKiB 41148 status 0
