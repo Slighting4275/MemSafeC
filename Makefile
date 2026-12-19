@@ -1023,3 +1023,14 @@ verify-build-dependencies: verify-filc-policy verify-gd4
 $(TEST_DIR)/gd4_width: verification/gd4_width.c src/mir/lower.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_CONDITION -o $@.new.$$$$ $(filter-out $(OBJ_REL_DIR)/mir/lower.o,$^) && mv -f $@.new.$$$$ $@
+
+# Data only. SC0008 must reject each foreign object before any linker runs.
+GD4_INPUTS ?= $(BUILD_DIR)/gd4-inputs
+REJECTION_FILES := $(foreach dir,m5a_abi m5b_bf,$(addprefix $(dir)/,c_a64.o c_win.obj c_x64.o c_x64_gcc.o))
+$(addprefix $(BUILD_DIR)/,$(REJECTION_FILES)): $(BUILD_DIR)/%: $(GD4_INPUTS)/%
+	@mkdir -p $(dir $@)
+	cp "$<" "$@.new.$$$$" && mv -f "$@.new.$$$$" "$@"
+.PHONY: verify-historical-artifacts
+verify-historical-artifacts: verification/gd5_rejection.sha256 $(addprefix $(BUILD_DIR)/,$(REJECTION_FILES))
+	cd $(BUILD_DIR) && sha256sum -c "$(CURDIR)/verification/gd5_rejection.sha256"
+test: verify-historical-artifacts
