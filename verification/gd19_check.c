@@ -126,6 +126,9 @@ static const char *input19(const char *file,unsigned i){
 static bool verify19(const unsigned char *b,size_t n,Scope19 op){
     return n==197&&!memcmp(b,"GD19h",5)&&!memcmp(b+5,digests,160)&&proof19(b+165,op);
 }
+#ifdef GD20_REPLAY
+#define main gd19_replay
+#endif
 int main(int argc,char **argv){
     if(argc!=7)return 4;
     const char *lower=input19(argv[1],0);
@@ -175,4 +178,5 @@ int main(int argc,char **argv){
     dependencies19("docs/verification/gd18/strict.tsv",1);
     printf("GD19 scope induction %u entries, %u MIR initializers, %zu bytes, %zu refusals\n",
         op.entries,op.literals,n,2*n+31);
+    return 0;
 }

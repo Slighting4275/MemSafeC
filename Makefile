@@ -1396,3 +1396,4 @@ $(TEST_DIR)/gd13-stream/fil: $(TEST_DIR)/gd13-stream/stream.c include/safec23.h
 	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 include verification/gd18.mk
 include verification/gd19.mk
+include verification/gd20.mk
