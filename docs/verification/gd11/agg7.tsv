@@ -1,0 +1,3 @@
+subject	before_min	before_med	before_max	before_iqr	after_min	after_med	after_max	after_iqr	delta_ms	delta_pct	speedup	prepare_ms	ranges	index_bytes	observation
+construct	6.4480	6.7500	7.0350	0.2480	6.3380	6.7180	6.8960	0.1600	-0.0320	-0.47	1.00	0.0000	0	0	1099511627776
+destroy	1.5340	1.5760	1.6300	0.0170	1.5360	1.5740	1.6090	0.0360	-0.0020	-0.13	1.00	0.0000	0	0	1099513724928

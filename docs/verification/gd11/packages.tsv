@@ -1,0 +1,8 @@
+id	criterion	dependencies	before	new_evidence	remaining	next	after
+M1	live compatible current owner and no outstanding use	024-B1 GD10 demand chain	partial	base length and generation stack	alias joins and interprocedural lifetime correspondence	derive release frontier from pending cleanup reads	partial
+M2	safe failed transition or terminal prefix	024-A2 OS and trap semantics	partial	frame implication and release order	partial host effects and all continuation classes	derive read write and close error poststates	partial
+P1	actual services implement contracts	024-A1 M2	partial	drain body and PE import result	shims heap and host semantics	connect actual imported results to every guard	partial
+P2	lowered arguments satisfy requirements	024-B1 M1	partial	current mapping arguments and successor	physical layout lifetime and obligations	derive dependent key exclusion at LIR reset	partial
+V1	independent exhaustion and OS failures	024-A3 P1 P2	partial	EMFILE Linux limits and release probes	remaining targets services and resource failures	test allocation and host failures per ABI	partial
+H1	same-source physical runs	V1	blocked	probe set with hashes	Linux arm Windows and two Macs	run on four authentic systems	blocked
+R1	external assessment	H1	pending	offline replay kit	outside review	independent scrutiny of frozen candidate	pending

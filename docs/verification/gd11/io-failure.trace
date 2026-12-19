@@ -1,0 +1,5 @@
+516072 openat(AT_FDCWD,"build/final/probes/absent",O_RDONLY) = -1 errno=2 (No such file or directory)
+516072 read(-2,0x7f129e1c7028,2) = -1 errno=9 (Bad file descriptor)
+516072 close(-2) = -1 errno=9 (Bad file descriptor)
+516072 write(1,0x401212,1) = 1
+516072 exit_group(0)

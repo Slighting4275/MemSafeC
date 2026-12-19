@@ -1,0 +1,87 @@
+consumer	requires	reason
+projection	GD-02	declarations and types
+projection	GD9-03	non-direct holder rank
+projection	GD8-06	region range
+projection	GD8-07	region leaf
+observation	T10-O	production export
+observation	GD-01	Fil-C execution
+pointwise	T10-C	formula evaluation
+transport	projection	identify caller leaves
+transport	observation	read pre and post facts
+transport	pointwise	origin inclusion
+demand	transport	reverse reachable source witnesses
+prefix	demand	keep surviving descendants
+prefix	GD7-08	complete production multiplicity open
+prefix	GD-09	calls preserve state
+prefix	GD-11	condition truth
+failure	T10-F	injection seam
+failure	GD-12	trap semantics
+failure	T10-C	trace comparison
+M1	prefix	all required storage lifetimes
+M1	GD-08	separation
+M1	GD8-11	general path correspondence open
+M1	GD-10	general destructor summaries open
+M2	failure	failure observations
+M2	OS	external service behavior
+P1	M2	actual failure branch
+P1	ABI	target representation
+P2	M1	caller lifetimes
+P2	GD-13	frontend projections
+P2	GD-14	linked code
+V1	P1	service tests
+V1	P2	lowered callers
+024-B1	P2	real call preconditions
+024-A1	024-B1	legal runtime inputs
+024-A1	P1	runtime operation
+024-A2	M2	failure preservation
+024-A2	P2	no invalid use
+024-A3	V1	fault execution
+H1	V1	same-source campaign
+H1	Hardware	physical machines
+R1	H1	target evidence
+R1	Review	independent reviewer
+MSC-024	024-A1	contracts
+MSC-024	024-A2	failure safety
+MSC-024	024-A3	independent per-runtime tests
+qualification	MSC-024	invariant
+qualification	R1	independent review
+T10-S	GD-01	faithful execution
+T10-L	GD-01	faithful execution
+T10-C	GD-01	faithful execution
+T10-F	GD-01	faithful execution
+T10-O	GD-01	faithful execution
+GD9-03	GD-02	correct holder layout
+local-loop	T10-S	transfer grammar and coordinate inference
+local-loop	helper-union	bitset union reports exact growth
+local-loop	helper-assign	weak invalidity propagation
+local-loop	row-validity	valid finite rows separate from state
+transport	local-loop	weak closure calculation
+capacity	T10-S	borrow and carry semantics
+capacity	padding	aligned offset lies within slack
+arena-contract	capacity	representable payload bounds
+arena-contract	OS	allocator freshness and ordinary free
+arena-contract	GD-12	terminal abort
+M2	arena-contract	guarded C23 allocation
+lir-prefix	T10-L	closed execution model
+lir-prefix	GD-02	lowering inputs
+lir-prefix	OS	model service outcomes
+M2	lir-prefix	native trap prefix
+emitted	T10-F	generated execution seams
+emitted	GD-02	lowering inputs
+P1	emitted	runtime execution samples
+M2	drain	no advance on failed release
+drain	GD-12	terminal trap
+drain	chain	saved successor
+chain	T11-C	inductive step checker
+chain	OS	ordinary free consumes allocation
+M1	chain	suffix validity
+M1	generation	distinct successful claim events
+generation	T11-C	trace calculus
+P1	drain	result interpretation
+P2	native-trace	lowered operands
+native-trace	T11-Q	QEMU trace and intervention
+native-trace	ABI	target mapping arguments
+native-trace	chain	live suffix
+P2	emitted-drain	generated calls
+emitted-drain	T11-E	claim and free interception
+emitted-drain	chain	successful deallocation

@@ -1,0 +1,25 @@
+width 1 rounds 3 transfers 8 skipped 4 queries 60 folds 9
+holders-1 0.800000 6
+width 2 rounds 4 transfers 11 skipped 5 queries 104 folds 10
+holders-2 0.841000 16
+width 4 rounds 6 transfers 17 skipped 7 queries 222 folds 12
+holders-4 1.021000 48
+width 8 rounds 10 transfers 29 skipped 11 queries 578 folds 16
+holders-8 1.502000 160
+width 16 rounds 18 transfers 53 skipped 19 queries 1770 folds 24
+holders-16 2.965000 576
+width 32 rounds 34 transfers 101 skipped 35 queries 6074 folds 40
+holders-32 7.170000 2176
+width 64 rounds 66 transfers 197 skipped 67 queries 22362 folds 72
+holders-64 19.180000 8448
+width 128 rounds 130 transfers 389 skipped 131 queries 85658 folds 136
+holders-128 56.052000 33280
+width 256 rounds 258 transfers 773 skipped 259 queries 335130 folds 264
+holders-256 221.545000 132096
+width 512 rounds 514 transfers 1541 skipped 515 queries 1325594 folds 520
+holders-512 1058.399000 526336
+width 1024 rounds 1026 transfers 3077 skipped 1027 queries 5272602 folds 1032
+holders-1024 5650.896000 2101248
+width 2048 rounds 2050 transfers 6149 skipped 2051 queries 21030938 folds 2056
+holders-2048 43159.507000 8396800
+elapsed 50.535 user 49.789 system 0.427 maxrssKiB 327560 status 0

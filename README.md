@@ -82,6 +82,10 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 [Implementation 1e39f51](docs/verification/1e39f51.md) passed all nine local gates with zero omissions. All 269 historical decisions matched. Full release qualification still requires physical target evidence for the same revision.
 
+### Runtime release checks
+
+[MSC-024 status and replay](docs/GD11_RUNTIME.md) tracks which runtime obligations remain open. GD11 tests nested arena release and reset, including a failed release after earlier chunks have already been freed. Run `make verify-gd11` for the local checks and `make verify-lowered-callers` for AArch64 under QEMU. Physical target qualification remains incomplete.
+
 ### Frontend verification
 
 In the [GD5 loop](verification/gd5.sc), one branch moves a pair and sometimes installs a new pair in the same slot. [GD5 replay](docs/DYNAMIC_OWNERSHIP.md) checks which version needs cleanup on continue, break, return and ordinary completion. Run `make -j6 verify-gd5` to check the source rule, safety MIR, both native LIR phases and generated C observations. The symbolic result applies to this loop under the documented assumptions. [All nine local gates passed](docs/verification/a417dff.md). Physical target evidence and external review remain open.

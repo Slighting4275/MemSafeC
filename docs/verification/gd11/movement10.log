@@ -1,0 +1,67 @@
+width 1 rounds 3 transfers 8 skipped 4 queries 60 folds 9
+movement 1 0 calls 8 rows 184 words 184 unchanged 169 zero 142
+movement 1 1 calls 6 rows 138 words 138 unchanged 103 zero 92
+movement 1 2 calls 4 rows 92 words 92 unchanged 78 zero 68
+1 joins 8 skipped 4 compared_words 184 changed_words 27 copies 18 copied_words 414 state_words 209 active_bits 27 valid_bits 276
+holders-1 0.794000 6
+width 2 rounds 4 transfers 11 skipped 5 queries 104 folds 10
+movement 2 0 calls 11 rows 330 words 330 unchanged 297 zero 222
+movement 2 1 calls 9 rows 270 words 270 unchanged 205 zero 153
+movement 2 2 calls 4 rows 120 words 120 unchanged 97 zero 81
+2 joins 11 skipped 5 compared_words 330 changed_words 51 copies 24 copied_words 720 state_words 273 active_bits 51 valid_bits 480
+holders-2 0.999000 16
+width 4 rounds 6 transfers 17 skipped 7 queries 222 folds 12
+movement 4 0 calls 17 rows 748 words 748 unchanged 658 zero 418
+movement 4 1 calls 15 rows 660 words 660 unchanged 514 zero 305
+movement 4 2 calls 4 rows 176 words 176 unchanged 135 zero 107
+4 joins 17 skipped 7 compared_words 748 changed_words 117 copies 36 copied_words 1584 state_words 401 active_bits 117 valid_bits 1056
+holders-4 1.021000 48
+width 8 rounds 10 transfers 29 skipped 11 queries 578 folds 16
+movement 8 0 calls 29 rows 2088 words 2088 unchanged 1800 zero 954
+movement 8 1 calls 27 rows 1944 words 1944 unchanged 1552 zero 729
+movement 8 2 calls 4 rows 288 words 288 unchanged 211 zero 159
+8 joins 29 skipped 11 compared_words 2088 changed_words 321 copies 60 copied_words 4320 state_words 657 active_bits 321 valid_bits 2880
+holders-8 1.592000 160
+width 16 rounds 18 transfers 53 skipped 19 queries 1770 folds 24
+movement 16 0 calls 53 rows 6784 words 6784 unchanged 5764 zero 2602
+movement 16 1 calls 51 rows 6528 words 6528 unchanged 5308 zero 2057
+movement 16 2 calls 4 rows 512 words 512 unchanged 363 zero 263
+16 joins 53 skipped 19 compared_words 6784 changed_words 1017 copies 108 copied_words 13824 state_words 1169 active_bits 1017 valid_bits 9216
+holders-16 2.805000 576
+width 32 rounds 34 transfers 101 skipped 35 queries 6074 folds 40
+movement 32 0 calls 101 rows 24240 words 24240 unchanged 20412 zero 8202
+movement 32 1 calls 99 rows 23760 words 23760 unchanged 19540 zero 6633
+movement 32 2 calls 4 rows 960 words 960 unchanged 667 zero 471
+32 joins 101 skipped 35 compared_words 24240 changed_words 3561 copies 204 copied_words 48960 state_words 2193 active_bits 3561 valid_bits 32640
+holders-32 7.266000 2176
+width 64 rounds 66 transfers 197 skipped 67 queries 22362 folds 72
+movement 64 0 calls 197 rows 91408 words 182816 unchanged 165854 zero 107744
+movement 64 1 calls 195 rows 90480 words 180960 unchanged 165364 zero 99648
+movement 64 2 calls 4 rows 1856 words 3712 unchanged 2819 zero 2368
+64 joins 197 skipped 67 compared_words 182816 changed_words 13257 copies 396 copied_words 367488 state_words 8482 active_bits 13257 valid_bits 122496
+holders-64 19.796000 8448
+width 128 rounds 130 transfers 389 skipped 131 queries 85658 folds 136
+movement 128 0 calls 389 rows 354768 words 1064304 unchanged 987534 zero 730422
+movement 128 1 calls 387 rows 352944 words 1058832 unchanged 998980 zero 694199
+movement 128 2 calls 4 rows 3648 words 10944 unchanged 8843 zero 7881
+128 joins 389 skipped 131 compared_words 1064304 changed_words 51081 copies 780 copied_words 2134080 state_words 25011 active_bits 51081 valid_bits 474240
+holders-128 68.220000 33280
+width 256 rounds 258 transfers 773 skipped 259 queries 335130 folds 264
+movement 256 0 calls 773 rows 1397584 words 6987920 unchanged 6630030 zero 5388578
+movement 256 1 calls 771 rows 1393968 words 6969840 unchanged 6735460 zero 5203141
+movement 256 2 calls 4 rows 7232 words 36160 unchanged 30683 zero 28507
+256 joins 773 skipped 259 compared_words 6987920 changed_words 200457 copies 1548 copied_words 13993920 state_words 82645 active_bits 200457 valid_bits 1865856
+holders-256 292.079000 132096
+width 512 rounds 514 transfers 1541 skipped 515 queries 1325594 folds 520
+movement 512 0 calls 1541 rows 5547600 words 49928400 unchanged 48132878 zero 41430522
+movement 512 1 calls 1539 rows 5540400 words 49863600 unchanged 48936100 zero 40345441
+movement 512 2 calls 4 rows 14400 words 129600 unchanged 113531 zero 108159
+512 joins 1541 skipped 515 compared_words 49928400 changed_words 794121 copies 3084 copied_words 99921600 state_words 296217 active_bits 794121 valid_bits 7401600
+holders-512 1491.963000 526336
+width 1024 rounds 1026 transfers 3077 skipped 1027 queries 5272602 folds 1032
+movement 1024 0 calls 3077 rows 22105168 words 375787856 unchanged 365780494 zero 325012394
+movement 1024 1 calls 3075 rows 22090800 words 375543600 unchanged 371853604 zero 317888153
+movement 1024 2 calls 4 rows 28736 words 488512 unchanged 435899 zero 421063
+1024 joins 3077 skipped 1027 compared_words 375787856 changed_words 3161097 copies 6156 copied_words 751819968 state_words 1116577 active_bits 3161097 valid_bits 29483136
+holders-1024 10915.440000 2101248
+elapsed 12.879 user 12.682 system 0.141 maxrssKiB 200560 status 0

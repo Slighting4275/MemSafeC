@@ -1,0 +1,11 @@
+image	checked_calls
+build/final/probes/drain.exe	10
+build/final/probes/win-0-0.exe	10
+build/final/probes/win-0-1.exe	10
+build/final/probes/win-0-2.exe	10
+build/final/probes/win-0-3.exe	10
+build/final/probes/win-1-0.exe	10
+build/final/probes/win-1-1.exe	10
+build/final/probes/win-1-2.exe	10
+build/final/probes/win-1-3.exe	10
+build/arena-targets/arena-windows.exe	8

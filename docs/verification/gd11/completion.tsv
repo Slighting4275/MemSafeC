@@ -1,0 +1,13 @@
+id	package	subject	math	production	execution	remaining	status
+024-A1	P1	C23 head removal	conditional arbitrary chain step	header decoded	payload and header observed	free and legitimate caller contracts	conditionally established
+024-A1	P1	Windows BOOL normalization	zero prefix and negation	98 matched PE sequences	Wine	successor reachability ABI and physical execution	conditionally established
+024-A1	P1	all services	partial	runtime inventory subset	see failures.tsv	all page heap host and target obligations	partial
+024-A2	M2	failure without publication	pointwise frame established	guarded allocation checks	header and payload faults	unmodeled intermediate effects	partial
+024-A2	M2	advance excluded after failed release	complete four-operation drain model	LIR guard and saved successor	three drain depths	faithfulness across every linked caller	conditionally established
+024-A2	M2	all permitted successors	partial	service-specific	terminal prefixes	partial host effects and exhaustive outcome extraction	partial
+024-A3	V1	probe matrix	prefix oracle	OS calls and controlled seams	Linux limits QEMU Wine	independent OS and resource outcomes across all runtimes	partial
+024-B1	M1	current authority	conditional live suffix	C and AArch64 arguments	GD10 + GD11 traces	derive absence for all dependent observations	partial
+024-B1	P2	all callers	conditional observations	scoped release checks	nested and early exit	join all calls to actual physical arguments	partial
+024-A3	H1	physical same source	target contracts	kit built	Linux x86-64 only	four machines	blocked
+024-A1	R1	independent review	all claims	frozen archive	internal	external assessment	pending
+024-B1	M1	stale marker transport	pointwise pushforward implication	instrumented sc_region_invalidate	40 source-layout combinations	concrete representation and all paths	conditionally established

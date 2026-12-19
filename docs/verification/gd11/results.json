@@ -1,0 +1,21 @@
+{
+  "implementation": "ba651d13e04b348cfc77c6253dba88d9796b9e47",
+  "parent": "15e53f57a046261196d229ae878c655edea37d02",
+  "baseline": "25a7274c2890bb1093db9baa0a8c2937920929fc",
+  "branch": "verification/msc024-runtime-release",
+  "qualification": "partial",
+  "packages": {"M1":"partial","M2":"partial","P1":"partial","P2":"partial","V1":"partial","H1":"hardware blocked","R1":"pending independent review"},
+  "completed_original_requirements": [],
+  "open_requirements": ["024-A1","024-A2","024-A3","024-B1"],
+  "policy": {"commands":180,"overrides_refused":10,"implicit_refused":2,"unexpected_compilers_observed":0,"installed_hashes":17},
+  "gates": {"details":"gates.json","passed":9,"omitted":0,"unexpected_resource_limits":0,"release_reporter":1,"release_make":2,"reason":"same-source physical evidence missing"},
+  "census": {"definitions":1331,"conditional":79,"restricted":95,"universal_families":0,"unrestricted_discharges":0,"declared_pairs":655,"extended_pairs":734,"ast_reference_pairs":874},
+  "certificate": {"bytes":707,"checker_lines":207,"refusals":1415,"sha256":"20d3b463105889d5ca94ad77cdc60b9f020721e0b5f8ee69b6684cbd902268d1"},
+  "release": {"x64_physical_faults":12,"arm_guest_faults":12,"wine_faults":12,"controls_per_runtime":4,"model_successes":40,"model_terminal":1440,"model_steps":220810,"modeled_reuses":90,"pe_matches":98},
+  "solver": {"input_subjects":918,"reached_functions":2218,"blocks":3775,"statement_boundaries":76853,"cfgs":4096,"endpoint_checks":131072,"width":1024,"rounds":1026,"joins":3077,"compared":375787856,"changed":3161097,"parent_copied":751819968,"candidate_copied":376276368},
+  "comparison": {"paths":543,"matched":379,"differing":164,"instances_retained":492,"known_losses":0,"detached_hashes":2508,"objects":113,"matching_objects":50,"codegen_matches":2928,"sealed_trees":3,"sealed_pass_per_tree":24,"sealed_unsupported_per_tree":4,"forced_relinks":16,"concurrent_launches":660},
+  "source": {"bytes":3119915,"sha256":"e1b1fa4c30bf8e64044e3cb8c1a2ec4dae0a44b19f961df98ac54fd031c3a0b7"},
+  "legacy": {"test_failures":0,"test_unsupported":4,"pretag_failures":0,"pretag_unsupported":3,"encoded":261,"SC0024":33,"SC0226":24,"SC0806":3,"compression_parity":294,"qemu":60},
+  "review": {"bytes":1018999004,"sha256":"fbdbad9121779f4539b29b49f8995a32a625745df3b94a1a9e204119267d46fb","checksums":13614,"permissions":14382,"logical":6438094992,"unique":3065971827,"repeated":3372123165,"extracted_allocated":3192913920},
+  "hardware": {"hashes":80,"payload_hashes":183,"sha256":"49b93de9540436bd6f0ac41c62d9493c70a4567510fb1d040b6d4a113ae46a54"}
+}
