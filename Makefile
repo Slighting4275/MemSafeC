@@ -1222,8 +1222,8 @@ $(TEST_DIR)/gd10_extract: verification/gd10_extract.c verification/gd10_graph.h 
 $(TEST_DIR)/gd10_check: verification/gd10_check.c verification/gd10_case.sc
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd10.cert: $(TEST_DIR)/gd10_extract verification/gd10_case.sc
-	./$< >$@.new.$$$$ && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd10.cert: $(TEST_DIR)/gd10_extract verification/gd10_case.sc $(TEST_DIR)/gd10_services
+	./$< >$@.new.$$$$ && ./$(TEST_DIR)/gd10_services >>$@.new.$$$$ && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd10_services: verification/gd10_services.c tests/test_process.c tests/test_process.h include/safec23.h stdlib/arena.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< tests/test_process.c && mv -f $@.new.$$$$ $@

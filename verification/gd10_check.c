@@ -108,6 +108,15 @@ static void derive(void) {
     emit("\nafter");
     for (unsigned i=0;i<4;i++) emit(" %u:%u:0",holder[i],origins[i]);
     emit("\nread %u:%u\nread %u:%u\n",left,origins[0],right,origins[2]);
+    /* Failure before publication leaves the preceding generation alone.
+     * Header failure attempts one allocation. Backing failure attempts
+     * two and releases only the unlinked header. Both guards precede
+     * allocation. The final success run owns three header/data pairs. */
+    for (unsigned previous=0;previous<2;previous++)
+        for (unsigned stop=1;stop<=4;stop++)
+            emit("trap %u %u %u %u %u\n",stop,previous,stop<=2?stop:0,
+                 (unsigned)(stop==2),previous*91);
+    emit("released %u %u 0\n",2*3,2*3+1);
 }
 static int replay(const char *data,size_t n) {
     if (n>=6 && !memcmp(data,"GD10 ",5) && data[5]!='1') return 2;

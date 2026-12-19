@@ -39,6 +39,9 @@ static _Noreturn void terminal(void) {
     if (before) REQUIRE(before->used==used && existing[0]==91);
     REQUIRE(calls==(failure_index<=2?failure_index:0));
     REQUIRE(released==(failure_index==2));
+    printf("trap %u %u %u %u %u\n",failure_index,before!=nullptr,calls,released,
+           before?existing[0]:0);
+    REQUIRE(!fflush(stdout));
     _Exit(73);
 }
 static int inject(unsigned scenario) {
@@ -60,7 +63,8 @@ int main(int argc,char **argv) {
     for (unsigned i=1;i<=8;i++) {
         char arg[]={(char)('0'+i),0};
         Result r=run_command((const char *[]){argv[0],arg,nullptr});
-        REQUIRE(r.status==73 && !r.out.size && !r.err.size);
+        REQUIRE(r.status==73 && r.out.size && !r.err.size);
+        REQUIRE(fwrite(r.out.data,1,r.out.size,stdout)==r.out.size);
         free_result(r);
     }
     failure_index=1;
@@ -77,5 +81,6 @@ int main(int argc,char **argv) {
     }
     sc_rt_arena_free(&arena);
     REQUIRE(!arena.head && calls==6 && released==7);
-    puts("GD10 arena initial/growth: 8 terminal prefixes, nullable pages failure, 3 aligned zeroed chunks");
+    printf("released %u %u %u\n",calls,released,arena.head!=nullptr);
+    REQUIRE(!fflush(stdout));
 }
