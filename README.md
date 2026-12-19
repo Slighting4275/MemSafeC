@@ -8,7 +8,11 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ### Short writes and cleanup before release (GD13)
 
-Generated C now opens output descriptors without buffering so a short write can report its completed prefix. With a three-byte Linux file limit, both backends return 3 and leave `ABC`. An error can still follow external progress. Run `make verify-gd13` to replay the stream, allocation range and native destructor checks. [Verification scope and replay](docs/GD13_RELEASE.md)
+Generated C now opens output streams without buffering so a short write can report how many bytes it wrote. A Linux probe requests seven bytes under a three-byte file limit. Both backends return `3` and leave `ABC`. If configuring the stream fails, the runtime closes it before returning an error and leaves the descriptor slot empty. Opening the file may already have created or truncated it.
+
+The GD13 arena replay follows the actual `Watch` destructor in native LIR and checks its inlined loads after optimization. Run `make -j6 verify-filc-policy verify-gd13` with Fil-C 0.687 to check the stream results, projected ranges and cleanup paths. All nine local gates passed on implementation `81eda1e`. General release authority, remaining runtime contracts, physical qualification and independent review are still open. [GD13 scope and replay](docs/GD13_RELEASE.md) · [Validation report](docs/verification/gd13/report.md)
+
+Follow the short-write probe and cleanup sequence in the wiki. [GitHub](https://github.com/Slighting4275/MemSafeC/wiki/Partial-Writes-and-Cleanup) · [GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Partial-Writes-and-Cleanup)
 
 ### References across arena reset and free (GD12)
 

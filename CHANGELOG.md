@@ -3,11 +3,12 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+
 ### MSC-024 allocation membership and host writes (GD13)
 
-- Configure output streams before installing their descriptors and close the acquired stream on setup failure. Keep the original buffered flush regressions.
-- Interpret the actual `Watch` destructor in the native arena loop and check the inlined loads after optimization.
-- Check subrange containment by carry induction and projected demand by relational preimage. [Scope and replay](docs/GD13_RELEASE.md).
+- Open generated-C output streams without buffering. Under a three-byte Linux file limit, both backends now return `3` and leave `ABC`. If stream configuration fails, close the acquired stream and leave the descriptor slot empty. File creation or truncation may already have occurred. [Stream postconditions](docs/GD13_RELEASE.md#stream-postconditions)
+- Execute the `Watch` destructor body in native LIR for the retained arena cleanup paths and check its inlined loads after optimization. Check allocation subrange containment by induction and projected demand inclusion within the modeled relations. [Scope and replay](docs/GD13_RELEASE.md)
+- Pass all nine local qualification gates with zero omissions on `81eda1e`. Repeat the legacy suites on the exact GD12 and GD13 implementations with zero unexpected failures. The 318-byte GD13 certificate passed replay and rejected 637 malformed inputs. MSC-024 remains partial. [Validation report](docs/verification/gd13/report.md)
 
 ### MSC-024 release authority (GD12)
 
