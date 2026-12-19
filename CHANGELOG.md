@@ -3,6 +3,11 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 cleanup extraction (GD18)
+
+- Follow summarized helper writes and returned aliases in destructor copy collection. Revisit calls as callee summaries grow.
+- Check cleanup read extents, exported storage reachability and five collector functions on represented paths. Both helper laws remain conditional across the full source language. See the [proof and validation report](docs/verification/gd18/report.md).
+
 ### MSC-024 drop rows and activation substitution (GD17)
 
 - Reject overflowing holder and loan counts, out-of-range destructor views and cleanup edges into solver scratch storage.
