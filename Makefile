@@ -271,11 +271,11 @@ $(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
+$(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+$(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
 	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
@@ -1395,3 +1395,4 @@ $(TEST_DIR)/gd13-stream/stream.c: verification/gd13_stream.sc $(BIN_RELEASE)
 $(TEST_DIR)/gd13-stream/fil: $(TEST_DIR)/gd13-stream/stream.c include/safec23.h
 	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 include verification/gd18.mk
+include verification/gd19.mk

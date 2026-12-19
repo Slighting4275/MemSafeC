@@ -375,6 +375,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"GD14 x86_64-linux-gnu captured drop and projected store in order") &&
             strstr(result.out.data,"GD14 arbitrary multiplicity and descendant support") &&
             strstr(result.out.data,"GD15 local-loop helper-union and helper-assign") &&
+            strstr(result.out.data,"GD19 scope induction 4 entries, 76 MIR initializers") &&
             strstr(result.out.data,"GD18 reachability and substitution") &&
             strstr(result.out.data,"GD18 x86_64-linux-gnu verification/gd18.sc captured copies 1") &&
             strstr(result.out.data,"GD17 endpoint induction and weak closure") &&

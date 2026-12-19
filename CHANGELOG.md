@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 nested destructor transfers (GD19)
+
+- Fixed missing cleanup transfers through nested reference fields, including writes by a helper and assignments from a returned reference. [Three regression cases](docs/verification/gd19/report.md#production-correction-and-limitations) now check the exact source and destination holders across five target configurations.
+- Added `make verify-gd19` to check scope entry, projection steps and both dependency graphs. Four more functions have conditional source refinements, bringing the total to 92. Both strict helper assumptions remain open.
+- Reproduced the source distribution three times and verified both review archives by extraction, replay and byte-identical reconstruction. See the [archive records](docs/verification/gd19/archives.tsv).
+
 ### MSC-024 destructor helper calls and exported storage (GD18)
 
 - Fixed a missing cleanup transfer when a destructor calls a helper that writes a reference or returns one for assignment. The collector revisits calls as callee summaries grow.

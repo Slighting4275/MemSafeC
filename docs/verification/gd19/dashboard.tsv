@@ -1,0 +1,13 @@
+id	domain	producer	consumer	local	strict	remaining
+padding	all representable widths and positive power-of-two alignments	gd16_discharge	gd11_alloc	discharged	discharged	none for arithmetic
+helper-union	exact bitset OR and growth on every local-loop row including empty and diagonal	sc_drop_union + sc_bstate_alloc	sc_apply_drop_transfers	derived	conditional	complete semantic endpoints and all reachable row owners
+helper-assign	weak invalidity propagation retaining first witness for every local-loop call	sc_drop_instantiate + sc_drop_union	sc_apply_drop_transfers	derived	conditional	all union requirements plus activation-specific diagnostic and incoming provenance
+GD-09	formal-to-actual projection and returned origin inclusion	sc_drop_collect_call + sc_walk_call	sc_drop_collect_stmt	represented paths	partial	all address constructors and alias-triggered writer closure
+GD-10	ordered cleanup observation inclusion	sc_region_drop_reads	sc_transfer_borrow_block	summary-relative	partial	all supported exit plans and nested effects
+GD14-peer	no survivor loses its origin	sc_region_export_flow	sc_apply_loan_flow	site partition	restricted	cross-activation generation coverage
+GD14-arrival	incoming support	sc_region_seed_arguments	sc_region_call_inputs	represented creation	restricted	initial and returned occurrence extraction
+GD14-observation	prohibited observations demand old support	sc_region_drop_reads	sc_transfer_borrow_block	transpose	restricted	actual forward and backward edge correspondence
+row-validity	valid finite endpoints and rows separate from state	sc_region_bind_holders + sc_region_solve	sc_check_borrows_func	export type closure	conditional	initial root and write provenance plus semantic validity
+h	valid parent and available storage imply silent fresh child push	sc_lower_to_mir + sc_lower_stmt_impl	sc_enter_scope	chain induction	conditional	indirect frame across shared frontend arena
+w	available RHS and valid slot imply origin and initialization update	sc_lower_expr_impl + sc_mir_store	sc_region_store	leaf balance	conditional	link actual flag selection and indirect paths to runtime ownership
+walk	any finite represented path with a resolvable selector	sc_walk_stmt + sc_walk_call	sc_walk_store and sc_drop_union	selector and growth laws	conditional	all required statement and call effects including alias triggers

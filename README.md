@@ -6,6 +6,14 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Nested destructor transfers (GD19)
+
+A destructor can follow several pointers to update a field that survives cleanup. In the [nested example](verification/gd19_outer.sc), both compiler versions print `199299399`. GD18 missed the reference copy. GD19 records it, so the borrow checker can follow the reference after cleanup.
+
+Run `make -j6 verify-filc-policy verify-gd19` with Fil-C 0.687. The [GitHub walkthrough](https://github.com/Slighting4275/MemSafeC/wiki/Nested-Destructor-Transfers) and [GitLab walkthrough](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Nested-Destructor-Transfers) explain how to check the copy directly.
+
+All nine local gates passed on `18f023e`. The [GD19 report](docs/verification/gd19/report.md) explains why scope entry and two cleanup helper proofs still depend on caller behavior. Physical qualification and independent assessment remain open.
+
 ### Following destructor helper calls (GD18)
 
 A destructor can call a helper that copies a reference into an object that survives cleanup. In [one example](verification/gd18_return.sc), the program printed the expected digits even when the borrow checker missed the copy. GD18 follows the returned reference into its destination and checks that the transfer is still readable after region analysis frees its temporary storage.

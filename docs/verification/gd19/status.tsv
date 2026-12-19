@@ -1,0 +1,11 @@
+workflow	make_exit	result
+verify-proofs	0	includes GD19
+verify-filc-policy	0	215 commands
+safety-validation	0	seven local gates
+release-validation	2	nine gates passed reporter 1 physical evidence missing
+prepare-hardware-probes	0	four target packages
+test	2	zero failures four unsupported
+pre-tag	2	zero failures three unsupported
+fuzz-replay	2	261 resolved 60 excluded
+verify-saved-decisions	0	321 matches
+offline-gd19	0	72 successful 12 expected unsupported
