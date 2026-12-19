@@ -24,7 +24,11 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
-[GD4](docs/CONDITION_WITNESSES.md) connects a source comparison to the matching safety-MIR branch even after lowering discards the operator. Run `make verify-gd4` to replay the witnesses, check 384 typed comparisons and verify the [counting loop](verification/gd4.sc) before and after native optimization. The loop check covers every iteration of that body. The recursive and effectful examples have bounded execution checks.
+In the [GD5 loop](verification/gd5.sc), one branch moves a pair and sometimes installs a new pair in the same slot. [GD5 replay](docs/DYNAMIC_OWNERSHIP.md) checks which version needs cleanup on continue, break, return and ordinary completion. Run `make -j6 verify-gd5` to check the source rule, safety MIR, both native LIR phases and generated C observations. The symbolic result applies to this loop under the documented assumptions. [All nine local gates passed](docs/verification/a417dff.md). Physical target evidence and external review remain open.
+
+In the [GD4 example](verification/gd4.sc), `climb(1, 4)` evaluates `x < y` four times. The first three evaluations enter the body. The fourth exits and returns `17`. Safety MIR keeps the reads and branch destinations but drops the comparison operator. A [condition witness](docs/CONDITION_WITNESSES.md) ties each visit to its operands, initialization state and destination.
+
+The checker verifies the loop for arbitrary unsigned 64-bit inputs, including zero iterations, before and after native optimization. It also checks the generated C23 loop. The recursive and short-circuit examples cover selected executions. General loops carrying loans or conditional moves remain open.
 
 [Implementation adac849](docs/verification/adac849.md) passed all nine local gates with zero omissions. Physical qualification and independent external review remain open. [Validation report](docs/verification/adac849.json)
 
@@ -40,6 +44,8 @@ The checker verifies how selected expression, statement and cleanup steps fit to
 
 | What to check | Command | Details |
 |---|---|---|
+| Check ownership across a loop back edge and replay the pinned certificate | `make verify-gd5` | [State and proof rules](docs/DYNAMIC_OWNERSHIP.md) |
+| Replay branch witnesses and check 384 typed comparisons, loop induction and cleanup guards | `make verify-gd4` | [Scope and offline replay](docs/CONDITION_WITNESSES.md#run-the-standalone-checker) |
 | Check comparison continuations and ownership joins | `make verify-gd3` | [Independent replay](docs/CROSS_PROJECTION.md) |
 | Replay independent scalar derivations | `make verify-gd2` | [Certificate format](docs/INDEPENDENT_SEMANTICS.md) |
 | Check active locals and cleanup stacks | `make verify-general-derivation` | [Scope and assumptions](docs/GENERAL_DERIVATION.md) |
@@ -210,6 +216,7 @@ make safety-test  # Verify rejected programs, runtime bounds traps, and sc_pack 
 make verify-filc-policy  # Check the driver, required flags and implicit rule guards
 make verify-gd2         # Reconstruct source obligations and replay the certificate
 make verify-gd3         # Compare predicate decisions and validate correlated joins
+make verify-gd4         # Check condition witnesses, integer conversions and loop back edges
 make bench    # Compare plain and generated C through Fil-C
 make fuzz     # Run compiler mutation fuzzing and generated runtime cases
 make fuzz-runtime  # Compare generated runtime cases on Fil-C and native

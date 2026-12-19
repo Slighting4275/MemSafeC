@@ -82,3 +82,5 @@ retains all 28 criteria and ten partial classifications. Leaf propagation,
 overlap snapshots and renewed slice tests supply conditional evidence for
 MSC-004, MSC-005, MSC-006 and MSC-024. Runtime failure behavior and
 physical host contracts still require separate justification.
+
+[GD5](verification/a417dff.md) checks the relationship between loop decisions and live destruction obligations. The runtime service and physical qualification criteria of MSC-024 remain open. All 28 identifiers and ten partial classifications are retained.

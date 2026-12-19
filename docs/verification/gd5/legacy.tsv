@@ -1,0 +1,8 @@
+target	historical_contract	GD3	GD4	limitation	GD5
+test	tests/test_plan.c T, all groups required	0 failures, 4 unsupported	initial 2 failures and 3 unsupported, isolated retry 0 failures and 4 unsupported, Make 2	Retained foreign rejection inputs, no foreign layout dump or Linux image trampoline	0 failures, 4 unsupported, Make 2 with pinned ABI and M6c inputs
+pre-tag	tests/test_plan.c P, all groups required	0 failures, 3 unsupported	0 failures, 3 unsupported, Make 2	M19 runtime, argv and owned-array trampolines	0 failures, 3 unsupported, Make 2 after Wine initialization
+fuzz-replay	107 sources times 3 targets must encode	261 encoded, 60 failed	261 encoded, 60 failed, Make 2	33 SC0024, 24 SC0226 and 3 SC0806 unencoded	261 encoded, 60 unencoded, Make 2
+verify-saved-decisions	Separate archive decision check	unavailable	321 matched, 0 mismatches	Requires original corpus and entry objects, leaves encoding gate unchanged	321 matched, zero mismatches including 57 expected frontend rejections and 3 native exclusions
+bench-sc-wav	Three targets and independent plain C	29 fixtures and 4 x64 rows	29 fixtures and 4 x64 rows, two supplemental QEMU outputs matched, Make 2	AArch64 plain C timing unavailable	Independent x64 reference and two QEMU comparisons, Make 2
+bench-sc-img	Three targets and independent plain C	x64 image comparisons	4 x64 rows, two supplemental QEMU outputs matched, Make 2	AArch64 plain C timing unavailable	Independent x64 reference and two QEMU comparisons, Make 2
+bench-sc-pack	Three targets and independent plain C	4 x64 compress and decompress rows	4 x64 rows, two supplemental QEMU outputs matched, Make 2	AArch64 plain C timing unavailable	Independent x64 reference and two QEMU comparisons, Make 2

@@ -15,3 +15,17 @@ Scope is project Make entry points, normal recursive builds and the generated C 
 The previous independent Make processes could link directly over an executable in use. Direct executable links now write a process-specific sibling and rename it only after success. Existing readers keep the earlier inode. New readers see a complete file. This does not pin one revision across multiple opens. Give independent builds separate output trees, preserve the compiler hash, and let Make schedule verify-historical-decisions after verify-proofs. GD3 and GD4 also have separate runtime filenames. Respect the same isolation for mutable objects, generated fixtures, Wine prefixes and certificates.
 
 Run `make verify-filc-policy verify-build-dependencies` to inspect the pinned commands and record hashes. GD4 checked 139 dry-run commands and rejected ten overrides and two implicit recipes. The policy does not attest every subprocess. With the saved corpus and native entry objects present, `make verify-saved-decisions` checks their historical decisions after verifying the source manifest. The stricter `make fuzz-replay` still requires every subject to encode.
+
+## Legacy rejection inputs
+
+The eight GD4 rejection objects are inert negative fixtures. Supply the directory containing m5a_abi and m5b_bf through GD4_INPUTS. For example, from a new extracted source tree beside an extracted GD5 review tree named review run the following.
+
+~~~text
+make verify-historical-artifacts GD4_INPUTS=../review/build/final/B/build
+cp -a ../review/build/native-coverage build/
+make test GD4_INPUTS=../review/build/final/B/build
+~~~
+
+The first command is also a prerequisite of test. It stages the objects with temporary names and verifies [the checksum list](../verification/gd5_rejection.sha256). Without the external input directory Make looks under build/gd4-inputs. The separate native-coverage directory provides the archived M6c support objects. The 107 saved source files are in the review build/m6c-baseline directory. Preserve its permissions when copying it into a scratch build for verify-saved-decisions. Do not compile replacements using a foreign toolchain. Initialize a dedicated Wine prefix before legacy checks to keep setup diagnostics separate.
+
+GD5 adds the extractor, standalone checker, runtime check and debug preprocessing to the policy probe, totaling 143 dry-run commands. The release and debug builds exclude the dynamic loan observer. Recipe inspection checks driver selection and flags. The host, internal compiler components and file system remain trusted.

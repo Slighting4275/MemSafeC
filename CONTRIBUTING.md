@@ -2,7 +2,7 @@
 
 Use strict ISO C23 for all executable project code, including the compiler, runtime, tests, proof and model checkers, validation tools, benchmarks, build and release helpers, and automation. Build with Fil-C, exclusively `/opt/fil/bin/filcc` 0.687, using `-std=c23 -Wall -Wextra -Werror`. The build preserves compatible debug and optimization flags. Keep build configuration declarative and executable logic in C23. Existing Safe C23 fixtures remain compiler inputs.
 
-Run `make verify-filc-policy verify-gd2 verify-gd3 verify-gd4` before the broader verification gates. Follow the [build policy](docs/FILC_POLICY.md) for temporary objects and independent replay. Never rely on implicit compilation or linking.
+Run `make verify-filc-policy verify-gd2 verify-gd3 verify-gd4 verify-gd5` before the broader verification gates. Follow the [build policy](docs/FILC_POLICY.md) for temporary objects and independent replay. Never rely on implicit compilation or linking.
 
 Start with `make release debug` and `make safety-validation`. The validation report preserves commands, toolchain and host information, outcome, source status and test logs. Include same-source evidence for any backend or target affected by your change. Preserve tests for diagnosed failures and compare the exact defined result, trap or diagnostic. See the [legacy matrix](docs/verification/gd3-legacy.tsv) before using retained fixtures. Keep unsupported outcomes visible.
 
@@ -11,3 +11,5 @@ Keep new or changed safety rules connected to the permanent invariant IDs. State
 [Safety invariant matrix](docs/SAFETY_INVARIANTS.md) · [Reference semantics](docs/SEMANTICS.md) · [Independent review](docs/INDEPENDENT_REVIEW.md)
 
 For [condition witnesses](docs/CONDITION_WITNESSES.md), preserve the ordinary GD3 image comparison. Keep the standalone verifier independent of the extractor. Use separate build directories for concurrent validation and retain the hashes printed by `make verify-build-dependencies`.
+
+[GD5 replay](docs/DYNAMIC_OWNERSHIP.md) depends on the exact source and generated images. Preserve the independent path rule when changing projection code. Report proof failures, unsupported cases and resource limits separately. See the [archived test input instructions](docs/FILC_POLICY.md#legacy-rejection-inputs).

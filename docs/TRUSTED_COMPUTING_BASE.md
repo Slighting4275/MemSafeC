@@ -117,3 +117,7 @@ over the origin and carrier coordinates. Source grammar and mutation checks
 guard this interpretation. The C loop arguments, root coverage at entry,
 region summary derivation, frontend event completeness and independent
 kernel review remain explicit obligations.
+
+## GD5 execution boundary
+
+The [standalone checker](../verification/gd5_check.c) and [dependency ledger](verification/gd5/kernel.tsv) retain trust in a reviewed closed source rule, artifact extraction, site labels, LIR field interpretation, private storage, helper summaries, target ABI and host execution. The generated C scan checks selected ordering under a byte pin. Replaying a checksum cannot validate the checker. See [GD5](DYNAMIC_OWNERSHIP.md) for the distinction between semantic scope generations and physical storage.
