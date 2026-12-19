@@ -9,9 +9,9 @@ typedef struct {
 static bool sweep_decode(const char *bits,const char *unit,SweepCode *p) {
     Source s={.next=strstr(bits,"static uint32_t sc_words_for_bits(uint32_t num_bits) {")};
     if (!s.next) return false;
-    need(&s,"static uint32_t sc_words_for_bits(uint32_t num_bits){return (num_bits +");
+    need(&s,"static uint32_t sc_words_for_bits(uint32_t num_bits){return (uint32_t)(((uint64_t)num_bits +");
     p->round_down=borrow_choice(&s,"62U","63U");
-    need(&s,")/64U;}ScBitSet sc_bitset_new(ScArena *arena,uint32_t num_bits){"
+    need(&s,")/64U);}ScBitSet sc_bitset_new(ScArena *arena,uint32_t num_bits){"
         "uint32_t nw=sc_words_for_bits(num_bits);uint64_t *words=nw");
     p->allocate_empty=borrow_choice(&s,">=",">");
     need(&s,"0?((uint64_t *)sc_arena_calloc_aligned((arena),(nw),sizeof(uint64_t),alignof(uint64_t))):nullptr;"
@@ -51,8 +51,9 @@ static bool sweep_decode(const char *bits,const char *unit,SweepCode *p) {
 }
 
 static bool sweep_induction(SweepCode p) {
+    if (UINT64_MAX - UINT32_MAX < 63U || ((uint64_t)UINT32_MAX + 63U) / 64U > UINT32_MAX) return false;
     /* For K=64q+r, addition of the decoded literal contributes this
-     * carry, independent of q (no overflow). In the new row, dimension
+     * carry, independent of q. The decoded cast precedes addition. In the new row, dimension
      * expressions are either H, K or W. Compare as formal identifiers. */
     for (unsigned r=0;r<64;r++)
         if ((r+(p.round_down?62u:63u))/64u!=(r!=0)) return false;
@@ -94,6 +95,11 @@ static int sweep_proof(const char *bit_path,const char *borrow_path) {
         !sweep_decode(bits,unit,&p) || !sweep_induction(p) || !loan_induction() || !admit_solver(unit)) return 1;
     char *carry=strstr(bits,"num_bits + 63U"),*gain=strstr(unit,"growth |= sc_transfer_borrow_block");
     if (!carry || !gain) return 1;
+    char *wide=strstr(bits,"(uint64_t)num_bits + 63U");
+    if (!wide) return 1;
+    memcpy(wide+5,"32",2);
+    if (sweep_decode(bits,unit,&p)) return 1;
+    memcpy(wide+5,"64",2);
     char *digit=strstr(carry,"63U")+1;
     *digit='2';
     if (!sweep_decode(bits,unit,&p) || sweep_induction(p)) return 1;
@@ -101,6 +107,7 @@ static int sweep_proof(const char *bit_path,const char *borrow_path) {
     *strchr(gain,'|')=' ';
     if (!sweep_decode(bits,unit,&p) || sweep_induction(p)) return 1;
     puts("PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected");
+    puts("PASS bitset extent: widened count and narrowing rejection");
     return 0;
 }
 

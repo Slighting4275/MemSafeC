@@ -3,7 +3,7 @@
 #include <string.h>
 
 static uint32_t sc_words_for_bits(uint32_t num_bits) {
-    return (num_bits + 63U) / 64U;
+    return (uint32_t)(((uint64_t)num_bits + 63U) / 64U);
 }
 
 ScBitSet sc_bitset_new(ScArena *arena, uint32_t num_bits) {

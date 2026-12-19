@@ -1,0 +1,31 @@
+hardlink -t --reflink=never review12 >final/dedup-final.log
+cd review12 && touch MODES SHA256SUMS
+cd review12 && find . -printf '%m %p\n' | LC_ALL=C sort >../modes12
+cp modes12 review12/MODES
+cd review12 && find . -type f ! -path './SHA256SUMS' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >../sums12
+cp sums12 review12/SHA256SUMS
+cd review12 && build/final/volume <SHA256SUMS >../final/volume.log
+wc -l review12/SHA256SUMS review12/MODES
+  13738 review12/SHA256SUMS
+  14428 review12/MODES
+  28166 total
+cd review12 && sha256sum --quiet -c SHA256SUMS
+tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - review12 | gzip -n -1 >final/msc024-review-d0323a4.tar.gz.new
+mv -n final/msc024-review-d0323a4.tar.gz.new final/msc024-review-d0323a4.tar.gz
+mkdir extracted12
+tar -xzpf final/msc024-review-d0323a4.tar.gz -C extracted12
+cd extracted12/review12 && sha256sum --quiet -c SHA256SUMS
+cd extracted12/review12 && find . -printf '%m %p\n' | LC_ALL=C sort >../../extracted.modes
+cmp extracted12/review12/MODES extracted.modes
+du -sB1 extracted12/review12
+5617319936	extracted12/review12
+cd extracted12 && tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - review12 | gzip -n -1 >../final/reconstructed12.tar.gz
+cmp final/msc024-review-d0323a4.tar.gz final/reconstructed12.tar.gz
+sha256sum final/msc024-review-d0323a4.tar.gz final/reconstructed12.tar.gz
+c342332b2aa66a8cc721b05483a984f0b3920002c9bbb5ca0e009be14008573e  final/msc024-review-d0323a4.tar.gz
+c342332b2aa66a8cc721b05483a984f0b3920002c9bbb5ca0e009be14008573e  final/reconstructed12.tar.gz
+stat -c '%s %n' final/msc024-review-d0323a4.tar.gz
+1756300696 final/msc024-review-d0323a4.tar.gz
+cd extracted12/review12 && make -f build/final/offline.mk offline-gd12 >../../final/extracted-replay.log 2>&1
+cd extracted12/review12 && sha256sum --quiet -c SHA256SUMS
+cd extracted12/review12/build/final && sha256sum --quiet -c detached-all.sha256

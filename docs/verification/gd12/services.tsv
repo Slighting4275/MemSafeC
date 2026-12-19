@@ -1,0 +1,7 @@
+service	source	requires	success	failure	continuation	class
+read	sc_read_fd	live slot writable extent representable count	return n successful bytes	zero and ferror returns -1	keep slot and distinguish unmodified suffix	source partition plus finite readback
+write	sc_write_fd	live slot readable extent representable count	return n after flush	flush failure or zero with error returns -1 even after progress	keep slot and do not infer retry safety	source partition plus soft limits
+close	sc_close_fd	live slot	fclose zero returns zero	failed fclose returns -1	both consume slot and reject stale use before reuse	conditional source and controlled substitution
+lookup	sc_fd_table_slot	valid occupied index	resolve one slot	invalid or empty rejected by caller	no change to unrelated slots	conditional source
+reset	sc_region_lifetime plus sc_rt_arena_free	current owner and no future dependent read	clear head and retain owner	no generated free result	fresh occurrence on later claim	restricted observation
+release	lir_free_arena_chain	current mapped chunk and saved successor	unmap then advance	trap before advance	no ordinary continuation on trap	conditional GD11 replay

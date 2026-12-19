@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD12](GD12_AUTHORITY.md) trusts Fil-C execution, the diagnostic and generated-C observers, the closed input grammar, preprocessor fidelity, stream contracts and local resource-limit behavior. The exact bitset count now follows from widened arithmetic for every uint32_t input.
+
 [GD4](CONDITION_WITNESSES.md) adds verification-only lowering callbacks, the observation writer and the standalone condition interpreter. The mixed-width transfer checker runs against live graphs. Its register, slot and conversion rules and the host C implementation remain trusted. See the [added dependencies](verification/gd4/gd4-new.tsv).
 
 [GD3 replay](CROSS_PROJECTION.md#dependency-graph-and-replay) adds a standalone interpreter for comparison witnesses. Its trusted inputs include production record extraction, enum definitions, the signed-order partition and the target ABI. The producer cannot supply a success flag. See [measured limits](verification/3a43d8e.md).

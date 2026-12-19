@@ -1,0 +1,9 @@
+elapsed 0.468 user 0.437 system 0.028 maxrssKiB 47240 status 0
+elapsed 0.008 user 0.002 system 0.005 maxrssKiB 30776 status 0
+elapsed 0.008 user 0.000 system 0.007 maxrssKiB 32580 status 0
+GD12 120345 bytes, 512 source decisions, 32 partial service traces
+elapsed 0.008 user 0.001 system 0.006 maxrssKiB 30740 status 0
+replay 381.580 us
+2153 refusals 356.691 ms
+GD12 120345 bytes, 512 source decisions, 32 partial service traces
+elapsed 0.405 user 0.371 system 0.032 maxrssKiB 35064 status 0

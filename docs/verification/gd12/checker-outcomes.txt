@@ -1,0 +1,6 @@
+accepted 0
+derivation 1
+invocation 2
+capacity 3
+missing 4
+encoding 5

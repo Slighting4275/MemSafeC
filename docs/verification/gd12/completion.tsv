@@ -1,0 +1,9 @@
+condition	package	before	math	implementation	execution	after	remaining
+B1.live	M1	partial	exact finite scalar preimage plus conditional union	ScRegionCheck pre and post states linked for closed grammar	298 accepted and 214 SC0406	conditionally established for grammar	dynamic alias multiplicity and unbounded caller composition
+B1.args	P2	partial	current epoch and pending reads	production generated C owner extent and drain arguments	three resets then exit	production correspondence pending	derive physical membership and every lowered caller including native heap
+A1.storage	P1	partial	full uint32 bit count established	allocation and release guards conditional	GD11 native replay	production correspondence pending	page heap and mapping helper preconditions
+A1.host	P1	partial	frame and count projection	closed preprocessed read write close and slot bodies	32 controlled and 3 limited transfers	conditionally established for slot projection	buffering startup and native shims
+A2.failure	M2	partial	partial external prefix separated from count and resource consumption	GD11 ordered release plus GD12 stream projection	terminal prefixes and partial writes	conditionally established for modeled transitions	all failed services with native external effects
+A3.local	V1	partial	independent expected results	linux limits and substituted faults	physical Linux x64 plus QEMU and Wine subsets	execution evidence pending	per-service exhaustion and OS error coverage
+A3.physical	H1	blocked	same source	80 manifest entries	one physical platform	external platform evidence pending	four physical runs
+review	R1	pending	independent evaluation	candidate and archive	local replay	independent review pending	external review and corrections

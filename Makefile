@@ -1299,3 +1299,34 @@ verify-runtime-release: verify-gd11-certificates $(TEST_DIR)/gd11_alloc $(TEST_D
 verify-gd11: verify-runtime-release verify-solver-copy-equivalence
 verify-proofs: verify-gd11
 verify-cross-targets: verify-lowered-callers
+
+$(TEST_DIR)/gd12_extract: verification/gd12_extract.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(LIB_REL_OBJS) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd12_service $(TEST_DIR)/gd12_check $(TEST_DIR)/gd12_io: $(TEST_DIR)/%: verification/%.c include/safec23.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd12.cert: $(TEST_DIR)/gd12_extract $(TEST_DIR)/gd12_io $(TEST_DIR)/gd12_trace
+	./$< >$@.new.$$$$ && ./$(TEST_DIR)/gd12_io >>$@.new.$$$$ && ./$(TEST_DIR)/gd12_trace >>$@.new.$$$$ && mv -f $@.new.$$$$ $@
+.PHONY: verify-gd12 verify-gd12-certificates verify-dependent-reference-exclusion verify-release-authority verify-runtime-partial-effects
+verify-gd12-certificates: $(TEST_DIR)/gd12.cert $(TEST_DIR)/gd12_check verification/gd12.sha256
+	sha256sum -c verification/gd12.sha256
+	./$(TEST_DIR)/gd12_check $< --mutations
+verify-dependent-reference-exclusion verify-runtime-partial-effects: verify-gd12-certificates
+verify-release-authority: verify-dependent-reference-exclusion verify-runtime-release
+verify-gd12: verify-release-authority verify-runtime-partial-effects verify-solver-copy-equivalence
+verify-proofs: verify-gd12
+$(TEST_DIR)/gd12.c: verification/gd12.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd12_trace: verification/gd12_trace.c $(TEST_DIR)/gd12.c stdlib/arena.h include/safec23.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+.PHONY: verify-lowered-release-authority
+verify-lowered-release-authority: verify-gd12-certificates $(BIN_RELEASE)
+	./$(BIN_RELEASE) build --backend=native --no-review -o $(TEST_DIR)/gd12.native verification/gd12.sc
+	./$(TEST_DIR)/gd12.native >$(TEST_DIR)/gd12.out && printf 119229339 | cmp - $(TEST_DIR)/gd12.out
+verify-gd12: verify-lowered-release-authority
+.PHONY: verify-runtime-continuations
+verify-runtime-continuations: $(TEST_DIR)/gd12_service $(TEST_DIR)/gd11.i
+	./$< $(TEST_DIR)/gd11.i
+verify-runtime-partial-effects: verify-runtime-continuations

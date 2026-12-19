@@ -1,0 +1,136 @@
+consumer	requires	reason
+projection	GD-02	declarations and types
+projection	GD9-03	non-direct holder rank
+projection	GD8-06	region range
+projection	GD8-07	region leaf
+observation	T10-O	production export
+observation	GD-01	Fil-C execution
+pointwise	T10-C	formula evaluation
+transport	projection	identify caller leaves
+transport	observation	read pre and post facts
+transport	pointwise	origin inclusion
+demand	transport	reverse reachable source witnesses
+prefix	demand	keep surviving descendants
+prefix	GD7-08	complete production multiplicity open
+prefix	GD-09	calls preserve state
+prefix	GD-11	condition truth
+failure	T10-F	injection seam
+failure	GD-12	trap semantics
+failure	T10-C	trace comparison
+M1	prefix	all required storage lifetimes
+M1	GD-08	separation
+M1	GD8-11	general path correspondence open
+M1	GD-10	general destructor summaries open
+M2	failure	failure observations
+M2	OS	external service behavior
+P1	M2	actual failure branch
+P1	ABI	target representation
+P2	M1	caller lifetimes
+P2	GD-13	frontend projections
+P2	GD-14	linked code
+V1	P1	service tests
+V1	P2	lowered callers
+024-B1	P2	real call preconditions
+024-A1	024-B1	legal runtime inputs
+024-A1	P1	runtime operation
+024-A2	M2	failure preservation
+024-A2	P2	no invalid use
+024-A3	V1	fault execution
+H1	V1	same-source campaign
+H1	Hardware	physical machines
+R1	H1	target evidence
+R1	Review	independent reviewer
+MSC-024	024-A1	contracts
+MSC-024	024-A2	failure safety
+MSC-024	024-A3	independent per-runtime tests
+qualification	MSC-024	invariant
+qualification	R1	independent review
+T10-S	GD-01	faithful execution
+T10-L	GD-01	faithful execution
+T10-C	GD-01	faithful execution
+T10-F	GD-01	faithful execution
+T10-O	GD-01	faithful execution
+GD9-03	GD-02	correct holder layout
+local-loop	T10-S	transfer grammar and coordinate inference
+local-loop	helper-union	bitset union reports exact growth
+local-loop	helper-assign	weak invalidity propagation
+local-loop	row-validity	valid finite rows separate from state
+transport	local-loop	weak closure calculation
+capacity	T10-S	borrow and carry semantics
+capacity	padding	aligned offset lies within slack
+arena-contract	capacity	representable payload bounds
+arena-contract	OS	allocator freshness and ordinary free
+arena-contract	GD-12	terminal abort
+M2	arena-contract	guarded C23 allocation
+lir-prefix	T10-L	closed execution model
+lir-prefix	GD-02	lowering inputs
+lir-prefix	OS	model service outcomes
+M2	lir-prefix	native trap prefix
+emitted	T10-F	generated execution seams
+emitted	GD-02	lowering inputs
+P1	emitted	runtime execution samples
+M2	drain	no advance on failed release
+drain	GD-12	terminal trap
+drain	chain	saved successor
+chain	T11-C	inductive step checker
+chain	OS	ordinary free consumes allocation
+M1	chain	suffix validity
+M1	generation	distinct successful claim events
+generation	T11-C	trace calculus
+P1	drain	result interpretation
+P2	native-trace	lowered operands
+native-trace	T11-Q	QEMU trace and intervention
+native-trace	ABI	target mapping arguments
+native-trace	chain	live suffix
+P2	emitted-drain	generated calls
+emitted-drain	T11-E	claim and free interception
+emitted-drain	chain	successful deallocation
+T11-C	GD-01	execute C calculus
+T11-E	GD-01	execute C hooks
+T11-Q	GD-01	compile and execute probe
+T11-L	GD-01	interpreter implementation
+T11-I	GD-01	observer implementation
+T11-W	GD-01	normalizer implementation
+T11-A	GD-01	extract source references
+generation	T11-I	compare stale and surviving regions
+generation	GD-02	layouts and arena keys
+guard-result	T11-W	decode VirtualFree sites
+guard-result	ABI	BOOL calling convention
+P1	guard-result	platform failure convention
+P2	drain-lir	original and optimized service arguments
+drain-lir	T11-L	interpret register and byte operations
+drain-lir	chain	saved successor semantics
+drain-lir	GD-02	checked source and target layout
+V1	host-limit	observe descriptor exhaustion and denial
+host-limit	OS	process limits and errno
+host-limit	GD-01	compiled probes
+qualification	T11-A	helper census audit evidence
+M1	retirement	independent future observation
+retirement	GD-02	typed declaration paths
+retirement	T12-C	inverse image and exact source grammar
+retirement	T12-F	checked source decision extraction
+P2	drain12	observed generation and cleanup
+drain12	retirement	dependency condition
+drain12	T12-E	emitted argument observer
+M2	stream	recoverable partial effects
+stream	OS	limited file semantics
+stream	T12-C	stream trace comparison
+stream	T12-I	host seam fidelity
+V1	T12-I	control and fault runs
+M1	extent12	representable bitset count
+extent12	GD-01	Fil-C compilation
+extent12	decoder12	preprocessed arithmetic and carry induction
+stream	decode12	closed source partition
+decode12	GD-01	preprocessing fidelity
+decode12	T12-S	stream syntax and result checker
+retirement	T12-B	supplemental region observer
+T12-B	GD-01	Fil-C instrumentation
+T12-B	T12-C	checked transcript order
+drain12	T12-L	interpreted map and unmap arguments
+T12-L	GD-01	Fil-C execution
+T12-L	GD-02	checked loop frontend
+T12-L	ABI	target page plan
+T12-L	T12-D	show callee read contract
+V1	T12-P	isolated writes and byte observations
+T12-P	OS	process limits
+T12-P	GD-01	generated C host
