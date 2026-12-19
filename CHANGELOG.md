@@ -3,11 +3,13 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
-### MSC-024 drop rows and activation substitution (GD17)
 
-- Reject overflowing holder and loan counts, out-of-range destructor views and cleanup edges into solver scratch storage.
-- Check origin growth and invalidity propagation against the production helpers. Replay endpoint bounds, duplicate insertion, row exchange and demand through `make verify-gd17`.
-- Add conditional refinements for `sc_drop_instantiate`, `sc_drop_union` and `sc_apply_drop_transfers`. Full producer coverage remains open in the [GD17 ledger](docs/verification/gd17/report.md).
+### MSC-024 destructor transfer checks (GD17)
+
+- Added bounds checks before the borrow solver processes cleanup transfers. The compiler stops on overflowing holder or loan counts, invalid destructor views and transfers that point into temporary solver storage.
+- Checked how `sc_drop_instantiate` selects caller storage, how `sc_drop_union` avoids duplicate transfers and how `sc_apply_drop_transfers` propagates possible reference origins and the first invalidation record.
+- Derived the two helper laws for represented rows. Proving that every caller supplies the complete set of valid rows remains open. See the [assumption ledger](docs/verification/gd17/discharge.tsv) and [proof rules](docs/verification/gd17/rules.md).
+- Passed all nine local gates with zero omissions on `b254bea`. All 321 saved decisions matched GD16. The [replay guide](docs/verification/gd17/replay.md) covers the 27-byte certificate and 54 rejection checks. Four physical platforms and independent assessment remain outstanding.
 
 ### MSC-024 repeated arena allocations and strong updates (GD16)
 
