@@ -1518,6 +1518,21 @@ static void sc_region_export_call(ScRegionCheck *check, const ScBitSet *state, S
 
 static void sc_region_export_flow(ScRegionCheck *check, const ScBitSet *state, ScMirStmt *s) {
     ScMirFunc *fn = check->export_fn;
+    if (s->kind == SC_MIR_BORROW && s->arena_region != nullptr) {
+        /* Mirror sc_region_allocate. Every prior generation remains reachable
+         * through older aliases, including aliases carried around a loop. */
+        const ScRegionAllocation *a = &check->allocations[s->dst.local];
+        uint32_t width = sc_region_width(a->recent);
+        if (!a->arena || !width) return;
+        ScLoanFlow *flow = sc_arena_alloc(check->export_arena, ScLoanFlow);
+        flow->width = width;
+        flow->age_allocation = true;
+        sc_region_range(check, &flow->inputs, a->recent, false);
+        sc_region_range(check, &flow->outputs, a->older, true);
+        if (width > fn->loan_scratch) fn->loan_scratch = width;
+        s->loan_flow = flow;
+        return;
+    }
     if (s->kind == SC_MIR_CALL) { sc_region_export_call(check, state, s); return; }
     bool load = s->kind == SC_MIR_REF && s->ref_kind == SC_REF_LOAD;
     bool store = s->kind == SC_MIR_REF && s->ref_kind == SC_REF_STORE;

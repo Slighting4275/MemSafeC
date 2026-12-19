@@ -6,6 +6,10 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Arena references across repeated allocations
+
+GD16 preserves references held by earlier objects when a loop allocates again at the same arena site. Run `make verify-gd16` to check the occurrence and demand proof, production transfer and padding bound. The [GD16 dashboard](docs/verification/gd16/report.md) lists the remaining release-authority and qualification requirements.
+
 ### When can cleanup discard a reference? (GD15)
 
 Two live references can share one entry in the compiler’s analysis. If an assignment replaces only one of them, the other may still need the old storage. GD15 checks how a weak update keeps that possibility visible and how a later read affects cleanup. It also checks that reusing a descriptor number cannot revive a closed stream in the generated-C runtime model.

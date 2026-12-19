@@ -3,6 +3,12 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 occurrence and strong updates (GD16)
+
+- Move prior loan and invalidity information to the older arena object summary before reusing recent storage. Preserve each reference-bearing sibling independently.
+- Check arbitrary finite histories of the recent and older partition, including collapsed stores and demand. Refine target dispatch under explicit representation contracts.
+- Discharge the capacity padding bound. General source occurrence coverage and release authority remain open. See the [GD16 report](docs/verification/gd16/report.md).
+
 ### MSC-024 proof replay (GD15)
 
 - Added `make verify-gd15` to the proof suite. Its standalone checker verifies that ordered, disjoint storage intervals cannot share a byte at any bit width. The 47-byte certificate passed replay and all 94 rejection checks.
