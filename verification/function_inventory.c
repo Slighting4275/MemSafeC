@@ -224,6 +224,10 @@ static unsigned classification(const Definition *d) {
         {"src/check/regionck.c","sc_region_store",STRUCTURAL|TRANSFER|FINITE},
         {"src/check/borrowck.c","sc_loan_assign",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/borrowck.c","sc_apply_loan_flow",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
+        {"src/check/moveck.c","sc_mv_join",STRUCTURAL|TRANSFER|ADMITTED},
+        {"src/check/moveck.c","sc_mv_join_may",STRUCTURAL|TRANSFER|ADMITTED},
+        {"src/check/moveck.c","sc_check_partial_move",STRUCTURAL|TRANSFER|ADMITTED},
+        {"src/sema/ctype.c","sc_address_calls",STRUCTURAL|TRANSFER|ADMITTED},
         {"src/check/borrowck.c","sc_apply_loan_call",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_bind_holders",STRUCTURAL|FINITE},
         {"src/check/regionck.c","sc_region_range",STRUCTURAL|FINITE},
@@ -273,6 +277,6 @@ int main(int argc,char **argv) {
     for (size_t r=0;r<sizeof paths/sizeof paths[0];++r) free(rules[r].data);
     fprintf(stderr,"definitions=%zu pattern=%u region=%u structural=%u transfer=%u admitted=%u finite=%u complete-executable=0 outstanding=%zu\n",
         count,matched,regional,structural,transfer,admitted,finite,count);
-    REQUIRE(regional==57+6+2+1+4+4 && count==1323+1 && matched==231 && structural==103 &&
-            transfer==88 && admitted==71 && finite==99);
+    REQUIRE(regional==57+6+2+1+4+4 && count==1323+1 && matched==232 && structural==107 &&
+            transfer==92 && admitted==76 && finite==99);
 }
