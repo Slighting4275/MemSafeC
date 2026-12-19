@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 cleanup after an owned field overwrite (GD14)
+
+- Corrected the order of effects in compiler analysis. For an overwrite involving references, preserve the old ownership decision and reference fields before the store, then apply the old destructor’s effects to the updated state. [Analysis model](docs/verification/gd14/model.md)
+- Added `make verify-gd14`. It checks the replacement order in five frontend target configurations, runs the native example and replays a generated-C trace. The checker rejected 209 single-bit changes and 209 truncated traces. [Example](verification/gd14.sc)
+- Passed all nine local gates with zero omissions on `24d21b4`. All 269 historical compiler decisions matched GD13. Both review archives reproduced byte for byte, although 169 of 585 individual paths differed across three builds. MSC-024 remains partially qualified. [Results and limitations](docs/verification/gd14/report.md)
+
 ### MSC-024 allocation membership and host writes (GD13)
 
 - Open generated-C output streams without buffering. Under a three-byte Linux file limit, both backends now return `3` and leave `ABC`. If stream configuration fails, close the acquired stream and leave the descriptor slot empty. File creation or truncation may already have occurred. [Stream postconditions](docs/GD13_RELEASE.md#stream-postconditions)
