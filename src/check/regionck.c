@@ -107,7 +107,7 @@ typedef struct ScRegionOutput {
  * solver's bit numbering, with local-only origins mapping to unknown. */
 typedef struct ScRegionSummary {
     struct ScDropCopy *copies;
-    bool copies_ready;
+    struct ScDropPath **drop_paths;
     const ScRegionInput *inputs; /* Parameter origins after the three shared origins. */
     uint32_t input_count;
     const ScRegionOutput *outputs;
@@ -1618,6 +1618,7 @@ static void sc_region_drop_reads(ScRegionCheck *check, ScBitSet *state, ScMirStm
                                  ScRegionView view, ScDiagEngine *diag) {
     uint32_t width = sc_region_width(view);
     if (!width) return;
+    if (!view.slot || view.slot >= check->slot_count || width > check->slot_count - view.slot) abort();
     const ScType *type = view.layout->type;
     bool coarse = view.layout->coarse;
     if (!coarse && type->kind == SC_TY_ARRAY) {
@@ -1642,6 +1643,8 @@ static void sc_region_drop_reads(ScRegionCheck *check, ScBitSet *state, ScMirStm
                    body->fn->locals[0].type->ptr.inner->record == type->record;
     if (precise) sc_drop_instantiate(check, state, stmt, view, body, diag);
     uint32_t first = precise ? body->locals[0].parameters[0].first_input : 0;
+    if (precise && (first < SC_REGION_NULL + 1 || first > summary->reads.num_bits ||
+                    width > summary->reads.num_bits - first)) abort();
     for (uint32_t i = 0; i < width; ++i) {
         bool writes = !precise || (summary->mutates.words && sc_bitset_test(&summary->mutates, first + i));
         uint16_t field = precise && writes ? summary->written_fields[first + i - (SC_REGION_NULL + 1)] : 0;
