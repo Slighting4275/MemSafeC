@@ -1104,3 +1104,33 @@ prepare-legacy-wine: export WINEPREFIX ?= $(CURDIR)/$(BUILD_DIR)/wine-legacy
 prepare-legacy-wine:
 	@mkdir -p $(BUILD_DIR)
 	env WINEDEBUG=-all WINEDLLOVERRIDES=winedbg.exe=d firejail --quiet --deterministic-exit-code /usr/bin/wine cmd /c exit 0
+$(TEST_DIR)/gd7_extract: verification/gd7_extract.c verification/gd7_format.h src/check/borrowck.c src/check/moveck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd7.cert: verification/gd7.sc $(TEST_DIR)/gd7_extract
+	./$(TEST_DIR)/gd7_extract $< $@.new.$$$$ && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd7.c: verification/gd7.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd7_debug.i: src/check/borrowck.c $(OBJ_DBG_DIR)/check/borrowck.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -E $< -o $@
+$(TEST_DIR)/gd7_check: verification/gd7_check.c verification/gd7_format.h verification/gd7_fragment.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd7_runtime: verification/gd7_runtime.c verification/gd7_format.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd7_heap: verification/gd7_heap.c $(TEST_DIR)/gd7.c include/safec23.h stdlib/arena.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -I$(TEST_DIR) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+GD7_CHECKS := verify-gd7-holders verify-gd7-projections verify-gd7-last-use verify-gd7-multiplicity verify-gd7-demand verify-gd7-authority verify-gd7-solver verify-gd7-heap verify-gd7-generations verify-gd7-calls verify-gd7-cleanup verify-gd7-c verify-gd7-native verify-gd7-composition
+.PHONY: $(GD7_CHECKS) verify-gd7 verify-gd7-replay
+verify-gd7-replay: $(TEST_DIR)/gd7_check $(TEST_DIR)/gd7.cert $(TEST_DIR)/gd7.c verification/gd7.sha256
+	sha256sum -c verification/gd7.sha256
+	./$< $(TEST_DIR)/gd7.cert verification/gd7.sc --mutations
+verify-gd7: verify-gd7-replay $(TEST_DIR)/gd7_runtime $(TEST_DIR)/gd7_heap $(TEST_DIR)/gd7_debug.i $(TEST_DIR)/gd6_snapshot
+	./$(TEST_DIR)/gd7_heap
+	./$(TEST_DIR)/gd7_runtime
+	printf "%s\n" build/tests/gd7.cert build/tests/gd7.c build/tests/gd7-fil build/tests/gd7-fil.c build/tests/gd7-native build/tests/gd7_heap build/safec23 | ./$(TEST_DIR)/gd6_snapshot build/gd7-evidence
+$(GD7_CHECKS): verify-gd7
+verify-proofs verify-build-dependencies: verify-gd7

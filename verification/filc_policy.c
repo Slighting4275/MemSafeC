@@ -25,11 +25,12 @@ int main(void){
         REQUIRE(r.status==2&&!strstr(r.out.data," -o "));
         free_result(r);
     }
-    Result r=run_command((const char *[]){"make","-Bn","release","debug","build/tests/filc_policy","build/tests/gd6_snapshot","build/tests/gd6_check","build/tests/gd6_extract","build/tests/gd6_nonnull","build/tests/gd6_runtime","build/tests/gd5_debug.i","build/tests/gd5_extract","build/tests/gd5_check","build/tests/gd5_runtime","build/tests/gd4_width","build/tests/gd4_check","build/tests/gd4_extract","build/tests/gd4_flags","build/tests/gd4_state","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/gd3_ctype.i","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
+    Result r=run_command((const char *[]){"make","-Bn","release","debug","build/tests/filc_policy","build/tests/gd7_check","build/tests/gd7_heap","build/tests/gd7_runtime","build/tests/gd7_extract","build/tests/gd7_debug.i","build/tests/gd6_snapshot","build/tests/gd6_check","build/tests/gd6_extract","build/tests/gd6_nonnull","build/tests/gd6_runtime","build/tests/gd5_debug.i","build/tests/gd5_extract","build/tests/gd5_check","build/tests/gd5_runtime","build/tests/gd4_width","build/tests/gd4_check","build/tests/gd4_extract","build/tests/gd4_flags","build/tests/gd4_state","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/gd3_ctype.i","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
     REQUIRE(!r.status);
     unsigned count=0;
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
         if(!strstr(p," -o "))continue;
+        if(!strcmp(p,"./build/safec23 emit-c --no-review -o build/tests/gd7.c.new.$$ verification/gd7.sc && mv -f build/tests/gd7.c.new.$$ build/tests/gd7.c"))continue;
         if(!strcmp(p,"./build/safec23 emit-c --no-review -o build/tests/gd6_owned.c.new.$$ verification/gd6_owned.sc && mv -f build/tests/gd6_owned.c.new.$$ build/tests/gd6_owned.c"))continue;
         if(!strstr(p," -c ")&&!strstr(p," -E "))REQUIRE(strstr(p,".new.$$ ")&&strstr(p," && mv -f "));
         char *debug=strstr(p," -fno-inline ");
@@ -39,7 +40,7 @@ int main(void){
         count++;
     }
     free_result(r);
-    REQUIRE(count>=148);
+    REQUIRE(count>=153);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){

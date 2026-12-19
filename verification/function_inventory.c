@@ -224,7 +224,7 @@ static unsigned classification(const Definition *d) {
         {"src/check/regionck.c","sc_region_store",STRUCTURAL|TRANSFER|FINITE},
         {"src/check/borrowck.c","sc_loan_assign",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/borrowck.c","sc_apply_loan_flow",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
-        {"src/check/borrowck.c","sc_apply_loan_call",STRUCTURAL|TRANSFER|FINITE},
+        {"src/check/borrowck.c","sc_apply_loan_call",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_bind_holders",STRUCTURAL|FINITE},
         {"src/check/regionck.c","sc_region_range",STRUCTURAL|FINITE},
         {"src/check/regionck.c","sc_region_leaf_holder",STRUCTURAL|FINITE},
