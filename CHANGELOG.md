@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 storage correspondence and borrowing performance (GD9)
+
+- Skip borrow transfers when their inputs and ancestry are unchanged. Use a loan-root index to rule out impossible conflicts before scanning holders. The 128-holder benchmark took 108.2 ms of median CPU time on CPU 3 and 127.0 ms on CPU 7, down from 2,267.5 ms and 2,249.2 ms with GD8.
+- Derive nested reference holder identities and check a guarded destructor read and integer write against production borrowing observations. Index the GD8 certificate checker's independently derived graph to reuse its successor lists during replay.
+- Implementation `756decb` passed all nine local gates without omissions. All 576 GD8 diagnostic cases and 2,928 historical code-generation comparisons matched. A supplemental destructor that copies a sibling reference exposed missing origin propagation to later reads. MSC-024 remains partial and same-source physical qualification is pending. [Evidence and replay](docs/GD9_STORAGE.md)
+
 ### MSC-024 alias-sensitive updates (GD8)
 
 - Check direct, indexed and conditional writes against 229 borrowing-analysis boundaries, including implicit destructor and deferred reads. [Replay instructions](docs/ALIAS_SENSITIVE_DEMAND.md)
@@ -1163,8 +1169,3 @@ Major version bump: Native Backend B's calling convention changed. Earlier nativ
 ### Added
 - Fil-C (`filcc -std=c23 -Wall -Wextra -Werror`) build system, `include/safec23.h`, and `src/common/` (arena, interner, spans, Rust-style diagnostics, bitsets, union-find).
 - Full M1 pipeline: C23 lexer, standalone preprocessor, recursive-descent parser, type checker & safe-mode rule enforcer, CFG MIR lowering (L-to-R eval, two-phase borrows), `moveck`, rule-based forward **Polonius** `borrowck`, `flowck` (`_Nullable` narrowing), checked arrays & `T[_Slice]` bounds, and Backend A optimizing C23 emitter (`restrict`, drop glue, bounds traps, `-fwrapv`).
-
-## GD9 local verification
-
-- Skip unchanged borrow transfers and direct accesses with no possible conflicting loan root. Preserve global ancestry refresh and diagnostic order.
-- Check nested destructor reads and conditional writes against independently reconstructed slots. Index the offline GD8 reachability search.

@@ -24,6 +24,12 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
+**GD9 checks where nested references are stored and which ones a destructor uses.** In the GD9 example, a guard decides whether cleanup copies an integer from one referenced cell into another. The independent checker derives both holder identities from the source and compares them with the production borrowing observations. [Example](verification/gd9.sc) · [Verification and replay](docs/GD9_STORAGE.md)
+
+The borrow checker skips transfers whose inputs and loan ancestry are unchanged and rules out impossible conflicts by loan root. At 128 projected holders, median CPU time fell from 2,268 to 108 ms on CPU 3 and from 2,249 to 127 ms on CPU 7 over nine alternating GD8/GD9 pairs. [CPU 3 measurements](docs/verification/gd9/scale3.tsv) · [CPU 7 measurements](docs/verification/gd9/scale7.tsv)
+
+Implementation `756decb` passed all nine local gates. A separate case exposed missing origin propagation when a destructor copies a sibling reference into surviving storage. MSC-024 remains partial and same-source physical qualification is pending. Run `make -j6 verify-gd9 verify-gd9-solver verify-filc-policy` to replay the focused checks. [Scope and open requirements](docs/GD9_STORAGE.md)
+
 In the [GD8 example](verification/gd8.sc), a write through a pointer can target a single field or an array element. A destructor and a deferred print still need their references after the last ordinary read. [Follow the alias and cleanup checks](docs/ALIAS_SENSITIVE_DEMAND.md) or run `make -j6 verify-gd8`. The [validation report](docs/verification/d307b29.md) separates the restricted result from execution tests.
 
 In the [GD7 loop](verification/gd7.sc), two fields can hold different references created by the same line of code. Writing through the parent after reading only the older field still conflicts with the next read. Moving the write past both reads is accepted. [Replay the proof](docs/LOAN_MULTIPLICITY.md) with `make -j6 verify-gd7`. The [validation report](docs/verification/cfbea8e.md) gives the scope of this result and the remaining qualification work.
@@ -412,5 +418,3 @@ The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend 
 ## License
 
 Licensed under the [MIT License](LICENSE).
-
-[GD9 storage correspondence](docs/GD9_STORAGE.md) checks a conditional destructor write against the compiler's actual nested reference holders. Run `make verify-gd9` for the source witness and backend checks.
