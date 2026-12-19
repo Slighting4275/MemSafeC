@@ -6,6 +6,14 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Ownership across loop iterations
+
+In the [GD6 example](verification/gd6.sc), a child reference to `r.cell.n` stays live across an arena reset because the field belongs to the outer record. The scratch pointer `q` expires at reset. After the last read through the child, the parent can write again.
+
+Run `make -j6 verify-gd6 verify-evidence-preservation` with Fil-C 0.687. Both backends print `912891285512895` and exit with status `3`, the final field value. The [replay rules](docs/GENERALIZED_OWNERSHIP.md) explain how the checker covers repeated iterations of this loop.
+
+[All nine local gates passed](docs/verification/30021c9.md) with zero omissions. MSC-024 remains partial. Same-source physical runs on four targets and independent external review are still pending.
+
 ### Assignment order
 
 When an assignment uses a compound literal to compute an index, calls in the initializer run before the right-hand side. In the [regression](verification/gd3_order.sc), `mark(1,0)` computes index 0, `mark(2,3)` supplies the value 3, and the final read prints 3. Both backends now print **123** instead of **213**.
@@ -23,8 +31,6 @@ A deferred expression keeps the declaration visible when you register it and rea
 [Implementation 1e39f51](docs/verification/1e39f51.md) passed all nine local gates with zero omissions. All 269 historical decisions matched. Full release qualification still requires physical target evidence for the same revision.
 
 ### Frontend verification
-
-[GD6 replay](docs/GENERALIZED_OWNERSHIP.md) follows a mutable reference to a nested field across loop iterations. It checks when a projected member moves, which destructor runs and when the parent can write again. Run `make -j6 verify-gd6 verify-evidence-preservation` for the closed example. [All nine local gates passed](docs/verification/30021c9.md). MSC-024 remains partial.
 
 In the [GD5 loop](verification/gd5.sc), one branch moves a pair and sometimes installs a new pair in the same slot. [GD5 replay](docs/DYNAMIC_OWNERSHIP.md) checks which version needs cleanup on continue, break, return and ordinary completion. Run `make -j6 verify-gd5` to check the source rule, safety MIR, both native LIR phases and generated C observations. The symbolic result applies to this loop under the documented assumptions. [All nine local gates passed](docs/verification/a417dff.md). Physical target evidence and external review remain open.
 
