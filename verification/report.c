@@ -368,6 +368,9 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS borrow composition: 25 MIR kinds, block prefix, site mapping, program decision, 7 rejected mutations") &&
             strstr(result.out.data,"PASS borrow transfer induction: 7 source bodies, 7 semantic mutants rejected") &&
             strstr(result.out.data,"PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected") &&
+            strstr(result.out.data,"PASS bitset extent: widened count and narrowing rejection") &&
+            strstr(result.out.data,"PASS slot frame, count projection, close consumption, 31 alternate transitions rejected") &&
+            strstr(result.out.data,"GD12 120345 bytes, 512 source decisions, 32 partial service traces") &&
             strstr(result.out.data,"PASS borrow diagnostic induction and direct block transpose, wrong identifier rejected") &&
             strstr(result.out.data,"PASS rebound diagnostic provenance: SC0403 then SC0401, stable replay") &&
             strstr(result.out.data,"PASS cyclic production ancestry: joined parents, closure, arena exit and stable sweep") &&

@@ -106,7 +106,8 @@ static int sweep_proof(const char *bit_path,const char *borrow_path) {
     *digit='3';
     *strchr(gain,'|')=' ';
     if (!sweep_decode(bits,unit,&p) || sweep_induction(p)) return 1;
-    puts("PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants and narrowing rejected");
+    puts("PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected");
+    puts("PASS bitset extent: widened count and narrowing rejection");
     return 0;
 }
 

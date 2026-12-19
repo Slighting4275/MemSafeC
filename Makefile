@@ -1303,7 +1303,7 @@ verify-cross-targets: verify-lowered-callers
 $(TEST_DIR)/gd12_extract: verification/gd12_extract.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(LIB_REL_OBJS) && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd12_check $(TEST_DIR)/gd12_io: $(TEST_DIR)/%: verification/%.c include/safec23.h
+$(TEST_DIR)/gd12_service $(TEST_DIR)/gd12_check $(TEST_DIR)/gd12_io: $(TEST_DIR)/%: verification/%.c include/safec23.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd12.cert: $(TEST_DIR)/gd12_extract $(TEST_DIR)/gd12_io $(TEST_DIR)/gd12_trace
@@ -1326,3 +1326,7 @@ verify-lowered-release-authority: verify-gd12-certificates $(BIN_RELEASE)
 	./$(BIN_RELEASE) build --backend=native --no-review -o $(TEST_DIR)/gd12.native verification/gd12.sc
 	./$(TEST_DIR)/gd12.native >$(TEST_DIR)/gd12.out && printf 119229339 | cmp - $(TEST_DIR)/gd12.out
 verify-gd12: verify-lowered-release-authority
+.PHONY: verify-runtime-continuations
+verify-runtime-continuations: $(TEST_DIR)/gd12_service $(TEST_DIR)/gd11.i
+	./$< $(TEST_DIR)/gd11.i
+verify-runtime-partial-effects: verify-runtime-continuations
