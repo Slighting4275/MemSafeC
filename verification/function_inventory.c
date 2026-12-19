@@ -229,7 +229,7 @@ static unsigned classification(const Definition *d) {
         {"src/check/moveck.c","sc_check_partial_move",STRUCTURAL|TRANSFER|ADMITTED},
         {"src/sema/ctype.c","sc_address_calls",STRUCTURAL|TRANSFER|ADMITTED},
         {"src/check/borrowck.c","sc_apply_loan_call",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
-        {"src/check/regionck.c","sc_region_bind_holders",STRUCTURAL|FINITE},
+        {"src/check/regionck.c","sc_region_bind_holders",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_range",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_leaf_holder",STRUCTURAL|TRANSFER|ADMITTED|FINITE},
         {"src/check/regionck.c","sc_region_input_holders",STRUCTURAL|FINITE},
@@ -278,5 +278,5 @@ int main(int argc,char **argv) {
     fprintf(stderr,"definitions=%zu pattern=%u region=%u structural=%u transfer=%u admitted=%u finite=%u complete-executable=0 outstanding=%zu\n",
         count,matched,regional,structural,transfer,admitted,finite,count);
     REQUIRE(regional==57+6+2+1+4+4 && count==1323+1 && matched==232 && structural==107 &&
-            transfer==94 && admitted==78 && finite==99);
+            transfer==95 && admitted==79 && finite==99);
 }

@@ -21,7 +21,7 @@ static bool sweep_decode(const char *bits,const char *unit,SweepCode *p) {
     s=(Source){.next=strstr(unit,"static void sc_bstate_alloc(")};
     if (!s.next) return false;
     need(&s,"static void sc_bstate_alloc(ScArena *arena,ScBorrowState *bs,uint32_t n_locals,uint32_t n_loans){"
-        "bs->loans=((ScBitSet *)sc_arena_calloc_aligned((arena),(n_locals),sizeof(ScBitSet),alignof(ScBitSet)));"
+        "bs->roots=nullptr;bs->derived_mutable=false;bs->loans=((ScBitSet *)sc_arena_calloc_aligned((arena),(n_locals),sizeof(ScBitSet),alignof(ScBitSet)));"
         "for(uint32_t l=0;l<");
     p->short_rows=borrow_choice(&s,"n_loans","n_locals");
     need(&s,";++l){bs->loans[l]=sc_bitset_new(arena,");
@@ -37,17 +37,17 @@ static bool sweep_decode(const char *bits,const char *unit,SweepCode *p) {
         "uint32_t **stmt_maps,ScBorrowState *in_st,ScBorrowState *out_st,ScBorrowState *tmp){"
         "uint32_t n_blocks=fn->block_count;uint32_t n_locals=fn->local_count+fn->loan_slots;bool changed=");
     p->run=loan_literal(&s);
-    need(&s,";while(changed){changed=");
+    need(&s,";bool refresh=true;while(changed){changed=");
     p->reset=loan_literal(&s);
-    need(&s,";for(uint32_t b=0;b<n_blocks;++b){const ScMirBlock *bb=&fn->blocks[b];"
-        "for(size_t p=0;p<bb->pred_count;++p){(void)sc_bstate_join(&in_st[b],&out_st[bb->preds[p]],n_locals);}"
-        "sc_bstate_copy(tmp,&in_st[b],n_locals);changed");
+    need(&s,";bool growth=false;for(uint32_t b=0;b<n_blocks;++b){const ScMirBlock *bb=&fn->blocks[b];"
+        "bool dirty=refresh||growth;for(size_t p=0;p<bb->pred_count;++p){dirty|=sc_bstate_join(&in_st[b],&out_st[bb->preds[p]],n_locals);}"
+        "if(!dirty)continue;sc_bstate_copy(tmp,&in_st[b],n_locals);growth");
     p->accumulate=take(&s,"|");
     need(&s,"=sc_transfer_borrow_block(fn,bb,loans,n_loans,stmt_maps[b],tmp,nullptr);if(");
     p->different=take(&s,"!");
     need(&s,"sc_bstate_equals(&out_st[b],tmp,n_locals)){sc_bstate_copy(&out_st[b],tmp,n_locals);changed=");
     p->reschedule=loan_literal(&s);
-    return need(&s,";}}}}");
+    return need(&s,";}}refresh=growth;changed|=growth;}}");
 }
 
 static bool sweep_induction(SweepCode p) {
@@ -90,7 +90,7 @@ static int sweep_proof(const char *bit_path,const char *borrow_path) {
     SweepCode p={};
     if (!read_preprocessed(bit_path,bits,sizeof bits) || !read_preprocessed(borrow_path,unit,sizeof unit) ||
         !sweep_decode(bits,unit,&p) || !sweep_induction(p) || !loan_induction() || !admit_solver(unit)) return 1;
-    char *carry=strstr(bits,"num_bits + 63U"),*gain=strstr(unit,"changed |= sc_transfer_borrow_block");
+    char *carry=strstr(bits,"num_bits + 63U"),*gain=strstr(unit,"growth |= sc_transfer_borrow_block");
     if (!carry || !gain) return 1;
     char *digit=strstr(carry,"63U")+1;
     *digit='2';

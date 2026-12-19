@@ -115,6 +115,8 @@ static bool verify_borrow_projection_source(const char *unit) {
         cleanup_body(unit, "static void sc_invalidate_conflicting(ScBorrowState *st,",
         "uint32_t n_locals, const ScLoan *loans, uint32_t n_loans, ScMirPlace access_place, bool is_write,"
         "uint32_t skip_local, ScSpan conflict_span, const char *reason) {"
+        "if(!access_place.has_deref&&access_place.local<n_locals&&st->roots&&!st->roots[access_place.local])return;"
+        "if(!is_write&&st->roots&&!st->derived_mutable&&access_place.local<n_locals&&!(st->roots[access_place.local]&2))return;"
         "for(uint32_t w=0;w<(n_loans/64+(n_loans%64!=0));++w){uint64_t present=0;"
         "for(uint32_t l=0;l<n_locals;++l){if(l==skip_local||st->invalid[l])continue;present|=st->loans[l].words[w];}"
         "uint64_t conflicts=0;for(uint32_t k=w*64;present!=0&&k<n_loans;++k,present>>=1){"

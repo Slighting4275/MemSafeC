@@ -43,8 +43,16 @@ static void measure(void){
     ScFrontend fe;
     sc_frontend_init(&fe,&(ScFrontendOptions){.sources=&input,.source_count=1,.target=&target,.diagnostics=stderr});
     observed=0;
+#ifdef SC_VERIFY_GD9_COST
+    rounds=scheduled=skipped=queries=folds=0;
+#endif
     ok(sc_frontend_run(&fe,SC_STAGE_CHECKED)==SC_STAGE_CHECKED&&observed==1);
     sc_frontend_destroy(&fe);
+#ifdef SC_VERIFY_GD9_COST
+    fprintf(stderr,"width %u rounds %llu transfers %llu skipped %llu queries %llu folds %llu\n",width,
+        (unsigned long long)rounds,(unsigned long long)scheduled,(unsigned long long)skipped,
+        (unsigned long long)queries,(unsigned long long)folds);
+#endif
     printf("holders-%u %.6f %u\n",width,1000.*(clock()-start)/CLOCKS_PER_SEC,width*(width+2)*2);
     fflush(stdout);free(src);
 }

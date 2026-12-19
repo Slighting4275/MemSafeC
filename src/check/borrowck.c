@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef SC_VERIFY_GD9_COST
+static uint64_t rounds,scheduled,skipped,queries,folds;
+#endif
+
 /*
  * Rule-Based Forward Polonius Borrow Checker (Lazy-Error Kildall Fixed-Point)
  *
@@ -32,6 +36,8 @@ typedef struct ScLoan {
 } ScLoan;
 
 typedef struct ScBorrowState {
+    uint8_t *roots; /* Immutable site index on scratch only. Bit 1 marks mutable sites. */
+    bool derived_mutable;
     ScBitSet *loans;          /* [n_locals], each bitset has n_loans bits */
     bool *invalid;            /* [n_locals] */
     bool *invalid_is_arena;   /* [n_locals]: true if invalidated by ArenaExit */
@@ -110,6 +116,8 @@ static bool sc_ancestor_in_region(const ScLoan *loans, const ScLoan *child, cons
 
 static void sc_bstate_alloc(ScArena *arena, ScBorrowState *bs,
                             uint32_t n_locals, uint32_t n_loans) {
+    bs->roots = nullptr;
+    bs->derived_mutable = false;
     bs->loans = sc_arena_alloc_array(arena, ScBitSet, n_locals);
     for (uint32_t l = 0; l < n_locals; ++l) {
         bs->loans[l] = sc_bitset_new(arena, n_loans);
@@ -167,6 +175,20 @@ static void sc_invalidate_conflicting(ScBorrowState *st,
                                       uint32_t skip_local,
                                       ScSpan conflict_span,
                                       const char *reason) {
+#ifdef SC_VERIFY_GD9_COST
+    ++queries;
+#endif
+    /* Every direct conflict, including through ancestry, witnesses a
+     * site with this root. Dereferences can also match by origin. */
+    if (!access_place.has_deref && access_place.local < n_locals &&
+        st->roots && !st->roots[access_place.local]) return;
+    /* Reads only test mutable loans. Without a mutable ancestry row,
+     * even a dereference must match a mutable site directly. */
+    if (!is_write && st->roots && !st->derived_mutable && access_place.local < n_locals &&
+        !(st->roots[access_place.local] & 2)) return;
+#ifdef SC_VERIFY_GD9_COST
+    ++folds;
+#endif
     /* A conflict depends on the site and the access, never on which
      * holder contains the site. Invalidation leaves origin rows unchanged.
      * Compute one word at a time so scratch space is constant. */
@@ -504,20 +526,34 @@ static void sc_solve_borrow_states(const ScMirFunc *fn, ScLoan *loans, uint32_t 
     uint32_t n_blocks = fn->block_count;
     uint32_t n_locals = fn->local_count + fn->loan_slots;
     bool changed = true;
+    bool refresh = true;
     while (changed) {
+#ifdef SC_VERIFY_GD9_COST
+        ++rounds;
+#endif
         changed = false;
+        bool growth = false;
         for (uint32_t b = 0; b < n_blocks; ++b) {
             const ScMirBlock *bb = &fn->blocks[b];
+            bool dirty = refresh || growth;
             for (size_t p = 0; p < bb->pred_count; ++p) {
-                (void)sc_bstate_join(&in_st[b], &out_st[bb->preds[p]], n_locals);
+                dirty |= sc_bstate_join(&in_st[b], &out_st[bb->preds[p]], n_locals);
             }
+#ifdef SC_VERIFY_GD9_COST
+            if (dirty) ++scheduled;
+            else ++skipped;
+#endif
+            if (!dirty) continue;
             sc_bstate_copy(tmp, &in_st[b], n_locals);
-            changed |= sc_transfer_borrow_block(fn, bb, loans, n_loans, stmt_maps[b], tmp, nullptr);
+            growth |= sc_transfer_borrow_block(fn, bb, loans, n_loans, stmt_maps[b], tmp, nullptr);
             if (!sc_bstate_equals(&out_st[b], tmp, n_locals)) {
                 sc_bstate_copy(&out_st[b], tmp, n_locals);
                 changed = true;
             }
         }
+        /* Refresh earlier blocks too, including the producer itself. */
+        refresh = growth;
+        changed |= growth;
     }
 }
 
@@ -605,6 +641,12 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
             loans[lid] = (ScLoan){ .id = lid, .place = sc_place_local(SC_LOCAL_NONE), .is_mut = true };
             sc_bitset_set(&in_st[0].loans[r->first + i], lid++);
         }
+    }
+    tmp.roots = sc_arena_alloc_array(arena, uint8_t, n_locals);
+    for (uint32_t k = 0; k < n_loans; ++k) {
+        if (loans[k].is_mut && loans[k].ancestors.words) tmp.derived_mutable = true;
+        if (loans[k].place.local < n_locals)
+            tmp.roots[loans[k].place.local] |= loans[k].is_mut ? 3 : 1;
     }
     sc_solve_borrow_states(fn, loans, n_loans, stmt_maps, in_st, out_st, &tmp);
 #ifdef SC_VERIFY_DYNAMIC
