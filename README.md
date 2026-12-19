@@ -412,3 +412,5 @@ The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend 
 ## License
 
 Licensed under the [MIT License](LICENSE).
+
+[GD9 storage correspondence](docs/GD9_STORAGE.md) checks a conditional destructor write against the compiler's actual nested reference holders. Run `make verify-gd9` for the source witness and backend checks.

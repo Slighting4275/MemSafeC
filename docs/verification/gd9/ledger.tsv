@@ -1,0 +1,9 @@
+id	before	after	statement	boundary	consumer
+GD-02	gd8/premises.tsv	strengthened	gd9.sc named roots and temporary types follow parsed offsets and local schedule	sc_region_bind_holders and checked frontend observations	leaf map
+GD-10	gd8/premises.tsv	strengthened	commit reads both pointer lanes and conditionally writes through target	sc_region_drop_reads and sc_transfer_borrow_block	hidden demand
+GD8-08	gd8/kernel.tsv	strengthened	eligible fold unchanged on indexed accesses under immutable site roots	sc_invalidate_conflicting and sc_ancestor_conflict	diagnostics
+GD8-11	gd8/kernel.tsv	outstanding	arbitrary indirect paths and recursive destructor summaries remain open	sc_region_bind_holders and sc_apply_loan_call	general correspondence
+GD9-01	absent	trusted	gd9_regions and sc_verify_dynamic faithfully serialize the checked local layouts and incoming cleanup state	sc_check_regions and sc_check_borrows_func	certificate
+GD9-02	absent	trusted	gd9_check realizes the stated source grammar and administrative temporary convention under Fil-C	checked file identity and C23 execution	certificate
+GD9-03	absent	conditional refinement	fresh rank plus local count gives the non-direct holder for each nonzero unclaimed slot	sc_region_bind_holders under valid views and allocator contracts	origin inclusion
+GD9-04	unchecked extension	refuted	Production DROP includes all possible copied sibling origins at resumed caller reads	sc_region_drop_reads and sc_transfer_borrow_block	surviving reference replacement

@@ -1,0 +1,18 @@
+subject	result	scope	evidence
+runtime-service-contracts	partial	original requirements	open per completion.tsv
+typed-source-places	conditional	Job and Pair named paths	GD9 checker
+aggregate-leaves	conditional	ordinary prefix rank and summarized GD8 array	gd9-array and gd9_check
+holder-indexing	conditional	sc_region_bind_holders	whole body with helper contracts
+hidden-observations	conditional	one guarded integer write and read through nested fields	gd9.cert
+arbitrary-aliased-reference-replacement	open	not covered by integer assignment	GD8-11
+borrow-convergence	conditional	ordered dirty scheduling and immutable roots	4096 direct CFG comparisons and fold comparison
+implicit-lifetime	partial	demand implies valid pre-drop origins	GD8 search plus GD9 cleanup
+combined-loop-theorem	open	guarded write separate from heap loop	GD8 prefix preserved
+runtime-flags	partial	historical obligations unchanged	GD3 through GD8
+interprocedural	partial	direct self call and unchanged frozen input model	recursive effects open
+generated-C23	bounded	25 guarded values	GD9 runtime harness
+native-LIR	bounded	8 paths in two phases	GD9 interpreter
+linked-executables	partial	2928 parent comparisons	identity.log
+hardware	partial	physical Linux x86-64 only	80 manifest digests
+independent-review	open	no external review	local replay only
+surviving-sibling-copy	failed	conditional reference substitution after DROP	inclusion.log and transport.log

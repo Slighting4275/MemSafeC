@@ -74,3 +74,5 @@ The [GD6 report](verification/30021c9.md) separates the nine gates from the hist
 ## GD8 alias and cleanup evidence
 
 Run `make verify-gd8-replay` for manifest checks and mutation tests. Run `make -j6 verify-gd8` for production, backend and diagnostic checks. The full 128-holder benchmark is `make verify-gd8-scaling`. [Read the interpretation limits](ALIAS_SENSITIVE_DEMAND.md) before using these results. Preserve the detached snapshots and the original GD5 disclosure.
+
+The GD9 proof target includes an independent [holder and cleanup replay](GD9_STORAGE.md), a generated C23 harness and original and optimized LIR executions. The legacy test plan still requires archived negative objects and saved cases as described in [the input policy](FILC_POLICY.md).

@@ -1,0 +1,5 @@
+class	work	dependency
+C	cleanup selection and storage lifetime	024-B1 and ownership
+D	general translation validation	MSC-025 MSC-026
+E	solver scaling and replay cost	no direct acceptance credit
+F	unrestricted recursive lifetime inference	beyond runtime contract unless needed at service calls

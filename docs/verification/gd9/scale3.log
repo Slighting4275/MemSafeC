@@ -1,0 +1,201 @@
+run 0 host 0
+holders-1 1.379000 6
+holders-2 1.941000 16
+holders-4 2.155000 48
+holders-8 3.649000 160
+holders-16 8.486000 576
+holders-32 35.239000 2176
+holders-64 255.421000 8448
+holders-128 2269.987000 33280
+elapsed 2.790 user 2.563 system 0.027 maxrssKiB 73788 status 0
+run 0 host 1
+holders-1 1.532000 6
+holders-2 1.334000 16
+holders-4 2.138000 48
+holders-8 3.368000 160
+holders-16 6.358000 576
+holders-32 15.462000 2176
+holders-64 39.858000 8448
+holders-128 116.600000 33280
+elapsed 0.310 user 0.172 system 0.029 maxrssKiB 78204 status 0
+run 1 host 1
+holders-1 1.549000 6
+holders-2 1.552000 16
+holders-4 2.082000 48
+holders-8 3.090000 160
+holders-16 5.396000 576
+holders-32 14.167000 2176
+holders-64 36.595000 8448
+holders-128 110.712000 33280
+elapsed 0.314 user 0.169 system 0.020 maxrssKiB 77856 status 0
+run 1 host 0
+holders-1 1.613000 6
+holders-2 1.501000 16
+holders-4 2.619000 48
+holders-8 4.380000 160
+holders-16 9.547000 576
+holders-32 40.038000 2176
+holders-64 275.828000 8448
+holders-128 2364.471000 33280
+elapsed 3.693 user 2.672 system 0.041 maxrssKiB 63944 status 0
+run 2 host 0
+holders-1 1.409000 6
+holders-2 1.991000 16
+holders-4 2.058000 48
+holders-8 3.726000 160
+holders-16 9.089000 576
+holders-32 36.732000 2176
+holders-64 259.214000 8448
+holders-128 2265.151000 33280
+elapsed 2.730 user 2.561 system 0.031 maxrssKiB 67904 status 0
+run 2 host 1
+holders-1 1.358000 6
+holders-2 1.570000 16
+holders-4 1.917000 48
+holders-8 2.873000 160
+holders-16 5.278000 576
+holders-32 14.302000 2176
+holders-64 37.134000 8448
+holders-128 108.322000 33280
+elapsed 0.195 user 0.162 system 0.024 maxrssKiB 79068 status 0
+run 3 host 1
+holders-1 1.605000 6
+holders-2 1.245000 16
+holders-4 1.933000 48
+holders-8 3.110000 160
+holders-16 5.272000 576
+holders-32 13.897000 2176
+holders-64 34.507000 8448
+holders-128 107.544000 33280
+elapsed 0.184 user 0.164 system 0.019 maxrssKiB 78728 status 0
+run 3 host 0
+holders-1 1.699000 6
+holders-2 1.360000 16
+holders-4 2.154000 48
+holders-8 3.890000 160
+holders-16 9.003000 576
+holders-32 36.890000 2176
+holders-64 256.504000 8448
+holders-128 2267.532000 33280
+elapsed 2.670 user 2.567 system 0.024 maxrssKiB 74496 status 0
+run 4 host 0
+holders-1 1.389000 6
+holders-2 1.705000 16
+holders-4 2.161000 48
+holders-8 3.612000 160
+holders-16 8.926000 576
+holders-32 38.111000 2176
+holders-64 265.833000 8448
+holders-128 2336.790000 33280
+elapsed 2.768 user 2.647 system 0.024 maxrssKiB 75176 status 0
+run 4 host 1
+holders-1 1.405000 6
+holders-2 1.474000 16
+holders-4 1.934000 48
+holders-8 2.878000 160
+holders-16 5.482000 576
+holders-32 13.854000 2176
+holders-64 37.112000 8448
+holders-128 106.689000 33280
+elapsed 0.186 user 0.164 system 0.021 maxrssKiB 78244 status 0
+run 5 host 1
+holders-1 1.636000 6
+holders-2 1.261000 16
+holders-4 1.925000 48
+holders-8 3.077000 160
+holders-16 5.337000 576
+holders-32 14.313000 2176
+holders-64 36.465000 8448
+holders-128 108.148000 33280
+elapsed 0.187 user 0.157 system 0.029 maxrssKiB 77204 status 0
+run 5 host 0
+holders-1 1.569000 6
+holders-2 1.344000 16
+holders-4 2.105000 48
+holders-8 3.792000 160
+holders-16 8.932000 576
+holders-32 38.199000 2176
+holders-64 263.450000 8448
+holders-128 2250.992000 33280
+elapsed 2.612 user 2.551 system 0.031 maxrssKiB 74236 status 0
+run 6 host 0
+holders-1 1.548000 6
+holders-2 1.319000 16
+holders-4 2.081000 48
+holders-8 3.768000 160
+holders-16 8.785000 576
+holders-32 36.197000 2176
+holders-64 258.160000 8448
+holders-128 2266.374000 33280
+elapsed 2.624 user 2.561 system 0.029 maxrssKiB 74644 status 0
+run 6 host 1
+holders-1 1.374000 6
+holders-2 1.591000 16
+holders-4 1.945000 48
+holders-8 2.881000 160
+holders-16 5.333000 576
+holders-32 14.741000 2176
+holders-64 37.962000 8448
+holders-128 108.200000 33280
+elapsed 0.189 user 0.163 system 0.024 maxrssKiB 76828 status 0
+run 7 host 1
+holders-1 1.460000 6
+holders-2 1.972000 16
+holders-4 2.009000 48
+holders-8 3.039000 160
+holders-16 5.383000 576
+holders-32 13.620000 2176
+holders-64 35.751000 8448
+holders-128 107.736000 33280
+elapsed 0.186 user 0.163 system 0.021 maxrssKiB 75596 status 0
+run 7 host 0
+holders-1 1.359000 6
+holders-2 1.617000 16
+holders-4 2.109000 48
+holders-8 3.780000 160
+holders-16 8.951000 576
+holders-32 36.879000 2176
+holders-64 256.622000 8448
+holders-128 2277.099000 33280
+elapsed 2.631 user 2.571 system 0.029 maxrssKiB 74460 status 0
+run 8 host 0
+holders-1 1.825000 6
+holders-2 1.506000 16
+holders-4 2.278000 48
+holders-8 3.617000 160
+holders-16 8.981000 576
+holders-32 36.813000 2176
+holders-64 256.184000 8448
+holders-128 2308.274000 33280
+elapsed 2.767 user 2.609 system 0.023 maxrssKiB 74780 status 0
+run 8 host 1
+holders-1 1.618000 6
+holders-2 1.509000 16
+holders-4 2.041000 48
+holders-8 3.003000 160
+holders-16 5.409000 576
+holders-32 13.572000 2176
+holders-64 36.957000 8448
+holders-128 110.537000 33280
+elapsed 0.192 user 0.166 system 0.023 maxrssKiB 80824 status 0
+run 9 host 1
+holders-1 1.426000 6
+holders-2 1.909000 16
+holders-4 1.872000 48
+holders-8 3.019000 160
+holders-16 5.307000 576
+holders-32 13.504000 2176
+holders-64 35.964000 8448
+holders-128 109.321000 33280
+elapsed 0.188 user 0.164 system 0.023 maxrssKiB 77376 status 0
+run 9 host 0
+holders-1 1.639000 6
+holders-2 1.336000 16
+holders-4 2.103000 48
+holders-8 3.775000 160
+holders-16 8.843000 576
+holders-32 37.268000 2176
+holders-64 257.506000 8448
+holders-128 2255.871000 33280
+elapsed 2.626 user 2.550 system 0.030 maxrssKiB 75472 status 0
+peak 75472 80824

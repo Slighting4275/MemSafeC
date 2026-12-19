@@ -1,0 +1,9 @@
+operation	source_effect	conservative_read_one	conservative_read_many0	conservative_read_many1	reason
+0	one = y	0	6	6	array sibling summarized
+1	many1 = y	0	6	18	array sibling and weak indexed replacement
+2	many[n&1] = y	0	6	6	array sibling summarized
+3	conditional one or many1 = y	0	6	6	array sibling summarized
+4	conditional one = y	0	6	6	array sibling summarized
+5	whole one = Cell(y)	0	6	6	array sibling summarized
+6	many0 = one	0	9	9	weak destination retains old values and shares sibling
+7	pointer to one writes y	0	6	6	array sibling summarized

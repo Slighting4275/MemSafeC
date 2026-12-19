@@ -33,3 +33,5 @@ GD5 adds the extractor, standalone checker, runtime check and debug preprocessin
 For [GD7](verification/cfbea8e.md) the policy probe inspected 155 dry-run commands and rejected ten overrides and two implicit-rule probes. It covers the standalone checker, extraction, emitted heap harness, native interpreter and cut tests. Use the same project driver and verification flags when rebuilding review helpers. The runtime manifest binds 17 installed components.
 
 The [GD8 check](verification/d307b29.md) adds the independent checker, solver extractor, release and debug range subjects, differential and scaling programs, heap harness and LIR interpreter to dry-run coverage. The checker uses C23 `#embed` for the reviewed source. Preserve the separate source and certificate manifest.
+
+GD9 adds four checked build routes for the producer, standalone checker, generated-C harness and instrumented scaling test. The independent checker uses the same mandatory Fil-C flags. It has no production compiler linkage.

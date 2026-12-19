@@ -17,3 +17,5 @@ For [GD6](docs/GENERALIZED_OWNERSHIP.md) run `make -j6 verify-gd6 verify-evidenc
 For [GD8](docs/ALIAS_SENSITIVE_DEMAND.md), preserve the GD7 differential reference, per-word invariant, hidden-use diagnostics and independent graph search. Run `make -j6 verify-gd8 verify-filc-policy`. Keep administrative cut alignment explicit.
 
 For [GD7](docs/LOAN_MULTIPLICITY.md), run `make -j6 verify-gd7 verify-filc-policy verify-evidence-preservation`. Keep SC_VERIFY_GD7 confined to extraction. Check the manifest before offline replay. Preserve the difference between independent future demand and production invalidation at use. Never rebuild a comparison subject before detaching its bytes.
+
+For [GD9](docs/GD9_STORAGE.md), keep SC_VERIFY_GD9 and SC_VERIFY_GD9_COST verification-only. Run `make -j6 verify-gd9 verify-gd9-solver verify-gd8 verify-filc-policy`. Preserve the dense reference comparison and the full fallback for dereference ancestry. Use `make verify-gd9-scaling` for the 1,024-field shift.

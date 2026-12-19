@@ -1163,3 +1163,8 @@ Major version bump: Native Backend B's calling convention changed. Earlier nativ
 ### Added
 - Fil-C (`filcc -std=c23 -Wall -Wextra -Werror`) build system, `include/safec23.h`, and `src/common/` (arena, interner, spans, Rust-style diagnostics, bitsets, union-find).
 - Full M1 pipeline: C23 lexer, standalone preprocessor, recursive-descent parser, type checker & safe-mode rule enforcer, CFG MIR lowering (L-to-R eval, two-phase borrows), `moveck`, rule-based forward **Polonius** `borrowck`, `flowck` (`_Nullable` narrowing), checked arrays & `T[_Slice]` bounds, and Backend A optimizing C23 emitter (`restrict`, drop glue, bounds traps, `-fwrapv`).
+
+## GD9 local verification
+
+- Skip unchanged borrow transfers and direct accesses with no possible conflicting loan root. Preserve global ancestry refresh and diagnostic order.
+- Check nested destructor reads and conditional writes against independently reconstructed slots. Index the offline GD8 reachability search.

@@ -1,5 +1,6 @@
 # MemSafeC verification dashboard
 
+[GD9 storage correspondence](GD9_STORAGE.md) passed the nine local gates. A supplemental conditional sibling reference copy fails production origin inclusion. The corrected masks are experimental. MSC-024 remains partial.
 [GD8](verification/d307b29.md) checks conditional aliases and hidden demand on 229 solver boundaries. Two additional conditional range-construction refinements bring the total to 78. MSC-024 remains partial. [Exact domain](ALIAS_SENSITIVE_DEMAND.md)
 
 [GD7 loan multiplicity](LOAN_MULTIPLICITY.md) checks a repeated borrowing site, two surviving holders and heap cleanup in the same loop. The [clean candidate](verification/cfbea8e.md) passed nine gates. MSC-024 and nine other invariants remain partial. [Machine-readable results](verification/gd7-results.json)
@@ -165,3 +166,7 @@ The coverage review gives implementation and regression links, mathematical assu
 ## General lifetime and control increment
 
 The [lifetime and control correspondence](GENERAL_LIFETIMES.md) adds independent normal-return equations and collecting path checks, actual production region and loan solver execution, and a checked AST/safety-MIR/native-LIR control and destructor subject. [Function inventory](verification/lifetime-function-inventory.tsv) preserves separate production evidence classifications. The general alias, suspended-parent, lifetime-summary and complete lowering obligations remain conditional.
+
+### GD9
+
+[Typed holders and implicit effects](GD9_STORAGE.md) · [Original acceptance matrix](verification/gd9/completion.tsv) · [Local measurements](verification/gd9/results.json). MSC-024 remains partial. The new certificate covers one guarded destructor with two possible surviving targets.
