@@ -1263,3 +1263,39 @@ verify-loop-reference-conflict: $(BIN_RELEASE) verification/gd10_loop_conflict.s
 	@mkdir -p $(TEST_DIR)
 	! ./$(BIN_RELEASE) check verification/gd10_loop_conflict.sc 2>$(TEST_DIR)/gd10-loop-conflict.log
 	test "$$(grep -c 'error\[SC0401\]' $(TEST_DIR)/gd10-loop-conflict.log)" = 1
+
+$(TEST_DIR)/gd11_native: verification/gd11_native.c src/backend/native.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< tests/test_process.c $(filter-out $(OBJ_REL_DIR)/backend/native.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd11_cfg: verification/gd11_cfg.c src/check/borrowck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd11_closure $(TEST_DIR)/gd11_alloc $(TEST_DIR)/gd11_drop $(TEST_DIR)/gd11_check: $(TEST_DIR)/%: verification/%.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd11.i: $(TEST_DIR)/gd10_loop.c stdlib/arena.h include/safec23.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -E $< -o $@.new.$$$$ && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd11.c: verification/gd11.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd11_trace: verification/gd11_trace.c $(TEST_DIR)/gd11.c stdlib/arena.h include/safec23.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -I$(TEST_DIR) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+
+$(TEST_DIR)/gd11.cert: $(TEST_DIR)/gd11_trace $(TEST_DIR)/gd11_native verification/gd11.sc
+	./$< >$@.new.$$$$ && ./$(TEST_DIR)/gd11_native >>$@.new.$$$$ && mv -f $@.new.$$$$ $@
+
+.PHONY: verify-gd11 verify-gd11-certificates verify-runtime-release verify-solver-copy-equivalence verify-lowered-callers
+verify-gd11-certificates: $(TEST_DIR)/gd11.cert $(TEST_DIR)/gd11_check $(TEST_DIR)/gd11_closure $(TEST_DIR)/gd11.i verification/gd11.sha256 verification/gd11.tsv
+	sha256sum -c verification/gd11.sha256
+	./$(TEST_DIR)/gd11_check $< $(TEST_DIR)/gd11.i --mutations
+	./$(TEST_DIR)/gd11_closure <verification/gd11.tsv >$(TEST_DIR)/gd11.tsv.new.$$$$ && mv -f $(TEST_DIR)/gd11.tsv.new.$$$$ $(TEST_DIR)/gd11.tsv
+verify-solver-copy-equivalence: verify-gd9-solver $(TEST_DIR)/gd11_cfg $(TEST_DIR)/gd11_drop $(OBJ_REL_DIR)/check/borrowck.i
+	./$(TEST_DIR)/gd11_cfg
+	./$(TEST_DIR)/gd11_drop $(OBJ_REL_DIR)/check/borrowck.i
+verify-lowered-callers: $(TEST_DIR)/gd11_native verification/gd11.sc
+	./$< arm
+verify-runtime-release: verify-gd11-certificates $(TEST_DIR)/gd11_alloc $(TEST_DIR)/gd11.i verify-gd10
+	./$(TEST_DIR)/gd11_alloc $(TEST_DIR)/gd11.i
+verify-gd11: verify-runtime-release verify-solver-copy-equivalence
+verify-proofs: verify-gd11
+verify-cross-targets: verify-lowered-callers

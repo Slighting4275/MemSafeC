@@ -710,7 +710,7 @@ static bool admit_solver(const char *unit) {
         "sc_bstate_copy(tmp, &in_st[b], n_locals); "
         "growth |= sc_transfer_borrow_block(fn, bb, loans, n_loans, stmt_maps[b], tmp, nullptr); "
         "if (!sc_bstate_equals(&out_st[b], tmp, n_locals)) { "
-        "sc_bstate_copy(&out_st[b], tmp, n_locals); "
+        "ScBorrowState *dst=&out_st[b];for(uint32_t l=0;l<n_locals;++l){uint64_t *old=dst->loans[l].words;dst->loans[l].words=tmp->loans[l].words;tmp->loans[l].words=old;dst->invalid[l]=tmp->invalid[l];dst->invalid_is_arena[l]=tmp->invalid_is_arena[l];dst->invalid_span[l]=tmp->invalid_span[l];dst->invalid_msg[l]=tmp->invalid_msg[l];} "
         "out_st[b].output_changed=true; "
         "changed = true; "
         "} "
