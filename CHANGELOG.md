@@ -5,8 +5,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 ## [Unreleased]
 ### MSC-024 release authority (GD12)
 
-- Widen bitset sizing before rounding up to prevent a wrapped word count for the largest 63 unsigned 32-bit widths.
-- Check projected reference demand across reset and free, generated cleanup arguments and partial stream effects. [Scope and replay](docs/GD12_AUTHORITY.md)
+- Widen bitset sizing before rounding up. The largest 63 unsigned 32-bit widths previously wrapped to a zero word count.
+- Add `make verify-gd12` to replay projected reference demand across reset and free, cleanup before release, and partial stream effects. Independent replay matched 298 accepted programs and 214 expected `SC0406` rejections. [Scope and replay](docs/GD12_AUTHORITY.md)
+- Exercise short writes under isolated Linux file-size limits and check that the generated-C runtime clears the stream slot even when close reports failure. A three-byte native short write and a generated-C flush failure left the same three bytes in the file. [Failure matrix](docs/verification/gd12/failures.tsv)
+- Pass all nine local qualification gates with zero omissions on implementation `d0323a4`. All 2,928 historical code-generation comparisons matched. MSC-024 remains partial and four same-source physical target runs and independent review are pending. [Validation report](docs/verification/gd12/report.md)
 
 ### MSC-024 runtime release (GD11)
 
