@@ -6,10 +6,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### MSC-024 condition witnesses (GD4)
 
-- Connected recorded branch operands and initialization facts to [independent condition replay](docs/CONDITION_WITNESSES.md). The checker rejects 28 new mutations.
-- Checked signed and unsigned comparisons across 8, 16, 32 and 64 bits, the back edge of a counting loop and cleanup guard selection for finite lists of independent roots.
-- Changed direct Make links to publish completed executables by rename. Added `make verify-saved-decisions` to check the archived diagnostics separately from the strict encoding gate.
-- Recorded [qualification and reproduction results](docs/verification/adac849.md) for the clean implementation commit.
+- Added [independent condition replay](docs/CONDITION_WITNESSES.md) for 14 safety-MIR branches. The checker distinguishes repeated visits to the same condition and rejects 28 altered witnesses.
+- Verified 384 signed and unsigned comparisons across 8, 16, 32 and 64 bits in both native LIR phases. Checked the [counting loop](verification/gd4.sc) by induction and cleanup guard selection for any finite set of independent roots with accurate live flags.
+- Changed Make to link executables under temporary names and rename them after a successful link. Four concurrent relink trials completed with 145 successful compiler launches.
+- Added `make verify-saved-decisions` for the archived corpus. [All 321 outcomes](docs/verification/gd4/saved.tsv) matched, including 261 encodings, 57 expected diagnostics and three unsupported native wide-integer cases. The stricter `make fuzz-replay` still fails on the 60 unencoded cases.
+- [Implementation adac849](docs/verification/adac849.md) passed all nine local gates with zero omissions. All 269 borrowing decisions and 2,928 code-generation comparisons matched GD3. Physical qualification and independent external review remain open.
 
 ### MSC-024 cross-projection checks (GD3)
 
