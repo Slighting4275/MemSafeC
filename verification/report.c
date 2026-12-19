@@ -334,6 +334,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS GD3 predicates") && strstr(result.out.data,"PASS GD3 state") &&
             strstr(result.out.data,"PASS GD4 78280 bytes, 14 condition origins") &&
             strstr(result.out.data,"PASS GD4 join induction") &&
+            strstr(result.out.data,"PASS 384 mixed integer comparisons x 2 phases") &&
             strstr(result.out.data,"four wrong guard identities rejected") &&
             strstr(result.out.data,"PASS GD2 replay") && strstr(result.out.data,"PASS GD2 rejection") &&
             strstr(result.out.data,"PASS Fil-C policy") &&
@@ -522,6 +523,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/gd4_extract.c","verification/gd4_format.h","verification/gd4_check.c",
         "verification/gd4_state.c","verification/gd4_flags.c","build/tests/gd4.cert",
         "build/tests/gd4.c","build/tests/gd4-base.cert","build/tests/gd4-state.c",
+        "verification/gd4_width.c","build/tests/gd4-width.sc","build/tests/gd4-width.c",
         "build/tests/primitive.rules","build/tests/primitive.cert","build/tests/primitive.tsv","build/tests/primitive.sc",
     };
     manifest=open_artifact(dir,"borrow-refinement.sha256");

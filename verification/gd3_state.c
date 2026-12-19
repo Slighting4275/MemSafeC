@@ -190,7 +190,11 @@ static void loans(void){
     sc_arena_destroy(&a);
 }
 static void run(const char *path,int status,const char *word){
+#ifdef SC_VERIFY_CONDITION
+    const char *bin="build/tests/gd4-run";
+#else
     const char *bin="build/tests/gd3-run";
+#endif
     for(unsigned j=0;j<2;j++){
         Result r=run_command((const char *[]){"build/safec23","build","--no-review",j?"--backend=filcc":"--backend=native","-o",bin,path,nullptr});
         if(r.status)fprintf(stderr,"%s",r.err.data);

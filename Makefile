@@ -998,7 +998,7 @@ $(TEST_DIR)/gd4_flags: verification/gd4_flags.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 .PHONY: verify-gd4
-verify-gd4: verify-gd3 $(TEST_DIR)/gd4_check $(TEST_DIR)/gd4_extract $(TEST_DIR)/gd4_flags $(TEST_DIR)/gd4_state
+verify-gd4: verify-gd3 $(TEST_DIR)/gd4_check $(TEST_DIR)/gd4_extract $(TEST_DIR)/gd4_flags $(TEST_DIR)/gd4_state $(TEST_DIR)/gd4_width
 	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd4.c verification/gd4.sc
 	./$(TEST_DIR)/gd4_extract verification/gd3.sc $(TEST_DIR)/gd4-base.cert verification/gd4.sc $(TEST_DIR)/gd4.cert
 	cmp $(TEST_DIR)/gd3.cert $(TEST_DIR)/gd4-base.cert
@@ -1006,6 +1006,7 @@ verify-gd4: verify-gd3 $(TEST_DIR)/gd4_check $(TEST_DIR)/gd4_extract $(TEST_DIR)
 	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd4-state.c verification/gd3_state.sc
 	./$(TEST_DIR)/gd4_flags verification/gd3_state.sc $(TEST_DIR)/gd4-state.c
 	./$(TEST_DIR)/gd4_state
+	./$(TEST_DIR)/gd4_width
 verify-proofs: verify-gd4
 $(TEST_DIR)/gd4_state: verification/gd4_state.c verification/gd3_state.c src/check/borrowck.c src/check/moveck.c src/mir/lower.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
@@ -1019,3 +1020,6 @@ verify-saved-decisions: $(TEST_DIR)/fuzz_m3
 	./$(TEST_DIR)/fuzz_m3 --classify "$(SC_FUZZ_REPLAY)" "$(NATIVE_COVERAGE_DIR)"
 verify-build-dependencies: verify-filc-policy verify-gd4
 	sha256sum $(BIN_RELEASE) $(TEST_DIR)/gd4_* $(TEST_DIR)/gd4.cert
+$(TEST_DIR)/gd4_width: verification/gd4_width.c src/mir/lower.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_CONDITION -o $@.new.$$$$ $(filter-out $(OBJ_REL_DIR)/mir/lower.o,$^) && mv -f $@.new.$$$$ $@
