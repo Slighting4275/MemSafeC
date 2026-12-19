@@ -5,9 +5,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 ## [Unreleased]
 ### MSC-024 proof replay (GD15)
 
-- Include the arbitrary loan multiplicity check in qualification and propagate demand through surviving, removed and incoming occurrences.
-- Check projected interval separation at arbitrary bit widths, weak assignment and destructor row helpers, and stream retirement across descriptor reuse. See the [qualification record](docs/verification/gd15/report.md).
-
+- Added `make verify-gd15` to the proof suite. Its standalone checker verifies that ordered, disjoint storage intervals cannot share a byte at any bit width. The 47-byte certificate passed replay and all 94 rejection checks.
+- Extended the loan multiplicity proof to track later reads of surviving and incoming references and cleanup reads of removed references. Checked weak updates and two destructor transfer helpers against preprocessed production code, conditional on valid analysis rows.
+- Verified stream ownership across repeated opens, failed setup, closes and descriptor reuse in the generated-C model. Compiler and runtime behavior are unchanged.
+- Passed all nine local gates on `8c61e71` with zero omissions. All 321 saved decisions matched GD14. Both review archives reconstructed byte for byte. General release authority, complete failure coverage, four physical target runs and independent assessment remain open. [GD15 qualification record](docs/verification/gd15/report.md)
 
 ### MSC-024 cleanup after an owned field overwrite (GD14)
 
