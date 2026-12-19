@@ -17,3 +17,7 @@ For [condition witnesses](docs/CONDITION_WITNESSES.md), preserve the ordinary GD
 ### Replaying projected ownership
 
 Use `make -j6 verify-gd6` and `make verify-evidence-preservation` with the required Fil-C driver. Read the [admission and substitution conditions](docs/GENERALIZED_OWNERSHIP.md) before changing a witness. A changed pin needs a new independent semantic review. Feed relative file paths, one per line, to `build/tests/gd6_snapshot build/evidence` and keep the directory it prints. Hash those copies before and after comparing. Separate validation roots keep legacy Wine prefixes and runtime output paths independent.
+
+### Borrowing changes
+
+Run `make -j6 verify-gd7 verify-historical-decisions IDENTITY_BASELINE=/path/to/verified/gd6/safec23` and the [GD7 replay](docs/LOAN_MULTIPLICITY.md). Include a case where one holder dies while a sibling from the same site is still used. Check the conflicting write and the permitted write after the final read. For changed call effects, exercise aliased inputs and outputs. Keep the [legacy outcomes](docs/verification/gd7/legacy.tsv) separate from the nine gates.

@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[GD7 loan multiplicity](LOAN_MULTIPLICITY.md) checks a repeated borrowing site, two surviving holders and heap cleanup in the same loop. The [clean candidate](verification/cfbea8e.md) passed nine gates. MSC-024 and nine other invariants remain partial. [Machine-readable results](verification/gd7-results.json)
+
 [GD6 generalized ownership](GENERALIZED_OWNERSHIP.md) connects projected transfers, surviving loans and reset to the same loop step. The [local report](verification/30021c9.md) records 75 conditional whole-function refinements, nine successful gates and pending physical qualification.
 
 [GD5 dynamic ownership](DYNAMIC_OWNERSHIP.md) checks conditional cleanup through a repeated loop step. [a417dff](verification/a417dff.md) passed nine gates without omissions. [Full results](verification/gd5-results.json) distinguish the conditional proof from execution samples. MSC-024 remains partial.

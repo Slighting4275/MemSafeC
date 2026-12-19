@@ -1,0 +1,49 @@
+{
+  "base": "5180fe8c2f477f4726bad91fd882fa33c9aa09c7",
+  "implementation": "cfbea8ee7da90905a6422f06f4e375faf2f061c1",
+  "report": "cfbea8e.json",
+  "invariant": "MSC-024",
+  "status": "partial",
+  "driver": "/opt/fil/bin/filcc",
+  "revision": "36f07a2f8f8141b3488d7ca20a680fd629886eeb",
+  "policy": {"commands":155,"invalid_overrides":10,"implicit_rules":2,"unintended_observed":0},
+  "qualification": {
+    "local_gates_passed":9,"omitted":0,"unexpected_resource_limits":0,
+    "reporter":1,"make":2,"reason":"same-source target qualification pending",
+    "physical":["linux-x86_64"],"emulated":["linux-aarch64","windows-x86_64"],
+    "cross_built":["macos-x86_64","macos-arm64"],"external_review":false
+  },
+  "restricted": {
+    "subject":"collect","certificate_bytes":16296,"mutations":830,
+    "checker_lines":313,"fragment_lines":65,"wire_lines":15,
+    "loans":5,"slots":38,"cuts":116,"aggregate_flows":10,
+    "source_demand_coordinates":52,"phase_rows":36,
+    "supplemental_demand_coordinates":4408,"demanded":269,"required_site_checks":715,
+    "all_route_primitives":0,"executable_proofs":0,
+    "conditional_functions_before":75,"conditional_functions_after":76
+  },
+  "bounded": {
+    "cut_accept":40,"cut_conflict":180,"site_comparisons":19800,
+    "emitted_heap":2592,"lir_paths":896,"lir_steps":311808,"modeled_reuses":960,
+    "historical_decisions":269,"codegen_pairs":2928,"earlier_hashes":10,
+    "sealed_per_tree":28,"expected_unsupported_per_tree":4,
+    "concurrent_relinks":4,"compiler_launches":143,"replacements":32,"rereads":128
+  },
+  "legacy": {
+    "test":{"failures":0,"unsupported_groups":4,"make":2},
+    "pre_tag":{"failures":0,"unsupported_groups":3,"make":2,"retry":false},
+    "saved_matches":321,"source_accepted":264,"encoded":261,
+    "SC0024":33,"SC0226":24,"SC0806":3,"fuzz_replay_make":2,
+    "compression_rows":294,"emulated_workloads":6
+  },
+  "reproduction": {
+    "inventory":"gd7/reproduction.tsv","builds":3,"snapshotted_files":2256,
+    "varying_logical_paths":144,"retained_instances":432,"lost_current":0,"lost_historical_gd5":1,
+    "first_candidate":{"varying_logical_paths":139,"retained_instances":417},
+    "hardware_hashes":80,"runtime_hashes":17,"review_checksums":11332,"mode_entries":12057,
+    "logical_bytes":7862101716,"allocated_bytes":6542286848,"saved_bytes":1344819200,
+    "source_bytes":2689256,"source_sha256":"88a506defaa412bf311b057f923238fd55840d965649e31ee404f3de75b51244",
+    "review_bytes":1945116714,"review_sha256":"13fdcca56f4b199cd1a6bd9f368788c9dc526303f51bb82e48620012a408d6ed",
+    "source_repeated_identically":true,"review_reconstructed_identically":true
+  }
+}

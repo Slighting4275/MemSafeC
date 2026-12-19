@@ -176,16 +176,16 @@ static void sc_invalidate_conflicting(ScBorrowState *st,
                 continue;
             }
             const ScLoan *ln = &loans[k];
-            if (!sc_place_conflicts(ln->place, access_place) &&
-                !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) {
-                continue;
-            }
-            /* Two-phase borrows allow shared reads before activation */
+            /* Shared reads cannot conflict with a reservation or a shared
+             * loan. Only eligible sites need the projection and ancestry walk. */
             if (!is_write && ln->is_two_phase) {
                 continue;
             }
-            /* Conflict if either the access is a write OR the loan is mutable */
             if (is_write || ln->is_mut) {
+                if (!sc_place_conflicts(ln->place, access_place) &&
+                    !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) {
+                    continue;
+                }
                 st->invalid[l] = true;
                 st->invalid_is_arena[l] = false;
                 st->invalid_span[l] = conflict_span;

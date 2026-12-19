@@ -1552,6 +1552,9 @@ static void sc_region_export_flow(ScRegionCheck *check, const ScBitSet *state, S
 
 /* Assign IDs in region slot order. Only ordinary scalar holders alias
  * local IDs. All other slots, including pointee views, have fresh IDs. */
+#ifdef SC_VERIFY_GD7
+#include "gd7_slots.h"
+#endif
 static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFunc *fn) {
     check->export_arena = arena;
     check->export_fn = fn;
@@ -1880,6 +1883,9 @@ bool sc_check_regions(ScArena *storage, ScDiagEngine *diag, const ScMirProgram *
 
     for (size_t i = 0; i < program.count; ++i) sc_region_bind_holders(&program.functions[i], storage, &prog->funcs[i]);
     for (size_t i = 0; i < program.count; ++i) (void)sc_region_solve(&program.functions[i], diag);
+#ifdef SC_VERIFY_GD7
+    for (size_t i = 0; i < program.count; ++i) mapping(program.functions + i);
+#endif
     for (size_t i = 0; i < program.count; ++i) sc_region_return_sources(storage, &program, program.functions[i].fn);
     for (size_t i = 0; i < program.count; ++i) free(program.functions[i].origins);
     sc_arena_destroy(&arena);

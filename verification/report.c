@@ -335,6 +335,8 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS GD4 78280 bytes, 14 condition origins") &&
             strstr(result.out.data,"PASS GD4 join induction") &&
             strstr(result.out.data,"PASS GD5 ownership loop") &&
+            strstr(result.out.data,"PASS 896 LIR paths") && strstr(result.out.data,"PASS accepted 40 required conflicts 180") &&
+            strstr(result.out.data,"PASS GD7 holder inclusion 116 boundaries") && strstr(result.out.data,"PASS GD7 frozen call rows") &&
             strstr(result.out.data,"PASS GD6 substitution 112 cases") && strstr(result.out.data,"PASS detached evidence") &&
             strstr(result.out.data,"PASS 384 mixed integer comparisons x 2 phases") &&
             strstr(result.out.data,"four wrong guard identities rejected") &&
@@ -528,6 +530,10 @@ static void record_refinement_inputs(const char *dir) {
         "verification/gd5.sc","verification/gd5_extract.c","verification/gd5_format.h",
         "verification/gd5_check.c","verification/gd5_runtime.c","verification/gd5_join.h","verification/gd5.sha256",
         "build/tests/gd5.cert","build/tests/gd5.c",
+        "verification/gd7_slots.h","verification/gd7_lir.c","verification/gd7_cuts.c",
+        "verification/gd7_fragment.h","verification/gd7.sc","verification/gd7_conflict.sc","verification/gd7_format.h","verification/gd7_check.c",
+        "verification/gd7_heap.c","verification/gd7_extract.c","verification/gd7_runtime.c","verification/gd7.sha256",
+        "build/tests/gd7.cert","build/tests/gd7.c",
         "verification/gd6.sc","verification/gd6_owned.sc","verification/gd6_check.c","verification/gd6_c.h",
         "verification/gd6_extract.c","verification/gd6_native.h","verification/gd6_substitution.h","verification/gd6_tokens.h","verification/gd6_format.h",
         "verification/gd6_nonnull.c","verification/gd6_runtime.c","verification/gd6_snapshot.c","verification/gd6.sha256",

@@ -66,3 +66,7 @@ The machine-readable source manifest normalizes working-file permissions to trac
 ## GD6 evidence
 
 The [GD6 report](verification/30021c9.md) separates the nine gates from the historical suites. `verify-proofs` runs the [closed loop theorem](GENERALIZED_OWNERSHIP.md) and the detached snapshot regression. Legacy pre-tag and test runs need the retained ABI inputs and their normal Wine initialization prerequisite. The [compatibility matrix](verification/gd6/legacy.tsv) keeps foreign comparisons and unencoded inputs visible.
+
+## GD7 demand and ownership
+
+`verify-proofs` runs `verify-gd7`. Use `make verify-gd7-replay` for the pinned certificate. The [mathematical specification](LOAN_MULTIPLICITY.md) lists the closed program, solver and emission assumptions. The [candidate report](verification/cfbea8e.md) distinguishes the independent backward calculation, forward implementation evidence, negative cases and unfinished physical qualification.
