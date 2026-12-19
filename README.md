@@ -6,6 +6,14 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### How GD9 tracks destructor reads and writes
+
+In the GD9 example, a guard decides whether cleanup copies an integer between two cells reached through nested reference fields. The independent checker derives both holder identities from the source and compares them with the production borrowing observations. [Example](verification/gd9.sc) · [Verification and replay](docs/GD9_STORAGE.md)
+
+The borrow checker skips transfers whose inputs and loan ancestry are unchanged and rules out impossible conflicts by loan root. At 128 projected holders, median CPU time fell from 2,268 to 108 ms on CPU 3 and from 2,249 to 127 ms on CPU 7 over nine alternating GD8/GD9 pairs. [CPU 3 measurements](docs/verification/gd9/scale3.tsv) · [CPU 7 measurements](docs/verification/gd9/scale7.tsv)
+
+Implementation `756decb` passed all nine local gates. A separate case exposed missing origin propagation when a destructor copies a sibling reference into surviving storage. MSC-024 remains partial and same-source physical qualification is pending. Run `make -j6 verify-gd9 verify-gd9-solver verify-filc-policy` to replay the focused checks. [Scope and open requirements](docs/GD9_STORAGE.md)
+
 ### Why a deferred read keeps a borrow live
 
 In the [GD8 example](verification/gd8_defer.sc), the compiler reports `SC0401` even though the print appears before the write.

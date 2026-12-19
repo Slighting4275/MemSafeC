@@ -142,8 +142,37 @@ static void lifetime_solution(ScArena *arena,const LifetimeGraph *g,const ScMirF
         sc_bstate_alloc(arena,&out[b],4,count);
         CHECK(!lifetime_row(&in[b]) && !lifetime_row(&out[b]));
     }
+    /* GD8 dense schedule, with the optional root filter absent. These
+     * graphs only issue direct loans so there are no shared ancestry rows. */
+    ScBorrowState before[6]={},after[6]={};
+    for(unsigned b=0;b<6;b++){
+        sc_bstate_alloc(arena,before+b,4,count);
+        sc_bstate_alloc(arena,after+b,4,count);
+    }
+    bool changed=true;
+    while(changed){
+        changed=false;
+        for(unsigned b=0;b<6;b++){
+            const ScMirBlock *bb=fn->blocks+b;
+            for(size_t p=0;p<bb->pred_count;p++)
+                (void)sc_bstate_join(before+b,after+bb->preds[p],4);
+            sc_bstate_copy(&scratch,before+b,4);
+            changed|=sc_transfer_borrow_block(fn,bb,loans,count,maps[b],&scratch,nullptr);
+            if(!sc_bstate_equals(after+b,&scratch,4)){
+                sc_bstate_copy(after+b,&scratch,4);
+                changed=true;
+            }
+        }
+    }
+    uint8_t index[4]={};
+    for(unsigned k=0;k<count;k++){
+        CHECK(!loans[k].place.has_deref&&loans[k].place.local<4);
+        index[loans[k].place.local]|=loans[k].is_mut?3:1;
+    }
+    scratch.roots=index;
     sc_solve_borrow_states(fn,loans,count,maps,in,out,&scratch);
     for (unsigned b=0;b<6;b++) {
+        CHECK(sc_bstate_equals(before+b,in+b,4)&&sc_bstate_equals(after+b,out+b,4));
         unsigned input=lifetime_row(&in[b]),output=lifetime_row(&out[b]);
         CHECK(input==entry[b] && output==exit_facts[b]);
         unsigned joined=0;

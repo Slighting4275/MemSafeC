@@ -1,0 +1,8 @@
+primitive	derivation	production	open
+d	Pair and Job prefix rank	sc_region_bind_holders	unions arrays coarse and computed projections
+r	conditional read through data.value	sc_region_drop_reads	all recursive effects and alias targets
+w	write through data.target	sc_transfer_borrow_block	reference replacement and unknown destinations
+u	sole automatic Job exit	sc_lower_exit sc_region_drop_reads	partial flags and nested callbacks
+q	three direct sites	sc_check_borrows_func	repeated descendants in this execution
+a	single self argument	sc_region_callee	general substitution
+k	return to surviving x y	commit	recursive continuations

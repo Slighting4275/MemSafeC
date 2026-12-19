@@ -16,6 +16,7 @@ static unsigned char bytes[Heap+64],init[Heap+64];
 static unsigned steps,epoch,used,paths,reuses;
 static W arena;
 static bool mapped,reuse;
+static bool gd9;
 static char trace[64];
 static unsigned location(W addr,unsigned size){
     if(addr>=Heap){
@@ -41,13 +42,15 @@ static W eval(ScLirFunc *fn,W *args,unsigned count,unsigned depth){
             case LIR_CONST:z=s.imm;break;
             case LIR_ARG:require(s.dst<count);z=args[s.dst];break;
             case LIR_COPY:z=a;break;
-            case LIR_EXTEND:require(s.size_bytes==4&&a<=7);z=a;break;
+            case LIR_EXTEND:require(s.size_bytes==4&&a<=(gd9?75u:7u));z=a;break;
             case LIR_ADD:z=a+t;break;
+            case LIR_MUL:require(gd9&&a<=10&&t<=10);z=a*t;break;
             case LIR_SUB:z=a-t;break;
             case LIR_AND:z=a&t;break;
             case LIR_OR:z=a|t;break;
             case LIR_NEG:z=0-a;break;
             case LIR_SHL:require(t<64);z=a<<t;break;
+            case LIR_SAR:require(gd9&&t<64&&a<=INT64_MAX);z=a>>t;break;
             case LIR_UDIV:require(t);z=a/t;break;
             case LIR_UREM:require(t);z=a%t;break;
             case LIR_CMP_EQ:z=a==t;break;
@@ -78,10 +81,11 @@ static W eval(ScLirFunc *fn,W *args,unsigned count,unsigned depth){
                 break;
             }
             case LIR_CALL:{
-                require(!depth&&!strcmp(name(s.callee),"observe")&&s.arg_count==1);
+                const char *callee=gd9?"commit":"observe";
+                require(!depth&&!strcmp(name(s.callee),callee)&&s.arg_count==1);
                 unsigned r=s.args[0];
                 require(r<Regs&&defined[r]);
-                z=eval(lookup("observe"),v+r,1,1);
+                z=eval(lookup(callee),v+r,1,1);
                 break;
             }
             case LIR_LOAD:case LIR_STORE:{
@@ -126,21 +130,32 @@ static void run(unsigned n,unsigned cut,unsigned mask){
     require(used==pos&&epoch==pos/3);
     paths++;
 }
-int main(void){
+int main(int argc,char **argv){
+    gd9=argc==2&&!strcmp(argv[1],"--gd9");
+    require(argc==1||gd9);
     ScTargetInfo t;
     require(sc_target_parse("x86_64-linux-gnu",&t));
-    ScFrontendSource input={.path="verification/gd8.sc"};
+    ScFrontendSource input={.path=gd9?"verification/gd9.sc":"verification/gd8.sc"};
     sc_frontend_init(&fe,&(ScFrontendOptions){.sources=&input,.source_count=1,.target=&t,.diagnostics=stderr});
     require(sc_frontend_run(&fe,SC_STAGE_CHECKED)==SC_STAGE_CHECKED);
     require(sc_lir_lower(&fe.arena,&fe.intern,&fe.diag,&t,&fe.sema,&fe.tu,&l));
     for(unsigned k=1;k<=2;k++){
         if(k==2)sc_lir_optimize(&fe.arena,&l,&t);
+        if(gd9){
+            for(unsigned c=0;c<2;c++)for(unsigned e=0;e<2;e++){
+                memset(init,0,sizeof init);
+                W args[]={c,e};
+                require(eval(lookup("run"),args,2,0)==(e?(c?37u:75u):35u));
+                paths++;
+            }
+            continue;
+        }
         for(unsigned n=0;n<=8;n++)for(unsigned c=0;c<=9;c++)
         for(unsigned m=0;m<4;m++)for(unsigned r=0;r<2;r++){
             reuse=r;
             run(n,c,m);
         }
     }
-    printf("PASS GD8 %u LIR paths %u steps %u modeled reuses\n",paths,steps,reuses);
+    printf("PASS GD%u %u LIR paths %u steps %u modeled reuses\n",gd9?9u:8u,paths,steps,reuses);
     sc_frontend_destroy(&fe);
 }

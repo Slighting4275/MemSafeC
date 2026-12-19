@@ -100,13 +100,21 @@ static bool step(void){
     return true;
 }
 /* Independent graph query: some path reaches a use before a strong kill. */
+static unsigned successors[N][N],degree[N];
 static bool reachable(unsigned i,unsigned h,bool *seen){
     if(seen[i])return false;
     seen[i]=true;
-    for(unsigned j=0;j<N;j++)if(edge[i][j]&&(use[j][h]||(!kill[j][h]&&reachable(j,h,seen))))return true;
+    for(unsigned k=0;k<degree[i];k++){
+        unsigned j=successors[i][k];
+        if(use[j][h]||(!kill[j][h]&&reachable(j,h,seen)))return true;
+    }
     return false;
 }
 static bool demand(void){
+    for(unsigned i=0;i<N;i++){
+        degree[i]=0;
+        for(unsigned j=0;j<N;j++)if(edge[i][j])successors[i][degree[i]++]=j;
+    }
     unsigned count=0;
     for(unsigned h=0;h<H;h++)for(unsigned i=0;i<N;i++){
         bool seen[N]={0};

@@ -12,6 +12,7 @@ static bool accept(const char **p,const char *word){
     *p+=n;return true;
 }
 #include "gd8_emitted.h"
+#include "gd9_bind.h"
 /* Decode the complete two list constructors and interpret the guard,
  * width and weak expressions over their independent input partitions. */
 static bool ranges(const char *unit){
@@ -73,6 +74,11 @@ int main(void){
     for(unsigned i=0;i<2;i++){
         Blob unit=read_file(i?"build/tests/gd8_debug.i":"build/obj-release/check/regionck.i");
         REQUIRE(ranges(unit.data));
+        REQUIRE(binding(unit.data));
+        char *guard=strstr(strstr(unit.data,"static void sc_region_bind_holders("),"fn->loan_slots >= SC_STORAGE_UNKNOWN");
+        REQUIRE(guard);
+        char *equal=strchr(guard,61);
+        *equal=32; REQUIRE(!binding(unit.data)); *equal=61;
         char *expr=strstr(strstr(unit.data,"static void sc_region_range("),"|| view.weak");
         REQUIRE(expr);
         memcpy(expr,"&&",2);

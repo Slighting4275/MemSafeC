@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 storage correspondence and borrowing performance (GD9)
+
+- Skip borrow transfers when their inputs and ancestry are unchanged. Use a loan-root index to rule out impossible conflicts before scanning holders. The 128-holder benchmark took 108.2 ms of median CPU time on CPU 3 and 127.0 ms on CPU 7, down from 2,267.5 ms and 2,249.2 ms with GD8.
+- Derive nested reference holder identities and check a guarded destructor read and integer write against production borrowing observations. Index the GD8 certificate checker's independently derived graph to reuse its successor lists during replay.
+- Implementation `756decb` passed all nine local gates without omissions. All 576 GD8 diagnostic cases and 2,928 historical code-generation comparisons matched. A supplemental destructor that copies a sibling reference exposed missing origin propagation to later reads. MSC-024 remains partial and same-source physical qualification is pending. [Evidence and replay](docs/GD9_STORAGE.md)
+
 ### MSC-024 alias-sensitive updates (GD8)
 
 - Added [a loop with direct, indexed and indirect writes](verification/gd8.sc). The independent checker follows references through destructor and deferred reads at 229 solver boundaries. Run `make verify-gd8-replay` to replay the certificate and 6,826 mutation checks. [Proof scope](docs/ALIAS_SENSITIVE_DEMAND.md)

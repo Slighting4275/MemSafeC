@@ -536,6 +536,8 @@ static void record_refinement_inputs(const char *dir) {
         "verification/gd8_heap.c","verification/gd8_extract.c","verification/gd8_runtime.c","verification/gd8.sha256",
         "verification/gd8_diff.c","verification/gd8_scale.c","verification/gd8_defer.sc","verification/gd8_conflict.sc",
         "build/tests/gd8.cert","build/tests/gd8.c",
+        "verification/gd9_bind.h","verification/gd9.sc","verification/gd9_extract.c","verification/gd9_check.c",
+        "verification/gd9_runtime.c","verification/gd9.sha256","build/tests/gd9.cert","build/tests/gd9.c",
         "verification/gd7_slots.h","verification/gd7_lir.c","verification/gd7_cuts.c",
         "verification/gd7_fragment.h","verification/gd7.sc","verification/gd7_conflict.sc","verification/gd7_format.h","verification/gd7_check.c",
         "verification/gd7_heap.c","verification/gd7_extract.c","verification/gd7_runtime.c","verification/gd7.sha256",

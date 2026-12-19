@@ -23,3 +23,5 @@ Use `make -j6 verify-gd6` and `make verify-evidence-preservation` with the requi
 For [GD8](docs/ALIAS_SENSITIVE_DEMAND.md), run `make verify-gd8` and `make verify-gd8-scaling`. Use a verified GD7 executable for the GD8 code-generation baseline. Include both destructor-only and defer-only uses when changing holder lifetimes.
 
 Run `make -j6 verify-gd7 verify-historical-decisions IDENTITY_BASELINE=/path/to/verified/gd6/safec23` and the [GD7 replay](docs/LOAN_MULTIPLICITY.md). Include a case where one holder dies while a sibling from the same site is still used. Check the conflicting write and the permitted write after the final read. For changed call effects, exercise aliased inputs and outputs. Keep the [legacy outcomes](docs/verification/gd7/legacy.tsv) separate from the nine gates.
+
+For changes to loan roots or scheduling, follow the [GD9 equivalence argument](docs/GD9_STORAGE.md). Keep the original predecessor order, the first invalidation reason and every alias-sensitive fallback under differential test.

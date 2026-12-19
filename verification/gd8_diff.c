@@ -67,7 +67,9 @@ int main(void){
         ScArena arena;
         sc_arena_init(&arena,4096);
         unsigned n=widths[t%11],h=1+sample()%38;
-        ScBorrowState a,b;
+        ScBorrowState a,b,indexed;
+        sc_bstate_alloc(&arena,&indexed,h,n);
+        indexed.roots=sc_arena_alloc_array(&arena,uint8_t,h);
         sc_bstate_alloc(&arena,&a,h,n);
         sc_bstate_alloc(&arena,&b,h,n);
         ScLoan loans[257]={0};
@@ -78,6 +80,8 @@ int main(void){
             loans[k].is_mut=sample()%2;
             loans[k].ancestors=sc_bitset_new(&arena,n);
             if(k)sc_bitset_set(&loans[k].ancestors,sample()%k);
+            indexed.roots[loans[k].place.local]|=loans[k].is_mut?3:1;
+            indexed.derived_mutable|=loans[k].is_mut&&loans[k].ancestors.words;
         }
         for(unsigned i=0;i<h;i++){
             a.invalid[i]=sample()%5==0;
@@ -85,12 +89,17 @@ int main(void){
             for(unsigned k=0;k<n;k++)if(sample()%(1+t%65)==0)sc_bitset_set(&a.loans[i],k);
         }
         sc_bstate_copy(&b,&a,h);
+        sc_bstate_copy(&indexed,&a,h);
         ScMirPlace p={.local=sample()%h,.has_deref=sample()%2};
         unsigned skip=sample()%(h+1);
         ScSpan where={.offset=t+1};
         const char *msg="GD8";
         reference(&a,h,loans,n,p,t%2,skip,where,msg);
         sc_invalidate_conflicting(&b,h,loans,n,p,t%2,skip,where,msg);
+        sc_invalidate_conflicting(&indexed,h,loans,n,p,t%2,skip,where,msg);
+        if(!sc_bstate_equals(&a,&indexed,h))return 1;
+        for(unsigned i=0;i<h;i++)if(a.invalid_span[i].offset!=indexed.invalid_span[i].offset||
+            a.invalid_msg[i]!=indexed.invalid_msg[i]||a.invalid_is_arena[i]!=indexed.invalid_is_arena[i])return 1;
         if(!sc_bstate_equals(&a,&b,h))return 1;
         for(unsigned i=0;i<h;i++)if(a.invalid_span[i].offset!=b.invalid_span[i].offset||
             a.invalid_msg[i]!=b.invalid_msg[i]||a.invalid_is_arena[i]!=b.invalid_is_arena[i])return 1;

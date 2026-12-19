@@ -1,0 +1,21 @@
+{
+  "implementation": "756decb0767d89801df4d8f1201cb57bd66bc240",
+  "parent": "979b0af9374067b694568ad3188251d7f29b8d67",
+  "baseline": "d307b290810f8f2dc978e6ff40a19fecb19180ac",
+  "qualification": "partial",
+  "supplemental_inclusion": {"status":"failed","production_masks":[1,4],"required_masks":[3,12],"experimental_masks":[3,12],"native_static_probe":"SC0802"},
+  "original_requirements": "completion.tsv",
+  "invariants": 28,
+  "partial": [15,17,19,20,21,23,24,25,26,27],
+  "gates": "gates.json",
+  "release": {"reporter":1,"make":2,"missing":"same-source physical qualification"},
+  "policy": {"commands":167,"invalid":10,"implicit":2,"unintended_observed":0,"installed_hashes":17},
+  "proof": {"source":"verification/gd9.sc","bytes":662,"refusals":1324,"holders":[18,19],"lir_paths":8,"lir_steps":412,"generated_c_runs":25,"universal_families":0,"conditional_functions":[78,79],"restricted_properties":[94,95]},
+  "inherited_rows": {"strengthened":3,"unchanged":61,"discharged":0,"narrowed":0,"new_trusted_interfaces":2},
+  "solver": {"direct_cfgs":4096,"folds_compared":4096,"width":1024,"rounds":1026,"transfers":3077,"skipped":1027,"queries":5272602,"folds":1032,"cpu3_ms":10668.620,"cpu7_ms":11870.975},
+  "diagnostics": {"required_conflicts":240,"accepted":222,"conservative":114,"unsupported":0,"unexplained":0},
+  "reproduction": {"source_sha256":"118eca258cb7e18069fa93c687418a2f879083cb5b1278541a1d13103b630f0d","source_bytes":2931703,"builds":3,"paths":496,"identical":343,"differing_instances_retained":459,"known_gd9_losses":0,"hardware_hashes":80,"codegen_matches":2928,"sealed_per_tree":{"ok":24,"expected_unsupported":4}},
+  "review":{"file":"final/msc024-review-756decb.tar.gz","bytes":1478643011,"sha256":"5c900e2ca4239235cdbf2c40bd86bec8c46fe8b8bb47bf8258a273b784eefb39","checksums":9366,"modes":9827},
+  "legacy":{"test":{"failures":0,"unsupported":4,"make":2},"pre_tag":{"failures":0,"unsupported":3,"make":2},"parity_equal":294,"fuzz_make":2},
+  "saved":{"matched":321,"mismatch":0,"SC0024":33,"SC0226":24,"SC0806":3,"encoded":261,"unencoded":60}
+}

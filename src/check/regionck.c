@@ -1886,6 +1886,10 @@ bool sc_check_regions(ScArena *storage, ScDiagEngine *diag, const ScMirProgram *
 #ifdef SC_VERIFY_GD7
     for (size_t i = 0; i < program.count; ++i) mapping(program.functions + i);
 #endif
+#ifdef SC_VERIFY_GD9
+    extern void gd9_regions(const ScRegionCheck *);
+    for (size_t i = 0; i < program.count; ++i) gd9_regions(program.functions + i);
+#endif
     for (size_t i = 0; i < program.count; ++i) sc_region_return_sources(storage, &program, program.functions[i].fn);
     for (size_t i = 0; i < program.count; ++i) free(program.functions[i].origins);
     sc_arena_destroy(&arena);

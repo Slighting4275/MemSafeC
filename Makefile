@@ -1157,7 +1157,7 @@ $(TEST_DIR)/gd8_debug.i: src/check/regionck.c $(OBJ_DBG_DIR)/check/regionck.o
 $(TEST_DIR)/gd8_check: verification/gd8_check.c verification/gd8_wire.h verification/gd8_paths.h verification/gd8.sc
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd8_runtime: verification/gd8_runtime.c verification/gd8_wire.h verification/gd8_emitted.h $(VERIFY_RUNNER)
+$(TEST_DIR)/gd8_runtime: verification/gd8_runtime.c verification/gd8_wire.h verification/gd8_emitted.h verification/gd9_bind.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd8_heap: verification/gd8_heap.c $(TEST_DIR)/gd8.c include/safec23.h stdlib/arena.h
@@ -1184,3 +1184,34 @@ verify-proofs verify-build-dependencies: verify-gd8
 $(TEST_DIR)/gd8_lir: verification/gd8_lir.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(LIB_REL_OBJS) && mv -f $@.new.$$$$ $@
+
+$(TEST_DIR)/gd9_extract: verification/gd9_extract.c src/check/regionck.c src/check/borrowck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -DSC_VERIFY_GD9 -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/regionck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd9.cert: verification/gd9.sc $(TEST_DIR)/gd9_extract
+	./$(TEST_DIR)/gd9_extract $< $@.new.$$$$ && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd9_check: verification/gd9_check.c verification/gd9.sc
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd9.c: verification/gd9.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd9_runtime: verification/gd9_runtime.c $(TEST_DIR)/gd9.c include/safec23.h stdlib/arena.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -I$(TEST_DIR) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+.PHONY: verify-gd9 verify-gd9-replay verify-gd9-scaling verify-gd9-solver
+verify-gd9-replay: $(TEST_DIR)/gd9_check $(TEST_DIR)/gd9.cert verification/gd9.sha256
+	sha256sum -c verification/gd9.sha256
+	./$< $(TEST_DIR)/gd9.cert verification/gd9.sc
+verify-gd9-scaling: $(TEST_DIR)/gd9_cost
+	./$< 1024
+verify-gd9-solver: $(TEST_DIR)/ownership_test $(TEST_DIR)/gd8_diff
+	./$<
+	./$(TEST_DIR)/gd8_diff
+verify-gd9: verify-gd9-replay $(TEST_DIR)/gd9_runtime $(TEST_DIR)/gd6_snapshot $(TEST_DIR)/gd8_lir
+	./$(TEST_DIR)/gd8_lir --gd9
+	./$(TEST_DIR)/gd9_runtime
+	printf "%s\n" build/tests/gd9.cert build/tests/gd9.c build/tests/gd9_check build/tests/gd9_extract build/tests/gd9_runtime build/safec23 | ./$(TEST_DIR)/gd6_snapshot build/gd9-evidence
+verify-proofs verify-build-dependencies: verify-gd9
+$(TEST_DIR)/gd9_cost: verification/gd8_scale.c src/check/borrowck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -DSC_VERIFY_GD9_COST -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@

@@ -133,3 +133,7 @@ The source parser and solver reconstruction in gd7_check.c share only the wire d
 ## GD8 solver alignment
 
 [GD8](ALIAS_SENSITIVE_DEMAND.md) trusts the pinned source interpretation, alignment of administrative MIR identities, observer, checker and basic C23, ABI and service contracts. The forward solution and future-demand search use independent equations. No production backward solver is assumed. Conflict batching requires stable origin rows and pure total overlap queries. See [GD8-01 through GD8-11](verification/gd8/kernel.tsv).
+
+### GD9
+
+The [offline validator](GD9_STORAGE.md) trusts the C23 execution environment, observer fidelity, administrative local convention and fixed type encodings. The root index relies on immutable loan places and allocated ancestry rows. Neither internal replay nor a matching LIR result verifies the host ABI, allocator, service-failure handling or linked code in general.
