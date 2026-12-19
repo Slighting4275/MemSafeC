@@ -5,9 +5,14 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
-### Destructor transfer checks
 
-GD17 checks that cleanup transfers use persistent holders and that borrowing rows retain loan origins and the first invalidation witness. Run `make verify-gd17` to replay the proof and inspect intermediate states. The [completion dashboard](docs/verification/gd17/report.md) separates these results from the remaining work on caller-specific cleanup and release authority.
+### How the borrow checker follows destructor writes (GD17)
+
+A destructor can copy a reference into an object that outlives it. If the copy is conditional, the borrow checker must keep track of both the old reference and the possible new one. GD17 checks that these transfers stay within the function’s storage and preserve the first recorded reason a borrow became invalid.
+
+Run `make -j6 verify-filc-policy verify-gd17` with Fil-C 0.687. Follow a two-step copy in the [GitHub walkthrough](https://github.com/Slighting4275/MemSafeC/wiki/Destructor-Transfer-Checks) or [GitLab walkthrough](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Destructor-Transfer-Checks).
+
+All nine local gates passed on `b254bea`. The [GD17 dashboard](docs/verification/gd17/report.md) explains which cleanup effects the compiler still needs to prove it captures before it can establish general release authority.
 
 ### Keeping references across repeated arena allocations (GD16)
 
