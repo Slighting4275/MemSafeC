@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD20](verification/gd20/rules.md) replays GD19 and adds affine and byte-state checks, dispatch decoding, and a Fil-C AST inventory. Trust includes the source decoders, object model, replay kernel and host services. Alias confinement and extraction completeness remain internal obligations.
+
 [GD19](verification/gd19/rules.md) relies on the scope lexer, allocator and walk decoders, cover checks, graph replay and shared SHA-256 implementation. Digest equality binds inputs. It cannot certify the decoders or establish indirect frame preservation.
 
 [GD18](verification/gd18/rules.md) adds a release-source scanner, a type reachability and substitution checker, and a post-teardown observer. These rely on C initialization semantics, allocator contracts, Fil-C and the correctness of the decoders. Indirect write coverage and complete source event extraction remain open.

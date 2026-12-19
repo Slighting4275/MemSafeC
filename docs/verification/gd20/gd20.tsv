@@ -1,0 +1,20 @@
+id	before	proposition	subject	method	requires
+GD-01	trust	Fil-C implements C23 object, checked arithmetic and initialization semantics	host and kernel	GD19 assumptions.tsv	-
+service	trust	disjoint live allocations, fundamental alignment, realloc, memory operations, diagnostic and abort contracts	libc and OS	external	GD-01
+kernel	trust	decoding and inference faithfully implement stated rules	verification tools	review	GD-01
+padding	checked	power of two slack bounds	GD16 discharge.tsv	bit induction	kernel
+digit	checked	increment and decrement carry equations	gd19_check	arithmetic19	kernel
+stack	conditional	fresh push, empty word, pop, terminal guards for represented stack	sc_enter_scope sc_leave_scope	GD19 stack19	digit service
+sites	structural	root block for switch pairs and designated initializers	lower.i	GD19 scope19	kernel
+init	open	arena fields initialized at frontend construction before interner binding	sc_frontend_init sc_arena_init	field transfer	GD-01 kernel
+extent	open	accepted cursor suffix and fresh prefix enclose request with preserved old bytes	sc_arena_alloc_aligned sc_arena_calloc_aligned	interval composition	padding service kernel
+frame	open	contained write preserves disjoint live bytes for each order and owner	all writers	byte projection	GD-01 kernel
+chain	open	arbitrary well-framed allocation history retains owned chunks and published scopes	arena.i lower.i	inductive separation	init extent frame stack
+suffix	open	positive suffix removal indexes a smaller live variable prefix	sc_leave_scope	natural descent	kernel
+table	open	nonempty MIR table allocation failure cannot reach root publication	sc_lower_to_mir	null split	service kernel
+merge	open	every merge copy has distinct readable source and bounded destination with representable totals	frontend_parse frontend_parse_source sc_parse	derive live declaration vector lengths and disjointness	extent frame
+prior	open	all other pre-MIR aliases including diagnostics preserve metadata and occupied extents	main check_choice sc_frontend_run frontend_step frontend_parse pass_typecheck pass_ranges pass_threads	typed provenance across calls and pass dispatch	merge chain
+nested	open	all lowering indirect writes preserve context, live arrays, links and ownership	sc_lower_to_mir sc_lower_stmt_impl and call closure	region and capacity analysis	table chain suffix
+control	open	all traversals establish required state at each invocation and restoration	pass_mir sc_lower_stmt sc_lower_stmt_impl	structural induction and finite recursive prefixes	prior nested sites
+consumer	open	published links remain related through all uses and last use precedes teardown	sc_mir_add_local sc_push_var sc_frontend_destroy	lifetime simulation	control frame
+h	conditional	original universal production route	verification/primitive_registry.tsv	code 10	consumer control stack
