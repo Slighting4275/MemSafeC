@@ -121,3 +121,7 @@ kernel review remain explicit obligations.
 ## GD5 execution boundary
 
 The [standalone checker](../verification/gd5_check.c) and [dependency ledger](verification/gd5/kernel.tsv) retain trust in a reviewed closed source rule, artifact extraction, site labels, LIR field interpretation, private storage, helper summaries, target ABI and host execution. The generated C scan checks selected ordering under a byte pin. Replaying a checksum cannot validate the checker. See [GD5](DYNAMIC_OWNERSHIP.md) for the distinction between semantic scope generations and physical storage.
+
+## GD6 projected ownership
+
+The [replay boundary](GENERALIZED_OWNERSHIP.md) includes the hand interpretation of pinned bytes, observer fidelity, native slot representation, C statement expressions, the checker and the implementation environment. The independent service guard check assumes correct OS responses and terminal traps. The [additional premises](verification/gd6/kernel.tsv) identify the call, storage and projection obligations that remain. Only the wire types are shared between the core producer and checker. A hash binds bytes and conveys no semantic guarantee.

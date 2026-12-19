@@ -24,6 +24,8 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
+[GD6 replay](docs/GENERALIZED_OWNERSHIP.md) follows a mutable reference to a nested field across loop iterations. It checks when a projected member moves, which destructor runs and when the parent can write again. Run `make -j6 verify-gd6 verify-evidence-preservation` for the closed example. [All nine local gates passed](docs/verification/30021c9.md). MSC-024 remains partial.
+
 In the [GD5 loop](verification/gd5.sc), one branch moves a pair and sometimes installs a new pair in the same slot. [GD5 replay](docs/DYNAMIC_OWNERSHIP.md) checks which version needs cleanup on continue, break, return and ordinary completion. Run `make -j6 verify-gd5` to check the source rule, safety MIR, both native LIR phases and generated C observations. The symbolic result applies to this loop under the documented assumptions. [All nine local gates passed](docs/verification/a417dff.md). Physical target evidence and external review remain open.
 
 In the [GD4 example](verification/gd4.sc), `climb(1, 4)` evaluates `x < y` four times. The first three evaluations enter the body. The fourth exits and returns `17`. Safety MIR keeps the reads and branch destinations but drops the comparison operator. A [condition witness](docs/CONDITION_WITNESSES.md) ties each visit to its operands, initialization state and destination.

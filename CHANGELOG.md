@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 projected ownership (GD6)
+
+- Added [conditional loop replay](docs/GENERALIZED_OWNERSHIP.md) across safety MIR, both native LIR phases and a closed generated C fragment.
+- Checked the direct partial-move diagnostic against release and debug preprocessing.
+- Added detached evidence capture and initialized the legacy Wine prefix before output-sensitive tests.
+- Recorded [local qualification and open requirements](docs/verification/30021c9.md). No language features changed.
+
 ### MSC-024 dynamic ownership (GD5)
 
 - Added [loop replay](docs/DYNAMIC_OWNERSHIP.md) for conditional movement, reinitialization, mutable reborrowing and deterministic cleanup. The checker evaluates one symbolic step under 64 guard valuations and rejects 35 incorrect witnesses.

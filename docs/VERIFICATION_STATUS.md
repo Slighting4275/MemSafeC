@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[GD6 generalized ownership](GENERALIZED_OWNERSHIP.md) connects projected transfers, surviving loans and reset to the same loop step. The [local report](verification/30021c9.md) records 75 conditional whole-function refinements, nine successful gates and pending physical qualification.
+
 [GD5 dynamic ownership](DYNAMIC_OWNERSHIP.md) checks conditional cleanup through a repeated loop step. [a417dff](verification/a417dff.md) passed nine gates without omissions. [Full results](verification/gd5-results.json) distinguish the conditional proof from execution samples. MSC-024 remains partial.
 
 [GD4 condition witnesses](CONDITION_WITNESSES.md) bind source operands to the observed safety branch. [adac849](verification/adac849.md) passed nine local gates with no omissions. The [report](verification/adac849.json) retains the incomplete physical qualification.

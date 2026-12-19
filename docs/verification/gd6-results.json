@@ -1,0 +1,53 @@
+{
+  "base": "a8b275b3a519f6da8bef1a971655e8a61b903b7a",
+  "implementation": "30021c96e9dd68deeb3d92972a7c9705bae1d97d",
+  "report": "30021c9.json",
+  "invariant": "MSC-024",
+  "status": "partial",
+  "driver": "/opt/fil/bin/filcc",
+  "revision": "36f07a2f8f8141b3488d7ca20a680fd629886eeb",
+  "policy": {"commands":148,"invalid_overrides":10,"implicit_rejections":2,"observed_unintended":0},
+  "proof": {
+    "scope":"conditional finite-prefix induction for pinned carry",
+    "historical_hash_matches_per_tree":9,
+    "certificate_bytes":74904,
+    "checker_lines":543,
+    "shared_wire_lines":14,
+    "guards":4,
+    "loans":4,
+    "input_classes":7,
+    "symbolic_cases":112,
+    "block_counts":[13,32,62],
+    "rejected_changes":44,
+    "supplemental_guard_mutations":16,
+    "supplemental_owned_mutations":8,
+    "universal_production_families":0,
+    "conditional_functions":75,
+    "executable_proofs":0
+  },
+  "bounded":{"nonnull_and_nullable_cases":288,"instrumented_activations":43560,"resets":74778,"adjacent_address_reuses":0},
+  "qualification":{
+    "passed":9,"omitted":0,"unexpected_resource_limits":0,"release_reporter":1,"make":2,
+    "reason":"missing same-source physical target evidence",
+    "physical":["Linux x86-64"],
+    "qemu":["Linux AArch64"],
+    "wine":["Windows x86-64"],
+    "cross_built":["macOS Intel","macOS Apple Silicon"],
+    "external_review":false,"release_qualified":false,
+    "codegen_matches":2928,"sealed_per_build":{"accepted":24,"unsupported":4}
+  },
+  "legacy":{
+    "test":{"failures":0,"unsupported_groups":4,"make":2},
+    "pre_tag":{"failures":0,"unsupported_groups":3,"make":2,"retry":false},
+    "saved_matches":321,"encoded":261,"SC0024":33,"SC0226":24,"SC0806":3,
+    "fuzz_replay_make":2,"compression_rows":294,"emulated_workloads":6
+  },
+  "reproduction":{
+    "builds":3,"inventory":"gd6/reproduction.tsv","snapshotted_files":2187,
+    "varying_logical_paths":140,"retained_instances":420,"lost_current":0,"lost_historical_gd5":1,
+    "hardware_hashes":80,"runtime_hashes":17,"review_checksums":8376,"mode_entries":8978,
+    "source_bytes":2579654,"source_sha256":"e6928a0652de387eb20293e463fb1e57795e342e31bf82bdd254a245049ba4e3",
+    "review_bytes":1281924564,"review_sha256":"3c8708c72aa32335badd49360064c151880f968df6f49ebfc920527e6447ccb7",
+    "source_repeated_identically":true,"review_reconstructed_identically":true
+  }
+}

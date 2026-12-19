@@ -1,0 +1,5 @@
+subject	before_min	before_med	before_max	before_iqr	after_min	after_med	after_max	after_iqr	delta_ms	delta_pct	speedup	prepare_ms	ranges	index_bytes	observation
+pair-moves	62.2960	68.6160	72.0430	3.6510	62.7080	65.8530	69.2780	4.9290	-2.7630	-4.03	1.04	0.0000	0	0	10000
+field-takes	43.2110	49.2020	51.6600	4.3240	44.5740	47.6120	53.3400	6.0150	-1.5900	-3.23	1.03	0.0000	0	0	10000
+solver-and-demand	30.0990	34.4470	35.5350	2.4720	31.6270	33.6030	34.7430	2.1170	-0.8440	-2.45	1.03	0.0000	0	0	500
+cleanup-guards	3.4190	3.7540	4.0240	0.3080	3.4120	3.8990	4.8340	0.6300	0.1450	3.86	0.96	0.0000	0	0	10000

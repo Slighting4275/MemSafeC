@@ -13,3 +13,7 @@ Keep new or changed safety rules connected to the permanent invariant IDs. State
 For [condition witnesses](docs/CONDITION_WITNESSES.md), preserve the ordinary GD3 image comparison. Keep the standalone verifier independent of the extractor. Use separate build directories for concurrent validation and retain the hashes printed by `make verify-build-dependencies`.
 
 [GD5 replay](docs/DYNAMIC_OWNERSHIP.md) depends on the exact source and generated images. Preserve the independent path rule when changing projection code. Report proof failures, unsupported cases and resource limits separately. See the [archived test input instructions](docs/FILC_POLICY.md#legacy-rejection-inputs).
+
+### Replaying projected ownership
+
+Use `make -j6 verify-gd6` and `make verify-evidence-preservation` with the required Fil-C driver. Read the [admission and substitution conditions](docs/GENERALIZED_OWNERSHIP.md) before changing a witness. A changed pin needs a new independent semantic review. Feed relative file paths, one per line, to `build/tests/gd6_snapshot build/evidence` and keep the directory it prints. Hash those copies before and after comparing. Separate validation roots keep legacy Wine prefixes and runtime output paths independent.
