@@ -107,6 +107,8 @@ static bool sc_drop_union(ScRegionCheck *check, ScBitSet *state, ScMirStmt *stmt
  * pointers may alias, so use all compatible pairs for those. */
 static void sc_drop_instantiate(ScRegionCheck *check, ScBitSet *state, ScMirStmt *stmt,
                                 ScRegionView view, ScRegionCheck *body, ScDiagEngine *diag) {
+    if (sc_region_width(view) && (!view.slot || view.slot >= check->slot_count ||
+        sc_region_width(view) > check->slot_count - view.slot)) abort();
     sc_drop_collect(body);
     bool changed;
     do {
@@ -118,6 +120,8 @@ static void sc_drop_instantiate(ScRegionCheck *check, ScBitSet *state, ScMirStmt
                 if (!sc_bitset_test(&state[view.slot+p->destination], id)) continue;
                 ScRegionView dst = id == SC_REGION_UNKNOWN ? check->unknown_memory : check->origins[id].view;
                 if (!sc_region_width(dst)) continue;
+                if (!dst.slot || dst.slot >= check->slot_count ||
+                    sc_region_width(dst) > check->slot_count - dst.slot) abort();
                 uint32_t index = dst.layout->coarse ? 0 : p->source;
                 if (index >= sc_region_width(dst)) continue;
                 if (p->value.leaf == SC_LOCAL_NONE) {
@@ -130,6 +134,8 @@ static void sc_drop_instantiate(ScRegionCheck *check, ScBitSet *state, ScMirStmt
                     if (!sc_bitset_test(&state[source], k)) continue;
                     ScRegionView src = k == SC_REGION_UNKNOWN ? check->unknown_memory : check->origins[k].view;
                     if (!sc_region_width(src)) continue;
+                    if (!src.slot || src.slot >= check->slot_count ||
+                        sc_region_width(src) > check->slot_count - src.slot) abort();
                     uint32_t leaf = src.layout->coarse ? 0 : p->value.leaf;
                     if (leaf < sc_region_width(src))
                         changed |= sc_drop_union(check, state, stmt, id, dst.slot+index, src.slot+leaf, diag);

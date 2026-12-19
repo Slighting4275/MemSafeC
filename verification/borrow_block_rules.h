@@ -253,7 +253,7 @@ static bool caller_steps(const char *unit) {
     bool seed_and=borrow_choice(&seed,"&&","||");
     need(&result,"return regions_ok");
     bool accept_or=borrow_choice(&result,"||","&&");
-    if (!need(&count,"fn->blocks[b].stmts[i].return_sources!=nullptr){n_loans++;}") ||
+    if (!need(&count,"fn->blocks[b].stmts[i].return_sources!=nullptr){if(n_loans==(4294967295U))abort();n_loans++;}") ||
         !need(&map,"returned){stmt_maps[b][i]=lid;") ||
         !need(&seed,"!sc_type_is_reference(local->type))continue;") ||
         !need(&result,"!sc_diag_has_errors(diag);}")) return false;

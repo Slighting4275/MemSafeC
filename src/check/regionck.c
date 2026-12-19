@@ -1573,6 +1573,7 @@ static void sc_region_export_flow(ScRegionCheck *check, const ScBitSet *state, S
 #include "gd7_slots.h"
 #endif
 static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFunc *fn) {
+    if (fn->local_count > SC_STORAGE_UNKNOWN) abort();
     check->export_arena = arena;
     check->export_fn = fn;
     check->holders = sc_arena_alloc_array(check->scratch, uint32_t, check->slot_count);
@@ -1580,8 +1581,10 @@ static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFu
     for (uint32_t i = 0; i < check->slot_count; ++i) check->holders[i] = SC_LOCAL_NONE;
     for (uint32_t i = 0; i < fn->local_count; ++i) {
         ScRegionView v = check->locals[i].view;
-        if (sc_region_width(v) == 1 && sc_type_is_reference(fn->locals[i].type))
+        if (sc_region_width(v) == 1 && sc_type_is_reference(fn->locals[i].type)) {
+            if (!v.slot || v.slot >= check->slot_count) abort();
             check->holders[v.slot] = i;
+        }
     }
     for (uint32_t i = 0; i < check->slot_count; ++i) {
         if (i == 0) continue;

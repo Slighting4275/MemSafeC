@@ -209,6 +209,7 @@ static bool origin_region_body(const char *unit) {
         "s->loan_flow = flow; "
         "}")) return false;
     if (!cleanup_body(unit, "static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFunc *fn) {",
+        "if (fn->local_count > SC_STORAGE_UNKNOWN) abort(); "
         "check->export_arena = arena; "
         "check->export_fn = fn; "
         "check->holders = ((uint32_t *)sc_arena_calloc_aligned((check->scratch), (check->slot_count), sizeof(uint32_t), alignof(uint32_t))); "
@@ -217,7 +218,7 @@ static bool origin_region_body(const char *unit) {
         "for (uint32_t i = 0; i < fn->local_count; ++i) { "
         "ScRegionView v = check->locals[i].view; "
         "if (sc_region_width(v) == 1 && sc_type_is_reference(fn->locals[i].type)) "
-        "check->holders[v.slot] = i; "
+        "{ if (!v.slot || v.slot >= check->slot_count) abort(); check->holders[v.slot] = i; } "
         "} "
         "for (uint32_t i = 0; i < check->slot_count; ++i) { "
         "if (i == 0) continue; "
