@@ -172,6 +172,11 @@ static void sc_mir_term_branch(ScLowerCtx *lc, uint32_t t_bb, uint32_t f_bb, ScS
     }
 }
 
+#ifdef SC_VERIFY_CONDITION
+extern void sc_verify_expression(const ScMirFunc *, uint32_t, const ScExpr *, uint32_t);
+extern void sc_verify_condition(const ScMirFunc *, uint32_t, const ScExpr *, uint32_t, uint32_t);
+#endif
+
 static void sc_mir_term_condition(ScLowerCtx *lc, const ScExpr *cond,
                                   uint32_t then_bb, uint32_t else_bb) {
     if (cond->kind == SC_EXPR_BOOL || cond->kind == SC_EXPR_INT) {
@@ -179,6 +184,9 @@ static void sc_mir_term_condition(ScLowerCtx *lc, const ScExpr *cond,
         sc_mir_term_goto(lc, taken ? then_bb : else_bb, cond->span);
     } else {
         sc_mir_term_branch(lc, then_bb, else_bb, cond->span);
+#ifdef SC_VERIFY_CONDITION
+        sc_verify_condition(lc->fn, lc->cur_block, cond, then_bb, else_bb);
+#endif
     }
 }
 
@@ -434,6 +442,9 @@ static void sc_check_variant(ScLowerCtx *lc, const ScExpr *m) {
 static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_LOCAL_NONE;
     uint32_t result = sc_lower_expr_impl(lc, e, expected_ty, allow_move);
+#ifdef SC_VERIFY_CONDITION
+    sc_verify_expression(lc->fn, lc->cur_block, e, result);
+#endif
     sc_recursion_leave(lc->diag);
     return result;
 }

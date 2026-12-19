@@ -439,7 +439,22 @@ static void replay_path(char *out, size_t size, const char *dir, const char *nam
     }
 }
 
-static int fuzz_replay(const char *archive, const char *object_dir, FILE *devnull) {
+/* Frozen GD3 check decisions, keyed by a checksum-verified archive. */
+static const char *expected_diagnostic(const char *name) {
+    unsigned id;
+    if (sscanf(name, "case-%u.sc", &id) != 1) return nullptr;
+    switch (id) {
+    case 616: case 1749: case 2341: case 2757: case 3081: case 3243:
+    case 5744: case 6208: case 7223: case 7887: case 8642:
+        return "error[SC0024]";
+    case 9: case 12: case 138: case 1911: case 4377: case 5801: case 6492: case 9731:
+        return "error[SC0226]";
+    case 6206: return "error[SC0806]";
+    default: return nullptr;
+    }
+}
+
+static int fuzz_replay(const char *archive, const char *object_dir, FILE *devnull, bool classify) {
     static const char BRIDGE[] = "tests/native_coverage/alloc_bridge.sc";
     capture_dir = archive;
     FILE *manifest = capture_open("failures.tsv", "r");
@@ -449,7 +464,7 @@ static int fuzz_replay(const char *archive, const char *object_dir, FILE *devnul
     size_t cap = 0;
     size_t passed[sizeof TRIPLES / sizeof TRIPLES[0]][3] = {};
     size_t total[sizeof TRIPLES / sizeof TRIPLES[0]] = {};
-    size_t failures = 0, rows = 0;
+    size_t failures = 0, rows = 0, diagnostics = 0, wide = 0;
 
     if (getline(&line, &cap, manifest) < 0 ||
         strcmp(line, "case\ttarget\tstage\ttrap_overflow\tseed_path\treason\n") != 0) {
@@ -483,9 +498,30 @@ static int fuzz_replay(const char *archive, const char *object_dir, FILE *devnul
         size_t len;
         char *buf = slurp(path, &len);
         bool trap_overflow = strcmp(trap, "1") == 0;
-        FuzzStage stage = fuzz_target(buf, len, seed_path, &target, devnull, nullptr,
+        const char *expected = classify ? expected_diagnostic(name) : nullptr;
+        FILE *capture = expected ? tmpfile() : devnull;
+        if (!capture) return 1;
+        FuzzStage stage = fuzz_target(buf, len, seed_path, &target, capture, nullptr,
                                       trap_overflow, nullptr, reason, sizeof reason);
         ReplayDependency dependency = replay_dependency(stage, reason);
+        if (expected) {
+            char message[1024];
+            rewind(capture);
+            bool matches = fgets(message, sizeof message, capture) &&
+                           !strncmp(message, expected, strlen(expected));
+            bool unsupported = !strcmp(expected, "error[SC0806]");
+            if (unsupported) matches = matches && strstr(message, "_BitInt wider than 64 bits");
+            if (fclose(capture) || !matches || stage != (unsupported ? FUZZ_LOWERING_FAILED :
+                !strcmp(expected, "error[SC0024]") ? FUZZ_REJECTED : FUZZ_PARSED)) {
+                fprintf(stderr, "FAIL %s %s expected %s stage %d\n", name, triple, expected, stage);
+                ++failures;
+            } else {
+                printf("%s %s %s %s\n", unsupported ? "UNSUPPORTED" : "REJECTED", name, triple, expected);
+                if (unsupported) ++wide; else ++diagnostics;
+            }
+            free(buf);
+            continue;
+        }
         if (dependency == REPLAY_ENTRY || dependency == REPLAY_ALLOCATOR) {
             char dir[1024], object[1024];
             replay_path(dir, sizeof dir, object_dir, triple);
@@ -524,6 +560,10 @@ static int fuzz_replay(const char *archive, const char *object_dir, FILE *devnul
     fclose(manifest);
     free(line);
     free(bridge);
+    if (classify) {
+        printf("saved rows %zu diagnostics %zu unsupported %zu mismatches %zu\n", rows, diagnostics, wide, failures);
+        if (rows != 321 || diagnostics != 57 || wide != 3) return 1;
+    }
     return failures == 0 ? 0 : 1;
 }
 
@@ -533,8 +573,8 @@ int main(int argc, char **argv) {
     if (devnull == nullptr) return 1;
     if (argc != 1) {
         int rc = 1;
-        if (argc == 4 && strcmp(argv[1], "--replay") == 0) {
-            rc = fuzz_replay(argv[2], argv[3], devnull);
+        if (argc == 4 && (!strcmp(argv[1], "--replay") || !strcmp(argv[1], "--classify"))) {
+            rc = fuzz_replay(argv[2], argv[3], devnull, !strcmp(argv[1], "--classify"));
         } else {
             fprintf(stderr, "usage: %s [--replay archive-dir object-dir]\n", argv[0]);
         }

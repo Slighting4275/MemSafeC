@@ -191,4 +191,5 @@ int main(int argc,char **argv){
     if(!a||!b||memchr(input,0,a)||memchr(generated,0,b)||load(argv[3],&image,sizeof image)!=sizeof image)return 1;
     if(!verify()||!negatives())return 1;
     printf("PASS GD3 predicates 12 guards 5 order classes 120 LIR paths 20 mutations %zu bytes\n",sizeof image);
+    return 0;
 }

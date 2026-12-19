@@ -7,6 +7,9 @@
 #define shape(x) do { if(!(x)){fprintf(stderr,"unsupported observation %d\n",__LINE__);exit(2);} }while(0)
 #define capacity(x) do {if(!(x))exit(3);}while(0)
 static ScFrontend fe;
+#ifdef SC_VERIFY_CONDITION
+static void solution(unsigned,ScMirFunc *,ScDecl *);
+#endif
 static Image image={.version=1};
 static Word spelling(ScSymId sym){
     const char *s=sc_intern_str(&fe.intern,sym);
@@ -46,9 +49,9 @@ static void syntax(Subject *o,ScDecl *d){
 static bool direct(ScMirPlace p){
     return !p.has_index&&!p.has_deref&&!p.field_depth&&!p.overlap_at&&!p.ref_path;
 }
-static void observe(Subject *o,ScMirFunc *f,ScDecl *d){
-    shape(f->name==d->name&&f->local_count==5);
-    for(unsigned j=0;j<5;j++){
+static void observe(Subject *o,ScMirFunc *f,ScDecl *d,unsigned locals){
+    shape(f->name==d->name&&f->local_count==locals);
+    for(unsigned j=0;j<locals;j++){
         ScMirLocal *l=f->locals+j;
         shape(l->is_param==(j<2)&&l->is_temp==(j>=2)&&!l->is_static);
         if(j<2)shape(l->decl==d->func.params+j&&l->name==d->func.params[j].name);
@@ -99,7 +102,10 @@ int main(int argc,char **argv){
     shape(fe.tu.decl_count==FUNCTIONS+1&&fe.mir.func_count==FUNCTIONS+1);
     for(unsigned i=0;i<FUNCTIONS;i++){
         syntax(image.fn+i,fe.tu.decls[i]);
-        observe(image.fn+i,fe.mir.funcs+i,fe.tu.decls[i]);
+        observe(image.fn+i,fe.mir.funcs+i,fe.tu.decls[i],5);
+#ifdef SC_VERIFY_CONDITION
+        solution(i,fe.mir.funcs+i,fe.tu.decls[i]);
+#endif
     }
     ScLirProgram l={};
     shape(sc_lir_lower(&fe.arena,&fe.intern,&fe.diag,&t,&fe.sema,&fe.tu,&l));
@@ -111,4 +117,5 @@ int main(int argc,char **argv){
     sc_frontend_destroy(&fe);
     FILE *out=fopen(argv[2],"wb");
     if(!out||fwrite(&image,1,sizeof image,out)!=sizeof image||fclose(out))return 4;
+    return 0;
 }

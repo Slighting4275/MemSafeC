@@ -25,11 +25,12 @@ int main(void){
         REQUIRE(r.status==2&&!strstr(r.out.data," -o "));
         free_result(r);
     }
-    Result r=run_command((const char *[]){"make","-Bn","release","debug","build/tests/filc_policy","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/gd3_ctype.i","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
+    Result r=run_command((const char *[]){"make","-Bn","release","debug","build/tests/filc_policy","build/tests/gd4_check","build/tests/gd4_extract","build/tests/gd4_flags","build/tests/gd4_state","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/gd3_ctype.i","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
     REQUIRE(!r.status);
     unsigned count=0;
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
         if(!strstr(p," -o "))continue;
+        if(!strstr(p," -c ")&&!strstr(p," -E "))REQUIRE(strstr(p,".new.$$ ")&&strstr(p," && mv -f "));
         char *debug=strstr(p," -fno-inline ");
         if(debug)memset(debug+1,' ',strlen("-fno-inline"));
         REQUIRE(command(p));
@@ -37,7 +38,7 @@ int main(void){
         count++;
     }
     free_result(r);
-    REQUIRE(count>=132);
+    REQUIRE(count>=138);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){

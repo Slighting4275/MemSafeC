@@ -40,6 +40,14 @@ static bool step(const Case *c,unsigned mask){
     return (result|x)==(mask!=0);
 }
 static bool verify(const char *bytes,unsigned *rows){
+    p=strstr(bytes,"typedef enum ScExprKind : uint8_t {");
+    if(!p||!accept("typedef enum ScExprKind : uint8_t {"))return false;
+    const char *tags[]={"INT = 0","FLOAT","BOOL","CHAR","STR","NULLPTR","IDENT","UNARY",
+        "BINARY","TERNARY","CALL","MEMBER","INDEX","SUBSLICE","TAKE","BIT_CAST",
+        "CAST","TYPE_QUERY","SIZEOF_EXPR","INIT_LIST","ARENA_ALLOC","DROP_FREE","GENERIC"};
+    for(unsigned i=0;i<sizeof tags/sizeof *tags;i++)
+        if(!accept("SC_EXPR_")||!accept(tags[i])||!accept(","))return false;
+    if(!accept("} ScExprKind;"))return false;
     const char *start=strstr(bytes,"bool sc_address_calls(const ScExpr *e) {");
     if(!start)return false;
     p=start;

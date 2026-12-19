@@ -160,14 +160,14 @@ dist: $(BUILD_DIR)/package
 
 $(BUILD_DIR)/package: tools/package.c $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 # Release record written by `make dist`: build/safec23-<commit>.release.
 RELEASE_RECORD ?= $(BUILD_DIR)/safec23-$(shell git rev-parse --verify --quiet $(DIST_REV)^{commit} 2>/dev/null).release
 
 $(BUILD_DIR)/release: tools/release.c $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 # Markdown commit, archive, and SHA-256 lines for the release notes and both wikis.
 release-facts: $(BUILD_DIR)/release
@@ -206,11 +206,11 @@ verify-release: $(BUILD_DIR)/release
 
 $(BIN_RELEASE): $(REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(BIN_DEBUG): $(DBG_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_DEBUG) -o $@ $^
+	$(FILCC) $(CFLAGS_DEBUG) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(OBJ_REL_DIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -283,72 +283,72 @@ $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/front
 # ---------------------------------------------------------------------------
 $(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(OBJ_REL_DIR)/common/target.o $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/backend/native_storage.o $(OBJ_REL_DIR)/common/arena.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/smoke_c23: tests/filc_oracle/smoke_c23.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/oob_panic: tests/filc_oracle/oob_panic.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_DEBUG) -o $@ $<
+	$(FILCC) $(CFLAGS_DEBUG) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m1_tests: tests/run_m1_tests.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 NATIVE_HARNESS := tests/native_harness.c tests/native_harness.h tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/backend/sha256.o
 
 $(TEST_DIR)/run_m4_tests: tests/run_m4_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m5a_abi_tests: tests/run_m5a_abi_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m5b_bitfield_tests: tests/run_m5b_bitfield_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m5d_stress_tests: tests/run_m5d_stress_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m5c_audit_tests: tests/run_m5c_audit_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m9a_tests: tests/run_m9a_tests.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m10a_tests: tests/run_m10a_tests.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m11a_locations: tests/run_m11a_locations.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/run_m13_tests: tests/run_m13_tests.c tests/test_process.c tests/m13c/inspect.c tests/m13c/harness.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -ffp-contract=off -o $@ $(filter %.c,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -ffp-contract=off -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/m14a_wave_fixtures: tests/m14a/fixtures.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_plan.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_pack.c tests/filcc_simd.c tests/m19/macho.c \
                  tests/filcc_inspector.c tests/filcc_lifetime.c tests/filcc_debug.c tests/filcc_audit.c
 
 $(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc tools/sc_pack/format.h $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(NATIVE_COVERAGE_OBJECTS):
 	@echo "UNSUPPORTED missing retained foreign object $@" >&2
@@ -358,74 +358,74 @@ test bench pre-tag: export SC_BACKEND_WERROR := 1
 
 $(TEST_DIR)/builtins_test: tests/builtins_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/ctype_test: tests/ctype_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/loop_facts_test: tests/loop_facts_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/drop_overwrite_test: tests/drop_overwrite_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/lookahead_proof_test: tests/lookahead_proof_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/drop_glue_test: tests/drop_glue_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/select_test: tests/select_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/lir_values_test: tests/lir_values_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/exits_test: tests/exits_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/driver_test: tests/driver_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/test_process_test: tests/test_process_test.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/lir_op_test: tests/lir_op_test.c $(OBJ_REL_DIR)/backend/lir_op.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/spec_limits: tests/spec_limits.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 spec-limits: $(TEST_DIR)/spec_limits
 	./$(TEST_DIR)/spec_limits docs/SPEC.md src tools
 
 $(TEST_DIR)/no_unsafe: tests/no_unsafe.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/review_test: tests/review_test.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/runtime_fuzz: tests/runtime_fuzz.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/io_extent_test: tests/io_extent_test.c tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 safety-test: $(BIN_RELEASE) $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/filcc_workflows $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/io_extent_test
 	./$(TEST_DIR)/filcc_workflows suite safety "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
@@ -443,14 +443,14 @@ test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TE
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 bench: $(BIN_RELEASE) $(TEST_DIR)/bench_suite
 	./$(TEST_DIR)/bench_suite
 
 $(TEST_DIR)/bench_sc_wav: tests/bench/sc_wav_pairs.c $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 bench-sc-wav: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m14a_wave_fixtures $(TEST_DIR)/bench_sc_wav
 	./$(TEST_DIR)/filcc_workflows wav-bench "./$(BIN_RELEASE)" "./$(TEST_DIR)/m14a_wave_fixtures" "./$(TEST_DIR)/bench_sc_wav"
@@ -463,7 +463,7 @@ bench-sc-pack: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows
 
 $(TEST_DIR)/fuzz_m3: tests/fuzz_m3.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $^
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 fuzz: $(BIN_RELEASE) $(TEST_DIR)/fuzz_m3 $(TEST_DIR)/filcc_workflows $(TEST_DIR)/runtime_fuzz
 	./$(TEST_DIR)/filcc_workflows suite fuzz "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
@@ -500,7 +500,7 @@ IDENTITY_BASELINE_REV ?=
 
 $(TEST_DIR)/codegen_identity: tests/codegen_identity.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@ $<
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 codegen-identity: private export IDENTITY_BASELINE := $(IDENTITY_BASELINE)
 codegen-identity: private export IDENTITY_BASELINE_REV := $(IDENTITY_BASELINE_REV)
@@ -537,31 +537,31 @@ VERIFY_FLAGS := $(CFLAGS_RELEASE) -Itests
 
 $(TEST_DIR)/compare_host: verification/compare_host.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/host_dependencies: verification/host_dependencies.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/function_inventory: verification/function_inventory.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/reference_validation: verification/reference.c verification/core.h verification/certificate.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/verification_model: verification/model.c verification/core.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/proof_certificates: verification/proof_test.c verification/certificate.c verification/certificate.h verification/core.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/verification_report: verification/report.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 verify-invariants: $(TEST_DIR)/verification_report spec-limits
 	./$(TEST_DIR)/verification_report inventory
@@ -603,7 +603,7 @@ release-validation: $(TEST_DIR)/verification_report
 
 $(TEST_DIR)/simd_validation: verification/simd.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 .PHONY: verify-vector-targets
 
@@ -612,21 +612,21 @@ verify-vector-targets: $(TEST_DIR)/simd_validation
 
 $(TEST_DIR)/check_refinement: verification/check_refinement.c verification/refinement.c verification/refinement.h verification/certificate.c verification/certificate.h verification/core.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o verification/lir_witness.c verification/lir_witness.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/produce_refinement: verification/produce_refinement.c verification/refinement.h verification/core.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 # Exercise the private transfer and glue constructors in a separate test.
 OWNERSHIP_UNITS := check/borrowck check/regionck check/moveck sema/typeck
 $(TEST_DIR)/ownership_test: verification/ownership_test.c verification/borrow_decisions.h verification/authority_rules.h verification/frame_reference.h verification/semantic_rules.h verification/lifetime_production.h verification/lifetime_model.h verification/lifetime_cfg.h $(addprefix src/,$(addsuffix .c,$(OWNERSHIP_UNITS))) $(LIB_REL_OBJS) verification/storage_collect.h verification/origin_collect.h verification/root_collect.h verification/call_collect.h verification/surviving_collect.h verification/scaling_model.h verification/validated_closure.h verification/summary_scaling.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $< $(filter-out $(addprefix $(OBJ_REL_DIR)/,$(addsuffix .o,$(OWNERSHIP_UNITS))),$(LIB_REL_OBJS))
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(filter-out $(addprefix $(OBJ_REL_DIR)/,$(addsuffix .o,$(OWNERSHIP_UNITS))),$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/lifetime_control: verification/lifetime_control.c verification/authority_cases.h verification/lifetime_ast.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/storage_cases.h verification/origin_cases.h verification/root_cases.h verification/call_cases.h verification/destructor_cases.h verification/destructor_trace.sc verification/surviving_cases.h verification/surviving_trace.sc verification/summary_replacement.sc verification/frontend_model.h verification/frontend.sc verification/expression_scalar.h verification/expression.sc verification/expression_model.h verification/expression_views.h verification/expression_order.sc verification/statement_model.h verification/statement.sc verification/simulation_model.h verification/deferred_return.sc verification/deferred_nested.sc verification/joint_cleanup.sc verification/joint_conflict.sc verification/joint_match.sc verification/joint_fall.sc verification/primitive_source.h verification/primitive_witness.h verification/primitive_cases.h verification/primitive_stop.h verification/primitive_stop.sc verification/primitive_unused.sc verification/primitive_order.sc verification/general.h verification/primitive_state.h verification/general_order.sc src/check/moveck.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter-out src/check/moveck.c $(OBJ_REL_DIR)/check/moveck.o,$(filter %.c %.o,$^))
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter-out src/check/moveck.c $(OBJ_REL_DIR)/check/moveck.o,$(filter %.c %.o,$^)) && mv -f $@.new.$$$$ $@
 
 verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
@@ -681,11 +681,11 @@ verify-proofs: verify-arena-rebuild $(TEST_DIR)/ownership_test $(TEST_DIR)/proof
 
 $(TEST_DIR)/check_regalloc: verification/check_regalloc.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h) verification/evidence.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/produce_regalloc: verification/produce_regalloc.c verification/evidence.c verification/evidence.h $(VERIFY_RUNNER) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/arena_lifecycle.c: verification/arena_lifecycle.sc $(BIN_RELEASE)
 	@mkdir -p $(dir $@)
@@ -702,7 +702,7 @@ $(TEST_DIR)/arena_lifecycle.o: $(TEST_DIR)/arena_lifecycle.i Makefile
 	$(FILCC) $(ARENA_C_CODEGEN) -c $< -o $@
 
 $(TEST_DIR)/arena_lifecycle: $(TEST_DIR)/arena_lifecycle.o
-	$(FILCC) $(ARENA_C_FLAGS) -o $@ $<
+	$(FILCC) $(ARENA_C_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 .PHONY: verify-arena-rebuild
 verify-arena-rebuild: $(TEST_DIR)/arena_lifecycle
@@ -725,18 +725,18 @@ $(TEST_DIR)/arena_lifecycle_scalar: verification/arena_lifecycle.sc $(BIN_RELEAS
 
 $(TEST_DIR)/check_arena_x86: verification/check_arena_x86.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 # An extracted archive can supply its independently verified commit explicitly.
 TRANSLATION_REV = $(or $(shell git rev-parse --verify HEAD 2>/dev/null),unbound)
 
 $(TEST_DIR)/check_translation: $(TEST_DIR)/check_translation.o $(TEST_DIR)/translation_input.o verification/translation_x86.c verification/translation_x86.h verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/check_translation_rules: verification/check_translation_rules.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 verify-validator-soundness: $(TEST_DIR)/check_translation_soundness
 	./$(TEST_DIR)/check_translation_soundness verification/validator_soundness.cert
@@ -749,7 +749,7 @@ verify-validator-acceptance: verify-validator-soundness verify-validator-refinem
 
 $(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h verification/frontend_rules.h verification/expression_rules.h verification/statement_rules.h verification/simulation_rules.h verification/simulation_producer.h verification/simulation_invariant.h verification/primitive_rules.h verification/primitive_state.h verification/primitive_producer.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/translation_input.i: verification/translation_input.c verification/translation_input.h verification/translation_model.h
 	@mkdir -p $(dir $@)
@@ -764,7 +764,7 @@ $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o: $(TEST_DIR)/%.o
 
 $(TEST_DIR)/check_validator_refinement: verification/check_validator_refinement.c verification/validator_logic.c verification/validator_logic.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 # The proof subject is the same preprocessed input used to build the validator.
 $(TEST_DIR)/translation_values.i: verification/translation_values.c verification/translation_model.h
@@ -776,27 +776,27 @@ $(TEST_DIR)/translation_values.o: $(TEST_DIR)/translation_values.i
 
 $(TEST_DIR)/check_translation_soundness: verification/check_translation_soundness.c verification/soundness_model.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/translation_contracts: verification/translation_contracts.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/produce_translation: verification/produce_translation.c $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/produce_arena_lir: verification/produce_arena_lir.c verification/arena_frontend_paths.h $(VERIFY_RUNNER) $(LIB_REL_OBJS) verification/evidence.c verification/evidence.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/check_arena_lir: verification/check_arena_lir.c verification/arena_lir.h verification/arena_paths.h verification/arena_lir_construction.h verification/arena_lir_passes.h verification/arena_lir_composition.h verification/arena_arithmetic_rules.h verification/affine_consequence.h verification/arena_chain_rules.h verification/arena_rules.h verification/alignment_rules.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/verification_coverage: verification/coverage.c stdlib/arena.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 .PHONY: verify-coverage
 
@@ -818,41 +818,41 @@ verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage $(TEST_DIR)/ru
 
 $(TEST_DIR)/core2_validation: verification/core2.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/core3_validation: verification/core3.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/check_bounds_theorem: verification/check_bounds_theorem.c verification/core.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/check_affine_theorems: verification/check_affine_theorems.c verification/alignment_rules.h
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/core4_validation: verification/core4.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/core5_validation: verification/core5.c stdlib/sync.h $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -Istdlib -pthread -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -pthread -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/runtime_contracts: verification/runtime_contracts.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/packed_layout: verification/packed_layout.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/native_alignment: verification/native_alignment.c stdlib/arena.h $(VERIFY_RUNNER) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/native_abi: verification/native_abi.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 prepare-hardware-probes: $(BIN_RELEASE) $(TEST_DIR)/core4_validation $(TEST_DIR)/packed_layout $(TEST_DIR)/native_alignment $(TEST_DIR)/native_abi
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --prepare
@@ -933,13 +933,13 @@ verify-production-replay: $(TEST_DIR)/lifetime_control $(BIN_RELEASE)
 .PHONY: verify-filc-policy verify-gd2 verify-independent-semantics verify-gd2-syntax verify-gd2-branches verify-gd2-state verify-gd2-cleanup verify-gd2-replay
 $(TEST_DIR)/filc_policy: verification/filc_policy.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 verify-filc-policy: $(TEST_DIR)/filc_policy
 	./$(TEST_DIR)/filc_policy
 
 $(TEST_DIR)/gd2: verification/gd2.c verification/gd2_syntax.h verification/gd2_machine.h verification/gd2_order.h verification/gd2_loan.h src/check/borrowck.c src/check/moveck.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter-out $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o src/check/borrowck.c src/check/moveck.c,$(filter %.c %.o,$^))
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter-out $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o src/check/borrowck.c src/check/moveck.c,$(filter %.c %.o,$^)) && mv -f $@.new.$$$$ $@
 
 verify-independent-semantics verify-gd2-syntax verify-gd2-branches verify-gd2-state verify-gd2-cleanup verify-gd2-replay: verify-gd2
 verify-gd2: $(TEST_DIR)/gd2 $(BIN_RELEASE)
@@ -951,24 +951,24 @@ verify-proofs: verify-filc-policy verify-gd2 $(TEST_DIR)/gd1_negative
 
 $(TEST_DIR)/gd1_negative: verification/gd1_negative.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
 GD3_TOOLS := $(addprefix $(TEST_DIR)/gd3_,check extract state address decisions)
 $(TEST_DIR)/gd3_check: verification/gd3_check.c verification/gd3_format.h $(wildcard src/*/*.h)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd3_extract: verification/gd3_extract.c verification/gd3_format.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c %.o,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd3_state: verification/gd3_state.c src/check/borrowck.c src/check/moveck.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter-out $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o src/check/borrowck.c src/check/moveck.c,$(filter %.c %.o,$^))
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter-out $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o src/check/borrowck.c src/check/moveck.c,$(filter %.c %.o,$^)) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd3_address: verification/gd3_address.c
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $<
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd3_decisions: verification/gd3_decisions.c $(VERIFY_RUNNER)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@ $(filter %.c,$^)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd3_ctype.i: src/sema/ctype.c $(OBJ_REL_DIR)/sema/ctype.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -E $< -o $@
@@ -987,3 +987,35 @@ verify-proofs: verify-gd3 verify-filc-legacy
 # The corpus contains outputs of the lifetime, simulation and primitive runs.
 verify-historical-decisions: verify-proofs verification/gd3_decisions.list
 	./$(TEST_DIR)/gd3_decisions "$(IDENTITY_BASELINE)" ./$(BIN_RELEASE) $(shell cat verification/gd3_decisions.list)
+
+$(TEST_DIR)/gd4_extract: verification/gd4_extract.c verification/gd3_extract.c verification/gd4_format.h verification/gd3_format.h src/mir/lower.c src/check/moveck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_CONDITION -o $@.new.$$$$ $< src/mir/lower.c $(filter-out $(OBJ_REL_DIR)/mir/lower.o $(OBJ_REL_DIR)/check/moveck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd4_check: verification/gd4_check.c verification/gd3_check.c verification/gd4_format.h verification/gd3_format.h $(wildcard src/*/*.h)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd4_flags: verification/gd4_flags.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+.PHONY: verify-gd4
+verify-gd4: verify-gd3 $(TEST_DIR)/gd4_check $(TEST_DIR)/gd4_extract $(TEST_DIR)/gd4_flags $(TEST_DIR)/gd4_state
+	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd4.c verification/gd4.sc
+	./$(TEST_DIR)/gd4_extract verification/gd3.sc $(TEST_DIR)/gd4-base.cert verification/gd4.sc $(TEST_DIR)/gd4.cert
+	cmp $(TEST_DIR)/gd3.cert $(TEST_DIR)/gd4-base.cert
+	./$(TEST_DIR)/gd4_check verification/gd3.sc $(TEST_DIR)/gd3.c $(TEST_DIR)/gd3.cert verification/gd4.sc $(TEST_DIR)/gd4.c $(TEST_DIR)/gd4.cert
+	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd4-state.c verification/gd3_state.sc
+	./$(TEST_DIR)/gd4_flags verification/gd3_state.sc $(TEST_DIR)/gd4-state.c
+	./$(TEST_DIR)/gd4_state
+verify-proofs: verify-gd4
+$(TEST_DIR)/gd4_state: verification/gd4_state.c verification/gd3_state.c src/check/borrowck.c src/check/moveck.c src/mir/lower.c $(VERIFY_RUNNER) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_CONDITION -o $@.new.$$$$ $< src/mir/lower.c $(filter %.c,$(VERIFY_RUNNER)) $(filter-out $(OBJ_REL_DIR)/mir/lower.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+
+GD4_CHECKS := verify-condition-witnesses verify-gd4-predicates verify-gd4-mir verify-mixed-width verify-effectful-predicates verify-loop-induction verify-recursive-composition verify-gd4-ownership verify-runtime-flags verify-gd4-demand verify-gd4-replay
+.PHONY: $(GD4_CHECKS) verify-saved-decisions verify-build-dependencies
+$(GD4_CHECKS): verify-gd4
+verify-saved-decisions: $(TEST_DIR)/fuzz_m3
+	cd "$(SC_FUZZ_REPLAY)" && sha256sum --quiet -c "$(CURDIR)/verification/gd4_saved.sha256"
+	./$(TEST_DIR)/fuzz_m3 --classify "$(SC_FUZZ_REPLAY)" "$(NATIVE_COVERAGE_DIR)"
+verify-build-dependencies: verify-filc-policy verify-gd4
+	sha256sum $(BIN_RELEASE) $(TEST_DIR)/gd4_* $(TEST_DIR)/gd4.cert

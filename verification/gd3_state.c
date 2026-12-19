@@ -210,4 +210,5 @@ int main(void){
     run("verification/gd3_order.sc",0,"123");
     run(s.path,8,"81219438343921");
     puts("PASS GD3 state 15 correlated sets, conditional moves, nullable takes and reborrow join");
+    return 0;
 }
