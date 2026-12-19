@@ -5,6 +5,10 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
+### Projected storage and cleanup checks
+
+Run `make verify-gd15` to replay the projected interval proof, check weak updates against the production source, and verify stream ownership across descriptor reuse. The [GD15 dashboard](docs/verification/gd15/report.md) distinguishes these results from the remaining release-authority and platform requirements. MSC-024 remains partial.
+
 ### Short writes and cleanup before release
 
 Generated C now opens output descriptors without buffering so a short write can report its completed prefix. The Linux three-byte file limit probe returns 3 and leaves `ABC` on both backends. An error can still follow external progress. Run `make verify-gd13` for the stream, allocation range and native destructor checks. See the [release authority dashboard](docs/GD13_RELEASE.md) for the proof boundaries.

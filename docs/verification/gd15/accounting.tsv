@@ -1,0 +1,24 @@
+metric	GD14	GD15	unit or qualification
+historical_direct_edges	154	154	pinned inherited edges
+historical_transitive_pairs	1030	1030	pinned inherited pairs
+historical_leaves	28	28	explicit graph roots including trusted tasks
+additional_indexed_conditions	4	4	GD14 executable premises outside pinned graph
+unique_mathematical_premises	unknown	unknown	overlap and unextracted preconditions
+class_A_entries	3	3	imports including preexisting padding
+conditional_helper_imports_replaced	0	2	drop row domain only
+restricted_derivations_added	0	2	sibling separation and weak preservation
+unconditional_historical_removals	0	0	no full historical row removed by GD15
+historical_leaves_retained	28	28	including two with conditional replacements
+class_B_to_F_entries	22	22	overlap permitted
+class_G_entries	1	1	grouped OS interface
+class_H_entries	1	1	Fil-C
+class_I_entries	3	3	historical leaf identities excluding new checker implementation
+class_J_entries	1	1	four physical targets remain
+class_K_entries	1	1	independent review
+new_qualifying_axioms	0	0	no promotion on an added premise
+production_definitions	1331	1331	55 units
+automated_conditional_whole_functions	79	79	historical census
+restricted_transfer_properties	95	95	historical census
+complete_executable_correspondences	0	0	historical census
+universal_primitive_families	0	0	24 historical families
+full_requirements_closed	0	0	4 original requirements
