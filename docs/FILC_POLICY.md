@@ -1,4 +1,4 @@
-# Build policy for GD2
+# Build policy for GD3
 
 Use the repository Makefile on Linux x86-64 with /opt/fil/bin/filcc 0.687, revision 36f07a2f8f8141b3488d7ca20a680fd629886eeb. The accepted driver SHA-256 is 3adfd123321cffc83bf9b81f56023afdc3e667247937bde0eee5a1ed3a8635cc. A different installation needs explicit review of the pin before use. Do not set CC or FILCC to any other path or supply project flag variables. Leave the installed compiler and its protections intact.
 
@@ -6,6 +6,6 @@ The Makefile clears suffix rules and adds -rR to MAKEFLAGS. It checks effective 
 
 Run `make verify-filc-policy` in both development and extracted trees. The verifier tests ten invalid overrides in dry runs, checks two absent implicit rules, examines release, debug and checker command lines, and inspects Makefile recipes. Recursive reporter builds and distribution rebuilds parse the same policy. No alternate driver is executed to test rejection. The compiler driver checks the Fil-C path and mode again before building generated C. Native images still use the standalone MemSafeC emitter. Legacy command parsing is retained for compatibility tests.
 
-The explicit foreign object rule is blocked. test, pre-tag, fuzz-replay, bench-sc-wav, bench-sc-img and bench-sc-pack fail closed at Make entry pending porting of external comparisons. Use safety-validation and the release gates for current evidence. The historical comparison tools and registry still contain foreign commands. Do not invoke those modes manually. No foreign comparator was counted as a passing test. The general benchmark uses Fil-C for both host inputs.
+The [legacy matrix](verification/gd3-legacy.tsv) lists six migrated targets. Legacy harnesses select the pinned driver for generated C and host references. Only generated code uses the existing narrow unused-function exception. Unused variables remain errors. Foreign inputs are retained data for rejection checks. A missing object cannot trigger a compiler fallback. Missing foreign comparisons keep the full target incomplete. The historical 126 dry-run commands now extend to 134 with GD3, workflows and WAV. The dedicated policy target checks Make routes. It cannot inspect every runtime child process.
 
 Scope is project Make entry points, normal recursive builds and the generated C driver. The probes sample effective commands and inspect selected patterns. They cannot prove absence of hidden invocations in arbitrary utilities, user makefiles, nested recipe languages, toolchain subprocesses or a compromised environment. The SHA check assumes trusted filesystem, hash utility and stable driver between check and use. Run only the supported workflows in a trusted environment.

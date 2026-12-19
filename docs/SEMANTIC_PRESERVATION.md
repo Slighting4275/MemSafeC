@@ -1,5 +1,7 @@
 # MSC-024 semantic preservation for 847db35
 
+[GD3](CROSS_PROJECTION.md) relates distinct return values to two order projections on a 64-bit word pair. Safety MIR records labeled edges and operand reads. The checked condition supplies its meaning. Both native graphs and the separately emitted C comparison are checked against the source relation.
+
 [Independent GD2 source semantics](INDEPENDENT_SEMANTICS.md) checks a scalar fragment against production MIR and separately compares executable results. The [dependency ledger](verification/gd2-premises.tsv) retains open projection, alias, effect and destruction obligations.
 
 [GD1](GENERAL_DERIVATION.md) adds two checked projections of each active scalar key onto the actual must and may solutions. The separate loan and owner product still needs an embedding in production traces.

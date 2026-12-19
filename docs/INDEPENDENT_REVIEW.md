@@ -1,5 +1,7 @@
 # Independent safety review package
 
+The [GD3 qualification record](verification/3a43d8e.md) identifies the source and local review archives. Follow REPLAY.md in the package to regenerate observations and run the [standalone checker](CROSS_PROJECTION.md). Independent external review remains outstanding.
+
 [GD2 review materials](verification/308bd26.md) include a source distribution, two extracted builds, a review archive and [offline replay instructions](INDEPENDENT_SEMANTICS.md#replay-and-trust). External review is still required.
 
 The [GD1 review package](verification/0b9c208.md) includes two independent extracted builds and replay instructions. Internal replay does not fulfill the independent external review requirement.

@@ -8,6 +8,8 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ### Assignment order
 
+The [compound-literal regression](verification/gd3_order.sc) prints `123` on both backends. The destination traversal now descends through initializer values and `_Take` places.
+
 A call inside a bit-cast index now runs before the right-hand side. The [GD2 regression](verification/gd2_order.sc) prints `123` on both backends.
 
 For an assignment such as `a[index()] = value()`, both backends now call `index()` before `value()`. The [validation report](docs/verification/32d71fd.md) covers the fix and the limits of the source-to-MIR checks.
@@ -22,6 +24,8 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
+[GD3](docs/CROSS_PROJECTION.md) checks signed and unsigned 64-bit branch decisions against the checked syntax, labeled safety edges, both native LIR graphs and emitted C. See the [qualification record](docs/verification/3a43d8e.md) for the proof boundary, aggregate ownership checks and remaining target requirements.
+
 [GD2](docs/INDEPENDENT_SEMANTICS.md) reads source bytes independently and checks scalar bindings, ordered operands, branch paths and deferred cleanup against production safety MIR. See the [measured scope and remaining qualification work](docs/verification/308bd26.md).
 
 [GD1](docs/GENERAL_DERIVATION.md) checks active scalar locals against both production move analyses at branch joins and loop back edges. [Implementation 0b9c208](docs/verification/0b9c208.md) passed all nine local gates. Physical target qualification remains open.
@@ -30,6 +34,7 @@ The checker verifies how selected expression, statement and cleanup steps fit to
 
 | What to check | Command | Details |
 |---|---|---|
+| Check comparison continuations and ownership joins | `make verify-gd3` | [Independent replay](docs/CROSS_PROJECTION.md) |
 | Replay independent scalar derivations | `make verify-gd2` | [Certificate format](docs/INDEPENDENT_SEMANTICS.md) |
 | Check active locals and cleanup stacks | `make verify-general-derivation` | [Scope and assumptions](docs/GENERAL_DERIVATION.md) |
 | Replay primitive rules and source-to-MIR witnesses | `make verify-primitive-refinement` | [Primitive refinement](docs/PRIMITIVE_REFINEMENT.md) |
@@ -186,7 +191,7 @@ Native SSE2, AVX2 and NEON builds vectorize RGB/BGRA unpacking, planar color tra
 
 ## Building & Testing
 
-Requires [the pinned Fil-C 0.687 driver](docs/FILC_POLICY.md) on Linux x86-64. Legacy foreign-compiler comparison targets including `test` and `pre-tag` are blocked under this policy. Their historical results below remain part of the record.
+Requires [the pinned Fil-C 0.687 driver](docs/FILC_POLICY.md) on Linux x86-64. [Legacy matrix](docs/verification/gd3-legacy.tsv) records the remaining external comparisons and their nonzero outcomes. Historical results below retain their original scope.
 
 The compiler, validation tools, and archive packager build with Fil-C C23. The `.sc` fixtures are inputs to MemSafeC. The historical compatibility suite retains GCC and Clang comparisons and foreign ABI fixtures pending migration. [Fil-C-only validation guide](docs/SAFETY_VALIDATION.md)
 
@@ -198,6 +203,7 @@ VERIFY_CROSS=1 make safety-validation  # Include the existing QEMU and Wine runn
 make safety-test  # Verify rejected programs, runtime bounds traps, and sc_pack round trips
 make verify-filc-policy  # Check the driver, required flags and implicit rule guards
 make verify-gd2         # Reconstruct source obligations and replay the certificate
+make verify-gd3         # Compare predicate decisions and validate correlated joins
 make bench    # Compare plain and generated C through Fil-C
 make fuzz     # Run compiler mutation fuzzing and generated runtime cases
 make fuzz-runtime  # Compare generated runtime cases on Fil-C and native

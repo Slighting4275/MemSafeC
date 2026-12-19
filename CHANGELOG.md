@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 cross-projection checks (GD3)
+
+- Fixed assignment destination calls inside compound literals. The new index regression prints `123` on both backends.
+- Added [independent predicate replay](docs/CROSS_PROJECTION.md), disjunctive ownership checks and a conditional reborrow comparison.
+- Ordered the historical decision comparison after fixture production. Extended the Fil-C policy probes and restored executable portions of the [legacy suites](docs/verification/gd3-legacy.tsv).
+- [3a43d8e](docs/verification/3a43d8e.md) passed nine local gates. Same-source physical qualification and independent external review remain pending.
+
 ### MSC-024 independent source semantics (GD2)
 
 - Fixed destination call detection through bit casts and subslice operands. The bit-cast regression changed from `213` to `123` on both backends.

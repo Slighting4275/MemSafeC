@@ -1,0 +1,17 @@
+{
+  "implementation": "3a43d8e10458c27e1f4b33e88f7ef415456b410a",
+  "gate_report": "3a43d8e.json",
+  "release": {"reporter": 1, "make": 2, "qualified": false, "reason": "same-source target qualification pending"},
+  "gates": {"passed": 9, "omitted": 0, "resource_limited_proofs_observed": 0},
+  "policy": {"commands": 134, "bad_overrides": 10, "implicit_rules": 2, "unintended_compilers_observed": 0},
+  "proof": {"certificate_bytes": 458216, "guards": 12, "order_classes": 5, "lir_paths": 120, "rejections": 20, "two_root_sets": 15, "all_route_closures": 0},
+  "codegen_matches": 2928,
+  "sealed_per_build": {"accepted": 24, "expected_unsupported": 4, "builds": 3},
+  "legacy": {
+    "test": {"make": 2, "failures": 0, "unsupported_groups": 4},
+    "pre_tag_retry": {"make": 2, "failures": 0, "unsupported_groups": 3},
+    "saved": {"make": 2, "encoded": 261, "failed": 60},
+    "external_benchmarks_unsupported": 3
+  },
+  "reproduction": {"hosts_identical": 58, "hosts_compared": 170, "verified_checksums": 5405, "verified_modes": 7173, "byte_identical_reconstruction": true}
+}

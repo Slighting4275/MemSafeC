@@ -7,3 +7,5 @@ This applies to compiler and runtime changes, verification, proof checking, refe
 Use `make safety-validation` for the Fil-C-only validation plan. Legacy compatibility suites contain external-toolchain comparisons from earlier releases. Preserve their regression cases and migrate them to the Fil-C workflow with equivalent executable checks. Do not run a foreign compiler as a workaround. Record the exact scope of a proof, exhaustive state-space result or regression run and link it to stable safety invariant IDs. Full validation requires current, matching release and platform evidence.
 
 [Architecture](docs/SPEC.md) · [Safety validation](docs/SAFETY_VALIDATION.md)
+
+For MSC-024 use `make verify-filc-policy verify-gd3` and the [replay instructions](docs/CROSS_PROJECTION.md). For the full 269-subject comparison set IDENTITY_BASELINE to the validated parent executable and run `make verify-historical-decisions`. This target generates the corpus first. Keep independent builds in separate directories to avoid relinking an executable while a different Make process uses it. Keep legacy object inputs local and use them only in rejection checks.

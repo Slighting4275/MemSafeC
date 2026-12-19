@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+The [GD3 evidence](verification/3a43d8e.md) reduces part of MSC-024 for selected comparison graphs. All 28 identifiers and ten partial classifications remain in force. [Open assumptions](verification/gd3-premises.tsv) include extraction fidelity, physical storage and interprocedural effects.
+
 [GD2 evidence for MSC-024](verification/308bd26.md) retains the 28 identifiers and ten partial classifications.
 
 [GD1 evidence for MSC-024](verification/0b9c208.md) preserves all permanent identifiers and classifications. Its [assumption ledger](verification/general-premises.tsv) separates local initialization checks from the remaining production correspondence requirements.

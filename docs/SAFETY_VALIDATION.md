@@ -1,5 +1,7 @@
 # Safety validation and implementation roadmap
 
+Run `make verify-gd3` for the [comparison and ownership checks](CROSS_PROJECTION.md). These checks also run under verify-proofs. The [legacy comparison matrix](verification/gd3-legacy.tsv) is separate from the [nine-gate report](verification/3a43d8e.json).
+
 Use the [pinned Fil-C policy](FILC_POLICY.md) and [GD2 replay](INDEPENDENT_SEMANTICS.md). The [308bd26 gate report](verification/308bd26.json) records the clean implementation candidate.
 
 ## Baseline review

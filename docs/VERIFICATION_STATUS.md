@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[GD3 predicate correspondence](CROSS_PROJECTION.md) extends the restricted scalar result. The [3a43d8e qualification record](verification/3a43d8e.md) reports nine local passes, ten partial invariants and outstanding physical evidence. See the [independent checker boundary](CROSS_PROJECTION.md#dependency-graph-and-replay).
+
 [GD2](verification/308bd26.md) passed all nine local gates on clean commit 308bd26. Full qualification remains pending. The [restricted independent source judgment](INDEPENDENT_SEMANTICS.md) preserves all existing partial classifications.
 
 [0b9c208](verification/0b9c208.md) passed all nine local gates with no omissions. [GD1](GENERAL_DERIVATION.md) strengthens direct scalar initialization and scope correspondence. Ten invariants remain partial and physical qualification is pending.

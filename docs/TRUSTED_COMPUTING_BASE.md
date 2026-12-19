@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD3 replay](CROSS_PROJECTION.md#dependency-graph-and-replay) adds a standalone interpreter for comparison witnesses. Its trusted inputs include production record extraction, enum definitions, the signed-order partition and the target ABI. The producer cannot supply a success flag. See [measured limits](verification/3a43d8e.md).
+
 [GD2 replay](INDEPENDENT_SEMANTICS.md#replay-and-trust) adds a trusted raw-byte grammar and action checker. It removes the GD1 extractor from the expectation path for the selected subjects. Production solvers, stable inputs, compiler execution and the [Fil-C policy](FILC_POLICY.md) remain trust boundaries.
 
 The [GD1 replay boundary](GENERAL_DERIVATION.md) includes the shared checked-tree readers, lexical extraction and interpretation of the move domain. Recomputing the solution removes trust in proposed initialization facts. It leaves host execution and general elaboration open.

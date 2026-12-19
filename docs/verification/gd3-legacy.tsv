@@ -1,0 +1,7 @@
+target	GD2	historical_purpose_and_gate	GD3	remaining_limit
+test	blocked	full tests/test_plan.c T matrix, all stages required	zero failures, four unsupported, Make 2, Fil-C generated C and native execution, M5a 34 x 5, M5b 27 x 7, 30 host layouts	M5b four foreign layout dumps and M19 three trampoline modes unsupported, retained objects only for rejection
+pre-tag	blocked	tests/test_plan.c P safety audit including M5c and M19, all required	zero failures, three unsupported, Make 2	foreign image trampolines for runtime, argv and owned arrays
+fuzz-replay	blocked	107 saved sources x 3 targets must encode	261 encoded, 60 failed, Make 2	33 SC0024, 24 SC0226, 3 native wide integer exclusions, needs saved archive and entry inputs
+bench-sc-wav	blocked	compare audio samples, diagnostics and timing across 3 targets	Fil-C independent C, 29 fixtures and four x64 timing rows	AArch64 C unsupported, summary saved, exit 2
+bench-sc-img	blocked	compare image results and timing across 3 targets	Fil-C independent C and x64 timing rows	AArch64 C timing unsupported, exit 2
+bench-sc-pack	blocked	check compressed output and timing across 3 targets	Fil-C independent C and four x64 compression and decompression rows	AArch64 C timing unsupported, exit 2
