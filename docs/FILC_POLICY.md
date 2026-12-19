@@ -31,3 +31,5 @@ The first command is also a prerequisite of test. It stages the objects with tem
 GD5 adds the extractor, standalone checker, runtime check and debug preprocessing to the policy probe, totaling 143 dry-run commands. The release and debug builds exclude the dynamic loan observer. Recipe inspection checks driver selection and flags. The host, internal compiler components and file system remain trusted.
 
 For [GD7](verification/cfbea8e.md) the policy probe inspected 155 dry-run commands and rejected ten overrides and two implicit-rule probes. It covers the standalone checker, extraction, emitted heap harness, native interpreter and cut tests. Use the same project driver and verification flags when rebuilding review helpers. The runtime manifest binds 17 installed components.
+
+The [GD8 check](verification/d307b29.md) adds the independent checker, solver extractor, release and debug range subjects, differential and scaling programs, heap harness and LIR interpreter to dry-run coverage. The checker uses C23 `#embed` for the reviewed source. Preserve the separate source and certificate manifest.

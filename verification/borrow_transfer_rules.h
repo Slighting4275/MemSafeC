@@ -89,20 +89,24 @@ static bool borrow_decode(const char *bits,const char *unit,BorrowCode *p) {
     if (!s.next) return false;
     need(&s,"static void sc_invalidate_conflicting(ScBorrowState *st,uint32_t n_locals,const ScLoan *loans,"
         "uint32_t n_loans,ScMirPlace access_place,bool is_write,uint32_t skip_local,ScSpan conflict_span,"
-        "const char *reason){for(uint32_t l=0;l<n_locals;++l){if(l==skip_local");
+        "const char *reason){for(uint32_t w=0;w<(n_loans/64+(n_loans%64!=0));++w){uint64_t present=0;"
+        "for(uint32_t l=0;l<n_locals;++l){if(l==skip_local");
     p->skip_and=borrow_choice(&s,"&&","||");
-    need(&s,"st->invalid[l]){continue;}for(uint32_t k=0;k<n_loans;++k){if(!sc_bitset_test(&st->loans[l],k)){continue;}"
+    need(&s,"st->invalid[l])continue;present|=st->loans[l].words[w];}uint64_t conflicts=0;"
+        "for(uint32_t k=w*64;present!=0&&k<n_loans;++k,present>>=1){if(!(present&1))continue;"
         "const ScLoan *ln=&loans[k];if(!is_write");
     p->phase_or=borrow_choice(&s,"||","&&");
-    need(&s,"ln->is_two_phase){continue;}if(is_write");
+    need(&s,"ln->is_two_phase)continue;if(is_write");
     p->mode_and=borrow_choice(&s,"&&","||");
     need(&s,"ln->is_mut){if(!sc_place_conflicts(ln->place,access_place)");
     p->conflict_or=borrow_choice(&s,"||","&&");
-    need(&s,"!sc_ancestor_conflict(loans,ln,st,n_locals,access_place)){continue;}st->invalid[l]=");
+    need(&s,"!sc_ancestor_conflict(loans,ln,st,n_locals,access_place))continue;conflicts|=(uint64_t)1<<(k%64);}}"
+        "if(!conflicts)continue;for(uint32_t l=0;l<n_locals;++l){if(l==skip_local||st->invalid[l])continue;"
+        "if(!(st->loans[l].words[w]&conflicts))continue;st->invalid[l]=");
     p->invalid=loan_literal(&s);
     need(&s,";st->invalid_is_arena[l]=");
     p->arena=loan_literal(&s);
-    return need(&s,";st->invalid_span[l]=conflict_span;st->invalid_msg[l]=reason;break;}}}}");
+    return need(&s,";st->invalid_span[l]=conflict_span;st->invalid_msg[l]=reason;}}}");
 }
 
 static bool borrow_steps(BorrowCode p) {
@@ -140,7 +144,7 @@ static bool borrow_steps(BorrowCode p) {
 
         /* One inner step for any holder. a=direct, b=inherited, other=write,
          * prior=already invalid, allocated=phase, distinct=skip, deref_match=mutable.
-         * Early break means this is the first witness in increasing site order. */
+         * Invalid holders are skipped on all later words. */
         bool skip=p.skip_and?(distinct&&prior):(distinct||prior);
         bool separated=p.conflict_or?(!a||!b):(!a&&!b);
         bool reserved=p.phase_or?(!other||allocated):(!other&&allocated);

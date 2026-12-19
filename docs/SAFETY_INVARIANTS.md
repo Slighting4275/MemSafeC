@@ -86,3 +86,5 @@ physical host contracts still require separate justification.
 [GD5](verification/a417dff.md) checks the relationship between loop decisions and live destruction obligations. The runtime service and physical qualification criteria of MSC-024 remain open. All 28 identifiers and ten partial classifications are retained.
 
 [GD7](verification/cfbea8e.md) adds restricted evidence for MSC-024 through holder inclusion, solver joins and cleanup. It also exercises storage, borrowing and call-effect requirements. The existing 28 identifiers and ten partial classifications are unchanged.
+
+[GD8](verification/d307b29.md) adds evidence for MSC-024 on uncertain writes, last use and hidden cleanup. General source and physical correspondence, effect inclusion and external review remain open. All 28 identifiers and ten partial classifications stay in force.

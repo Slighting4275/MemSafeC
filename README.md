@@ -46,6 +46,8 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
+In the [GD8 example](verification/gd8.sc), a write through a pointer can target a single field or an array element. A destructor and a deferred print still need their references after the last ordinary read. [Follow the alias and cleanup checks](docs/ALIAS_SENSITIVE_DEMAND.md) or run `make -j6 verify-gd8`. The [validation report](docs/verification/d307b29.md) separates the restricted result from execution tests.
+
 In the [GD5 loop](verification/gd5.sc), one branch moves a pair and sometimes installs a new pair in the same slot. [GD5 replay](docs/DYNAMIC_OWNERSHIP.md) checks which version needs cleanup on continue, break, return and ordinary completion. Run `make -j6 verify-gd5` to check the source rule, safety MIR, both native LIR phases and generated C observations. The symbolic result applies to this loop under the documented assumptions. [All nine local gates passed](docs/verification/a417dff.md). Physical target evidence and external review remain open.
 
 In the [GD4 example](verification/gd4.sc), `climb(1, 4)` evaluates `x < y` four times. The first three evaluations enter the body. The fourth exits and returns `17`. Safety MIR keeps the reads and branch destinations but drops the comparison operator. A [condition witness](docs/CONDITION_WITNESSES.md) ties each visit to its operands, initialization state and destination.

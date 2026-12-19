@@ -129,3 +129,7 @@ The [replay boundary](GENERALIZED_OWNERSHIP.md) includes the hand interpretation
 ## GD7 holder inclusion
 
 The source parser and solver reconstruction in gd7_check.c share only the wire declarations with the extractor. Replay trusts the manifest, reviewed source and administrative mapping, typed leaf layout, ABI, Fil-C execution and the contracts of the helpers outside the interpreted fragment. Generated-C cleanup helpers, external heap services and numeric backing addresses require separate evidence. The [kernel ledger](verification/gd7/kernel.tsv) records each boundary. The checker does not establish extraction fidelity by comparing two copies of the same observer.
+
+## GD8 solver alignment
+
+[GD8](ALIAS_SENSITIVE_DEMAND.md) trusts the pinned source interpretation, alignment of administrative MIR identities, observer, checker and basic C23, ABI and service contracts. The forward solution and future-demand search use independent equations. No production backward solver is assumed. Conflict batching requires stable origin rows and pure total overlap queries. See [GD8-01 through GD8-11](verification/gd8/kernel.tsv).
