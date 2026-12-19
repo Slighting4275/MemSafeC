@@ -125,3 +125,7 @@ The [standalone checker](../verification/gd5_check.c) and [dependency ledger](ve
 ## GD6 projected ownership
 
 The [replay boundary](GENERALIZED_OWNERSHIP.md) includes the hand interpretation of pinned bytes, observer fidelity, native slot representation, C statement expressions, the checker and the implementation environment. The independent service guard check assumes correct OS responses and terminal traps. The [additional premises](verification/gd6/kernel.tsv) identify the call, storage and projection obligations that remain. Only the wire types are shared between the core producer and checker. A hash binds bytes and conveys no semantic guarantee.
+
+## GD7 holder inclusion
+
+The source parser and solver reconstruction in gd7_check.c share only the wire declarations with the extractor. Replay trusts the manifest, reviewed source and administrative mapping, typed leaf layout, ABI, Fil-C execution and the contracts of the helpers outside the interpreted fragment. Generated-C cleanup helpers, external heap services and numeric backing addresses require separate evidence. The [kernel ledger](verification/gd7/kernel.tsv) records each boundary. The checker does not establish extraction fidelity by comparing two copies of the same observer.

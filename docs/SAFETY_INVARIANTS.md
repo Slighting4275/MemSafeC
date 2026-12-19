@@ -84,3 +84,5 @@ MSC-004, MSC-005, MSC-006 and MSC-024. Runtime failure behavior and
 physical host contracts still require separate justification.
 
 [GD5](verification/a417dff.md) checks the relationship between loop decisions and live destruction obligations. The runtime service and physical qualification criteria of MSC-024 remain open. All 28 identifiers and ten partial classifications are retained.
+
+[GD7](verification/cfbea8e.md) adds restricted evidence for MSC-024 through holder inclusion, solver joins and cleanup. It also exercises storage, borrowing and call-effect requirements. The existing 28 identifiers and ten partial classifications are unchanged.

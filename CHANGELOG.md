@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 loan multiplicity (GD7)
+
+- Checked when two references from one loop site can coexist, when the parent may write again and which heap members still require cleanup. See the [proof and replay guide](docs/LOAN_MULTIPLICITY.md).
+- Skipped unnecessary ancestry walks for reads of shared or reserved loans. All 269 historical borrow decisions and 2,928 code-generation comparisons matched GD6.
+- Added checks for frozen call inputs and projected holder ranges. The [nine local gates](docs/verification/cfbea8e.md) passed. Physical target qualification remains open.
+
 ### MSC-024 projected ownership (GD6)
 
 - Added [conditional loop replay](docs/GENERALIZED_OWNERSHIP.md) across safety MIR, both native LIR phases and a closed generated C fragment.

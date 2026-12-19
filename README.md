@@ -24,6 +24,8 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
+In the [GD7 loop](verification/gd7.sc), two fields can hold different references created by the same line of code. Writing through the parent after reading only the older field still conflicts with the next read. Moving the write past both reads is accepted. [Replay the proof](docs/LOAN_MULTIPLICITY.md) with `make -j6 verify-gd7`. The [validation report](docs/verification/cfbea8e.md) gives the scope of this result and the remaining qualification work.
+
 [GD6 replay](docs/GENERALIZED_OWNERSHIP.md) follows a mutable reference to a nested field across loop iterations. It checks when a projected member moves, which destructor runs and when the parent can write again. Run `make -j6 verify-gd6 verify-evidence-preservation` for the closed example. [All nine local gates passed](docs/verification/30021c9.md). MSC-024 remains partial.
 
 In the [GD5 loop](verification/gd5.sc), one branch moves a pair and sometimes installs a new pair in the same slot. [GD5 replay](docs/DYNAMIC_OWNERSHIP.md) checks which version needs cleanup on continue, break, return and ordinary completion. Run `make -j6 verify-gd5` to check the source rule, safety MIR, both native LIR phases and generated C observations. The symbolic result applies to this loop under the documented assumptions. [All nine local gates passed](docs/verification/a417dff.md). Physical target evidence and external review remain open.
