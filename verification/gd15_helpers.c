@@ -5,19 +5,7 @@
 #include "gd15_view.h"
 
 typedef struct {bool join,diff,notify,sticky,source,empty,set,arena,span,msg;} Ops;
-static const char *subject(const char *file,const char *sig){
-    static char data[8000000];
-    FILE *f=fopen(file,"rb");
-    if(!f)exit(4);
-    size_t n=fread(data,1,sizeof data,f);
-    if(ferror(f)||fclose(f))exit(4);
-    if(n==sizeof data)exit(3);
-    if(memchr(data,0,n))exit(5);
-    data[n]=0;
-    const char *p=strstr(data,sig);
-    if(!p||strstr(p+1,sig))exit(2);
-    return p;
-}
+#include "gd16_subject.h"
 static bool words(const char *s,Ops *o){
     return take(&s,"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {\n"
         "    uint32_t n = dst->num_words < src->num_words ? dst->num_words : src->num_words;\n"

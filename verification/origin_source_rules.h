@@ -33,6 +33,10 @@ static bool origin_borrow_body(const char *unit) {
         "sc_loan_assign(st, r->first + i, src, r->weak); "
         "} "
         "} "
+        "if (flow->age_allocation) { "
+        "for (uint32_t i = 0; i < flow->width; ++i) { "
+        "uint32_t slot = flow->inputs->first + i; "
+        "sc_bitset_clear_all(&st->loans[slot]); st->invalid[slot] = false; } } "
         "}")) return false;
     if (!cleanup_body(unit, "static bool sc_apply_loan_call(ScBorrowState *st, uint32_t base, const ScLoanCall *call,",
         "ScLoan *loans, uint32_t site) { "
@@ -162,6 +166,16 @@ static bool origin_region_body(const char *unit) {
         "}")) return false;
     if (!cleanup_body(unit, "static void sc_region_export_flow(ScRegionCheck *check, const ScBitSet *state, ScMirStmt *s) {",
         "ScMirFunc *fn = check->export_fn; "
+        "if (s->kind == SC_MIR_BORROW && s->arena_region != nullptr) { "
+        "const ScRegionAllocation *a = &check->allocations[s->dst.local]; "
+        "uint32_t width = sc_region_width(a->recent); "
+        "if (!a->arena || !width) return; "
+        "ScLoanFlow *flow = ((ScLoanFlow *)sc_arena_calloc_aligned((check->export_arena), 1, sizeof(ScLoanFlow), alignof(ScLoanFlow))); "
+        "flow->width = width; flow->age_allocation = true; "
+        "sc_region_range(check, &flow->inputs, a->recent, false); "
+        "sc_region_range(check, &flow->outputs, a->older, true); "
+        "if (width > fn->loan_scratch) fn->loan_scratch = width; "
+        "s->loan_flow = flow; return; } "
         "if (s->kind == SC_MIR_CALL) { sc_region_export_call(check, state, s); return; } "
         "bool load = s->kind == SC_MIR_REF && s->ref_kind == SC_REF_LOAD; "
         "bool store = s->kind == SC_MIR_REF && s->ref_kind == SC_REF_STORE; "

@@ -125,6 +125,7 @@ typedef struct ScLoanFlow {
     ScLoanRange *inputs;
     ScLoanRange *outputs;
     uint32_t width;
+    bool age_allocation; /* Transfer the previous recent object before reusing its lanes. */
 } ScLoanFlow;
 typedef struct ScDropTransfer {
     uint32_t from, to;

@@ -1368,6 +1368,7 @@ verify-indirect-ownership-transfer: $(addprefix gd14-, $(GD13_TARGETS)) $(BIN_RE
 verify-gd14: verify-indirect-ownership-transfer verify-gd14-certificates
 verify-proofs: verify-gd14
 include verification/gd15.mk
+include verification/gd16.mk
 
 $(TEST_DIR)/gd13_trace: verification/gd13_trace.c $(TEST_DIR)/gd12.c include/safec23.h stdlib/arena.h
 	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@

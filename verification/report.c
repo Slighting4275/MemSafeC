@@ -375,6 +375,9 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"GD14 x86_64-linux-gnu captured drop and projected store in order") &&
             strstr(result.out.data,"GD14 arbitrary multiplicity and descendant support") &&
             strstr(result.out.data,"GD15 local-loop helper-union and helper-assign") &&
+            strstr(result.out.data,"GD16 occurrence induction and demand transpose") &&
+            strstr(result.out.data,"GD16 target dispatch and allocation transfer") &&
+            strstr(result.out.data,"GD16 x86_64-linux-gnu older load preserved") &&
             strstr(result.out.data,"GD15 projected sibling exclusion") &&
             strstr(result.out.data,"GD15 stream prefixes preserve ownership") &&
             strstr(result.out.data,"GD13 stream acquisition and frame, 15 alternate transitions rejected") &&

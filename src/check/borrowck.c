@@ -309,6 +309,14 @@ static void sc_apply_loan_flow(ScBorrowState *st, uint32_t base, const ScLoanFlo
             sc_loan_assign(st, r->first + i, src, r->weak);
         }
     }
+    if (flow->age_allocation) {
+        /* The disjoint recent range now represents fresh zeroed storage. */
+        for (uint32_t i = 0; i < flow->width; ++i) {
+            uint32_t slot = flow->inputs->first + i;
+            sc_bitset_clear_all(&st->loans[slot]);
+            st->invalid[slot] = false;
+        }
+    }
 }
 
 static bool sc_apply_loan_call(ScBorrowState *st, uint32_t base, const ScLoanCall *call,
