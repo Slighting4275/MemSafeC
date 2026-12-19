@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 destructor helper calls and exported storage (GD18)
+
+- Fixed a missing cleanup transfer when a destructor calls a helper that writes a reference or returns one for assignment. The collector revisits calls as callee summaries grow.
+- Added cleanup read bounds checks and regressions for [helper writes](verification/gd18.sc) and [returned references](verification/gd18_return.sc) that inspect exported records after temporary storage is freed. Both now report one copy, two reads and one returned alias across all five target configurations.
+- Added `make verify-gd18` and five conditional collector checks. All nine local gates passed. The [GD18 report](docs/verification/gd18/report.md) explains why the two helper proofs still require full caller coverage and why release qualification remains open.
+
 ### MSC-024 destructor transfer checks (GD17)
 
 - Added bounds checks before the borrow solver processes cleanup transfers. The compiler stops on overflowing holder or loan counts, invalid destructor views and transfers that point into temporary solver storage.

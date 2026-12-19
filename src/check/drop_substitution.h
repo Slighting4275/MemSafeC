@@ -32,9 +32,57 @@ static void sc_drop_copy_add(ScRegionCheck *body, uint32_t destination, uint32_t
     body->summary.copies = p;
 }
 
+/* Interpret each callee input in the destructor's formal path space.
+ * The path relation only grows. A scan reads every possible input
+ * before the next fixed point, even if two actuals share a slot. */
+static bool sc_drop_collect_call(ScRegionCheck *body, ScDropPath **paths, const ScMirStmt *s) {
+    const ScRegionCheck *callee = sc_region_callee(body->program, s->callee_name);
+    if (!callee || !s->call_arg_count) return false;
+    const ScRegionSummary *summary = &callee->summary;
+    ScRegionView dst = sc_region_local_view(body, s->dst);
+    bool changed = false;
+    for (uint32_t j = 0; j < summary->input_count; ++j) {
+        const ScRegionInput *in = &summary->inputs[j];
+        if (in->arg >= s->call_arg_count) continue;
+        ScRegionView arg = sc_region_local_view(body, sc_place_local(s->ref_args[in->arg]));
+        if (in->leaf >= sc_region_width(arg)) continue;
+        uint32_t bit = SC_REGION_NULL + 1 + j;
+        for (ScDropPath *p = paths[arg.slot + in->leaf]; p; p = p->next) {
+            ScDropPath value = {p->member, p->leaf, nullptr};
+            if (in->member != SC_LOCAL_NONE) {
+                if (p->leaf != SC_LOCAL_NONE) continue;
+                if (p->member == SC_LOCAL_NONE) value.member = in->member;
+                else value.leaf = in->member;
+            }
+            for (uint32_t i = 0; i < summary->return_count && i < sc_region_width(dst); ++i) {
+                if (sc_bitset_test(&summary->returns[i], bit) ||
+                    sc_bitset_test(&summary->returns[i], SC_REGION_UNKNOWN))
+                    changed |= sc_drop_path_add(body->scratch, &paths[dst.slot + i], value.member, value.leaf);
+            }
+            for (uint32_t o = 0; o < summary->output_count; ++o) {
+                const ScRegionOutput *out = &summary->outputs[o];
+                if (out->arg >= s->call_arg_count) continue;
+                ScRegionView target = sc_region_local_view(body, sc_place_local(s->ref_args[out->arg]));
+                if (out->leaf >= sc_region_width(target)) continue;
+                for (ScDropPath *q = paths[target.slot + out->leaf]; q; q = q->next) {
+                    if (q->member == SC_LOCAL_NONE || q->leaf != SC_LOCAL_NONE) continue;
+                    for (uint32_t i = 0; i < out->effect_count; ++i) {
+                        const ScRegionEffect *effect = &summary->effects[out->first_effect + i];
+                        if (sc_bitset_test(&effect->writes, bit) || sc_bitset_test(&effect->writes, SC_REGION_UNKNOWN))
+                            sc_drop_copy_add(body, q->member, i, &value);
+                    }
+                }
+            }
+        }
+    }
+    return changed;
+}
+
+
 /* Union over branch arms and iteration counts. A temporary can have
  * several defining copies. Never choose the last syntactic definition. */
 static bool sc_drop_collect_stmt(ScRegionCheck *body, ScDropPath **paths, const ScMirStmt *s) {
+    if (s->kind == SC_MIR_CALL) return sc_drop_collect_call(body, paths, s);
     if (s->kind != SC_MIR_MOVE && s->kind != SC_MIR_REF) return false;
     if (s->kind == SC_MIR_REF && s->ref_kind != SC_REF_COPY &&
         s->ref_kind != SC_REF_LOAD && s->ref_kind != SC_REF_STORE) return false;
@@ -72,10 +120,14 @@ static bool sc_drop_collect_stmt(ScRegionCheck *body, ScDropPath **paths, const 
 }
 
 static void sc_drop_collect(ScRegionCheck *body) {
-    if (body->summary.copies_ready) return;
-    body->summary.copies_ready = true;
-    ScDropPath **paths = sc_arena_alloc_array(body->scratch, ScDropPath *, body->slot_count);
-    sc_drop_path_add(body->scratch, &paths[body->locals[0].view.slot], SC_LOCAL_NONE, SC_LOCAL_NONE);
+    /* Callee summaries grow across interprocedural rounds. Retain paths,
+     * but visit calls again instead of freezing the first approximation. */
+    if (!body->summary.drop_paths) {
+        body->summary.drop_paths = sc_arena_alloc_array(body->scratch, ScDropPath *, body->slot_count);
+        sc_drop_path_add(body->scratch, &body->summary.drop_paths[body->locals[0].view.slot],
+                         SC_LOCAL_NONE, SC_LOCAL_NONE);
+    }
+    ScDropPath **paths = body->summary.drop_paths;
     bool changed;
     do {
         changed = false;

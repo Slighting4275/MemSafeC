@@ -1394,3 +1394,4 @@ $(TEST_DIR)/gd13-stream/stream.c: verification/gd13_stream.sc $(BIN_RELEASE)
 	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd13-stream/fil: $(TEST_DIR)/gd13-stream/stream.c include/safec23.h
 	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+include verification/gd18.mk

@@ -1,0 +1,62 @@
+src/check/borrowck.c:292:static void sc_apply_loan_flow(ScBorrowState *st, uint32_t base, const ScLoanFlow *flow) {
+src/check/borrowck.c:322:static bool sc_apply_loan_call(ScBorrowState *st, uint32_t base, const ScLoanCall *call,
+src/check/borrowck.c:345:static void sc_apply_drop_transfers(ScBorrowState *st, const ScDropTransfer *rows) {
+src/check/borrowck.c:371:        if (s->loan_flow != nullptr) sc_apply_loan_flow(st, n_locals, s->loan_flow);
+src/check/borrowck.c:445:                sc_apply_drop_transfers(st, s->drop_transfers);
+src/check/borrowck.c:446:                for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next)
+src/check/borrowck.c:448:                for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next) {
+src/check/borrowck.c:479:                    if (s->loan_call != nullptr) {
+src/check/borrowck.c:480:                        for (const ScLoanRange *r = s->loan_call->reads[a]; r != nullptr; r = r->next)
+src/check/borrowck.c:508:                if (s->loan_call != nullptr)
+src/check/borrowck.c:509:                    growth |= sc_apply_loan_call(st, n_locals, s->loan_call, loans, stmt_loan_map[i]);
+src/check/borrowck.c:510:                if (s->return_sources != nullptr) {
+src/check/borrowck.c:515:                        if (!s->return_sources[a] || src >= n_locals) continue;
+src/check/borrowck.c:619:                for (const ScDropTransfer *r = stmt->drop_transfers; r; r = r->next)
+src/check/borrowck.c:622:            if (fn->blocks[b].stmts[i].kind == SC_MIR_BORROW || fn->blocks[b].stmts[i].return_sources != nullptr) {
+src/check/borrowck.c:637:    for (const ScLoanRange *r = fn->incoming; r != nullptr; r = r->next) {
+src/check/borrowck.c:651:            bool returned = bb->stmts[i].return_sources != nullptr;
+src/check/borrowck.c:693:    for (const ScLoanRange *r = fn->incoming; r != nullptr; r = r->next) {
+src/check/drop_substitution.h:146:        ScDropTransfer *row = stmt->drop_transfers;
+src/check/drop_substitution.h:149:            row = sc_arena_alloc(check->export_arena, ScDropTransfer);
+src/check/drop_substitution.h:150:            *row = (ScDropTransfer){from, to, stmt->drop_transfers};
+src/check/drop_substitution.h:151:            stmt->drop_transfers = row;
+src/check/regionck.c:173:    ScArena *export_arena;
+src/check/regionck.c:1302:    ScLoanRange *range = sc_arena_alloc(check->export_arena, ScLoanRange);
+src/check/regionck.c:1309:    ScLoanRange *r = sc_arena_alloc(check->export_arena, ScLoanRange);
+src/check/regionck.c:1453:    ScLoanCall *call = sc_arena_alloc(check->export_arena, ScLoanCall);
+src/check/regionck.c:1454:    call->reads = sc_arena_alloc_array(check->export_arena, ScLoanRange *, s->call_arg_count);
+src/check/regionck.c:1455:    s->loan_call = call;
+src/check/regionck.c:1479:            ScLoanEffect *row = sc_arena_alloc(check->export_arena, ScLoanEffect);
+src/check/regionck.c:1501:        ScLoanEffect *row = sc_arena_alloc(check->export_arena, ScLoanEffect);
+src/check/regionck.c:1527:        ScLoanFlow *flow = sc_arena_alloc(check->export_arena, ScLoanFlow);
+src/check/regionck.c:1533:        s->loan_flow = flow;
+src/check/regionck.c:1551:    ScLoanFlow *flow = sc_arena_alloc(check->export_arena, ScLoanFlow);
+src/check/regionck.c:1567:    s->loan_flow = flow;
+src/check/regionck.c:1577:    check->export_arena = arena;
+src/check/regionck.c:1595:    fn->incoming = nullptr;
+src/check/regionck.c:1600:            sc_region_range(check, &fn->incoming, local->view, false);
+src/check/regionck.c:1602:            sc_region_range(check, &fn->incoming, local->parameters[i].pointee, false);
+src/check/regionck.c:1606:            fn->blocks[b].stmts[i].loan_flow = nullptr;
+src/check/regionck.c:1607:            if (fn->blocks[b].stmts[i].kind == SC_MIR_DROP) fn->blocks[b].stmts[i].drop_reads = nullptr;
+src/check/regionck.c:1608:            else fn->blocks[b].stmts[i].loan_call = nullptr;
+src/check/regionck.c:1617:static void sc_region_drop_reads(ScRegionCheck *check, ScBitSet *state, ScMirStmt *stmt,
+src/check/regionck.c:1625:        sc_region_drop_reads(check, state, stmt, sc_region_child(view, SC_FIELD_ELEMENT), diag);
+src/check/regionck.c:1633:                sc_region_drop_reads(check, state, stmt, sc_region_child(view, i), diag);
+src/check/regionck.c:1654:            sc_region_leaf_holder(check, &stmt->drop_reads, view.slot + i, false);
+src/check/regionck.c:1655:            stmt->drop_reads->writes_through = writes;
+src/check/regionck.c:1656:            stmt->drop_reads->written_field = field;
+src/check/regionck.c:1685:                if (diag && check->export_fn) { event->drop_reads = nullptr; event->drop_transfers = nullptr; }
+src/check/regionck.c:1688:                    sc_region_drop_reads(check, state, event, sc_region_local_view(check, place), diag);
+src/check/regionck.c:1693:                            sc_region_drop_reads(check, state, event, sc_region_target_view(check, id, place), diag);
+src/check/regionck.c:1845:static void sc_region_return_sources(ScArena *storage, ScRegionProgram *program, const ScMirFunc *fn) {
+src/check/regionck.c:1852:            s->return_sources = sc_arena_alloc_array(storage, bool, s->call_arg_count);
+src/check/regionck.c:1862:                        s->return_sources[arg] = true;
+src/check/regionck.c:1866:                for (size_t a = 0; a < s->call_arg_count; ++a) s->return_sources[a] = true;
+src/check/regionck.c:1882:        *check = (ScRegionCheck){ .fn = fn, .program = &program, .scratch = &arena,
+src/check/regionck.c:1920:    for (size_t i = 0; i < program.count; ++i) sc_region_return_sources(storage, &program, program.functions[i].fn);
+src/check/regionck.c:1922:    sc_arena_destroy(&arena);
+src/mir/mir.h:156:    bool *return_sources;      /* May-return arguments for a reference result, from region solving. */
+src/mir/mir.h:160:    const ScLoanFlow *loan_flow;
+src/mir/mir.h:161:    ScDropTransfer *drop_transfers;
+src/mir/mir.h:163:        const ScLoanCall *loan_call; /* CALL */
+src/mir/mir.h:164:        ScLoanRange *drop_reads;    /* DROP */

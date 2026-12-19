@@ -6,6 +6,14 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Following destructor helper calls (GD18)
+
+A destructor can call a helper that copies a reference into an object that survives cleanup. In [one example](verification/gd18_return.sc), the program printed the expected digits even when the borrow checker missed the copy. GD18 follows the returned reference into its destination and checks that the transfer is still readable after region analysis frees its temporary storage.
+
+Run `make -j6 verify-filc-policy verify-gd18` with Fil-C 0.687. The [GitHub walkthrough](https://github.com/Slighting4275/MemSafeC/wiki/Destructor-Helper-Calls) and [GitLab walkthrough](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Destructor-Helper-Calls) explain how to inspect the intermediate result.
+
+All nine local gates passed on `a7824e8`. The [GD18 dashboard](docs/verification/gd18/report.md) tracks the remaining proof obligations for deeper projections, aliases and complete cleanup coverage.
+
 ### How the borrow checker follows destructor writes (GD17)
 
 A destructor can copy a reference into an object that outlives it. If the copy is conditional, the borrow checker must keep track of both the old reference and the possible new one. GD17 checks that these transfers stay within the function’s storage and preserve the first recorded reason a borrow became invalid.

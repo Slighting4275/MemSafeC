@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD18](verification/gd18/rules.md) adds a release-source scanner, a type reachability and substitution checker, and a post-teardown observer. These rely on C initialization semantics, allocator contracts, Fil-C and the correctness of the decoders. Indirect write coverage and complete source event extraction remain open.
+
 [GD17](verification/gd17/rules.md) trusts the host allocator and C representations, Fil-C compilation, the existing source interpreters, and the new drop, arena, carry and provenance checkers. The proof generator supplies untrusted witnesses. The decoded operations establish local laws. Completeness of frontend extraction, environment binding and cross-stage preservation are outstanding obligations.
 
 [GD16](verification/gd16/rules.md) adds a checker for two distinguished object identities and an arbitrary origin, source interpreters for target dispatch and allocation transfer, and a padding proof. Their implementations, the interpretation of source and bit operations, Fil-C and the execution environment remain trusted. Soundness of the site model does not establish that every frontend path, call and cleanup is represented.
