@@ -131,6 +131,12 @@ typedef struct ScDropTransfer {
     struct ScDropTransfer *next;
 } ScDropTransfer;
 
+typedef enum ScMirDropPhase : uint8_t {
+    SC_MIR_DROP_COMPLETE = 0, /* Ordinary drop, or overwrite without reference lanes. */
+    SC_MIR_DROP_CHECK_OLD,   /* Inspect ownership before storing the replacement. */
+    SC_MIR_DROP_CAPTURED,    /* Observe the captured value after the store. */
+} ScMirDropPhase;
+
 typedef struct ScMirStmt {
     ScMirStmtKind kind;
     ScSpan span;
@@ -149,6 +155,7 @@ typedef struct ScMirStmt {
     bool *return_sources;      /* May-return arguments for a reference result, from region solving. */
     size_t call_arg_count;
     ScMirRefKind ref_kind;
+    ScMirDropPhase drop_phase; /* Only for SC_MIR_DROP */
     const ScLoanFlow *loan_flow;
     ScDropTransfer *drop_transfers;
     union { /* Disjoint statement kinds, initialized by region export. */

@@ -803,17 +803,23 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         .kind = SC_MIR_READ_PLACE, .span = e->binary.lhs->span, .src = lhs_pl,
                     });
                 }
+                uint32_t captured = SC_LOCAL_NONE;
                 if (e->binary.overwrite != nullptr) {
                     /* ADR 0002: whether the place still owns a value is decided
                      * here, after the right-hand side and before the write. A
                      * place behind a pointer or an index names no variable. */
                     bool tracked = has_place && !lhs_pl.has_deref && !lhs_pl.has_index;
+                    if (is_ref) {
+                        captured = sc_mir_add_local(lc, SC_SYM_NONE, e->binary.lhs->ty, e->span, false, true);
+                        sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(captured), storage);
+                    }
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = SC_MIR_DROP,
                         .span = e->span,
                         .dst = tracked ? lhs_pl : sc_place_local(SC_LOCAL_NONE),
-                        .src = storage, /* old reference lanes, including indirect destinations */
+                        .src = storage,
                         .exit_action = e->binary.overwrite,
+                        .drop_phase = is_ref ? SC_MIR_DROP_CHECK_OLD : SC_MIR_DROP_COMPLETE,
                     });
                 }
                 if (has_place) {
@@ -869,6 +875,16 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 }
                 if (is_ref) {
                     sc_mir_ref(lc, SC_REF_STORE, e->span, storage, sc_place_local(rhs_loc));
+                }
+                if (captured != SC_LOCAL_NONE) {
+                    sc_mir_emit(lc, (ScMirStmt){
+                        .kind = SC_MIR_DROP,
+                        .span = e->span,
+                        .dst = sc_place_local(SC_LOCAL_NONE),
+                        .src = sc_place_local(captured),
+                        .exit_action = e->binary.overwrite,
+                        .drop_phase = SC_MIR_DROP_CAPTURED,
+                    });
                 }
                 return rhs_loc;
             }

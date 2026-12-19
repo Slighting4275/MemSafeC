@@ -202,7 +202,8 @@ static int destructor_proof(char **paths) {
     if(!verify_cleanup_planner(e)||!verify_cleanup_guard(e)||!admit_destructor_selection(t)||
        !admit_origin_creation(r)||!admit_solver(b)||!block_word(b)||!verify_mir_arena(l)||
        !destructor_visitor(r)||!verify_region_arena(r)||
-       !cleanup_body(l,".src = storage,\n                        .exit_action = e->binary.overwrite,","});")||
+       !cleanup_body(l,".src = storage,\n                        .exit_action = e->binary.overwrite,",
+           ".drop_phase = is_ref ? SC_MIR_DROP_CHECK_OLD : SC_MIR_DROP_COMPLETE, });")||
        !destructor_order(e)||!destructor_guard(e)||!destructor_types(t)||
        !destructor_token(0)||!destructor_demand(r,0)||!cleanup_leaf_induction()||
        !cleanup_replacement_induction()||!cleanup_region_order()||!flag_temporary_induction()||

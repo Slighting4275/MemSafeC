@@ -1343,6 +1343,31 @@ verify-destructor-contract-refinement: $(addprefix gd13-, $(GD13_TARGETS))
 verify-gd13: verify-destructor-contract-refinement
 verify-proofs: verify-gd13
 
+$(TEST_DIR)/gd14_events: verification/gd14_events.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(LIB_REL_OBJS) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd14.c: verification/gd14.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd14_trace: verification/gd14_trace.c $(TEST_DIR)/gd14.c stdlib/arena.h include/safec23.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+.PHONY: verify-gd14 $(addprefix gd14-, $(GD13_TARGETS))
+$(addprefix gd14-, $(GD13_TARGETS)): gd14-%: $(TEST_DIR)/gd14_events verification/gd14.sc
+	./$< $*
+$(TEST_DIR)/gd14_check: verification/gd14_check.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd14.cert: $(TEST_DIR)/gd14_trace
+	./$< >$@.new.$$$$ && mv -f $@.new.$$$$ $@
+.PHONY: verify-gd14-certificates verify-indirect-ownership-transfer
+verify-gd14-certificates: $(TEST_DIR)/gd14_check $(TEST_DIR)/gd14.cert
+	./$< $(TEST_DIR)/gd14.cert
+verify-indirect-ownership-transfer: $(addprefix gd14-, $(GD13_TARGETS)) $(BIN_RELEASE)
+	./$(BIN_RELEASE) build --backend=native --no-review -o $(TEST_DIR)/gd14.native verification/gd14.sc
+	./$(TEST_DIR)/gd14.native >$(TEST_DIR)/gd14.out && printf 199299399 | cmp - $(TEST_DIR)/gd14.out
+verify-gd14: verify-indirect-ownership-transfer verify-gd14-certificates
+verify-proofs: verify-gd14
+
 $(TEST_DIR)/gd13_trace: verification/gd13_trace.c $(TEST_DIR)/gd12.c include/safec23.h stdlib/arena.h
 	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd13_check: verification/gd13_check.c
