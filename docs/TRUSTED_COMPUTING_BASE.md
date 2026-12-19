@@ -141,3 +141,7 @@ The [destructor substitution checks](GD10_REFERENCE.md) trust the observer's ser
 ### GD9
 
 The [offline validator](GD9_STORAGE.md) trusts the C23 execution environment, observer fidelity, administrative local convention and fixed type encodings. The root index relies on immutable loan places and allocated ancestry rows. Neither internal replay nor a matching LIR result verifies the host ABI, allocator, service-failure handling or linked code in general.
+
+### GD11
+
+The [runtime checks](GD11_RUNTIME.md) trust Fil-C, the source and artifact bindings, allocation and OS contracts, the C interposition boundary, the LIR intervention and trace readers, and terminal signal interpretation. Supplemental PE and LIR checkers require correct instruction semantics and matching target layout. The failure model cannot independently certify its own mapping from machine state or the absence of a pending alias. [Dependency changes](verification/gd11/ledger.tsv) and [extracted references](verification/gd11/reachable.tsv) keep these limitations visible.

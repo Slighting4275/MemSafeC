@@ -1,0 +1,10 @@
+error[SC0406]: reference was invalidated by an arena reset
+  --> build/final/invalidate/stale.sc:16:21
+   |
+ 16 |                 if (p->saved!=nullptr) return 3;
+   |                     ^
+  --> build/final/invalidate/stale.sc:6:9
+   |
+  6 |         arena Inner {
+   |         ------------- backing arena declared here
+   = help: Finish using the view before resetting or freeing the arena, or allocate and borrow again.

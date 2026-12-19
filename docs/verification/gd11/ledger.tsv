@@ -1,0 +1,12 @@
+id	before	after	premise	evidence	consumer	discharge
+GD-08	open	strengthened	separation of live mapping ranges	AArch64 guest stack	M1	general physical allocation correspondence
+GD-12	open	strengthened	terminal service trap excludes later steps	step and native prefixes	M2	complete machine behavior
+ABI	external	strengthened	Windows BOOL and Linux argument interpretation	PE fragments and traces	P1	physical shims and reachability
+OS	external	external	allocator freshness free and service result contracts	limit and real service tests	M1 M2	target-specific evidence
+T11-C	new	trusted	step logic and closed certificate decoder	gd11_check	chain generation	independent verification
+T11-Q	new	trusted	selected LIR intervention and guest trace fidelity	gd11_native	native-trace	linked traces per host
+T11-E	new	trusted	interposition observes actual emitted calls	gd11_trace	emitted-drain	prove observer transparency
+T11-W	new	trusted	PE section mapping and instruction semantics	probes/normalize.c	P1	independent instruction correspondence
+T11-A	new	trusted	AST reference extraction and name resolution	audit/refs.c and reachable.c	inventory	verify locations and indirect references
+T11-L	new	trusted	closed drain LIR interpreter and fixed marker schedule	lir11/execute.c in review	P2	independent interpreter verification
+T11-I	new	trusted	region interposition and pushforward checker	invalidate/check.c in review	M1	derive physical membership maps and instrumentation fidelity

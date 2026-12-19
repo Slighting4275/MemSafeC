@@ -1,0 +1,11 @@
+Fil-C policy: /opt/fil/bin/filcc clang version 20.1.8 (Fil-C 0.687 git@github.com:pizlonator/fil-c 36f07a2f8f8141b3488d7ca20a680fd629886eeb) Target: x86_64-unknown-linux-gnu Thread model: posix InstalledDir: /opt/fil/bin Build config: +assertions
+/opt/fil/bin/filcc -std=c23 -O2 -g -fdebug-compilation-dir=. -Wall -Wextra -Werror -Isrc -Iinclude -MMD -MP -Itests -o build/final/limits/exhaust.new build/final/limits/exhaust.c && mv build/final/limits/exhaust.new build/final/limits/exhaust
+build/final/limits/exhaust
+EMFILE random result -1 unchanged storage and PID fallback 1, recovery 3 bytes, EFBIG write -1 close 0 slot retired
+build/safec23 build --no-review --backend=native -o build/final/limits/write build/final/limits/write.sc
+build/safec23 build --no-review --backend=native --target=aarch64-linux-gnu -o build/final/limits/write-arm build/final/limits/write.sc
+mkdir build/final/limits/empty
+env --ignore-signal=XFSZ prlimit --fsize=0:0 -- build/final/limits/write build/final/limits/empty/intel
+env --ignore-signal=XFSZ prlimit --fsize=0:0 -- qemu-aarch64 build/final/limits/write-arm build/final/limits/empty/arm
+test -f build/final/limits/empty/intel && test ! -s build/final/limits/empty/intel
+test -f build/final/limits/empty/arm && test ! -s build/final/limits/empty/arm

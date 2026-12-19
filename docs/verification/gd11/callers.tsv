@@ -1,0 +1,8 @@
+observation	frontend	emitted_C	native	proven_or_observed	open
+claim	region and type layout	sc_rt_arena_alloc	lir_lower_arena_alloc and lir_arena_map	zero before publish on C claims and mapped extents in guest	caller bounds for every target
+reset	loan exclusion and exit obligations	sc_rt_arena_free	lir_reset_arena	inner successor identity and new zero after R	derive absence before every invocation
+normal_exit	exit plan and drop flags	sc_rt_arena_free	lir_lower_arena_exit	outer integer survives until O	complete obligation ordering across calls
+early_return	return cleanup selection	sc_rt_arena_free	lir_lower_exit and lir_free_arena_chain	two growth chunks and nested heads drained	pending deferred aliases and recursive summaries
+failed_unmap	terminal transition	no status from free	lir_trap_unless	only D before trap	linked reachability of every guard
+descriptor	buffer writability live extent and string	sc_open_mode sc_read_fd sc_close_fd	lir_builtins.c platform imports	F and intact bytes after error	partial IO and arbitrary caller proof
+renewal	sc_region_invalidate and sc_region_allocate	empty head after free	fresh chunk after reset	4 resets and SC0406 control	general borrower exclusion

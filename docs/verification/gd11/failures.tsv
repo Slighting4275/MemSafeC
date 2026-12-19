@@ -1,0 +1,11 @@
+runtime	success	resource_limit	failure	terminal_or_continuation	class	missing
+Fil-C C23	7 fresh claims and ordered frees	32 occupied slots and process EMFILE	GD10 injected header and backing failure plus missing file	abort on allocation fault or descriptor error return	executed and substituted separately	real heap exhaustion and all IO effects
+Linux x86-64	4 native controls	prlimit AS DATA and NOFILE	12 zero length unmaps	D SIGILL or F on open failure	executed injected arguments	actual addresses and all service outcomes
+Linux AArch64	4 controls and live interval comparison	pending	12 zero length unmaps errno 22 and open errno 2	D SIGTRAP or F	QEMU	physical limits
+Windows x86-64	4 controls	pending	12 null base VirtualFree and missing file	D illegal instruction or F	Wine	physical limits and service trace
+macOS x86-64	cross-built	pending	constant -1 test double built	D trap expected	cross-built	physical and OS faults
+macOS AArch64	cross-built	pending	constant -1 test double built	D trap expected	cross-built	physical and OS faults
+Fil-C header IO	open stream survives other exhaustion	RLIMIT_FSIZE zero and RLIMIT_NOFILE zero	EFBIG write and random open failure	close clears slot and random retry succeeds	executed	full partial-transfer model
+Linux x86-64 write	released valid descriptor	RLIMIT_FSIZE zero	write denied and output length zero	close and reject reuse	executed	all host services
+Linux AArch64 write	released valid descriptor	RLIMIT_FSIZE zero	write denied and output length zero	close and reject reuse	QEMU	physical
+all target layouts	40 ordinary paths	service oracle	1440 terminal paths	prefix only	model interpreted original and optimized drain	linked execution correspondence

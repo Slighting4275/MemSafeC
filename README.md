@@ -22,6 +22,10 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 [Implementation 1e39f51](docs/verification/1e39f51.md) passed all nine local gates with zero omissions. All 269 historical decisions matched. Full release qualification still requires physical target evidence for the same revision.
 
+### Runtime release checks
+
+[MSC-024 status and replay](docs/GD11_RUNTIME.md) tracks which runtime obligations remain open. GD11 tests nested arena release and reset, including a failed release after earlier chunks have already been freed. Run `make verify-gd11` for the local checks and `make verify-lowered-callers` for AArch64 under QEMU. Physical target qualification remains incomplete.
+
 ### Frontend verification
 
 **GD10 tracks references copied by a destructor into surviving storage.** In the [guarded copy](verification/gd10_case.sc), either cell can retain its original reference or acquire its sibling's reference. The checker now reports `SC0401` if the program mutates the new backing value before either read. Both execution backends still print `35753537`. Run `make -j6 verify-gd10` for this case, a loop with arena cleanup and allocator failure tests. [Scope and verification](docs/GD10_REFERENCE.md)

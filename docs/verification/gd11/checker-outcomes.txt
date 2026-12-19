@@ -1,0 +1,7 @@
+header-first 1
+retired-head 1
+advance-before-free 1
+unsupported 2
+normal 0
+capacity 3
+missing 4

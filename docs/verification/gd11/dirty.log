@@ -1,0 +1,33 @@
+width 1 rounds 3 transfers 8 skipped 4 queries 60 folds 9
+1 joins 8 skipped 4 compared_words 184 changed_words 27 copies 12 copied_words 276 state_words 209 active_bits 27 valid_bits 276
+holders-1 2.588000 6
+width 2 rounds 4 transfers 11 skipped 5 queries 104 folds 10
+2 joins 11 skipped 5 compared_words 330 changed_words 51 copies 15 copied_words 450 state_words 273 active_bits 51 valid_bits 480
+holders-2 2.156000 16
+width 4 rounds 6 transfers 17 skipped 7 queries 222 folds 12
+4 joins 17 skipped 7 compared_words 748 changed_words 117 copies 21 copied_words 924 state_words 401 active_bits 117 valid_bits 1056
+holders-4 2.956000 48
+width 8 rounds 10 transfers 29 skipped 11 queries 578 folds 16
+8 joins 29 skipped 11 compared_words 2088 changed_words 321 copies 33 copied_words 2376 state_words 657 active_bits 321 valid_bits 2880
+holders-8 4.332000 160
+width 16 rounds 18 transfers 53 skipped 19 queries 1770 folds 24
+16 joins 53 skipped 19 compared_words 6784 changed_words 1017 copies 57 copied_words 7296 state_words 1169 active_bits 1017 valid_bits 9216
+holders-16 7.522000 576
+width 32 rounds 34 transfers 101 skipped 35 queries 6074 folds 40
+32 joins 101 skipped 35 compared_words 24240 changed_words 3561 copies 105 copied_words 25200 state_words 2193 active_bits 3561 valid_bits 32640
+holders-32 16.851000 2176
+width 64 rounds 66 transfers 197 skipped 67 queries 22362 folds 72
+64 joins 197 skipped 67 compared_words 182816 changed_words 13257 copies 201 copied_words 186528 state_words 8482 active_bits 13257 valid_bits 122496
+holders-64 47.158000 8448
+width 128 rounds 130 transfers 389 skipped 131 queries 85658 folds 136
+128 joins 389 skipped 131 compared_words 1064304 changed_words 51081 copies 393 copied_words 1075248 state_words 25011 active_bits 51081 valid_bits 474240
+holders-128 123.788000 33280
+width 256 rounds 258 transfers 773 skipped 259 queries 335130 folds 264
+256 joins 773 skipped 259 compared_words 6987920 changed_words 200457 copies 777 copied_words 7024080 state_words 82645 active_bits 200457 valid_bits 1865856
+holders-256 494.785000 132096
+width 512 rounds 514 transfers 1541 skipped 515 queries 1325594 folds 520
+512 joins 1541 skipped 515 compared_words 49928400 changed_words 794121 copies 1545 copied_words 50058000 state_words 296217 active_bits 794121 valid_bits 7401600
+holders-512 2218.839000 526336
+width 1024 rounds 1026 transfers 3077 skipped 1027 queries 5272602 folds 1032
+1024 joins 3077 skipped 1027 compared_words 375787856 changed_words 3161097 copies 3081 copied_words 376276368 state_words 1116577 active_bits 3161097 valid_bits 29483136
+holders-1024 12067.511000 2101248

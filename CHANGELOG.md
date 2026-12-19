@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 runtime release (GD11)
+
+- Check payload and header release order in generated C and test native release failures at three positions in a nested arena chain. Replay the [failure and publication checks](docs/GD11_RUNTIME.md) independently.
+- Exchange solved loan rows with scratch storage. In the 1,024-holder workload this removes 375,543,600 copied words while retaining the same transfer schedule. [Measurements](docs/verification/gd11/performance.md)
+
 ### MSC-024 destructor reference substitution (GD10)
 
 - Track projected copies through implicit destruction. Retain the prior destination for conditional writes and propagate invalidation to surviving references.
