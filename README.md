@@ -5,10 +5,14 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
-### Projected storage and cleanup checks
 
-Run `make verify-gd15` to replay the projected interval proof, check weak updates against the production source, and verify stream ownership across descriptor reuse. The [GD15 dashboard](docs/verification/gd15/report.md) distinguishes these results from the remaining release-authority and platform requirements. MSC-024 remains partial.
+### When can cleanup discard a reference? (GD15)
 
+Two live references can share one entry in the compiler’s analysis. If an assignment replaces only one of them, the other may still need the old storage. GD15 checks how a weak update keeps that possibility visible and how a later read affects cleanup. It also checks that reusing a descriptor number cannot revive a closed stream in the generated-C runtime model.
+
+From the repository root with Fil-C 0.687 installed, run `make -j6 verify-filc-policy verify-gd15`. The [GitHub walkthrough](https://github.com/Slighting4275/MemSafeC/wiki/Storage-and-Stream-Proofs) and [GitLab walkthrough](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Storage-and-Stream-Proofs) explain how to replay the proof certificate.
+
+All nine local gates passed on `8c61e71` with zero omissions. **MSC-024 remains partial.** Proving that every surviving reference and cleanup read reaches the analysis is still open. See the [GD15 dashboard](docs/verification/gd15/report.md) for the remaining runtime and platform requirements.
 
 ### Cleanup after replacing an owned field (GD14)
 
