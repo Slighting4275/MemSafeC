@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD16](verification/gd16/rules.md) adds a checker for two distinguished object identities and an arbitrary origin, source interpreters for target dispatch and allocation transfer, and a padding proof. Their implementations, the interpretation of source and bit operations, Fil-C and the execution environment remain trusted. Soundness of the site model does not establish that every frontend path, call and cleanup is represented.
+
 The [GD15 rules](verification/gd15/rules.md) rely on the closed C decoders, the mapping from concrete objects to support predicates, Fil-C and the execution platform. Independent replay checks a producer's evidence. It leaves the checker implementation, source extraction and external service contracts in the trusted base.
 
 [GD13](GD13_RELEASE.md) replaces the supplied read result for the GD12 native callee with execution of its lowered instructions on the admitted paths. Fil-C, source and artifact extraction, interpretation of the admitted instructions, layout, the selected event relation and platform service contracts remain trusted.

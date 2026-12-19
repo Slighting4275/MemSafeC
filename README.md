@@ -5,6 +5,10 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
+### Arena references across repeated allocations
+
+GD16 preserves references held by earlier objects when a loop allocates again at the same arena site. Run `make verify-gd16` to check the occurrence and demand proof, production transfer and padding bound. The [GD16 dashboard](docs/verification/gd16/report.md) lists the remaining release-authority and qualification requirements.
+
 ### Projected storage and cleanup checks
 
 Run `make verify-gd15` to replay the projected interval proof, check weak updates against the production source, and verify stream ownership across descriptor reuse. The [GD15 dashboard](docs/verification/gd15/report.md) distinguishes these results from the remaining release-authority and platform requirements. MSC-024 remains partial.

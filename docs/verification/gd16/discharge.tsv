@@ -1,0 +1,7 @@
+historical_id	statement	replacement	domain	substitution	dependencies	result	residual
+helper-union	bitset union reports exact growth	gd15_helpers.proof + gd11_drop.lemma	arbitrary represented equal-width rows	dst and src loan words are corresponding bit coordinates	GD-01 row-validity T10-S loan_state_rules	conditional	shape separation and lexical interpretation
+helper-assign	weak invalidity propagation	gd15_helpers.proof + gd11_drop.lemma	weak call in drop loop only	dst and src are row endpoints with diagnostic records	helper-union GD-01 row-validity T10-S	conditional	initialized fields and memory representation
+padding	aligned offset lies within slack	gd16_discharge.bound + check_padding_induction	all machine widths positive power of two alignment	base+used low bits and slack=align-1, used=0 on growth	T10-S GD-01 gd11_alloc	proved	arithmetic only
+GD14-peer	definite kill excludes surviving peers	gd16_check.step	two arbitrary names within site and exact leaf	x is distinguished occurrence y is peer	typed paths and root correspondence	restricted	aliases across calls and activations
+GD14-arrival	all incoming occurrences have support	gd16_check.step	issuance and captures in site histories	arbitrary origin coordinate and source selector	event extraction	restricted	incoming parameter and return substitutions
+GD14-observation	actual observations demanded	gd16_check.transpose	represented updates at that site	D selects a lane at cut	event extraction	restricted	derive production observation mapping

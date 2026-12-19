@@ -3,6 +3,12 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 occurrence and strong updates (GD16)
+
+- Move prior loan and invalidity information to the older arena object summary before reusing recent storage. Preserve each reference-bearing sibling independently.
+- Check arbitrary finite histories of the recent and older partition, including collapsed stores and demand. Refine target dispatch under explicit representation contracts.
+- Discharge the capacity padding bound. General source occurrence coverage and release authority remain open. See the [GD16 report](docs/verification/gd16/report.md).
+
 ### MSC-024 cleanup and proof replay (GD14–GD15)
 
 - Preserve the overwritten reference-bearing value for destruction after installing its replacement. Check capture and destructor effects across five target configurations.
