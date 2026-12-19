@@ -1142,3 +1142,45 @@ $(TEST_DIR)/gd7_lir: verification/gd7_lir.c verification/gd7_format.h $(LIB_REL_
 $(TEST_DIR)/gd7_cuts: verification/gd7_cuts.c src/check/borrowck.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+
+$(TEST_DIR)/gd8_extract: verification/gd8_extract.c verification/gd8_wire.h src/check/borrowck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd8.cert: verification/gd8.sc $(TEST_DIR)/gd8_extract
+	./$(TEST_DIR)/gd8_extract $< $@.new.$$$$ && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd8.c: verification/gd8.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd8_debug.i: src/check/regionck.c $(OBJ_DBG_DIR)/check/regionck.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -E $< -o $@
+$(TEST_DIR)/gd8_check: verification/gd8_check.c verification/gd8_wire.h verification/gd8_paths.h verification/gd8.sc
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd8_runtime: verification/gd8_runtime.c verification/gd8_wire.h verification/gd8_emitted.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd8_heap: verification/gd8_heap.c $(TEST_DIR)/gd8.c include/safec23.h stdlib/arena.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -I$(TEST_DIR) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd8_diff $(TEST_DIR)/gd8_scale: $(TEST_DIR)/%: verification/%.c src/check/borrowck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) $(if $(filter %_scale,$@),-DSC_VERIFY_DYNAMIC) -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+GD8_CHECKS := verify-gd8-paths verify-gd8-alias verify-gd8-updates verify-gd8-transfer verify-gd8-cleanup verify-gd8-last-use verify-gd8-multiplicity verify-gd8-solver verify-gd8-loop verify-gd8-heap verify-gd8-destruction verify-gd8-calls verify-gd8-destructors verify-gd8-c verify-gd8-native verify-gd8-composition
+.PHONY: $(GD8_CHECKS) verify-gd8 verify-gd8-replay verify-gd8-scaling
+verify-gd8-replay: $(TEST_DIR)/gd8_check $(TEST_DIR)/gd8.cert $(TEST_DIR)/gd8.c verification/gd8.sha256
+	sha256sum -c verification/gd8.sha256
+	./$< $(TEST_DIR)/gd8.cert verification/gd8.sc --mutations
+verify-gd8-scaling: $(TEST_DIR)/gd8_scale
+	./$<
+verify-gd8: verify-gd8-replay $(TEST_DIR)/gd8_lir $(TEST_DIR)/gd8_runtime $(TEST_DIR)/gd8_heap $(TEST_DIR)/gd8_debug.i $(TEST_DIR)/gd6_snapshot $(TEST_DIR)/gd8_diff $(TEST_DIR)/gd8_scale verification/gd8_conflict.sc verification/gd8_defer.sc
+	./$(TEST_DIR)/gd8_lir
+	./$(TEST_DIR)/gd8_diff
+	./$(TEST_DIR)/gd8_scale 16
+	./$(TEST_DIR)/gd8_heap
+	./$(TEST_DIR)/gd8_runtime
+	printf "%s\n" build/tests/gd8.cert build/tests/gd8.c build/tests/gd8-fil build/tests/gd8-fil.c build/tests/gd8-native build/tests/gd8_heap build/safec23 | ./$(TEST_DIR)/gd6_snapshot build/gd8-evidence
+$(GD8_CHECKS): verify-gd8
+verify-proofs verify-build-dependencies: verify-gd8
+$(TEST_DIR)/gd8_lir: verification/gd8_lir.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(LIB_REL_OBJS) && mv -f $@.new.$$$$ $@

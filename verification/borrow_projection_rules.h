@@ -115,11 +115,15 @@ static bool verify_borrow_projection_source(const char *unit) {
         cleanup_body(unit, "static void sc_invalidate_conflicting(ScBorrowState *st,",
         "uint32_t n_locals, const ScLoan *loans, uint32_t n_loans, ScMirPlace access_place, bool is_write,"
         "uint32_t skip_local, ScSpan conflict_span, const char *reason) {"
-        "for (uint32_t l = 0; l < n_locals; ++l) { if (l == skip_local || st->invalid[l]) { continue; }"
-        "for (uint32_t k = 0; k < n_loans; ++k) { if (!sc_bitset_test(&st->loans[l], k)) { continue; }"
-        "const ScLoan *ln = &loans[k]; if (!is_write && ln->is_two_phase) { continue; } if (is_write || ln->is_mut) {"
-        "if (!sc_place_conflicts(ln->place, access_place) && !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) { continue; }"
-        "st->invalid[l] = true; st->invalid_is_arena[l] = false; st->invalid_span[l] = conflict_span; st->invalid_msg[l] = reason; break; } } } }");
+        "for(uint32_t w=0;w<(n_loans/64+(n_loans%64!=0));++w){uint64_t present=0;"
+        "for(uint32_t l=0;l<n_locals;++l){if(l==skip_local||st->invalid[l])continue;present|=st->loans[l].words[w];}"
+        "uint64_t conflicts=0;for(uint32_t k=w*64;present!=0&&k<n_loans;++k,present>>=1){"
+        "if(!(present&1))continue;const ScLoan *ln=&loans[k];if(!is_write&&ln->is_two_phase)continue;"
+        "if(is_write||ln->is_mut){if(!sc_place_conflicts(ln->place,access_place)&&"
+        "!sc_ancestor_conflict(loans,ln,st,n_locals,access_place))continue;conflicts|=(uint64_t)1<<(k%64);}}"
+        "if(!conflicts)continue;for(uint32_t l=0;l<n_locals;++l){if(l==skip_local||st->invalid[l])continue;"
+        "if(!(st->loans[l].words[w]&conflicts))continue;st->invalid[l]=true;st->invalid_is_arena[l]=false;"
+        "st->invalid_span[l]=conflict_span;st->invalid_msg[l]=reason;}}}");
 }
 
 static bool verify_borrow_projection_sites(const char *unit) {
