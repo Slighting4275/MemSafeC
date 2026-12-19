@@ -1622,8 +1622,10 @@ bool sc_lower_to_mir(ScArena *arena,
             fn_count++;
         }
     }
+    ScMirFunc *funcs = fn_count > 0 ? calloc(fn_count, sizeof(ScMirFunc)) : nullptr;
+    if (fn_count > 0 && funcs == nullptr) abort();
     out_prog->func_count = fn_count;
-    out_prog->funcs = fn_count > 0 ? calloc(fn_count, sizeof(ScMirFunc)) : nullptr;
+    out_prog->funcs = funcs;
 
     size_t fi = 0;
     for (size_t i = 0; i < tu->decl_count; ++i) {

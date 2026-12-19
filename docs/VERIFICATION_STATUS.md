@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[MSC-024 GD20](verification/gd20/report.md) checks frontend arena preservation for represented histories and guards failed MIR table allocation. Primitive h remains conditional. See the [open caller premises](verification/gd20/ledger.md) and [qualification matrix](verification/gd20/matrix.tsv).
+
 [MSC-024 GD19](verification/gd19/report.md) adds nested cleanup transfer propagation. The candidate has 92 conditional source refinements among 1,338 definitions. Universal production families remain at zero. Two helper laws still need full production applicability.
 
 [MSC-024 GD18](verification/gd18/report.md) corrects two missing destructor transfers and checks exported type closure. Of 1,332 definitions, 88 have conditional whole-function checks. Three historical imports are replaced locally. Only padding is discharged end to end.

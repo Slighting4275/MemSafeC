@@ -5,6 +5,10 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
+### Frontend scope entry (GD20)
+
+GD20 checks MIR function-table allocation before publishing the table and count. Run `make verify-universal-scope-entry` to replay the conditional arena and scope checks. All nine local qualification gates passed. Universal scope-entry qualification still requires a proof that production writes preserve the shared frontend arena. [Qualification report](docs/verification/gd20/report.md)
+
 
 ### Nested destructor transfers (GD19)
 

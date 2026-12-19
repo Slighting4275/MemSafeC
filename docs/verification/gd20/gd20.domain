@@ -1,0 +1,5 @@
+fc48965e145f8d48f9984103502aed2593e8ea4d verification/primitive_registry.tsv 0642b8b3fb74a6dd5c5d4ebb0f66f33fd49642f2b3b2ac9aeb44b2077e74e601
+h	scope entry	scope	valid parent	storage available	push child	link parent	empty	sc_enter_scope	4,8,9	arena allocation and depth
+docs/PRIMITIVE_REFINEMENT.md and docs/verification/gd19/{matrix.tsv,rules.md}
+For every compatible source and safety MIR state and arbitrary scope query, with valid parent and storage available, push a fresh lexical child linked to the old top, successor depth, empty word. Nil has length zero. Retain every earlier link through pop and sibling entry until destruction. Depth overflow and arena failure terminate without publishing success. All production routes and actual caller frames required for 10. Executable correspondence (11) separate.
+Baseline 8363b2f36855f2eaa1678256116a371ef07ff919. One composite caller premise split below before changes, no historical indexed imports attributed to h. The GD19 stack rule is conditional. Includes root, block, for and switch. No domain restriction to tested inputs.

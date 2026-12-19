@@ -1,0 +1,802 @@
+domain	leaves	direct	pairs	open-helpers
+local	25	151	988	0
+strict	27	153	1018	2
+GD19 scope induction 4 entries, 76 MIR initializers, 197 bytes, 425 refusals
+dispatch	frontend_step	frontend_parse
+dispatch	frontend_step	pass_typecheck
+dispatch	frontend_step	pass_ranges
+dispatch	frontend_step	pass_threads
+dispatch	frontend_step	pass_mir
+dispatch	frontend_step	pass_moves
+dispatch	frontend_step	pass_borrows
+dispatch	frontend_step	pass_flow
+dispatch	frontend_step	pass_no_errors
+reachable	sc_layout_of
+reachable	memset
+reachable	sc_arena_calloc_aligned
+reachable	abort
+reachable	realloc
+reachable	sc_bitset_clear_all
+reachable	sc_bitset_set
+reachable	sc_bitset_test
+reachable	memcpy
+reachable	sc_bitset_equals
+reachable	sc_bitset_union_with
+reachable	free
+reachable	malloc
+reachable	strlen
+reachable	sc_srcmgr_line_col
+reachable	sc_intern_str
+reachable	strncmp
+reachable	sc_srcmgr_get
+reachable	sc_type_is_unsigned_int
+reachable	strrchr
+reachable	sc_intern
+reachable	snprintf
+reachable	sc_arena_destroy
+reachable	sc_arena_init
+reachable	sc_intern_destroy
+reachable	sc_intern_init
+reachable	calloc
+reachable	sc_bitset_new
+reachable	fclose
+reachable	fopen
+reachable	strcpy
+reachable	strcmp
+reachable	fread
+reachable	fseek
+reachable	ftell
+reachable	memcmp
+reachable	sc_diag_error
+reachable	sc_ctype_is_int
+reachable	sc_ctype_is_unsigned
+reachable	sc_type_is_integer
+reachable	sc_ctype_of_type
+reachable	sc_ctype_common
+reachable	sc_ctype_promote
+reachable	sc_span_make
+reachable	sc_drop_flag_name
+reachable	sc_recursion_enter
+reachable	sc_recursion_leave
+reachable	sc_builtin_find
+reachable	sc_byte_call_plan
+reachable	sc_ctype_common_float
+reachable	sc_expr_bitfield
+reachable	sc_index_plan
+reachable	sc_ctype_of_expr
+reachable	__builtin_add_overflow
+reachable	sc_bitset_clear
+reachable	__builtin_popcountll
+reachable	sc_ancestor_conflict
+reachable	sc_bitset_intersects
+reachable	sc_place_conflicts
+reachable	sc_projected_conflict
+reachable	sc_ancestor_in_region
+reachable	sc_apply_drop_transfers
+reachable	sc_loan_assign
+reachable	sc_apply_loan_call
+reachable	sc_extend_ancestry
+reachable	sc_apply_loan_flow
+reachable	sc_bstate_alloc
+reachable	sc_bstate_copy
+reachable	sc_bstate_equals
+reachable	sc_bstate_join
+reachable	sc_check_borrows
+reachable	sc_check_borrows_func
+reachable	sc_check_regions
+reachable	sc_diag_has_errors
+reachable	sc_place_local
+reachable	sc_solve_borrow_states
+reachable	sc_transfer_borrow_block
+reachable	sc_type_is_mut_borrow
+reachable	sc_type_is_reference
+reachable	sc_invalidate_conflicting
+reachable	sc_report_if_invalid
+reachable	sc_diag_emit
+reachable	sc_drop_collect
+reachable	sc_drop_collect_stmt
+reachable	sc_drop_path_add
+reachable	sc_drop_collect_call
+reachable	sc_drop_copy_add
+reachable	sc_region_callee
+reachable	sc_region_local_view
+reachable	sc_region_width
+reachable	sc_region_layout
+reachable	sc_region_project
+reachable	sc_drop_instantiate
+reachable	sc_drop_union
+reachable	sc_region_record_write
+reachable	sc_drop_walk
+reachable	sc_walk_insert
+reachable	sc_walk_stmt
+reachable	sc_walk_call
+reachable	sc_walk_select
+reachable	sc_walk_store
+reachable	sc_check_flow
+reachable	sc_check_flow_func
+reachable	sc_flow_join
+reachable	sc_initial_null_state
+reachable	sc_transfer_flow_block
+reachable	sc_forget_pointer_tags
+reachable	sc_whole_local
+reachable	sc_check_field_write
+reachable	sc_type_is_owned
+reachable	sc_check_local_readable
+reachable	sc_check_moves
+reachable	sc_check_moves_func
+reachable	sc_mark_drop_flags
+reachable	sc_moves_fixpoint
+reachable	sc_mv_join
+reachable	sc_mv_join_may
+reachable	sc_record_owns
+reachable	sc_transfer_stmt
+reachable	sc_check_partial_move
+reachable	sc_transfer_block
+reachable	sc_region_allocate_solver
+reachable	sc_region_bind_holders
+reachable	sc_region_collect
+reachable	sc_region_return_sources
+reachable	sc_region_solve
+reachable	sc_region_add_origin
+reachable	sc_region_add_summary
+reachable	sc_region_add_writer
+reachable	sc_region_address
+reachable	sc_region_copy
+reachable	sc_region_fill
+reachable	sc_region_pointer
+reachable	sc_region_storage
+reachable	sc_region_target_view
+reachable	sc_region_address_object
+reachable	sc_region_child
+reachable	sc_region_allocate
+reachable	sc_region_check_open
+reachable	sc_region_write_values
+reachable	sc_region_apply_effect
+reachable	sc_region_argument_leaf
+reachable	sc_region_untracked
+reachable	sc_region_range
+reachable	sc_region_binding
+reachable	sc_region_call
+reachable	sc_bitset_count
+reachable	sc_region_call_writes
+reachable	sc_region_mutations
+reachable	sc_region_opaque_call
+reachable	sc_region_read_value
+reachable	sc_region_substitute
+reachable	sc_region_call_inputs
+reachable	sc_region_index_writers
+reachable	sc_region_nonempty
+reachable	sc_region_check_store
+reachable	sc_region_check_return
+reachable	sc_region_escape
+reachable	sc_region_outlives
+reachable	sc_region_arena
+reachable	sc_region_parameter
+reachable	sc_region_summary_inputs
+reachable	sc_region_covered
+reachable	sc_region_drop_reads
+reachable	sc_region_leaf_holder
+reachable	sc_struct_has_glue
+reachable	sc_region_exit_summary
+reachable	sc_region_export_call
+reachable	sc_region_input_holders
+reachable	sc_region_replaced
+reachable	sc_region_export_flow
+reachable	sc_region_fill_parameter
+reachable	sc_region_is_static
+reachable	sc_region_shared_member
+reachable	sc_region_invalidate
+reachable	sc_region_join_preds
+reachable	sc_region_leaf_type
+reachable	sc_region_lifetime
+reachable	sc_region_load
+reachable	sc_region_formal
+reachable	sc_region_opaque_memory
+reachable	sc_region_opaque_writes
+reachable	sc_type_contains_reference
+reachable	sc_arena_encloses
+reachable	sc_scope_encloses
+reachable	sc_region_read
+reachable	sc_region_record_store
+reachable	sc_region_same_leaf
+reachable	sc_region_seed_arguments
+reachable	sc_region_transfer
+reachable	sc_region_store
+reachable	sc_region_substitute_input
+reachable	sc_check_threads
+reachable	sc_thread_stmt
+reachable	sc_type_is_sync
+reachable	sc_thread_expr
+reachable	sc_type_is_sync_impl
+reachable	sc_add_block
+reachable	sc_add_relation
+reachable	sc_bound_equal
+reachable	sc_relation_in
+reachable	sc_advance_cursor
+reachable	sc_arithmetic_on_path
+reachable	sc_binding_value
+reachable	sc_convert
+reachable	sc_cursor_limits
+reachable	sc_restore_cursor_limits
+reachable	sc_store
+reachable	sc_affine_upper
+reachable	sc_bound_transform
+reachable	sc_affine_value
+reachable	sc_bound_range
+reachable	sc_after_slice_read
+reachable	sc_assume_order
+reachable	sc_value
+reachable	sc_alloc_states
+reachable	sc_arithmetic
+reachable	sc_common_type
+reachable	sc_constant_bound
+reachable	sc_in_range
+reachable	sc_right_shift
+reachable	sc_type_range
+reachable	sc_unknown_value
+reachable	sc_constant_value
+reachable	sc_proves_order
+reachable	sc_assume
+reachable	sc_assume_impl
+reachable	sc_assume_remaining
+reachable	sc_clone_state
+reachable	sc_join
+reachable	sc_narrow_bound
+reachable	sc_pending_in
+reachable	sc_window_in
+reachable	sc_binding_type
+reachable	sc_int_type
+reachable	sc_binding_bound
+reachable	sc_tracks
+reachable	sc_build_cfg
+reachable	sc_build_cfg_impl
+reachable	sc_build_loop
+reachable	sc_build_switch
+reachable	sc_label_block
+reachable	sc_jump_block
+reachable	sc_loop_facts
+reachable	sc_check_function
+reachable	sc_collect_cursors
+reachable	sc_copy_state
+reachable	sc_initial_state
+reachable	sc_narrow_cfg
+reachable	sc_transfer
+reachable	sc_widen_cfg
+reachable	sc_slice_len
+reachable	sc_cint
+reachable	sc_int_from
+reachable	sc_covers
+reachable	sc_window_proves
+reachable	sc_effects
+reachable	sc_effects_impl
+reachable	sc_invalidate_aliases
+reachable	sc_is_assign
+reachable	sc_write_place
+reachable	sc_extent
+reachable	sc_fixed_array
+reachable	sc_intern_len
+reachable	sc_is_array_param_place
+reachable	sc_object_bytes
+reachable	sc_index_window_proves
+reachable	sc_layout_prim
+reachable	sc_invalidate
+reachable	sc_names_binding
+reachable	sc_plain_slice
+reachable	sc_recompute
+reachable	__builtin_mul_overflow
+reachable	sc_postincrement_read
+reachable	sc_promote
+reachable	sc_prove_extent
+reachable	sc_proves_affine
+reachable	sc_affine_at_most
+reachable	sc_push_edge
+reachable	sc_quotient_relation
+reachable	sc_run_vrp
+reachable	sc_sequenced_check
+reachable	sc_sequenced_reads
+reachable	sc_sequenced_reads_impl
+reachable	sc_settle_pending
+reachable	sc_slice_value
+reachable	sc_visit
+reachable	sc_value_impl
+reachable	sc_visit_impl
+reachable	sc_visit_edge
+reachable	fprintf
+reachable	fputc
+reachable	fputs
+reachable	sc_expr_packed_member
+reachable	sc_place_has_index
+reachable	sc_type_is_interior_mutable
+reachable	sc_align_up
+reachable	sc_arena_oom
+reachable	sc_arena_alloc_aligned
+reachable	sc_arena_new_chunk
+reachable	sc_arena_strndup
+reachable	sc_words_for_bits
+reachable	sc_diag_render_span
+reachable	sc_safety_help
+reachable	sc_severity_str
+reachable	sc_diag_init
+reachable	sc_recursion_stack_floor
+reachable	sc_diag_recursion_limit
+reachable	sc_srcmgr_line_slice
+reachable	__builtin_frame_address
+reachable	pthread_attr_destroy
+reachable	pthread_attr_getstack
+reachable	pthread_getattr_np
+reachable	pthread_self
+reachable	sc_intern_n
+reachable	sc_intern_oom
+reachable	sc_next_pow2
+reachable	sc_fnv1a
+reachable	sc_intern_rehash
+reachable	sc_build_line_index
+reachable	sc_span_oom
+reachable	sc_srcmgr_add_buffer
+reachable	sc_srcmgr_destroy
+reachable	sc_srcmgr_init
+reachable	sc_srcmgr_load_file
+reachable	rewind
+reachable	frontend_parse
+reachable	frontend_parse_source
+reachable	sc_parse
+reachable	sc_preprocess_file
+reachable	pass_borrows
+reachable	pass_flow
+caller	pass_mir	applicability open
+reachable	pass_mir
+caller	sc_lower_to_mir	applicability open
+reachable	sc_lower_to_mir
+reachable	pass_moves
+reachable	pass_no_errors
+reachable	pass_ranges
+reachable	pass_threads
+reachable	pass_typecheck
+reachable	sc_typecheck
+reachable	sc_frontend_destroy
+reachable	sc_mir_program_destroy
+reachable	sc_sema_destroy
+reachable	sc_tokvec_destroy
+reachable	sc_frontend_init
+reachable	sc_tokvec_init
+caller	sc_frontend_run	applicability open
+reachable	sc_frontend_run
+caller	frontend_step	applicability open
+reachable	frontend_step
+caller	check_choice	applicability open
+caller	sc_review_choose	applicability open
+reachable	sc_place_base
+reachable	sc_is_ident_cont
+reachable	__ctype_b_loc
+reachable	sc_is_ident_start
+reachable	sc_lex_file
+reachable	sc_lookup_keyword
+reachable	sc_parse_escape
+reachable	sc_parse_int_suffix
+reachable	sc_scan_pp_number_tail
+reachable	sc_tokvec_push
+reachable	strtod
+reachable	strtof
+reachable	sc_lex_is_pp_number
+reachable	strchr
+reachable	sc_advance
+reachable	sc_peek
+reachable	sc_check_source_tokens
+reachable	sc_diag_suggest_edit
+reachable	sc_expect
+reachable	sc_is_builtin_type_name
+reachable	sc_match
+reachable	sc_parse_top_decl
+reachable	sc_parse_assign
+reachable	sc_parse_assign_impl
+reachable	sc_is_assign_op
+reachable	sc_parse_binary
+reachable	sc_parse_expr
+reachable	sc_span_merge
+reachable	sc_parse_attributes
+reachable	sc_peek_at
+reachable	sc_parse_base_type
+reachable	sc_find_local_tag
+reachable	sc_is_typedef_name
+reachable	sc_parse_lifetime_params
+reachable	sc_parse_type_with_declarator
+reachable	sc_starts_type
+reachable	sc_binop_prec
+reachable	sc_parse_unary
+reachable	sc_parse_block
+reachable	sc_parse_block_item
+reachable	sc_parse_stmt
+reachable	sc_parse_enum_decl
+reachable	sc_parse_generic
+reachable	sc_parse_init_list
+reachable	sc_parse_nested_primary
+reachable	sc_parse_primary
+reachable	sc_parse_nested_unary
+reachable	sc_parse_postfix
+reachable	sc_parse_record_decl
+reachable	sc_parse_stmt_impl
+reachable	sc_parse_var_decl
+reachable	sc_register_typedef
+reachable	sc_parse_type_with_declarator_impl
+reachable	sc_pp_add_replacement
+reachable	sc_pp_charge_expansion
+reachable	sc_pp_push
+reachable	sc_pp_apply_op
+reachable	__builtin_sub_overflow
+reachable	sc_pp_arithmetic_error
+reachable	sc_pp_integer_error
+reachable	sc_pp_macro_error
+reachable	sc_pp_define
+reachable	sc_pp_find_macro
+reachable	sc_pp_define_int
+reachable	sc_pp_embed
+reachable	sc_pp_embed_limit
+reachable	sc_pp_resolve_include
+reachable	sc_pp_embed_parameter_error
+reachable	sc_pp_eval_integer_expr
+reachable	sc_pp_identifier
+reachable	sc_pp_eval_if_expr
+reachable	sc_pp_expand_line
+reachable	sc_pp_expected_token
+reachable	sc_pp_parse_integer_expr
+reachable	sc_pp_validate_source_token
+reachable	sc_pp_expand
+reachable	sc_pp_expand_macro
+reachable	sc_pp_hidden
+reachable	sc_pp_expand_arg
+reachable	sc_pp_arg_tokens
+reachable	sc_pp_finish_pastes
+reachable	sc_pp_hide
+reachable	sc_pp_intersect
+reachable	sc_pp_read_args
+reachable	sc_pp_substitute
+reachable	sc_pp_union
+reachable	sc_pp_expand_source
+reachable	sc_pp_push_source_token
+reachable	sc_pp_paste
+reachable	sc_pp_include
+reachable	sc_pp_is_curated_std_header
+reachable	sc_pp_process_file
+reachable	sc_pp_text
+reachable	sc_pp_token_error
+reachable	sc_pp_macro_param
+reachable	sc_pp_parse_define
+reachable	sc_pp_parse_integer_operand
+reachable	sc_pp_precedence
+reachable	sc_pp_take
+reachable	sc_pp_parent_active
+reachable	sc_pp_undef
+reachable	sc_pp_stringize
+reachable	sc_layout_compute_struct
+caller	main	applicability open
+reachable	sc_add_pred
+reachable	sc_build_preds
+reachable	sc_check_fallthrough
+reachable	sc_check_variant
+reachable	sc_lookup_var
+reachable	sc_mir_emit
+reachable	sc_variant_of
+reachable	sc_computed_pointer
+reachable	sc_enter_scope
+reachable	sc_extract_place
+reachable	sc_extract_place_impl
+caller	sc_lower_exit	applicability open
+reachable	sc_lower_exit
+reachable	sc_lookup_decl
+caller	sc_lower_stmt	applicability open
+reachable	sc_lower_stmt
+reachable	sc_lower_expr
+reachable	sc_lower_expr_impl
+reachable	sc_is_assign_tok
+reachable	sc_mir_add_block
+reachable	sc_mir_add_local
+reachable	sc_mir_ref
+reachable	sc_mir_store
+reachable	sc_mir_term_condition
+reachable	sc_mir_term_goto
+reachable	sc_named_field_read
+reachable	sc_ref_array
+reachable	sc_ref_indirect
+reachable	sc_ref_member
+reachable	sc_ref_place
+reachable	sc_ref_pointee
+reachable	sc_ref_project
+reachable	sc_ref_projected_place
+reachable	sc_ref_snapshot
+reachable	sc_ref_use
+reachable	sc_reject_indexed_move
+reachable	sc_reject_move_behind_pointer
+reachable	sc_type_is_shared_borrow
+caller	sc_lower_stmt_impl	applicability open
+reachable	sc_lower_stmt_impl
+reachable	sc_leave_scope
+reachable	sc_match_null_cmp
+reachable	sc_match_tag_cmp
+reachable	sc_mir_label_block
+reachable	sc_mir_term_branch
+reachable	sc_mir_term_return
+reachable	sc_push_var
+reachable	sc_tag_test_subject
+reachable	sc_type_contains_owning_array
+reachable	sc_ref_place_impl
+reachable	sc_extent_check
+reachable	sc_byte_slice_subscript
+reachable	sc_common_arithmetic
+reachable	sc_generic_primitive
+reachable	sc_integer_rank
+reachable	sc_promoted_operand
+reachable	sc_ctype_generic_compatible
+reachable	sc_ctype_of_place
+reachable	sc_ctype_value_type
+reachable	sc_ctype_is_int_like
+reachable	sc_ctype_scalar_size
+reachable	sc_value_type
+reachable	sc_member_record
+reachable	sc_exits_free
+reachable	sc_exits_plan
+reachable	sc_exits_push
+reachable	sc_exits_snapshot
+reachable	sc_layout_compute_bitfield_record
+reachable	sc_align_up_u64
+reachable	sc_type_is_bit_cast_valid
+reachable	sc_type_needs_drop
+reachable	sc_type_is_numeric
+reachable	sc_array_bound
+reachable	sc_check_expr
+reachable	sc_fold
+reachable	sc_assignable_but_null
+reachable	sc_is_assignable
+reachable	sc_bitfield_type_bits
+reachable	sc_builtin_ctype
+reachable	sc_make_prim
+reachable	sc_make_ptr
+reachable	sc_check_array_indirection
+reachable	sc_check_array_initializer
+reachable	sc_group_array_items
+reachable	sc_check_array_storage
+reachable	sc_check_bitfield_decl
+reachable	sc_check_unevaluated
+reachable	sc_eval_const_int
+reachable	sc_check_builtin_call
+reachable	sc_lookup_sym
+reachable	sc_require_cstr
+reachable	sc_check_call_args
+reachable	sc_owner_into_borrow
+reachable	sc_check_const_array_owner
+reachable	sc_check_expr_as
+reachable	sc_check_expr_impl
+reachable	sc_check_resolved_type
+reachable	sc_resolve_generic
+reachable	sc_check_init_omissions
+reachable	sc_check_init_value
+reachable	sc_check_initializer
+reachable	sc_check_tagged_init
+reachable	sc_check_write_target
+reachable	sc_clone_with_const
+reachable	sc_earlier_global
+reachable	sc_init_field
+reachable	sc_is_banned_unsafe_libc
+reachable	sc_is_char_pointer
+reachable	sc_is_lvalue
+reachable	sc_is_temporary_record
+reachable	sc_lookup_arena
+reachable	sc_mark_mutated
+reachable	sc_overwrite_action
+reachable	sc_plan_call_sequence
+reachable	sc_plan_temporary_move
+reachable	sc_reject_zeroed
+reachable	sc_require_complete_record
+reachable	sc_resolve_alignment
+reachable	sc_resolve_type
+reachable	sc_check_global
+reachable	sc_constexpr_value
+reachable	sc_push_sym
+reachable	sc_zero_is_invalid
+reachable	sc_type_nesting
+reachable	sc_value_type_nesting
+reachable	sc_check_stmt
+reachable	sc_check_stmt_impl
+reachable	sc_check_switch_label
+reachable	sc_crt_string
+reachable	sc_exit_mark_shadowed
+reachable	sc_exit_plan_here
+reachable	sc_exit_push_drop
+reachable	sc_exits_pop
+reachable	sc_local_cstr
+reachable	sc_overwrite_block
+reachable	sc_pop_scope
+reachable	sc_qualify_volatile
+reachable	sc_record_vrp_binding
+reachable	sc_fold_conv
+reachable	sc_fold_tag
+reachable	sc_complete_object_type
+reachable	sc_incomplete_record
+reachable	sc_fold_reduce
+reachable	sc_drop_elements
+reachable	sc_drop_place
+reachable	sc_glue_binary
+reachable	sc_glue_block
+reachable	sc_glue_expr_stmt
+reachable	sc_glue_ident
+reachable	sc_glue_int
+reachable	sc_glue_new_expr
+reachable	sc_glue_new_stmt
+reachable	sc_drop_is_deep
+reachable	sc_glue_address_of
+reachable	sc_glue_borrow
+reachable	sc_glue_call
+reachable	sc_glue_destructor_call
+reachable	sc_glue_fn_type
+reachable	sc_glue_if
+reachable	sc_glue_mark
+reachable	sc_glue_member
+reachable	sc_glue_not_null
+reachable	sc_drop_record_fields
+reachable	sc_exit_check_plan
+reachable	sc_exit_drop_glue
+reachable	sc_make_drop_action
+reachable	sc_flush_string_proofs
+reachable	sc_fold_impl
+reachable	sc_fold_binary
+reachable	sc_fold_is_min
+reachable	sc_fold_type
+reachable	sc_lookup_enum_val
+reachable	sc_generic_type_known
+reachable	sc_glue_build_functions
+reachable	sc_glue_function
+reachable	sc_glue_record_type
+reachable	sc_make_glue_function
+reachable	sc_glue_settle_destructors
+reachable	sc_type_reaches_destructor
+reachable	sc_glue_var
+reachable	sc_types_equal
+reachable	sc_is_crt_main
+reachable	sc_merge_tags
+reachable	sc_same_tag_definition
+reachable	sc_place_behind_pointer
+reachable	sc_plan_temporary_move_in
+reachable	sc_register_builtins
+reachable	sc_select_generic
+reachable	sc_resolve_type_impl
+reachable	sc_lookup_enum
+reachable	sc_lookup_struct
+reachable	sc_lookup_typedef
+reachable	sc_supported_packed_field
+slice	callers=10	write candidates=6716	conditional groups=33	control=11143	entries=4	initializers=76
+edge	service	GD-01	direct
+edge	kernel	GD-01	direct
+edge	padding	GD-01	indirect
+edge	padding	kernel	direct
+edge	digit	GD-01	indirect
+edge	digit	kernel	direct
+edge	stack	GD-01	indirect
+edge	stack	service	direct
+edge	stack	kernel	indirect
+edge	stack	digit	direct
+edge	sites	GD-01	indirect
+edge	sites	kernel	direct
+edge	init	GD-01	direct
+edge	init	kernel	direct
+edge	extent	GD-01	indirect
+edge	extent	service	direct
+edge	extent	kernel	direct
+edge	extent	padding	direct
+edge	frame	GD-01	direct
+edge	frame	kernel	direct
+edge	chain	GD-01	indirect
+edge	chain	service	indirect
+edge	chain	kernel	indirect
+edge	chain	padding	indirect
+edge	chain	digit	indirect
+edge	chain	stack	direct
+edge	chain	init	direct
+edge	chain	extent	direct
+edge	chain	frame	direct
+edge	suffix	GD-01	indirect
+edge	suffix	kernel	direct
+edge	table	GD-01	indirect
+edge	table	service	direct
+edge	table	kernel	direct
+edge	merge	GD-01	indirect
+edge	merge	service	indirect
+edge	merge	kernel	indirect
+edge	merge	padding	indirect
+edge	merge	extent	direct
+edge	merge	frame	direct
+edge	prior	GD-01	indirect
+edge	prior	service	indirect
+edge	prior	kernel	indirect
+edge	prior	padding	indirect
+edge	prior	digit	indirect
+edge	prior	stack	indirect
+edge	prior	init	indirect
+edge	prior	extent	indirect
+edge	prior	frame	indirect
+edge	prior	chain	direct
+edge	prior	merge	direct
+edge	nested	GD-01	indirect
+edge	nested	service	indirect
+edge	nested	kernel	indirect
+edge	nested	padding	indirect
+edge	nested	digit	indirect
+edge	nested	stack	indirect
+edge	nested	init	indirect
+edge	nested	extent	indirect
+edge	nested	frame	indirect
+edge	nested	chain	direct
+edge	nested	suffix	direct
+edge	nested	table	direct
+edge	control	GD-01	indirect
+edge	control	service	indirect
+edge	control	kernel	indirect
+edge	control	padding	indirect
+edge	control	digit	indirect
+edge	control	stack	indirect
+edge	control	sites	direct
+edge	control	init	indirect
+edge	control	extent	indirect
+edge	control	frame	indirect
+edge	control	chain	indirect
+edge	control	suffix	indirect
+edge	control	table	indirect
+edge	control	merge	indirect
+edge	control	prior	direct
+edge	control	nested	direct
+edge	consumer	GD-01	indirect
+edge	consumer	service	indirect
+edge	consumer	kernel	indirect
+edge	consumer	padding	indirect
+edge	consumer	digit	indirect
+edge	consumer	stack	indirect
+edge	consumer	sites	indirect
+edge	consumer	init	indirect
+edge	consumer	extent	indirect
+edge	consumer	frame	direct
+edge	consumer	chain	indirect
+edge	consumer	suffix	indirect
+edge	consumer	table	indirect
+edge	consumer	merge	indirect
+edge	consumer	prior	indirect
+edge	consumer	nested	indirect
+edge	consumer	control	direct
+edge	h	GD-01	indirect
+edge	h	service	indirect
+edge	h	kernel	indirect
+edge	h	padding	indirect
+edge	h	digit	indirect
+edge	h	stack	direct
+edge	h	sites	indirect
+edge	h	init	indirect
+edge	h	extent	indirect
+edge	h	frame	indirect
+edge	h	chain	indirect
+edge	h	suffix	indirect
+edge	h	table	indirect
+edge	h	merge	indirect
+edge	h	prior	indirect
+edge	h	nested	indirect
+edge	h	control	direct
+edge	h	consumer	direct
+criterion	A	checked	0
+criterion	B	checked	0
+criterion	C	incomplete	2
+criterion	D	incomplete	6
+criterion	E	checked	0
+criterion	F	incomplete	22
+criterion	G	incomplete	6
+criterion	H	incomplete	7
+criterion	I	incomplete	8
+criterion	J	incomplete	8
+criterion	K	incomplete	8
+criterion	L	incomplete	8
+criterion	M	incomplete	6
+criterion	N	incomplete	12
+criterion	O	incomplete	8
+criterion	P	incomplete	31
+criterion	Q	incomplete	16
+criterion	R	incomplete	31
+criterion	S	incomplete	31
+criterion	T	checked	0
+h	direct=36	pairs=114	open=5	universal=0
+refusals	56 deleted premises, self loops and false promotion
+GD20	conditional replay	443 bytes	886 refusals	incomplete production correspondence

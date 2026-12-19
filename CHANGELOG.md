@@ -3,6 +3,11 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 frontend scope entry (GD20)
+
+- Check MIR function-table allocation before publishing the table and count.
+- Replay conditional arena and scope preservation with `make verify-universal-scope-entry`. Shared-arena alias and caller proofs remain open. See the [GD20 report](docs/verification/gd20/report.md).
+
 
 ### MSC-024 nested destructor transfers (GD19)
 
