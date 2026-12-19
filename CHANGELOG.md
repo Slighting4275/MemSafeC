@@ -3,6 +3,11 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 proof replay (GD15)
+
+- Include the arbitrary loan multiplicity check in qualification and propagate demand through surviving, removed and incoming occurrences.
+- Check projected interval separation at arbitrary bit widths, weak assignment and destructor row helpers, and stream retirement across descriptor reuse. See the [qualification record](docs/verification/gd15/report.md).
+
 
 ### MSC-024 cleanup after an owned field overwrite (GD14)
 

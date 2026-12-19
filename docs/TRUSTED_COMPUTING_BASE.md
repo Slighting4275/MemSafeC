@@ -1,5 +1,7 @@
 # Trusted computing base
 
+The [GD15 rules](verification/gd15/rules.md) rely on the closed C decoders, the mapping from concrete objects to support predicates, Fil-C and the execution platform. Independent replay checks a producer's evidence. It leaves the checker implementation, source extraction and external service contracts in the trusted base.
+
 [GD13](GD13_RELEASE.md) replaces the supplied read result for the GD12 native callee with execution of its lowered instructions on the admitted paths. Fil-C, source and artifact extraction, interpretation of the admitted instructions, layout, the selected event relation and platform service contracts remain trusted.
 
 [GD12](GD12_AUTHORITY.md) trusts Fil-C execution, the diagnostic and generated-C observers, the closed input grammar, preprocessor fidelity, stream contracts and local resource-limit behavior. The exact bitset count now follows from widened arithmetic for every uint32_t input.

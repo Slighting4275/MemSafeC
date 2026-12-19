@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[MSC-024 GD15](verification/gd15/report.md) adds source checks for weak updates, projected interval separation and stream ownership induction. All four original requirements remain partial. The [rules](verification/gd15/rules.md) identify the production premises still needed for release.
+
 [MSC-024 GD13](GD13_RELEASE.md) checks projected subranges, demand transfer, the actual native cleanup call and stream acquisition. All four original requirements remain partial. [Measured results](verification/gd13/report.md).
 
 [GD12 completion dashboard](GD12_AUTHORITY.md) covers projected demand, lowered reset arguments and partial stream failures.

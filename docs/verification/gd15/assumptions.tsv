@@ -1,0 +1,33 @@
+id	class	domain and premise	consumer or production subject	GD14	GD15	completion evidence still needed	requirement
+GD-01	H	Fil-C execution and storage services preserve C semantics	all interpreters	trusted	trusted	compiler and host trust boundary	all
+GD-02	C	checked declarations types and places denote source objects	sc_check_expr and region roots	partial	partial	all source constructors including temporaries and recursive layouts	B1
+GD-08	B	represented separation implies physical disjointness	sc_ref_project and sc_region_child	conditional	restricted	disjoint layout inequalities and common allocation proven for every projected pair	B1
+GD-09	D	calls preserve required caller-visible state	sc_region_call_inputs and return flow	partial	partial	substitution and frame for every recursive summary	B1
+GD-10	C	destructor writes and observations cover surviving places	sc_lower_exit and drop summaries	partial	partial	all helper effects plus deferred and nested exits in semantic order	B1
+GD-11	D	selected successors agree with source truth	sc_mir_term_condition	partial	partial	guard simulation for all branches and terminal prefixes	B1
+GD-12	E	trap precludes continuation and storage obeys documented lifetime	runtime and sc_lower_exit	conditional	conditional	map every terminal path to host contract	A2
+GD-13	C	sibling backend projections implement common event history	sc_emit_expr and lir_lower_expr	partial	partial	correlate source event with generated calls and original LIR	B1
+GD-14	F	optimized and linked code preserves service observations	backend	partial	partial	all arguments and continuations through optimization and linking	B1
+GD7-08	B	each physical holder has a conservative slot and every applicable use is observed	sc_apply_loan_flow and sc_solve_borrow_states	open	open	derive peer coverage and use extraction independently of solver output	B1
+GD8-06	B	zero width stutters else prepend holder range and disjoin weakness	sc_region_range	conditional	conditional	establish holder contiguity and width premises on production callers	B1
+GD8-07	B	prepend single leaf with specified holder and flag	sc_region_leaf_holder	conditional	conditional	derive correct slot and weakness at all call sites	B1
+GD8-11	C	every supported indirect path and destructor has complete observations	sc_region_bind_holders	open	open	typed path induction through indirect calls and deferred effects	B1
+ABI	B	argument registers stack alignment and representation match target plan	native service paths	partial	partial	prove layout and binding across all selected target routes	A1 B1
+Hardware	J	physical same-source observations cover mandatory targets	H1	blocked	blocked	four outstanding hardware runs	A3
+OS	G	allocator mapping stream and resource outcomes satisfy external contracts	M2 and V1	external	external	platform specifications and applicable evidence	A1 A2 A3
+Review	K	independent reviewer evaluates evidence and findings	R1	pending	pending	independent assessment and remediation	all
+T12-C	I	inverse image checker faithfully interprets closed source grammar	retirement	trusted	trusted	review decoder and event equations	B1
+T12-E	F	emitted observer extracts actual chain argument	drain12	trusted	trusted	complete generated code simulation	B1
+T12-F	F	checked source decision transcript is faithful	retirement	trusted	trusted	derive transcript from typed sources	B1
+T12-I	F	host substitution records correct service events	stream	trusted	trusted	check substituted and actual service correspondence	A2
+T12-S	I	stream syntax and result checker executes its rules	decode12	trusted	trusted	review interpreter implementation	A2
+T13-S	F	Watch source identity and dispatch correspond to observed body	show13	trusted	trusted	derive dispatch and effects for general callers	B1
+decoder12	I	preprocessed arithmetic decoder and carry implementation are faithful	extent12	trusted	trusted	review parser and transition implementation	A1
+helper-assign	A	weak assignment propagates invalidity without replacing earlier diagnostic	sc_apply_drop_transfers	imported	conditional derivation	apply gd15_helpers under equal shape and field validity	B1
+helper-union	A	union reports exactly strict growth	sc_apply_drop_transfers	imported	conditional derivation	connect loan_state_rules union to GD11 coordinates under row representation	B1
+padding	A	aligned offset fits reserved slack	capacity	conditional	conditional	apply padding induction to every admissible growth caller	A1
+row-validity	B	valid finite edge list with indices into separated initialized state	sc_apply_drop_transfers	premise	premise	establish row construction bounds shapes and allocation separation	B1
+GD14-target	B	every selected replacement and cleanup write is a may-target	gd14_check transfer	premise	premise	derive from typed target view and reference flow	B1
+GD14-peer	B	definite kill excludes every surviving represented peer	gd14_multiplicity step	premise	restricted	derive uniqueness for strong paths including activation reuse	B1
+GD14-arrival	C	all incoming occurrences have generated support	gd14_multiplicity step	premise	premise	derive interprocedural creation and return transfer	B1
+GD14-observation	C	captured old value and later reads are demanded	gd14_check transfer	premise	premise	derive complete use and cleanup event extraction	B1
