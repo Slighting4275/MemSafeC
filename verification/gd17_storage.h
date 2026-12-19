@@ -70,6 +70,7 @@ static bool storage(ArenaRule r){
 
 /* Each successful solver call checks both endpoints against the same
  * H as the logical rows. The sweep decoder binds all allocation sites. */
+#ifndef GD19_ALLOCATOR_ONLY
 static bool endpoints(const char *p){
     bool from,to,disjoin;
     if(!take(&p,"if (fn->loan_slots > (4294967295U) - fn->local_count) abort();\n"
@@ -128,3 +129,4 @@ static bool ownership(LayoutRule r){
     }
     return true;
 }
+#endif

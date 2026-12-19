@@ -1,6 +1,7 @@
 #include "driver/frontend.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHECK(x) do { if (!(x)) {fprintf(stderr,"GD18 event rejected at %d\n",__LINE__); exit(1);} } while(0)
 
@@ -46,13 +47,17 @@ int main(int argc,char **argv) {
                     for(const ScDropTransfer *r=s->drop_transfers;r;r=r->next){
                         printf("copy %u -> %u of %u\n",r->from,r->to,height);
                         CHECK(r->from<height && r->to<height && r->from==r->to+1);
+                        if(strstr(argv[2],"gd19")){
+                            bool outer=strstr(argv[2],"outer")!=nullptr;
+                            CHECK(height==(outer?55u:50u)&&r->from==(outer?37u:34u));
+                        }else CHECK(height==45&&r->from==31);
                         transfers++;
                     }
                 }
             }
         }
     }
-    printf("GD18 %s %s captured copies %u reads %u returned aliases %u\n",argv[1],argv[2],transfers,reads,returns);
+    printf("%s %s %s captured copies %u reads %u returned aliases %u\n",strstr(argv[2],"gd19")?"GD19":"GD18",argv[1],argv[2],transfers,reads,returns);
     sc_frontend_destroy(&frontend);
     CHECK(transfers==1 && reads==2 && returns==1);
 }

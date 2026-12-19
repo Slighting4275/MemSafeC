@@ -27,7 +27,7 @@ static bool destructor_visitor(const char *unit) {
         "summary->outputs[0].effect_count == width && body->fn->locals[0].type->kind == SC_TY_PTR && "
         "body->fn->locals[0].type->ptr.inner->kind == SC_TY_STRUCT && "
         "body->fn->locals[0].type->ptr.inner->record == type->record; "
-        "if (precise) sc_drop_instantiate(check, state, stmt, view, body, diag); "
+        "if (precise) sc_drop_walk(check, state, stmt, view, body, diag); "
         "uint32_t first = precise ? body->locals[0].parameters[0].first_input : 0; "
         "if (precise && (first < SC_REGION_NULL + 1 || first > summary->reads.num_bits || width > summary->reads.num_bits - first)) abort(); "
         "for (uint32_t i = 0; i < width; ++i) { "
