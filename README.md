@@ -6,6 +6,14 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Cleanup after replacing an owned field (GD14)
+
+When an assignment replaces an owned field such as `dest->watch`, the compiler checks whether the old value needs cleanup before the write. It saves the old references, stores the replacement, then accounts for the old destructor’s reads and writes. This order matters when the destructor updates another object that the program reads next. [Example program](verification/gd14.sc)
+
+Run `make -j6 verify-filc-policy verify-gd14` with Fil-C 0.687. The example prints `199299399`. Each group of three digits shows the old value, the result of the destructor’s update, and the replacement’s value at scope exit. [GitHub walkthrough](https://github.com/Slighting4275/MemSafeC/wiki/Projected-Overwrite-Cleanup) · [GitLab walkthrough](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Projected-Overwrite-Cleanup)
+
+All nine local gates passed on `24d21b4` with zero omissions. MSC-024 remains partial. General release and failure proofs, four physical target runs and independent assessment remain open. [Verification report](docs/verification/gd14/report.md)
+
 ### Short writes and cleanup before release (GD13)
 
 Generated C now opens output streams without buffering so a short write can report how many bytes it wrote. A Linux probe requests seven bytes under a three-byte file limit. Both backends return `3` and leave `ABC`. If configuring the stream fails, the runtime closes it before returning an error and leaves the descriptor slot empty. Opening the file may already have created or truncated it.
