@@ -6,9 +6,21 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
-### Ownership across loop iterations
+### When can a parent write again?
 
-In the [GD7 loop](verification/gd7.sc), two fields can hold different references created by the same line of code. Writing through the parent after reading only the older field still conflicts with the next read. Moving the write past both reads is accepted. [Replay the proof](docs/LOAN_MULTIPLICITY.md) with `make -j6 verify-gd7`. The [validation report](docs/verification/cfbea8e.md) gives the scope of this result and the remaining qualification work.
+The [GD7 loop](verification/gd7.sc) saves the latest reference in `h.older` and creates a new one in `h.latest`. Both point to the same field. After two iterations, both references came from the same line of code.
+
+```c
+int a = *h.older;
+int b = *h.latest;
+*p = a;
+```
+
+The write is allowed after both reads. In the [conflicting example](verification/gd7_conflict.sc), a write through `p` comes before the last read through `h.latest`. The compiler reports `SC0401` at that read.
+
+Run `make -j6 verify-gd7` with Fil-C 0.687 to check both cases. The [replay guide](docs/LOAN_MULTIPLICITY.md) explains how the checker finds future uses and compares them with the compiler’s borrowing decisions. [All nine local gates passed](docs/verification/cfbea8e.md). MSC-024 remains partial.
+
+### Ownership across loop iterations
 
 In the [GD6 example](verification/gd6.sc), a child reference to `r.cell.n` stays live across an arena reset because the field belongs to the outer record. The scratch pointer `q` expires at reset. After the last read through the child, the parent can write again.
 

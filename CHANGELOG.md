@@ -6,9 +6,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### MSC-024 loan multiplicity (GD7)
 
-- Checked when two references from one loop site can coexist, when the parent may write again and which heap members still require cleanup. See the [proof and replay guide](docs/LOAN_MULTIPLICITY.md).
-- Skipped unnecessary ancestry walks for reads of shared or reserved loans. All 269 historical borrow decisions and 2,928 code-generation comparisons matched GD6.
-- Added checks for frozen call inputs and projected holder ranges. The [nine local gates](docs/verification/cfbea8e.md) passed. Physical target qualification remains open.
+- Added [a passing example](verification/gd7.sc) for two references created at the same loop site. The [early write](verification/gd7_conflict.sc) triggers `SC0401` because one reference still has a future use.
+- Skipped unnecessary ancestry walks for shared reads. In the 32-holder benchmark, median checking time fell from 560 to 365 ms on CPU 3 and from 690 to 495 ms on CPU 7. All 269 historical borrowing decisions and 2,928 code-generation comparisons matched GD6.
+- Added `make verify-gd7-replay` for the [independent certificate](docs/LOAN_MULTIPLICITY.md). The checker compares 116 solver boundaries and rejects 830 mutations. Separate tests cover 2,592 generated-C heap executions and 896 interpreted native paths.
+- Recorded [all nine passing gates and remaining qualification requirements](docs/verification/cfbea8e.md). Physical target evidence and external review remain open.
 
 ### MSC-024 projected ownership (GD6)
 
