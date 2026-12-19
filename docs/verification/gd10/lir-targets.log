@@ -1,0 +1,30 @@
+build/final/lir10/targets x86_64-linux-gnu
+phase 1 cumulative successful 4 traps 0 steps 254 modeled reuses 0
+phase 2 cumulative successful 8 traps 0 steps 484 modeled reuses 0
+build/final/lir10/targets x86_64-linux-gnu loop
+phase 1 cumulative successful 34 traps 1632 steps 802138 modeled reuses 3720
+phase 2 cumulative successful 68 traps 3264 steps 1605572 modeled reuses 7440
+build/final/lir10/targets aarch64-linux-gnu
+phase 1 cumulative successful 4 traps 0 steps 254 modeled reuses 0
+phase 2 cumulative successful 8 traps 0 steps 484 modeled reuses 0
+build/final/lir10/targets aarch64-linux-gnu loop
+phase 1 cumulative successful 34 traps 1632 steps 802138 modeled reuses 3720
+phase 2 cumulative successful 68 traps 3264 steps 1605572 modeled reuses 7440
+build/final/lir10/targets x86_64-windows-msvc
+phase 1 cumulative successful 4 traps 0 steps 254 modeled reuses 0
+phase 2 cumulative successful 8 traps 0 steps 484 modeled reuses 0
+build/final/lir10/targets x86_64-windows-msvc loop
+phase 1 cumulative successful 34 traps 1632 steps 802138 modeled reuses 3720
+phase 2 cumulative successful 68 traps 3264 steps 1605572 modeled reuses 7440
+build/final/lir10/targets x86_64-macos
+phase 1 cumulative successful 4 traps 0 steps 254 modeled reuses 0
+phase 2 cumulative successful 8 traps 0 steps 484 modeled reuses 0
+build/final/lir10/targets x86_64-macos loop
+phase 1 cumulative successful 34 traps 1632 steps 802138 modeled reuses 3720
+phase 2 cumulative successful 68 traps 3264 steps 1605572 modeled reuses 7440
+build/final/lir10/targets aarch64-macos
+phase 1 cumulative successful 4 traps 0 steps 254 modeled reuses 0
+phase 2 cumulative successful 8 traps 0 steps 484 modeled reuses 0
+build/final/lir10/targets aarch64-macos loop
+phase 1 cumulative successful 34 traps 1632 steps 802138 modeled reuses 3720
+phase 2 cumulative successful 68 traps 3264 steps 1605572 modeled reuses 7440

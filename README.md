@@ -6,13 +6,21 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### References copied during destruction (GD10)
+
+In the [guarded copy](verification/gd10_case.sc), either cell can retain its original reference or acquire its sibling's reference during cleanup. The borrow checker now derives both possible origins and reports `SC0401` if a conflicting write occurs before the subsequent read. Both execution backends print `35753537`.
+
+Run `make -j6 verify-gd10 verify-filc-policy` for the guarded copy, loop-carried references, allocation failure probes and independent certificate replay. Implementation `25a7274` passed all nine local qualification gates with zero omissions, and 2,928 historical code-generation comparisons matched GD9.
+
+Skipping unchanged predecessor joins reduced the 1,024-holder benchmark from 5,803.860 to 5,506.514 ms on CPU 3 and from 8,478.314 to 8,098.785 ms on CPU 7 in the paired confirmation measurements. MSC-024 remains partial. General destructor effects, runtime service correspondence, physical qualification and external review retain open requirements. [Mathematical scope and replay](docs/GD10_REFERENCE.md) · [Validation and measurements](docs/verification/gd10/report.md)
+
 ### How GD9 tracks destructor reads and writes
 
 In the GD9 example, a guard decides whether cleanup copies an integer between two cells reached through nested reference fields. The independent checker derives both holder identities from the source and compares them with the production borrowing observations. [Example](verification/gd9.sc) · [Verification and replay](docs/GD9_STORAGE.md)
 
 The borrow checker skips transfers whose inputs and loan ancestry are unchanged and rules out impossible conflicts by loan root. At 128 projected holders, median CPU time fell from 2,268 to 108 ms on CPU 3 and from 2,249 to 127 ms on CPU 7 over nine alternating GD8/GD9 pairs. [CPU 3 measurements](docs/verification/gd9/scale3.tsv) · [CPU 7 measurements](docs/verification/gd9/scale7.tsv)
 
-Implementation `756decb` passed all nine local gates. A separate case exposed missing origin propagation when a destructor copies a sibling reference into surviving storage. MSC-024 remains partial and same-source physical qualification is pending. Run `make -j6 verify-gd9 verify-gd9-solver verify-filc-policy` to replay the focused checks. [Scope and open requirements](docs/GD9_STORAGE.md)
+Implementation `756decb` passed all nine local gates. A separate case exposed missing origin propagation when a destructor copies a sibling reference into surviving storage. GD10 corrects that recorded discrepancy in the guarded copy. Run `make -j6 verify-gd9 verify-gd9-solver verify-filc-policy` to replay the GD9 checks. [Historical scope and open requirements](docs/GD9_STORAGE.md)
 
 ### Why a deferred read keeps a borrow live
 

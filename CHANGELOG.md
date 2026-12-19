@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 destructor reference substitution (GD10)
+
+- Track projected copies through implicit destruction. Retain the prior destination for conditional writes and propagate invalidation to surviving references.
+- Skip predecessor joins when the predecessor output is unchanged. Keep ancestry refresh and diagnostic order.
+- Add independent replay of the guarded sibling copy and eight allocation failure traces, plus loop and post-cleanup conflict regressions. [Evidence and limitations](docs/GD10_REFERENCE.md)
+- Implementation `25a7274` recovered the required surviving origin masks 3 and 12. All nine local gates passed with zero omissions, 321 historical decisions matched, and the 330-byte GD10 certificate rejected 661 malformed inputs. Physical qualification and independent review remain pending. [Validation report](docs/verification/gd10/report.md)
+
 ### MSC-024 storage correspondence and borrowing performance (GD9)
 
 - Skip borrow transfers when their inputs and ancestry are unchanged. Use a loan-root index to rule out impossible conflicts before scanning holders. The 128-holder benchmark took 108.2 ms of median CPU time on CPU 3 and 127.0 ms on CPU 7, down from 2,267.5 ms and 2,249.2 ms with GD8.

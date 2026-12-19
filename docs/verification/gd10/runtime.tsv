@@ -1,0 +1,17 @@
+service	implementation	precondition	success	failure	evidence	open
+pages	include/safec23.h sc_alloc_pages sc_free_pages	representable byte count and matching live allocation	zeroed storage or release	null allocation result	gd10_services injected and zero length	OS exhaustion
+arena creation	stdlib/arena.h sc_rt_arena_new	valid size	empty generation with minimum page	no allocation here	executed	platform page contract
+arena claim	stdlib/arena.h sc_rt_arena_alloc	valid head bounds and power of two alignment	disjoint zeroed range before publication	abort on invalid alignment or capacity or either allocation failure	gd10_services initial and growth	real allocator behavior
+arena drain	stdlib/arena.h sc_rt_arena_free	unique chain no dependent uses	head advances after freeing data and header	free has no failure result	three chunks	complete borrower precondition
+native claim	src/backend/native_storage.c sc_native_plan_arena and lir.c lir_lower_arena_alloc lir_lower_arena_stmt	representable plan current chain compatible alignment	initialized owned region after mapping	trap on failed guard	historical native arena refinement	all real callers
+native map	src/backend/lir.c lir_arena_map	page aligned nonwrapping request	nonzero aligned fitting base	terminal trap on null misaligned or wrapping result	Linux runtime_contracts and guard models	shim and OS guarantees
+native drain	src/backend/lir.c lir_free_arena_chain lir_reset_arena lir_lower_arena_exit	live mapped range pending obligations complete	remove released generation	trap before advancing on failed release	restricted arena model	per-ABI release injection
+Linux x64	src/backend/enc_x86_64.c mmap munmap	OS ABI and page rules	anonymous zeroed mapping or release	raw negative error	physical Linux initial and growth	exhaustion per host operation
+Linux arm64	src/backend/enc_aarch64.c mmap munmap	syscalls 222 and 215	anonymous mapping or release	raw negative error	QEMU historical	physical and failure runs
+Windows x64	src/backend/enc_x86_64.c x64_win_mmap x64_win_munmap and link_pe.c	VirtualAlloc and VirtualFree ABI	zeroed reservation or release	shim failure	Wine historical	physical and failure runs
+macOS Intel	src/backend/enc_x86_64.c and link_macho.c	Darwin ABI	mmap and munmap	shim failure	cross-built	physical and failure runs
+macOS arm64	src/backend/enc_aarch64.c and link_macho.c	Darwin ABI and page size	mmap and munmap	shim failure	cross-built	physical and failure runs
+host IO	include/safec23.h and native syscall encoders	live initialized buffers lengths descriptors and string terminators	documented count or result	per-call error result	runtime_contracts read subset	all host failure paths
+C23 arena proof	sc_rt_arena_alloc in service10/loop.i	head bound and padding contract	initialized prefix before publication	guarded terminal outcomes	conditional bit induction and schedule proof	OS allocator and C23 interpretation
+C23 loop	gd10_loop.c checked_claim	test allocator and current valid generation	136 zeroed aligned payloads	272 terminal prefixes	isolated instrumented execution	no per-OS fault coverage
+native loop	carry before and after optimization	Linux x86-64 LIR fragment	68 paths	3264 modeled terminal prefixes	interpreter with allocation stamps	linked execution and actual unmap failures

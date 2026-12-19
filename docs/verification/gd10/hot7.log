@@ -1,0 +1,3 @@
+20000 successful in-memory derivations 18.842 us each
+660000 refusals against prederived data 195.886 ns each
+elapsed 0.530 user 0.455 system 0.070 maxrssKiB 113540 status 0

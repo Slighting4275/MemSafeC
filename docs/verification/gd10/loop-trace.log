@@ -1,0 +1,42 @@
+loan 0 root 1
+loan 1 root 3
+loan 2 root 5
+loan 3 root 4294967295
+loan 4 root 7
+block 0 preds
+holder 27 in 0 out 1 invalid 0
+holder 28 in 0 out 2 invalid 0
+holder 29 in 0 out 4 invalid 0
+holder 30 in 0 out 1 invalid 0
+holder 31 in 0 out 2 invalid 0
+holder 32 in 0 out 4 invalid 0
+block 1 preds 0 2
+holder 27 in 3 out 3 invalid 0
+holder 28 in 2 out 2 invalid 0
+holder 29 in 4 out 4 invalid 1
+holder 30 in 1 out 1 invalid 0
+holder 31 in 2 out 2 invalid 0
+holder 32 in 4 out 4 invalid 1
+holder 33 in 16 out 16 invalid 0
+holder 34 in 16 out 16 invalid 0
+block 2 preds 1
+read 14 8
+drop 28 -> 27 pre 2 3
+holder 27 in 3 out 3 invalid 0
+holder 28 in 2 out 2 invalid 0
+holder 29 in 4 out 4 invalid 1
+holder 30 in 1 out 1 invalid 0
+holder 31 in 2 out 2 invalid 0
+holder 32 in 4 out 4 invalid 1
+holder 33 in 16 out 16 invalid 0
+holder 34 in 16 out 16 invalid 0
+block 3 preds 1
+read 25 3
+holder 27 in 3 out 3 invalid 0
+holder 28 in 2 out 2 invalid 0
+holder 29 in 4 out 4 invalid 1
+holder 30 in 1 out 1 invalid 0
+holder 31 in 2 out 2 invalid 0
+holder 32 in 4 out 4 invalid 1
+holder 33 in 16 out 16 invalid 1
+holder 34 in 16 out 16 invalid 1

@@ -38,6 +38,7 @@ typedef struct ScLoan {
 typedef struct ScBorrowState {
     uint8_t *roots; /* Immutable site index on scratch only. Bit 1 marks mutable sites. */
     bool derived_mutable;
+    bool output_changed;
     ScBitSet *loans;          /* [n_locals], each bitset has n_loans bits */
     bool *invalid;            /* [n_locals] */
     bool *invalid_is_arena;   /* [n_locals]: true if invalidated by ArenaExit */
@@ -331,6 +332,23 @@ static bool sc_apply_loan_call(ScBorrowState *st, uint32_t base, const ScLoanCal
     return growth;
 }
 
+/* Conditional writes retain the old destination. Iterate to closure
+ * because a later write may read a previously replaced sibling. */
+static void sc_apply_drop_transfers(ScBorrowState *st, const ScDropTransfer *rows) {
+    bool changed;
+    do {
+        changed = false;
+        for (const ScDropTransfer *row = rows; row; row = row->next) {
+            uint32_t dst = row->to, src = row->from;
+            changed |= sc_bitset_union_with(&st->loans[dst], &st->loans[src]);
+            if (st->invalid[src] && !st->invalid[dst]) {
+                sc_loan_assign(st, dst, src, true);
+                changed = true;
+            }
+        }
+    } while (changed);
+}
+
 static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                                      const ScMirBlock *bb,
                                      ScLoan *loans,
@@ -416,6 +434,7 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                     "value moved here while borrowed");
                 break;
             case SC_MIR_DROP:
+                sc_apply_drop_transfers(st, s->drop_transfers);
                 for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next)
                     sc_report_if_invalid(diag, st, loans, n_loans, r->first, n_locals, s->span);
                 for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next) {
@@ -537,17 +556,20 @@ static void sc_solve_borrow_states(const ScMirFunc *fn, ScLoan *loans, uint32_t 
             const ScMirBlock *bb = &fn->blocks[b];
             bool dirty = refresh || growth;
             for (size_t p = 0; p < bb->pred_count; ++p) {
+                if (!refresh && !out_st[bb->preds[p]].output_changed) continue;
                 dirty |= sc_bstate_join(&in_st[b], &out_st[bb->preds[p]], n_locals);
             }
 #ifdef SC_VERIFY_GD9_COST
             if (dirty) ++scheduled;
             else ++skipped;
 #endif
+            out_st[b].output_changed = false;
             if (!dirty) continue;
             sc_bstate_copy(tmp, &in_st[b], n_locals);
             growth |= sc_transfer_borrow_block(fn, bb, loans, n_loans, stmt_maps[b], tmp, nullptr);
             if (!sc_bstate_equals(&out_st[b], tmp, n_locals)) {
                 sc_bstate_copy(&out_st[b], tmp, n_locals);
+                out_st[b].output_changed = true;
                 changed = true;
             }
         }

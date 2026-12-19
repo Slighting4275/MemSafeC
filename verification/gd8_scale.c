@@ -58,6 +58,6 @@ static void measure(void){
 }
 int main(int argc,char **argv){
     unsigned limit=argc==1?128:argc==2?(unsigned)strtoul(argv[1],nullptr,10):0;
-    if(!limit||limit>1024)return 2;
+    if(!limit||limit>2048)return 2;
     for(width=1;width<=limit;width*=2)measure();
 }
