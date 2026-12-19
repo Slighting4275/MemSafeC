@@ -92,13 +92,13 @@ static bool borrow_decode(const char *bits,const char *unit,BorrowCode *p) {
         "const char *reason){for(uint32_t l=0;l<n_locals;++l){if(l==skip_local");
     p->skip_and=borrow_choice(&s,"&&","||");
     need(&s,"st->invalid[l]){continue;}for(uint32_t k=0;k<n_loans;++k){if(!sc_bitset_test(&st->loans[l],k)){continue;}"
-        "const ScLoan *ln=&loans[k];if(!sc_place_conflicts(ln->place,access_place)");
-    p->conflict_or=borrow_choice(&s,"||","&&");
-    need(&s,"!sc_ancestor_conflict(loans,ln,st,n_locals,access_place)){continue;}if(!is_write");
+        "const ScLoan *ln=&loans[k];if(!is_write");
     p->phase_or=borrow_choice(&s,"||","&&");
     need(&s,"ln->is_two_phase){continue;}if(is_write");
     p->mode_and=borrow_choice(&s,"&&","||");
-    need(&s,"ln->is_mut){st->invalid[l]=");
+    need(&s,"ln->is_mut){if(!sc_place_conflicts(ln->place,access_place)");
+    p->conflict_or=borrow_choice(&s,"||","&&");
+    need(&s,"!sc_ancestor_conflict(loans,ln,st,n_locals,access_place)){continue;}st->invalid[l]=");
     p->invalid=loan_literal(&s);
     need(&s,";st->invalid_is_arena[l]=");
     p->arena=loan_literal(&s);
@@ -145,7 +145,7 @@ static bool borrow_steps(BorrowCode p) {
         bool separated=p.conflict_or?(!a||!b):(!a&&!b);
         bool reserved=p.phase_or?(!other||allocated):(!other&&allocated);
         bool mode=p.mode_and?(other&&deref_match):(other||deref_match);
-        bool writes=!skip && member && !separated && !reserved && mode;
+        bool writes=!skip && member && !reserved && mode && !separated;
         bool witness=!distinct && member && (a||b) && (other||(!allocated&&deref_match));
         if (writes!=(!prior&&witness) || (writes?p.invalid:prior)!=(prior||witness) ||
             (writes&&p.arena)) return false;

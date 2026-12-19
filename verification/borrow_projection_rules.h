@@ -117,8 +117,8 @@ static bool verify_borrow_projection_source(const char *unit) {
         "uint32_t skip_local, ScSpan conflict_span, const char *reason) {"
         "for (uint32_t l = 0; l < n_locals; ++l) { if (l == skip_local || st->invalid[l]) { continue; }"
         "for (uint32_t k = 0; k < n_loans; ++k) { if (!sc_bitset_test(&st->loans[l], k)) { continue; }"
-        "const ScLoan *ln = &loans[k]; if (!sc_place_conflicts(ln->place, access_place) && !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) { continue; }"
-        "if (!is_write && ln->is_two_phase) { continue; } if (is_write || ln->is_mut) {"
+        "const ScLoan *ln = &loans[k]; if (!is_write && ln->is_two_phase) { continue; } if (is_write || ln->is_mut) {"
+        "if (!sc_place_conflicts(ln->place, access_place) && !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) { continue; }"
         "st->invalid[l] = true; st->invalid_is_arena[l] = false; st->invalid_span[l] = conflict_span; st->invalid_msg[l] = reason; break; } } } }");
 }
 

@@ -1104,9 +1104,9 @@ prepare-legacy-wine: export WINEPREFIX ?= $(CURDIR)/$(BUILD_DIR)/wine-legacy
 prepare-legacy-wine:
 	@mkdir -p $(BUILD_DIR)
 	env WINEDEBUG=-all WINEDLLOVERRIDES=winedbg.exe=d firejail --quiet --deterministic-exit-code /usr/bin/wine cmd /c exit 0
-$(TEST_DIR)/gd7_extract: verification/gd7_extract.c verification/gd7_format.h src/check/borrowck.c src/check/moveck.c $(LIB_REL_OBJS)
+$(TEST_DIR)/gd7_extract: verification/gd7_extract.c verification/gd7_format.h verification/gd7_slots.h src/check/regionck.c src/check/borrowck.c src/check/moveck.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -DSC_VERIFY_GD7 -Iverification -o $@.new.$$$$ $< src/check/regionck.c $(filter-out $(OBJ_REL_DIR)/check/regionck.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd7.cert: verification/gd7.sc $(TEST_DIR)/gd7_extract
 	./$(TEST_DIR)/gd7_extract $< $@.new.$$$$ && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd7.c: verification/gd7.sc $(BIN_RELEASE)
@@ -1128,9 +1128,17 @@ GD7_CHECKS := verify-gd7-holders verify-gd7-projections verify-gd7-last-use veri
 verify-gd7-replay: $(TEST_DIR)/gd7_check $(TEST_DIR)/gd7.cert $(TEST_DIR)/gd7.c verification/gd7.sha256
 	sha256sum -c verification/gd7.sha256
 	./$< $(TEST_DIR)/gd7.cert verification/gd7.sc --mutations
-verify-gd7: verify-gd7-replay $(TEST_DIR)/gd7_runtime $(TEST_DIR)/gd7_heap $(TEST_DIR)/gd7_debug.i $(TEST_DIR)/gd6_snapshot
+verify-gd7: verify-gd7-replay $(TEST_DIR)/gd7_runtime $(TEST_DIR)/gd7_heap $(TEST_DIR)/gd7_debug.i $(TEST_DIR)/gd6_snapshot $(TEST_DIR)/gd7_lir $(TEST_DIR)/gd7_cuts
+	./$(TEST_DIR)/gd7_lir
+	./$(TEST_DIR)/gd7_cuts
 	./$(TEST_DIR)/gd7_heap
 	./$(TEST_DIR)/gd7_runtime
 	printf "%s\n" build/tests/gd7.cert build/tests/gd7.c build/tests/gd7-fil build/tests/gd7-fil.c build/tests/gd7-native build/tests/gd7_heap build/safec23 | ./$(TEST_DIR)/gd6_snapshot build/gd7-evidence
 $(GD7_CHECKS): verify-gd7
 verify-proofs verify-build-dependencies: verify-gd7
+$(TEST_DIR)/gd7_lir: verification/gd7_lir.c verification/gd7_format.h $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(LIB_REL_OBJS) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd7_cuts: verification/gd7_cuts.c src/check/borrowck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
