@@ -1,0 +1,9 @@
+id	parent	package	statement	production	execution	prior	missing	completion	external	before
+B1.live	024-B1	M1	no future observation reaches a retired allocation	region invalidation and diagnostics	reset with surviving holders	GD12 projected grammar	membership and projected future witnesses under aliasing	all reachable uses excluded	layout	partial
+B1.args	024-B1	P2	only current initialized owned arguments reach services	emit_c23 and native LIR	observe chain identities	GD12 single owner drain	execute show and trace caller arguments through every route	match each selected argument	ABI	partial
+A1.storage	024-A1	P1	allocation initializes before publication and invalidation precedes reuse	page heap arena helpers	success and terminal guards	GD12 row lemma and GD11 chain	general mapping	all service routes	allocator	partial
+A1.host	024-A1	P1	host result and ownership follow service outcome	stream helpers and target shims	short and failed IO	GD12 stdio projection	partial effects	all host outcomes	OS	partial
+A2.failure	024-A2	M2	no continuation obtains invalid storage from failure	guards and service transitions	intermediate and terminal failure	GD12 stream frame	partial outcomes	induction over all permitted successors	OS	partial
+A3.local	024-A3	V1	exhaustion and OS errors independently exercised	per-runtime services	isolated resource limits	GD12 limits	per-service gaps	all applicable failure classes	platforms	partial
+A3.physical	024-A3	H1	same source hardware evidence	target images	physical runs	Linux x64	four targets	verified manifests	hardware	blocked
+review	024-A1	R1	independent assessment	all boundaries	external replay	local kit	review	resolve findings	reviewer	pending
