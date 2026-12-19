@@ -24,6 +24,8 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
+In the [GD8 example](verification/gd8.sc), a write through a pointer can target a single field or an array element. A destructor and a deferred print still need their references after the last ordinary read. [Follow the alias and cleanup checks](docs/ALIAS_SENSITIVE_DEMAND.md) or run `make -j6 verify-gd8`. The [validation report](docs/verification/d307b29.md) separates the restricted result from execution tests.
+
 In the [GD7 loop](verification/gd7.sc), two fields can hold different references created by the same line of code. Writing through the parent after reading only the older field still conflicts with the next read. Moving the write past both reads is accepted. [Replay the proof](docs/LOAN_MULTIPLICITY.md) with `make -j6 verify-gd7`. The [validation report](docs/verification/cfbea8e.md) gives the scope of this result and the remaining qualification work.
 
 [GD6 replay](docs/GENERALIZED_OWNERSHIP.md) follows a mutable reference to a nested field across loop iterations. It checks when a projected member moves, which destructor runs and when the parent can write again. Run `make -j6 verify-gd6 verify-evidence-preservation` for the closed example. [All nine local gates passed](docs/verification/30021c9.md). MSC-024 remains partial.

@@ -70,3 +70,7 @@ The [GD6 report](verification/30021c9.md) separates the nine gates from the hist
 ## GD7 demand and ownership
 
 `verify-proofs` runs `verify-gd7`. Use `make verify-gd7-replay` for the pinned certificate. The [mathematical specification](LOAN_MULTIPLICITY.md) lists the closed program, solver and emission assumptions. The [candidate report](verification/cfbea8e.md) distinguishes the independent backward calculation, forward implementation evidence, negative cases and unfinished physical qualification.
+
+## GD8 alias and cleanup evidence
+
+Run `make verify-gd8-replay` for manifest checks and mutation tests. Run `make -j6 verify-gd8` for production, backend and diagnostic checks. The full 128-holder benchmark is `make verify-gd8-scaling`. [Read the interpretation limits](ALIAS_SENSITIVE_DEMAND.md) before using these results. Preserve the detached snapshots and the original GD5 disclosure.

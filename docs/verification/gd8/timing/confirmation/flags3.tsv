@@ -1,0 +1,2 @@
+subject	before_min	before_med	before_max	before_iqr	after_min	after_med	after_max	after_iqr	delta_ms	delta_pct	speedup	prepare_ms	ranges	index_bytes	observation
+conditional-cleanup	8.6850	8.8870	9.2060	0.2590	8.5650	8.7840	10.0430	0.3150	-0.1030	-1.16	1.01	0.0000	0	0	18336244102365689585

@@ -1,0 +1,16 @@
+holders-1 1.397000 6
+sites 1778 alias 102 walks 95 edges 23 sweeps 3 transfers 12 stable 6 assigns 76
+holders-2 1.267000 16
+sites 4064 alias 216 walks 202 edges 72 sweeps 4 transfers 16 stable 7 assigns 210
+holders-4 1.809000 48
+sites 13196 alias 636 walks 602 edges 308 sweeps 6 transfers 24 stable 9 assigns 616
+holders-8 3.393000 160
+sites 59108 alias 2580 walks 2482 edges 1668 sweeps 10 transfers 40 stable 13 assigns 1980
+holders-16 7.834000 576
+sites 336788 alias 13572 walks 13250 edges 10628 sweeps 18 transfers 72 stable 21 assigns 6916
+holders-32 30.469000 2176
+sites 2237684 alias 85476 walks 84322 edges 75012 sweeps 34 transfers 136 stable 37 assigns 25620
+holders-64 216.775000 8448
+sites 32456056 alias 600996 walks 596642 edges 561668 sweeps 66 transfers 264 stable 69 assigns 98356
+holders-128 1892.218000 33280
+sites 370590524 alias 4495140 walks 4478242 edges 4342788 sweeps 130 transfers 520 stable 133 assigns 385140

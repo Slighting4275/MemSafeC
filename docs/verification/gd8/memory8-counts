@@ -1,0 +1,8 @@
+fields=1 requests=785 bytes=169764 chunks=13 peak=204336
+fields=2 requests=933 bytes=202680 chunks=13 peak=228768
+fields=4 requests=1229 bytes=268512 chunks=14 peak=277632
+fields=8 requests=1821 bytes=400176 chunks=17 peak=375360
+fields=16 requests=3005 bytes=663510 chunks=20 peak=574944
+fields=32 requests=5373 bytes=1199694 chunks=30 peak=1039680
+fields=64 requests=10109 bytes=2315950 chunks=52 peak=1911840
+fields=128 requests=19581 bytes=4636402 chunks=103 peak=3709344

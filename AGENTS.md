@@ -14,4 +14,6 @@ For GD5 keep the dynamic borrow callback verification-only. Run the manifest che
 
 For [GD6](docs/GENERALIZED_OWNERSHIP.md) run `make -j6 verify-gd6 verify-evidence-preservation verify-filc-policy`. Keep verification callbacks out of ordinary builds. Preserve complete comparison inputs with `build/tests/gd6_snapshot` before a rebuild. Use separate roots for concurrent validation campaigns. Keep the original GD5 missing-binary disclosure.
 
+For [GD8](docs/ALIAS_SENSITIVE_DEMAND.md), preserve the GD7 differential reference, per-word invariant, hidden-use diagnostics and independent graph search. Run `make -j6 verify-gd8 verify-filc-policy`. Keep administrative cut alignment explicit.
+
 For [GD7](docs/LOAN_MULTIPLICITY.md), run `make -j6 verify-gd7 verify-filc-policy verify-evidence-preservation`. Keep SC_VERIFY_GD7 confined to extraction. Check the manifest before offline replay. Preserve the difference between independent future demand and production invalidation at use. Never rebuild a comparison subject before detaching its bytes.

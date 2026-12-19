@@ -1,0 +1,71 @@
+{
+  "milestone": "MSC-024 GD8",
+  "qualification": "partial",
+  "base": "83861b874d49541c651d99b6b8d722aae4af2f26",
+  "implementation": "d307b290810f8f2dc978e6ff40a19fecb19180ac",
+  "gates": "d307b29.json",
+  "release_validation": {
+    "passed": 9, "omitted": 0, "unexpected_resource_limited": 0,
+    "unsupported_translations": 2, "unsupported_register_allocations": 1,
+    "reporter_status": 1, "make_status": 2, "reason": "missing same-source physical evidence",
+    "physical": ["Linux x86-64"], "qemu": ["Linux AArch64"], "wine": ["Windows x86-64"],
+    "cross_built": ["macOS Intel", "macOS Apple Silicon"], "external_review_complete": false
+  },
+  "toolchain": {
+    "driver": "/opt/fil/bin/filcc", "version": "0.687", "revision": "36f07a2f8f8141b3488d7ca20a680fd629886eeb",
+    "commands": 163, "overrides_rejected": 10, "implicit_rules_rejected": 2,
+    "unintended_observed": 0, "installed_hashes": 17, "hardware_hashes": 80
+  },
+  "theorem": {
+    "scope": "conditional finite-prefix inclusion for gd8.sc visit with reviewed cut and holder alignment",
+    "assumptions": ["gd8/premises.tsv", "gd8/kernel.tsv"], "routes": "gd8/routes.tsv",
+    "additional_complete_restricted_families": 0, "complete_production_families": 0,
+    "complete_language_families": 0, "unrestricted_premises_retired": 0,
+    "new_conditional_source_refinements": ["sc_region_range", "sc_region_leaf_holder"],
+    "production": {"definitions":1324,"patterns":232,"structural":107,"restricted":94,"conditional":78,"bounded":99,"executable":0,"references":4955}
+  },
+  "certificate": {
+    "bytes":144588,"checker_lines":336,"wire_lines":14,"extractor_lines":75,
+    "blocks":16,"issues":10,"cuts":229,"slots":86,"coordinates":19694,"demanded_bindings":680,
+    "mutations_rejected":6826,"emitted_mutations_rejected":1,"constructor_mutations_rejected":2,
+    "range_operations":31,"basis_images":29357,"basis_coordinates":2524702
+  },
+  "bounded": {
+    "fold_differential":4096,"path_pairs":46092299,"true_overlaps":598043,"conservative_hits":7972872,
+    "diagnostics":{"accepted":222,"required_conflicts":240,"conservative_rejections":114,"missed":0},
+    "generated_c_executions":16640,"lir_paths":1440,"lir_steps":1092448,"modeled_reuse":1680,
+    "trace":"333333333","exit_status":7
+  },
+  "preservation": {
+    "historical_accepted":136,"historical_rejected":133,"code_generation_pairs":2928,
+    "sealed_per_build":{"matched":28,"expected_unsupported":4},
+    "certificates_per_build":12,"builds":3,"inventory":"gd8/reproduction.tsv",
+    "snapshot_hashes":2334,"differing_paths":154,"retained_instances":462,"lost":0,
+    "missing_historical_gd5_binary":1,"relinks":4,"launches":175,"replacements":32,"rereads":128,
+    "controlled":{"preprocessings_identical":16,"object_variants":5,"fixed_link_variants":1,"executions":32}
+  },
+  "timings": {
+    "units":"ms","columns":["cpu3_gd7","cpu3_gd8","cpu7_gd7","cpu7_gd8"],
+    "shift128":[116521.676,1606.337,118376.709,1698.436],
+    "shift_peak_kib":[65160,75712,64312,75516],
+    "gd8_only_cpu3_cpu7":{"extract":[12.002,14.193],"valid":[704.773,732.824],"with_mutations":[1076.009,1109.046]},
+    "data":"gd8/timing/"
+  },
+  "source":{"bytes":2809040,"sha256":"777bd921ff7f9b4f2fc1b6e6b72a0e2dacbc0d6f6ad87fad2e5db854e4b2cf1c","copies":2,"rebuilds":2},
+  "legacy": {
+    "test":{"failures":0,"unsupported":4,"make":2},
+    "pre_tag":{"failures":0,"unsupported":3,"make":2},
+    "saved":{"matched":321,"mismatches":0,"accepted":264,"SC0024":33,"SC0226":24},
+    "fuzz":{"encoded":261,"unencoded":60,"SC0806":3,"make":2,"execution_assertions":0},
+    "parity_rows_matched":294,"supplemental_qemu_matched":6,"unavailable_external_timings":3
+  },
+  "instrumented_large":{"holders":[256,512,1024],"cpu_ms":[21013.303,284729.475,3639965.348],"peak_kib":174788},
+  "review": {
+    "file":"../memsafec-msc024-gd8-validation/build/final/msc024-review-d307b29.tar.gz",
+    "bytes":1548689825,"sha256":"15943cf421c7f66f607c6f3476d2ae6c869e12a108e441d9cb8aa05d9dcb49c2",
+    "checksums_verified":9848,"modes_verified":10519,"reconstruction_identical":true,
+    "logical":6488748767,"unique":2895674276,"repeated":3593074491,
+    "file_allocated_before":6511353856,"file_allocated_after":5057404928,
+    "extracted_with_manifest":5058486272
+  }
+}

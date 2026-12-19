@@ -1,0 +1,22 @@
+0 build/tests/gd8_extract 14.706
+0 build/tests/gd8_check 751.615
+1 build/tests/gd8_check 697.249
+1 build/tests/gd8_extract 11.708
+2 build/tests/gd8_extract 11.273
+2 build/tests/gd8_check 704.773
+3 build/tests/gd8_check 728.695
+3 build/tests/gd8_extract 12.002
+4 build/tests/gd8_extract 12.510
+4 build/tests/gd8_check 688.969
+5 build/tests/gd8_check 678.069
+5 build/tests/gd8_extract 11.244
+6 build/tests/gd8_extract 11.601
+6 build/tests/gd8_check 721.167
+7 build/tests/gd8_check 725.877
+7 build/tests/gd8_extract 12.101
+8 build/tests/gd8_extract 12.012
+8 build/tests/gd8_check 694.698
+9 build/tests/gd8_check 747.149
+9 build/tests/gd8_extract 13.333
+summary build/tests/gd8_extract 11.244 12.002 13.333 0.500 47508
+summary build/tests/gd8_check 678.069 704.773 747.149 31.179 32972

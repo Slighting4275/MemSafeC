@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 alias-sensitive updates (GD8)
+
+- Check direct, indexed and conditional writes against 229 borrowing-analysis boundaries, including implicit destructor and deferred reads. [Replay instructions](docs/ALIAS_SENSITIVE_DEMAND.md)
+- Compute conflicting loan sites once per bitset word across eligible holders. The diagnostic comparison includes existing invalidations, skipped holders and source spans. [Measurements](docs/verification/d307b29.md)
+
 ### MSC-024 loan multiplicity (GD7)
 
 - Checked when two references from one loop site can coexist, when the parent may write again and which heap members still require cleanup. See the [proof and replay guide](docs/LOAN_MULTIPLICITY.md).
