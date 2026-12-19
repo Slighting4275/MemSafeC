@@ -76,4 +76,5 @@ int main(int argc,char **argv){
         pass+=lemma(mutation);
     }
     printf("%s 256 arbitrary-coordinate valuations, %u equivalent, %u rejected\n",argv[1],pass,4096-pass);
+    return 0;
 }

@@ -373,6 +373,10 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"GD13 637 refusals") &&
             strstr(result.out.data,"capture and effect transpose passed") &&
             strstr(result.out.data,"GD14 x86_64-linux-gnu captured drop and projected store in order") &&
+            strstr(result.out.data,"GD14 arbitrary multiplicity and descendant support") &&
+            strstr(result.out.data,"GD15 local-loop helper-union and helper-assign") &&
+            strstr(result.out.data,"GD15 projected sibling exclusion") &&
+            strstr(result.out.data,"GD15 stream prefixes preserve ownership") &&
             strstr(result.out.data,"GD13 stream acquisition and frame, 15 alternate transitions rejected") &&
             strstr(result.out.data,"GD13 x86_64-linux-gnu phase 0 destructor calls 78") &&
             strstr(result.out.data,"GD12 120345 bytes, 512 source decisions, 32 partial service traces") &&

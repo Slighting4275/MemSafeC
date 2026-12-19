@@ -29,6 +29,26 @@ static unsigned column(unsigned state, unsigned bits) {
 
 enum Fault { SOUND, KILL_ON_FIRST_EXIT, IGNORE_RETURN, RESTORE_ON_FIRST_EXIT };
 
+/* One old bucket, its independent incoming support and one target.
+ * Back-propagate an observation of any subset of survivors and arrivals,
+ * plus cleanup reads of removed occurrences. The reverse IH is that every
+ * observed output occurrence demands this target. */
+static bool transpose(unsigned state,bool represented,bool generated,bool kill,bool after){
+    bool survivors=state&SURVIVING,incoming=state&INCOMING,removed=state&REMOVED;
+    for(unsigned m=0;m<32;m++){
+        bool keep_use=m&1,new_use=m&2,drop_use=m&4,future=m&8,capture=m&16;
+        if((keep_use&&!survivors)||(new_use&&!incoming)||(drop_use&&!removed))continue;
+        if(((keep_use||new_use)&&!future)||(drop_use&&!capture))continue;
+        bool before=capture||(future&&!kill);
+        bool conflict=(represented&&before)||(generated&&future);
+        if(conflict!=((after&&future)||(represented&&capture)))return false;
+        if((keep_use||drop_use)&&!(represented&&before))return false;
+        if(new_use&&!(generated&&future))return false;
+        if(!conflict&&(keep_use||drop_use||new_use))return false;
+    }
+    return true;
+}
+
 static bool step(unsigned state, enum Fault fault) {
     bool old = state & OLD, next = state & NEW;
     bool surviving = state & SURVIVING, removed = state & REMOVED;
@@ -41,6 +61,7 @@ static bool step(unsigned state, enum Fault fault) {
         bool kill = all_killed || (fault == KILL_ON_FIRST_EXIT && removed);
         bool after = (represented && !kill) || (generated && fault != IGNORE_RETURN);
         if (next && !after) return false;
+        if(fault==SOUND&&!transpose(state,represented,generated,kill,after))return false;
         /* Instantiate the same bucket with descendants of one parent.
          * Restoring authority requires an empty post-state. */
         bool restore = !after || (fault == RESTORE_ON_FIRST_EXIT && removed);
