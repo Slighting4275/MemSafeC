@@ -9,7 +9,7 @@
 typedef struct { const char *kind,*path[3]; } Case;
 static const Case cases[]={
  {"BIT_CAST",{"cast.expr"}},{"CAST",{"cast.expr"}},{"UNARY",{"unary.operand"}},
- {"INDEX",{"index.base","index.index"}},{"MEMBER",{"member.base"}},
+ {"INDEX",{"index.index","index.base"}},{"MEMBER",{"member.base"}},
  {"BINARY",{"binary.lhs","binary.rhs"}},
  {"SUBSLICE",{"subslice.base","subslice.lo","subslice.hi"}},
  {"TERNARY",{"ternary.cond","ternary.then_expr","ternary.else_expr"}}};
@@ -20,24 +20,28 @@ static bool accept(const char *s){
     if(strncmp(p,s,n))return false;
     p+=n;return true;
 }
-static bool child(const Case *c,unsigned mask,unsigned *value){
+static bool child(const Case *c,unsigned mask,unsigned *value,unsigned position){
     if(!accept("e->"))return false;
     for(unsigned i=0;i<3&&c->path[i];i++){
-        if(accept(c->path[i])){*value=(mask>>i)&1;return true;}
+        if(i==position&&accept(c->path[i])){*value=(mask>>i)&1;return true;}
     }
     return false;
 }
 static bool step(const Case *c,unsigned mask){
-    unsigned result=0,x;
+    unsigned result=0,x,count=0,observed=0;
     if(accept("if (")){
         do{
-            if(!accept("sc_address_calls(")||!child(c,mask,&x)||!accept(")"))return false;
+            if(!accept("sc_address_calls(")||!child(c,mask,&x,count++)||!accept(")"))return false;
+            if(!result)observed++;
             result|=x;
         }while(accept("||"));
         if(!accept(") return true;"))return false;
     }
-    if(!accept("e = ")||!child(c,mask,&x)||!accept(";")||!accept("break;"))return false;
-    return (result|x)==(mask!=0);
+    if(!accept("e = ")||!child(c,mask,&x,count++)||!accept(";")||!accept("break;"))return false;
+    if(!result)observed++;
+    unsigned prefix=1;
+    while(prefix<count&&!(mask&(1u<<(prefix-1))))prefix++;
+    return count<=3&&(count==3||!c->path[count])&&observed==prefix&&(result|x)==(mask!=0);
 }
 static bool verify(const char *bytes,unsigned *rows){
     p=strstr(bytes,"typedef enum ScExprKind : uint8_t {");

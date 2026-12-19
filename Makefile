@@ -1034,3 +1034,30 @@ $(addprefix $(BUILD_DIR)/,$(REJECTION_FILES)): $(BUILD_DIR)/%: $(GD4_INPUTS)/%
 verify-historical-artifacts: verification/gd5_rejection.sha256 $(addprefix $(BUILD_DIR)/,$(REJECTION_FILES))
 	cd $(BUILD_DIR) && sha256sum -c "$(CURDIR)/verification/gd5_rejection.sha256"
 test: verify-historical-artifacts
+
+$(TEST_DIR)/gd5_extract: verification/gd5_extract.c verification/gd5_format.h src/check/borrowck.c src/check/moveck.c src/mir/lower.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_CONDITION -DSC_VERIFY_DYNAMIC -o $@.new.$$$$ $< src/mir/lower.c $(filter-out $(OBJ_REL_DIR)/mir/lower.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd5_check: verification/gd5_check.c verification/gd5_format.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd5_runtime: verification/gd5_runtime.c verification/gd5_join.h verification/gd5_format.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd5_debug.i: src/check/moveck.c $(OBJ_DBG_DIR)/check/moveck.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -E $< -o $@
+$(TEST_DIR)/gd5.cert: verification/gd5.sc $(TEST_DIR)/gd5_extract
+	./$(TEST_DIR)/gd5_extract $< $@.new.$$$$ && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd5.c: verification/gd5.sc $(BIN_RELEASE)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+GD5_CHECKS := verify-gd5-identities verify-gd5-state verify-gd5-loop verify-gd5-conditions verify-gd5-transfer verify-gd5-flags verify-gd5-cleanup verify-gd5-demand verify-gd5-generations
+.PHONY: verify-gd5 verify-gd5-replay $(GD5_CHECKS)
+verify-gd5-replay: $(TEST_DIR)/gd5_check $(TEST_DIR)/gd5.cert $(TEST_DIR)/gd5.c
+	sha256sum --quiet -c verification/gd5.sha256
+	./$(TEST_DIR)/gd5_check $(TEST_DIR)/gd5.cert
+verify-gd5: verify-gd5-replay $(TEST_DIR)/gd5_runtime $(TEST_DIR)/gd5_debug.i
+	./$(TEST_DIR)/gd5_runtime
+$(GD5_CHECKS): verify-gd5
+verify-proofs: verify-gd5
+verify-build-dependencies: verify-gd5

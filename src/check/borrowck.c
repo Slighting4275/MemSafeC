@@ -518,6 +518,9 @@ static void sc_solve_borrow_states(const ScMirFunc *fn, ScLoan *loans, uint32_t 
     }
 }
 
+#ifdef SC_VERIFY_DYNAMIC
+static void sc_verify_dynamic(const ScMirFunc *, ScLoan *, uint32_t, uint32_t **, ScBorrowState *, ScBorrowState *, ScBorrowState *);
+#endif
 static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMirFunc *fn) {
     if (fn->block_count == 0 || fn->local_count == 0) {
         return;
@@ -601,6 +604,9 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
         }
     }
     sc_solve_borrow_states(fn, loans, n_loans, stmt_maps, in_st, out_st, &tmp);
+#ifdef SC_VERIFY_DYNAMIC
+    sc_verify_dynamic(fn, loans, n_loans, stmt_maps, in_st, out_st, &tmp);
+#endif
 
     /* Final diagnostic pass */
     for (uint32_t b = 0; b < n_blocks; ++b) {
