@@ -1,0 +1,31 @@
+struct Cell { const int *ref; const int *other; };
+[[sc::drop(show)]] struct Watch { const int *ref; struct Cell * _Nullable target; };
+struct Box { struct Watch watch; };
+void show(struct Watch *w) {
+    sc_print_i64(*w->ref);
+    struct Cell * _Nullable dest = w->target;
+    if (dest != nullptr) {
+        dest->ref = dest->other;
+    }
+}
+int run(int n) {
+    arena a {
+        int outside = 9;
+        int i = 0;
+        while (i < n) {
+            int *p = arena_alloc(a, int);
+            *p = i + 1;
+            {
+                struct Cell cell = {p, &outside};
+                struct Box box = {{p, &cell}};
+                struct Box *dest = &box;
+                dest->watch = (struct Watch){&outside, nullptr};
+                sc_print_i64(*cell.ref);
+            }
+            arena reset a;
+            i = i + 1;
+        }
+        return i;
+    }
+}
+int main(void) { return run(3) - 3; }

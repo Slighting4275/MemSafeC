@@ -964,6 +964,7 @@ static bool admit_origin_creation(const char *unit) {
         "break; "
         "} "
         "case SC_MIR_DROP: { "
+        "if (stmt->drop_phase == SC_MIR_DROP_CHECK_OLD) break; "
         "const ScExitAction *action = stmt->exit_action; "
         "if (!action || action->returned || "
         "action->owns == SC_OWNS_NO || !sc_type_contains_reference(action->type)) break; "

@@ -146,12 +146,21 @@ static bool ex_replacement_source(const char *u){
         "sc_computed_pointer(lc,storage,&lhs_pl);"
         "if(indexed_drop&&has_place){sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_READ_PLACE,"
         ".span=e->binary.lhs->span,.src=lhs_pl,});}"
+        "uint32_t captured=SC_LOCAL_NONE;"
         "if(e->binary.overwrite!=nullptr){bool tracked=has_place&&!lhs_pl.has_deref&&!lhs_pl.has_index;"
+        "if(is_ref){captured=sc_mir_add_local(lc,SC_SYM_NONE,e->binary.lhs->ty,e->span,false,true);"
+        "sc_mir_ref(lc,SC_REF_LOAD,e->span,sc_place_local(captured),storage);}"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_DROP,.span=e->span,.dst=tracked?lhs_pl:sc_place_local(SC_LOCAL_NONE),"
-        ".src=storage,.exit_action=e->binary.overwrite,});}"
+        ".src=storage,.exit_action=e->binary.overwrite,"
+        ".drop_phase=is_ref?SC_MIR_DROP_CHECK_OLD:SC_MIR_DROP_COMPLETE,});}"
         "if(has_place){if(lhs_pl.has_deref){sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_NULL_CHECK,"
         ".span=e->binary.lhs->span,.src=sc_place_local(lhs_pl.local),});"
-        "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_DEREF_WRITE,.span=e->span,.dst=lhs_pl,.src=storage,});");
+        "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_DEREF_WRITE,.span=e->span,.dst=lhs_pl,.src=storage,});") &&
+        cleanup_body(s.next, "sc_mir_ref(lc, SC_REF_STORE, e->span, storage, sc_place_local(rhs_loc));",
+            "} if(captured!=SC_LOCAL_NONE){sc_mir_emit(lc,(ScMirStmt){"
+            ".kind=SC_MIR_DROP,.span=e->span,.dst=sc_place_local(SC_LOCAL_NONE),"
+            ".src=sc_place_local(captured),.exit_action=e->binary.overwrite,"
+            ".drop_phase=SC_MIR_DROP_CAPTURED,});}return rhs_loc;}");
 }
 static bool ex_lowering(const char *lir,const char *emit){
     Source a={.next=strstr(lir,"bool capture = sc_subslice_capture_first(ae);")};
@@ -210,7 +219,7 @@ static bool ex_routes(const char *u,FILE *out){
         }
     }
     printf("Expression dispatch: %u labels and %u internal decisions\n",outer,decisions);
-    return outer==23&&decisions==80&&!ferror(out);
+    return outer==23&&decisions==83&&!ferror(out);
 }
 static int expression_proof(char **argv){
     static char units[4][2*1024*1024];
@@ -231,9 +240,10 @@ static int expression_proof(char **argv){
        !reject_cleanup_mutation(u,"e->subslice.lo, nullptr, false",12,'X',ex_view_source)||
        !reject_cleanup_mutation(u,"sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), storage);\n            return tmp;\n        }\n        case SC_EXPR_TERNARY",16,'X',ex_view_source)||
        !reject_cleanup_mutation(u,"if (e->binary.overwrite != nullptr) storage",0,'X',ex_replacement_source)||
+       !reject_cleanup_mutation(u,".drop_phase = SC_MIR_DROP_CAPTURED,",0,'X',ex_replacement_source)||
        !reject_cleanup_mutation(units[1],"p->ty->is_volatile",0,'X',ex_capture_source))return 11;
     FILE *out=fopen(argv[4],"w");
     if(!out||!ex_routes(u,out)||fclose(out))return 12;
-    puts("PASS expression rules: nested affine ranges, joint state and child cuts, 27 rejections");
+    puts("PASS expression rules: nested affine ranges, joint state and child cuts, 28 rejections");
     return 0;
 }

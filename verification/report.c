@@ -371,6 +371,8 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS bitset extent: widened count and narrowing rejection") &&
             strstr(result.out.data,"PASS slot frame, count projection, close consumption, 31 alternate transitions rejected") &&
             strstr(result.out.data,"GD13 637 refusals") &&
+            strstr(result.out.data,"capture and effect transpose passed") &&
+            strstr(result.out.data,"GD14 x86_64-linux-gnu captured drop and projected store in order") &&
             strstr(result.out.data,"GD13 stream acquisition and frame, 15 alternate transitions rejected") &&
             strstr(result.out.data,"GD13 x86_64-linux-gnu phase 0 destructor calls 78") &&
             strstr(result.out.data,"GD12 120345 bytes, 512 source decisions, 32 partial service traces") &&
