@@ -1061,3 +1061,46 @@ verify-gd5: verify-gd5-replay $(TEST_DIR)/gd5_runtime $(TEST_DIR)/gd5_debug.i
 $(GD5_CHECKS): verify-gd5
 verify-proofs: verify-gd5
 verify-build-dependencies: verify-gd5
+$(TEST_DIR)/gd6_extract: verification/gd6_extract.c verification/gd6_format.h src/check/borrowck.c src/check/moveck.c src/mir/lower.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_CONDITION -DSC_VERIFY_DYNAMIC -o $@.new.$$$$ $< src/mir/lower.c $(filter-out $(OBJ_REL_DIR)/mir/lower.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd6.cert: verification/gd6.sc $(TEST_DIR)/gd6_extract
+	./$(TEST_DIR)/gd6_extract $< $@.new.$$$$ && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd6.c: verification/gd6.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd6_owned.c: verification/gd6_owned.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd6_check: verification/gd6_check.c verification/gd6_format.h verification/gd6_c.h verification/gd6_native.h verification/gd6_substitution.h verification/gd6_tokens.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd6_nonnull: verification/gd6_nonnull.c $(TEST_DIR)/gd6_owned.c include/safec23.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -I$(TEST_DIR) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd6_runtime: verification/gd6_runtime.c verification/gd6_format.h $(VERIFY_RUNNER)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd6_snapshot: verification/gd6_snapshot.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+GD6_CHECKS := verify-gd6-substitution verify-gd6-projections verify-gd6-transfer verify-gd6-demand verify-gd6-identities verify-gd6-generations verify-gd6-storage verify-gd6-c verify-gd6-native verify-gd6-composition verify-gd6-cleanup verify-gd6-recursion
+.PHONY: $(GD6_CHECKS) verify-gd6 verify-gd6-replay verify-evidence-preservation prepare-legacy-wine
+verify-evidence-preservation: $(TEST_DIR)/gd6_snapshot
+	./$< --test
+verify-gd6-replay: $(TEST_DIR)/gd6_check $(TEST_DIR)/gd6.cert $(TEST_DIR)/gd6.c $(TEST_DIR)/gd6_owned.c verification/gd6.sha256
+	sha256sum -c verification/gd6.sha256
+	./$< $(TEST_DIR)/gd6.cert $(TEST_DIR)/gd6.c
+verify-gd6: verify-gd6-replay $(TEST_DIR)/gd6_nonnull $(TEST_DIR)/gd6_runtime $(TEST_DIR)/gd5_debug.i $(TEST_DIR)/gd6_snapshot
+	./$(TEST_DIR)/gd6_nonnull
+	./$(TEST_DIR)/gd6_runtime
+	printf "%s\n" build/tests/gd6.cert build/tests/gd6.c build/tests/gd6_owned.c build/tests/gd6-fil build/tests/gd6-fil.c build/tests/gd6-native build/tests/gd6-owned-fil build/tests/gd6-owned-fil.c build/tests/gd6-owned-native build/tests/gd6_nonnull build/safec23 | ./$(TEST_DIR)/gd6_snapshot build/gd6-evidence
+$(GD6_CHECKS): verify-gd6
+verify-proofs verify-build-dependencies: verify-gd6 verify-evidence-preservation
+# Initialize Wine before capturing any subject's stderr. Scope prefixes
+# to the legacy invocation, preserving an explicitly supplied private one.
+test pre-tag: export WINEPREFIX ?= $(CURDIR)/$(BUILD_DIR)/wine-legacy
+test pre-tag: prepare-legacy-wine
+prepare-legacy-wine: export WINEPREFIX ?= $(CURDIR)/$(BUILD_DIR)/wine-legacy
+prepare-legacy-wine:
+	@mkdir -p $(BUILD_DIR)
+	env WINEDEBUG=-all WINEDLLOVERRIDES=winedbg.exe=d firejail --quiet --deterministic-exit-code /usr/bin/wine cmd /c exit 0
