@@ -145,6 +145,7 @@ static void wav_bench(const char *generator, const char *bench) {
     fputs(summary.data, stdout);
     free(summary.data);
     printf("Raw CPU 1 pairs, checksums, and stderr metrics: %s\n", work);
+    fputs("UNSUPPORTED AArch64 plain C timing\n", stderr);
     exit(2); /* Full matrix requires AArch64 reference. */
 }
 

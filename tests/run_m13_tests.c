@@ -361,7 +361,7 @@ int main(int argc, char **argv) {
     }
     TestRunner avx_runner = host_has_avx2() ? TEST_RUN_DIRECT : TEST_RUN_QEMU_X64_MAX;
     const Configuration configs[] = {
-        { "backend-a", nullptr, TEST_RUN_DIRECT, 0 },
+        { "backend-a", nullptr, TEST_RUN_FILC, 0 },
         { "native-x64", &targets[0], TEST_RUN_DIRECT, 128 },
         { "native-avx2", &targets[1], avx_runner, 256 },
         { "native-a64", &targets[2], TEST_RUN_QEMU_A64, 128 },

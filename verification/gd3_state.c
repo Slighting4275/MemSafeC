@@ -1,3 +1,4 @@
+#include "sema/exits.h"
 #include "driver/frontend.h"
 #include "check/moveck.c"
 #include "check/borrowck.c"
@@ -25,7 +26,7 @@ static unsigned local(ScMirFunc *f,const char *name){
 }
 /* A set of complete rows, indexed by the two live-root bits. Projecting
  * afterwards must agree with production. Never reconstruct rows by product. */
-static void project(void){
+static void project(const ScExitAction actions[2]){
     for(unsigned set=1;set<16;set++){
         unsigned must=3,may=0;
         for(unsigned r=0;r<4;r++)if(set&(1u<<r)){must&=r;may|=r;}
@@ -35,11 +36,15 @@ static void project(void){
                 ScMoveState v=r&bit?SC_MV_INIT:SC_MV_MOVED;
                 low=sc_mv_join(low,v);high=sc_mv_join_may(high,v);
             }
-            ScExitAction action={};
+            ScExitAction action=actions[bit==1?0:1];
+            action.owns=SC_OWNS_UNKNOWN;
             sc_record_owns(&action,low,high);
+            ScDropPlan guard=sc_exit_drop_plan(&action);
+            REQUIRE(guard.guard==((must&bit)?SC_DROP_ALWAYS:(may&bit)?SC_DROP_SCOPE_FLAG:SC_DROP_SKIP));
+            if(guard.guard==SC_DROP_SCOPE_FLAG)REQUIRE(guard.flag==action.name);
             REQUIRE((low==SC_MV_INIT)==!!(must&bit)&&(high==SC_MV_INIT)==!!(may&bit));
             for(unsigned r=0;r<4;r++)if(set&(1u<<r)){
-                bool selected=action.owns==SC_OWNS_YES||(action.owns==SC_OWNS_MAYBE&&(r&bit));
+                bool selected=guard.guard==SC_DROP_ALWAYS||(guard.guard==SC_DROP_SCOPE_FLAG&&(r&bit));
                 REQUIRE(selected==!!(r&bit));
             }
         }
@@ -69,6 +74,7 @@ static void moves(bool take){
             REQUIRE(!strcmp(sc_intern_str(&fe.intern,b.stmts[1].callee_name),"consume"));
             const ScStmt *d=f->locals[root].decl;
             REQUIRE(d&&d->kind==SC_STMT_VAR&&d->var.drop_flag);
+            REQUIRE(s.origin&&s.origin->kind==SC_EXPR_IDENT&&s.origin->ident==f->locals[root].name&&s.origin->clears_drop_flag);
         }
         unsigned live=3^(1u<<side);
         rows|=1u<<live;
@@ -80,14 +86,32 @@ static void moves(bool take){
     REQUIRE(rows==6); /* only 01 and 10, never 00 or 11 */
     ScMirBlock join=f->blocks[3];
     unsigned drops=0;
+    ScExitAction actions[2]={};
     for(unsigned j=0;j<join.stmt_count;j++){
         ScMirStmt s=join.stmts[j];
         if(s.kind!=SC_MIR_DROP)continue;
         REQUIRE(drops<2&&s.dst.local==roots[1-drops]&&s.exit_action);
         REQUIRE(s.exit_action->owns==(take?SC_OWNS_YES:SC_OWNS_MAYBE));
+        if(!take){
+            actions[1-drops]=*s.exit_action;
+            REQUIRE(s.exit_action->name==f->locals[s.dst.local].name);
+        }
         drops++;
     }
     REQUIRE(drops==(take?1u:2u));
+    if(!take){
+        REQUIRE(actions[0].depth>0&&actions[0].depth==actions[1].depth);
+        ScExitStack stack={.entries=actions,.count=2,.cap=2};
+        ScArena arena;sc_arena_init(&arena,4096);
+        ScExitPlan plan=sc_exits_plan(&stack,&arena,0,false);
+        REQUIRE(plan.count==2);
+        for(unsigned j=0;j<2;j++){
+            ScDropPlan p=sc_exit_drop_plan(plan.actions+j);
+            REQUIRE(p.guard==SC_DROP_SCOPE_FLAG&&p.flag==actions[1-j].name);
+        }
+        project(actions);
+        sc_arena_destroy(&arena);
+    }
 }
 /* Least backward future demand for the one conditional reborrow. A
  * definition kills demand for the previous value, dereference generates it. */
@@ -181,7 +205,7 @@ int main(void){
     ScFrontendSource s={.path="verification/gd3_state.sc"};
     sc_frontend_init(&fe,&(ScFrontendOptions){.sources=&s,.source_count=1,.target=&target,.diagnostics=stderr});
     REQUIRE(sc_frontend_run(&fe,SC_STAGE_CHECKED)==SC_STAGE_CHECKED);
-    project();moves(false);moves(true);loans();sc_frontend_destroy(&fe);
+    moves(false);moves(true);loans();sc_frontend_destroy(&fe);
     run("verification/gd3.sc",17,"");
     run("verification/gd3_order.sc",0,"123");
     run(s.path,8,"81219438343921");

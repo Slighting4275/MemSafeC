@@ -277,7 +277,7 @@ int main(int argc, char **argv) {
     fputs("target\tworkload\tpair\tfirst\tplain_ns\tnative_ns\tcontrol_ns\twav_sha256\n", raw);
     puts("target\tworkload\tgain\tplain_ms\tnative_ms\tmedian_native_over_plain\tmedian_control");
     for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); ++i) {
-        if(targets[i].emulate){fputs("UNSUPPORTED AArch64 plain C timing\n",stderr);continue;}
+        if (targets[i].emulate) continue;
         for (size_t j = 0; j < sizeof(workloads) / sizeof(workloads[0]); ++j) {
             benchmark(directory, &targets[i], &workloads[j], captures, buffer, raw);
         }
