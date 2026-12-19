@@ -6,6 +6,22 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Why a deferred read keeps a borrow live
+
+In the [GD8 example](verification/gd8_defer.sc), the compiler reports `SC0401` even though the print appears before the write.
+
+```c
+const int *q = &*p;
+defer { sc_print_i64(*q); }
+*p = 9;
+```
+
+The print runs at scope exit, after the write has invalidated `q`. If the print should see the old value, put the declaration of `q` and the `defer` in an inner block that ends before the write. A [destructor](verification/gd8_conflict.sc) can also keep a borrow live.
+
+Run `make -j6 verify-gd8` with Fil-C 0.687 to check both diagnostics and the [accepted loop](verification/gd8.sc). The [replay guide](docs/ALIAS_SENSITIVE_DEMAND.md) explains when a write can replace an old reference and when the compiler must keep both possibilities.
+
+In the [128-holder loop benchmark](docs/verification/d307b29.md#performance), median checking time fell from 116.52 to 1.61 seconds on CPU 3 and from 118.38 to 1.70 seconds on CPU 7. Peak process memory increased. All nine local gates passed. MSC-024 remains partial.
+
 ### When can a parent write again?
 
 The [GD7 loop](verification/gd7.sc) saves the latest reference in `h.older` and creates a new one in `h.latest`. Both point to the same field. After two iterations, both references came from the same line of code.
@@ -45,8 +61,6 @@ A deferred expression keeps the declaration visible when you register it and rea
 [Implementation 1e39f51](docs/verification/1e39f51.md) passed all nine local gates with zero omissions. All 269 historical decisions matched. Full release qualification still requires physical target evidence for the same revision.
 
 ### Frontend verification
-
-In the [GD8 example](verification/gd8.sc), a write through a pointer can target a single field or an array element. A destructor and a deferred print still need their references after the last ordinary read. [Follow the alias and cleanup checks](docs/ALIAS_SENSITIVE_DEMAND.md) or run `make -j6 verify-gd8`. The [validation report](docs/verification/d307b29.md) separates the restricted result from execution tests.
 
 In the [GD5 loop](verification/gd5.sc), one branch moves a pair and sometimes installs a new pair in the same slot. [GD5 replay](docs/DYNAMIC_OWNERSHIP.md) checks which version needs cleanup on continue, break, return and ordinary completion. Run `make -j6 verify-gd5` to check the source rule, safety MIR, both native LIR phases and generated C observations. The symbolic result applies to this loop under the documented assumptions. [All nine local gates passed](docs/verification/a417dff.md). Physical target evidence and external review remain open.
 

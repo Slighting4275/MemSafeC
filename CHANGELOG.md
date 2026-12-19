@@ -6,8 +6,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### MSC-024 alias-sensitive updates (GD8)
 
-- Check direct, indexed and conditional writes against 229 borrowing-analysis boundaries, including implicit destructor and deferred reads. [Replay instructions](docs/ALIAS_SENSITIVE_DEMAND.md)
-- Compute conflicting loan sites once per bitset word across eligible holders. The diagnostic comparison includes existing invalidations, skipped holders and source spans. [Measurements](docs/verification/d307b29.md)
+- Added [a loop with direct, indexed and indirect writes](verification/gd8.sc). The independent checker follows references through destructor and deferred reads at 229 solver boundaries. Run `make verify-gd8-replay` to replay the certificate and 6,826 mutation checks. [Proof scope](docs/ALIAS_SENSITIVE_DEMAND.md)
+- Added [destructor](verification/gd8_conflict.sc) and [deferred read](verification/gd8_defer.sc) regressions for `SC0401`. Both require the borrow to stay live until cleanup.
+- Reduced repeated conflict checks by evaluating each eligible loan site once per bitset word across holders. The 128-holder loop benchmark ran 72.54× faster on CPU 3 and 69.70× faster on CPU 7. Peak process memory rose on both CPUs. [Measurements](docs/verification/d307b29.md#performance)
+- Matched all 269 historical borrowing decisions and 2,928 code-generation comparisons against GD7. [All nine gates passed](docs/verification/d307b29.md#qualification) with zero omissions. Physical qualification and independent review remain open.
 
 ### MSC-024 loan multiplicity (GD7)
 
