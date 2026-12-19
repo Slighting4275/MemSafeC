@@ -5,9 +5,15 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
-### Arena lifetime and stream checks
+### References across arena reset and free (GD12)
 
-Run `make verify-gd12` to check which projected references survive reset, replay the cleanup loop and exercise short writes and failed closes. The [MSC-024 dashboard](docs/GD12_AUTHORITY.md) tracks the remaining runtime obligations.
+In the GD12 cleanup loop, a deferred read and a destructor use an arena-backed reference before reset. The program then replaces that reference with one to a local outside the arena, so the post-reset read is valid. Reading a reference into retired arena storage triggers `SC0406`. [Cleanup loop](verification/gd12.sc)
+
+Run `make -j6 verify-filc-policy verify-gd12` with Fil-C 0.687. Independent replay matched all 512 reset and free decisions. The stream checks also show why a failed write can leave visible bytes. Under a three-byte Linux file limit, native code returned 3 and generated C reported a flush failure. Both left `ABC` in the file. [Verification scope and replay](docs/GD12_AUTHORITY.md)
+
+Implementation `d0323a4` passed all nine local gates with zero omissions. MSC-024 remains partial pending broader runtime and caller verification, physical target runs, and independent review. [Validation report](docs/verification/gd12/report.md)
+
+Follow the example on the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Arena-Release-Authority) or the [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Arena-Release-Authority).
 
 ### References copied during destruction (GD10)
 
