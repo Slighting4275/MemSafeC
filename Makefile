@@ -271,11 +271,11 @@ $(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
+$(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+$(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
 	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
@@ -1369,6 +1369,7 @@ verify-gd14: verify-indirect-ownership-transfer verify-gd14-certificates
 verify-proofs: verify-gd14
 include verification/gd15.mk
 include verification/gd16.mk
+include verification/gd17.mk
 
 $(TEST_DIR)/gd13_trace: verification/gd13_trace.c $(TEST_DIR)/gd12.c include/safec23.h stdlib/arena.h
 	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@

@@ -607,10 +607,20 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
     }
 
     /* Collect all loans in this function and map (block, stmt) -> loan_id */
+    if (fn->loan_slots > UINT32_MAX - fn->local_count) abort();
+    uint32_t holders = fn->local_count + fn->loan_slots;
     uint32_t n_loans = 0;
     for (uint32_t b = 0; b < fn->block_count; ++b) {
         for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {
+            const ScMirStmt *stmt = &fn->blocks[b].stmts[i];
+            if (stmt->kind == SC_MIR_DROP) {
+                /* Check persistent holders before any solver pass. Scratch
+                 * rows must never become endpoints of a cleanup edge. */
+                for (const ScDropTransfer *r = stmt->drop_transfers; r; r = r->next)
+                    if (r->from >= holders || r->to >= holders) abort();
+            }
             if (fn->blocks[b].stmts[i].kind == SC_MIR_BORROW || fn->blocks[b].stmts[i].return_sources != nullptr) {
+                if (n_loans == UINT32_MAX) abort();
                 n_loans++;
             }
         }
@@ -619,7 +629,10 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
     /* A parameter has authority without a local issue statement. Its
      * placeholder identifies an incoming reference, never a storage root. */
     for (uint32_t l = 0; fn->locals != nullptr && l < fn->local_count; ++l) {
-        if (fn->locals[l].is_param && sc_type_is_reference(fn->locals[l].type)) ++n_loans;
+        if (fn->locals[l].is_param && sc_type_is_reference(fn->locals[l].type)) {
+            if (n_loans == UINT32_MAX) abort();
+            ++n_loans;
+        }
     }
     for (const ScLoanRange *r = fn->incoming; r != nullptr; r = r->next) {
         if (r->width > UINT32_MAX - n_loans) abort();

@@ -1,5 +1,7 @@
 # Safety invariants and traceability
 
+[GD17](verification/gd17/report.md) strengthens the local cleanup transfer used by MSC-024. All original acceptance criteria and classifications remain in force.
+
 The [GD3 evidence](verification/3a43d8e.md) reduces part of MSC-024 for selected comparison graphs. All 28 identifiers and ten partial classifications remain in force. [Open assumptions](verification/gd3-premises.tsv) include extraction fidelity, physical storage and interprocedural effects.
 
 [GD2 evidence for MSC-024](verification/308bd26.md) retains the 28 identifiers and ten partial classifications.

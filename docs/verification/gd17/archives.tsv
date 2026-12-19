@@ -1,0 +1,9 @@
+subject	bytes	sha256	checksums	modes
+../memsafec-msc024-gd16-validation/build/safec23-773f44491c73bf7372e464f2b2456f62051d7814.tar.gz	3453993	906e345bc5180c6c5990a934a59cbcb8f1704989ed4e4edcd12a62e157fb4e97	-	-
+../memsafec-msc024-gd16-validation/build/final/hardware-773f444.tar.gz	18693066	1aa08ad38ef78c247fc2914d2c46cfd46207cf6e6a5dbb3df584ccd2196487ba	115	-
+../memsafec-msc024-gd16-validation/build/final/msc024-review-773f444.tar.gz	1658001769	d3a117bf20d2b9b1cf9dfe26c4dbd43c8308ecd9d9fcb7a571b43429c34a57f0	13265	13869
+../memsafec-msc024-gd16-validation/build/compact/final/msc024-review-773f444.tar.gz	901132573	a15406569349d82f012997878d5667b63b8d102eb94a487efa032827d0dcebee	13266	13870
+build/safec23-b254bea7a7de7d10363275ce00ffbd206c111703.tar.gz	3533219	ef8e9251b3d2bc691997db7dab3ae058a442fc6d89ba8657b39b86cacb5c9b74	-	-
+build/final/hardware-b254bea.tar.gz	17288153	6ed8d9cb0c215e83e2b0867a0ff48edef1139564aa1665d49a67f051d5ae5703	120	-
+build/final/msc024-review-b254bea.tar.gz	1690478375	926bc703c8465bf427c89bebfdbce3ca21014adc46f15b7b7853f2df26e261ab	13408	14014
+build/compact/final/msc024-review-b254bea.tar.gz	917349206	9cac54d87f1f103dfacd735b678e666a6743915d8dbba3057de699e129347c71	13409	14015

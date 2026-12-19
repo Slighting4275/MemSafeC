@@ -1,0 +1,4 @@
+4d92fe54b87d40c4c007f1520b00acbbeef35ef17d2750605a83bce58749a1c6  docs/verification/gd10/dependencies.tsv
+0dac294aad37eaeb78dad0c11c51f712b4b8e2825a23777ee15b9d4ac9adead8  docs/verification/gd16/dependencies.tsv
+ece951310d537b42ec589bb73f6bcfc17a5455265a373cbbdb4f0948a84cba4d  docs/verification/gd16/discharge.tsv
+7969f19ef9f4d9a77a41cd59cc33f9e15f4e19e66fa503202f1da0981a52f25a  build/tests/gd16.cert

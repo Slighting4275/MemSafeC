@@ -58,7 +58,11 @@ static bool proof(Ops o){
     }
     return true;
 }
+#ifdef GD17_SOURCE
+static int helper_replay(int argc,char **argv){
+#else
 int main(int argc,char **argv){
+#endif
     if(argc!=4)return 4;
     ViewOps view;
     if(!path(subject(argv[3],"static ScRegionView sc_region_child("),&view)

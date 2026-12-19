@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[MSC-024 GD17](verification/gd17/report.md) checks row allocation, endpoint bounds, substitution of represented destructor copies and weak transfer closure. The [ledger](verification/gd17/discharge.tsv) records two derived local laws and the remaining production conditions. MSC-024 remains partial.
+
 [MSC-024 GD16](verification/gd16/report.md) corrects loan flow on repeated arena allocation and proves the arithmetic padding bound. All nine [local gates](verification/gd16/gates.json) passed. Full release validation still needs same-source physical evidence. The [proof scope](verification/gd16/rules.md) and [assumption ledger](verification/gd16/assumptions.tsv) separate the allocation-site theorem from general release authority.
 
 [MSC-024 GD15](verification/gd15/report.md) adds source checks for weak updates, projected interval separation and stream ownership induction. All four original requirements remain partial. The [rules](verification/gd15/rules.md) identify the production premises still needed for release.

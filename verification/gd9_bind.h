@@ -5,6 +5,7 @@ static bool binding(const char *unit){
     if(!p)return false;
 #define PART(x) do {if(!accept(&p,x))return false;}while(0)
     PART("static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFunc *fn) {");
+    PART("if (fn->local_count > SC_STORAGE_UNKNOWN) abort();");
     PART("check->export_arena = arena;");
     PART("check->export_fn = fn;");
     PART("check->holders = ((uint32_t *)sc_arena_calloc_aligned((check->scratch), (check->slot_count), sizeof(uint32_t), alignof(uint32_t)));");
@@ -15,8 +16,10 @@ static bool binding(const char *unit){
     PART("if (sc_region_width(v) == 1");
     bool both=accept(&p,"&&");
     if(!both)PART("||");
-    PART("sc_type_is_reference(fn->locals[i].type))");
+    PART("sc_type_is_reference(fn->locals[i].type)) {");
+    PART("if (!v.slot || v.slot >= check->slot_count) abort();");
     PART("check->holders[v.slot] = i;");
+    PART("}");
     PART("}");
     PART("for (uint32_t i = 0; i < check->slot_count; ++i) {");
     PART("if (i == 0) continue;");
