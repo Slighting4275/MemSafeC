@@ -29,7 +29,7 @@ static void slice20(const char *graph, const char *effects) {
     }
     if (ferror(f) || fclose(f))
         exit(4);
-    if (n != 5017)
+    if (n != 5018)
         exit(2);
     for (unsigned i = 0; i < 9; i++) {
         from[n] = name20("frontend_step");

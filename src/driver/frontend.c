@@ -45,6 +45,7 @@ static bool frontend_parse(ScFrontend *fe) {
     bool ok = true;
     for (size_t i = 0; ok && i < o->source_count; ++i) {
         ok = frontend_parse_source(fe, &o->sources[i], &pp, &units[i]);
+        if (units[i].decl_count > SIZE_MAX - total) abort();
         total += units[i].decl_count;
     }
     if (ok) {

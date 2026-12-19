@@ -1223,12 +1223,12 @@ static ScStmt *sc_parse_block_item(ScParser *p) {
          * names. References have already been bound in their block scope. */
         char unique[80];
         ScFileId root = p->toks[p->len - 1].span.file_id;
+        if (p->local_tag_count == SIZE_MAX) abort();
         snprintf(unique, sizeof(unique), "_sc_local_tag_%u_%zu", root, p->local_tag_count++);
         ScDecl *decl = sc_arena_alloc(p->arena, ScDecl);
         *decl = (ScDecl){ .kind = SC_DECL_STRUCT, .name = sc_intern(p->intern, unique),
-                         .span = name.span, .tag_input = root };
-        decl->record.is_forward = true;
-        decl->record.is_union = is_union;
+                         .span = name.span, .tag_input = root,
+                         .record = { .is_forward = true, .is_union = is_union } };
         ScLocalTag *tag = sc_arena_alloc(p->arena, ScLocalTag);
         *tag = (ScLocalTag){ .name = name.sym, .decl = decl, .in_scope = p->local_tags, .all = p->all_local_tags };
         p->local_tags = p->all_local_tags = tag;
@@ -2132,6 +2132,7 @@ bool sc_parse(ScArena *arena,
             d->tag_input = p.toks[p.len - 1].span.file_id;
         }
         if (count >= cap) {
+            if (cap > SIZE_MAX / sizeof(*decls) / 2) abort();
             cap = cap == 0 ? 16 : cap * 2;
             ScDecl **nd = realloc(decls, cap * sizeof(ScDecl *));
             if (nd == nullptr) abort();
@@ -2140,6 +2141,7 @@ bool sc_parse(ScArena *arena,
         decls[count++] = d;
     }
 
+    if (p.local_tag_count > SIZE_MAX - count) abort();
     out_tu->decl_count = count + p.local_tag_count;
     if (out_tu->decl_count > 0) {
         out_tu->decls = sc_arena_alloc_array(arena, ScDecl *, out_tu->decl_count);
