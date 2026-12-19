@@ -370,6 +370,9 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected") &&
             strstr(result.out.data,"PASS bitset extent: widened count and narrowing rejection") &&
             strstr(result.out.data,"PASS slot frame, count projection, close consumption, 31 alternate transitions rejected") &&
+            strstr(result.out.data,"GD13 637 refusals") &&
+            strstr(result.out.data,"GD13 stream acquisition and frame, 15 alternate transitions rejected") &&
+            strstr(result.out.data,"GD13 x86_64-linux-gnu phase 0 destructor calls 78") &&
             strstr(result.out.data,"GD12 120345 bytes, 512 source decisions, 32 partial service traces") &&
             strstr(result.out.data,"PASS borrow diagnostic induction and direct block transpose, wrong identifier rejected") &&
             strstr(result.out.data,"PASS rebound diagnostic provenance: SC0403 then SC0401, stable replay") &&

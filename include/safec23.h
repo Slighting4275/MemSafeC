@@ -100,6 +100,13 @@ static inline int32_t sc_open_mode(const char *path, const char *mode) {
         if (slot != nullptr && *slot == nullptr) {
             FILE *f = fopen(path, mode);
             if (f == nullptr) return -1;
+            /* Report short writes at fwrite, before a buffered flush can
+             * conceal a successfully written prefix. Never publish a slot
+             * if configuring the newly acquired stream fails. */
+            if (mode[0] == 'w' && setvbuf(f, nullptr, _IONBF, 0) != 0) {
+                (void)fclose(f);
+                return -1;
+            }
             *slot = f;
             return fd;
         }

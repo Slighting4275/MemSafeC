@@ -1,0 +1,40 @@
+/* Extend the GD12 closed decoder with the whole acquisition loop.
+ * The invariant at fd is that every lower key is occupied and unchanged.
+ * Occupied keys stutter. At the first vacancy no later key is inspected. */
+typedef struct {bool wrong_mode, invert, leak, publish;} OpenCode;
+static bool decode_open(const char *unit,OpenCode *code) {
+    const char *s=strstr(unit,"static inline int32_t sc_open_mode(");
+    return s && take(&s,"static inline int32_t sc_open_mode(const char *path, const char *mode) {\n"
+        "    for (int32_t fd = 3; fd < 35; ++fd) {\n"
+        "        FILE **slot = sc_fd_table_slot(fd);\n"
+        "        if (slot != nullptr && *slot == nullptr) {\n"
+        "            FILE *f = fopen(path, mode);\n"
+        "            if (f == nullptr) return -1;\n\n\n\n"
+        "            if (mode[0] ")
+        && option(&s,"==","!=",&code->wrong_mode)
+        && take(&s," 'w' && setvbuf(f, nullptr, 2, 0) ")
+        && option(&s,"!=","==",&code->invert)
+        && take(&s," 0) {\n")
+        && option(&s,"                (void)fclose(f);\n","                ;\n",&code->leak)
+        && take(&s,"                return -1;\n            }\n")
+        && option(&s,"            *slot = f;\n","            ;\n",&code->publish)
+        && take(&s,"            return fd;\n        }\n    }\n    return -1;\n}\n");
+}
+static bool acquisition(OpenCode code) {
+    for(unsigned key=3;key<=35;key++) for(unsigned j=3;j<35;j++)
+    for(unsigned bits=0;bits<16;bits++) {
+        bool write=bits&1,opened=bits&2,failed=bits&4,prior=bits&8;
+        if((j<key&&!prior)||(j==key&&prior)) continue;
+        bool acquired=key<35 && opened;
+        bool setup=acquired && (write!=code.wrong_mode);
+        bool reject=setup && (failed!=code.invert);
+        bool consumed=reject && !code.leak;
+        bool returns=acquired && !reject;
+        bool installed=returns && !code.publish;
+        bool after=prior || (j==key && installed);
+        bool success=key<35 && opened && (!write || !failed);
+        if(returns!=success || after!=(prior || (j==key && success)) ||
+           acquired!=(installed || consumed) || (installed && consumed)) return false;
+    }
+    return true;
+}

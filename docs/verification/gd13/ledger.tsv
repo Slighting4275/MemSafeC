@@ -1,0 +1,13 @@
+id	before	after	consumer	evidence	open
+T12-D	supplied read contract	replaced for GD12 native paths	T12-L	show13 explicit callee frame and inlined execution	arbitrary callee and caller simulation
+T12-L	model with supplied read	strengthened	drain12	verification/gd13_lir.c	interpreter fidelity
+GD-02	partial	partial	M1	closed Watch body and region observer	all source events and aliases
+GD-08	partial	strengthened	M1	member13 subrange induction	base correspondence and separation
+GD-10	partial	partial	M1	preimage13	drop extraction completeness
+words.extent	established	established	M1	row_extent and GD12 decoder	allocator success separate
+OS	external	external	M2	stream limits and controls	platform-specific contracts
+T13-S	absent	trusted	show13	hash-bound source interpretation	extraction
+T13-L	absent	trusted	show13	original and optimized LIR	restricted instruction evaluator
+T13-C	absent	trusted	member13 preimage13	gd13_check.c	checker implementation
+T13-E	absent	trusted	V1	gd13_trace.c	observer fidelity
+T13-O	absent	trusted	open13	gd13_open.h	decoder and stdio contracts

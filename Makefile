@@ -1330,3 +1330,39 @@ verify-gd12: verify-lowered-release-authority
 verify-runtime-continuations: $(TEST_DIR)/gd12_service $(TEST_DIR)/gd11.i
 	./$< $(TEST_DIR)/gd11.i
 verify-runtime-partial-effects: verify-runtime-continuations
+
+$(TEST_DIR)/gd13_lir: verification/gd13_lir.c $(LIB_REL_OBJS)
+	@mkdir -p $(TEST_DIR)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(LIB_REL_OBJS) && mv -f $@.new.$$$$ $@
+
+GD13_TARGETS := x86_64-linux-gnu aarch64-linux-gnu x86_64-windows-msvc x86_64-macos aarch64-macos
+.PHONY: verify-gd13 verify-destructor-contract-refinement $(addprefix gd13-, $(GD13_TARGETS))
+$(addprefix gd13-, $(GD13_TARGETS)): gd13-%: $(TEST_DIR)/gd13_lir verification/gd12.sc
+	./$< $*
+verify-destructor-contract-refinement: $(addprefix gd13-, $(GD13_TARGETS))
+verify-gd13: verify-destructor-contract-refinement
+verify-proofs: verify-gd13
+
+$(TEST_DIR)/gd13_trace: verification/gd13_trace.c $(TEST_DIR)/gd12.c include/safec23.h stdlib/arena.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd13_check: verification/gd13_check.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd13.cert: $(TEST_DIR)/gd13_trace
+	./$< >$@.new.$$$$ && mv -f $@.new.$$$$ $@
+.PHONY: verify-gd13-certificates verify-general-release-authority
+verify-gd13-certificates: $(TEST_DIR)/gd13.cert $(TEST_DIR)/gd13_check verify-gd12-certificates
+	sha256sum -c verification/gd13.sha256
+	./$(TEST_DIR)/gd13_check $< --mutations
+verify-general-release-authority: verify-gd13-certificates verify-destructor-contract-refinement
+verify-gd13: verify-general-release-authority
+$(TEST_DIR)/gd12_service: verification/gd13_open.h
+.PHONY: verify-stream-effect-correspondence
+verify-stream-effect-correspondence: verify-runtime-continuations $(TEST_DIR)/gd13-stream/fil
+	$(MAKE) -f verification/gd13_stream.mk stream
+verify-gd13: verify-stream-effect-correspondence
+$(TEST_DIR)/gd13-stream/stream.c: verification/gd13_stream.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd13-stream/fil: $(TEST_DIR)/gd13-stream/stream.c include/safec23.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@

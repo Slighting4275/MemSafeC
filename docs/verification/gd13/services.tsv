@@ -1,0 +1,10 @@
+service	implementation	requires	success	failure	evidence	limits
+slot	include/safec23.h sc_fd_table_slot	sequential table	3 through 34 map to fd minus three	out of range null	GD12 slot decoder and GD13 saturation	logical fd reuse after new acquisition
+acquire	include/safec23.h sc_open_mode	readable path and rb or wb	first vacancy opens and installs	full or fopen error returns negative without installing	preprocessed loop and EMFILE	creation and truncation possible
+configure	include/safec23.h sc_open_write	fresh stream before IO	unbuffered before installation	consume once and return negative without installation	controlled failure and closed decoder	stdio and OS
+read	include/safec23.h sc_read_fd	readable stream and writable extent	n bytes and EOF zero	invalid or no progress with error returns negative	32 independent handles	partial read suffix and OS behavior
+write	include/safec23.h sc_write_fd	writable stream and readable extent	short or complete count after flush	negative may follow visible prefix	real Linux 0 3 7 limits	excludes durability and retries on unspecified position
+close	include/safec23.h sc_close_fd	occupied slot	consume and clear	failed close consumes and clears	controlled cases and real reacquisition	raw native descriptor lifetime separate
+native write	Linux syscall	valid descriptor and extent	progress count including 3 of 7	error at exhausted file limit	x86 physical and AArch64 QEMU	other hosts pending
+release	sc_region_drop_reads and sc_transfer_borrow_block	current arena and Watch owner	one read before reset	then terminal prefix on modeled release failure	typed13 and gd13_lir	one loop and its empty path
+page and heap	GD11 services.tsv and GD12 services.tsv	target-specific mapping and release arguments	saved successor before retirement	guarded failure with no ordinary successor	inherited campaigns plus executed callee	reachable physical membership remains conditional

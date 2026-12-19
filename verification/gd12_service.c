@@ -75,6 +75,7 @@ static bool step(Program p) {
     return true;
 }
 
+#include "gd13_open.h"
 int main(int argc,char **argv) {
     static char source[1024*1024];
     if (argc!=2) return 4;
@@ -84,6 +85,10 @@ int main(int argc,char **argv) {
     if (ferror(f) || fclose(f)) return 4;
     if (n==sizeof source) return 3;
     Program p;
+    OpenCode code;
+    if (!decode_open(source,&code) || !acquisition(code)) return 1;
+    for(unsigned i=1;i<16;i++) if(acquisition((OpenCode){i&1,i&2,i&4,i&8})) return 1;
+    puts("GD13 stream acquisition and frame, 15 alternate transitions rejected");
     if (memchr(source,0,n) || !decode(source,&p) || !step(p)) return 1;
     for (unsigned k=1;k<32;k++) {
         Program mutant={k&1,k&2,k&4,k&8,k&16};
