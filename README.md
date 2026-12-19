@@ -5,6 +5,10 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
+### Nested destructor transfers
+
+GD19 follows references through multiple backing objects during cleanup. Run `make verify-gd19` to replay the scope and projection proofs and inspect the captured transfers on five target configurations. The [qualification report](docs/verification/gd19/report.md) tracks the remaining caller and ownership proofs.
+
 ### Destructor helper calls
 
 GD18 follows reference writes through destructor helpers and copies through returned references. Run `make verify-gd18` to check the collector and inspect exported transfers after region teardown. The [GD18 dashboard](docs/verification/gd18/report.md) explains why two helper proofs still depend on complete caller coverage.

@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[MSC-024 GD19](verification/gd19/report.md) adds nested cleanup transfer propagation. The candidate has 92 conditional source refinements among 1,338 definitions. Universal production families remain at zero. Two helper laws still need full production applicability.
+
 [MSC-024 GD18](verification/gd18/report.md) corrects two missing destructor transfers and checks exported type closure. Of 1,332 definitions, 88 have conditional whole-function checks. Three historical imports are replaced locally. Only padding is discharged end to end.
 
 [MSC-024 GD17](verification/gd17/report.md) checks row allocation, endpoint bounds, substitution of represented destructor copies and weak transfer closure. The [ledger](verification/gd17/discharge.tsv) records two derived local laws and the remaining production conditions. MSC-024 remains partial.

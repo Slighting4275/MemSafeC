@@ -1,0 +1,5 @@
+path	bytes	sha256	checksums	modes
+build/safec23-18f023e3fac5f054bfc88663d0debb4b8022bb27.tar.gz	3706307	a8fc824d5c06d1bbee48ed1fb1bd4711eda369ee8ce1d2572cf047e5cbcbe3e3	-	-
+build/final/hardware-18f023e.tar.gz	19121781	cbb56f5751effa1f32f88cdd112eae1950594e958df5612d7348e63de5fb79f6	158	-
+build/final/msc024-review-18f023e.tar.gz	1743101274	a16ca102d6a4c8a25eb9adf8aae97cbbf47c45c6738045e317a0aaf843dd34ee	13781	14401
+build/compact/final/msc024-review-18f023e.tar.gz	947195367	e805ac25da5e45cd97b5d00585e3ed29b6bd1ab30cb6c6ba977f8b9f4a8daeaf	13782	14402

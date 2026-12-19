@@ -3,6 +3,11 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 recursive projections (GD19)
+
+- Restore missing destructor transfers through nested reference fields, helper calls and returned values.
+- Check scope-entry arithmetic, the four entry sites, 76 statement initializers and both dependency graphs. See the [GD19 results](docs/verification/gd19/report.md).
+
 ### MSC-024 cleanup extraction (GD18)
 
 - Follow summarized helper writes and returned aliases in destructor copy collection. Revisit calls as callee summaries grow.

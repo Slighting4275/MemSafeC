@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD19](verification/gd19/rules.md) relies on the scope lexer, allocator and walk decoders, cover checks, graph replay and shared SHA-256 implementation. Digest equality binds inputs. It cannot certify the decoders or establish indirect frame preservation.
+
 [GD18](verification/gd18/rules.md) adds a release-source scanner, a type reachability and substitution checker, and a post-teardown observer. These rely on C initialization semantics, allocator contracts, Fil-C and the correctness of the decoders. Indirect write coverage and complete source event extraction remain open.
 
 [GD17](verification/gd17/rules.md) trusts the host allocator and C representations, Fil-C compilation, the existing source interpreters, and the new drop, arena, carry and provenance checkers. The proof generator supplies untrusted witnesses. The decoded operations establish local laws. Completeness of frontend extraction, environment binding and cross-stage preservation are outstanding obligations.

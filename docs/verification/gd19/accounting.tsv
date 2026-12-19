@@ -1,0 +1,21 @@
+measure	GD18	GD19	justification
+universal	0	0	matrix.tsv
+eliminated	1	1	padding
+strict-open	2	2	helper-union helper-assign
+conditional	2	2	discharge.tsv
+local-imports	0	0	all three replaced
+local-leaves	25	25	local.tsv
+strict-leaves	27	27	strict.tsv
+local-direct	151	151	local.tsv
+strict-direct	153	153	strict.tsv
+local-pairs	988	988	local.tsv
+strict-pairs	1018	1018	strict.tsv
+units	55	55	functions.tsv
+definitions	1332	1338	drop_walk.h
+structural	116	120	gd19_walk.h
+transfer	104	108	gd19_walk.h
+conditional-functions	88	92	gd19_walk.h
+bounded	99	99	functions.tsv
+executable	0	0	functions.tsv
+calls	4987	5016	graph.tsv
+new-complete-criteria	0	0	report.md

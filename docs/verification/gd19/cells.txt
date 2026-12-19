@@ -1,0 +1,165 @@
+src/check/borrowck.c:292:static void sc_apply_loan_flow(ScBorrowState *st, uint32_t base, const ScLoanFlow *flow) {
+src/check/borrowck.c:298:    for (const ScLoanRange *r = flow->inputs; r != nullptr; r = r->next) {
+src/check/borrowck.c:306:    for (const ScLoanRange *r = flow->outputs; r != nullptr; r = r->next) {
+src/check/borrowck.c:322:static bool sc_apply_loan_call(ScBorrowState *st, uint32_t base, const ScLoanCall *call,
+src/check/borrowck.c:329:        for (const ScLoanRange *r = row->sources; r != nullptr; r = r->next)
+src/check/borrowck.c:336:        for (const ScLoanRange *r = row->destinations; r != nullptr; r = r->next)
+src/check/borrowck.c:345:static void sc_apply_drop_transfers(ScBorrowState *st, const ScDropTransfer *rows) {
+src/check/borrowck.c:349:        for (const ScDropTransfer *row = rows; row; row = row->next) {
+src/check/borrowck.c:371:        if (s->loan_flow != nullptr) sc_apply_loan_flow(st, n_locals, s->loan_flow);
+src/check/borrowck.c:445:                sc_apply_drop_transfers(st, s->drop_transfers);
+src/check/borrowck.c:446:                for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next)
+src/check/borrowck.c:448:                for (const ScLoanRange *r = s->drop_reads; r != nullptr; r = r->next) {
+src/check/borrowck.c:479:                    if (s->loan_call != nullptr) {
+src/check/borrowck.c:480:                        for (const ScLoanRange *r = s->loan_call->reads[a]; r != nullptr; r = r->next)
+src/check/borrowck.c:508:                if (s->loan_call != nullptr)
+src/check/borrowck.c:509:                    growth |= sc_apply_loan_call(st, n_locals, s->loan_call, loans, stmt_loan_map[i]);
+src/check/borrowck.c:510:                if (s->return_sources != nullptr) {
+src/check/borrowck.c:515:                        if (!s->return_sources[a] || src >= n_locals) continue;
+src/check/borrowck.c:619:                for (const ScDropTransfer *r = stmt->drop_transfers; r; r = r->next)
+src/check/borrowck.c:622:            if (fn->blocks[b].stmts[i].kind == SC_MIR_BORROW || fn->blocks[b].stmts[i].return_sources != nullptr) {
+src/check/borrowck.c:637:    for (const ScLoanRange *r = fn->incoming; r != nullptr; r = r->next) {
+src/check/borrowck.c:651:            bool returned = bb->stmts[i].return_sources != nullptr;
+src/check/borrowck.c:693:    for (const ScLoanRange *r = fn->incoming; r != nullptr; r = r->next) {
+src/check/drop_substitution.h:146:        ScDropTransfer *row = stmt->drop_transfers;
+src/check/drop_substitution.h:149:            row = sc_arena_alloc(check->export_arena, ScDropTransfer);
+src/check/drop_substitution.h:150:            *row = (ScDropTransfer){from, to, stmt->drop_transfers};
+src/check/drop_substitution.h:151:            stmt->drop_transfers = row;
+src/check/drop_walk.h:4:typedef struct ScWalkFact {
+src/check/drop_walk.h:7:    struct ScWalkFact *next;
+src/check/drop_walk.h:8:} ScWalkFact;
+src/check/drop_walk.h:17:    ScWalkFact **facts;
+src/check/drop_walk.h:24:    for (ScWalkFact *p = w->facts[local]; p; p = p->next)
+src/check/drop_walk.h:26:    ScWalkFact *p = sc_arena_alloc(&w->pool, ScWalkFact);
+src/check/drop_walk.h:27:    *p = (ScWalkFact){slot, depth, w->facts[local]};
+src/check/drop_walk.h:34:static uint32_t sc_walk_select(ScDropWalk *w, const ScWalkFact *base, uint32_t id, uint32_t rank) {
+src/check/drop_walk.h:48:static void sc_walk_store(ScDropWalk *w, const ScWalkFact *base, uint32_t rank, ScWalkFact value) {
+src/check/drop_walk.h:70:        for (ScWalkFact *p = w->facts[arg.slot + in->leaf]; p; p = p->next) {
+src/check/drop_walk.h:74:                ScWalkFact value = *p;
+src/check/drop_walk.h:90:                    for (ScWalkFact *q = w->facts[target.slot + out->leaf]; q; q = q->next) {
+src/check/drop_walk.h:116:            for (ScWalkFact *p = w->facts[src.slot + i]; p; p = p->next)
+src/check/drop_walk.h:125:    for (ScWalkFact *p = w->facts[body->locals[indirect.local].view.slot]; p; p = p->next) {
+src/check/drop_walk.h:129:                for (ScWalkFact *q = w->facts[src.slot + i]; q; q = q->next)
+src/check/drop_walk.h:146:    w.facts = sc_arena_alloc_array(&w.pool, ScWalkFact *, body->slot_count);
+src/check/regionck.c:1299:static void sc_region_range(ScRegionCheck *check, ScLoanRange **list, ScRegionView view, bool weak) {
+src/check/regionck.c:1302:    ScLoanRange *range = sc_arena_alloc(check->export_arena, ScLoanRange);
+src/check/regionck.c:1303:    *range = (ScLoanRange){ .first = check->holders[view.slot], .width = width,
+src/check/regionck.c:1308:static void sc_region_leaf_holder(ScRegionCheck *check, ScLoanRange **list, uint32_t slot, bool weak) {
+src/check/regionck.c:1309:    ScLoanRange *r = sc_arena_alloc(check->export_arena, ScLoanRange);
+src/check/regionck.c:1310:    *r = (ScLoanRange){ .first = check->holders[slot], .width = 1, .weak = weak, .next = *list };
+src/check/regionck.c:1316:                                    const ScRegionInput *input, ScLoanRange **list) {
+src/check/regionck.c:1454:    call->reads = sc_arena_alloc_array(check->export_arena, ScLoanRange *, s->call_arg_count);
+src/check/regionck.c:1455:    s->loan_call = call;
+src/check/regionck.c:1533:        s->loan_flow = flow;
+src/check/regionck.c:1567:    s->loan_flow = flow;
+src/check/regionck.c:1606:            fn->blocks[b].stmts[i].loan_flow = nullptr;
+src/check/regionck.c:1607:            if (fn->blocks[b].stmts[i].kind == SC_MIR_DROP) fn->blocks[b].stmts[i].drop_reads = nullptr;
+src/check/regionck.c:1608:            else fn->blocks[b].stmts[i].loan_call = nullptr;
+src/check/regionck.c:1618:static void sc_region_drop_reads(ScRegionCheck *check, ScBitSet *state, ScMirStmt *stmt,
+src/check/regionck.c:1626:        sc_region_drop_reads(check, state, stmt, sc_region_child(view, SC_FIELD_ELEMENT), diag);
+src/check/regionck.c:1634:                sc_region_drop_reads(check, state, stmt, sc_region_child(view, i), diag);
+src/check/regionck.c:1655:            sc_region_leaf_holder(check, &stmt->drop_reads, view.slot + i, false);
+src/check/regionck.c:1656:            stmt->drop_reads->writes_through = writes;
+src/check/regionck.c:1657:            stmt->drop_reads->written_field = field;
+src/check/regionck.c:1686:                if (diag && check->export_fn) { event->drop_reads = nullptr; event->drop_transfers = nullptr; }
+src/check/regionck.c:1689:                    sc_region_drop_reads(check, state, event, sc_region_local_view(check, place), diag);
+src/check/regionck.c:1694:                            sc_region_drop_reads(check, state, event, sc_region_target_view(check, id, place), diag);
+src/check/regionck.c:1846:static void sc_region_return_sources(ScArena *storage, ScRegionProgram *program, const ScMirFunc *fn) {
+src/check/regionck.c:1853:            s->return_sources = sc_arena_alloc_array(storage, bool, s->call_arg_count);
+src/check/regionck.c:1863:                        s->return_sources[arg] = true;
+src/check/regionck.c:1867:                for (size_t a = 0; a < s->call_arg_count; ++a) s->return_sources[a] = true;
+src/check/regionck.c:1921:    for (size_t i = 0; i < program.count; ++i) sc_region_return_sources(storage, &program, program.functions[i].fn);
+src/mir/lower.c:129:static void sc_mir_emit(ScLowerCtx *lc, ScMirStmt st) {
+src/mir/lower.c:153:    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NONNULL_STORE, .span = span, .src = sc_place_local(value) });
+src/mir/lower.c:268:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DROP, .span = span, .dst = sc_place_local(local),
+src/mir/lower.c:273:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_ARENA_EXIT, .span = span, .arena_region = a->stmt });
+src/mir/lower.c:434:    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:454:    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_REF, .ref_kind = kind,
+src/mir/lower.c:505:        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(local) });
+src/mir/lower.c:525:                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK,
+src/mir/lower.c:527:                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE,
+src/mir/lower.c:558:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK,
+src/mir/lower.c:560:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE,
+src/mir/lower.c:631:            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:647:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:655:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:665:            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:677:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:706:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:711:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:719:                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span,
+src/mir/lower.c:729:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:734:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:741:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:759:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:764:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:772:                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span,
+src/mir/lower.c:774:                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span,
+src/mir/lower.c:778:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:783:            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:802:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:816:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:828:                        sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:833:                        sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:842:                            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:849:                        sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:858:                            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:867:                            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:880:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:902:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:913:                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(lhs_pl.local) });
+src/mir/lower.c:914:                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = lhs_pl, .src = storage });
+src/mir/lower.c:916:                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->span, .src = lhs_pl });
+src/mir/lower.c:917:                        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_WRITE_PLACE, .span = e->span, .dst = lhs_pl,
+src/mir/lower.c:922:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:929:            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:943:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = e->span, .src = field });
+src/mir/lower.c:950:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:955:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:972:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:981:            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:998:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->index.base->span, .src = base_pl });
+src/mir/lower.c:1000:                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = base_pl });
+src/mir/lower.c:1006:            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
+src/mir/lower.c:1010:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = e->span, .src = access });
+src/mir/lower.c:1013:            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:1034:            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
+src/mir/lower.c:1043:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1051:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:1075:                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = branches[i]->span,
+src/mir/lower.c:1116:                        sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1144:                            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = arg->span, .src = array });
+src/mir/lower.c:1158:            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1175:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1182:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1197:            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = place, .src = sc_place_local(SC_LOCAL_NONE) });
+src/mir/lower.c:1226:            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1270:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1277:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1285:                        sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1320:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1327:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1339:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1447:                sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1478:            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1486:            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_ARENA_EXIT, .span = s->span, .arena_region = s });
+src/mir/lower.c:1491:            sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1522:                    sc_mir_emit(lc, (ScMirStmt){
+src/mir/lower.c:1666:            sc_mir_emit(&lc, (ScMirStmt){
+src/mir/mir.h:101:typedef struct ScLoanRange {
+src/mir/mir.h:107:    struct ScLoanRange *next;
+src/mir/mir.h:108:} ScLoanRange;
+src/mir/mir.h:113:    ScLoanRange *sources;
+src/mir/mir.h:114:    ScLoanRange *destinations;
+src/mir/mir.h:120:    ScLoanRange **reads;
+src/mir/mir.h:125:    ScLoanRange *inputs;
+src/mir/mir.h:126:    ScLoanRange *outputs;
+src/mir/mir.h:130:typedef struct ScDropTransfer {
+src/mir/mir.h:132:    struct ScDropTransfer *next;
+src/mir/mir.h:133:} ScDropTransfer;
+src/mir/mir.h:156:    bool *return_sources;      /* May-return arguments for a reference result, from region solving. */
+src/mir/mir.h:160:    const ScLoanFlow *loan_flow;
+src/mir/mir.h:161:    ScDropTransfer *drop_transfers;
+src/mir/mir.h:163:        const ScLoanCall *loan_call; /* CALL */
+src/mir/mir.h:164:        ScLoanRange *drop_reads;    /* DROP */
+src/mir/mir.h:226:    ScLoanRange *incoming; /* Non-scalar formal leaves and tracked pointee leaves */
