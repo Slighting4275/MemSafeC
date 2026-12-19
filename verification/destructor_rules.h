@@ -1,7 +1,7 @@
 /* Bind the member visitor to the actual region translation unit. */
 static bool destructor_visitor(const char *unit) {
     return cleanup_body(unit,"static void sc_region_drop_reads(",
-        "ScRegionCheck *check, const ScBitSet *state, ScMirStmt *stmt, "
+        "ScRegionCheck *check, ScBitSet *state, ScMirStmt *stmt, "
         "ScRegionView view, ScDiagEngine *diag) { "
         "uint32_t width = sc_region_width(view); "
         "if (!width) return; "
@@ -20,12 +20,13 @@ static bool destructor_visitor(const char *unit) {
         "} "
         "return; "
         "} "
-        "const ScRegionCheck *body = coarse ? nullptr : sc_region_callee(check->program, type->record->drop_fn); "
+        "ScRegionCheck *body = coarse ? nullptr : sc_region_callee(check->program, type->record->drop_fn); "
         "const ScRegionSummary *summary = body ? &body->summary : nullptr; "
         "bool precise = summary && summary->output_count == 1 && summary->outputs[0].arg == 0 && "
         "summary->outputs[0].effect_count == width && body->fn->locals[0].type->kind == SC_TY_PTR && "
         "body->fn->locals[0].type->ptr.inner->kind == SC_TY_STRUCT && "
         "body->fn->locals[0].type->ptr.inner->record == type->record; "
+        "if (precise) sc_drop_instantiate(check, state, stmt, view, body, diag); "
         "uint32_t first = precise ? body->locals[0].parameters[0].first_input : 0; "
         "for (uint32_t i = 0; i < width; ++i) { "
         "bool writes = !precise || (summary->mutates.words && sc_bitset_test(&summary->mutates, first + i)); "

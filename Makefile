@@ -1215,3 +1215,51 @@ verify-proofs verify-build-dependencies: verify-gd9
 $(TEST_DIR)/gd9_cost: verification/gd8_scale.c src/check/borrowck.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -DSC_VERIFY_GD9_COST -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+
+$(TEST_DIR)/gd10_extract: verification/gd10_extract.c verification/gd10_graph.h src/check/drop_substitution.h src/check/regionck.c src/check/borrowck.c $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -DSC_VERIFY_GD9 -o $@.new.$$$$ $< $(filter-out $(OBJ_REL_DIR)/check/regionck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd10_check: verification/gd10_check.c verification/gd10_case.sc
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd10.cert: $(TEST_DIR)/gd10_extract verification/gd10_case.sc
+	./$< >$@.new.$$$$ && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd10_services: verification/gd10_services.c tests/test_process.c tests/test_process.h include/safec23.h stdlib/arena.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< tests/test_process.c && mv -f $@.new.$$$$ $@
+
+$(TEST_DIR)/gd10%.c: verification/gd10%.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) emit-c --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd10%.fil: $(TEST_DIR)/gd10%.c include/safec23.h stdlib/arena.h
+	$(FILCC) $(VERIFY_FLAGS) -Istdlib -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd10%.native: verification/gd10%.sc $(BIN_RELEASE)
+	@mkdir -p $(dir $@)
+	./$(BIN_RELEASE) build --backend=native --no-review -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
+
+.PHONY: verify-gd10 verify-reference-substitution verify-gd10-certificates verify-runtime-failure-continuations verify-ownership-loop-correspondence
+verify-gd10-certificates: $(TEST_DIR)/gd10.cert $(TEST_DIR)/gd10_check verification/gd10.sha256
+	sha256sum -c verification/gd10.sha256
+	./$(TEST_DIR)/gd10_check verification/gd10_case.sc $< --mutations
+verify-runtime-failure-continuations: $(TEST_DIR)/gd10_services
+	./$<
+verify-reference-substitution: verify-gd10-certificates $(TEST_DIR)/gd10_case.fil $(TEST_DIR)/gd10_case.native
+	./$(TEST_DIR)/gd10_case.fil >$(TEST_DIR)/gd10-fil.out && printf 35753537 | cmp - $(TEST_DIR)/gd10-fil.out
+	./$(TEST_DIR)/gd10_case.native >$(TEST_DIR)/gd10-native.out && printf 35753537 | cmp - $(TEST_DIR)/gd10-native.out
+	! ./$(BIN_RELEASE) check verification/gd10_conflict.sc 2>$(TEST_DIR)/gd10-conflict.log
+	test "$$(grep -c 'error\[SC0401\]' $(TEST_DIR)/gd10-conflict.log)" = 2
+verify-ownership-loop-correspondence: $(TEST_DIR)/gd10_loop.fil $(TEST_DIR)/gd10_loop.native
+	./$(TEST_DIR)/gd10_loop.fil >$(TEST_DIR)/gd10-loop-fil.out && printf 337 | cmp - $(TEST_DIR)/gd10-loop-fil.out
+	./$(TEST_DIR)/gd10_loop.native >$(TEST_DIR)/gd10-loop-native.out && printf 337 | cmp - $(TEST_DIR)/gd10-loop-native.out
+verify-gd10: verify-reference-substitution verify-runtime-failure-continuations verify-ownership-loop-correspondence
+verify-proofs verify-build-dependencies: verify-gd10
+.SECONDARY: $(TEST_DIR)/gd10_case.c $(TEST_DIR)/gd10_loop.c
+
+.PHONY: verify-destructor-reference-effects verify-surviving-reference-origins verify-reference-demand verify-runtime-service-contracts verify-loop-reference-conflict
+verify-destructor-reference-effects verify-surviving-reference-origins verify-reference-demand: verify-reference-substitution
+verify-runtime-service-contracts: verify-runtime-failure-continuations
+verify-ownership-loop-correspondence: verify-loop-reference-conflict
+verify-loop-reference-conflict: $(BIN_RELEASE) verification/gd10_loop_conflict.sc
+	@mkdir -p $(TEST_DIR)
+	! ./$(BIN_RELEASE) check verification/gd10_loop_conflict.sc 2>$(TEST_DIR)/gd10-loop-conflict.log
+	test "$$(grep -c 'error\[SC0401\]' $(TEST_DIR)/gd10-loop-conflict.log)" = 1

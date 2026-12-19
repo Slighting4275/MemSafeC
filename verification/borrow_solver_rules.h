@@ -40,12 +40,12 @@ static bool sweep_decode(const char *bits,const char *unit,SweepCode *p) {
     need(&s,";bool refresh=true;while(changed){changed=");
     p->reset=loan_literal(&s);
     need(&s,";bool growth=false;for(uint32_t b=0;b<n_blocks;++b){const ScMirBlock *bb=&fn->blocks[b];"
-        "bool dirty=refresh||growth;for(size_t p=0;p<bb->pred_count;++p){dirty|=sc_bstate_join(&in_st[b],&out_st[bb->preds[p]],n_locals);}"
-        "if(!dirty)continue;sc_bstate_copy(tmp,&in_st[b],n_locals);growth");
+        "bool dirty=refresh||growth;for(size_t p=0;p<bb->pred_count;++p){if(!refresh&&!out_st[bb->preds[p]].output_changed)continue;dirty|=sc_bstate_join(&in_st[b],&out_st[bb->preds[p]],n_locals);}"
+        "out_st[b].output_changed=false;if(!dirty)continue;sc_bstate_copy(tmp,&in_st[b],n_locals);growth");
     p->accumulate=take(&s,"|");
     need(&s,"=sc_transfer_borrow_block(fn,bb,loans,n_loans,stmt_maps[b],tmp,nullptr);if(");
     p->different=take(&s,"!");
-    need(&s,"sc_bstate_equals(&out_st[b],tmp,n_locals)){sc_bstate_copy(&out_st[b],tmp,n_locals);changed=");
+    need(&s,"sc_bstate_equals(&out_st[b],tmp,n_locals)){sc_bstate_copy(&out_st[b],tmp,n_locals);out_st[b].output_changed=true;changed=");
     p->reschedule=loan_literal(&s);
     return need(&s,";}}refresh=growth;changed|=growth;}}");
 }
@@ -66,6 +66,8 @@ static bool sweep_induction(SweepCode p) {
         /* One predecessor of a fixed block, arbitrary fact and closed
          * upper bound. Product order and join leastness. */
         bool joined=old||pred;
+        /* Unchanged predecessor facts have already joined this input. */
+        if (pred<=old && joined!=old) return false;
         if (joined<old || joined<pred || ((old<=upper && pred<=upper)!=(joined<=upper)) ||
             (old<=pred && pred<=next && old>next) || (old<=pred && pred<=old && old!=pred)) return false;
         /* For an arbitrary repeat visit, transfer monotonicity gives

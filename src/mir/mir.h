@@ -126,6 +126,11 @@ typedef struct ScLoanFlow {
     ScLoanRange *outputs;
     uint32_t width;
 } ScLoanFlow;
+typedef struct ScDropTransfer {
+    uint32_t from, to;
+    struct ScDropTransfer *next;
+} ScDropTransfer;
+
 typedef struct ScMirStmt {
     ScMirStmtKind kind;
     ScSpan span;
@@ -145,6 +150,7 @@ typedef struct ScMirStmt {
     size_t call_arg_count;
     ScMirRefKind ref_kind;
     const ScLoanFlow *loan_flow;
+    ScDropTransfer *drop_transfers;
     union { /* Disjoint statement kinds, initialized by region export. */
         const ScLoanCall *loan_call; /* CALL */
         ScLoanRange *drop_reads;    /* DROP */
