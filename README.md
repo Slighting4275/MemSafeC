@@ -8,7 +8,7 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ### Assignment order
 
-The [compound-literal regression](verification/gd3_order.sc) prints `123` on both backends. The destination traversal now descends through initializer values and `_Take` places.
+When an assignment uses a compound literal to compute an index, calls in the initializer run before the right-hand side. In the [regression](verification/gd3_order.sc), `mark(1,0)` computes index 0, `mark(2,3)` supplies the value 3, and the final read prints 3. Both backends now print **123** instead of **213**.
 
 A call inside a bit-cast index now runs before the right-hand side. The [GD2 regression](verification/gd2_order.sc) prints `123` on both backends.
 
@@ -24,7 +24,13 @@ A deferred expression keeps the declaration visible when you register it and rea
 
 ### Frontend verification
 
-[GD3](docs/CROSS_PROJECTION.md) checks signed and unsigned 64-bit branch decisions against the checked syntax, labeled safety edges, both native LIR graphs and emitted C. See the [qualification record](docs/verification/3a43d8e.md) for the proof boundary, aggregate ownership checks and remaining target requirements.
+[GD4](docs/CONDITION_WITNESSES.md) connects a source comparison to the matching safety-MIR branch even after lowering discards the operator. Run `make verify-gd4` to replay the witnesses, check 384 typed comparisons and verify the [counting loop](verification/gd4.sc) before and after native optimization. The loop check covers every iteration of that body. The recursive and effectful examples have bounded execution checks.
+
+[Implementation adac849](docs/verification/adac849.md) passed all nine local gates with zero omissions. Physical qualification and independent external review remain open. [Validation report](docs/verification/adac849.json)
+
+[GD3](docs/CROSS_PROJECTION.md) checks six comparisons on pairs of `int64_t` or `uint64_t` arguments. For the [12 comparison functions](verification/gd3.sc), five order classes cover every input pair. The checker follows both original and optimized native LIR and checks the generated C condition. Safety MIR records reads and labeled edges, so interpreting those edges still depends on the checked AST.
+
+[Implementation 3a43d8e](docs/verification/3a43d8e.md) passed all nine local gates with zero omissions. All 269 borrowing decisions and 2,928 code-generation comparisons matched GD2. Physical qualification for the same revision and independent external review remain open. [Machine-readable results](docs/verification/gd3-results.json)
 
 [GD2](docs/INDEPENDENT_SEMANTICS.md) reads source bytes independently and checks scalar bindings, ordered operands, branch paths and deferred cleanup against production safety MIR. See the [measured scope and remaining qualification work](docs/verification/308bd26.md).
 
@@ -193,7 +199,7 @@ Native SSE2, AVX2 and NEON builds vectorize RGB/BGRA unpacking, planar color tra
 
 Requires [the pinned Fil-C 0.687 driver](docs/FILC_POLICY.md) on Linux x86-64. [Legacy matrix](docs/verification/gd3-legacy.tsv) records the remaining external comparisons and their nonzero outcomes. Historical results below retain their original scope.
 
-The compiler, validation tools, and archive packager build with Fil-C C23. The `.sc` fixtures are inputs to MemSafeC. The historical compatibility suite retains GCC and Clang comparisons and foreign ABI fixtures pending migration. [Fil-C-only validation guide](docs/SAFETY_VALIDATION.md)
+The compiler, validation tools, and archive packager build with Fil-C C23. The `.sc` fixtures are inputs to MemSafeC. Use `make safety-validation` for the local gates. The [legacy suites](docs/verification/gd3-legacy.tsv) still return nonzero. Foreign ABI checks remain unsupported in `make test` and `make pre-tag`, and 60 of 321 saved replay cases failed. [Fil-C-only validation guide](docs/SAFETY_VALIDATION.md)
 
 ```sh
 make          # Build release compiler (filcc -std=c23 -O2 -g -Wall -Wextra -Werror)

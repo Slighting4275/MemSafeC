@@ -1,0 +1,16 @@
+build/final/quiet/flags3.log:peak 32840 32984
+build/final/quiet/flags7.log:peak 32840 32968
+build/final/quiet/join3.log:peak 60228 59960
+build/final/quiet/join7.log:peak 54372 54376
+build/final/quiet/long3.log:peak 86068 90200
+build/final/quiet/long7.log:peak 69920 79600
+build/final/quiet/lower3.log:peak 65232 65932
+build/final/quiet/lower7.log:peak 53228 53880
+build/final/quiet/ring3.log:peak 46372 46244
+build/final/quiet/ring7.log:peak 46348 46244
+build/final/quiet/scale3.log:peak 46340 48292
+build/final/quiet/scale7.log:peak 46372 46224
+build/final/quiet/second3.log:peak 103000 88416
+build/final/quiet/second7.log:peak 75640 67388
+build/final/quiet/time3.log:peak 47316 49220
+build/final/quiet/time7.log:peak 47252 49356

@@ -1,4 +1,4 @@
-# Build policy for GD3
+# Fil-C build policy
 
 Use the repository Makefile on Linux x86-64 with /opt/fil/bin/filcc 0.687, revision 36f07a2f8f8141b3488d7ca20a680fd629886eeb. The accepted driver SHA-256 is 3adfd123321cffc83bf9b81f56023afdc3e667247937bde0eee5a1ed3a8635cc. A different installation needs explicit review of the pin before use. Do not set CC or FILCC to any other path or supply project flag variables. Leave the installed compiler and its protections intact.
 
@@ -9,3 +9,9 @@ Run `make verify-filc-policy` in both development and extracted trees. The verif
 The [legacy matrix](verification/gd3-legacy.tsv) lists six migrated targets. Legacy harnesses select the pinned driver for generated C and host references. Only generated code uses the existing narrow unused-function exception. Unused variables remain errors. Foreign inputs are retained data for rejection checks. A missing object cannot trigger a compiler fallback. Missing foreign comparisons keep the full target incomplete. The historical 126 dry-run commands now extend to 134 with GD3, workflows and WAV. The dedicated policy target checks Make routes. It cannot inspect every runtime child process.
 
 Scope is project Make entry points, normal recursive builds and the generated C driver. The probes sample effective commands and inspect selected patterns. They cannot prove absence of hidden invocations in arbitrary utilities, user makefiles, nested recipe languages, toolchain subprocesses or a compromised environment. The SHA check assumes trusted filesystem, hash utility and stable driver between check and use. Run only the supported workflows in a trusted environment.
+
+## GD4 build isolation
+
+The previous independent Make processes could link directly over an executable in use. Direct executable links now write a process-specific sibling and rename it only after success. Existing readers keep the earlier inode. New readers see a complete file. This does not pin one revision across multiple opens. Give independent builds separate output trees, preserve the compiler hash, and let Make schedule verify-historical-decisions after verify-proofs. GD3 and GD4 also have separate runtime filenames. Respect the same isolation for mutable objects, generated fixtures, Wine prefixes and certificates.
+
+Run `make verify-filc-policy verify-build-dependencies` to inspect the pinned commands and record hashes. GD4 checked 139 dry-run commands and rejected ten overrides and two implicit recipes. The policy does not attest every subprocess. With the saved corpus and native entry objects present, `make verify-saved-decisions` checks their historical decisions after verifying the source manifest. The stricter `make fuzz-replay` still requires every subject to encode.

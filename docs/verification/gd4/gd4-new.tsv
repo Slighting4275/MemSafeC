@@ -1,0 +1,5 @@
+id	kind	statement	production	representation	before	after	checkable	discharge	consumer
+GD4-01	trusted observer	Conditional compilation adds only faithful callbacks	sc_lower_expr sc_mir_term_condition	stable pointers and record order	absent	trusted	partly	Compare ordinary graph images for every subject and verify observer semantics	condition origins
+GD4-02	trusted kernel	Abstract transfer realizes integer operations and private storage	gd4_check.execute	LE64 and SysV GPR 7 and 6 plus signed 32-bit load semantics	absent	trusted	partly	Connect each accepted transfer to executable instruction semantics	mix and climb
+GD4-03	definition	Loop induction uses a fresh activation and a natural occurrence index	gd4_check.induction	mutable argument value and immutable bound	absent	restricted	yes	Two graph preservation cases checked, actual caller instantiation open	loop prefixes
+GD4-04	trusted kernel	Symbolic bit labels model accepted shifts, slots, argument bits and comparisons	gd4_width.check sc_arith_plan	SysV integer registers and private slots	absent	trusted	partly	Verify transfers against machine semantics and independent type derivations	384 live graphs

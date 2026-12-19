@@ -1,0 +1,16 @@
+{
+  "candidate": "adac8490fcd3b5d62b58748976a4b9cb601775e3",
+  "base": "6ae392c370884e0ec7b8537989375e814a1e0a6a",
+  "release": {"gates_passed":9,"omitted":0,"reporter":1,"make":2,"qualified":false,"reason":"same-source target qualification pending","gate_report":"adac849.json"},
+  "policy":{"driver":"/opt/fil/bin/filcc","dry_run":139,"overrides_rejected":10,"implicit_rejected":2,"unintended_observed":0,"concurrent_version_probes":145,"relinks":4},
+  "certificate":{"bytes":78280,"source":"gd4/certificates.sha256","checker_lines":188,"inherited_checker_lines":195,"condition_origins":14,"visits":7,"mutations_rejected":28,"incomplete_proofs_accepted":0,"resource_limited_qualification_cases":0,"deliberate_capacity_rejections":1},
+  "symbolic":{"live_typed_functions":384,"lir_phases":2,"inductive_loop_bodies":1,"universal_primitive_families":0,"families":24},
+  "execution":{"short_circuit_inputs":6,"recursive_start":4,"binary64_pairs":100,"byte_pairs":65536,"pair_trace":"81219438343921","pair_status":8},
+  "regression":{"codegen_equal":2928,"accepted":136,"rejected":133,"sealed_per_tree":{"success":24,"expected_unsupported":4,"unexpected":0},"trees":3},
+  "legacy":{"test":{"failures":0,"unsupported":4,"make":2},"pre_tag":{"failures":0,"unsupported":3,"make":2},"decisions":"gd4/saved.tsv","encoded":261,"SC0024":33,"SC0226":24,"SC0806":3,"decision_mismatches":0,"encoding_gate_make":2,"matrix":"gd4/legacy.tsv"},
+  "equality_triples":[["preprocessed",224,224],["validator",16,16],["borrow",68,68],["gd1_inputs",74,74],["gd2_inputs",85,85],["gd3_inputs",96,96],["gd4_inputs",111,111],["host",54,170],["objects",50,113],["tools",4,54],["expanded_tools",4,57],["lifecycle",2,2],["cross",44,44],["lir",9,9],["frontend",27,27],["statement",17,18],["simulation",14,15],["primitive",14,14],["gd1",8,8],["gd2_certificate",1,1],["gd3",5,5],["gd4",8,8]],
+  "supplemental":{"equal_objects":100,"equal_programs":100,"hardware_hashes":80,"tool_hashes":17},
+  "median_ms":{"cpu3":{"emit":256.714,"summary":4.632,"construct":5.495,"destroy":1.525,"conditional":5.910,"extract":8.332,"replay":4.183},"cpu7":{"emit":429.980,"summary":6.819,"construct":6.952,"destroy":1.607,"conditional":7.844,"extract":13.778,"replay":7.441}},
+  "review":{"file":"build/final/msc024-review-adac849.tar.gz","bytes":902987386,"sha256":"d3682e559f57298397779f9bbd8de0200d8130aea1132661800177bfbd0737d1","checksums_verified":5914,"modes_verified":6267,"reconstructed_equal":true},
+  "source":{"bytes":2391861,"sha256":"39877874f1c09bcf0bdd73440b7fa5b1ade3b5edc4c8324c9910295e904c0cfb"}
+}

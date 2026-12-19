@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD4](CONDITION_WITNESSES.md) adds verification-only lowering callbacks, the observation writer and the standalone condition interpreter. The mixed-width transfer checker runs against live graphs. Its register, slot and conversion rules and the host C implementation remain trusted. See the [added dependencies](verification/gd4/gd4-new.tsv).
+
 [GD3 replay](CROSS_PROJECTION.md#dependency-graph-and-replay) adds a standalone interpreter for comparison witnesses. Its trusted inputs include production record extraction, enum definitions, the signed-order partition and the target ABI. The producer cannot supply a success flag. See [measured limits](verification/3a43d8e.md).
 
 [GD2 replay](INDEPENDENT_SEMANTICS.md#replay-and-trust) adds a trusted raw-byte grammar and action checker. It removes the GD1 extractor from the expectation path for the selected subjects. Production solvers, stable inputs, compiler execution and the [Fil-C policy](FILC_POLICY.md) remain trust boundaries.

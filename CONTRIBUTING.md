@@ -2,10 +2,12 @@
 
 Use strict ISO C23 for all executable project code, including the compiler, runtime, tests, proof and model checkers, validation tools, benchmarks, build and release helpers, and automation. Build with Fil-C, exclusively `/opt/fil/bin/filcc` 0.687, using `-std=c23 -Wall -Wextra -Werror`. The build preserves compatible debug and optimization flags. Keep build configuration declarative and executable logic in C23. Existing Safe C23 fixtures remain compiler inputs.
 
-Run `make verify-filc-policy verify-gd2 verify-gd3` before the broader verification gates. Follow the [build policy](docs/FILC_POLICY.md) for temporary objects and independent replay. Never rely on implicit compilation or linking.
+Run `make verify-filc-policy verify-gd2 verify-gd3 verify-gd4` before the broader verification gates. Follow the [build policy](docs/FILC_POLICY.md) for temporary objects and independent replay. Never rely on implicit compilation or linking.
 
 Start with `make release debug` and `make safety-validation`. The validation report preserves commands, toolchain and host information, outcome, source status and test logs. Include same-source evidence for any backend or target affected by your change. Preserve tests for diagnosed failures and compare the exact defined result, trap or diagnostic. See the [legacy matrix](docs/verification/gd3-legacy.tsv) before using retained fixtures. Keep unsupported outcomes visible.
 
 Keep new or changed safety rules connected to the permanent invariant IDs. State whether an artifact is a regression, finite model result, reviewed mathematical argument, or a certificate checked against definitions. Scope reports to the stage or model that was checked. A proof about a model requires an additional correspondence argument before it can support a compiler claim.
 
 [Safety invariant matrix](docs/SAFETY_INVARIANTS.md) · [Reference semantics](docs/SEMANTICS.md) · [Independent review](docs/INDEPENDENT_REVIEW.md)
+
+For [condition witnesses](docs/CONDITION_WITNESSES.md), preserve the ordinary GD3 image comparison. Keep the standalone verifier independent of the extractor. Use separate build directories for concurrent validation and retain the hashes printed by `make verify-build-dependencies`.

@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[GD4 condition witnesses](CONDITION_WITNESSES.md) bind source operands to the observed safety branch. [adac849](verification/adac849.md) passed nine local gates with no omissions. The [report](verification/adac849.json) retains the incomplete physical qualification.
+
 [GD3 predicate correspondence](CROSS_PROJECTION.md) extends the restricted scalar result. The [3a43d8e qualification record](verification/3a43d8e.md) reports nine local passes, ten partial invariants and outstanding physical evidence. See the [independent checker boundary](CROSS_PROJECTION.md#dependency-graph-and-replay).
 
 [GD2](verification/308bd26.md) passed all nine local gates on clean commit 308bd26. Full qualification remains pending. The [restricted independent source judgment](INDEPENDENT_SEMANTICS.md) preserves all existing partial classifications.

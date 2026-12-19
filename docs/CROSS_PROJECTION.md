@@ -1,5 +1,7 @@
 # GD3 predicate and ownership judgments
 
+[GD4](CONDITION_WITNESSES.md) extends these results with lowering provenance, typed comparisons, loop induction and guard selection. This page preserves the GD3 boundary.
+
 Run `make -j6 verify-gd3`. [Measured qualification](verification/3a43d8e.md), [premises](verification/gd3-premises.tsv) and [route census](verification/gd3-routes.tsv) extend [GD2](INDEPENDENT_SEMANTICS.md). Each row inherits its original ID, downstream consumer and open premises. GD3 adds no language features.
 
 ## Comparison theorem

@@ -4,12 +4,20 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 condition witnesses (GD4)
+
+- Connected recorded branch operands and initialization facts to [independent condition replay](docs/CONDITION_WITNESSES.md). The checker rejects 28 new mutations.
+- Checked signed and unsigned comparisons across 8, 16, 32 and 64 bits, the back edge of a counting loop and cleanup guard selection for finite lists of independent roots.
+- Changed direct Make links to publish completed executables by rename. Added `make verify-saved-decisions` to check the archived diagnostics separately from the strict encoding gate.
+- Recorded [qualification and reproduction results](docs/verification/adac849.md) for the clean implementation commit.
+
 ### MSC-024 cross-projection checks (GD3)
 
-- Fixed assignment destination calls inside compound literals. The new index regression prints `123` on both backends.
-- Added [independent predicate replay](docs/CROSS_PROJECTION.md), disjunctive ownership checks and a conditional reborrow comparison.
-- Ordered the historical decision comparison after fixture production. Extended the Fil-C policy probes and restored executable portions of the [legacy suites](docs/verification/gd3-legacy.tsv).
-- [3a43d8e](docs/verification/3a43d8e.md) passed nine local gates. Same-source physical qualification and independent external review remain pending.
+- Fixed assignment order when the destination index contains a compound literal. The [regression](verification/gd3_order.sc) changed from `213` to `123` on both backends. Call detection now follows initializer values and `_Take` places.
+- Added [independent replay](docs/CROSS_PROJECTION.md) for 12 signed and unsigned comparison functions. The checker verifies 120 paths across both native LIR graphs and rejects 20 altered witnesses.
+- Checked cleanup selection for all 15 nonempty sets of live states for two owned roots. Added regression checks for a conditional reborrow and nullable field transfers.
+- Made historical decision checks generate their fixtures first. Extended the Fil-C policy audit to 134 commands. [Legacy results](docs/verification/gd3-legacy.tsv) distinguish unsupported ABI checks from 60 saved replay failures.
+- [Implementation 3a43d8e](docs/verification/3a43d8e.md) passed all nine local gates with zero omissions. Release validation returned Make status 2 pending physical evidence for the same revision. Independent external review remains open.
 
 ### MSC-024 independent source semantics (GD2)
 
