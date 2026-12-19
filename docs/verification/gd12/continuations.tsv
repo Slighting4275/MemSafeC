@@ -1,0 +1,15 @@
+property	scope	result	open
+M2.1	allocation	GD10 / GD11 guard projections	heap and target coverage
+M2.2	initialization	zero before first payload store on fixed native path	all lifted constructors
+M2.3	growth	existing chain and commit guards	OS and all growth paths
+M2.4	release	GD11 suffix step plus GD12 argument observations	all unmap poststates
+M2.5	reuse	separate live tags even at same modeled address	general source to physical relation
+M2.6	ownership	consumed stream slots and loop epochs	alias and transfer completeness
+M2.7	continuation	negative result permits only sound next operations	actual caller coverage
+M2.8	terminal	absorbing chain interpreter trap	all linked terminal paths
+M2.9	prefix	two reads before release on successful claim	all host observations
+M2.10	order	reset and exit plus existing multi-chunk drainage	general destructor effects
+M2.11	arithmetic	uint32 bit count established	remaining extent calculations
+M2.12	nesting	GD11 independent chain frames	shared resources
+M2.13	partial effect	flush failure admits already visible prefix	device and buffering preconditions
+M2.14	consumption	slot unconditionally cleared after close	general descriptor reuse

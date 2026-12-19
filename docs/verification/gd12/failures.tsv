@@ -1,0 +1,7 @@
+runtime	mechanism	initial	first_write_for_limits_0_3_7	external_bytes	next_write	close	stale_write	class
+Fil-C Linux	isolated file limits	new file	negative negative seven	0 3 7	fails	success	fails	physical generated C
+Linux x86-64	isolated file limits	new file	negative three seven	0 3 7	fails	success	fails	physical native
+Linux AArch64	isolated file limits	new file	negative three seven	0 3 7	fails	success	fails	QEMU
+Windows x86-64	invalid path and forced reservation base	open or owned head	pending	pending	pending	pending	pending	Wine subset
+macOS Intel	substituted unmap result	owned head	pending	pending	pending	pending	pending	cross-built
+macOS Apple Silicon	substituted unmap result	owned head	pending	pending	pending	pending	pending	cross-built

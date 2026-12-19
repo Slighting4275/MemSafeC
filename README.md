@@ -5,6 +5,9 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
+### Arena lifetime and stream checks
+
+Run `make verify-gd12` to check which projected references survive reset, replay the cleanup loop and exercise short writes and failed closes. The [MSC-024 dashboard](docs/GD12_AUTHORITY.md) tracks the remaining runtime obligations.
 
 ### Assignment order
 

@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[GD12 completion dashboard](GD12_AUTHORITY.md) covers projected demand, lowered reset arguments and partial stream failures.
+
 [GD11 completion dashboard](GD11_RUNTIME.md) covers live storage, release ordering, failure prefixes and lowered arguments. All nine local gates passed on `ba651d1`. MSC-024 remains partial. See the [seven packages](verification/gd11/packages.tsv) and [measured validation](verification/gd11/report.md).
 
 [GD10](GD10_REFERENCE.md) derives both surviving reference masks in the conditional sibling copy that failed [GD9](GD9_STORAGE.md). General destructor correspondence and per-runtime failure qualification remain partial. [Seven work packages](verification/gd10/packages.tsv) · [Measurements](verification/gd10/report.md)

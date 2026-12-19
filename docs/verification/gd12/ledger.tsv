@@ -1,0 +1,16 @@
+id	before	after	consumed_by	evidence	remaining
+words.extent	K+63 fits uint32	discharged for all uint32 inputs	M1	sc_words_for_bits widening plus carry induction	allocator and compiler fidelity are separate
+GD-02	partial	strengthened	M1	projection grammar and bridge	nonlocal aliases recursive types and typed syntax extraction
+GD-08	partial	partial	P2	generation trace	physical separation and freshness across all backends
+GD-12	partial	partial	M2	terminal replay	all linked terminal paths
+OS	external	external	M2 V1	soft limit observations	target system contracts and buffering
+ABI	external	external	P1 P2	windows normalized calls	all linked ABI shims
+T12-C	new	trusted	retirement stream	gd12_check.c	proof checker implementation
+T12-F	new	trusted	retirement	gd12_extract.c	correct frontend observations
+T12-E	new	trusted	drain12	gd12_trace.c	observer and emission fidelity
+T12-I	new	trusted	stream V1	gd12_io.c	stdio substitution fidelity
+T12-S	new	trusted	decode12	gd12_service.c	decoder and symbolic partition fidelity
+T12-B	new	trusted	retirement	supplemental link12 bridge	instrumentation fidelity
+T12-L	new	trusted	drain12	link12 LIR evaluator	restricted instruction semantics
+T12-D	new	conditional	T12-L	read contract for show	independent callee execution
+T12-P	new	trusted	V1	partial.mk probes	per-target service execution

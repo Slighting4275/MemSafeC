@@ -3,6 +3,10 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 release authority (GD12)
+
+- Widen bitset sizing before rounding up to prevent a wrapped word count for the largest 63 unsigned 32-bit widths.
+- Check projected reference demand across reset and free, generated cleanup arguments and partial stream effects. [Scope and replay](docs/GD12_AUTHORITY.md)
 
 ### MSC-024 runtime release (GD11)
 
