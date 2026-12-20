@@ -8,6 +8,8 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ### Interner callers and preprocessing spelling (GD24)
 
+Wiki walkthroughs are available on [GitHub](https://github.com/Slighting4275/MemSafeC/wiki/Interner-Caller-Composition) and [GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Interner-Caller-Composition).
+
 Run `make -j6 verify-component-composition` to replay both entrances to the interner probe loop and follow its result through return or insertion. A separate check in the same run covers all branches of `sc_pp_text`, including the decimal fallback that calls the interner. Use `make verify-t2-caller-applicability` to inspect the 40 insertion-capable sites.
 
 The [GD24 report](docs/verification/gd24/report.md) records two components proved under explicit contracts. Both incoming edges have proofs for represented inputs. Whether every reachable caller supplies those inputs remains open. See the [conditions](docs/verification/gd24/rules.md) and [independent replay instructions](docs/verification/gd24/review.md).
