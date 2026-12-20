@@ -11,7 +11,7 @@ static constexpr ScSymId SC_SYM_NONE = 0;
 
 typedef struct ScInternEntry {
     const char *str;
-    uint32_t len;
+    size_t len;
     uint64_t hash;
 } ScInternEntry;
 
@@ -30,6 +30,6 @@ void sc_intern_destroy(ScInterner *intern);
 [[nodiscard]] ScSymId sc_intern_n(ScInterner *intern, const char *s, size_t len);
 [[nodiscard]] ScSymId sc_intern(ScInterner *intern, const char *s);
 [[nodiscard]] const char *sc_intern_str(const ScInterner *intern, ScSymId id);
-[[nodiscard]] uint32_t sc_intern_len(const ScInterner *intern, ScSymId id);
+[[nodiscard]] size_t sc_intern_len(const ScInterner *intern, ScSymId id);
 
 #endif /* SC_COMMON_INTERN_H */

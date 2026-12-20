@@ -49,7 +49,7 @@ static void interner_source(const char *s, Transfer *op) {
         if(new_entries==nullptr){sc_intern_oom();}
         intern->entries=new_entries;intern->entry_cap=new_cap;}
         ScSymId id=++intern->count;char *copy=sc_arena_strndup(intern->arena,s,len);
-        intern->entries[id]=(ScInternEntry){.str=copy,.len=(uint32_t)len,.hash=h,};
+        intern->entries[id]=(ScInternEntry){.str=copy,.len=len,.hash=h,};
         intern->buckets[slot]=id;return id;}
         ScSymId sc_intern(ScInterner *intern,const char *s){return sc_intern_n(intern,s,strlen(s));});
 }

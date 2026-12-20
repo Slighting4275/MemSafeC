@@ -33,7 +33,7 @@ static bool admit_symbols(const char *unit) {
         "char *copy = sc_arena_strndup(intern->arena, s, len); "
         "intern->entries[id] = (ScInternEntry){ "
         ".str = copy, "
-        ".len = (uint32_t)len, "
+        ".len = len, "
         ".hash = h, "
         "}; "
         "intern->buckets[slot] = id; "
@@ -62,7 +62,7 @@ static bool admit_symbols(const char *unit) {
         "} "
         "return intern->entries[id].str; "
         "}")) return false;
-    if (!cleanup_body(unit, "uint32_t sc_intern_len(const ScInterner *intern, ScSymId id) {",
+    if (!cleanup_body(unit, "size_t sc_intern_len(const ScInterner *intern, ScSymId id) {",
         "if (id == SC_SYM_NONE || id > intern->count) { "
         "return 0; "
         "} "

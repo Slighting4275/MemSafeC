@@ -30,7 +30,7 @@ static bool base22(unsigned request, unsigned expected) {
     return true;
 }
 
-/* Length is size_t, stored length is its uint32_t conversion. Maintain
+/* Historical GD22 projection before the GD23 size_t correction. Maintain
  * two order comparisons at every bit prefix. On success, n+1 fits and
  * the initialized range is [0,n] inclusive. Exact key-length equivalence
  * is a separate issue for n above UINT32_MAX. */
