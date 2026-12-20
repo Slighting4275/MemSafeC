@@ -1,0 +1,31 @@
+id	required proposition for sc_intern_n	prerequisites and prior evidence	GD23 evidence at 83–92	status after independent replay	residual beyond T2
+C01	Original occupied selection	GD22 observer	declarators and indexed expression trees at 86–87	checked	none
+C02	Exact boundaries	C01	parse mask through back edge, next count test delimiter	checked	none
+C03	Original represented domain	GD22 inverse and typed views	arbitrary key, digest, live capacity exponents and symbolic index	checked	establish representation on entry
+C04	Complete local flow	C02	control.tsv, six leaves and both successor cases	checked	two incoming edge contracts
+C05	Subject identity	GD20 preprocessed TU	digest, header and signature checks	checked	trusted build
+C06	Explicit contract	T1	typed array and string views in rules.md	checked	reachable T1
+C07	Independence of premises	GD22 prefix and inverse	no load, branch or final selection in T1	checked	owner and key lifetime
+C08	Inhabited contract	GD22 base and insertion	production witness.tsv including wrap and rehash	checked	witness only for reachability
+C09	Actual types	C05	header, generic compatibility, widths, stride and member extents	checked	Fil-C C23
+C10	Bucket lvalue and read	C06 C09 C20	Index CurrentB X, extent scaling and cursor invariant	checked	none
+C11	Local ID equals represented ID	C10	equal K for both evaluations, Existing substitution	checked	none
+C12	Unsigned positive in range	C11 GD22 indexed invariant	unsigned sentinel exclusion and affine combination	checked	none
+C13	Select the correct entry	C12	Index CurrentE K, address and element term	checked	none
+C14	Use the active generation	C13 GD21 epochs	owner, epoch, allocation and index unification	checked	replacement outside loop
+C15	Only initialized observations	C06 C12	positive prefix, field demand and equal-length entailment	checked	actual prefix on entry
+C16	Legal address formation	C09 C13 C14	stride, alignment, offset, Address(ElementK)	checked	none
+C17	First and later observations	C15 C16	guarded field and byte events, memcmp demand	checked	library contract
+C18	No shared writes	C05 C09	closed operations, local substitutions, read-only comparison	checked	no competing mutation
+C19	Branch partition	C04 C17	five predicates, 32 valuations, six footprints	checked	none
+C20	Masked cursor, progress and termination	GD22 capacity and vacancy premise	rank23 cyclic descent and bit induction	checked	vacancy on entry
+C21	Correct hit	C19 C20	return K on zero or equal-byte match	checked	none
+C22	Correct miss or continuation	C19 C20	vacant guard exit or successor	checked	none
+C23	Consumer interface	C14 C17 C21 C22	supplies plus equality and vacant cursor postconditions	checked	actual insertion and caller use
+C24	No internal proof gap	C01–C23	18 implementation goals, eight roots, no unresolved local edge	checked	none internally
+C25	Record unproved external edges	GD22 caller ledger	T8 and control.tsv	checked	T8 open
+C26	Independent semantic replay	C05 C08	witness, origin and certificate recomputed, refusals	checked	kernel trust
+C27	Acyclic derivation	GD22 history separate	rank induction, ordered dependency closure, dropped edge test	checked	none
+C28	Preserve historical requirements	GD20 h and GD22 masks	checked unchanged counts and historical gates of proof	checked	five h obligations
+C29	Connect unresolved dependencies	C25 C28	ledger imports, graph masks propagated through T9 and T10	checked	composition mask 7
+C30	Derive contract-relative class	C24–C29	replay conjunction, paths coverage and graph before class 5 emission	checked	no class 6–9 promotion

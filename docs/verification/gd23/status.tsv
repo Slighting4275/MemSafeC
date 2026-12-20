@@ -1,0 +1,40 @@
+command or campaign	exit	interpretation
+make -j6 verify-gd2 through verify-gd23 with verify-production-component, interner targets and verify-historical-decisions	0	all focused milestones, 269 decisions against GD22
+make -f build/aliases.mk -j3 aliases	0	focused aliases, scaling, solver and build dependencies, separate root
+make -j6 verify-proofs	0	T2 complete under T1, caller mask 7
+make verify-filc-policy	0	232 commands, 10 overrides and 2 implicit rules rejected
+make -j6 verify-universal-scope-entry	0	h open
+make verify-interner-invariant	0	conditional
+make verify-interner-history	0	conditional
+make -j6 prepare-hardware-probes	0	four cross-target images and related evidence
+make safety-validation	0	local
+VERIFY_CROSS=1 make -j6 release-validation	2	reporter 1, nine gates 0, missing physical qualification
+make dist three times	0	identical source archives
+independent extracted B and C proof, policy and hardware targets	0	both
+independent B and C additional seven gates	0	both
+independent B and C verify-cross-targets	0	both, unchanged 300 second timeout
+make codegen-identity	0	183 units across 16 configurations
+GD16 solver exports and comparison	0	919, 920, 921 and 512, identical data and diagnostic streams
+alias harness on occupied fixture directory	1	exclusive creation refused, prior inputs preserved
+alias harness fresh directory	0	222 accepted, 240 required conflicts, 114 conservative, zero missed
+concurrent publication and fixed relinks	0	2472 launches, 32 forced relinks, three identical fixed relinks
+GD15 limit, resource, slot and GD16 occurrence checks	0	local and cross checks
+tag and guard review, spelling and caller supplements	0	conditional
+preprocessing and repeat builds, first B and C invocations	2	wrong relative path to review Makefile
+preprocessing and repeat builds corrected in A B C	0	224 preprocessing subjects and 100 object/executable pairs per build
+snapshot, image and comparison suites	0	raw files retained
+spelling supplement first compilation	2	nested main macro, failed source retained
+spelling supplement corrected in A B C	0	separate renamed entry point, same semantic results
+GD22 package verification and parent certificate replay	0	four package hashes, earlier GD19 and GD20 witnesses
+hardware reconstruction and verification	0	183 payload, 51 image, 17 runtime digests and 199 modes
+make pre-tag	2	0 failures, 3 unsupported groups
+make fuzz-replay	2	261 resolved, 60 historic exclusions
+make verify-saved-decisions	0	321 matches, zero mismatches
+review preflight	0	72 expected successes, 12 expected unsupported
+make test	2	0 failures, 4 unsupported groups
+compression comparison	0	294 rows match GD22
+make -f final/review.mk original	0	17,894 digests, 18,823 modes, byte-identical reconstruction, 72 accepted, 12 expected unsupported
+make -f final/review.mk compact	0	17,895 digests, 18,824 modes, byte-identical reconstruction, 72 accepted, 12 expected unsupported
+post-replay checksum verification	0	3,894 detached hashes in each extraction and both complete file manifests
+extracted comparison	0	identical stored original modes, logs, component results, history, caller and spelling records
+package and replay digest verification	0	four packages, four replay logs and six extracted manifests

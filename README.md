@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Interner probe loop (GD23)
+
+Run `make -j6 verify-production-component` to replay the contract for the lookup loop in `sc_intern_n`. For a live represented table with a vacancy, the loop returns the first matching ID or stops at an empty slot. The checker follows both bucket reads, entry selection, short-circuit comparisons and wraparound. Interned lengths now retain the full `size_t` value.
+
+The [GD23 report](docs/verification/gd23/report.md) separates this component proof from the open task of establishing its contract at every call. See the [entry conditions](docs/verification/gd23/rules.md), [30 criteria](docs/verification/gd23/criteria.tsv) and [replay instructions](docs/verification/gd23/review.md).
+
 ### Indexed interner storage (GD22)
 
 Run `make -j6 verify-interner-invariant` to replay both certificates and regenerate `build/gd22/history.tsv`. The checker follows one arbitrary symbol ID through probing, rehash, entry replacement and publication. The [GD22 report](docs/verification/gd22/report.md) explains why the production theorem still requires caller, writer and lifetime proofs. See the [26 criteria](docs/verification/gd22/matrix.tsv) and [independent replay instructions](docs/verification/gd22/review.md).
