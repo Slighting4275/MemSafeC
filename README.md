@@ -5,6 +5,10 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
+### Parser storage and declaration growth
+
+The frontend checks for overflow before growing the interner, advancing the local tag count, resizing the declaration array and adding unit lengths. Run `make -j6 verify-gd21` to replay the typed storage, tag insertion and write checks. The [GD21 report](docs/verification/gd21/report.md) explains which caller and lifetime conditions remain open for scope entry.
+
 ### Frontend scope entry
 
 GD20 guards MIR table allocation before publishing it. Run `make verify-universal-scope-entry` to replay the conditional arena and scope checks. The [qualification report](docs/verification/gd20/report.md) identifies the remaining production writes and caller obligations.
