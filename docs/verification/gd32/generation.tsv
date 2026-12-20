@@ -1,0 +1,9 @@
+generation	original implementation	checks retained in each current reviewed root	runner results per generation and archive
+GD25	c947dfbddde9114cf1d10102324f758ef8db03fc	prefix and lifetime certificates, orders, witness	separate
+GD26	1bed9a9f5aa2ba3f052477b1532bbc7466f32be1	lexer and route certificates, fault	separate
+GD27	499a073b6fdb3d4c68479a9d67d2fd2d53ac7017	child certificate and observed cases	72 accepted and 12 expected unsupported
+GD28	f827544f684cf459a545d5c9f4e3d6d953d68f45	words, pointers, process, nested, frontier, paste, payload, regress	72 accepted and 12 expected unsupported
+GD29	0aa7ee3eea03fc24fca798fb17078c80bc3b92da	ops, trace generation, prefix, unwind, domains, route, check, observe	72 accepted and 12 expected unsupported
+GD30	3970e377144e59baa97ca6978797c57ed90bc323	frame proof, generated observers, totals, private and isolation checks	72 accepted and 12 expected unsupported
+GD31	05852bd9ab0e5856368682ff666569d252bcc284	permission laws, proposal, orders, graph, source replay, nested production observer and independent model	72 accepted and 12 expected unsupported
+GD32	619553b19404bce39483aec1db4ef1bd633eec5c	joint certificate, source, publication observations and checker	72 accepted and 12 expected unsupported

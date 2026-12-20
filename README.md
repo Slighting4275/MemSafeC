@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen argument publication (GD32)
+
+A macro argument can be marked as expanded even when expansion failed. GD32 checks the paths that prevent a failed child from supplying a later cache hit in the recursive control model. A focused bindgen run follows two raw operands through token pasting, then uses the cached result twice. A second run records cleanup after partial expansion.
+
+Run `make -j6 verify-gd32` with the pinned Fil-C installation. The [qualification report](docs/verification/gd32/report.md) separates the control proof from the live storage and spelling relationships still required for every caller. The private bindgen route remains open.
+
 ### Bindgen token pasting and memory ownership (GD31)
 
 During a token paste, the preprocessor reads the left operand and writes the result back to the same slot. GD31 checks when that write is safe and which unread tokens must survive. Run `make -j6 verify-gd31` to replay the checks and a nested variadic example that emits declarations for `widget` and `get`.

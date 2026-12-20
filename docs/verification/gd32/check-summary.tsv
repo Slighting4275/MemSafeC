@@ -1,0 +1,33 @@
+inverse	6 roots	32 point classes	30 storage classes
+reject	history 1	after 1 cases
+reject	history 2	after 3 cases
+reject	history 3	after 9 cases
+reject	history 4	after 3 cases
+reject	history 5	after 2 cases
+reject	history 6	after 3 cases
+induction	127 facts	6 poisoned exits	5 child classes
+reject	same-step hypothesis
+reject	failure resumes
+reject	rollback
+reject	sibling write
+reject	omitted child failure
+reject	rescan bypass
+reject	missing substitution entry
+reject	stale backing
+reject	excess share
+reject	escaped allocation
+reject	reordered publication
+reject	lost prefix
+reject	overwritten suffix
+reject	late capture
+reject	swapped operands
+reject	altered ghost
+reject	aliased source
+word	520 raw / 529 cache -> 536, 508, 546 -> 502 / 561 -> 462
+reject	interior escape
+reject	temporary spelling
+reject	physical table dependency
+reject	hide retirement
+payload	logical dependencies at 13 cuts	conditional on provider histories
+reject	uncharged recursive ascent
+conditional	represented entries and service effects required	P03 P05 P06 P09 P12 open

@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 recursive bindgen argument publication (GD32)
+
+- Added a ranked certificate for recursive cache control and checks for raw and expanded selection, token copying, paste compaction and retained storage dependencies.
+- Added focused success and failure traces through `sc_run_bindgen`. The failed child leaves one output token and a set flag, then unwinds without another cache read.
+- Added `verify-gd32` to the proof workflow. [All five caller obligations](docs/verification/gd32/obligations.tsv) remain open at full scope. Production code and language behavior are unchanged.
+
 ### MSC-024 bindgen heap verification (GD31)
 
 - Added typed interval and permission checks for reads, in-place updates, replacement and retirement. The checker infers and verifies the relation between the paste cursor, output length and number of completed pastes.
