@@ -4,8 +4,8 @@ static void walk25(void){
     const char *u=subject22("build/gd20/front/lex.i");
     const char *p=locate(u,"void sc_tokvec_push(ScTokenVec *v, ScToken tok) {",1);
     EXPECT(void sc_tokvec_push(ScTokenVec *v,ScToken tok){
-        if(v->len>=v->cap){size_t new_cap=v->cap==0?128:v->cap*2;
-        ScToken *nd=realloc(v->data,new_cap*sizeof(ScToken));
+        if(v->len>=v->cap){size_t new_cap=v->cap==0?128:v->cap>(18446744073709551615UL)/sizeof(ScToken)/2?0:v->cap*2;
+        ScToken *nd=new_cap==0?nullptr:realloc(v->data,new_cap*sizeof(ScToken));
         if(nd==nullptr){fputs("safec23: fatal: out of memory in token vector\n",stderr);abort();}
         v->data=nd;v->cap=new_cap;}v->data[v->len++]=tok;});
     p=locate(u,"bool at_bol = true;",1);

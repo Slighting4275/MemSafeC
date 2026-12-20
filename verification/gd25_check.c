@@ -40,7 +40,10 @@ static bool import25(Proof25 *p){
     for(unsigned j=0;j<3;++j)if(c->src.keys[j]!=p->source.length[j])return false;
     return true;
 }
-int main(int argc,char **argv){
+#ifndef GD25_DRIVER
+#define GD25_DRIVER main
+#endif
+int GD25_DRIVER(int argc,char **argv){
     if(argc!=2)return 4;
     Proof25 p={};
     if(!import25(&p))return 1;

@@ -18,6 +18,7 @@ static void source(void) {
     const char *s = subject22("build/gd20/common/span.i");
     const char *p = locate(s,"if (sm->count + 1 >= sm->cap)",1);
     EXPECT(if(sm->count+1>=sm->cap){
+        if(sm->cap>(4294967295U)/2)sc_span_oom();
         uint32_t new_cap=sm->cap*2;
         ScSourceFile *nf=realloc(sm->files,new_cap*sizeof(ScSourceFile));
         if(nf==nullptr){sc_span_oom();}
@@ -58,7 +59,7 @@ static void source(void) {
     s=subject22("build/gd20/front/pp.i");
     p=locate(s,"static void sc_pp_push(",1);
     EXPECT(static void sc_pp_push(ScPpTokens *tokens,ScPpToken tok){
-        if(tokens->len==tokens->cap){size_t cap=tokens->cap==0?16:tokens->cap*2;
+        if(tokens->len==tokens->cap){if(tokens->cap>(18446744073709551615UL)/sizeof(ScPpToken)/2)abort();size_t cap=tokens->cap==0?16:tokens->cap*2;
           ScPpToken *data=realloc(tokens->data,cap*sizeof(*data));if(data==nullptr)abort();
           tokens->data=data;tokens->cap=cap;}
         tokens->data[tokens->len++]=tok;});

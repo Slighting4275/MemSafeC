@@ -252,7 +252,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
     bool saw_unsigned = false;
     bool saw_signed = false;
     bool saw_short = false;
-    int long_count = 0;
+    size_t long_count = 0;
     bool saw_int = false;
     bool saw_char = false;
     bool saw_bool = false;
