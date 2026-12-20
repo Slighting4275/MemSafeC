@@ -496,7 +496,7 @@ p = locate(lower, "static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s) {"
             load20(argv[6 + i], i);
         Byte hash[32];
         sc_sha256(expected20, HEADER, hash);
-        const char *pin = "108316ee790f14ce71442f516b729e0b6816f2c6759763fac6b67a61e50a8c0b";
+        const char *pin = "9821f72c5c119460bbffe391c6a4d64538ca96e4c49b7be708818eebcf4d8c29";
         char hex[65];
         for (unsigned i = 0; i < 32; i++)
             snprintf(hex + 2 * i, 3, "%02x", hash[i]);

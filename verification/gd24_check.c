@@ -29,7 +29,7 @@ static bool import24(Context24 *c) {
     binary24("build/tests/gd23.cert",c->t2,sizeof c->t2);
     binary24("build/tests/gd22_history.cert",c->history,sizeof c->history);
     size_t n=read_input("build/gd20/units.sha256");
-    pinned24(buf,n,c->hashes[0],"ee31bf83da5d74bd8cb99ac0bfebbede071d78c414579fbc0af42c55292dc800");
+    pinned24(buf,n,c->hashes[0],"6cc2b94dc1511685f313d62a35333baef6b345d7ad9e53c01f99c5b86fb505ed");
     pinned24(c->history,sizeof c->history,c->hashes[1],"870ceb40e643e023f5156960cdde046d1a276c6158d2bd73df47c1b45cea4248");
     pinned24(c->t2,Bytes,c->hashes[2],"f941c0b169615e70569a3d839737b1d54ea52935c9ccc3903e70984d9d40000d");
     return history24(&c->src,c->history,sizeof c->history);

@@ -127,7 +127,7 @@ int GD26_DRIVER(int argc,char **argv){
         printf("step\t%u\tmin=%u\tlook=%u\tquery=%u\tpush=%u\tdiag=%u\texit=%u\n",
             e.rule,e.minimum,e.look,e.query,e.append,e.diagnostic,e.successor);
     }
-    puts("lexer\t20 path schemas\t13 inner ranks\t431 AST effects\thost service contracts");
+    puts("lexer\t20 path schemas\t13 inner ranks\t436 AST effects\thost service contracts");
     if(!strcmp(argv[1],"lexer"))return ferror(stdout)?4:0;
     if(strcmp(argv[1],"route"))return 4;
     binary24("build/tests/gd26_route.cert",&r,sizeof r);

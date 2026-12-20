@@ -1404,3 +1404,4 @@ include verification/gd24.mk
 include verification/gd25.mk
 include verification/gd26.mk
 include verification/gd27.mk
+include verification/gd28.mk

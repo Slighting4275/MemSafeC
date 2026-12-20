@@ -29,7 +29,7 @@ int main(int argc,char **argv){
         },
         .loop={1,1,1,1,1,1,1,1,1,1,1,1,1},.rank={1,1,1},
         .branches={78,80},.probe={1,2,3},.retained={{1,1,2},{1,1,2}},
-        .writes={3,101,44,156,53,37,37},.temporary={1,2,1,1},
+        .writes={3,106,44,156,53,37,37},.temporary={1,2,1,1},
         .line={1,1,1},.cursor={1,1},.eof=1,.claim=1
     };
     if(!strcmp(argv[1],"lexer")){

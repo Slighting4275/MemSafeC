@@ -179,7 +179,8 @@ bool history24(Subject24 *s,const Octet *history,size_t n){
             *len=sc_intern_len(pp->intern,token->generated_spelling);
             return sc_intern_str(pp->intern,token->generated_spelling);}
         const ScSourceFile *file=sc_srcmgr_get(pp->srcmgr,token->spelling.file_id);
-        if(file!=nullptr){*len=token->spelling.len;return file->content+token->spelling.offset;}
+        if(file!=nullptr){*len=((size_t)token->token.spelling_len_hi<<32)|token->spelling.len;
+            return file->content+(((size_t)token->token.spelling_offset_hi<<32)|token->spelling.offset);}
         char number[);
     s->fmt_capacity=choice(&p,"32","16")?32:16;
     match(&p,"];");

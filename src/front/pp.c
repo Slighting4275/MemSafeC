@@ -294,8 +294,8 @@ static const char *sc_pp_text(ScPpState *pp, const ScPpToken *token, size_t *len
     }
     const ScSourceFile *file = sc_srcmgr_get(pp->srcmgr, token->spelling.file_id);
     if (file != nullptr) {
-        *len = token->spelling.len;
-        return file->content + token->spelling.offset;
+        *len = ((size_t)token->token.spelling_len_hi << 32) | token->spelling.len;
+        return file->content + (((size_t)token->token.spelling_offset_hi << 32) | token->spelling.offset);
     }
     char number[32];
     *len = (size_t)snprintf(number, sizeof(number), "%llu", (unsigned long long)token->token.int_val);

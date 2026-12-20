@@ -3385,9 +3385,11 @@ static bool sc_same_tag_definition(const ScDecl *a, const ScDecl *b) {
     if (a->tag_token_count == 0 || a->tag_token_count != b->tag_token_count) return false;
     for (size_t i = 0; i < a->tag_token_count; ++i) {
         const ScToken *x = &a->tag_tokens[i], *y = &b->tag_tokens[i];
-        if (x->kind != y->kind || x->sym != y->sym || x->int_val != y->int_val ||
+        if (x->kind != y->kind || x->sym != y->sym ||
+            (x->kind == SC_TOK_FLOAT_LIT && x->float_val != y->float_val) ||
+            ((x->kind == SC_TOK_INT_LIT || x->kind == SC_TOK_CHAR_LIT) && x->int_val != y->int_val) ||
             x->int_is_unsigned != y->int_is_unsigned || x->int_long_count != y->int_long_count ||
-            x->int_is_decimal != y->int_is_decimal || x->float_val != y->float_val ||
+            x->int_is_decimal != y->int_is_decimal ||
             x->float_is_f32 != y->float_is_f32) return false;
     }
     return true;

@@ -394,6 +394,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
         ScToken tok = {
             .kind = SC_TOK_ERROR,
             .span = sc_span_make(file_id, (uint32_t)start, 1),
+            .spelling_offset_hi = (uint32_t)(start >> 32),
             .at_bol = at_bol,
             .has_leading_space = leading_space,
         };
@@ -408,6 +409,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             }
             size_t tok_len = i - start;
             tok.span.len = (uint32_t)tok_len;
+            tok.spelling_len_hi = (uint32_t)(tok_len >> 32);
             tok.kind = sc_lookup_keyword(src + start, tok_len);
             tok.sym = sc_intern_n(intern, src + start, tok_len);
             sc_tokvec_push(out_tokens, tok);
@@ -508,6 +510,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             if (end > i) tok.kind = SC_TOK_PP_NUMBER;
             i = end;
             tok.span.len = (uint32_t)(i - start);
+            tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
             sc_tokvec_push(out_tokens, tok);
             continue;
         }
@@ -524,6 +527,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 }
                 tok.kind = SC_TOK_LIFETIME;
                 tok.span.len = (uint32_t)(i - start);
+                tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
                 tok.sym = sc_intern_n(intern, src + start + 1, (i - start) - 1);
                 sc_tokvec_push(out_tokens, tok);
                 continue;
@@ -546,6 +550,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             tok.kind = SC_TOK_CHAR_LIT;
             tok.int_val = ch_val;
             tok.span.len = (uint32_t)(i - start);
+            tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
             sc_tokvec_push(out_tokens, tok);
             continue;
         }
@@ -596,6 +601,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             tok.kind = SC_TOK_STR_LIT;
             tok.sym = sc_intern_n(intern, buf, slen);
             tok.span.len = (uint32_t)(i - start);
+            tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
             free(buf);
             sc_tokvec_push(out_tokens, tok);
             continue;
