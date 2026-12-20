@@ -112,6 +112,9 @@ valid index for a zero-byte operation. Unproved byte extents report
 - Variable-length arrays remain prohibited by the safety policy.
 
 ### Q3 — Preprocessor & System Headers
+
+The [GD31 verification contract](verification/gd31/rules.md) requires a paste to consume initialized operands, preserve the unread suffix and retain valid spellings and hide histories through rescan. Replacement of a backing allocation invalidates its old views even when its address is reused. A mutable symbol table may change representation while preserving earlier symbol meanings. The [caller ledger](verification/gd31/obligations.tsv) identifies the remaining proof obligations for private bindgen.
+
 - Standalone C23 preprocessor (`src/front/pp.c`) for Safe C23 sources, our `stdlib/`, and curated annotated libc shim headers.
 - Function-like macros support nested arguments, rescanning, `#` stringification, `##` token pasting, and variadic `__VA_ARGS__` and `__VA_OPT__`. Macro invocations may span source lines and can supply expressions to `#if` and `#elif` or names to `#include`. The frontend verifies the expanded tokens before either backend runs.
   - External header processing belongs to `sc-bindgen`. Build include paths apply to the Safe C23 frontend. The C backend uses the compiler's runtime headers and standard library headers.

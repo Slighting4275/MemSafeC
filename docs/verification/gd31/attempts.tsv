@@ -1,0 +1,13 @@
+phase	observation	disposition
+history	GD29 linked fixture failure and GD30 initial Wine failure	retained in the historical record with their retries
+GD30 source and archives	all four digests matched before and after	independent source and both review replays passed
+development	strict compilation refused unused functions and two inherited enum collisions	inline resource helpers and locally distinguish imported enum names
+development	unused GD27 replay routine explicitly refused	apply inherited origin check and retain strict diagnostics
+private inventory	missing and invalid inputs each returned 1	original and compact inputs and focused relative-path check returned 0
+joint supplement	first mutation expectation failed at site 56	direct store in the other branch keeps the coarse effect, verify the actual occurrence separately
+placement supplement	first build refused an unused inherited check	replay GD27 origins and rerun all builds under the original flags
+staging	initial checksum preflight missing two GD19 ledgers	restored the entire exact distribution in each root before execution
+staging	first single-root preflight used a nonexistent GD30 helper path, shell 127	used the retained A/build/tests/gd30_isolation before the successful independent rehearsal
+fuzz replay	first mixed log interleaved output and exposed only 260 intact PASS strings	separate streams twice, 261 complete passes, 60 baseline exclusions, identical results
+fuzz replay report	initial draft checked stage 1 alone	checked the actual 33 stage 0, 24 stage 1 and 3 stage 2 exclusions
+release	reporter exited 1 and Make exited 2	all nine gates returned 0, physical evidence remains outstanding

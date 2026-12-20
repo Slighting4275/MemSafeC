@@ -1,0 +1,9 @@
+conditional	argument partitions=48	fold contexts=96	backing returns=6
+reject	1	after 34 successful cases
+reject	2	after 5 successful cases
+reject	3	after 0 successful cases
+reject	4	after 0 successful cases
+reject	5	after 0 successful cases
+reject	6	after 0 successful cases
+reject	7	after 1 successful cases
+reject	8	after 2 successful cases

@@ -1,0 +1,46 @@
+boundary	trusted fact	limitation
+C23 subject	closed grammar, layout and AST-to-source interpretation, literal encoding	no generic C semantics
+host	LP64 pinned Fil-C, installed components and C thread and library contracts	no executable equivalence or foreign OS proof
+input	live terminated path and usable ordinary streams	no reentrant custom effects or external write guarantee
+memory	event freshness, calloc zero bytes, aligned typed access, memcpy and realloc transport, free and abort contracts	scope excludes asynchronous interference
+kernel	replayed GD18–24 and specialized GD25 effect, rank, induction and permutation rules	generator and sample observations confer no authority
+suffix	conditional transfers require live queries, admitted writers and last uses	open at B and C
+review-only	consumer and lexer transfer mappings, bit and arithmetic partitions	no promotion to implementation coverage
+GD26 source	pinned preprocessed TUs, AST effect classification, selected exact grammars and manual branch-to-rule map	coverage counts alone cannot prove code effects
+GD26 rules	affine forms, scalar operation contracts, C type and library semantics, finite splits, inductive extension and event renaming	no verified C frontend or binary equivalence
+GD26 service	ordinary file streams and pinned host handling of long formatted lines, no asynchronous intervention	accurate long-file display or portable output above INT_MAX not established
+GD26 review	bridge.c origin algebra and reviewed substitutions, gd26 consumer and scan derived from GD25 supplements	remaining operand and scope premises required
+supplement	directive_source.c grammar, guarded suffix and dictionary induction, frames.c reviewed calls and local effect map	callee payloads, actual maps, nonescape, service and formatting conditions retained
+GD27 implementation	Fil-C AST emission, traversal of left-spine lvalues, GD18 token recognition, hand-indexed service effects	unknown callees rejected, no general points-to or escape proof
+GD27 inference	AST control interpreter for expand_arg, argument and generation substitution, abstract rank and cleanup rules	true and false child heap postconditions need independent construction
+GD27 supplements	shape closure, recursive operand and directive interpreters, manually related nested syntax and TU model	service outcomes abstract, no verified generic C or lowering semantics
+GD27 review arithmetic	fragments of define and parse, EOF and window rules, empty parser handoff	conditional on prior scanner, data and service rules, per-vector charge not derived from arbitrary parsing
+GD27 paste	older arena tails and temporary scanner substitution, imported text theorem	live input heads and nested frames, no new formatter axiom
+GD28 compiler	same 17 installed files, exact driver and ABI. Rebuilt preprocessed units and inherited AST parser	no equivalence proof from source semantics to executable
+W01	real split fields and code on LP64. Scanner case interpretation including five length updates remains trusted	high and low bit identity checked, scanner not fully extracted
+W02	closed statement matcher and operator interpretation, GD25 affine arithmetic and C23 memory rules	readable input and writable noninterfering output objects are explicit entry requirements
+W03	host decimal service, arena and interner frames, scanner temporary effects	successful formatting remains an assumption at arbitrary nested calls
+W04	separate vector owners, initialized callee prefix and absence of hidden aliases	recursive contract remains conditional. Direct suffix interpreter first reviewed in GD28, rechecked in the GD29 implementation
+W05	AST tag association, parser rank, valid stream and immutable type nodes	ordinary caller ignores output errors. Arbitrary declaration validity required
+replay	three builds, independent observations, GNU archive and checksum tools	host object bytes differ, local replay supplies no external assessment
+X01	Fil-C layouts, token matcher, AST grammar and LP64 C semantics, affine extrema, by-value store, calloc and realloc contracts	observers are logical initialized values including active union and pointer provenance. No padding or binary identity claim
+X02	sequence normal forms, supported syntax and AST projection through named operands	successful macro returns must still supply a valid transformed stack and current origins
+X03	AST short circuit and failure interpreter plus guarded cache closure	indirect access outside named sites remains conditional
+X04	defined token grammar, unsigned narrowing, typed finite chain and standard stream behavior	accurate high-word diagnostic locations and guaranteed stream delivery are unclaimed
+X05	review-only capacity partition and scratch-object algebra	no arbitrary scanner return or decimal host success inference
+X06	review-only Fil-C declaration IDs, control transfer summaries, independent parser storage and EOF token validity	semantic interpretation of unsupported pointer effects, full TU establishment and named type lifetime remain open
+X07	review-only AST identity and direct argument projection, scalar capacity partition, checked EOF and entry grammar	requires defined captured tokens, noninterference including sc_check_source_tokens and allocation transfer semantics
+X08	review-only ScPpToken AST field positions, GD28 hide operation interpretation and finite closure	no untracked stores, surviving shared arena and initialized operand reads required
+GD30 checker	pinned preprocessed production, GD25–29 rules, C aggregate, arithmetic, object generation and source schema interpretations	manual mapping between instructions and abstract events, no general executable semantics
+GD30 frame	represented table, active arena, supplied region roles and effect contracts	which actual recursive activations establish these roles is open
+GD30 observers	instrumented execution, host library and checked snapshots	finite execution under hooks cannot prove unobserved paths or identify generations by address
+GD30 review	independent anchor counts, affine natural slack and pointed membership calculations	pinned units, source manager, immutable initialized tails, allocator and guard models remain premises
+GD31 value atoms	interned names include all typed contents, owner and event, trusted equality reduction and coordinate lifting	343 triples independently compared to ticket assignments, no general mechanized heap semantics
+GD31 frame	valid prestate, root ownership, allocations fresh in larger heap, exact effects and live retained slices	apply31 checks explicit operations only, release requires a complete list of outstanding references
+GD31 inference	closed grammar, C integer representation, affine consequence, pointwise induction and original GD25–30 contracts	proposal untrusted, interpretations of branch actions trusted
+GD31 graph	known formal maps, external signatures, conditional privacy of locals and logical edge selection	closure verified, projection can lose effects at a particular occurrence
+GD31 replay	Fil-C, existing observation hooks, serializing selected fields and exact example only	independent expected words and tables, cannot infer allocation identity from equality
+GD31 joint	review-only GD27 region and GD28 operand projection, private locals and no hidden effect	alias-mask fixed point applies only to this named domain
+GD31 segments	review-only free token variables, represented roots and prefix transfer	GD27–31 grammar checked, service return values and incoming recursive representations supplied
+GD31 denotation	review-only interval order normalization, discrete points and two-ticket meaning	endpoint rank and minimal witness argument external, no C operational soundness metatheorem
+GD31 placement	review-only pointwise inverse and prior-barrier step, GD25 roots and GD30 threshold partition	requires exact key, occupied prefix, mask reduction, fresh allocation and no intervening unmodeled effects

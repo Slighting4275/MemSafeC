@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen heap verification (GD31)
+
+- Added typed interval and permission checks for reads, in-place updates, replacement and retirement. The checker infers and verifies the relation between the paste cursor, output length and number of completed pastes.
+- Added an independent replay of 5,306 records from a nested variadic header in all six initializer orders and one unpermuted run. The replay checks the occupied symbol slots, both paste folds, resumed tokens and emitted declarations.
+- Documented the [remaining caller obligations](docs/verification/gd31/obligations.tsv). Nine remain open. Compiler behavior and the language feature set are unchanged.
+
 ### MSC-024 bindgen scanner and rescan frames (GD30)
 
 - Checked temporary scanner transitions with an existing symbol history and the next pop or exit under explicit parent and child conditions.
