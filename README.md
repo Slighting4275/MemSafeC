@@ -8,6 +8,8 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ### Private bindgen initialization (GD25)
 
+Read the walkthrough in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Private-Bindgen-Initialization) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Private-Bindgen-Initialization).
+
 The [GD25 qualification report](docs/verification/gd25/report.md) covers the private interner from production initialization through all six orders of the first three literals and both builtin macros. A source file with too many lines now stops before the index count wraps. Arbitrary later token and macro histories, final symbol use and the full bindgen lifetime remain open.
 
 Run `make verify-bindgen-orders` for the prefix or `make verify-bindgen-route` for the [full set of checks](docs/verification/gd25/review.md). The lifetime checker reports unresolved conditions explicitly. All nine local gates passed. Physical qualification and independent external assessment remain pending.

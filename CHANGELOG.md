@@ -6,6 +6,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ### MSC-024 private bindgen initialization (GD25)
 
+The walkthrough is available in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Private-Bindgen-Initialization) and [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Private-Bindgen-Initialization).
+
 - Stop on an unrepresentable source line count before allocating a wrapped line index.
 - Check the fresh private owner, literal bytes, T2 application, publication and failure prefixes in all six permitted orders. Recheck both builtin definitions and the empty-token path through teardown.
 - Preserve both Class 5 components and record the [remaining lifetime and global caller obligations](docs/verification/gd25/report.md). No feature, optimization or backend policy changed.
