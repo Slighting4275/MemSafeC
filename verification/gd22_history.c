@@ -117,7 +117,10 @@ static bool inventory22(void) {
     return inits == 3 && destroys == 3 && definitions && stores;
 }
 
-int main(int argc, char **argv) {
+#ifndef GD22_DRIVER
+#define GD22_DRIVER main
+#endif
+int GD22_DRIVER(int argc, char **argv) {
     if (argc != 2) return 4;
     imports22();
     Transfer op = {};
