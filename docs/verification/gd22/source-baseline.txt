@@ -1,0 +1,143 @@
+src/tools/bindgen.c:45:            fputs(sc_intern_str(in, t->named.name), out);
+src/tools/bindgen.c:61:    sc_intern_init(&intern, &arena, 256);
+src/tools/bindgen.c:96:        fprintf(out, " %s(", sc_intern_str(&intern, d->name));
+src/tools/bindgen.c:104:                    fprintf(out, " %s", sc_intern_str(&intern, d->func.params[p].name));
+src/tools/bindgen.c:119:    sc_intern_destroy(&intern);
+src/check/vrp.c:267:           strcmp(sc_intern_str(v->sema->intern, e->member.field), "len") == 0;
+src/check/vrp.c:888:        return sc_constant_value(size_type, sc_intern_len(v->sema->intern, ptr->str_sym) + 1);
+src/check/vrp.c:1657:        const char *name = sc_intern_str(sema->intern, c->call->call.callee->ident);
+src/front/pp.c:89:    sc_pp_define(pp, (ScMacro){ .name = sc_intern(pp->intern, name), .body = &tok, .body_len = 1 });
+src/front/pp.c:291:        *len = sc_intern_len(pp->intern, token->generated_spelling);
+src/front/pp.c:292:        return sc_intern_str(pp->intern, token->generated_spelling);
+src/front/pp.c:301:    return sc_intern_str(pp->intern, sc_intern_n(pp->intern, number, *len));
+src/front/pp.c:339:                            .generated_spelling = sc_intern_n(pp->intern, text, a + b),
+src/front/pp.c:387:    marker.sym = sc_intern_n(pp->intern, value, used);
+src/front/pp.c:388:    *out = (ScPpToken){ .token = marker, .generated_spelling = sc_intern_n(pp->intern, spelling, spelled) };
+src/front/pp.c:934:        header = sc_intern_str(pp->intern, expanded.data[0].token.sym);
+src/front/pp.c:976:    const char *name = sc_pp_identifier(line[0]) ? sc_intern_str(pp->intern, line[0].sym) : "";
+src/front/pp.c:1015:    ScFileId file = sc_pp_resolve_include(pp, current, sc_intern_str(pp->intern, path.sym));
+src/front/pp.c:1073:                                       ? sc_intern_str(pp->intern, dir.sym)
+src/front/pp.c:1180:        .defined = sc_intern(intern, "defined"),
+src/front/pp.c:1181:        .va_args = sc_intern(intern, "__VA_ARGS__"),
+src/front/pp.c:1182:        .va_opt = sc_intern(intern, "__VA_OPT__"),
+src/front/parse.c:107:    const char *s = sc_intern_str(p->intern, sym);
+src/front/parse.c:188:                strcmp(sc_intern_str(p->intern, sc_peek(p).sym), "sc") == 0 &&
+src/front/parse.c:194:                const char *aname = sc_intern_str(p->intern, attr.sym);
+src/front/parse.c:800:            if (strcmp(sc_intern_str(p->intern, t.sym), "arena_alloc") == 0 &&
+src/front/parse.c:1229:        *decl = (ScDecl){ .kind = SC_DECL_STRUCT, .name = sc_intern(p->intern, unique),
+src/front/parse.c:1323:            const char *op = sc_intern_str(p->intern, aname.sym);
+src/front/parse.c:1380:                    strcmp(sc_intern_str(p->intern, sc_peek_at(p, 1).sym), "fallthrough") == 0 &&
+src/front/parse.c:2081:        const char *name = sc_intern_str(intern, t->sym);
+src/main.c:41:        printf("struct %s size=%llu align=%u\n", sc_intern_str(&fe->intern, si->name),
+src/main.c:45:            const char *fname = sf->name == SC_SYM_NONE ? "<anon>" : sc_intern_str(&fe->intern, sf->name);
+src/front/lex.c:410:            tok.sym = sc_intern_n(intern, src + start, tok_len);
+src/front/lex.c:525:                tok.sym = sc_intern_n(intern, src + start + 1, (i - start) - 1);
+src/front/lex.c:595:            tok.sym = sc_intern_n(intern, buf, slen);
+src/sema/typeck.c:300:    e->member = (typeof(e->member)){ .base = base, .field = sc_intern(tc->ctx->intern, field) };
+src/sema/typeck.c:449:        const char *tag = sc_intern_str(tc->ctx->intern, r->name);
+src/sema/typeck.c:454:        r->glue_name = sc_intern_n(tc->ctx->intern, name, sizeof prefix - 1 + tag_len);
+src/sema/typeck.c:468:    ScSymId name = sc_intern(tc->ctx->intern, counter);
+src/sema/typeck.c:654:    ScSymId self = sc_intern(tc->ctx->intern, "_sc_self");
+src/sema/typeck.c:667:    ScSymId drop_fn = sc_intern(tc->ctx->intern, name);
+src/sema/typeck.c:681:    ScSymId storage = sc_intern(tc->ctx->intern, name);
+src/sema/typeck.c:817:    ScSymId old = sc_intern(tc->ctx->intern, "_sc_old");
+src/sema/typeck.c:843:    ScSymId tmp = sc_intern(tc->ctx->intern, "_sc_new");
+src/sema/typeck.c:844:    ScSymId old = sc_intern(tc->ctx->intern, "_sc_old");
+src/sema/typeck.c:850:        ScSymId slot = sc_intern(tc->ctx->intern, "_sc_slot");
+src/sema/typeck.c:869:        drop->overwrite_guard = sc_intern(tc->ctx->intern, "_sc_was_live");
+src/sema/typeck.c:887:    ScSymId self = sc_intern(tc->ctx->intern, "_sc_self");
+src/sema/typeck.c:936:                 sc_intern_str(tc->ctx->intern, plan.actions[i].name));
+src/sema/typeck.c:1397:           strcmp(sc_intern_str(tc->ctx->intern, decl->name), "main") == 0;
+src/sema/typeck.c:1664:            snprintf(what, sizeof what, "field `%s`", sc_intern_str(tc->ctx->intern, r->fields[f].name));
+src/sema/typeck.c:1954:                strcmp(sc_intern_str(tc->ctx->intern, e->ident), "main") == 0) tc->crt_main_reference = e;
+src/sema/typeck.c:2090:                const char *fname = sc_intern_str(tc->ctx->intern, e->call.callee->ident);
+src/sema/typeck.c:2143:                const char *fn = sc_intern_str(tc->ctx->intern, e->member.field);
+src/sema/typeck.c:2250:                        const char *name = sc_intern_str(tc->ctx->intern, base->ident);
+src/sema/typeck.c:2426:                e->sizeof_expr.value = (uint64_t)sc_intern_len(tc->ctx->intern, operand->str_sym) + 1U;
+src/sema/typeck.c:2952:    const char *fname = sc_intern_str(tc->ctx->intern, call->call.callee->ident);
+src/sema/typeck.c:3103:                    s->var.name = sc_intern(in, buf);
+src/sema/typeck.c:3316:                                      ? sc_intern_str(tc->ctx->intern, s->static_assert_s.msg)
+src/sema/typeck.c:3343:    sc_push_sym(tc, sc_intern(in, "malloc"), malloc_ty, true);
+src/sema/typeck.c:3353:    sc_push_sym(tc, sc_intern(in, "free"), free_ty, true);
+src/sema/typeck.c:3363:    sc_push_sym(tc, sc_intern(in, "puts"), puts_ty, true);
+src/sema/typeck.c:3371:        sc_push_sym(tc, sc_intern(in, ckd_names[i]), ckd_ty, true);
+src/sema/typeck.c:3380:    sc_push_sym(tc, sc_intern(in, "printf"), printf_ty, true);
+src/sema/typeck.c:3729:        sc_push_sym(&tc, sc_intern(intern, row->name), ft, true);
+src/sema/typeck.c:3792:                                      ? sc_intern_str(intern, d->static_assert_d.msg)
+src/sema/exits.c:9:    const char *base = sc_intern_str(intern, name);
+src/sema/exits.c:10:    size_t base_len = sc_intern_len(intern, name);
+src/sema/exits.c:16:    ScSymId flag = sc_intern_n(intern, text, len);
+src/driver/frontend.c:15:    sc_intern_init(&fe->intern, &fe->arena, 256);
+src/driver/frontend.c:139:    sc_intern_destroy(&fe->intern);
+src/backend/enc_x86_64.c:2439:    out_obj->entry_sym = sc_intern(intern, "main");
+src/backend/enc_aarch64.c:1311:    out_obj->entry_sym = sc_intern(intern, "main");
+src/backend/dwarf.c:217:    ScSymId id = sc_intern(&d->strings, s);
+src/backend/dwarf.c:228:    dwarf_string(d, sc_intern_str(d->input->intern, sym));
+src/backend/dwarf.c:377:        case SC_TY_STRUCT: base = sc_intern_str(d->input->intern, type->record->name); break;
+src/backend/dwarf.c:378:        case SC_TY_ENUM: base = sc_intern_str(d->input->intern, type->enum_info->name); break;
+src/backend/dwarf.c:426:            dwarf_field(d, sc_intern_str(d->input->intern, field->name), dwarf_type(d, field->type), 0);
+src/backend/dwarf.c:487:                const char *name = sc_intern_str(d->input->intern, field->name);
+src/backend/dwarf.c:884:    const char *name = sc_intern_str(d->input->intern, var->name);
+src/backend/dwarf.c:1032:    sc_intern_init(&d.strings, &d.arena, 64);
+src/backend/dwarf.c:1086:    sc_intern_destroy(&d.strings);
+src/common/intern.h:27:void sc_intern_init(ScInterner *intern, ScArena *arena, uint32_t initial_cap);
+src/common/intern.h:28:void sc_intern_destroy(ScInterner *intern);
+src/common/intern.h:30:[[nodiscard]] ScSymId sc_intern_n(ScInterner *intern, const char *s, size_t len);
+src/common/intern.h:31:[[nodiscard]] ScSymId sc_intern(ScInterner *intern, const char *s);
+src/common/intern.h:32:[[nodiscard]] const char *sc_intern_str(const ScInterner *intern, ScSymId id);
+src/common/intern.h:33:[[nodiscard]] uint32_t sc_intern_len(const ScInterner *intern, ScSymId id);
+src/common/intern.c:52:void sc_intern_init(ScInterner *intern, ScArena *arena, uint32_t initial_cap) {
+src/common/intern.c:65:void sc_intern_destroy(ScInterner *intern) {
+src/common/intern.c:75:ScSymId sc_intern_n(ScInterner *intern, const char *s, size_t len) {
+src/common/intern.c:115:ScSymId sc_intern(ScInterner *intern, const char *s) {
+src/common/intern.c:116:    return sc_intern_n(intern, s, strlen(s));
+src/common/intern.c:119:const char *sc_intern_str(const ScInterner *intern, ScSymId id) {
+src/common/intern.c:126:uint32_t sc_intern_len(const ScInterner *intern, ScSymId id) {
+src/backend/lir.c:934:            const char *fn = sc_intern_str(lc->intern, e->member.field);
+src/backend/lir.c:1379:            const char *s = sc_intern_str(lc->intern, e->str_sym);
+src/backend/lir.c:2050:        if (indirect || cn == SC_SYM_NONE || !lir_is_intrinsic_name(sc_intern_str(lc->intern, cn))) {
+src/backend/lir.c:2099:    const ScBuiltin *bi = cname != SC_SYM_NONE ? sc_builtin_find(sc_intern_str(lc->intern, cname)) : nullptr;
+src/backend/link_obj.c:233:            ScSymId id = sc_intern(intern, nm);
+src/backend/link_obj.c:266:                const ScFuncSpan *sym = lo_find_symbol(obj, sc_intern(intern, nm));
+src/backend/link_obj.c:358:        ScSymId id = sc_intern(intern, nm);
+src/backend/link_obj.c:388:                const ScFuncSpan *sym = lo_find_symbol(obj, sc_intern(intern, nm));
+src/backend/link_obj.c:455:        const char *name = sc_intern_str(intern, obj->entry_sym);
+src/backend/link_obj.c:475:                   name != SC_SYM_NONE ? sc_intern_str(intern, name) : "?");
+src/backend/link_obj.c:479:            lo_err(err, errlen, "function '%s' is defined in a non-executable section", sc_intern_str(intern, name));
+src/codegen/emit_c23.c:70:        snprintf(buf, cap, "sc_slice_%sstruct_%s", c_pfx, sc_intern_str(intern, el->record->name));
+src/codegen/emit_c23.c:211:                    sc_intern_str(em->intern, ty->record->name));
+src/codegen/emit_c23.c:216:            fprintf(em->out, "enum %s", sc_intern_str(em->intern, ty->enum_info->name));
+src/codegen/emit_c23.c:287:    const char *nm = sc_intern_str(em->intern, name);
+src/codegen/emit_c23.c:293:                    nm, sc_intern_str(em->intern, drop->destructor), nm, nm);
+src/codegen/emit_c23.c:297:                    nm, sc_intern_str(em->intern, drop->destructor), nm, nm, nm, nm);
+src/codegen/emit_c23.c:310:            fprintf(em->out, "%s(&%s);\n", sc_intern_str(em->intern, drop->destructor), nm);
+src/codegen/emit_c23.c:322:            sc_intern_str(em->intern, name), live ? "true" : "false");
+src/codegen/emit_c23.c:360:                            sc_intern_str(em->intern, drop.flag));
+src/codegen/emit_c23.c:374:                fprintf(em->out, "sc_rt_arena_free(&_sc_arena_%s);\n", sc_intern_str(em->intern, a->stmt->arena_s.name));
+src/codegen/emit_c23.c:627:        fprintf(em->out, ")]; } %s;\n", sc_intern_str(em->intern, plan->storage));
+src/codegen/emit_c23.c:629:        fprintf(em->out, "bool %s = false;\n", sc_intern_str(em->intern, plan->live));
+src/codegen/emit_c23.c:657:                "%s = true; _sc_captured; })", sc_intern_str(em->intern, capture->storage),
+src/codegen/emit_c23.c:658:                sc_intern_str(em->intern, capture->live));
+src/codegen/emit_c23.c:749:        snprintf(bf_place, sizeof bf_place, "(_sc_s->%s)", sc_intern_str(em->intern, lhs->member.field));
+src/codegen/emit_c23.c:815:            sc_emit_escaped_str(em->out, sc_intern_str(em->intern, e->str_sym),
+src/codegen/emit_c23.c:816:                                sc_intern_len(em->intern, e->str_sym));
+src/codegen/emit_c23.c:822:            const char *nm = sc_intern_str(em->intern, e->ident);
+src/codegen/emit_c23.c:1013:                                       ? sc_intern_str(em->intern, e->binary.lhs->ident) : nullptr;
+src/codegen/emit_c23.c:1078:            fputs(sc_intern_str(em->intern, e->member.field), em->out);
+src/codegen/emit_c23.c:1175:                    fprintf(em->out, ".%s = ", sc_intern_str(em->intern, item->field_name));
+src/codegen/emit_c23.c:1189:                    sc_intern_str(em->intern, e->arena_alloc.arena_name));
+src/codegen/emit_c23.c:1252:            sc_emit_type(em, s->var.resolved_type, sc_intern_str(em->intern, s->var.name), false);
+src/codegen/emit_c23.c:1344:                                 sc_intern_str(em->intern, s->for_s.init->var.name), false);
+src/codegen/emit_c23.c:1406:            snprintf(jump, sizeof jump, "goto %s;\n", sc_intern_str(em->intern, s->goto_s.label));
+src/codegen/emit_c23.c:1411:            fprintf(em->out, "%s:\n", sc_intern_str(em->intern, s->label_s.label));
+src/codegen/emit_c23.c:1419:            const char *aname = sc_intern_str(em->intern, s->arena_s.name);
+src/codegen/emit_c23.c:1437:            fprintf(em->out, "sc_rt_arena_free(&_sc_arena_%s);\n", sc_intern_str(em->intern, s->arena_op.name));
+src/codegen/emit_c23.c:1489:    sc_emit_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, d->name), false);
+src/codegen/emit_c23.c:1497:                                    ? sc_intern_str(em->intern, d->func.params[p].name)
+src/codegen/emit_c23.c:1568:                sc_intern_str(intern, ei->name),
+src/codegen/emit_c23.c:1572:                    sc_intern_str(intern, ei->variants[v].name),
+src/codegen/emit_c23.c:1581:            fprintf(out, "%s %s;\n", si->is_union ? "union" : "struct", sc_intern_str(intern, si->name));
+src/codegen/emit_c23.c:1603:        const char *tag = sc_intern_str(intern, si->name);
+src/codegen/emit_c23.c:1615:            const char *fname = si->fields[f].name == SC_SYM_NONE ? "" : sc_intern_str(intern, si->fields[f].name);
+src/codegen/emit_c23.c:1632:                        tag, sc_intern_str(intern, si->fields[f].name), (unsigned long long)si->fields[f].byte_offset);
+src/codegen/emit_c23.c:1649:            sc_emit_type(&em, d->global.resolved_type, sc_intern_str(intern, d->name), false);

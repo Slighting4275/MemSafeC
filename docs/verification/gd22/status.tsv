@@ -1,0 +1,35 @@
+command	exit	interpretation
+make -j6 verify-gd2 through verify-gd22 plus interner targets and verify-historical-decisions	0	parent baseline, 269 decisions
+focused aliases and verify-build-dependencies, solver and scaling	0	separate clean detached worktree
+make -j6 verify-proofs	0	includes both GD22 witnesses
+make verify-filc-policy	0	228 commands, 10 overrides refused, 2 implicit rules refused
+make -j6 verify-universal-scope-entry	0	conditional, h is open
+make -j6 prepare-hardware-probes	0	cross-built probes
+make safety-validation	0	local safety gates
+VERIFY_CROSS=1 make -j6 release-validation	2	reporter 1, nine gates 0, four physical targets outstanding
+make dist x3	0	byte-identical distributions
+two extracted proof suites, policy, GD22, probe generation	0	independent build roots
+two extracted additional gate sets	0	invariants, semantics, backends, optimizations, coverage, safety, vector
+two extracted verify-cross-targets	0	300 second timeout unchanged
+historical codegen-identity	0	183 times 16 configurations
+historical solver first export	0	process returned, missing source fixtures invalidated comparison
+historical solver replay and GD21 comparison	0	919, 920, 921, 512 inventories and separate diagnostics
+diagnostic alias corpus	0	222 accepted, 240 conflicts, 114 conservative, 0 missed
+concurrent publication and fixed relinks	0	2472 launches, 32 forced, three fixed relinks match
+first preprocessing attempt	2	output directory absent, preserved
+preprocessing retry, supplemental rebuild, snapshots and comparison	0	all three trees
+make test and make pre-tag initial preparation	2	stalled Wine startup stopped before tests, child 143
+make pre-tag retry	2	0 failures and 3 unsupported groups
+make fuzz-replay	2	261 resolved, 60 historical exclusions
+make verify-saved-decisions	0	321 matched, 0 mismatches
+GD21 package check	0	all four SHA-256 digests
+hardware package and reconstruction	0	173 payload hashes, 51 hardware, 17 runtime, 189 modes
+review supplements in three source roots	0	identical preprocessed inputs and argument records
+review preflight	0	72 successful and 12 expected unsupported translation results
+make test retry	2	0 failures and 4 unsupported groups
+compression parity comparison	0	294 rows byte-identical to GD21
+make -f final/review.mk original	0	16,062 file digests, 16,842 modes, byte-identical reconstruction, 72 successes and 12 expected unsupported
+make -f final/review.mk compact	0	16,063 file digests, 16,843 modes, byte-identical reconstruction, 72 successes and 12 expected unsupported
+compare extracted records and original permissions	0	identical history, argument records, original mode list and final log trees
+verify both detached manifests after replay	0	3,228 rows per extraction
+verify package and replay digests	0	four packages, four workflow logs, six extracted manifests

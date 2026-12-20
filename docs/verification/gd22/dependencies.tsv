@@ -1,0 +1,19 @@
+id	quantified production goal	GD21	GD22	method and source	subordinate goals
+GD20-GD21	Inherited h, typed storage, local and strict views for this source	conditional	inherited	imports22, GD20 and GD21 replay	kernel service GD-01 and open historical goals
+init	Every observed init request returns with empty table or aborts	component	local	base22 and sc_intern_init	GD20-GD21
+prefix	Every initialized positive position can be selected within E	component	local	gd22_check and prefix_step	GD20-GD21
+capacity	Every reachable power and admissible count supports next operation or terminal guard	local	local	capacities and sc_intern_n	init
+placement	Every vacant-slot store and inverse update extend the map by exactly one pair	open	local	inverse_step	init prefix
+probe	For all starts and displacements below B, wrapped steps permute slots	open	local	permutation and progress22	prefix capacity placement
+rehash	Every processed prefix of IDs represents exactly that prefix in replacement buckets	open	local	migration22 and rebuild22	capacity placement probe
+realloc	Every initialized entry value transfers to a successful replacement generation	component	local	prefix_step and transitions22	prefix capacity
+strndup	Every successful copy of a readable sequence has an initialized comparison prefix	component	local	string_prefix22 and sc_arena_strndup	GD20-GD21
+publication	Every modeled returning miss restores the stable count and image	open	local	transitions22 and observe22	placement probe rehash realloc strndup
+framed-history	Every finite sequence of represented calls preserves arbitrary-ID observation	open	local	observe22 least fixed point	init prefix capacity placement probe rehash realloc strndup publication
+external-writers	All intervening writes preserve the table generations, allocator state and string contents	open	open	typed members and effects22 require alias frames	GD20-GD21 framed-history
+caller-inputs	All calls have current owner, stable readable input and required key length	open	open	sc_pp_text, sc_lex_file and remaining projected calls	GD20-GD21 framed-history
+last-uses	Every consumer finishes before its referenced storage retires	open	open	sc_intern_str, sc_intern_len and owner teardown cuts	GD20-GD21 framed-history
+external-applicability	All concrete call boundaries simulate represented operations	open	open	closure22 bits 1,2,4	external-writers caller-inputs last-uses
+production-history	Every required occupied lookup references a live initialized entry and readable string	open	open	sc_intern_n 86–87, closure22 mask 7	framed-history external-applicability
+parser-premise	Every tag call preserves pending count, declaration objects and ownership	open	open	sc_parse_block_item 1227–1235	GD20-GD21 production-history
+merge-interner-component	Parser callers supply the interner component of MERGE	open	open	sc_parse and frontend_parse_source	parser-premise

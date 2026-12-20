@@ -5,6 +5,11 @@ A standalone compiler for **Safe C23**, a checked dialect of ISO C23. The compil
 MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emits platform C ABI executables directly, and generated safe binaries use deterministic cleanup. The release safety requirement covers both backends and their library and FFI boundaries. [Compiler specification](docs/SPEC.md#hard-engineering-rules)
 
 ## Unreleased
+
+### Indexed interner storage (GD22)
+
+Run `make -j6 verify-interner-invariant` to replay both certificates and regenerate `build/gd22/history.tsv`. The checker follows one arbitrary symbol ID through probing, rehash, entry replacement and publication. The [GD22 report](docs/verification/gd22/report.md) explains why the production theorem still requires caller, writer and lifetime proofs. See the [26 criteria](docs/verification/gd22/matrix.tsv) and [independent replay instructions](docs/verification/gd22/review.md).
+
 ### Parser storage and declaration growth
 
 The frontend checks for overflow before growing the interner, advancing the local tag count, resizing the declaration array and adding unit lengths. Run `make -j6 verify-gd21` to replay the typed storage, tag insertion and write checks. The [GD21 report](docs/verification/gd21/report.md) explains which caller and lifetime conditions remain open for scope entry.
