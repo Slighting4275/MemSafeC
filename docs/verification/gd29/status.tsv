@@ -1,0 +1,36 @@
+workflow	exit	interpretation
+GD28 identities and baseline replay	0	original replay with 144 accepted and 24 expected unsupported across two retained generations. Recompiled focused checks and policy
+historical policy first attempt	2	archive ran from wrong prefix, no targets
+historical policy final	0	235 243 246 249 from exact older sources and 258 at base
+focused and aliases	0	GD2 through GD29, separate GD28 wide
+make -j6 verify-proofs	0	exact candidate
+make verify-filc-policy	0	265 commands, 10 overrides and 2 implicit rules refused
+make -j6 verify-universal-scope-entry	0	conditional
+make verify-interner-invariant	0	conditional
+make verify-interner-history	0	conditional
+make safety-validation	0	seven gates
+VERIFY_CROSS=1 make -j6 release-validation	2	reporter 1, nine gates passed, physical evidence missing
+make -j6 prepare-hardware-probes	0	no external assessment
+make codegen-identity	0	2928 comparisons
+make pre-tag	2	zero failures and three unsupported groups
+make fuzz-replay	2	runner 1, baseline exclusions
+fuzz_m3 separate streams	1	261 resolutions, 60 exclusions
+make verify-saved-decisions	0	321 decisions, 57 diagnostics, 3 unsupported, no mismatch
+publication and fixed relinks	0	2472 launches, 32 relinks, 3 equal fixed links
+solver input checks during generation	1	294 then 293 unavailable
+solver final	0	full inputs, four exports and diagnostics
+source distributions and extracted checks	0	three source identities and two extracted builds
+review comparisons	0	in-tree masks for 1143 subjects. Handoff plus hide heads separately on three roots
+hardware local run	0	21 comparisons on three available platforms
+make test	2	zero failures, four unsupported groups and 294 matching compression rows
+hardware reconstruction and extracted replay	0	347 payload, 369 mode, 51 named, 17 runtime, 21 comparisons, post-run integrity
+original reconstruction	0	all bytes equal
+compact initial reconstruction	0	all bytes equal but 12 fixture paths shared an inode
+compact initial witness	1	SC0029 in the blank-header check. Concurrent GD25 writers used one route.h
+compact initial replay	2	GD25 witness exited 1, B stopped in candidate.mk
+compact replacement staging	0	isolated route.h, deep.h and primitive fixtures. All 41268 hashes and 43305 modes still agree
+original replay	0	216 accepted, 36 expected unsupported, post-replay hashes verified
+detached output count	0	identical stdout and stderr, corrected totals 4 exact, 4 write errors, 3 empty
+compact replacement reconstruction	0	compared against final archive byte for byte, matching extracted modes and original checksums
+compact replacement replay	0	216 accepted, 36 expected unsupported, 117 current comparisons and post-replay hashes
+documentation first commit	1	local privacy hook rejected raw write data. Replaced Git table with totals and digest of retained private evidence

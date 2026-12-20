@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen append traces (GD29)
+
+- Checked the preprocessing vector append under its local storage contract, including capture by value, relocation, terminal stops and preservation of initialized elements.
+- Traced 88 header cases through conditional and ordinary expansion, plus two injected allocation failures. Checked cache reuse and disposal against the GD27 child certificate.
+- Added focused verification for parser and emitter transfers. The [GD29 report](docs/verification/gd29/report.md) separates local results from the remaining caller obligations. Production behavior and language features are unchanged.
+
 ### MSC-024 bindgen spelling and consumption (GD28)
 
 - Preserved full token spelling coordinates across the 32-bit boundary. Tag comparison now reads the numeric member selected by the token kind.

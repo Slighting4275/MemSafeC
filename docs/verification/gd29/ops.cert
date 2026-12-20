@@ -1,0 +1,16 @@
+vector 16 2 2
+tokens->len == tokens->cap
+tokens->cap > (
+size_t cap = tokens->cap
+realloc(tokens->data,
+if (data == nullptr) abort();
+tokens->data = data;
+tokens->cap = cap;
+tokens->data[tokens->len++] = tok;
+ScPpTokens input = {};
+sc_pp_push(&input, tokens[i - 1]);
+while (input.len > 0 && ok)
+ScPpToken item = input.data[--input.len];
+ok = sc_pp_expand_macro(pp, m, item, &input);
+sc_pp_push(out, item);
+free(input.data);

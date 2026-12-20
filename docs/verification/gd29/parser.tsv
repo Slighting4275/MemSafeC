@@ -1,0 +1,4 @@
+cursor	1 advance	2 scoped restores	block_item success strictly consumes from non-EOF	missing semicolon refused
+parser	15 stores	6 comma	3 semicolon	2 block	1 cases	3 separate budgets
+entry	valid token vector ending in EOF, no external parser writes, valid pointees and returning services
+bindings	13 doubling stores	25 local scalar declarations	27 authorized mutations

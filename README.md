@@ -6,6 +6,10 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen argument expansion (GD29)
+
+A failed expansion can leave its cache marked and still own a partial token list. GD29 checks how the list grows, when a caller may read it, and which caller releases it. Run `make -j6 verify-gd29` to replay the proof and the instrumented header tests. See the [qualification report](docs/verification/gd29/report.md) for the remaining gaps in recursive storage preservation and final use.
+
 ### Private bindgen spelling and type emission (GD28)
 
 Preprocessing now preserves token offsets and lengths beyond 32 bits. Bindgen emits long pointer chains without a recursive call per star. Run `make -j6 verify-gd28` for the spelling, cache, scanner and consumer checks. The separate `make verify-gd28-wide` regression reads more than four GiB.
