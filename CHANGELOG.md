@@ -3,6 +3,13 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+
+### MSC-024 indexed interner storage (GD22)
+
+- Add independent Fil-C replay for indexed bounds, vacant-slot placement, cyclic probes, table generations and the publication order of new entries.
+- Track direct calls, typed interner member accesses and possible effects across the production call graph. Keep the three unresolved requirements visible through the parser and MERGE dependencies.
+- Include both checks in `verify-proofs`. Production compiler behavior and primitive h qualification are unchanged.
+
 ### MSC-024 storage and provenance (GD21)
 
 - Guard bucket doubling, tag and declaration counts, temporary vector growth and merged unit totals. Initialize local record flags with their declaration.

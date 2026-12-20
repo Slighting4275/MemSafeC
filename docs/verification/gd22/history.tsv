@@ -1,0 +1,1037 @@
+site	arena	build/gd20/backend/abi.ast	6015	src/backend/abi.c	abi_locs	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/abi.ast	6835	src/backend/abi.c	sc_abi_compute_sig	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/cfg.ast	5368	src/backend/cfg.c	sc_lir_build_cfg	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/cfg.ast	5385	src/backend/cfg.c	sc_lir_build_cfg	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/cfg.ast	5402	src/backend/cfg.c	sc_lir_build_cfg	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/cfg.ast	5419	src/backend/cfg.c	sc_lir_build_cfg	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/cfg.ast	5438	src/backend/cfg.c	sc_lir_build_cfg	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/cfg.ast	5454	src/backend/cfg.c	sc_lir_build_cfg	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/cfg.ast	5750	src/backend/cfg.c	sc_lir_build_cfg	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/cfg.ast	6550	src/backend/cfg.c	sc_lir_values	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/codeobj.ast	6291	src/backend/codeobj.c	sc_codeobj_add_location	call	 CallExpr sc_arena_calloc_aligned arena
+site	lookup-or-insert	build/gd20/backend/dwarf.ast	7273	src/backend/dwarf.c	dwarf_string	call	 CallExpr sc_intern ->strings d
+site	observe	build/gd20/backend/dwarf.ast	7364	src/backend/dwarf.c	dwarf_symbol	call	 CallExpr sc_intern_str ->intern ->input d
+site	arena	build/gd20/backend/dwarf.ast	8006	src/backend/dwarf.c	dwarf_type	call	 CallExpr sc_arena_calloc_aligned ->arena d
+site	observe	build/gd20/backend/dwarf.ast	8531	src/backend/dwarf.c	dwarf_type_name	call	 CallExpr sc_intern_str ->intern ->input d
+site	observe	build/gd20/backend/dwarf.ast	8554	src/backend/dwarf.c	dwarf_type_name	call	 CallExpr sc_intern_str ->intern ->input d
+site	observe	build/gd20/backend/dwarf.ast	8912	src/backend/dwarf.c	dwarf_variant_union	call	 CallExpr sc_intern_str ->intern ->input d
+site	observe	build/gd20/backend/dwarf.ast	9441	src/backend/dwarf.c	dwarf_emit_type	call	 CallExpr sc_intern_str ->intern ->input d
+site	observe	build/gd20/backend/dwarf.ast	12586	src/backend/dwarf.c	dwarf_emit_variable	call	 CallExpr sc_intern_str ->intern ->input d
+site	arena	build/gd20/backend/dwarf.ast	13803	src/backend/dwarf.c	sc_dwarf_build	call	 CallExpr sc_arena_init .arena d
+site	initialize	build/gd20/backend/dwarf.ast	13811	src/backend/dwarf.c	sc_dwarf_build	call	 CallExpr sc_intern_init .strings d
+site	arena	build/gd20/backend/dwarf.ast	13836	src/backend/dwarf.c	sc_dwarf_build	call	 CallExpr sc_arena_calloc_aligned .arena d
+site	retire	build/gd20/backend/dwarf.ast	14413	src/backend/dwarf.c	sc_dwarf_build	call	 CallExpr sc_intern_destroy .strings d
+site	arena	build/gd20/backend/dwarf.ast	14433	src/backend/dwarf.c	sc_dwarf_build	call	 CallExpr sc_arena_destroy .arena d
+site	lookup-or-insert	build/gd20/backend/enc_aarch64.ast	16812	src/backend/enc_aarch64.c	sc_encode_aarch64	call	 CallExpr sc_intern intern
+site	arena	build/gd20/backend/enc_driver.ast	5517	src/backend/enc_driver.c	enc_function	call	 CallExpr sc_arena_calloc_aligned arena
+site	lookup-or-insert	build/gd20/backend/enc_x86_64.ast	28820	src/backend/enc_x86_64.c	sc_encode_x86_64	call	 CallExpr sc_intern intern
+site	arena	build/gd20/backend/inline.ast	5997	src/backend/inline.c	inline_prepare	call	 CallExpr sc_arena_calloc_aligned scratch
+site	arena	build/gd20/backend/inline.ast	6106	src/backend/inline.c	inline_prepare	call	 CallExpr sc_arena_calloc_aligned scratch
+site	arena	build/gd20/backend/inline.ast	7175	src/backend/inline.c	inline_inst	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/inline.ast	7376	src/backend/inline.c	inline_site	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/inline.ast	8584	src/backend/inline.c	sc_lir_inline	call	 CallExpr sc_arena_init scratch
+site	arena	build/gd20/backend/inline.ast	8595	src/backend/inline.c	sc_lir_inline	call	 CallExpr sc_arena_calloc_aligned scratch
+site	arena	build/gd20/backend/inline.ast	8813	src/backend/inline.c	sc_lir_inline	call	 CallExpr sc_arena_destroy scratch
+site	lookup-or-insert	build/gd20/backend/link_obj.ast	7309	src/backend/link_obj.c	lo_link_elf	call	 CallExpr sc_intern intern
+site	lookup-or-insert	build/gd20/backend/link_obj.ast	7699	src/backend/link_obj.c	lo_link_elf	call	 CallExpr sc_intern intern
+site	lookup-or-insert	build/gd20/backend/link_obj.ast	8520	src/backend/link_obj.c	lo_link_coff	call	 CallExpr sc_intern intern
+site	lookup-or-insert	build/gd20/backend/link_obj.ast	8865	src/backend/link_obj.c	lo_link_coff	call	 CallExpr sc_intern intern
+site	observe	build/gd20/backend/link_obj.ast	9421	src/backend/link_obj.c	sc_codeobj_resolve_calls	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/backend/link_obj.ast	9589	src/backend/link_obj.c	sc_codeobj_resolve_calls	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/backend/link_obj.ast	9617	src/backend/link_obj.c	sc_codeobj_resolve_calls	call	 CallExpr sc_intern_str intern
+site	arena	build/gd20/backend/lir.ast	7445	src/backend/lir.c	lir_get_label_bb	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir.ast	8089	src/backend/lir.c	lir_debug_var	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	observe	build/gd20/backend/lir.ast	15046	src/backend/lir.c	lir_lower_lvalue_addr_impl	call	 CallExpr sc_intern_str ->intern lc
+site	observe	build/gd20/backend/lir.ast	19863	src/backend/lir.c	lir_lower_expr_impl	call	 CallExpr sc_intern_str ->intern lc
+site	arena	build/gd20/backend/lir.ast	26640	src/backend/lir.c	lir_lower_abi_call	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir.ast	26794	src/backend/lir.c	lir_lower_abi_call	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir.ast	27103	src/backend/lir.c	lir_lower_abi_call	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir.ast	27128	src/backend/lir.c	lir_lower_abi_call	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	observe	build/gd20/backend/lir.ast	27660	src/backend/lir.c	lir_lower_call_impl	call	 CallExpr sc_intern_str ->intern lc
+site	arena	build/gd20/backend/lir.ast	27746	src/backend/lir.c	lir_lower_call_impl	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	observe	build/gd20/backend/lir.ast	28137	src/backend/lir.c	lir_lower_call_impl	call	 CallExpr sc_intern_str ->intern lc
+site	arena	build/gd20/backend/lir.ast	28284	src/backend/lir.c	lir_debug_child_scope	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir.ast	33193	src/backend/lir.c	lir_lower_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir.ast	33553	src/backend/lir.c	sc_lir_lower	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/lir.ast	33838	src/backend/lir.c	sc_lir_lower	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/lir.ast	34015	src/backend/lir.c	sc_lir_lower	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/lir.ast	34305	src/backend/lir.c	sc_lir_lower	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/lir.ast	34424	src/backend/lir.c	sc_lir_lower	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/lir.ast	34627	src/backend/lir.c	sc_lir_lower	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/lir.ast	34679	src/backend/lir.c	sc_lir_lower	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/lir_builtins.ast	19094	src/backend/lir_builtins.c	lir_lower_builtin	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_builtins.ast	19179	src/backend/lir_builtins.c	lir_lower_builtin	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	6160	src/backend/lir_loops.c	lir_vector_slice_plan	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	6963	src/backend/lir_loops.c	lir_analyze_vector_expr	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	11293	src/backend/lir_loops.c	lir_emit_widening_dot	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	12215	src/backend/lir_loops.c	lir_lower_narrow_loop	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	12463	src/backend/lir_loops.c	lir_lower_narrow_loop	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	12585	src/backend/lir_loops.c	lir_lower_narrow_loop	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	15489	src/backend/lir_loops.c	lir_lower_byte_loop	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	22362	src/backend/lir_loops.c	lir_metrics_update	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	22852	src/backend/lir_loops.c	lir_color_weights	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	23573	src/backend/lir_loops.c	lir_trunc_version	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/lir_loops.ast	23855	src/backend/lir_loops.c	lir_trunc_version	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/backend/loop.ast	5554	src/backend/loop.c	sc_check_stack_init	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/loop.ast	5828	src/backend/loop.c	sc_lir_promote_stack	call	 CallExpr sc_arena_init arena
+site	arena	build/gd20/backend/loop.ast	5865	src/backend/loop.c	sc_lir_promote_stack	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/loop.ast	5881	src/backend/loop.c	sc_lir_promote_stack	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/loop.ast	6246	src/backend/loop.c	sc_lir_promote_stack	call	 CallExpr sc_arena_destroy arena
+site	arena	build/gd20/backend/loop.ast	6729	src/backend/loop.c	sc_lir_promote_stack	call	 CallExpr sc_arena_destroy arena
+site	arena	build/gd20/backend/loop.ast	7185	src/backend/loop.c	sc_lir_hoist_loops	call	 CallExpr sc_arena_init outer
+site	arena	build/gd20/backend/loop.ast	7206	src/backend/loop.c	sc_lir_hoist_loops	call	 CallExpr sc_arena_calloc_aligned outer
+site	arena	build/gd20/backend/loop.ast	7330	src/backend/loop.c	sc_lir_hoist_loops	call	 CallExpr sc_arena_init arena
+site	arena	build/gd20/backend/loop.ast	7369	src/backend/loop.c	sc_lir_hoist_loops	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/loop.ast	7784	src/backend/loop.c	sc_lir_hoist_loops	call	 CallExpr sc_arena_destroy arena
+site	arena	build/gd20/backend/loop.ast	7789	src/backend/loop.c	sc_lir_hoist_loops	call	 CallExpr sc_arena_destroy outer
+site	arena	build/gd20/backend/loop.ast	8092	src/backend/loop.c	sc_lir_rotate_loops	call	 CallExpr sc_arena_init arena
+site	arena	build/gd20/backend/loop.ast	8123	src/backend/loop.c	sc_lir_rotate_loops	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/loop.ast	8469	src/backend/loop.c	sc_lir_rotate_loops	call	 CallExpr sc_arena_init attempt
+site	arena	build/gd20/backend/loop.ast	8618	src/backend/loop.c	sc_lir_rotate_loops	call	 CallExpr sc_arena_calloc_aligned attempt
+site	arena	build/gd20/backend/loop.ast	8760	src/backend/loop.c	sc_lir_rotate_loops	call	 CallExpr sc_arena_destroy attempt
+site	arena	build/gd20/backend/loop.ast	8765	src/backend/loop.c	sc_lir_rotate_loops	call	 CallExpr sc_arena_destroy arena
+site	arena	build/gd20/backend/regalloc.ast	5590	src/backend/regalloc.c	ra_debug_live	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	5760	src/backend/regalloc.c	ra_debug_constants	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	6058	src/backend/regalloc.c	ra_debug_stack_scopes	call	 CallExpr sc_arena_calloc_aligned scratch
+site	arena	build/gd20/backend/regalloc.ast	6263	src/backend/regalloc.c	ra_debug_stack_scopes	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	6334	src/backend/regalloc.c	ra_record_debug_liveness	call	 CallExpr sc_arena_init scratch
+site	arena	build/gd20/backend/regalloc.ast	6436	src/backend/regalloc.c	ra_record_debug_liveness	call	 CallExpr sc_arena_destroy scratch
+site	arena	build/gd20/backend/regalloc.ast	6456	src/backend/regalloc.c	ra_record_debug_liveness	call	 CallExpr sc_arena_calloc_aligned scratch
+site	arena	build/gd20/backend/regalloc.ast	6757	src/backend/regalloc.c	ra_record_debug_liveness	call	 CallExpr sc_arena_destroy scratch
+site	arena	build/gd20/backend/regalloc.ast	7124	src/backend/regalloc.c	ra_loop_weights	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	7176	src/backend/regalloc.c	ra_loop_weights	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	7873	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	7928	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_init scratch
+site	arena	build/gd20/backend/regalloc.ast	7949	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_calloc_aligned scratch
+site	arena	build/gd20/backend/regalloc.ast	7989	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_calloc_aligned scratch
+site	arena	build/gd20/backend/regalloc.ast	8040	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	8059	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	8959	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_calloc_aligned scratch
+site	arena	build/gd20/backend/regalloc.ast	8982	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	9533	src/backend/regalloc.c	ra_assign_regs	call	 CallExpr sc_arena_destroy scratch
+site	arena	build/gd20/backend/regalloc.ast	9739	src/backend/regalloc.c	sc_lir_regalloc	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	9766	src/backend/regalloc.c	sc_lir_regalloc	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/regalloc.ast	9836	src/backend/regalloc.c	sc_lir_regalloc	call	 CallExpr sc_arena_init scratch
+site	arena	build/gd20/backend/regalloc.ast	9850	src/backend/regalloc.c	sc_lir_regalloc	call	 CallExpr sc_arena_destroy scratch
+site	arena	build/gd20/backend/select_aarch64.ast	6099	src/backend/select_aarch64.c	sc_a64_select	call	 CallExpr sc_arena_init arena
+site	arena	build/gd20/backend/select_aarch64.ast	6133	src/backend/select_aarch64.c	sc_a64_select	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/select_aarch64.ast	6161	src/backend/select_aarch64.c	sc_a64_select	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/select_aarch64.ast	6591	src/backend/select_aarch64.c	sc_a64_select	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/backend/select_aarch64.ast	6765	src/backend/select_aarch64.c	sc_a64_select	call	 CallExpr sc_arena_destroy arena
+site	arena	build/gd20/check/borrowck.ast	5546	src/check/borrowck.c	sc_bstate_alloc	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	5593	src/check/borrowck.c	sc_bstate_alloc	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	5611	src/check/borrowck.c	sc_bstate_alloc	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	5629	src/check/borrowck.c	sc_bstate_alloc	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	5647	src/check/borrowck.c	sc_bstate_alloc	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	9493	src/check/borrowck.c	sc_check_borrows_func	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	9509	src/check/borrowck.c	sc_check_borrows_func	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	9570	src/check/borrowck.c	sc_check_borrows_func	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	9834	src/check/borrowck.c	sc_check_borrows_func	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	9850	src/check/borrowck.c	sc_check_borrows_func	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/borrowck.ast	10134	src/check/borrowck.c	sc_check_borrows_func	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/regionck.ast	5347	src/check/regionck.c	sc_region_layout	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	5449	src/check/regionck.c	sc_region_layout	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	6428	src/check/regionck.c	sc_region_summary_inputs	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	6559	src/check/regionck.c	sc_region_summary_inputs	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	6750	src/check/regionck.c	sc_region_collect	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	6772	src/check/regionck.c	sc_region_collect	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	6909	src/check/regionck.c	sc_region_collect	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	7027	src/check/regionck.c	sc_region_collect	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	7660	src/check/regionck.c	sc_region_collect	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	7717	src/check/regionck.c	sc_region_collect	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	8828	src/check/regionck.c	sc_region_outlives	call	 CallExpr sc_arena_encloses ->stmt ->arena src
+site	arena	build/gd20/check/regionck.ast	8854	src/check/regionck.c	sc_region_outlives	call	 CallExpr sc_arena_encloses ->stmt ->arena src
+site	arena	build/gd20/check/regionck.ast	11889	src/check/regionck.c	sc_region_add_writer	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	12012	src/check/regionck.c	sc_region_index_writers	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	14225	src/check/regionck.c	sc_region_mutations	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	14971	src/check/regionck.c	sc_region_range	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	15032	src/check/regionck.c	sc_region_leaf_holder	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	16459	src/check/regionck.c	sc_region_export_call	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	16477	src/check/regionck.c	sc_region_export_call	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	16827	src/check/regionck.c	sc_region_export_call	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	17091	src/check/regionck.c	sc_region_export_call	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	17370	src/check/regionck.c	sc_region_export_flow	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	17706	src/check/regionck.c	sc_region_export_flow	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	17962	src/check/regionck.c	sc_region_bind_holders	call	 CallExpr sc_arena_calloc_aligned ->scratch check
+site	arena	build/gd20/check/regionck.ast	18432	src/check/drop_substitution.h	sc_drop_path_add	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/regionck.ast	18540	src/check/drop_substitution.h	sc_drop_copy_add	call	 CallExpr sc_arena_calloc_aligned ->scratch body
+site	arena	build/gd20/check/regionck.ast	19544	src/check/drop_substitution.h	sc_drop_collect	call	 CallExpr sc_arena_calloc_aligned ->scratch body
+site	arena	build/gd20/check/regionck.ast	19744	src/check/drop_substitution.h	sc_drop_union	call	 CallExpr sc_arena_calloc_aligned ->export_arena check
+site	arena	build/gd20/check/regionck.ast	20364	src/check/drop_walk.h	sc_walk_insert	call	 CallExpr sc_arena_calloc_aligned ->pool w
+site	arena	build/gd20/check/regionck.ast	21605	src/check/drop_walk.h	sc_drop_walk	call	 CallExpr sc_arena_init .pool w
+site	arena	build/gd20/check/regionck.ast	21618	src/check/drop_walk.h	sc_drop_walk	call	 CallExpr sc_arena_calloc_aligned .pool w
+site	arena	build/gd20/check/regionck.ast	21733	src/check/drop_walk.h	sc_drop_walk	call	 CallExpr sc_arena_destroy .pool w
+site	arena	build/gd20/check/regionck.ast	23380	src/check/regionck.c	sc_region_allocate_solver	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/regionck.ast	23402	src/check/regionck.c	sc_region_allocate_solver	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/regionck.ast	23420	src/check/regionck.c	sc_region_allocate_solver	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/regionck.ast	23438	src/check/regionck.c	sc_region_allocate_solver	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/regionck.ast	23456	src/check/regionck.c	sc_region_allocate_solver	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/regionck.ast	23971	src/check/regionck.c	sc_region_return_sources	call	 CallExpr sc_arena_calloc_aligned storage
+site	arena	build/gd20/check/regionck.ast	24141	src/check/regionck.c	sc_check_regions	call	 CallExpr sc_arena_init arena
+site	arena	build/gd20/check/regionck.ast	24153	src/check/regionck.c	sc_check_regions	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/check/regionck.ast	24564	src/check/regionck.c	sc_check_regions	call	 CallExpr sc_arena_destroy arena
+site	observe	build/gd20/check/vrp.ast	6880	src/check/vrp.c	sc_slice_len	call	 CallExpr sc_intern_str ->intern ->sema v
+site	observe	build/gd20/check/vrp.ast	12277	src/check/vrp.c	sc_extent	call	 CallExpr sc_intern_len ->intern ->sema v
+site	arena	build/gd20/check/vrp.ast	16779	src/check/vrp.c	sc_label_block	call	 CallExpr sc_arena_calloc_aligned ->scratch v
+site	arena	build/gd20/check/vrp.ast	18127	src/check/vrp.c	sc_initial_state	call	 CallExpr sc_arena_calloc_aligned ->scratch v
+site	arena	build/gd20/check/vrp.ast	18193	src/check/vrp.c	sc_alloc_states	call	 CallExpr sc_arena_calloc_aligned ->scratch v
+site	arena	build/gd20/check/vrp.ast	18242	src/check/vrp.c	sc_alloc_states	call	 CallExpr sc_arena_calloc_aligned ->scratch v
+site	arena	build/gd20/check/vrp.ast	18318	src/check/vrp.c	sc_widen_cfg	call	 CallExpr sc_arena_calloc_aligned ->scratch v
+site	arena	build/gd20/check/vrp.ast	18337	src/check/vrp.c	sc_widen_cfg	call	 CallExpr sc_arena_calloc_aligned ->scratch v
+site	arena	build/gd20/check/vrp.ast	19217	src/check/vrp.c	sc_check_function	call	 CallExpr sc_arena_init .scratch v
+site	arena	build/gd20/check/vrp.ast	19419	src/check/vrp.c	sc_check_function	call	 CallExpr sc_arena_destroy .scratch v
+site	observe	build/gd20/check/vrp.ast	19559	src/check/vrp.c	sc_run_vrp	call	 CallExpr sc_intern_str ->intern sema
+site	observe	build/gd20/codegen/emit_c23.ast	8361	src/codegen/emit_c23.c	sc_format_slice_name	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/codegen/emit_c23.ast	9589	src/codegen/emit_c23.c	sc_emit_type	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	9660	src/codegen/emit_c23.c	sc_emit_type	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	10330	src/codegen/emit_c23.c	sc_emit_short_drop	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	10372	src/codegen/emit_c23.c	sc_emit_short_drop	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	10404	src/codegen/emit_c23.c	sc_emit_short_drop	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	10503	src/codegen/emit_c23.c	sc_emit_short_drop	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	10549	src/codegen/emit_c23.c	sc_emit_drop_flag_decl	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	10769	src/codegen/emit_c23.c	sc_emit_exit	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	10853	src/codegen/emit_c23.c	sc_emit_exit	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	12796	src/codegen/emit_c23.c	sc_emit_temporary_decls	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	12822	src/codegen/emit_c23.c	sc_emit_temporary_decls	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	13077	src/codegen/emit_c23.c	sc_emit_expr_value	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	13088	src/codegen/emit_c23.c	sc_emit_expr_value	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	13617	src/codegen/emit_c23.c	sc_emit_place_update	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	14186	src/codegen/emit_c23.c	sc_emit_expr_inner	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	14199	src/codegen/emit_c23.c	sc_emit_expr_inner	call	 CallExpr sc_intern_len ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	14234	src/codegen/emit_c23.c	sc_emit_expr_inner	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	16096	src/codegen/emit_c23.c	sc_emit_expr_inner	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	16730	src/codegen/emit_c23.c	sc_emit_expr_inner	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	17724	src/codegen/emit_c23.c	sc_emit_expr_inner	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	17834	src/codegen/emit_c23.c	sc_emit_expr_inner	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	18362	src/codegen/emit_c23.c	sc_emit_stmt	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	19126	src/codegen/emit_c23.c	sc_emit_stmt	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	19606	src/codegen/emit_c23.c	sc_emit_stmt	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	19644	src/codegen/emit_c23.c	sc_emit_stmt	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	19687	src/codegen/emit_c23.c	sc_emit_stmt	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	19808	src/codegen/emit_c23.c	sc_emit_stmt	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	20215	src/codegen/emit_c23.c	sc_emit_function	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	20310	src/codegen/emit_c23.c	sc_emit_function	call	 CallExpr sc_intern_str ->intern em
+site	observe	build/gd20/codegen/emit_c23.ast	20752	src/codegen/emit_c23.c	sc_emit_c23	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/codegen/emit_c23.ast	20792	src/codegen/emit_c23.c	sc_emit_c23	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/codegen/emit_c23.ast	20878	src/codegen/emit_c23.c	sc_emit_c23	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/codegen/emit_c23.ast	21023	src/codegen/emit_c23.c	sc_emit_c23	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/codegen/emit_c23.ast	21157	src/codegen/emit_c23.c	sc_emit_c23	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/codegen/emit_c23.ast	21300	src/codegen/emit_c23.c	sc_emit_c23	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/codegen/emit_c23.ast	21454	src/codegen/emit_c23.c	sc_emit_c23	call	 CallExpr sc_intern_str intern
+site	arena	build/gd20/common/arena.ast	2083	src/common/arena.c	sc_align_up	call	 CallExpr sc_arena_oom
+site	arena	build/gd20/common/arena.ast	2109	src/common/arena.c	sc_arena_new_chunk	call	 CallExpr sc_arena_oom
+site	arena	build/gd20/common/arena.ast	2137	src/common/arena.c	sc_arena_new_chunk	call	 CallExpr sc_arena_oom
+site	arena	build/gd20/common/arena.ast	2438	src/common/arena.c	sc_arena_alloc_aligned	call	 CallExpr sc_arena_new_chunk chunk_cap
+site	arena	build/gd20/common/arena.ast	2500	src/common/arena.c	sc_arena_calloc_aligned	call	 CallExpr sc_arena_oom
+site	arena	build/gd20/common/arena.ast	2505	src/common/arena.c	sc_arena_calloc_aligned	call	 CallExpr sc_arena_alloc_aligned arena
+site	arena	build/gd20/common/arena.ast	2558	src/common/arena.c	sc_arena_strndup	call	 CallExpr sc_arena_oom
+site	arena	build/gd20/common/arena.ast	2564	src/common/arena.c	sc_arena_strndup	call	 CallExpr sc_arena_alloc_aligned arena
+site	arena	build/gd20/common/arena.ast	2607	src/common/arena.c	sc_arena_strdup	call	 CallExpr sc_arena_strndup arena
+site	arena	build/gd20/common/bitset.ast	766	src/common/bitset.c	sc_bitset_new	call	 CallExpr sc_arena_calloc_aligned arena
+site	helper	build/gd20/common/intern.ast	2066	src/common/intern.c	sc_intern_oom	call	 CallExpr fputs
+site	helper	build/gd20/common/intern.ast	2074	src/common/intern.c	sc_intern_oom	call	 CallExpr abort
+site	interner-candidate	build/gd20/common/intern.ast	2082	src/common/intern.c	sc_fnv1a	init	 VarDecl h
+site	interner-candidate	build/gd20/common/intern.ast	2087	src/common/intern.c	sc_fnv1a	init	 VarDecl i
+site	interner-candidate	build/gd20/common/intern.ast	2096	src/common/intern.c	sc_fnv1a	increment	 UnaryOperator i
+site	interner-candidate	build/gd20/common/intern.ast	2099	src/common/intern.c	sc_fnv1a	update	 CompoundAssignOperator h
+site	interner-candidate	build/gd20/common/intern.ast	2109	src/common/intern.c	sc_fnv1a	update	 CompoundAssignOperator h
+site	interner-candidate	build/gd20/common/intern.ast	2128	src/common/intern.c	sc_next_pow2	increment	 UnaryOperator v
+site	interner-candidate	build/gd20/common/intern.ast	2130	src/common/intern.c	sc_next_pow2	update	 CompoundAssignOperator v
+site	interner-candidate	build/gd20/common/intern.ast	2136	src/common/intern.c	sc_next_pow2	update	 CompoundAssignOperator v
+site	interner-candidate	build/gd20/common/intern.ast	2142	src/common/intern.c	sc_next_pow2	update	 CompoundAssignOperator v
+site	interner-candidate	build/gd20/common/intern.ast	2148	src/common/intern.c	sc_next_pow2	update	 CompoundAssignOperator v
+site	interner-candidate	build/gd20/common/intern.ast	2154	src/common/intern.c	sc_next_pow2	update	 CompoundAssignOperator v
+site	helper	build/gd20/common/intern.ast	2173	src/common/intern.c	sc_intern_rehash	call	 CallExpr calloc new_bucket_cap
+site	interner-candidate	build/gd20/common/intern.ast	2171	src/common/intern.c	sc_intern_rehash	init	 VarDecl new_buckets
+site	helper	build/gd20/common/intern.ast	2187	src/common/intern.c	sc_intern_rehash	call	 CallExpr sc_intern_oom
+site	interner-candidate	build/gd20/common/intern.ast	2191	src/common/intern.c	sc_intern_rehash	init	 VarDecl mask
+site	interner-candidate	build/gd20/common/intern.ast	2199	src/common/intern.c	sc_intern_rehash	init	 VarDecl id
+site	interner-candidate	build/gd20/common/intern.ast	2210	src/common/intern.c	sc_intern_rehash	increment	 UnaryOperator id
+site	interner-candidate	build/gd20/common/intern.ast	2214	src/common/intern.c	sc_intern_rehash	init	 VarDecl slot
+site	interner-candidate	build/gd20/common/intern.ast	2239	src/common/intern.c	sc_intern_rehash	assign	 BinaryOperator slot
+site	interner-candidate	build/gd20/common/intern.ast	2250	src/common/intern.c	sc_intern_rehash	assign	 BinaryOperator [] new_buckets slot
+site	helper	build/gd20/common/intern.ast	2258	src/common/intern.c	sc_intern_rehash	call	 CallExpr free ->buckets intern
+site	interner-candidate	build/gd20/common/intern.ast	2266	src/common/intern.c	sc_intern_rehash	assign	 BinaryOperator ->buckets intern
+site	interner-candidate	build/gd20/common/intern.ast	2272	src/common/intern.c	sc_intern_rehash	assign	 BinaryOperator ->bucket_cap intern
+site	helper	build/gd20/common/intern.ast	2285	src/common/intern.c	sc_intern_init	call	 CallExpr sc_next_pow2 initial_cap
+site	interner-candidate	build/gd20/common/intern.ast	2284	src/common/intern.c	sc_intern_init	init	 VarDecl cap
+site	interner-candidate	build/gd20/common/intern.ast	2290	src/common/intern.c	sc_intern_init	assign	 BinaryOperator ->arena intern
+site	interner-candidate	build/gd20/common/intern.ast	2296	src/common/intern.c	sc_intern_init	assign	 BinaryOperator ->count intern
+site	interner-candidate	build/gd20/common/intern.ast	2302	src/common/intern.c	sc_intern_init	assign	 BinaryOperator ->entry_cap intern
+site	helper	build/gd20/common/intern.ast	2313	src/common/intern.c	sc_intern_init	call	 CallExpr calloc cap
+site	interner-candidate	build/gd20/common/intern.ast	2308	src/common/intern.c	sc_intern_init	assign	 BinaryOperator ->entries intern
+site	interner-candidate	build/gd20/common/intern.ast	2320	src/common/intern.c	sc_intern_init	assign	 BinaryOperator ->bucket_cap intern
+site	helper	build/gd20/common/intern.ast	2334	src/common/intern.c	sc_intern_init	call	 CallExpr calloc ->bucket_cap intern
+site	interner-candidate	build/gd20/common/intern.ast	2329	src/common/intern.c	sc_intern_init	assign	 BinaryOperator ->buckets intern
+site	helper	build/gd20/common/intern.ast	2360	src/common/intern.c	sc_intern_init	call	 CallExpr sc_intern_oom
+site	helper	build/gd20/common/intern.ast	2366	src/common/intern.c	sc_intern_destroy	call	 CallExpr free ->entries intern
+site	helper	build/gd20/common/intern.ast	2374	src/common/intern.c	sc_intern_destroy	call	 CallExpr free ->buckets intern
+site	interner-candidate	build/gd20/common/intern.ast	2382	src/common/intern.c	sc_intern_destroy	assign	 BinaryOperator ->entries intern
+site	interner-candidate	build/gd20/common/intern.ast	2388	src/common/intern.c	sc_intern_destroy	assign	 BinaryOperator ->buckets intern
+site	interner-candidate	build/gd20/common/intern.ast	2394	src/common/intern.c	sc_intern_destroy	assign	 BinaryOperator ->count intern
+site	interner-candidate	build/gd20/common/intern.ast	2400	src/common/intern.c	sc_intern_destroy	assign	 BinaryOperator ->entry_cap intern
+site	interner-candidate	build/gd20/common/intern.ast	2406	src/common/intern.c	sc_intern_destroy	assign	 BinaryOperator ->bucket_cap intern
+site	helper	build/gd20/common/intern.ast	2419	src/common/intern.c	sc_intern_n	call	 CallExpr sc_fnv1a s
+site	interner-candidate	build/gd20/common/intern.ast	2418	src/common/intern.c	sc_intern_n	init	 VarDecl h
+site	helper	build/gd20/common/intern.ast	2460	src/common/intern.c	sc_intern_n	call	 CallExpr sc_intern_oom
+site	helper	build/gd20/common/intern.ast	2463	src/common/intern.c	sc_intern_n	call	 CallExpr sc_intern_rehash intern
+site	interner-candidate	build/gd20/common/intern.ast	2476	src/common/intern.c	sc_intern_n	init	 VarDecl mask
+site	interner-candidate	build/gd20/common/intern.ast	2485	src/common/intern.c	sc_intern_n	init	 VarDecl slot
+site	interner-candidate	build/gd20/common/intern.ast	2506	src/common/intern.c	sc_intern_n	init	 VarDecl existing
+site	interner-candidate	build/gd20/common/intern.ast	2516	src/common/intern.c	sc_intern_n	init	 VarDecl e
+site	helper	build/gd20/common/intern.ast	2552	src/common/intern.c	sc_intern_n	call	 CallExpr memcmp ->str e
+site	interner-candidate	build/gd20/common/intern.ast	2570	src/common/intern.c	sc_intern_n	assign	 BinaryOperator slot
+site	interner-candidate	build/gd20/common/intern.ast	2596	src/common/intern.c	sc_intern_n	init	 VarDecl new_cap
+site	helper	build/gd20/common/intern.ast	2607	src/common/intern.c	sc_intern_n	call	 CallExpr realloc ->entries intern
+site	interner-candidate	build/gd20/common/intern.ast	2605	src/common/intern.c	sc_intern_n	init	 VarDecl new_entries
+site	helper	build/gd20/common/intern.ast	2627	src/common/intern.c	sc_intern_n	call	 CallExpr sc_intern_oom
+site	interner-candidate	build/gd20/common/intern.ast	2630	src/common/intern.c	sc_intern_n	assign	 BinaryOperator ->entries intern
+site	interner-candidate	build/gd20/common/intern.ast	2636	src/common/intern.c	sc_intern_n	assign	 BinaryOperator ->entry_cap intern
+site	interner-candidate	build/gd20/common/intern.ast	2644	src/common/intern.c	sc_intern_n	increment	 UnaryOperator ->count intern
+site	interner-candidate	build/gd20/common/intern.ast	2643	src/common/intern.c	sc_intern_n	init	 VarDecl id
+site	arena	build/gd20/common/intern.ast	2650	src/common/intern.c	sc_intern_n	call	 CallExpr sc_arena_strndup ->arena intern
+site	interner-candidate	build/gd20/common/intern.ast	2649	src/common/intern.c	sc_intern_n	init	 VarDecl copy
+site	interner-candidate	build/gd20/common/intern.ast	2671	src/common/intern.c	sc_intern_n	aggregate	 InitListExpr
+site	interner-candidate	build/gd20/common/intern.ast	2661	src/common/intern.c	sc_intern_n	assign	 BinaryOperator [] ->entries intern id
+site	interner-candidate	build/gd20/common/intern.ast	2680	src/common/intern.c	sc_intern_n	assign	 BinaryOperator [] ->buckets intern slot
+site	helper	build/gd20/common/intern.ast	2706	src/common/intern.c	sc_intern	call	 CallExpr strlen s
+site	lookup-or-insert	build/gd20/common/intern.ast	2699	src/common/intern.c	sc_intern	call	 CallExpr sc_intern_n intern
+site	arena	build/gd20/driver/frontend.ast	5091	src/driver/frontend.c	sc_frontend_init	call	 CallExpr sc_arena_init ->arena fe
+site	initialize	build/gd20/driver/frontend.ast	5102	src/driver/frontend.c	sc_frontend_init	call	 CallExpr sc_intern_init ->intern fe
+site	arena	build/gd20/driver/frontend.ast	5460	src/driver/frontend.c	frontend_parse	call	 CallExpr sc_arena_calloc_aligned ->arena fe
+site	retire	build/gd20/driver/frontend.ast	5984	src/driver/frontend.c	sc_frontend_destroy	call	 CallExpr sc_intern_destroy ->intern fe
+site	arena	build/gd20/driver/frontend.ast	5991	src/driver/frontend.c	sc_frontend_destroy	call	 CallExpr sc_arena_destroy ->arena fe
+site	lookup-or-insert	build/gd20/front/lex.ast	5693	src/front/lex.c	sc_lex_file	call	 CallExpr sc_intern_n intern
+site	lookup-or-insert	build/gd20/front/lex.ast	6698	src/front/lex.c	sc_lex_file	call	 CallExpr sc_intern_n intern
+site	lookup-or-insert	build/gd20/front/lex.ast	7078	src/front/lex.c	sc_lex_file	call	 CallExpr sc_intern_n intern
+site	observe	build/gd20/front/parse.ast	3874	src/front/parse.c	sc_is_builtin_type_name	call	 CallExpr sc_intern_str ->intern p
+site	observe	build/gd20/front/parse.ast	4372	src/front/parse.c	sc_parse_attributes	call	 CallExpr sc_intern_str ->intern p
+site	observe	build/gd20/front/parse.ast	4437	src/front/parse.c	sc_parse_attributes	call	 CallExpr sc_intern_str ->intern p
+site	arena	build/gd20/front/parse.ast	4826	src/front/parse.c	sc_parse_lifetime_params	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	4947	src/front/parse.c	sc_parse_base_type	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	5045	src/front/parse.c	sc_parse_base_type	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	5285	src/front/parse.c	sc_parse_base_type	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	5696	src/front/parse.c	sc_parse_base_type	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	5959	src/front/parse.c	sc_parse_base_type	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	6017	src/front/parse.c	sc_parse_base_type	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	6135	src/front/parse.c	sc_parse_base_type	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	6474	src/front/parse.c	sc_parse_type_with_declarator_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	6590	src/front/parse.c	sc_parse_type_with_declarator_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	7123	src/front/parse.c	sc_parse_type_with_declarator_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	7210	src/front/parse.c	sc_parse_type_with_declarator_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	7327	src/front/parse.c	sc_parse_type_with_declarator_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	7410	src/front/parse.c	sc_parse_type_with_declarator_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	7811	src/front/parse.c	sc_parse_init_list	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	7872	src/front/parse.c	sc_parse_init_list	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8222	src/front/parse.c	sc_parse_generic	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8277	src/front/parse.c	sc_parse_generic	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8410	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8488	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8549	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8605	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8655	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8705	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	observe	build/gd20/front/parse.ast	8744	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_intern_str ->intern p
+site	arena	build/gd20/front/parse.ast	8887	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	8946	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	9041	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	9175	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	9335	src/front/parse.c	sc_parse_primary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	9630	src/front/parse.c	sc_parse_postfix	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	9693	src/front/parse.c	sc_parse_postfix	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	9810	src/front/parse.c	sc_parse_postfix	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	9898	src/front/parse.c	sc_parse_postfix	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	10019	src/front/parse.c	sc_parse_postfix	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	10113	src/front/parse.c	sc_parse_postfix	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	10354	src/front/parse.c	sc_parse_unary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	10460	src/front/parse.c	sc_parse_unary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	10593	src/front/parse.c	sc_parse_unary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	10757	src/front/parse.c	sc_parse_unary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	11004	src/front/parse.c	sc_parse_binary	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	11247	src/front/parse.c	sc_parse_assign_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	11346	src/front/parse.c	sc_parse_assign_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	11554	src/front/parse.c	sc_parse_var_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	11834	src/front/parse.c	sc_parse_block_item	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	lookup-or-insert	build/gd20/front/parse.ast	11855	src/front/parse.c	sc_parse_block_item	call	 CallExpr sc_intern ->intern p
+site	arena	build/gd20/front/parse.ast	11891	src/front/parse.c	sc_parse_block_item	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	11938	src/front/parse.c	sc_parse_block_item	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	12176	src/front/parse.c	sc_parse_block	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	12230	src/front/parse.c	sc_parse_block	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	12464	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	observe	build/gd20/front/parse.ast	12586	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_intern_str ->intern p
+site	arena	build/gd20/front/parse.ast	12660	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	12730	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	observe	build/gd20/front/parse.ast	13139	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_intern_str ->intern p
+site	arena	build/gd20/front/parse.ast	13381	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	13518	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	13580	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	13728	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	13916	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14045	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14194	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14359	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14500	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14583	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14658	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14768	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14845	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	14941	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	15060	src/front/parse.c	sc_parse_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	15251	src/front/parse.c	sc_parse_record_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	15973	src/front/parse.c	sc_parse_record_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	16107	src/front/parse.c	sc_parse_record_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	16546	src/front/parse.c	sc_parse_enum_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	16614	src/front/parse.c	sc_parse_enum_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	16870	src/front/parse.c	sc_parse_top_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	17436	src/front/parse.c	sc_parse_top_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	17557	src/front/parse.c	sc_parse_top_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	17705	src/front/parse.c	sc_parse_top_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	18350	src/front/parse.c	sc_parse_top_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	18457	src/front/parse.c	sc_parse_top_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	arena	build/gd20/front/parse.ast	18552	src/front/parse.c	sc_parse_top_decl	call	 CallExpr sc_arena_calloc_aligned ->arena p
+site	observe	build/gd20/front/parse.ast	18743	src/front/parse.c	sc_check_source_tokens	call	 CallExpr sc_intern_str intern
+site	arena	build/gd20/front/parse.ast	19024	src/front/parse.c	sc_parse	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/front/parse.ast	19198	src/front/parse.c	sc_parse	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/front/pp.ast	2662	src/front/pp.c	sc_pp_define	call	 CallExpr sc_arena_calloc_aligned ->arena pp
+site	lookup-or-insert	build/gd20/front/pp.ast	2907	src/front/pp.c	sc_pp_define_int	call	 CallExpr sc_intern ->intern pp
+site	arena	build/gd20/front/pp.ast	3109	src/front/pp.c	sc_pp_parse_define	call	 CallExpr sc_arena_calloc_aligned ->arena pp
+site	arena	build/gd20/front/pp.ast	4027	src/front/pp.c	sc_pp_hide	call	 CallExpr sc_arena_calloc_aligned ->arena pp
+site	observe	build/gd20/front/pp.ast	4185	src/front/pp.c	sc_pp_text	call	 CallExpr sc_intern_len ->intern pp
+site	observe	build/gd20/front/pp.ast	4198	src/front/pp.c	sc_pp_text	call	 CallExpr sc_intern_str ->intern pp
+site	lookup-or-insert	build/gd20/front/pp.ast	4287	src/front/pp.c	sc_pp_text	call	 CallExpr sc_intern_n ->intern pp
+site	observe	build/gd20/front/pp.ast	4279	src/front/pp.c	sc_pp_text	call	 CallExpr sc_intern_str ->intern pp
+site	lookup-or-insert	build/gd20/front/pp.ast	4652	src/front/pp.c	sc_pp_paste	call	 CallExpr sc_intern_n ->intern pp
+site	lookup-or-insert	build/gd20/front/pp.ast	5040	src/front/pp.c	sc_pp_stringize	call	 CallExpr sc_intern_n ->intern pp
+site	lookup-or-insert	build/gd20/front/pp.ast	5062	src/front/pp.c	sc_pp_stringize	call	 CallExpr sc_intern_n ->intern pp
+site	observe	build/gd20/front/pp.ast	9533	src/front/pp.c	sc_pp_include	call	 CallExpr sc_intern_str ->intern pp
+site	observe	build/gd20/front/pp.ast	9850	src/front/pp.c	sc_pp_embed_limit	call	 CallExpr sc_intern_str ->intern pp
+site	observe	build/gd20/front/pp.ast	10189	src/front/pp.c	sc_pp_embed	call	 CallExpr sc_intern_str ->intern pp
+site	observe	build/gd20/front/pp.ast	10567	src/front/pp.c	sc_pp_process_file	call	 CallExpr sc_intern_str ->intern pp
+site	lookup-or-insert	build/gd20/front/pp.ast	11358	src/front/pp.c	sc_preprocess_file	call	 CallExpr sc_intern intern
+site	lookup-or-insert	build/gd20/front/pp.ast	11366	src/front/pp.c	sc_preprocess_file	call	 CallExpr sc_intern intern
+site	lookup-or-insert	build/gd20/front/pp.ast	11374	src/front/pp.c	sc_preprocess_file	call	 CallExpr sc_intern intern
+site	observe	build/gd20/main.ast	6540	src/main.c	dump_layouts	call	 CallExpr sc_intern_str ->intern fe
+site	observe	build/gd20/main.ast	6601	src/main.c	dump_layouts	call	 CallExpr sc_intern_str ->intern fe
+site	arena	build/gd20/mir/lower.ast	5598	src/mir/lower.c	sc_mir_label_block	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	6385	src/mir/lower.c	sc_enter_scope	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	8018	src/mir/lower.c	sc_ref_project	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	14154	src/mir/lower.c	sc_lower_expr_impl	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	14175	src/mir/lower.c	sc_lower_expr_impl	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	14645	src/mir/lower.c	sc_lower_expr_impl	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	17457	src/mir/lower.c	sc_lower_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	17801	src/mir/lower.c	sc_lower_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	18141	src/mir/lower.c	sc_check_fallthrough	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	arena	build/gd20/mir/lower.ast	18161	src/mir/lower.c	sc_check_fallthrough	call	 CallExpr sc_arena_calloc_aligned ->arena lc
+site	observe	build/gd20/sema/exits.ast	3659	src/sema/exits.c	sc_drop_flag_name	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/sema/exits.ast	3670	src/sema/exits.c	sc_drop_flag_name	call	 CallExpr sc_intern_len intern
+site	lookup-or-insert	build/gd20/sema/exits.ast	3737	src/sema/exits.c	sc_drop_flag_name	call	 CallExpr sc_intern_n intern
+site	arena	build/gd20/sema/exits.ast	4234	src/sema/exits.c	sc_exits_snapshot	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/exits.ast	4329	src/sema/exits.c	sc_exits_plan	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	5030	src/sema/typeck.c	sc_make_prim	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	5072	src/sema/typeck.c	sc_make_ptr	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	5278	src/sema/typeck.c	sc_clone_with_const	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	5328	src/sema/typeck.c	sc_qualify_volatile	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	5644	src/sema/typeck.c	sc_record_vrp_binding	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	6112	src/sema/typeck.c	sc_glue_new_expr	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	6263	src/sema/typeck.c	sc_glue_member	call	 CallExpr sc_intern ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	6406	src/sema/typeck.c	sc_glue_call	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	6509	src/sema/typeck.c	sc_glue_borrow	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	6664	src/sema/typeck.c	sc_glue_record_type	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	6703	src/sema/typeck.c	sc_glue_fn_type	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	6751	src/sema/typeck.c	sc_glue_fn_type	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	6805	src/sema/typeck.c	sc_glue_new_stmt	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	6896	src/sema/typeck.c	sc_glue_block	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	observe	build/gd20/sema/typeck.ast	7407	src/sema/typeck.c	sc_glue_mark	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	7432	src/sema/typeck.c	sc_glue_mark	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	7487	src/sema/typeck.c	sc_glue_mark	call	 CallExpr sc_intern_n ->intern ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	7582	src/sema/typeck.c	sc_drop_elements	call	 CallExpr sc_intern ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	8533	src/sema/typeck.c	sc_drop_record_fields	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	8912	src/sema/typeck.c	sc_make_glue_function	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	8952	src/sema/typeck.c	sc_make_glue_function	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	9326	src/sema/typeck.c	sc_plan_temporary_move_in	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	9409	src/sema/typeck.c	sc_plan_temporary_move_in	call	 CallExpr sc_intern ->intern ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	9515	src/sema/typeck.c	sc_plan_temporary_move_in	call	 CallExpr sc_intern ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	9531	src/sema/typeck.c	sc_plan_temporary_move_in	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	9625	src/sema/typeck.c	sc_plan_temporary_move_in	call	 CallExpr sc_intern ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	9716	src/sema/typeck.c	sc_plan_temporary_move_in	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	9892	src/sema/typeck.c	sc_plan_call_sequence	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	10718	src/sema/typeck.c	sc_overwrite_action	call	 CallExpr sc_intern ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	10734	src/sema/typeck.c	sc_overwrite_action	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	10848	src/sema/typeck.c	sc_overwrite_block	call	 CallExpr sc_intern ->intern ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	10862	src/sema/typeck.c	sc_overwrite_block	call	 CallExpr sc_intern ->intern ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	10915	src/sema/typeck.c	sc_overwrite_block	call	 CallExpr sc_intern ->intern ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	11122	src/sema/typeck.c	sc_overwrite_block	call	 CallExpr sc_intern ->intern ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	11245	src/sema/typeck.c	sc_glue_function	call	 CallExpr sc_intern ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	11366	src/sema/typeck.c	sc_glue_build_functions	call	 CallExpr sc_arena_calloc_aligned ->arena ctx
+site	observe	build/gd20/sema/typeck.ast	11650	src/sema/typeck.c	sc_exit_check_plan	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	12763	src/sema/typeck.c	sc_resolve_type	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	13127	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	13194	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	13277	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	13629	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	13716	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	13881	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	13985	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	14045	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	14153	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	14216	src/sema/typeck.c	sc_resolve_type_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	observe	build/gd20/sema/typeck.ast	15334	src/sema/typeck.c	sc_is_crt_main	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	15507	src/sema/typeck.c	sc_require_cstr	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	16252	src/sema/typeck.c	sc_group_array_items	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	16322	src/sema/typeck.c	sc_group_array_items	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	observe	build/gd20/sema/typeck.ast	17417	src/sema/typeck.c	sc_check_init_omissions	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	18184	src/sema/typeck.c	sc_select_generic	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	observe	build/gd20/sema/typeck.ast	19638	src/sema/typeck.c	sc_check_expr_impl	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	observe	build/gd20/sema/typeck.ast	20856	src/sema/typeck.c	sc_check_expr_impl	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	observe	build/gd20/sema/typeck.ast	21328	src/sema/typeck.c	sc_check_expr_impl	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	observe	build/gd20/sema/typeck.ast	22384	src/sema/typeck.c	sc_check_expr_impl	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	22634	src/sema/typeck.c	sc_check_expr_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	23446	src/sema/typeck.c	sc_check_expr_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	observe	build/gd20/sema/typeck.ast	24082	src/sema/typeck.c	sc_check_expr_impl	call	 CallExpr sc_intern_len ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	24543	src/sema/typeck.c	sc_check_expr_impl	call	 CallExpr sc_arena_calloc_aligned a
+site	observe	build/gd20/sema/typeck.ast	28509	src/sema/typeck.c	sc_check_builtin_call	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	28757	src/sema/typeck.c	sc_check_builtin_call	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	28963	src/sema/typeck.c	sc_check_stmt	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	lookup-or-insert	build/gd20/sema/typeck.ast	29736	src/sema/typeck.c	sc_check_stmt_impl	call	 CallExpr sc_intern in
+site	arena	build/gd20/sema/typeck.ast	29853	src/sema/typeck.c	sc_check_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	30108	src/sema/typeck.c	sc_check_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	31050	src/sema/typeck.c	sc_check_stmt_impl	call	 CallExpr sc_arena_calloc_aligned ->arena ->ctx tc
+site	observe	build/gd20/sema/typeck.ast	31734	src/sema/typeck.c	sc_check_stmt_impl	call	 CallExpr sc_intern_str ->intern ->ctx tc
+site	arena	build/gd20/sema/typeck.ast	31846	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	31904	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_arena_calloc_aligned a
+site	lookup-or-insert	build/gd20/sema/typeck.ast	31935	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_intern in
+site	arena	build/gd20/sema/typeck.ast	31950	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	32001	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_arena_calloc_aligned a
+site	lookup-or-insert	build/gd20/sema/typeck.ast	32039	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_intern in
+site	arena	build/gd20/sema/typeck.ast	32054	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_arena_calloc_aligned a
+site	arena	build/gd20/sema/typeck.ast	32105	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_arena_calloc_aligned a
+site	lookup-or-insert	build/gd20/sema/typeck.ast	32145	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_intern in
+site	arena	build/gd20/sema/typeck.ast	32184	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_arena_calloc_aligned a
+site	lookup-or-insert	build/gd20/sema/typeck.ast	32217	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_intern in
+site	arena	build/gd20/sema/typeck.ast	32235	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_arena_calloc_aligned a
+site	lookup-or-insert	build/gd20/sema/typeck.ast	32282	src/sema/typeck.c	sc_register_builtins	call	 CallExpr sc_intern in
+site	arena	build/gd20/sema/typeck.ast	33407	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	33431	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	33545	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	33706	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	33834	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	34061	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	34336	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	35229	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	35346	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	lookup-or-insert	build/gd20/sema/typeck.ast	35412	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_intern intern
+site	arena	build/gd20/sema/typeck.ast	35498	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	arena	build/gd20/sema/typeck.ast	35788	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	observe	build/gd20/sema/typeck.ast	36132	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_intern_str intern
+site	arena	build/gd20/sema/typeck.ast	36612	src/sema/typeck.c	sc_typecheck	call	 CallExpr sc_arena_calloc_aligned arena
+site	observe	build/gd20/tools/bindgen.ast	2926	src/tools/bindgen.c	sc_bindgen_emit_type	call	 CallExpr sc_intern_str in
+site	arena	build/gd20/tools/bindgen.ast	2987	src/tools/bindgen.c	sc_run_bindgen	call	 CallExpr sc_arena_init arena
+site	initialize	build/gd20/tools/bindgen.ast	3005	src/tools/bindgen.c	sc_run_bindgen	call	 CallExpr sc_intern_init intern
+site	observe	build/gd20/tools/bindgen.ast	3237	src/tools/bindgen.c	sc_run_bindgen	call	 CallExpr sc_intern_str intern
+site	observe	build/gd20/tools/bindgen.ast	3351	src/tools/bindgen.c	sc_run_bindgen	call	 CallExpr sc_intern_str intern
+site	retire	build/gd20/tools/bindgen.ast	3424	src/tools/bindgen.c	sc_run_bindgen	call	 CallExpr sc_intern_destroy intern
+site	arena	build/gd20/tools/bindgen.ast	3429	src/tools/bindgen.c	sc_run_bindgen	call	 CallExpr sc_arena_destroy arena
+projection	calls=485	lookup-or-insert=40	init=3	retire=3	candidates=48
+field	build/gd20/backend/dwarf.ast	7267	count
+field	build/gd20/backend/enc_driver.ast	5390	arena
+field	build/gd20/common/intern.ast	2207	count
+field	build/gd20/common/intern.ast	2221	entries
+field	build/gd20/common/intern.ast	2263	buckets
+field	build/gd20/common/intern.ast	2267	buckets
+field	build/gd20/common/intern.ast	2273	bucket_cap
+field	build/gd20/common/intern.ast	2291	arena
+field	build/gd20/common/intern.ast	2297	count
+field	build/gd20/common/intern.ast	2303	entry_cap
+field	build/gd20/common/intern.ast	2309	entries
+field	build/gd20/common/intern.ast	2321	bucket_cap
+field	build/gd20/common/intern.ast	2330	buckets
+field	build/gd20/common/intern.ast	2339	bucket_cap
+field	build/gd20/common/intern.ast	2347	entries
+field	build/gd20/common/intern.ast	2354	buckets
+field	build/gd20/common/intern.ast	2371	entries
+field	build/gd20/common/intern.ast	2379	buckets
+field	build/gd20/common/intern.ast	2383	entries
+field	build/gd20/common/intern.ast	2389	buckets
+field	build/gd20/common/intern.ast	2395	count
+field	build/gd20/common/intern.ast	2401	entry_cap
+field	build/gd20/common/intern.ast	2407	bucket_cap
+field	build/gd20/common/intern.ast	2433	count
+field	build/gd20/common/intern.ast	2443	bucket_cap
+field	build/gd20/common/intern.ast	2452	bucket_cap
+field	build/gd20/common/intern.ast	2470	bucket_cap
+field	build/gd20/common/intern.ast	2479	bucket_cap
+field	build/gd20/common/intern.ast	2497	buckets
+field	build/gd20/common/intern.ast	2510	buckets
+field	build/gd20/common/intern.ast	2521	entries
+field	build/gd20/common/intern.ast	2585	count
+field	build/gd20/common/intern.ast	2591	entry_cap
+field	build/gd20/common/intern.ast	2599	entry_cap
+field	build/gd20/common/intern.ast	2612	entries
+field	build/gd20/common/intern.ast	2631	entries
+field	build/gd20/common/intern.ast	2637	entry_cap
+field	build/gd20/common/intern.ast	2645	count
+field	build/gd20/common/intern.ast	2654	arena
+field	build/gd20/common/intern.ast	2664	entries
+field	build/gd20/common/intern.ast	2683	buckets
+field	build/gd20/common/intern.ast	2727	count
+field	build/gd20/common/intern.ast	2740	entries
+field	build/gd20/common/intern.ast	2761	count
+field	build/gd20/common/intern.ast	2773	entries
+field	build/gd20/sema/typeck.ast	29699	count
+typed-members	units=55	declaring=45	internal=43	external=3
+may-effect	abi_apple_hfa_stack	4
+may-effect	abi_locs	4
+may-effect	sc_arena_calloc_aligned	4
+may-effect	abi_stack_copy	4
+may-effect	sc_abi_compute_sig	4
+may-effect	sc_lir_build_cfg	4
+may-effect	sc_lir_values	4
+may-effect	sc_codeobj_add_location	4
+may-effect	sc_bitset_clone	4
+may-effect	dwarf_emit_abstracts	7
+may-effect	dwarf_symbol	7
+may-effect	dwarf_type	4
+may-effect	dwarf_emit_function	7
+may-effect	dwarf_emit_scope	7
+may-effect	dwarf_emit_variable	7
+may-effect	dwarf_emit_type	7
+may-effect	dwarf_field	7
+may-effect	dwarf_string	7
+may-effect	dwarf_type_name	1
+may-effect	dwarf_variant_union	7
+may-effect	sc_intern_str	1
+may-effect	sc_intern	7
+may-effect	sc_dwarf_build	31
+may-effect	sc_arena_destroy	8
+may-effect	sc_intern_destroy	8
+may-effect	sc_intern_init	16
+may-effect	sc_encode_aarch64	7
+may-effect	sc_enc_functions	4
+may-effect	enc_function	4
+may-effect	sc_bitset_new	4
+may-effect	sc_lir_select	12
+may-effect	sc_a64_select	12
+may-effect	sc_encode_x86_64	7
+may-effect	inline_calls	4
+may-effect	inline_site	4
+may-effect	inline_inst	4
+may-effect	inline_prepare	4
+may-effect	sc_lir_inline	12
+may-effect	sc_link_elf64	31
+may-effect	sc_link_macho64	31
+may-effect	lo_link_coff	7
+may-effect	lo_link_elf	7
+may-effect	sc_codeobj_resolve_calls	1
+may-effect	sc_link_foreign_object	7
+may-effect	lir_aggregate_temp	7
+may-effect	lir_lower_lvalue_addr	7
+may-effect	lir_lower_slice_pair	7
+may-effect	lir_bf_base	7
+may-effect	lir_lower_expr	7
+may-effect	lir_debug_after_declaration	4
+may-effect	lir_debug_child_scope	4
+may-effect	lir_debug_var	4
+may-effect	lir_declare_drop_flag	7
+may-effect	lir_store_drop_flag	7
+may-effect	sc_drop_flag_name	7
+may-effect	lir_f32_arith_operand	7
+may-effect	lir_lower_f32_operand	7
+may-effect	lir_finish_temporary_drops	7
+may-effect	lir_lower_stmt	7
+may-effect	lir_get_label_bb	4
+may-effect	lir_init_into	7
+may-effect	lir_init_into_impl	7
+may-effect	lir_store_value	7
+may-effect	lir_lower_abi_call	7
+may-effect	lir_lower_arena_stmt	7
+may-effect	lir_lower_call	7
+may-effect	lir_lower_call_impl	7
+may-effect	lir_lower_builtin	4
+may-effect	lir_lower_drop	7
+may-effect	lir_lower_exit	7
+may-effect	lir_lower_expr_impl	7
+may-effect	lir_lower_scalar_select	7
+may-effect	lir_place	7
+may-effect	lir_lower_full_expr	7
+may-effect	lir_lower_lvalue_addr_impl	7
+may-effect	lir_select_fp_operand	7
+may-effect	lir_lower_slice_pair_impl	7
+may-effect	lir_lower_stmt_impl	7
+may-effect	lir_loop_lower_fast_path	7
+may-effect	lir_loop_lower_statements	7
+may-effect	lir_loop_lower_whole	7
+may-effect	sc_lir_lower	7
+may-effect	lir_analyze_vector_expr	4
+may-effect	lir_vector_expr_plan	4
+may-effect	lir_analyze_vector_loop	4
+may-effect	lir_vector_slice_plan	4
+may-effect	lir_color_weights	4
+may-effect	lir_emit_planar_value	7
+may-effect	lir_planar_scalar	7
+may-effect	lir_vector_address	7
+may-effect	lir_emit_vector_expr	7
+may-effect	lir_emit_widening_dot	7
+may-effect	lir_lower_trunc_loop	7
+may-effect	lir_lower_vector_loop	7
+may-effect	lir_lower_byte_window	7
+may-effect	lir_lower_byte_loop	7
+may-effect	lir_planar_guard	7
+may-effect	lir_planar_latch	7
+may-effect	lir_lower_byte_metrics	7
+may-effect	lir_metrics_merge	7
+may-effect	lir_metrics_update	4
+may-effect	lir_pack_latch	7
+may-effect	lir_window_extent	7
+may-effect	lir_lower_narrow_loop	7
+may-effect	lir_vector_base	7
+may-effect	lir_lower_planar_transform	7
+may-effect	lir_planar_dispatch	7
+may-effect	lir_planar_version	7
+may-effect	lir_trunc_version	7
+may-effect	lir_planar_length	7
+may-effect	sc_check_stack_init	4
+may-effect	sc_lir_hoist_loops	12
+may-effect	sc_unique_slice_words	4
+may-effect	sc_lir_promote_stack	12
+may-effect	sc_lir_rotate_loops	12
+may-effect	native_encode	7
+may-effect	sc_native_compile	15
+may-effect	sc_lir_optimize_observed	12
+may-effect	sc_lir_regalloc	12
+may-effect	sc_native_write_executable	31
+may-effect	sc_lir_optimize	12
+may-effect	ra_assign_regs	12
+may-effect	ra_compute_liveness	4
+may-effect	ra_loop_weights	4
+may-effect	ra_debug_constants	4
+may-effect	ra_debug_live	4
+may-effect	ra_debug_stack_scopes	4
+may-effect	ra_record_debug_liveness	12
+may-effect	sc_lir_disable_vectors	4
+may-effect	sc_bstate_alloc	4
+may-effect	sc_check_borrows	12
+may-effect	sc_check_borrows_func	4
+may-effect	sc_check_regions	12
+may-effect	sc_drop_collect	4
+may-effect	sc_drop_collect_stmt	4
+may-effect	sc_drop_path_add	4
+may-effect	sc_drop_collect_call	4
+may-effect	sc_drop_copy_add	4
+may-effect	sc_region_layout	4
+may-effect	sc_drop_instantiate	4
+may-effect	sc_drop_union	4
+may-effect	sc_drop_walk	12
+may-effect	sc_walk_insert	4
+may-effect	sc_walk_stmt	4
+may-effect	sc_walk_call	4
+may-effect	sc_walk_store	4
+may-effect	sc_region_allocate_solver	4
+may-effect	sc_region_bind_holders	4
+may-effect	sc_region_collect	4
+may-effect	sc_region_return_sources	4
+may-effect	sc_region_solve	12
+may-effect	sc_region_add_writer	4
+may-effect	sc_region_range	4
+may-effect	sc_region_call	4
+may-effect	sc_region_call_writes	4
+may-effect	sc_region_mutations	4
+may-effect	sc_region_substitute	4
+may-effect	sc_region_call_inputs	4
+may-effect	sc_region_index_writers	4
+may-effect	sc_region_parameter	4
+may-effect	sc_region_summary_inputs	4
+may-effect	sc_region_drop_reads	12
+may-effect	sc_region_leaf_holder	4
+may-effect	sc_region_export_call	4
+may-effect	sc_region_input_holders	4
+may-effect	sc_region_export_flow	4
+may-effect	sc_region_transfer	12
+may-effect	sc_after_slice_read	1
+may-effect	sc_value	1
+may-effect	sc_alloc_states	4
+may-effect	sc_assume	1
+may-effect	sc_assume_impl	1
+may-effect	sc_assume_remaining	1
+may-effect	sc_build_cfg	5
+may-effect	sc_build_cfg_impl	5
+may-effect	sc_build_loop	5
+may-effect	sc_build_switch	5
+may-effect	sc_label_block	4
+may-effect	sc_loop_facts	1
+may-effect	sc_check_function	13
+may-effect	sc_collect_cursors	1
+may-effect	sc_initial_state	4
+may-effect	sc_narrow_cfg	5
+may-effect	sc_transfer	1
+may-effect	sc_widen_cfg	5
+may-effect	sc_slice_len	1
+may-effect	sc_extent	1
+may-effect	sc_intern_len	1
+may-effect	sc_index_window_proves	1
+may-effect	sc_recompute	1
+may-effect	sc_prove_extent	1
+may-effect	sc_push_edge	1
+may-effect	sc_quotient_relation	1
+may-effect	sc_run_vrp	13
+may-effect	sc_sequenced_check	1
+may-effect	sc_sequenced_reads	1
+may-effect	sc_sequenced_reads_impl	1
+may-effect	sc_slice_value	1
+may-effect	sc_visit	1
+may-effect	sc_value_impl	1
+may-effect	sc_visit_impl	1
+may-effect	sc_visit_edge	1
+may-effect	sc_collect_slices_expr	1
+may-effect	sc_register_slice	1
+may-effect	sc_collect_slices_stmt	1
+may-effect	sc_emit_bitwise_operand	1
+may-effect	sc_emit_expr	1
+may-effect	sc_emit_byte_slice_call	1
+may-effect	sc_emit_type	1
+may-effect	sc_emit_c23	1
+may-effect	sc_emit_function	1
+may-effect	sc_emit_call_arg	1
+may-effect	sc_emit_call_sequence_decls	1
+may-effect	sc_emit_condition	1
+may-effect	sc_emit_drop_flag_decl	1
+may-effect	sc_emit_exit	1
+may-effect	sc_emit_short_drop	1
+may-effect	sc_emit_stmt	1
+may-effect	sc_emit_expr_value	1
+may-effect	sc_emit_temporary_decls	1
+may-effect	sc_emit_temporary_drops	1
+may-effect	sc_emit_expr_inner	1
+may-effect	sc_emit_int_compare	1
+may-effect	sc_emit_lvalue	1
+may-effect	sc_emit_place_update	1
+may-effect	sc_emit_sequenced_call	1
+may-effect	sc_format_slice_name	1
+may-effect	sc_emit_jump	1
+may-effect	sc_emit_pin_record	1
+may-effect	sc_arena_alloc_aligned	4
+may-effect	sc_arena_reset	8
+may-effect	sc_arena_strdup	4
+may-effect	sc_arena_strndup	4
+may-effect	sc_intern_n	7
+may-effect	sc_cbackend_build	1
+may-effect	frontend_parse	7
+may-effect	frontend_parse_source	7
+may-effect	sc_parse	7
+may-effect	sc_preprocess_file	7
+may-effect	pass_borrows	12
+may-effect	pass_mir	4
+may-effect	sc_lower_to_mir	4
+may-effect	pass_ranges	13
+may-effect	pass_typecheck	7
+may-effect	sc_typecheck	7
+may-effect	sc_frontend_destroy	8
+may-effect	sc_frontend_init	16
+may-effect	check_choice	24
+may-effect	sc_review_choose	24
+may-effect	sc_lex_file	7
+may-effect	sc_check_source_tokens	1
+may-effect	sc_is_builtin_type_name	1
+may-effect	sc_parse_top_decl	7
+may-effect	sc_parse_assign	5
+may-effect	sc_parse_assign_impl	5
+may-effect	sc_parse_binary	5
+may-effect	sc_parse_expr	5
+may-effect	sc_parse_attributes	1
+may-effect	sc_parse_base_type	5
+may-effect	sc_parse_lifetime_params	4
+may-effect	sc_parse_type_with_declarator	5
+may-effect	sc_starts_type	1
+may-effect	sc_parse_unary	5
+may-effect	sc_parse_block	7
+may-effect	sc_parse_block_item	7
+may-effect	sc_parse_stmt	7
+may-effect	sc_parse_enum_decl	5
+may-effect	sc_parse_generic	5
+may-effect	sc_parse_init_list	5
+may-effect	sc_parse_nested_primary	5
+may-effect	sc_parse_primary	5
+may-effect	sc_parse_nested_unary	5
+may-effect	sc_parse_postfix	5
+may-effect	sc_parse_record_decl	5
+may-effect	sc_parse_stmt_impl	7
+may-effect	sc_parse_var_decl	5
+may-effect	sc_parse_type_with_declarator_impl	5
+may-effect	sc_pp_define	4
+may-effect	sc_pp_define_int	7
+may-effect	sc_pp_embed	7
+may-effect	sc_pp_embed_limit	7
+may-effect	sc_pp_eval_integer_expr	7
+may-effect	sc_pp_eval_if_expr	7
+may-effect	sc_pp_expand_line	7
+may-effect	sc_pp_expand	7
+may-effect	sc_pp_expand_macro	7
+may-effect	sc_pp_expand_arg	7
+may-effect	sc_pp_finish_pastes	7
+may-effect	sc_pp_hide	4
+may-effect	sc_pp_intersect	4
+may-effect	sc_pp_substitute	7
+may-effect	sc_pp_union	4
+may-effect	sc_pp_expand_source	7
+may-effect	sc_pp_paste	7
+may-effect	sc_pp_include	7
+may-effect	sc_pp_process_file	7
+may-effect	sc_pp_text	7
+may-effect	sc_pp_parse_define	4
+may-effect	sc_pp_stringize	7
+may-effect	build_c	1
+may-effect	build_native	31
+may-effect	dump_layouts	1
+may-effect	emit_c	1
+may-effect	main	31
+may-effect	run_bindgen	31
+may-effect	sc_run_bindgen	31
+may-effect	sc_check_fallthrough	4
+may-effect	sc_enter_scope	4
+may-effect	sc_lower_exit	4
+may-effect	sc_lower_stmt	4
+may-effect	sc_lower_expr	4
+may-effect	sc_lower_expr_impl	4
+may-effect	sc_ref_array	4
+may-effect	sc_ref_indirect	4
+may-effect	sc_ref_member	4
+may-effect	sc_ref_place	4
+may-effect	sc_ref_project	4
+may-effect	sc_ref_projected_place	4
+may-effect	sc_lower_stmt_impl	4
+may-effect	sc_mir_label_block	4
+may-effect	sc_ref_place_impl	4
+may-effect	sc_exits_plan	4
+may-effect	sc_exits_snapshot	4
+may-effect	sc_array_bound	7
+may-effect	sc_check_expr	7
+may-effect	sc_fold	7
+may-effect	sc_builtin_ctype	4
+may-effect	sc_make_prim	4
+may-effect	sc_make_ptr	4
+may-effect	sc_check_array_initializer	4
+may-effect	sc_group_array_items	4
+may-effect	sc_check_bitfield_decl	7
+may-effect	sc_check_unevaluated	7
+may-effect	sc_eval_const_int	7
+may-effect	sc_check_builtin_call	5
+may-effect	sc_require_cstr	4
+may-effect	sc_check_expr_as	7
+may-effect	sc_check_expr_impl	7
+may-effect	sc_resolve_generic	7
+may-effect	sc_check_init_omissions	1
+may-effect	sc_check_initializer	7
+may-effect	sc_check_tagged_init	7
+may-effect	sc_clone_with_const	4
+may-effect	sc_overwrite_action	7
+may-effect	sc_plan_call_sequence	4
+may-effect	sc_plan_temporary_move	7
+may-effect	sc_resolve_alignment	7
+may-effect	sc_resolve_type	7
+may-effect	sc_check_global	7
+may-effect	sc_constexpr_value	7
+may-effect	sc_check_stmt	7
+may-effect	sc_check_stmt_impl	7
+may-effect	sc_check_switch_label	7
+may-effect	sc_exit_plan_here	5
+may-effect	sc_exit_push_drop	7
+may-effect	sc_overwrite_block	7
+may-effect	sc_qualify_volatile	4
+may-effect	sc_record_vrp_binding	4
+may-effect	sc_fold_tag	7
+may-effect	sc_drop_elements	7
+may-effect	sc_drop_place	7
+may-effect	sc_glue_binary	4
+may-effect	sc_glue_block	4
+may-effect	sc_glue_expr_stmt	4
+may-effect	sc_glue_ident	4
+may-effect	sc_glue_int	4
+may-effect	sc_glue_new_expr	4
+may-effect	sc_glue_new_stmt	4
+may-effect	sc_glue_address_of	4
+may-effect	sc_glue_borrow	4
+may-effect	sc_glue_call	4
+may-effect	sc_glue_destructor_call	4
+may-effect	sc_glue_fn_type	4
+may-effect	sc_glue_if	4
+may-effect	sc_glue_mark	7
+may-effect	sc_glue_member	7
+may-effect	sc_glue_not_null	4
+may-effect	sc_drop_record_fields	7
+may-effect	sc_exit_check_plan	1
+may-effect	sc_exit_drop_glue	7
+may-effect	sc_make_drop_action	7
+may-effect	sc_fold_impl	7
+may-effect	sc_fold_binary	7
+may-effect	sc_glue_build_functions	7
+may-effect	sc_glue_function	7
+may-effect	sc_glue_record_type	4
+may-effect	sc_make_glue_function	4
+may-effect	sc_glue_var	4
+may-effect	sc_is_crt_main	1
+may-effect	sc_plan_temporary_move_in	7
+may-effect	sc_register_builtins	7
+may-effect	sc_select_generic	7
+may-effect	sc_resolve_type_impl	7
+may-effect	sc_bindgen_emit_type	1
+node	GD20-GD21	local	0
+edge	init	GD20-GD21
+node	init	local	0
+edge	prefix	GD20-GD21
+node	prefix	local	0
+edge	capacity	init
+node	capacity	local	0
+edge	placement	init
+edge	placement	prefix
+node	placement	local	0
+edge	probe	prefix
+edge	probe	capacity
+edge	probe	placement
+node	probe	local	0
+edge	rehash	capacity
+edge	rehash	placement
+edge	rehash	probe
+node	rehash	local	0
+edge	realloc	prefix
+edge	realloc	capacity
+node	realloc	local	0
+edge	strndup	GD20-GD21
+node	strndup	local	0
+edge	publication	placement
+edge	publication	probe
+edge	publication	rehash
+edge	publication	realloc
+edge	publication	strndup
+node	publication	local	0
+edge	framed-history	init
+edge	framed-history	prefix
+edge	framed-history	capacity
+edge	framed-history	placement
+edge	framed-history	probe
+edge	framed-history	rehash
+edge	framed-history	realloc
+edge	framed-history	strndup
+edge	framed-history	publication
+node	framed-history	local	0
+edge	external-writers	GD20-GD21
+edge	external-writers	framed-history
+node	external-writers	open	1
+edge	caller-inputs	GD20-GD21
+edge	caller-inputs	framed-history
+node	caller-inputs	open	2
+edge	last-uses	GD20-GD21
+edge	last-uses	framed-history
+node	last-uses	open	4
+edge	external-applicability	external-writers
+edge	external-applicability	caller-inputs
+edge	external-applicability	last-uses
+node	external-applicability	open	7
+edge	production-history	framed-history
+edge	production-history	external-applicability
+node	production-history	open	7
+edge	parser-premise	GD20-GD21
+edge	parser-premise	production-history
+node	parser-premise	open	7
+edge	merge-interner-component	parser-premise
+node	merge-interner-component	open	7
+interner	direct=42	pairs=137	open=7	universal=0
+GD22	conditional history replay	262 bytes	648 refusals	production applicability open

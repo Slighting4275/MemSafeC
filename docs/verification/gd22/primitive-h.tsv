@@ -1,0 +1,21 @@
+criterion	qualification	evidence or remaining qualification obligation
+A	checked	fc48965 registry and exact h row
+B	checked	compatible pair and arbitrary query retained
+C	incomplete	empty embedded arena at interner call only
+D	incomplete	representation under framed operations only
+E	checked	allocator rule on represented chains with supported alignment and service contracts
+F	incomplete	ownership through all aliases and last uses
+G	incomplete	derive every live destination and range
+H	incomplete	local interner and tag frames, indirect writer applicability open
+I	incomplete	ten upstream names plus dispatch recovered, indirect closure not proved
+J	incomplete	invocation preconditions across intervening calls
+K	incomplete	lexical pairing and branch inventory are partial
+L	incomplete	conditional successful entry preserved, reachable-state premise open
+M	incomplete	depth, arena and table guards checked locally, full diagnostic paths open
+N	incomplete	stack rules need actual frame and suffix validity
+O	incomplete	recursive call-site depths do not establish reentry contracts
+P	incomplete	typed cuts and framed interner replay checked, general lvalues and control still open
+Q	incomplete	readers through region consumption and teardown
+R	incomplete	merge prior nested control consumer
+S	incomplete	local conditional replay succeeds, no universal certificate
+T	checked	no change to original code 10 or code 11 criteria

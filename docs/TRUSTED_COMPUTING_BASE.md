@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD22](verification/gd22/rules.md) uses the pinned Fil-C host and its C23 object model, allocator and library contracts, plus the inherited source decoders and the new indexed, phase and fixed-point checkers. The generators supply witnesses that the checkers recompute or constrain independently. Review the link between each selected C expression and its abstract operation, including the case partitions, the finite injection argument and the interpretation of reordered or terminal paths. The call graph gives possible effects. Its coverage, the validity of every incoming buffer, alias preservation and final consumer lifetimes remain proof obligations. See the [dependency ledger](verification/gd22/dependencies.tsv).
+
 [GD21](verification/gd21/rules.md) uses the Fil-C object layout, allocation and library contracts, source projections and local proof checker. The witness generator supplies untrusted operands. The checker and generator share the production declarations. Typed frame results require represented live inputs. Completeness of alias analysis, caller substitution and write extraction remains an internal proof obligation. [Replay instructions](verification/gd21/replay.md) distinguish the archived and regenerated certificates.
 
 [GD20](verification/gd20/rules.md) replays GD19 and adds affine and byte-state checks, dispatch decoding, and a Fil-C AST inventory. Trust includes the source decoders, object model, replay kernel and host services. Alias confinement and extraction completeness remain internal obligations.
