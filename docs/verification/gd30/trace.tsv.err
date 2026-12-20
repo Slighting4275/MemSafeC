@@ -1,0 +1,44 @@
+root 356 before 356 after 357 buckets 512
+root 356 before 356 after 357 buckets 512
+root 356 before 356 after 357 buckets 512
+root 356 before 356 after 357 buckets 512
+root 356 before 356 after 357 buckets 512
+root 356 before 356 after 357 buckets 512
+root 357 before 357 after 358 buckets 1024
+root 357 before 357 after 358 buckets 1024
+root 357 before 357 after 358 buckets 1024
+root 357 before 357 after 358 buckets 1024
+root 357 before 357 after 358 buckets 1024
+root 357 before 357 after 358 buckets 1024
+root 358 before 358 after 359 buckets 1024
+root 358 before 358 after 359 buckets 1024
+root 358 before 358 after 359 buckets 1024
+root 358 before 358 after 359 buckets 1024
+root 358 before 358 after 359 buckets 1024
+root 358 before 358 after 359 buckets 1024
+error[SC0029]: invalid numeric literal after preprocessing
+  --> build/gd30/frames.h:1:40
+   |
+  1 | int first(void) { return __SAFEC23__ + 0x; }
+   |                                        ^^
+   = help: Check the literal's digits, separators, and suffix after macro expansion.
+error[SC0029]: '##' must produce a single valid token
+  --> build/gd30/frames.h:2:1
+   |
+  2 | C(+,*)
+   | ^
+error[SC0029]: '##' must produce a single valid token
+  --> build/gd30/frames.h:2:1
+   |
+  2 | C(/,*)
+   | ^
+error[SC0029]: '##' must produce a single valid token
+  --> build/gd30/frames.h:2:1
+   |
+  2 | C(name,+)
+   | ^
+error[SC0029]: wrong number of macro arguments
+  --> build/gd30/frames.h:3:9
+   |
+  3 | I(first M(second))
+   |         ^

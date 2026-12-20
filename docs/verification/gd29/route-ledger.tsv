@@ -1,0 +1,62 @@
+id	view	permanent	producer	production cut and consumer	rule or evidence	certificate	status
+R01	4	T1	activation	sc_run_bindgen:58-61 to sc_intern_init	current objects and fresh results by event, tables25	prefix	closed A
+R02	4	T1	sc_arena_init	arena.c:48-53 to strndup	empty chain and minimum capacity, tables25	prefix	closed A
+R03	5	T1	sc_intern_init	intern.c:52-65 to first probe	next power, calloc product and zero buckets, all null pairs	prefix	closed A
+R04	5	T7	sc_srcmgr_init, sc_diag_init, sc_tokvec_init	bindgen.c:62-71 to load	spanning root graph, reach25 and separate25	prefix	closed A
+R05	5	caller-inputs	sc_srcmgr_load_file	span.c to pp.c:1175	empty manager, fresh live path and contents, short read and SC0005	prefix	closed A under host
+R06	4	T4	sc_build_line_index	span.c:33-55 to loaded file	two scans, guard at first unrepresentable count, rank	prefix	closed A
+R07	6	T4	18/19/20	static arrays pp.c:1181-83 to 8	ordinary literal code units, length and zero, no address test	prefix	closed A
+R08	6	T8	8	sc_intern to sc_intern_n:76	hash reads all and only current prefix, same source through copy	prefix	closed A
+R09	6	T1	T8	78 to 83	inverse and substituted cut, 10,20,30 < 3584	keep + prefix	closed A
+R10	6	T5	T8	80 to 83	widened guard excludes this arm only for first three	grow + prefix	excluded A
+R11	6	T2	78 to 83	83-92 index and comparisons	first stop under inverse, occupied path termination	gd23 + join + prefix	closed A
+R12	5	T3,T5	T2	94-112 vacancy to return	count before copy, E before B, no growth, failure masks	join + prefix	closed A
+R13	6	T8	initializer return to field	pp.c:1184 to builtins	distinct permutation and pending bindings, restored inverse	prefix	closed A
+R14	7	T7	13,8	pp.c:1185-86 to root lex	aligned token copies, new macro table or stop	lifetime	closed root entry
+R15	5	last-uses	empty file, whitespace or FILE_NONE	bindgen.c:116-121 to caller	empty_return25 or whitespace25 with EOF, no decls	prefix + lifetime	closed paths only
+R16	5	T3,T5	represented transition	later old K in new prefix	step25, retained bits and affine bound	lifetime	conditional for later histories
+R17	7	T6	9-11,14-17	raw tokens through expansion to queries	lex25, text24, 36 paired outcomes, two buffers	lifetime + stable	caller-inputs open
+R18	5	T7	all indirect and direct effects	recursive processing and parse to next use	graph25, writers25, six local scalar frames	lifetime	external-writers open
+R19	5	T9	10 member tests, parser, output	full live path to token retirement and last use	suffix25, final25, consumer review	lifetime + consume	last-uses open
+R20	3	T10	h	real frontend to lowering	MERGE PRIOR NESTED CONTROL CONSUMER	gd20	open outside B
+S01	7	T6	9,10,11	lexer progress, token append and postcondition	affine index, first unsafe product and generation proof	scan + lifetime	extent and prior transfer conditional
+S02	7	T9	9,18,19,20	directive body to field equality	fixed point after first definition and arbitrary line bound	consume + lifetime	substitution only
+L01	4	R14	T1 post-builtin	lex.c:325-341 under pp.c:1042-47	base26, lift26, R14 and origin23, no other alias to raw	lexer	closed root
+L02	5	S01,T4	empty raw or initialized prefix	lex.c:21-35 up to abort or publication	division guard and full power ladder, arbitrary j, realloc bit transport	lexer	closed vector under live arguments
+L03	5	S01,T6	start and remaining F	lex.c:341-389 skip, comment and splices	guarded reads, decreasing distance, false SC0101 or successor	lexer	closed under scanner decoder
+L04	5	T6	free s,i and m	lex.c:407-599 scanner, number and quote helpers	step26, loops26, lex25, full-length intervals, decoded epoch	lexer	closed under scanner decoder
+L05	6	T8,T2	9,10,11	intern.c:76-112 to lex.c:412,527,597	affine threshold cells, GD23 probe induction, continuation24, step25	lexer	closed for represented root steps
+L06	5	T7,T9	current graph and returned ID	lex.c:413,528,600 back to :341 or EOF	close26 and vector26, preserve arbitrary old K and new token	lexer	closed root under transfer interpretation
+L07	5	T4,T7	SC0101-05	diag.c:101-191, span.c:142-180 to lexical return or next step	low-word slice and midpoint ranks, diagnostic frame	lexer	host I/O contract
+L08	7	last-uses	lex false	pp.c:1044-47 to bindgen.c:116-121	release order, cleanup26, final25	route	closed false suffix under host
+L09	7	T6,T7	success raw	pp.c:1056-1165 ordinary run and direct include	scalar index, low words, depth restoration and file epochs	route	partial, activation and writer frame needed
+L10	7	caller-inputs	sc_pp_expand_arg	pp.c:411-417 and :588-614	lower budget or shorter input, guarded reuse and raw interval	route + bridge	conditional, general operand and origin construction open
+L11	7	external-writers	sc_pp_text	pp.c:290-390, :452-585	file or generated or decimal, compacted paste and two lengths	join + route + bridge	conditional, formatting and parent effects open
+L12	5	last-uses	sc_parse	parse.c:2071-2160, :1224-33, bindgen.c:11-120	seen bound, tag length, type height, name lifetime and release order	route	conditional, TU formation and stack not derived
+S03	7	T6,T9	defined consumer at pp.c:888	sc_pp_eval_if_expr to pp.c:868,607-614	clipped suffix, guarded extent, dictionary projection and two vector copies	directive	through expansion input given live incoming macro payloads
+S04	5	T7,T9	named recursive graph	pp.c:411-614 including sc_pp_expand_arg	monotone substitution on reviewed writes and actuals	frames	conditional, actual ownership, nonescape and service summaries required
+P01	7	L01-L08	GD26 return	pp.c:1044-1076	one base26, source_run26 and directive input	lexer + route + child	closed under legacy scanner
+P02	5	S04	Fil-C production AST	pp.c:235-615, 101 occurrences	assignment bases, closure, two argument aliases and SCC	child	closed named projection
+P03	7	L10	S03, calloc and push	pp.c:420-449, 552-565	48-byte arg, guarded slice and capacity	arguments27	child slice given live body and stack
+P04	7	L10	recursive result	pp.c:411-417 to 498 and 528	AST projection, resume condition, guard balance and disposal	child	closed local substitution, callee result required
+P05	7	S04	P02 and P04	pp.c:452-615	charge and interval descent, epoch renaming, free order	child + pointers	conditional, private operands and nonescape
+P06	6	L11	T2 and GD24 text	pp.c:290-390	nested spelling, scratch widths, full-length query and old-key transport	child + join	actual service and origin validity open
+P07	7	L09	root and file depth	pp.c:1056-1165	14 classes and active prefix, service outcomes and include guard	child + process	closed dispatch projection, whole loop open
+P08	7	L12	TU formation	parse.c:2119-2159 to bindgen.c:87-121	tag tail and birth order, last read and retirement	child + nested	live declarations, arbitrary type descent open
+P09	7	S02	P03 through P08	pp.c:498 and 528	body substitution X, hit, empty and nested error	nested	review family only
+P10	5	P03 P08	production definition and parse vectors	pp.c:101-155, parse.c realloc and tag merge	affine prefix and width ladder	payload	parameter arithmetic closed, parser append bound open
+P11	7	P01 P07 L09	root EOF and dispatch	pp.c:1042-1165 to 1198 and parse.c:2102	scan credit and proper suffix, dispatch-only empty output	frontier	closed scalar and restricted exit under services, no universal child heap
+P12	6	P05 P06	older arena and valid text	pp.c:261-346 hide sets, paste and temporary lex	induction at K, affine bounds and disposal in both orders	paste	conditional on input heads and nested service frame
+W01	4	P06	lex.c:397-602	pp.c:297-298	high words, diagnostic low words and per-bit recombination	words and wide	local coordinate reconstruction, token carriage conditional
+W02	5	P06	entered byte loop	pp.c:380-384	closed grammar, disjoint append, signed-byte partition and induction	words	Class 5 local loop
+W03	6	P06 P12	W01 W02 and text	pp.c:301-392	paste and size budgets plus query joins	words	recursive writer and host assumptions
+W04	7	P03 P04 P05	argument projection	pp.c:414, 498, 528, 612, 650	child prefix and false unwinding	words and review unwind	success contents and private frame required
+W05	7	P08	parser tags and types	parse.c:2121 to bindgen.c:11-122	tag balance and iterative suffix equivalence	words and review route	conditional on parser and output frames
+X01	5	P03	pp.c 235–245	selected vector	append partition, old and new token observers	ops.cert and check	Class 5 typed function
+X02	7	P03 P05	pp.c 408–414, 553–598	pp.c 600 and 603	stack word and append invariant	check and observe	successful macro effects required
+X03	7	P04 P05	guard, mark and return	pp.c 498 and 528	cache closure, direct failure paths	unwind and check	indirect interference open
+X04	7	P07 P08 P11	service selection and type preparation	bindgen.c 48–122	defined guards and suffix transfer	check and route	typed inputs and service returns required
+X05	6	P06 P12	table capacity and temporary scanner	pp.c 331–341	capacity and scratch partitions	query review	lexical prefix and joint storage open
+X06	7	P10	parser cursor and lists	parse.c 87–2158	activation charges and mutation checks	parser review	valid stream and no indirect updates
+X07	7	P10 P11	vector initialization and file loop	parse.c 2102–2111	forwarding and EOF	delivery review	defined captures and other service effects required
+X08	6	P05 P12	aggregate constructors and closing token	pp.c 428, 563–573, 596	field audit and strict older link	heads review	alias and arena frame open

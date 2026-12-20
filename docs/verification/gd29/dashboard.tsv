@@ -1,0 +1,34 @@
+measure	GD28	GD29
+A orders, keep positions, exclusions	6 18 18	6 18 18
+B complete private routes	0	0
+C complete shared qualification	0	0
+local scalar frames	6/52	6/52
+universal shared writers	0/52	0/52
+universal insertion sites	0/40	0/40
+T2 represented root arms	2/2	2/2
+T2 global applicability	0/2	0/2
+direct operations and contexts	132 68	132 68
+bindgen direct and insertion projection	32 13	32 13
+Class 5 components	3	4
+Class 6 and Class 7	0 0	0 0
+complete executable correspondence	0	0
+historical local leaves direct reachable	25 151 988	25 151 988
+historical strict leaves direct reachable	27 153 1018	27 153 1018
+historical gross net elimination	0 0	0 0
+interner leaves	3	3
+h composite direct reachable	1 36 114	1 36 114
+h local criteria upstream callers	4/20 10	4/20 10
+candidate writes	6723	6723
+lexer effects	436	436
+source graph edges	5017	5017
+lexer paths helper ranks	20 13	20 13
+child cases occurrences pairs bodies by-value sweeps	5 101 76 22 3 3	5 101 76 22 3 3
+dispatch classes cells	14 199680	14 199680
+recursive universal heap theorems	0	0
+words certificate bytes	1160	1160
+new selected caller traces full partial	0 0	44 44
+validated direct failure suffixes alterations	0 0	7 14
+ops certificate bytes	0	424
+policy commands	258	265
+safety IDs partial links	28 10	28 10
+external assessments	0	0

@@ -1,0 +1,17 @@
+use	 sc_run_bindgen 	'sc_tokvec_init'	1
+use	 sc_run_bindgen 	'sc_preprocess_file'	7
+use	 sc_run_bindgen 	'sc_parse'	4
+use	 sc_run_bindgen 	'sc_tokvec_destroy'	1
+use	 sc_preprocess_file 	'sc_pp_process_file'	3
+use	 sc_preprocess_file 	'sc_tokvec_push'	1
+use	 sc_pp_process_file 	'sc_pp_embed'	6
+use	 sc_pp_process_file 	'sc_pp_include'	6
+use	 sc_pp_process_file 	'sc_pp_expand_source'	4
+use	 sc_pp_include 	'sc_pp_process_file'	3
+use	 sc_pp_embed 	'sc_tokvec_push'	1
+use	 sc_pp_embed 	'sc_tokvec_push'	1
+use	 sc_pp_expand_source 	'sc_pp_push_source_token'	2
+use	 sc_pp_expand_source 	'sc_pp_push_source_token'	2
+use	 sc_pp_push_source_token 	'sc_tokvec_push'	1
+delivery	4 caller uses	11 preprocessing uses	52 capacities	last EOF before parser	8 abstract controls
+premises	defined captures, distinct live descriptor and backing, returning services preserve frame including source check

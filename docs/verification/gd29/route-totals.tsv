@@ -1,0 +1,4 @@
+phase	type-only	exact drafts	returning write errors	false and empty
+thresholds	18	3	3	0
+include and subsequent errors	0	1	1	3
+total	18	4	4	3

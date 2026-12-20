@@ -1,0 +1,21 @@
+{
+  "milestone":"MSC-024 GD30",
+  "base":"87f0304823a06990f859118fca7c5a6db8f4fca7",
+  "implementation":"3970e377144e59baa97ca6978797c57ed90bc323",
+  "tree":"7fa1e1fa141fe099582dde4ebd98ac21e533521d",
+  "branch":"verification/msc024-bindgen-frame-composition",
+  "claims":{"A":true,"B":false,"C":false,"continuous_general_advance":false},
+  "retained":["P01","P02","P04"],
+  "open":["P12","P03","P06","P05","P09","P07","P10","P08","P11"],
+  "closures":{"gross":0,"net":0,"new_trusted_discharges":0,"class5":4,"class6":0,"class7":0,"executable_correspondence":0},
+  "open_requirements":["M1","M2","P1","P2","V1","H1","R1"],
+  "h":{"composite":1,"direct":36,"reachable":114,"criteria_met":4,"criteria":20,"upstream_callers":10},
+  "site_counts":{"local_scalar":6,"writer_candidates":52,"universal_writers":0,"insertion_sites":40,"universal_insertions":0,"global_T2":0,"direct_operations":132,"contexts":68},
+  "conditional":{"scanner_transitions":320,"compaction":1024,"guard":64,"owner_substitutions":26,"first_ordinary_steps":192,"publication_cases":16},
+  "observed":{"initializer_orders":6,"nested_counts":[356,357,358],"temporary_scans":24,"accepted":20,"fallback":1,"invalid":3,"returns":76,"pops":70,"exits":6,"false":5,"empty":3,"growth":1},
+  "accounting":{"frozen":[3,3,3],"actual":[4,4,3],"observations":11,"mutants_rejected":33},
+  "writes":{"historical":6716,"candidate":6723,"GD30_added":0,"GD30_removed":0,"GD30_remapped":0,"private_checks":2},
+  "policy":{"historical_commands":[235,243,246,249,258,265],"commands":271,"component_identities":17,"implicit_refusals":2,"override_refusals":10},
+  "reproduction":{"distributions":3,"extracted_builds":2,"implementation_paths":1050,"identical":835,"combined":1192,"combined_identical":954,"combined_different":238,"raw_instances":714,"hardware_hashes":356,"local_outputs":21},
+  "validation":{"local_gates":9,"omissions":0,"unexpected_resource_limited":0,"release_reporter":1,"release_make":2,"full_target_evidence":false,"missing_physical":4,"external_assessment":false}
+}

@@ -1,0 +1,16 @@
+{
+  "source":"0404ab460bc051020fb9a618bb21de23ce68a02ed63534af3bf7dd22364b2e00",
+  "original":"128b840fb7320b619a6fdeb874066ebf25159e5d94afbfdc243e7f6881c31d86",
+  "compact":"98708c4279c19d481f4191bd1d519684bc9eab6ee86eb34b9506bdc269482692",
+  "hardware":"e1869af4d67318f2747c7f8732155ca5d12ec0ad1b82e18ac5caae18e344667e",
+  "identical_reconstructions":3,
+  "review_exits":[0,0],
+  "shared_checksums":52280,
+  "mode_entries":54871,
+  "additional_shared_immutable_files":4573,
+  "independent_fixtures_per_review":234,
+  "accepted_per_review":288,
+  "expected_unsupported_per_review":48,
+  "per_generation":{"first":27,"last":30,"runs":3,"accepted":72,"expected_unsupported":12},
+  "historical_unavailable":["GD17 review tarballs","early GD5 executable"]
+}

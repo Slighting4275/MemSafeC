@@ -1,0 +1,3 @@
+T2	552 capacity pairs	keep, grow, terminal, both entry arms	threshold 358 at 512
+scratch	2 initializer orders	3 result arms	6 refusals including table guards
+open	text origin, live incoming arrays, arbitrary lexical prefix, current interner, arena and hide frame

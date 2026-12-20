@@ -1,0 +1,9 @@
+build/analysis/paths
+build/analysis/paths.c
+build/analysis/paths.tsv
+build/analysis/resume
+build/analysis/resume.c
+build/analysis/resume.tsv
+build/analysis/fold
+build/analysis/fold.c
+build/analysis/fold.tsv
