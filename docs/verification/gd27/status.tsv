@@ -1,0 +1,38 @@
+workflow	exit	evidence
+GD26 baseline and prior review	0	72 accepted and 12 expected unsupported plus GD25 and GD26
+GD24 through GD26 policies	0	235, 243 and 246 commands
+development combined replay	3	double import of the same decoder, corrected to one shared verified predecessor
+development retry	0	one shared predecessor and both re-established supplements
+focused targets	0	GD2 to GD27 and historical decisions, four GD27 checks, component and route targets
+aliases	0	historical subtargets and evidence preservation
+make -j6 verify-proofs	0	including GD27
+make verify-filc-policy	0	249 commands, ten overrides, two implicit rules rejected
+make -j6 verify-universal-scope-entry	0	h remains open
+make verify-interner-invariant	0	conditional components preserved
+make verify-interner-history	0	three open families
+make -j6 prepare-hardware-probes	0	hardware.log
+codegen-identity	0	183 units, 16 configurations against GD26 host
+make safety-validation	0	seven local gates
+auxiliary comparison and probes	0	solver inventories and four exports, linked outputs, 2472 launches, 32 relinks
+source distributions	0	A, B and C byte-identical
+extracted builds	0	both copies including separate cross checks
+supplements	0	nested, pointers, process in A, B and C
+make pre-tag	2	runner 2, zero failures and three unsupported groups
+make fuzz-replay first	2	missing retained failures.tsv, unqualified
+make verify-saved-decisions first	2	missing m6c-baseline, unqualified
+make fuzz-replay retry	2	87 of 107 resolved per target, 60 historical exclusions
+make verify-saved-decisions retry	0	321 rows, 57 diagnostic and 3 unsupported rows, zero mismatches
+GD26 subject comparison	1	only verification/gd26_check.c and its preprocessed copy differ due to driver name guard
+VERIFY_CROSS=1 make -j6 release-validation	2	reporter 1, all nine gates 0, full physical evidence missing
+hardware preparation and rehearsal	0	51 named hashes, seven observations each on host, QEMU and Wine
+review-only payload	0	three builds, parameter arithmetic and conditional capacity ladders
+review-only frontier first	2	main macro collision with the GD18 source include
+review-only frontier retry	0	separate source projection, then strengthened empty TU and counter rules in all three builds
+review-only paste	0	hide and temporary scanner transfer in all three builds
+archive rehearsal	0	GD24 72 accepted and 12 expected unsupported, GD25 GD26 GD27 separate before final paste addition
+make test first	2	runner 2, zero failures and five unsupported groups including missing native-coverage, unqualified
+review rehearsal with paste	0	separate GD27 replay including all six supplements
+make test retry	2	runner 2, zero failures and four unsupported groups with retained inputs, all 294 parity rows match GD26
+final hardware reconstruction and probes	0	compared bytes and modes, payloads verified before and after 21 output checks
+original archive replay	0	byte-identical reconstruction, 72 plus 12, GD25 GD26 GD27, integrity
+compact archive replay	0	byte-identical reconstruction, 72 plus 12, GD25 GD26 GD27, integrity

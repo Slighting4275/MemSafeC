@@ -1,0 +1,431 @@
+build/gd20/front/lex.ast	5305	src/front/lex.c	sc_lex_file	call	 CallExpr sc_srcmgr_get srcmgr	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5304	src/front/lex.c	sc_lex_file	init	 VarDecl f	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5320	src/front/lex.c	sc_lex_file	control	 ReturnStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5313	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5323	src/front/lex.c	sc_lex_file	init	 VarDecl src	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5330	src/front/lex.c	sc_lex_file	init	 VarDecl len	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5336	src/front/lex.c	sc_lex_file	init	 VarDecl i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5340	src/front/lex.c	sc_lex_file	init	 VarDecl at_bol	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5343	src/front/lex.c	sc_lex_file	init	 VarDecl leading_space	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5353	src/front/lex.c	sc_lex_file	init	 VarDecl c	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5391	src/front/lex.c	sc_lex_file	assign	 BinaryOperator leading_space	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5394	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5396	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5360	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5404	src/front/lex.c	sc_lex_file	assign	 BinaryOperator at_bol	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5407	src/front/lex.c	sc_lex_file	assign	 BinaryOperator leading_space	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5410	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5412	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5397	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5442	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5446	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5413	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5476	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5497	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5480	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5499	src/front/lex.c	sc_lex_file	assign	 BinaryOperator leading_space	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5502	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5447	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5533	src/front/lex.c	sc_lex_file	init	 VarDecl start	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5536	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5541	src/front/lex.c	sc_lex_file	init	 VarDecl closed	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5577	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5581	src/front/lex.c	sc_lex_file	assign	 BinaryOperator closed	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5584	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5553	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5585	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5543	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5600	src/front/lex.c	sc_lex_file	call	 CallExpr sc_span_make file_id	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5592	src/front/lex.c	sc_lex_file	call	 CallExpr sc_diag_error diag	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5613	src/front/lex.c	sc_lex_file	control	 ReturnStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5587	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5615	src/front/lex.c	sc_lex_file	assign	 BinaryOperator leading_space	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5618	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5503	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5620	src/front/lex.c	sc_lex_file	init	 VarDecl start	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5628	src/front/lex.c	sc_lex_file	call	 CallExpr sc_span_make file_id	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5625	src/front/lex.c	sc_lex_file	aggregate	 InitListExpr	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5624	src/front/lex.c	sc_lex_file	init	 VarDecl tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5649	src/front/lex.c	sc_lex_file	assign	 BinaryOperator at_bol	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5652	src/front/lex.c	sc_lex_file	assign	 BinaryOperator leading_space	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5656	src/front/lex.c	sc_lex_file	call	 CallExpr sc_is_ident_start c	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5663	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5673	src/front/lex.c	sc_lex_file	call	 CallExpr sc_is_ident_cont [] src i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5684	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5665	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5687	src/front/lex.c	sc_lex_file	init	 VarDecl tok_len	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5693	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .len .span tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5703	src/front/lex.c	sc_lex_file	call	 CallExpr sc_lookup_keyword src start	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5700	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5716	src/front/lex.c	sc_lex_file	call	 CallExpr sc_intern_n intern	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5713	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .sym tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5728	src/front/lex.c	sc_lex_file	call	 CallExpr sc_tokvec_push out_tokens	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5735	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5655	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5745	src/front/lex.c	sc_lex_file	call	 CallExpr __ctype_b_loc	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5759	src/front/lex.c	sc_lex_file	init	 VarDecl val	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5763	src/front/lex.c	sc_lex_file	init	 VarDecl is_float	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5766	src/front/lex.c	sc_lex_file	init	 VarDecl base	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5811	src/front/lex.c	sc_lex_file	assign	 BinaryOperator base	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5814	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5861	src/front/lex.c	sc_lex_file	assign	 BinaryOperator base	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5864	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5818	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5768	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5870	src/front/lex.c	sc_lex_file	control	 ConditionalOperator	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5869	src/front/lex.c	sc_lex_file	init	 VarDecl radix	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5886	src/front/lex.c	sc_lex_file	init	 VarDecl invalid_digit	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5888	src/front/lex.c	sc_lex_file	init	 VarDecl overflow	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5891	src/front/lex.c	sc_lex_file	init	 VarDecl previous_digit	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5893	src/front/lex.c	sc_lex_file	init	 VarDecl invalid_separator	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5903	src/front/lex.c	sc_lex_file	init	 VarDecl d	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5917	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator invalid_separator	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5922	src/front/lex.c	sc_lex_file	assign	 BinaryOperator previous_digit	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5925	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5927	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5910	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5942	src/front/lex.c	sc_lex_file	assign	 BinaryOperator digit	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5963	src/front/lex.c	sc_lex_file	assign	 BinaryOperator digit	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5986	src/front/lex.c	sc_lex_file	assign	 BinaryOperator digit	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5997	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5974	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5951	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5930	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6005	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5998	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6006	src/front/lex.c	sc_lex_file	assign	 BinaryOperator previous_digit	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6009	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator invalid_digit	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6016	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator overflow	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6036	src/front/lex.c	sc_lex_file	assign	 BinaryOperator val	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6032	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6048	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5895	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6096	src/front/lex.c	sc_lex_file	assign	 BinaryOperator is_float	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6099	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6118	src/front/lex.c	sc_lex_file	call	 CallExpr __ctype_b_loc	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6144	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6101	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6050	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6179	src/front/lex.c	sc_lex_file	assign	 BinaryOperator is_float	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6182	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6212	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6184	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6231	src/front/lex.c	sc_lex_file	call	 CallExpr __ctype_b_loc	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6257	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6214	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6146	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6265	src/front/lex.c	sc_lex_file	aggregate	 InitListExpr	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6264	src/front/lex.c	sc_lex_file	init	 VarDecl fbuf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6268	src/front/lex.c	sc_lex_file	init	 VarDecl fi	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6273	src/front/lex.c	sc_lex_file	init	 VarDecl k	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6292	src/front/lex.c	sc_lex_file	increment	 UnaryOperator k	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6310	src/front/lex.c	sc_lex_file	increment	 UnaryOperator fi	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6306	src/front/lex.c	sc_lex_file	assign	 BinaryOperator [] fbuf fi	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6295	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6271	src/front/lex.c	sc_lex_file	control	 ForStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6318	src/front/lex.c	sc_lex_file	assign	 BinaryOperator [] fbuf fi	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6374	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .float_is_f32 tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6397	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6326	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6399	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6413	src/front/lex.c	sc_lex_file	call	 CallExpr strtof fbuf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6421	src/front/lex.c	sc_lex_file	call	 CallExpr strtod fbuf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6407	src/front/lex.c	sc_lex_file	control	 ConditionalOperator	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6404	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .float_val tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6431	src/front/lex.c	sc_lex_file	init	 VarDecl suffix_start	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6482	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6434	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6486	src/front/lex.c	sc_lex_file	call	 CallExpr sc_parse_int_suffix src suffix_start	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6485	src/front/lex.c	sc_lex_file	init	 VarDecl valid_suffix	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6505	src/front/lex.c	sc_lex_file	control	 ConditionalOperator	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6501	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6521	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .int_val tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6526	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .int_is_decimal tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6553	src/front/lex.c	sc_lex_file	call	 CallExpr sc_span_make file_id	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6569	src/front/lex.c	sc_lex_file	control	 ConditionalOperator	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6545	src/front/lex.c	sc_lex_file	call	 CallExpr sc_diag_error diag	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6536	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6259	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6579	src/front/lex.c	sc_lex_file	call	 CallExpr sc_scan_pp_number_tail src	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6578	src/front/lex.c	sc_lex_file	init	 VarDecl end	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6595	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6589	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6600	src/front/lex.c	sc_lex_file	assign	 BinaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6604	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .len .span tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6615	src/front/lex.c	sc_lex_file	call	 CallExpr sc_tokvec_push out_tokens	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6622	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5736	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6642	src/front/lex.c	sc_lex_file	call	 CallExpr sc_is_ident_start [] src i 1	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6679	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6689	src/front/lex.c	sc_lex_file	call	 CallExpr sc_is_ident_cont [] src i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6700	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6681	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6702	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6707	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .len .span tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6721	src/front/lex.c	sc_lex_file	call	 CallExpr sc_intern_n intern	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6718	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .sym tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6742	src/front/lex.c	sc_lex_file	call	 CallExpr sc_tokvec_push out_tokens	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6749	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6630	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6750	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6753	src/front/lex.c	sc_lex_file	init	 VarDecl ch_val	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6773	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6777	src/front/lex.c	sc_lex_file	call	 CallExpr sc_parse_escape src	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6775	src/front/lex.c	sc_lex_file	assign	 BinaryOperator ch_val	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6811	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6803	src/front/lex.c	sc_lex_file	assign	 BinaryOperator ch_val	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6786	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6756	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6838	src/front/lex.c	sc_lex_file	call	 CallExpr sc_span_make file_id	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6830	src/front/lex.c	sc_lex_file	call	 CallExpr sc_diag_error diag	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6856	src/front/lex.c	sc_lex_file	control	 ReturnStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6813	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6858	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6860	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6865	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .int_val tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6870	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .len .span tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6881	src/front/lex.c	sc_lex_file	call	 CallExpr sc_tokvec_push out_tokens	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6888	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6623	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6896	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6899	src/front/lex.c	sc_lex_file	init	 VarDecl cap	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6903	src/front/lex.c	sc_lex_file	init	 VarDecl slen	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6909	src/front/lex.c	sc_lex_file	call	 CallExpr malloc cap	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6907	src/front/lex.c	sc_lex_file	init	 VarDecl buf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6921	src/front/lex.c	sc_lex_file	call	 CallExpr abort	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6914	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6925	src/front/lex.c	sc_lex_file	init	 VarDecl closed	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6945	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6947	src/front/lex.c	sc_lex_file	assign	 BinaryOperator closed	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6950	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6934	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6962	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6951	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6964	src/front/lex.c	sc_lex_file	init	 VarDecl out_c	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6978	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6983	src/front/lex.c	sc_lex_file	call	 CallExpr sc_parse_escape src	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6980	src/front/lex.c	sc_lex_file	assign	 BinaryOperator out_c	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6999	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6993	src/front/lex.c	sc_lex_file	assign	 BinaryOperator out_c	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6967	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7011	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator cap	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7018	src/front/lex.c	sc_lex_file	call	 CallExpr realloc buf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7016	src/front/lex.c	sc_lex_file	init	 VarDecl nb	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7033	src/front/lex.c	sc_lex_file	call	 CallExpr free buf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7039	src/front/lex.c	sc_lex_file	call	 CallExpr abort	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7026	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7042	src/front/lex.c	sc_lex_file	assign	 BinaryOperator buf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7001	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7050	src/front/lex.c	sc_lex_file	increment	 UnaryOperator slen	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7046	src/front/lex.c	sc_lex_file	assign	 BinaryOperator [] buf slen	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6927	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7059	src/front/lex.c	sc_lex_file	call	 CallExpr free buf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7073	src/front/lex.c	sc_lex_file	call	 CallExpr sc_span_make file_id	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7065	src/front/lex.c	sc_lex_file	call	 CallExpr sc_diag_error diag	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7091	src/front/lex.c	sc_lex_file	control	 ReturnStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7054	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7093	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7101	src/front/lex.c	sc_lex_file	call	 CallExpr sc_intern_n intern	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7098	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .sym tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7111	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .len .span tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7122	src/front/lex.c	sc_lex_file	call	 CallExpr free buf	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7128	src/front/lex.c	sc_lex_file	call	 CallExpr sc_tokvec_push out_tokens	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7135	src/front/lex.c	sc_lex_file	control	 ContinueStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	6889	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7139	src/front/lex.c	sc_lex_file	control	 ConditionalOperator	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7137	src/front/lex.c	sc_lex_file	init	 VarDecl c2	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7163	src/front/lex.c	sc_lex_file	control	 ConditionalOperator	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7161	src/front/lex.c	sc_lex_file	init	 VarDecl c3	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7192	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7189	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7197	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7199	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7203	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7200	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7208	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7210	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7214	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7211	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7219	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7221	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7225	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7222	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7230	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7232	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7243	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7248	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7253	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7258	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7236	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7233	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7260	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7271	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7276	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7281	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7286	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7264	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7261	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7288	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7292	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7289	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7297	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7299	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7303	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7300	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7308	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7310	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7314	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7311	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7319	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7321	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7325	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7322	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7330	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7332	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7349	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7354	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7365	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7370	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7375	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7380	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7358	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7336	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7333	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7382	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7393	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7398	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7403	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7408	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7386	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7383	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7410	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7421	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7426	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7431	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7436	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7414	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7411	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7438	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7449	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7454	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7465	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7470	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7475	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7480	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7458	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7442	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7439	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7482	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7493	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7498	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7509	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7514	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7525	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7530	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7535	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7540	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7518	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7502	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7486	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7483	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7542	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7553	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7558	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7563	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7568	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7546	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7543	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7570	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7581	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7586	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7591	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7596	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7574	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7571	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7598	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7609	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7614	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7619	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7624	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7602	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7599	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7626	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7637	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7642	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7653	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7658	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7663	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7668	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7646	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7630	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7627	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7670	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7681	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7686	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7697	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7702	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7707	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7712	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7690	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7674	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7671	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7714	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7725	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7730	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7735	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7740	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7718	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7715	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7742	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7753	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7758	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7763	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7768	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7746	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7743	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7770	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7781	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7786	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7791	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7796	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7774	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7771	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7798	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7815	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7820	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7831	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7836	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7847	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7852	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7857	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7862	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7840	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7824	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7802	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7799	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7864	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7881	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7886	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7897	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7902	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7913	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7918	src/front/lex.c	sc_lex_file	update	 CompoundAssignOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7923	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .kind tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7928	src/front/lex.c	sc_lex_file	increment	 UnaryOperator i	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7906	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7890	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7868	src/front/lex.c	sc_lex_file	control	 IfStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7865	src/front/lex.c	sc_lex_file	control	 CaseStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7930	src/front/lex.c	sc_lex_file	control	 BreakStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7940	src/front/lex.c	sc_lex_file	call	 CallExpr sc_span_make file_id	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7932	src/front/lex.c	sc_lex_file	call	 CallExpr sc_diag_error diag	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7953	src/front/lex.c	sc_lex_file	control	 ReturnStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7184	src/front/lex.c	sc_lex_file	control	 SwitchStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7955	src/front/lex.c	sc_lex_file	assign	 BinaryOperator .len .span tok	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7966	src/front/lex.c	sc_lex_file	call	 CallExpr sc_tokvec_push out_tokens	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	5345	src/front/lex.c	sc_lex_file	control	 WhileStmt	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7978	src/front/lex.c	sc_lex_file	call	 CallExpr sc_span_make file_id	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7975	src/front/lex.c	sc_lex_file	aggregate	 InitListExpr	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7974	src/front/lex.c	sc_lex_file	init	 VarDecl eof	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	7998	src/front/lex.c	sc_lex_file	call	 CallExpr sc_tokvec_push out_tokens	open	requires live target, owner, subrange and frame
+build/gd20/front/lex.ast	8005	src/front/lex.c	sc_lex_file	control	 ReturnStmt	open	requires live target, owner, subrange and frame

@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 private bindgen recursive returns (GD27)
+
+- Added Fil-C checks for the five argument-cache outcomes, including failed children that leave a partial result marked as expanded. Both callers test success before reuse.
+- Mapped 101 call occurrences in 22 preprocessing functions to [76 caller and callee pairs](docs/verification/gd27/call-pairs.tsv). Added ten production regressions and checks for incompatible proof connections.
+- Preserved the production sources and both Class 5 components. The [qualification report](docs/verification/gd27/report.md) records the open nested storage, parser and final-use obligations.
+
 ### MSC-024 private bindgen lexer and storage (GD26)
 
 - Guarded raw token, preprocessing token and file table growth before unrepresentable requests. Widened the parser’s `long` counter to match the token count.

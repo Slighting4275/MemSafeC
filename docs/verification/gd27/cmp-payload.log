@@ -1,0 +1,6 @@
+payload	7	build/final/payload.c
+payload	7	build/final/payload.mk
+payload	7	build/final/payload.i
+payload	7	build/final/payload.tsv
+payload	0	build/final/payload
+TOTAL	payload	5	4	4	4	4

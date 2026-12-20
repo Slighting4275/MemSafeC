@@ -1,0 +1,13 @@
+array	32	4	1	realloc(p->typedefs, nc * sizeof(ScSymId))
+array	4	8	1	realloc(params, pcap * sizeof(ScAstType *))
+array	8	48	1	realloc(items, cap * sizeof(ScInitItem))
+array	4	32	1	realloc(items, capacity * sizeof(*items))
+array	4	8	1	realloc(args, cap * sizeof(ScExpr *))
+array	8	8	1	realloc(stmts, cap * sizeof(ScStmt *))
+array	4	8	1	realloc(stmts, scap * sizeof(ScStmt *))
+array	4	56	1	realloc(cases, ccap * sizeof(ScSwitchCase))
+array	8	56	3	realloc(fields, cap * sizeof(ScFieldDecl))
+array	8	32	1	realloc(vars, cap * sizeof(ScEnumVariant))
+array	4	48	1	realloc(params, cap * sizeof(ScParam))
+array	16	8	1	realloc(decls, cap * sizeof(ScDecl *))
+payload	macro parameter prefix, arity and body range	14 parser power ladders under rank	5 refusals

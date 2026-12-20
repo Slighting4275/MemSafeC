@@ -1,0 +1,7 @@
+build/final/paste.c
+build/final/paste_source.c
+build/final/paste.mk
+build/final/paste.i
+build/final/paste_source.i
+build/final/paste.tsv
+build/final/paste

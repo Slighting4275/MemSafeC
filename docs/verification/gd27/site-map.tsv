@@ -1,0 +1,41 @@
+ID	unit	GD25 AST	GD25 i	GD26 AST	GD26 i	caller	literal length or zero	mask	source
+1	build/gd20/backend/dwarf.ast	7273	3785	7273	3785	dwarf_string	0	7	sc_intern(&d->strings, s);
+2	build/gd20/backend/enc_aarch64.ast	16812	5009	16812	5009	sc_encode_aarch64	4	5	sc_intern(intern, "main");
+3	build/gd20/backend/enc_x86_64.ast	28820	6279	28820	6279	sc_encode_x86_64	4	5	sc_intern(intern, "main");
+4	build/gd20/backend/link_obj.ast	7309	3721	7309	3721	lo_link_elf	0	7	sc_intern(intern, nm);
+5	build/gd20/backend/link_obj.ast	7699	3754	7699	3754	lo_link_elf	0	7	sc_intern(intern, nm));
+6	build/gd20/backend/link_obj.ast	8520	3846	8520	3846	lo_link_coff	0	7	sc_intern(intern, nm);
+7	build/gd20/backend/link_obj.ast	8865	3876	8865	3876	lo_link_coff	0	7	sc_intern(intern, nm));
+8	build/gd20/common/intern.ast	2697	1570	2697	1570	sc_intern	0	7	sc_intern_n(intern, s, strlen(s));
+9	build/gd20/front/lex.ast	5693	2303	5716	2305	sc_lex_file	0	7	sc_intern_n(intern, src + start, tok_len);
+10	build/gd20/front/lex.ast	6698	2418	6721	2420	sc_lex_file	0	7	sc_intern_n(intern, src + start + 1, (i - start) - 1);
+11	build/gd20/front/lex.ast	7078	2488	7101	2490	sc_lex_file	0	7	sc_intern_n(intern, buf, slen);
+12	build/gd20/front/parse.ast	11855	3683	11859	3683	sc_parse_block_item	0	7	sc_intern(p->intern, unique),
+13	build/gd20/front/pp.ast	2907	1934	2907	1934	sc_pp_define_int	0	7	sc_intern(pp->intern, name), .body = &tok, .body_len = 1 });
+14	build/gd20/front/pp.ast	4286	2146	4302	2147	sc_pp_text	0	7	sc_intern_n(pp->intern, number, *len));
+15	build/gd20/front/pp.ast	4651	2184	4667	2185	sc_pp_paste	0	7	sc_intern_n(pp->intern, text, a + b),
+16	build/gd20/front/pp.ast	5039	2232	5055	2233	sc_pp_stringize	0	7	sc_intern_n(pp->intern, value, used);
+17	build/gd20/front/pp.ast	5061	2233	5077	2234	sc_pp_stringize	0	7	sc_intern_n(pp->intern, spelling, spelled) };
+18	build/gd20/front/pp.ast	11357	3025	11373	3026	sc_preprocess_file	7	5	sc_intern(intern, "defined"),
+19	build/gd20/front/pp.ast	11365	3026	11381	3027	sc_preprocess_file	11	5	sc_intern(intern, "__VA_ARGS__"),
+20	build/gd20/front/pp.ast	11373	3027	11389	3028	sc_preprocess_file	10	5	sc_intern(intern, "__VA_OPT__"),
+21	build/gd20/sema/exits.ast	3736	2245	3736	2245	sc_drop_flag_name	0	7	sc_intern_n(intern, text, len);
+22	build/gd20/sema/typeck.ast	6263	3505	6263	3505	sc_glue_member	0	7	sc_intern(tc->ctx->intern, field) };
+23	build/gd20/sema/typeck.ast	7487	3659	7487	3659	sc_glue_mark	0	7	sc_intern_n(tc->ctx->intern, name, sizeof prefix - 1 + tag_len);
+24	build/gd20/sema/typeck.ast	7582	3673	7582	3673	sc_drop_elements	0	7	sc_intern(tc->ctx->intern, counter);
+25	build/gd20/sema/typeck.ast	9409	3859	9409	3859	sc_plan_temporary_move_in	8	5	sc_intern(tc->ctx->intern, "_sc_self");
+26	build/gd20/sema/typeck.ast	9515	3872	9515	3872	sc_plan_temporary_move_in	0	7	sc_intern(tc->ctx->intern, name);
+27	build/gd20/sema/typeck.ast	9625	3886	9625	3886	sc_plan_temporary_move_in	0	7	sc_intern(tc->ctx->intern, name);
+28	build/gd20/sema/typeck.ast	10718	4022	10718	4022	sc_overwrite_action	7	5	sc_intern(tc->ctx->intern, "_sc_old");
+29	build/gd20/sema/typeck.ast	10848	4048	10848	4048	sc_overwrite_block	7	5	sc_intern(tc->ctx->intern, "_sc_new");
+30	build/gd20/sema/typeck.ast	10862	4049	10862	4049	sc_overwrite_block	7	5	sc_intern(tc->ctx->intern, "_sc_old");
+31	build/gd20/sema/typeck.ast	10915	4055	10915	4055	sc_overwrite_block	8	5	sc_intern(tc->ctx->intern, "_sc_slot");
+32	build/gd20/sema/typeck.ast	11122	4074	11122	4074	sc_overwrite_block	12	5	sc_intern(tc->ctx->intern, "_sc_was_live");
+33	build/gd20/sema/typeck.ast	11245	4092	11245	4092	sc_glue_function	8	5	sc_intern(tc->ctx->intern, "_sc_self");
+34	build/gd20/sema/typeck.ast	29736	6274	29736	6274	sc_check_stmt_impl	0	7	sc_intern(in, buf);
+35	build/gd20/sema/typeck.ast	31935	6514	31935	6514	sc_register_builtins	6	5	sc_intern(in, "malloc"), malloc_ty, true);
+36	build/gd20/sema/typeck.ast	32039	6524	32039	6524	sc_register_builtins	4	5	sc_intern(in, "free"), free_ty, true);
+37	build/gd20/sema/typeck.ast	32145	6534	32145	6534	sc_register_builtins	4	5	sc_intern(in, "puts"), puts_ty, true);
+38	build/gd20/sema/typeck.ast	32217	6542	32217	6542	sc_register_builtins	0	7	sc_intern(in, ckd_names[i]), ckd_ty, true);
+39	build/gd20/sema/typeck.ast	32282	6551	32282	6551	sc_register_builtins	6	5	sc_intern(in, "printf"), printf_ty, true);
+40	build/gd20/sema/typeck.ast	35412	6900	35412	6900	sc_typecheck	0	7	sc_intern(intern, row->name), ft, true);

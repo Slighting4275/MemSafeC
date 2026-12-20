@@ -1,0 +1,44 @@
+callee	producer and permission required at every matching occurrence in actuals.tsv	local rule or remaining premise
+abort	terminal transition from a failed capacity or null guard	no payload argument, reachability and service outcome separate
+calloc	P03, P10 count from parameter prefix plus variadic flag	48-byte extent, null terminal, zeroed descriptor or no allocation
+free	P04, P05 unique current vector or buffer owner after last borrow	ordered local unwinding, all aliases not established
+malloc	P06 generated spelling budget and checked first pass	extent and null stop under actual source lengths
+memcpy	P06 stable earlier spelling and new paste area	two separate initialized intervals required
+realloc	L02 initialized vector prefix and current allocation event	88-byte vector rule, freshness on replacement, client aliases open
+sc_arena_calloc_aligned	R02 private arena and current allocation chain	P05 next node fresh, predecessor head and alignment required
+sc_diag_error	R04 diagnostics, source lookup, borrowed message	L07 ordinary streams, all nested labels open
+sc_diag_has_errors	copied diagnostic engine with reset counter	P06 validity of temporary lexer effects required
+sc_intern_len	P06 current table after possible migration	published generated ID required
+sc_intern_n	P06 text decimal, paste text or stringization buffers	GD24 contract, actual readable query for each caller open
+sc_intern_str	P06 generated or just returned symbol	require current entry association and stable arena bytes
+sc_lex_file	P06 fresh temporary registration and tokens, copied diag, shared interner	L01-L08 root instantiation insufficient for all nested calls
+sc_lex_is_pp_number	P06 remaining paste bytes after unsuccessful lex	extent and noninterference of temporary scanner required
+sc_pp_add_replacement	P05 current body or optional output, supplied value and work	charge and vector rule, value provenance required
+sc_pp_arg_tokens	P03 raw and selected initialized descriptor	suffix lemma, no pointer arithmetic for count zero
+sc_pp_charge_expansion	P05 current work from zero or previous successful charge	one million guard, diagnostics on exhausted path
+sc_pp_expand	P01 prepared source or P03 raw slice, fresh or selected result	P04 checks continuation, P05 and P06 general heap pending
+sc_pp_expand_arg	P03 read_args, selected ordinary or variadic descriptor	P04 complete hit or guarded new expansion, arbitrary child effects open
+sc_pp_expand_macro	P05 successful lookup, live name, input stack and dictionary entry	P10 payload and P05 frame required throughout expansion
+sc_pp_find_macro	S03 current dictionary and copied token	unique key projection, payload closure open
+sc_pp_finish_pastes	P05 initialized optional or body prefix	compaction under P06 actual left and right origins
+sc_pp_hidden	P05 earlier hide head on item or current set	well-founded links, arbitrary head production open
+sc_pp_hide	P05 fresh arena link and live prior head	arena frame through shared writers required
+sc_pp_identifier	copied token from popped item, definition or parameter test	no pointed operand, valid incoming token required
+sc_pp_intersect	P05 closing link and name or P06 paste operands	both lists must remain live
+sc_pp_macro_error	R04 current diagnostic and supplied source span	L07 diagnostic frame for nested input required
+sc_pp_macro_param	P10 definition prefix, P03 argument count and P05 copied token	parameter lookup under valid dictionary record
+sc_pp_paste	P05 distinct consumed left and right with current result slot	P06 spelling lengths, temporary manager and nested scanner open
+sc_pp_push	P01 P03 P05 current stack, raw, result, body or optional descriptor	L02 vector growth, token value and hidden links required
+sc_pp_read_args	P03 caller opener, empty raw and zeroed argument array	balanced slices under live parent stack and payload
+sc_pp_stringize	P03 raw argument suffix and P05 output location	P06 first and second observations must agree
+sc_pp_substitute	P03 P05 P10 live body or proper interior and arguments	charged call or strict optional descent, incoming origins required
+sc_pp_text	P06 copied paste operands or current raw element with length destination	GD24 successful format, separated destination and live spelling required
+sc_pp_union	P05 new hide chain and copied replacement head	all retained heads and arena effects required
+sc_recursion_enter	R04 initialized diagnostic and expansion span	P04 denial or one new ticket, host stack and diagnostic behavior
+sc_recursion_leave	P04 one accepted entry and ordinary return	balance checked, corresponding child diagnostic frame required
+sc_srcmgr_add_buffer	P06 new manager, initialized paste text and terminator	GD25 registration, P06 exact length and copy required
+sc_srcmgr_destroy	P06 temporary manager after scanner and result copy	no escaped content alias required
+sc_srcmgr_get	P06 stored file ID and current owner	L09 file effects and actual span needed
+sc_srcmgr_init	P06 separate local manager and fresh table	R04 allocation rule and null stop under host
+sc_tokvec_destroy	P06 temporary tokens after last inspection	current backing and no escaping reference required
+snprintf	P06 writable private 32-byte array and unsigned long long value	original successful decimal premise, alternate results unproved

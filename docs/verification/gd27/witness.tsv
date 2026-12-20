@@ -1,0 +1,5 @@
+observed	1	SC0005
+observed	0	Draft Safe C23
+observed	1	SC0029
+observed	1	error[
+observed	0	survived(int32_t param)
