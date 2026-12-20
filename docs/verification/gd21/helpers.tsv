@@ -1,0 +1,21 @@
+function	reads	writes	allocation and lifetime	result and failure	remaining relation
+sc_frontend_init	options	FE embedded state	chunk list empty, interner arrays initialized	host OOM terminates	actual owners and downstream callbacks
+sc_arena_new_chunk	cap	chunk fields	malloc header and data	new instance or free unpublished header and abort	service contract
+sc_arena_alloc_aligned	head, cap, used, alignment	header, cursor, modular statistic	bump or prepend	fresh aligned reservation or terminal	represented chain and supported alignment
+sc_arena_calloc_aligned	count, width, alignment	reserved bytes	arena allocation	checked multiply, zero fill or terminal	typed initialization before access
+sc_arena_strndup	len source bytes	fresh len+1 interval	arena slice	return terminated copy or terminal	readable source
+sc_intern	terminated input, interner	delegated	borrowed input	return sc_intern_n ID or terminal	string lifetime
+sc_fnv1a	input byte prefix	local unsigned state	none	modular hash	source extent
+sc_intern_rehash	entry hashes, count	new bucket slots, pointer, cap	calloc then free old buckets	rebind or terminal	occupied ID invariant and no escaped table aliases
+sc_intern_n	input, buckets and entries	count, entries, buckets, shared arena	realloc entries, duplicate, possible rehash	hit or new ID, guarded terminal	interner invariant on entry and preservation across unrelated writes
+sc_find_local_tag	active chain, name and stop	none	borrowed node	return node or null	reachable stop in active chain
+sc_parse_block_item	parser, tokens, active chain, interner	position, count, new declaration, tag, heads, empty block	arena slices or delegated statement	return empty, conflict or delegated, terminal on overflow	recursive and diagnostic frames
+sc_parse_block	parser, statement list	block cut, statement array and block	temporary realloc then arena	restoration on success, early failure	array bounds and call preservation
+sc_parse_stmt_impl	parser, case list	switch cuts, case arrays and nested AST	multiple temporary and arena allocations	branch dependent	recursive control and all aliases
+sc_parse_top_decl	parser, tokens, nested constructors	AST and registry	arena, temporary arrays	declaration or failure	liveness and separation of returned d
+sc_parse	tokens, ordinary declarations, tags	parser, temporary and unit vectors	temporary realloc, arena and free	bool with partial construction on failure	recursive calls and source slices
+frontend_parse_source	options and source	manager, tokens, diagnostics, output unit	shared frontend allocations	false short circuit or parsed unit	earlier units through preprocessing
+frontend_parse	unit lengths and vectors	units, total, merged TU	calloc units, arena result, free units	merge only on success	earlier unit stability and disjointness
+pass_typecheck / pass_ranges / pass_threads	TU, types, diagnostics	sema, annotations, diagnostics	shared or helper allocations	status through dispatch	PRIOR open
+sc_enter_scope / sc_leave_scope	lowering context, arena, vars	fresh child, top, depth and count	arena, no pop free	push or terminal, parent restore	NESTED and CONTROL open
+sc_frontend_destroy	MIR, sema, tokens, sources, interner and arena	owner storage	destroy and free in sequence	terminal lifetime boundary	CONSUMER last uses open

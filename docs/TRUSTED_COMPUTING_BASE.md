@@ -1,5 +1,7 @@
 # Trusted computing base
 
+[GD21](verification/gd21/rules.md) uses the Fil-C object layout, allocation and library contracts, source projections and local proof checker. The witness generator supplies untrusted operands. The checker and generator share the production declarations. Typed frame results require represented live inputs. Completeness of alias analysis, caller substitution and write extraction remains an internal proof obligation. [Replay instructions](verification/gd21/replay.md) distinguish the archived and regenerated certificates.
+
 [GD20](verification/gd20/rules.md) replays GD19 and adds affine and byte-state checks, dispatch decoding, and a Fil-C AST inventory. Trust includes the source decoders, object model, replay kernel and host services. Alias confinement and extraction completeness remain internal obligations.
 
 [GD19](verification/gd19/rules.md) relies on the scope lexer, allocator and walk decoders, cover checks, graph replay and shared SHA-256 implementation. Digest equality binds inputs. It cannot certify the decoders or establish indirect frame preservation.

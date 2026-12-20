@@ -3,6 +3,12 @@
 All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
+### MSC-024 storage and provenance (GD21)
+
+- Guard bucket doubling, tag and declaration counts, temporary vector growth and merged unit totals. Initialize local record flags with their declaration.
+- Add Fil-C replay for selected storage projections, interner operations, tag publication, suffix indexing and copy bounds. Exercise the guard failures, nested tags and multi-unit ordering.
+- Preserve all five open scope-entry obligations. See the [qualification report](docs/verification/gd21/report.md) and [write inventory](docs/verification/gd21/writes.tsv).
+
 ### MSC-024 frontend scope entry (GD20)
 
 - Check MIR function-table allocation before publishing the table and count.

@@ -1,0 +1,25 @@
+operation	GD20	GD21	remaining boundary
+C23 type identity	restricted	restricted	Fil-C layouts of selected parser, arena, interner, FE, TU and element types
+structure fields	structural only	restricted	checked offsets for 30 member paths, no general effective type proof
+nested fields	structural only	restricted	selected record flags and FE fields
+arrays	conditional	conditional	arbitrary element byte algebra under extent and initialization
+pointer declaration and address acquisition	structural only	restricted	private p grammar, FE binding, no arbitrary casts
+pointer assignment and transfer	structural only	conditional	origin projections for eight operations, requires live actuals
+dereference and selection	structural only	conditional	typed root and member check within admitted environment
+pointer arithmetic	restricted	conditional	one-past formation separate from in-bounds reads
+allocation identity	conditional	conditional	local fresh generation labels plus GD20 cursor and service separation
+lifetime	conditional	conditional	retired aliases rejected locally, last use remains open
+initialization	restricted	restricted	slot state distinguishes byte fill and typed definition
+memcpy and memset	conditional	conditional	fresh slot and prefix transfer with element extents
+function effects	structural only	restricted	private parameter closure and selected interner effects
+aliases and separation	conditional	conditional	repeated actual and disjoint member cases, no whole-source alias proof
+control joins	structural only	restricted	projected probe cases and pending tag state
+loop induction	conditional	conditional	tag descent and summation with stable producers
+recursive composition	structural only	restricted	parser formal reachability, no recursive storage simulation
+indirect writes	conditional	conditional	selected conditional bindings, unclassified rows retained
+controlled metadata	restricted	conditional	counter and head cuts, guarded capacities and partial overlap refusal
+parser transition induction	structural only	conditional	empty and completed inserts under frames
+list induction	conditional	conditional	old rank shift and pending difference
+declaration vectors	conditional	conditional	reverse suffix and forward copy require frame across other calls
+recursive lowering	conditional	conditional	GD19 and GD20 unchanged
+complete caller applicability	unsupported	unsupported	ten open potential callers

@@ -1,0 +1,76 @@
+parser-formal	sc_find_local_tag	private-count/head-frame	acyclic
+parser-formal	sc_peek	private-count/head-frame	acyclic
+parser-formal	sc_peek_at	private-count/head-frame	acyclic
+parser-formal	sc_advance	private-count/head-frame	acyclic
+parser-formal	sc_match	private-count/head-frame	acyclic
+parser-formal	sc_expect	private-count/head-frame	acyclic
+parser-formal	sc_register_typedef	private-count/head-frame	acyclic
+parser-formal	sc_is_typedef_name	private-count/head-frame	acyclic
+parser-formal	sc_is_builtin_type_name	private-count/head-frame	acyclic
+parser-formal	sc_starts_type	private-count/head-frame	acyclic
+parser-formal	sc_parse_attributes	private-count/head-frame	acyclic
+parser-formal	sc_parse_lifetime_params	private-count/head-frame	acyclic
+parser-formal	sc_parse_base_type	private-count/head-frame	recursive
+parser-formal	sc_parse_type_with_declarator	private-count/head-frame	recursive
+parser-formal	sc_parse_type_with_declarator_impl	private-count/head-frame	recursive
+parser-formal	sc_parse_init_list	private-count/head-frame	recursive
+parser-formal	sc_parse_generic	private-count/head-frame	recursive
+parser-formal	sc_parse_nested_primary	private-count/head-frame	recursive
+parser-formal	sc_parse_primary	private-count/head-frame	recursive
+parser-formal	sc_parse_postfix	private-count/head-frame	recursive
+parser-formal	sc_parse_nested_unary	private-count/head-frame	recursive
+parser-formal	sc_parse_unary	private-count/head-frame	recursive
+parser-formal	sc_parse_binary	private-count/head-frame	recursive
+parser-formal	sc_parse_assign	private-count/head-frame	recursive
+parser-formal	sc_parse_assign_impl	private-count/head-frame	recursive
+parser-formal	sc_parse_expr	private-count/head-frame	recursive
+parser-formal	sc_parse_var_decl	private-count/head-frame	acyclic
+parser-formal	sc_parse_block_item	may-insert	recursive
+parser-formal	sc_parse_block	may-insert	recursive
+parser-formal	sc_parse_stmt	may-insert	recursive
+parser-formal	sc_parse_stmt_impl	may-insert	recursive
+parser-formal	sc_parse_record_decl	private-count/head-frame	acyclic
+parser-formal	sc_parse_enum_decl	private-count/head-frame	acyclic
+parser-formal	sc_parse_top_decl	may-insert	acyclic
+parser	34 definitions	536 substitutions	2 direct updates	6 may insert including root
+rule	GD20	local	0
+requires	layout	GD20
+rule	layout	local	0
+requires	typed-frame	GD20
+requires	typed-frame	layout
+rule	typed-frame	local	0
+requires	probe	layout
+requires	probe	typed-frame
+rule	probe	local	0
+requires	interner	layout
+requires	interner	typed-frame
+requires	interner	probe
+rule	interner	local	0
+requires	insert	layout
+requires	insert	typed-frame
+requires	insert	interner
+rule	insert	local	0
+requires	history	interner
+requires	history	insert
+rule	history	local	0
+requires	suffix	history
+rule	suffix	local	0
+requires	copy	suffix
+rule	copy	local	0
+requires	merge	copy
+rule	merge	incomplete	1
+requires	prior	merge
+rule	prior	incomplete	3
+requires	nested	GD20
+rule	nested	incomplete	4
+requires	control	prior
+requires	control	nested
+rule	control	incomplete	15
+requires	consumer	control
+rule	consumer	incomplete	31
+requires	h	consumer
+rule	h	incomplete	31
+requires	replay	h
+rule	replay	incomplete	31
+support	direct=23	pairs=110	open-mask=31	universal=0
+GD21	conditional replay	315 bytes	955 refusals	production correspondence incomplete

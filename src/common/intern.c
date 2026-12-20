@@ -76,6 +76,7 @@ ScSymId sc_intern_n(ScInterner *intern, const char *s, size_t len) {
     uint64_t h = sc_fnv1a(s, len);
 
     if ((uint64_t)(intern->count + 1) * 10 >= (uint64_t)intern->bucket_cap * 7) {
+        if (intern->bucket_cap > UINT32_MAX / 2) sc_intern_oom();
         sc_intern_rehash(intern, intern->bucket_cap * 2);
     }
 

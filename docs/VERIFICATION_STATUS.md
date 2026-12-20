@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+[MSC-024 GD21](verification/gd21/report.md) passed all nine local gates. Universal production families and complete executable correspondences remain at zero. Of 6,716 candidate writes, 27 have conditional bindings, 129 selected rows remain unresolved and 6,560 remain unclassified. See the [comparison](verification/gd21/dashboard.tsv), [open obligations](verification/gd21/ledger.md), [A–T assessment](verification/gd21/matrix.tsv) and [command outcomes](verification/gd21/status.tsv).
+
 [MSC-024 GD20](verification/gd20/report.md) checks frontend arena preservation for represented histories and guards failed MIR table allocation. Primitive h remains conditional. See the [open caller premises](verification/gd20/ledger.md) and [qualification matrix](verification/gd20/matrix.tsv).
 
 [MSC-024 GD19](verification/gd19/report.md) adds nested cleanup transfer propagation. The candidate has 92 conditional source refinements among 1,338 definitions. Universal production families remain at zero. Two helper laws still need full production applicability.

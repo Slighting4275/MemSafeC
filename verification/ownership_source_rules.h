@@ -7,6 +7,7 @@ static bool admit_symbols(const char *unit) {
     if (!cleanup_body(unit, "ScSymId sc_intern_n(ScInterner *intern, const char *s, size_t len) {",
         "uint64_t h = sc_fnv1a(s, len); "
         "if ((uint64_t)(intern->count + 1) * 10 >= (uint64_t)intern->bucket_cap * 7) { "
+        "if (intern->bucket_cap > (4294967295U) / 2) sc_intern_oom(); "
         "sc_intern_rehash(intern, intern->bucket_cap * 2); "
         "} "
         "uint32_t mask = intern->bucket_cap - 1; "
