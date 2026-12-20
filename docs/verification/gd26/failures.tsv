@@ -1,0 +1,36 @@
+phase	production condition	observation	extent of replay
+owner	entries or buckets null	all three failing pairs call sc_intern_oom and abort, even when one succeeds	tables25 and entry25
+manager	files null	sc_span_oom then abort	entry25
+open	fopen fails	SC0005, false, empty vector then manager, E, B and arena teardown	entry25 and empty_return25
+seek	fseek fails	close attempted, same SC0005 and exit	entry25 and empty_return25
+size	ftell negative	close attempted, same SC0005 and exit	entry25 and empty_return25
+read	rewind returns void, short read, zero or failed fread, fclose result ignored	use actual returned prefix and terminator, continue as production	scans25 and host I/O
+temporary	malloc null	close attempted, sc_span_oom and abort	entry25
+registration	either copy null	free successful sibling if any, sc_span_oom and abort	entry25
+index	first excess newline or null line storage	sc_span_oom and abort	scans25
+first insertion	any first spelling, header fails	count reserved, no initialized or published entry, arena fatal stop	reserve25
+first insertion	any first spelling, data fails	free header, no linked chunk or publication, arena fatal stop	reserve25
+second or third insertion	or between publications	no growth or allocator call, no independent intervening failing operation	call25
+builtins	macro array realloc fails after ID 4	abort, first token copied, no successful macro installation	builtin25
+root empty-token family	raw or output EOF vector allocation fails	fatal stop, no general cleanup postcondition	whitespace25
+subsequent intern	capacity limit or null rehash, replacement or new chunk	terminal on that branch under its preconditions	conditional GD24 and step25
+preprocessor	lexing or directive failure	raw release as applicable, macro release, skip output EOF, done with false	caller branch checked, arbitrary callee effects open
+parser	false after successful preprocessing	skip draft, done with false	caller branch checked, arbitrary callee effects open
+diagnostic	errors or failed stream operations	diagnostic does not by itself force bindgen false, status comes from branch	SC0005 established, later observations open
+success	parsed translation unit	emit draft and function declarations, done with true, output errors unchecked	empty declarations checked, arbitrary declarations open
+token growth	cap > SIZE_MAX/48/2 on full vector	zero selects the existing fatal branch, no realloc or publication	vector26, fault trials 1–3
+token allocation	null realloc	old generation remains live until abort, no return to caller	vector26, fault trials 2–3
+decoded string	malloc null or growing realloc null	abort, free live temporary on failed growth	loops26 and walk25
+SC0101,SC0102,SC0103,SC0104	unterminated comment, char, string or unexpected byte	diagnose, false, no EOF, release raw then macro and go to done, no parser	lexer and route
+SC0105	octal invalid digit or integer overflow	diagnose, continue, possible EOF and true, uint32 diagnostic count	lexer
+dynamic intern	full bucket ceiling, failed rehash, failed entry replacement or arena reservation	abort before next token, count may be reserved, failed data allocation frees chunk header	first two arms and continuation24
+PP vector growth	extent or allocation failure	abort before array publication	vector26, fault trials 4–5
+file growth	full 2^31 capacity or failed realloc	terminal sc_span_oom before registration	files26, fault trials 6–7
+include	denied depth, absent file or invalid header	SC0020, SC0025 or SC0024 and false	depth balance after child, incoming effects partial
+argument	denied recursion or failed expansion	false, successful enter paired with leave on ordinary child return, expanded set even for false child	arguments26, caller propagation conditional
+macro paste	failed lex, invalid number or failed pasted token	test PP number fallback, shared owner can have new entries, temporary manager and vector released on ordinary paths	origin transfer partial
+macro text	unsuccessful or out-of-contract decimal formatting	no applicable GD24 theorem, converted length needs justification	before pp.c:302 open
+preprocessor	invalid directive, conditional, expression or source token	may diagnose then return false, no output EOF on false, caller cleanup	predicate coverage and callee frames open
+parse	token diagnostics, false parse, terminal allocation	skip draft and use done on false, no normal cleanup claim on abort	seen bound and exit shape, arbitrary declarations open
+draft	function, parameter or type write error	stream errors ignored by caller, success status if control returns	last use conditional on live TU, stack and stream contracts
+defined test	missing name, wrong token, unmatched closing or missing operand	SC0029, skip integer evaluation, clear result, release prepared, false	directive under valid input slice and macro projection

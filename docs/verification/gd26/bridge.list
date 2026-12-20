@@ -1,0 +1,6 @@
+build/final/bridge.c
+build/final/bridge.mk
+build/final/bridge_parent.h
+build/final/bridge.i
+build/final/bridge
+build/final/bridge.tsv

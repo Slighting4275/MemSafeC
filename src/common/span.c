@@ -56,6 +56,7 @@ static void sc_build_line_index(ScSourceFile *f) {
 ScFileId sc_srcmgr_add_buffer(ScSourceManager *sm, const char *path,
                               const char *content, size_t len) {
     if (sm->count + 1 >= sm->cap) {
+        if (sm->cap > UINT32_MAX / 2) sc_span_oom();
         uint32_t new_cap = sm->cap * 2;
         ScSourceFile *nf = realloc(sm->files, new_cap * sizeof(ScSourceFile));
         if (nf == nullptr) {

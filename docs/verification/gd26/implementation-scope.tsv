@@ -1,0 +1,5 @@
+source change	machine case	behavior after GD26	remaining reachability question
+src/front/lex.c:23..29	48 * 2^59 > SIZE_MAX	check prior to doubling or multiplication, existing fatal stream write then abort	original full 2^58 capacity not shown dynamically reachable
+src/front/pp.c:237	88 * 2^58 > SIZE_MAX	check before both products then abort	expansion work is not a bound on plain copies
+src/common/span.c:59	2 * 2^31 > UINT32_MAX	check before doubling then sc_span_oom	branch depth alone cannot bound file registrations
+src/front/parse.c:255	number of long specifiers not bounded by INT_MAX	size_t count covers every consumed token	no RAM premise or input restriction introduced

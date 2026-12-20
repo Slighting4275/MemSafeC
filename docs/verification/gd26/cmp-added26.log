@@ -1,0 +1,27 @@
+added26	7	verification/gd26-base.sha256
+added26	7	verification/gd26-base/gd25_lifetime.cert
+added26	7	verification/gd26-base/gd25_prefix.cert
+added26	7	verification/gd26.mk
+added26	7	verification/gd26_check.c
+added26	7	verification/gd26_consumer.h
+added26	7	verification/gd26_cuts.c
+added26	7	verification/gd26_fault.c
+added26	7	verification/gd26_generate.c
+added26	7	verification/gd26_lexer.h
+added26	7	verification/gd26_route.h
+added26	7	verification/gd26_scan.h
+added26	7	verification/gd26_storage.h
+added26	7	verification/gd26_wire.h
+added26	7	build/gd26/gd26_check.i
+added26	7	build/gd26/gd26_generate.i
+added26	7	build/gd26/gd26_cuts.i
+added26	7	build/gd26/gd26_fault.i
+added26	7	build/gd26/lexer.tsv
+added26	7	build/gd26/route.tsv
+added26	7	build/gd26/fault.tsv
+added26	0	build/tests/gd26_check
+added26	0	build/tests/gd26_generate
+added26	0	build/tests/gd26_fault
+added26	7	build/tests/gd26_lexer.cert
+added26	7	build/tests/gd26_route.cert
+TOTAL	added26	26	23	23	23	23

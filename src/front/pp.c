@@ -234,6 +234,7 @@ static constexpr size_t SC_PP_MAX_GENERATED_SPELLING = 1048576;
 
 static void sc_pp_push(ScPpTokens *tokens, ScPpToken tok) {
     if (tokens->len == tokens->cap) {
+        if (tokens->cap > SIZE_MAX / sizeof(ScPpToken) / 2) abort();
         size_t cap = tokens->cap == 0 ? 16 : tokens->cap * 2;
         ScPpToken *data = realloc(tokens->data, cap * sizeof(*data));
         if (data == nullptr) abort();

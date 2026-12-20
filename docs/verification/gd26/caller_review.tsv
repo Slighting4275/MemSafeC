@@ -1,0 +1,43 @@
+probe	image compression and occupied prefix	3 refusals
+tag	max-length=45	stack-capacity=80	prior-reservation-frame-required
+expression	build/gd20/backend/dwarf.i	3785	-	sc_intern(&d->strings, s);
+literal	build/gd20/backend/enc_aarch64.i	5009	4	sc_intern(intern, "main")
+literal	build/gd20/backend/enc_x86_64.i	6279	4	sc_intern(intern, "main")
+expression	build/gd20/backend/link_obj.i	3721	-	sc_intern(intern, nm);
+expression	build/gd20/backend/link_obj.i	3754	-	sc_intern(intern, nm));
+expression	build/gd20/backend/link_obj.i	3846	-	sc_intern(intern, nm);
+expression	build/gd20/backend/link_obj.i	3876	-	sc_intern(intern, nm));
+expression	build/gd20/common/intern.i	1570	-	sc_intern_n(intern, s, strlen(s));
+expression	build/gd20/front/lex.i	2305	-	sc_intern_n(intern, src + start, tok_len);
+expression	build/gd20/front/lex.i	2420	-	sc_intern_n(intern, src + start + 1, (i - start) - 1);
+expression	build/gd20/front/lex.i	2490	-	sc_intern_n(intern, buf, slen);
+expression	build/gd20/front/parse.i	3683	-	sc_intern(p->intern, unique),
+expression	build/gd20/front/pp.i	1934	-	sc_intern(pp->intern, name), .body = &tok, .body_len = 1 });
+expression	build/gd20/front/pp.i	2147	-	sc_intern_n(pp->intern, number, *len));
+expression	build/gd20/front/pp.i	2185	-	sc_intern_n(pp->intern, text, a + b),
+expression	build/gd20/front/pp.i	2233	-	sc_intern_n(pp->intern, value, used);
+expression	build/gd20/front/pp.i	2234	-	sc_intern_n(pp->intern, spelling, spelled) };
+literal	build/gd20/front/pp.i	3026	7	sc_intern(intern, "defined")
+literal	build/gd20/front/pp.i	3027	11	sc_intern(intern, "__VA_ARGS__")
+literal	build/gd20/front/pp.i	3028	10	sc_intern(intern, "__VA_OPT__")
+expression	build/gd20/sema/exits.i	2245	-	sc_intern_n(intern, text, len);
+expression	build/gd20/sema/typeck.i	3505	-	sc_intern(tc->ctx->intern, field) };
+expression	build/gd20/sema/typeck.i	3659	-	sc_intern_n(tc->ctx->intern, name, sizeof prefix - 1 + tag_len);
+expression	build/gd20/sema/typeck.i	3673	-	sc_intern(tc->ctx->intern, counter);
+literal	build/gd20/sema/typeck.i	3859	8	sc_intern(tc->ctx->intern, "_sc_self")
+expression	build/gd20/sema/typeck.i	3872	-	sc_intern(tc->ctx->intern, name);
+expression	build/gd20/sema/typeck.i	3886	-	sc_intern(tc->ctx->intern, name);
+literal	build/gd20/sema/typeck.i	4022	7	sc_intern(tc->ctx->intern, "_sc_old")
+literal	build/gd20/sema/typeck.i	4048	7	sc_intern(tc->ctx->intern, "_sc_new")
+literal	build/gd20/sema/typeck.i	4049	7	sc_intern(tc->ctx->intern, "_sc_old")
+literal	build/gd20/sema/typeck.i	4055	8	sc_intern(tc->ctx->intern, "_sc_slot")
+literal	build/gd20/sema/typeck.i	4074	12	sc_intern(tc->ctx->intern, "_sc_was_live")
+literal	build/gd20/sema/typeck.i	4092	8	sc_intern(tc->ctx->intern, "_sc_self")
+expression	build/gd20/sema/typeck.i	6274	-	sc_intern(in, buf);
+literal	build/gd20/sema/typeck.i	6514	6	sc_intern(in, "malloc")
+literal	build/gd20/sema/typeck.i	6524	4	sc_intern(in, "free")
+literal	build/gd20/sema/typeck.i	6534	4	sc_intern(in, "puts")
+expression	build/gd20/sema/typeck.i	6542	-	sc_intern(in, ckd_names[i]), ckd_ty, true);
+literal	build/gd20/sema/typeck.i	6551	6	sc_intern(in, "printf")
+expression	build/gd20/sema/typeck.i	6900	-	sc_intern(intern, row->name), ft, true);
+checked	55 units	40 sites	16 direct literals	owner correspondence open

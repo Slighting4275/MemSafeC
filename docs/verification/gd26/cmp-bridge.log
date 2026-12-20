@@ -1,0 +1,7 @@
+bridge	7	build/final/bridge.c
+bridge	7	build/final/bridge.mk
+bridge	7	build/final/bridge_parent.h
+bridge	7	build/final/bridge.i
+bridge	0	build/final/bridge
+bridge	7	build/final/bridge.tsv
+TOTAL	bridge	6	5	5	5	5
