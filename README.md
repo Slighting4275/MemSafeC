@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Private bindgen spelling and type emission (GD28)
+
+Preprocessing now preserves token offsets and lengths beyond 32 bits. Bindgen emits long pointer chains without a recursive call per star. Run `make -j6 verify-gd28` for the spelling, cache, scanner and consumer checks. The separate `make verify-gd28-wide` regression reads more than four GiB.
+
+The [GD28 report](docs/verification/gd28/report.md) explains the local proof for escaping spelling bytes and the remaining obligations for nested macro expansion, parsing and teardown. The complete private route and universal interner qualification remain open.
+
 ### Private bindgen macro expansion (GD27)
 
 Read the GD27 macro expansion walkthrough in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Private-Bindgen-Macro-Expansion) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Private-Bindgen-Macro-Expansion).

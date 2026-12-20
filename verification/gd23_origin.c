@@ -43,11 +43,13 @@ static void source(void) {
         size_t i=0;bool at_bol=true;bool leading_space=false;while(i<len){char c=src[i];);
     p=locate(p,"ScToken tok = {",1);
     EXPECT(ScToken tok={.kind=SC_TOK_ERROR,.span=sc_span_make(file_id,(uint32_t)start,1),
+        .spelling_offset_hi=(uint32_t)(start>>32),
         .at_bol=at_bol,.has_leading_space=leading_space,};
         at_bol=false;leading_space=false;
         if(sc_is_ident_start((unsigned char)c)){
             i++;while(i<len&&sc_is_ident_cont((unsigned char)src[i])){i++;}
             size_t tok_len=i-start;tok.span.len=(uint32_t)tok_len;
+            tok.spelling_len_hi=(uint32_t)(tok_len>>32);
             tok.kind=sc_lookup_keyword(src+start,tok_len);
             tok.sym=sc_intern_n(intern,src+start,tok_len);
             sc_tokvec_push(out_tokens,tok);continue;});
@@ -55,6 +57,7 @@ static void source(void) {
     locate(s,"tok.span.len = (uint32_t)(i - start);",5);
     p=locate(s,"tok.kind = SC_TOK_LIFETIME;",1);
     EXPECT(tok.kind=SC_TOK_LIFETIME;tok.span.len=(uint32_t)(i-start);
+        tok.spelling_len_hi=(uint32_t)((i-start)>>32);
         tok.sym=sc_intern_n(intern,src+start+1,(i-start)-1);sc_tokvec_push(out_tokens,tok););
     s=subject22("build/gd20/front/pp.i");
     p=locate(s,"static void sc_pp_push(",1);
@@ -76,7 +79,8 @@ static void source(void) {
         *len=sc_intern_len(pp->intern,token->generated_spelling);
         return sc_intern_str(pp->intern,token->generated_spelling);}
         const ScSourceFile *file=sc_srcmgr_get(pp->srcmgr,token->spelling.file_id);
-        if(file!=nullptr){*len=token->spelling.len;return file->content+token->spelling.offset;}
+        if(file!=nullptr){*len=((size_t)token->token.spelling_len_hi<<32)|token->spelling.len;
+            return file->content+(((size_t)token->token.spelling_offset_hi<<32)|token->spelling.offset);}
         char number[32];
         *len=(size_t)snprintf(number,sizeof(number),"%llu",(unsigned long long)token->token.int_val);
         return sc_intern_str(pp->intern,sc_intern_n(pp->intern,number,*len));});

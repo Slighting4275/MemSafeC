@@ -20,7 +20,7 @@ static bool graph25(void){
         from[n]=name25(a);
         to[n++]=name25(b);
     }
-    if(ferror(fp)||fclose(fp)||n!=5018)return false;
+    if(ferror(fp)||fclose(fp)||n!=5017)return false;
     const char *start[]={"sc_run_bindgen","sc_pp_process_file","sc_parse","sc_bindgen_emit_type",
         "sc_srcmgr_load_file","sc_lex_file","sc_diag_error","sc_pp_expand"};
     for(unsigned i=0;i<8;i++)names25[name25(start[i])].mask|=1u<<i;

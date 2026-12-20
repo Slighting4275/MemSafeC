@@ -28,7 +28,8 @@ static void walk25(void){
         if(!closed){free(buf);sc_diag_error(diag,"SC0103",
             sc_span_make(file_id,(uint32_t)start,(uint32_t)(i-start)),"unterminated string literal");
             return false;}tok.kind=SC_TOK_STR_LIT;tok.sym=sc_intern_n(intern,buf,slen);
-        tok.span.len=(uint32_t)(i-start);free(buf);sc_tokvec_push(out_tokens,tok);continue;);
+        tok.span.len=(uint32_t)(i-start);tok.spelling_len_hi=(uint32_t)((i-start)>>32);
+        free(buf);sc_tokvec_push(out_tokens,tok);continue;);
     locate(u,"size_t cap = 64;",1);
     u=subject22("build/gd20/front/pp.i");
     p=locate(u,"bool active_stack[SC_PP_MAX_IF_DEPTH]",1);

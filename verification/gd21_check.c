@@ -59,11 +59,11 @@ static bool proof(const Octet *b,size_t n,Transfer op,bool report){
 int main(int argc,char **argv){
     if(argc!=6)return 4;
     Transfer op={};
-    const char *parser=subject21(argv[1],"65ebf3ccb7577e623bdf0572cce45fd38d878060f220d51ce8ed812476025639");
+    const char *parser=subject21(argv[1],"93b225fa1494aa34bb6eecf4be65a98a96273feeca9799b203216c6985da6504");
     parse_source(parser,&op);private21(parser);
     interner_source(subject21(argv[2],"c8f97de9a03801ed91eb87945915d410f4cfb39d2a8648677c10ef0d36d5890c"),&op);
-    merge_source(subject21(argv[3],"187f5949c5af4ce2ad7242062f1cf2a08ab8cedb1dc06a8393ed50320487b91d"),&op);
-    subject21(argv[4],"c282ab8953d88b4133990cd936d245002eb2b962da51992b2ba8414fc165de6f");
+    merge_source(subject21(argv[3],"c89ce76d43ba772ee39b3b8b270bcfad4723deef5c3815550f20912f43ceada6"),&op);
+    subject21(argv[4],"5bdf68fa42b9af7334ef1f2399162d42db997df87c1a18526a70b786e5e88fdd");
     Octet b[Length+1];FILE *f=fopen(argv[5],"rb");
     if(!f)return 4;
     size_t n=fread(b,1,sizeof b,f);

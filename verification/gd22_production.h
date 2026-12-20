@@ -18,7 +18,7 @@ static void imports22(void) {
     locate(old,"local\t25\t151\t988\t0\n",1);
     locate(old,"strict\t27\t153\t1018\t2\n",1);
     locate(old,"h\tdirect=36\tpairs=114\topen=5\tuniversal=0",1);
-    locate(old,"write candidates=6716",1);
+    locate(old,"write candidates=6723",1);
     const char *typed = unit22("build/gd21/result.tsv");
     locate(typed,"support\tdirect=23\tpairs=110\topen-mask=31\tuniversal=0",1);
     locate(typed,"GD21\tconditional replay\t315 bytes\t955 refusals",1);
@@ -105,7 +105,8 @@ static void callers22(void) {
         *len=sc_intern_len(pp->intern,token->generated_spelling);
         return sc_intern_str(pp->intern,token->generated_spelling);}
         const ScSourceFile *file=sc_srcmgr_get(pp->srcmgr,token->spelling.file_id);
-        if(file!=nullptr){*len=token->spelling.len;return file->content+token->spelling.offset;}
+        if(file!=nullptr){*len=((size_t)token->token.spelling_len_hi<<32)|token->spelling.len;
+            return file->content+(((size_t)token->token.spelling_offset_hi<<32)|token->spelling.offset);}
         char number[32];
         *len=(size_t)snprintf(number,sizeof(number),"%llu",(unsigned long long)token->token.int_val);
         return sc_intern_str(pp->intern,sc_intern_n(pp->intern,number,*len)););
@@ -137,6 +138,7 @@ static void callers22(void) {
     unit = unit22("build/gd20/front/lex.i");
     p = locate(unit,"size_t tok_len = i - start;",1);
     EXPECT(size_t tok_len=i-start;tok.span.len=(uint32_t)tok_len;
+        tok.spelling_len_hi=(uint32_t)(tok_len>>32);
         tok.kind=sc_lookup_keyword(src+start,tok_len);
         tok.sym=sc_intern_n(intern,src+start,tok_len););
     locate(unit,"sc_intern_n(intern, src + start + 1, (i - start) - 1)",1);

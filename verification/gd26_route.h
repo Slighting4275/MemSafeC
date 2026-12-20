@@ -168,10 +168,11 @@ static bool parse26(const Lexer26 *w){
 static bool emit26(const Route26 *r){
     Form less=F(-1,-1,1),positive=F(-1,1);
     if(!plus25(F(0,-1,1),less,F(1))||!plus25(F(0,1),positive,F(1)))return false;
-    /* At height h>0 the pointer arm reads one inner link, recursively
-       emits at h-1, then writes a literal. Named leaves need E and
+    /* At height h>0 each of the two walks reads one inner link,
+       decreasing h by one. The second emits one suffix per step.
+       Named leaves need E and
        arena bytes until fputs returns. Null, primitive and default
-       leaves have no identifier borrow. The recursive call graph
+       leaves have no identifier borrow. The emission call graph
        contains no insertion, reset, free or replacement in this arm. */
     Form descent=F(-1,1,-1),child=F(0,0,1);
     if(!plus25(positive,descent,child))return false;

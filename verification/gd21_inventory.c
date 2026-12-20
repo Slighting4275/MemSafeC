@@ -60,7 +60,7 @@ int main(int argc,char **argv){
         if(used>=2048)return 3;
         if(!inside(name))strcpy(names[used++],name);
     }
-    if(ferror(result)||fclose(result)||denominator!=6716)return 2;
+    if(ferror(result)||fclose(result)||denominator!=6723)return 2;
     unsigned total=0,bound=0,other=0,unresolved=0;
     bool seen[sizeof bindings/sizeof *bindings]={};
     fputs("unit\trow\tfile\tfunction\tkind\tprojection\tstatus\ttype\tregion\trule\tapplicability\n",writes);

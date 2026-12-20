@@ -162,14 +162,16 @@ bool decode26(const Lexer26 *w){
     p=locate(p,"size_t end = sc_scan_pp_number_tail",1);
     EXPECT(size_t end=sc_scan_pp_number_tail(src,len,i,true);
         if(end>i)tok.kind=SC_TOK_PP_NUMBER;i=end;
-        tok.span.len=(uint32_t)(i-start);sc_tokvec_push(out_tokens,tok);continue;});
+        tok.span.len=(uint32_t)(i-start);tok.spelling_len_hi=(uint32_t)((i-start)>>32);
+        sc_tokvec_push(out_tokens,tok);continue;});
     p=locate(p,"uint64_t ch_val = 0;",1);
     EXPECT(uint64_t ch_val=0;if(i<len&&src[i]=='\\'){i++;ch_val=sc_parse_escape(src,len,&i);}
         else if(i<len&&src[i]!='\''){ch_val=(unsigned char)src[i++];}
         if(i>=len||src[i]!='\''){sc_diag_error(diag,"SC0102",
         sc_span_make(file_id,(uint32_t)start,(uint32_t)(i-start)),
         "unterminated character literal");return false;}i++;tok.kind=SC_TOK_CHAR_LIT;
-        tok.int_val=ch_val;tok.span.len=(uint32_t)(i-start);sc_tokvec_push(out_tokens,tok);continue;});
+        tok.int_val=ch_val;tok.span.len=(uint32_t)(i-start);
+        tok.spelling_len_hi=(uint32_t)((i-start)>>32);sc_tokvec_push(out_tokens,tok);continue;});
     p=locate(read_unit25("build/gd20/common/span.i"),"uint32_t lo = 0;",1);
     EXPECT(uint32_t lo=0;uint32_t hi=f->line_count;
         while(lo+1<hi){uint32_t mid=lo+(hi-lo)/2;
@@ -233,15 +235,19 @@ bool decode26(const Lexer26 *w){
         if(p->local_tag_count==(18446744073709551615UL))abort();
         snprintf(unique,sizeof(unique),"_sc_local_tag_%u_%zu",root,p->local_tag_count++););
     s=read_unit25("build/gd20/tools/bindgen.i");
+    p=locate(s,"const ScAstType *outer = t;",1);
+    EXPECT(const ScAstType *outer=t;
+        while(t!=nullptr&&t->kind==SC_AST_TY_PTR)t=t->ptr.inner;
+        if(t==nullptr){fputs("void",out);}else switch(t->kind){);
     p=locate(s,"case SC_AST_TY_NAMED:",1);
     EXPECT(case SC_AST_TY_NAMED:
         if(t->is_const)fputs("const ",out);
         if(t->named.is_struct_tag)fputs("struct ",out);
         else if(t->named.is_enum_tag)fputs("enum ",out);
         fputs(sc_intern_str(in,t->named.name),out);break;
-        case SC_AST_TY_PTR:sc_bindgen_emit_type(in,t->ptr.inner,out);
-        fputs(" *_Nullable /* TODO: review non-null / _Owned */",out);break;
-        default:fputs("void *",out);break;});
+        default:fputs("void *",out);break;}
+        while(outer!=t){fputs(" *_Nullable /* TODO: review non-null / _Owned */",out);
+        outer=outer->ptr.inner;}});
     FILE *f=fopen("build/gd20/effects.tsv","r");
     if(!f)exit(4);
     char line[16384],fn[160],effect[64],op[64],name[160];

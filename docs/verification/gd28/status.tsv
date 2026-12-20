@@ -1,0 +1,38 @@
+workflow	exit	interpretation
+GD27 original source and review replay	0	four package identities, 72 accepted and 12 expected unsupported plus separate GD25 through GD27
+development GD27 deep declarator	133	Fil-C stack trap in old recursive emitter. Replaced recursion and checked exact output
+development write replay	2	historical 6716 denominator disagreed. Recounted 6723 and rebound dependent checks
+development GD28 compile	2	conflicting enumeration names. Corrected and rebuilt
+GD2 through GD28 and historical aliases	0	focused, individual alias and wide runs
+make -j6 verify-proofs	0	clean candidate
+make verify-filc-policy	0	258 commands, historical 235 243 246 249
+make -j6 verify-universal-scope-entry	0	conditional
+make verify-interner-invariant	0	conditional
+make verify-interner-history	0	conditional
+make safety-validation	0	seven local gates
+VERIFY_CROSS=1 make -j6 release-validation	2	reporter 1, all nine gates passed, target hardware missing
+make -j6 prepare-hardware-probes	0	new kit, no external assessment
+codegen-identity	0	2928 comparisons with GD27
+make pre-tag	2	zero failures, three unsupported groups
+make fuzz-replay	2	legacy runner 1. 261 resolutions and 60 exclusions
+make fuzz-replay separate streams	2	same counts, avoids interleaved status lines
+make verify-saved-decisions	0	321 decisions, zero mismatches
+publication and fixed relinks	0	2472 launches, 32 forced links and three matched links
+solver	0	four exports and diagnostic streams
+source distributions and extracted checks	0	three source copies, two extracted builds, both cross checks
+preprocess comparison early	1	B had not yet generated arena_lifecycle.c. Restarted all 224 in B and C when available
+preprocess comparison final	0	all 224 equal
+image comparison first	2	globs matched both preparation and validation outputs. Pinned the exact preparation roots
+image comparison final	0	44 target programs, 9 LIR and 2 lifecycle images
+review false suffix first	2	rejected unmodeled local marker assignment at 514
+review false suffix final	0	seven suffixes, fourteen negative controls, three copies
+review nested table first	2	expectation omitted migration on second matching query
+review nested table final	0	all orders at three counts, caller and stream failures
+review origin and direct prefix	0	separate conditional rules in three builds
+candidate archive rehearsal	0	GD25 through GD28 plus current 24 accepted and 4 expected unsupported in A
+make test	2	zero failures, four unsupported groups. 294 compression rows match
+hardware original and reconstruction	0	314 payload digests, 51 named, 335 modes, 17 runtime and 21 output comparisons
+review checks before replay	0	30567 shared checksum records, 32074 mode entries and both raw inventories
+review reconstructions	0	byte comparisons against the two originals
+original archive replay	0	72 historical successes, 12 expected unsupported, GD25 through GD28 in all three trees, 72 additional successes, 12 expected unsupported, post hashes
+compact archive replay	0	same counts and post hashes. 81 current certificate and observation comparisons in each archive

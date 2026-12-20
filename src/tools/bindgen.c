@@ -9,11 +9,13 @@
 #include "front/pp.h"
 
 static void sc_bindgen_emit_type(const ScInterner *in, const ScAstType *t, FILE *out) {
+    /* Declarator stars are iterative in the parser. Each pointer emits
+     * the same suffix, so replay the immutable chain after the base. */
+    const ScAstType *outer = t;
+    while (t != nullptr && t->kind == SC_AST_TY_PTR) t = t->ptr.inner;
     if (t == nullptr) {
         fputs("void", out);
-        return;
-    }
-    switch (t->kind) {
+    } else switch (t->kind) {
         case SC_AST_TY_PRIM:
             if (t->is_const) fputs("const ", out);
             switch (t->prim) {
@@ -44,13 +46,13 @@ static void sc_bindgen_emit_type(const ScInterner *in, const ScAstType *t, FILE 
             else if (t->named.is_enum_tag) fputs("enum ", out);
             fputs(sc_intern_str(in, t->named.name), out);
             break;
-        case SC_AST_TY_PTR:
-            sc_bindgen_emit_type(in, t->ptr.inner, out);
-            fputs(" *_Nullable /* TODO: review non-null / _Owned */", out);
-            break;
         default:
             fputs("void *", out);
             break;
+    }
+    while (outer != t) {
+        fputs(" *_Nullable /* TODO: review non-null / _Owned */", out);
+        outer = outer->ptr.inner;
     }
 }
 

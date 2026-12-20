@@ -14,7 +14,20 @@ static unsigned spelling_expr(Code24 *p) {
     if (++p->used>=40) unsupported();
     unsigned id=p->used;
     Expr24 *t=p->tree+id;
-    if (take("pp")) {
+    if (take("(")) {
+        /* A complete pair of corresponding high and low words. The
+           parentheses around the pointer displacement are required. */
+        need("(");
+        bool displacement=!take("size_t");
+        if(displacement){need("(");need("size_t");}
+        need(")");need("token");need("->");need("token");need(".");
+        need(displacement?"spelling_offset_hi":"spelling_len_hi");
+        need("<<");need("32");need(")");need("|");
+        need("token");need("->");need("spelling");need(".");
+        need(displacement?"offset":"len");
+        if(displacement)need(")");
+        t->op=displacement?OffsetArg:SliceLen;
+    } else if (take("pp")) {
         need("->");
         if (take("intern")) t->op=InternerArg;
         else { need("srcmgr");t->op=ManagerArg; }
@@ -24,9 +37,7 @@ static unsigned spelling_expr(Code24 *p) {
         else if (take("token")) { need(".");need("int_val");t->op=IntegerArg; }
         else {
             need("spelling");need(".");
-            if (take("file_id")) t->op=FileArg;
-            else if (take("len")) t->op=SliceLen;
-            else { need("offset");t->op=OffsetArg; }
+            need("file_id");t->op=FileArg;
         }
     } else if (take("file")) {
         need("->");need("content");t->op=ContentArg;

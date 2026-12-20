@@ -142,8 +142,14 @@ typedef struct ScToken {
     ScTokKind kind;
     ScSpan span;
     ScSymId sym;          /* For IDENT, LIFETIME, STR_LIT */
-    uint64_t int_val;     /* For INT_LIT, CHAR_LIT */
-    double float_val;     /* For FLOAT_LIT */
+    union {
+        uint64_t int_val; /* INT_LIT, CHAR_LIT */
+        double float_val; /* FLOAT_LIT */
+    };
+    /* The diagnostic span contains only the low words. Keep the high
+     * words with the original lexeme even when a call replaces span. */
+    uint32_t spelling_offset_hi;
+    uint32_t spelling_len_hi;
     bool float_is_f32;
     bool int_is_unsigned;
     uint8_t int_long_count;

@@ -124,5 +124,5 @@ static bool effects22(void) {
         "sc_parse","sc_parse_block_item","frontend_parse_source","frontend_parse"};
     for (unsigned i = 0; i < sizeof required / sizeof *required; ++i)
         if (effect[symbol22(required[i])] != (Access22|Extend22|Allocate22)) return false;
-    return edges == 5018;
+    return edges == 5017;
 }
