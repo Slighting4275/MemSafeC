@@ -6,6 +6,14 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen token pasting and memory ownership (GD31)
+
+During a token paste, the preprocessor reads the left operand and writes the result back to the same slot. GD31 checks when that write is safe and which unread tokens must survive. Run `make -j6 verify-gd31` to replay the checks and a nested variadic example that emits declarations for `widget` and `get`.
+
+The [qualification report](docs/verification/gd31/report.md) explains which caller facts are still missing. In particular, every recursive call must establish that both spellings and their hide lists remain valid as the symbol table changes. The [architecture audit](docs/verification/gd31/audit.md) and [rule matrix](docs/verification/gd31/rules.md) describe how the checks work.
+
+Follow the `widget` and `get` example in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Private-Bindgen-Heap-Logic) or the [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Private-Bindgen-Heap-Logic).
+
 ### Bindgen scanner and recursive frames (GD30)
 
 When token pasting creates a spelling, bindgen scans a temporary buffer with the parent's symbol table. GD30 checks which results can outlive that buffer and how the parent resumes after a macro returns. Run `make verify-gd30` for the conditional checks and instrumented examples. The [qualification report](docs/verification/gd30/report.md) explains why the complete private bindgen proof and universal scope entry remain open.

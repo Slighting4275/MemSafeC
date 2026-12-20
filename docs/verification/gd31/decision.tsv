@@ -1,0 +1,7 @@
+reject	A as B	missing route
+reject	prefix as B	nine missing
+reject	trace as B	finite
+reject	Class 5 as 6	conditional
+reject	local summaries as 7	missing join
+reject	unresolved effects as B	residual
+reject	B as C	private only

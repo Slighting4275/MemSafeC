@@ -1,0 +1,6 @@
+forward	22 bodies	256 alias masks	25856 call implications
+countermodel	48 child output aliases borrowed raw
+countermodel	65 optional output aliases outer output
+countermodel	95 stack aliases enclosing destination
+countermodel	56 left destination disappears from effects
+conditional	shared-service effects and activation-private roots required

@@ -1,0 +1,15 @@
+invariant	i=1*used+2*pastes	origins=15	joins=128
+first ifdef/ifndef	72 partitions	root dictionary
+reject	verify31(b)	Induction31
+reject	verify31(b)	BadFold31
+reject	verify31(b)	Path31
+reject	verify31(b)	Missing31
+reject	construction31(Partial31)	Partial31
+reject	construction31(WrongWord31)	WrongWord31
+reject	folded31(&t,&w,15,Alias31,&n)	Alias31
+reject	folded31(&t,&w,15,NoWrite31,&n)	NoWrite31
+reject	folded31(&t,&w,15,WrongWord31,&n)	WrongWord31
+reject	folded31(&t,&w,15,Inverse31,&n)	Inverse31
+reject	folded31(&t,&w,15,Effect31,&n)	Effect31
+reject	folded31(&t,&w,15,Escape31,&n)	Escape31
+conditional	actual recursive sources and shared histories required	B=open	C=open

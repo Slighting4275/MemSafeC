@@ -1,0 +1,8 @@
+ID	decision	remaining implication
+M1	open	connect recursive callers, all relevant aliases, owners and interval generations
+M2	open	derive shared writes through all partial and terminal effects
+P1	open	local components must cover actual operations for every reachable caller
+P2	open	universal lowered scope entry across ten upstream callers, bindgen bypasses MIR
+V1	open	complete recursive failures, nonreturns, disposal and retained observations
+H1	open	physical Linux AArch64, Windows x86-64, Intel macOS and Apple Silicon macOS pending
+R1	open	independent external assessment pending

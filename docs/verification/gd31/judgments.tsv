@@ -1,0 +1,18 @@
+judgment	status	source or checker	first missing fact or scope
+J01	proven	laws.c join31	complete quotient under value renaming
+J02	conditional	frames.h apply31	complete footprint, correct allocation and observation interpretation
+J03	proven	check.c verify31	affine equality under decoded increments
+J04	refuted	laws.c access31	model with the same owner and previous event after replacement
+J05	refuted	joint.tsv site 48	protected raw can be overwritten under an invented substitution
+J06	unknown	pp.c 414	actual append sequence on every returning path
+J07	missing premise	pp.c 462	represented operands joined with the current inverse and every retained owner
+J08	proved unreachable	gd30/scanner.h thresholds30	both growth thresholds crossed at once inside the power and load invariant
+J09	inconsistent contract	gd31/frames.h apply31	write with outstanding overlapping residual read
+J10	unsupported operation	gd31/check.c folded31	unknown effect not accepted as local
+J11	conditional	pp.c 593	requires successful child and precise surviving stack
+J12	proven	gd31/replay.c	only the finite nested subject in the supplied configurations
+J13	missing premise	pp.c 1099	full active evaluation in the parent heap
+J14	missing premise	pp.c 1152	ordinary service including arbitrary nested suffix
+J15	missing premise	parse.c 2121	complete stream, declarations and append capacities
+J16	missing premise	bindgen.c 48 and 88–121	all type and declaration edges valid through their final observations
+J17	unknown	MSC-024 universal h	scope entry across ten applicable upstream callers

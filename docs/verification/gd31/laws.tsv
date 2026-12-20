@@ -1,0 +1,3 @@
+model witness	[0,88) + [0,88) after full store conflicts	two half reads permitted
+model witness	same owner, event 3 after move to 4 refused	retained interior blocks retirement
+pointwise	triples=343	frames=112	retirement=8
