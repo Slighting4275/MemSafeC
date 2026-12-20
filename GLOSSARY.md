@@ -50,3 +50,21 @@ _Avoid_: move flag, liveness bit
 **Raw store**:
 A store through a pointer, or to an owned slice's element, inside `__unsafe` that writes over the place without **dropping** what it held, for memory that holds no value yet. Code that overwrites a live value this way **`_Take`**s it first.
 _Avoid_: unchecked write, placement store
+
+## Preprocessing and symbol identity
+
+**Spelling**
+
+The sequence of bytes from which a token is read or constructed. A string token's spelling can include quotes and escapes that are absent from its decoded value.
+
+**Interner**
+
+A collection that assigns the same **symbol ID** to equal byte sequences within its lifetime. Different collections can assign different IDs to the same bytes.
+
+**Symbol ID**
+
+A number that identifies a byte sequence in one **interner**. The association survives growth of the collection. Its use requires that same live interner.
+
+**Allocation generation**
+
+The lifetime of one allocation, starting with a successful allocation or replacement. Reusing the same address does not extend the earlier generation.

@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 private bindgen lexer and storage (GD26)
+
+- Guarded raw token, preprocessing token and file table growth before unrepresentable requests. Widened the parser’s `long` counter to match the token count.
+- Added independent Fil-C replay for the [root scanner and dynamic interning](docs/verification/gd26/rules.md), including vector replacement, both T2 arms, lexical failures and checks for invalid proof connections.
+- Preserved both Class 5 components. The [qualification report](docs/verification/gd26/report.md) records the remaining recursive, caller, last-use and physical qualification requirements.
+
 ### MSC-024 private bindgen initialization (GD25)
 
 - Stop on an unrepresentable source line count before allocating a wrapped line index.

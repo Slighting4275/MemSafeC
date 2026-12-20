@@ -1,0 +1,59 @@
+lir	7	./after.lir
+lir	7	./before.lir
+lir	7	./pass-fold.lir
+lir	7	./pass-hoist-fold.lir
+lir	7	./pass-hoist.lir
+lir	7	./pass-inline.lir
+lir	7	./pass-promote.lir
+lir	7	./pass-refold.lir
+lir	7	./pass-rotate.lir
+TOTAL	lir	9	9	9	9	9
+abi	7	./optimized-observed-linux-aarch64
+abi	7	./optimized-observed-macos-arm64
+abi	7	./optimized-observed-macos-intel
+abi	7	./optimized-observed-windows-x86_64.exe
+abi	7	./optimized-plain-linux-aarch64
+abi	7	./optimized-plain-macos-arm64
+abi	7	./optimized-plain-macos-intel
+abi	7	./optimized-plain-windows-x86_64.exe
+abi	7	./scalar-observed-linux-aarch64
+abi	7	./scalar-observed-macos-arm64
+abi	7	./scalar-observed-macos-intel
+abi	7	./scalar-observed-windows-x86_64.exe
+abi	7	./scalar-plain-linux-aarch64
+abi	7	./scalar-plain-macos-arm64
+abi	7	./scalar-plain-macos-intel
+abi	7	./scalar-plain-windows-x86_64.exe
+TOTAL	abi	16	16	16	16	16
+align	7	./optimized-observed-linux-aarch64
+align	7	./optimized-observed-macos-arm64
+align	7	./optimized-observed-macos-intel
+align	7	./optimized-observed-windows-x86_64.exe
+align	7	./optimized-plain-linux-aarch64
+align	7	./optimized-plain-macos-arm64
+align	7	./optimized-plain-macos-intel
+align	7	./optimized-plain-windows-x86_64.exe
+align	7	./scalar-observed-linux-aarch64
+align	7	./scalar-observed-macos-arm64
+align	7	./scalar-observed-macos-intel
+align	7	./scalar-observed-windows-x86_64.exe
+align	7	./scalar-plain-linux-aarch64
+align	7	./scalar-plain-macos-arm64
+align	7	./scalar-plain-macos-intel
+align	7	./scalar-plain-windows-x86_64.exe
+TOTAL	align	16	16	16	16	16
+packed	7	./packed-linux-arm64
+packed	7	./packed-macos-arm64
+packed	7	./packed-macos-intel
+packed	7	./packed-windows.exe
+TOTAL	packed	4	4	4	4	4
+core	7	./core4-linux-arm64
+core	7	./core4-macos-arm64
+core	7	./core4-macos-intel
+core	7	./core4-windows.exe
+TOTAL	core	4	4	4	4	4
+arena	7	./arena-linux-arm64
+arena	7	./arena-macos-arm64
+arena	7	./arena-macos-intel
+arena	7	./arena-windows.exe
+TOTAL	arena	4	4	4	4	4

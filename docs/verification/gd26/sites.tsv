@@ -1,0 +1,132 @@
+operation	build/gd20/backend/dwarf.ast	7364	dwarf_symbol	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	8531	dwarf_type_name	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	8554	dwarf_type_name	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	8912	dwarf_variant_union	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	9441	dwarf_emit_type	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	12586	dwarf_emit_variable	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	13811	sc_dwarf_build	sc_intern_init
+operation	build/gd20/backend/dwarf.ast	14413	sc_dwarf_build	sc_intern_destroy
+caller	1	build/gd20/backend/dwarf.ast	7273	3785	dwarf_string	0	7	sc_intern(&d->strings, s);
+caller	2	build/gd20/backend/enc_aarch64.ast	16812	5009	sc_encode_aarch64	4	5	sc_intern(intern, "main");
+caller	3	build/gd20/backend/enc_x86_64.ast	28820	6279	sc_encode_x86_64	4	5	sc_intern(intern, "main");
+operation	build/gd20/backend/link_obj.ast	9421	sc_codeobj_resolve_calls	sc_intern_str
+operation	build/gd20/backend/link_obj.ast	9589	sc_codeobj_resolve_calls	sc_intern_str
+operation	build/gd20/backend/link_obj.ast	9617	sc_codeobj_resolve_calls	sc_intern_str
+caller	4	build/gd20/backend/link_obj.ast	7309	3721	lo_link_elf	0	7	sc_intern(intern, nm);
+caller	5	build/gd20/backend/link_obj.ast	7699	3754	lo_link_elf	0	7	sc_intern(intern, nm));
+caller	6	build/gd20/backend/link_obj.ast	8520	3846	lo_link_coff	0	7	sc_intern(intern, nm);
+caller	7	build/gd20/backend/link_obj.ast	8865	3876	lo_link_coff	0	7	sc_intern(intern, nm));
+operation	build/gd20/backend/lir.ast	15046	lir_lower_lvalue_addr_impl	sc_intern_str
+operation	build/gd20/backend/lir.ast	19863	lir_lower_expr_impl	sc_intern_str
+operation	build/gd20/backend/lir.ast	27660	lir_lower_call_impl	sc_intern_str
+operation	build/gd20/backend/lir.ast	28137	lir_lower_call_impl	sc_intern_str
+operation	build/gd20/check/vrp.ast	6880	sc_slice_len	sc_intern_str
+operation	build/gd20/check/vrp.ast	12277	sc_extent	sc_intern_len
+operation	build/gd20/check/vrp.ast	19559	sc_run_vrp	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	8361	sc_format_slice_name	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	9589	sc_emit_type	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	9660	sc_emit_type	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10330	sc_emit_short_drop	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10372	sc_emit_short_drop	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10404	sc_emit_short_drop	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10503	sc_emit_short_drop	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10549	sc_emit_drop_flag_decl	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10769	sc_emit_exit	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10853	sc_emit_exit	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	12796	sc_emit_temporary_decls	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	12822	sc_emit_temporary_decls	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	13077	sc_emit_expr_value	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	13088	sc_emit_expr_value	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	13617	sc_emit_place_update	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	14186	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	14198	sc_emit_expr_inner	sc_intern_len
+operation	build/gd20/codegen/emit_c23.ast	14233	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	16095	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	16729	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	17723	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	17833	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	18361	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19125	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19605	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19643	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19686	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19807	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20214	sc_emit_function	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20309	sc_emit_function	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20751	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20791	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20877	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	21022	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	21156	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	21299	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	21453	sc_emit_c23	sc_intern_str
+caller	8	build/gd20/common/intern.ast	2697	1570	sc_intern	0	7	sc_intern_n(intern, s, strlen(s));
+operation	build/gd20/driver/frontend.ast	5102	sc_frontend_init	sc_intern_init
+operation	build/gd20/driver/frontend.ast	5984	sc_frontend_destroy	sc_intern_destroy
+caller	9	build/gd20/front/lex.ast	5716	2305	sc_lex_file	0	7	sc_intern_n(intern, src + start, tok_len);
+caller	10	build/gd20/front/lex.ast	6721	2420	sc_lex_file	0	7	sc_intern_n(intern, src + start + 1, (i - start) - 1);
+caller	11	build/gd20/front/lex.ast	7101	2490	sc_lex_file	0	7	sc_intern_n(intern, buf, slen);
+operation	build/gd20/front/parse.ast	3874	sc_is_builtin_type_name	sc_intern_str
+operation	build/gd20/front/parse.ast	4372	sc_parse_attributes	sc_intern_str
+operation	build/gd20/front/parse.ast	4437	sc_parse_attributes	sc_intern_str
+operation	build/gd20/front/parse.ast	8748	sc_parse_primary	sc_intern_str
+operation	build/gd20/front/parse.ast	12590	sc_parse_stmt_impl	sc_intern_str
+operation	build/gd20/front/parse.ast	13143	sc_parse_stmt_impl	sc_intern_str
+operation	build/gd20/front/parse.ast	18747	sc_check_source_tokens	sc_intern_str
+caller	12	build/gd20/front/parse.ast	11859	3683	sc_parse_block_item	0	7	sc_intern(p->intern, unique),
+operation	build/gd20/front/pp.ast	4200	sc_pp_text	sc_intern_len
+operation	build/gd20/front/pp.ast	4213	sc_pp_text	sc_intern_str
+operation	build/gd20/front/pp.ast	4294	sc_pp_text	sc_intern_str
+operation	build/gd20/front/pp.ast	9548	sc_pp_include	sc_intern_str
+operation	build/gd20/front/pp.ast	9865	sc_pp_embed_limit	sc_intern_str
+operation	build/gd20/front/pp.ast	10204	sc_pp_embed	sc_intern_str
+operation	build/gd20/front/pp.ast	10582	sc_pp_process_file	sc_intern_str
+caller	13	build/gd20/front/pp.ast	2907	1934	sc_pp_define_int	0	7	sc_intern(pp->intern, name), .body = &tok, .body_len = 1 });
+caller	14	build/gd20/front/pp.ast	4302	2147	sc_pp_text	0	7	sc_intern_n(pp->intern, number, *len));
+caller	15	build/gd20/front/pp.ast	4667	2185	sc_pp_paste	0	7	sc_intern_n(pp->intern, text, a + b),
+caller	16	build/gd20/front/pp.ast	5055	2233	sc_pp_stringize	0	7	sc_intern_n(pp->intern, value, used);
+caller	17	build/gd20/front/pp.ast	5077	2234	sc_pp_stringize	0	7	sc_intern_n(pp->intern, spelling, spelled) };
+caller	18	build/gd20/front/pp.ast	11373	3026	sc_preprocess_file	7	5	sc_intern(intern, "defined"),
+caller	19	build/gd20/front/pp.ast	11381	3027	sc_preprocess_file	11	5	sc_intern(intern, "__VA_ARGS__"),
+caller	20	build/gd20/front/pp.ast	11389	3028	sc_preprocess_file	10	5	sc_intern(intern, "__VA_OPT__"),
+operation	build/gd20/main.ast	6540	dump_layouts	sc_intern_str
+operation	build/gd20/main.ast	6601	dump_layouts	sc_intern_str
+operation	build/gd20/sema/exits.ast	3659	sc_drop_flag_name	sc_intern_str
+operation	build/gd20/sema/exits.ast	3669	sc_drop_flag_name	sc_intern_len
+caller	21	build/gd20/sema/exits.ast	3736	2245	sc_drop_flag_name	0	7	sc_intern_n(intern, text, len);
+operation	build/gd20/sema/typeck.ast	7407	sc_glue_mark	sc_intern_str
+operation	build/gd20/sema/typeck.ast	11650	sc_exit_check_plan	sc_intern_str
+operation	build/gd20/sema/typeck.ast	15334	sc_is_crt_main	sc_intern_str
+operation	build/gd20/sema/typeck.ast	17417	sc_check_init_omissions	sc_intern_str
+operation	build/gd20/sema/typeck.ast	19638	sc_check_expr_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	20856	sc_check_expr_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	21328	sc_check_expr_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	22384	sc_check_expr_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	24082	sc_check_expr_impl	sc_intern_len
+operation	build/gd20/sema/typeck.ast	28509	sc_check_builtin_call	sc_intern_str
+operation	build/gd20/sema/typeck.ast	31734	sc_check_stmt_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	36132	sc_typecheck	sc_intern_str
+caller	22	build/gd20/sema/typeck.ast	6263	3505	sc_glue_member	0	7	sc_intern(tc->ctx->intern, field) };
+caller	23	build/gd20/sema/typeck.ast	7487	3659	sc_glue_mark	0	7	sc_intern_n(tc->ctx->intern, name, sizeof prefix - 1 + tag_len);
+caller	24	build/gd20/sema/typeck.ast	7582	3673	sc_drop_elements	0	7	sc_intern(tc->ctx->intern, counter);
+caller	25	build/gd20/sema/typeck.ast	9409	3859	sc_plan_temporary_move_in	8	5	sc_intern(tc->ctx->intern, "_sc_self");
+caller	26	build/gd20/sema/typeck.ast	9515	3872	sc_plan_temporary_move_in	0	7	sc_intern(tc->ctx->intern, name);
+caller	27	build/gd20/sema/typeck.ast	9625	3886	sc_plan_temporary_move_in	0	7	sc_intern(tc->ctx->intern, name);
+caller	28	build/gd20/sema/typeck.ast	10718	4022	sc_overwrite_action	7	5	sc_intern(tc->ctx->intern, "_sc_old");
+caller	29	build/gd20/sema/typeck.ast	10848	4048	sc_overwrite_block	7	5	sc_intern(tc->ctx->intern, "_sc_new");
+caller	30	build/gd20/sema/typeck.ast	10862	4049	sc_overwrite_block	7	5	sc_intern(tc->ctx->intern, "_sc_old");
+caller	31	build/gd20/sema/typeck.ast	10915	4055	sc_overwrite_block	8	5	sc_intern(tc->ctx->intern, "_sc_slot");
+caller	32	build/gd20/sema/typeck.ast	11122	4074	sc_overwrite_block	12	5	sc_intern(tc->ctx->intern, "_sc_was_live");
+caller	33	build/gd20/sema/typeck.ast	11245	4092	sc_glue_function	8	5	sc_intern(tc->ctx->intern, "_sc_self");
+caller	34	build/gd20/sema/typeck.ast	29736	6274	sc_check_stmt_impl	0	7	sc_intern(in, buf);
+caller	35	build/gd20/sema/typeck.ast	31935	6514	sc_register_builtins	6	5	sc_intern(in, "malloc"), malloc_ty, true);
+caller	36	build/gd20/sema/typeck.ast	32039	6524	sc_register_builtins	4	5	sc_intern(in, "free"), free_ty, true);
+caller	37	build/gd20/sema/typeck.ast	32145	6534	sc_register_builtins	4	5	sc_intern(in, "puts"), puts_ty, true);
+caller	38	build/gd20/sema/typeck.ast	32217	6542	sc_register_builtins	0	7	sc_intern(in, ckd_names[i]), ckd_ty, true);
+caller	39	build/gd20/sema/typeck.ast	32282	6551	sc_register_builtins	6	5	sc_intern(in, "printf"), printf_ty, true);
+caller	40	build/gd20/sema/typeck.ast	35412	6900	sc_typecheck	0	7	sc_intern(intern, row->name), ft, true);
+operation	build/gd20/tools/bindgen.ast	2926	sc_bindgen_emit_type	sc_intern_str
+operation	build/gd20/tools/bindgen.ast	3005	sc_run_bindgen	sc_intern_init
+operation	build/gd20/tools/bindgen.ast	3237	sc_run_bindgen	sc_intern_str
+operation	build/gd20/tools/bindgen.ast	3351	sc_run_bindgen	sc_intern_str
+operation	build/gd20/tools/bindgen.ast	3424	sc_run_bindgen	sc_intern_destroy

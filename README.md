@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Private bindgen lexer and storage (GD26)
+
+The [GD26 report](docs/verification/gd26/report.md) follows all six evaluation orders of the private initializer through the root lexer. It checks token growth, both interner entry paths and lexical error cleanup under [explicit source and host assumptions](docs/verification/gd26/rules.md). Raw and preprocessing token vectors and the file table now stop before a growth calculation can wrap. The parser counts repeated `long` specifiers with `size_t`.
+
+Run `make -j6 verify-bindgen-route` for the [focused replay](docs/verification/gd26/review.md). The checked result still lists open obligations for recursive preprocessing, later writers and final use. All nine local gates passed. Physical qualification and independent external assessment remain pending.
+
 ### Private bindgen initialization (GD25)
 
 The [GD25 qualification report](docs/verification/gd25/report.md) covers the private interner from production initialization through all six orders of the first three literals and both builtin macros. A source file with too many lines now stops before the index count wraps. Arbitrary later token and macro histories, final symbol use and the full bindgen lifetime remain open.

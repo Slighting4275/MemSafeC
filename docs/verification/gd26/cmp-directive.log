@@ -1,0 +1,8 @@
+directive	7	build/final/directive.c
+directive	7	build/final/directive_source.c
+directive	7	build/final/directive.mk
+directive	7	build/final/directive.i
+directive	7	build/final/directive_source.i
+directive	7	build/final/directive.tsv
+directive	0	build/final/directive
+TOTAL	directive	7	6	6	6	6
