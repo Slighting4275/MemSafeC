@@ -1,0 +1,12 @@
+stable	7	build/final/stable.mk
+stable	7	build/final/stable_make.c
+stable	7	build/final/stable_check.c
+stable	7	build/final/stable_make.i
+stable	7	build/final/stable_check.i
+stable	7	build/final/stable_make
+stable	0	build/final/stable_check
+stable	7	build/final/stable.cert
+stable	7	build/final/stable-parent.tsv
+stable	7	build/final/stable.tsv
+stable	7	build/final/spelling_base.h
+TOTAL	stable	11	10	10	10	10

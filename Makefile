@@ -1400,3 +1400,4 @@ include verification/gd20.mk
 include verification/gd21.mk
 include verification/gd22.mk
 include verification/gd23.mk
+include verification/gd24.mk

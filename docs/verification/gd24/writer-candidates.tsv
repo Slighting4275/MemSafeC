@@ -1,0 +1,52 @@
+writer	build/gd20/common/intern.ast	2082	sc_fnv1a	init	 VarDecl h	universal-open
+writer	build/gd20/common/intern.ast	2087	sc_fnv1a	init	 VarDecl i	universal-open
+writer	build/gd20/common/intern.ast	2096	sc_fnv1a	increment	 UnaryOperator i	universal-open
+writer	build/gd20/common/intern.ast	2099	sc_fnv1a	update	 CompoundAssignOperator h	universal-open
+writer	build/gd20/common/intern.ast	2109	sc_fnv1a	update	 CompoundAssignOperator h	universal-open
+writer	build/gd20/common/intern.ast	2128	sc_next_pow2	increment	 UnaryOperator v	universal-open
+writer	build/gd20/common/intern.ast	2130	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2136	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2142	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2148	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2154	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2171	sc_intern_rehash	init	 VarDecl new_buckets	universal-open
+writer	build/gd20/common/intern.ast	2191	sc_intern_rehash	init	 VarDecl mask	universal-open
+writer	build/gd20/common/intern.ast	2199	sc_intern_rehash	init	 VarDecl id	universal-open
+writer	build/gd20/common/intern.ast	2210	sc_intern_rehash	increment	 UnaryOperator id	universal-open
+writer	build/gd20/common/intern.ast	2214	sc_intern_rehash	init	 VarDecl slot	universal-open
+writer	build/gd20/common/intern.ast	2239	sc_intern_rehash	assign	 BinaryOperator slot	universal-open
+writer	build/gd20/common/intern.ast	2250	sc_intern_rehash	assign	 BinaryOperator [] new_buckets slot	universal-open
+writer	build/gd20/common/intern.ast	2258	sc_intern_rehash	call	 CallExpr free ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2266	sc_intern_rehash	assign	 BinaryOperator ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2272	sc_intern_rehash	assign	 BinaryOperator ->bucket_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2284	sc_intern_init	init	 VarDecl cap	universal-open
+writer	build/gd20/common/intern.ast	2290	sc_intern_init	assign	 BinaryOperator ->arena intern	universal-open
+writer	build/gd20/common/intern.ast	2296	sc_intern_init	assign	 BinaryOperator ->count intern	universal-open
+writer	build/gd20/common/intern.ast	2302	sc_intern_init	assign	 BinaryOperator ->entry_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2308	sc_intern_init	assign	 BinaryOperator ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2320	sc_intern_init	assign	 BinaryOperator ->bucket_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2329	sc_intern_init	assign	 BinaryOperator ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2366	sc_intern_destroy	call	 CallExpr free ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2374	sc_intern_destroy	call	 CallExpr free ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2382	sc_intern_destroy	assign	 BinaryOperator ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2388	sc_intern_destroy	assign	 BinaryOperator ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2394	sc_intern_destroy	assign	 BinaryOperator ->count intern	universal-open
+writer	build/gd20/common/intern.ast	2400	sc_intern_destroy	assign	 BinaryOperator ->entry_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2406	sc_intern_destroy	assign	 BinaryOperator ->bucket_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2418	sc_intern_n	init	 VarDecl h	universal-open
+writer	build/gd20/common/intern.ast	2476	sc_intern_n	init	 VarDecl mask	universal-open
+writer	build/gd20/common/intern.ast	2485	sc_intern_n	init	 VarDecl slot	universal-open
+writer	build/gd20/common/intern.ast	2506	sc_intern_n	init	 VarDecl existing	universal-open
+writer	build/gd20/common/intern.ast	2516	sc_intern_n	init	 VarDecl e	universal-open
+writer	build/gd20/common/intern.ast	2569	sc_intern_n	assign	 BinaryOperator slot	universal-open
+writer	build/gd20/common/intern.ast	2595	sc_intern_n	init	 VarDecl new_cap	universal-open
+writer	build/gd20/common/intern.ast	2606	sc_intern_n	call	 CallExpr realloc ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2604	sc_intern_n	init	 VarDecl new_entries	universal-open
+writer	build/gd20/common/intern.ast	2629	sc_intern_n	assign	 BinaryOperator ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2635	sc_intern_n	assign	 BinaryOperator ->entry_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2643	sc_intern_n	increment	 UnaryOperator ->count intern	universal-open
+writer	build/gd20/common/intern.ast	2642	sc_intern_n	init	 VarDecl id	universal-open
+writer	build/gd20/common/intern.ast	2648	sc_intern_n	init	 VarDecl copy	universal-open
+writer	build/gd20/common/intern.ast	2670	sc_intern_n	aggregate	 InitListExpr	universal-open
+writer	build/gd20/common/intern.ast	2660	sc_intern_n	assign	 BinaryOperator [] ->entries intern id	universal-open
+writer	build/gd20/common/intern.ast	2678	sc_intern_n	assign	 BinaryOperator [] ->buckets intern slot	universal-open
