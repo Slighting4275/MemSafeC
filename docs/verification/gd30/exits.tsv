@@ -1,0 +1,13 @@
+resource	last required observation	return path and authority	partial or failed path	first open producer
+path and streams	path in draft header, final fputs, diagnostic stderr	borrowed by caller, never freed here	no draft on load, preprocess or parser failure, returning output errors do not change true	external stream and path contract
+source descriptors and bytes	line slices, raw spellings, parser diagnostics	sc_srcmgr_destroy after token destruction	path failure SC0005 reaches done, represented partial rows retained	recursive include history and source identity
+temporary text, source, lines, token backing	last scan, copy and fallback at pp.c 333–341	free text, destroy temporary source then token vector	before diagnostic for invalid paste, earlier keys may remain	origin operands, prior table and hide reachability
+raw, body, args and caches	scheduling, last valid payload or disposal	free each cache then args, raw, body at 581–584	false may leave marked partial cache, guard failure returns through substitution	prove all live incoming descriptors after indirect effects
+optional storage	copy, stringify or placemarker at 502–517	free on taken continuation or common suffix	skip reads after failed substitution or paste	selected recursive history
+rescan stack and line storage	pop or guard, output publication	free stack at 603 and source after 612	no pop after false, output prefix remains owned by caller	real scheduled sequence and surviving parent dependencies
+macro dictionary and enclosing files	last directive, expansion, include and diagnostics	pp file cleanup and outer finish	delivered prefix may be discarded	every directive and nested file frame
+parser temporaries and TU	precheck, tag chain and declaration merge, emission	temporary arrays released, arena owns list and types	parser false goes to done, no draft	full cursor and tag chain induction
+token result	last parser and span access	sc_tokvec_destroy first at done	also on load and preprocess failures	complete or disposable vector at all returns
+interner	key names, last emitted type and parameter	sc_intern_destroy after source manager, before arena	shared earlier symbol IDs retained under represented history	nested probes and all retained uses
+arena	AST, keys and hide nodes	sc_arena_destroy last at done	no individual free of arena payloads	whole object graph at last reads
+terminal paths	last successful operation before stop	no return or caller cleanup inferred	abort or documented nonreturn is not rollback	orphaned effects and all stop selections

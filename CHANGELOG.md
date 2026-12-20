@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen scanner and rescan frames (GD30)
+
+- Checked temporary scanner transitions with an existing symbol history and the next pop or exit under explicit parent and child conditions.
+- Observed 24 temporary scans and 76 macro returns, including failed, empty and relocated cases. The [caller ledger](docs/verification/gd30/obligations.tsv) retains nine open rows.
+- Reconciled all eleven historical output observations, checked private write evidence and added writable fixture isolation checks. See the [local replay instructions](docs/verification/gd30/review.md).
+
 ### MSC-024 bindgen append traces (GD29)
 
 - Checked the preprocessing vector append under its local storage contract, including capture by value, relocation, terminal stops and preservation of initialized elements.

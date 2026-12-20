@@ -1,0 +1,3 @@
+origins	1 field	6 zero	1 meet	8 local	6 stores	5 by value	7 reads	1 union	8 pointer writes
+reach	null or older arena head	6 refused substitutions
+premises	initialized copies, GD28 hide operations, active arena survives, no hidden write

@@ -6,6 +6,10 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen scanner and recursive frames (GD30)
+
+When token pasting creates a spelling, bindgen scans a temporary buffer with the parent's symbol table. GD30 checks which results can outlive that buffer and how the parent resumes after a macro returns. Run `make verify-gd30` for the conditional checks and instrumented examples. The [qualification report](docs/verification/gd30/report.md) explains why the complete private bindgen proof and universal scope entry remain open.
+
 ### Bindgen argument expansion (GD29)
 
 A failed expansion can leave its cache marked and still own a partial token list. GD29 checks how the list grows, when a caller may read it, and which caller releases it. Run `make -j6 verify-gd29` to replay the proof and the instrumented header tests. See the [qualification report](docs/verification/gd29/report.md) for the remaining gaps in recursive storage preservation and final use.

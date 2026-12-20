@@ -1,0 +1,22 @@
+scanner	320 transitions	states=ff7711	exits=1f	20 schemas	13 ranks
+rescan	compaction=1024	guard=64	failed,exit,scheduled,remainder	conditional on inputs
+cache	states=3f	returns=1f	conditional on child step relation
+first ordinary	orders=6	steps=192	classes=3f	publication=16	parser precheck conditional
+ownership	26 returning substitutions	intervals, typed links, current owners	conditional on role binding
+reject	Escape30
+reject	Join30
+reject	Lifetime30
+reject	Cycle30
+reject	Escape30
+reject	Fresh30
+reject	OldKey30
+reject	Generation30
+reject	Borrow30
+reject	Pair30
+reject	Fail30
+reject	Hide30
+reject	Order30
+reject	Pop30
+reject	Generation30
+reject	Cache30
+GD30	populated scanner transfer	conditional rescan	B=open	C=open
