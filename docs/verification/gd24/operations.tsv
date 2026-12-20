@@ -1,0 +1,14 @@
+production operation	read set	write set	allocation and lifetime	success	failure and applicability
+sc_frontend_init, sc_run_bindgen, sc_dwarf_build	owner and configuration	arena then interner	independent allocation domains	request e=256,256,64	sc_intern_oom on allocation failure, incoming owner required
+sc_intern_init	initial request and arena reference	arena binding, C, e, E, b, B	calloc entries and buckets	empty inverse, zero unsigned buckets	null disjunction after both requests, abort
+sc_next_pow2	request	local word	none	capacity at observed requests	no arbitrary public request theorem
+sc_intern	incoming NUL-terminated string and owner	through sc_intern_n	through callee	return forwarded ID	termination and lifetime of s required
+sc_fnv1a	incoming prefix	local hash	none	unsigned byte fold	readable n bytes required
+sc_intern_n lookup	hash, C, b, current B, E and string prefix	local probe cursor, possibly bucket rebuild	lookup-local entry borrow returns no table pointer	match returns existing ID	requires live matching owner and incoming key
+sc_intern_rehash	E prefix, C and hashes	fresh B then published B,b	calloc fresh, free old after migration	same identifiers, replacement inverse	terminal on bucket overflow in caller or null allocation
+sc_intern_n replace	C,e,E	new E,e	realloc grows table and retires old generation	transferred initialized prefix, no survivor entry addresses	null terminates before replacement publication
+sc_arena_strndup	key prefix, length, allocator	arena metadata, new byte range	fresh reservation in arena chain	copied prefix plus terminator	checked n+1, terminal allocation path, earlier objects require disjointness
+sc_intern_n miss	C, chosen vacancy, key and owner	C, fields of E[C], B[slot]	string reservation	pending counter then typed entry then ID publication	terminal copy failure can leave counter ahead
+sc_intern_str, sc_intern_len	ID, C and valid E position	none	borrow from string reservation	pointer or recorded length	zero and out-of-range ID return empty defaults
+sc_intern_destroy	E and B pointers	pointers, count and capacities	retire both tables, strings remain arena-owned	cleared table fields, no active map	requires valid owners and no surviving table uses
+sc_frontend_destroy, sc_run_bindgen, sc_dwarf_build	interner and arena	owner destruction	retire arena after interner	selected order checked	last use before teardown unproved

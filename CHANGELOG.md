@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 interner callers and component composition (GD24)
+
+- Check the unchanged-table and rehash paths into the GD23 probe loop independently. Replay both results through existing-ID return and ordered insertion, including entry replacement and terminal paths.
+- Check `sc_pp_text` under a local storage and formatting contract. Cover file slices, generated spellings, empty defaults and decimal fallback.
+- Add [caller and writer inventories](docs/verification/gd24/report.md), a private bindgen route and explicit checks that reject mismatched generations, missing callers and unsupported promotion. Complete caller coverage, whole-production composition and universal scope entry remain open.
+
 ### MSC-024 production component verification (GD23)
 
 - Preserve the full byte count of interned keys in the entry and length accessor. A successful copy longer than `UINT32_MAX` previously lost its high length bits.
