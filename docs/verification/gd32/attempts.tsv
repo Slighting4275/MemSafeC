@@ -1,0 +1,11 @@
+phase	observation	disposition
+retained	GD29 linked-fixture rehearsal and GD30 Wine initialization failure	historical retries and originals preserved
+development	dev2 exit 2 used an incorrect GD31 enum name	corrected to Read31
+development	dev4 Make 2 and dev5 checker 1 at the publication step	three spurious transitions from 545 counted as 546, separated preparation and publication, dev6 passed
+preflight	four exit 1 checks looked for eight .i files before compilation	checked raw inputs before building and checked generated units after compilation
+private	missing and mismatched evidence each exit 1	both actual archived tables passed
+pause	original release verify-coverage returned 124 while jobs were suspended	retain original report and logs separately, retry full workflow with unchanged limits
+solver	initial export process returned 0 but eight hashes failed due to unavailable alias8 and corpus12 inputs	restored retained fixtures, verified all 1382 generated inputs and replayed all four exports and error streams exactly
+evidence	report table preflight rejected the missing separation logic entry	added the GD31 capability 1 assessment, preserved the original table in local evidence
+descriptor review	inherited main and reads names collided, then first descriptor pass consulted its child before visiting it	used the shared AST header and direct declaration lookup, checked all three roots
+post-seal preparation	redundant GD31 digest check first looked for the follow-up manifest in the detached implementation tree	the documentation checkout supplied the manifest, all four checks passed

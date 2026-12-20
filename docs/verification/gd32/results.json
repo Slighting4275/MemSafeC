@@ -1,0 +1,22 @@
+{
+  "milestone": "MSC-024 GD32",
+  "base": "6699fd7105ff72e059326664e3863b7445a027c3",
+  "implementation": "619553b19404bce39483aec1db4ef1bd633eec5c",
+  "production_changed": false,
+  "retained_scope": ["P01","P02","P04"],
+  "cycle_at_full_scope": {"P03":false,"P05":false,"P06":false,"P09":false,"P12":false},
+  "downstream_open": ["P07","P10","P08","P11"],
+  "qualification": {"A":true,"B":false,"C":false,"class5":4,"class6":0,"class7":0,"universal_h":false,"executable_correspondence":false},
+  "open_criteria": ["M1","M2","P1","P2","V1","H1","R1"],
+  "assumptions_eliminated": {"gross":0,"net":0},
+  "general_prefix_advanced": false,
+  "general_prefix_end": "src/front/pp.c:1056-1076",
+  "publication_gap": "src/front/pp.c:536 requires actual live token, current shared histories and retained parent payloads at every earlier step",
+  "induction": {"domain":"abstract recursive control","certificate":"joint.cert","seeds":11,"facts":127,"marked_failures":6,"guard_outcomes":5,"intra_cycle_edges":10,"all_edges":20,"independent_mutations_rejected":254,"checker_rejections":28},
+  "finite_observation": {"headers":2,"orders":"installed","raw":4,"cache":2,"scans_accepted":2,"scans_rejected":1,"resumed_pops":2,"error_exits":2},
+  "historical_header": {"orders":6,"additional_native":1,"records":5306,"snapshots":252,"folds":21,"pastes":35,"temporary_scans":28,"resumed_pops":14},
+  "builds": {"source_distributions_identical":3,"extracted":2,"implementation_paths":1127,"implementation_equal":907,"combined_paths":1286,"combined_equal":1039,"raw_instances_retained":741},
+  "supplemental_descriptor_review": {"automatic_roots":8,"pointer_arguments":28,"direct_data_reads":40,"direct_data_stores":1,"rejected":6},
+  "archives": {"identities":"packages.sha256","reconstructed":3,"review_replays_passed":2,"accepted_per_review":432,"expected_unsupported_per_review":72,"isolated_per_review":330,"checksums_per_review":75738,"modes_per_review":79467,"hardware_payload":375,"local_comparisons":21},
+  "validation": {"report":"validation.json","local_gates_passed":9,"omitted_cases":false,"release_reporter":1,"release_make":2,"physical_qualifications_outstanding":4,"external_assessment":false}
+}

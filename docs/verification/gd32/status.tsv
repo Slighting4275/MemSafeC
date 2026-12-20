@@ -1,0 +1,8 @@
+ID	decision	remaining implication
+M1	open	observer split still requires a live, current, jointly compatible activation heap
+M2	open	token dependency projection does not frame every shared writer or failure
+P1	open	full source-level operation correspondence under actual caller substitutions
+P2	open	MIR bypass, lower scope entry still needs its ten upstream callers
+V1	open	partial child guard is local, prove all retained references and terminal exits
+H1	open	physical Linux AArch64, Windows x86-64, Intel macOS and Apple Silicon macOS missing
+R1	open	independent external assessment outstanding

@@ -1,0 +1,5 @@
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd32/partial.h:3:9
+   |
+  3 | D(start J(+,x))
+   |         ^

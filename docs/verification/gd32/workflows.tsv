@@ -1,0 +1,28 @@
+workflow	exit	detail
+GD31 baseline source	0	independent extracted proofs, policy and wide test
+GD31 baseline reviews	0	original and compact, 360 accepted and 60 expected unsupported each
+make dist	0	three identical tar.gz outputs
+make -j6 verify-proofs	0	historical targets and joint replay
+make verify-filc-policy	0	283 commands, 17 component hashes, 10 overrides and 2 implicit rules refused
+make -j6 verify-universal-scope-entry	0	universal applicability still open
+make verify-interner-invariant	0	represented invariant
+make verify-interner-history	0	history under frame premises
+make safety-validation	0	seven gates passed
+VERIFY_CROSS=1 make -j6 release-validation interrupted	2	coverage 124 across suspension, other eight passed
+make -j6 prepare-hardware-probes	0	four target groups
+make pre-tag	2	zero failures and three unsupported groups
+make fuzz-replay	2	runner 1, 261 resolved and 60 baseline exclusions
+make verify-saved-decisions	0	321 decisions, 57 diagnostics, three unsupported and zero mismatches
+GD2–GD32 focused targets and aliases	0	wide coordinates, prior decisions and two alias groups
+make verify-gd30-private	0	restricted full retained table and aggregate reconciliation
+codegen-identity	0	183 units across 16 configurations
+standalone pack parity	0	294 rows match GD31
+extracted source B and C	0	all nine gates, proofs and source correspondence in both
+VERIFY_CROSS=1 make -j6 release-validation retry	2	reporter 1 pending same-source physical evidence, nine of nine gates passed, no cases omitted
+solver exports retry	0	1382 inputs checked, four outputs and four diagnostic streams match
+hardware reconstruction	0	byte comparison, 375 payloads, 51 hardware and 17 runtime hashes, 21 local outputs matched before post-run check
+independent certificate reviewer	0	127 derivations checked in reverse, 254 alterations rejected
+supplemental descriptor review	0	one independent reviewer on three release ASTs, 28 pointer arguments and six refused set substitutions
+make test	2	zero failures, four unsupported groups, all 294 compression rows identical
+original review reconstruction and replay	0	432 accepted, 72 expected unsupported, 330 independent fixtures, sealed hashes and modes retained
+compact review reconstruction and replay	0	same counts and original modes, 4600 files linked in compact staging, fixture mutation and restoration passed
