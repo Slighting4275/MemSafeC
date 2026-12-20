@@ -29,7 +29,7 @@ static bool import24(Context24 *c) {
     binary24("build/tests/gd23.cert",c->t2,sizeof c->t2);
     binary24("build/tests/gd22_history.cert",c->history,sizeof c->history);
     size_t n=read_input("build/gd20/units.sha256");
-    pinned24(buf,n,c->hashes[0],"cdbbf8d5f2b2c8680711a25066bb10f1eded1a7a911a6a98dad83395e00cb5b0");
+    pinned24(buf,n,c->hashes[0],"df3ec4016d505ce60d793fe8a18cc3859af1dc8ed7fc22d2802bcad496421307");
     pinned24(c->history,sizeof c->history,c->hashes[1],"870ceb40e643e023f5156960cdde046d1a276c6158d2bd73df47c1b45cea4248");
     pinned24(c->t2,Bytes,c->hashes[2],"f941c0b169615e70569a3d839737b1d54ea52935c9ccc3903e70984d9d40000d");
     return history24(&c->src,c->history,sizeof c->history);
@@ -132,7 +132,10 @@ static bool refusals24(const Context24 *c,const Join24 *w) {
          "alias, dropped edges, 40 deleted callers, class 6/7 escalation refused");
     return true;
 }
-int main(int argc,char **argv) {
+#ifndef GD24_DRIVER
+#define GD24_DRIVER main
+#endif
+int GD24_DRIVER(int argc,char **argv) {
     if (argc!=2) return 4;
     Context24 c={};
     if (!import24(&c)) return 1;

@@ -23,7 +23,7 @@ static void origin_cuts(void){
         free(sm->files);sm->files=nullptr;sm->count=0;sm->cap=0;}
         static void sc_build_line_index(ScSourceFile *f){
             uint32_t lines=1;
-            for(size_t i=0;i<f->len;++i){if(f->content[i]=='\n'){lines++;}}
+            for(size_t i=0;i<f->len;++i){if(f->content[i]=='\n'){if(lines==(4294967295U))sc_span_oom();lines++;}}
             f->line_starts=malloc(lines*sizeof(uint32_t));
             if(f->line_starts==nullptr){sc_span_oom();}
             uint32_t idx=0;f->line_starts[idx++]=0;
