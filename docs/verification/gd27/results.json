@@ -1,0 +1,77 @@
+{
+  "milestone": "MSC-024 GD27",
+  "branch": "verification/msc024-bindgen-recursive-lifetime",
+  "base": "3c5ec8b185ce67f906bea8023e5142d82e451e6a",
+  "implementation": "499a073b6fdb3d4c68479a9d67d2fd2d53ac7017",
+  "production_changes": [],
+  "compiler": {
+    "driver": "/opt/fil/bin/filcc",
+    "version": "0.687",
+    "revision": "36f07a2f8f8141b3488d7ca20a680fd629886eeb",
+    "flags": ["-std=c23","-Wall","-Wextra","-Werror"],
+    "policy_commands": [235,243,246,249],
+    "installed_hashes": 17,
+    "overrides_rejected": 10,
+    "implicit_rules_rejected": 2,
+    "unexpected_compiler_invocations_observed": 0,
+    "concurrent_launches": 2472,
+    "forced_relinks": 32,
+    "fixed_relinks_equal": 3
+  },
+  "claims": {
+    "A": {"proved_under_foundations":true,"orders":6,"initial_keep":18,"initial_grow_exclusions":18,"internal_open":0,"arena_bytes":31,"builtins":[4,5],"cursor":168},
+    "B": {
+      "proved":false,"complete_routes":0,
+      "leaves":["caller-inputs","external-writers","last-uses"],
+      "recursive_results_constructed_for_all_children":false,
+      "nested_T2_applicability":false,"arbitrary_type_formation":false,
+      "all_last_uses":false,"all_failures":false,
+      "first_unclosed_loop":"src/front/pp.c:1056-1156",
+      "first_ordinary_transfer":"src/front/pp.c:1152",
+      "expansion_call":"src/front/pp.c:612",
+      "recursive_return":"src/front/pp.c:414",
+      "known_remaining_internal_families":3,"complete_count_of_individual_premises":null
+    },
+    "C": {"proved":false,"operations":132,"caller_pairs":68,"universal_insertions":[0,40],"shared_writer_qualifications":[0,52],"local_scalar_frames":[6,52],"global_incoming":[0,2]}
+  },
+  "transfers": {
+    "root_lexer":"under GD26 scanner and service contracts",
+    "root_paths":20,"helper_ranks":13,"root_T2_edges":[78,80],"probe_mismatch":91,
+    "certificate_sizes":[330,96,177],"GD26_targeted_rejections":28,
+    "named_functions":22,"call_pairs":76,"occurrences":101,"sweeps":3,
+    "by_value_pairs":3,"unconditional_full_pair_inputs":0,
+    "control_outcomes":5,"child_postcondition_substitution":true,
+    "universal_child_heap":false,"processing_classes":14,"full_processing_induction":false,
+    "named_rule_mutations":26,"bad_slice":1,"incorrect_frame_projections":4,
+    "bad_return_rows":5,"crossed_valid_orders":30,"finite_regressions":10,
+    "supplements":["nested","pointers","process","payload","frontier","paste"],
+    "review_dispatch_cells":199680,"review_parser_ladders_under_rank":14,
+    "review_paste_initializer_orders":2,"review_paste_refusals":9
+  },
+  "qualification": {
+    "class5":2,"class6":0,"class7":0,"complete_executable_correspondence":0,
+    "h":{"open":["MERGE","PRIOR","NESTED","CONTROL","CONSUMER"],"composite":1,"direct":36,"reachable":114,"local_criteria":[4,20],"upstream":10,"candidate_writes":6716},
+    "gd27_rows":{"total":12,"established_at_stated_local_boundary":["P01","P02","P04"],"restricted_or_conditional":9},
+    "historical_elimination":{"gross":0,"net":0,"transferred":0},
+    "open_requirements":["M1","M2","P1","P2","V1","H1","R1"],
+    "missing_physical":["aarch64-linux-gnu","x86_64-windows-msvc","x86_64-macos","aarch64-macos"],
+    "externally_assessed":false
+  },
+  "reproduction":{
+    "source":"6cfbf5a885abfb47ab6667467ef76b62dff955448088c16f09ca6a9c9b81294a",
+    "identical_source_archives":3,"extracted_builds":2,
+    "implementation":{"total":918,"equal":723,"different":195},
+    "combined":{"total":1023,"equal":812,"different":211},
+    "raw_instances":633,"detached_inputs":4548,"subject_digests":203,
+    "host_determinism":"open"
+  },
+  "workflow_ledger":"status.tsv",
+  "validation":{"clean_implementation":true,"local_gates":9,"omissions":0,"unexpected_limits":0,"release_reporter":1,"release_make":2,"release_qualified":false,"pre_tag":2,"fuzz_replay":2,"verify_saved_decisions":0,"historical_exclusions":60,"test":2,"test_failures":0,"unsupported_test_groups":4,"unsupported_pre_tag_groups":3,"compression_rows_equal":294,"initial_test_unsupported_groups":5},
+  "packages":{
+    "source":"6cfbf5a885abfb47ab6667467ef76b62dff955448088c16f09ca6a9c9b81294a",
+    "original":"80670ca9faa120ac6ee94c3130aad4d650b4722556826f0fec7b40f1a907a94a",
+    "compact":"e0f198680fc3b622e86312aaffa777680866a6f56fe33f3101e13cbb6d2f1f34",
+    "hardware":"36dae907901d9128a5a621c3ba5253c73c0744f3ce9b4569563996eb6bc7dd05"
+  },
+  "reviews":{"reconstructed":2,"per_review_success":72,"per_review_expected_unsupported":12,"gd25":true,"gd26":true,"gd27":true,"post_replay_integrity":true,"common_digests":20275,"prior_common_digests":20263,"hardware_reconstructed":true,"hardware_payload":260,"named_hardware":51,"local_probe_outputs":21}
+}

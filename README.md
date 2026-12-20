@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Private bindgen macro expansion (GD27)
+
+A failed macro argument expansion can set the same cache flag as a successful one. [GD27](docs/verification/gd27/report.md) checks how both callers handle that result. They stop before reading a partial expansion. The [proof rules](docs/verification/gd27/rules.md) also track which parent storage a recursive call can write through its arguments.
+
+Run `make -j6 verify-bindgen-route` for the [focused replay](docs/verification/gd27/review.md). The complete route remains open. It still needs a proof that every recursive call supplies valid storage and that every later consumer finishes before teardown. All nine local gates passed. Physical qualification and independent external assessment remain pending.
+
 ### Private bindgen lexer and storage (GD26)
 
 Read the GD26 walkthrough in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Private-Bindgen-Lexer) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Private-Bindgen-Lexer).

@@ -1,0 +1,29 @@
+reject	borrow write, missing call, wrong output root, lost args alias, 5 wrong returns
+reject	Borrow27	invented separation
+reject	Borrow27	raw overwritten
+reject	Borrow27	sibling alias
+reject	Epoch27	stale cache allocation
+reject	Index27	incorrect cache stride
+reject	Cache27	partial hit
+reject	Cache27	stale flag
+reject	Cache27	premature publication
+reject	Balance27	failure depth leak
+reject	Child27	missing false
+reject	Child27	missing stop
+reject	Dispose27	premature args retirement
+reject	Dispose27	duplicate destruction
+reject	Rank27	circular induction
+reject	Rank27	unchanged optional interval
+reject	Path27	missing ordinary run
+reject	Path27	lost endif
+reject	Branch27	skipped migration
+reject	Epoch27	retired entry address
+reject	Symbol27	old spelling changed
+reject	Retire27	arena before tokens
+reject	Scope27	prefix as B
+reject	Scope27	B as C
+reject	Scope27	Class 6
+reject	Scope27	Class 7
+reject	Scope27	executable
+reject	slice	extra query element
+reject	Link27	30 valid orders joined to a different valid state

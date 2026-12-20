@@ -1,0 +1,29 @@
+production operation	read set	write set	allocation and lifetime	success	failure and applicability
+sc_frontend_init, sc_run_bindgen, sc_dwarf_build	owner and configuration	arena then interner	independent allocation domains	request e=256,256,64	sc_intern_oom on allocation failure, incoming owner required
+sc_intern_init	initial request and arena reference	arena binding, C, e, E, b, B	calloc entries and buckets	empty inverse, zero unsigned buckets	null disjunction after both requests, abort
+sc_next_pow2	request	local word	none	capacity at observed requests	no arbitrary public request theorem
+sc_intern	incoming NUL-terminated string and owner	through sc_intern_n	through callee	return forwarded ID	termination and lifetime of s required
+sc_fnv1a	incoming prefix	local hash	none	unsigned byte fold	readable n bytes required
+sc_intern_n lookup	hash, C, b, current B, E and string prefix	local probe cursor, possibly bucket rebuild	lookup-local entry borrow returns no table pointer	match returns existing ID	requires live matching owner and incoming key
+sc_intern_rehash	E prefix, C and hashes	fresh B then published B,b	calloc fresh, free old after migration	same identifiers, replacement inverse	terminal on bucket overflow in caller or null allocation
+sc_intern_n replace	C,e,E	new E,e	realloc grows table and retires old generation	transferred initialized prefix, no survivor entry addresses	null terminates before replacement publication
+sc_arena_strndup	key prefix, length, allocator	arena metadata, new byte range	fresh reservation in arena chain	copied prefix plus terminator	checked n+1, terminal allocation path, earlier objects require disjointness
+sc_intern_n miss	C, chosen vacancy, key and owner	C, fields of E[C], B[slot]	string reservation	pending counter then typed entry then ID publication	terminal copy failure can leave counter ahead
+sc_intern_str, sc_intern_len	ID, C and valid E position	none	borrow from string reservation	pointer or recorded length	zero and out-of-range ID return empty defaults
+sc_intern_destroy	E and B pointers	pointers, count and capacities	retire both tables, strings remain arena-owned	cleared table fields, no active map	requires valid owners and no surviving table uses
+sc_frontend_destroy, sc_run_bindgen, sc_dwarf_build	interner and arena	owner destruction	retire arena after interner	selected order checked	last use before teardown unproved
+sc_run_bindgen:57-80	path and stream	private activation through file registration	copied source and typed index	A predecessor	see failures.tsv
+sc_preprocess_file:1174-1183	three static strings and live owner	current E and B and arena	allocation events RE RB RChunk RData	pending fields then published IDs	all six orders
+sc_pp_define_int:83-90	integer macro names and automatic token	macro array, aligned copies	two new entries	IDs 4 and 5, no automatic escape	first realloc terminal
+sc_lex_file:341-413	current file, offset, length	raw vector and interner	file and raw generations disjoint	root transitions L03–L06	nested and shared contexts open
+sc_pp_parse_define:106,126,150	name, parameters and body	macro table and arena	reacquire table entry	conditional variadic body comparison	general expansion open
+done:116-121	token, manager, interner and arena	retire in source order	only after observations	empty output, load failure	arbitrary last uses open
+sc_tokvec_push	initialized prefix and by-value token	array and length, capacity on growth	checked size, fresh generation or stop	prefix followed by the token	extent or realloc failure aborts
+sc_pp_push	PP token and live hide list	current array and metadata	checked size and value copy	old arena borrow preserved by movement	extent or realloc failure aborts
+sc_srcmgr_add_buffer	file prefix and external slices	current records, new path, contents, line index	one-based, final growth guard	new ID and fresh data or deduplicated by loader	terminal exhaustion
+sc_lex_file	registered file and live represented owner	cursor, local temporaries, diagnostic, interner, raw vector	file borrowed for whole scan, no file-table writer	true with EOF including SC0105	false without EOF on SC0101..04, terminal allocation failures
+sc_pp_expand_arg	raw slice or cached vector	expansion, flag, recursion depth	raw retained, nested stores require frame	cache or balanced return	denial, failed child, abort
+sc_check_source_tokens	output vector and interner	diagnostic and seen prefix	seen freed on normal return	current names read with no insertion	terminal on null growth
+sc_pp_define and sc_pp_undef	macro name and active prefix	replace, extend or move last	key uniqueness, current macro array	review dictionary bound	payload lifetimes and allocation premises
+sc_pp_eval_if_expr	raw directive slice	prepared array, cond and diagnostics	guarded copied token through expand_line	evaluation under callee premise	SC0029 clear and release on bad defined
+sc_pp_expand_line and sc_pp_expand	PP source with active ancestors	local input, result and shared effects	recursive write closure under frame map	context-dependent result	macro outcomes open

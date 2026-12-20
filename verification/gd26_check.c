@@ -109,7 +109,10 @@ static bool reject26(const Base26 *t,const Lexer26 *w,const Route26 *r){
     puts("reject\tcrossed valid order boundaries\t30/30");
     return true;
 }
-int main(int argc,char **argv){
+#ifndef GD26_DRIVER
+#define GD26_DRIVER main
+#endif
+int GD26_DRIVER(int argc,char **argv){
     if(argc!=2)return 4;
     Base26 t={};Lexer26 w;Route26 r;
     if(!base26(&t))return 2;

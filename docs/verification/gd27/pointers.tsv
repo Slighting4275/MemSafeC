@@ -1,0 +1,186 @@
+shape	ScSpan	4	0
+shape	ScToken	11	1
+shape	ScPpToken	5	11
+shape	ScPpHide	2	8
+shape	ScPpTokens	3	15
+shape	ScMacroArg	4	31
+shape	ScMacro	7	131
+pair	sc_pp_expand_line	sc_pp_expand	1	7944	conditional
+pair	sc_pp_expand_line	sc_pp_push	1	12288	conditional
+pair	sc_pp_expand_line	free	1	8192	conditional
+pair	sc_pp_expand	sc_pp_expand_macro	1	16128	conditional
+pair	sc_pp_expand	sc_pp_push	2	12296	conditional
+pair	sc_pp_expand	sc_pp_find_macro	1	0	conditional
+pair	sc_pp_expand	sc_pp_identifier	1	0	by-value
+pair	sc_pp_expand	sc_pp_hidden	1	0	conditional
+pair	sc_pp_expand	free	1	8192	conditional
+pair	sc_pp_expand_macro	sc_pp_read_args	1	12808	conditional
+pair	sc_pp_expand_macro	sc_pp_substitute	1	16128	conditional
+pair	sc_pp_expand_macro	sc_pp_finish_pastes	1	15872	conditional
+pair	sc_pp_expand_macro	sc_pp_push	1	4104	conditional
+pair	sc_pp_expand_macro	sc_pp_hide	1	5120	conditional
+pair	sc_pp_expand_macro	sc_pp_intersect	1	5120	conditional
+pair	sc_pp_expand_macro	sc_pp_union	1	5120	conditional
+pair	sc_pp_expand_macro	sc_pp_charge_expansion	1	768	conditional
+pair	sc_pp_expand_macro	abort	1	4096	conditional
+pair	sc_pp_expand_macro	free	4	8192	conditional
+pair	sc_pp_expand_macro	calloc	1	0	conditional
+pair	sc_pp_read_args	sc_pp_push	1	4112	conditional
+pair	sc_pp_read_args	sc_pp_macro_error	3	512	conditional
+pair	sc_pp_substitute	sc_pp_substitute	1	16192	conditional
+pair	sc_pp_substitute	sc_pp_expand_arg	2	8000	conditional
+pair	sc_pp_substitute	sc_pp_finish_pastes	1	15872	conditional
+pair	sc_pp_substitute	sc_pp_add_replacement	3	4992	conditional
+pair	sc_pp_substitute	sc_pp_stringize	2	15872	conditional
+pair	sc_pp_substitute	sc_pp_macro_error	5	512	conditional
+pair	sc_pp_substitute	sc_pp_identifier	2	0	by-value
+pair	sc_pp_substitute	sc_pp_macro_param	1	0	conditional
+pair	sc_pp_substitute	sc_pp_arg_tokens	1	0	conditional
+pair	sc_pp_substitute	free	2	8192	conditional
+pair	sc_pp_expand_arg	sc_pp_expand	1	7944	conditional
+pair	sc_pp_expand_arg	sc_pp_arg_tokens	1	0	conditional
+pair	sc_pp_expand_arg	sc_recursion_enter	1	512	conditional
+pair	sc_pp_expand_arg	sc_recursion_leave	1	512	conditional
+pair	sc_pp_finish_pastes	sc_pp_paste	1	7684	conditional
+pair	sc_pp_finish_pastes	sc_pp_macro_error	1	512	conditional
+pair	sc_pp_add_replacement	sc_pp_push	1	4098	conditional
+pair	sc_pp_add_replacement	sc_pp_charge_expansion	1	768	conditional
+pair	sc_pp_push	abort	2	4096	conditional
+pair	sc_pp_push	realloc	1	1	conditional
+pair	sc_pp_stringize	sc_pp_text	2	15360	conditional
+pair	sc_pp_stringize	sc_pp_macro_error	1	512	conditional
+pair	sc_pp_stringize	abort	1	4096	conditional
+pair	sc_pp_stringize	free	2	8192	conditional
+pair	sc_pp_stringize	malloc	2	0	conditional
+pair	sc_pp_stringize	sc_intern_n	2	7168	conditional
+pair	sc_pp_paste	sc_pp_text	2	15360	conditional
+pair	sc_pp_paste	sc_pp_intersect	1	5120	conditional
+pair	sc_pp_paste	sc_pp_macro_error	2	512	conditional
+pair	sc_pp_paste	abort	1	4096	conditional
+pair	sc_pp_paste	free	1	8192	conditional
+pair	sc_pp_paste	malloc	1	0	conditional
+pair	sc_pp_paste	memcpy	2	8192	conditional
+pair	sc_pp_paste	sc_diag_has_errors	1	0	conditional
+pair	sc_pp_paste	sc_srcmgr_init	1	12288	conditional
+pair	sc_pp_paste	sc_srcmgr_add_buffer	1	12288	conditional
+pair	sc_pp_paste	sc_srcmgr_destroy	1	8192	conditional
+pair	sc_pp_paste	sc_tokvec_destroy	1	8192	conditional
+pair	sc_pp_paste	sc_lex_is_pp_number	1	0	conditional
+pair	sc_pp_paste	sc_lex_file	1	15872	conditional
+pair	sc_pp_paste	sc_intern_n	1	7168	conditional
+pair	sc_pp_text	snprintf	1	8192	conditional
+pair	sc_pp_text	sc_srcmgr_get	1	0	conditional
+pair	sc_pp_text	sc_intern_str	2	0	conditional
+pair	sc_pp_text	sc_intern_len	1	0	conditional
+pair	sc_pp_text	sc_intern_n	1	7168	conditional
+pair	sc_pp_hide	sc_arena_calloc_aligned	1	5120	conditional
+pair	sc_pp_intersect	sc_pp_hide	1	5120	conditional
+pair	sc_pp_intersect	sc_pp_hidden	1	0	conditional
+pair	sc_pp_union	sc_pp_hide	1	5120	conditional
+pair	sc_pp_union	sc_pp_hidden	1	0	conditional
+pair	sc_pp_charge_expansion	sc_pp_macro_error	1	512	conditional
+pair	sc_pp_macro_error	sc_diag_error	1	512	conditional
+pair	sc_pp_macro_param	sc_pp_identifier	1	0	by-value
+closure	101 occurrences	76 pairs	22 bodies	3 sweeps
+site	0	sc_pp_macro_error	sc_diag_error	->diag.pp.	literal.	message.
+site	1	sc_pp_push	abort
+site	2	sc_pp_push	realloc	->data.tokens.
+site	3	sc_pp_push	abort
+site	4	sc_pp_charge_expansion	sc_pp_macro_error	pp.	literal.
+site	5	sc_pp_add_replacement	sc_pp_charge_expansion	pp.
+site	6	sc_pp_add_replacement	sc_pp_push	out.
+site	7	sc_pp_hide	sc_arena_calloc_aligned	->arena.pp.
+site	8	sc_pp_intersect	sc_pp_hidden	b.
+site	9	sc_pp_intersect	sc_pp_hide	pp.	result.
+site	10	sc_pp_union	sc_pp_hidden	a.
+site	11	sc_pp_union	sc_pp_hide	pp.	a.
+site	12	sc_pp_text	sc_intern_len	->intern.pp.
+site	13	sc_pp_text	sc_intern_str	->intern.pp.
+site	14	sc_pp_text	sc_srcmgr_get	->srcmgr.pp.
+site	15	sc_pp_text	snprintf	number.	literal.
+site	16	sc_pp_text	sc_intern_str	->intern.pp.
+site	17	sc_pp_text	sc_intern_n	->intern.pp.	number.
+site	18	sc_pp_paste	sc_pp_text	pp.	&.left.	&.a.
+site	19	sc_pp_paste	sc_pp_text	pp.	&.right.	&.b.
+site	20	sc_pp_paste	sc_pp_macro_error	pp.	literal.
+site	21	sc_pp_paste	malloc
+site	22	sc_pp_paste	abort
+site	23	sc_pp_paste	memcpy	text.	first.
+site	24	sc_pp_paste	memcpy	text.a.	second.
+site	25	sc_pp_paste	sc_srcmgr_init	&.source.
+site	26	sc_pp_paste	sc_srcmgr_add_buffer	&.source.	literal.	text.
+site	27	sc_pp_paste	sc_lex_file	&.source.	->intern.pp.	&.diag.	&.tokens.
+site	28	sc_pp_paste	sc_diag_has_errors	&.diag.
+site	29	sc_pp_paste	sc_lex_is_pp_number	text.
+site	30	sc_pp_paste	sc_intern_n	->intern.pp.	text.
+site	31	sc_pp_paste	sc_pp_intersect	pp.	.hide.left.	.hide.right.
+site	32	sc_pp_paste	free	text.
+site	33	sc_pp_paste	sc_srcmgr_destroy	&.source.
+site	34	sc_pp_paste	sc_tokvec_destroy	&.tokens.
+site	35	sc_pp_paste	sc_pp_macro_error	pp.	literal.
+site	36	sc_pp_stringize	sc_pp_text	pp.	&.[].raw.i.	&.len.
+site	37	sc_pp_stringize	sc_pp_macro_error	pp.	literal.
+site	38	sc_pp_stringize	malloc
+site	39	sc_pp_stringize	malloc
+site	40	sc_pp_stringize	abort
+site	41	sc_pp_stringize	sc_pp_text	pp.	tok.	&.len.
+site	42	sc_pp_stringize	sc_intern_n	->intern.pp.	value.
+site	43	sc_pp_stringize	sc_intern_n	->intern.pp.	spelling.
+site	44	sc_pp_stringize	free	spelling.
+site	45	sc_pp_stringize	free	value.
+site	46	sc_pp_macro_param	sc_pp_identifier
+site	47	sc_pp_expand_arg	sc_recursion_enter	->diag.pp.
+site	48	sc_pp_expand_arg	sc_pp_expand	pp.	sc_pp_arg_tokens.raw.arg.	&.->expansion.arg.
+site	49	sc_pp_expand_arg	sc_pp_arg_tokens	raw.
+site	50	sc_pp_expand_arg	sc_recursion_leave	->diag.pp.
+site	51	sc_pp_read_args	sc_pp_macro_error	pp.	literal.
+site	52	sc_pp_read_args	sc_pp_macro_error	pp.	literal.
+site	53	sc_pp_read_args	sc_pp_push	raw.
+site	54	sc_pp_read_args	sc_pp_macro_error	pp.	literal.
+site	55	sc_pp_finish_pastes	sc_pp_macro_error	pp.	literal.
+site	56	sc_pp_finish_pastes	sc_pp_paste	pp.	&.current.	&.[].->data.tokens.used.
+site	57	sc_pp_substitute	sc_pp_macro_error	pp.	literal.
+site	58	sc_pp_substitute	sc_pp_macro_param	pp.	macro.
+site	59	sc_pp_substitute	sc_pp_identifier
+site	60	sc_pp_substitute	sc_pp_macro_error	pp.	literal.
+site	61	sc_pp_substitute	sc_pp_identifier
+site	62	sc_pp_substitute	sc_pp_macro_error	pp.	literal.
+site	63	sc_pp_substitute	sc_pp_macro_error	pp.	literal.
+site	64	sc_pp_substitute	sc_pp_expand_arg	pp.	raw.	variadic.
+site	65	sc_pp_substitute	sc_pp_substitute	pp.	macro.	body.first.	raw.	args.	&.optional.
+site	66	sc_pp_substitute	sc_pp_finish_pastes	pp.	&.optional.
+site	67	sc_pp_substitute	sc_pp_stringize	pp.	.data.optional.	&.replacement.
+site	68	sc_pp_substitute	sc_pp_add_replacement	pp.	out.
+site	69	sc_pp_substitute	free	.data.optional.
+site	70	sc_pp_substitute	free	.data.optional.
+site	71	sc_pp_substitute	sc_pp_arg_tokens	raw.
+site	72	sc_pp_substitute	sc_pp_stringize	pp.	data.	&.replacement.
+site	73	sc_pp_substitute	sc_pp_expand_arg	pp.	raw.	arg.
+site	74	sc_pp_substitute	sc_pp_add_replacement	pp.	out.
+site	75	sc_pp_substitute	sc_pp_macro_error	pp.	literal.
+site	76	sc_pp_substitute	sc_pp_add_replacement	pp.	out.
+site	77	sc_pp_expand_macro	calloc
+site	78	sc_pp_expand_macro	abort
+site	79	sc_pp_expand_macro	sc_pp_charge_expansion	pp.
+site	80	sc_pp_expand_macro	sc_pp_read_args	pp.	macro.	input.	&.raw.	args.	&.closing_hide.
+site	81	sc_pp_expand_macro	sc_pp_substitute	pp.	macro.	->body.macro.	&.raw.	args.	&.body.
+site	82	sc_pp_expand_macro	sc_pp_finish_pastes	pp.	&.body.
+site	83	sc_pp_expand_macro	sc_pp_intersect	pp.	.hide.name.	closing_hide.
+site	84	sc_pp_expand_macro	sc_pp_hide	pp.	hide.
+site	85	sc_pp_expand_macro	sc_pp_union	pp.	hide.	.hide.sub.
+site	86	sc_pp_expand_macro	sc_pp_push	input.
+site	87	sc_pp_expand_macro	free	.data..expansion.[].args.i.
+site	88	sc_pp_expand_macro	free	args.
+site	89	sc_pp_expand_macro	free	.data.raw.
+site	90	sc_pp_expand_macro	free	.data.body.
+site	91	sc_pp_expand	sc_pp_push	&.input.
+site	92	sc_pp_expand	sc_pp_identifier
+site	93	sc_pp_expand	sc_pp_find_macro	pp.
+site	94	sc_pp_expand	sc_pp_hidden	.hide.item.
+site	95	sc_pp_expand	sc_pp_expand_macro	pp.	m.	&.input.
+site	96	sc_pp_expand	sc_pp_push	out.
+site	97	sc_pp_expand	free	.data.input.
+site	98	sc_pp_expand_line	sc_pp_push	&.source.
+site	99	sc_pp_expand_line	sc_pp_expand	pp.	.data.source.	out.
+site	100	sc_pp_expand_line	free	.data.source.
+supplement	7 shapes, recursive operands, conditional frame	7 refusals
