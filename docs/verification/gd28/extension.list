@@ -1,0 +1,17 @@
+build/analysis/extension/route.c
+build/analysis/extension/unwind.c
+build/analysis/extension/check.mk
+build/analysis/extension/observe.mk
+build/analysis/extension/route
+build/analysis/extension/unwind
+build/analysis/extension/route.tsv
+build/analysis/extension/unwind.tsv
+build/analysis/extension/route.err
+build/analysis/extension/domains
+build/analysis/extension/domains.c
+build/analysis/extension/domains.mk
+build/analysis/extension/domains.tsv
+build/analysis/extension/prefix
+build/analysis/extension/prefix.c
+build/analysis/extension/prefix.mk
+build/analysis/extension/prefix.tsv

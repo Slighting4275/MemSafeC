@@ -1,0 +1,11 @@
+f827544f684cf459a545d5c9f4e3d6d953d68f45 b69748c0625702b29f1a948eebfc9ccf52f6b81d Preserve full preprocessing spelling coordinates, iterate bindgen type emission and check GD28 spelling transfers
+b69748c0625702b29f1a948eebfc9ccf52f6b81d 499a073b6fdb3d4c68479a9d67d2fd2d53ac7017 Document GD27 child-return scope, open bindgen lifetime obligations and sealed local replay
+499a073b6fdb3d4c68479a9d67d2fd2d53ac7017 3c5ec8b185ce67f906bea8023e5142d82e451e6a Replay bindgen argument returns, infer recursive writes from production ASTs and check cache and cleanup obligations
+3c5ec8b185ce67f906bea8023e5142d82e451e6a 1bed9a9f5aa2ba3f052477b1532bbc7466f32be1 Document GD26 root lexer proof, unresolved recursive effects and sealed local qualification
+1bed9a9f5aa2ba3f052477b1532bbc7466f32be1 8e0b813e68317364e1c78dfbff39fa9b6bd1de09 Check private lexer and dynamic interner transfers, guard token and file growth, and replay downstream lifetime cuts
+8e0b813e68317364e1c78dfbff39fa9b6bd1de09 c947dfbddde9114cf1d10102324f758ef8db03fc Document GD25 private prefix, consumer limits and reproduced local evidence
+c947dfbddde9114cf1d10102324f758ef8db03fc 739e4cc02ed7ad4e2195f02e44a42c3eaf009668 Derive private bindgen initialization, check six T2 publication orders and guard line-index exhaustion
+739e4cc02ed7ad4e2195f02e44a42c3eaf009668 ce79946f22365500de5aea3a9b9b884255e42298 Record GD24 component contracts, caller limits and sealed qualification evidence
+ce79946f22365500de5aea3a9b9b884255e42298 6821cbcc0938bea0f35f01a37358939131309e4c Compose guarded interner entry and publication with T2 and check preprocessing spelling under contract
+6821cbcc0938bea0f35f01a37358939131309e4c 39ac11d671011a3d0a390456f02efd99018a68cf Document GD23 production component proof, caller gaps and sealed local verification
+39ac11d671011a3d0a390456f02efd99018a68cf 1832d9e6c4ea55f7b27ebabf8262c56999019189 Prove the interner probe loop under a local storage contract and preserve size_t key lengths

@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen spelling and consumption (GD28)
+
+- Preserved full token spelling coordinates across the 32-bit boundary. Tag comparison now reads the numeric member selected by the token kind.
+- Replaced recursive pointer suffix emission with two passes over the type chain. Added an exact-output regression for 500,000 declarator stars.
+- Added a Fil-C proof of the stringification byte loop, imported six previously separate checks and recorded [the twelve GD27 decisions](docs/verification/gd28/obligations.tsv). The complete private route remains unqualified.
+
 ### MSC-024 private bindgen recursive returns (GD27)
 
 - Added Fil-C checks for the five argument-cache outcomes, including failed children that leave a partial result marked as expanded. Both callers test success before reuse.

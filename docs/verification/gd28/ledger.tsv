@@ -1,0 +1,47 @@
+view	permanent identifier	dependency	disposition	production consumer
+1	local	25 leaves,151 direct,988 transitive	no unresolved indexed imports	GD20 imports
+2	strict	27 leaves,153 direct,1018 transitive	padding discharged, helper-union and helper-assign strictly conditional	GD20 imports
+3	h	init extent frame chain suffix table	local rules retained	primitive h, 36 direct,114 reachable
+3	MERGE	parser tag count pending and declarations across later units	open, live earlier source at --index	sc_parse_block_item and sc_parse
+3	PRIOR	source and shared allocator, occupied storage	open, preserve current spelling after nested writer	sc_pp_text and sc_pp_expand_arg
+3	NESTED	recursive reentry	open, reacquire live arrays and owner with active ancestry after each child	lowering
+3	CONTROL	all entry and restoration sites	open, derive parent and representable depth at all four sites	sc_enter_scope
+3	CONSUMER	last use	open, final published link consumption precedes teardown	region analysis
+4	typed storage	view 3 plus typed subobjects and allocation generations	23 direct,110 reachable,mask 31	interner history
+5	framed-history	GD22 init prefix capacity placement probe rehash realloc strndup publication	conditional 42 direct,137 reachable for graph	edge24
+5	external-writers,caller-inputs,last-uses	view 5 framed-history	1,2,4 all open	production-history
+6	78->83	T1 T3 T4 T5 and readable call input	conditional keep	T2
+6	80->83	T1 T3 T4 T5 and non-retired input	conditional grow	T2
+6	T2	T1 only	class 5 preserved	continuation24
+6	publication	T2 plus arena and typed replacement frame	conditional hit and two vacancy paths	T8 and text
+7	text	accessor substitution or matching file or decimal service and framed publication	class 5 under local contract	T6
+7	argument transport	initialized vector, append, fresh container, stable origins	conditional induction	T6
+6	T8	T5 T6 T7	caller mask 7, no complete Class 6	T9
+6	T9	T2 T8	open 7, no Class 7	T10
+6	T10	T9 and historical h	interner mask 7, h mask 31	MERGE PRIOR
+7	identifier	T2 join with GD23 intervals	conditional 61 keyword cases and 6 outcomes	lexer to tok.sym
+7	two-pass	text and join plus represented constructors and separated raw token store	conditional length transport and both initialized query prefixes	sc_pp_stringize to T8
+4	R01 R02 R03	activation, chain, arrays	checked at private entry	A
+5	R04 R05 R06	closed initializers and host transfers	framed to initialized owner	A
+6	R07 R08 R09 R10 R11 R12 R13	literal substitutions into keep and join	checked initial three calls and failures	A
+7	R14 R15 R16	two builtins with frame and affine old index	prefix and empty-stream suffix only	B
+5	R17 R18 R19	caller-inputs external-writers last-uses	remain open at original scope	B
+3	R20	MERGE PRIOR NESTED CONTROL CONSUMER	no dependency deleted	h
+4	L01 L02	fresh activation, same interner, private empty vector	tables25 and vector26	root lexer
+5	L03 L04 L06 L07	byte cursor and rank, diagnostic frame and append	guarded scanner summaries	lexer exit
+6	L05	readable file or decoded prefix to keep or grow, probe and publication	induction under represented predecessor	dynamic calls in root
+7	L08 L09 L10 L11 L12	lexical false to done, conditional macro and consumer transfers	3 inherited leaves persist	original B
+7	S03 S04	R14, L04, L06, L09, L10 and named effects	directive preparation to expansion and conditional recursive writes	R17 R18 R19 still open
+5	P02 actual writes	101 occurrences over 76 pairs, local root substitution	derived named closure with recognized services	recursive argument effects
+6	P06 current tables	T2 plus old key preserved for any verified query	generation relation, actual spelling open	T8
+7	P03 P04	charged macro and indexed argument, admission or denial	5 outcomes, no partial-cache reuse under callees	T6
+7	P05 P07	controlled updates and condition stacks	under service and frame contracts	T9
+7	P08	old tags, list length and returned declaration	formation and last uses open	T10 MERGE PRIOR
+5	P09 P10	arena parameters and conditional parser vectors	partial arithmetic, balanced family only	R19 last-uses
+7	P11 L09	raw EOF, two scans, empty-TU dispatch subrelation	closed scan under scanner, service effects required	R17 caller-inputs
+6	P12 L11	temporary scanner and both paste initializer orders	conditional hide and query transport	R18 external-writers
+4	W01	lex.c full coordinates and field decoder	64-bit reconstruction under typed scanner	spelling via low span and high token fields
+5	W02	private input extent, initialized text and separate scratch objects	Class 5 byte transducer on one inner loop only	P06 stringification
+6	W03	W01 and W02, two stable observations, successful host and T2 contracts	caller-dependent gap, size, copy and paste steps	P06 and P12
+7	W04	P03 through P07, W03 and chronological frame	required complete or disposable prefix, failed cache direct unwind only	P09 and P11
+7	W05	P08 plus immutable finite type chains and valid output	scalar tag balance and suffix equivalence, arbitrary parser writes open	T10 last-uses

@@ -1,0 +1,18 @@
+query	1	2	0	""
+query	1	2	0	a b "x\\y"
+query	1	2	0	202311
+query	1	2	0	1
+query	1	2	0	test
+query	1	2	0	test
+query	1	2	0	wordword
+query	1	2	0	z, y
+query	1	2	0	""
+query	0	1	1	ok
+query	0	0	1	-
+query	0	0	1	-
+query	0	0	1	-
+query	0	0	1	-
+query	0	0	1	-
+query	0	0	1	-
+query	1	2	0	A
+deep	500000	exact base, suffixes, name and EOF
