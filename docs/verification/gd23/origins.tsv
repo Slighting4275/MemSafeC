@@ -1,0 +1,11 @@
+node	requires	production operation	frame and conclusion	residual
+source	base	sc_srcmgr_init, sc_srcmgr_add_buffer, sc_srcmgr_load_file, sc_build_line_index	record growth preserves old positive IDs and separate content allocations on the represented domain	capacity doubling and line-count extremes
+raw	source	sc_lex_file, sc_span_make, sc_pp_push_source_token	low32(a)+low32(n) <= F if the original interval fits	correspondence to exact original spelling when either high part is nonzero
+vector	raw or generated	sc_pp_push, sc_pp_read_args, sc_pp_add_replacement	by-value capture survives successful replacement, old prefix unchanged	valid allocation sizes and no reads of retired vector
+replace	vector	sc_pp_parse_define, sc_pp_substitute, sc_pp_expand_arg	spelling and generated symbol survive argument transport and independent diagnostic span edits	caller frame and all nested expansions
+rescan	replace	sc_pp_expand_macro, sc_pp_expand, sc_pp_expand_line, sc_pp_expand_source	finite represented reverse push, pop and compaction preserve logical origin	full recursion, conditionals, diagnostics and resource exits
+select	rescan and T4	sc_pp_text, sc_srcmgr_get	generated positive ID selects stored length and string, file selects current content slice, absent file uses decimal conversion	current generation, stable class, formatting and interner service
+paste	select	sc_pp_paste, sc_pp_finish_pastes	successful generated ID refers to interned bytes beyond temporary source destruction when copied	first slice preserved across second read and intern publication
+stringize	select	sc_pp_stringize	prefix bounds under repeatable lengths and caller frames	establish same live origin for both calls
+generated	T4 and earlier finite derivation	sc_intern_n returns for stringize or paste	projection rebinds to the result symbol	complete insertion path and lookup uniqueness
+retire	last-use	sc_srcmgr_destroy, sc_tokvec_destroy	record, content and token lifetimes distinguished	no outstanding borrow at teardown

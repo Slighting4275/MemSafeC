@@ -1,0 +1,52 @@
+build/gd20/common/intern.ast	2082	src/common/intern.c	sc_fnv1a	init	VarDecl h	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2087	src/common/intern.c	sc_fnv1a	init	VarDecl i	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2096	src/common/intern.c	sc_fnv1a	increment	UnaryOperator i	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2099	src/common/intern.c	sc_fnv1a	update	CompoundAssignOperator h	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2109	src/common/intern.c	sc_fnv1a	update	CompoundAssignOperator h	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2128	src/common/intern.c	sc_next_pow2	increment	UnaryOperator v	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2130	src/common/intern.c	sc_next_pow2	update	CompoundAssignOperator v	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2136	src/common/intern.c	sc_next_pow2	update	CompoundAssignOperator v	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2142	src/common/intern.c	sc_next_pow2	update	CompoundAssignOperator v	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2148	src/common/intern.c	sc_next_pow2	update	CompoundAssignOperator v	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2154	src/common/intern.c	sc_next_pow2	update	CompoundAssignOperator v	unclassified	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2171	src/common/intern.c	sc_intern_rehash	init	VarDecl new_buckets	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2191	src/common/intern.c	sc_intern_rehash	init	VarDecl mask	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2199	src/common/intern.c	sc_intern_rehash	init	VarDecl id	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2210	src/common/intern.c	sc_intern_rehash	increment	UnaryOperator id	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2214	src/common/intern.c	sc_intern_rehash	init	VarDecl slot	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2239	src/common/intern.c	sc_intern_rehash	assign	BinaryOperator slot	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2250	src/common/intern.c	sc_intern_rehash	assign	BinaryOperator [] new_buckets slot	conditional	ScSymId	calloc replacement[slot]	probe	caller owns live layout, aliases respect frame and input invariant
+build/gd20/common/intern.ast	2258	src/common/intern.c	sc_intern_rehash	call	CallExpr free ->buckets intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2266	src/common/intern.c	sc_intern_rehash	assign	BinaryOperator ->buckets intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2272	src/common/intern.c	sc_intern_rehash	assign	BinaryOperator ->bucket_cap intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2284	src/common/intern.c	sc_intern_init	init	VarDecl cap	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2290	src/common/intern.c	sc_intern_init	assign	BinaryOperator ->arena intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2296	src/common/intern.c	sc_intern_init	assign	BinaryOperator ->count intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2302	src/common/intern.c	sc_intern_init	assign	BinaryOperator ->entry_cap intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2308	src/common/intern.c	sc_intern_init	assign	BinaryOperator ->entries intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2320	src/common/intern.c	sc_intern_init	assign	BinaryOperator ->bucket_cap intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2329	src/common/intern.c	sc_intern_init	assign	BinaryOperator ->buckets intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2366	src/common/intern.c	sc_intern_destroy	call	CallExpr free ->entries intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2374	src/common/intern.c	sc_intern_destroy	call	CallExpr free ->buckets intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2382	src/common/intern.c	sc_intern_destroy	assign	BinaryOperator ->entries intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2388	src/common/intern.c	sc_intern_destroy	assign	BinaryOperator ->buckets intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2394	src/common/intern.c	sc_intern_destroy	assign	BinaryOperator ->count intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2400	src/common/intern.c	sc_intern_destroy	assign	BinaryOperator ->entry_cap intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2406	src/common/intern.c	sc_intern_destroy	assign	BinaryOperator ->bucket_cap intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2418	src/common/intern.c	sc_intern_n	init	VarDecl h	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2476	src/common/intern.c	sc_intern_n	init	VarDecl mask	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2485	src/common/intern.c	sc_intern_n	init	VarDecl slot	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2506	src/common/intern.c	sc_intern_n	init	VarDecl existing	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2516	src/common/intern.c	sc_intern_n	init	VarDecl e	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2569	src/common/intern.c	sc_intern_n	assign	BinaryOperator slot	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2595	src/common/intern.c	sc_intern_n	init	VarDecl new_cap	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2606	src/common/intern.c	sc_intern_n	call	CallExpr realloc ->entries intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2604	src/common/intern.c	sc_intern_n	init	VarDecl new_entries	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2629	src/common/intern.c	sc_intern_n	assign	BinaryOperator ->entries intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2635	src/common/intern.c	sc_intern_n	assign	BinaryOperator ->entry_cap intern	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2643	src/common/intern.c	sc_intern_n	increment	UnaryOperator ->count intern	conditional	uint32_t	fe.intern.count	probe	caller owns live layout, aliases respect frame and input invariant
+build/gd20/common/intern.ast	2642	src/common/intern.c	sc_intern_n	init	VarDecl id	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2648	src/common/intern.c	sc_intern_n	init	VarDecl copy	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2670	src/common/intern.c	sc_intern_n	aggregate	InitListExpr	unresolved	?	?	-	alias, extent, lifetime or relevance open
+build/gd20/common/intern.ast	2660	src/common/intern.c	sc_intern_n	assign	BinaryOperator [] ->entries intern id	conditional	ScInternEntry	entries[id]	interner	caller owns live layout, aliases respect frame and input invariant
+build/gd20/common/intern.ast	2678	src/common/intern.c	sc_intern_n	assign	BinaryOperator [] ->buckets intern slot	conditional	ScSymId	buckets[slot]	interner	caller owns live layout, aliases respect frame and input invariant

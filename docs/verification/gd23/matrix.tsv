@@ -1,0 +1,27 @@
+id	proposition	qualification	interner graph inputs	source and checked evidence	residual production requirement
+I01	Original occupied bucket proposition	retained	GD20-GD21	sc_intern_n 86–87 and GD21 replay	unchanged quantified domain
+I02	Complete applicable operations	open	external-applicability	55 ASTs, 5018 graph rows, effects projection	indirect edges, alias and branch completeness
+I03	Typed mathematical state	local	prefix placement strndup	ScInterner and ScInternEntry grammar, free-ID observer	actual owner at every call
+I04	Production base case	local	init	sc_intern_init and three owner cuts, calloc split	all caller states and service applicability
+I05	Buckets live, aligned and initialized	local	init capacity rehash	base22, allocation_fits, inverse_step	preserved actual table and contents
+I06	Entries live and initialized	local	prefix capacity realloc	prefix_step and positive-ID inequality	typed old prefix at all reads
+I07	Every occupied ID in [1,C]	local	placement framed-history	inverse_step, observe22, indexed witness and T2 load	owner and represented writes on every path
+I08	Current entry of the retrieved ID	local	prefix realloc framed-history	T2 generation-aware selection under T1 and GD22 observer	transfers for all aliases
+I09	Readable strings and correct length	conditional	strndup caller-inputs last-uses	sc_arena_strndup, string_prefix22	size_t length now exact, input and arena lifetime still open
+I10	Lookup preserves represented contents	conditional	probe framed-history	T2 probe loop under T1, GD22 permutation and progress	no-hole invariant and actual readable key
+I11	Insertion publishes only completed entry	conditional	publication	transitions22, observe22 and sc_intern_n	successful initialized copy and frame
+I12	Bucket growth preserves earlier entries	conditional	capacity rehash	growth split and epoch witness	current separated tables on entry
+I13	Rehash reconstructs image	conditional	rehash	migration22, rebuild22, inverse_step	concrete loop and owner simulation
+I14	Entry replacement preserves prefix	conditional	realloc	prefix_step, replacement generation	no retained old interior pointer is used
+I15	Allocation generation validity	conditional	realloc rehash strndup	relative epochs and GD21 typed rules	global provenance and last uses
+I16	Shared frontend storage preserved	conditional	GD20-GD21 strndup	arena chain and frame rules	every external intervening write
+I17	Applicable writers preserve invariant	open	external-writers	typed-members and projected effects	complete indirect write frames
+I18	Every caller supplies inputs	open	caller-inputs	arguments22 and caller projections	input extent, live owner and all substitutions
+I19	Preprocessing preserves invariant	open	external-writers caller-inputs	T6 generation, interval and copy projections	source-manager provenance and recursive token transport
+I20	All failures respect service semantics	conditional	init capacity publication	calloc cases, terminal guard, publication cuts	all paths including surrounding calls
+I21	Complete reachable-history induction	open	production-history	framed-history least fixed point	actual transition coverage and three residuals
+I22	All consumers within lifetime	open	last-uses	sc_intern_str and sc_intern_len guards	prove returned string uses precede retirement
+I23	All teardown transitions correct	conditional	last-uses	sc_intern_destroy and owner destroy order	complete exit paths and no late reader
+I24	Independent local certificate replay	checked locally	GD20-GD21 framed-history	GD22 local witnesses plus T2 contract replay	no unrestricted certificate exists
+I25	All internal assumptions discharged	open	external-applicability	closure22 residual 7	external-writers caller-inputs last-uses
+I26	Actual GD21 tag premise established	open	parser-premise	sc_parse_block_item cut and GD21 insertion replay	production-history plus incoming parser frame

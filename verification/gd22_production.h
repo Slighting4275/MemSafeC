@@ -32,7 +32,7 @@ static void decode22(Transfer *op) {
     const char *p = locate(unit,"typedef uint32_t ScSymId;",1);
     EXPECT(typedef uint32_t ScSymId;
         static constexpr ScSymId SC_SYM_NONE = 0;
-        typedef struct ScInternEntry {const char *str; uint32_t len; uint64_t hash;} ScInternEntry;
+        typedef struct ScInternEntry {const char *str; size_t len; uint64_t hash;} ScInternEntry;
         typedef struct ScInterner {ScArena *arena; ScInternEntry *entries; uint32_t count;
             uint32_t entry_cap; ScSymId *buckets; uint32_t bucket_cap;} ScInterner;);
     p = locate(unit,"void sc_intern_destroy(ScInterner *intern) {",1);
@@ -46,7 +46,7 @@ static void decode22(Transfer *op) {
         if (id==SC_SYM_NONE || id>intern->count) {return "";}
         return intern->entries[id].str;
     }
-    uint32_t sc_intern_len(const ScInterner *intern, ScSymId id) {
+    size_t sc_intern_len(const ScInterner *intern, ScSymId id) {
         if (id==SC_SYM_NONE || id>intern->count) {return 0;}
         return intern->entries[id].len;
     });

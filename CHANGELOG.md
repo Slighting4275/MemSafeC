@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 production component verification (GD23)
+
+- Preserve the full byte count of interned keys in the entry and length accessor. A successful copy longer than `UINT32_MAX` previously lost its high length bits.
+- Add `verify-production-component` to `verify-proofs`. Independently replay the probe loop under an explicit storage contract, including collision handling, comparison footprints and termination.
+- Check selected preprocessing spelling and token-vector transfers. Track the remaining caller, writer and lifetime requirements in the [GD23 ledger](docs/verification/gd23/ledger.md). Scope entry remains conditional.
+- Pass all nine local gates. Complete caller applicability, universal scope-entry qualification and physical target evidence remain open.
+
 ### MSC-024 indexed interner storage (GD22)
 
 - Add independent Fil-C replay for indexed bounds, vacant-slot placement, cyclic probes, table generations and the publication order of new entries.

@@ -105,7 +105,7 @@ ScSymId sc_intern_n(ScInterner *intern, const char *s, size_t len) {
     char *copy = sc_arena_strndup(intern->arena, s, len);
     intern->entries[id] = (ScInternEntry){
         .str = copy,
-        .len = (uint32_t)len,
+        .len = len,
         .hash = h,
     };
     intern->buckets[slot] = id;
@@ -123,7 +123,7 @@ const char *sc_intern_str(const ScInterner *intern, ScSymId id) {
     return intern->entries[id].str;
 }
 
-uint32_t sc_intern_len(const ScInterner *intern, ScSymId id) {
+size_t sc_intern_len(const ScInterner *intern, ScSymId id) {
     if (id == SC_SYM_NONE || id > intern->count) {
         return 0;
     }

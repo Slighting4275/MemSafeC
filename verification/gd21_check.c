@@ -59,11 +59,11 @@ static bool proof(const Octet *b,size_t n,Transfer op,bool report){
 int main(int argc,char **argv){
     if(argc!=6)return 4;
     Transfer op={};
-    const char *parser=subject21(argv[1],"09c8ef4c6ff110af4a2067c31fe97017443ebc61aa762555166d20addabd46e6");
+    const char *parser=subject21(argv[1],"f46960dedf1da77a7094f248c9154a7639b0d4582b45dffc19f08ea4c3b8c262");
     parse_source(parser,&op);private21(parser);
-    interner_source(subject21(argv[2],"6730823d585e91d7ac1bafe87df904ba92c763f0dbf0050c9f61d3f299757125"),&op);
-    merge_source(subject21(argv[3],"5cfc7d23f22bf8d546b9b5ec075773baa6fbb32cffa0aed13775b491817fb0d3"),&op);
-    subject21(argv[4],"7468df8359ad6b0e166a486efe1505bcbb35501760edf40877d9bdba9fd1d7b8");
+    interner_source(subject21(argv[2],"c8f97de9a03801ed91eb87945915d410f4cfb39d2a8648677c10ef0d36d5890c"),&op);
+    merge_source(subject21(argv[3],"187f5949c5af4ce2ad7242062f1cf2a08ab8cedb1dc06a8393ed50320487b91d"),&op);
+    subject21(argv[4],"5053928a71c7d30b7ebe23663395969a32984a77c5734294a7603ac4cfb9837e");
     Octet b[Length+1];FILE *f=fopen(argv[5],"rb");
     if(!f)return 4;
     size_t n=fread(b,1,sizeof b,f);
