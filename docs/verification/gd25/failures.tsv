@@ -1,0 +1,20 @@
+phase	production condition	observation	extent of replay
+owner	entries or buckets null	all three failing pairs call sc_intern_oom and abort, even when one succeeds	tables25 and entry25
+manager	files null	sc_span_oom then abort	entry25
+open	fopen fails	SC0005, false, empty vector then manager, E, B and arena teardown	entry25 and empty_return25
+seek	fseek fails	close attempted, same SC0005 and exit	entry25 and empty_return25
+size	ftell negative	close attempted, same SC0005 and exit	entry25 and empty_return25
+read	rewind returns void, short read, zero or failed fread, fclose result ignored	use actual returned prefix and terminator, continue as production	scans25 and host I/O
+temporary	malloc null	close attempted, sc_span_oom and abort	entry25
+registration	either copy null	free successful sibling if any, sc_span_oom and abort	entry25
+index	first excess newline or null line storage	sc_span_oom and abort	scans25
+first insertion	any first spelling, header fails	count reserved, no initialized or published entry, arena fatal stop	reserve25
+first insertion	any first spelling, data fails	free header, no linked chunk or publication, arena fatal stop	reserve25
+second or third insertion	or between publications	no growth or allocator call, no independent intervening failing operation	call25
+builtins	macro array realloc fails after ID 4	abort, first token copied, no successful macro installation	builtin25
+root empty-token family	raw or output EOF vector allocation fails	fatal stop, no general cleanup postcondition	whitespace25
+subsequent intern	capacity limit or null rehash, replacement or new chunk	terminal on that branch under its preconditions	conditional GD24 and step25
+preprocessor	lexing or directive failure	raw release as applicable, macro release, skip output EOF, done with false	caller branch checked, arbitrary callee effects open
+parser	false after successful preprocessing	skip draft, done with false	caller branch checked, arbitrary callee effects open
+diagnostic	errors or failed stream operations	diagnostic does not by itself force bindgen false, status comes from branch	SC0005 established, later observations open
+success	parsed translation unit	emit draft and function declarations, done with true, output errors unchecked	empty declarations checked, arbitrary declarations open

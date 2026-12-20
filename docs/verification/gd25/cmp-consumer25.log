@@ -1,0 +1,9 @@
+consumer25	7	build/final/cut25.c
+consumer25	7	build/final/cut25.i
+consumer25	7	build/final/import25.h
+consumer25	7	build/final/consume.mk
+consumer25	7	build/final/consume.c
+consumer25	7	build/final/consume.i
+consumer25	7	build/final/consume.tsv
+consumer25	0	build/final/consume
+TOTAL	consumer25	8	7	7	7	7

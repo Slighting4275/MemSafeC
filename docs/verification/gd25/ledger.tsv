@@ -1,0 +1,29 @@
+view	permanent identifier	dependency	disposition	production consumer
+1	local	25 leaves,151 direct,988 transitive	no unresolved indexed imports	GD20 imports
+2	strict	27 leaves,153 direct,1018 transitive	padding discharged, helper-union and helper-assign strictly conditional	GD20 imports
+3	h	init extent frame chain suffix table	local rules retained	primitive h, 36 direct,114 reachable
+3	MERGE	parser tag count pending and declarations across later units	open, live earlier source at --index	sc_parse_block_item and sc_parse
+3	PRIOR	source and shared allocator, occupied storage	open, preserve current spelling after nested writer	sc_pp_text and sc_pp_expand_arg
+3	NESTED	recursive reentry	open, reacquire live arrays and owner with active ancestry after each child	lowering
+3	CONTROL	all entry and restoration sites	open, derive parent and representable depth at all four sites	sc_enter_scope
+3	CONSUMER	last use	open, final published link consumption precedes teardown	region analysis
+4	typed storage	view 3 plus typed subobjects and allocation generations	23 direct,110 reachable,mask 31	interner history
+5	framed-history	GD22 init prefix capacity placement probe rehash realloc strndup publication	conditional 42 direct,137 reachable for graph	edge24
+5	external-writers,caller-inputs,last-uses	view 5 framed-history	1,2,4 all open	production-history
+6	78->83	T1 T3 T4 T5 and readable call input	conditional keep	T2
+6	80->83	T1 T3 T4 T5 and non-retired input	conditional grow	T2
+6	T2	T1 only	class 5 preserved	continuation24
+6	publication	T2 plus arena and typed replacement frame	conditional hit and two vacancy paths	T8 and text
+7	text	accessor substitution or matching file or decimal service and framed publication	class 5 under local contract	T6
+7	argument transport	initialized vector, append, fresh container, stable origins	conditional induction	T6
+6	T8	T5 T6 T7	caller mask 7, no complete Class 6	T9
+6	T9	T2 T8	open 7, no Class 7	T10
+6	T10	T9 and historical h	interner mask 7, h mask 31	MERGE PRIOR
+7	identifier	T2 join with GD23 intervals	conditional 61 keyword cases and 6 outcomes	lexer to tok.sym
+7	two-pass	text and join plus represented constructors and separated raw token store	conditional length transport and both initialized query prefixes	sc_pp_stringize to T8
+4	R01 R02 R03	activation, chain, arrays	checked at private entry	A
+5	R04 R05 R06	closed initializers and host transfers	framed to initialized owner	A
+6	R07 R08 R09 R10 R11 R12 R13	literal substitutions into keep and join	checked initial three calls and failures	A
+7	R14 R15 R16	two builtins with frame and affine old index	prefix and empty-stream suffix only	B
+5	R17 R18 R19	caller-inputs external-writers last-uses	remain open at original scope	B
+3	R20	MERGE PRIOR NESTED CONTROL CONSUMER	no dependency deleted	h

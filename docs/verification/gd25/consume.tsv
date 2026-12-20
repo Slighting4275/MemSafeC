@@ -1,0 +1,231 @@
+path	0	reads=1	exit=0
+path	1	reads=15	exit=2
+path	2	reads=31	exit=2
+path	5	reads=127	exit=2
+path	3	reads=31	exit=1
+path	4	reads=127	exit=1
+node	T1	mask=0
+edge	T2	T1
+node	T2	mask=0
+edge	T3	T1
+node	T3	mask=4
+edge	T4	T1
+node	T4	mask=4
+edge	T5	T3
+edge	T5	T4
+node	T5	mask=4
+edge	T6	T4
+node	T6	mask=6
+edge	T7	T3
+edge	T7	T4
+node	T7	mask=5
+edge	T8	T5
+edge	T8	T6
+edge	T8	T7
+node	T8	mask=7
+edge	T9	T2
+edge	T9	T8
+node	T9	mask=7
+edge	T10	T9
+node	T10	mask=7
+graph	direct=14	pairs=34
+GD23	T2 class=5	internal=0	caller-mask=7	composition=0	nodes=50	bytes=143	refusals=347
+writer	build/gd20/common/intern.ast	2082	sc_fnv1a	init	 VarDecl h	universal-open
+writer	build/gd20/common/intern.ast	2087	sc_fnv1a	init	 VarDecl i	universal-open
+writer	build/gd20/common/intern.ast	2096	sc_fnv1a	increment	 UnaryOperator i	universal-open
+writer	build/gd20/common/intern.ast	2099	sc_fnv1a	update	 CompoundAssignOperator h	universal-open
+writer	build/gd20/common/intern.ast	2109	sc_fnv1a	update	 CompoundAssignOperator h	universal-open
+writer	build/gd20/common/intern.ast	2128	sc_next_pow2	increment	 UnaryOperator v	universal-open
+writer	build/gd20/common/intern.ast	2130	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2136	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2142	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2148	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2154	sc_next_pow2	update	 CompoundAssignOperator v	universal-open
+writer	build/gd20/common/intern.ast	2171	sc_intern_rehash	init	 VarDecl new_buckets	universal-open
+writer	build/gd20/common/intern.ast	2191	sc_intern_rehash	init	 VarDecl mask	universal-open
+writer	build/gd20/common/intern.ast	2199	sc_intern_rehash	init	 VarDecl id	universal-open
+writer	build/gd20/common/intern.ast	2210	sc_intern_rehash	increment	 UnaryOperator id	universal-open
+writer	build/gd20/common/intern.ast	2214	sc_intern_rehash	init	 VarDecl slot	universal-open
+writer	build/gd20/common/intern.ast	2239	sc_intern_rehash	assign	 BinaryOperator slot	universal-open
+writer	build/gd20/common/intern.ast	2250	sc_intern_rehash	assign	 BinaryOperator [] new_buckets slot	universal-open
+writer	build/gd20/common/intern.ast	2258	sc_intern_rehash	call	 CallExpr free ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2266	sc_intern_rehash	assign	 BinaryOperator ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2272	sc_intern_rehash	assign	 BinaryOperator ->bucket_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2284	sc_intern_init	init	 VarDecl cap	universal-open
+writer	build/gd20/common/intern.ast	2290	sc_intern_init	assign	 BinaryOperator ->arena intern	universal-open
+writer	build/gd20/common/intern.ast	2296	sc_intern_init	assign	 BinaryOperator ->count intern	universal-open
+writer	build/gd20/common/intern.ast	2302	sc_intern_init	assign	 BinaryOperator ->entry_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2308	sc_intern_init	assign	 BinaryOperator ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2320	sc_intern_init	assign	 BinaryOperator ->bucket_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2329	sc_intern_init	assign	 BinaryOperator ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2366	sc_intern_destroy	call	 CallExpr free ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2374	sc_intern_destroy	call	 CallExpr free ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2382	sc_intern_destroy	assign	 BinaryOperator ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2388	sc_intern_destroy	assign	 BinaryOperator ->buckets intern	universal-open
+writer	build/gd20/common/intern.ast	2394	sc_intern_destroy	assign	 BinaryOperator ->count intern	universal-open
+writer	build/gd20/common/intern.ast	2400	sc_intern_destroy	assign	 BinaryOperator ->entry_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2406	sc_intern_destroy	assign	 BinaryOperator ->bucket_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2418	sc_intern_n	init	 VarDecl h	universal-open
+writer	build/gd20/common/intern.ast	2476	sc_intern_n	init	 VarDecl mask	universal-open
+writer	build/gd20/common/intern.ast	2485	sc_intern_n	init	 VarDecl slot	universal-open
+writer	build/gd20/common/intern.ast	2506	sc_intern_n	init	 VarDecl existing	universal-open
+writer	build/gd20/common/intern.ast	2516	sc_intern_n	init	 VarDecl e	universal-open
+writer	build/gd20/common/intern.ast	2569	sc_intern_n	assign	 BinaryOperator slot	universal-open
+writer	build/gd20/common/intern.ast	2595	sc_intern_n	init	 VarDecl new_cap	universal-open
+writer	build/gd20/common/intern.ast	2606	sc_intern_n	call	 CallExpr realloc ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2604	sc_intern_n	init	 VarDecl new_entries	universal-open
+writer	build/gd20/common/intern.ast	2629	sc_intern_n	assign	 BinaryOperator ->entries intern	universal-open
+writer	build/gd20/common/intern.ast	2635	sc_intern_n	assign	 BinaryOperator ->entry_cap intern	universal-open
+writer	build/gd20/common/intern.ast	2643	sc_intern_n	increment	 UnaryOperator ->count intern	universal-open
+writer	build/gd20/common/intern.ast	2642	sc_intern_n	init	 VarDecl id	universal-open
+writer	build/gd20/common/intern.ast	2648	sc_intern_n	init	 VarDecl copy	universal-open
+writer	build/gd20/common/intern.ast	2670	sc_intern_n	aggregate	 InitListExpr	universal-open
+writer	build/gd20/common/intern.ast	2660	sc_intern_n	assign	 BinaryOperator [] ->entries intern id	universal-open
+writer	build/gd20/common/intern.ast	2678	sc_intern_n	assign	 BinaryOperator [] ->buckets intern slot	universal-open
+inventory	init=3	insert=40	observe=86	retire=3	pairs=68	writers=52
+operation	build/gd20/backend/dwarf.ast	7364	dwarf_symbol	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	8531	dwarf_type_name	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	8554	dwarf_type_name	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	8912	dwarf_variant_union	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	9441	dwarf_emit_type	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	12586	dwarf_emit_variable	sc_intern_str
+operation	build/gd20/backend/dwarf.ast	13811	sc_dwarf_build	sc_intern_init
+operation	build/gd20/backend/dwarf.ast	14413	sc_dwarf_build	sc_intern_destroy
+caller	1	build/gd20/backend/dwarf.ast	7273	3785	dwarf_string	0	7	sc_intern(&d->strings, s);
+caller	2	build/gd20/backend/enc_aarch64.ast	16812	5009	sc_encode_aarch64	4	5	sc_intern(intern, "main");
+caller	3	build/gd20/backend/enc_x86_64.ast	28820	6279	sc_encode_x86_64	4	5	sc_intern(intern, "main");
+operation	build/gd20/backend/link_obj.ast	9421	sc_codeobj_resolve_calls	sc_intern_str
+operation	build/gd20/backend/link_obj.ast	9589	sc_codeobj_resolve_calls	sc_intern_str
+operation	build/gd20/backend/link_obj.ast	9617	sc_codeobj_resolve_calls	sc_intern_str
+caller	4	build/gd20/backend/link_obj.ast	7309	3721	lo_link_elf	0	7	sc_intern(intern, nm);
+caller	5	build/gd20/backend/link_obj.ast	7699	3754	lo_link_elf	0	7	sc_intern(intern, nm));
+caller	6	build/gd20/backend/link_obj.ast	8520	3846	lo_link_coff	0	7	sc_intern(intern, nm);
+caller	7	build/gd20/backend/link_obj.ast	8865	3876	lo_link_coff	0	7	sc_intern(intern, nm));
+operation	build/gd20/backend/lir.ast	15046	lir_lower_lvalue_addr_impl	sc_intern_str
+operation	build/gd20/backend/lir.ast	19863	lir_lower_expr_impl	sc_intern_str
+operation	build/gd20/backend/lir.ast	27660	lir_lower_call_impl	sc_intern_str
+operation	build/gd20/backend/lir.ast	28137	lir_lower_call_impl	sc_intern_str
+operation	build/gd20/check/vrp.ast	6880	sc_slice_len	sc_intern_str
+operation	build/gd20/check/vrp.ast	12277	sc_extent	sc_intern_len
+operation	build/gd20/check/vrp.ast	19559	sc_run_vrp	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	8361	sc_format_slice_name	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	9589	sc_emit_type	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	9660	sc_emit_type	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10330	sc_emit_short_drop	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10372	sc_emit_short_drop	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10404	sc_emit_short_drop	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10503	sc_emit_short_drop	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10549	sc_emit_drop_flag_decl	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10769	sc_emit_exit	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	10853	sc_emit_exit	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	12796	sc_emit_temporary_decls	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	12822	sc_emit_temporary_decls	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	13077	sc_emit_expr_value	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	13088	sc_emit_expr_value	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	13617	sc_emit_place_update	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	14186	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	14198	sc_emit_expr_inner	sc_intern_len
+operation	build/gd20/codegen/emit_c23.ast	14233	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	16095	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	16729	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	17723	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	17833	sc_emit_expr_inner	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	18361	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19125	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19605	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19643	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19686	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	19807	sc_emit_stmt	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20214	sc_emit_function	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20309	sc_emit_function	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20751	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20791	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	20877	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	21022	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	21156	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	21299	sc_emit_c23	sc_intern_str
+operation	build/gd20/codegen/emit_c23.ast	21453	sc_emit_c23	sc_intern_str
+caller	8	build/gd20/common/intern.ast	2697	1570	sc_intern	0	7	sc_intern_n(intern, s, strlen(s));
+operation	build/gd20/driver/frontend.ast	5102	sc_frontend_init	sc_intern_init
+operation	build/gd20/driver/frontend.ast	5984	sc_frontend_destroy	sc_intern_destroy
+caller	9	build/gd20/front/lex.ast	5693	2303	sc_lex_file	0	7	sc_intern_n(intern, src + start, tok_len);
+caller	10	build/gd20/front/lex.ast	6698	2418	sc_lex_file	0	7	sc_intern_n(intern, src + start + 1, (i - start) - 1);
+caller	11	build/gd20/front/lex.ast	7078	2488	sc_lex_file	0	7	sc_intern_n(intern, buf, slen);
+operation	build/gd20/front/parse.ast	3874	sc_is_builtin_type_name	sc_intern_str
+operation	build/gd20/front/parse.ast	4372	sc_parse_attributes	sc_intern_str
+operation	build/gd20/front/parse.ast	4437	sc_parse_attributes	sc_intern_str
+operation	build/gd20/front/parse.ast	8744	sc_parse_primary	sc_intern_str
+operation	build/gd20/front/parse.ast	12586	sc_parse_stmt_impl	sc_intern_str
+operation	build/gd20/front/parse.ast	13139	sc_parse_stmt_impl	sc_intern_str
+operation	build/gd20/front/parse.ast	18743	sc_check_source_tokens	sc_intern_str
+caller	12	build/gd20/front/parse.ast	11855	3683	sc_parse_block_item	0	7	sc_intern(p->intern, unique),
+operation	build/gd20/front/pp.ast	4184	sc_pp_text	sc_intern_len
+operation	build/gd20/front/pp.ast	4197	sc_pp_text	sc_intern_str
+operation	build/gd20/front/pp.ast	4278	sc_pp_text	sc_intern_str
+operation	build/gd20/front/pp.ast	9532	sc_pp_include	sc_intern_str
+operation	build/gd20/front/pp.ast	9849	sc_pp_embed_limit	sc_intern_str
+operation	build/gd20/front/pp.ast	10188	sc_pp_embed	sc_intern_str
+operation	build/gd20/front/pp.ast	10566	sc_pp_process_file	sc_intern_str
+caller	13	build/gd20/front/pp.ast	2907	1934	sc_pp_define_int	0	7	sc_intern(pp->intern, name), .body = &tok, .body_len = 1 });
+caller	14	build/gd20/front/pp.ast	4286	2146	sc_pp_text	0	7	sc_intern_n(pp->intern, number, *len));
+caller	15	build/gd20/front/pp.ast	4651	2184	sc_pp_paste	0	7	sc_intern_n(pp->intern, text, a + b),
+caller	16	build/gd20/front/pp.ast	5039	2232	sc_pp_stringize	0	7	sc_intern_n(pp->intern, value, used);
+caller	17	build/gd20/front/pp.ast	5061	2233	sc_pp_stringize	0	7	sc_intern_n(pp->intern, spelling, spelled) };
+caller	18	build/gd20/front/pp.ast	11357	3025	sc_preprocess_file	7	5	sc_intern(intern, "defined"),
+caller	19	build/gd20/front/pp.ast	11365	3026	sc_preprocess_file	11	5	sc_intern(intern, "__VA_ARGS__"),
+caller	20	build/gd20/front/pp.ast	11373	3027	sc_preprocess_file	10	5	sc_intern(intern, "__VA_OPT__"),
+operation	build/gd20/main.ast	6540	dump_layouts	sc_intern_str
+operation	build/gd20/main.ast	6601	dump_layouts	sc_intern_str
+operation	build/gd20/sema/exits.ast	3659	sc_drop_flag_name	sc_intern_str
+operation	build/gd20/sema/exits.ast	3669	sc_drop_flag_name	sc_intern_len
+caller	21	build/gd20/sema/exits.ast	3736	2245	sc_drop_flag_name	0	7	sc_intern_n(intern, text, len);
+operation	build/gd20/sema/typeck.ast	7407	sc_glue_mark	sc_intern_str
+operation	build/gd20/sema/typeck.ast	11650	sc_exit_check_plan	sc_intern_str
+operation	build/gd20/sema/typeck.ast	15334	sc_is_crt_main	sc_intern_str
+operation	build/gd20/sema/typeck.ast	17417	sc_check_init_omissions	sc_intern_str
+operation	build/gd20/sema/typeck.ast	19638	sc_check_expr_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	20856	sc_check_expr_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	21328	sc_check_expr_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	22384	sc_check_expr_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	24082	sc_check_expr_impl	sc_intern_len
+operation	build/gd20/sema/typeck.ast	28509	sc_check_builtin_call	sc_intern_str
+operation	build/gd20/sema/typeck.ast	31734	sc_check_stmt_impl	sc_intern_str
+operation	build/gd20/sema/typeck.ast	36132	sc_typecheck	sc_intern_str
+caller	22	build/gd20/sema/typeck.ast	6263	3505	sc_glue_member	0	7	sc_intern(tc->ctx->intern, field) };
+caller	23	build/gd20/sema/typeck.ast	7487	3659	sc_glue_mark	0	7	sc_intern_n(tc->ctx->intern, name, sizeof prefix - 1 + tag_len);
+caller	24	build/gd20/sema/typeck.ast	7582	3673	sc_drop_elements	0	7	sc_intern(tc->ctx->intern, counter);
+caller	25	build/gd20/sema/typeck.ast	9409	3859	sc_plan_temporary_move_in	8	5	sc_intern(tc->ctx->intern, "_sc_self");
+caller	26	build/gd20/sema/typeck.ast	9515	3872	sc_plan_temporary_move_in	0	7	sc_intern(tc->ctx->intern, name);
+caller	27	build/gd20/sema/typeck.ast	9625	3886	sc_plan_temporary_move_in	0	7	sc_intern(tc->ctx->intern, name);
+caller	28	build/gd20/sema/typeck.ast	10718	4022	sc_overwrite_action	7	5	sc_intern(tc->ctx->intern, "_sc_old");
+caller	29	build/gd20/sema/typeck.ast	10848	4048	sc_overwrite_block	7	5	sc_intern(tc->ctx->intern, "_sc_new");
+caller	30	build/gd20/sema/typeck.ast	10862	4049	sc_overwrite_block	7	5	sc_intern(tc->ctx->intern, "_sc_old");
+caller	31	build/gd20/sema/typeck.ast	10915	4055	sc_overwrite_block	8	5	sc_intern(tc->ctx->intern, "_sc_slot");
+caller	32	build/gd20/sema/typeck.ast	11122	4074	sc_overwrite_block	12	5	sc_intern(tc->ctx->intern, "_sc_was_live");
+caller	33	build/gd20/sema/typeck.ast	11245	4092	sc_glue_function	8	5	sc_intern(tc->ctx->intern, "_sc_self");
+caller	34	build/gd20/sema/typeck.ast	29736	6274	sc_check_stmt_impl	0	7	sc_intern(in, buf);
+caller	35	build/gd20/sema/typeck.ast	31935	6514	sc_register_builtins	6	5	sc_intern(in, "malloc"), malloc_ty, true);
+caller	36	build/gd20/sema/typeck.ast	32039	6524	sc_register_builtins	4	5	sc_intern(in, "free"), free_ty, true);
+caller	37	build/gd20/sema/typeck.ast	32145	6534	sc_register_builtins	4	5	sc_intern(in, "puts"), puts_ty, true);
+caller	38	build/gd20/sema/typeck.ast	32217	6542	sc_register_builtins	0	7	sc_intern(in, ckd_names[i]), ckd_ty, true);
+caller	39	build/gd20/sema/typeck.ast	32282	6551	sc_register_builtins	6	5	sc_intern(in, "printf"), printf_ty, true);
+caller	40	build/gd20/sema/typeck.ast	35412	6900	sc_typecheck	0	7	sc_intern(intern, row->name), ft, true);
+operation	build/gd20/tools/bindgen.ast	2926	sc_bindgen_emit_type	sc_intern_str
+operation	build/gd20/tools/bindgen.ast	3005	sc_run_bindgen	sc_intern_init
+operation	build/gd20/tools/bindgen.ast	3237	sc_run_bindgen	sc_intern_str
+operation	build/gd20/tools/bindgen.ast	3351	sc_run_bindgen	sc_intern_str
+operation	build/gd20/tools/bindgen.ast	3424	sc_run_bindgen	sc_intern_destroy
+references	units=55	direct=132	other=0	literals=16	indirect histories open
+edge	78->83	cells=650	terminal-mask=0	conditional	refusals=241
+edge	80->83	cells=325	terminal-mask=12	conditional	refusals=241
+T6 conditional: raw file, generated, decimal. Five origin corruptions refused.
+GD22 origin review: line ranks, file generation, token transport, 8 refusals
+GD22 spelling review: identifier step, low32(offset)+low32(length)<=size, exact iff both fit, 6 negative derivations refused
+Requires live matching source, original interval, successful copies and preserved owner. No general PP writer, line-index or last-use proof.
+consumer25	0	defined=1	args=2	opt=3	define=6	X=7	reads=106,150,150	macro=3
+consumer25	1	defined=1	args=3	opt=2	define=6	X=7	reads=106,150,150	macro=3
+consumer25	2	defined=2	args=1	opt=3	define=6	X=7	reads=106,150,150	macro=3
+consumer25	3	defined=3	args=1	opt=2	define=6	X=7	reads=106,150,150	macro=3
+consumer25	4	defined=2	args=3	opt=1	define=6	X=7	reads=106,150,150	macro=3
+consumer25	5	defined=3	args=2	opt=1	define=6	X=7	reads=106,150,150	macro=3
+family25	source=pattern^N	1<=N<UINT32_MAX	consumer-substitution-only	B-open

@@ -1,0 +1,15 @@
+scope	total	established	excluded	remaining
+A literal orders	6	6	0	0
+A incoming edge kinds	2	1	1	0
+A prefix internal rows	13	13	0	0
+B complete caller	1	0	0	1
+B history leaves	3	0	0	3
+C shared-site initializer calls	3	0	0	3
+C insertion sites	40	0	0	40
+local scalar frames among writer candidates	52	6	0	46
+global T2 incoming edges	2	0	0	2
+Class 5 previously registered	2	2	0	0
+h obligations	11	6	0	5
+h upstream	10	0	0	10
+h write candidates	6716	0	0	6716
+MSC-024 work packages	7	0	0	7

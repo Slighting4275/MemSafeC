@@ -1,0 +1,16 @@
+location	transition	condition	reads or substitutions	successor	applicability
+78	no growth	load test false	live unchanged owner and key	83	checked from represented predecessor, reachability open
+80	growth returns	successful rehash	new bucket epoch, same entries and key	83	checked from represented predecessor, reachability open
+79,36	terminal outside T2	cap limit or no allocation	no T2 state	abort	outside
+83–84	initial cursor	b=2^q	mask=b-1, x=low32(h)&mask	85	proved
+85	vacancy	B[x]=0	1	94	proved
+85–91	hash mismatch	B[x]!=0 and Hk!=h	15	91	proved
+85–91	length mismatch	hash equal, Lk!=N	31	91	proved
+85–89	empty match	hash and length equal, N=0	31	return B[x]	proved
+85–89	nonempty match	hash and length equal, N>0, same bytes	127	return B[x]	proved
+85–91	bytes differ	hash and length equal, N>0, bytes differ	127	91	proved
+91	ordinary advance	x<b-1	x'=x+1	85	proved
+91	wrap	x=b-1	x'=0	85	proved
+pp.c:1180–82	three private calls	C=0,1,2	b=512, e=256, distinct live query	78→83 only	A established
+pp.c:1184–85	two integer definitions	C=3,4	remaining space fits	78→83 only	established after A
+lex.c:410,525,595	token queries	dynamic inputs	and current file or buffer generation	match or insert	conditional only

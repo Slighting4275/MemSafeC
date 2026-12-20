@@ -1,0 +1,44 @@
+workflow	exit	evidence or interpretation
+GD24 clean implementation proof and policy	0	235 commands, 10 overrides, two implicit rules, 11 restored certificate hashes
+GD24 four packages and installed components	0	all four available, 17 current components matched
+three make dist runs and full byte comparisons	0	0813821e29376e9ded123033ae386e94dbdbb32d9f5974af4ef6effca5666460
+make -j6 focused GD2–25 and verify-historical-decisions	0	GD24 edges, callers, text, composition, GD25 orders, lifetime, route, witnesses and 269 prior classifications
+make -rR -j3 -f build/aliases.mk aliases	0	historical target aliases
+additional explicit historical aliases	2	missing archived GD4 rejection inputs in aliases checkout
+additional explicit historical aliases after staging	0	original rejection inputs, historical checksums intact
+make -j6 verify-proofs	0	Class 5 preserved twice, B open
+make verify-filc-policy	0	243 commands, 10 invalid overrides, 2 implicit rules refused
+make -j6 verify-universal-scope-entry	0	h qualification remains open
+make verify-interner-invariant	0	conditional results
+make verify-interner-history	0	residual 7
+make -j6 prepare-hardware-probes	0	51 checksums
+make codegen-identity with detached GD24 driver	0	183 units by 16 configurations
+make safety-validation	0	seven local checks, reporter 0
+VERIFY_CROSS=1 make -j6 release-validation	2	all nine gates exit 0, reporter 1, physical qualification pending
+make pre-tag	2	zero failures, three unsupported groups
+make fuzz-replay	2	workflow 1, 261 resolved, 60 historical exclusions
+make verify-saved-decisions	0	321 saved, 57 diagnostic plus 3 unsupported, zero mismatches
+B and C permission-preserving builds	0	independent proofs, policy, hardware and additional gates including cross
+GD24 supplemental tools and subjects A B C	0	span, callers, identifier, spelling, paired stringification
+development dev1 dev3 dev4	2	decoder expression, release preprocessing rule and build attempts retained, retries passed
+consumer review attempts 1 and 2	2	decoder symbols and unmatched end of grammar, retained
+consumer review attempt 3 and B C	0	six consumer substitutions
+lexer review A B C	0	interval, vector and capacity obligations separated
+snapshot C first attempt	2	missing package and codegen_identity tools
+snapshot C retry, A B C comparisons	0	built omissions, 915 plus 5 review paths, 126 subject checks
+solver and diagnostic exports	0	four byte-identical pairs
+publication and fixed-object links	0	2472 launches, 32 forced relinks, 3 identical fixed-object links
+runtime limits, allocation and I/O	0	original limits, four success and failure observations
+hardware review archive	0	216 payload hashes, 234 modes, 51 image files and 17 runtime components, byte reconstruction
+matched fixture observations	0	21 on physical x86-64 Linux, QEMU Linux AArch64 and Wine Windows x86-64
+local archive preflight	0	72 successes, 12 classified unsupported, separate GD25
+make test	2	zero failures, four unsupported groups
+compression parity	0	294 results identical to GD24
+GD25 extended preflight	0	separate proof replay and both supplements
+staging duplicate read-only files	warnings	redundant copy warnings on earlier incomplete C snapshot, byte and mode equality verified
+staging full analysis comparison	0	all files and permissions identical
+make -rR -f final/review.mk original compact	0	both independent reconstructions, historical offline-gd24 and separate offline-gd25
+original integrity	0	19241 digests and 20225 mode records, 4239 detached, 591 raw
+compact integrity	0	19242 digests and 20226 mode records, 4239 detached, 591 raw
+shared review files	0	19240 common digests and retained original mode list identical
+detached package and replay identities	0	four packages, six logs, six extracted manifests
