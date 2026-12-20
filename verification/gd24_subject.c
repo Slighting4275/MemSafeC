@@ -102,7 +102,7 @@ static void private_route(Subject24 *s) {
         if(sm->files==nullptr){sc_span_oom();}});
     p=locate(unit,"static void sc_build_line_index(ScSourceFile *f) {",1);
     EXPECT(static void sc_build_line_index(ScSourceFile *f){
-        uint32_t lines=1;for(size_t i=0;i<f->len;++i){if(f->content[i]=='\n'){lines++;}}
+        uint32_t lines=1;for(size_t i=0;i<f->len;++i){if(f->content[i]=='\n'){if(lines==(4294967295U))sc_span_oom();lines++;}}
         f->line_starts=malloc(lines*sizeof(uint32_t));if(f->line_starts==nullptr){sc_span_oom();}
         uint32_t idx=0;f->line_starts[idx++]=0;
         for(size_t i=0;i<f->len;++i){if(f->content[i]=='\n'){

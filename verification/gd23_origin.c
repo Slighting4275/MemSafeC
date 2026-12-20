@@ -183,7 +183,10 @@ static bool origins(unsigned corrupt) {
     return reachable==7 && UINT32_MAX<=SIZE_MAX/2 && sizeof(unsigned long long)==8 &&
         consequence((Form){{-1,1,-1,0,-1}},(Form[]){inside,byte},(unsigned[]){1,1},2);
 }
-int main(void){
+#ifndef GD23_ORIGIN_DRIVER
+#define GD23_ORIGIN_DRIVER main
+#endif
+int GD23_ORIGIN_DRIVER(void){
     source();
     if(!origin_review() || !origins(0))return 1;
     for(unsigned i=0;i<5;i++) if(origins(1u<<i))return 1;

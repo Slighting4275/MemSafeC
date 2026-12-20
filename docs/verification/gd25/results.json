@@ -1,0 +1,17 @@
+{
+  "milestone": "MSC-024 GD25",
+  "implementation": "c947dfbddde9114cf1d10102324f758ef8db03fc",
+  "base": "739e4cc02ed7ad4e2195f02e44a42c3eaf009668",
+  "A": {"complete_under_listed_foundations": true, "orders": 6, "internal_open": 0, "calls": 18, "keep": 18, "grow_excluded": 18},
+  "B": {"complete": false, "unresolved": ["external-writers", "caller-inputs", "last-uses"], "dynamic_obligation_count": null},
+  "C": {"complete": false, "universal_sites": 0, "insertions": 40, "local_frames": 6, "writers": 52, "universal_shared_writes": 0},
+  "class_5": ["T2", "sc_pp_text"],
+  "class_6": 0, "class_7": 0, "executable_complete": false,
+  "h": {"open": ["MERGE", "PRIOR", "NESTED", "CONTROL", "CONSUMER"], "composite": 1, "direct": 36, "reachable": 114, "unresolved_writes": 6716},
+  "historical_elimination": {"gross": 0, "net": 0},
+  "acceptance_open": ["M1","M2","P1","P2","V1","H1","R1"],
+  "gates": {"passed": 9, "omitted": 0, "unexpected_resource_limited": 0, "release_reporter": 1, "release_make": 2, "safety_reporter": 0, "safety_make": 0},
+  "legacy_make": {"test": 2, "pre-tag": 2, "fuzz-replay": 2, "verify-saved-decisions": 0},
+  "reproduction": {"combined_paths": 920, "identical": 723, "differing": 197, "raw_instances": 591, "detached_hashes": 4239, "host_determinism": "open"},
+  "external_assessment": false, "published": false
+}

@@ -1,0 +1,6 @@
+scan25	7	build/final/scan.mk
+scan25	7	build/final/scan.c
+scan25	7	build/final/scan.i
+scan25	0	build/final/scan
+scan25	7	build/final/scan.tsv
+TOTAL	scan25	5	4	4	4	4

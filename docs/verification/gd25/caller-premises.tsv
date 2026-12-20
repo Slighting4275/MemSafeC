@@ -1,0 +1,23 @@
+source or group	direct sites	input origin	local observation	open application
+literal operands in caller_review.tsv	16	terminated static arrays, including three sc_preprocess_file names and built-in and encoder names	decoded source lengths, private bindgen route for first three	owner and intervening frames
+src/backend/dwarf.c:217	1	dwarf_string receives a borrowed string	separate DWARF owner and before-count cut	reachability, input lifetime and string-offset array
+src/backend/link_obj.c:233,266	2	lo_link_elf name within an external string table	source projection	readable bounded terminated name and owner
+src/backend/link_obj.c:358,388	2	lo_link_coff local name from lo_coff_name	source projection	retained table and name construction
+src/common/intern.c:116	1	sc_intern forwards strlen(s) to sc_intern_n	wrapper operation decoded	caller supplies initialized terminated s, alive through copy
+src/front/lex.c:410,525	2	source content at identifier or lifetime offset	interval step and conditional identifier route	originating source, cursor bounds and nontruncated diagnostic origin where required
+src/front/lex.c:595	1	temporary decoded string bytes	source call projection	slen prefix initialization and buffer growth through escapes
+src/front/parse.c:1229	1	sc_parse_block_item stack name	45 bytes plus zero fit in 80 after successful formatting	token root, valid parser and preservation across declaration allocation
+src/front/pp.c:89	1	sc_pp_define_int parameter	two source literal calls selected	same parameter and live owner on all calls
+src/front/pp.c:301	1	sc_pp_text fallback stack number	20 decimal digits plus zero fit in 32	formatting service and incoming owner, nested result under contract
+src/front/pp.c:339	1	sc_pp_paste concatenation	budget and copy order	original input intervals remain stable across nested calls
+src/front/pp.c:387,388	2	sc_pp_stringize value and quoted spelling	two-pass budget, escape arithmetic and argument intervals	consistent spelling origin and length across both passes
+src/sema/exits.c:16	1	sc_drop_flag_name prefix and interned suffix	accessor conditional prefix bound	actual initialized source, full-key length and storage frame
+src/sema/typeck.c:300	1	sc_glue_member field argument	two selected static arguments	complete parameter substitution and owner
+src/sema/typeck.c:454	1	sc_glue_mark prefix and tag string	tag accessor cut	checked length addition, allocation and copy frames
+src/sema/typeck.c:468,667,681,3103	4	formatted counter, temporary glue, storage, local variable	decimal bounds for selected formats	buffer frames, argument validity and successful formatting
+src/sema/typeck.c:3371	1	sc_register_builtins local name array	three names and loop header decoded	body preserves cursor, array and live table
+src/sema/typeck.c:3729	1	sc_typecheck SC_BUILTINS row	source projection	initialized selected row and caller frame
+GD25 first three literals	3	ordinary static arrays under private activation	A establishes load, calls, owner and publication	same source fields on other frontend histories
+GD25 builtin macros	1	two integer definitions at root	both tokens copied before the automatic lifetime expires	other units and inputs
+GD25 root lexer	3	private file and temporary string	array interval and replacement rules after A	establish every back edge including token vector and diagnostics
+GD25 arbitrary continuation	13 named in private projection	origins across macros, parse and output	framed-history lemma	external-writers caller-inputs last-uses

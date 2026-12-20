@@ -1,0 +1,33 @@
+path	0	reads=1	exit=0
+path	1	reads=15	exit=2
+path	2	reads=31	exit=2
+path	5	reads=127	exit=2
+path	3	reads=31	exit=1
+path	4	reads=127	exit=1
+node	T1	mask=0
+edge	T2	T1
+node	T2	mask=0
+edge	T3	T1
+node	T3	mask=4
+edge	T4	T1
+node	T4	mask=4
+edge	T5	T3
+edge	T5	T4
+node	T5	mask=4
+edge	T6	T4
+node	T6	mask=6
+edge	T7	T3
+edge	T7	T4
+node	T7	mask=5
+edge	T8	T5
+edge	T8	T6
+edge	T8	T7
+node	T8	mask=7
+edge	T9	T2
+edge	T9	T8
+node	T9	mask=7
+edge	T10	T9
+node	T10	mask=7
+graph	direct=14	pairs=34
+GD23	T2 class=5	internal=0	caller-mask=7	composition=0	nodes=50	bytes=143	refusals=347
+edge	80->83	cells=325	terminal-mask=12	conditional	refusals=241

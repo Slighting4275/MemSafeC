@@ -1,0 +1,6 @@
+order	ABC	C=0,1,2	EC=256	b=512	A=1	B=2	C=3	slots=258,336,34	edges=78,78,78	used=31	first-failures=header,data
+order	ACB	C=0,1,2	EC=256	b=512	A=1	B=3	C=2	slots=258,34,336	edges=78,78,78	used=31	first-failures=header,data
+order	BAC	C=0,1,2	EC=256	b=512	A=2	B=1	C=3	slots=336,258,34	edges=78,78,78	used=31	first-failures=header,data
+order	BCA	C=0,1,2	EC=256	b=512	A=3	B=1	C=2	slots=336,34,258	edges=78,78,78	used=31	first-failures=header,data
+order	CAB	C=0,1,2	EC=256	b=512	A=2	B=3	C=1	slots=34,258,336	edges=78,78,78	used=31	first-failures=header,data
+order	CBA	C=0,1,2	EC=256	b=512	A=3	B=2	C=1	slots=34,336,258	edges=78,78,78	used=31	first-failures=header,data

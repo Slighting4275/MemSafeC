@@ -34,6 +34,8 @@ static void sc_build_line_index(ScSourceFile *f) {
     uint32_t lines = 1;
     for (size_t i = 0; i < f->len; ++i) {
         if (f->content[i] == '\n') {
+            /* A zero-length wrapped index cannot even hold the initial line. */
+            if (lines == UINT32_MAX) sc_span_oom();
             lines++;
         }
     }
