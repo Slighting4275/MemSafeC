@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #define GIB UINT64_C(1073741824)
+#include "storage_pressure.h"
 enum { GUARD_ERROR = 125 };
 static volatile sig_atomic_t interrupted;
 
@@ -22,13 +23,6 @@ static void interrupt(int sig) {
     interrupted = sig;
 }
 
-static bool parse_gib(const char *text, uint64_t *bytes) {
-    if (!*text || strspn(text, "0123456789") != strlen(text)) return false;
-    uintmax_t gib = strtoumax(text, nullptr, 10);
-    if (!gib || gib > UINT64_MAX / GIB) return false;
-    *bytes = gib * GIB;
-    return true;
-}
 
 static bool space(uint64_t *capacity, uint64_t *available) {
     struct statvfs fs;
@@ -89,7 +83,7 @@ static bool walk(int root, dev_t device, bool remove_files, struct inventory *it
     return !closedir(dir) && ok;
 }
 
-static int supervise(char **cmd, int log, uint64_t capacity, uint64_t limit,
+static int supervise(char **cmd, int log, int pressure, uint64_t capacity, uint64_t limit,
                      uint64_t *low) {
     struct sigaction action = {.sa_handler = interrupt};
     if (sigemptyset(&action.sa_mask) || sigaction(SIGINT, &action, nullptr) ||
@@ -107,13 +101,18 @@ static int supervise(char **cmd, int log, uint64_t capacity, uint64_t limit,
     if (setpgid(pid, pid) && errno != EACCES && errno != ESRCH) interrupted = SIGTERM;
     int status = 0;
     unsigned stopping = 0;
+    unsigned ticks=0;
     for (;;) {
         uint64_t total, now;
         bool measured = space(&total, &now) && total == capacity;
         if (measured && now < *low) *low = now;
         pid_t done = waitpid(pid, &status, WNOHANG);
         if (done < 0 && errno != EINTR) return GUARD_ERROR;
-        if (interrupted || !measured || *low < limit || stopping) {
+        if (measured && now>=limit && !stopping && (done==pid || ++ticks==20)) {
+            measured=monitor(pressure,capacity,now-limit);
+            ticks=0;
+        }
+        if (interrupted || !measured || !within_budget(*low,limit) || stopping) {
             if (!stopping)
                 dprintf(log, "\nguard stop signal=%d measured=%d low=%" PRIu64 "\n",
                         (int)interrupted, measured, *low);
@@ -162,9 +161,18 @@ int main(int argc, char **argv) {
         dprintf(log, "capacity=%" PRIu64 " start=%" PRIu64 " reserve=%" PRIu64
                 " budget=%" PRIu64 "\n", capacity, start, reserve, budget) < 0)
         return GUARD_ERROR;
-    if (start <= reserve || start - reserve <= GIB || start - reserve - GIB < budget) {
+    if (!room(start,reserve,budget)) {
         dprintf(log, "refused before launch\n");
         fputs("storage_guard: insufficient headroom, see phase log\n", stderr);
+        return GUARD_ERROR;
+    }
+    char *path=malloc(strlen(argv[2])+sizeof ".pressure");
+    if (!path) return GUARD_ERROR;
+    strcat(strcpy(path,argv[2]),".pressure");
+    int pressure=open(path,O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC,0600);
+    struct stat telemetry;
+    if (pressure<0 || fstat(pressure,&telemetry) || telemetry.st_dev!=here.st_dev || !identify(pressure) || !monitor(pressure,capacity,budget)) {
+        dprintf(log,"refused before launch: pressure or missing telemetry\n");
         return GUARD_ERROR;
     }
     uint64_t limit = start - budget;
@@ -183,17 +191,19 @@ int main(int argc, char **argv) {
     umask(mask);
     uint64_t low = start;
     struct inventory items = {};
-    int rc = supervise(argv + 3, log, capacity, limit, &low);
+    int rc = supervise(argv + 3, log, pressure, capacity, limit, &low);
+    if (fsync(pressure) || close(pressure)) rc=GUARD_ERROR;
     if (dprintf(log, "\nphase_status=%d sampled_peak_delta=%" PRIu64 "\n", rc, start-low) < 0 ||
         fsync(log) || interrupted) rc = GUARD_ERROR;
     bool cleaned = false;
-    if (!rc && !lstat(argv[2], &current) && current.st_ino == record.st_ino &&
+    if (!rc && !lstat(path,&current) && current.st_ino==telemetry.st_ino &&
+        current.st_dev==telemetry.st_dev && !lstat(argv[2], &current) && current.st_ino == record.st_ino &&
         current.st_dev == record.st_dev && !lstat(scratch, &current) &&
         original.st_dev == current.st_dev && original.st_ino == current.st_ino &&
         walk(root, original.st_dev, false, &items) &&
         (!items.nonempty ||
          (!fstatat(root, ".evidence-retained", &marker, AT_SYMLINK_NOFOLLOW) &&
-          S_ISREG(marker.st_mode))) &&
+          S_ISREG(marker.st_mode) && marker.st_size==0)) &&
         !interrupted && walk(root, original.st_dev, true, &items) && !rmdir(scratch))
         cleaned = true;
     if (!cleaned && !rc) rc = GUARD_ERROR;
@@ -204,5 +214,6 @@ int main(int argc, char **argv) {
         fsync(log) || close(log)) rc = GUARD_ERROR;
     close(root);
     free(scratch);
+    free(path);
     return rc;
 }

@@ -1422,3 +1422,4 @@ include verification/gd36.mk
 include verification/gd37.mk
 include verification/gd38.mk
 include verification/gd39.mk
+include verification/gd40.mk

@@ -7,6 +7,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <signal.h>
+#include <inttypes.h>
+#define GIB UINT64_C(1073741824)
+#include "storage_limits.h"
+static void boundaries(void);
 static const char guard[] = "./build/tests/storage_guard";
 
 static int phase(const char *mode, const char *sentinel) {
@@ -21,14 +26,16 @@ static int phase(const char *mode, const char *sentinel) {
     REQUIRE(!mkdir("nested", 0700));
     REQUIRE(!symlink(sentinel, "nested/link"));
     write_file("nested/data", "temporary\n");
-    write_file(".evidence-retained", "");
+    write_file(".evidence-retained", !strcmp(mode,"partial")?"incomplete":"");
     if (!strcmp(mode, "git")) write_file(".git", "protected");
     puts("evidence outside scratch");
+    if (!strcmp(mode,"interrupt")) { REQUIRE(!kill(getppid(),SIGTERM)); pause(); }
     return !strcmp(mode, "failure") ? 17 : 0;
 }
 
 int main(int argc, char **argv) {
     if (argc == 3) return phase(argv[1], argv[2]);
+    boundaries();
     char path[] = "build/tests/guard-test.XXXXXX";
     char base[PATH_MAX], sentinel[PATH_MAX], log[PATH_MAX];
     REQUIRE(mkdtemp(path) && realpath(path, base));
@@ -37,7 +44,7 @@ int main(int argc, char **argv) {
     umask(0027);
     const struct { const char *mode; int status; } cases[] = {
         {"refused", 125}, {"empty", 0}, {"success", 0}, {"unmarked", 125},
-        {"failure", 17}, {"git", 125}
+        {"failure", 17}, {"git", 125}, {"interrupt",125}, {"partial",125}
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         const char *mode = cases[i].mode;
@@ -74,7 +81,27 @@ int main(int argc, char **argv) {
         }
         free(record.data);
         REQUIRE(!unlink(log));
+        if (i) {
+            REQUIRE(strlen(log)+sizeof ".pressure"<=sizeof log);
+            strcat(log,".pressure");
+            Blob samples=read_file(log);
+            REQUIRE(strstr(samples.data,"allocation=non-btrfs") ||
+                (strstr(samples.data,"allocation=admitted") &&
+                 (i==6 || strstr(samples.data,"psi_interval_us="))));
+            free(samples.data);
+            REQUIRE(!unlink(log));
+        }
     }
+    REQUIRE(snprintf(log,sizeof log,"%s/block",base)<PATH_MAX);
+    char side[PATH_MAX];
+    REQUIRE(snprintf(side,sizeof side,"%s.pressure",log)<PATH_MAX);
+    write_file(side,"original");
+    Result collision=run_command((const char *[]){guard,"1",log,argv[0],"empty",sentinel,nullptr});
+    REQUIRE(collision.status==125);
+    free_result(collision);
+    Blob kept=read_file(side);
+    REQUIRE(!strcmp(kept.data,"original") && !unlink(side) && !unlink(log));
+    free(kept.data);
     Result reuse = run_command((const char *[]){guard, "1", sentinel, argv[0],
                                                "empty", sentinel, nullptr});
     REQUIRE(reuse.status == 125);
@@ -84,4 +111,37 @@ int main(int argc, char **argv) {
     free(preserved.data);
     REQUIRE(!unlink(sentinel) && !rmdir(base));
     puts("storage guard checks passed");
+}
+
+static void boundaries(void) {
+    uint64_t b;
+    REQUIRE(!parse_gib("17179869184",&b) && parse_gib("17179869183",&b));
+    REQUIRE(!room(UINT64_MAX,UINT64_MAX-1,b) && room(93*GIB,64*GIB,28*GIB));
+    REQUIRE(!room(93*GIB-1,64*GIB,28*GIB));
+    REQUIRE(within_budget(65*GIB,65*GIB) && !within_budget(65*GIB-1,65*GIB));
+    Pressure a={.capacity=160*GIB,.data=90*GIB,.committed=50*GIB,.used=50*GIB,.meta=10*GIB,
+        .occupied=3*GIB,.charged=4*GIB,.measured=true,.feature=true,.psi=true,
+        .uptime=50,.io=5,.full=2,.pool=1,.held=1};
+    REQUIRE(!admission(&a,nullptr,28*GIB));
+    Pressure p=a;
+#define REFUSE(field,value,msg) do { p=a; p.field=value; \
+    const char *r=admission(&p,&a,28*GIB); REQUIRE(r && !strcmp(r,msg)); } while(0)
+    REFUSE(meta,UINT64_MAX,"unknown accounting");
+    REFUSE(psi,false,"unknown accounting");
+    REFUSE(measured,false,"unknown accounting");
+    REFUSE(feature,false,"unknown accounting");
+    REFUSE(grouped,true,"unknown accounting");
+    a.groups=901;
+    REFUSE(grouped,true,"unknown accounting");
+    REFUSE(uptime,1,"counter reset");
+    REFUSE(io,3,"counter reset");
+    REFUSE(charged,6*GIB,"metadata burst");
+    REFUSE(charged,9*GIB,"metadata");
+    REFUSE(held,0,"device error or global reserve in use");
+    REFUSE(data,91*GIB,"below target with pressure");
+    a.capacity=130*GIB;
+    REQUIRE(!admission(&a,nullptr,28*GIB));
+    REFUSE(committed,70*GIB,"below target with pressure");
+    REFUSE(recent,11,"below target with pressure");
+#undef REFUSE
 }
