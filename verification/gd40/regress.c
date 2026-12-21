@@ -34,6 +34,8 @@ static void reject40(Blob original,Mutation m) {
 int main(void) {
     const Mutation tests[]={
         CHANGE("M.eligible","1","0"), CHANGE("plus.invoke","0","1"),
+        CHANGE("resumed.key","1 0 0 0 0 9","0 0 0 0 0 9"),
+        CHANGE("resumed.origin","2 0 0 0 0 6","0 0 0 0 0 6"),
         CHANGE("open","0 0 1 0 1","0 0 0 0 1"),
         CHANGE("close","2 0 0 0 0","0 0 0 0 1"),
         CHANGE("nested.close","0 1 0 0 1","2 0 0 0 0"),

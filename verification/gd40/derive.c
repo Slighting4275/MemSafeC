@@ -33,7 +33,7 @@ int main(int argc,char **argv) {
     puts("invocation.rank 2 0 0 0 0 16\ninvocation.byte 2 0 1 0 0 35");
     puts("matched.rank 3 1 0 0 0 18\nmatched.byte 3 1 1 1 0 37");
     puts("pending.rank 3 1 0 0 0 19\npending.byte 3 1 1 1 0 38\ndefinition.z 2 0 1 0 0 33");
-    puts("definition.spelling 2 0 1 0 0 13\nsuffix.byte 3 1 1 1 1 38");
+    puts("definition.spelling 2 0 1 0 0 13\nresumed.key 1 0 0 0 0 9\nresumed.origin 2 0 0 0 0 6\nsuffix.byte 3 1 1 1 1 38");
     puts("child.origin 0 0 0 0 0 18\nchild.byte 0 0 0 0 0 37\nchild.unread 0\nchild.emitted 1");
     puts("cache.parent 18\nbody.parent 6\nintersection 0\nhide.member 7\nlookup 9\nsuppressed 0");
     puts("noninvocation.length 1 0 0 0 0 1\npredecessor.work 0 0 0 0 0 2");

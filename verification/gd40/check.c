@@ -11,7 +11,7 @@ static unsigned scalar(const char *name) {
 /* The first user symbol follows five predefined keys and define.
    The parameter list has one initial name plus x fresh disjoint names.
    Re-interning any body parameter leaves the next free rank unchanged. */
-static void environment(Loan a,const Lexer26 *lexer) {
+static Linear environment(Loan a,const Lexer26 *lexer) {
     Linear k=term("key.K",plus(constant(9),x));
     Linear param=term("last.formal",plus(constant(8),x));
     check(equal(succ(param),k) && equal(at(k,0,succ(x)),succ(k)));
@@ -28,6 +28,7 @@ static void environment(Loan a,const Lexer26 *lexer) {
        even for two equal wid tokens. Each matched close is a strict cut. */
     Linear first=term("first.wid",constant(37)), second=term("second.wid",constant(42));
     check(equal(plus(first,constant(5)),second) && le(plus(first,constant(3)),second));
+    return k;
 }
 
 static bool invokes(bool defined,bool hidden,unsigned unread,char next) {
@@ -113,12 +114,12 @@ static Linear parsing(void) {
    identifiers. Each additional parameter costs comma + at least one
    byte. Every depth-zero comma contributes one rank and one byte. */
 typedef struct { Return empty,raw,moved,child; } Returns;
-static void embed(Returns r,const Lexer26 *lexer,Linear seed,Linear write) {
+static void embed(Returns r,const Lexer26 *lexer,Linear seed,Linear write,Linear key) {
     directive(false);
     Loan a=r.raw.loan;
     Linear tail=plus(x,constant(3));
     check(equal(at(write,4,tail),tail) && equal(succ(tail),plus(x,constant(4))));
-    check(r.empty.ancestor==r.raw.ancestor && r.moved.ancestor==r.raw.ancestor);
+    check(equal(r.empty.ancestor,r.raw.ancestor) && equal(r.moved.ancestor,r.raw.ancestor));
     check(!access31(a.file,r.empty.loan.reader,false) && !access31(a.file,r.moved.loan.reader,false) &&
           !access31(a.file,r.child.loan.reader,false));
     const char def[]="#define M(a) K\n";
@@ -150,6 +151,14 @@ static void embed(Returns r,const Lexer26 *lexer,Linear seed,Linear write) {
     check(le(succ(paren.offset),end) && le(succ(paren.lexeme),close) &&
           equal(succ(pending.offset),plus(shift,constant(22))));
     Linear body=term("definition.spelling",plus(constant(13),plus(scale(2,x),z)));
+    /* Project live keys after parameter selection. All names in the
+       omitted interval [8,8+x] precede K. Shift [9+x,...] down by x
+       on the remaining keys only. M stays 7. No parameter lookup
+       is done in this quotient. Keep the unshifted key for rescan. */
+    Linear lookup=term("resumed.key",key);
+    check(equal(r.raw.key,lookup) && equal(r.empty.key,lookup) && equal(r.moved.key,lookup));
+    check(le(succ(plus(constant(8),x)),lookup) && equal(at(lookup,0,zero),r.child.key));
+    check(equal(term("resumed.origin",r.raw.ancestor),target));
     Occurrence k=emit(lexer,a,total,Name26,target,body,unit,9);
     check(equal(succ(succ(k.offset)),bytes) && le(succ(k.lexeme),rhs_rank));
     /* Arbitrary suffix point spare past its opening. The interval end
@@ -169,11 +178,13 @@ static void embed(Returns r,const Lexer26 *lexer,Linear seed,Linear write) {
     Linear single_slot=at(seed,1,zero);
     check(equal(succ(single_slot),unit) && equal(constant(scalar("child.unread")),single_slot));
     check(equal(constant(scalar("child.emitted")),succ(single_slot)));
-    check(equal(constant(scalar("cache.parent")),child.lexeme) && r.child.ancestor==18);
-    check(equal(constant(scalar("body.parent")),at(target,0,zero)) && r.raw.ancestor==6);
+    check(equal(constant(scalar("cache.parent")),child.lexeme) && equal(r.child.ancestor,child.lexeme));
+    check(equal(constant(scalar("body.parent")),at(target,0,zero)) && equal(r.raw.ancestor,target));
     check(scalar("intersection")==0 && scalar("hide.member")==name.symbol);
     check(r.child.member==r.raw.member && r.raw.member==name.symbol);
-    check(scalar("lookup")==k.symbol && scalar("suppressed")== (k.symbol==r.raw.member));
+    check(equal(constant(scalar("lookup")),at(lookup,0,zero)) && k.symbol==child.symbol);
+    check(le(succ(constant(r.raw.member)),lookup) && le(succ(constant(r.child.member)),r.child.key));
+    check(scalar("suppressed")==equal(lookup,constant(r.raw.member)));
     /* 593 pops K, guard reads plus in place. 600 preserves the length. */
     Linear plus_top=at(seed,1,x);
     check(equal(term("noninvocation.length",succ(plus_top)),succ(x)) && !invokes(true,false,1,'+'));
@@ -229,9 +240,9 @@ static Returns branches(Loan a,Plan p) {
 enum Domain { Unused=1, Singleton=2, Recursive=4, Generated=8 };
 static unsigned domain(Returns r) {
     unsigned covered=0;
-    if (r.empty.ancestor==r.raw.ancestor && r.moved.ancestor==r.raw.ancestor &&
-        r.raw.ancestor==6) covered|=Unused;
-    if (r.child.ancestor==18 && r.child.member==r.raw.member) covered|=Singleton;
+    if (equal(r.empty.ancestor,r.raw.ancestor) && equal(r.moved.ancestor,r.raw.ancestor) &&
+        equal(r.raw.ancestor,plus(constant(6),scale(2,x)))) covered|=Unused;
+    if (equal(r.child.ancestor,constant(18)) && r.child.member==r.raw.member) covered|=Singleton;
     check(scalar("discharged")==covered && (covered&(Unused|Singleton))==(Unused|Singleton));
     return covered;
 }
@@ -253,14 +264,14 @@ int main(int argc,char **argv) {
     begin("GD40/1"); literal("\n");
     begin("subject"); literal(" ");
     literal("c9cb26dd9fb7ade8630146a1c29458eff006a3b73eeb3e1e6f3dc77742ca0c5f\n");
-    environment(a,&lexer);
+    Linear key=environment(a,&lexer);
     guards();
     Linear write=parsing();
     indexed();
     Plan p=strategy(a);
     frame_step(&p);
     Returns returned=branches(a,p);
-    embed(returned,&lexer,seed,write);
+    embed(returned,&lexer,seed,write,key);
     unsigned covered=domain(returned);
     begin("end"); literal("\n");
     check(fgetc(proof)==EOF && !ferror(proof));
@@ -270,7 +281,6 @@ int main(int argc,char **argv) {
     if (argc==3 && strcmp(argv[2],"--restricted")) {
         if (!strcmp(argv[2],"--original")) {
             unsigned missing=(Unused|Singleton|Recursive|Generated) & ~covered;
-            if (!missing) return 0;
             if (!(missing & Recursive)) return 87;
             fputs("GD40 unresolved\t05c\t414 arbitrary child roots\n",stderr);
             return 86;

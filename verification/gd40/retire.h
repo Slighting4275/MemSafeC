@@ -154,7 +154,7 @@ static Plan strategy(Loan a) {
 enum Exit { Charge, Parsing, Enter, Publish, Scheduled };
 /* Forward constructors and a backward demand at each 581..584.
    Cache shape (null or initialized) is independent of 'expanded'. */
-typedef struct { Loan loan; unsigned ancestor,member; } Return;
+typedef struct { Loan loan; Linear ancestor,key; unsigned member; } Return;
 static Return cleanup(Loan file,const Plan *p,bool used,bool populated,enum Exit exit,bool move) {
     Heap h={};
     h.object[File]=file.file;
@@ -231,7 +231,9 @@ static Return cleanup(Loan file,const Plan *p,bool used,bool populated,enum Exit
         check(!access31(h.object[Input],top,false) &&
               !access31(h.object[Hide],all(h.object[Hide]),false));
     }
-    return (Return){file,h.tag[Input],7};
+    Linear extra=populated?zero:x;
+    Linear origin=plus(constant(h.tag[Input]),scale(2,extra));
+    return (Return){file,origin,plus(constant(9),extra),7};
 }
 
 /* Local 581 step at arbitrary i. A second distinct event represents
