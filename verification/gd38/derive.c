@@ -1,0 +1,40 @@
+/* Discovery only. Coefficients in (r,p,l,k,s,1), with fresh coordinates
+ * for each induction. No source, heap or control decision is trusted here. */
+#include <stdio.h>
+int main(void) {
+    puts("GD38/1\n"
+         "read.capacity 1 1 0 0 0 1\n"
+         "registered.capacity 1 0 0 0 0 1\n"
+         "next.id 1 0 0 0 0 1\n"
+         "extent 1 1 1 0 0 0\n"
+         "end 1 1 0 0 0 0\n"
+         "words 1 1 2 2\n"
+         "sites 415 514 514 514 532 554 606 707 707 707\n"
+         "loan 1 1 1 1 0 0\n"
+         "seed.slot 0 1 0 0 0 0\n"
+         "seed.prefix 0 1 1 0 0 1\n"
+         "guarded.window 1 1 1 0 0 3\n"
+         "guarded.top 1 0 0 0 0 0\n"
+         "guarded.raw 0 0 0 1 0 0\n"
+         "symbols 6 7 8 8 9 7 10\n"
+         "source.bytes 1 1 1 0 0 25\n"
+         "star.offset 0 0 0 1 0 22\n"
+         "word.offset 1 1 0 0 0 22\n"
+         "word.bytes 0 0 1 0 0 2\n"
+         "window 1 0 0 0 0 4\n"
+         "before.star 0 0 0 0 1 3\n"
+         "raw.slot 0 0 0 1 0 0\n"
+         "argument.count 1 0 0 0 0 1\n"
+         "word.index 1 0 0 0 0 11\n"
+         "collected 1 1\n"
+         "word.top 0 0 0 0 0 1\n"
+         "body.size 1 0 0 0 0 3\n"
+         "charge 1 0 0 0 0 4\n"
+         "left 1 0 0 0 0 0\n"
+         "right 1 0 0 0 0 2\n"
+         "right.index 0 0 0 0 0 8\n"
+         "right.offset 0 0 0 0 0 18\n"
+         "concat 0 0 1 0 0 3\n"
+         "end");
+    return fflush(stdout) || ferror(stdout);
+}
