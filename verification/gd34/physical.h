@@ -148,6 +148,21 @@ static void retire34(ScPpState *p,const ScPpTokens *dead,unsigned site){
     if(target)o.initialized=88*dead->len;
     Action31 drop={.op=Drop31,.operand={{o.owner,o.event,0,o.extent},{0,2}},.authority=true};
     CHECK(checked34(&o,drop,&g,nullptr,0)==Missing31);
+    Ref31 *refs=calloc(g.n+1,sizeof *refs);
+    CHECK(refs);
+    size_t nrefs=collect34(&g,refs);
+    CHECK(nrefs&&covers34(&g,refs,nrefs));
+    for(size_t i=0;i<nrefs;i++){
+        Ref31 old=refs[i];
+        refs[i]=refs[nrefs-1];
+        CHECK(checked34(&o,drop,&g,refs,nrefs-1)==Missing31);
+        refs[i]=old;
+    }
+    free(refs);
+    Object31 counterexample=o;
+    edge34(&g,0,(Ref31){o.owner,o.event,8,1});
+    CHECK(effect34(&counterexample,drop,&g)==Escape31&&counterexample.owner==o.owner);
+    g.n--;
     CHECK(g.n&&effect34(&o,drop,&g)==Good31&&!o.owner);
     free(g.e);
     while(services34){

@@ -9,7 +9,7 @@ $(D34)/subject.inc: $(T34)_extract $(D32)/subject.inc
 	$< >$@.new && mv -f $@.new $@
 $(D34)/%/subject.inc: $(D34)/subject.inc $(G34)/%.patch
 	@mkdir -p $(dir $@)
-	patch -s -F0 -o $@.new $< <$(G34)/$*.patch && mv -f $@.new $@
+	patch -s -F0 --output=$@.new.$$$$ $< <$(G34)/$*.patch && mv -f $@.new.$$$$ $@
 $(T34)_derive: $(D34)/subject.inc
 $(T34)_copy: $(D34)/copy/subject.inc
 $(T34)_cleanup: $(D34)/cleanup/subject.inc
@@ -44,3 +44,9 @@ $(addprefix gd34-,$(ORDERS34)): gd34-%: $(T34)_orders $(T34)_replay verify-gd33
 	$(T34)_replay $(D34)/$*.cert >$(D34)/$*.tsv
 	cmp $(D34)/$*.tsv $(D33)/check.tsv
 verify-gd34: $(addprefix gd34-,$(ORDERS34))
+$(T34)_prefix: $(G34)/prefix.c src/front/pp.c $(G29_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(G29_OBJS) && mv -f $@.new.$$$$ $@
+$(D34)/prefix.tsv: $(T34)_prefix $(D34)/subject.inc
+	$< >$@.new 2>$@.err && mv -f $@.new $@
+verify-gd34: $(D34)/prefix.tsv
