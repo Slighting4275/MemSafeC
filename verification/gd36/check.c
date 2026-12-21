@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "test_process.h"
 #include <stdlib.h>
 #include <string.h>
@@ -6,7 +7,9 @@
 #include "gd31/resource.h"
 #include "rules.h"
 #include "source.h"
+#include "inputs.h"
 #include "witness.h"
+#include "rejection.h"
 #define PRESERVED (ORIGIN|(TEXT&~BIT(InverseHistory))|BIT(Index))
 #include "algebra.h"
 
@@ -15,24 +18,28 @@
  * records. None of these bounds apply to executions of the subject. */
 static FILE *proof;
 static void literal(const char *s) {
-    while (*s) REQUIRE(fgetc(proof)==*s++);
+    while (*s) {
+        bool newline=*s=='\n';
+        RULE("literal",fgetc(proof)==*s++);
+        if (newline) record++;
+    }
 }
 static unsigned number(unsigned limit) {
     literal(" ");
     int c=fgetc(proof);
-    REQUIRE(c>='0' && c<='9');
+    RULE("decimal",c>='0' && c<='9');
     unsigned v=(unsigned)(c-'0');
     while ((c=fgetc(proof))>='0' && c<='9') {
-        REQUIRE(v && v<=limit);
+        RULE("decimal",v && v<=limit);
         v=v*10+(unsigned)(c-'0');
     }
-    REQUIRE(v<=limit && c!=EOF && ungetc(c,proof)==c);
+    RULE("range",v<=limit && c!=EOF && ungetc(c,proof)==c);
     return v;
 }
 static void masks(const char *name, unsigned *m, unsigned count) {
     for (unsigned i=1; i<count; i++) {
         literal(name);
-        REQUIRE(number(count)==i);
+        RULE("mask-index",number(count)==i);
         m[i]=number(127);
         literal("\n");
     }
@@ -42,25 +49,29 @@ static void confinement(const unsigned *effects) {
     /* Post-fixed point check. Edges represent calls or local aliases.
      * A path of length n+1 is covered by one edge and the n-step bound
      * at its destination. This includes recursive 501 and every depth. */
+    unsigned base=record-Carriers;
     for (unsigned i=1; i<Carriers; i++) {
-        REQUIRE(!(effects[i] & ~(Read|Edit|Grow|Retire|CacheEdit|Mark)));
+        AT_RULE(base+i,"effect-kind",!(effects[i] & ~(Read|Edit|Grow|Retire|CacheEdit|Mark)));
         for (const Use *u=region[i].sites; u->line; u++) {
             unsigned need=u->effects | effects[u->to];
-            REQUIRE(!(need & ~effects[i]));
+            AT_RULE(base+i,"effect-closure",!(need & ~effects[i]));
         }
     }
-    REQUIRE(effects[FormalArgs]==(Read|CacheEdit|Mark));
-    REQUIRE(effects[FamilyBase]==(Read|CacheEdit|Mark|Retire));
-    REQUIRE(effects[Emit]==CacheEdit && effects[SliceArg]==Read);
-    REQUIRE(effects[Body]==(Read|Edit|Grow|Retire));
-    REQUIRE(effects[Optional]==effects[Body] && effects[Raw]==effects[Body]);
-    REQUIRE(effects[SubOut]==(Read|Edit|Grow) && effects[Push]==effects[SubOut]);
-    REQUIRE(effects[Fold]==(Read|Edit) && effects[Left]==Edit);
-    REQUIRE(effects[ReadArgs]==effects[Push]);
-    REQUIRE(effects[SubRaw]==Read && effects[String]==Read && effects[Selection]==Read);
+    static const unsigned exact[Carriers]={
+        [FormalArgs]=Read|CacheEdit|Mark, [FamilyBase]=Read|CacheEdit|Mark|Retire,
+        [Emit]=CacheEdit, [SliceArg]=Read, [Body]=Read|Edit|Grow|Retire,
+        [Optional]=Read|Edit|Grow|Retire, [Raw]=Read|Edit|Grow|Retire,
+        [SubOut]=Read|Edit|Grow, [Push]=Read|Edit|Grow, [Fold]=Read|Edit,
+        [Left]=Edit, [ReadArgs]=Read|Edit|Grow
+    };
+    for (unsigned i=1; i<Carriers; i++)
+        if (exact[i]) AT_RULE(base+i,"carrier-effect",effects[i]==exact[i]);
+    unsigned frame=effects[SubRaw]!=Read ? SubRaw : effects[String]!=Read ? String : Selection;
+    AT_RULE(base+frame,"read-frame",effects[SubRaw]==Read && effects[String]==Read && effects[Selection]==Read);
     /* Only the designated owners have a free, including on failed paths. */
     for (unsigned i=1; i<Carriers; i++)
-        if (i!=Raw && i!=Body && i!=Optional && i!=FamilyBase) REQUIRE(!(effects[i]&Retire));
+        if (i!=Raw && i!=Body && i!=Optional && i!=FamilyBase)
+            AT_RULE(base+i,"retirement-right",!(effects[i]&Retire));
 }
 
 static void support_closure(const unsigned *m) {
@@ -71,10 +82,10 @@ static void support_closure(const unsigned *m) {
     for (unsigned i=1; i<Values; i++) {
         unsigned need=value[i].introduce;
         for (unsigned j=0; j<5; j++) need |= m[value[i].parent[j]];
-        REQUIRE(!(need & ~m[i]));
-        REQUIRE(!(m[i] & (Slot|EntryAddress|Scratch)));
+        AT_RULE(record-Values+i,"support-closure",!(need & ~m[i]));
+        AT_RULE(record-Values+i,"durable-support",!(m[i] & (Slot|EntryAddress|Scratch)));
     }
-    REQUIRE(m[Compacted]==(FileBytes|Key|Decimal|Hide));
+    AT_RULE(record-Values+Compacted,"compact-support",m[Compacted]==(FileBytes|Key|Decimal|Hide));
 }
 
 static void transports(unsigned support) {
@@ -91,22 +102,23 @@ static void transports(unsigned support) {
         unsigned covered=0;
         for (unsigned i=0; i<4; i++) {
             literal("transport");
-            REQUIRE(number(Steps)==op);
+            RULE("transport-order",number(Steps)==op);
             unsigned bit=number(127), how=number(3);
             literal("\n");
-            REQUIRE(bit && !(bit&(bit-1)) && !(covered&bit));
+            AT_RULE(record-1,"transport-bit",bit && !(bit&(bit-1)) && !(covered&bit));
             switch (how) {
-            case Identity: REQUIRE(!(bit&affected[op])); break;
-            case Inverse: REQUIRE(bit==Key && (affected[op]&Key)); break;
-            case Prefix: REQUIRE(bit==Hide && (affected[op]&Hide)); break;
-            default: REQUIRE(false);
+            case Identity: AT_RULE(record-1,"identity",!(bit&affected[op])); break;
+            case Inverse: AT_RULE(record-1,"inverse",bit==Key && (affected[op]&Key)); break;
+            case Prefix: AT_RULE(record-1,"prefix",bit==Hide && (affected[op]&Hide)); break;
+            default: AT_RULE(record-1,"transport-method",false);
             }
             covered |= bit;
         }
-        REQUIRE(covered==support);
+        AT_RULE(record-1,"transport-coverage",covered==support);
     }
 }
 
+#include "transition.h"
 #include "composition.h"
 #include "lineage.h"
 static void replay(const char *path) {
@@ -119,7 +131,7 @@ static void replay(const char *path) {
     masks("support",support,Values);
     support_closure(support);
     transports(support[Compacted]);
-    for (unsigned i=1; i<Transitions; i++) compose(i,support);
+    for (unsigned i=1; i<Transitions; i++) compose(i,support,effects);
     literal("family");
     unsigned first=number(48), limit=number(48);
     literal("\n");
@@ -136,14 +148,20 @@ static void replay(const char *path) {
     literal("\ndrops");
     cleanup(support[Rescanned]);
     literal("\nend\n");
-    REQUIRE(fgetc(proof)==EOF && !ferror(proof) && !fclose(proof));
+    RULE("trailing-data",fgetc(proof)==EOF && !ferror(proof) && !fclose(proof));
 }
 
 int main(int argc, char **argv) {
+    if (argc==2 && !strcmp(argv[1],"--inputs")) {
+        replay_inputs(true,true);
+        return fflush(stdout) ? 2 : 0;
+    }
     REQUIRE(argc==3);
     bool demand=!strcmp(argv[1],"--production");
     bool instance=!strcmp(argv[1],"--instance");
-    REQUIRE(demand || instance || !strcmp(argv[1],"--conditional"));
+    explain=!strcmp(argv[1],"--explain");
+    REQUIRE(demand || instance || explain || !strcmp(argv[1],"--conditional"));
+    replay_inputs(instance,false);
     bind_source();
     typed_layout();
     replay(argv[2]);

@@ -30,7 +30,6 @@ static bool mentions(const char *line, const char *name) {
 }
 
 static void bind_source(void) {
-    prerequisite((const char *[]){"sha256sum","--quiet","-c","verification/gd36/source.sha256",nullptr});
     prerequisite((const char *[]){"build/tests/gd32_check",nullptr});
     prerequisite((const char *[]){"build/tests/gd35_descriptors",nullptr});
     prerequisite((const char *[]){"build/tests/gd35_replay","--resources","build/gd35/fold.cert",nullptr});

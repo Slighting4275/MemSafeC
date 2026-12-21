@@ -54,9 +54,9 @@ static void owned_partition(unsigned back, unsigned ahead, unsigned stride) {
     Linear left=plus(used,scale(-(int)back,unit));
     Linear right=plus(i,scale((int)ahead,unit));
     int width=sizeof(ScPpToken);
-    REQUIRE(equal(left,x));
-    REQUIRE(equal(right,succ(i)));
-    REQUIRE(equal(plus(i,scale((int)stride,unit)),plus(used,scale(2,succ(y)))));
+    RULE("left-slot",equal(left,x));
+    RULE("right-slot",equal(right,succ(i)));
+    RULE("merge-stride",equal(plus(i,scale((int)stride,unit)),plus(used,scale(2,succ(y)))));
     Linear lo=scale(width,left), hi=plus(lo,scale(width,unit));
     REQUIRE(equal(hi,scale(width,used)) && le(hi,scale(width,i)));
     REQUIRE(le(scale(width,succ(i)),scale(width,right)));
@@ -108,9 +108,9 @@ static unsigned residual(const unsigned *effects, unsigned root) {
 static void conserve(const unsigned *effects, unsigned loan, unsigned keep, unsigned claimed) {
     for (unsigned root=Body; root<=Optional; root++) {
         unsigned outside=residual(effects,root);
-        REQUIRE(claimed==outside && !outside);
+        RULE("outside-loan",claimed==outside && !outside);
         Cell31 full={1,2}, joined={};
-        REQUIRE(loan && keep && join31((Cell31){full.value,loan},(Cell31){full.value,keep},&joined));
+        RULE("share-join",loan && keep && join31((Cell31){full.value,loan},(Cell31){full.value,keep},&joined));
         REQUIRE(joined.share==full.share && joined.value==full.value);
         REQUIRE(!join31(joined,(Cell31){1,1},&joined));
         REQUIRE(!join31((Cell31){1,loan},(Cell31){2,keep},&joined));
@@ -129,8 +129,8 @@ static void conserve(const unsigned *effects, unsigned loan, unsigned keep, unsi
 static void family_frame(unsigned first, unsigned limit) {
     static_assert(offsetof(ScMacroArg,start)==0 && offsetof(ScMacroArg,count)==8);
     static_assert(sizeof(bool)==1);
-    REQUIRE(first==offsetof(ScMacroArg,expansion));
-    REQUIRE(limit==offsetof(ScMacroArg,expanded)+sizeof(bool));
+    AT_RULE(record-1,"family-offset",first==offsetof(ScMacroArg,expansion));
+    AT_RULE(record-1,"family-limit",limit==offsetof(ScMacroArg,expanded)+sizeof(bool));
     for (unsigned order=0; order<3; order++) {
         Linear later=plus(succ(x),y);
         Linear j=order==1 ? later : x, k=order==2 ? later : x;

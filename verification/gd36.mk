@@ -31,12 +31,12 @@ verify-gd36-incremental:
 $(T36)_derive: $(G36)/derive.c $(G36)/rules.h $(G36)/witness.h tests/test_process.h tests/test_process.c tests/m13c/harness.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< tests/test_process.c && mv -f $@.new.$$$$ $@
-$(T36)_check: $(G36)/check.c $(G36)/rules.h $(G36)/source.h $(G36)/algebra.h $(G36)/witness.h $(G36)/composition.h $(G36)/lineage.h $(G31)/resource.h \
-    src/front/pp.c src/front/pp.h src/front/lex.h src/front/token.h src/common/arena.h src/common/intern.h \
+$(T36)_check: $(G36)/check.c $(G36)/rules.h $(G36)/source.h $(G36)/algebra.h $(G36)/witness.h $(G36)/composition.h $(G36)/lineage.h $(G36)/transition.h $(G36)/rejection.h $(G31)/resource.h \
+    $(G36)/inputs.h src/front/pp.c src/front/pp.h src/front/lex.h src/front/token.h src/common/arena.h src/common/intern.h \
     src/common/diag.h src/common/span.h tests/test_process.c tests/test_process.h tests/m13c/harness.h $(G29_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -Iverification -o $@.new.$$$$ $< tests/test_process.c $(G29_OBJS) && mv -f $@.new.$$$$ $@
-$(T36)_regress: $(G36)/regress.c tests/test_process.c tests/test_process.h tests/m13c/harness.h
+$(T36)_regress: $(G36)/regress.c $(G36)/transcripts.h $(G36)/stage.h tests/test_process.c tests/test_process.h tests/m13c/harness.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
@@ -48,5 +48,10 @@ verify-gd36: verify-gd35-replay verify-gd36-dependencies $(G36)/source.sha256
 	cat $(D36)/status.tsv
 	$(T36)_check --instance $(D36)/operand.cert
 	$(T36)_regress
+	$(T36)_check --inputs >$(D36)/replay.inputs.new && mv -f $(D36)/replay.inputs.new $(D36)/replay.inputs
 	@echo 'GD35 finite replay retained. GD36 local rules passed. Original production 12b remains open.'
 verify-proofs verify-bindgen-route: verify-gd36
+
+.PHONY: verify-gd36-stage
+verify-gd36-stage: verify-gd36
+	$(T36)_regress --stage $(D36)/standalone.$$$$

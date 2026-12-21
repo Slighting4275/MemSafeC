@@ -9,9 +9,6 @@ static FILE *stream;
 static size_t line,epoch,frame_id,occurrence,cuts,resumes,pastes;
 static const char *operation="fixture";
 static const char *header;
-enum {OwnerLimit=1024, TokenBytes=88, ArgumentBytes=48, DescriptorBytes=24};
-static bool claimed[OwnerLimit]; /* Includes expired labels, never physical addresses. */
-
 static void require(bool ok){
     if(!ok){
         fprintf(stderr,"GD35 live rejected row %zu (%s)\n",line,operation);
@@ -41,11 +38,6 @@ static size_t number(void){
     return n;
 }
 static void expect(size_t n){require(number()==n);}
-static size_t unique(size_t owner){
-    require(owner && owner<OwnerLimit && !claimed[owner]);
-    claimed[owner]=true;
-    return owner;
-}
 static void fixture(const char *path,const char *text){
     operation="fixture";
     FILE *f=fopen(path,"rb");
@@ -59,6 +51,15 @@ static void fixture(const char *path,const char *text){
 typedef struct {
     size_t id,input,family,slot,output,len,cap,event;
 } Activation;
+typedef struct {
+    size_t id,parent,key,offset,length;
+    const char *text;
+} Token;
+typedef struct {
+    size_t owner,len;
+    Token cells[7]; /* longest body in the selected fixture */
+} Word;
+#include "retirement.h"
 static Activation enter(size_t count,size_t family_slots){
     Activation a={.id=++frame_id};
     frame_id++; /* GD33 numbers the input and output separately. */
@@ -92,14 +93,6 @@ static void resume(Activation *a,size_t n){
     for(size_t i=0;i<n;i++)append(a);
 }
 
-typedef struct {
-    size_t id,parent,key,offset,length;
-    const char *text;
-} Token;
-typedef struct {
-    size_t owner,len;
-    Token cells[7]; /* longest body in the selected fixture */
-} Word;
 /* An actual publication appends. A successful paste replaces the first
    of three cells on these paths. Only the latter can produce a 508 source. */
 static Token publish(Activation a,Word *w,size_t site,const char *text,size_t off,
@@ -183,117 +176,35 @@ static Ref31 reference(void){
     require(r.owner && r.owner<OwnerLimit && r.event==1 && r.bytes<=SIZE_MAX-r.start);
     return r;
 }
-static void descriptor(const Graph34 *g,Ref31 r){
-    size_t hits=0;
-    for(size_t i=0;i<g->n;i++)if(!g->e[i].from && same34(g->e[i].to,r))hits++;
-    require(hits==1);
-}
-typedef struct {size_t owner,tokens;} Prefix;
-typedef struct {
-    Prefix source,outer_raw,inner_raw;
-    const Word *outer_body;
-    Activation child;
-} Line;
-
-/* The source and raw vectors have no explicit allocation row. Identify
-   them by unique unclaimed full-prefix roots, before reading any raw drop.
-   The registry roots each once and each open raw scope adds a second root. */
-static void bind_prefix(const Graph34 *g,Prefix *p){
-    if(p->owner || !p->tokens)return;
-    size_t candidate=0;
-    for(size_t i=0;i<g->n;i++){
-        Edge34 e=g->e[i];
-        if(e.from || e.to.start || e.to.bytes!=p->tokens*TokenBytes || claimed[e.to.owner])continue;
-        require(!candidate || candidate==e.to.owner);
-        candidate=e.to.owner;
-    }
-    p->owner=unique(candidate);
-}
-
-/* Every edge to a persistent object has a known role. The graph can
-   report multiple roots of one allocation, never extra disposal rights. */
-typedef enum {ServiceLinks,FamilyLinks,NoLinks} Outgoing;
-typedef struct {
-    size_t bytes,roots,via;
-    Outgoing outgoing;
-} Demand;
-static void need(Demand *d,size_t id,size_t bytes,size_t roots,size_t via,Outgoing outgoing){
-    require(id && claimed[id] && !d[id].roots);
-    d[id]=(Demand){bytes,roots,via,outgoing};
-}
-static void vector(Demand *d,size_t id,size_t tokens,size_t roots,size_t via){
-    need(d,id,tokens*TokenBytes,roots,via,tokens?ServiceLinks:NoLinks);
-}
 static void roots(const Graph34 *g,Demand *d,Activation a,size_t pending){
     begin("out");expect(a.id);
-    size_t desc=number();
-    if(a.family){
-        require(desc==a.family && a.slot==0);
-        expect(ArgumentBytes);expect(a.slot*ArgumentBytes+16);
-        descriptor(g,(Ref31){a.family,1,0,ArgumentBytes});
-        need(d,desc,ArgumentBytes,1,0,FamilyLinks);
-    }else{
-        unique(desc);expect(DescriptorBytes);expect(0);
-        descriptor(g,(Ref31){desc,1,0,DescriptorBytes});
-        need(d,desc,DescriptorBytes,1,0,NoLinks);
-    }
+    Descriptor desc;
+    desc.owner=number();
+    desc.bytes=number();
+    desc.offset=number();
+    output_root(g,d,a,desc);
     expect(a.output);expect(a.event);expect(a.len);expect(a.cap);finish();
-    if(a.output)vector(d,a.output,a.len,2,a.family);
     begin("in");expect(a.id);
-    size_t id=unique(number());
-    descriptor(g,(Ref31){id,1,0,DescriptorBytes});
-    need(d,id,DescriptorBytes,1,0,NoLinks);
+    input_root(g,d,a,number(),pending);
     expect(a.input);expect(1);expect(pending);expect(16);finish();
-    vector(d,a.input,pending,2,0);
 }
-static void lifetime(const Graph34 *g,Demand *d,const Ref31 *refs,size_t count){
-    bool reached[OwnerLimit]={true}; /* environment */
-    for(size_t i=0;i<count;i++)reached[refs[i].owner]=true;
-    for(size_t i=0;i<g->n;i++){
-        Edge34 e=g->e[i];
-        require(reached[e.from]);
-        if(!claimed[e.to.owner]){
-            /* Only environment, services and populated token vectors
-               can supply payloads. A family has just its typed links. */
-            require(d[e.from].outgoing==ServiceLinks);
-            continue;
-        }
-        Demand *p=&d[e.to.owner];
-        require(!e.to.start && e.to.bytes==p->bytes);
-        if(e.from){
-            require(d[e.from].outgoing==FamilyLinks && p->via==e.from);
-            p->via=0;
-        }else{
-            require(p->roots);
-            p->roots--;
-        }
-    }
-    for(size_t id=1;id<OwnerLimit;id++){
-        require(!d[id].roots && !d[id].via);
-        if(reached[id])claimed[id]=true;
-    }
-}
-static void cut(Line *state,size_t site,Activation a,const Activation *parent,
-                const Word *body,size_t pending,
-                size_t retiring,size_t length){
-    begin("cut");expect(site);
+
+static void cut(Retirement *r){
+    begin("cut");expect(r->site);
     size_t edges=number();
     size_t count=number();
     require(edges>0 && edges<=256 && count>0 && count<=edges);
-    if(parent && epoch==1)require(count==65-(site-581));
-    if(!parent && a.id==1 && site==584 && pending==1)require(edges==43);
-    size_t owner=number();
-    require(retiring && owner==retiring);
-    size_t stride=site==582?ArgumentBytes:TokenBytes;
-    size_t extent=site==582?length*stride:16*stride;
-    expect(1);expect(extent);expect(length*stride);expect(stride);finish();
+    if(r->parent && epoch==1)require(count==65-(r->site-581));
+    if(!r->parent && r->active.id==1 && r->site==584 && r->pending==1)require(edges==43);
+    Object31 o=target(*r);
+    expect(o.owner);expect(o.event);expect(o.extent);expect(o.initialized);expect(o.stride);finish();
     Graph34 g={};
     for(size_t i=0;i<edges;i++){
         begin("edge");
         size_t from=number();
         require(from<OwnerLimit);
-        Ref31 r=reference();
-        edge34(&g,from,r);
+        Ref31 to=reference();
+        edge34(&g,from,to);
         finish();
     }
     Ref31 refs[256];
@@ -302,41 +213,20 @@ static void cut(Line *state,size_t site,Activation a,const Activation *parent,
         for(size_t k=0;k<i;k++)require(!same34(refs[k],refs[i]));
     }
     Demand d[OwnerLimit]={};
-    roots(&g,d,a,pending);
-    if(parent)roots(&g,d,*parent,0);
-    Object31 o={owner,1,extent,length*stride,stride,8,site==582?Descriptor31:Token31};
-    Action31 drop={.op=Drop31,.operand={{owner,1,0,extent},{0,2}},.authority=true};
-    Object31 check=o;
+    roots(&g,d,r->active,r->pending);
+    if(r->parent)roots(&g,d,*r->parent,0);
+    Retained kept={&g,refs,count};
     operation="closure";
-    require(checked34(&check,drop,&g,refs,count)==Good31 && !check.owner);
-    require(effect34(&o,drop,&g)==Good31 && !o.owner);
+    check_release(o,kept);
     operation="lifetime";
-    bind_prefix(&g,&state->source);
-    vector(d,state->source.owner,state->source.tokens,1,0);
-    if(site==581)need(d,state->child.family,(state->child.slot+1)*ArgumentBytes,1,0,NoLinks);
-    if(parent){
-        bind_prefix(&g,&state->outer_raw);
-        vector(d,state->outer_raw.owner,state->outer_raw.tokens,2,a.family);
-        vector(d,state->outer_body->owner,state->outer_body->len,2,0);
-    }
-    if(site<583){
-        Prefix *raw=parent?&state->inner_raw:&state->outer_raw;
-        bind_prefix(&g,raw);
-        vector(d,raw->owner,raw->tokens,2,0);
-    }
-    if(site<584 && body->owner)vector(d,body->owner,body->len,2,0);
-    lifetime(&g,d,refs,count);
+    survivors(r,kept,d);
     free(g.e);
     cuts++;
 }
 static void cleanup(Line *state,Activation a,const Activation *parent,Activation child,
                     size_t pending,const Word *body){
-    Prefix *raw=parent?&state->inner_raw:&state->outer_raw;
-    state->child=child;
-    cut(state,581,a,parent,body,pending,child.output,child.len);
-    cut(state,582,a,parent,body,pending,child.family,child.slot+1);
-    cut(state,583,a,parent,body,pending,raw->owner,raw->tokens);
-    if(body->owner)cut(state,584,a,parent,body,pending,body->owner,body->len);
+    Retirement r={state,a,child,parent,body,pending,child.family?581:584};
+    while(r.site<=584)cut(&r);
 }
 static void minimal(void){
     fixture("verification/gd35/min.h","#define D ;\nint x D\n");
@@ -344,7 +234,7 @@ static void minimal(void){
     Word body={};
     publish(a,&body,546,";",10,0,0);
     Line state={.source.tokens=1};
-    cut(&state,584,a,nullptr,&body,body.len,body.owner,body.len);
+    cleanup(&state,a,nullptr,(Activation){},body.len,&body);
     resume(&a,body.len);
     leave(a,true);
 }

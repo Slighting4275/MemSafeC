@@ -38,7 +38,7 @@ $(T35)_descriptors: $(G35)/descriptors.c $(G35)/bound.h $(G28_SHARED) $(G28_PARE
 $(T35)_derive: $(G35)/derive.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
-$(T35)_replay: $(G35)/replay.c $(G35)/live.c $(G34)/retain.h $(G35)/join.h $(G35)/transport.h $(G35)/services.c $(G32)/source.c $(G28_SHARED) $(wildcard $(G31)/*.[ch]) $(wildcard $(G30)/*.[ch]) $(G29_COMMON) $(G29)/source.c
+$(T35)_replay: $(G35)/replay.c $(G35)/live.c $(G35)/retirement.h $(G34)/retain.h $(G35)/join.h $(G35)/transport.h $(G35)/services.c $(G32)/source.c $(G28_SHARED) $(wildcard $(G31)/*.[ch]) $(wildcard $(G30)/*.[ch]) $(G29_COMMON) $(G29)/source.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -Iverification -o $@.new.$$$$ $< $(G35)/services.c $(G35)/live.c $(G28_SHARED) && mv -f $@.new.$$$$ $@
 .PHONY: verify-gd35 $(addprefix gd35-,$(ORDERS34))

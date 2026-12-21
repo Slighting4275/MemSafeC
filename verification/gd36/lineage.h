@@ -24,24 +24,24 @@ static bool same_payload(Payload a, Payload b) {
 static Atom capture(unsigned path, unsigned source, unsigned producer) {
     switch (path) {
     case Raw536:
-        REQUIRE(source==520 && producer==536); /* adjacent, j<len */
+        AT_RULE(record-1,"raw-origin",source==520 && producer==536); /* adjacent, j<len */
         break;
     case Cache536:
-        REQUIRE(source==529 && producer==536); /* true 528, reload 529/530 */
+        AT_RULE(record-1,"cache-origin",source==529 && producer==536); /* true 528, reload 529/530 */
         break;
     case Ordinary546:
-        REQUIRE(source==480 && producer==546);
+        AT_RULE(record-1,"definition-origin",source==480 && producer==546);
         break;
     case Marker546:
-        REQUIRE((source==514 || source==540) && producer==546);
+        AT_RULE(record-1,"marker-origin",(source==514 || source==540) && producer==546);
         break;
     case Quoted546:
-        REQUIRE((source==504 || source==523) && producer==546); /* successful 504 or 523 */
+        AT_RULE(record-1,"quoted-origin",(source==504 || source==523) && producer==546);
         break;
     case Optional508:
-        REQUIRE(source==502 && producer==508); /* true, !stringify, j<len */
+        AT_RULE(record-1,"optional-origin",source==502 && producer==508); /* true, !stringify, j<len */
         break;
-    default: REQUIRE(false);
+    default: AT_RULE(record-1,"origin-kind",false);
     }
     /* Each metavariable denotes a DIFFERENT field of the selected
      * pre-copy token. Assignment of spacing or diagnostic span leaves
@@ -55,7 +55,7 @@ static Atom capture(unsigned path, unsigned source, unsigned producer) {
  * On scan failure 463 has no such continuation. */
 static void other_cell(unsigned how) {
     REQUIRE(how==ChooseLeft || how==ChooseRight || how==SuccessfulScan);
-    Mapping update=transport_map(how);
+    Mapping update=checked_step(how);
     REQUIRE(update.columns[FrameTerm]&BIT(Generation));
     REQUIRE(update.columns[ResultTerm]&BIT(Sequence));
     int w=sizeof(ScPpToken);
@@ -72,31 +72,90 @@ static void other_cell(unsigned how) {
          * fresh spelling and hide, for the untouched cell. */
     } else REQUIRE(update.columns[FrameTerm]&BIT(Services));
 }
-static Atom through_fold(Atom incoming, unsigned site, unsigned fold, Mapping copy) {
-    REQUIRE(fold==502 || fold==561);
-    if (site==508) REQUIRE(fold==561); /* no nested VA_OPT */
-    unsigned captured=copy.columns[CapturedTerm];
-    REQUIRE((captured&(TEXT|BIT(HideHistory)))==(TEXT|BIT(HideHistory)));
+/* Each term is identified by its column and the cut which supplied it.
+ * These labels separate proof variables even if two values coincide.
+ * A carried value can be the capture at a later step, never vice versa. */
+typedef struct { unsigned at[Columns]; } Binding;
+
+static Binding advance(Binding frame, const Binding *capture, unsigned action) {
+    Mapping m=checked_step(action);
+    Binding next={};
+    unsigned cut=frame.at[Cut]+1;
+    for (unsigned c=0; c<Columns; c++) {
+        if (m.columns[CapturedTerm]&BIT(c)) {
+            REQUIRE(capture);
+            next.at[c]=capture->at[c];
+        } else if (m.columns[FrameTerm]&BIT(c)) next.at[c]=frame.at[c];
+        else next.at[c]=cut;
+    }
+    return next;
+}
+
+static void carried(Binding before, Binding after, unsigned fields) {
+    for (unsigned c=0; c<Columns; c++)
+        if (fields&BIT(c)) REQUIRE(after.at[c]==before.at[c]);
+}
+
+/* On the true 528 continuation the load at 534 is from the expansion
+ * selected by 529 and 530. Its value is a projection of the returned
+ * family, not a saved address from before expansion. A cache hit may
+ * interpret the new state variable as equal to the old one. This rule
+ * assumes the child contract for a miss, never just the expanded flag. */
+static Binding reload(Binding returned) {
+    REQUIRE(use_at(Selection,529,None,0) && use_at(Selection,534,None,Read));
+    unsigned snapshot=returned.at[Suspended];
+    REQUIRE(snapshot==returned.at[Cut] && snapshot==returned.at[Services]);
+    REQUIRE(snapshot==returned.at[InverseHistory]);
+    Binding selected=returned;
+    for (unsigned c=0; c<Columns; c++)
+        if ((ORIGIN|TEXT)&BIT(c)) selected.at[c]=snapshot;
+    return selected;
+}
+
+static Atom through_fold(Atom incoming, unsigned site, unsigned fold, unsigned path) {
+    AT_RULE(record-1,"fold",fold==502 || fold==561);
+    if (site==508) AT_RULE(record-1,"outer-fold",fold==561); /* no nested VA_OPT */
+    Binding input={}, destination={};
+    for (unsigned c=0; c<Columns; c++) destination.at[c]=1;
+    if (path==Cache536) {
+        Binding returned=advance(destination,nullptr,Resume);
+        carried(destination,returned,fixed|VECTOR);
+        destination=returned;
+        input=reload(returned);
+    }
+    Binding publication=advance(destination,&input,path);
+    carried(destination,publication,fixed|BIT(Suspended)|BIT(Services));
+    if (path==Cache536)
+        carried(input,publication,STATE&~BIT(Cut));
+    unsigned payload=TEXT|BIT(HideHistory);
+    carried(input,publication,payload);
+    REQUIRE(publication.at[Occurrence]==publication.at[Cut]);
     Atom published={.occurrence=incoming.occurrence+1,.parent={incoming.occurrence},
                     .payload=incoming.payload};
     /* Preservation basis, applicable repeatedly to arbitrary earlier
      * publications, relocation, nested return and prior service effects.
      * Acquiring a new inverse history does not change an old meaning. */
     const unsigned steps[]={SpareAppend,MovedAppend,Resume};
+    Binding current=publication;
     for (unsigned k=0; k<sizeof steps/sizeof *steps; k++) {
-        Mapping step=transport_map(steps[k]);
-        unsigned keep=PRESERVED;
-        REQUIRE((step.columns[FrameTerm]&keep)==keep);
-        if (steps[k]==MovedAppend)
-            REQUIRE((step.columns[ResultTerm]&BIT(Generation)) &&
-                    (step.columns[FrameTerm]&BIT(TextEvent)));
+        Binding next=advance(current,nullptr,steps[k]);
+        carried(current,next,PRESERVED|fixed);
+        if (steps[k]==MovedAppend) {
+            REQUIRE(next.at[Generation]==next.at[Cut] && next.at[Interval]==next.at[Cut]);
+        } else carried(current,next,BIT(Generation)|BIT(Interval));
+        if (steps[k]==Resume) {
+            REQUIRE(next.at[Suspended]==next.at[Cut] && next.at[Services]==next.at[Cut]);
+            REQUIRE(next.at[InverseHistory]==next.at[Cut]);
+        }
+        current=next;
     }
     /* At a guarded operator the right slot is unread. For a left
      * singleton 466 first copies the corresponding intact occurrence.
      * GD35 proves the cut indices, including preservation of the tail
      * by every previous merge. */
-    Mapping compact=transport_map(Compact466);
-    REQUIRE((compact.columns[CapturedTerm]&(TEXT|ORIGIN))==(TEXT|ORIGIN));
+    Binding left=advance(current,&current,Compact466);
+    carried(current,left,TEXT|ORIGIN|fixed|BIT(Generation)|BIT(Suspended));
+    carried(publication,left,ORIGIN|(TEXT&~BIT(InverseHistory)));
     REQUIRE(published.parent[0]==incoming.occurrence);
     REQUIRE(same_payload(published.payload,incoming.payload));
     return published;
@@ -118,12 +177,12 @@ static void origins(void) {
         unsigned fold=number(600);
         literal("\n");
         Atom input=capture(path,source,producer);
-        if (source==514 || source==504) REQUIRE(fold==561);
+        if (source==514 || source==504) AT_RULE(record-1,"outer-fold",fold==561);
         unsigned branch=source==540 ? ParameterMarker : source==504 ? OptionalQuote : path-1;
         unsigned key=2*branch+(fold==561);
-        REQUIRE((expected&BIT(key)) && !(covered&BIT(key)));
+        AT_RULE(record-1,"origin-coverage",(expected&BIT(key)) && !(covered&BIT(key)));
         covered |= BIT(key);
-        through_fold(input,producer,fold,transport_map(path));
+        through_fold(input,producer,fold,path);
     }
 }
 
@@ -137,21 +196,21 @@ static void merge_history(void) {
     const Payload generated={15,16,17,18,19,20,21};
     for (unsigned path=ChooseLeft; path<=SuccessfulScan; path++) {
         literal("merge");
-        REQUIRE(number(Transitions)==path);
+        RULE("merge-kind",number(Transitions)==path);
         Atom result={.occurrence=NewTerm};
         for (unsigned j=0; j<3; j++) result.parent[j]=number(NewTerm);
         unsigned select=number(NewTerm);
         other_cell(path);
         literal("\n");
-        REQUIRE(result.parent[0]==left.occurrence && result.parent[1]==OperatorTerm &&
+        AT_RULE(record-1,"merge-order",result.parent[0]==left.occurrence && result.parent[1]==OperatorTerm &&
                 result.parent[2]==right.occurrence);
-        REQUIRE(select==LeftTerm || select==RightTerm || select==NewTerm);
+        AT_RULE(record-1,"merge-selection",select==LeftTerm || select==RightTerm || select==NewTerm);
         result.payload=select==LeftTerm ? left.payload :
             select==RightTerm ? right.payload : generated;
         Payload expected=path==ChooseLeft ? left.payload :
             path==ChooseRight ? right.payload : generated;
-        REQUIRE(same_payload(result.payload,expected));
-        Mapping step=transport_map(path);
+        AT_RULE(record-1,"merge-payload",same_payload(result.payload,expected));
+        Mapping step=checked_step(path);
         REQUIRE(step.columns[ResultTerm]&BIT(ConstructorHistory));
         REQUIRE(step.columns[FrameTerm]&BIT(Generation));
     }
@@ -172,26 +231,26 @@ static void nested(unsigned support) {
     /* The selected successful contracted cell in this case has no
      * dependency on optional storage. At 506 only spacing is edited. */
     REQUIRE(!(support&(Slot|EntryAddress|Scratch)));
-    Mapping copy=transport_map(Optional508);
+    Mapping copy=checked_step(Optional508);
     unsigned preserve=TEXT|BIT(HideHistory);
     REQUIRE((copy.columns[CapturedTerm]&preserve)==preserve);
-    REQUIRE(parent==survivor.occurrence);
-    Atom out=through_fold(survivor,508,561,copy);
-    REQUIRE(spellingEvent==out.payload.event);
+    AT_RULE(record-1,"survivor",parent==survivor.occurrence);
+    Atom out=through_fold(survivor,508,561,Optional508);
+    AT_RULE(record-1,"spelling-event",spellingEvent==out.payload.event);
     /* 510 removes one capability. The descriptor loan has returned,
      * and a later growing push requires a NEW slot interval. */
     unsigned live=BIT(OptionalOwner)|BIT(OuterOwner);
     live &= ~BIT(OptionalOwner);
     REQUIRE(live==BIT(OuterOwner));
-    Mapping move=transport_map(MovedAppend);
+    Mapping move=checked_step(MovedAppend);
     REQUIRE((move.columns[ResultTerm]&(BIT(Generation)|BIT(Interval)))==
             (BIT(Generation)|BIT(Interval)));
     unsigned current=(move.columns[ResultTerm]&BIT(Generation)) ? Reacquired : OuterOwner;
-    REQUIRE(afterMove==current && out.parent[0]==survivor.occurrence);
+    AT_RULE(record-1,"reacquire",afterMove==current && out.parent[0]==survivor.occurrence);
     REQUIRE(same_payload(out.payload,survivor.payload));
     /* Apply the outer-fold preservation and capture rules to this
      * particular atom. The other operand need not share its payload. */
-    Mapping fold=transport_map(Compact466);
+    Mapping fold=checked_step(Compact466);
     REQUIRE(fold.columns[CapturedTerm]&BIT(Occurrence));
     REQUIRE(out.occurrence!=out.parent[0]);
 }

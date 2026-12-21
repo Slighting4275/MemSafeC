@@ -1,6 +1,6 @@
 /* Check a proposed cover as a gluing of restrictions on ONE symbolic
  * transition. Overlaps constrain source terms, not just values. */
-static void compose(unsigned action, const unsigned *support) {
+static void compose(unsigned action, const unsigned *support, const unsigned *effects) {
     Mapping joined={};
     unsigned seen=0;
     const unsigned minimum[]={
@@ -11,29 +11,27 @@ static void compose(unsigned action, const unsigned *support) {
     };
     for (unsigned p=0; p<4; p++) {
         literal("restrict");
-        REQUIRE(number(Transitions)==action && number(3)==p);
+        RULE("restriction-order",number(Transitions)==action && number(3)==p);
         unsigned domain=0;
         for (unsigned s=0; s<Terms; s++) {
             unsigned part=number(ALL);
-            REQUIRE(!(part&domain));
-            REQUIRE((part&seen)==(part&joined.columns[s]));
+            RULE("disjoint",!(part&domain));
+            RULE("overlap",(part&seen)==(part&joined.columns[s]));
             joined.columns[s] |= part;
             domain |= part;
         }
         literal("\n");
-        REQUIRE((domain&minimum[p])==minimum[p]);
+        AT_RULE(record-1,"restriction-domain",(domain&minimum[p])==minimum[p]);
         seen |= domain;
     }
-    REQUIRE(seen==ALL);
-    Mapping operation=transport_map(action);
-    for (unsigned s=0; s<Terms; s++) REQUIRE(operation.columns[s]==joined.columns[s]);
+    AT_RULE(record-1,"coverage",seen==ALL);
+    check_step(action,joined,effects);
 
     /* Backward demands independent of the proposed cover. None of
      * the value transformations transfers the destination's authority.
      * The underlying owner is stable even at a new allocation event. */
     unsigned frame=joined.columns[FrameTerm], from=joined.columns[CapturedTerm];
     unsigned changed=joined.columns[ResultTerm];
-    unsigned fixed=BIT(Execution)|BIT(Activation)|BIT(Descriptor)|BIT(Backing)|BIT(Permission);
     REQUIRE((frame&fixed)==fixed && (changed&BIT(Cut)));
     REQUIRE((bool)(changed&BIT(Generation))==(action==MovedAppend));
     if (action==MovedAppend || action==SpareAppend || action==Resume || action==FailedScan) {
@@ -52,6 +50,7 @@ static void compose(unsigned action, const unsigned *support) {
     if (action==Hide572) REQUIRE((from&TEXT)==TEXT && (changed&BIT(HideHistory)));
     if (action==Resume || action==SuccessfulScan || action==FailedScan)
         REQUIRE((changed&BIT(InverseHistory)) && (changed&BIT(Services)));
+    validated[action]=joined;
 }
 
 /* A cut through the cleanup sequence owns each remaining group once.
@@ -65,9 +64,9 @@ static void cleanup(unsigned support) {
     REQUIRE(!(support&(Slot|EntryAddress|Scratch)));
     for (unsigned j=0; j<4; j++) {
         unsigned action=number(4);
-        REQUIRE(action);
+        RULE("retirement-kind",action);
         unsigned object=BIT(action-1);
-        REQUIRE((live&object) && object==BIT(j));
+        RULE("retirement-order",(live&object) && object==BIT(j));
         /* Family must survive every expansion access. No future view of
          * a retired group may be used to supply the next release. */
         if (object==Cache) REQUIRE(live&Family);
