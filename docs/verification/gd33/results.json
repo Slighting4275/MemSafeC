@@ -1,0 +1,41 @@
+{
+  "milestone": "MSC-024 GD33",
+  "base": "5e95b077c2236291228f60caff1bf8eeee59a0c1",
+  "implementation": "e3e5ae8f7f26f32e526b439f5d242b3c569b760a",
+  "branch": "verification/msc024-bindgen-heap-refinement",
+  "production_changed": false,
+  "original_scope": {
+    "exact_child_414": false, "heap_preserved": false,
+    "publication_534_536": false, "all_bindgen_entries": false,
+    "A": true, "B": false, "C": false, "class6": false, "class7": false, "universal_h": false,
+    "retained": ["P01", "P02", "P04 conditional"],
+    "cycle_open": ["P03", "P05", "P06", "P09", "P12"],
+    "downstream_open": ["P07", "P10", "P08", "P11"],
+    "gross_elimination": 0, "net_elimination": 0,
+    "general_prefix": "pp.c:1056-1076", "prefix_advanced": false,
+    "missing": ["33.M572", "33.F581", "33.X414"],
+    "open_criteria": ["M1","M2","P1","P2","V1","H1","R1"]
+  },
+  "conditional": {"gd32_facts":127,"guard_valuations":256,"word_mutations":4,"requires":"represented macro return and lifetime frame"},
+  "finite": {
+    "headers":2, "forced_orders":6, "native_runs":1, "events_per_pair":126,
+    "frames_per_pair":6, "positions_per_pair":42, "allocated":11,"retired":10,"transferred":1,
+    "cache_success":["widget"], "cache_failure":["start"], "failed_cache_reads":0,
+    "event_mutations":14, "standalone_rejections":4
+  },
+  "review_supplement": {"survivor_cases":2048,"traversal_cases":16,"mutations":8},
+  "validation": {
+    "policy_commands":286,"gates_passed":9,"omissions":0,"unexpected_resource_limits":0,
+    "reporter":1,"release_make":2,"test_make":2,"pre_tag_make":2,"fuzz_make":2,
+    "legacy_failures":0,"unsupported_test":4,"unsupported_pre_tag":3,
+    "resolutions":261,"exclusions":60,"saved_mismatches":0,"fully_validated":false
+  },
+  "reproduction": {
+    "identical_distributions":3,"extracted_builds":2,
+    "implementation":{"same":917,"different":230},
+    "combined":{"same":1049,"different":257,"raw_instances":771},
+    "historical_per_review":{"accepted":432,"expected_unsupported":72,"fixtures":330},
+    "gd33_per_review":{"accepted":72,"expected_unsupported":12,"fixtures":48,"checksums":12221,"modes":12818},
+    "hardware_hashes":380,"local_output_comparisons":21
+  }
+}

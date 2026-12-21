@@ -1,0 +1,2 @@
+fold	plain alias and gap	paste argument orders=120
+fold	guards=8	continuations=32	rejected=9	requires represented operands and scanner transfer

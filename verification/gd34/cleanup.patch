@@ -1,0 +1,14 @@
+--- a/subject.inc
++++ b/subject.inc
+@@ -597,6 +597,11 @@
+         plan33(pp,input,body.data,used);
+         for (size_t i = used; i > 0; --i) sc_pp_push(input, body.data[i - 1]);
+         arrive33(pp,input);
++        static ScPpHide clone;
++        if (!clone.name && input->len && input->data[input->len-1].generated_spelling==16) {
++            clone = *input->data[input->len-1].hide;
++            input->data[input->len-1].hide = &clone;
++        }
+     }
+     printf("dispose %d %zu\n",ok,count);
+     check_survivors33(pp);

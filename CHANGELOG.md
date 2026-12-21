@@ -4,6 +4,26 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen descriptor correspondence (GD35)
+
+- Fixed a gap in the bindgen verification tool that omitted the caller's input length during macro cleanup. Compiler behavior is unchanged.
+- Added `make -j6 verify-gd35` with a two-line regression and a control that keeps the token storage while omitting its descriptor. The corrected tool covered 8/8 successful and 7/7 failed-path cleanup observations.
+- Added independent replay of operand positions in both token-paste loops. The [qualification record](docs/verification/gd35/report.md) documents a remaining output descriptor gap and the open lifetime and write-permission requirements.
+
+Follow the example in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Bindgen-Input-Descriptors) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Bindgen-Input-Descriptors).
+
+### MSC-024 bindgen token lifetime (GD34)
+
+- Added `verify-gd34` to the proof and bindgen verification routes while preserving the GD33 checker and historical pins.
+- Rejected premature scheduling, substituted hide owners and missing reachable ranges in the measured cleanup graphs.
+- Added nonempty-output, existing-symbol, rehash, partial-return and variadic regression cases. The [remaining obligations](docs/verification/gd34/report.md) include production-wide root coverage and recursive preservation.
+
+### MSC-024 bindgen expansion order and storage (GD33)
+
+- Added `verify-gd33` and `verify-bindgen-refinement` to check stack reversal, ordered emission, cache transfer and cleanup.
+- Added an independent check of 126 events in six expansion frames, including a one-token failure and repeated use of a successful result.
+- Recorded the [remaining caller obligations](docs/verification/gd33/premises.tsv). All five recursive obligations remain open. This milestone leaves production behavior and optimization settings unchanged.
+
 ### MSC-024 recursive bindgen argument publication (GD32)
 
 - Added a ranked certificate for recursive cache control and checks for raw and expanded selection, token copying, paste compaction and retained storage dependencies.

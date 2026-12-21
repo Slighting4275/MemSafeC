@@ -1,0 +1,65 @@
+{
+  "milestone": "MSC-024 GD35",
+  "base": "a27786da81009a2f4d408fe04532ca73418eb2c8",
+  "implementation": "c75a3543b151a85014ed290836843cc743f1c27e",
+  "branch": "verification/msc024-bindgen-descriptor-correspondence",
+  "toolchain": {
+    "driver": "/opt/fil/bin/filcc", "version": "0.687", "revision": "36f07a2f8f8141b3488d7ca20a680fd629886eeb",
+    "verified_files_including_driver": 17, "policy_commands": 304, "override_refusals": 10, "implicit_refusals": 2
+  },
+  "diagnosing_bugs": {"version": "1.3.2", "sha256": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d"},
+  "decisions": {
+    "observer_integrated": true, "input_selected_8_of_8": true, "input_partial_7_of_7": true,
+    "general_VecRep": false, "production_root_correspondence": false, "retained_reference_completeness": false,
+    "from_536": false, "from_546": false, "operands_462": false, "survivors_572_579": false,
+    "cleanup_581": false, "cleanup_582": false, "cleanup_583": false, "cleanup_584": false,
+    "exact_child_return": false, "all_actual_bindgen_entries": false
+  },
+  "observation": {
+    "minimal_bindgen_exit": 0, "original_witness_exits": [74,74], "original_edges": 41, "lost_in_traversal": 0,
+    "corrected_edges": 42, "minimal_pops": 1, "selected_pops": 2, "partial_pops": 0,
+    "J_GD34": [62,61,60,59], "J_GD35": [64,63,62,61],
+    "direct_roles": {"automatic_roots":8,"pointer_arguments":28,"backing_reads":40,"backing_stores":1},
+    "supplemental_output_gap": {"source":584,"later_uses":[600,652],"witness_exit":76,"trial_exit":0,"trial_integrated":false},
+    "adjacent_rejections":17, "valid_order_runs_including_native":7, "wrong_union_exit":73,
+    "observed_paste_calls":3, "affine_mutations_rejected":6, "general_demand_exit":75
+  },
+  "premises": {
+    "rows":12, "unchanged_scoped_or_conditional":["P01","P02","P04"],
+    "open":["P03","P05","P06","P07","P08","P09","P10","P11","P12"],
+    "subdivisions":18, "observer_only":["05a"], "ordinary_control":["09a"], "conditional_position":["12a"],
+    "remaining_subdivisions":15, "gross_original_elimination":0, "net_original_elimination":0,
+    "new_original":0, "transferred_original":0, "reopened_original":0, "continuous_prefix":[1056,1076],
+    "first_unmatched":{"at":462,"from":[536,546,508],"id":"12b","dependencies":["05b","05c","09b","06a","12c"]}
+  },
+  "qualification": {
+    "A":"host conditional", "B":false, "C":false, "conditional_class_5":4, "class_6":false,"class_7":false,
+    "local_scalar_frames":[6,52],"universal_writers":[0,52],"universal_insertion_sites":[0,40],"global_T2":[0,2],
+    "primitive_h":false, "open_criteria":["M1","M2","P1","P2","V1","H1","R1"],
+    "safety_gates":7, "release_local_gates":9, "extracted_gates":[9,9], "omissions":0, "unexpected_resource_limits":0,
+    "cross_timeout_seconds":300, "reporter_exit":1, "release_make_exit":2, "fully_validated":false,
+    "physical_targets_outstanding":4, "external_assessment":false
+  },
+  "audit":{"historical_accepted":136,"historical_rejected":133,"launches":2472,"forced_relinks":32,"fixed_relinks":3,
+    "exports":4,"solver_distinct_inputs":1433,"codegen_comparisons":2928,"private_writes":6723,"translation_units":55},
+  "legacy":{
+    "test_make_exit":2,"test_failures":0,"test_unsupported_groups":4,"compression_matches":294,
+    "pre_tag_make_exit":2,"pre_tag_failures":0,"pre_tag_unsupported_groups":3,
+    "fuzz_make_exit":2,"fuzz_runner_exit":1,"resolved":261,"exact_exclusions":60,"exclusion_stages":[33,24,3],
+    "saved_make_exit":0,"saved_decisions":321,"diagnostics":57,"unsupported":3,"mismatches":0
+  },
+  "reproduction":{
+    "identical_sources":3,"regular_source_files":2648,"source_mode_entries":2767,"reviews":2,
+    "hashes_per_review":8234,"modes_per_review":8633,"ordered_runs_per_review":18,
+    "hardware_payloads":395,"hardware_entries":51,"historical_image_comparisons":21,
+    "historical_GD33_instances":771,"historical_GD34_ELF":696,"historical_GD34_pp_ast":3,
+    "extended_paths":1263,"all_equal":1031,"differing_ELF_instances":696,"raw_ast_instances":165,
+    "fully_deterministic":false,"missing":["GD17 review archives","early GD5 executable"]
+  },
+  "packages_sha256":{
+    "source":"493a28bcc960b33e83feb97346da7ea5e923012282c7ad8c55e7508b4ccb39d7",
+    "original":"ca2ad7496ee67b2f1d40f27b4d70918a9e8a963be186bd9bb846e24540b4060b",
+    "compact":"38d0a08bf5f0b72fef13fcf021a6cee3259c95da636a08eca2aaf1bd62700816",
+    "hardware":"5081cb7529851fb942c1b12ad7a731fa0ce68fda9a1ac5ac9ecc5df2fefc7bda"
+  }
+}

@@ -1,0 +1,15 @@
+--- a/subject.inc
++++ b/subject.inc
+@@ -594,6 +594,12 @@
+             if (sub.token.kind == SC_TOK_EOF) continue;
+             sub.token.has_leading_space = used == 0 ? name.token.has_leading_space : gap;
+             sub.hide = sc_pp_union(pp, hide, sub.hide);
++            if (sub.generated_spelling==16 && sub.hide->next) {
++                static const ScPpHide *first;
++                if (!first) first=sub.hide;
++                else if (first!=sub.hide && first->name==sub.hide->name &&
++                         first->next==sub.hide->next) sub.hide=first;
++            }
+             body.data[used++] = sub;
+             union34(pp,prior34,hide,before34,sub.hide);
+             gap = false;

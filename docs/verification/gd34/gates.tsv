@@ -1,0 +1,10 @@
+target	safety	release	extracted B	extracted C	omitted	unexpected resource limits
+verify-invariants	0	0	0	0	0	0
+verify-semantics	0	0	0	0	0	0
+verify-proofs	0	0	0	0	0	0
+verify-backends	0	0	0	0	0	0
+verify-optimizations	0	0	0	0	0	0
+verify-coverage	0	0	0	0	0	0
+safety-test	0	0	0	0	0	0
+verify-cross-targets	outside plan	0	0	0	0	0
+verify-vector-targets	outside plan	0	0	0	0	0

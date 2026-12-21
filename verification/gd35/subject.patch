@@ -1,0 +1,34 @@
+--- subject.inc
++++ observed.inc
+@@ -469,0 +470 @@
++#include "lineage.h"
+@@ -477,0 +479 @@
++            operands35(pp,tokens,i,used);
+@@ -480,0 +483 @@
++            compact35(pp,tokens,i,used,true);
+@@ -482,0 +486 @@
++            compact35(pp,tokens,i,used,false);
+@@ -524,0 +529 @@
++                    if(ok)published35(pp,out,optional.data[j],508);
+@@ -525,0 +531 @@
++                forget35(&optional);
+@@ -532,0 +539 @@
++            forget35(&optional);
+@@ -555,0 +563 @@
++                        published35(pp,out,sub,536);
+@@ -567,0 +576 @@
++        published35(pp,out,replacement,546);
+@@ -608,0 +618 @@
++    begin35(input);
+@@ -620,0 +631 @@
++    forget35(&body);
+@@ -628,0 +640,2 @@
++    Activation35 activation={.parent=active35,.stack=&input};
++    active35=&activation;
+@@ -636,0 +650 @@
++        pop35(&input);
+@@ -644,0 +659 @@
++            return35(&input,ok);
+@@ -653,0 +669,2 @@
++    CHECK(active35==&activation && !activation.pending);
++    active35=activation.parent;

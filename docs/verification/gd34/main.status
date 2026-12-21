@@ -1,0 +1,9 @@
+~/gd34-local/final/main/gd34.log	0 make -j6 verify-gd34
+~/gd34-local/final/main/proofs.log	0 make -j6 verify-proofs
+~/gd34-local/final/main/policy.log	0 make verify-filc-policy
+~/gd34-local/final/main/scope.log	0 make -j6 verify-universal-scope-entry
+~/gd34-local/final/main/interner.log	0 make verify-interner-invariant
+~/gd34-local/final/main/history.log	0 make verify-interner-history
+~/gd34-local/final/main/hardware.log	0 make -j6 prepare-hardware-probes
+~/gd34-local/final/main/safety.log	0 make safety-validation
+~/gd34-local/final/main/release.log	2 env VERIFY_CROSS=1 make -j6 release-validation

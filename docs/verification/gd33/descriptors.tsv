@@ -1,0 +1,14 @@
+descriptor	8 automatic roots	40 direct data reads	1 direct data store	28 pointer arguments
+sc_pp_push	1	expanded	source	input	raw	expansion	body	optional
+sc_pp_add_replacement	2	body	optional
+sc_pp_expand_line	4	expanded
+sc_pp_expand	4	expanded	expansion
+sc_pp_expand_macro	4	input
+sc_pp_read_args	3	input
+sc_pp_read_args	5	raw
+sc_pp_substitute	6	raw
+sc_pp_substitute	8	body	optional
+sc_pp_finish_pastes	3	body	optional
+sc_pp_expand_arg	3	raw
+sc_pp_arg_tokens	1	raw
+scope	direct descriptor origins only	6 rejected	backing uniqueness requires live distinct allocations, no hidden writes

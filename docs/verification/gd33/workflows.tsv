@@ -1,0 +1,24 @@
+workflow	exit	disposition
+GD32 detached verification	0	verify-gd32, both producers and both comparisons succeeded
+make -j6 verify-gd33	0	ordered certificate, GD32 prerequisites and all pinned inputs
+standalone order executions	0	native and all six serializations agree on both inputs
+make -j6 verify-proofs	0	includes GD33
+make verify-filc-policy	0	286 commands, ten override and two implicit refusals
+make -j6 verify-universal-scope-entry	0	universal caller applicability open
+make verify-interner-invariant	0	conditional representation
+make verify-interner-history	0	conditional history
+make safety-validation	0	seven local gates
+VERIFY_CROSS=1 make -j6 release-validation	2	nine local gates, reporter 1 missing same-source physical evidence
+make -j6 prepare-hardware-probes	0	four target groups
+make pre-tag	2	zero failures and three unsupported groups
+make fuzz-replay	2	runner 1, 261 resolved and 60 baseline exclusions
+make verify-saved-decisions	0	321 decisions, 57 diagnostics, three unsupported and zero mismatches
+focused and aliases	0	GD2 through GD33 plus the two alias sets, historical decision and wide-coordinate checks
+codegen-identity	0	183 units by 16 configurations
+three source distributions	0	complete bytes identical
+two extracted builds	0	all nine gates and independent proof replay on B and C
+private inventory	0	both archived tables matched, two expected negative cases returned 1
+GD32 historical reviews	0	432 accepted and 72 expected unsupported in each with fixture checks
+hardware package	0	reconstructed exactly, 380 payloads, 51 hardware and 17 runtime hashes and 21 output comparisons
+make test	2	zero failures, four unsupported groups, all 294 compression rows matched
+GD33 original and compact replays	0	three current roots in each review, 72 accepted and 12 expected unsupported per archive, payloads and modes rechecked

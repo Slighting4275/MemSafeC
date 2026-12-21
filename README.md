@@ -6,6 +6,31 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen input descriptors (GD35)
+
+Bindgen can expand a macro successfully even when the verification tool misses state that the caller will read again. In this two-line header the caller still needs the length of its input stack after the macro finishes.
+
+```c
+#define D ;
+int x D
+```
+
+Run `make -j6 verify-gd35` with the pinned Fil-C installation. The regression checks the input descriptor separately from the token storage and follows it to the next pop. It covers all eight cleanup observations in the successful example and all seven on the failure path. The checker also verifies which positions supply the two operands in each paste loop, assuming earlier writes preserved the required values.
+
+The broader proof remains open. The observer still misses a separate output descriptor, and the operand check needs proof that the left slot is writable and both spellings remain live. See the [qualification record](docs/verification/gd35/report.md), [replay instructions](docs/verification/gd35/review.md) or the walkthrough on [GitHub](https://github.com/Slighting4275/MemSafeC/wiki/Bindgen-Input-Descriptors) and [GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Bindgen-Input-Descriptors).
+
+### Bindgen token lifetime (GD34)
+
+Run `make -j6 verify-gd34` to replay macro expansion with scan and schedule events in one order. The live observer checks which hide node the union constructed and follows retained references before each cleanup. The standalone certificate omits pointer identity, so both checks matter.
+
+The [qualification report](docs/verification/gd34/report.md) separates the two checked headers from the open general lifetime argument. See the [replay commands](docs/verification/gd34/review.md) and [retirement rules](docs/verification/gd34/rules.md).
+
+### Bindgen expansion order (GD33)
+
+The preprocessor can return a partial result when a nested macro fails. GD33 follows each token from the rescan stack to the argument cache and tracks when the caller uses or frees it. The independent replay distinguishes two copies of `widget` and checks a failed expansion that leaves `start` in the cache.
+
+Run `make -j6 verify-gd33` with the pinned Fil-C installation. The [report](docs/verification/gd33/report.md) explains which sequence properties hold under caller assumptions and why general heap preservation remains open. [Replay the examples](docs/verification/gd33/review.md) or inspect the [remaining proof step](docs/verification/gd33/handoff.md).
+
 ### Bindgen argument publication (GD32)
 
 A macro argument can be marked as expanded even when expansion failed. GD32 checks the paths that prevent a failed child from supplying a later cache hit in the recursive control model. A focused bindgen run follows two raw operands through token pasting, then uses the cached result twice. A second run records cleanup after partial expansion.

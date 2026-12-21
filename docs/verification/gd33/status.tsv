@@ -1,0 +1,8 @@
+ID	decision	remaining implication
+M1	open	GD33 checks selected descriptors, derive compatibility of every active heap and permission loan
+M2	open	survivor and retirement cases require the frame for every shared writer and failed call
+P1	open	ordered cut checks require complete operation correspondence and every caller substitution
+P2	open	MIR bypass, lower scope entry still needs its ten upstream callers
+V1	open	selected failure cleanup reproduced, prove all retained references and terminal exits
+H1	open	physical Linux AArch64, Windows x86-64, Intel macOS and Apple Silicon macOS missing
+R1	open	independent external assessment outstanding

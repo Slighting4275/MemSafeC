@@ -1,0 +1,11 @@
+D(J(wid,ge))	356	0	1024	1	23	int widget ( int widget ) ;
+D(J(wid,ge))	356	1	512	1	23	int widget ( int widget ) ;
+D(J(wid,ge))	357	0	1024	1	23	int widget ( int widget ) ;
+D(J(wid,ge))	357	1	1024	1	23	int widget ( int widget ) ;
+D(J(wid,ge))	358	0	1024	1	23	int widget ( int widget ) ;
+D(J(wid,ge))	358	1	1024	1	23	int widget ( int widget ) ;
+start J(+,x)	358	0	1024	0	17	start
+D(start J(+,x))	358	0	1024	0	16	<empty>
+Q()	358	0	512	1	16	<empty>
+Q(y,z)	358	0	512	1	20	x y , z
+Q(a + b)	358	0	1024	1	17	"a + b"

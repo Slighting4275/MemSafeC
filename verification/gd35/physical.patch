@@ -1,0 +1,32 @@
+--- physical.h
++++ observed.h
+@@ -95,6 +95,7 @@
+ /* Read remaining allocations independently of descriptor traversal.
+    In particular, taking the current cache out of the descriptor family
+    must not take the same value out of a parent stack. */
++#include "witness.h"
+ static void retire34(ScPpState *p,const ScPpTokens *dead,unsigned site){
+     steps34[site]++;
+     Back34 *target=dead?back34(dead):nullptr;
+@@ -128,6 +129,13 @@
+     }
+     for(Frame33 *f=current33;f;f=f->up){
+         const ScPpTokens *v=f->stack.v,*w=f->output.v;
++#ifndef OMIT_DESCRIPTOR35
++        /* The caller's automatic descriptor has its own lifetime.
++           Require a fresh snapshot identity, independent of realloc. */
++        CHECK(v && serial34<SIZE_MAX);
++        for(Service34 *s=services34;s;s=s->next)CHECK(s->p!=v);
++        service34(&g,0,v,0,sizeof *v);
++#endif
+         root34(&g,v,0,0,v->len);
+         root34(&g,w,0,0,w->len);
+         payload34(&g,0,p,f->selected.value);
+@@ -152,6 +160,7 @@
+     CHECK(refs);
+     size_t nrefs=collect34(&g,refs);
+     CHECK(nrefs&&covers34(&g,refs,nrefs));
++    if(site<4)cut35(site,&g,refs,nrefs);
+     for(size_t i=0;i<nrefs;i++){
+         Ref31 old=refs[i];
+         refs[i]=refs[nrefs-1];

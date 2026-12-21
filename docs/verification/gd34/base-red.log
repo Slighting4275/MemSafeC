@@ -1,0 +1,37 @@
+FAIL accepted widget before the scan producing key 16
+early=1
+accepted rows 40 and 41
+accepted rows 45 and 46
+accepted rows 46 and 47
+accepted rows 47 and 48
+accepted rows 53 and 54
+accepted rows 55 and 56
+accepted rows 57 and 58
+accepted rows 59 and 60
+accepted rows 67 and 68
+accepted rows 68 and 69
+accepted rows 85 and 86
+accepted rows 92 and 93
+accepted rows 137 and 138
+accepted rows 142 and 143
+accepted rows 146 and 147
+accepted rows 148 and 149
+accepted rows 151 and 152
+0 rejected of 17 adjacent cross-stream swaps
+adjacent=1
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd32/partial.h:3:9
+   |
+  3 | D(start J(+,x))
+   |         ^
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd32/partial.h:3:9
+   |
+  3 | D(start J(+,x))
+   |         ^
+PASS unchanged caller
+FAIL substituted hide owner produced the complete pinned certificate
+hide=1
+F6 event=1 ok=1 len=1 no-reference=Good disjoint=Good retained-interior=Escape no-authority=Retire wrong-event=Stale
+F10 event=1 ok=0 len=1 no-reference=Good disjoint=Good retained-interior=Escape no-authority=Retire wrong-event=Stale
+inspect=0

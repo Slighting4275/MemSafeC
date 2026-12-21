@@ -1,0 +1,11 @@
+producer	consumer	earlier fact	required later state
+P03	P05	425–445 contiguous slices and initialized elements	408/414 call borrows current raw and transfers selected output
+P05	P03	414 child maintains suspended descriptor array and ancestor words	416–417 resumed activation with updated cache or failure
+P03	P09	433 accepted descriptors including absent variadic tail	497/520 actual index and available word
+P05	P09	499 fresh optional vector and shared argument array	501 nested substitution with distinct output and inherited caches
+P06	P12	313–314 live text through second lookup	320–322 exact concatenation and terminator
+P12	P06	332 scan preserves prior meanings and returns current table	340 generated key and next text call
+P09	P12	501 or 560 complete publication word	502 or 561 fold entry with protected suffix
+P12	P09	502 success and current optional length	504 stringize or 508 by-value append before 510
+P05	P12	560 protected stack remainder and body ownership	561 legal in-place fold
+P12	P05	561–579 valid scheduled values and durable dependencies	585/598 parent sees latest backing and histories

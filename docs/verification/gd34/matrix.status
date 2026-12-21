@@ -1,0 +1,14 @@
+~/gd34-local/matrix/base.swap	1 ~/gd34-local/ab/gd34_adjacent build/tests/gd33_replay
+~/gd34-local/matrix/base.clone	1 ~/gd34-local/ab/gd34_regression build/tests/gd33_derive ~/src/memsafec-msc024-gd33-diagnosis/owners/changed
+~/gd34-local/matrix/A.swap	0 ~/gd34-local/ab/gd34_adjacent ~/gd34-local/ab/gd34_replay
+~/gd34-local/matrix/A.clone	1 ~/gd34-local/ab/gd34_regression build/tests/gd33_derive ~/src/memsafec-msc024-gd33-diagnosis/owners/changed
+~/gd34-local/matrix/B.swap	1 ~/gd34-local/ab/gd34_adjacent build/tests/gd33_replay
+~/gd34-local/matrix/B.clone	0 ~/gd34-local/ab/gd34_regression ~/gd34-local/ab/gd34_derive ~/gd34-local/ab/gd34_copy
+~/gd34-local/matrix/B.late	0 ~/gd34-local/ab/gd34_regression ~/gd34-local/ab/gd34_derive ~/gd34-local/ab/gd34_cleanup
+~/gd34-local/matrix/AB.swap	0 ~/gd34-local/ab/gd34_adjacent ~/gd34-local/ab/gd34_replay
+~/gd34-local/matrix/AB.clone	0 ~/gd34-local/ab/gd34_regression ~/gd34-local/ab/gd34_derive ~/gd34-local/ab/gd34_copy
+~/gd34-local/matrix/AB.late	0 ~/gd34-local/ab/gd34_regression ~/gd34-local/ab/gd34_derive ~/gd34-local/ab/gd34_cleanup
+~/gd34-local/matrix/AB.positive	0 ~/gd34-local/ab/gd34_replay ~/gd34-local/b2.cert
+~/gd34-local/matrix/B.positive	0 build/tests/gd33_replay ~/gd34-local/b2.cert
+~/gd34-local/matrix/A.positive	0 ~/gd34-local/ab/gd34_replay build/gd33/word.cert
+~/gd34-local/matrix/base.positive	0 build/tests/gd33_replay build/gd33/word.cert

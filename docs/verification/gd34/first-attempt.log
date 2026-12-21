@@ -1,0 +1,55 @@
+cmp: EOF on ‘~/gd34-local/b.cert’ which is empty
+cmp: EOF on ‘~/gd34-local/b.err’ which is empty
+replay assertion 145, event 0
+cmp: EOF on ‘~/gd34-local/b.tsv’ which is empty
+replay assertion 180, event 126
+cmp: EOF on ‘~/gd34-local/ab.tsv’ which is empty
+accepted rows 40 and 41
+accepted rows 45 and 46
+accepted rows 46 and 47
+accepted rows 47 and 48
+accepted rows 53 and 54
+accepted rows 55 and 56
+accepted rows 57 and 58
+accepted rows 59 and 60
+accepted rows 67 and 68
+accepted rows 68 and 69
+accepted rows 85 and 86
+accepted rows 92 and 93
+accepted rows 137 and 138
+accepted rows 142 and 143
+accepted rows 146 and 147
+accepted rows 148 and 149
+accepted rows 151 and 152
+0 rejected of 17 adjacent cross-stream swaps
+17 rejected of 17 adjacent cross-stream swaps
+GD32 row 5 expected after 40 events, found after 41
+PASS rejected premature schedule
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd32/partial.h:3:9
+   |
+  3 | D(start J(+,x))
+   |         ^
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd32/partial.h:3:9
+   |
+  3 | D(start J(+,x))
+   |         ^
+PASS unchanged caller
+FAIL substituted hide owner produced the complete pinned certificate
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd32/partial.h:3:9
+   |
+  3 | D(start J(+,x))
+   |         ^
+GD33 hide node lacks an earlier allocation in the active arena
+PASS unchanged caller
+PASS rejected changed hide owner before cleanup
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd32/partial.h:3:9
+   |
+  3 | D(start J(+,x))
+   |         ^
+GD33 hide node lacks an earlier allocation in the active arena
+PASS unchanged caller
+PASS rejected changed hide owner before cleanup
