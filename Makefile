@@ -577,6 +577,9 @@ verify-backends: $(BIN_RELEASE) $(BIN_DEBUG) $(TEST_DIR)/reference_validation $(
 	./$(TEST_DIR)/core3_validation ./$(BIN_RELEASE)
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE)
 
+# QEMU 11.2 needs guest error logging to emit the target signal message
+# checked alongside the trap status and exact output in reference.c.
+verify-cross-targets: export QEMU_LOG ?= guest_errors
 verify-cross-targets: $(BIN_RELEASE) $(TEST_DIR)/reference_validation $(TEST_DIR)/core4_validation $(TEST_DIR)/packed_layout $(TEST_DIR)/native_alignment $(TEST_DIR)/native_abi
 	./$(TEST_DIR)/reference_validation ./$(BIN_RELEASE) --cross
 	./$(TEST_DIR)/core4_validation ./$(BIN_RELEASE) --cross
