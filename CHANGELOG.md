@@ -8,6 +8,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 - Added source-bound checks for collection, backing replacement, private address transfers and suspended read restoration. [03a and 12b remain open](docs/verification/gd37/report.md).
 - Separated proof I/O failure from malformed proof records. Extended verification dependencies and the clean versus incremental comparison. No production compiler behavior changed.
+- Documented the conditional collected-slot result and the remaining spelling and suspended caller requirements in the GitHub and GitLab wiki walkthroughs.
+
 
 ### MSC-024 bindgen operand verification (GD36)
 

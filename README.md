@@ -10,6 +10,8 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 Run `make -j6 verify-gd37` to check raw argument positions, changes of backing and suspended read loans. The [report](docs/verification/gd37/report.md) explains which lifetime and permission obligations remain open. [Replay instructions](docs/verification/gd37/replay.md) include the production demand and its expected refusal.
 
+Read the argument preservation walkthrough on the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Bindgen-Argument-Preservation) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Bindgen-Argument-Preservation).
+
 ### Bindgen paste operands (GD36)
 
 Run `make -j6 verify-gd36` to check which private vector operations can update an operand, how copies retain spelling and hide history, and which assumptions must hold together at a paste. The [qualification report](docs/verification/gd36/report.md) explains why the original caller theorem remains open. The [standalone commands](docs/verification/gd36/replay.md) separate finite replay, conditional proofs and the production demand.
