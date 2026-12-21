@@ -1,0 +1,18 @@
+--- physical.h
++++ live.h
+@@ -103,0 +104,4 @@
++    if(fault35==FalseGrowth35 && site<4 && active35 && active35->parent){
++        Back34 *z=back34(active35->out);
++        if(z)z->o.event++;
++    }
+@@ -140,0 +145,7 @@
++        /* The outer caller owns a standalone output descriptor. Child
++           destinations are fields of the argument blocks rooted below. */
++        if((!f->up && fault35!=OmitOutput35) || fault35==DuplicateOutput35){
++            CHECK(w && serial34<SIZE_MAX);
++            for(Service34 *s=services34;s;s=s->next)CHECK(s->p!=w);
++            service34(&g,0,w,0,sizeof *w);
++        }
+@@ -163 +174 @@
+-    if(site<4)cut35(site,&g,refs,nrefs);
++    if(site<4)cut35(site,&g,refs,nrefs,o);

@@ -128,8 +128,62 @@ static bool separation(int raw,int cache,int out,int dst,int input){
     return raw&&cache&&out&&dst&&input&&!(raw&cache)&&!((raw|cache)&out)&&
         !(dst&(input|raw|Source))&&!(input&(raw|cache|out));
 }
+/* Count every use of the actual formal, not just the five interesting
+   assignments. In particular &tokens->data[used-1] must not be passed
+   to another service or copied into a surviving object by the callee. */
+static void destination_uses(void){
+    int forwarded=0,reads=0,copies=0,loans=0,writes_to_out=0;
+    for(int f=1;f<=n;f++)if(kind(f,"FunctionDecl ")){
+        bool paste=has(f," sc_pp_paste '");
+        bool fold=has(f," sc_pp_finish_pastes '");
+        bool sub=has(f," sc_pp_substitute '");
+        if(!paste&&!fold&&!sub)continue;
+        int parm=f+(paste?5:fold?3:8);
+        V(parm<end(f)&&kind(parm,"ParmVarDecl "));
+        unsigned long id;
+        V(sscanf(a[parm].s,"%*s %lx",&id)==1 && id);
+        for(int i=parm+1;i<end(f);i++)if(kind(i,"DeclRefExpr ")){
+            char *name=strstr(a[i].s," ParmVar ");
+            unsigned long ref;
+            if(!name)continue;
+            V(sscanf(name," ParmVar %lx",&ref)==1);
+            if(ref!=id)continue;
+            int cast=up(i),use=up(cast);
+            V(kind(cast,"ImplicitCastExpr ")&&has(cast,"<LValueToRValue>"));
+            if(sub){
+                V(kind(use,"CallExpr ")&&has(use+2,"'sc_pp_add_replacement'")&&argno(cast,use)==2);
+                forwarded++;
+            }else if(paste){
+                V((kind(use,"UnaryOperator ")&&has(use,"prefix '*'"))||
+                  (kind(use,"MemberExpr ")&&has(use,"->token ")));
+                while(kind(up(use),"MemberExpr "))use=up(use);
+                V(kind(up(use),"BinaryOperator ")&&has(up(use)," '='")&&use==up(use)+1);
+                writes_to_out++;
+            }else{
+                V(kind(use,"MemberExpr "));
+                if(has(use,"->len "))continue;
+                V(has(use,"->data ")&&kind(up(use),"ImplicitCastExpr "));
+                int slot=up(up(use)),action=up(slot);
+                V(kind(slot,"ArraySubscriptExpr ")&&up(use)==slot+1);
+                if(kind(action,"UnaryOperator ")&&has(action,"prefix '&'")){
+                    int call=up(action);
+                    V(kind(call,"CallExpr ")&&has(call+2,"'sc_pp_paste'")&&argno(action,call)==5);
+                    loans++;
+                }else if(kind(action,"BinaryOperator ")&&has(action," '='")&&slot==action+1){
+                    copies++;
+                }else{
+                    if(kind(action,"MemberExpr ")&&has(action,".paste_operator "))action=up(action);
+                    V(kind(action,"ImplicitCastExpr ")&&has(action,"<LValueToRValue>"));
+                    reads++;
+                }
+            }
+        }
+    }
+    V(forwarded==3 && reads==4 && copies==1 && loans==1 && writes_to_out==5);
+}
 int main(void){
     V(syntax_paste());scan("build/gd20/front/pp.ast");declarations();closure();
+    destination_uses();
     printf("descriptor\t%d automatic roots\t%d direct data reads\t%d direct data store\t%d pointer arguments\n",roots,read_count,writes,flows);
     for(int f=0;f<NF;f++)for(int j=1;j<10;j++)if(origins[f][j]){
         printf("%s\t%d",fns[f],j);

@@ -123,10 +123,17 @@ static void unwind(void){
         ACCEPT(!outer560);
     }
 }
+#include "transport.h"
+int live35(const char *mode,const char *path);
 int main(int argc,char **argv){
-    ACCEPT(argc==2 && boundary32());
+    if(argc==4 && !strcmp(argv[1],"--live")){
+        ACCEPT(boundary32() && services35());
+        return live35(argv[2],argv[3]);
+    }
+    bool resources=argc==3 && !strcmp(argv[1],"--resources");
+    ACCEPT((argc==2 || resources) && boundary32());
     if(!strcmp(argv[1],"--demand"))return demand35();
-    cert=fopen(argv[1],"rb");
+    cert=fopen(argv[resources?2:1],"rb");
     ACCEPT(cert);
     row("publish optional.data[j]\n");
     row("publish sub\n");
@@ -150,6 +157,10 @@ int main(int argc,char **argv){
     row("fold body\n");folds();
     unwind();row("end\n");
     ACCEPT(fgetc(cert)==EOF && !ferror(cert) && !fclose(cert));
+    if(resources){
+        resources35(q);
+        return ferror(stdout);
+    }
     puts("12a\tconditional positions\ti=u+2k\tlast origin=u-1+2(k-r)\t6 mutations refused");
     puts("09a\tfalse selection unwinds through 517, no next selection");
     puts("12b\topen\t05c permissions, 06a spelling and 12c prior constructors");

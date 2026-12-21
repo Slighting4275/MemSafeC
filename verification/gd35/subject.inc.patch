@@ -1,0 +1,45 @@
+--- subject.inc
++++ live.inc
+@@ -309,0 +310,2 @@
++static void query35(ScPpState *,ScPpToken,ScPpToken,ScPpToken *,const char *,size_t,const char *,size_t);
++static void result35(ScPpState *,bool);
+@@ -319,0 +322 @@
++    query35(pp,left,right,out,first,a,second,b);
+@@ -355,0 +359 @@
++    result35(pp,ok || pp_number);
+@@ -527,4 +531,11 @@
+                 for (size_t j = 0; j < optional.len && ok; ++j) {
++                    if(fault35==StaleCopy35){
++                        Word35 *source=lookup35(&optional);
++                        CHECK(source && j<source->used);
++                        source->slots[j].spelling.line--;
++                        fault35=Normal35;
++                    }
++                    Slot35 src=optionalSource35(pp,&optional,out,j,tok.has_leading_space);
+                     ok = sc_pp_add_replacement(pp, out, optional.data[j]);
+-                    if(ok)published35(pp,out,optional.data[j],508);
++                    if(ok)publishFrom35(pp,out,src.atom.value,508,&src);
+                 }
+@@ -640 +651 @@
+-    Activation35 activation={.parent=active35,.stack=&input};
++    Activation35 activation={.parent=active35,.stack=&input,.out=out};
+@@ -644,0 +656 @@
++    entered35(&activation,count);
+@@ -662,0 +675 @@
++            size_t before35=out->len;
+@@ -663,0 +677 @@
++            appended35(out,before35);
+@@ -668,0 +683 @@
++    TRACE35("leave %zu %u\n",activation.id,(unsigned)ok);
+@@ -719,0 +735 @@
++    enterLine35(&expanded);
+@@ -720,0 +737 @@
++    leaveLine35(&expanded);
+@@ -938,0 +956 @@
++    enterLine35(&expanded);
+@@ -939,0 +958 @@
++    leaveLine35(&expanded);
+@@ -1000,0 +1020 @@
++        enterLine35(&expanded);
+@@ -1001,0 +1022 @@
++        leaveLine35(&expanded);
