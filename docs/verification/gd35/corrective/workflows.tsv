@@ -1,0 +1,75 @@
+record	exit	command
+build/evidence/dev.gd35	0	make -j6 verify-gd35
+build/evidence/dev.proofs	2	make -j6 verify-proofs
+build/evidence/dev.policy	0	make verify-filc-policy
+build/evidence/dev.entry	0	make -j6 verify-universal-scope-entry
+build/evidence/dev.invariant	0	make verify-interner-invariant
+build/evidence/dev.history	0	make verify-interner-history
+build/evidence/dev.safety	2	make safety-validation
+resume/gd35	0	make -j6 verify-gd35
+resume/replay	0	make -j6 verify-gd35-replay
+resume/proofs	0	make -j6 verify-proofs
+main/gd35.log	0	make -j6 verify-gd35
+main/proofs.log	0	make -j6 verify-proofs
+main/policy.log	0	make verify-filc-policy
+main/scope.log	0	make -j6 verify-universal-scope-entry
+main/interner.log	0	make verify-interner-invariant
+main/history.log	0	make verify-interner-history
+main/hardware.log	0	make -j6 prepare-hardware-probes
+resume/main/safety.log	0	make safety-validation
+resume/main/release.log	2	env VERIFY_CROSS=1 make -j6 release-validation
+resume/main/replay.log	0	make -j6 verify-gd35-replay
+B.wine	0	make prepare-legacy-wine
+resume/B.proofs	0	make -j2 TRANSLATION_REV=5205c5a8e6f7eac7847f7b138fe93032c5b9051b verify-proofs
+resume/B.invariants	0	make -j2 verify-invariants
+resume/B.semantics	0	make -j2 verify-semantics
+resume/B.backends	0	make -j2 verify-backends
+resume/B.optimizations	0	make -j2 verify-optimizations
+resume/B.coverage	0	make -j2 verify-coverage
+resume/B.safety	0	make -j2 safety-test
+resume/B.vector	0	make -j2 verify-vector-targets
+resume/B.cross	0	timeout 300 make -j3 TRANSLATION_REV=5205c5a8e6f7eac7847f7b138fe93032c5b9051b verify-cross-targets
+resume/B.images	0	make -j2 TRANSLATION_REV=5205c5a8e6f7eac7847f7b138fe93032c5b9051b prepare-hardware-probes
+resume/B.replay	0	build/tests/gd35_replay build/gd35/fold.cert
+resume/B.words	0	build/tests/gd34_replay build/gd35/word.cert
+resume/B.live	0	build/tests/gd35_replay --live pair build/gd35/pair.live
+resume/B.min	0	build/tests/gd35_replay --live min build/gd35/min.live
+resume/B.policy	0	make verify-filc-policy
+C.wine	0	make prepare-legacy-wine
+resume/C.proofs	0	make -j2 TRANSLATION_REV=5205c5a8e6f7eac7847f7b138fe93032c5b9051b verify-proofs
+resume/C.invariants	0	make -j2 verify-invariants
+resume/C.semantics	0	make -j2 verify-semantics
+resume/C.backends	0	make -j2 verify-backends
+resume/C.optimizations	0	make -j2 verify-optimizations
+resume/C.coverage	0	make -j2 verify-coverage
+resume/C.safety	0	make -j2 safety-test
+resume/C.vector	0	make -j2 verify-vector-targets
+resume/C.cross	0	timeout 300 make -j3 TRANSLATION_REV=5205c5a8e6f7eac7847f7b138fe93032c5b9051b verify-cross-targets
+resume/C.images	0	make -j2 TRANSLATION_REV=5205c5a8e6f7eac7847f7b138fe93032c5b9051b prepare-hardware-probes
+resume/C.replay	0	build/tests/gd35_replay build/gd35/fold.cert
+resume/C.words	0	build/tests/gd34_replay build/gd35/word.cert
+resume/C.live	0	build/tests/gd35_replay --live pair build/gd35/pair.live
+resume/C.min	0	build/tests/gd35_replay --live min build/gd35/min.live
+resume/C.policy	0	make verify-filc-policy
+resume/alias/focused.log	0	make -j2 verify-gd2 verify-gd3 verify-gd4 verify-gd5 verify-gd6 verify-gd7 verify-gd8 verify-gd9 verify-gd10 verify-gd11 verify-gd12 verify-gd13 verify-gd14 verify-gd15 verify-gd16 verify-gd17 verify-gd18 verify-gd19 verify-gd20 verify-gd21 verify-gd22 verify-gd23 verify-gd24 verify-gd25 verify-gd26 verify-gd27 verify-gd28 verify-gd29 verify-gd30 verify-gd31 verify-gd32 verify-gd33 verify-gd34 verify-gd35 verify-bindgen-refinement verify-bindgen-induction verify-bindgen-heap verify-bindgen-frames verify-bindgen-append verify-bindgen-retirement verify-bindgen-trace verify-production-component verify-t2-incoming-edges verify-t2-caller-applicability verify-component-composition verify-pp-text verify-bindgen-orders verify-bindgen-lifetime verify-bindgen-vector verify-bindgen-lexer verify-bindgen-dynamic verify-bindgen-consumers verify-bindgen-child verify-bindgen-cache verify-bindgen-processing verify-bindgen-final verify-bindgen-route verify-bindgen-spelling verify-bindgen-format verify-bindgen-scan verify-bindgen-constructors verify-bindgen-recursion verify-bindgen-queries verify-bindgen-last-use verify-historical-decisions IDENTITY_BASELINE=build/gd34-parent
+resume/alias/wide.log	0	make verify-gd28-wide
+resume/alias/aliases.log	0	make -rR -j2 -f build/aliases.mk aliases
+resume/alias/aliases2.log	2	make -rR -j2 verify-gd2-syntax verify-gd2-branches verify-gd2-state verify-independent-semantics verify-production-replay verify-historical-artifacts verify-evidence-preservation verify-assumption-discharge verify-destructor-contract-refinement verify-indirect-ownership-transfer verify-loan-multiplicity-proof verify-loop-reference-conflict verify-lowered-callers verify-lowered-release-authority verify-mathematical-assumptions verify-ownership-loop-correspondence verify-padding-discharge verify-reference-substitution verify-runtime-continuations verify-runtime-failure-continuations verify-runtime-failure-theorem verify-runtime-release verify-solver-copy-equivalence verify-stream-effect-correspondence verify-gd10-certificates verify-gd11-certificates verify-gd12-certificates verify-gd13-certificates verify-gd14-certificates verify-gd15-certificates verify-gd16-certificates verify-gd17-certificates verify-gd18-certificates verify-gd19-certificates
+resume/alias/codegen.log	0	make codegen-identity IDENTITY_BASELINE=build/gd34-parent
+resume/alias/relinks.log	0	make -rR -f build/final/relinks.mk links
+resume/alias/publish.log	0	make BIN_RELEASE=build/final/publish/safec23 release
+resume/alias/compile.log	0	/opt/fil/bin/filcc -std=c23 -Wall -Wextra -Werror -O2 -g -Itests -Isrc -Iinclude build/final/publication_pair.c tests/test_process.c -o build/final/publication_pair
+resume/alias/publication.log	0	build/final/publication_pair
+resume/alias/solver.log	0	make -rR -j2 -f build/final/solver/solver.mk solver16
+resume/alias/aliases2-retry.log	0	make -rR -j2 verify-gd2-syntax verify-gd2-branches verify-gd2-state verify-independent-semantics verify-production-replay verify-historical-artifacts verify-evidence-preservation verify-assumption-discharge verify-destructor-contract-refinement verify-indirect-ownership-transfer verify-loan-multiplicity-proof verify-loop-reference-conflict verify-lowered-callers verify-lowered-release-authority verify-mathematical-assumptions verify-ownership-loop-correspondence verify-padding-discharge verify-reference-substitution verify-runtime-continuations verify-runtime-failure-continuations verify-runtime-failure-theorem verify-runtime-release verify-solver-copy-equivalence verify-stream-effect-correspondence verify-gd10-certificates verify-gd11-certificates verify-gd12-certificates verify-gd13-certificates verify-gd14-certificates verify-gd15-certificates verify-gd16-certificates verify-gd17-certificates verify-gd18-certificates verify-gd19-certificates
+resume/legacy/pre-tag.log	2	make pre-tag
+resume/legacy/fuzz.log	2	make fuzz-replay
+resume/legacy/saved.log	0	make verify-saved-decisions
+resume/legacy/fuzz.runner	1	build/tests/fuzz_m3 --replay build/m6c-baseline build/native-coverage
+resume/B.omissions	0	../resume/inspect ../resume/B.status ../resume/B-audit
+resume/C.omissions	0	../resume/inspect ../resume/C.status ../resume/C-audit
+resume/pack.log	0	make -rR -f pack.mk check-primary check-compact
+hardware/probe.log	0	make -rR -f probe-runs.mk probes
+resume/compare.log	2	make -rR -f resume/final.mk subjects-A compare
+resume/dump/current.tsv	0	./labels-current A B C
+resume/test/test.log	2	make test

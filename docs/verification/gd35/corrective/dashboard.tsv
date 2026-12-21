@@ -1,0 +1,18 @@
+measure	result	interpretation
+input and output selected	8/8	non-null cuts
+input and output partial	7/7	non-null cuts
+minimal	1/1	separate resumed pop and append
+embedded	7/7	observations of two destinations
+orders	6/6	plus native
+live records	8/8	unchanged pins
+negative cases	15/15	original exact rejections
+lifecycle	14/14	additional exact rejections
+renamings	2/2	positive
+second review	4/4	recovered and corrected
+chronology	17/17	historical rejections
+original open	9/12	original domains
+cycle closed	0/5	P03 P05 P06 P09 P12
+subdivisions	3/18	05a 09a 12a at restricted scope
+original elimination	0 gross, 0 net	no transfer or reopening
+12b	0/5	original production scope
+continuous prefix	1056–1076	first window

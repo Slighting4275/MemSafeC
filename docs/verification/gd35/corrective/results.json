@@ -1,0 +1,85 @@
+{
+  "milestone": "MSC-024 pre-GD36 corrective replay",
+  "implementation": "5205c5a8e6f7eac7847f7b138fe93032c5b9051b",
+  "parent": "82ecc6573e7164ab8f294ea239770225cc3a59b1",
+  "gd35_documentation": "4e438163701ba4afa7341ef14b0c1eecdc458464",
+  "gd35_implementation": "c75a3543b151a85014ed290836843cc743f1c27e",
+  "driver": "/opt/fil/bin/filcc",
+  "fil_c": "0.687",
+  "fil_c_revision": "36f07a2f8f8141b3488d7ca20a680fd629886eeb",
+  "installed_matches": 17,
+  "strict_c23": true,
+  "policy_commands": 304,
+  "review": {
+    "first_retained": 7,
+    "second_original": [
+      {"case":"wrong-raw", "old":0, "current":84, "row":415, "operation":"cut"},
+      {"case":"alias", "old":0, "current":84, "row":83, "operation":"append"},
+      {"case":"stale", "old":0, "current":84, "row":40, "operation":"edge"},
+      {"case":"hidden", "old":0, "current":84, "row":81, "operation":"lifetime"}
+    ],
+    "later_controls": [
+      {"case":"large", "old":0, "current":84, "row":6, "operation":"edge"},
+      {"case":"escape", "old":84, "current":84, "row":594, "operation":"closure"},
+      {"case":"escape-wrong", "old":0, "current":84, "row":415, "operation":"cut"}
+    ],
+    "final_spec_findings": 0,
+    "final_standards_advisory": "low, cleanup argument grouping deferred",
+    "incremental_make": "live and regression prerequisites present, transitive production inputs incomplete"
+  },
+  "replay": {
+    "domain": "minimal and paired selected/partial headers under fixture and service premises",
+    "universal_production_acceptance": false,
+    "minimal_edges": [41,42,43],
+    "inner_J_history": [[62,61,60,59],[64,63,62,61],[65,64,63,62]],
+    "non_null_cleanup": {"min":"1/1","success":"8/8","failure":"7/7","embedded_observations":"7/7","embedded_destinations":2},
+    "orders": 6, "native": true, "unchanged_live_pins": 8,
+    "original_negatives":"15/15", "additional_negatives":"14/14", "renamings":"2/2",
+    "chronology":"17/17", "paired_occurrences":19, "paste_attempts":3, "successful_pastes":2,
+    "diagnostics":{"wrong_union":73,"input":74,"weak_demand":75,"output":76,"duplicate":77,"loan":78,"read_only":79,"stale":80,"stale_copy":81,"parent_or_source":82,"false_growth":83,"live_record":84}
+  },
+  "mathematics": {
+    "original_open":"9/12", "cycle_closed":"0/5", "cycle":["P03","P05","P06","P09","P12"],
+    "subdivisions":18, "scoped":["05a","09a","12a"], "gross":0, "net":0,
+    "original_discharged":0, "new_original_dependencies":0, "transferred":0, "reopened":0,
+    "open_12b":["12b.1","12b.2","12b.3","12b.4","12b.5"], "general_prefix":"pp.c:1056-1076",
+    "A":"host contract", "B":"open", "C":"open", "class_5_local":4,
+    "scalar_frames":"6/52", "shared_writers":"0/52", "insertion_sites":"0/40", "global_T2":"0/2",
+    "open":["Class 6","Class 7","primitive h","MSC-024","M1","M2","P1","P2","V1","H1","R1"]
+  },
+  "qualification": {
+    "stable_clean_commit":true, "safety":"7/7", "release_local":"9/9", "B":"9/9", "C":"9/9",
+    "omissions":0, "unexpected_limits":0, "cross_timeout_seconds":300, "release_cross_seconds":134.445,
+    "release_reporter_exit":1, "release_make_exit":2, "fully_validated":false,
+    "physical_host":"x86_64-linux-gnu", "emulated":"aarch64-linux-gnu", "wine":"x86_64-windows-msvc",
+    "cross_builds":["x86_64-macos","aarch64-macos"], "pending_physical":4, "external_assessment":"pending"
+  },
+  "comparisons": {
+    "accepted":136,"rejected":133,"launches":2472,"forced_relinks":32,"fixed_relinks":3,
+    "solver_inputs":1433,"solver_exports":4,"codegen_matches":2928,"private_writes":6723,
+    "aliases_second_exit":2,"aliases_second_retry_exit":0
+  },
+  "artifacts": {
+    "identical_distributions":3, "extractions":2, "regular_sources":2711, "source_modes":2831,
+    "reviews":2, "hashes_per_review":8453, "modes_per_review":8858, "order_runs_per_review":18,
+    "hardware_payload":414, "hardware_files":51, "hardware_modes":443, "historical_image_comparisons":21,
+    "review_agreement":"107/125", "extended_agreement":"1057/1286",
+    "differing_elf_instances":687, "object_instances":144, "executable_instances":543, "raw_syntax_instances":165,
+    "historical_gd35_elf_instances":696, "historical_gd35_syntax_instances":165,
+    "host_determinism_established":false, "unavailable":["GD17 review archives","early GD5 executable"],
+    "sha256":{
+      "source":"7fd67480169fc57d59884ac261c08137cf1f6c81164703d22f4e12040ef44f2c",
+      "primary":"68f487ac6d87f43483aec4a1f93b8c1a398dd862f444bcc8cecf64793bce2c7b",
+      "compact":"b07a1ce8677b340502fba117620d89ac0e3c66aacfcadc83fc293aa57ff49725",
+      "hardware":"826a31b1bb954a428dd3097b3da0cb1c7bae724c85b2f195af305b2418131454"
+    }
+  },
+  "legacy": {
+    "test":{"make_exit":2,"failures":0,"unsupported_groups":4,"compression_rows_matching":294},
+    "pre_tag":{"make_exit":2,"failures":0,"unsupported_groups":3},
+    "fuzz":{"make_exit":2,"runner_exit":1,"resolved":261,"exact_exclusions":60,"stages":[33,24,3]},
+    "saved":{"make_exit":0,"decisions":321,"diagnostics":57,"unsupported":3,"mismatches":0}
+  },
+  "classification":"READY FOR GD36 WITH DOCUMENTED LIMITATIONS",
+  "gd36_started":false
+}

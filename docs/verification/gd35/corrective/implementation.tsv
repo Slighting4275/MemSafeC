@@ -1,0 +1,15 @@
+M	verification/gd35.mk
+A	verification/gd35/access.h
+M	verification/gd35/descriptors.c
+M	verification/gd35/lineage.h
+A	verification/gd35/live.c
+M	verification/gd35/observe.c
+A	verification/gd35/physical.h.patch
+M	verification/gd35/regression.c
+M	verification/gd35/replay.c
+A	verification/gd35/resources.sha256
+A	verification/gd35/services.c
+A	verification/gd35/spelling.h
+A	verification/gd35/subject.inc.patch
+A	verification/gd35/transport.h
+M	verification/gd35/witness.h

@@ -1,0 +1,11 @@
+component	trusted input or interpretation	independent check	limit
+Production source	pinned C23 syntax, host ABI, library and allocator contracts	GD32 boundary, service grammar and descriptor AST roles	no proof of translation or all C semantics
+Observer	typed addresses, current physical bases, source hooks, no invisible service mutation	compare actual activation and registry, constructor capture, live fields	not a complete physical write map
+Generator	event transcription and allocation labeling are proposals	check row sequence, values, uniqueness and frame transitions	discovery cannot admit a proof
+Parser	strict finite grammar in live.c	decimal range and canonical form, bounds, counts, terminators and EOF	no arbitrary record grammar
+Representation	unique full prefix signatures for this fixture, fresh labels, operation roles	check exact multiplicities, family links, event, lengths, prior owner	physical interpretations of opaque nodes and permissions supplied
+Independent checker	GD31 rules, GD34 closure, GD35 arithmetic and finite interpreter	reconstruct state from fixture and rows without observer tables	shared definitions have one trusted semantics
+Driver	correct build and mode selection, prepared inputs	standalone positives and exact diagnostic comparison	mode success has only its own proposition
+Pins	trusted hash tool, input manifest, stable files	byte identity checks	semantic consistency needs separate checks
+Validation	Make dependencies, reporter and host execution	inspect each gate, omissions, actual new checks and exits	reporter has no hardware acceptance branch
+Report	correct association of evidence, revision and denominator	published relative hashes and retained independent build logs	no certification or external assessment

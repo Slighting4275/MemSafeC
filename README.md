@@ -15,9 +15,11 @@ Bindgen can expand a macro successfully even when the verification tool misses s
 int x D
 ```
 
-Run `make -j6 verify-gd35` with the pinned Fil-C installation. The regression checks the input descriptor separately from the token storage and follows it to the next pop. It covers all eight cleanup observations in the successful example and all seven on the failure path. The checker also verifies which positions supply the two operands in each paste loop, assuming earlier writes preserved the required values.
+Run `make -j6 verify-gd35` with the pinned Fil-C installation. The regression checks both the input stack and the output destination separately from their token storage. It follows the next pop and append and covers all eight cleanup observations in the successful example and all seven on the failure path. Nested destinations keep the identity of their enclosing argument.
 
-The broader proof remains open. The observer still misses a separate output descriptor, and the operand check needs proof that the left slot is writable and both spellings remain live. See the [qualification record](docs/verification/gd35/report.md), [replay instructions](docs/verification/gd35/review.md) or the walkthrough on [GitHub](https://github.com/Slighting4275/MemSafeC/wiki/Bindgen-Input-Descriptors) and [GitLab](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Bindgen-Input-Descriptors).
+Run `make -j6 verify-gd35-replay` from a clean build to check that each raw vector retired during cleanup is the one retained earlier. The [finite replay contract](docs/verification/gd35/replay.md) explains which facts come from the observer. The [corrective review](docs/verification/gd35/replay-review.md) records the evidence and remaining obligations.
+
+The [GD35 follow-up](docs/verification/gd35/outputs.md) also replays the source of each optional copy, output growth, modeled paste permissions and cleanup graphs from separate fixture certificates. Deriving the ownership and spelling assumptions for every recursive caller remains open. See the [original qualification record](docs/verification/gd35/report.md) and [historical replay instructions](docs/verification/gd35/review.md).
 
 ### Bindgen token lifetime (GD34)
 

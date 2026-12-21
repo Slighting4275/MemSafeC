@@ -4,11 +4,21 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 corrective replay before GD36
+
+- Bound raw retirements to earlier live owners, checked edge roles and current allocation events, and tied optional copies to their completed constructors. The eight existing fixture certificates retain their original bytes.
+- Added `verify-gd35-replay` and 14 negative and two positive lifecycle cases. See the [local qualification report](docs/verification/gd35/replay-validation.md) and [limits of the result](docs/verification/gd35/replay-handoff.md).
+
 ### MSC-024 bindgen descriptor correspondence (GD35)
 
+- Added separate replay of fixture evidence for descriptor roots, retained references, copy histories and paste permissions. The historical GD34 word stays byte-identical.
+- Reject an unrelated earlier source at publication and use, and reject changes to the output backing generation without corresponding growth. Negative tests check the complete diagnostics.
+- Fixed a verification gap when a token passes from an optional expansion to the enclosing paste. The observer now rejects a stale source spelling even when the token bytes still match.
+- Added the caller's output descriptor to the verification graph. Child outputs reuse the enclosing argument allocation. The regression rejects both omission and duplicate ownership.
+- Added [conditional replay of paste writes and spelling lifetimes](docs/verification/gd35/outputs.md) with controls for a retained interior, read-only access and a stale spelling view.
 - Fixed a gap in the bindgen verification tool that omitted the caller's input length during macro cleanup. Compiler behavior is unchanged.
 - Added `make -j6 verify-gd35` with a two-line regression and a control that keeps the token storage while omitting its descriptor. The corrected tool covered 8/8 successful and 7/7 failed-path cleanup observations.
-- Added independent replay of operand positions in both token-paste loops. The [qualification record](docs/verification/gd35/report.md) documents a remaining output descriptor gap and the open lifetime and write-permission requirements.
+- Added independent replay of operand positions in both token-paste loops. The [original qualification record](docs/verification/gd35/report.md) documents the initial output omission and the open lifetime and write-permission requirements.
 
 Follow the example in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Bindgen-Input-Descriptors) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Bindgen-Input-Descriptors).
 
