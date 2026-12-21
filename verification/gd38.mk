@@ -5,7 +5,7 @@ GD38_TOOLS := $(addprefix $(T38)_,derive check regress)
 $(T38)_derive: $(G38)/derive.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
-$(T38)_check: $(G38)/check.c $(G38)/source.h $(G38)/route.h $(G36)/linear.h $(G31)/resource.h $(G31)/frames.h \
+$(T38)_check: $(G38)/check.c $(G38)/kernel.h $(G38)/source.h $(G38)/route.h $(G36)/linear.h $(G31)/resource.h $(G31)/frames.h \
     verification/gd26_wire.h verification/gd25_wire.h $(G37)/source.sha256 $(GD37_SUBJECT)
 $(T38)_regress: $(G38)/regress.c
 $(T38)_check $(T38)_regress: tests/test_process.c tests/test_process.h tests/m13c/harness.h
