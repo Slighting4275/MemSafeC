@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 lexical suffix preservation (GD39)
+
+- Added [independent checking](docs/verification/gd39/acceptance.md) of object-like macro forwarding, reversed scheduling, cleanup and resumption. The restricted proof carries the pending lexical argument into the GD38 consumer, including a two-token first replacement with or without backing growth.
+- Integrated `verify-gd39` into proof validation and added `verify-gd39-incremental`. [Three-build qualification](docs/verification/gd39/validation.md) records the first safety timeout and successful full retry. [Original premise elimination](docs/verification/gd39/report.md#s--premises) remains zero. General 03a and 12b are open.
+
 ### MSC-024 lexical provenance (GD38)
 
 - Added an independent checker for source registration, initialized lexical intervals, initial hide and shared read access. [GD38](docs/verification/gd38/report.md) applies the GD37 argument theorem to one parameterized production family. General 03a and 12b remain open.

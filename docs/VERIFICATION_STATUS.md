@@ -1,10 +1,12 @@
 # MemSafeC verification dashboard
 
-**[GD38 assessment](verification/gd38/report.md)** · [Exact constructor family](verification/gd38/lexical.md) · [Independent replay](verification/gd38/acceptance.md) · [First unresolved step](verification/gd38/acceptance.md#first-open-implication) · [Premise ledger](verification/gd38/relationships.tsv) · [Preflight](verification/gd38/preflight.md) · [Validation](verification/gd38/validation.md)
+**[GD39 assessment](verification/gd39/report.md)** · [Exact forwarding family](verification/gd39/suffix.md) · [Independent replay](verification/gd39/acceptance.md) · [First unresolved step](verification/gd39/acceptance.md#exact-continuation) · [Premise ledger](verification/gd39/accounting.tsv) · [Preflight](verification/gd39/preflight.md) · [Validation](verification/gd39/validation.md)
 
-GD38 follows a registered file through a first raw argument and two first-paste lookups. The missing step is preservation of a pending lexical suffix across an earlier expansion at 598. Original eliminations remain zero. Nine of twelve rows remain open and no cycle member closed. Read the [storage policy](STORAGE.md) before running the checks.
+GD39 checks the pending lexical suffix through an earlier object-like expansion at 598 and the resumed first paste operands. The next gap is a function-like predecessor in `M(u)(wid)` that must release real argument storage and preserve the remaining suffix. Zero original premises eliminated, 9/12 rows open, 0/5 cycle members closed. Read the [storage policy](STORAGE.md) before running the checks.
 
 ## Earlier assessments
+
+The [GD38 assessment](verification/gd38/report.md) follows a registered file through a first raw argument and two first-paste lookups. See its [direct lexical family](verification/gd38/lexical.md), [replay](verification/gd38/acceptance.md), [production requirements](verification/gd38/relationships.tsv), [preflight](verification/gd38/preflight.md) and [validation](verification/gd38/validation.md).
 
 The [GD37 follow-up](verification/gd37/retro.md) checks the watched lexical occurrence through the actual paste copy in four bindgen executions. The [first unresolved inference](verification/gd37/handoff.md) still requires general preservation of the referents and suspended heap. See [replay and preflight](verification/gd37/qualification.md), [validation](verification/gd37/retro-validation.md) and [base selection](verification/gd37/publication.md).
 

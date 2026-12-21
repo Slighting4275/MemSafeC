@@ -6,9 +6,13 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Lexical suffixes through macro expansion (GD39)
+
+When `M` expands to `K`, how does the preprocessor keep the `(wid)` in `M(wid)` available to `K`? The [GD39 proof](docs/verification/gd39/suffix.md) follows the pending tokens on the rescan stack. One replacement fits the slot just vacated. A second token can force the stack to move while the spelling stays in the source file. The checker covers a [restricted family of forwarding chains](docs/verification/gd39/report.md) through the first paste operands. See [guarded replay](docs/verification/gd39/acceptance.md) for `make -j6 verify-gd39`.
+
 ### Lexical provenance in bindgen (GD38)
 
-For a file that defines `K(x)` as `x ## z` and immediately calls it, the [GD38 derivation](docs/verification/gd38/lexical.md) tracks a variable number of stars and a variable-width name from the source file into the raw argument and the first paste. It checks which allocation owns the bytes even if a token vector moves. Earlier macro expansions still require a separate proof. See [guarded replay](docs/verification/gd38/acceptance.md) for `make -j6 verify-gd38`.
+For a file that defines `K(x)` as `x ## z` and immediately calls it, the [GD38 derivation](docs/verification/gd38/lexical.md) tracks a variable number of stars and a variable-width name from the source file into the raw argument and the first paste. It checks which allocation owns the bytes even if a token vector moves. See [guarded replay](docs/verification/gd38/acceptance.md) for `make -j6 verify-gd38`.
 
 ### Bindgen argument preservation (GD37)
 
