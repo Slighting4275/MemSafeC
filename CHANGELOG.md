@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 lexical provenance (GD38)
+
+- Added an independent checker for source registration, initialized lexical intervals, initial hide and shared read access. [GD38](docs/verification/gd38/report.md) applies the GD37 argument theorem to one parameterized production family. General 03a and 12b remain open.
+- Added `verify-gd38` to proof validation and checked incremental regeneration. [Qualification](docs/verification/gd38/validation.md) records three isolated builds, package replay and the storage budget.
+
 ### MSC-024 bindgen argument preservation (GD37)
 
 - Added [independent replay](docs/verification/gd37/retro.md) of a lexical argument through four direct and nested bindgen runs. Checked source lifetime, paste bytes and the cache left by a failed child. Universal preservation remains open.

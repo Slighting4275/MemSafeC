@@ -6,6 +6,10 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Lexical provenance in bindgen (GD38)
+
+For a file that defines `K(x)` as `x ## z` and immediately calls it, the [GD38 derivation](docs/verification/gd38/lexical.md) tracks a variable number of stars and a variable-width name from the source file into the raw argument and the first paste. It checks which allocation owns the bytes even if a token vector moves. Earlier macro expansions still require a separate proof. See [guarded replay](docs/verification/gd38/acceptance.md) for `make -j6 verify-gd38`.
+
 ### Bindgen argument preservation (GD37)
 
 Run `make -j6 verify-gd37-seed` to follow the spelling of `wid` from the lexer into a macro argument and through a token paste. The [four-case walkthrough](docs/verification/gd37/retro.md) shows why a failed expansion can leave a populated cache. It also links the [qualification prerequisites](docs/verification/gd37/qualification.md).

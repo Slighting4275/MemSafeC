@@ -1,0 +1,21 @@
+relationship	prior	producer	checked deduction and domain	reviewed premise or residual	effect
+ownership	GD25 entry	span 57–93	root private copy and separate temporary	reviewed allocation model	05c restricted
+lifetime introduction	GD25 entry	span 95–130	current copy survives Drop31	host freshness and fread	05c restricted
+lifetime preservation	service conditional	span 57–70	table replacement preserves point referent	and no other writes in selected segment	05c open
+lexical correspondence	GD26 edge	lex 393–707	case to emitting site	digest import and C interpretation	P01 retained
+interval	GD28 widths	lex 397–707	two disjoint projections and initialized bound	diagnostic spans stay narrow	06a restricted
+byte initialization	GD25 copy	span 74–82	read prefix store then separate zero	memcpy semantics	06a restricted
+current spelling owner	finite	span 133–139	file arm and source event	lookup through live manager	06a restricted
+generation	finite	registration → 445	distinct owner and current event	other lifetimes open	05c restricted
+read permission	GD31 point	registered content	one transferable reader plus retained point	indirect writers open	05c restricted
+initial hide	finite	pp 610	null field and no hidden match	no later hide construction	12b restricted
+ancestry	conditional	raw append → 536	lexical ordinal and byte point kept together	prior generated survivors open	12b restricted
+suspension	GD37 loan	612 598 559	source retained during private stack and raw edits	no 414 in family	03b open
+610	four executions	1044 1133 1152 650	root first-window suffix	K-stars guard interpretation	03a restricted
+612	conditional	610	complete wrapped prefix on returning pushes	Class 5 vector and successful allocation	03a restricted
+590	conditional	612	reverse index by arbitrary suffix	guarded inputs only	03a restricted
+425	finite	593 598 422	surviving top and stack rank	earlier expansions open	03a restricted
+445	storage only	425 444	typed position and same file event	K-stars data and count guards	03a restricted
+520	slot only	433 519	sole parameter start zero	separate reader and body	09b restricted
+536	conditional	534 535	raw ordinal and successful publication	charge success	12b restricted
+546	conditional	51 480–482	operator and z definition spelling	unchanged file, charged append	12b restricted

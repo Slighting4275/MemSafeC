@@ -1,5 +1,11 @@
 # MemSafeC verification dashboard
 
+**[GD38 assessment](verification/gd38/report.md)** · [Exact constructor family](verification/gd38/lexical.md) · [Independent replay](verification/gd38/acceptance.md) · [First unresolved step](verification/gd38/acceptance.md#first-open-implication) · [Premise ledger](verification/gd38/relationships.tsv) · [Preflight](verification/gd38/preflight.md) · [Validation](verification/gd38/validation.md)
+
+GD38 follows a registered file through a first raw argument and two first-paste lookups. The missing step is preservation of a pending lexical suffix across an earlier expansion at 598. Original eliminations remain zero. Nine of twelve rows remain open and no cycle member closed. Read the [storage policy](STORAGE.md) before running the checks.
+
+## Earlier assessments
+
 The [GD37 follow-up](verification/gd37/retro.md) checks the watched lexical occurrence through the actual paste copy in four bindgen executions. The [first unresolved inference](verification/gd37/handoff.md) still requires general preservation of the referents and suspended heap. See [replay and preflight](verification/gd37/qualification.md), [validation](verification/gd37/retro-validation.md) and [base selection](verification/gd37/publication.md).
 
 The [GD37 assessment](verification/gd37/report.md) checks the collected slot and conditional restoration of a read loan. [The first unresolved inference](verification/gd37/handoff.md) concerns the referenced spelling and hide resources at the argument pop. Nine of twelve original obligations remain open, including all five cycle members. The [machine-readable ledger](verification/gd37/mathematics.json) records zero original premise eliminations.
