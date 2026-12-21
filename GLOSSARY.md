@@ -53,6 +53,10 @@ _Avoid_: unchecked write, placement store
 
 ## Preprocessing and symbol identity
 
+**Token occurrence**
+
+One particular use of a token in a sequence. Two occurrences can share a **spelling** and a **symbol ID** while having different origins.
+
 **Spelling**
 
 The sequence of bytes from which a token is read or constructed. A string token's spelling can include quotes and escapes that are absent from its decoded value.

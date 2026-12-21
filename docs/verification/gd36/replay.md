@@ -1,5 +1,7 @@
 # GD36 independent derivation and replay
 
+For the later checker, see the [verification follow-up](follow-up.md) for `--inputs`, `--explain` and the two staging layouts. The instructions below retain the original implementation and archive identities.
+
 Use the [exact implementation](ancestry.txt), a new source root, the [17 pinned components](../gd35/runtime.sha256) and the default build directory. Inside a source distribution supply TRANSLATION_REV=a51c8e407a14f3d3b000a9a6ca01dc39bcf23b2f on each Make command. Build once before using the standalone commands. The build includes the existing GD35 corrective replay, the source grammar and resource prerequisites and the incremental dependency audit. The separate timestamp regression makes its own private copy.
 
 ~~~sh
