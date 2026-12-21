@@ -31,7 +31,7 @@ verify-gd36-incremental:
 $(T36)_derive: $(G36)/derive.c $(G36)/rules.h $(G36)/witness.h tests/test_process.h tests/test_process.c tests/m13c/harness.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< tests/test_process.c && mv -f $@.new.$$$$ $@
-$(T36)_check: $(G36)/check.c $(G36)/rules.h $(G36)/source.h $(G36)/algebra.h $(G36)/witness.h $(G36)/composition.h $(G36)/lineage.h $(G36)/transition.h $(G36)/rejection.h $(G31)/resource.h \
+$(T36)_check: $(G36)/check.c $(G36)/rules.h $(G36)/source.h $(G36)/mentions.h $(G36)/algebra.h $(G36)/linear.h $(G36)/witness.h $(G36)/composition.h $(G36)/lineage.h $(G36)/transition.h $(G36)/rejection.h $(G31)/resource.h \
     $(G36)/inputs.h src/front/pp.c src/front/pp.h src/front/lex.h src/front/token.h src/common/arena.h src/common/intern.h \
     src/common/diag.h src/common/span.h tests/test_process.c tests/test_process.h tests/m13c/harness.h $(G29_OBJS)
 	@mkdir -p $(dir $@)

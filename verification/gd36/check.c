@@ -17,23 +17,35 @@
  * literal newlines. No signed conversions, skipped whitespace or trailing
  * records. None of these bounds apply to executions of the subject. */
 static FILE *proof;
+static void io_check(bool ok) {
+    if (!ok) {
+        fputs("GD36 proof I/O failure\n",stderr);
+        exit(2);
+    }
+}
+static int next_byte(void) {
+    int c=fgetc(proof);
+    if (c==EOF) io_check(!ferror(proof));
+    return c;
+}
 static void literal(const char *s) {
     while (*s) {
         bool newline=*s=='\n';
-        RULE("literal",fgetc(proof)==*s++);
+        if (next_byte()!=*s++) reject(record,"literal",__FILE__,__LINE__,"fgetc(proof)==*s++");
         if (newline) record++;
     }
 }
 static unsigned number(unsigned limit) {
     literal(" ");
-    int c=fgetc(proof);
+    int c=next_byte();
     RULE("decimal",c>='0' && c<='9');
     unsigned v=(unsigned)(c-'0');
-    while ((c=fgetc(proof))>='0' && c<='9') {
+    while ((c=next_byte())>='0' && c<='9') {
         RULE("decimal",v && v<=limit);
         v=v*10+(unsigned)(c-'0');
     }
-    RULE("range",v<=limit && c!=EOF && ungetc(c,proof)==c);
+    RULE("range",v<=limit && c!=EOF);
+    io_check(ungetc(c,proof)==c);
     return v;
 }
 static void masks(const char *name, unsigned *m, unsigned count) {
@@ -123,7 +135,7 @@ static void transports(unsigned support) {
 #include "lineage.h"
 static void replay(const char *path) {
     proof=fopen(path,"rb");
-    REQUIRE(proof);
+    io_check(proof!=nullptr);
     literal("GD36/1\n");
     unsigned effects[Carriers]={}, support[Values]={};
     masks("effects",effects,Carriers);
@@ -148,7 +160,10 @@ static void replay(const char *path) {
     literal("\ndrops");
     cleanup(support[Rescanned]);
     literal("\nend\n");
-    RULE("trailing-data",fgetc(proof)==EOF && !ferror(proof) && !fclose(proof));
+    bool end=next_byte()==EOF;
+    io_check(!fclose(proof));
+    if (!end) reject(record,"trailing-data",__FILE__,__LINE__,
+                     "fgetc(proof)==EOF && !ferror(proof) && !fclose(proof)");
 }
 
 int main(int argc, char **argv) {

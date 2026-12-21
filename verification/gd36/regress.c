@@ -47,6 +47,10 @@ int main(int argc,char **argv) {
         return ferror(stdout);
     }
     REQUIRE(argc==1);
+    /* An unreadable stream is not a malformed first record. */
+    Result io=run_command((const char *[]){checker,"--explain","build/gd36",nullptr});
+    REQUIRE(io.status==2 && !io.out.size && !strcmp(io.err.data,"GD36 proof I/O failure\n"));
+    free_result(io);
     Blob original=read_file(certificate);
     Result ok=run_command((const char *[]){checker,"--conditional",certificate,nullptr});
     Result open=run_command((const char *[]){checker,"--production",certificate,nullptr});

@@ -150,6 +150,15 @@ int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
         const char *target = argv[i];
         audit(target);
+        if (strstr(target, "gd37_check")) {
+            static const char *const sources[]={
+                "src/front/pp.c", "src/front/token.h", "src/front/lex.c", "src/tools/bindgen.c",
+                "src/common/intern.c", "src/common/intern.h", "src/common/arena.c", "src/common/arena.h",
+                "src/common/span.c", "src/common/span.h", "src/common/diag.c", "src/common/diag.h",
+                "verification/gd37/source.sha256"
+            };
+            for (size_t j=0;j<sizeof sources/sizeof *sources;j++) require_change(target,sources[j]);
+        }
         if (strstr(target, "gd34_") && !strstr(target, "gd34_replay") &&
             !strstr(target, "gd34_extract")) require_change(target, "src/tools/bindgen.c");
         if (strstr(target, "gd35_descriptors")) require_change(target, "src/front/token.h");
