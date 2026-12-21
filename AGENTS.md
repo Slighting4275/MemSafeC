@@ -8,6 +8,8 @@ Use `make safety-validation` for the Fil-C-only validation plan. Legacy compatib
 
 [Architecture](docs/SPEC.md) · [Safety validation](docs/SAFETY_VALIDATION.md)
 
+For MSC-024 bindgen work, start at the [verification dashboard](docs/VERIFICATION_STATUS.md). Read the latest assessment, first unresolved inference, premise ledger and replay instructions before extending a proof. Check the [intended base](docs/verification/gd37/publication.md) with `make verify-gd37-base GD37_BASE=<candidate>`. Query only the relevant refs and worktree paths. Run the [input preflight](docs/verification/gd37/qualification.md) before historical comparisons.
+
 For MSC-024 use `make verify-filc-policy verify-gd4 verify-gd5` and the [replay instructions](docs/CONDITION_WITNESSES.md). For the full 269-subject comparison set IDENTITY_BASELINE to the validated parent executable and run `make verify-historical-decisions`. This target generates the corpus first. Keep independent builds in separate directories to avoid relinking an executable while a different Make process uses it. Keep legacy object inputs local and use them only in rejection checks.
 
 For GD5 keep the dynamic borrow callback verification-only. Run the manifest check before offline semantic replay. Use [the state relation](docs/DYNAMIC_OWNERSHIP.md) when changing move, loan or exit handling. For the legacy ABI inputs follow [the input contract](docs/FILC_POLICY.md#legacy-rejection-inputs). Keep original certificate bytes, failed trials and later reproductions separate.

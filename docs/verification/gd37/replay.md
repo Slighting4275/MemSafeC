@@ -1,5 +1,7 @@
 # GD37 · Reproduction and acceptance
 
+For the later finite production check use [the lexical seed instructions](retro.md). The commands below describe the historical implementation.
+
 Use a fresh checkout of 5b1e11724e1588bbeb0b3fb1925237d18f605645 on the qualified local host. In an unpacked source archive add TRANSLATION_REV=5b1e11724e1588bbeb0b3fb1925237d18f605645 to Make commands. Keep the default build directory and pinned [Fil-C runtime](../gd35/runtime.sha256).
 
 ~~~sh

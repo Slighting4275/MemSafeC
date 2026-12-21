@@ -8,6 +8,8 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ### Bindgen argument preservation (GD37)
 
+Run `make -j6 verify-gd37-seed` to follow the spelling of `wid` from the lexer into a macro argument and through a token paste. The [four-case walkthrough](docs/verification/gd37/retro.md) shows why a failed expansion can leave a populated cache. It also links the [qualification prerequisites](docs/verification/gd37/qualification.md).
+
 Run `make -j6 verify-gd37` to check raw argument positions, changes of backing and suspended read loans. The [report](docs/verification/gd37/report.md) explains which lifetime and permission obligations remain open. [Replay instructions](docs/verification/gd37/replay.md) include the production demand and its expected refusal.
 
 Read the argument preservation walkthrough on the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Bindgen-Argument-Preservation) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Bindgen-Argument-Preservation).

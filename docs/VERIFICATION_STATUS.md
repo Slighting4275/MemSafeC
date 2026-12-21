@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+The [GD37 follow-up](verification/gd37/retro.md) checks the watched lexical occurrence through the actual paste copy in four bindgen executions. The [first unresolved inference](verification/gd37/handoff.md) still requires general preservation of the referents and suspended heap. See [replay and preflight](verification/gd37/qualification.md), [validation](verification/gd37/retro-validation.md) and [base selection](verification/gd37/publication.md).
+
 The [GD37 assessment](verification/gd37/report.md) checks the collected slot and conditional restoration of a read loan. [The first unresolved inference](verification/gd37/handoff.md) concerns the referenced spelling and hide resources at the argument pop. Nine of twelve original obligations remain open, including all five cycle members. The [machine-readable ledger](verification/gd37/mathematics.json) records zero original premise eliminations.
 
 The [GD36 assessment](verification/gd36/report.md) adds private address-flow, family layout and conditional occurrence transport checks. The [first missing inference](verification/gd36/handoff.md) is still production applicability at capture. Original counts remain 9/12 open, 0/5 cycle rows closed and 3/18 scoped or conditional discharges. See [validation](verification/gd36/validation.md) and [independent replay](verification/gd36/replay.md).
