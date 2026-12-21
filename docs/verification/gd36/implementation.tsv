@@ -1,0 +1,15 @@
+M	Makefile
+M	verification/filc_policy.c
+M	verification/gd35.mk
+A	verification/gd36.mk
+A	verification/gd36/algebra.h
+A	verification/gd36/check.c
+A	verification/gd36/composition.h
+A	verification/gd36/dependencies.c
+A	verification/gd36/derive.c
+A	verification/gd36/lineage.h
+A	verification/gd36/regress.c
+A	verification/gd36/rules.h
+A	verification/gd36/source.h
+A	verification/gd36/source.sha256
+A	verification/gd36/witness.h

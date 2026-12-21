@@ -1,0 +1,155 @@
+GD36/1
+effects 1 15
+effects 2 15
+effects 3 7
+effects 4 7
+effects 5 7
+effects 6 3
+effects 7 3
+effects 8 2
+effects 9 15
+effects 10 7
+effects 11 1
+effects 12 1
+effects 13 1
+effects 14 1
+effects 15 1
+effects 16 1
+effects 17 1
+effects 18 1
+effects 19 105
+effects 20 97
+effects 21 97
+effects 22 97
+effects 23 97
+effects 24 32
+effects 25 1
+support 1 3
+support 2 4
+support 3 2
+support 4 10
+support 5 7
+support 6 7
+support 7 15
+support 8 15
+support 9 15
+support 10 15
+support 11 7
+support 12 15
+support 13 15
+support 14 15
+support 15 15
+transport 1 1 1
+transport 1 2 1
+transport 1 4 1
+transport 1 8 1
+transport 2 1 1
+transport 2 2 1
+transport 2 4 1
+transport 2 8 1
+transport 3 1 1
+transport 3 2 2
+transport 3 4 1
+transport 3 8 3
+transport 4 1 1
+transport 4 2 1
+transport 4 4 1
+transport 4 8 3
+transport 5 1 1
+transport 5 2 2
+transport 5 4 1
+transport 5 8 3
+transport 6 1 1
+transport 6 2 1
+transport 6 4 1
+transport 6 8 1
+transport 7 1 1
+transport 7 2 2
+transport 7 4 1
+transport 7 8 3
+restrict 1 0 2099437 0 5906
+restrict 1 1 2097165 1015808 20482
+restrict 1 2 2097165 1081344 28674
+restrict 1 3 2099373 524288 2
+restrict 2 0 2099437 0 5906
+restrict 2 1 2097165 1015808 20482
+restrict 2 2 2097165 1081344 28674
+restrict 2 3 2099373 524288 2
+restrict 3 0 2099437 0 5906
+restrict 3 1 2097165 1015808 20482
+restrict 3 2 2097165 1081344 28674
+restrict 3 3 2099373 524288 2
+restrict 4 0 2099437 0 5906
+restrict 4 1 2097165 1015808 20482
+restrict 4 2 2097165 1081344 28674
+restrict 4 3 2099373 524288 2
+restrict 5 0 2099437 0 5906
+restrict 5 1 2097165 1015808 20482
+restrict 5 2 2097165 1081344 28674
+restrict 5 3 2099373 524288 2
+restrict 6 0 2099437 0 5906
+restrict 6 1 2097165 1015808 20482
+restrict 6 2 2097165 1081344 28674
+restrict 6 3 2099373 524288 2
+restrict 7 0 2104301 0 1042
+restrict 7 1 3133453 0 2
+restrict 7 2 3207181 0 2
+restrict 7 3 2623661 0 2
+restrict 8 0 2103661 0 1682
+restrict 8 1 3133453 0 2
+restrict 8 2 3207181 0 2
+restrict 8 3 2623533 0 130
+restrict 9 0 8181 0 2097162
+restrict 9 1 512005 0 2621450
+restrict 9 2 1110021 0 2097162
+restrict 9 3 2213 0 2621450
+restrict 10 0 2100461 4096 786
+restrict 10 1 2097165 1036288 2
+restrict 10 2 2097165 1110016 2
+restrict 10 3 2099373 524288 2
+restrict 11 0 2101229 0 4114
+restrict 11 1 2097165 1015808 20482
+restrict 11 2 2097165 1081344 28674
+restrict 11 3 2099373 524288 2
+restrict 12 0 2101229 0 4114
+restrict 12 1 2097165 1015808 20482
+restrict 12 2 2097165 1081344 28674
+restrict 12 3 2099373 524288 2
+restrict 13 0 4077 0 2101266
+restrict 13 1 13 0 3133442
+restrict 13 2 13 0 3207170
+restrict 13 3 2221 0 2621442
+restrict 14 0 8189 0 2097154
+restrict 14 1 512013 0 2621442
+restrict 14 2 1110029 0 2097154
+restrict 14 3 2221 0 2621442
+restrict 15 0 3309 0 2102034
+restrict 15 1 13 1015808 2117634
+restrict 15 2 13 32768 3174402
+restrict 15 3 2221 524288 2097154
+restrict 16 0 2099437 4096 1810
+restrict 16 1 2097165 1036288 2
+restrict 16 2 2097165 1110016 2
+restrict 16 3 2099373 524288 2
+family 16 41
+origin 1 520 536 502
+origin 2 529 536 502
+origin 3 480 546 502
+origin 4 540 546 502
+origin 5 523 546 502
+origin 1 520 536 561
+origin 2 529 536 561
+origin 3 480 546 561
+origin 4 514 546 561
+origin 5 504 546 561
+origin 4 540 546 561
+origin 5 523 546 561
+origin 6 502 508 561
+merge 11 2 3 4 2
+merge 12 2 3 4 4
+merge 13 2 3 4 5
+nested 5 4 3
+loan 1 1 0
+partition 1 1 2
+drops 1 2 3 4
+end

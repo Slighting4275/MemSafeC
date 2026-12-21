@@ -1,0 +1,4 @@
+conditional	16 operation schemas	compatible restrictions on one transition, grouped retirement order
+local	499 556	private carrier closure, raw read frame, typed partition
+conditional	508 536 546 -> 502 561 -> 462	semantic support under service transport
+open	12b	05b 09b 06a 12c, recursive heap and suspended frame 05c

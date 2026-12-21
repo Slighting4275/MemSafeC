@@ -6,6 +6,10 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen paste operands (GD36)
+
+Run `make -j6 verify-gd36` to check which private vector operations can update an operand, how copies retain spelling and hide history, and which assumptions must hold together at a paste. The [qualification report](docs/verification/gd36/report.md) explains why the original caller theorem remains open. The [standalone commands](docs/verification/gd36/replay.md) separate finite replay, conditional proofs and the production demand.
+
 ### Bindgen input descriptors (GD35)
 
 Bindgen can expand a macro successfully even when the verification tool misses state that the caller will read again. In this two-line header the caller still needs the length of its input stack after the macro finishes.

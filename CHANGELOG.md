@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen operand verification (GD36)
+
+- Corrected incremental rebuilds after changes to bindgen.c, token.h and related verification inputs. Added a [dependency audit and clean-build comparison](docs/verification/gd36/review.md).
+- Added independent checks for private vector access, argument layout, constructor history and compatible projections across both paste folds. [The production theorem](docs/verification/gd36/handoff.md) still needs a common live caller and service state.
+
 ### MSC-024 corrective replay before GD36
 
 - Bound raw retirements to earlier live owners, checked edge roles and current allocation events, and tied optional copies to their completed constructors. The eight existing fixture certificates retain their original bytes.

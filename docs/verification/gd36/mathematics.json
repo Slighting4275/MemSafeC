@@ -1,0 +1,61 @@
+{
+  "milestone": "MSC-024 GD36",
+  "implementation": "a51c8e407a14f3d3b000a9a6ca01dc39bcf23b2f",
+  "parent": "816f5e2ce0173539fd408f7c7c8276ead1ec77b3",
+  "corrective_implementation": "5205c5a8e6f7eac7847f7b138fe93032c5b9051b",
+  "subject": "private bindgen route, all admitted finite prefixes and ordinary returns",
+  "before": {
+    "original": 12,
+    "open": 9,
+    "cycle_closed": 0,
+    "subdivisions": 18,
+    "scoped": ["05a", "09a", "12a"],
+    "continuous_window": [1056, 1076]
+  },
+  "after": {
+    "original": 12,
+    "retained": ["P01", "P02"],
+    "retained_conditional": ["P04"],
+    "open": ["P03", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12"],
+    "cycle": ["P03", "P05", "P06", "P09", "P12"],
+    "cycle_closed": 0,
+    "subdivisions": 18,
+    "scoped": ["05a", "09a", "12a"],
+    "remaining": ["03a", "03b", "03c", "05b", "05c", "06a", "06b", "07a", "08a", "09b", "10a", "11a", "12b", "12c", "12d"],
+    "continuous_window": [1056, 1076],
+    "original_discharge": 0,
+    "new_original_dependencies": 0,
+    "new_original_assumptions": 0,
+    "transfers": 0,
+    "reopened": 0,
+    "gross": 0,
+    "net": 0
+  },
+  "observed": {"guarded_pastes": 3, "successful": 2, "failed": 1},
+  "finite_replay": {"identical_pins": 8, "negative": [15, 14], "renamings": 2},
+  "proof": {
+    "version": "GD36/1",
+    "local": ["direct carrier closure", "raw read frame", "typed family and slot partition"],
+    "conditional": ["service transport", "ordered constructors", "common substitution", "group retirement order"],
+    "transition_schemas": 16,
+    "columns": 22,
+    "guard_pairs": {"502": 5, "561": 8},
+    "negative_controls": 24,
+    "exit": {"conditional": 0, "instance": 0, "historical_demand": 75, "production": 86},
+    "original_scope": {"12b": false, "12b.1": false, "12b.2": false, "12b.3": false, "12b.4": false, "12b.5": false, "536": false, "546": false},
+    "missing": ["05b", "09b", "06a", "12c", "05c"],
+    "production_trust_reduction": false,
+    "additional_local_trust": ["carrier and constructor maps", "term and service interpretation", "source use matcher"]
+  },
+  "wider": {
+    "A": "retained under host contract",
+    "B": "open",
+    "C": "open",
+    "class_5": 4,
+    "scalar_frames": [6,52],
+    "shared_writers": [0,52],
+    "insertion_sites": [0,40],
+    "global_T2": [0,2],
+    "open": ["class 6", "class 7", "universal h", "MSC-024", "M1", "M2", "P1", "P2", "V1", "H1", "R1"]
+  }
+}
