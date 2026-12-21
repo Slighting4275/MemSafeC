@@ -1415,3 +1415,4 @@ include verification/gd33.mk
 include verification/gd34.mk
 
 include verification/gd35.mk
+include verification/gd36.mk

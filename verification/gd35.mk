@@ -20,8 +20,13 @@ $(LIVE35)/events.h: $(D35)/events.h
 	cp $< $@.new.$$$$ && mv -f $@.new.$$$$ $@
 $(T35)_control: override FLAGS35 := -DOMIT_DESCRIPTOR35
 $(T35)_orders: override FLAGS35 := -DORDER34
-$(T35)_observe $(T35)_orders $(T35)_control: $(G31)/resource.h $(G31)/frames.h
-$(T35)_observe $(T35)_orders $(T35)_control: $(G35)/observe.c $(LIVE35)/subject.inc $(LIVE35)/events.h $(LIVE35)/physical.h $(G35)/witness.h $(G35)/lineage.h $(G35)/access.h $(G35)/spelling.h $(G34)/derive.c $(G34)/retain.h $(G32)/events.h $(G30)/events.h $(G29_OBJS)
+# The reference images and the three observer variants include the same bindgen TU.
+GD34_COMPARATORS := $(addprefix $(T34)_,derive copy registered cleanup orders)
+GD35_OBSERVERS := $(T35)_observe $(T35)_orders $(T35)_control
+$(GD34_COMPARATORS) $(GD35_OBSERVERS): $(G31)/resource.h $(G31)/frames.h src/tools/bindgen.c src/tools/bindgen.h
+$(GD34_COMPARATORS) $(GD35_OBSERVERS): src/common/arena.h src/common/diag.h src/common/span.h src/common/intern.h \
+    src/front/pp.h src/front/lex.h src/front/token.h src/front/parse.h src/front/ast.h
+$(GD35_OBSERVERS): $(G35)/observe.c $(LIVE35)/subject.inc $(LIVE35)/events.h $(LIVE35)/physical.h $(G35)/witness.h $(G35)/lineage.h $(G35)/access.h $(G35)/spelling.h $(G34)/derive.c $(G34)/retain.h $(G32)/events.h $(G30)/events.h $(G29_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) $(FLAGS35) -I$(LIVE35) -I$(G35) -Iverification -I$(G34) -o $@.new.$$$$ $< $(G29_OBJS) && mv -f $@.new.$$$$ $@
 $(T35)_regression: $(G35)/regression.c tests/test_process.c tests/test_process.h
@@ -63,3 +68,11 @@ verify-gd35: verify-gd34 $(addprefix gd35-,$(ORDERS34)) $(T35)_observe $(T35)_co
 verify-proofs verify-bindgen-route: verify-gd35
 .PHONY: verify-gd35-replay
 verify-gd35-replay: verify-gd35
+
+# The GD28 shared sources import the older grammar and production types.
+$(T32)_check $(T35)_descriptors $(T35)_replay: verification/gd16_subject.h verification/gd18_kernel.h \
+    verification/gd18_collect.h verification/gd18_export.h src/common/intern.h \
+    src/common/arena.h src/common/span.h
+$(T32)_check: $(G29)/source.c src/backend/sha256.h src/front/token.h
+$(T35)_descriptors: src/front/token.h
+$(T35)_regression: tests/m13c/harness.h
