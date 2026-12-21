@@ -143,5 +143,21 @@ static void boundaries(void) {
     REQUIRE(!admission(&a,nullptr,28*GIB));
     REFUSE(committed,70*GIB,"below target with pressure");
     REFUSE(recent,11,"below target with pressure");
+    Pressure before=a;
+    before.capacity=170*GIB;
+    before.meta=24*GIB;
+    before.occupied=16564764672;
+    before.charged=17668308992;
+    REQUIRE(!admission(&before,nullptr,GIB));
+    p=before;
+    p.charged=20746240000;
+    REQUIRE(!admission(&p,&before,GIB));
+    p.occupied+=2*GIB;
+    REQUIRE(!strcmp(admission(&p,&before,GIB),"metadata burst"));
+    before.occupied=16555769856;
+    before.charged=18396069888;
+    p=before;
+    p.charged=20865974272;
+    REQUIRE(!admission(&p,&before,GIB));
 #undef REFUSE
 }

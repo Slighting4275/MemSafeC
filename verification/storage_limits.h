@@ -26,7 +26,11 @@ static const char *admission(Pressure *p,const Pressure *prior,uint64_t remainin
     if (p->meta-p->charged<2*GIB) return "metadata";
     if (prior && (p->uptime<prior->uptime || p->io<prior->io || p->full<prior->full))
         return "counter reset";
-    if (prior && p->charged>prior->charged && p->charged-prior->charged>=2*GIB)
+    /* bytes_may_use includes transient delayed-allocation reservations.
+       Count them against headroom, never as on-disk growth. */
+    if (prior && ((p->occupied>prior->occupied && p->occupied-prior->occupied>=2*GIB) ||
+                  (p->charged>prior->charged && p->charged-prior->charged>=2*GIB &&
+                   p->meta-p->charged<=4*GIB)))
         return "metadata burst";
     if (p->unallocated<50*GIB &&
         (p->meta-p->charged<4*GIB || p->data-p->committed<GIB ||
