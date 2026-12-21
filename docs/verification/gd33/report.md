@@ -1,0 +1,38 @@
+# GD33 qualification of the private bindgen expansion
+
+| Decision at original scope | Result | Strongest evidence and missing implication |
+|---|---|---|
+| Exact returned child word at 414 | **NO** | Yes for the two checked headers. The ordered prefix law needs a represented macro result at every 598. |
+| Concrete heap preservation | **NO** | Selected active vectors, returns and releases replay. Distinct backing events and complete indirect residuals still have to be derived for all active frames. |
+| Safe publication at 534–536 | **NO** | Two cache uses and selected raw publications succeed. The arbitrary source and its dependencies must still survive earlier writes. |
+| All entry premises from bindgen | **NO** | The general prefix ends at root lexical return and first-window selection at 1056–1076. Neither processing service has the full required heap postcondition. |
+
+Implementation `e3e5ae8f7f26f32e526b439f5d242b3c569b760a` directly follows `5e95b077c2236291228f60caff1bf8eeee59a0c1`. The [ancestry](ancestry.txt) reaches GD23. The [GD32 baseline](../gd32/handoff.md), [formal scope](rules.md), [worked examples and smallest next lemma](handoff.md), [step comparison](steps.tsv) and [replay procedure](review.md) separate checked conditional deductions from observations.
+
+## Original obligations
+
+| Row | Producer and consumer | Evidence | Original conclusion and first missing fact |
+|---|---|---|---|
+| P03 | 420–450 and 554 to 408, 414 and 529 | [word](word.cert), GD32 joint | **NO**. Exact cache and suspended payloads require represented nested returns. |
+| P05 | 414 and 598 through 581–584 | [storage cases](check.tsv), [schedule review](schedule.tsv) | **NO**. Direct token pointer shape does not supply the actual disjoint retirement authorities and all surviving aliases. |
+| P06 | 290–392 to text, lookup, publication and later use | [component joins](components.tsv) | **NO**. Input bytes, formatting result, occupied inverse and durable ID histories are unproved for arbitrary nested services. |
+| P09 | 483–520 to 502, 508, 536 and 561 | [ordered reductions](word.cert), GD32 slices | **NO**. Each repeated arbitrary variadic selection needs its current represented segment. |
+| P12 | 508, 536 and 546 to 462 and 331–347, then 572 | [replay](check.tsv), [review](schedule.tsv) | **NO**. Construct the actual folded word, live spellings and strict tails under the same mutable history. |
+
+[All twelve decisions](obligations.tsv), [stable subpremises](premises.tsv), [route ledger](route-ledger.tsv), [exit matrix](exits.tsv) and [seven views](ledger.tsv) carry the original denominators. P01 and P02 retain their lexical and named-write scopes. P04 retains five **conditional** continuations. The [dependency graph](graph.tsv) has twenty directed edges, of which [ten](cycle.tsv) link the five mutually dependent rows. The local review recomputes transitive closure and verifies incoming IDs. The value needed at a return must come from an earlier activation step, including when procedure and program point recur. A same-state assumption discharges nothing.
+
+P07 stays open at active 1099 and ordinary 1152 including the paths through 612 and 650, definitions, diagnostics, includes and loop induction. P10 still needs every parser append from a complete delivered stream. P08 requires declaration and name lifetimes through type traversal and output. P11 needs all intermediate, partial and failed heaps through last use and teardown. No downstream claim follows from a dispatch table or a successful header. There are **zero gross and zero net original eliminations**, nine unresolved rows and no extension of the continuous general prefix. The [capability changes](capabilities.tsv) and [trust ledger](trust.tsv) identify what changed locally.
+
+## Evidence and counterexamples
+
+GD32's eleven starts, 127 ranked facts, six failed marked states and five child outcomes survive replay. The five Arg classes checked by GD32 and GD33 are cache hit, recursion-entry refusal, new successful child, new failed child and terminal stop. Only a successful entry on a miss reaches 414. For X itself the word bit additionally distinguishes empty and nonempty success and empty and nonempty failure. These four returning projections plus stop describe X, while the Arg classes also account for paths bypassing X. Neither terminal stop nor refusal implies rollback. After a returned false child the store at 416 still occurs. The guard at 498 or 528 prevents a failed result from becoming a later cache read in the control model. The full heap implications for every class remain open.
+
+The [event replayer](../../../verification/gd33/replay.c) constructs expected operations from the two fixed input token lists and their macro grammar. It checks 126 events, six X frames, 42 positions, eleven allocated backings, ten releases and one transfer. These counts concern tracked input and destination backings only. The successful output is the seven-token prototype. The failed child keeps one initialized token. No complete postcondition is inferred from its flag. [Six explicit orders](final-use.tsv) and the native run agree on the selected results. GD31's independent nested fixture still reports widget and get, 5,306 records, 252 states, 21 folds, 35 pastes, 28 scans and 14 resumed pops. The 120 evaluation permutations are a paste operand review. Nested counts 356, 357 and 358 in all six orders are finite evidence.
+
+The [rejection table](check.tsv) records fourteen event alterations, including equal text at different positions, a fabricated hit and a missing exit. Four changed word schemas fail. The [local survivor review](schedule.tsv) adds eight refusals. GD32 retains 28 negative checks, [254 altered derivations](review32.tsv) and [six invalid role substitutions](descriptors.tsv). [Promotion checks](decision.tsv) reject partial or conditional work submitted at stronger scope. No reachable production defect was established and no production source, instrumentation policy, language feature or optimization was changed.
+
+## Qualification
+
+**YES A** at the retained three-literal host contract. **NO B** through final consumption. **NO C** across shared callers. **NO Class 6**, **NO Class 7**, **NO universal primitive h**. The [machine-readable result](results.json) and [dashboard](dashboard.tsv) keep four Class 5 components, six of 52 scalar frames, zero of 52 universal writers, zero of 40 universal insertion sites and zero of two global T2 arms. The two historical edges are unchanged-table 78 → 83 when 10(C+1) < 7b and successful rehash 80 → 83 otherwise. The mismatch edge remains internal. This requires representable arithmetic and the applicable storage histories. Bindgen bypasses MIR scope entry. MERGE, PRIOR, NESTED, CONTROL and CONSUMER still depend on one composite assumption, 36 direct dependencies, 114 reachable pairs, four of twenty local criteria and ten upstream callers. Padding remains discharged. Helper-union and helper-assign remain strictly conditional. No historical premise or MSC-024 acceptance requirement was removed.
+
+[Individual decisions](status.tsv) remain open for M1, M2, P1, P2, V1, H1 and R1. Local Linux x86-64 execution, QEMU Linux AArch64, Wine Windows x86-64 and the two macOS cross-builds retain their separate classifications. Physical Linux AArch64, Windows x86-64, Intel macOS and Apple Silicon macOS plus independent external assessment remain outstanding. [Validation](validation.md), [attempts](attempts.tsv) and [local packages](packages.md) give the exact run evidence. GD17 review tarballs and the early GD5 executable remain unavailable.

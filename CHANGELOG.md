@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen expansion order and storage (GD33)
+
+- Added `verify-gd33` and `verify-bindgen-refinement` to check stack reversal, ordered emission, cache transfer and cleanup.
+- Added an independent check of 126 events in six expansion frames, including a one-token failure and repeated use of a successful result.
+- Recorded the [remaining caller obligations](docs/verification/gd33/premises.tsv). All five recursive obligations remain open. This milestone leaves production behavior and optimization settings unchanged.
+
 ### MSC-024 recursive bindgen argument publication (GD32)
 
 - Added a ranked certificate for recursive cache control and checks for raw and expanded selection, token copying, paste compaction and retained storage dependencies.

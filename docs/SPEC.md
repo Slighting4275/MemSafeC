@@ -113,6 +113,8 @@ valid index for a zero-byte operation. Unproved byte extents report
 
 ### Q3 — Preprocessor & System Headers
 
+The [GD33 expansion contract](verification/gd33/rules.md) requires an ordered output prefix, distinct occurrences, current storage and surviving references at each rescan. Returning failure can leave committed tokens in a marked argument cache. Only a successful expansion authorizes later selection. These are verification obligations for the existing implementation. The general recursive caller proof remains open.
+
 The [GD31 verification contract](verification/gd31/rules.md) requires a paste to consume initialized operands, preserve the unread suffix and retain valid spellings and hide histories through rescan. Replacement of a backing allocation invalidates its old views even when its address is reused. A mutable symbol table may change representation while preserving earlier symbol meanings. The [caller ledger](verification/gd31/obligations.tsv) identifies the remaining proof obligations for private bindgen.
 
 - Standalone C23 preprocessor (`src/front/pp.c`) for Safe C23 sources, our `stdlib/`, and curated annotated libc shim headers.

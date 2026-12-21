@@ -1,0 +1,10 @@
+48	sc_pp_expand_arg	sc_pp_expand
+95	sc_pp_expand	sc_pp_expand_macro
+projection	101 sites	76 pairs	18 callers	3 by value
+leaf	sc_pp_find_macro
+leaf	sc_pp_identifier
+leaf	sc_pp_hidden
+leaf	sc_pp_arg_tokens
+bodies	22
+GD29	44 complete	44 partial	2 terminal
+GD30	6 orders	3 counts	18 distinct joins

@@ -1,0 +1,17 @@
+stage	observation	disposition
+history	GD29 linked fixtures, GD30 Wine readiness and GD32 paused release retained	see the respective historical records for retries
+development	initial Fil-C rule lacked required atomic rename policy	repaired before implementation commit and reran
+policy	GD31 and GD32 scratch Git archives taken from subdirectory omitted top-level Makefile, both Make 2	re-extracted from the repository root and reproduced 279 and 283 commands
+inventory	early generated comparison lacked 294 current tests	all 1382 identity checks passed after generation
+private	before writes.tsv existed both historical paths and disposable copies returned 1 at check 12	both current complete checks passed after generation and both missing and altered controls returned 1
+preprocessing	first A pass lacked generated arena_lifecycle.c and exited 1	complete 224-input A pass after generating the dependency
+supplement	reused static translation buffer during schedule type check returned 1	test the type before reading next translation, eight negative controls passed
+staging	historical review29 implementation tree predates its own unit manifest, source copy failed	read the committed manifest in the candidate, copied and verified 55 exact old units
+supplement	A repetition utility returned 1 before its output directory existed	created independent investigation directories, all 100 pairs per build passed
+supplement	on each extraction eight review commands returned Make 2 before GD24–27 preprocessed subjects were ready	retained early logs and all 16 successful reruns with the same flags
+comparison	early deterministic comparison returned Make 2 on absent scan.tsv	waited for the supplemental retries, all 203 and both additional inventories matched
+release	reporter 1 and Make 2	full target evidence missing with all nine gates passed
+pre-tag	Make 2	zero failures, three unsupported groups
+fuzz	Make 2 and direct runner 1	261 supported resolutions and 60 historical exclusions, saved decisions match
+certificate	standalone altered order, stale generation, erased prefix and premature free each returned 1	expected reasons 6, 3, 4 and 1 checked against complete input files
+test	Make 2	zero failures and four unsupported groups

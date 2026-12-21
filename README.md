@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen expansion order (GD33)
+
+The preprocessor can return a partial result when a nested macro fails. GD33 follows each token from the rescan stack to the argument cache and tracks when the caller uses or frees it. The independent replay distinguishes two copies of `widget` and checks a failed expansion that leaves `start` in the cache.
+
+Run `make -j6 verify-gd33` with the pinned Fil-C installation. The [report](docs/verification/gd33/report.md) explains which sequence properties hold under caller assumptions and why general heap preservation remains open. [Replay the examples](docs/verification/gd33/review.md) or inspect the [remaining proof step](docs/verification/gd33/handoff.md).
+
 ### Bindgen argument publication (GD32)
 
 A macro argument can be marked as expanded even when expansion failed. GD32 checks the paths that prevent a failed child from supplying a later cache hit in the recursive control model. A focused bindgen run follows two raw operands through token pasting, then uses the cached result twice. A second run records cleanup after partial expansion.

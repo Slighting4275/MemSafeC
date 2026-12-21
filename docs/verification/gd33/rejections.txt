@@ -1,0 +1,4 @@
+build/audit/faults/erase.log:event 122 C vs C reason 4
+build/audit/faults/free.log:event 48 F vs H reason 1
+build/audit/faults/reorder.log:event 62 E vs E reason 6
+build/audit/faults/stale.log:event 43 P vs P reason 3
