@@ -1,0 +1,10 @@
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd37/seed/failure.h:2:5
+   |
+  2 | int K(* wid)(void);
+   |     ^
+error[SC0029]: '##' must produce a single valid token
+  --> verification/gd37/seed/failed_child.h:3:7
+   |
+  3 | F(int K(* wid)(void));
+   |       ^

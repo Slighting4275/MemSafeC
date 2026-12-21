@@ -20,7 +20,7 @@ $(T30)_proof: $(G30)/proof.c $(G30)/source.c $(G30)/scanner.h $(G30)/frame.h $(G
 	$(FILCC) $(VERIFY_FLAGS) -Iverification -o $@.new.$$$$ $< $(G30)/source.c $(G28_SHARED) && mv -f $@.new.$$$$ $@
 .PHONY: verify-gd30 verify-gd30-private verify-bindgen-frames
 verify-gd30-private: $(T30)_private verify-write-preservation
-	$< "$(GD29_REVIEW)" "$(GD29_SOURCE)"
+	@$< "$(GD29_REVIEW)" "$(GD29_SOURCE)"
 $(D30)/%.tsv: $(T30)_% verify-gd29
 	@mkdir -p $(dir $@)
 	$< >$@.new 2>$@.err && mv -f $@.new $@

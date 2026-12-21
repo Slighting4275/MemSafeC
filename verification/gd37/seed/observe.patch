@@ -1,0 +1,65 @@
+--- pp.c
++++ watched.c
+@@ -231,2 +231,4 @@
+
++#include "observe.h"
++
+ static constexpr size_t SC_PP_MAX_EXPANSION_WORK = 1000000;
+@@ -314,2 +316,3 @@
+     const char *second = sc_pp_text(pp, &right, &b);
++    read_seed(pp, left, first, a, right, second, b);
+     if (a > SC_PP_MAX_GENERATED_SPELLING || b > SC_PP_MAX_GENERATED_SPELLING - a) {
+@@ -321,2 +324,4 @@
+     memcpy(text + a, second, b);
++    check_retained(pp);
++    printf("copied %zu %.*s\n", a+b, (int)(a+b), text);
+     text[a + b] = '\0';
+@@ -413,2 +418,3 @@
+     if (!sc_recursion_enter(pp->diag, span)) return false;
++    lend_seed(pp, raw, arg);
+     bool ok = sc_pp_expand(pp, sc_pp_arg_tokens(raw, *arg), arg->count, &arg->expansion);
+@@ -416,2 +422,3 @@
+     arg->expanded = true;
++    restore_seed(pp, raw, arg, ok);
+     return ok;
+@@ -425,2 +432,3 @@
+         ScPpToken current = input->data[--input->len];
++        capture_seed(pp, 425, current, input->len, depth);
+         ScTokKind kind = current.token.kind;
+@@ -445,2 +453,3 @@
+             sc_pp_push(raw, current);
++            capture_seed(pp, 445, raw->data[raw->len-1], raw->len-1, args[index].count);
+         }
+@@ -534,4 +543,6 @@
+                         ScPpToken sub = data[j];
++                        capture_seed(pp, 534, sub, j, len);
+                         if (j == 0) sub.token.has_leading_space = tok.has_leading_space;
+                         if (!sc_pp_add_replacement(pp, out, sub)) return false;
++                        capture_seed(pp, 536, out->data[out->len-1], out->len-1, out->len);
+                     }
+@@ -580,2 +591,3 @@
+     }
++    printf("cleanup %d %zu\n", ok, raw.len);
+     for (size_t i = 0; i < count; ++i) free(args[i].expansion.data);
+@@ -590,2 +602,3 @@
+     for (size_t i = count; i > 0; --i) sc_pp_push(&input, tokens[i - 1]);
++    for (size_t s = 0; s < input.len; ++s) capture_seed(pp, 590, input.data[s], s, count);
+     bool ok = true;
+@@ -593,2 +606,3 @@
+         ScPpToken item = input.data[--input.len];
++        if (!read_done) printf("pop %zu %u\n", input.len, item.spelling.offset);
+         ScToken tok = item.token;
+@@ -610,4 +624,9 @@
+         sc_pp_push(&source, (ScPpToken){ .token = raw[i], .spelling = raw[i].span });
++        capture_seed(pp, 610, source.data[i], i, count);
+     }
++    retained = &source;
++    printf("entry %zu\n", source.len);
+     bool ok = sc_pp_expand(pp, source.data, source.len, out);
++    check_retained(pp);
++    retained = nullptr;
+     free(source.data);
+@@ -1048,2 +1067,3 @@
+
++    lexical_seed(pp, file_id, &raw);
+     bool active_stack[SC_PP_MAX_IF_DEPTH] = {};
