@@ -1,0 +1,121 @@
+record	exit	command
+B.wine	0	make prepare-legacy-wine
+B.proofs	0	make -j2 TRANSLATION_REV=5b1e11724e1588bbeb0b3fb1925237d18f605645 verify-proofs
+B.invariants	0	make -j2 verify-invariants
+B.semantics	0	make -j2 verify-semantics
+B.backends	0	make -j2 verify-backends
+B.optimizations	0	make -j2 verify-optimizations
+B.coverage	0	make -j2 verify-coverage
+B.safety	0	make -j2 safety-test
+B.vector	0	make -j2 verify-vector-targets
+B.cross	0	timeout 300 make -j3 TRANSLATION_REV=5b1e11724e1588bbeb0b3fb1925237d18f605645 verify-cross-targets
+B.images	0	make -j2 TRANSLATION_REV=5b1e11724e1588bbeb0b3fb1925237d18f605645 prepare-hardware-probes
+B.replay	0	build/tests/gd35_replay build/gd35/fold.cert
+B.words	0	build/tests/gd34_replay build/gd35/word.cert
+B.live	0	build/tests/gd35_replay --live pair build/gd35/pair.live
+B.min	0	build/tests/gd35_replay --live min build/gd35/min.live
+B.policy	0	make verify-filc-policy
+B.derive	0	build/tests/gd36_derive
+B.proofmatch	0	cmp ../B.derive build/gd36/operand.cert
+B.conditional	0	build/tests/gd36_check --conditional ../B.derive
+B.instance	0	build/tests/gd36_check --instance ../B.derive
+B.production	86	build/tests/gd36_check --production ../B.derive
+B.regress	0	build/tests/gd36_regress
+B.gd37	0	build/tests/gd37_derive
+B.match37	0	cmp ../B.gd37 build/gd37/argument.cert
+B.check37	0	build/tests/gd37_check --check ../B.gd37
+B.services37	0	build/tests/gd37_check --services ../B.gd37
+B.suspended37	0	build/tests/gd37_check --suspended ../B.gd37
+B.witness37	0	build/tests/gd37_check --witness ../B.gd37
+B.remaining37	0	build/tests/gd37_check --remaining ../B.gd37
+B.demand37	86	build/tests/gd37_check --production ../B.gd37
+B.regress37	0	build/tests/gd37_regress
+B.stage	0	build/tests/gd36_regress --stage build/gd36/extracted
+C.wine	0	make prepare-legacy-wine
+C.proofs	0	make -j2 TRANSLATION_REV=5b1e11724e1588bbeb0b3fb1925237d18f605645 verify-proofs
+C.invariants	0	make -j2 verify-invariants
+C.semantics	0	make -j2 verify-semantics
+C.backends	0	make -j2 verify-backends
+C.optimizations	0	make -j2 verify-optimizations
+C.coverage	0	make -j2 verify-coverage
+C.safety	0	make -j2 safety-test
+C.vector	0	make -j2 verify-vector-targets
+C.cross	0	timeout 300 make -j3 TRANSLATION_REV=5b1e11724e1588bbeb0b3fb1925237d18f605645 verify-cross-targets
+C.images	0	make -j2 TRANSLATION_REV=5b1e11724e1588bbeb0b3fb1925237d18f605645 prepare-hardware-probes
+C.replay	0	build/tests/gd35_replay build/gd35/fold.cert
+C.words	0	build/tests/gd34_replay build/gd35/word.cert
+C.live	0	build/tests/gd35_replay --live pair build/gd35/pair.live
+C.min	0	build/tests/gd35_replay --live min build/gd35/min.live
+C.policy	0	make verify-filc-policy
+C.derive	0	build/tests/gd36_derive
+C.proofmatch	0	cmp ../C.derive build/gd36/operand.cert
+C.conditional	0	build/tests/gd36_check --conditional ../C.derive
+C.instance	0	build/tests/gd36_check --instance ../C.derive
+C.production	86	build/tests/gd36_check --production ../C.derive
+C.regress	0	build/tests/gd36_regress
+C.gd37	0	build/tests/gd37_derive
+C.match37	0	cmp ../C.gd37 build/gd37/argument.cert
+C.check37	0	build/tests/gd37_check --check ../C.gd37
+C.services37	0	build/tests/gd37_check --services ../C.gd37
+C.suspended37	0	build/tests/gd37_check --suspended ../C.gd37
+C.witness37	0	build/tests/gd37_check --witness ../C.gd37
+C.remaining37	0	build/tests/gd37_check --remaining ../C.gd37
+C.demand37	86	build/tests/gd37_check --production ../C.gd37
+C.regress37	0	build/tests/gd37_regress
+C.stage	0	build/tests/gd36_regress --stage build/gd36/extracted
+alias/focused.log	0	make -j2 verify-gd2 verify-gd3 verify-gd4 verify-gd5 verify-gd6 verify-gd7 verify-gd8 verify-gd9 verify-gd10 verify-gd11 verify-gd12 verify-gd13 verify-gd14 verify-gd15 verify-gd16 verify-gd17 verify-gd18 verify-gd19 verify-gd20 verify-gd21 verify-gd22 verify-gd23 verify-gd24 verify-gd25 verify-gd26 verify-gd27 verify-gd28 verify-gd29 verify-gd30 verify-gd31 verify-gd32 verify-gd33 verify-gd34 verify-gd35 verify-gd36 verify-gd37 verify-bindgen-refinement verify-bindgen-induction verify-bindgen-heap verify-bindgen-frames verify-bindgen-append verify-bindgen-retirement verify-bindgen-trace verify-production-component verify-t2-incoming-edges verify-t2-caller-applicability verify-component-composition verify-pp-text verify-bindgen-orders verify-bindgen-lifetime verify-bindgen-vector verify-bindgen-lexer verify-bindgen-dynamic verify-bindgen-consumers verify-bindgen-child verify-bindgen-cache verify-bindgen-processing verify-bindgen-final verify-bindgen-route verify-bindgen-spelling verify-bindgen-format verify-bindgen-scan verify-bindgen-constructors verify-bindgen-recursion verify-bindgen-queries verify-bindgen-last-use verify-historical-decisions IDENTITY_BASELINE=build/gd34-parent
+alias/wide.log	0	make verify-gd28-wide
+alias/aliases.log	0	make -rR -j2 -f build/aliases.mk aliases
+alias/aliases2.log	0	make -rR -j2 verify-gd2-syntax verify-gd2-branches verify-gd2-state verify-independent-semantics verify-production-replay verify-historical-artifacts verify-evidence-preservation verify-assumption-discharge verify-destructor-contract-refinement verify-indirect-ownership-transfer verify-loan-multiplicity-proof verify-loop-reference-conflict verify-lowered-callers verify-lowered-release-authority verify-mathematical-assumptions verify-ownership-loop-correspondence verify-padding-discharge verify-reference-substitution verify-runtime-continuations verify-runtime-failure-continuations verify-runtime-failure-theorem verify-runtime-release verify-solver-copy-equivalence verify-stream-effect-correspondence verify-gd10-certificates verify-gd11-certificates verify-gd12-certificates verify-gd13-certificates verify-gd14-certificates verify-gd15-certificates verify-gd16-certificates verify-gd17-certificates verify-gd18-certificates verify-gd19-certificates
+alias/codegen.log	0	make codegen-identity IDENTITY_BASELINE=build/gd34-parent
+alias/relinks.log	0	make -rR -f build/final/relinks.mk links
+alias/publish.log	0	make BIN_RELEASE=build/final/publish/safec23 release
+alias/compile.log	0	/opt/fil/bin/filcc -std=c23 -Wall -Wextra -Werror -O2 -g -Itests -Isrc -Iinclude build/final/publication_pair.c tests/test_process.c -o build/final/publication_pair
+alias/publication.log	0	build/final/publication_pair
+alias/solver.log	0	make -rR -j2 -f build/final/solver/solver.mk solver16
+legacy/pre-tag.log	2	make pre-tag
+legacy/fuzz.log	2	make fuzz-replay
+legacy/saved.log	0	make verify-saved-decisions
+retry-private-a.log	1	build/tests/gd30_private [restricted inputs]
+retry-private-b.log	1	build/tests/gd30_private [restricted inputs]
+retry-private-missing.log	1	build/tests/gd30_private [restricted inputs]
+retry-private-changed.log	1	build/tests/gd30_private [restricted inputs]
+post-private-a.log	0	build/tests/gd30_private [restricted inputs]
+post-private-b.log	0	build/tests/gd30_private [restricted inputs]
+post-private-missing.log	1	build/tests/gd30_private [restricted inputs]
+post-private-changed.log	1	build/tests/gd30_private [restricted inputs]
+main/gd35.log	0	make -j6 verify-gd35
+main/gd36.log	0	make -j6 verify-gd36
+main/stage.log	0	make -j6 verify-gd36-stage
+main/gd37.log	0	make -j6 verify-gd37
+main/proofs.log	0	make -j6 verify-proofs
+main/policy.log	0	make verify-filc-policy
+main/scope.log	0	make -j6 verify-universal-scope-entry
+main/interner.log	0	make verify-interner-invariant
+main/history.log	0	make verify-interner-history
+main/hardware.log	0	make -j6 prepare-hardware-probes
+main/safety.log	0	make safety-validation
+main/release.log	2	env VERIFY_CROSS=1 make -j6 release-validation
+main/replay.log	0	make -j6 verify-gd35-replay
+test/test.log	2	make test
+baseline.log	0	make -j6 verify-filc-policy verify-gd36-stage
+A.dist	0	make dist
+T.dist	0	make dist
+L.dist	0	make dist
+legacy/fuzz.runner	1	./build/tests/fuzz_m3 --replay build/m6c-baseline build/native-coverage
+fuzz.tsv	0	./audit35 exclusions
+incremental.log	0	make -j6 verify-gd37-incremental
+B.omissions	0	../inspect ../B.gates ../B-audit
+C.omissions	0	../inspect ../C.gates ../C-audit
+hardware/seal.log	0	make SHELL=/bin/bash -rR -f seal.mk rebuild
+hardware/probe.log	0	make -rR -f probe-runs.mk probes
+bc-subjects.log	0	make -rR -j2 -f resume/final.mk subjects-B subjects-C
+bc-extractions.log	0	make -rR -f resume/final.mk preserved-B preserved-C
+stage-bc.log	0	make -rR -f review.mk stage-B stage-C
+subjects-a.log	0	make -rR -f resume/final.mk subjects-A
+stage-a.log	0	make -rR -f review.mk stage-A
+pack.log	0	make -rR -j2 -f pack.mk check-primary check-compact
+check-primary/replay.log	0	make -rR -j3 --output-sync=target -C check-primary/review37 -f replay.mk all
+check-compact/replay.log	0	make -rR -j3 --output-sync=target -C check-compact/review37 -f replay.mk all
+comparison.log	0	make -rR -f resume/final.mk compare retained
+post-archives.log	0	make -rR -f resume/final.mk archive-A archive-B archive-C

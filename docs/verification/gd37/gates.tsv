@@ -1,0 +1,10 @@
+gate	safety A	release A	extraction B	extraction C	omissions	unexpected limits	release seconds
+verify-invariants	0	0	0	0	0	0	0.114
+verify-semantics	0	0	0	0	0	0	0.102
+verify-proofs	0	0	0	0	0	0	113.453
+verify-backends	0	0	0	0	0	0	11.315
+verify-optimizations	0	0	0	0	0	0	7.781
+verify-coverage	0	0	0	0	0	0	3.527
+safety-test	0	0	0	0	0	0	29.102
+verify-cross-targets	outside plan	0	0	0	0	0	129.432
+verify-vector-targets	outside plan	0	0	0	0	0	0.139

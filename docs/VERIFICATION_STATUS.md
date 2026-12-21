@@ -1,5 +1,7 @@
 # MemSafeC verification dashboard
 
+The [GD37 assessment](verification/gd37/report.md) checks the collected slot and conditional restoration of a read loan. [The first unresolved inference](verification/gd37/handoff.md) concerns the referenced spelling and hide resources at the argument pop. Nine of twelve original obligations remain open, including all five cycle members. The [machine-readable ledger](verification/gd37/mathematics.json) records zero original premise eliminations.
+
 The [GD36 assessment](verification/gd36/report.md) adds private address-flow, family layout and conditional occurrence transport checks. The [first missing inference](verification/gd36/handoff.md) is still production applicability at capture. Original counts remain 9/12 open, 0/5 cycle rows closed and 3/18 scoped or conditional discharges. See [validation](verification/gd36/validation.md) and [independent replay](verification/gd36/replay.md).
 
 The [corrective replay review](verification/gd35/replay-review.md) resolves the four original fixture discrepancies. The [current contract](verification/gd35/replay.md) checks one consistent history for each record. The [qualification evidence](verification/gd35/replay-validation.md) is separate from mathematical closure. The cycle remains 0/5 closed, with 9/12 original obligations open and 3/18 subdivisions discharged at restricted scope. [GD36 prerequisites](verification/gd35/replay-handoff.md) retain the five parts of 12b.

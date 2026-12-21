@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen argument preservation (GD37)
+
+- Added source-bound checks for collection, backing replacement, private address transfers and suspended read restoration. [03a and 12b remain open](docs/verification/gd37/report.md).
+- Separated proof I/O failure from malformed proof records. Extended verification dependencies and the clean versus incremental comparison. No production compiler behavior changed.
+
 ### MSC-024 bindgen operand verification (GD36)
 
 - Separated the checker's operand rules from proof generation, tracked owner retirement through cleanup and added proof record diagnostics. The [standalone replay check](docs/verification/gd36/follow-up.md) verifies the runtime inputs and compares primary and restored compact copies.
