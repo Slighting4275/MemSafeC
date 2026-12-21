@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen descriptor correspondence (GD35)
+
+- Added a verification-only root for each active input descriptor and a control that retains only the backing for that input.
+- Checked the eight successful and seven failed non-null cleanup observations and followed actual publications into both paste folds.
+- Added independent replay of conditional operand coordinates. The [general heap argument](docs/verification/gd35/operands.md) still needs current permissions, spelling histories and service effects.
+
 ### MSC-024 bindgen token lifetime (GD34)
 
 - Added `verify-gd34` to the proof and bindgen verification routes while preserving the GD33 checker and historical pins.

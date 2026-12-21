@@ -1,0 +1,19 @@
+id	parent	producer	consumer	quantified domain and required conclusion	depends on	evidence at freeze	status
+03a	33.X414	420–450	408,520	every accepted nonempty argument slice denotes the same ordered raw occurrences up to last read	05c,06a	slices32	open
+03b	33.X414	554,414	416,529	every suspended parent retains payloads and earlier slots outside the child's output	05c,12d	joint32	open
+03c	33.X414	590–600	414	every ordinary child returns its exact ordered emissions including failure prefixes	12d,05c,06b	word33	open
+05a	33.F581	589,598	581–584	every active caller input descriptor at a non-null macro retirement in observer domain has its typed fields covered independently of backing	activation,services	red 584	open
+05b	33.F581	235–245,593	462,579	descriptor and current generation realize initialized word after every admitted vector edit in expansion	05c,03a	push29	open
+05c	33.F581	414,598,services	581–584	all surviving roots and indirect effects mapped with current permissions, no escaping interior at each free	P02,03b,12d	ownership34	open
+06a	33.S340	290–302	313–322,357–389	every selected spelling interval survives both queries or formatting stops safely	06b,12c	text28	open
+06b	33.S340	75–114 intern.c	340,388–389	all writer calls preserve earlier meanings, live queries and occupied inverse across growth	12c,05c	history32	open
+07a	33.L650	1099–1152	1056	every active skipped directive include and ordinary iteration produces next window or exit	P01,05c,06b,09b	boundary32	open
+08a	33.D48	parse 2102–2158	bindgen 11–115	every delivered declaration graph remains usable through final emission	10a	pointer28	open
+09a	33.V536	498,528	529,534	after a false selection no later cache read by that substitution or its enclosing optional substitutions before abandoning the invocation	P04,ordinary control	partial33	open
+09b	33.V536	483–536	502,508,561	every selected family produces ordered occurrences including skipped repeated comma and failed cases	03a,03c,12b,12c	joint32	open
+10a	33.P2121	processing,parse 87	parse 2121–2158	every delivered stream admits cursor and merged append operations	07a	first30	open
+11a	33.B121	1042–1198,parse	bindgen 80–121	all partial and complete heaps remain disposable through last use and I/O	07a,08a	exits33	open
+12a	33.M572	536,546,508	462	both folds on every ordinary defined prefix select initialized compacted left and untouched right positions with correct occurrence lineage, independent of payload meanings	typed append,frame	fold32	open
+12b	33.M572	536,546,508	462	both selected occurrences have current TokenRep and compatible permissions on this heap even across earlier paste writes	05b,09b,06a,12c	word33	open
+12c	33.M572	305–348	462,469	every scan and hide construction establishes exact durable result or exact failed service heap	06a,06b,05c	scanner30	open
+12d	33.M572	563–579	598,593	every scheduled survivor and pending remainder preserves spacing provenance and active dependencies	12b,12c,05c	schedule33	open

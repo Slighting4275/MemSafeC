@@ -113,6 +113,8 @@ valid index for a zero-byte operation. Unproved byte extents report
 
 ### Q3 — Preprocessor & System Headers
 
+The [GD35 vector relation](verification/gd35/correspondence.md) distinguishes a live descriptor from its current backing and the initialized sequence. A copied descriptor carries only the permissions transferred by its caller. Observation of a length field and safe retirement of a backing are separate judgments. The [paste rule](verification/gd35/operands.md) requires a compacted left occurrence and an untouched right occurrence in the same active heap, with current permissions and spelling histories.
+
 The [GD33 expansion contract](verification/gd33/rules.md) requires an ordered output prefix, distinct occurrences, current storage and surviving references at each rescan. Returning failure can leave committed tokens in a marked argument cache. Only a successful expansion authorizes later selection. These are verification obligations for the existing implementation. The general recursive caller proof remains open.
 
 The [GD34 cleanup contract](verification/gd34/rules.md) requires every use to follow its occurrence producer. Reuse of an interned key does not establish that occurrence. A surviving token must retain its authorized spelling and hide history through each intervening write, relocation and free. The checker must account for all future references, including interior aliases. Coverage of an observed graph alone leaves the general production correspondence open.

@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen input descriptors (GD35)
+
+Run `make -j6 verify-gd35` to check the caller's input descriptor at macro cleanup and replay the operand position proof for both paste loops. A control removes the descriptor while keeping the token backing. The regression follows the same object to the next pop.
+
+The [qualification record](docs/verification/gd35/report.md) distinguishes the observed coverage from the remaining permission and spelling obligations. [Replay instructions](docs/verification/gd35/review.md) include the failing general implication.
+
 ### Bindgen token lifetime (GD34)
 
 Run `make -j6 verify-gd34` to replay macro expansion with scan and schedule events in one order. The live observer checks which hide node the union constructed and follows retained references before each cleanup. The standalone certificate omits pointer identity, so both checks matter.

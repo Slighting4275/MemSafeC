@@ -1,0 +1,18 @@
+publish optional.data[j]
+publish sub
+publish replacement
+coordinates 1 2 1 2 -2 -1
+fold optional
+seed
+copy current used
+merge last next last
+reject left end operator call
+exit used
+fold body
+seed
+copy current used
+merge last next last
+reject left end operator call
+exit used
+failure 498 528 501 517 560
+end

@@ -1,0 +1,25 @@
+P01	P07	sc_pp_process_file	sc_lex_file	raw prefix
+P02	P05	sc_pp_expand	sc_pp_expand_macro	writes
+P03	P05	sc_pp_expand_arg	sc_pp_expand	slices
+P05	P03	sc_pp_substitute	sc_pp_expand_arg	surviving descriptors
+P03	P09	sc_pp_substitute	sc_pp_arg_tokens	slices
+P05	P09	sc_pp_substitute	sc_pp_substitute	nested frame
+P04	P09	sc_pp_substitute	sc_pp_expand_arg	guard balance
+P06	P12	sc_pp_paste	sc_pp_text	borrowed bytes
+P12	P06	sc_pp_paste	sc_lex_file	current inverse
+P09	P12	sc_pp_substitute	sc_pp_finish_pastes	optional prefix
+P12	P09	sc_pp_substitute	sc_pp_add_replacement	fold result
+P05	P12	sc_pp_expand_macro	sc_pp_finish_pastes	protected remainder
+P12	P05	sc_pp_expand	sc_pp_expand_macro	durable tokens
+P05	P07	sc_pp_expand_line	sc_pp_expand	resumed stack
+P06	P07	sc_pp_expand_source	sc_pp_expand_line	suffix
+P09	P07	sc_pp_substitute	sc_pp_expand_arg	argument result
+P07	P10	sc_run_bindgen	sc_parse	complete stream
+P10	P08	sc_parse	sc_check_source_tokens	cursor budget
+P08	P11	sc_run_bindgen	sc_bindgen_emit_type	type graph
+P07	P11	sc_run_bindgen	sc_preprocess_file	partial or complete heap
+recursive	sc_pp_expand
+recursive	sc_pp_expand_macro
+recursive	sc_pp_substitute
+recursive	sc_pp_expand_arg
+mutual	P03 P05 P06 P09 P12	joint induction needed	then P07 P10 P08 P11
