@@ -1,0 +1,19 @@
+observation 1 expected 40 observed 39
+observation 5 expected 40 observed 41
+observation 6 expected 41 observed 40
+observation 6 expected 41 observed 42
+observation 7 expected 47 observed 46
+observation 8 expected 47 observed 48
+observation 9 expected 49 observed 48
+observation 10 expected 49 observed 50
+observation 11 expected 57 observed 56
+observation 11 expected 57 observed 58
+observation 12 expected 74 observed 73
+observation 18 expected 74 observed 75
+observation 19 expected 119 observed 118
+observation 23 expected 119 observed 120
+observation 24 expected 123 observed 122
+observation 25 expected 123 observed 124
+observation 26 expected 126 observed 125
+observation 5 expected 40 observed 41
+17 rejected of 17 adjacent cross-stream swaps

@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Bindgen token lifetime (GD34)
+
+Run `make -j6 verify-gd34` to replay macro expansion with scan and schedule events in one order. The live observer checks which hide node the union constructed and follows retained references before each cleanup. The standalone certificate omits pointer identity, so both checks matter.
+
+The [qualification report](docs/verification/gd34/report.md) separates the two checked headers from the open general lifetime argument. See the [replay commands](docs/verification/gd34/review.md) and [retirement rules](docs/verification/gd34/rules.md).
+
 ### Bindgen expansion order (GD33)
 
 The preprocessor can return a partial result when a nested macro fails. GD33 follows each token from the rescan stack to the argument cache and tracks when the caller uses or frees it. The independent replay distinguishes two copies of `widget` and checks a failed expansion that leaves `start` in the cache.

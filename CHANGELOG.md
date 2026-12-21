@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 bindgen token lifetime (GD34)
+
+- Added `verify-gd34` to the proof and bindgen verification routes while preserving the GD33 checker and historical pins.
+- Rejected premature scheduling, substituted hide owners and missing reachable ranges in the measured cleanup graphs.
+- Added nonempty-output, existing-symbol, rehash, partial-return and variadic regression cases. The [remaining obligations](docs/verification/gd34/report.md) include production-wide root coverage and recursive preservation.
+
 ### MSC-024 bindgen expansion order and storage (GD33)
 
 - Added `verify-gd33` and `verify-bindgen-refinement` to check stack reversal, ordered emission, cache transfer and cleanup.

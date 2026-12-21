@@ -1,0 +1,18 @@
+finite	126 events	6 frames	42 positions
+backings	11 allocated	10 retired	1 transferred
+reject	equal spelling different origin	6
+reject	changed symbol	8
+reject	lost inner hide	7
+reject	stale generation	3
+reject	duplicate owner	2
+reject	changed spelling	9
+reject	wrong pop	6
+reject	erased failure prefix	4
+reject	fabricated success	5
+reject	poisoned hit	1
+reject	premature free	1
+reject	duplicate publication	5
+reject	unmatched return	2
+reject	omitted exit
+projection	127 facts	11 starts	6 failures	5 outcomes
+conditional	reverse pushes, pop and ordered emission under represented macro and lifetime premises

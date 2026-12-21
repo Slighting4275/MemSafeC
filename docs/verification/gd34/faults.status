@@ -1,0 +1,7 @@
+~/gd34-local/final/reorder.log	1 build/tests/gd34_replay ~/src/memsafec-msc024-gd33-validation/build/audit/faults/reorder
+~/gd34-local/final/stale.log	1 build/tests/gd34_replay ~/src/memsafec-msc024-gd33-validation/build/audit/faults/stale
+~/gd34-local/final/erase.log	1 build/tests/gd34_replay ~/src/memsafec-msc024-gd33-validation/build/audit/faults/erase
+~/gd34-local/final/free.log	1 build/tests/gd34_replay ~/src/memsafec-msc024-gd33-validation/build/audit/faults/free
+~/gd34-local/final/gd33.tsv	0 build/tests/gd34_replay docs/verification/gd33/word.cert
+~/gd34-local/final/diagnostic.tsv	0 build/tests/gd34_replay ~/src/memsafec-msc024-gd33-diagnosis/diagnose-gd33/fresh.cert
+~/gd34-local/final/clone.tsv	0 build/tests/gd34_replay ~/src/memsafec-msc024-gd33-diagnosis/owners/clone.cert

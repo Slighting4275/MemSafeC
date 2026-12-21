@@ -1,0 +1,59 @@
+{
+  "milestone": "MSC-024 GD34",
+  "branch": "verification/msc024-bindgen-token-lifetime",
+  "base": "829eb5f5e1b16662b73569ed276684bd7275e108",
+  "superseded_trial": "100583fc76bb494ddda208d6ce06b2edeebedc38",
+  "implementation": "b7f2a967346ac194302de4a9b7b7b739ac591abc",
+  "filc": {"version":"0.687","revision":"36f07a2f8f8141b3488d7ca20a680fd629886eeb","components":17},
+  "production_changed": false,
+  "production_defect_demonstrated": false,
+  "integrations": {
+    "event_order": {"integrated":true,"sha256":"b9ea51c5454a0a005138d2dd919ca88be1d3fd29defc2ff1800dccd2b010aeb9"},
+    "hide_registration": {"integrated":true,"sha256":"36549ecde1098911564087b7c3550144e88c40119c2f1dede321dbe76885f773"},
+    "retained_propagation": {"implemented":true,"relative_graph_closure":true,"complete_production_roots":false},
+    "combined_regressions": true,
+    "adjacent_rejections_of_17": {"baseline":0,"order":17,"registration":0,"both":17,"integrated":17},
+    "foreign_clone_rejected": {"baseline":false,"order":false,"registration":true,"both":true,"integrated":true},
+    "registered_substitution_rejected": {"registration":false,"integrated":true}
+  },
+  "finite": {
+    "headers":2,"control_facts":127,"events":126,"frames":6,"occurrences":42,
+    "backings":11,"retirements":10,"transfers":1,"physical_nonnull_drops":26,
+    "word_mutations":14,"guard_valuations":256,"compactions":2048,"hide_traversals":16,
+    "schedule_controls":8,"initializer_orders":6,"native":true,"operand_orders":120,
+    "populated_counts":[356,357,358],"initial_output_length":16,"partial_failure_prefix":["start"]
+  },
+  "general": {
+    "observer_correspondence":false,"retained_completeness":false,"survivor_theorem":false,
+    "four_cleanups":false,"exact_child_return":false,"safe_publication":false,"actual_entries":false,
+    "termination_proved":false,"prefix":"src/front/pp.c:1056-1076",
+    "retained":["P01","P02"],"conditional":["P04"],
+    "open":["P03","P05","P06","P07","P08","P09","P10","P11","P12"],
+    "cycle":["P03","P05","P06","P09","P12"],
+    "gross_elimination":0,"net_elimination":0,
+    "A":"host contract","B":false,"C":false,"class5_conditional":4,
+    "local_frames":[6,52],"universal_writers":[0,52],"insertion_sites":[0,40],"T2":[0,2],
+    "class6":false,"class7":false,"primitive_h":false,
+    "remaining":["M1","M2","P1","P2","V1","H1","R1"]
+  },
+  "validation": {
+    "safety_gates":7,"release_gates":9,"passed_release_gates":9,
+    "extracted_gates_passed":[9,9],"omissions":0,"unexpected_resource_limits":0,
+    "cross_timeout_s":300,"cross_elapsed_s":159.486,"release_reporter_exit":1,"release_make_exit":2,
+    "fully_validated":false,"physical_qualifications_missing":4,"external_assessment":false,
+    "policy_commands":297,"refused_overrides":10,"refused_implicit":2,"launches":2472,
+    "forced_relinks":32,"fixed_relinks":3,"codegen_matches":2928,"solver_exports":4,"private_writes":6723,
+    "test_make_exit":2,"test_failures":0,"test_unsupported_groups":4,"pre_tag_make_exit":2,"pre_tag_failures":0,"pre_tag_unsupported_groups":3,
+    "compression_matches":294,"fuzz_make_exit":2,"fuzz_runner_exit":1,"saved_decisions_exit":0,
+    "fuzz_resolved":261,"fuzz_exact_exclusions":60,"saved_decisions":321,"saved_mismatches":0
+  },
+  "artifacts": {
+    "source_distributions":3,"source_files":2582,"source_modes":2699,
+    "per_GD32_archive":{"accepted":432,"expected_unsupported":72,"checksums":75738,"modes":79467},
+    "per_GD33_archive":{"accepted":72,"expected_unsupported":12,"checksums":12221,"modes":12818,"independent_fixtures":48},
+    "per_GD34_archive":{"roots":3,"checksums":7925,"modes":8309},
+    "hardware_payloads":387,"hardware_comparisons":21,"historical_raw_instances":771,
+    "extended_paths":1210,"identical_across_three":978,"differing_instances":696,"additional_current_pp_ast_dumps":3,
+    "unavailable":["GD17 archives","early GD5 executable"]
+  }
+}

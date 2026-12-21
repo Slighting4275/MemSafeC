@@ -1,0 +1,20 @@
+stage	smallest failing check	diagnosis and action	local record under ~/gd34-local
+GD33 adjacent	40 and 41 accepted	independent subsequences allowed premature schedule, A checks merged position	base-red.log and matrix/base.swap
+GD33 clone	foreign node returned identical bytes	late adoption of pointer, B registers constructors and GD34 checks the specific union	base-red.log and matrix/base.clone
+GD33 release	F6 and F10 only fail with a retained interior	empty list omitted future uses, derive ranges before GD31 and check independent reachability	base-red.log
+matrix invocation	empty b.cert and b.err	missing command expansion, reran using the actual binary with b2.cert and b2.err	duplicated-attempt.log and matrix.status
+integration	copy hunk rejected with zero fuzz	observer context changed around 572, retained mutation with current context	c-build.log and c2.log
+trial 100583f	policy line 43 and proof exit 2	patch output flag matched compiler command policy, use long option and atomic per-process output, never weaken compiler checks	main/policy.log and policy-repeat.log
+superseded trial	inflight runs interrupted after failed policy	superseded drivers stopped, exits including signal status 143 do not count as results	main and legacy and test and B.proofs and C.proofs
+prefix	line 52 required all successes to grow	existing key at 356 finishes below threshold, split expectation by initial state	prefix.err and prefix-final.tsv
+private audit	check 12	data absent during construction and later wrong path relative to prefix, use prepared data and relative second operand	private-a.log and final/private-a.log and final/retry-private.status
+review staging	law 93	GD32 joint certificate absent in initial stage, include it and repeat before sealing	final/stage.out and final/stage2.err and final/stage3.out
+GD33 post modes	exact post list differed	254 additional replay products, use original manifest subset as specified by post, also verify all original hashes	original and compact
+GD32 historical	recursive GD30 mode postcheck failed in each archive	077 caused regenerated files to be 700, retry in new private directories with 027	original32/replay.log and compact32/replay.log
+extracted B	empty trailing command after the nine completed rows	first driver returned 4, each nonblank command has a recorded zero	final/B.plan and final/B.status
+extracted revision	native_alignment.c 455 rejected unbound outside Git	environment assignment overridden by Make, supply revision as command argument to both proof and probe repeats	final/C.subject1 and final/B.bound.log and final/C.bound.log
+release driver	only outer driver paused after safety completed	resumed before starting release, timer of each gate unchanged	final/main.status
+legacy	fuzz output and diagnostics interleaved	reran with separate streams and compared exact pairs	final/legacy/fuzz.out and final/legacy/fuzz.err and final/legacy/fail-pairs
+registered negative supplement	zero-fuzz hunk rejected despite equal prefix and bytes	added matching trailing brace for balanced three-line context, zero fuzz and unchanged source	final/extra-matrix/reg/subject.inc.rej and final/extra-matrix/registered.patch
+production identity	GD33 pp.ast hash differed in A	all non-label text matched and labels mapped bijectively, retain every dump and original hash	final/dump
+documentation commit	privacy hook rejected full local paths	use home-relative paths for public evidence and keep original private logs	final/documentation-commit.log

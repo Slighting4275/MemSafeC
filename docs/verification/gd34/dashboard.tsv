@@ -1,0 +1,22 @@
+measure	GD33	GD34	scope
+A	yes	yes	three literals and six initializer orders under host contract
+B	no	no	complete private bindgen lifetime
+C	no	no	universal shared sites
+probe	5	5	conditional occupied inverse
+sc_pp_text	5	5	conditional byte interval and services
+stringification byte loop	5	5	380–384 under disjoint local contract
+sc_pp_push	5	5	typed vector entry
+Class 6	no	no	shared application open
+Class 7	no	no	composite caller open
+local scalar frames	6/52	6/52	unchanged
+universal writers	0/52	0/52	unchanged
+universal insertion sites	0/40	0/40	unchanged
+T2 represented root alternatives	2/2	2/2	preserved
+global T2	0/2	0/2	keep and grow both open
+primitive h	no	no	36 direct and 114 reachable
+original gross eliminations	0	0	nine open
+original net eliminations	0	0	nine open
+invalid cross-stream rejections	0/17	17/17	two fixtures
+unregistered clone after 572	accepted	rejected	live observer
+retained reference coverage	unchecked	relative	closure of enumerated graph
+continuous general prefix	1056–1076	1056–1076	first window only

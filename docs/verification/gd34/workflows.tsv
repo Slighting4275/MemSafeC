@@ -1,0 +1,26 @@
+workflow	exit	disposition
+detached make -j6 verify-gd33	0	829eb5f5e1b16662b73569ed276684bd7275e108
+make -j6 verify-gd34	0	native and six serialized runs, three owner changes, chronology, storage, prefixes
+make -j6 verify-proofs	0	includes GD34
+make verify-filc-policy	0	297 commands, ten overrides and two implicit rules refused
+make -j6 verify-universal-scope-entry	0	conditional, caller coverage still open
+make verify-interner-invariant	0	conditional
+make verify-interner-history	0	conditional
+make safety-validation	0	seven local gates
+VERIFY_CROSS=1 make -j6 release-validation	2	reporter 1, nine local passes, no physical qualification
+make -j6 prepare-hardware-probes	0	local build only
+make pre-tag	2	no failures, three unsupported groups
+make fuzz-replay	2	runner 1, 261 resolutions, 60 exact exclusions
+make verify-saved-decisions	0	321 rows, 57 diagnostics, three unsupported, no mismatches
+aliases and historical checks	0	GD2 through GD34 and both alias sets
+make codegen-identity	0	2928 matches
+local link and launch tests	0	2472 launches, 32 forced relinks and three fixed relinks
+private writes	0	two equal inventories, missing and changed evidence both refused
+solver comparison	0	four exports
+source distributions	0	three identical archives
+review32 primary and compact	0	432 accepted and 72 expected unsupported each
+review33 primary and compact	0	72 accepted and 12 expected unsupported each
+review34 primary and compact	0	six root replays and 36 ordered runs
+additional isolated-order matrix	0	24 results match, registered substitution accepted by B alone
+hardware reconstruction	0	21 comparisons each for GD33 and GD34
+make test	2	zero failures, four unsupported groups, 294 compression results identical
