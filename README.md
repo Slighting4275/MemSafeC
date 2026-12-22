@@ -12,6 +12,8 @@ A replacement can start a macro call that the remaining source finishes. If both
 
 The general proof still needs to show that every producer and intervening service keeps the required data readable. See the [assessment](docs/verification/gd43/report.md) and [guarded replay](docs/verification/gd43/preflight.md) for `make -j6 verify-gd43`. Full qualification awaits storage admission.
 
+Read the walkthrough on the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Scheduled-Token-Ownership) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Scheduled-Token-Ownership).
+
 ### Generated macro spellings (GD42)
 
 With `M(a)` defined as `a` and `K(x)` as `x ## z`, both `M(K(wid))` and `M(K)(wid)` produce `widz`. Only the first constructs the name while M is waiting for its argument. The [GD42 proof](docs/verification/gd42/proof.md) follows that name from the temporary scanner to a live arena copy and through M's cache. The checker rejects a token that points back into the retired scanner, even when its symbol and bytes match.

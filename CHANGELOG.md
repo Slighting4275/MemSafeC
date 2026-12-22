@@ -8,6 +8,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 - Added [checks for rescan order, argument collection and repeated reads](docs/verification/gd43/proof.md). A restricted proof follows both replacement and source occurrences into the raw argument. Preservation across arbitrary production services and original 03a remain open.
 - Added [focused replay](docs/verification/gd43/preflight.md), three incremental decisions and exact checks for the ordered proof transcript. The [focused builds](docs/verification/gd43/validation.md) agreed on all 48 decisions. The [storage guard](docs/verification/gd43/storage.md) refused the full campaign before launch. Compiler behavior is unchanged.
+- Added the scheduled-token walkthrough to the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Scheduled-Token-Ownership) and [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Scheduled-Token-Ownership).
 
 ### MSC-024 generated spelling (GD42)
 
