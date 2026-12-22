@@ -10,6 +10,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - Added [independent replay](docs/verification/gd40/acceptance.md), semantic rejection controls and incremental dependency checks. Compiler behavior is unchanged.
 - Extended [storage supervision](docs/STORAGE.md) with separate Btrfs allocation and I/O pressure measurements. The available-space floor and 250 ms monitoring remain in force.
 
+- Recorded the [three-build qualification](docs/verification/gd40/validation.md) for GD40. All 27 gate executions and all seven separate safety checks passed. The general nested child proof and full platform qualification remain open.
+
 ### MSC-024 lexical suffix preservation (GD39)
 
 - Added [independent checking](docs/verification/gd39/acceptance.md) of object-like macro forwarding, reversed scheduling, cleanup and resumption. The restricted proof carries the pending lexical argument into the GD38 consumer, including a two-token first replacement with or without backing growth.
