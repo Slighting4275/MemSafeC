@@ -36,6 +36,14 @@ int main(int argc,char **argv) {
     Path copy=path(root,"C-verify-invariants-XXXXXX");
     REQUIRE(mkdtemp(copy.s) && !symlink(copy.s,path(root,"C-verify-invariants-2").s));
     write_new(copy.s,"row","0 timeout 300 make verify-invariants\n");
+    write_new(copy.s,"launch","0 timeout 300 make verify-invariants\n");
+    rejected(verify,"GD41 evidence rejected launch\n");
+    REQUIRE(!rename(path(copy.s,"launch").s,path(copy.s,"rejected.launch").s));
+    Path fake=path(root,"C-verify-proofs-XXXXXX");
+    REQUIRE(mkdtemp(fake.s) && !symlink(fake.s,path(root,"C-verify-proofs-1").s));
+    write_new(fake.s,"launch","0 timeout 300 make verify-proofs\n");
+    const char *first_gate[]={tool,"verify",root,"C",rev,dist,"1","1",nullptr};
+    rejected(first_gate,"GD41 evidence rejected launch\n");
     rejected((const char *[]){"build/tests/gd41_audit",root,"C",rev,dist,
              "1","2","1","1","1","1","1","1","1",nullptr},"GD41 audit rejected receipt\n");
     const char *files[]={"launch","start","result","guard","guard.pressure","guard.stdout","guard.stderr"};
