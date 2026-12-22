@@ -1,0 +1,241 @@
+nested	scan	1	widz	full	2	0	12/256/512	13/256/512	13/256/512
+nested	after-347	1	13	4	13/13	widz	37+1	30+2	1/1
+nested	survivor	1	13	0	13/13	widz	37+1	30+2	1/0	K@1
+nested	rescan	1	13	0	13/13	widz	37+1	30+2	1/0	K@1
+nested	emit	1	13	0	13/13	widz	37+1	30+2	1/0	K@1
+nested	return	1	13	0+4	1	1/16	13/13/widz
+nested	cache-read	0	13	0	13/13	widz	37+1	30+2	1/0	K@1
+nested	survivor	0	13	0	13/13	widz	37+1	30+2	1/1	K@3	M@2
+nested	rescan	0	13	0	13/13	widz	37+1	30+2	1/1	K@3	M@2
+nested	emit	0	13	0	13/13	widz	37+1	30+2	1/1	K@3	M@2
+nested	success	1	13	widz
+lexical	return	1	12	0+1	1	1/16	12/0/widz
+lexical	success	0	12	widz
+later	return	1	12	0+1	1	1/16	9/0/K
+later	scan	0	widz	full	2	0	12/256/512	13/256/512	13/256/512
+later	after-347	0	13	4	13/13	widz	37+1	30+2	1/1
+later	survivor	0	13	0	13/13	widz	37+1	30+2	1/1	K@2
+later	rescan	0	13	0	13/13	widz	37+1	30+2	1/1	K@2
+later	emit	0	13	0	13/13	widz	37+1	30+2	1/1	K@2
+later	success	1	13	widz
+existing	scan	1	widz	full	2	0	14/256/512	14/256/512	14/256/512
+existing	after-347	1	14	4	14/14	widz	37+1	30+2	1/1
+existing	survivor	1	14	0	14/14	widz	37+1	30+2	1/0	K@1
+existing	rescan	1	14	0	14/14	widz	37+1	30+2	1/0	K@1
+existing	emit	1	14	0	14/14	widz	37+1	30+2	1/0	K@1
+existing	return	1	14	0+4	1	1/16	14/14/widz
+existing	cache-read	0	14	0	14/14	widz	37+1	30+2	1/0	K@1
+existing	survivor	0	14	0	14/14	widz	37+1	30+2	1/1	K@3	M@2
+existing	rescan	0	14	0	14/14	widz	37+1	30+2	1/1	K@3	M@2
+existing	emit	0	14	0	14/14	widz	37+1	30+2	1/1	K@3	M@2
+existing	success	1	14	widz
+entries	scan	1	widz	full	2	0	255/256/512	256/512/512	256/512/512
+entries	after-347	1	256	4	256/256	widz	37+1	30+2	1/1
+entries	survivor	1	256	0	256/256	widz	37+1	30+2	1/0	K@1
+entries	rescan	1	256	0	256/256	widz	37+1	30+2	1/0	K@1
+entries	emit	1	256	0	256/256	widz	37+1	30+2	1/0	K@1
+entries	return	1	256	0+4	1	1/16	256/256/widz
+entries	cache-read	0	256	0	256/256	widz	37+1	30+2	1/0	K@1
+entries	survivor	0	256	0	256/256	widz	37+1	30+2	1/1	K@3	M@2
+entries	rescan	0	256	0	256/256	widz	37+1	30+2	1/1	K@3	M@2
+entries	emit	0	256	0	256/256	widz	37+1	30+2	1/1	K@3	M@2
+entries	success	1	256	widz
+rehash-hit	scan	1	widz	full	2	0	357/512/512	358/512/512	358/512/1024
+rehash-hit	after-347	1	358	4	358/358	widz	37+1	30+2	1/1
+rehash-hit	survivor	1	358	0	358/358	widz	37+1	30+2	1/0	K@1
+rehash-hit	rescan	1	358	0	358/358	widz	37+1	30+2	1/0	K@1
+rehash-hit	emit	1	358	0	358/358	widz	37+1	30+2	1/0	K@1
+rehash-hit	return	1	358	0+4	1	1/16	358/358/widz
+rehash-hit	cache-read	0	358	0	358/358	widz	37+1	30+2	1/0	K@1
+rehash-hit	survivor	0	358	0	358/358	widz	37+1	30+2	1/1	K@3	M@2
+rehash-hit	rescan	0	358	0	358/358	widz	37+1	30+2	1/1	K@3	M@2
+rehash-hit	emit	0	358	0	358/358	widz	37+1	30+2	1/1	K@3	M@2
+rehash-hit	success	1	358	widz
+rehash-miss	scan	1	widz	full	2	0	358/512/512	359/512/1024	359/512/1024
+rehash-miss	after-347	1	359	4	359/359	widz	37+1	30+2	1/1
+rehash-miss	survivor	1	359	0	359/359	widz	37+1	30+2	1/0	K@1
+rehash-miss	rescan	1	359	0	359/359	widz	37+1	30+2	1/0	K@1
+rehash-miss	emit	1	359	0	359/359	widz	37+1	30+2	1/0	K@1
+rehash-miss	return	1	359	0+4	1	1/16	359/359/widz
+rehash-miss	cache-read	0	359	0	359/359	widz	37+1	30+2	1/0	K@1
+rehash-miss	survivor	0	359	0	359/359	widz	37+1	30+2	1/1	K@3	M@2
+rehash-miss	rescan	0	359	0	359/359	widz	37+1	30+2	1/1	K@3	M@2
+rehash-miss	emit	0	359	0	359/359	widz	37+1	30+2	1/1	K@3	M@2
+rehash-miss	success	1	359	widz
+rescan	scan	1	widz	full	2	0	14/256/512	14/256/512	14/256/512
+rescan	after-347	1	14	4	12/12	widz	57+1	30+2	1/1
+rescan	survivor	1	14	0	12/12	widz	57+1	30+2	1/0	K@1
+rescan	rescan	1	14	0	12/12	widz	57+1	30+2	1/0	K@1
+rescan	return	1	14	0+4	1	1/16	13/0/result
+rescan	success	1	14	result
+two-loans	scan	2	widz	full	2	0	14/256/512	15/256/512	15/256/512
+two-loans	after-347	2	15	4	15/15	widz	58+1	47+2	1/1
+two-loans	survivor	2	15	0	15/15	widz	58+1	47+2	1/0	K@1
+two-loans	rescan	2	15	0	15/15	widz	58+1	47+2	1/0	K@1
+two-loans	emit	2	15	0	15/15	widz	58+1	47+2	1/0	K@1
+two-loans	return	2	15	0+4	1	1/16	15/15/widz
+two-loans	cache-read	1	15	0	15/15	widz	58+1	47+2	1/0	K@1
+two-loans	survivor	1	15	0	15/15	widz	58+1	47+2	1/0	K@3	F1@2
+two-loans	rescan	1	15	0	15/15	widz	58+1	47+2	1/0	K@3	F1@2
+two-loans	emit	1	15	0	15/15	widz	58+1	47+2	1/0	K@3	F1@2
+two-loans	return	1	15	0+7	1	1/16	15/15/widz
+two-loans	cache-read	0	15	0	15/15	widz	58+1	47+2	1/0	K@3	F1@2
+two-loans	survivor	0	15	0	15/15	widz	58+1	47+2	1/1	F1@6	K@5	F0@4
+two-loans	rescan	0	15	0	15/15	widz	58+1	47+2	1/1	F1@6	K@5	F0@4
+two-loans	emit	0	15	0	15/15	widz	58+1	47+2	1/1	F1@6	K@5	F0@4
+two-loans	success	1	15	widz
+repeat	scan	1	widz	full	2	0	12/256/512	13/256/512	13/256/512
+repeat	after-347	1	13	4	13/13	widz	39+1	32+2	1/1
+repeat	survivor	1	13	0	13/13	widz	39+1	32+2	1/0	K@1
+repeat	rescan	1	13	0	13/13	widz	39+1	32+2	1/0	K@1
+repeat	emit	1	13	0	13/13	widz	39+1	32+2	1/0	K@1
+repeat	return	1	13	0+4	1	1/16	13/13/widz
+repeat	cache-read	0	13	0	13/13	widz	39+1	32+2	1/0	K@1
+repeat	cache-read	0	13	0	13/13	widz	39+1	32+2	1/0	K@1
+repeat	survivor	0	13	0	13/13	widz	39+1	32+2	1/1	K@3	M@2
+repeat	survivor	0	13	1	13/13	widz	39+1	32+2	1/1	K@4	M@2
+repeat	rescan	0	13	1	13/13	widz	39+1	32+2	1/1	K@3	M@2
+repeat	emit	0	13	0	13/13	widz	39+1	32+2	1/1	K@3	M@2
+repeat	rescan	0	13	0	13/13	widz	39+1	32+2	1/1	K@4	M@2
+repeat	emit	0	13	1	13/13	widz	39+1	32+2	1/1	K@4	M@2
+repeat	success	1	13	widz widz
+cache-grow	scan	1	widz	full	2	0	13/256/512	14/256/512	14/256/512
+cache-grow	after-347	1	14	4	14/14	widz	69+1	30+2	1/1
+cache-grow	survivor	1	14	0	14/14	widz	69+1	30+2	1/1	K@1
+cache-grow	rescan	1	14	0	14/14	widz	69+1	30+2	1/1	K@1
+cache-grow	emit	1	14	16	14/14	widz	69+1	30+2	1/1	K@1
+cache-grow	return	1	14	0+20	1	17/32	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	12/0/u	14/14/widz
+cache-grow	cache-read	0	14	16	14/14	widz	69+1	30+2	1/1	K@1
+cache-grow	survivor	0	14	16	14/14	widz	69+1	30+2	1/1	K@3	M@2
+cache-grow	rescan	0	14	0	14/14	widz	69+1	30+2	1/1	K@3	M@2
+cache-grow	emit	0	14	16	14/14	widz	69+1	30+2	1/1	K@3	M@2
+cache-grow	success	1	14	u u u u u u u u u u u u u u u u widz
+raw-read	scan	1	widz	full	2	0	16/256/512	17/256/512	17/256/512
+raw-read	after-347	1	17	4	17/17	widz	71+1	64+2	1/1
+raw-read	survivor	1	17	0	17/17	widz	71+1	64+2	1/0	K@1
+raw-read	rescan	1	17	0	17/17	widz	71+1	64+2	1/0	K@1
+raw-read	emit	1	17	0	17/17	widz	71+1	64+2	1/0	K@1
+raw-read	return	1	17	0+4	1	1/16	17/17/widz
+raw-read	cache-read	0	17	0	17/17	widz	71+1	64+2	1/0	K@1
+raw-read	survivor	0	17	2	17/17	widz	71+1	64+2	1/0	K@3	M@2
+raw-read	raw	0	17	0	17/17	widz	71+1	64+2	1/0	K@3	M@2
+raw-read	scan	1	fooz	full	2	0	17/256/512	18/256/512	18/256/512
+raw-read	after-347	1	18	4	18/18	fooz	69+1	64+2	1/1
+raw-read	survivor	1	18	0	18/18	fooz	69+1	64+2	1/0	K@4	M@2
+raw-read	rescan	1	18	0	18/18	fooz	69+1	64+2	1/0	K@4	M@2
+raw-read	emit	1	18	0	18/18	fooz	69+1	64+2	1/0	K@4	M@2
+raw-read	return	1	18	1+4	1	1/16	18/18/fooz
+raw-read	cache-read	0	18	0	18/18	fooz	69+1	64+2	1/0	K@4	M@2
+raw-read	raw-read	0	18	0	17/17	widz	71+1	64+2	1/0	K@3	M@2
+raw-read	query	0	18	4	17/17	widz	71+1	64+2	1/1	K@3	M@2
+raw-read	scan	0	widzt	full	2	0	18/256/512	19/256/512	19/256/512
+raw-read	after-347	0	19	5	19/19	widzt	69+1	44+2	1/1
+raw-read	survivor	0	19	0	18/18	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-read	survivor	0	19	1	19/19	widzt	69+1	44+2	1/1	B@5	M@2
+raw-read	rescan	0	19	1	18/18	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-read	emit	0	19	0	18/18	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-read	rescan	0	19	0	19/19	widzt	69+1	44+2	1/1	B@5	M@2
+raw-read	emit	0	19	1	19/19	widzt	69+1	44+2	1/1	B@5	M@2
+raw-read	success	3	19	fooz widzt
+raw-entries	scan	1	widz	full	2	0	254/256/512	255/256/512	255/256/512
+raw-entries	after-347	1	255	4	255/255	widz	71+1	64+2	1/1
+raw-entries	survivor	1	255	0	255/255	widz	71+1	64+2	1/0	K@1
+raw-entries	rescan	1	255	0	255/255	widz	71+1	64+2	1/0	K@1
+raw-entries	emit	1	255	0	255/255	widz	71+1	64+2	1/0	K@1
+raw-entries	return	1	255	0+4	1	1/16	255/255/widz
+raw-entries	cache-read	0	255	0	255/255	widz	71+1	64+2	1/0	K@1
+raw-entries	survivor	0	255	2	255/255	widz	71+1	64+2	1/0	K@3	M@2
+raw-entries	raw	0	255	0	255/255	widz	71+1	64+2	1/0	K@3	M@2
+raw-entries	scan	1	fooz	full	2	0	255/256/512	256/512/512	256/512/512
+raw-entries	after-347	1	256	4	256/256	fooz	69+1	64+2	1/1
+raw-entries	survivor	1	256	0	256/256	fooz	69+1	64+2	1/0	K@4	M@2
+raw-entries	rescan	1	256	0	256/256	fooz	69+1	64+2	1/0	K@4	M@2
+raw-entries	emit	1	256	0	256/256	fooz	69+1	64+2	1/0	K@4	M@2
+raw-entries	return	1	256	1+4	1	1/16	256/256/fooz
+raw-entries	cache-read	0	256	0	256/256	fooz	69+1	64+2	1/0	K@4	M@2
+raw-entries	raw-read	0	256	0	255/255	widz	71+1	64+2	1/0	K@3	M@2
+raw-entries	query	0	256	4	255/255	widz	71+1	64+2	1/1	K@3	M@2
+raw-entries	scan	0	widzt	full	2	0	256/512/512	257/512/512	257/512/512
+raw-entries	after-347	0	257	5	257/257	widzt	69+1	44+2	1/1
+raw-entries	survivor	0	257	0	256/256	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-entries	survivor	0	257	1	257/257	widzt	69+1	44+2	1/1	B@5	M@2
+raw-entries	rescan	0	257	1	256/256	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-entries	emit	0	257	0	256/256	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-entries	rescan	0	257	0	257/257	widzt	69+1	44+2	1/1	B@5	M@2
+raw-entries	emit	0	257	1	257/257	widzt	69+1	44+2	1/1	B@5	M@2
+raw-entries	success	3	257	fooz widzt
+raw-rehash	scan	1	widz	full	2	0	356/512/512	357/512/512	357/512/512
+raw-rehash	after-347	1	357	4	357/357	widz	71+1	64+2	1/1
+raw-rehash	survivor	1	357	0	357/357	widz	71+1	64+2	1/0	K@1
+raw-rehash	rescan	1	357	0	357/357	widz	71+1	64+2	1/0	K@1
+raw-rehash	emit	1	357	0	357/357	widz	71+1	64+2	1/0	K@1
+raw-rehash	return	1	357	0+4	1	1/16	357/357/widz
+raw-rehash	cache-read	0	357	0	357/357	widz	71+1	64+2	1/0	K@1
+raw-rehash	survivor	0	357	2	357/357	widz	71+1	64+2	1/0	K@3	M@2
+raw-rehash	raw	0	357	0	357/357	widz	71+1	64+2	1/0	K@3	M@2
+raw-rehash	scan	1	fooz	full	2	0	357/512/512	358/512/512	358/512/1024
+raw-rehash	after-347	1	358	4	358/358	fooz	69+1	64+2	1/1
+raw-rehash	survivor	1	358	0	358/358	fooz	69+1	64+2	1/0	K@4	M@2
+raw-rehash	rescan	1	358	0	358/358	fooz	69+1	64+2	1/0	K@4	M@2
+raw-rehash	emit	1	358	0	358/358	fooz	69+1	64+2	1/0	K@4	M@2
+raw-rehash	return	1	358	1+4	1	1/16	358/358/fooz
+raw-rehash	cache-read	0	358	0	358/358	fooz	69+1	64+2	1/0	K@4	M@2
+raw-rehash	raw-read	0	358	0	357/357	widz	71+1	64+2	1/0	K@3	M@2
+raw-rehash	query	0	358	4	357/357	widz	71+1	64+2	1/1	K@3	M@2
+raw-rehash	scan	0	widzt	full	2	0	358/512/1024	359/512/1024	359/512/1024
+raw-rehash	after-347	0	359	5	359/359	widzt	69+1	44+2	1/1
+raw-rehash	survivor	0	359	0	358/358	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-rehash	survivor	0	359	1	359/359	widzt	69+1	44+2	1/1	B@5	M@2
+raw-rehash	rescan	0	359	1	358/358	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-rehash	emit	0	359	0	358/358	fooz	69+1	64+2	1/1	K@6	B@5	M@2
+raw-rehash	rescan	0	359	0	359/359	widzt	69+1	44+2	1/1	B@5	M@2
+raw-rehash	emit	0	359	1	359/359	widzt	69+1	44+2	1/1	B@5	M@2
+raw-rehash	success	3	359	fooz widzt
+partial	scan	1	+z	reject	3	0	358/512/512	358/512/1024	358/512/1024
+partial	return	1	358	0+5	0	1/16	12/0/start
+partial	failure	1	358	-
+generated-prefix	scan	1	widz	full	2	0	12/256/512	13/256/512	13/256/512
+generated-prefix	after-347	1	13	4	13/13	widz	37+1	30+2	1/1
+generated-prefix	survivor	1	13	0	13/13	widz	37+1	30+2	1/0	K@1
+generated-prefix	rescan	1	13	4	13/13	widz	37+1	30+2	1/0	K@1
+generated-prefix	emit	1	13	0	13/13	widz	37+1	30+2	1/0	K@1
+generated-prefix	scan	1	+z	reject	3	0	13/256/512	13/256/512	13/256/512
+generated-prefix	return	1	13	0+8	0	1/16	13/13/widz
+generated-prefix	failure	2	13	-
+empty-failure	scan	1	+z	reject	3	0	11/256/512	11/256/512	11/256/512
+empty-failure	return	1	11	0+4	0	0/0
+empty-failure	failure	1	11	-
+fallback	scan	1	08	fallback	2	1	10/256/512	10/256/512	11/256/512
+fallback	after-347	1	11	2	0/11	08	37+1	30+2	0/1
+fallback	survivor	1	11	0	0/11	08	37+1	30+2	0/0	K@1
+fallback	rescan	1	11	0	0/11	08	37+1	30+2	0/0	K@1
+fallback	emit	1	11	0	0/11	08	37+1	30+2	0/0	K@1
+fallback	return	1	11	0+4	1	1/16	0/11/-
+fallback	cache-read	0	11	0	0/11	08	37+1	30+2	0/0	K@1
+fallback	survivor	0	11	0	0/11	08	37+1	30+2	0/1	K@3	M@2
+fallback	rescan	0	11	0	0/11	08	37+1	30+2	0/1	K@3	M@2
+fallback	emit	0	11	0	0/11	08	37+1	30+2	0/1	K@3	M@2
+fallback	failure	1	11	-
+pp-number	scan	1	1z	full	2	0	13/256/512	13/256/512	14/256/512
+pp-number	after-347	1	14	2	0/14	1z	41+1	34+2	1/1
+pp-number	survivor	1	14	0	0/14	1z	41+1	34+2	1/0	K@1
+pp-number	rescan	1	14	0	0/14	1z	41+1	34+2	1/0	K@1
+pp-number	emit	1	14	0	0/14	1z	41+1	34+2	1/0	K@1
+pp-number	return	1	14	0+4	1	1/16	0/14/-
+pp-number	cache-read	0	14	0	0/14	1z	41+1	34+2	1/0	K@1
+pp-number	return	1	14	4+1	1	1/16	13/0/u
+pp-number	survivor	0	14	0	0/14	1z	41+1	34+2	1/1	K@3	P@2
+pp-number	rescan	0	14	1	0/14	1z	41+1	34+2	1/1	K@3	P@2
+pp-number	emit	0	14	0	0/14	1z	41+1	34+2	1/1	K@3	P@2
+pp-number	failure	1	14	-
+stringize	string	1	13	3	11/13	"x"	37+1	0+0	0/0
+stringize	survivor	1	13	0	11/13	"x"	37+1	0+0	0/0	S@1
+stringize	rescan	1	13	0	11/13	"x"	37+1	0+0	0/0	S@1
+stringize	emit	1	13	0	11/13	"x"	37+1	0+0	0/0	S@1
+stringize	return	1	13	0+4	1	1/16	11/13/x
+stringize	cache-read	0	13	0	11/13	"x"	37+1	0+0	0/0	S@1
+stringize	return	1	13	4+1	1	1/16	12/0/u
+stringize	survivor	0	13	0	11/13	"x"	37+1	0+0	0/1	S@3	P@2
+stringize	rescan	0	13	1	11/13	"x"	37+1	0+0	0/1	S@3	P@2
+stringize	emit	0	13	0	11/13	"x"	37+1	0+0	0/1	S@3	P@2
+stringize	success	0	13	"x" u

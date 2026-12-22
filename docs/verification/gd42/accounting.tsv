@@ -1,0 +1,27 @@
+claim	domain	result	gross_original	net_original	transferred	introduced	reopened	blocker
+A	current issued key in one epoch	conditional	0	0	0	0	0	writer and query entries
+B	classified allocation event and current permission	conditional	0	0	0	0	0	unrestricted caller reads
+C	ordered ASCII identifier segments	restricted	0	0	0	0	0	all spellings and conflicting inputs
+D	six disposals after initialized identifier scan	restricted	0	0	0	0	0	all temporary introductions and exits
+E	nine classified service actions	conditional	0	0	0	0	0	C transfer and compatible stack lift
+F	raw ordinal through classified writes	conditional	0	0	0	0	0	03a
+03a	all accepted nonempty slices through last read	open	0	0	0	0	0	425 arbitrary scheduled TokenRep and service closure
+03b	all child input and suspended caller states	open	0	0	0	0	0	unrestricted footprints
+03c	all success and partial output words	open	0	0	0	0	0	recursive sequence and failures
+05b	current generations	open	0	0	0	0	0	all replacements and active references
+05c	alias compatibility and retirement	open	0	0	0	0	0	production roots and indirect writes
+06a	full text family	open	0	0	0	0	0	both formatting passes and all actual intervals
+06b	all writer calls	open	0	0	0	0	0	compatible query and writer frame
+09b	every selected family	open	0	0	0	0	0	optional and variadic effects
+12b.1	left authority	open	0	0	0	0	0	unrestricted folds
+12b.2	current spelling	open	0	0	0	0	0	full generated histories
+12b.3	durable construction	open	0	0	0	0	0	all earlier producers
+12b.4	waiting authority	open	0	0	0	0	0	all callers
+12b.5	common witness	open	0	0	0	0	0	simultaneous heap realization
+12c	scanner construction	open	0	0	0	0	0	all scanner branches and failure states
+12d	scheduling and hide history	open	0	0	0	0	0	all survivors
+P03	original	open	0	0	0	0	0	03a 03b 03c
+P05	original	open	0	0	0	0	0	05b 05c
+P06	original	open	0	0	0	0	0	06a 06b
+P09	original	open	0	0	0	0	0	09b
+P12	original	open	0	0	0	0	0	12b 12c 12d

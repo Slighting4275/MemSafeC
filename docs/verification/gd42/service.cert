@@ -1,0 +1,198 @@
+GD42/1
+subject c9cb26dd9fb7ade8630146a1c29458eff006a3b73eeb3e1e6f3dc77742ca0c5f
+base 300
+rehash.keep 1
+inverse.new 1
+inverse.prefix 1
+load 7
+denominator 10
+probe.hit 128
+collision.advance 1
+vacant.stop 1
+rehash.before.lookup 78
+epoch.live 1
+prior.id 1 0 0 0 0 1
+prior.count 1 1 0 0 0 1
+miss.id 1 1 0 0 0 2
+hit.id 1 0 0 0 0 1
+hit.count 1 1 0 0 0 1
+miss.copy 105
+miss.nul 0 0 0 1 0 0
+entry.bytes 24 0 0 0 0 48
+old.tail 1 1 0 0 0 2
+buckets.current 7
+entries.current 7
+join.count 1 1 1 0 0 1
+join.old.bytes 1
+end.count 1 1 1 0 1 1
+end.old.length 0 0 0 1 0 0
+end.epoch 1
+recall.id 1 0 0 0 0 1
+recall.logical 1
+recall.address 0
+fatal.return 0
+failed.scan.count 1 1 1 0 0 1
+destroy.epoch 0
+keyword.table 61
+wrappers 1 0 0 0 0 1
+definition.bytes 15 1 0 0 0 15
+definition.tokens 7 0 0 0 0 7
+left.length 0 0 1 0 0 1
+right.length 0 0 0 1 0 1
+paste.byte 15 1 0 0 0 30
+right.byte 15 1 0 0 0 33
+call.byte 17 2 0 1 0 37
+left.byte 17 2 0 1 0 39
+source.end 18 2 1 1 0 43
+call.ordinal 9 0 0 0 0 18
+left.ordinal 9 0 0 0 0 20
+right.ordinal 7 0 0 0 0 15
+outer.raw 3 0 0 0 0 4
+outer.watched 2 0 0 0 0 2
+outer.top 1 0 0 0 0 2
+outer.start 0
+inner.top 1
+inner.start 0
+inner.count 1
+first.read 408
+raw.read 520
+cache.K 0
+left.site 536
+operator.site 546
+right.site 546
+fold 561
+cost 2 0 0 0 0 6
+active.loans 1 0 0 0 0 1
+after.loans 0 0 0 0 0 0
+dst.left 0 0 0 0 0 0
+origin.left 9 0 0 0 0 20
+dst.right 0 0 1 0 0 1
+origin.right 7 0 0 0 0 15
+sentinel 0 0 1 1 0 2
+allocation 0 0 1 1 0 3
+limit.power 20
+limit.split 0 0 1 1 1 2
+reject.first 1 1 0 0 0 1
+reject.second 0 1 0 1 0 1
+reject.write 0
+copy.320 0 0 1 0 0 1
+copy.321 0 0 0 1 0 1
+copy.322 0
+scan.index 1 0 0 0 0 0
+scan.more 1 1 0 0 0 1
+scan.end 0 0 1 1 0 2
+scan.length 0 0 1 1 0 2
+scan.eof 0 0 1 1 0 2
+scan.slots 2
+scan.kind 2
+scan.errors 0
+scan.trailing 0
+text.owner 302
+file.content 301
+input.loan 1
+input.return 1
+active.roots 896
+manager.edges 26
+entry.edges 1
+token.pointers 0
+temporary.dispose 1
+release 2 3 1 4 5 6
+query.id 1 0 0 0 0 1
+query.count 1 1 0 0 0 1
+query.lex 414
+query.text 340
+second.hit 1
+second.append 0
+token.sym 1 0 0 0 0 1
+token.generated 1 0 0 0 0 1
+key.length 0 0 1 1 0 2
+miss.before 1 0 0 0 0 0
+miss.installed 1 0 0 0 0 1
+miss.second 1 0 0 0 0 1
+prior.second 1 1 0 0 0 1
+failed.publish 0
+failure.cleanup 6
+survivor.owner 0
+survivor.event 300
+survivor.read 1
+survivor.bytes 42
+survivor.extent 0 0 1 1 0 2
+bare.count 1 0 0 0 1 12
+bare.symbol 1 0 0 0 1 13
+bare.hit 1 0 0 0 1 13
+mixed.symbol 0 0 0 0 0 15
+pad.existing 1 0 0 0 1 14
+growth 13 256 512 512 14 256 512 512 256 512 512 512 358 512 512 1024 359 512 1024 1024
+stack.empty 0 0 0 0 0 0
+stack.step 1 0 0 0 0 1
+held.index 0 1 0 0 0 0
+held.depth 0 1 1 0 0 1
+held.share 1
+current.share 1
+older.share 0
+older.writes 0
+field.byte 0 48 0 0 0 16
+raw.event 0 0 1 0 0 1
+IH.size 1 0 0 0 0 0
+IH.parent 1 1 0 0 0 1
+IH.base 1
+IH.success 1 0 0 0 0 2
+result.operator 15 1 0 0 0 30
+result.call 17 2 0 1 0 37
+result.sym 1 0 0 0 1 13
+result.flags 1 1 0 0 0
+K.space 0
+inner.space 0
+wrapper.space 1
+wrapper.hide 1 0 0 0 0 2
+intersection 0
+hide.new 564
+hide.copy 572
+schedule 579
+append 600
+cache.rank 0 0 0 0 0 0
+cache.event 0 0 0 0 0 1
+cache.access 1
+cache.copy 534
+cache.disposal 581
+failed.access 0
+failed.dispose 1
+failed.prefix 1 0 0 0 0 2
+sequence.empty 0 0 0 0 0 0
+sequence.step 1 0 0 0 0 1
+service.count 1 1 0 0 1 1
+service.old 1 0 0 0 0 1
+service.old.length 0 0 1 1 0 2
+service.owner 0
+service.read 1
+collected.rank 0 1 0 0 0 0
+collected.start 1 0 0 0 0 0
+collected.slot 1 1 0 0 0 0
+collected.order 1 1 0 0 0 0
+collected.live 1
+collected.generated 1 0 0 0 0 1
+consumer.slot 1 1 0 0 0 0
+consumer.read 1
+consumer.length 292
+consumer.lookup 293
+B.start 0
+B.next 1
+B.raw 5
+B.slot 0
+B.hole 0 0 0 0 0 64
+B.hide.same.tail 1
+B.hide.same.head 0
+B.occurrence 1
+B.writers 17 18 0 0 255 256 1 0 357 358 0 1
+B.read 0
+B.copy 1
+B.publish 536
+B.fold.left 1
+B.lookup 293
+actions 0 0 1 8 2 4 3 16 4 32 5 112 6 64 7 128 8 240
+action.coverage 511
+raw.move.event 2
+raw.move.exposed 0
+recursive.failure 8
+domain 15
+end

@@ -1,0 +1,101 @@
+record	exit	command
+B.replay	0	build/tests/gd35_replay build/gd35/fold.cert
+B.words	0	build/tests/gd34_replay build/gd35/word.cert
+B.live	0	build/tests/gd35_replay --live pair build/gd35/pair.live
+B.min	0	build/tests/gd35_replay --live min build/gd35/min.live
+B.policy	0	make verify-filc-policy
+B.derive	0	build/tests/gd36_derive
+B.proofmatch	0	cmp ../B.derive build/gd36/operand.cert
+B.conditional	0	build/tests/gd36_check --conditional ../B.derive
+B.instance	0	build/tests/gd36_check --instance ../B.derive
+B.production	86	build/tests/gd36_check --production ../B.derive
+B.regress	0	build/tests/gd36_regress
+B.gd37	0	build/tests/gd37_derive
+B.match37	0	cmp ../B.gd37 build/gd37/argument.cert
+B.check37	0	build/tests/gd37_check --check ../B.gd37
+B.services37	0	build/tests/gd37_check --services ../B.gd37
+B.suspended37	0	build/tests/gd37_check --suspended ../B.gd37
+B.witness37	0	build/tests/gd37_check --witness ../B.gd37
+B.remaining37	0	build/tests/gd37_check --remaining ../B.gd37
+B.demand37	86	build/tests/gd37_check --production ../B.gd37
+B.regress37	0	build/tests/gd37_regress
+B.stage	0	build/tests/gd36_regress --stage build/gd36/extracted
+B.lexical	0	build/tests/gd38_derive
+B.match38	0	cmp ../B.lexical build/gd38/lexical.cert
+B.check38	0	build/tests/gd38_check ../B.lexical
+B.status38	0	cmp ../B.check38 build/gd38/status.tsv
+B.regress38	0	build/tests/gd38_regress
+B.suffix	0	build/tests/gd39_derive
+B.match39	0	cmp ../B.suffix build/gd39/suffix.cert
+B.check39	0	build/tests/gd39_check ../B.suffix
+B.status39	0	cmp ../B.check39 build/gd39/status.tsv
+B.regress39	0	build/tests/gd39_regress
+B.continuation	0	build/tests/gd40_derive
+B.match40	0	cmp ../B.continuation build/gd40/continuation.cert
+B.check40	0	build/tests/gd40_check ../B.continuation
+B.status40	0	cmp ../B.check40 build/gd40/status.tsv
+B.regress40	0	build/tests/gd40_regress
+B.stack	0	build/tests/gd41_derive
+B.match41	0	cmp ../B.stack build/gd41/stack.cert
+B.check41	0	build/tests/gd41_check ../B.stack
+B.status41	0	cmp ../B.check41 build/gd41/status.tsv
+B.regress41	0	build/tests/gd41_regress
+B.observe41	0	build/tests/gd41_observe
+B.observed41	0	cmp ../B.observe41 build/gd41/observations.tsv
+B.demand41	86	build/tests/gd41_check ../B.stack --original
+C.replay	0	build/tests/gd35_replay build/gd35/fold.cert
+C.words	0	build/tests/gd34_replay build/gd35/word.cert
+C.live	0	build/tests/gd35_replay --live pair build/gd35/pair.live
+C.min	0	build/tests/gd35_replay --live min build/gd35/min.live
+C.policy	0	make verify-filc-policy
+C.derive	0	build/tests/gd36_derive
+C.proofmatch	0	cmp ../C.derive build/gd36/operand.cert
+C.conditional	0	build/tests/gd36_check --conditional ../C.derive
+C.instance	0	build/tests/gd36_check --instance ../C.derive
+C.production	86	build/tests/gd36_check --production ../C.derive
+C.regress	0	build/tests/gd36_regress
+C.gd37	0	build/tests/gd37_derive
+C.match37	0	cmp ../C.gd37 build/gd37/argument.cert
+C.check37	0	build/tests/gd37_check --check ../C.gd37
+C.services37	0	build/tests/gd37_check --services ../C.gd37
+C.suspended37	0	build/tests/gd37_check --suspended ../C.gd37
+C.witness37	0	build/tests/gd37_check --witness ../C.gd37
+C.remaining37	0	build/tests/gd37_check --remaining ../C.gd37
+C.demand37	86	build/tests/gd37_check --production ../C.gd37
+C.regress37	0	build/tests/gd37_regress
+C.stage	0	build/tests/gd36_regress --stage build/gd36/extracted
+C.lexical	0	build/tests/gd38_derive
+C.match38	0	cmp ../C.lexical build/gd38/lexical.cert
+C.check38	0	build/tests/gd38_check ../C.lexical
+C.status38	0	cmp ../C.check38 build/gd38/status.tsv
+C.regress38	0	build/tests/gd38_regress
+C.suffix	0	build/tests/gd39_derive
+C.match39	0	cmp ../C.suffix build/gd39/suffix.cert
+C.check39	0	build/tests/gd39_check ../C.suffix
+C.status39	0	cmp ../C.check39 build/gd39/status.tsv
+C.regress39	0	build/tests/gd39_regress
+C.continuation	0	build/tests/gd40_derive
+C.match40	0	cmp ../C.continuation build/gd40/continuation.cert
+C.check40	0	build/tests/gd40_check ../C.continuation
+C.status40	0	cmp ../C.check40 build/gd40/status.tsv
+C.regress40	0	build/tests/gd40_regress
+C.stack	0	build/tests/gd41_derive
+C.match41	0	cmp ../C.stack build/gd41/stack.cert
+C.check41	0	build/tests/gd41_check ../C.stack
+C.status41	0	cmp ../C.check41 build/gd41/status.tsv
+C.regress41	0	build/tests/gd41_regress
+C.observe41	0	build/tests/gd41_observe
+C.observed41	0	cmp ../C.observe41 build/gd41/observations.tsv
+C.demand41	86	build/tests/gd41_check ../C.stack --original
+alias/rebound.log	0	make -j6 TRANSLATION_REV=0f32304ed5cd7a5d50ab06d7a7c7b5083268b957 verify-gd2 verify-gd3 verify-gd4 verify-gd5 verify-gd6 verify-gd7 verify-gd8 verify-gd9 verify-gd10 verify-gd11 verify-gd12 verify-gd13 verify-gd14 verify-gd15 verify-gd16 verify-gd17 verify-gd18 verify-gd19 verify-gd20 verify-gd21 verify-gd22 verify-gd23 verify-gd24 verify-gd25 verify-gd26 verify-gd27 verify-gd28 verify-gd29 verify-gd30 verify-gd31 verify-gd32 verify-gd33 verify-gd34 verify-gd35 verify-gd36 verify-gd37 verify-gd38 verify-gd39 verify-gd40 verify-gd41 verify-gd42 verify-bindgen-refinement verify-bindgen-induction verify-bindgen-heap verify-bindgen-frames verify-bindgen-append verify-bindgen-retirement verify-bindgen-trace verify-production-component verify-t2-incoming-edges verify-t2-caller-applicability verify-component-composition verify-pp-text verify-bindgen-orders verify-bindgen-lifetime verify-bindgen-vector verify-bindgen-lexer verify-bindgen-dynamic verify-bindgen-consumers verify-bindgen-child verify-bindgen-cache verify-bindgen-processing verify-bindgen-final verify-bindgen-route verify-bindgen-spelling verify-bindgen-format verify-bindgen-scan verify-bindgen-constructors verify-bindgen-recursion verify-bindgen-queries verify-bindgen-last-use verify-historical-decisions IDENTITY_BASELINE=build/gd34-parent
+alias/wide.log	0	make verify-gd28-wide
+alias/aliases.log	0	make -rR -j2 -f build/aliases.mk aliases
+alias/aliases2.log	0	make -rR -j2 verify-gd2-syntax verify-gd2-branches verify-gd2-state verify-independent-semantics verify-production-replay verify-historical-artifacts verify-evidence-preservation verify-assumption-discharge verify-destructor-contract-refinement verify-indirect-ownership-transfer verify-loan-multiplicity-proof verify-loop-reference-conflict verify-lowered-callers verify-lowered-release-authority verify-mathematical-assumptions verify-ownership-loop-correspondence verify-padding-discharge verify-reference-substitution verify-runtime-continuations verify-runtime-failure-continuations verify-runtime-failure-theorem verify-runtime-release verify-solver-copy-equivalence verify-stream-effect-correspondence verify-gd10-certificates verify-gd11-certificates verify-gd12-certificates verify-gd13-certificates verify-gd14-certificates verify-gd15-certificates verify-gd16-certificates verify-gd17-certificates verify-gd18-certificates verify-gd19-certificates
+alias/codegen.log	0	make codegen-identity IDENTITY_BASELINE=build/gd34-parent
+alias/relinks.log	0	make -rR -f build/final/relinks.mk links
+alias/publish.log	0	make BIN_RELEASE=build/final/publish/safec23 release
+alias/publication.log	0	build/tests/gd37_publication_pair
+post-private-a.log	0	build/tests/gd30_private [restricted inputs]
+post-private-b.log	0	build/tests/gd30_private [restricted inputs]
+post-private-missing.log	1	build/tests/gd30_private [restricted inputs]
+post-private-changed.log	1	build/tests/gd30_private [restricted inputs]

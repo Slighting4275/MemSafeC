@@ -105,16 +105,25 @@ static uint64_t clock_ns(void) {
     return (uint64_t)t.tv_sec*1000000000+t.tv_nsec;
 }
 
+static bool on_time(uint64_t stamp,uint64_t last,uint64_t sampled,uint64_t *max_gap) {
+    if (stamp>=last && stamp-last>*max_gap) *max_gap=stamp-last;
+    return current_sample(stamp,last,sampled);
+}
+
 static int supervise(char **cmd, int log, int pressure, int out, int err, uint64_t capacity, uint64_t limit,
-                     uint64_t *low) {
+                     uint64_t *low, uint64_t admission_ns) {
     struct sigaction action = {.sa_handler = interrupt};
     if (sigemptyset(&action.sa_mask) || sigaction(SIGINT, &action, nullptr) ||
         sigaction(SIGTERM, &action, nullptr) || sigaction(SIGHUP, &action, nullptr))
         return GUARD_ERROR;
     if (prctl(PR_SET_CHILD_SUBREAPER,1ul,0ul,0ul,0ul) || !signal_children(0))
         return GUARD_ERROR;
-    uint64_t last=clock_ns(), sampled=last, max_gap=0;
-    if (!last) return GUARD_ERROR;
+    /* Neither setup nor the initial log sync refreshes the admission samples. */
+    uint64_t last=admission_ns, sampled=admission_ns, max_gap=0;
+    if (!on_time(clock_ns(),last,sampled,&max_gap)) {
+        dprintf(log,"refused before launch: stale admission gap_ns=%"PRIu64"\n",max_gap);
+        return GUARD_ERROR;
+    }
     pid_t pid = fork();
     if (pid < 0) return GUARD_ERROR;
     if (!pid) {
@@ -149,15 +158,22 @@ static int supervise(char **cmd, int log, int pressure, int out, int err, uint64
             }
         }
         uint64_t total, now;
+        /* Bound the distance between observations even when preempted
+         * between statvfs and the timestamp following it. */
+        uint64_t before=clock_ns();
         bool measured = space(&total, &now) && total == capacity;
         if (measured && now < *low) *low = now;
-        uint64_t stamp=clock_ns(), gap=stamp-last;
-        if (gap>max_gap) max_gap=gap;
-        measured=measured && current_sample(stamp,last,sampled);
-        last=stamp;
+        uint64_t stamp=clock_ns();
+        bool timing=on_time(stamp,last,sampled,&max_gap) && before>=last && stamp>=before;
+        measured=measured && timing;
+        last=before;
         samples++;
         if (measured && now>=limit && !stopping && (drained || stamp-sampled>=4900000000ULL)) {
             measured=monitor(pressure,capacity,now-limit);
+            /* A drained group has no next poll to detect a blocked monitor.
+             * Keep the statvfs timestamp as the origin of the next gap. */
+            timing=on_time(clock_ns(),before,sampled,&max_gap);
+            measured=measured && timing;
             sampled=stamp;
         }
         /* Allow already completing registry writers to exit under supervision.
@@ -167,9 +183,9 @@ static int supervise(char **cmd, int log, int pressure, int out, int err, uint64
             overdue || auxiliary_failed || !reaped) {
             if (!stopping)
                 dprintf(log, "\nguard stop signal=%d measured=%d low=%" PRIu64
-                        " orphan=%d grace=%d auxiliary=%d reaped=%d\n",
+                        " orphan=%d grace=%d auxiliary=%d reaped=%d timing=%d\n",
                         (int)interrupted, measured, *low,overdue && status,
-                        overdue && !status,auxiliary_failed,reaped);
+                        overdue && !status,auxiliary_failed,reaped,timing);
             int sig=++stopping>=20 ? SIGKILL : SIGTERM;
             if (!finished) kill(-pid,sig);
             if (!drained && !signal_children(sig)) dprintf(log,"child enumeration error\n");
@@ -202,7 +218,8 @@ int main(int argc, char **argv) {
         return GUARD_ERROR;
     }
     uint64_t capacity, start;
-    if (!space(&capacity, &start)) return GUARD_ERROR;
+    uint64_t admission_ns=clock_ns();
+    if (!admission_ns || !space(&capacity, &start)) return GUARD_ERROR;
     uint64_t reserve = (capacity / (20 * GIB) + (capacity % (20 * GIB) != 0)) * GIB;
     if (reserve < 64 * GIB) reserve = 64 * GIB;
     if (reserve < minimum) reserve = minimum;
@@ -257,7 +274,7 @@ int main(int argc, char **argv) {
     umask(mask);
     uint64_t low = start;
     struct inventory items = {};
-    int rc = supervise(argv + (capture?4:3), log, pressure, out, err, capacity, limit, &low);
+    int rc = supervise(argv + (capture?4:3), log, pressure, out, err, capacity, limit, &low,admission_ns);
     if (capture && (!intact(out,stream,argv[2],".stdout") || !intact(err,stream,argv[2],".stderr") ||
                     close(out) || close(err))) rc=GUARD_ERROR;
     free(stream);

@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 generated spelling (GD42)
+
+- Extended the [restricted macro proof](docs/verification/gd42/proof.md) through identifier paste, scanner cleanup, recursive return and cache use. The checker tests the symbol's meaning and the current right to read its bytes separately. Original 03a remains open.
+- Added [GD42 replay](docs/verification/gd42/preflight.md), three incremental decisions, exact proof transcript checks and [storage guard timing regressions](docs/verification/gd42/stops.md#gd42-timing-correction). All [27 mandatory gate runs and seven separate safety checks](docs/verification/gd42/validation.md) passed. Four physical targets and external assessment remain outstanding.
+- Documented how three macro calls produce `widz` through different spelling and cache histories on the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Generated-Macro-Spelling) and [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Generated-Macro-Spelling).
+
 ### MSC-024 recursive ownership (GD41)
 
 - Added a [changed-field reconstruction and stack induction](docs/verification/gd41/ownership.md), restricted production checks for distinct nested argument caches, and separate empty and partial-failure cases. All nine open original obligations remain open.

@@ -1,10 +1,14 @@
 # MemSafeC verification dashboard
 
+**[GD42 assessment and 92 answers](verification/gd42/report.md)** · [Derivation](verification/gd42/proof.md) · [Original 03a](verification/gd42/decision.md) · [Ledger and continuation](verification/gd42/acceptance.md) · [Replay](verification/gd42/preflight.md) · [Qualification](verification/gd42/validation.md) · [Storage](verification/gd42/storage.md)
+
+Read the [storage policy](STORAGE.md) first. GD42 follows a generated identifier through a returning scan, six temporary releases and the waiting argument cache. The full C transfer and whole-stack lift still depend on written arguments. The first missing general inference is the current payload of an arbitrary scheduled token at the 425 pop. The checker also needs to preserve each collected occurrence through every intervening service. Original premise elimination remains zero, 9/12 rows remain open, 0/5 cycle members are closed and the continuous prefix remains 1056–1076.
+
+## Earlier assessments
+
 **[GD41 assessment and 78 answers](verification/gd41/report.md)** · [Proof](verification/gd41/ownership.md) · [Ledger and remaining implication](verification/gd41/acceptance.md) · [Replay](verification/gd41/preflight.md) · [Qualification](verification/gd41/validation.md) · [Storage](verification/gd41/storage.md)
 
 Read the [storage policy](STORAGE.md) first. GD41 admits nested function expansion inside the argument at pp.c 414 under a restricted source and service contract. The proof reaches the resumed first operands. A generated spelling created inside that child still needs a shared-service frame. Original premise elimination is zero, 9/12 obligations remain open, 0/5 cycle members are closed and the general prefix remains 1056–1076.
-
-## Earlier assessments
 
 **[GD40 assessment and 58 answers](verification/gd40/report.md)** · [Ownership and retirement](verification/gd40/ownership.md) · [Replay](verification/gd40/acceptance.md) · [First unresolved inference](verification/gd40/acceptance.md#first-remaining-production-inference) · [Preflight](verification/gd40/preflight.md) · [Qualification](verification/gd40/validation.md) · [Storage](verification/gd40/storage.md)
 

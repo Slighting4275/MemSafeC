@@ -11,8 +11,92 @@
 
 #include <signal.h>
 #include <inttypes.h>
-#define GIB UINT64_C(1073741824)
-#include "storage_limits.h"
+#include <sys/wait.h>
+
+/* Exercise the real launch and drain paths in isolated test processes.
+ * Only this copy sees a clock jump. The outer guard uses the real clock. */
+#include <sys/statvfs.h>
+static bool delay_setup, delay_between, synced, drained;
+static unsigned observations, final_stamp;
+static int test_sample(const char *path,struct statvfs *s) {
+    int rc=statvfs(path,s);
+    if (synced) ++observations;
+    return rc;
+}
+static int test_sync(int fd) {
+    int result=fsync(fd);
+    if (!result) synced=true;
+    return result;
+}
+static pid_t test_wait(pid_t pid,int *status,int options) {
+    /* Guarantee two observations even if the marker process already exited. */
+    if (delay_between && !observations && (options&WNOHANG)) return 0;
+    pid_t child=waitpid(pid,status,options);
+    if (child<0 && errno==ECHILD) drained=true;
+    return child;
+}
+static int test_clock(clockid_t clock,struct timespec *t) {
+    if (clock_gettime(clock,t)) return -1;
+    if (delay_setup && synced) t->tv_sec+=7;
+    long delay=0;
+    if (delay_between && observations) {
+        /* Pause after the first observation, then inside the next one.
+         * The post-times alone would report two gaps below 250 ms. */
+        delay=observations==1 ? 120000000 : 220000000;
+    } else if (!delay_setup && !delay_between && drained && ++final_stamp>=3) {
+        delay=300000000; /* During the last pressure capture. */
+    }
+    t->tv_nsec+=delay;
+    if (t->tv_nsec>=1000000000) { t->tv_nsec-=1000000000; t->tv_sec++; }
+    return 0;
+}
+#define statvfs(...) test_sample(__VA_ARGS__)
+#define fsync test_sync
+#define waitpid test_wait
+#define clock_gettime test_clock
+#define main guard_entry
+#include "storage_guard.c"
+#undef main
+#undef clock_gettime
+#undef waitpid
+#undef fsync
+#undef statvfs
+
+static void timing_cases(const char *program,const char *base) {
+    const char *names[]={"late-setup","late-final","late-between"};
+    bool passed=true;
+    for (size_t i=0;i<sizeof names/sizeof *names;i++) {
+        char log[PATH_MAX],side[PATH_MAX];
+        REQUIRE(snprintf(log,sizeof log,"%s/%s",base,names[i])<PATH_MAX);
+        REQUIRE(snprintf(side,sizeof side,"%s.pressure",log)<PATH_MAX);
+        Result r=run_command((const char *[]){program,names[i],log,nullptr});
+        Blob record=read_file(log);
+        printf("%s status=%d\n%s",names[i],r.status,record.data);
+        passed &= r.status==125 && strstr(record.data,"phase_status=125 ") &&
+                  strstr(record.data,"cleanup=inspect ");
+        if (i==0) {
+            passed &= strstr(record.data,"refused before launch: stale admission") &&
+                      !strstr(record.data,"timing child ran") && !strstr(record.data,"child_exit=");
+        } else {
+            passed &= strstr(record.data,"timing child ran") && strstr(record.data,"timing=0") &&
+                      strstr(record.data,"child_exit=0 child_signal=0 stop=1 descendants=0 drained=1 ");
+        }
+        if (i==2) passed &= strstr(record.data,"samples=2 ")!=nullptr;
+        if (r.status==125) {
+            char *scratch=strstr(record.data,"scratch=");
+            REQUIRE(scratch);
+            scratch+=strlen("scratch=");
+            scratch[strcspn(scratch," ")]=0;
+            REQUIRE(!strncmp(scratch,log,strlen(log)) &&
+                    !strncmp(scratch+strlen(log),".scratch.",9) && !rmdir(scratch));
+        }
+        free_result(r);
+        free(record.data);
+        REQUIRE(!unlink(side) && !unlink(log));
+    }
+    REQUIRE(passed);
+}
+
 static void boundaries(void);
 static const char guard[] = "./build/tests/storage_guard";
 
@@ -20,6 +104,7 @@ static int phase(const char *mode, const char *sentinel) {
     const char *scratch = getenv("MEMSAFEC_SCRATCH");
     REQUIRE(scratch && !chdir(scratch));
     REQUIRE(umask(0077) == 0027);
+    if (!strcmp(mode,"timing-child")) { puts("timing child ran"); return 0; }
     if (!strcmp(mode,"stubborn")) { REQUIRE(signal(SIGTERM,SIG_IGN)!=SIG_ERR); pause(); return 1; }
     if (!strcmp(mode,"child125")) return 125;
     if (!strcmp(mode,"substitute")) {
@@ -58,6 +143,7 @@ static int phase(const char *mode, const char *sentinel) {
     REQUIRE(!mkdir("nested", 0700));
     REQUIRE(!symlink(sentinel, "nested/link"));
     write_file("nested/data", "temporary\n");
+    if (!strcmp(mode,"hardlink")) REQUIRE(!link("nested/data","nested/linked"));
     write_file(".evidence-retained", !strcmp(mode,"partial")?"incomplete":"");
     if (!strcmp(mode, "git")) write_file(".git", "protected");
     puts("evidence outside scratch");
@@ -66,6 +152,12 @@ static int phase(const char *mode, const char *sentinel) {
 }
 
 int main(int argc, char **argv) {
+    if (argc==3 && (!strcmp(argv[1],"late-setup") || !strcmp(argv[1],"late-final") || !strcmp(argv[1],"late-between"))) {
+        delay_setup=!strcmp(argv[1],"late-setup");
+        delay_between=!strcmp(argv[1],"late-between");
+        char *command[]={argv[0],"1",argv[2],argv[0],"timing-child",argv[2],nullptr};
+        return guard_entry(6,command);
+    }
     if (argc == 3) return phase(argv[1], argv[2]);
     boundaries();
     char path[] = "build/tests/guard-test.XXXXXX";
@@ -74,11 +166,12 @@ int main(int argc, char **argv) {
     REQUIRE(snprintf(sentinel, sizeof sentinel, "%s/sentinel", base) < PATH_MAX);
     write_file(sentinel, "preserve");
     umask(0027);
+    timing_cases(argv[0],base);
     const struct { const char *mode; int status; } cases[] = {
         {"refused", 125}, {"empty", 0}, {"success", 0}, {"unmarked", 125},
         {"failure", 17}, {"git", 125}, {"interrupt",125}, {"partial",125}, {"nested",125},
         {"writer-ok",0},{"writer-group",125},{"writer-fail",125},{"writer-timeout",125},
-        {"child125",125},{"timed",124},{"substitute",125},{"stubborn",125}
+        {"child125",125},{"timed",124},{"substitute",125},{"stubborn",125},{"hardlink",125}
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         const char *mode = cases[i].mode;
@@ -122,7 +215,8 @@ int main(int argc, char **argv) {
                     REQUIRE(strstr(scratch+strlen(scratch)+1,"descendants=1 drained=1") &&
                             access("late",F_OK) && errno==ENOENT);
                 } else if (i == 3) REQUIRE(!unlink("zero"));
-                else if (i<8) {
+                else if (i<8 || !strcmp(mode,"hardlink")) {
+                    if (!strcmp(mode,"hardlink")) REQUIRE(!unlink("nested/linked"));
                     if (i == 5) REQUIRE(!unlink(".git"));
                     REQUIRE(!unlink("nested/data") && !unlink("nested/link") &&
                             !rmdir("nested") && !unlink(".evidence-retained"));
