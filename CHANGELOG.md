@@ -8,6 +8,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 - Added a [changed-field reconstruction and stack induction](docs/verification/gd41/ownership.md), restricted production checks for distinct nested argument caches, and separate empty and partial-failure cases. All nine open original obligations remain open.
 - Added `verify-gd41`, incremental replay, process-tree supervision and [per-attempt gate records](docs/verification/gd41/preflight.md). Compiler behavior and optimization checks are unchanged.
+- Added the recursive ownership walkthrough to the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Recursive-Argument-Ownership) and [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Recursive-Argument-Ownership).
 
 ### MSC-024 argument ownership and continuation (GD40)
 
