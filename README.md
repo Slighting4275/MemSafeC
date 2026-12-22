@@ -16,15 +16,18 @@ The general proof still needs to show that every producer and intervening servic
 
 With `M(a)` defined as `a` and `K(x)` as `x ## z`, both `M(K(wid))` and `M(K)(wid)` produce `widz`. Only the first constructs the name while M is waiting for its argument. The [GD42 proof](docs/verification/gd42/proof.md) follows that name from the temporary scanner to a live arena copy and through M's cache. The checker rejects a token that points back into the retired scanner, even when its symbol and bytes match.
 
-See the [guarded replay](docs/verification/gd42/preflight.md) for `make -j6 verify-gd42` and the [remaining proof obligation](docs/verification/gd42/acceptance.md#exact-remaining-inference) for arbitrary collected arguments.
+Compare those two calls with the direct spelling `M(widz)` in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Generated-Macro-Spelling) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Generated-Macro-Spelling). The [guarded replay](docs/verification/gd42/preflight.md) shows how to run `make -j6 verify-gd42` and reproduce the [open obligation for arbitrary collected arguments](docs/verification/gd42/acceptance.md#exact-remaining-inference).
 
 ### Nested macro argument caches (GD41)
 
 In `M(J(K))(wid)` with two identity macros, each call lends its own embedded output descriptor. J's cache is freed before K reaches M's cache. The [GD41 derivation](docs/verification/gd41/ownership.md) follows the surviving spelling and hide history to the first paste operands. It also explains why a failed expansion can leave initialized tokens that the caller must discard. See the [limits](docs/verification/gd41/report.md) and [guarded replay](docs/verification/gd41/preflight.md) for `make -j6 verify-gd41`.
+[GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Recursive-Argument-Ownership) · [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Recursive-Argument-Ownership)
 
 ### Argument lifetime across macro expansion (GD40)
 
 In `M(K)(wid)`, an identity macro can copy `K` from its argument cache, free that cache and still invoke `K` on `(wid)`. The [GD40 proof](docs/verification/gd40/report.md) tracks the token's source spelling separately from its temporary slot. It also checks a [family of unused arguments](docs/verification/gd40/ownership.md), including nested commas. General recursive calls remain open. See [replay](docs/verification/gd40/acceptance.md) and the [storage policy](docs/STORAGE.md) before running `make -j6 verify-gd40`.
+
+The qualified GD40 revision passed all 27 required gate executions across three independent builds and the separate seven-check safety plan. The [GD40 report](docs/verification/gd40/report.md) records zero original production premises discharged. Read the walkthrough on the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Bindgen-Argument-Retirement) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Bindgen-Argument-Retirement).
 
 ### Lexical suffixes through macro expansion (GD39)
 
