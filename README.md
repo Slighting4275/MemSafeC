@@ -10,7 +10,7 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 With `M(a)` defined as `a` and `K(x)` as `x ## z`, both `M(K(wid))` and `M(K)(wid)` produce `widz`. Only the first constructs the name while M is waiting for its argument. The [GD42 proof](docs/verification/gd42/proof.md) follows that name from the temporary scanner to a live arena copy and through M's cache. The checker rejects a token that points back into the retired scanner, even when its symbol and bytes match.
 
-See the [guarded replay](docs/verification/gd42/preflight.md) for `make -j6 verify-gd42` and the [remaining proof obligation](docs/verification/gd42/acceptance.md#exact-remaining-inference) for arbitrary collected arguments.
+Compare those two calls with the direct spelling `M(widz)` in the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Generated-Macro-Spelling) or [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Generated-Macro-Spelling). The [guarded replay](docs/verification/gd42/preflight.md) shows how to run `make -j6 verify-gd42` and reproduce the [open obligation for arbitrary collected arguments](docs/verification/gd42/acceptance.md#exact-remaining-inference).
 
 ### Nested macro argument caches (GD41)
 
