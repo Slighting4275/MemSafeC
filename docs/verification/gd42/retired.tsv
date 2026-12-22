@@ -1,0 +1,15 @@
+reclaim.build	6136545280	5.7151
+reclaim.compact-two	2307268608	2.1488
+reclaim.lists	22241280	0.0207
+reclaim.pilot	57892864	0.0539
+reclaim.probe	17498112	0.0163
+reclaim.reconfirmed	319791104	0.2978
+reclaim.residual	77873152	0.0725
+reclaim.reviews	13319868416	12.4051
+reclaim.stage	1874202624	1.7455
+reclaim.stopped	680165376	0.6335
+reclaim.stopped-compact	2232504320	2.0792
+reclaim.stopped-primary	1420558336	1.3230
+reclaim.subjects	13601472512	12.6674
+reclaim.trials	3707498496	3.4529
+total	45775380480	42.6316

@@ -59,6 +59,12 @@ The Linux supervisor becomes a child subreaper before launch. It waits for the f
 
 For separate output capture, put `--capture` immediately after the new absolute log path. Preserve that path and its pressure, stdout and stderr sidecars. A path substitution, interrupted command, lost telemetry or failed drain invalidates the attempt. Use a new location and run the whole affected command again after preflight. See the [attempt procedure](verification/gd41/preflight.md) and [historical reconciliation](verification/gd41/stops.md). Never promote late output from a stopped process.
 
+## Sampling boundaries from GD42
+
+For this host keep `MEMSAFEC_RESERVE_GIB=66` or a higher calculated reserve. Include the additional GiB of reaction margin at admission. Start measuring before the initial space reading. Recheck before fork, bracket each space sample and include time spent waiting on the final supplementary reading. A late observation invalidates the attempt even if the child exited zero. [Timing controls](verification/gd42/stops.md#gd42-timing-correction) cover setup, the final sample and the interval across two polls.
+
+Below the device health target, further chunk allocation during a phase requires a stop. Reassess the new allocation, headroom, pressure, errors and operation state before retry. Keep partial evidence separate. Verify the original archive and immutable extraction before restarting a failed replay with fresh writable copies. See [the GD42 register](verification/gd42/storage.md).
+
 ## Mandatory opening and closing report
 
 | Field | Opening | Closing |
