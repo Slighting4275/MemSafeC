@@ -1,0 +1,16 @@
+../B.service	0 build/tests/gd42_derive
+../B.match42	0 cmp ../B.service build/gd42/service.cert
+../B.check42	0 build/tests/gd42_check ../B.service
+../B.status42	0 cmp ../B.check42 build/gd42/status.tsv
+../B.regress42	0 build/tests/gd42_regress
+../B.observe42	0 build/tests/gd42_observe
+../B.observed42	0 cmp ../B.observe42 build/gd42/observations.tsv
+../B.demand42	86 build/tests/gd42_check ../B.service --original
+../C.service	0 build/tests/gd42_derive
+../C.match42	0 cmp ../C.service build/gd42/service.cert
+../C.check42	0 build/tests/gd42_check ../C.service
+../C.status42	0 cmp ../C.check42 build/gd42/status.tsv
+../C.regress42	0 build/tests/gd42_regress
+../C.observe42	0 build/tests/gd42_observe
+../C.observed42	0 cmp ../C.observe42 build/gd42/observations.tsv
+../C.demand42	86 build/tests/gd42_check ../C.service --original

@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### What a waiting macro call keeps (GD44)
+
+With `S(x)` defined as `#x`, the stringified token is built at pp.c 389 and can come back through rescanning into a later macro argument. The [GD44 proofs](docs/verification/gd44/report.md) show that a suspended parent keeps its payloads and earlier slots while a child expands, and that every ordinary child return supplies exactly the emissions it performed, including on failure. Both are reviewed written proofs. The Fil-C checker establishes a narrower conditional result.
+
+The general current-payload safety for every argument (original 03a) is still open. The next step is the decimal length at 301–302. See the [premise ledger](docs/verification/gd44/ledger.md) and [replay](docs/verification/gd44/reproduction.md) for `make -j6 verify-gd44`. The [local qualification](docs/verification/gd44/qualification.md) passed all 27 mandatory runs, seven separate safety checks and nine release-local gates. Four physical platforms and independent external assessment remain outstanding.
+
 ### Following a macro argument through rescanning (GD43)
 
 A replacement can start a macro call that the remaining source finishes. If both parts supply the same identifier, the spelling alone cannot tell you which occurrence was collected. The [GD43 proof](docs/verification/gd43/proof.md#a-mixed-family-with-two-provenances) follows any chosen occurrence in a restricted family from the pending stack into the raw argument, even when a vector grows.

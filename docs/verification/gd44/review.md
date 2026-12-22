@@ -1,0 +1,41 @@
+# R–T · Acceptance, independent review and trust
+
+## R · Controls
+
+[Regressions](../../../verification/gd44/regress.c) demand the exact exit, zero stdout and complete stderr bytes on each of 44 semantic alterations. In order these include missing normal and failure predecessors, narrowed initiation, escaping successor, failure coverage, initial exclusion, unsupported inverse, wrong source edge and a missing stop predecessor. Other changes remove one of the weak alternatives, turn a possible write into a definite update, duplicate authority, strengthen a precondition, swap heap witnesses, omit a publisher or caller, erase the unresolved indirect effect, drop an older dependency or replace the selected occurrence. The physical controls change generation, lifetime, lender, loan, unsupported callers and selection, circular resource, entry refresh, query choice and arena suffix. Both recursive ranks are challenged, as are disposal by borrower, wrong retiring owner, early failure, unknown effects, scope, quoted length, initialized interval, fold positions, frame, difference, backward closure and loan return. A separate development experiment removed 460 in the **shared statement**, rebuilt both sides and regenerated the proposal. The independent reader still rejected it with missing alternative. This is additional development evidence only.
+
+The seven diagnostic checks cover malformed prefix and suffix (3), missing end (4), I/O (2), unsupported demand (87), and passing an ordinary proof as tight or renamed (1). Legitimate shared read, distinct occurrences, replacement, typed lender handoff, zero-width reference, five ordered hit/miss cases, both paste returns, real tight and consistently renamed proofs are positive alternatives. The reader accepts only its named projections. The scope record must be zero. There is no new original-scope oracle that always says no. The earlier original demand still returns its [exact 86](../gd43/original.stderr).
+
+## S · Review decisions
+
+Three independent read-only reviewers inspected the implementation, specification and physical ownership separately. They performed no competing campaigns. Re-review followed material corrections. These are internal reviews.
+
+|Area|Finding and disposition|
+|---|---|
+|A. Fil-C standards|The observer's empty value, output kinds and counts needed direct tests. Added exact zero-length handling, type and count checks. The former reduced policy tree lacked the packaging header. Reproduced that prerequisite error and used the full input tree. No compiler change.|
+|B. Original specification|Projection claims exceeded what a mode and a supplied raw precondition could establish. Restricted executable verdicts, retained the frozen caller gap and separated written derivations. Retained all old demands.|
+|C. Forward and backward|An early 316 failure and independent exit coverage were missing. Added ordinary, failure and terminal alternatives and a separate compulsory arc check. Removed an initialization bypass. Enforce genuinely tight and renamed alternatives. The omission experiment above confirmed independence for that path.|
+|D. Inference|A typed caller was only nominal and empty loans could move byte tickets. Added explicit operation joins and the empty-reference case with no byte transfer. Caller establishment for raw payloads stays open.|
+|E. Ownership|Separated temporary and vector events, explicit lenders, read-only and write-back outcomes, separate disposal authority and stale positions. Rechecked after correcting empty handoff.|
+|F. Production correspondence|F and G needed actual sibling discrimination. Recorded birth order, call coordinates, shared tails and distinct heads. Added predefines, frontier arithmetic, guard 459, ordered scanner ancestry, active member and earlier lexing changes on failure. Both source reviewers accepted the written 390–391, paired pre-388, .1 and .3 arguments after correction.|
+|G. Recursion and compatible witnesses|Added strict subderivation checks. For 03c reviewers challenged the obsolete descriptor after 952, growth authority, distinct 598 and 559 loans, 592 on false, 593 decision before 600, GD32 M's abstract Virgin versus actual state and the 504 failure after successful 501. [Returns](returns.md) now distinguishes them. Three re-reviews accepted original written 03c. For 03b explicitly rejoined both tickets and sole authority **before** table retirement and transferred old observations before 47. For .4 added both independent fold contexts with zero or more 414 loans. All three reviewers accepted both written proofs.|
+|H. Architecture and independence|Kept the shared statement inside trusted accounting. Duplicated marker handling is an engineering maintenance issue. It is separate from the proof. General semantic completeness remains a written review risk.|
+|I. Qualification and storage|Before setup, independent review found earlier log destinations in two private plans and a 48-decision limit. Corrected paths, added GD44 alias, preserved first 48, demanded 51 and rechecked selections and expected inventory. The storage policy and stop rules were unchanged. Before retirement the storage reviewer found that the private seal did not require the successful post-archive units verification. Its guarded receipt became a seal prerequisite, and the re-review found no remaining blocker. See [qualification](qualification.md) and [storage](storage.md#completion-and-closing-condition) for outcomes.|
+
+## T · Reused rules and added trust
+
+The starting 4,340 affected physical lines included repeated family-specific case decisions, observations and origin, constructor and permission checks. Keep the older proofs intact. A new shared statement describes actions and alternatives. One proposer derives forward and backward sets and missing quantities. The independent reader computes the transition again, rechecks each preimage and the resulting ordinary invariant, uses GD36 affine equality and GD31 typed access, joins, replacement and release, and demands independently listed source alternatives. GD32 and GD42 supply earlier inverse reasoning. GD37 supplies the source binding and service inventory. The [actual caller proofs](ledger.md) are independent of proposed example strings. This changes the proof structure without moving an acceptance decision into a generator.
+
+|Physical lines|Role|
+|---|---|
+|86 + 128|Reader, grammar and binding in check.c and independent census and alternatives in coverage.h|
+|54 + 145|Shared statement model.h and induction.h|
+|72 + 152|Paired entry reasoning in references.h and normalized resource transfers in transport.h|
+|637 added, 0 removed|4,977 affected trusted lines at the same counting boundary as GD43|
+|90 + 101|Untrusted proposal and regression|
+|82 + 121 + 73|Observation driver, trace helpers and patch file including its context lines. With proposal and regression 467 physical file lines outside acceptance.|
+|421 + 26 + 53|Fixture rows, marker header and GD44 Make fragment. Other engineering edits add 20 and remove 5 lines in six existing files.|
+
+This is neither the full dependency size nor a reduction in trusted code. The new trusted specification includes the mode alphabet, site and word lists, alternatives, weak update meaning, projected ticket laws and normalized object interpretations. Shared assumptions remain the compiler, library, C model, extraction, historical rules, source-to-effect interpretation and host contracts. No host axiom or historical checker was removed. The linked [effect assessment](effects.md) explains why missing semantics outside the census can still evade these checks. A proof of an actual original claim still has to be assessed separately.
+
+A final specification pass corrected the conditional route to 579, distinguished the third point ticket from a full census of disposal rights, and located the decimal risk in byte range rather than scalar initialization. The ownership review confirmed the physical selection proof and required explicit generated-key priority over a retained file span. The qualification reviewer matched all 116 A/B/C reservations, controls, safety and release-local results to the frozen plans before legacy completion, and later all 127 selected receipts. No gate depended on any of these documentation edits.
