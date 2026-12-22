@@ -5,6 +5,7 @@
 #undef main
 #include "../gd42/markers.h"
 #include "../gd43/markers.h"
+#include "../gd44/markers.h"
 
 /* Exercise omissions even when the receipt hashes and GD41 markers match.
  * These synthetic fragments never enter the reservation directory. */
@@ -44,7 +45,17 @@ static void marker_cases(void) {
         "GD43 conditional\t590 579 425 445 408 520\tcurrent carrier and compatible service steps\n"
         "GD43 restricted\tmixed body and suffix\tarbitrary occurrence through raw selection\n";
     marker_stream(added,proof43_complete);
+    static const char private_stream[]=
+        "GD44 induction\tforward backward difference and forward recheck\n"
+        "GD44 rejected 44 alterations and seven diagnostics\n"
+        "GD44 MSC-024 projected private\t363 364 388 389 390 391\tquery loans and release\n"
+        "GD44 MSC-024 projected fold\t502 561 462\tprivate destination and indexed handoff\n"
+        "GD44 conditional\tpaired indices and quoted length\t03a open\n";
+    marker_stream(private_stream,proof44_complete);
     char copy[2*sizeof sample];
+    strcpy(copy,private_stream);
+    *strstr(copy,"44 alterations")='0';
+    REQUIRE(!proof44_complete(copy));
     strcpy(copy,added);
     *strstr(copy,"101 alterations")='0';
     REQUIRE(!proof43_complete(copy));
@@ -58,6 +69,7 @@ static void marker_cases(void) {
     REQUIRE(!proof42_complete(copy));
     puts("GD42 receipt checks passed for four omissions, four duplicates, interleaving, malformed counts and truncation");
     puts("PASS GD43 receipt omissions, duplicates, interleaving, count and truncation");
+    puts("PASS GD44 receipt omissions, duplicates, interleaving, count and truncation");
 }
 
 static void rejected(const char *const command[],const char *reason) {
