@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 recursive ownership (GD41)
+
+- Added a [changed-field reconstruction and stack induction](docs/verification/gd41/ownership.md), restricted production checks for distinct nested argument caches, and separate empty and partial-failure cases. All nine open original obligations remain open.
+- Added `verify-gd41`, incremental replay, process-tree supervision and [per-attempt gate records](docs/verification/gd41/preflight.md). Compiler behavior and optimization checks are unchanged.
+
 ### MSC-024 argument ownership and continuation (GD40)
 
 - Added an [indexed retirement check](docs/verification/gd40/ownership.md) and restricted production derivations for unused argument lists and a singleton cache survivor. Both reach the resumed first paste operands. Original premise elimination remains zero.

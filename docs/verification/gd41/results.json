@@ -1,0 +1,45 @@
+{
+  "milestone": "MSC-024 GD41",
+  "base": "56c7b1b1778bf754edc0715c613ceb9679190604",
+  "qualified_implementation": "0a2a23cbf6b34d92b81fa95dfca4602d85d49526",
+  "production_changed": false,
+  "theorems": {
+    "local_loan": "conditional",
+    "finite_stack_induction": "conditional",
+    "source_instantiation": "restricted",
+    "endpoint": "first paste operands",
+    "complete_source_transfer_mechanized": false,
+    "full_paste": "observed",
+    "universal_recursive_child": "open",
+    "unresolved_demand_exit": 86,
+    "first_service_gap": "05c",
+    "continuous_prefix": [1056, 1076]
+  },
+  "original": {
+    "count": 12,
+    "open": ["P03", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12"],
+    "subdivisions": 18,
+    "scoped": ["05a", "09a", "12a"],
+    "gross_eliminated": 0,
+    "net_eliminated": 0,
+    "trusted_assumptions_eliminated": 0,
+    "reopened": 0,
+    "cycle_closed": [0, 5],
+    "universal_12b": [0, 5]
+  },
+  "trusted_lines": {"GD38": 457, "GD39": 867, "GD40": 1429, "GD41": 2377},
+  "evidence": {
+    "premises": "accounting.tsv",
+    "derivation": "stack.cert",
+    "reader": "status.tsv",
+    "traces": "observations.tsv",
+    "gate_receipts": "receipts.sha256",
+    "commands": "gates.tsv",
+    "matrix_ABC": "matrix.tsv",
+    "safety": "safety.json",
+    "release": "validation.json",
+    "packages": "packages.sha256",
+    "restorations": "restored.tsv",
+    "storage": "storage.tsv"
+  }
+}

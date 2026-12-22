@@ -1,10 +1,14 @@
 # MemSafeC verification dashboard
 
+**[GD41 assessment and 78 answers](verification/gd41/report.md)** · [Proof](verification/gd41/ownership.md) · [Ledger and remaining implication](verification/gd41/acceptance.md) · [Replay](verification/gd41/preflight.md) · [Qualification](verification/gd41/validation.md) · [Storage](verification/gd41/storage.md)
+
+Read the [storage policy](STORAGE.md) first. GD41 admits nested function expansion inside the argument at pp.c 414 under a restricted source and service contract. The proof reaches the resumed first operands. A generated spelling created inside that child still needs a shared-service frame. Original premise elimination is zero, 9/12 obligations remain open, 0/5 cycle members are closed and the general prefix remains 1056–1076.
+
+## Earlier assessments
+
 **[GD40 assessment and 58 answers](verification/gd40/report.md)** · [Ownership and retirement](verification/gd40/ownership.md) · [Replay](verification/gd40/acceptance.md) · [First unresolved inference](verification/gd40/acceptance.md#first-remaining-production-inference) · [Preflight](verification/gd40/preflight.md) · [Qualification](verification/gd40/validation.md) · [Storage](verification/gd40/storage.md)
 
 Start with the [storage policy](STORAGE.md). GD40 checks the pending suffix after a function-like predecessor frees its argument storage. The successful singleton cache permits an argument-derived survivor. An embedded output loan across a further nested invocation at 414 remains open. Zero original premises eliminated, 9/12 rows open, 0/5 cycle members closed. The general prefix remains pp.c 1056–1076.
-
-## Earlier assessments
 
 **[GD39 assessment](verification/gd39/report.md)** · [Exact forwarding family](verification/gd39/suffix.md) · [Independent replay](verification/gd39/acceptance.md) · [First unresolved step](verification/gd39/acceptance.md#exact-continuation) · [Premise ledger](verification/gd39/accounting.tsv) · [Preflight](verification/gd39/preflight.md) · [Validation](verification/gd39/validation.md)
 

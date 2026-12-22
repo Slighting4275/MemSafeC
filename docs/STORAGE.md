@@ -53,6 +53,12 @@ On a stop retain the failed status, pressure sidecar and child diagnostics. Wait
 
 Never automatically delete, rewrite, deduplicate, compress, prune or repurpose historical files, Git data, worktrees, fixtures, archives, proofs, certificates, evidence, diagnostics or uncommitted changes. Present a categorized proposal listing exact paths, sizes, exclusive-space estimates, purpose, dependencies, recovery procedure, retained copies and hashes. Wait for **explicit approval for those paths and that method**. Recheck identities, mode, ownership, dependencies and isolation immediately before action. Skip changed entries. Record before and after measurements and verify retained evidence. A clean Git status cannot establish that ignored files are expendable.
 
+## Supervision and evidence from GD41
+
+The Linux supervisor becomes a child subreaper before launch. It waits for the foreground process and all adopted descendants. It samples available space on a nominal 100 ms cycle, checks for gaps over 250 ms and rejects supplementary measurements older than six seconds during supervision. A missed deadline can be detected only on resumption. The guard cannot prevent writes while it is descheduled. Maintain the reserve and reaction allowance. Check the post-reap sample, child status, signal, drain and guard status separately.
+
+For separate output capture, put `--capture` immediately after the new absolute log path. Preserve that path and its pressure, stdout and stderr sidecars. A path substitution, interrupted command, lost telemetry or failed drain invalidates the attempt. Use a new location and run the whole affected command again after preflight. See the [attempt procedure](verification/gd41/preflight.md) and [historical reconciliation](verification/gd41/stops.md). Never promote late output from a stopped process.
+
 ## Mandatory opening and closing report
 
 | Field | Opening | Closing |

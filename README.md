@@ -6,6 +6,10 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Nested macro argument caches (GD41)
+
+In `M(J(K))(wid)` with two identity macros, each call lends its own embedded output descriptor. J's cache is freed before K reaches M's cache. The [GD41 derivation](docs/verification/gd41/ownership.md) follows the surviving spelling and hide history to the first paste operands. It also explains why a failed expansion can leave initialized tokens that the caller must discard. See the [limits](docs/verification/gd41/report.md) and [guarded replay](docs/verification/gd41/preflight.md) for `make -j6 verify-gd41`.
+
 ### Argument lifetime across macro expansion (GD40)
 
 In `M(K)(wid)`, an identity macro can copy `K` from its argument cache, free that cache and still invoke `K` on `(wid)`. The [GD40 proof](docs/verification/gd40/report.md) tracks the token's source spelling separately from its temporary slot. It also checks a [family of unused arguments](docs/verification/gd40/ownership.md), including nested commas. General recursive calls remain open. See [replay](docs/verification/gd40/acceptance.md) and the [storage policy](docs/STORAGE.md) before running `make -j6 verify-gd40`.

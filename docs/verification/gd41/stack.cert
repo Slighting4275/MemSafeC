@@ -1,0 +1,234 @@
+GD41/1
+subject c9cb26dd9fb7ade8630146a1c29458eff006a3b73eeb3e1e6f3dc77742ca0c5f
+fresh 20
+index 1 0 0 0 0 0
+count 1 1 0 0 0 1
+field 48 0 0 0 0 16
+mark 48 0 0 0 0 40
+sibling 48 0 48 0 0 48
+calloc.owner 554
+calloc.live 1
+calloc.initialized 48
+field.owner 554
+field.event 1
+field.dispose 0
+borrow.write 2
+suspended.write 0
+ancestor.write 0
+family.freeze 1
+family.right 1
+sibling.write 0
+raw.held 1
+raw.read 1
+source.held 1
+source.active 1
+source.older 0
+prefix 1 1 0 0 0 1
+kept.rank 1 0 0 0 0 0
+emit.rank 1 1 0 0 0 1
+emit.end 88 88 0 0 0 176
+spare.capacity 1 1 1 0 0 2
+event.in 0 0 0 1 0 1
+spare.event 0 0 0 1 0 1
+full.event 0 0 0 1 0 2
+retained.event 0 0 0 1 0 2
+first.capacity 16
+zero.length 0
+replacement.readers 0
+append.site 600
+emissions 1 0 0 0 0 0
+after.emit 1 0 0 0 0 1
+after.macro 1 0 0 0 0 0
+on.failure 1 0 0 0 0 0
+consumer.rank 1 0 0 0 0 0
+element.parent 593
+caller.roots 19
+shared.links 12
+value.links 12
+selection.520 64
+params.414 98
+push.600 160
+params.598 270
+params.nested 1538
+slot.edge 2048
+after.603 127
+retire.order 11 9 10 12
+map.family 9
+map.raw 10
+map.output 11
+map.pending 8
+older.private 0
+inner.escapes 0
+retained.520 64
+stack.depth 1 0 0 0 0 0
+stack.base 0 0 0 0 0 0
+stack.extend 1 0 0 0 0 1
+ancestor 0 0 1 0 0 0
+above 0 0 1 1 0 1
+loan.family 25
+loan.child 28
+loan.index 0 1 0 0 0 0
+loan.byte 0 48 0 0 0 16
+loan.raw 0 0 1 0 0 1
+loan.parent 25
+nested.family 29
+nested.backing 31
+outer.backing 27
+outer.during.nested 0
+nested.right 2
+nested.source 1
+derivation 1 1 0 0 0 1
+IH.procedure 590
+IH.size 1 0 0 0 0 0
+steps 1 0 0 0 0 0
+seed.590 256
+pop.593 256
+emit.600 160
+macro.598 7946
+drop.603 256
+leave.415 34
+return.top 1 0 0 0 0 1
+return.target 1 0 0 0 0 0
+return.family 25
+return.child 28
+return.byte 0 48 0 0 0 16
+return.raw 0 0 1 0 0 1
+return.right 1
+return.pending 0
+return.count 1
+return.parent 593
+return.prefix 0 0 0 1 0 1
+return.event 0 0 0 0 1 1
+return.rank 0 0 0 1 0 0
+return.consume 529
+failure.consume 0
+hit.requires.success 1
+hit 0 0 1 1 1
+refused 0 0 0 0 1
+success 1 1 1 1 1
+failure 1 1 1 0 1
+terminal 1 0 0 0 0
+outcomes 503
+ordinary.count 1 0 0 0 0 0
+bad.arity 0 0 0 0 0 6
+bad.raw 1 0 0 0 0 6
+bad.rank 0 1 0 0 0 0
+bad.remaining 0 0 1 0 0 7
+comma.depth 1
+comma.index 1
+bad.diagnostic 438
+bad.schedule 0
+bad.unread 0 0 0 0 0 2
+failed.read 0
+empty.marker 540
+empty.drop 570
+empty.scheduled 0
+empty.read 1
+old.member 7
+new.member 6
+arena.before 0 0 0 1 0 0
+old.identity 1 0 0 0 0 0
+fresh.identity 1 1 0 1 0 1
+copy.identity 1 1 1 1 0 2
+copy.link 1 1 1 1 0 1
+u.rank 1 0 0 0 0 0
+u.first 0 0 1 0 0 0
+u.byte 2 0 1 0 0 0
+u.ordinal 1 0 0 1 0 0
+u.seed 0 1 0 0 1 0
+u.retained 1 0 0 0 0 0
+failed.origin 1 0 0 1 0 0
+success.origin 1 0 0 1 0 0
+definitions 1 0 0 0 0 1
+body.end 15 1 0 0 0 15
+body.tokens 7 0 0 0 0 7
+names 1 1 0 0 0 1
+outer.rank 7 0 0 0 0 16
+outer.byte 15 1 0 0 0 35
+opened 2 1 2 0 0 2
+leaf.rank 9 0 1 0 0 18
+leaf.byte 17 2 2 0 0 37
+matched 10 0 1 0 0 19
+pending 10 0 1 0 0 20
+pending.byte 18 2 2 0 0 39
+file.bytes 18 2 2 1 0 43
+inside 3 0 1 0 0 1
+child.inside 3 0 0 0 0 1
+child.closes 1 0 0 0 0 0
+separator 0
+start 0
+arity 1
+invoke.598 1
+macro.key.equal 1
+macro.hidden 0
+cache.initial 0
+seed.parent 590
+nested.calls 1 0 0 0 0 0
+last.body 7 0 0 0 0 6
+last.byte 15 1 0 0 0 13
+identity.arm 536
+identity.loans 1
+identity.parent 9 0 1 0 0 18
+identity.byte 17 2 2 0 0 37
+identity.span 17 2 2 0 0 37
+definition.arm 546
+unused.loans 0
+definition.parent 7 0 0 0 0 6
+definition.byte 15 1 0 0 0 13
+definition.span 17 0 2 1 2 35
+prefix.count 1 0 0 0 0 0
+copied.length 1 0 0 0 0 1
+copy.index 0 1 0 0 0 0
+copy.slot 0 0 1 1 0 1
+key.slot 0 0 0 1 0 0
+copy.next 0 1 0 0 0 1
+copy.parent 0 1 0 0 1 0
+copy.generated 0
+copy.spelling.event 1
+copy.hidden.u 0
+copy.operator 0
+intersection 0
+cons.site 564
+union.site 285
+history 1 1 0 0 0 1
+history.next 1 1 0 0 0 2
+history.slot 0 1 0 0 0 0
+history.tail 1 1 0 0 0 1
+history.base 1
+history.reuse 0
+IH.history 1 0 0 0 0 0
+nested.domain 1 0 0 0 0 2
+fresh.name 6
+suffix.below 0 0 0 1 0 3
+inner.consumed 3 0 1 0 0 4
+child.lookahead 0
+contains.K 0
+suffix.lookahead 1
+suffix.invoke 1
+z.byte 15 1 0 0 0 33
+suffix.first 18 2 2 0 0 40
+predecessor.work 2 0 1 0 0 2
+additional 2 0 1 0 0 0
+suffix.delta 1 1 1 0 0 0
+shift.rank 10 0 1 0 0 10
+shift.byte 18 2 2 0 0 18
+source.bytes 1 1 1 0 0 25
+star.offset 0 0 0 1 0 22
+word.offset 1 1 0 0 0 22
+word.bytes 0 0 1 0 0 2
+window 1 0 0 0 0 4
+before.star 0 0 0 0 1 3
+raw.slot 0 0 0 1 0 0
+argument.count 1 0 0 0 0 1
+word.index 1 0 0 0 0 11
+collected 1 1
+word.top 0 0 0 0 0 1
+body.size 1 0 0 0 0 3
+charge 1 0 0 0 1 6
+left 1 0 0 0 0 0
+right 1 0 0 0 0 2
+right.index 0 0 0 0 0 8
+right.offset 0 0 0 0 0 18
+concat 0 0 1 0 0 3
+domain 3
+end

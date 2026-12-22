@@ -1,0 +1,56 @@
+retire 1 1
+return 0 4 1 1/16 K@28/J
+retire 0 1
+retire 0 1
+observed widz 1 1 0 0
+return 1 1 1 1/16 K@54
+retire 1 1
+return 0 4 1 1/16 K@54/J
+retire 0 1
+retire 0 1
+observed widz 2 2 0 0
+return 2 1 1 1/16 K@77
+retire 2 1
+return 1 4 1 1/16 K@77/F2
+retire 1 1
+return 0 7 1 1/16 K@77/F2/F1
+retire 0 1
+retire 0 1
+observed widz 3 3 0 0
+return 1 1 1 1/16 K@118
+retire 1 1
+return 0 36 1 33/64 u@52 u@54 u@56 u@58 u@60 u@62 u@64 u@66 u@68 u@70 u@72 u@74 u@76 u@78 u@80 u@82 u@84 u@86 u@88 u@90 u@92 u@94 u@96 u@98 u@100 u@102 u@104 u@106 u@108 u@110 u@112 u@114 K@118/J
+retire 0 1
+retire 0 1
+observed wiiidz 2 2 0 0
+retire 1 1
+return 0 23 0 17/32 u@52 u@54 u@56 u@58 u@60 u@62 u@64 u@66 u@68 u@70 u@72 u@74 u@76 u@78 u@80 u@82 u@84
+retire 0 1
+observed error 1 1 17 0
+retire 1 1
+return 0 6 0 0/0
+retire 0 1
+observed error 1 1 0 0
+return 1 0 1 0/0
+retire 1 1
+return 0 3 1 0/0
+retire 0 1
+observed tail 2 2 0 2
+return 1 1 1 1/16 widget@36
+retire 1 1
+return 0 4 1 1/16 widget@36/J
+retire 0 1
+observed widget 2 2 0 0
+retire 1 3
+return 0 10 1 1/16 K@32/J
+retire 0 1
+retire 0 1
+observed widz 1 1 0 0
+retire 1 0
+return 0 1 1 1/16 K@25/O
+retire 0 1
+observed wid 1 1 0 0
+retire 1 1
+return 0 5 0 1/16 start@37
+retire 0 1
+observed error 1 1 1 0
