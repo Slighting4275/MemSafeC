@@ -4,31 +4,50 @@
 #include "attempt.c"
 #undef main
 #include "../gd42/markers.h"
+#include "../gd43/markers.h"
 
 /* Exercise omissions even when the receipt hashes and GD41 markers match.
  * These synthetic fragments never enter the reservation directory. */
+static void marker_stream(const char *sample,bool (*complete)(const char *)) {
+    char copy[1536];
+    REQUIRE(2*strlen(sample)+32<sizeof copy && complete(sample));
+    for (const char *line=sample;*line;) {
+        const char *next=strchr(line,'\n')+1;
+        size_t before=(size_t)(line-sample),after=(size_t)(next-sample);
+        memcpy(copy,sample,before);
+        strcpy(copy+before,next);
+        REQUIRE(!complete(copy));
+        memcpy(copy,sample,after);
+        strcpy(copy+after,line);
+        REQUIRE(!complete(copy));
+        strcpy(copy+after,"other Make output\n");
+        strcat(copy,next);
+        REQUIRE(complete(copy));
+        line=next;
+    }
+    strcpy(copy,sample);
+    copy[strlen(sample)-1]=0;
+    REQUIRE(!complete(copy));
+}
 static void marker_cases(void) {
     static const char sample[]=
         "GD42 rejected 367 altered derivations and source, malformed, missing, I/O, unsupported, unresolved controls\n"
         "GD42 restricted generated spelling\tidentifier concatenation inside unary loans\t345-347 600 414 529 534 581\n"
         "conditional\tsame epoch and classified service actions\tprior ID and current spelling through 520\n"
         "open\t03a 03b 03c 05c 06a 06b 12b\tarbitrary scheduled payloads, stores and roots\n";
-    REQUIRE(proof42_complete(sample));
+    marker_stream(sample,proof42_complete);
+    static const char added[]=
+        "GD43 direct\tconstructor flow and hide pointer classes\n"
+        "GD43 inductive\tpending word and outstanding reads under compatible steps\n"
+        "GD43 origins\tconstructor mask upper bound\t63\n"
+        "GD43 rejected 101 alterations and eight diagnostic controls\n"
+        "GD43 conditional\t590 579 425 445 408 520\tcurrent carrier and compatible service steps\n"
+        "GD43 restricted\tmixed body and suffix\tarbitrary occurrence through raw selection\n";
+    marker_stream(added,proof43_complete);
     char copy[2*sizeof sample];
-    for (const char *line=sample;*line;) {
-        const char *next=strchr(line,'\n')+1;
-        size_t before=(size_t)(line-sample), after=(size_t)(next-sample);
-        memcpy(copy,sample,before);
-        strcpy(copy+before,next);
-        REQUIRE(!proof42_complete(copy));
-        memcpy(copy,sample,after);
-        strcpy(copy+after,line);
-        REQUIRE(!proof42_complete(copy));
-        strcpy(copy+after,"other Make output\n");
-        strcat(copy,next);
-        REQUIRE(proof42_complete(copy));
-        line=next;
-    }
+    strcpy(copy,added);
+    *strstr(copy,"101 alterations")='0';
+    REQUIRE(!proof43_complete(copy));
     const char *bad_counts[]={"","0","12x","366","0367","4294967296"};
     for (size_t i=0;i<sizeof bad_counts/sizeof *bad_counts;i++) {
         int n=snprintf(copy,sizeof copy,"GD42 rejected %s%s",bad_counts[i],strstr(sample," altered"));
@@ -38,6 +57,7 @@ static void marker_cases(void) {
     copy[sizeof sample-2]=0;
     REQUIRE(!proof42_complete(copy));
     puts("GD42 receipt checks passed for four omissions, four duplicates, interleaving, malformed counts and truncation");
+    puts("PASS GD43 receipt omissions, duplicates, interleaving, count and truncation");
 }
 
 static void rejected(const char *const command[],const char *reason) {

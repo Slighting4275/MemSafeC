@@ -1,0 +1,82 @@
+--- pp.c
++++ observed.c
+@@ -232,1 +232,3 @@
++#include "trace.h"
++
+ static constexpr size_t SC_PP_MAX_EXPANSION_WORK = 1000000;
+@@ -270,2 +272,3 @@
+     *entry = (ScPpHide){ .name = name, .next = hide };
++    cons43(entry);
+     return entry;
+@@ -314,2 +317,3 @@
+     const char *second = sc_pp_text(pp, &right, &b);
++    operands43(pp, left, right, first, a, second, b);
+     if (a > SC_PP_MAX_GENERATED_SPELLING || b > SC_PP_MAX_GENERATED_SPELLING - a) {
+@@ -347,2 +351,3 @@
+     sc_tokvec_destroy(&tokens);
++    pasted43(pp, *paste, *out, ok);
+     return ok || pp_number || sc_pp_macro_error(pp, span, "'##' must produce a single valid token");
+@@ -413,2 +418,3 @@
+     if (!sc_recursion_enter(pp->diag, span)) return false;
++    lend43(raw, arg);
+     bool ok = sc_pp_expand(pp, sc_pp_arg_tokens(raw, *arg), arg->count, &arg->expansion);
+@@ -416,2 +422,3 @@
+     arg->expanded = true;
++    restore43(raw, arg, ok);
+     return ok;
+@@ -422,2 +429,3 @@
+     --input->len; /* '(' */
++    pop43(pp, input, input->data[input->len], 422);
+     size_t index = 0, depth = 0;
+@@ -425,2 +433,3 @@
+         ScPpToken current = input->data[--input->len];
++        pop43(pp, input, current, 425);
+         ScTokKind kind = current.token.kind;
+@@ -445,2 +454,3 @@
+             sc_pp_push(raw, current);
++            collect43(pp, raw, args, index, current);
+         }
+@@ -520,2 +530,3 @@
+             const ScPpToken *data = sc_pp_arg_tokens(raw, *arg);
++            select43(pp, raw, arg, data, p);
+             size_t len = arg->count;
+@@ -536,2 +547,3 @@
+                         if (!sc_pp_add_replacement(pp, out, sub)) return false;
++                        copy43(pp, out, data, p, j, adjacent_paste, tok.has_leading_space);
+                     }
+@@ -557,2 +569,3 @@
+     const ScPpHide *closing_hide = nullptr;
++    macro43(pp, input, args, count, &raw, &body, name);
+     bool ok = sc_pp_charge_expansion(pp, call, 1) &&
+@@ -579,2 +592,5 @@
+-        for (size_t i = used; i > 0; --i) sc_pp_push(input, body.data[i - 1]);
++        for (size_t i = used; i > 0; --i) {
++            sc_pp_push(input, body.data[i - 1]);
++            push43(pp, input, body.data[i - 1], i - 1, 579);
++        }
+     }
+@@ -584,2 +600,3 @@
+     free(body.data);
++    retired43(input, ok);
+     return ok;
+@@ -589,3 +606,7 @@
+     ScPpTokens input = {};
+-    for (size_t i = count; i > 0; --i) sc_pp_push(&input, tokens[i - 1]);
++    start43(&input, tokens, count, out);
++    for (size_t i = count; i > 0; --i) {
++        sc_pp_push(&input, tokens[i - 1]);
++        push43(pp, &input, tokens[i - 1], i - 1, 590);
++    }
+     bool ok = true;
+@@ -593,2 +614,3 @@
+         ScPpToken item = input.data[--input.len];
++        pop43(pp, &input, item, 593);
+         ScToken tok = item.token;
+@@ -600,2 +622,3 @@
+             sc_pp_push(out, item);
++            emit43(pp, out, item);
+         }
+@@ -603,2 +626,3 @@
++    end43(&input, ok);
+     free(input.data);
+     return ok;

@@ -52,10 +52,10 @@ $(T41)_observe: $(G41)/observe.c $(D41)/observed.inc $(G41)/trace.h $(GD37_SUBJE
 $(T41)_attempt: $(G41)/attempt.c tests/test_process.c tests/test_process.h tests/m13c/harness.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
-$(T41)_audit: $(G41)/audit.c verification/gd42/markers.h verification/report.c tests/test_process.c tests/test_process.h \
+$(T41)_audit: $(G41)/audit.c $(PROOF_MARKERS) verification/report.c tests/test_process.c tests/test_process.h \
     tests/m13c/harness.h src/backend/sha256.h $(J30) | $(T41)_attempt
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -Iverification -o $@.new.$$$$ $< tests/test_process.c $(J30) && mv -f $@.new.$$$$ $@
-$(T41)_receipts: $(G41)/receipts.c $(G41)/attempt.c verification/gd42/markers.h tests/test_process.c tests/test_process.h tests/m13c/harness.h | $(T41)_audit
+$(T41)_receipts: $(G41)/receipts.c $(G41)/attempt.c $(PROOF_MARKERS) tests/test_process.c tests/test_process.h tests/m13c/harness.h | $(T41)_audit
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< tests/test_process.c && mv -f $@.new.$$$$ $@

@@ -534,6 +534,7 @@ codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
 
 VERIFY_RUNNER := tests/test_process.c tests/test_process.h
 VERIFY_FLAGS := $(CFLAGS_RELEASE) -Itests
+override PROOF_MARKERS := verification/gd42/markers.h verification/gd43/markers.h
 
 $(TEST_DIR)/compare_host: verification/compare_host.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
@@ -559,7 +560,7 @@ $(TEST_DIR)/proof_certificates: verification/proof_test.c verification/certifica
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/verification_report: verification/report.c verification/gd42/markers.h $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/verification_report: verification/report.c $(PROOF_MARKERS) $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -1425,3 +1426,4 @@ include verification/gd39.mk
 include verification/gd40.mk
 include verification/gd41.mk
 include verification/gd42.mk
+include verification/gd43.mk
