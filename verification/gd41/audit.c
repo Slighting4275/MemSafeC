@@ -4,6 +4,7 @@
 #include "test_process.h"
 #include "../gd42/markers.h"
 #include "../gd43/markers.h"
+#include "../gd44/markers.h"
 #include <stdlib.h>
 #include <string.h>
 static char out41[512],err41[512];
@@ -31,7 +32,7 @@ static Result evidence41(const char *const args[],unsigned seconds) {
     if (!strcmp(args[3],"verify-proofs")) {
         REQUIRE(strstr(r.out.data,"GD41 rejected ") &&
                 strstr(r.out.data,"restricted-production\t414 536 546 581-584 462\t") &&
-                proof42_complete(r.out.data) && proof43_complete(r.out.data));
+                proof42_complete(r.out.data) && proof43_complete(r.out.data) && proof44_complete(r.out.data));
     }
     return r;
 }

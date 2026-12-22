@@ -1,0 +1,73 @@
+--- pp.c
++++ observed.c
+@@ -232,1 +232,2 @@
++#include "trace.h"
+ static constexpr size_t SC_PP_MAX_EXPANSION_WORK = 1000000;
+@@ -270,2 +271,3 @@
+     *entry = (ScPpHide){ .name = name, .next = hide };
++    cons44(entry);
+     return entry;
+@@ -314,2 +315,3 @@
+     const char *second = sc_pp_text(pp, &right, &b);
++    operand44(pp,left,first,a);
+     if (a > SC_PP_MAX_GENERATED_SPELLING || b > SC_PP_MAX_GENERATED_SPELLING - a) {
+@@ -347,2 +350,3 @@
+     sc_tokvec_destroy(&tokens);
++    if (ok || pp_number) produced44(*out);
+     return ok || pp_number || sc_pp_macro_error(pp, span, "'##' must produce a single valid token");
+@@ -387,6 +389,10 @@
+     marker.kind = SC_TOK_STR_LIT;
++    trace.before=pp->intern->count;
+     marker.sym = sc_intern_n(pp->intern, value, used);
+     *out = (ScPpToken){ .token = marker, .generated_spelling = sc_intern_n(pp->intern, spelling, spelled) };
++    install44(pp,*out,value,used,spelling,spelled);
+     free(spelling);
++    check44(pp,390);
+     free(value);
++    check44(pp,391);
+     return true;
+@@ -425,2 +431,3 @@
+         ScPpToken current = input->data[--input->len];
++        event44(pp,425,current);
+         ScTokKind kind = current.token.kind;
+@@ -445,2 +452,3 @@
+             sc_pp_push(raw, current);
++            event44(pp,445,raw->data[raw->len-1]);
+         }
+@@ -503,2 +511,3 @@
+             if (ok && stringify) {
++                printf("%s\t504\t%zu\n",example,optional.len);
+                 ok = sc_pp_stringize(pp, replacement.token, optional.data, optional.len, &replacement);
+@@ -520,4 +529,6 @@
+             const ScPpToken *data = sc_pp_arg_tokens(raw, *arg);
++            for (size_t k=0;k<arg->count;k++) event44(pp,520,data[k]);
+             size_t len = arg->count;
+             if (stringify) {
++                printf("%s\t523\t%zu\n",example,len);
+                 if (!sc_pp_stringize(pp, replacement.token, data, len, &replacement)) return false;
+@@ -536,2 +547,3 @@
+                         if (!sc_pp_add_replacement(pp, out, sub)) return false;
++                        event44(pp,536,sub);
+                     }
+@@ -546,2 +558,3 @@
+         if (!sc_pp_add_replacement(pp, out, replacement)) return false;
++        event44(pp,546,replacement);
+     }
+@@ -578,3 +591,3 @@
+         }
+-        for (size_t i = used; i > 0; --i) sc_pp_push(input, body.data[i - 1]);
++        for (size_t i=used;i>0;--i) { sc_pp_push(input,body.data[i-1]); event44(pp,579,input->data[input->len-1]); }
+     }
+@@ -584,2 +597,3 @@
+     free(body.data);
++    check44(pp,584);
+     return ok;
+@@ -589,3 +603,3 @@
+     ScPpTokens input = {};
+-    for (size_t i = count; i > 0; --i) sc_pp_push(&input, tokens[i - 1]);
++    for (size_t i=count;i>0;--i) { sc_pp_push(&input,tokens[i-1]); event44(pp,590,input.data[input.len-1]); }
+     bool ok = true;
+@@ -600,2 +614,3 @@
+             sc_pp_push(out, item);
++            event44(pp,600,item);
+         }

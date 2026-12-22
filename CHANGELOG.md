@@ -4,11 +4,17 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 forward and backward ownership (GD44)
+
+- Added a [shared statement with an independent forward and backward reader](docs/verification/gd44/calculus.md). It rechecks each predecessor and the reconstructed inductive invariant and rejects 44 semantic alterations. Reviewed written proofs establish original 03b and 03c, so gross and net elimination are two at subdivision level. Original 03a, P03 and the dependency cycle remain open.
+- Completed [GD44 local qualification](docs/verification/gd44/qualification.md) on bf1d47e. All 27 mandatory runs, seven separate safety checks, nine release-local gates and six restored replays passed. The source, review and hardware archives rebuilt byte for byte. Compiler behavior is unchanged. Full platform validation remains open.
+
 ### MSC-024 scheduled token ownership (GD43)
 
 - Added [checks for rescan order, argument collection and repeated reads](docs/verification/gd43/proof.md). A restricted proof follows both replacement and source occurrences into the raw argument. Preservation across arbitrary production services and original 03a remain open.
 - Added [focused replay](docs/verification/gd43/preflight.md), three incremental decisions and exact checks for the ordered proof transcript. The [focused builds](docs/verification/gd43/validation.md) agreed on all 48 decisions. The [storage guard](docs/verification/gd43/storage.md) refused the full campaign before launch. Compiler behavior is unchanged.
 - Added the scheduled-token walkthrough to the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Scheduled-Token-Ownership) and [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Scheduled-Token-Ownership).
+- Completed [GD43 local qualification](docs/verification/gd43/qualification/report.md) on the original implementation after fresh storage admission. All 27 mandatory runs, seven separate safety checks and nine release-local gates passed. Both review archives and the hardware package rebuilt byte for byte. All six restored replays passed. Universal scheduled ownership and full platform validation remain open.
 
 ### MSC-024 generated spelling (GD42)
 

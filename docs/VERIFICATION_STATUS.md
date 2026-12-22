@@ -1,12 +1,18 @@
 # MemSafeC verification dashboard
 
+**[GD44 assessment and 100 answers](verification/gd44/report.md)** · [Original scope](verification/gd44/original.md) · [Premise ledger](verification/gd44/ledger.md) · [Forward and backward proof](verification/gd44/calculus.md) · [Review](verification/gd44/review.md) · [Replay](verification/gd44/reproduction.md) · [Qualification](verification/gd44/qualification.md) · [Storage](verification/gd44/storage.md)
+
+Read the [storage policy](STORAGE.md) before running checks. GD44 follows a quoted token from its construction at pp.c 389 through the rescan at 579 and a later collection to 590. Reviewed written proofs establish original 03b (a waiting parent keeps its payloads and earlier slots) and 03c (every ordinary child return supplies its exact ordered emissions). Gross and net elimination are two at subdivision level and zero at parent level. Fil-C checks a narrower reusable conditional result. Original 03a and P03 remain open. Nine of twelve original obligations remain open, with 0/5 dependency-cycle closures and 3/5 universal 12b components in writing. The continuous general prefix remains 1056–1076. The [next implication](verification/gd44/report.md#z--the-next-required-implication) is the decimal length at 301–302.
+
+The exact implementation bf1d47e passed 27/27 mandatory, 7/7 separate safety, 9/9 release-local and 6/6 restored replays locally. Full platform evidence and independent external assessment remain outstanding. Start with the [reproduction procedure](verification/gd44/reproduction.md).
+
+## Earlier assessments
+
 **[GD43 assessment and 132 answers](verification/gd43/report.md)** · [Original scope](verification/gd43/freeze.md) · [Derivation](verification/gd43/proof.md) · [Service effects](verification/gd43/effects.md) · [Review](verification/gd43/review.md) · [Replay](verification/gd43/preflight.md) · [Validation](verification/gd43/validation.md) · [Storage](verification/gd43/storage.md)
 
 Read the [storage policy](STORAGE.md) before running checks. GD43 follows a chosen pending token through the guarded pop at 425, collection at 445 and raw selection at 408 and 520 for a restricted family. The [remaining implication](verification/gd43/proof.md#remaining-production-cut) is to derive current ownership from each actual introduction at 590 or 579 and preserve it across every applicable service. Original 03a remains open. Gross and net premise elimination are zero. Nine of twelve original obligations remain open, with 0/5 dependency-cycle closures and 0/5 universal 12b components. The continuous general prefix remains 1056–1076.
 
-The clean checkout and both independent extractions reproduced the focused decisions. The full campaign did not meet storage admission. No GD43 mandatory gate, separate safety campaign or release qualification is credited.
-
-## Earlier assessments
+The [original storage refusals](verification/gd43/storage.md) preceded a [separate exact-revision qualification](verification/gd43/qualification/report.md). Local results are 27/27 mandatory, 7/7 separate safety, 9/9 release-local and 6/6 restored replays. Full platform evidence and independent external assessment remain outstanding. Start with the [reproduction procedure](verification/gd43/qualification/reproduction.md) and [updated storage register](verification/gd43/qualification/storage.md).
 
 **[GD42 assessment and 92 answers](verification/gd42/report.md)** · [Derivation](verification/gd42/proof.md) · [Original 03a](verification/gd42/decision.md) · [Ledger and continuation](verification/gd42/acceptance.md) · [Replay](verification/gd42/preflight.md) · [Qualification](verification/gd42/validation.md) · [Storage](verification/gd42/storage.md)
 

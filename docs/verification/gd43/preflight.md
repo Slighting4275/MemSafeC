@@ -46,7 +46,9 @@ GD43 unresolved	03a	425 origins 63, outstanding facts 1276
 
 The deficit decodes to bytes 4, meaning 8, hide chain 16, permission budget 32, reverse roots 64, current slot 128 and tagged loan 1024. It is a set of fact types, not a count of independent missing premises. An expected refusal leaves a guard inspection record. Keep the transcript. The historical GD42 demand is different and also returns 86. See [controls](review.md) and [historical standalone procedures](../gd42/preflight.md). Keep every earlier input including the service inventory, source manifest and GD41 and GD42 certificates and executables. Regenerate nothing in place in a sealed layout.
 
-## Deferred campaign
+## Full campaign admission
+
+The original focused work stopped at this preflight. The [later campaign](qualification/report.md) used the same object and thresholds. Use the [complete reproduction sequence](qualification/reproduction.md) and preserve [both storage records](qualification/storage.md).
 
 First obtain fresh independent approval from the existing guard for the **whole** forecast, then every phase. The following is a preflight only.
 

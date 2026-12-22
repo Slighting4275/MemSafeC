@@ -1,6 +1,6 @@
 # V–W · Exact revision and evidence boundaries
 
-**Engineering qualification incomplete.** Read the [storage decision](storage.md) before attempting the [preflight](preflight.md).
+**Initial engineering record, before storage recovery.** The counts and unavailable packages below describe the original cutoff. The [supplemental qualification](qualification/report.md) records the later campaign, [packages](qualification/packages.sha256) and [replay](qualification/reproduction.md). Read both [storage decisions](qualification/storage.md) before a fresh run.
 
 ## Identity and reproducibility inputs
 

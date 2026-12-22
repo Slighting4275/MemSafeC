@@ -1,0 +1,114 @@
+GD44/1
+cut 0 65 64 1
+cut 1 194 192 2
+cut 2 196 192 4
+cut 3 194 192 2
+cut 4 65 64 1
+cut 5 194 192 2
+cut 6 208 192 16
+cut 7 194 192 2
+cut 8 200 192 8
+cut 9 200 192 8
+cut 10 227 128 99
+cut 11 207 128 79
+cut 12 194 192 2
+edge 0 358 0
+edge 1 365 0
+edge 2 363 64
+edge 3 364 64
+edge 4 365 128
+edge 5 379 192
+edge 6 388 192
+edge 7 389 192
+edge 8 76 192
+edge 9 88 192
+edge 10 132 192
+edge 11 79 128
+edge 12 89 192
+edge 13 112 192
+edge 14 389 192
+edge 15 390 192
+edge 16 391 192
+edge 17 499 64
+edge 18 556 64
+edge 19 501 64
+edge 20 256 0
+edge 21 240 0
+edge 22 241 64
+edge 23 244 192
+edge 24 414 192
+edge 25 501 192
+edge 26 256 128
+edge 27 237 128
+edge 28 240 128
+edge 29 239 192
+edge 30 241 192
+edge 31 502 192
+edge 32 561 192
+edge 33 460 128
+edge 34 469 128
+edge 35 466 192
+edge 36 462 192
+edge 37 332 192
+edge 38 319 128
+edge 39 309 192
+edge 40 348 192
+edge 41 348 192
+edge 42 463 192
+edge 43 529 192
+edge 44 244 192
+edge 45 316 192
+edge 46 498 0
+edge 47 498 128
+edge 48 528 0
+edge 49 528 128
+edge 50 517 0
+edge 51 517 128
+edge 52 469 0
+edge 53 525 192
+edge 54 414 64
+edge 55 523 0
+edge 56 523 128
+edge 57 511 0
+edge 58 511 128
+edge 59 478 0
+edge 60 478 128
+edge 61 486 0
+edge 62 486 128
+edge 63 493 0
+edge 64 493 128
+edge 65 496 0
+edge 66 496 128
+edge 67 543 0
+edge 68 543 128
+share 388 0 1
+share 389 0 1
+share 390 1 0
+share 391 1 0
+share 462 2 0
+share 408 1 0
+share 520 1 0
+inference 0 0 0
+consumers 414 590 520 523 534 528 529
+uses 363 364 388 389 390 391
+publish 508 536 546
+callers 504 523 502 561
+effects 316 348 0 0
+possible 529 2 64
+escape 0 1 2
+inverse 0 0 0 1
+inverse 1 0 0 1
+inverse 2 0 1 2
+inverse 3 1 0 1
+inverse 4 1 1 2
+suffix 1 1
+fold 1 2 1
+loan 1 2 2 1
+world 1 1 2 2
+word 1 2 1
+interval 1 1 1
+ancestors 1 1 0
+custody 1 2 1 1
+derivation 414 1 501 1
+scope 0
+end

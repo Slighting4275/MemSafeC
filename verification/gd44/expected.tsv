@@ -1,0 +1,421 @@
+A	start	43
+A	590	9/0	40+1	0
+A	590	7/0	38+1	0
+A	546	8/0	10+1	0
+A	546	9/0	12+1	0
+A	546	9/0	14+1	0
+A	546	9/0	16+1	0
+A	579	9/0	16+1	1
+A	579	9/0	14+1	1
+A	579	9/0	12+1	1
+A	579	8/0	10+1	1
+A	425	9/0	12+1	1
+A	445	9/0	12+1	1
+A	425	9/0	14+1	1
+A	445	9/0	14+1	1
+A	425	9/0	16+1	1
+A	445	9/0	16+1	1
+A	425	9/0	40+1	0
+A	445	9/0	40+1	0
+A	520	9/0	12+1	1
+A	520	9/0	14+1	1
+A	520	9/0	16+1	1
+A	520	9/0	40+1	0
+A	536	9/0	12+1	1
+A	536	9/0	14+1	1
+A	536	9/0	16+1	1
+A	536	9/0	40+1	0
+A	546	11/0	36+1	0
+A	313	9/0	40+1	0
+A	file	40+1
+A	579	12/12	33+2	1
+A	579	9/0	16+1	1
+A	579	9/0	14+1	1
+A	579	9/0	12+1	1
+A	600	9/0	12+1	1
+A	600	9/0	14+1	1
+A	600	9/0	16+1	1
+A	600	12/12	33+2	1
+A	end	1	0	u u u uz
+B	start	43
+B	590	7/0	40+1	0
+B	546	8/0	10+1	0
+B	546	9/0	12+1	0
+B	546	9/0	14+1	0
+B	546	9/0	16+1	0
+B	546	9/0	18+1	0
+B	579	9/0	18+1	1
+B	579	9/0	16+1	1
+B	579	9/0	14+1	1
+B	579	9/0	12+1	1
+B	579	8/0	10+1	1
+B	425	9/0	12+1	1
+B	445	9/0	12+1	1
+B	425	9/0	14+1	1
+B	445	9/0	14+1	1
+B	425	9/0	16+1	1
+B	445	9/0	16+1	1
+B	425	9/0	18+1	1
+B	445	9/0	18+1	1
+B	520	9/0	12+1	1
+B	520	9/0	14+1	1
+B	520	9/0	16+1	1
+B	520	9/0	18+1	1
+B	536	9/0	12+1	1
+B	536	9/0	14+1	1
+B	536	9/0	16+1	1
+B	536	9/0	18+1	1
+B	546	11/0	38+1	0
+B	313	9/0	18+1	1
+B	file	18+1
+B	579	12/12	35+2	1
+B	579	9/0	16+1	1
+B	579	9/0	14+1	1
+B	579	9/0	12+1	1
+B	600	9/0	12+1	1
+B	600	9/0	14+1	1
+B	600	9/0	16+1	1
+B	600	12/12	35+2	1
+B	end	1	0	u u u uz
+C	start	78
+C	590	14/0	72+3	0
+C	590	7/0	70+1	0
+C	590	10/0	65+4	0
+C	425	7/0	70+1	0
+C	445	7/0	70+1	0
+C	425	14/0	72+3	0
+C	445	14/0	72+3	0
+C	546	12/0	36+3	0
+C	520	7/0	70+1	0
+C	520	14/0	72+3	0
+C	590	14/0	72+3	0
+C	590	7/0	70+1	0
+C	425	14/0	72+3	0
+C	445	14/0	72+3	0
+C	520	14/0	72+3	0
+C	536	14/0	72+3	0
+C	546	9/0	18+1	0
+C	313	14/0	72+3	0
+C	file	72+3
+C	579	15/15	15+2	1
+C	600	15/15	15+2	1
+C	536	15/15	15+2	1
+C	579	15/15	15+2	1
+C	579	12/0	36+3	1
+C	425	15/15	15+2	1
+C	445	15/15	15+2	1
+C	520	15/15	15+2	1
+C	536	15/15	15+2	1
+C	546	13/0	63+1	0
+C	313	15/15	15+2	1
+C	canonical	760+4
+C	579	16/16	60+2	1
+C	600	16/16	60+2	1
+C	end	2	0	widzq
+F	start	79
+F	590	16/0	73+3	0
+F	590	7/0	71+1	0
+F	590	14/0	69+1	0
+F	425	7/0	71+1	0
+F	445	7/0	71+1	0
+F	425	16/0	73+3	0
+F	445	16/0	73+3	0
+F	546	10/0	57+1	0
+F	546	7/0	59+1	0
+F	546	16/0	61+3	0
+F	520	7/0	71+1	0
+F	520	16/0	73+3	0
+F	590	16/0	73+3	0
+F	590	7/0	71+1	0
+F	425	16/0	73+3	0
+F	445	16/0	73+3	0
+F	520	16/0	73+3	0
+F	536	16/0	73+3	0
+F	546	9/0	18+1	0
+F	313	16/0	73+3	0
+F	file	73+3
+F	579	17/17	15+2	1
+F	600	17/17	15+2	1
+F	536	17/17	15+2	1
+F	579	17/17	15+2	1
+F	579	16/0	61+3	1
+F	579	7/0	59+1	1
+F	579	10/0	57+1	1
+F	425	7/0	59+1	1
+F	445	7/0	59+1	1
+F	425	16/0	61+3	1
+F	445	16/0	61+3	1
+F	425	17/17	15+2	1
+F	445	17/17	15+2	1
+F	520	7/0	59+1	1
+F	520	16/0	61+3	1
+F	590	16/0	61+3	1
+F	590	7/0	59+1	1
+F	425	16/0	61+3	1
+F	445	16/0	61+3	1
+F	520	16/0	61+3	1
+F	536	16/0	61+3	1
+F	546	9/0	18+1	0
+F	313	16/0	61+3	1
+F	file	61+3
+F	579	17/17	15+2	1
+F	600	17/17	15+2	1
+F	536	17/17	15+2	1
+F	520	17/17	15+2	1
+F	536	17/17	15+2	1
+F	546	13/0	42+1	0
+F	313	17/17	15+2	1
+F	canonical	1080+4
+F	579	18/18	39+2	1
+F	579	17/17	15+2	1
+F	600	17/17	15+2	1
+F	600	18/18	39+2	1
+F	end	3	0	widz widzq
+G	start	84
+G	590	16/0	78+3	0
+G	590	7/0	76+1	0
+G	590	10/0	72+3	0
+G	425	7/0	76+1	0
+G	445	7/0	76+1	0
+G	425	16/0	78+3	0
+G	445	16/0	78+3	0
+G	546	12/0	35+4	0
+G	520	7/0	76+1	0
+G	520	16/0	78+3	0
+G	590	16/0	78+3	0
+G	590	7/0	76+1	0
+G	425	16/0	78+3	0
+G	445	16/0	78+3	0
+G	520	16/0	78+3	0
+G	536	16/0	78+3	0
+G	546	9/0	18+1	0
+G	313	16/0	78+3	0
+G	file	78+3
+G	579	17/17	15+2	1
+G	600	17/17	15+2	1
+G	536	17/17	15+2	1
+G	520	7/0	76+1	0
+G	520	16/0	78+3	0
+G	536	17/17	15+2	1
+G	579	17/17	15+2	1
+G	579	17/17	15+2	1
+G	579	12/0	35+4	1
+G	425	17/17	15+2	1
+G	445	17/17	15+2	1
+G	425	17/17	15+2	1
+G	445	17/17	15+2	1
+G	520	17/17	15+2	1
+G	590	17/17	15+2	1
+G	600	17/17	15+2	1
+G	536	17/17	15+2	1
+G	520	17/17	15+2	1
+G	536	17/17	15+2	1
+G	546	15/0	70+1	0
+G	313	17/17	15+2	1
+G	canonical	936+4
+G	579	18/18	67+2	1
+G	579	17/17	15+2	1
+G	600	17/17	15+2	1
+G	600	18/18	67+2	1
+G	end	2	0	widz widzq
+empty	start	20
+empty	590	7/0	16+1	0
+empty	523	0
+empty	389	8	10	9/0@296	10/2@297
+empty	390	retained	1
+empty	391	retained	1
+empty	546	9/10	0+0	0
+empty	546	retained	1
+empty	579	9/10	0+0	1
+empty	579	retained	1
+empty	584	retained	1
+empty	600	9/10	0+0	1
+empty	600	retained	1
+empty	end	0	1	<empty>
+rescan	start	42
+rescan	590	8/0	38+1	0
+rescan	590	7/0	36+1	0
+rescan	590	9/0	34+1	0
+rescan	425	7/0	36+1	0
+rescan	445	7/0	36+1	0
+rescan	425	8/0	38+1	0
+rescan	445	8/0	38+1	0
+rescan	546	7/0	29+1	0
+rescan	520	7/0	36+1	0
+rescan	520	8/0	38+1	0
+rescan	590	8/0	38+1	0
+rescan	590	7/0	36+1	0
+rescan	425	8/0	38+1	0
+rescan	445	8/0	38+1	0
+rescan	520	8/0	38+1	0
+rescan	523	1
+rescan	389	10	11	8/1@177	11/3@528
+rescan	390	retained	1
+rescan	391	retained	1
+rescan	546	8/11	0+0	0
+rescan	546	retained	1
+rescan	579	8/11	0+0	1
+rescan	579	retained	1
+rescan	584	retained	1
+rescan	600	8/11	0+0	1
+rescan	600	retained	1
+rescan	536	8/11	0+0	1
+rescan	536	retained	1
+rescan	579	8/11	0+0	1
+rescan	579	retained	1
+rescan	579	7/0	29+1	1
+rescan	584	retained	1
+rescan	425	8/11	0+0	1
+rescan	425	retained	1
+rescan	445	8/11	0+0	1
+rescan	445	retained	1
+rescan	520	8/11	0+0	1
+rescan	520	retained	1
+rescan	523	1
+rescan	389	11	12	11/3@528	12/7@584
+rescan	390	retained	2
+rescan	391	retained	2
+rescan	546	11/12	0+0	0
+rescan	546	retained	2
+rescan	579	11/12	0+0	1
+rescan	579	retained	2
+rescan	584	retained	2
+rescan	600	11/12	0+0	1
+rescan	600	retained	2
+rescan	end	0	2	"x"
+child	start	39
+child	590	8/0	36+1	0
+child	590	9/0	34+1	0
+child	425	8/0	36+1	0
+child	445	8/0	36+1	0
+child	546	7/0	28+1	0
+child	520	8/0	36+1	0
+child	523	1
+child	389	9	10	8/1@177	10/3@520
+child	390	retained	1
+child	391	retained	1
+child	546	8/10	0+0	0
+child	546	retained	1
+child	579	8/10	0+0	1
+child	579	retained	1
+child	579	7/0	28+1	1
+child	584	retained	1
+child	425	8/10	0+0	1
+child	425	retained	1
+child	445	8/10	0+0	1
+child	445	retained	1
+child	520	8/10	0+0	1
+child	520	retained	1
+child	590	8/10	0+0	1
+child	590	retained	1
+child	600	8/10	0+0	1
+child	600	retained	1
+child	536	8/10	0+0	1
+child	536	retained	1
+child	579	8/10	0+0	1
+child	579	retained	1
+child	584	retained	1
+child	600	8/10	0+0	1
+child	600	retained	1
+child	end	0	1	x
+optional	start	46
+optional	590	8/0	43+1	0
+optional	590	7/0	41+1	0
+optional	425	8/0	43+1	0
+optional	445	8/0	43+1	0
+optional	590	8/0	43+1	0
+optional	600	8/0	43+1	0
+optional	520	8/0	43+1	0
+optional	523	1
+optional	389	8	9	8/1@177	9/3@504
+optional	390	retained	1
+optional	391	retained	1
+optional	546	8/9	0+0	0
+optional	546	retained	1
+optional	504	1
+optional	389	9	10	9/3@504	10/7@508
+optional	390	retained	2
+optional	391	retained	2
+optional	546	9/10	0+0	0
+optional	546	retained	2
+optional	579	9/10	0+0	1
+optional	579	retained	2
+optional	584	retained	2
+optional	600	9/10	0+0	1
+optional	600	retained	2
+optional	end	0	2	"x"
+skip	start	45
+skip	590	7/0	41+1	0
+skip	504	0
+skip	389	7	9	8/0@504	9/2@505
+skip	390	retained	1
+skip	391	retained	1
+skip	546	8/9	0+0	0
+skip	546	retained	1
+skip	579	8/9	0+0	1
+skip	579	retained	1
+skip	584	retained	1
+skip	600	8/9	0+0	1
+skip	600	retained	1
+skip	end	0	1	<empty>
+marker	start	29
+marker	590	8/0	25+1	0
+marker	590	7/0	23+1	0
+marker	425	8/0	25+1	0
+marker	445	8/0	25+1	0
+marker	520	8/0	25+1	0
+marker	523	1
+marker	389	9	10	8/1@177	10/3@416
+marker	390	retained	1
+marker	391	retained	1
+marker	546	8/10	0+0	0
+marker	546	retained	1
+marker	579	8/10	0+0	1
+marker	579	retained	1
+marker	584	retained	1
+marker	600	8/10	0+0	1
+marker	600	retained	1
+marker	end	0	1	x
+suspend	start	45
+suspend	590	12/0	42+1	0
+suspend	590	11/0	39+1	0
+suspend	590	10/0	37+1	0
+suspend	590	7/0	35+1	0
+suspend	425	10/0	37+1	0
+suspend	445	10/0	37+1	0
+suspend	425	11/0	39+1	0
+suspend	445	11/0	39+1	0
+suspend	425	12/0	42+1	0
+suspend	445	12/0	42+1	0
+suspend	520	10/0	37+1	0
+suspend	520	11/0	39+1	0
+suspend	590	11/0	39+1	0
+suspend	590	10/0	37+1	0
+suspend	425	11/0	39+1	0
+suspend	445	11/0	39+1	0
+suspend	520	11/0	39+1	0
+suspend	523	1
+suspend	389	12	13	11/1@183	13/3@432
+suspend	390	retained	1
+suspend	391	retained	1
+suspend	546	11/13	0+0	0
+suspend	546	retained	1
+suspend	579	11/13	0+0	1
+suspend	579	retained	1
+suspend	584	retained	1
+suspend	600	11/13	0+0	1
+suspend	600	retained	1
+suspend	536	11/13	0+0	1
+suspend	536	retained	1
+suspend	520	12/0	42+1	0
+suspend	590	12/0	42+1	0
+suspend	600	12/0	42+1	0
+suspend	536	12/0	42+1	0
+suspend	579	12/0	42+1	1
+suspend	579	11/13	0+0	1
+suspend	579	retained	1
+suspend	584	retained	1
+suspend	600	11/13	0+0	1
+suspend	600	retained	1
+suspend	600	12/0	42+1	1
+suspend	end	0	1	x u
