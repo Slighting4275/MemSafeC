@@ -56,6 +56,8 @@ static bool counters(Pressure *p) {
         ok=fscanf(f,"%63s %"SCNu64,key,&v)==2 && !strcmp(key,keys[i]) &&
            !ckd_add(&p->errors,p->errors,v);
     }
+    char tail;
+    ok=ok && fscanf(f," %c",&tail)==EOF && feof(f) && !ferror(f);
     return !fclose(f) && ok;
 }
 static bool stalls(Pressure *p,int log) {
@@ -68,6 +70,9 @@ static bool stalls(Pressure *p,int log) {
     bool ok=fscanf(f,"some avg10=%lf avg60=%lf avg300=%lf total=%"SCNu64
         " full avg10=%lf avg60=%lf avg300=%lf total=%"SCNu64,
         &p->recent,&a,&b,&p->io,&c,&d,&e,&p->full)==8;
+    char tail;
+    ok=ok && a>=0 && a<=100 && b>=0 && b<=100 && c>=0 && c<=p->recent &&
+        d>=0 && d<=a && e>=0 && e<=b && fscanf(f," %c",&tail)==EOF && feof(f) && !ferror(f);
     return !fclose(f) && ok && dprintf(log,
         "\npsi uptime=%ju some=%.2f/%.2f/%.2f full=%.2f/%.2f/%.2f us=%ju/%ju\n",
         (uintmax_t)p->uptime,p->recent,a,b,c,d,e,(uintmax_t)p->io,(uintmax_t)p->full)>0;

@@ -10,6 +10,7 @@ typedef struct {
 static bool account_pressure(Pressure *p) {
     uint64_t n;
     if (!p->measured || !p->feature || !p->psi || !p->data || !p->meta ||
+        !(p->recent>=0 && p->recent<=100) ||
         p->used>p->committed || p->committed>p->data || p->occupied>p->charged || p->charged>p->meta ||
         p->held>p->pool || p->full>p->io ||
         (p->grouped && (!p->groups || p->group_used!=p->used)) ||
@@ -51,4 +52,8 @@ static bool room(uint64_t start,uint64_t reserve,uint64_t budget) {
 }
 static bool within_budget(uint64_t now,uint64_t limit) {
     return now>=limit;
+}
+static bool current_sample(uint64_t stamp,uint64_t last,uint64_t sampled) {
+    return stamp && stamp>=last && stamp>=sampled &&
+        stamp-last<=250000000 && stamp-sampled<=6000000000ULL;
 }

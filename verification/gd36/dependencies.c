@@ -150,7 +150,7 @@ int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
         const char *target = argv[i];
         audit(target);
-        if (strstr(target, "gd37_check") || strstr(target, "gd38_check") || strstr(target, "gd39_check") || strstr(target, "gd40_check")) {
+        if (strstr(target, "gd37_check") || strstr(target, "gd38_check") || strstr(target, "gd39_check") || strstr(target, "gd40_check") || strstr(target, "gd41_check")) {
             static const char *const sources[]={
                 "src/front/pp.c", "src/front/token.h", "src/front/lex.c", "src/tools/bindgen.c",
                 "src/common/intern.c", "src/common/intern.h", "src/common/arena.c", "src/common/arena.h",

@@ -1,0 +1,18 @@
+--- pp.c
++++ observed.c
+@@ -232,1 +232,3 @@
++#include "trace.h"
++
+ static constexpr size_t SC_PP_MAX_EXPANSION_WORK = 1000000;
+@@ -413,2 +415,3 @@
+     if (!sc_recursion_enter(pp->diag, span)) return false;
++    enter41(raw,arg);
+     bool ok = sc_pp_expand(pp, sc_pp_arg_tokens(raw, *arg), arg->count, &arg->expansion);
+@@ -416,2 +419,3 @@
+     arg->expanded = true;
++    leave41(pp,raw,arg,ok);
+     return ok;
+@@ -580,2 +584,3 @@
+     }
++    cleanup41(args,count);
+     for (size_t i = 0; i < count; ++i) free(args[i].expansion.data);

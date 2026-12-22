@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/prctl.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -83,58 +84,113 @@ static bool walk(int root, dev_t device, bool remove_files, struct inventory *it
     return !closedir(dir) && ok;
 }
 
-static int supervise(char **cmd, int log, int pressure, uint64_t capacity, uint64_t limit,
+/* timeout and guest runners can start independent process groups. As a
+ * Linux subreaper, wait for ECHILD even if the leader is already gone.
+ * Only direct, as yet unreaped children can be signalled by pid here.
+ * Killing a parent makes its remaining children eligible on the next pass. */
+static bool signal_children(int sig) {
+    FILE *f=fopen("/proc/thread-self/children","r");
+    if (!f) return false;
+    int child;
+    bool ok=true;
+    while (fscanf(f,"%d",&child)==1)
+        if (child<=1 || (sig && kill(child,sig) && errno!=ESRCH)) ok=false;
+    ok=ok && feof(f) && !ferror(f);
+    return !fclose(f) && ok;
+}
+
+static uint64_t clock_ns(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC,&t)) return 0;
+    return (uint64_t)t.tv_sec*1000000000+t.tv_nsec;
+}
+
+static int supervise(char **cmd, int log, int pressure, int out, int err, uint64_t capacity, uint64_t limit,
                      uint64_t *low) {
     struct sigaction action = {.sa_handler = interrupt};
     if (sigemptyset(&action.sa_mask) || sigaction(SIGINT, &action, nullptr) ||
         sigaction(SIGTERM, &action, nullptr) || sigaction(SIGHUP, &action, nullptr))
         return GUARD_ERROR;
+    if (prctl(PR_SET_CHILD_SUBREAPER,1ul,0ul,0ul,0ul) || !signal_children(0))
+        return GUARD_ERROR;
+    uint64_t last=clock_ns(), sampled=last, max_gap=0;
+    if (!last) return GUARD_ERROR;
     pid_t pid = fork();
     if (pid < 0) return GUARD_ERROR;
     if (!pid) {
-        if (setpgid(0, 0) || dup2(log, STDOUT_FILENO) < 0 ||
-            dup2(log, STDERR_FILENO) < 0) _exit(GUARD_ERROR);
+        if (setpgid(0, 0) || dup2(out, STDOUT_FILENO) < 0 ||
+            dup2(err, STDERR_FILENO) < 0) _exit(GUARD_ERROR);
         execvp(cmd[0], cmd);
         perror(cmd[0]);
         _exit(127);
     }
     if (setpgid(pid, pid) && errno != EACCES && errno != ESRCH) interrupted = SIGTERM;
     int status = 0;
-    unsigned stopping = 0;
-    unsigned ticks=0;
+    unsigned stopping=0, descendants=0, samples=0, lingering=0;
+    bool finished=false, auxiliary_failed=false;
     for (;;) {
+        bool drained=false, reaped=true;
+        for (;;) {
+            int value;
+            pid_t done=waitpid(-1,&value,WNOHANG);
+            if (done==0) break;
+            if (done<0) {
+                if (errno==EINTR) continue;
+                drained=errno==ECHILD;
+                if (!drained || !finished) reaped=false;
+                break;
+            }
+            if (done==pid) { status=value; finished=true; }
+            else {
+                descendants++;
+                if (dprintf(log,"\nadopted_exit=%d adopted_signal=%d\n",
+                        WIFEXITED(value)?WEXITSTATUS(value):-1,
+                        WIFSIGNALED(value)?WTERMSIG(value):0)<0 || value) auxiliary_failed=true;
+            }
+        }
         uint64_t total, now;
         bool measured = space(&total, &now) && total == capacity;
         if (measured && now < *low) *low = now;
-        pid_t done = waitpid(pid, &status, WNOHANG);
-        if (done < 0 && errno != EINTR) return GUARD_ERROR;
-        if (measured && now>=limit && !stopping && (done==pid || ++ticks==20)) {
+        uint64_t stamp=clock_ns(), gap=stamp-last;
+        if (gap>max_gap) max_gap=gap;
+        measured=measured && current_sample(stamp,last,sampled);
+        last=stamp;
+        samples++;
+        if (measured && now>=limit && !stopping && (drained || stamp-sampled>=4900000000ULL)) {
             measured=monitor(pressure,capacity,now-limit);
-            ticks=0;
+            sampled=stamp;
         }
-        if (interrupted || !measured || !within_budget(*low,limit) || stopping) {
+        /* Allow already completing registry writers to exit under supervision.
+         * This never changes the foreground command's deadline. */
+        bool overdue=finished && !drained && (++lingering>=100 || status);
+        if (interrupted || !measured || !within_budget(*low,limit) || stopping ||
+            overdue || auxiliary_failed || !reaped) {
             if (!stopping)
-                dprintf(log, "\nguard stop signal=%d measured=%d low=%" PRIu64 "\n",
-                        (int)interrupted, measured, *low);
-            if (done == pid || ++stopping >= 10) {
-                kill(-pid, SIGKILL);
-                if (done != pid) {
-                    kill(pid, SIGKILL);
-                    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-                }
-                return GUARD_ERROR;
-            }
-            kill(-pid, SIGTERM);
+                dprintf(log, "\nguard stop signal=%d measured=%d low=%" PRIu64
+                        " orphan=%d grace=%d auxiliary=%d reaped=%d\n",
+                        (int)interrupted, measured, *low,overdue && status,
+                        overdue && !status,auxiliary_failed,reaped);
+            int sig=++stopping>=20 ? SIGKILL : SIGTERM;
+            if (!finished) kill(-pid,sig);
+            if (!drained && !signal_children(sig)) dprintf(log,"child enumeration error\n");
         }
-        if (done == pid) {
-            if (!kill(-pid, 0) || errno != ESRCH) {
-                kill(-pid, SIGTERM);
-                return GUARD_ERROR;
-            }
-            return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        if (drained) {
+            int code=finished && WIFEXITED(status)?WEXITSTATUS(status):-1;
+            int sig=finished && WIFSIGNALED(status)?WTERMSIG(status):0;
+            if (dprintf(log,"\nchild_exit=%d child_signal=%d stop=%d descendants=%u drained=1 "
+                        "samples=%u max_gap_ns=%"PRIu64"\n",code,sig,!!stopping,
+                        descendants,samples,max_gap)<0 || stopping || !finished) return GUARD_ERROR;
+            return sig ? 128+sig : code;
         }
-        nanosleep(&(struct timespec){.tv_nsec = 250000000}, nullptr);
+        nanosleep(&(struct timespec){.tv_nsec = 100000000}, nullptr);
     }
+}
+
+static bool intact(int fd,char *path,const char *log,const char *suffix) {
+    struct stat a,b;
+    strcat(strcpy(path,log),suffix);
+    return !fsync(fd) && !fstat(fd,&a) && !lstat(path,&b) && S_ISREG(b.st_mode) &&
+        b.st_nlink==1 && a.st_dev==b.st_dev && a.st_ino==b.st_ino;
 }
 
 int main(int argc, char **argv) {
@@ -188,10 +244,23 @@ int main(int argc, char **argv) {
         setenv("MEMSAFEC_SCRATCH", scratch, 1) ||
         dprintf(log, "scratch=%s limit=%" PRIu64 "\n", scratch, limit) < 0 || fsync(log))
         return GUARD_ERROR;
+    bool capture=argc>4 && !strcmp(argv[3],"--capture");
+    int out=log,err=log;
+    char *stream=nullptr;
+    if (capture) {
+        stream=malloc(strlen(argv[2])+sizeof ".stdout");
+        if (!stream) return GUARD_ERROR;
+        out=open(strcat(strcpy(stream,argv[2]),".stdout"),O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
+        err=open(strcat(strcpy(stream,argv[2]),".stderr"),O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
+        if (out<0 || err<0) return GUARD_ERROR;
+    }
     umask(mask);
     uint64_t low = start;
     struct inventory items = {};
-    int rc = supervise(argv + 3, log, pressure, capacity, limit, &low);
+    int rc = supervise(argv + (capture?4:3), log, pressure, out, err, capacity, limit, &low);
+    if (capture && (!intact(out,stream,argv[2],".stdout") || !intact(err,stream,argv[2],".stderr") ||
+                    close(out) || close(err))) rc=GUARD_ERROR;
+    free(stream);
     if (fsync(pressure) || close(pressure)) rc=GUARD_ERROR;
     if (dprintf(log, "\nphase_status=%d sampled_peak_delta=%" PRIu64 "\n", rc, start-low) < 0 ||
         fsync(log) || interrupted) rc = GUARD_ERROR;
