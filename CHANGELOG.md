@@ -8,6 +8,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 - Added a [shared statement with an independent forward and backward reader](docs/verification/gd44/calculus.md). It rechecks each predecessor and the reconstructed inductive invariant and rejects 44 semantic alterations. Reviewed written proofs establish original 03b and 03c, so gross and net elimination are two at subdivision level. Original 03a, P03 and the dependency cycle remain open.
 - Completed [GD44 local qualification](docs/verification/gd44/qualification.md) on bf1d47e. All 27 mandatory runs, seven separate safety checks, nine release-local gates and six restored replays passed. The source, review and hardware archives rebuilt byte for byte. Compiler behavior is unchanged. Full platform validation remains open.
+- Added the forward and backward ownership walkthrough to the [GitHub wiki](https://github.com/Slighting4275/MemSafeC/wiki/Forward-Backward-Ownership) and [GitLab wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/Forward-Backward-Ownership).
 
 ### MSC-024 scheduled token ownership (GD43)
 
