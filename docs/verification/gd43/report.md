@@ -4,6 +4,8 @@
 
 [Read storage policy first](../../STORAGE.md) · [Frozen statements A](freeze.md) · [Derivation C–Q and Z](proof.md) · [Effect matrix](effects.md) · [Direct address flows](confinement.md) · [Controls, reviews and trust R–T](review.md) · [Replay U](preflight.md) · [Validation V–W](validation.md) · [Storage X](storage.md) · [Research and retrospective Y](retro.md) · [Machine results](results.tsv) · [Phase transitions](flight.tsv)
 
+**Local engineering qualification completed separately.** The [new ledger](qualification/report.md) covers the original implementation. Read [current results](qualification/results.tsv) alongside the [initial focused record](results.tsv). The 132 mathematical answers and the original dependency ledger remain unchanged.
+
 ## B · Scope comparison
 
 |Milestone|Strongest retained contribution|Limit|

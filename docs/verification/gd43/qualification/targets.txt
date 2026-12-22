@@ -1,0 +1,28 @@
+PASS reference parity: 8 programs x 4 inputs x 4 backend configurations
+PASS reference parity: 8 programs x 4 inputs x 4 backend configurations
+PASS Core 2 reference parity: 144 executions, 27 expected traps, fixtures in build/core2.DIR
+PASS Core 3 reference parity: 12 initialized record/slice executions, 6 traps, exact lexical cleanup trace
+PASS Core 4 ownership and cleanup: 8 matching event traces in build/core4.DIR
+PASS x86_64-linux-gnu AVX2 (QEMU execution, 1 vector blocks in allocated LIR, exit 82)
+PASS aarch64-linux-gnu NEON (QEMU execution, 1 vector blocks in allocated LIR, exit 82)
+PASS reference parity: 8 programs x 4 inputs x 2 backend configurations
+PASS Core 4 ownership and cleanup: 4 matching event traces in build/core4.DIR
+PASS packed layout on QEMU AArch64 and Wine Win64 in build/packed-layout.DIR
+PASS aarch64-linux-gnu optimized: 8 decoded frames, 26 saved slots, QEMU, 23 runtime observations
+PASS aarch64-linux-gnu retained-check scalar: 8 decoded frames, 33 saved slots, QEMU, 23 runtime observations
+PASS x86_64-windows-msvc optimized: 8 decoded frames, 34 saved slots, Wine, 23 runtime observations
+PASS x86_64-windows-msvc retained-check scalar: 8 decoded frames, 37 saved slots, Wine, 23 runtime observations
+PASS x86_64-macos optimized: 8 decoded frames, 34 saved slots, encoding only
+PASS x86_64-macos retained-check scalar: 8 decoded frames, 37 saved slots, encoding only
+PASS aarch64-macos optimized: 8 decoded frames, 26 saved slots, encoding only
+PASS aarch64-macos retained-check scalar: 8 decoded frames, 33 saved slots, encoding only
+PASS aarch64-linux-gnu wide call: 4106 parameters
+PASS x86_64-windows-msvc wide call: 524 parameters
+PASS native ABI aarch64-linux-gnu optimized: 8 spill stores, 8 reloads, 8 homes across a call, 16 materialized addresses (QEMU)
+PASS native ABI aarch64-linux-gnu scalar: 8 spill stores, 16 reloads, 8 homes across a call, 24 materialized addresses (QEMU)
+PASS native ABI x86_64-windows-msvc optimized: 16 spill stores, 16 reloads, 14 homes across a call, 0 materialized addresses (Wine)
+PASS native ABI x86_64-windows-msvc scalar: 19 spill stores, 33 reloads, 14 homes across a call, 0 materialized addresses (Wine)
+PASS native ABI x86_64-macos optimized: 16 spill stores, 16 reloads, 14 homes across a call, 0 materialized addresses (encoding only)
+PASS native ABI x86_64-macos scalar: 19 spill stores, 33 reloads, 14 homes across a call, 0 materialized addresses (encoding only)
+PASS native ABI aarch64-macos optimized: 8 spill stores, 8 reloads, 8 homes across a call, 16 materialized addresses (encoding only)
+PASS native ABI aarch64-macos scalar: 8 spill stores, 16 reloads, 8 homes across a call, 24 materialized addresses (encoding only)

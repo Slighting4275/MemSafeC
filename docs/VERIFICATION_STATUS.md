@@ -4,7 +4,7 @@
 
 Read the [storage policy](STORAGE.md) before running checks. GD43 follows a chosen pending token through the guarded pop at 425, collection at 445 and raw selection at 408 and 520 for a restricted family. The [remaining implication](verification/gd43/proof.md#remaining-production-cut) is to derive current ownership from each actual introduction at 590 or 579 and preserve it across every applicable service. Original 03a remains open. Gross and net premise elimination are zero. Nine of twelve original obligations remain open, with 0/5 dependency-cycle closures and 0/5 universal 12b components. The continuous general prefix remains 1056–1076.
 
-The clean checkout and both independent extractions reproduced the focused decisions. The full campaign did not meet storage admission. No GD43 mandatory gate, separate safety campaign or release qualification is credited.
+The [original storage refusals](verification/gd43/storage.md) preceded a [separate exact-revision qualification](verification/gd43/qualification/report.md). Local results are 27/27 mandatory, 7/7 separate safety, 9/9 release-local and 6/6 restored replays. Full platform evidence and independent external assessment remain outstanding. Start with the [reproduction procedure](verification/gd43/qualification/reproduction.md) and [updated storage register](verification/gd43/qualification/storage.md).
 
 ## Earlier assessments
 

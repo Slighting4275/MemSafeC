@@ -2,6 +2,8 @@
 
 [Permanent policy](../../STORAGE.md) · [Supervised phases](storage.tsv) · [Retired file allocations](retired.tsv) · [Reproduction](preflight.md)
 
+This is the initial cutoff. The [later assessment and recovery](qualification/storage.md) records separate preflights, the limited extent-sharing approval, the interrupted operations and the admitted qualification.
+
 ## Admission and measurements
 
 On 22 December 2026 development, evidence, build output and the private TMPDIR shared one encrypted, single-device Btrfs filesystem with zstd compression. At the first read at 08:47:45 UTC capacity was 1,023,116,574,720 B and statfs available 101,395,410,944 B. The separate /tmp tmpfs had 16,385,269,760 of 16,594,321,408 B available. No bulk output was directed there. The second recorded opening reading at 08:54:03 UTC gave 101,391,917,056 B available and 29,129,182 free blocks at 4,096 B. No unrelated heavy writer was identified. The prior GD42 checkout and private inventory had no approved remaining disposal. No space from them was budgeted.

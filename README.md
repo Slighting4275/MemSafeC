@@ -10,7 +10,7 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 A replacement can start a macro call that the remaining source finishes. If both parts supply the same identifier, the spelling alone cannot tell you which occurrence was collected. The [GD43 proof](docs/verification/gd43/proof.md#a-mixed-family-with-two-provenances) follows any chosen occurrence in a restricted family from the pending stack into the raw argument, even when a vector grows.
 
-The general proof still needs to show that every producer and intervening service keeps the required data readable. See the [assessment](docs/verification/gd43/report.md) and [guarded replay](docs/verification/gd43/preflight.md) for `make -j6 verify-gd43`. Full qualification awaits storage admission.
+The general proof still needs to show that every producer and intervening service keeps the required data readable. See the [assessment](docs/verification/gd43/report.md) and [guarded replay](docs/verification/gd43/preflight.md) for `make -j6 verify-gd43`. The [local qualification](docs/verification/gd43/qualification/report.md) passed all 27 mandatory runs, seven separate safety checks and nine release-local gates. Four physical platforms and independent external assessment remain outstanding.
 
 ### Generated macro spellings (GD42)
 
