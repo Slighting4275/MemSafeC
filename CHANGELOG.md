@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### MSC-024 scheduled token ownership (GD43)
+
+- Added [checks for rescan order, argument collection and repeated reads](docs/verification/gd43/proof.md). A restricted proof follows both replacement and source occurrences into the raw argument. Preservation across arbitrary production services and original 03a remain open.
+- Added [focused replay](docs/verification/gd43/preflight.md), three incremental decisions and exact checks for the ordered proof transcript. The [focused builds](docs/verification/gd43/validation.md) agreed on all 48 decisions. The [storage guard](docs/verification/gd43/storage.md) refused the full campaign before launch. Compiler behavior is unchanged.
+
 ### MSC-024 generated spelling (GD42)
 
 - Extended the [restricted macro proof](docs/verification/gd42/proof.md) through identifier paste, scanner cleanup, recursive return and cache use. The checker tests the symbol's meaning and the current right to read its bytes separately. Original 03a remains open.

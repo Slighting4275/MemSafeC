@@ -1,10 +1,16 @@
 # MemSafeC verification dashboard
 
+**[GD43 assessment and 132 answers](verification/gd43/report.md)** · [Original scope](verification/gd43/freeze.md) · [Derivation](verification/gd43/proof.md) · [Service effects](verification/gd43/effects.md) · [Review](verification/gd43/review.md) · [Replay](verification/gd43/preflight.md) · [Validation](verification/gd43/validation.md) · [Storage](verification/gd43/storage.md)
+
+Read the [storage policy](STORAGE.md) before running checks. GD43 follows a chosen pending token through the guarded pop at 425, collection at 445 and raw selection at 408 and 520 for a restricted family. The [remaining implication](verification/gd43/proof.md#remaining-production-cut) is to derive current ownership from each actual introduction at 590 or 579 and preserve it across every applicable service. Original 03a remains open. Gross and net premise elimination are zero. Nine of twelve original obligations remain open, with 0/5 dependency-cycle closures and 0/5 universal 12b components. The continuous general prefix remains 1056–1076.
+
+The clean checkout and both independent extractions reproduced the focused decisions. The full campaign did not meet storage admission. No GD43 mandatory gate, separate safety campaign or release qualification is credited.
+
+## Earlier assessments
+
 **[GD42 assessment and 92 answers](verification/gd42/report.md)** · [Derivation](verification/gd42/proof.md) · [Original 03a](verification/gd42/decision.md) · [Ledger and continuation](verification/gd42/acceptance.md) · [Replay](verification/gd42/preflight.md) · [Qualification](verification/gd42/validation.md) · [Storage](verification/gd42/storage.md)
 
 Read the [storage policy](STORAGE.md) first. GD42 follows a generated identifier through a returning scan, six temporary releases and the waiting argument cache. The full C transfer and whole-stack lift still depend on written arguments. The first missing general inference is the current payload of an arbitrary scheduled token at the 425 pop. The checker also needs to preserve each collected occurrence through every intervening service. Original premise elimination remains zero, 9/12 rows remain open, 0/5 cycle members are closed and the continuous prefix remains 1056–1076.
-
-## Earlier assessments
 
 **[GD41 assessment and 78 answers](verification/gd41/report.md)** · [Proof](verification/gd41/ownership.md) · [Ledger and remaining implication](verification/gd41/acceptance.md) · [Replay](verification/gd41/preflight.md) · [Qualification](verification/gd41/validation.md) · [Storage](verification/gd41/storage.md)
 

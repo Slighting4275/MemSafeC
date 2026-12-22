@@ -1,0 +1,16 @@
+capacity=1023116574720 start=100649074688 reserve=70866960384 budget=1073741824
+guard stop signal=0 measured=0 low=100649074688 orphan=0 grace=0 auxiliary=0 reaped=1 timing=1
+child_exit=0 child_signal=0 stop=1 descendants=0 drained=1 samples=6 max_gap_ns=100244445
+phase_status=125 sampled_peak_delta=0
+cleanup=inspect removed_file_allocations=0 final=100847730688
+
+psi uptime=117915 some=0.00/0.00/0.00 full=0.00/0.00/0.00 us=360507471/225029512
+allocation=admitted slack=49393172480 data=870859735040/922116685824 metadataDUP=16595533824/25769803776 charged=17286660096 globalHeld=536870912/536870912 errors=0 balance=unknown groups=unknown
+tree=1 data_charged=870862041088
+exclusive=none
+
+psi uptime=117915 some=0.00/0.00/0.00 full=0.00/0.00/0.00 us=360507766/225029797
+allocation=metadata burst slack=49393172480 data=870661079040/922116685824 metadataDUP=16591650816/25769803776 charged=22248210432 globalHeld=536870912/536870912 errors=0 balance=unknown groups=unknown
+psi_interval_us=295/285
+tree=1 data_charged=870862036992
+exclusive=none

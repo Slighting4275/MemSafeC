@@ -1,0 +1,24 @@
+GD35 live pair: 15 cleanups, 19 occurrences, 3 pastes
+GD35 live pair: 15 cleanups, 19 occurrences, 3 pastes
+GD35 live pair: 15 cleanups, 19 occurrences, 3 pastes
+GD35 live pair: 15 cleanups, 19 occurrences, 3 pastes
+GD35 live pair: 15 cleanups, 19 occurrences, 3 pastes
+GD35 live pair: 15 cleanups, 19 occurrences, 3 pastes
+GD35 live min: 1 cleanups, 1 occurrences, 0 pastes
+GD35 live pair: 15 cleanups, 19 occurrences, 3 pastes
+GD35 live: 15 altered certificates rejected at the expected rows
+GD35 lifetime: 14 exact rejections, 2 consistent renamings accepted
+GD35 finite replay retained. GD36 local rules passed. Original production 12b remains open.
+GD36 primary and restored compact replay in build/gd36/standalone.3824855: 165 inputs, missing AST rejected, 75/86, hashes and modes intact
+GD38 rejected 16 invalid derivations
+GD39 rejected 18 invalid derivations
+GD40 rejected 79 invalid derivations plus original and unsupported demands
+GD41 rejected 397 altered derivations and source, malformed, missing, I/O, unsupported, unresolved controls
+PASS GD43 receipt omissions, duplicates, interleaving, count and truncation
+GD42 rejected 367 altered derivations and source, malformed, missing, I/O, unsupported, unresolved controls
+GD43 direct	constructor flow and hide pointer classes
+GD43 inductive	pending word and outstanding reads under compatible steps
+GD43 origins	constructor mask upper bound	63
+GD43 rejected 101 alterations and eight diagnostic controls
+GD43 conditional	590 579 425 445 408 520	current carrier and compatible service steps
+GD43 restricted	mixed body and suffix	arbitrary occurrence through raw selection

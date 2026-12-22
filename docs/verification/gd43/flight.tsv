@@ -1,0 +1,10 @@
+phase	action	precondition	next_obligation	correspondence
+queue	590 seed	initialized lexical, prepared or selected word and live payload	reverse order and current event	conditional
+queue	579 schedule	authorized compact survivors and suffix	reverse pushes, 577 spacing only on empty replacement with suffix, rebased carrier	conditional
+air	425 pop	opener consumed, active n > 0	index n-1 captured, no loan of the vacated cell	restricted
+building	445 commit	data arm with accepted push	raw[start+j] has exact parent and current payload	restricted
+sealed	433 close	accepted family guard	current start and count bound each active view	restricted
+reading	408 pointer	accepted nonempty record	base plus start in current backing	restricted
+reading	520 selection	actual p, valid record, current raw authority	retain raw view until use, switch or unwind	restricted
+waiting	414 child	fresh tag and embedded loan, compatible ancestors	hold outstanding raw roots, restore changed parent	conditional
+cleanup	581-584 retirement	last use, no surviving required interiors and disposal authority	release in source order	conditional

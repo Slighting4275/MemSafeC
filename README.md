@@ -6,6 +6,12 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Following a macro argument through rescanning (GD43)
+
+A replacement can start a macro call that the remaining source finishes. If both parts supply the same identifier, the spelling alone cannot tell you which occurrence was collected. The [GD43 proof](docs/verification/gd43/proof.md#a-mixed-family-with-two-provenances) follows any chosen occurrence in a restricted family from the pending stack into the raw argument, even when a vector grows.
+
+The general proof still needs to show that every producer and intervening service keeps the required data readable. See the [assessment](docs/verification/gd43/report.md) and [guarded replay](docs/verification/gd43/preflight.md) for `make -j6 verify-gd43`. Full qualification awaits storage admission.
+
 ### Generated macro spellings (GD42)
 
 With `M(a)` defined as `a` and `K(x)` as `x ## z`, both `M(K(wid))` and `M(K)(wid)` produce `widz`. Only the first constructs the name while M is waiting for its argument. The [GD42 proof](docs/verification/gd42/proof.md) follows that name from the temporary scanner to a live arena copy and through M's cache. The checker rejects a token that points back into the retired scanner, even when its symbol and bytes match.
