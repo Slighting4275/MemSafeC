@@ -27,6 +27,20 @@ The guard samples available space on the working filesystem every 250 ms and at 
 
 A budget overrun, interrupted monitor or failed measurement stops the process group. Exit 125 indicates a guard refusal or error, or a command that itself returned 125. Inspect the log and require an intact completion record. The guard propagates ordinary command failures. A stopped or incomplete phase earns no qualification credit. Keep its diagnostics and resume from a stable revision after addressing the cause.
 
+## Btrfs allocation and pressure
+
+Keep the guard's `.pressure` sidecar with its log. On the local single-device Btrfs profile it measures filesystem and device capacity, single data, DUP metadata, physical system allocation, global reserve, writeability, replacement and missing state, five device error counters, the block group tree flag and current exclusive operation. The guard reads sysfs and Linux I/O PSI at the start, roughly every five seconds and at completion. The separate statvfs supervision continues at 250 ms. A non-Btrfs classification provides no Btrfs assurance.
+
+Physical unallocated space is device capacity less allocated data, twice logical metadata and physical system allocation. **50 GiB unallocated** is a machine health target separate from the **64 GiB minimum available**. Used bytes and additional charges are reported separately. Charged space includes may-use, pinned, reserved, read-only and unusable bytes. A delayed allocation can reserve space before any lasting growth. The log reports wall-independent uptime, cumulative PSI microseconds, recent 10/60/300 second percentages and interval changes. Compare counters only on the same boot. PSI does not measure storage capacity.
+
+These local admission limits protect a burst comparable to an allocation phase on this host. They are operational choices, with [measured cases](verification/gd40/storage.md), not universal filesystem limits.
+
+* Require consistent accounting, supported profile and required telemetry, no device errors or competing exclusive operation, a fully held global reserve and at least 2 GiB logical metadata headroom after charges. Stop on counter regression, 2 GiB growth in occupied metadata between samples, or 2 GiB growth in charges with at most 4 GiB headroom. The larger threshold leaves a second burst of margin when capacity is tightening. Unknown required readings fail closed.
+* Below target require at least 4 GiB charged metadata headroom, the remaining forecast plus 1 GiB in existing charged data headroom, no further loss of unallocated space and recent some PSI below 10%. This keeps the projected data load within existing allocation while reserving a second metadata burst and rejects sustained recent stalls. Review trends, contemporaneous writers and measurement quality before proceeding.
+* Detailed balance progress and per-group utilization can be unavailable. Keep those unknown. An exclusive-operation check is narrower than balance telemetry. Never use all-zero group totals contradicting aggregate usage. The affected list-chunks version is unsuitable for this machine. No routine privilege elevation, balance, metadata parsing or historical cleanup is required.
+
+On a stop retain the failed status, pressure sidecar and child diagnostics. Wait for charges to drain and investigate the workload before restarting incomplete checks. Record any scheduling change and preserve the original deadlines. A stopped command earns no pass.
+
 ## Evidence and automatic scratch cleanup
 
 - Use the minimum necessary worktrees. Run independent extractions sequentially where comparisons permit. Each must start in a fresh root with checked file modes, independent writable fixtures, and no shared mutable objects, caches or outputs. Never reuse a completed build as another subject. Keep all required raw inputs until every comparison, independent reconstruction, replay and post-replay integrity check has finished.

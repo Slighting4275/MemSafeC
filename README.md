@@ -6,6 +6,10 @@ MemSafeC checks ownership, borrowing, and bounds. Its native cross-compiler emit
 
 ## Unreleased
 
+### Argument lifetime across macro expansion (GD40)
+
+In `M(K)(wid)`, an identity macro can copy `K` from its argument cache, free that cache and still invoke `K` on `(wid)`. The [GD40 proof](docs/verification/gd40/report.md) tracks the token's source spelling separately from its temporary slot. It also checks a [family of unused arguments](docs/verification/gd40/ownership.md), including nested commas. General recursive calls remain open. See [replay](docs/verification/gd40/acceptance.md) and the [storage policy](docs/STORAGE.md) before running `make -j6 verify-gd40`.
+
 ### Lexical suffixes through macro expansion (GD39)
 
 When `M` expands to `K`, how does the preprocessor keep the `(wid)` in `M(wid)` available to `K`? The [GD39 proof](docs/verification/gd39/suffix.md) follows the pending tokens on the rescan stack. One replacement fits the slot just vacated. A second token can force the stack to move while the spelling stays in the source file. The checker covers a [restricted family of forwarding chains](docs/verification/gd39/report.md) through the first paste operands. See [guarded replay](docs/verification/gd39/acceptance.md) for `make -j6 verify-gd39`.

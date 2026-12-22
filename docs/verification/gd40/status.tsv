@@ -1,0 +1,4 @@
+conditional	581-584	indexed cache retirement under private event separation and last reads
+restricted-production	420-445 579-598	unused nonvariadic list or single K cache, GD38 suffix
+restricted-production	536 546 462	resumed K, successful guards and r+6<=1000000
+open	03a 03b 03c 05c 12b	arbitrary child roots, services, continuation
