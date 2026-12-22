@@ -1,6 +1,8 @@
 /* Closed schemas for the pinned expansion procedures. Terms range over
  * naturals subject to the production guards, never a depth chosen by the writer. */
+#ifndef PROOF_NAME
 #define PROOF_NAME "GD41"
+#endif
 #include "gd38/kernel.h"
 
 static unsigned scalar(const char *name) {
@@ -260,35 +262,35 @@ static void format41(void) {
     while (fgets(buf,sizeof buf,proof)) {
         n++;
         if (n==2 && strcmp(buf,"subject c9cb26dd9fb7ade8630146a1c29458eff006a3b73eeb3e1e6f3dc77742ca0c5f\n")) {
-            fputs("GD41 invalid source binding\n",stderr);
+            fputs(PROOF_NAME " invalid source binding\n",stderr);
             exit(5);
         }
         if (!strchr(buf,'\n') || buf[0]=='\n' || strspn(buf,
           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/ \n")!=strlen(buf)) {
-            fprintf(stderr,"GD41 malformed\t%u\n",n);
+            fprintf(stderr,PROOF_NAME " malformed\t%u\n",n);
             exit(3);
         }
     }
     if (ferror(proof) || fseek(proof,0,SEEK_SET)) {
-        fputs("GD41 proof I/O failure\n",stderr);
+        fputs(PROOF_NAME " proof I/O failure\n",stderr);
         exit(2);
     }
-    if (!n || strcmp(buf,"end\n")) { fputs("GD41 missing end\n",stderr); exit(4); }
+    if (!n || strcmp(buf,"end\n")) { fputs(PROOF_NAME " missing end\n",stderr); exit(4); }
 }
 
-int main(int argc,char **argv) {
-    if (argc<2 || argc>3) return 2;
+typedef struct { Contract frame; Lexer26 lexer; Linear seed; unsigned domain; } Checked41;
+static Checked41 read41(const char *path) {
     proof=fopen("build/gd38/lexical.cert","rb");
-    if (!proof) { fputs("GD41 missing lexical evidence\n",stderr); return 4; }
+    if (!proof) { fputs("GD41 missing lexical evidence\n",stderr); exit(4); }
     begin("GD38/1"); literal("\n");
     Object31 file=introduction();
     Lexer26 lexer=lexical();
     Loan a=borrow(file);
     Linear seed=reverse_seed();
     guarded(seed);
-    if (fclose(proof)) return 2;
-    proof=fopen(argv[1],"rb");
-    if (!proof) { fputs("GD41 proof I/O failure\n",stderr); return 2; }
+    if (fclose(proof)) exit(2);
+    proof=fopen(path,"rb");
+    if (!proof) { fputs("GD41 proof I/O failure\n",stderr); exit(2); }
     format41();
     row=0;
     begin("GD41/1"); literal("\n");
@@ -304,7 +306,13 @@ int main(int argc,char **argv) {
     field("domain",domain);
     begin("end"); literal("\n");
     check(fgetc(proof)==EOF && !ferror(proof));
-    if (fclose(proof)) return 2;
+    if (fclose(proof)) exit(2);
+    return (Checked41){contract,lexer,seed,domain};
+}
+#ifndef GD42_IMPORT
+int main(int argc,char **argv) {
+    if (argc<2 || argc>3) return 2;
+    unsigned domain=read41(argv[1]).domain;
     imports();
     prerequisite((const char *[]){"build/tests/gd40_check","build/gd40/continuation.cert","--restricted",nullptr},nullptr);
     if (argc==3 && strcmp(argv[2],"--restricted") && strcmp(argv[2],"--inductive") && strcmp(argv[2],"--local")) {
@@ -322,3 +330,4 @@ int main(int argc,char **argv) {
     puts("open\t03a 03b 03c 05c 06b 09b 12b\tarbitrary roots, generated spelling and shared stores");
     return fflush(stdout) || ferror(stdout)?2:0;
 }
+#endif

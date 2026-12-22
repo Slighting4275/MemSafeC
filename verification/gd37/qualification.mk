@@ -40,7 +40,7 @@ endif
 
 verify-gd37-qualified-inputs: verify-gd37-preflight verify-gd37-solver verify-gd30-private
 
-$(T37)_inspect: $(Q37)/inspect.c verification/report.c tests/test_process.c tests/test_process.h \
+$(T37)_inspect: $(Q37)/inspect.c verification/report.c verification/gd42/markers.h tests/test_process.c tests/test_process.h \
     tests/m13c/harness.h src/backend/sha256.h $(J30)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -Iverification -o $@.new.$$$$ $< tests/test_process.c $(J30) && mv -f $@.new.$$$$ $@

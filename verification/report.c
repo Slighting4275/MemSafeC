@@ -2,6 +2,7 @@
 
 #include "backend/sha256.h"
 #include "test_process.h"
+#include "gd42/markers.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -148,6 +149,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
     gate->exit_status = result.status;
     gate->omitted = has_omission(result.out) || has_omission(result.err);
     if (strcmp(gate->target, "verify-proofs") == 0 && result.status == 0) {
+        gate->omitted |= result.out.size != strlen(result.out.data) || !proof42_complete(result.out.data);
         const char *summary = strstr(result.out.data, "PASS production translation summary: ");
         gate->omitted |= summary == nullptr ||
                          sscanf(summary, "PASS production translation summary: %5u accepted, %5u unsupported, %5u x86-64 correspondences",

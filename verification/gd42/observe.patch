@@ -1,0 +1,58 @@
+--- pp.c
++++ observed.c
+@@ -232,1 +232,3 @@
++#include "trace.h"
++
+ static constexpr size_t SC_PP_MAX_EXPANSION_WORK = 1000000;
+@@ -270,2 +272,3 @@
+     *entry = (ScPpHide){ .name = name, .next = hide };
++    cons42(entry);
+     return entry;
+@@ -292,2 +295,3 @@
+         *len = sc_intern_len(pp->intern, token->generated_spelling);
++        value42(pp, "query", *token, *len);
+         return sc_intern_str(pp->intern, token->generated_spelling);
+@@ -331,2 +335,3 @@
+     diag.error_count = 0;
++    before42(pp, &source, &diag, text, a+b, *paste, left);
+     bool ok = sc_lex_file(&source, pp->intern, &diag, file, &tokens) && !sc_diag_has_errors(&diag) &&
+@@ -335,2 +340,3 @@
+     bool pp_number = !ok && sc_lex_is_pp_number(text, a + b);
++    scanned42(pp, &diag, &tokens, ok, pp_number);
+     if (ok || pp_number) {
+@@ -347,2 +353,3 @@
+     sc_tokvec_destroy(&tokens);
++    after42(pp, *out, ok, pp_number);
+     return ok || pp_number || sc_pp_macro_error(pp, span, "'##' must produce a single valid token");
+@@ -391,2 +398,3 @@
+     free(value);
++    value42(pp, "string", *out, spelled);
+     return true;
+@@ -413,2 +421,3 @@
+     if (!sc_recursion_enter(pp->diag, span)) return false;
++    enter42(pp, raw, arg);
+     bool ok = sc_pp_expand(pp, sc_pp_arg_tokens(raw, *arg), arg->count, &arg->expansion);
+@@ -416,2 +425,3 @@
+     arg->expanded = true;
++    leave42(pp, raw, arg, ok);
+     return ok;
+@@ -445,2 +455,3 @@
+             sc_pp_push(raw, current);
++            value42(pp, "raw", raw->data[raw->len-1], raw->len-1);
+         }
+@@ -534,2 +545,3 @@
+                         ScPpToken sub = data[j];
++                        value42(pp, adjacent_paste ? "raw-read" : "cache-read", sub, j);
+                         if (j == 0) sub.token.has_leading_space = tok.has_leading_space;
+@@ -573,2 +585,3 @@
+             body.data[used++] = sub;
++            value42(pp, "survivor", sub, used-1);
+             gap = false;
+@@ -593,2 +606,3 @@
+         ScPpToken item = input.data[--input.len];
++        value42(pp, "rescan", item, input.len);
+         ScToken tok = item.token;
+@@ -600,2 +614,3 @@
+             sc_pp_push(out, item);
++            emit42(pp, out, item);
+         }

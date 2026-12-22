@@ -3,6 +3,42 @@
 #define main attempt_main
 #include "attempt.c"
 #undef main
+#include "../gd42/markers.h"
+
+/* Exercise omissions even when the receipt hashes and GD41 markers match.
+ * These synthetic fragments never enter the reservation directory. */
+static void marker_cases(void) {
+    static const char sample[]=
+        "GD42 rejected 367 altered derivations and source, malformed, missing, I/O, unsupported, unresolved controls\n"
+        "GD42 restricted generated spelling\tidentifier concatenation inside unary loans\t345-347 600 414 529 534 581\n"
+        "conditional\tsame epoch and classified service actions\tprior ID and current spelling through 520\n"
+        "open\t03a 03b 03c 05c 06a 06b 12b\tarbitrary scheduled payloads, stores and roots\n";
+    REQUIRE(proof42_complete(sample));
+    char copy[2*sizeof sample];
+    for (const char *line=sample;*line;) {
+        const char *next=strchr(line,'\n')+1;
+        size_t before=(size_t)(line-sample), after=(size_t)(next-sample);
+        memcpy(copy,sample,before);
+        strcpy(copy+before,next);
+        REQUIRE(!proof42_complete(copy));
+        memcpy(copy,sample,after);
+        strcpy(copy+after,line);
+        REQUIRE(!proof42_complete(copy));
+        strcpy(copy+after,"other Make output\n");
+        strcat(copy,next);
+        REQUIRE(proof42_complete(copy));
+        line=next;
+    }
+    const char *bad_counts[]={"","0","12x","366","0367","4294967296"};
+    for (size_t i=0;i<sizeof bad_counts/sizeof *bad_counts;i++) {
+        int n=snprintf(copy,sizeof copy,"GD42 rejected %s%s",bad_counts[i],strstr(sample," altered"));
+        REQUIRE(n>0 && (size_t)n<sizeof copy && !proof42_complete(copy));
+    }
+    strcpy(copy,sample);
+    copy[sizeof sample-2]=0;
+    REQUIRE(!proof42_complete(copy));
+    puts("GD42 receipt checks passed for four omissions, four duplicates, interleaving, malformed counts and truncation");
+}
 
 static void rejected(const char *const command[],const char *reason) {
     Result r=run_command(command);
@@ -10,7 +46,12 @@ static void rejected(const char *const command[],const char *reason) {
     free_result(r);
 }
 int main(int argc,char **argv) {
+    if (argc==2 && !strcmp(argv[1],"--markers")) {
+        marker_cases();
+        return fflush(stdout) || ferror(stdout);
+    }
     REQUIRE(argc==4);
+    marker_cases();
     const char *root=argv[1],*rev=argv[2],*dist=argv[3];
     const char *tool="build/tests/gd41_attempt";
     const char *command[]={tool,"run",root,"C",rev,dist,"2",nullptr};
