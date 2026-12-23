@@ -83,7 +83,7 @@ Because every transition satisfies `MONO(S, S')`, any `WF_tok(S, t)` payload bac
 | `P03` | Open (cycle) | **Discharged (written induction)** | All three subdivisions (`03a`, `03b`, `03c`) discharged; cycle edges `P03 ↔ P05`, `P03 → P09` eliminated. |
 | `P04` | Retained | **Retained (strengthened)** | Transactional `sc_pp_expand_arg` eliminates failed-cache publication entirely. |
 | `P05` | Open (cycle) | **Discharged for macro expansion (written induction)** | `05a`, `05b`, and expansion-scope `05c` discharged by disjoint frame containers + monotonic `ScPpArena` + zero interior pointers. Non-expansion directive-loop roots remain under `P07`. |
-| `P06` | Open (cycle) | **Partially discharged (`06a` closed; `06b` open in `intern.c`)** | `P06 ↔ P12` cycle is **broken**: `sc_pp_text` is pure and `pp.c` no longer interns generated spellings. `06a` (including `301-302` decimal formatting) is discharged. `06b` (internal hash-table/rehash soundness of `src/common/intern.c` for language `ScToken.sym`) remains open as an acyclic leaf dependency. |
+| `P06` | Open (cycle) | **Discharged (written induction)** | `P06 ↔ P12` cycle is **broken**: `sc_pp_text` is pure and `pp.c` no longer interns generated spellings. `06a` (including `301-302` decimal formatting) is discharged above; `06b` (`src/common/intern.c` table/rehash/publication soundness for language `ScToken.sym`) is discharged in [intern-wf-induction.md](intern-wf-induction.md). |
 | `P07` | Open | **Open** | Whole `sc_pp_process_file` directive loop (`#include`, `#embed`, `#if`/`#elif` integer expression evaluator, `#define`/`#undef`) is outside macro expansion and remains open. |
 | `P08` | Open | **Separated out of MSC-024 binary TCB (tool-only, open)** | `bindgen.c` type emission cannot affect compiled binaries; no longer blocks MSC-024, still unproved as a standalone tool. |
 | `P09` | Open (cycle) | **Discharged (written induction)** | `09a` holds trivially by transactional cache construction; `09b` holds for all variadic, `__VA_OPT__`, repeated, skipped, and failed families by induction on `WF(PPState)`. |
@@ -102,7 +102,7 @@ Because every transition satisfies `MONO(S, S')`, any `WF_tok(S, t)` payload bac
 | `05b` | Open | **Discharged (written)** | Vector edits use by-value push/pop with zero retained interior element pointers. |
 | `05c` | Open | **Discharged for macro expansion; directive-loop roots open (`P07`)** | All macro-expansion containers are frame-local and disjoint; arena allocations live until teardown. |
 | `06a` | Open | **Discharged (written)** | `pp.c:301-302` `snprintf` removed; pure `sc_pp_format_u64` + pure `sc_pp_text` + monotonic `ScPpArena`. |
-| `06b` | Open | **Open (acyclic leaf in `src/common/intern.c`)** | Decoupled from `pp.c` spelling reads; `intern.c` hash/rehash proof remains separate. |
+| `06b` | Open | **Discharged (written)** | Hardened `src/common/intern.c` + `WF(ScInterner)` induction in [intern-wf-induction.md](intern-wf-induction.md) (`make intern-wf-test`). |
 | `07a` | Open | **Open** | Directive loop (`#include`, `#embed`, `#if`, `#define`/`#undef`) remains open. |
 | `08a` | Open | **Out of MSC-024 binary TCB (tool-only, open)** | `bindgen.c` type emission. |
 | `09a` | Scoped | **Discharged by construction (written)** | Failed `sc_pp_expand_arg` never sets `expanded = true` or writes `arg->expansion`. |
@@ -117,6 +117,6 @@ Because every transition satisfies `MONO(S, S')`, any `WF_tok(S, t)` payload bac
 ### Remaining Release-Blocking MSC-024 Obligations
 
 Separating `bindgen.c` and collapsing the macro-expansion cycle does **not** close MSC-024 as a whole. The following remain open:
-- `06b` (`src/common/intern.c` table/rehash proof for language symbols), `P07` (`sc_pp_process_file` directive loop), and `P10` (`src/front/parse.c`).
+- `P07` (`sc_pp_process_file` directive loop) and `P10` (`src/front/parse.c`). (`06b` / `P06` is now discharged in [intern-wf-induction.md](intern-wf-induction.md).)
 - All non-preprocessor MSC-024 runtime/backend obligations (runtime allocation/mapping failures, native arena/lowering refinement, physical target execution on Linux AArch64 / Windows / macOS, and independent external review).
 - Mechanized verification (all preprocessor discharges above are written inductions + fast Fil-C runtime checks).

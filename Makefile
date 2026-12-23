@@ -368,6 +368,14 @@ $(TEST_DIR)/pp_wf_test: tests/pp_wf_test.c src/front/pp.c $(filter-out $(OBJ_REL
 pp-wf-test: $(TEST_DIR)/pp_wf_test
 	./$(TEST_DIR)/pp_wf_test
 
+$(TEST_DIR)/intern_wf_test: tests/intern_wf_test.c src/common/intern.c src/common/intern.h $(OBJ_REL_DIR)/common/arena.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$(filter-out src/common/intern.c,$^)) && mv -f $@.new.$$$$ $@
+
+.PHONY: intern-wf-test
+intern-wf-test: $(TEST_DIR)/intern_wf_test
+	./$(TEST_DIR)/intern_wf_test
+
 $(TEST_DIR)/ctype_test: tests/ctype_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
