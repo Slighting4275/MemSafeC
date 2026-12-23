@@ -82,10 +82,15 @@ static bool take(Source *source, const char *expected) {
     return true;
 }
 
+static Token g_last_got = {}, g_last_exp = {};
+
 static bool need(Source *source, const char *syntax) {
     if (source->rejected) return false;
     for (Token expected = token(&syntax); expected.size != 0; expected = token(&syntax)) {
-        if (same(token(&source->next), expected)) continue;
+        Token got = token(&source->next);
+        if (same(got, expected)) continue;
+        g_last_got = got;
+        g_last_exp = expected;
         source->rejected = true;
         return false;
     }
@@ -930,8 +935,11 @@ static int cleanup_refinement(const char *exits_path, const char *move_path, con
                        (stack ? CL(CLEAN_STACK_SOURCE) : 0) |
                        (move ? CL(CLEAN_MOVE_SOURCE) : 0);
     if (!cleanup_check_derivation(facts) || !construction || !fields || !lowering) {
-        fprintf(stderr, "REJECT cleanup proof (order=%d ownership=%d dataflow=%d planner=%d guard=%d stack=%d move=%d construction=%d fields=%d lowering=%d)\n",
-                order, ownership, flow, planner, guard, stack, move, construction, fields, lowering);
+        fprintf(stderr, "REJECT cleanup proof (order=%d ownership=%d dataflow=%d planner=%d guard=%d stack=%d move=%d construction=%d fields=%d lowering=%d lir=%d emit=%d got='%.*s' exp='%.*s')\n",
+                order, ownership, flow, planner, guard, stack, move, construction, fields, lowering,
+                verify_cleanup_lir(lir), verify_cleanup_emitter(emitter),
+                (int)g_last_got.size, g_last_got.start ? g_last_got.start : "",
+                (int)g_last_exp.size, g_last_exp.start ? g_last_exp.start : "");
         return 1;
     }
     if (!reject_cleanup_mutation(exits, ".depth > target_depth", 7, '<', verify_cleanup_planner) ||
@@ -989,8 +997,11 @@ static int drop_flag_refinement(const char *exits_path, const char *move_path, c
                        (native ? DF(DF_NATIVE_SOURCE) : 0) | (c ? DF(DF_C_SOURCE) : 0) |
                        (construction ? DF(DF_CONSTRUCTION_SOURCE) : 0) | (prior ? DF(DF_PREVIOUS_CLEANUP) : 0);
     if (!flag_check_derivation(facts)) {
-        fprintf(stderr, "REJECT drop flag proof (projection=%d path=%d diagnostics=%d temporary=%d exits=%d moves=%d native=%d C=%d construction=%d prior=%d)\n",
-                projection, path, diagnostics, temporary, exit_helpers, move_helpers, native, c, construction, prior);
+        fprintf(stderr, "REJECT drop flag proof (projection=%d path=%d diagnostics=%d temporary=%d exits=%d moves=%d native=%d C=%d construction=%d prior=%d nh=%d ns=%d no=%d got='%.*s' exp='%.*s')\n",
+                projection, path, diagnostics, temporary, exit_helpers, move_helpers, native, c, construction, prior,
+                verify_flag_native_helpers(lir), verify_flag_native_sites(lir), verify_flag_overwrite_selector(lir),
+                (int)g_last_got.size, g_last_got.start ? g_last_got.start : "",
+                (int)g_last_exp.size, g_last_exp.start ? g_last_exp.start : "");
         return 1;
     }
     if (!reject_cleanup_mutation(exits, "static constexpr char prefix[] = \"_sc_live_\";", 35, 'x', verify_flag_exit_helpers) ||
