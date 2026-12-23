@@ -4,7 +4,9 @@
 typedef struct {bool complement,end,advance,base,capacity,fresh,multiply,zero;} ArenaRule;
 static bool cursor(const char *p,ArenaRule *r){
     return take(&p,"static void sc_arena_oom(void) {\n"
-        "    fputs(\"safec23: fatal: out of memory in arena allocator\\n\", stderr);\n    abort();\n}\n\n"
+        "    fputs(\"safec23: fatal: out of memory in arena allocator\\n\", ")
+        &&(take(&p,"stderr")||take(&p,"(stderr)"))
+        &&take(&p,");\n    abort();\n}\n\n"
         "static size_t sc_align_up(size_t value, size_t align) {\n"
         "    if (align <= 1) {\n        return value;\n    }\n    size_t rem = value % align;\n"
         "    if (rem == 0) {\n        return value;\n    }\n    size_t add = ")
