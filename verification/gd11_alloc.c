@@ -60,6 +60,24 @@ static bool take(const char **s,const char *text){
     if(strncmp(*s,text,strlen(text)))return false;
     *s+=strlen(text);return true;
 }
+static bool take_u64_max(const char **s){
+    const char *p=*s;
+    bool paren=*p=='(';
+    if(paren)p++;
+    char *end=nullptr;
+    unsigned long long v=strtoull(p,&end,0);
+    if(end==p||v!=UINT64_MAX)return false;
+    while(*end=='u'||*end=='U'||*end=='l'||*end=='L')end++;
+    if(paren){if(*end!=')')return false;end++;}
+    *s=end;
+    return true;
+}
+static bool take_guard(const char **s){
+    const char *save=*s;
+    if(take(s,"    if (slack > ")&&take_u64_max(s)&&take(s," - cap) abort();\n"))return true;
+    *s=save;
+    return false;
+}
 static bool tail(const char **s,Op *ops,bool fresh){
     const char *indent=fresh?"    ":"            ";
     for(unsigned i=0;i<3;i++){
@@ -86,7 +104,7 @@ static bool decode(const char *s,Code *r){
     if(!take(&s,"        }\n    }\n"
                "    size_t cap = a->chunk_size >= size ? a->chunk_size : size;\n"
                "    const size_t slack = align > alignof(max_align_t) ? align - 1 : 0;\n"))return false;
-    r->guard=take(&s,"    if (slack > (18446744073709551615UL) - cap) abort();\n");
+    r->guard=take_guard(&s);
     if(!take(&s,"    cap += slack;\n    ScRtArenaChunk *c = malloc(sizeof(ScRtArenaChunk));\n"))return false;
     r->header=take(&s,"    if (c == nullptr) abort();\n");
     if(!take(&s,"    c->data = malloc(cap);\n"))return false;

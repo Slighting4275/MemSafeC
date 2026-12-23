@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,22 @@ static bool take(const char **s,const char *literal) {
     size_t n=strlen(literal);
     if (strncmp(*s,literal,n)) return false;
     *s+=n;
+    return true;
+}
+
+static bool take_i64_max(const char **s) {
+    const char *p=*s;
+    bool paren=*p=='(';
+    if (paren) p++;
+    char *end=nullptr;
+    unsigned long long v=strtoull(p,&end,0);
+    if (end==p || v!=(unsigned long long)INT64_MAX) return false;
+    while (*end=='u' || *end=='U' || *end=='l' || *end=='L') end++;
+    if (paren) {
+        if (*end!=')') return false;
+        end++;
+    }
+    *s=end;
     return true;
 }
 
@@ -37,14 +54,18 @@ static bool decode(const char *unit,Program *p) {
     return s && take(&s,"static inline int64_t sc_read_fd(int32_t fd, uint8_t *buf, size_t len) {\n")
         && take(&s,lookup)
         && take(&s,"    clearerr(*slot);\n    size_t n = fread(buf, 1, len, *slot);\n"
-            "    if (n > (size_t)(9223372036854775807L)) return -1;\n"
+            "    if (n > (size_t)")
+        && take_i64_max(&s)
+        && take(&s,") return -1;\n"
             "    return n == 0 ")
         && option(&s,"&&","||",&p->read_or)
         && take(&s," ferror(*slot) ? -1 : (int64_t)n;\n}\n\n"
             "static inline int64_t sc_write_fd(int32_t fd, const uint8_t *buf, size_t len) {\n")
         && take(&s,lookup)
         && take(&s,"    clearerr(*slot);\n    size_t n = fwrite(buf, 1, len, *slot);\n"
-            "    if (n > (size_t)(9223372036854775807L)) return -1;\n"
+            "    if (n > (size_t)")
+        && take_i64_max(&s)
+        && take(&s,") return -1;\n"
             "    bool short_write = n > 0 && n < len;\n"
             "    if ((fflush(*slot) ")
         && option(&s,"!=","==",&p->flush_success)
