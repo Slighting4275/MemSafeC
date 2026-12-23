@@ -1,7 +1,6 @@
 #ifndef SC_BACKEND_NATIVE_STORAGE_H
 #define SC_BACKEND_NATIVE_STORAGE_H
 
-#include <stdbool.h>
 #include <stdint.h>
 
 enum ScNativeStorage { SC_NATIVE_ARENA_HEADER = 16, SC_NATIVE_ARENA_MIN = 65536 };
