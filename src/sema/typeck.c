@@ -3175,6 +3175,9 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             break;
         }
         case SC_STMT_RETURN: {
+            if (tc->in_defer) {
+                sc_diag_error(tc->ctx->diag, "SC0221", s->span, "return cannot leave a defer body");
+            }
             /* M5d: C 6.8.6.4p1 and an assignable return value. Before v5.3.0
              * `return;` in an int function and `return pt;` (a struct) from
              * one were accepted. */
@@ -3228,6 +3231,9 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
         }
         case SC_STMT_LABEL:
         case SC_STMT_GOTO: {
+            if (tc->in_defer) {
+                sc_diag_error(tc->ctx->diag, "SC0221", s->span, "label or goto is not allowed inside a defer body");
+            }
             if (s->kind == SC_STMT_LABEL) {
                 for (const ScJumpSite *label = tc->labels; label != nullptr; label = label->next) {
                     if (label->stmt->label_s.label != s->label_s.label) continue;
@@ -3250,10 +3256,17 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
         }
         case SC_STMT_DEFER: {
             bool was_deferred = tc->in_defer;
+            uint32_t outer_break = tc->break_depth, outer_continue = tc->continue_depth;
             tc->function->func.has_defer = true;
             tc->in_defer = true;
+            tc->break_depth = tc->continue_depth = UINT32_MAX;
             sc_check_stmt(tc, s->defer_s.body);
+            tc->break_depth = outer_break;
+            tc->continue_depth = outer_continue;
             tc->in_defer = was_deferred;
+            ScOwnedLifetime *lifetime = sc_arena_alloc(tc->ctx->arena, ScOwnedLifetime);
+            *lifetime = (ScOwnedLifetime){ .scope_depth = tc->scope_depth, .prev = tc->owned_lifetime };
+            tc->owned_lifetime = lifetime;
             sc_exits_push(&tc->exits, (ScExitAction){ .kind = SC_EXIT_DEFER, .stmt = s->defer_s.body,
                                                       .depth = tc->scope_depth });
             break;
@@ -3323,6 +3336,9 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
         case SC_STMT_CONTINUE: {
             uint32_t target = s->kind == SC_STMT_BREAK ? tc->break_depth : tc->continue_depth;
             if (target != UINT32_MAX) s->exit = sc_exit_plan_here(tc, target, true, s->span);
+            else if (tc->in_defer) {
+                sc_diag_error(tc->ctx->diag, "SC0221", s->span, "break or continue cannot leave a defer body");
+            }
             break;
         }
     }
@@ -3874,8 +3890,8 @@ bool sc_typecheck(ScArena *arena,
                     sc_diag_error(diag, "SC0221", jump->stmt->span,
                                   "goto cannot jump into a nested block or arena scope (Q9)");
                 }
-                /* Exited scopes run cleanup. A declaration in a surviving scope
-                 * cannot be skipped or rerun, including its hidden drop flag. */
+                /* Exited scopes run cleanup. A declaration or defer in a surviving
+                 * scope cannot be skipped or rerun, including its hidden drop flag. */
                 const ScOwnedLifetime *lifetime = jump->owned_lifetime;
                 while (lifetime != nullptr && lifetime->scope_depth > label->scope_depth) lifetime = lifetime->prev;
                 if (lifetime != label->owned_lifetime) {

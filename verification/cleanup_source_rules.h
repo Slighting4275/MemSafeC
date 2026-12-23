@@ -282,8 +282,15 @@ static bool verify_cleanup_edges(const char *unit) {
         "for (uint32_t i = 0; i < s->exit.count; ++i) { ScExitAction *a = &s->exit.actions[i];"
         "if (a->kind == SC_EXIT_DROP && a->name == s->ret.expr->ident) { a->returned = true; break; } } } break; }") &&
         cleanup_body(stmt, "case SC_STMT_DEFER: {",
-        "bool was_deferred = tc->in_defer; tc->function->func.has_defer = true; tc->in_defer = true;"
-        "sc_check_stmt(tc, s->defer_s.body); tc->in_defer = was_deferred;"
+        "bool was_deferred = tc->in_defer; uint32_t outer_break = tc->break_depth, outer_continue = tc->continue_depth;"
+        "tc->function->func.has_defer = true; tc->in_defer = true;"
+        "tc->break_depth = tc->continue_depth = (4294967295U);"
+        "sc_check_stmt(tc, s->defer_s.body);"
+        "tc->break_depth = outer_break; tc->continue_depth = outer_continue;"
+        "tc->in_defer = was_deferred;"
+        "ScOwnedLifetime *lifetime = ((ScOwnedLifetime *)sc_arena_calloc_aligned((tc->ctx->arena), 1, sizeof(ScOwnedLifetime), alignof(ScOwnedLifetime)));"
+        "*lifetime = (ScOwnedLifetime){.scope_depth = tc->scope_depth, .prev = tc->owned_lifetime};"
+        "tc->owned_lifetime = lifetime;"
         "sc_exits_push(&tc->exits, (ScExitAction){.kind = SC_EXIT_DEFER, .stmt = s->defer_s.body, .depth = tc->scope_depth}); break; }") &&
         cleanup_body(stmt, "case SC_STMT_ARENA:",
         "s->arena_s.parent_arena = tc->current_arena; tc->current_arena = s;"
@@ -292,7 +299,8 @@ static bool verify_cleanup_edges(const char *unit) {
         "tc->current_arena = s->arena_s.parent_arena; break;") &&
         cleanup_body(stmt, "case SC_STMT_BREAK:",
         "case SC_STMT_CONTINUE: { uint32_t target = s->kind == SC_STMT_BREAK ? tc->break_depth : tc->continue_depth;"
-        "if (target != (4294967295U)) s->exit = sc_exit_plan_here(tc, target, true, s->span); break; }") &&
+        "if (target != (4294967295U)) s->exit = sc_exit_plan_here(tc, target, true, s->span);"
+        "else if (tc->in_defer) { sc_diag_error(tc->ctx->diag, \"SC0221\", s->span, \"break or continue cannot leave a defer body\"); } break; }") &&
         cleanup_body(stmt, "const ScStmt *arena = jump->arena;",
         "while (arena != nullptr && arena != label->arena) arena = arena->arena_s.parent_arena;"
         "const ScJumpScope *scope = jump->scope;"
@@ -312,7 +320,8 @@ static bool verify_cleanup_lir(const char *unit) {
     return cleanup_body(unit, "static void lir_lower_arena_exit(ScLirLower *lc, const ScExitAction *a) {",
         "const ScLirArenaRegion *region = lc->arena_region;"
         "while (region != nullptr && region->stmt != a->stmt) region = region->prev;"
-        "if (region == nullptr) return; lir_free_arena_chain(lc, region); lc->arena_region = region->prev; }") &&
+        "if (region == nullptr) { sc_diag_error(lc->diag, \"SC0807\", a->stmt->span, \"native arena exit has no active region\");"
+        "lc->unsupported = true; return; } lir_free_arena_chain(lc, region); lc->arena_region = region->prev; }") &&
         cleanup_body(unit, "static void lir_lower_exit(ScLirLower *lc, const ScExitPlan *plan) {",
         "const ScLirArenaRegion *saved_region = lc->arena_region;"
         "for (uint32_t i = 0; i < plan->count; ++i) { const ScExitAction *a = &plan->actions[i];"

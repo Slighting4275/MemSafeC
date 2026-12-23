@@ -384,6 +384,14 @@ $(TEST_DIR)/runtime_contract_test: tests/runtime_contract_test.c tests/runtime_c
 runtime-contract-test: $(BIN_RELEASE) $(TEST_DIR)/runtime_contract_test
 	./$(TEST_DIR)/runtime_contract_test ./$(BIN_RELEASE)
 
+$(TEST_DIR)/arena_exit_wf_test: tests/arena_exit_wf_test.c tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
+
+.PHONY: arena-exit-wf-test
+arena-exit-wf-test: $(BIN_RELEASE) $(TEST_DIR)/arena_exit_wf_test
+	./$(TEST_DIR)/arena_exit_wf_test ./$(BIN_RELEASE)
+
 $(TEST_DIR)/ctype_test: tests/ctype_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@

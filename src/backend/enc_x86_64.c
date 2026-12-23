@@ -2069,7 +2069,7 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 11); /* mov eax, 11 */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
-            x64_normalize_linux_err(out_obj);
+            /* Internal arena-only syscall: lir_free_arena_chain traps on rc != 0. */
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }

@@ -2242,7 +2242,11 @@ static void lir_lower_drop(ScLirLower *lc, const ScDropPlan *drop) {
 static void lir_lower_arena_exit(ScLirLower *lc, const ScExitAction *a) {
     const ScLirArenaRegion *region = lc->arena_region;
     while (region != nullptr && region->stmt != a->stmt) region = region->prev;
-    if (region == nullptr) return;
+    if (region == nullptr) {
+        sc_diag_error(lc->diag, "SC0807", a->stmt->span, "native arena exit has no active region");
+        lc->unsupported = true;
+        return;
+    }
     lir_free_arena_chain(lc, region);
     lc->arena_region = region->prev; /* later cleanup runs outside it */
 }
@@ -2359,11 +2363,9 @@ static void lir_lower_arena_stmt(ScLirLower *lc, const ScStmt *s) {
                 lc->unsupported = true;
                 break;
             }
-            if (s->kind == SC_STMT_ARENA_RESET) {
-                lir_reset_arena(lc, region);
-            } else {
-                lir_free_arena_chain(lc, region);
-            }
+            /* Both reset and free drain the chunk chain and zero off/cap so
+             * closed regions maintain base == 0 ==> off == 0 && cap == 0. */
+            lir_reset_arena(lc, region);
             break;
         }
         default: abort();
@@ -2652,7 +2654,13 @@ void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s) {
                 const ScSwitchCase *c = &s->switch_s.cases[ci];
                 lc->cur_bb = entries[ci];
                 for (size_t si = 0; si < c->stmt_count; ++si) {
-                    lir_lower_stmt(lc, c->stmts[si]);
+                    const ScStmt *cs = c->stmts[si];
+                    if (lc->fn->blocks[lc->cur_bb].term.kind != LIR_TERM_NONE &&
+                        cs->kind != SC_STMT_LABEL && cs->kind != SC_STMT_DEFER &&
+                        cs->kind != SC_STMT_STATIC_ASSERT) {
+                        lc->cur_bb = lir_add_bb(lc->fn);
+                    }
+                    lir_lower_stmt(lc, cs);
                 }
                 lir_jmp(lc, ci + 1 < count ? entries[ci + 1] : join_bb);
             }

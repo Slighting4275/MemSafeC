@@ -2160,6 +2160,11 @@ void lir_loop_lower_statements(ScLirLower *lc, const ScStmt *s) {
     const ScStmt *preceding = lc->loops.preceding_statement;
     for (size_t i = 0; i < s->block.count; ++i) {
         const ScStmt *stmt = s->block.stmts[i];
+        if (lc->fn->blocks[lc->cur_bb].term.kind != LIR_TERM_NONE &&
+            stmt->kind != SC_STMT_LABEL && stmt->kind != SC_STMT_DEFER &&
+            stmt->kind != SC_STMT_STATIC_ASSERT) {
+            lc->cur_bb = lir_add_bb(lc->fn);
+        }
         lc->loops.preceding_statement = stmt->kind == SC_STMT_WHILE && i > 0 ? s->block.stmts[i - 1] : nullptr;
         lir_debug_after_declaration(lc, stmt);
         lir_lower_stmt(lc, stmt);

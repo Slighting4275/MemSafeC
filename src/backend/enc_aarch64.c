@@ -965,7 +965,7 @@ static size_t a64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             a64_load_vreg(out_obj, fn, 1, ins->b);
             a64_emit(out_obj, 0xD2800008U | (215U << 5)); /* movz x8, #215 */
             a64_emit(out_obj, 0xD4000001U); /* svc #0 */
-            a64_normalize_linux_err(out_obj);
+            /* Internal arena-only syscall: lir_free_arena_chain traps on rc != 0. */
             a64_store_vreg(out_obj, fn, ins->dst, 0);
             break;
         case LIR_SYSCALL_EXIT:

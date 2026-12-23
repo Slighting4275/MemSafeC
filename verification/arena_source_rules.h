@@ -189,13 +189,14 @@ static bool verify_native_scope(const char *unit) {
         "while ( region != nullptr && region -> stmt != s -> arena_op . region ) region = region -> prev ;"
         "if ( region == nullptr ) { sc_diag_error ( lc -> diag , \"SC0807\" , s -> span ,"
         "\"native arena operation has no active region\" ) ; lc -> unsupported = true ; break ; }"
-        "if ( s -> kind == SC_STMT_ARENA_RESET ) { lir_reset_arena ( lc , region ) ; }"
-        "else { lir_free_arena_chain ( lc , region ) ; } break ; } default : abort ( ) ; } }") &&
+        "lir_reset_arena ( lc , region ) ; break ; } default : abort ( ) ; } }") &&
         need(&cleanup,
         "static void lir_lower_arena_exit ( ScLirLower * lc , const ScExitAction * a ) {"
         "const ScLirArenaRegion * region = lc -> arena_region ;"
         "while ( region != nullptr && region -> stmt != a -> stmt ) region = region -> prev ;"
-        "if ( region == nullptr ) return ; lir_free_arena_chain ( lc , region ) ;"
+        "if ( region == nullptr ) { sc_diag_error ( lc -> diag , \"SC0807\" , a -> stmt -> span ,"
+        "\"native arena exit has no active region\" ) ; lc -> unsupported = true ; return ; }"
+        "lir_free_arena_chain ( lc , region ) ;"
         "lc -> arena_region = region -> prev ; }");
 }
 
