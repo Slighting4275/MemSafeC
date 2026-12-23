@@ -12,28 +12,48 @@
  * degrades annotations cleanly and provides portability shims.
  */
 
+#include <stdatomic.h>
 #include <stdckdint.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(__STDC_NO_THREADS__)
+#include <threads.h>
+#endif
 #include <time.h>
 
 /* M5c: flushed per call, like Native Backend B's one write(2) per call, so
- * output written before a trap is not lost and stays ordered with sc_write_fd. */
+ * output written before a trap is not lost and stays ordered with sc_write_fd.
+ * Clear sticky errors, guard size_t->int64_t conversion, and preserve genuine
+ * partial writes (0 < n < len) without clobbering them to -1 while still
+ * reporting flush failures (e.g. /dev/full) and zero-byte write errors. */
 static inline int64_t sc_write_stdout(const char *buf, size_t len) {
+    clearerr(stdout);
     size_t n = fwrite(buf, 1, len, stdout);
-    if (fflush(stdout) == EOF) return -1;
+    if (n > (size_t)INT64_MAX) return -1;
+    bool short_write = n > 0 && n < len;
+    if (fflush(stdout) == EOF && !short_write) return -1;
+    if (n == 0 && len > 0 && ferror(stdout)) return -1;
     return (int64_t)n;
 }
 
 static inline int64_t sc_write_stderr(const char *buf, size_t len) {
-    return (int64_t)fwrite(buf, 1, len, stderr);
+    clearerr(stderr);
+    size_t n = fwrite(buf, 1, len, stderr);
+    if (n > (size_t)INT64_MAX) return -1;
+    bool short_write = n > 0 && n < len;
+    if (fflush(stderr) == EOF && !short_write) return -1;
+    if (n == 0 && len > 0 && ferror(stderr)) return -1;
+    return (int64_t)n;
 }
 
 static inline int64_t sc_read_stdin(uint8_t *buf, size_t len) {
-    return (int64_t)fread(buf, 1, len, stdin);
+    clearerr(stdin);
+    size_t n = fread(buf, 1, len, stdin);
+    if (n > (size_t)INT64_MAX) return -1;
+    return n == 0 && ferror(stdin) ? -1 : (int64_t)n;
 }
 
 static inline uint8_t *sc_alloc_pages(size_t len) {
@@ -52,8 +72,18 @@ static inline void sc_exit(int32_t code) {
 
 static inline int64_t sc_clock_ns(void) {
     struct timespec ts = {};
-    (void)timespec_get(&ts, TIME_UTC);
-    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+#ifdef TIME_MONOTONIC
+    if (timespec_get(&ts, TIME_MONOTONIC) != TIME_MONOTONIC) return -1;
+#else
+    if (timespec_get(&ts, TIME_UTC) != TIME_UTC) return -1;
+#endif
+    if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000L) return -1;
+    int64_t sec_ns = 0, total = 0;
+    if (ckd_mul(&sec_ns, (int64_t)ts.tv_sec, 1000000000LL) ||
+        ckd_add(&total, sec_ns, (int64_t)ts.tv_nsec)) {
+        return -1;
+    }
+    return total;
 }
 
 static inline size_t sc_strlen(const char *s) {
@@ -67,13 +97,15 @@ static inline int64_t sc_print(const char *s) {
 static inline int64_t sc_print_i64(int64_t v) {
     char buf[32];
     int n = snprintf(buf, sizeof(buf), "%lld", (long long)v);
-    return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
+    if (n < 0 || (size_t)n >= sizeof(buf)) return -1;
+    return sc_write_stdout(buf, (size_t)n);
 }
 
 static inline int64_t sc_print_u64(uint64_t v) {
     char buf[32];
     int n = snprintf(buf, sizeof(buf), "%llu", (unsigned long long)v);
-    return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
+    if (n < 0 || (size_t)n >= sizeof(buf)) return -1;
+    return sc_write_stdout(buf, (size_t)n);
 }
 
 static inline void sc_memcpy(uint8_t *dst, const uint8_t *src, size_t n) {
@@ -94,22 +126,37 @@ static inline FILE **sc_fd_table_slot(int32_t fd) {
     return &tbl[fd - 3];
 }
 
+static inline _Atomic(uint8_t) *sc_fd_state_slot(int32_t fd) {
+    static _Atomic(uint8_t) state[32] = {};
+    if (fd < 3 || fd >= 35) return nullptr;
+    return &state[fd - 3];
+}
+
 static inline int32_t sc_open_mode(const char *path, const char *mode) {
     for (int32_t fd = 3; fd < 35; ++fd) {
         FILE **slot = sc_fd_table_slot(fd);
-        if (slot != nullptr && *slot == nullptr) {
-            FILE *f = fopen(path, mode);
-            if (f == nullptr) return -1;
-            /* Report short writes at fwrite, before a buffered flush can
-             * conceal a successfully written prefix. Never publish a slot
-             * if configuring the newly acquired stream fails. */
-            if (mode[0] == 'w' && setvbuf(f, nullptr, _IONBF, 0) != 0) {
-                (void)fclose(f);
-                return -1;
-            }
-            *slot = f;
-            return fd;
+        _Atomic(uint8_t) *state = sc_fd_state_slot(fd);
+        uint8_t free_state = 0U;
+        if (slot == nullptr || state == nullptr ||
+            !atomic_compare_exchange_strong(state, &free_state, 1U)) {
+            continue;
         }
+        FILE *f = fopen(path, mode);
+        if (f == nullptr) {
+            atomic_store(state, 0U);
+            return -1;
+        }
+        /* Report short writes at fwrite, before a buffered flush can
+         * conceal a successfully written prefix. Never publish a slot
+         * if configuring the newly acquired stream fails. */
+        if (mode[0] == 'w' && setvbuf(f, nullptr, _IONBF, 0) != 0) {
+            (void)fclose(f);
+            atomic_store(state, 0U);
+            return -1;
+        }
+        *slot = f;
+        atomic_store(state, 2U);
+        return fd;
     }
     return -1;
 }
@@ -119,26 +166,38 @@ static inline int32_t sc_open_write(const char *path) { return sc_open_mode(path
 
 static inline int64_t sc_read_fd(int32_t fd, uint8_t *buf, size_t len) {
     FILE **slot = sc_fd_table_slot(fd);
-    if (slot == nullptr || *slot == nullptr) return -1;
+    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);
+    if (slot == nullptr || state == nullptr || atomic_load(state) != 2U || *slot == nullptr) return -1;
     clearerr(*slot);
     size_t n = fread(buf, 1, len, *slot);
+    if (n > (size_t)INT64_MAX) return -1;
     return n == 0 && ferror(*slot) ? -1 : (int64_t)n;
 }
 
 static inline int64_t sc_write_fd(int32_t fd, const uint8_t *buf, size_t len) {
     FILE **slot = sc_fd_table_slot(fd);
-    if (slot == nullptr || *slot == nullptr) return -1;
+    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);
+    if (slot == nullptr || state == nullptr || atomic_load(state) != 2U || *slot == nullptr) return -1;
     clearerr(*slot);
     size_t n = fwrite(buf, 1, len, *slot);
-    if (fflush(*slot) != 0 || (n == 0 && ferror(*slot))) return -1;
+    if (n > (size_t)INT64_MAX) return -1;
+    bool short_write = n > 0 && n < len;
+    if ((fflush(*slot) != 0 && !short_write) || (n == 0 && ferror(*slot))) return -1;
     return (int64_t)n;
 }
 
 static inline int32_t sc_close_fd(int32_t fd) {
     FILE **slot = sc_fd_table_slot(fd);
-    if (slot == nullptr || *slot == nullptr) return -1;
-    int rc = fclose(*slot);
+    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);
+    uint8_t open_state = 2U;
+    if (slot == nullptr || state == nullptr ||
+        !atomic_compare_exchange_strong(state, &open_state, 1U)) {
+        return -1;
+    }
+    FILE *f = *slot;
     *slot = nullptr;
+    int rc = f != nullptr ? fclose(f) : EOF;
+    atomic_store(state, 0U);
     return rc == 0 ? 0 : -1;
 }
 
@@ -229,31 +288,54 @@ static inline int64_t sc_parse_i64(const char *s) {
 
 static inline int32_t sc_getpid(void) {
     FILE *f = fopen("/proc/self/stat", "rb");
-    if (f == nullptr) return 1;
-    long long pid = 1;
-    if (fscanf(f, "%lld", &pid) != 1) pid = 1;
+    if (f == nullptr) return -1;
+    long long pid = -1;
+    int matched = fscanf(f, "%lld", &pid);
     fclose(f);
+    if (matched != 1 || pid <= 0 || pid > INT32_MAX) return -1;
     return (int32_t)pid;
 }
 
 static inline int64_t sc_getrandom(uint8_t *buf, size_t len) {
+    if (len > (size_t)INT64_MAX) return -1;
     FILE *f = fopen("/dev/urandom", "rb");
     if (f == nullptr) return -1;
     size_t n = fread(buf, 1, len, f);
+    bool failed = (n == 0 && len > 0) || ferror(f) != 0;
     fclose(f);
+    if (n > (size_t)INT64_MAX || (n == 0 && failed)) return -1;
     return (int64_t)n;
 }
 
 static inline int32_t sc_sleep_ms(uint64_t ms) {
-    int64_t end = sc_clock_ns() + (int64_t)ms * 1000000LL;
-    while (sc_clock_ns() < end) {}
-    return 0;
+    /* Reject durations whose nanosecond count overflows int64_t (> ~292 years),
+     * matching Native Backend B's sc_sleep_ms bound. */
+    if (ms > (uint64_t)(INT64_MAX / 1000000LL)) return -1;
+    uint64_t sec = ms / 1000ULL;
+    uint64_t rem = ms % 1000ULL;
+#if !defined(__STDC_NO_THREADS__)
+    time_t tsec = (time_t)sec;
+    if (tsec < 0 || (uint64_t)tsec != sec) return -1;
+    struct timespec ts = { .tv_sec = tsec, .tv_nsec = (long)(rem * 1000000ULL) };
+    return thrd_sleep(&ts, nullptr) == 0 ? 0 : -1;
+#else
+    int64_t start = sc_clock_ns();
+    if (start < 0) return -1;
+    int64_t delta = 0, end = 0;
+    if (ckd_mul(&delta, ms, 1000000LL) || ckd_add(&end, start, delta)) return -1;
+    for (;;) {
+        int64_t now = sc_clock_ns();
+        if (now < 0) return -1;
+        if (now >= end) return 0;
+    }
+#endif
 }
 
 static inline int64_t sc_print_hex64(uint64_t v) {
     char buf[20];
     int n = snprintf(buf, sizeof(buf), "0x%016llx", (unsigned long long)v);
-    return n > 0 ? sc_write_stdout(buf, (size_t)n) : 0;
+    if (n < 0 || (size_t)n >= sizeof(buf)) return -1;
+    return sc_write_stdout(buf, (size_t)n);
 }
 
 /*

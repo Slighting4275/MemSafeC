@@ -28,6 +28,7 @@ typedef enum ScMachoImport : uint8_t {
 } ScMachoImport;
 
 ScMachoImport sc_macho_runtime_import(ScLirOp op);
+bool sc_win_runtime_supported(ScLirOp op);
 
 enum {
     SC_DARWIN_OPEN_WRITE = 0x0001 | 0x0200 | 0x0400, /* O_WRONLY | O_CREAT | O_TRUNC */

@@ -358,15 +358,35 @@ static void x64_win_fd_op(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     x64_store_vreg(o, fn, ins->dst, X64_RAX);
 }
 
-/* dst = bytes written: WriteFile(GetStdHandle(fd == 2 ? -12 : -11), buf, len, &n, NULL) */
+/* Normalize any negative Linux kernel -errno return in rax to -1. */
+static void x64_normalize_linux_err(ScCodeObj *o) {
+    static const uint8_t NORM[] = {
+        0x48, 0xC7, 0xC1, 0xFF, 0xFF, 0xFF, 0xFF, /* mov rcx, -1 */
+        0x48, 0x85, 0xC0,                         /* test rax, rax */
+        0x48, 0x0F, 0x48, 0xC1,                   /* cmovs rax, rcx */
+    };
+    x64_emit_bytes(o, NORM, sizeof NORM);
+}
+
+/* dst = bytes written (or -1 on failure):
+ * WriteFile(GetStdHandle(fd == 2 ? -12 : -11), buf, min(len, DWORD_MAX), &n, NULL) */
 static void x64_win_write(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins) {
     static const uint8_t SUB48[] = { 0x48, 0x83, 0xEC, 0x30 };          /* sub rsp, 48 */
-    static const uint8_t ADD48[] = { 0x48, 0x83, 0xC4, 0x30 };          /* add rsp, 48 */
     static const uint8_t RCX_RAX[] = { 0x48, 0x89, 0xC1 };              /* mov rcx, rax */
+    static const uint8_t CLAMP_R8[] = {
+        0xB8, 0xFF, 0xFF, 0xFF, 0xFF,                                   /* mov eax, DWORD_MAX */
+        0x49, 0x39, 0xC0,                                               /* cmp r8, rax */
+        0x4C, 0x0F, 0x47, 0xC0,                                         /* cmova r8, rax */
+    };
     static const uint8_t LEA_R9[] = { 0x4C, 0x8D, 0x4C, 0x24, 0x28 };   /* lea r9, [rsp+40] */
     static const uint8_t ARG5_0[] = { 0x48, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0 }; /* mov qword [rsp+32], 0 */
     static const uint8_t ZERO_N[] = { 0x48, 0xC7, 0x44, 0x24, 0x28, 0, 0, 0, 0 }; /* mov qword [rsp+40], 0 */
-    static const uint8_t EAX_N[] = { 0x8B, 0x44, 0x24, 0x28 };          /* mov eax, [rsp+40] */
+    static const uint8_t RESULT[] = {
+        0x89, 0xC1,                                                     /* mov ecx, eax (Win32 BOOL) */
+        0x8B, 0x44, 0x24, 0x28,                                         /* mov eax, [rsp+40] */
+        0x48, 0x83, 0xC4, 0x30,                                         /* add rsp, 48 */
+        0x85, 0xC9,                                                     /* test ecx, ecx */
+    };
     int32_t std_handle = ins->imm == 2 ? -12 : -11;
     x64_emit_bytes(o, SUB48, sizeof SUB48);
     x64_emit_bytes(o, ZERO_N, sizeof ZERO_N);
@@ -375,11 +395,14 @@ static void x64_win_write(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     x64_emit_bytes(o, RCX_RAX, sizeof RCX_RAX);
     x64_load_vreg(o, fn, X64_RDX, ins->a);
     x64_load_vreg(o, fn, X64_R8, ins->b);
+    x64_emit_bytes(o, CLAMP_R8, sizeof CLAMP_R8);
     x64_emit_bytes(o, LEA_R9, sizeof LEA_R9);
     x64_emit_bytes(o, ARG5_0, sizeof ARG5_0);
     x64_call_win_import(o, SC_WIN_WRITEFILE);
-    x64_emit_bytes(o, EAX_N, sizeof EAX_N);
-    x64_emit_bytes(o, ADD48, sizeof ADD48);
+    x64_emit_bytes(o, RESULT, sizeof RESULT);
+    size_t ok = x64_jump_short(o, 0x75); /* jne ok */
+    x64_mov_imm64(o, X64_RAX, UINT64_MAX);
+    x64_patch_short(o, ok, o->code_len);
     x64_store_vreg(o, fn, ins->dst, X64_RAX);
 }
 
@@ -2009,16 +2032,19 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             sc_codeobj_emit_u8(out_obj, 0xBF); sc_codeobj_emit_u32(out_obj, fd); /* mov edi, fd */
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 1);  /* mov eax, 1 */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
         case LIR_SYSCALL_READ: {
+            if (is_win) abort(); /* Checked before encoding. */
             /* Linux x86-64 SYS_read(0, buf, len) */
             x64_load_vreg(out_obj, fn, X64_RSI, ins->a);
             x64_load_vreg(out_obj, fn, X64_RDX, ins->b);
             sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xFF); /* xor edi, edi */
             sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xC0); /* xor eax, eax (SYS_read=0) */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
@@ -2043,6 +2069,7 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 11); /* mov eax, 11 */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
@@ -2052,20 +2079,63 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 231); /* mov eax, 231 */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+            sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
             break;
         }
         case LIR_SYSCALL_CLOCK_NS: {
-            /* Linux x86-64 SYS_clock_gettime(CLOCK_MONOTONIC=1, rsp) -> sec*1e9 + nsec */
-            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83); sc_codeobj_emit_u8(out_obj, 0xEC); sc_codeobj_emit_u8(out_obj, 0x10); /* sub rsp, 16 */
-            sc_codeobj_emit_u8(out_obj, 0xBF); sc_codeobj_emit_u32(out_obj, 1);   /* mov edi, 1 */
-            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x89); sc_codeobj_emit_u8(out_obj, 0xE6); /* mov rsi, rsp */
-            sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 228); /* mov eax, 228 */
-            sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
-            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x8B); sc_codeobj_emit_u8(out_obj, 0x04); sc_codeobj_emit_u8(out_obj, 0x24); /* mov rax, [rsp] */
-            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xB9); sc_codeobj_emit_u64(out_obj, 1000000000ULL); /* mov rcx, 1e9 */
-            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xAF); sc_codeobj_emit_u8(out_obj, 0xC1); /* imul rax, rcx */
-            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x03); sc_codeobj_emit_u8(out_obj, 0x44); sc_codeobj_emit_u8(out_obj, 0x24); sc_codeobj_emit_u8(out_obj, 0x08); /* add rax, [rsp+8] */
-            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83); sc_codeobj_emit_u8(out_obj, 0xC4); sc_codeobj_emit_u8(out_obj, 0x10); /* add rsp, 16 */
+            if (is_win) abort(); /* Checked before encoding. */
+            /* Linux x86-64 SYS_clock_gettime(CLOCK_MONOTONIC=1, rsp) -> sec*1e9 + nsec, or -1 on error */
+            static const uint8_t SETUP[] = {
+                0x48, 0x83, 0xEC, 0x10,                         /* sub rsp, 16 */
+                0x48, 0xC7, 0x04, 0x24, 0, 0, 0, 0,             /* mov qword [rsp], 0 */
+                0x48, 0xC7, 0x44, 0x24, 0x08, 0, 0, 0, 0,       /* mov qword [rsp+8], 0 */
+                0xBF, 1, 0, 0, 0,                               /* mov edi, 1 (CLOCK_MONOTONIC) */
+                0x48, 0x89, 0xE6,                               /* mov rsi, rsp */
+                0xB8, 228, 0, 0, 0,                             /* mov eax, 228 */
+                0x0F, 0x05,                                     /* syscall */
+                0x48, 0x85, 0xC0,                               /* test rax, rax */
+            };
+            x64_emit_bytes(out_obj, SETUP, sizeof SETUP);
+            size_t sys_fail = x64_jump_short(out_obj, 0x78);    /* js fail */
+            static const uint8_t LOAD_TS[] = {
+                0x48, 0x8B, 0x04, 0x24,                         /* mov rax, [rsp] */
+                0x48, 0x8B, 0x54, 0x24, 0x08,                   /* mov rdx, [rsp+8] */
+                0x48, 0x85, 0xC0,                               /* test rax, rax */
+            };
+            x64_emit_bytes(out_obj, LOAD_TS, sizeof LOAD_TS);
+            size_t neg_sec = x64_jump_short(out_obj, 0x78);     /* js fail */
+            static const uint8_t CHK_NSEC[] = {
+                0x48, 0x85, 0xD2,                               /* test rdx, rdx */
+            };
+            x64_emit_bytes(out_obj, CHK_NSEC, sizeof CHK_NSEC);
+            size_t neg_nsec = x64_jump_short(out_obj, 0x78);    /* js fail */
+            static const uint8_t CMP_NSEC[] = {
+                0x48, 0xB9, 0x00, 0xCA, 0x9A, 0x3B, 0, 0, 0, 0, /* mov rcx, 1000000000 */
+                0x48, 0x39, 0xCA,                               /* cmp rdx, rcx */
+            };
+            x64_emit_bytes(out_obj, CMP_NSEC, sizeof CMP_NSEC);
+            size_t bad_nsec = x64_jump_short(out_obj, 0x73);    /* jae fail */
+            static const uint8_t IMUL[] = {
+                0x48, 0x0F, 0xAF, 0xC1,                         /* imul rax, rcx */
+            };
+            x64_emit_bytes(out_obj, IMUL, sizeof IMUL);
+            size_t ovf_mul = x64_jump_short(out_obj, 0x70);     /* jo fail */
+            static const uint8_t ADD[] = {
+                0x48, 0x01, 0xD0,                               /* add rax, rdx */
+            };
+            x64_emit_bytes(out_obj, ADD, sizeof ADD);
+            size_t ovf_add = x64_jump_short(out_obj, 0x70);     /* jo fail */
+            size_t ok = x64_jump_short(out_obj, 0xEB);          /* jmp done */
+            x64_patch_short(out_obj, sys_fail, out_obj->code_len);
+            x64_patch_short(out_obj, neg_sec, out_obj->code_len);
+            x64_patch_short(out_obj, neg_nsec, out_obj->code_len);
+            x64_patch_short(out_obj, bad_nsec, out_obj->code_len);
+            x64_patch_short(out_obj, ovf_mul, out_obj->code_len);
+            x64_patch_short(out_obj, ovf_add, out_obj->code_len);
+            x64_mov_imm32(out_obj, X64_RAX, -1);
+            x64_patch_short(out_obj, ok, out_obj->code_len);
+            static const uint8_t TEARDOWN[] = { 0x48, 0x83, 0xC4, 0x10 }; /* add rsp, 16 */
+            x64_emit_bytes(out_obj, TEARDOWN, sizeof TEARDOWN);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
@@ -2080,6 +2150,7 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             sc_codeobj_emit_u32(out_obj, 0x1A4U); /* mov r10d, 0644 */
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 257); /* mov eax, 257 */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
@@ -2091,6 +2162,7 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             x64_load_vreg(out_obj, fn, X64_RDX, ins->args[0]);
             sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xC0); /* xor eax, eax */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
@@ -2102,6 +2174,7 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             x64_load_vreg(out_obj, fn, X64_RDX, ins->args[0]);
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 1); /* mov eax, 1 */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
@@ -2111,36 +2184,44 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 3); /* mov eax, 3 */
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05); /* syscall */
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
         case LIR_SYSCALL_GETPID: {
+            if (is_win) abort(); /* Checked before encoding. */
             /* Linux x86-64 SYS_getpid(39) */
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 39);
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05);
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
         case LIR_SYSCALL_GETRANDOM: {
+            if (is_win) abort(); /* Checked before encoding. */
             /* Linux x86-64 SYS_getrandom(318): rdi=buf, rsi=len, rdx=0 */
             x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
             x64_load_vreg(out_obj, fn, X64_RSI, ins->b);
             sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xD2); /* xor edx, edx */
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 318);
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05);
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
         case LIR_SYSCALL_NANOSLEEP: {
+            if (is_win) abort(); /* Checked before encoding. */
             /* Linux x86-64 SYS_nanosleep(35): rdi=&ts, rsi=NULL */
             x64_load_vreg(out_obj, fn, X64_RDI, ins->a);
             sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xF6); /* xor esi, esi */
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 35);
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05);
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
         case LIR_SYSCALL_UNLINKAT: {
+            if (is_win) abort(); /* Checked before encoding. */
             /* Linux x86-64 SYS_unlinkat(263): rdi=-100 (AT_FDCWD), rsi=path, rdx=0 */
             x64_load_vreg(out_obj, fn, X64_RSI, ins->a);
             sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xC7);
@@ -2148,10 +2229,12 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xD2); /* xor edx, edx */
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 263);
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05);
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
         case LIR_SYSCALL_RENAMEAT2: {
+            if (is_win) abort(); /* Checked before encoding. */
             /* Linux x86-64 SYS_renameat2(316): rdi=-100, rsi=old, rdx=-100, r10=new, r8=0 */
             x64_load_vreg(out_obj, fn, X64_RSI, ins->a);
             x64_load_vreg(out_obj, fn, X64_R10, ins->b);
@@ -2162,6 +2245,7 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
             sc_codeobj_emit_u8(out_obj, 0x45); sc_codeobj_emit_u8(out_obj, 0x31); sc_codeobj_emit_u8(out_obj, 0xC0); /* xor r8d, r8d */
             sc_codeobj_emit_u8(out_obj, 0xB8); sc_codeobj_emit_u32(out_obj, 316);
             sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x05);
+            x64_normalize_linux_err(out_obj);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RAX);
             break;
         }
@@ -2464,19 +2548,27 @@ bool sc_encode_x86_64(ScInterner *intern,
         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
         sc_cfi_end(out_obj);
     } else if (target->os == SC_OS_WINDOWS) {
-        /* mainCRTStartup: sub rsp, 40; _configure_narrow_argv(1);
-         * ecx = *__p___argc(); rdx = *__p___argv(); call main;
-         * mov ecx, eax; call [rip+ExitProcess]; ud2.
-         * M5d: before v5.3.0 main received whatever rcx/rdx held. */
+        /* mainCRTStartup: sub rsp, 40; if (_configure_narrow_argv(1) != 0) ud2;
+         * p_argc = __p___argc(); if (!p_argc) ud2; argc = *p_argc;
+         * p_argv = __p___argv(); if (!p_argv) ud2; argv = *p_argv;
+         * call main; mov ecx, eax; call [rip+ExitProcess]; ud2. */
         uint32_t start_off = (uint32_t)out_obj->code_len;
         sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x83);
         sc_codeobj_emit_u8(out_obj, 0xEC); sc_codeobj_emit_u8(out_obj, 40);
         sc_codeobj_emit_u8(out_obj, 0xB9); sc_codeobj_emit_u32(out_obj, 1);     /* mov ecx, 1 (unexpanded) */
         x64_call_win_import(out_obj, SC_WIN_UCRT_CONFIGURE_NARROW_ARGV);
+        static const uint8_t TEST_EAX[] = { 0x85, 0xC0 }; /* test eax, eax */
+        x64_emit_bytes(out_obj, TEST_EAX, sizeof TEST_EAX);
+        size_t cfg_fail = x64_jump_short(out_obj, 0x75);  /* jne trap */
         x64_call_win_import(out_obj, SC_WIN_UCRT_P_ARGC);
+        static const uint8_t TEST_RAX[] = { 0x48, 0x85, 0xC0 }; /* test rax, rax */
+        x64_emit_bytes(out_obj, TEST_RAX, sizeof TEST_RAX);
+        size_t argc_null = x64_jump_short(out_obj, 0x74); /* je trap */
         static const uint8_t SAVE_ARGC[] = { 0x8B, 0x00, 0x89, 0x44, 0x24, 0x20 }; /* mov eax,[rax]; mov [rsp+32],eax */
         x64_emit_bytes(out_obj, SAVE_ARGC, sizeof SAVE_ARGC);
         x64_call_win_import(out_obj, SC_WIN_UCRT_P_ARGV);
+        x64_emit_bytes(out_obj, TEST_RAX, sizeof TEST_RAX);
+        size_t argv_null = x64_jump_short(out_obj, 0x74); /* je trap */
         static const uint8_t LOAD_ARGS[] = { 0x48, 0x8B, 0x10, 0x8B, 0x4C, 0x24, 0x20 }; /* mov rdx,[rax]; mov ecx,[rsp+32] */
         x64_emit_bytes(out_obj, LOAD_ARGS, sizeof LOAD_ARGS);
         sc_codeobj_emit_u8(out_obj, 0xE8);
@@ -2484,6 +2576,9 @@ bool sc_encode_x86_64(ScInterner *intern,
         sc_codeobj_emit_u32(out_obj, 0);
         sc_codeobj_emit_u8(out_obj, 0x89); sc_codeobj_emit_u8(out_obj, 0xC1); /* mov ecx, eax */
         x64_call_win_import(out_obj, SC_WIN_EXITPROCESS);
+        x64_patch_short(out_obj, cfg_fail, out_obj->code_len);
+        x64_patch_short(out_obj, argc_null, out_obj->code_len);
+        x64_patch_short(out_obj, argv_null, out_obj->code_len);
         sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x0B); /* ud2 */
         sc_codeobj_add_func(out_obj, SC_SYM_NONE, start_off, (uint32_t)out_obj->code_len, 40);
     }

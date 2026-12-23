@@ -20,6 +20,22 @@ ScMachoImport sc_macho_runtime_import(ScLirOp op) {
     }
 }
 
+bool sc_win_runtime_supported(ScLirOp op) {
+    switch (op) {
+    case LIR_SYSCALL_WRITE:
+    case LIR_SYSCALL_MMAP:
+    case LIR_SYSCALL_MUNMAP:
+    case LIR_SYSCALL_EXIT:
+    case LIR_SYSCALL_OPENAT:
+    case LIR_SYSCALL_READ_FD:
+    case LIR_SYSCALL_WRITE_FD:
+    case LIR_SYSCALL_CLOSE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void enc_function(const ScEncAdapter *adapter, const ScEncFunction *f) {
     ScCodeObj *obj = f->obj;
     const ScLirFunc *fn = f->fn;

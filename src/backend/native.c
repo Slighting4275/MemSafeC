@@ -29,17 +29,22 @@ ScNativeStatus sc_native_compile(ScArena *arena, ScInterner *intern, ScDiagEngin
     bool optimize = !options->skip_optimizer && !options->retain_bounds_checks;
     if (optimize) sc_lir_optimize_observed(arena, &image->lir, target, options->observe_first_fold,
                                            options->observe_optimization_pass, options->observation_context);
-    if (target->os == SC_OS_MACOS) {
+    if (target->os == SC_OS_MACOS || target->os == SC_OS_WINDOWS) {
         for (size_t f = 0; f < image->lir.func_count; ++f) {
             const ScLirFunc *fn = &image->lir.funcs[f];
             for (size_t b = 0; b < fn->block_count; ++b) {
                 const ScLirBlock *block = &fn->blocks[b];
                 for (size_t i = 0; i < block->inst_count; ++i) {
                     const ScLirInst *ins = &block->insts[i];
-                    if (ins->is_dead || !sc_lir_op_is(ins->op, SC_OP_SYSCALL) ||
-                        sc_macho_runtime_import(ins->op) != SC_MACHO_IMPORT_COUNT) continue;
+                    if (ins->is_dead || !sc_lir_op_is(ins->op, SC_OP_SYSCALL)) continue;
+                    bool supported = target->os == SC_OS_MACOS
+                                         ? sc_macho_runtime_import(ins->op) != SC_MACHO_IMPORT_COUNT
+                                         : sc_win_runtime_supported(ins->op);
+                    if (supported) continue;
                     sc_diag_error(diag, "SC0802", ins->location.span,
-                                  "runtime operation is unavailable on native macOS");
+                                  target->os == SC_OS_MACOS
+                                      ? "runtime operation is unavailable on native macOS"
+                                      : "runtime operation is unavailable on native Windows");
                     return SC_NATIVE_LOWERING_FAILED;
                 }
             }

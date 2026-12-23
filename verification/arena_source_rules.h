@@ -35,6 +35,7 @@ static bool verify_c_arena(const char *unit) {
         "ScRtArenaChunk * c = malloc ( sizeof ( ScRtArenaChunk ) ) ; if ( c == nullptr ) abort ( ) ;"
         "c -> data = malloc ( cap ) ; if ( c -> data == nullptr ) { free ( c ) ; abort ( ) ; }"
         "const size_t off = sc_rt_arena_padding ( c -> data , 0 , align ) ;"
+        "if ( off > cap || size > cap - off ) { free ( c -> data ) ; free ( c ) ; abort ( ) ; }"
         "c -> next = a -> head ; c -> cap = cap ; c -> used = off + size ;"
         "void * p = c -> data + off ; memset ( p , 0 , size ) ; a -> head = c ; return p ; }"
         "static inline void sc_rt_arena_free ( ScRtArena * a ) { while ( a -> head != nullptr ) {"

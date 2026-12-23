@@ -14,7 +14,7 @@
 #include <string.h>
 
 /* Functions and macros the header uses internally; not callable built-ins. */
-static const char *const HEADER_HELPERS[] = { "sc_bit_cast", "sc_fd_table_slot", "sc_open_mode", "sc_pow2_f64" };
+static const char *const HEADER_HELPERS[] = { "sc_bit_cast", "sc_fd_state_slot", "sc_fd_table_slot", "sc_open_mode", "sc_pow2_f64" };
 
 static bool is_helper(const char *name) {
     for (size_t i = 0; i < sizeof HEADER_HELPERS / sizeof HEADER_HELPERS[0]; ++i) {

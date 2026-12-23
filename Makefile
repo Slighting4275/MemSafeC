@@ -376,6 +376,14 @@ $(TEST_DIR)/intern_wf_test: tests/intern_wf_test.c src/common/intern.c src/commo
 intern-wf-test: $(TEST_DIR)/intern_wf_test
 	./$(TEST_DIR)/intern_wf_test
 
+$(TEST_DIR)/runtime_contract_test: tests/runtime_contract_test.c tests/runtime_contract_faults.c tests/test_process.c tests/test_process.h include/safec23.h stdlib/arena.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
+
+.PHONY: runtime-contract-test
+runtime-contract-test: $(BIN_RELEASE) $(TEST_DIR)/runtime_contract_test
+	./$(TEST_DIR)/runtime_contract_test ./$(BIN_RELEASE)
+
 $(TEST_DIR)/ctype_test: tests/ctype_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
