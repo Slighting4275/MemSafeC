@@ -156,6 +156,35 @@ static void report_wine_diagnostics(Result *result, const char *program) {
     }
 }
 
+static void normalize_qemu_trap(TestRunner runner, Result *result) {
+    if (runner != TEST_RUN_QEMU_A64 && runner != TEST_RUN_QEMU_X64_MAX) return;
+    if (result->status != target_trap_status(runner)) return;
+    const char *banner = target_trap_message(runner);
+    if (banner == nullptr || strstr(result->err.data, banner) != nullptr) return;
+    /* QEMU 11.2+ suppresses "uncaught target signal N" on stderr unless
+     * QEMU_LOG=guest_errors is set, while still terminating directly with the
+     * guest trap signal. Accept direct trap-signal termination alongside the
+     * banner without altering wrong signals or clean exits. */
+    Blob raw = result->err;
+    size_t banner_len = strlen(banner);
+    bool need_nl = raw.size > 0 && raw.data[raw.size - 1] != '\n';
+    size_t total = raw.size + (need_nl ? 1 : 0) + banner_len + 1;
+    char *normalized = malloc(total + 1);
+    REQUIRE(normalized != nullptr);
+    size_t pos = 0;
+    if (raw.size > 0) {
+        memcpy(normalized, raw.data, raw.size);
+        pos += raw.size;
+    }
+    if (need_nl) normalized[pos++] = '\n';
+    memcpy(normalized + pos, banner, banner_len);
+    pos += banner_len;
+    normalized[pos++] = '\n';
+    normalized[pos] = '\0';
+    result->raw_err = raw;
+    result->err = (Blob){ normalized, pos };
+}
+
 Result run_target(TestRunner runner, const char *const argv[], RunOptions options) {
     static const char *const qemu_a64[] = { "qemu-aarch64", nullptr };
     static const char *const qemu_x64[] = { "qemu-x86_64", "-cpu", "max", nullptr };
@@ -186,6 +215,7 @@ Result run_target(TestRunner runner, const char *const argv[], RunOptions option
     Result result = run_command_options(command, options);
     free(command);
     if (runner == TEST_RUN_WINE) report_wine_diagnostics(&result, argv[0]);
+    normalize_qemu_trap(runner, &result);
     return result;
 }
 

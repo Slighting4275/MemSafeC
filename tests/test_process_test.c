@@ -108,8 +108,82 @@ static void check_wine_runner(void) {
     REQUIRE(unlink(launcher) == 0 && rmdir(dir) == 0);
 }
 
+static int fake_qemu_a64(int argc, char **argv) {
+    REQUIRE(argc == 2);
+    if (strcmp(argv[1], "trap-quiet") == 0) {
+        kill(getpid(), SIGTRAP);
+        return 99;
+    }
+    if (strcmp(argv[1], "trap-banner") == 0) {
+        fputs("qemu: uncaught target signal 5 (Trace/breakpoint trap)\n", stderr);
+        fflush(stderr);
+        kill(getpid(), SIGTRAP);
+        return 99;
+    }
+    if (strcmp(argv[1], "wrong-signal") == 0) {
+        kill(getpid(), SIGILL);
+        return 99;
+    }
+    if (strcmp(argv[1], "clean-exit") == 0) return 0;
+    return 98;
+}
+
+static void check_qemu_trap_runner(void) {
+    char dir[] = "/tmp/sc-test-qemu.XXXXXX";
+    REQUIRE(mkdtemp(dir) != nullptr);
+    char launcher[128], self[4096];
+    REQUIRE(snprintf(launcher, sizeof launcher, "%s/qemu-aarch64", dir) < (int)sizeof launcher);
+    ssize_t length = readlink("/proc/self/exe", self, sizeof self - 1);
+    REQUIRE(length > 0 && (size_t)length < sizeof self - 1);
+    self[length] = '\0';
+    REQUIRE(symlink(self, launcher) == 0);
+    const char *original_path = getenv("PATH");
+    REQUIRE(original_path != nullptr);
+    char *saved_path = strdup(original_path);
+    REQUIRE(saved_path != nullptr);
+    size_t path_size = strlen(dir) + strlen(original_path) + 2;
+    char *path = malloc(path_size);
+    REQUIRE(path != nullptr);
+    snprintf(path, path_size, "%s:%s", dir, original_path);
+    REQUIRE(setenv("PATH", path, 1) == 0);
+    free(path);
+
+    const char *banner = target_trap_message(TEST_RUN_QEMU_A64);
+    REQUIRE(banner != nullptr);
+
+    /* Direct SIGTRAP without stderr banner (QEMU 11.2+ default). */
+    Result quiet = run_target(TEST_RUN_QEMU_A64, (const char *const[]){ "trap-quiet", nullptr },
+                              (RunOptions){ .seconds = 5 });
+    REQUIRE(quiet.status == -SIGTRAP && strstr(quiet.err.data, banner) != nullptr && quiet.raw_err.size == 0);
+    free_result(quiet);
+
+    /* Legacy / QEMU_LOG=guest_errors SIGTRAP with banner preserved verbatim. */
+    Result with_banner = run_target(TEST_RUN_QEMU_A64, (const char *const[]){ "trap-banner", nullptr },
+                                    (RunOptions){ .seconds = 5 });
+    REQUIRE(with_banner.status == -SIGTRAP && strstr(with_banner.err.data, banner) != nullptr &&
+            with_banner.raw_err.data == nullptr);
+    free_result(with_banner);
+
+    /* Wrong signal must NOT receive a synthetic SIGTRAP banner. */
+    Result wrong = run_target(TEST_RUN_QEMU_A64, (const char *const[]){ "wrong-signal", nullptr },
+                              (RunOptions){ .seconds = 5 });
+    REQUIRE(wrong.status == -SIGILL && wrong.err.size == 0 && strstr(wrong.err.data, banner) == nullptr);
+    free_result(wrong);
+
+    /* Clean exit must NOT receive a synthetic banner. */
+    Result clean = run_target(TEST_RUN_QEMU_A64, (const char *const[]){ "clean-exit", nullptr },
+                              (RunOptions){ .seconds = 5 });
+    REQUIRE(clean.status == 0 && clean.err.size == 0);
+    free_result(clean);
+
+    REQUIRE(setenv("PATH", saved_path, 1) == 0);
+    free(saved_path);
+    REQUIRE(unlink(launcher) == 0 && rmdir(dir) == 0);
+}
+
 int main(int argc, char **argv) {
     if (strcmp(argv[0], "firejail") == 0) return fake_firejail(argc, argv);
+    if (strcmp(argv[0], "qemu-aarch64") == 0) return fake_qemu_a64(argc, argv);
     if (argc == 4 && strcmp(argv[1], "emit") == 0) return child(argv[2], argv[3]);
     signal(SIGALRM, on_watchdog);
     alarm(WATCHDOG_SECONDS);
@@ -120,6 +194,7 @@ int main(int argc, char **argv) {
     check(argv[0], PIPE_BYTES + 1, 0);
     check(argv[0], 1 << 20, 1 << 20);
     check_wine_runner();
+    check_qemu_trap_runner();
     printf("PASS [test_process]\n");
     return 0;
 }
