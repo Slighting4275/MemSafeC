@@ -411,10 +411,11 @@ static inline int64_t sc_abs_i64(int64_t x) {
 
 /*
  * free_sized portability shim:
- * Fil-C (glibc 2.43+) and C23-compliant libcs export `free_sized(ptr, size)`.
- * Fall back to `free(ptr)` on older libcs where not declared.
+ * glibc 2.43+ (including glibc-based Fil-C) exports C23 `free_sized(ptr, size)`.
+ * Fall back to `free(ptr)` on libcs where it is not declared (including musl-based
+ * Fil-C and older glibc/BSD/macOS libcs).
  */
-#if defined(__FILC__) || (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 43)))
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 43))
 #define SC_FREE_SIZED(ptr, sz) free_sized((ptr), (sz))
 #else
 #define SC_FREE_SIZED(ptr, sz) ((void)(sz), free((ptr)))
