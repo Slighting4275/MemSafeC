@@ -71,9 +71,21 @@ static bool storage(ArenaRule r){
 /* Each successful solver call checks both endpoints against the same
  * H as the logical rows. The sweep decoder binds all allocation sites. */
 #ifndef GD19_ALLOCATOR_ONLY
+static bool take_u32_max(const char **s){
+    const char *p=*s;
+    bool paren=*p=='(';
+    if(paren)p++;
+    char *end=nullptr;
+    unsigned long long v=strtoull(p,&end,0);
+    if(end==p||v!=0xffffffffULL)return false;
+    while(*end=='u'||*end=='U'||*end=='l'||*end=='L')end++;
+    if(paren){if(*end!=')')return false;end++;}
+    *s=end;
+    return true;
+}
 static bool endpoints(const char *p){
     bool from,to,disjoin;
-    if(!take(&p,"if (fn->loan_slots > (4294967295U) - fn->local_count) abort();\n"
+    if(!take(&p,"if (fn->loan_slots > ")||!take_u32_max(&p)||!take(&p," - fn->local_count) abort();\n"
         "    uint32_t holders = fn->local_count + fn->loan_slots;\n"
         "    uint32_t n_loans = 0;\n    for (uint32_t b = 0; b < fn->block_count; ++b) {\n"
         "        for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {\n"
@@ -102,7 +114,9 @@ static bool layout_decode(const char *p,const char *s,LayoutRule *r){
         "    uint32_t n_locals = fn->local_count + fn->loan_slots;\n"
         "    ScBorrowState *in_st = ((ScBorrowState *)sc_arena_calloc_aligned((arena), (n_blocks), sizeof(ScBorrowState), alignof(ScBorrowState)));\n"
         "    ScBorrowState *out_st = ((ScBorrowState *)sc_arena_calloc_aligned((arena), (n_blocks), sizeof(ScBorrowState), alignof(ScBorrowState)));\n"
-        "    ScBorrowState tmp = {};\n    if (fn->loan_scratch >= (4294967295U) - n_locals) abort();\n"
+        "    ScBorrowState tmp = {};\n    if (fn->loan_scratch >= ")
+        &&take_u32_max(&p)
+        &&take(&p," - n_locals) abort();\n"
         "    sc_bstate_alloc(arena, &tmp, n_locals + fn->loan_scratch + 1, ")
         &&alt(&p,"n_loans","n_locals",&r->scratch)
         &&take(&p,");\n    for (uint32_t b = 0; b < n_blocks; ++b) {\n"

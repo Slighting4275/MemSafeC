@@ -131,7 +131,7 @@ static int scaling_proof(char **paths) {
     for(unsigned i=3;i<=6;i++)if(scaling_completion(i))return 1;
     const char *mutations[]={"if (!right.present || !out->effect_count)",
         "if (slot < right.single.slot)", "check->writers[--pending]",
-        "if (check->batch != SC_INDEXED)", "check->writer_cap > (18446744073709551615UL)",
+        "if (check->batch != SC_INDEXED)", "check->writer_cap > (",
         "changed && pending", "if (row->words[w]) return true;"};
     for(unsigned i=0;i<sizeof mutations/sizeof *mutations;i++)
         if(!reject_cleanup_mutation(r,mutations[i],0,'X',call_bodies))return 1;

@@ -135,7 +135,7 @@ int main(int argc,char **argv){
     if(!words(subject(argv[1],"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {"),&o)
        ||!assign(subject(argv[2],"static void sc_loan_assign("),&o)
        ||!decode(subject(argv[2],"static void sc_apply_drop_transfers("),&r)
-       ||!endpoints(subject(argv[2],"if (fn->loan_slots > (4294967295U) - fn->local_count)"))
+       ||!endpoints(subject(argv[2],"if (fn->loan_slots > "))
        ||!instantiate(subject(argv[3],"static void sc_drop_instantiate("),&i)
        ||!insert(subject(argv[3],"static bool sc_drop_union("),&j)
        ||!cursor(subject(argv[4],"static void sc_arena_oom(void) {"),&a)

@@ -39,8 +39,39 @@ static Token token(const char **input) {
     return (Token){ start, (size_t)(end - start) };
 }
 
+static bool parse_uint_limit(Token t, uint64_t *value) {
+    if (t.size == 0 || !isdigit((unsigned char)t.start[0])) return false;
+    const bool hex = t.size > 2 && t.start[0] == '0' && (t.start[1] == 'x' || t.start[1] == 'X');
+    const unsigned base = hex ? 16 : 10;
+    size_t i = hex ? 2 : 0;
+    uint64_t n = 0;
+    for (; i < t.size; ++i) {
+        const char ch = t.start[i];
+        unsigned d;
+        if (ch >= '0' && ch <= '9') d = (unsigned)(ch - '0');
+        else if (hex && ch >= 'a' && ch <= 'f') d = (unsigned)(ch - 'a') + 10;
+        else if (hex && ch >= 'A' && ch <= 'F') d = (unsigned)(ch - 'A') + 10;
+        else break;
+        if (n > (UINT64_MAX - d) / base) return false;
+        n = n * base + d;
+    }
+    if (i == (hex ? 2u : 0u) || i == t.size) return false;
+    if (t.start[i] != 'u' && t.start[i] != 'U') return false;
+    ++i;
+    unsigned longs = 0;
+    while (i < t.size && (t.start[i] == 'l' || t.start[i] == 'L')) {
+        ++i;
+        ++longs;
+    }
+    if (i != t.size || longs > 2 || (n != UINT32_MAX && n != UINT64_MAX)) return false;
+    *value = n;
+    return true;
+}
+
 static bool same(Token a, Token b) {
-    return a.size == b.size && memcmp(a.start, b.start, a.size) == 0;
+    if (a.size == b.size && memcmp(a.start, b.start, a.size) == 0) return true;
+    uint64_t va = 0, vb = 0;
+    return parse_uint_limit(a, &va) && parse_uint_limit(b, &vb) && va == vb;
 }
 
 static bool take(Source *source, const char *expected) {
