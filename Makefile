@@ -26,8 +26,8 @@ ifneq ($(shell test -x /opt/fil/bin/filcc && echo ok),ok)
 $(error Fil-C policy: missing or unrecognized driver)
 endif
 override FILC_ID := $(shell /opt/fil/bin/filcc --version)
-ifeq ($(and $(findstring Fil-C 0.687,$(FILC_ID)),$(findstring 36f07a2f8f8141b3488d7ca20a680fd629886eeb,$(FILC_ID))),)
-$(error Fil-C policy: incompatible revision)
+ifeq ($(and $(findstring Fil-C 0.687,$(FILC_ID)),$(or $(findstring 36f07a2f8f8141b3488d7ca20a680fd629886eeb,$(FILC_ID)),$(findstring e7947f079c976fb167108f7407c20240bca0ca89,$(FILC_ID)))),)
+$(error Fil-C policy: incompatible revision ($(FILC_ID)))
 endif
 $(info Fil-C policy: $(FILCC) $(FILC_ID))
 
