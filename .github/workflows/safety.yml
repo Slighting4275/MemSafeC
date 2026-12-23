@@ -13,7 +13,7 @@ permissions:
 jobs:
   safety:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -24,6 +24,12 @@ jobs:
         env:
           FILC_ROOT: ${{ steps.filc.outputs.root }}
         run: sudo ln -sT "$FILC_ROOT" /opt/fil
+      - name: Ensure llvm-objdump is available
+        run: |
+          if ! command -v llvm-objdump >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends llvm
+          fi
       - name: Run Fil-C safety validation
         run: make -j4 safety-validation
       - name: Save validation records

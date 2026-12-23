@@ -204,13 +204,13 @@ int main(int argc,char **argv) {
     restore(root,"before.lir");
     restore(root,"after.lir");
     /* Invalid promotion, constant value and rotated control edge. */
-    mutate(root,"pass-promote.lir","COPY 363 1 4294967295 0\n","COPY 364 1 4294967295 0\n");
+    mutate(root,"pass-promote.lir","COPY 365 1 4294967295 0\n","COPY 366 1 4294967295 0\n");
     replay(root,argv,1);
     restore(root,"pass-promote.lir");
     mutate(root,"pass-hoist.lir","CONST 154 4294967295 4294967295 1\n","CONST 154 4294967295 4294967295 2\n");
     replay(root,argv,1);
     restore(root,"pass-hoist.lir");
-    mutate(root,"pass-rotate.lir","BRANCH 378 25 26\n","BRANCH 378 26 25\n");
+    mutate(root,"pass-rotate.lir","BRANCH 380 25 26\n","BRANCH 380 26 25\n");
     replay(root,argv,1);
     restore(root,"pass-rotate.lir");
     /* Both snapshots agree, but choose the wrong scope transition or

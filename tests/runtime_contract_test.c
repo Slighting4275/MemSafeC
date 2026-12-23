@@ -245,6 +245,20 @@ static void test_backend_parity_and_error_contracts(const char *compiler, const 
     puts("PASS [runtime-contract] Backend A / Native parity (closed stdio, -1 errors, /dev/full, GD13 short writes, sc_print_f64)");
 }
 
+static const char *find_llvm_objdump(void) {
+    static const char *const candidates[] = {
+        "llvm-objdump", "/opt/fil/bin/llvm-objdump",
+        "llvm-objdump-20", "llvm-objdump-19", "llvm-objdump-18",
+    };
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
+        Result r = run_command_timeout((const char *const[]){ candidates[i], "--version", nullptr }, 10);
+        bool ok = r.status == 0;
+        free_result(r);
+        if (ok) return candidates[i];
+    }
+    return "llvm-objdump";
+}
+
 static void test_win64_gate_and_decoded_instructions(const char *compiler, const char *dir) {
     static const struct { const char *label; const char *body; } unsupported_win[] = {
         { "read_stdin", "uint8_t b[4] = {}; return (int)sc_read_stdin(&b[0u], 4u);" },
@@ -275,6 +289,8 @@ static void test_win64_gate_and_decoded_instructions(const char *compiler, const
         free_result(r);
     }
 
+    const char *objdump = find_llvm_objdump();
+
     /* Supported Win64 binary: verify no Linux `syscall`, x64_win_write DWORD_MAX clamp +
      * WriteFile BOOL failure branch, and mainCRTStartup checks. */
     snprintf(src, sizeof src, "%s/win_write.sc", dir);
@@ -287,7 +303,7 @@ static void test_win64_gate_and_decoded_instructions(const char *compiler, const
         "    return (a == 2 && b == 2) ? 0 : 1;\n"
         "}\n");
     build_prog(compiler, "--backend=native", "--target=x86_64-windows-msvc", nullptr, out, src);
-    Result dis_win = run_command_timeout((const char *const[]){ "llvm-objdump", "-d", out, nullptr }, 20);
+    Result dis_win = run_command_timeout((const char *const[]){ objdump, "-d", out, nullptr }, 20);
     REQUIRE(dis_win.status == 0);
     REQUIRE(strstr(dis_win.out.data, "\tsyscall") == nullptr);
     REQUIRE(strstr(dis_win.out.data, "cmova") != nullptr);     /* DWORD_MAX clamp in x64_win_write */
@@ -311,7 +327,7 @@ static void test_win64_gate_and_decoded_instructions(const char *compiler, const
         "    return 1;\n"
         "}\n");
     build_prog(compiler, "--backend=native", "--target=aarch64-linux-gnu", nullptr, out, src);
-    Result dis_a64 = run_command_timeout((const char *const[]){ "llvm-objdump", "-d", out, nullptr }, 20);
+    Result dis_a64 = run_command_timeout((const char *const[]){ objdump, "-d", out, nullptr }, 20);
     REQUIRE(dis_a64.status == 0);
     REQUIRE(strstr(dis_a64.out.data, "stp\txzr, xzr, [sp]") != nullptr ||
             strstr(dis_a64.out.data, "stp xzr, xzr, [sp]") != nullptr);

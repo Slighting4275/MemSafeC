@@ -14,7 +14,7 @@ static bool path_step(PathMemory *m, const AlInst *i, uint64_t a, uint64_t b,
                       unsigned mask, uint64_t *result) {
     static const unsigned sizes[]={65536,69632,69632,69632,65536};
     static const unsigned releases[]={3,2,1,5,4};
-    static const unsigned reads[]={127,136,148,213,222,324};
+    static const unsigned reads[]={127,136,148,213,222,325};
     static const unsigned values[]={3,7,11,0,0,13};
     static const unsigned objects[]={1,2,3,4,4,4};
     static const unsigned offsets[]={16,16+8199*8,16,16,16+8199*8,24};

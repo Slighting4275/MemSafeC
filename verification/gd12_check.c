@@ -91,8 +91,10 @@ static bool replay(const char *input) {
         memcpy(contents,"abcdefg",(size_t)n);
         for (int result=0;result<4;++result) {
             char row[96];
+            bool short_write=n>0 && n<7;
+            int expected_write=(result&1) && !short_write ? -1 : n;
             int count=snprintf(row,sizeof row,"%d %d %d %d %d %s %d -1 -1\n",
-                n,result,result&1 ? -1 : n,n,n,contents,result&2 ? -1 : 0);
+                n,result,expected_write,n,n,contents,result&2 ? -1 : 0);
             if (count<0 || (size_t)count>=sizeof row || !take(&input,row)) return false;
         }
     }

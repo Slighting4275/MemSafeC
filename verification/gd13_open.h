@@ -7,18 +7,27 @@ static bool decode_open(const char *unit,OpenCode *code) {
     return s && take(&s,"static inline int32_t sc_open_mode(const char *path, const char *mode) {\n"
         "    for (int32_t fd = 3; fd < 35; ++fd) {\n"
         "        FILE **slot = sc_fd_table_slot(fd);\n"
-        "        if (slot != nullptr && *slot == nullptr) {\n"
-        "            FILE *f = fopen(path, mode);\n"
-        "            if (f == nullptr) return -1;\n\n\n\n"
-        "            if (mode[0] ")
+        "        _Atomic(uint8_t) *state = sc_fd_state_slot(fd);\n"
+        "        uint8_t free_state = 0U;\n"
+        "        if (slot == nullptr || state == nullptr ||\n"
+        "            !__c11_atomic_compare_exchange_strong(state, &free_state, 1U, 5, 5)) {\n"
+        "            continue;\n"
+        "        }\n"
+        "        FILE *f = fopen(path, mode);\n"
+        "        if (f == nullptr) {\n"
+        "            __c11_atomic_store(state, 0U, 5);\n"
+        "            return -1;\n"
+        "        }\n\n\n\n"
+        "        if (mode[0] ")
         && option(&s,"==","!=",&code->wrong_mode)
         && take(&s," 'w' && setvbuf(f, nullptr, 2, 0) ")
         && option(&s,"!=","==",&code->invert)
         && take(&s," 0) {\n")
-        && option(&s,"                (void)fclose(f);\n","                ;\n",&code->leak)
-        && take(&s,"                return -1;\n            }\n")
-        && option(&s,"            *slot = f;\n","            ;\n",&code->publish)
-        && take(&s,"            return fd;\n        }\n    }\n    return -1;\n}\n");
+        && option(&s,"            (void)fclose(f);\n","            ;\n",&code->leak)
+        && take(&s,"            __c11_atomic_store(state, 0U, 5);\n"
+            "            return -1;\n        }\n")
+        && option(&s,"        *slot = f;\n        __c11_atomic_store(state, 2U, 5);\n","        ;\n",&code->publish)
+        && take(&s,"        return fd;\n    }\n    return -1;\n}\n");
 }
 static bool acquisition(OpenCode code) {
     for(unsigned key=3;key<=35;key++) for(unsigned j=3;j<35;j++)

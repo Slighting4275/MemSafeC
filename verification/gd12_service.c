@@ -23,51 +23,72 @@ static bool option(const char **s,const char *normal,const char *variant,bool *f
 static bool decode(const char *unit,Program *p) {
     const char *s=strstr(unit,"static inline FILE **sc_fd_table_slot(");
     const char *lookup="    FILE **slot = sc_fd_table_slot(fd);\n"
-        "    if (slot == nullptr || *slot == nullptr) return -1;\n";
+        "    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);\n"
+        "    if (slot == nullptr || state == nullptr || __c11_atomic_load(state, 5) != 2U || *slot == nullptr) return -1;\n";
     if (!s || !take(&s,"static inline FILE **sc_fd_table_slot(int32_t fd) {\n"
         "    static FILE *tbl[32] = {};\n"
         "    if (fd < 3 || fd >= 35) return nullptr;\n"
-        "    return &tbl[fd - 3];\n}\n")) return false;
+        "    return &tbl[fd - 3];\n}\n\n"
+        "static inline _Atomic(uint8_t) *sc_fd_state_slot(int32_t fd) {\n"
+        "    static _Atomic(uint8_t) state[32] = {};\n"
+        "    if (fd < 3 || fd >= 35) return nullptr;\n"
+        "    return &state[fd - 3];\n}\n")) return false;
     s=strstr(s,"static inline int64_t sc_read_fd(");
     return s && take(&s,"static inline int64_t sc_read_fd(int32_t fd, uint8_t *buf, size_t len) {\n")
         && take(&s,lookup)
-        && take(&s,"    clearerr(*slot);\n    size_t n = fread(buf, 1, len, *slot);\n    return n == 0 ")
+        && take(&s,"    clearerr(*slot);\n    size_t n = fread(buf, 1, len, *slot);\n"
+            "    if (n > (size_t)(9223372036854775807L)) return -1;\n"
+            "    return n == 0 ")
         && option(&s,"&&","||",&p->read_or)
         && take(&s," ferror(*slot) ? -1 : (int64_t)n;\n}\n\n"
             "static inline int64_t sc_write_fd(int32_t fd, const uint8_t *buf, size_t len) {\n")
         && take(&s,lookup)
-        && take(&s,"    clearerr(*slot);\n    size_t n = fwrite(buf, 1, len, *slot);\n    if (fflush(*slot) ")
+        && take(&s,"    clearerr(*slot);\n    size_t n = fwrite(buf, 1, len, *slot);\n"
+            "    if (n > (size_t)(9223372036854775807L)) return -1;\n"
+            "    bool short_write = n > 0 && n < len;\n"
+            "    if ((fflush(*slot) ")
         && option(&s,"!=","==",&p->flush_success)
-        && take(&s," 0 || (n == 0 ")
+        && take(&s," 0 && !short_write) || (n == 0 ")
         && option(&s,"&&","||",&p->write_or)
         && take(&s," ferror(*slot))) return -1;\n    return (int64_t)n;\n}\n\n"
-            "static inline int32_t sc_close_fd(int32_t fd) {\n")
-        && take(&s,lookup)
-        && take(&s,"    int rc = fclose(*slot);\n")
+            "static inline int32_t sc_close_fd(int32_t fd) {\n"
+            "    FILE **slot = sc_fd_table_slot(fd);\n"
+            "    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);\n"
+            "    uint8_t open_state = 2U;\n"
+            "    if (slot == nullptr || state == nullptr ||\n"
+            "        !__c11_atomic_compare_exchange_strong(state, &open_state, 1U, 5, 5)) {\n"
+            "        return -1;\n"
+            "    }\n"
+            "    FILE *f = *slot;\n")
         && option(&s,"    *slot = nullptr;\n","    ;\n",&p->retain)
-        && take(&s,"    return rc ")
+        && take(&s,"    int rc = f != nullptr ? fclose(f) : (-1);\n"
+            "    __c11_atomic_store(state, 0U, 5);\n"
+            "    return rc ")
         && option(&s,"==","!=",&p->invert_close)
         && take(&s," 0 ? 0 : -1;\n}\n");
 }
 
 /* A selected table key and an arbitrary other key suffice for the frame
  * property. A positive byte count is an uninterpreted exact value N.
- * The external prefix component is independent of the return status. */
+ * Genuine partial writes (0 < n < len) preserve the written count rather than
+ * concealing it behind a flush failure. */
 static bool step(Program p) {
-    for (unsigned bits=0;bits<256;bits++) {
+    for (unsigned bits=0;bits<512;bits++) {
         bool valid=bits&1, occupied=bits&2, positive=bits&4, error=bits&8;
         bool flush_bad=bits&16, close_bad=bits&32, selected=bits&64, prior=bits&128;
+        bool partial=(bits&256)!=0;
+        if (partial && !positive) continue;
         if (selected && prior!=occupied) continue;
         bool call=valid && occupied;
         bool read_bad=p.read_or ? !positive || error : !positive && error;
         bool write_bad=p.write_or ? !positive || error : !positive && error;
-        bool failed=flush_bad!=p.flush_success;
+        bool failed=(flush_bad!=p.flush_success) && !partial;
         bool read_count=call && !read_bad;
         bool write_count=call && !(failed || write_bad);
         bool close_ok=call && (close_bad==p.invert_close);
         bool after=selected && call ? p.retain : prior;
         bool result_allowed=call && (positive || !error);
-        if (read_count!=result_allowed || write_count!=(result_allowed && !flush_bad)) return false;
+        if (read_count!=result_allowed || write_count!=(result_allowed && (partial || !flush_bad))) return false;
         if (close_ok!=(valid && occupied && !close_bad)) return false;
         if (after!=(prior && !(valid && selected))) return false;
         if (selected && valid && after) return false;

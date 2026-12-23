@@ -97,6 +97,11 @@ static bool decode(const char *s,Code *r){
         if(!take(&s,"    }\n"))return false;
     }
     return take(&s,"    const size_t off = sc_rt_arena_padding(c->data, 0, align);\n"
+                   "    if (off > cap || size > cap - off) {\n"
+                   "        free(c->data);\n"
+                   "        free(c);\n"
+                   "        abort();\n"
+                   "    }\n"
                    "    c->next = a->head;\n    c->cap = cap;\n    c->used = off + size;\n"
                    "    void *p = c->data + off;\n")&&tail(&s,r->slow,true)&&take(&s,"}\n");
 }

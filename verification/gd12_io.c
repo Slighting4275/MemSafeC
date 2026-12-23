@@ -35,21 +35,23 @@ static int close_result(FILE *stream) {
  * the soft limit before publishing any evidence. */
 static void limited_write(rlim_t limit) {
     struct rlimit prior;
-    struct stat state;
+    struct stat state_stat;
     FILE **slot=sc_fd_table_slot(3);
+    _Atomic(uint8_t) *state=sc_fd_state_slot(3);
     *slot=tmpfile();
-    if (!*slot || getrlimit(RLIMIT_FSIZE,&prior) || prior.rlim_cur<limit) exit(4);
+    if (!*slot || !state || getrlimit(RLIMIT_FSIZE,&prior) || prior.rlim_cur<limit) exit(4);
+    atomic_store(state, 2U);
     struct rlimit restricted=prior;
     restricted.rlim_cur=limit;
     flush_failure=close_failure=false;
     bound=7;
     if (setrlimit(RLIMIT_FSIZE,&restricted)) exit(4);
     int64_t result=sc_write_fd(3,(const uint8_t *)"abcdefg",7);
-    if (fstat(fileno(*slot),&state)) exit(4);
+    if (fstat(fileno(*slot),&state_stat)) exit(4);
     int closed=sc_close_fd(3);
-    if (*slot || setrlimit(RLIMIT_FSIZE,&prior)) exit(4);
+    if (*slot || atomic_load(state)!=0U || setrlimit(RLIMIT_FSIZE,&prior)) exit(4);
     printf("limit %llu %lld %lld %d\n",(unsigned long long)limit,(long long)result,
-           (long long)state.st_size,closed);
+           (long long)state_stat.st_size,closed);
 }
 
 int main(void) {
@@ -59,8 +61,10 @@ int main(void) {
             flush_failure=outcome&1;
             close_failure=outcome&2;
             FILE **slot=sc_fd_table_slot(3);
+            _Atomic(uint8_t) *state=sc_fd_state_slot(3);
             *slot=tmpfile();
-            if (!*slot) return 4;
+            if (!*slot || !state) return 4;
+            atomic_store(state, 2U);
             int64_t result=sc_write_fd(3,data,sizeof data-1);
             long visible=ftell(*slot);
             if (fseek(*slot,0,SEEK_SET)) return 4;
@@ -69,7 +73,7 @@ int main(void) {
             buffer[8]=0;
             int64_t read_count=sc_read_fd(3,buffer,8);
             int closed=sc_close_fd(3);
-            if (*slot) return 1;
+            if (*slot || atomic_load(state)!=0U) return 1;
             int retry=sc_close_fd(3);
             int64_t stale=sc_read_fd(3,buffer,8);
             printf("%zu %u %lld %ld %lld %s %d %d %lld\n",bound,outcome,

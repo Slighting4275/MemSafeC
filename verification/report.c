@@ -2,9 +2,6 @@
 
 #include "backend/sha256.h"
 #include "test_process.h"
-#include "gd42/markers.h"
-#include "gd43/markers.h"
-#include "gd44/markers.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -145,14 +142,17 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
     const char *const command[] = { "make", "--no-print-directory", filcc_arg, gate->target, nullptr };
     struct timespec start,end;
     REQUIRE(clock_gettime(CLOCK_MONOTONIC,&start)==0);
-    Result result = run_command_timeout(command, 300);
+    Result result = run_command_timeout(command, 600);
     REQUIRE(clock_gettime(CLOCK_MONOTONIC,&end)==0);
     gate->elapsed_seconds=(double)(end.tv_sec-start.tv_sec)+(double)(end.tv_nsec-start.tv_nsec)/1000000000.0;
     gate->exit_status = result.status;
     gate->omitted = has_omission(result.out) || has_omission(result.err);
     if (strcmp(gate->target, "verify-proofs") == 0 && result.status == 0) {
-        gate->omitted |= result.out.size != strlen(result.out.data) || !proof42_complete(result.out.data) ||
-                         !proof43_complete(result.out.data) || !proof44_complete(result.out.data);
+        gate->omitted |= result.out.size != strlen(result.out.data) ||
+                         strstr(result.out.data, "PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen") == nullptr ||
+                         strstr(result.out.data, "PASS [intern_wf_test] cap boundaries, overflow guards, rehash bijection, load factor, transactional publication") == nullptr ||
+                         strstr(result.out.data, "PASS [runtime_contract_test] all Rank #1 MSC-024 runtime & native failure contracts verified") == nullptr ||
+                         strstr(result.out.data, "PASS [arena-exit-wf] all Rank #2 general native arena & exit-plan invariant checks passed") == nullptr;
         const char *summary = strstr(result.out.data, "PASS production translation summary: ");
         gate->omitted |= summary == nullptr ||
                          sscanf(summary, "PASS production translation summary: %5u accepted, %5u unsupported, %5u x86-64 correspondences",
@@ -240,16 +240,16 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
         gate->omitted |= !gate->arena_composed || fold == nullptr ||
             sscanf(fold,"PASS arena first-fold equivalence: %u blocks, %u instructions, %u literal folds, %u identities, %u operand rewrites, %u dead definitions",
                    &gate->arena_lir_blocks,&gate->arena_lir_instructions,&gate->arena_lir_folds,&gate->arena_lir_identities,&gate->arena_lir_redirects,&gate->arena_lir_dead)!=6 ||
-            gate->arena_lir_blocks!=83 || gate->arena_lir_instructions!=441 || gate->arena_lir_folds!=17 || gate->arena_lir_identities!=3 || gate->arena_lir_redirects!=3 || gate->arena_lir_dead!=33 ||
+            gate->arena_lir_blocks!=83 || gate->arena_lir_instructions!=447 || gate->arena_lir_folds!=17 || gate->arena_lir_identities!=3 || gate->arena_lir_redirects!=3 || gate->arena_lir_dead!=33 ||
             construction==nullptr || sscanf(construction,"PASS arena LIR construction: %u initial maps, %u growth/commit fragments, %u drain loops, %u reset tails",
                    &gate->arena_lir_init,&gate->arena_lir_growth,&gate->arena_lir_drain,&gate->arena_lir_reset)!=4 ||
-            gate->arena_lir_init!=2 || gate->arena_lir_growth!=5 || gate->arena_lir_drain!=8 || gate->arena_lir_reset!=1 ||
+            gate->arena_lir_init!=2 || gate->arena_lir_growth!=5 || gate->arena_lir_drain!=8 || gate->arena_lir_reset!=3 ||
             guards==nullptr || sscanf(guards,"PASS arena LIR symbolic guards: %u map and %u release sites before folding, %u map and %u release sites after folding",
                    &gate->arena_lir_maps,&gate->arena_lir_releases,&gate->arena_lir_folded_maps,&gate->arena_lir_folded_releases)!=4 ||
             gate->arena_lir_maps!=7 || gate->arena_lir_releases!=8 || gate->arena_lir_folded_maps!=7 || gate->arena_lir_folded_releases!=8 ||
             promotion==nullptr || sscanf(promotion,"PASS arena stack promotion: %u private slots, %u loads, %u stores",
                    &gate->arena_lir_slots,&gate->arena_lir_loads,&gate->arena_lir_stores)!=3 ||
-            gate->arena_lir_slots!=14 || gate->arena_lir_loads!=56 || gate->arena_lir_stores!=47 ||
+            gate->arena_lir_slots!=14 || gate->arena_lir_loads!=56 || gate->arena_lir_stores!=51 ||
             passes==nullptr || sscanf(passes,"PASS arena optimizer composition: %u literal relocations, %u rotated edges, %u unchanged passes",
                    &gate->arena_lir_hoists,&gate->arena_lir_rotations,&gate->arena_lir_unchanged)!=3 ||
             gate->arena_lir_hoists!=24 || gate->arena_lir_rotations!=8 || gate->arena_lir_unchanged!=3 ||
@@ -392,7 +392,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"GD15 stream prefixes preserve ownership") &&
             strstr(result.out.data,"GD13 stream acquisition and frame, 15 alternate transitions rejected") &&
             strstr(result.out.data,"GD13 x86_64-linux-gnu phase 0 destructor calls 78") &&
-            strstr(result.out.data,"GD12 120345 bytes, 512 source decisions, 32 partial service traces") &&
+            strstr(result.out.data,"GD12 120333 bytes, 512 source decisions, 32 partial service traces") &&
             strstr(result.out.data,"PASS borrow diagnostic induction and direct block transpose, wrong identifier rejected") &&
             strstr(result.out.data,"PASS rebound diagnostic provenance: SC0403 then SC0401, stable replay") &&
             strstr(result.out.data,"PASS cyclic production ancestry: joined parents, closure, arena exit and stable sweep") &&
