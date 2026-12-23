@@ -79,8 +79,8 @@ static int hook_timespec_get(struct timespec *ts, int base) {
 static void *hook_malloc(size_t n) {
     if (g_mock_underaligned_malloc && n == 1U) {
         /* Return an intentionally odd (1-byte aligned) 1-byte buffer:
-         * for align=16 on a zero-initialized ScRtArena (chunk_size=0),
-         * cap=1, slack=0, off=15 -> off + size > cap must abort before memset. */
+         * for align=alignof(max_align_t) on a zero-initialized ScRtArena (chunk_size=0),
+         * cap=1, slack=0, off>=1 -> off + size > cap must abort before memset. */
         uintptr_t base = (uintptr_t)g_underaligned_buf;
         size_t odd_off = (base & 1U) == 0U ? 1U : 0U;
         return &g_underaligned_buf[odd_off];
@@ -219,11 +219,21 @@ void run_injected_runtime_faults(void) {
         memset(g_underaligned_buf, 0xCC, sizeof g_underaligned_buf);
         g_mock_underaligned_malloc = true;
         ScRtArena uninit = {};
-        (void)sc_rt_arena_alloc(&uninit, 1U, 16U);
+        /* Use alignof(max_align_t) rather than hardcoded 16 so slack stays 0 across
+         * both glibc (alignof(max_align_t) == 16) and musl (alignof(max_align_t) == 8)
+         * Fil-C builds, guaranteeing cap == 1 and exercising the under-aligned guard. */
+        static_assert(alignof(max_align_t) >= 2U && (alignof(max_align_t) & (alignof(max_align_t) - 1U)) == 0U);
+        (void)sc_rt_arena_alloc(&uninit, 1U, alignof(max_align_t));
         _exit(0);
     }
     int status = 0;
     FCHECK(waitpid(pid, &status, 0) == pid);
-    FCHECK(WIFSIGNALED(status) && (WTERMSIG(status) == SIGABRT || WTERMSIG(status) == SIGILL ||
-                                   WTERMSIG(status) == SIGTRAP || WTERMSIG(status) == SIGKILL));
+    bool aborted = WIFSIGNALED(status) && (WTERMSIG(status) == SIGABRT || WTERMSIG(status) == SIGILL ||
+                                           WTERMSIG(status) == SIGTRAP || WTERMSIG(status) == SIGKILL);
+    if (!aborted) {
+        fprintf(stderr, "FAIL [runtime_contract_faults:%d]: status=0x%x exited=%d code=%d sig=%d max_align=%zu\n",
+                __LINE__, status, WIFEXITED(status), WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                WIFSIGNALED(status) ? WTERMSIG(status) : 0, (size_t)alignof(max_align_t));
+        _exit(1);
+    }
 }
