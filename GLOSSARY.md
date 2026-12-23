@@ -72,3 +72,19 @@ A number that identifies a byte sequence in one **interner**. The association su
 **Allocation generation**
 
 The lifetime of one allocation, starting with a successful allocation or replacement. Reusing the same address does not extend the earlier generation.
+
+**Generated spelling**:
+A **spelling** synthesized during preprocessing — by token pasting (`##`), stringification (`#`), or a predefined numeric macro — rather than sliced from a source file. It remains valid for the entire preprocessing run and never aliases temporary scanner storage.
+_Avoid_: synthetic text, pasted buffer
+
+**Hide set**:
+The immutable set of macro names disabled on a **token occurrence** to prevent recursive self-expansion. Intersecting or extending it never mutates an earlier hide set.
+_Avoid_: blue-paint list, recursion mask
+
+**Argument expansion cache**:
+The per-argument record of a function-like macro's pre-expanded tokens. It is published only after expansion completes without error; a failed expansion leaves it unpublished.
+_Avoid_: partial cache, expansion slot
+
+**Draft binding generator**:
+The `safec23 bindgen` developer tool that translates a C header into unverified `__unsafe extern` draft declarations for human review. It sits outside the trusted computing base for compiled Safe C23 binaries.
+_Avoid_: FFI compiler, trusted bindgen

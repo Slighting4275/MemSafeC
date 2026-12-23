@@ -360,6 +360,14 @@ $(TEST_DIR)/builtins_test: tests/builtins_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
+$(TEST_DIR)/pp_wf_test: tests/pp_wf_test.c src/front/pp.c $(filter-out $(OBJ_REL_DIR)/front/pp.o,$(LIB_REL_OBJS))
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$(filter-out src/front/pp.c,$^)) && mv -f $@.new.$$$$ $@
+
+.PHONY: pp-wf-test
+pp-wf-test: $(TEST_DIR)/pp_wf_test
+	./$(TEST_DIR)/pp_wf_test
+
 $(TEST_DIR)/ctype_test: tests/ctype_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
