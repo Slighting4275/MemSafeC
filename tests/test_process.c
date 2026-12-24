@@ -44,6 +44,25 @@ void write_file(const char *path, const char *text) {
 static Result run_command_impl(const char *const argv[], RunOptions options) {
     FILE *out = tmpfile(), *err = tmpfile();
     REQUIRE(out != nullptr && err != nullptr);
+    /* Under Fil-C, calling setrlimit(RLIMIT_AS) below the forked parent's live
+     * virtual footprint before execvp can cause Fil-C's libpas allocator inside
+     * the exec wrapper to abort with SIGTRAP before execve runs. Delegate the
+     * RLIMIT_AS drop to native /usr/bin/prlimit when available so Fil-C execs
+     * under the parent's normal address-space limit. */
+    char as_arg[64] = {};
+    const char **prlimit_argv = nullptr;
+    bool use_prlimit = options.address_limit != 0 && access("/usr/bin/prlimit", X_OK) == 0;
+    if (use_prlimit) {
+        size_t argc = 0;
+        while (argv[argc] != nullptr) ++argc;
+        snprintf(as_arg, sizeof as_arg, "--as=%lu", options.address_limit);
+        prlimit_argv = malloc((argc + 4) * sizeof(*prlimit_argv));
+        REQUIRE(prlimit_argv != nullptr);
+        prlimit_argv[0] = "/usr/bin/prlimit";
+        prlimit_argv[1] = as_arg;
+        prlimit_argv[2] = "--";
+        memcpy(prlimit_argv + 3, argv, (argc + 1) * sizeof(*prlimit_argv));
+    }
     pid_t pid = fork();
     REQUIRE(pid >= 0);
     if (pid == 0) {
@@ -57,6 +76,10 @@ static Result run_command_impl(const char *const argv[], RunOptions options) {
             if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0) _exit(126);
             close(devnull);
         }
+        if (use_prlimit) {
+            execv(prlimit_argv[0], (char *const *)prlimit_argv);
+            _exit(127);
+        }
         if (options.address_limit != 0) {
             const struct rlimit limit = { .rlim_cur = options.address_limit, .rlim_max = options.address_limit };
             if (setrlimit(RLIMIT_AS, &limit) != 0) {
@@ -67,6 +90,7 @@ static Result run_command_impl(const char *const argv[], RunOptions options) {
         execvp(argv[0], (char *const *)argv);
         _exit(127);
     }
+    free(prlimit_argv);
     unsigned seconds = options.seconds;
     int status;
     pid_t waited;

@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [20.2.0] - 2026-12-24
+
 ### Stdlib contracts, `sync.h` destroy races, POSIX I/O parity, and LIR/VRP hardening — MSC-023/024/025 (`refactor/cluster2-wave-b`)
 
 - **Atomic in-flight pinning & destroy/re-init race traps (`stdlib/sync.h`):** Packed an atomic active-caller pin count into `ScMutex.state` so `sc_mutex_lock`/`sc_mutex_unlock` pin active callers, `sc_mutex_destroy` rejects concurrent destroy-while-in-flight via CAS + `SC_TRAP()`, and `sc_mutex_init` traps on double-init or re-init of live/destroying mutexes.
@@ -11,6 +13,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **Optimizer, LIR effect metadata, and VRP bounds hardening (`src/backend/opt.c`, `src/backend/lir_op.c`, `src/check/vrp.c`):** Guarded constant-folding of out-of-range shifts (`LIR_SHL`/`LIR_SHR`/`LIR_SAR`) in `opt.c` so runtime traps are preserved, marked memory-accessing SIMD ops in `lir_op.c` with `SC_OP_EFFECT` so they are never reordered or DCE'd across effects, and tightened `sc_extent` in `vrp.c` to require strict `idx < len` (while preserving non-empty subslice lower bounds).
 - **POSIX `sc_write_stdout`/`sc_unlink` parity (`include/safec23.h`, `tests/runtime_contract_faults.c`):** Routed POSIX `sc_write_stdout` directly to `write(1, ...)` and `sc_unlink` to `unlink(2)` (with all `sc_print*` helpers going through `sc_write_stdout`) to match Native Backend B's partial-write and directory-unlink semantics without stdio buffer inflation.
 - **Expanded `builtins-wf-test` & batched `opt-wf-test` sweep (`tests/builtins_wf_test.c`, `tests/opt_wf_test.c`, `Makefile`, `docs/SAFETY_INVARIANTS.md`, `docs/PARTIAL_INVARIANT_RESULTS.md`):** Extended `builtins-wf-test` with stdlib contract, `sync.h` destroy-race, and POSIX I/O parity checks, added a batched 144-function SplitMix64 differential optimization sweep to `opt-wf-test`, and updated safety-invariant documentation.
+- **Fil-C `RLIMIT_AS` child-runner reliability (`tests/test_process.c`):** Delegated `address_limit` enforcement to native `/usr/bin/prlimit` when available so Fil-C's `execvp` wrapper never panics in `libpas` after lowering `RLIMIT_AS` in a forked child.
 
 ### FD concurrency, `ckd_*` precision, `volatile` VRP/LIR, and builtin contracts — MSC-023/024/025 (`refactor/cluster2-wave-a`)
 
