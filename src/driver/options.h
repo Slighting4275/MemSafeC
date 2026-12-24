@@ -19,7 +19,17 @@ typedef enum ScCommand : uint8_t {
     SC_CMD_EMIT_LL,
     SC_CMD_BINDGEN,
     SC_CMD_VERIFY_FILC,
+    SC_CMD_PKG,
 } ScCommand;
+
+typedef enum ScPkgSubcmd : uint8_t {
+    SC_PKG_NONE = 0,
+    SC_PKG_INIT,
+    SC_PKG_FETCH,
+    SC_PKG_VERIFY,
+    SC_PKG_CHECK,
+    SC_PKG_BUILD,
+} ScPkgSubcmd;
 
 /* --backend=: filcc (default), native, or any other value names the C compiler
  * Backend A runs (cc, clang, gcc ...). */
@@ -32,6 +42,16 @@ static constexpr size_t SC_MAX_LINK_OBJS = 16;
 typedef struct ScDriverOptions {
     ScCommand command;
     const char *command_name;
+    ScPkgSubcmd pkg_subcmd;
+    bool pkg_init_lib;
+    bool pkg_locked;
+    bool pkg_allow_file_url;
+    const char *pkg_name;
+    const char *pkg_bin;
+    const char *pkg_dir;
+    bool backend_explicit;
+    bool trap_overflow_explicit;
+    bool werror_explicit;
     const char **inputs;
     size_t input_count;
     size_t input_cap;

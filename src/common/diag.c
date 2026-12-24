@@ -103,6 +103,22 @@ static const char *sc_safety_help(const char *code) {
     return nullptr;
 }
 
+static const char *sc_pkg_help(const char *code) {
+    if (code == nullptr) return nullptr;
+    static const struct { const char *code; const char *help; } hints[] = {
+        { "SC0901", "Verify target directory permissions, path length, and that safec23.toml does not already exist." },
+        { "SC0902", "Use a valid [a-z][a-z0-9_-]* package name and specify --bin <name> when multiple [[bin]] targets exist." },
+        { "SC0903", "Fix the manifest, dependency cycle, safety-tier constraint, or archive integrity error and re-run 'safec23 pkg fetch'." },
+        { "SC0904", "Run 'safec23 pkg fetch' to regenerate safec23.lock, or revert unexpected changes before using --locked." },
+        { "SC0906", "Build packages with effective_safety = \"filc-c\" using --backend=filcc instead of --backend=native." },
+        { "SC0907", "Compiling [filc_c] C sources requires Wave 1C; run 'safec23 pkg verify' to validate the manifest and graph." },
+    };
+    for (size_t i = 0; i < sizeof hints / sizeof hints[0]; ++i) {
+        if (strcmp(code, hints[i].code) == 0) return hints[i].help;
+    }
+    return nullptr;
+}
+
 static void sc_diag_render_span(FILE *out, const ScSourceManager *sm,
                                 ScSpan span, const char *label_msg, bool is_primary) {
     if (sm == nullptr || span.file_id == SC_FILE_NONE) {
@@ -165,6 +181,9 @@ void sc_diag_emit(ScDiagEngine *diag,
         if (safety_help != nullptr) {
             diag->has_safety_error = true;
             if (help == nullptr || help[0] == '\0') help = safety_help;
+        } else if (help == nullptr || help[0] == '\0') {
+            const char *pkg_help = sc_pkg_help(code);
+            if (pkg_help != nullptr) help = pkg_help;
         }
     } else if (severity == SC_DIAG_WARNING) {
         diag->warning_count++;

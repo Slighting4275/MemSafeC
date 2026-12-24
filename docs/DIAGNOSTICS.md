@@ -21,7 +21,8 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 | `SC0600`–`SC0699` | Spatial & Arithmetic Safety (`vrp`) | Statically provable OOB index, invalid index narrowing/sign conversion, div-by-zero / invalid shift |
 | `SC0700`–`SC0799` | Concurrency (`threadck`) | Non-`Send` across thread, non-`Sync` shared ref or `const` global, missing `guarded_by` lock |
 | `SC0800`–`SC0899` | Codegen & FFI (`sc-bindgen`) | Unannotated FFI contract, unsupported ABI lowering |
-| `SC0900`–`SC0999` | Internal Compiler Error (ICE) | Unexpected compiler invariant failure |
+| `SC0901`–`SC0949` | Package Manager (`safec23 pkg`) | Manifest/TOML, dependency graph, safety tiers, lockfile, cache/tar safety, backend policy |
+| `SC0900`, `SC0950`–`SC0999` | Internal Compiler Error (ICE) | Unexpected compiler invariant failure |
 
 `SC0011` reports that compiler recursion reached its depth or stack budget while processing a source construct. The default depth limit is 128. Set `--recursion-limit=N` with an integer from 1 to 256 to override it. The limit applies to compilation, including deeply nested expressions, types, and statements. On Linux, the compiler can report limited stack space at a shallower depth.
 
@@ -106,3 +107,15 @@ SC0308 is retired (ADR 0004) and is not reused.
 `SC0703` reports a lock-contract or thread-scope contract violation: accessing `[[sc::guarded_by(mtx)]]` data or calling a `[[sc::requires_lock(mtx)]]` function without holding `mtx` on every incoming CFG path, spawning a `[[sc::requires_lock(mtx)]]` function or passing a `[[sc::guarded_by]]` pointer into `sc_thread_spawn`/`sc_thread_scope_spawn`, releasing or self-relocking a mutex inconsistently, leaking an imperatively locked mutex on return, letting a reference/subslice to guarded storage outlive the protecting lock guard, escaping a strictly lexical `ScThreadScope` outside its declaring block, or forging `ScLockGuard`/`ScJoinHandle`/`ScThreadScope` with a brace initializer.
 
 `SC0704` reports a `[[sc::cell]]` encapsulation or payload violation: placing `_Owned` fields, custom `[[sc::drop]]`/`[[sc::drop_ptr]]`, tagged unions, references, or synchronization primitives inside `[[sc::cell]]`, forming a direct reference, pointer decay, or subslice into a `[[sc::cell]]`'s inner storage (`&c.field`, `&c->field`, `c.arr[lo..hi]`), or calling `sc_cell_get`/`sc_cell_set`/`sc_cell_replace` on a non-cell type.
+
+`SC0901` reports a package-manager filesystem or I/O failure during `safec23 pkg` (for example, failing to create a scaffold or output directory, refusing to overwrite an existing `safec23.toml`, or encountering an I/O error writing generated files).
+
+`SC0902` reports an invalid package name (must match `[a-z][a-z0-9_-]*`) or an unknown or ambiguous `[[bin]]` target selection in `safec23 pkg`. Pass `--bin <name>` when a manifest declares multiple binary targets.
+
+`SC0903` reports a package manifest, dependency graph, archive-fetch, tar safety, or transitive safety-tier violation during `safec23 pkg` resolution (such as unknown or duplicate TOML keys, forbidden `http://` URLs, path escapes or symlinks, dependency cycles, archive SHA-256 or tar-validation rejections, or a `pure` package depending transitively on a `filc-c` package).
+
+`SC0904` reports a `safec23.lock` error: a missing lockfile under `--locked`, a malformed lockfile, a package-graph or `tree_sha256` drift mismatch against the recorded lockfile, or a failure writing `safec23.lock`. Run `safec23 pkg fetch` to refresh the lockfile or revert unexpected source edits.
+
+`SC0906` reports an attempt to build or check a package whose transitive `effective_safety` is `"filc-c"` with `--backend=native`. Build `filc-c` packages with `--backend=filcc`.
+
+`SC0907` reports a `filc-c` package declaring `[filc_c]` C sources during `safec23 pkg check` or `safec23 pkg build`. Manifest and safety-tier validation succeed under `safec23 pkg verify`; compiling `[filc_c]` C-bridge sources is scheduled for Wave 1C.

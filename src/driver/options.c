@@ -20,6 +20,7 @@ static void sc_print_usage(FILE *out) {
             "  emit-ll      Emit direct LLVM IR (.ll) [M4]\n"
             "  bindgen      Generate draft FFI contracts from a C23 header [M3]\n"
             "  verify-filc  Emit C23 and compile/verify through filcc\n"
+            "  pkg          Declarative package manager (init, fetch, verify, check, build)\n"
             "\n"
             "Options:\n"
             "  -o <path>            Output file path\n"
@@ -48,7 +49,17 @@ static ScCommand sc_parse_command(const char *arg) {
     if (strcmp(arg, "emit-ll") == 0)     return SC_CMD_EMIT_LL;
     if (strcmp(arg, "bindgen") == 0)     return SC_CMD_BINDGEN;
     if (strcmp(arg, "verify-filc") == 0) return SC_CMD_VERIFY_FILC;
+    if (strcmp(arg, "pkg") == 0)         return SC_CMD_PKG;
     return SC_CMD_NONE;
+}
+
+static ScPkgSubcmd sc_parse_pkg_subcmd(const char *arg) {
+    if (strcmp(arg, "init") == 0)   return SC_PKG_INIT;
+    if (strcmp(arg, "fetch") == 0)  return SC_PKG_FETCH;
+    if (strcmp(arg, "verify") == 0) return SC_PKG_VERIFY;
+    if (strcmp(arg, "check") == 0)  return SC_PKG_CHECK;
+    if (strcmp(arg, "build") == 0)  return SC_PKG_BUILD;
+    return SC_PKG_NONE;
 }
 
 static void sc_set_backend(ScDriverOptions *o, const char *value) {
@@ -60,7 +71,8 @@ static void sc_set_backend(ScDriverOptions *o, const char *value) {
 
 /* Rules that involve more than one option, checked after all are read. */
 static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) {
-    bool native_build = o->command == SC_CMD_BUILD && o->backend == SC_BACKEND_NATIVE;
+    bool is_pkg_build = o->command == SC_CMD_PKG && o->pkg_subcmd == SC_PKG_BUILD;
+    bool native_build = (o->command == SC_CMD_BUILD || is_pkg_build) && o->backend == SC_BACKEND_NATIVE;
     if (cpu_features != nullptr) {
         if (!native_build || o->target.arch != SC_ARCH_X86_64) {
             fputs("error[SC0012]: --cpu-features requires build --backend=native and an x86-64 target\n", err);
@@ -68,7 +80,7 @@ static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) 
         }
         o->target.x86_avx2 = strcmp(cpu_features, "avx2") == 0;
     }
-    if (o->debug_info && (o->command != SC_CMD_BUILD ||
+    if (o->debug_info && ((o->command != SC_CMD_BUILD && !is_pkg_build) ||
         (o->backend == SC_BACKEND_NATIVE && o->target.obj_fmt == SC_OBJ_PE32PLUS))) {
         fputs("error[SC0013]: -g requires build with the C backend or native Linux ELF64 or macOS\n", err);
         return 2;
@@ -81,7 +93,7 @@ static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) 
         fputs("error[SC0015]: --retain-bounds-checks requires build --backend=native\n", err);
         return 2;
     }
-    if (o->input_count == 0) {
+    if (o->command != SC_CMD_PKG && o->input_count == 0) {
         fprintf(err, "error[SC0004]: missing input file for '%s'\n", o->command_name);
         return 2;
     }
@@ -147,10 +159,45 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
     }
 
     const char *cpu_features = nullptr;
-    for (int i = 2; i < argc; ++i) {
+    int start_idx = 2;
+    if (o->command == SC_CMD_PKG) {
+        if (argc < 3) {
+            fputs("error[SC0001]: missing 'pkg' subcommand (expected init, fetch, verify, check, build)\n", err);
+            return 2;
+        }
+        o->pkg_subcmd = sc_parse_pkg_subcmd(argv[2]);
+        if (o->pkg_subcmd == SC_PKG_NONE) {
+            fprintf(err, "error[SC0001]: unknown 'pkg' subcommand '%s' (expected init, fetch, verify, check, build)\n",
+                    argv[2]);
+            return 2;
+        }
+        start_idx = 3;
+    }
+    for (int i = start_idx; i < argc; ++i) {
         const char *arg = argv[i];
         if (strcmp(arg, "-o") == 0 && i + 1 < argc) {
             o->output_path = argv[++i];
+        } else if (o->command == SC_CMD_PKG && strcmp(arg, "--lib") == 0) {
+            o->pkg_init_lib = true;
+        } else if (o->command == SC_CMD_PKG && strcmp(arg, "--bin") == 0) {
+            if (o->pkg_subcmd == SC_PKG_INIT) {
+                o->pkg_init_lib = false;
+            } else if (i + 1 < argc) {
+                o->pkg_bin = argv[++i];
+            } else {
+                fputs("error[SC0002]: --bin requires a target name\n", err);
+                sc_driver_options_destroy(o);
+                return 2;
+            }
+        } else if (o->command == SC_CMD_PKG && strcmp(arg, "--name") == 0 && i + 1 < argc) {
+            o->pkg_name = argv[++i];
+        } else if (o->command == SC_CMD_PKG && (strcmp(arg, "--dir") == 0 || strcmp(arg, "--manifest-dir") == 0) &&
+                   i + 1 < argc) {
+            o->pkg_dir = argv[++i];
+        } else if (o->command == SC_CMD_PKG && strcmp(arg, "--locked") == 0) {
+            o->pkg_locked = true;
+        } else if (o->command == SC_CMD_PKG && strcmp(arg, "--allow-file-url") == 0) {
+            o->pkg_allow_file_url = true;
         } else if (strcmp(arg, "-I") == 0 && i + 1 < argc) {
             if (!sc_driver_push_str(&o->include_dirs, &o->include_dir_count, &o->include_dir_cap,
                                     SC_MAX_INCLUDE_DIRS, argv[++i])) {
@@ -167,6 +214,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             }
         } else if (strncmp(arg, "--backend=", 10) == 0) {
             sc_set_backend(o, arg + 10);
+            o->backend_explicit = true;
         } else if (strncmp(arg, "--cpu-features=", sizeof "--cpu-features=" - 1) == 0) {
             if (cpu_features != nullptr) {
                 fputs("error[SC0012]: --cpu-features can only be specified once\n", err);
@@ -206,6 +254,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             o->debug_info = true;
         } else if (strcmp(arg, "--trap-overflow") == 0) {
             o->trap_overflow = true;
+            o->trap_overflow_explicit = true;
         } else if (strcmp(arg, "--dump-layouts") == 0) {
             o->dump_layouts = true;
         } else if (strcmp(arg, "--no-review") == 0) {
@@ -224,6 +273,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             o->recursion_limit = (uint32_t)limit;
         } else if (strcmp(arg, "--Werror") == 0) {
             o->werror = true;
+            o->werror_explicit = true;
         } else if (arg[0] == '-') {
             fprintf(err, "error[SC0002]: unknown option '%s'\n", arg);
             sc_driver_options_destroy(o);

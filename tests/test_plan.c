@@ -158,6 +158,8 @@ static const PlanStep PLAN[] = {
       { "@t/arena_exit_wf_test", "@bin" } },
     { T | P | S, "Checking multi-TU static isolation, duplicate diagnostics, per-TU include roots and lifted driver caps",
       { "@t/multi_tu_wf_test", "@bin" } },
+    { T | P | S, "Checking offline declarative package manager, lockfile, content-addressed cache and tar safety gate",
+      { "@t/pkg_wf_test", "@bin" } },
     { T | P | S, "Checking terminal review of memory safety suggestions",
       { "@t/review_test", "@bin" } },
     { T | P | S, "Checking sc_pack round trips and guarded memory access on both backends",

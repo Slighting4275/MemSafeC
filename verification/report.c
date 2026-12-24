@@ -159,7 +159,8 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          strstr(result.out.data, "PASS [intern_wf_test] cap boundaries, overflow guards, rehash bijection, load factor, transactional publication") == nullptr ||
                          strstr(result.out.data, "PASS [runtime_contract_test] all Rank #1 MSC-024 runtime & native failure contracts verified") == nullptr ||
                          strstr(result.out.data, "PASS [arena-exit-wf] all Rank #2 general native arena & exit-plan invariant checks passed") == nullptr ||
-                         strstr(result.out.data, "PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps") == nullptr;
+                         strstr(result.out.data, "PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps") == nullptr ||
+                         strstr(result.out.data, "PASS [pkg_wf_test] manifest/TOML, graph/safety-tiers, content-addressed cache/tar validator, lockfile & multi-pkg build (filcc+native)") == nullptr;
         const char *summary = strstr(result.out.data, "PASS production translation summary: ");
         gate->omitted |= summary == nullptr ||
                          sscanf(summary, "PASS production translation summary: %5u accepted, %5u unsupported, %5u x86-64 correspondences",

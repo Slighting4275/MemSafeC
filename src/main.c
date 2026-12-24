@@ -6,6 +6,7 @@
 #include "driver/frontend.h"
 #include "driver/options.h"
 #include "driver/review.h"
+#include "pkg/pkg.h"
 #include "sema/layout.h"
 #include "tools/bindgen.h"
 
@@ -116,6 +117,11 @@ int main(int argc, char **argv) {
         sc_driver_options_destroy(&o);
         return rc;
     }
+    if (o.command == SC_CMD_PKG) {
+        int rc = sc_pkg_run(&o, stdout, stderr);
+        sc_driver_options_destroy(&o);
+        return rc;
+    }
 
     ScFrontendSource *sources = calloc(o.input_count > 0 ? o.input_count : 1, sizeof(*sources));
     if (sources == nullptr) abort();
@@ -142,7 +148,7 @@ int main(int argc, char **argv) {
             case SC_CMD_EMIT_C: ok = emit_c(&fe, &o); break;
             case SC_CMD_BUILD: ok = o.backend == SC_BACKEND_NATIVE ? build_native(&fe, &o) : build_c(&fe, &o); break;
             case SC_CMD_VERIFY_FILC: ok = build_c(&fe, &o); break;
-            case SC_CMD_NONE: case SC_CMD_EMIT_LL: case SC_CMD_BINDGEN: ok = false; break;
+            case SC_CMD_NONE: case SC_CMD_EMIT_LL: case SC_CMD_BINDGEN: case SC_CMD_PKG: ok = false; break;
             }
         }
         sc_frontend_destroy(&fe);
