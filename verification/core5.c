@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "sync.h"
 #include "test_process.h"
 
@@ -207,7 +209,7 @@ static thread_local int thread_value;
 
 static void *try_held(void *argument) {
     Handoff *state = argument;
-    REQUIRE(pthread_mutex_trylock(&state->mutex.raw) == EBUSY);
+    REQUIRE(!sc_mutex_trylock(&state->mutex));
     return nullptr;
 }
 
@@ -236,7 +238,7 @@ static void check_posix(void) {
     REQUIRE(state.value == 23);
     REQUIRE(thread_value == 7);
     sc_mutex_unlock(&state.mutex);
-    REQUIRE(pthread_mutex_destroy(&state.mutex.raw) == 0);
+    sc_mutex_destroy(&state.mutex);
     puts("PASS Fil-C POSIX mutex shim: competing trylock, synchronized payload handoff and TLS isolation");
 }
 

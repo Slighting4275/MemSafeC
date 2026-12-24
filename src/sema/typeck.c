@@ -33,6 +33,9 @@ typedef struct ScSymEntry {
     uint64_t int_constant;
     bool has_int_constant;
     bool is_array_param;
+    bool is_static_storage;
+    bool is_atomic;
+    bool is_thread_local;
     ScVrpBinding *vrp_binding;
     ScSymId required_guard;
 } ScSymEntry;
@@ -1282,6 +1285,23 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
     return tc->ctx->ty_error;
 }
 
+static bool sc_func_locks_equal(const ScSymId *a, uint8_t ac, const ScSymId *b, uint8_t bc) {
+    if (ac != bc) return false;
+    for (uint8_t i = 0; i < ac; ++i) {
+        bool found = false;
+        for (uint8_t j = 0; j < bc; ++j) {
+            if (a[i] == b[j]) { found = true; break; }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+static bool sc_type_is_atomic_scalar(const ScType *t) {
+    if (t == nullptr || t->kind != SC_TY_PRIM) return false;
+    return t->prim == SC_PRIM_BOOL || sc_type_is_integer(t);
+}
+
 static bool sc_types_equal(const ScType *a, const ScType *b) {
     if (a == b) return true;
     if (a == nullptr || b == nullptr) return false;
@@ -1297,6 +1317,10 @@ static bool sc_types_equal(const ScType *a, const ScType *b) {
         case SC_TY_FUNC: {
             if (!sc_types_equal(a->func.ret, b->func.ret)) return false;
             if (a->func.param_count != b->func.param_count) return false;
+            if (!sc_func_locks_equal(a->func.requires_locks, a->func.requires_lock_count,
+                                     b->func.requires_locks, b->func.requires_lock_count)) {
+                return false;
+            }
             for (size_t i = 0; i < a->func.param_count; ++i) {
                 if (!sc_types_equal(a->func.params[i], b->func.params[i])) return false;
             }
@@ -1438,8 +1462,9 @@ static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan spa
     if (t->kind == SC_EXPR_IDENT) {
         const ScSymEntry *sym = sc_lookup_sym(tc, t->ident);
         lvalue = sym != nullptr && sym->type != nullptr && sym->type->kind != SC_TY_FUNC;
-        /* `const T[_Slice] s` declares const elements (Q10): `s` itself may be re-sliced. */
-        if (lvalue && sym->is_const && sym->type->kind != SC_TY_SLICE) {
+        /* `const T[_Slice] s` declares const elements (Q10): a local `s` may be re-sliced,
+         * but global/static const slices live in shared static storage and cannot be reassigned. */
+        if (lvalue && sym->is_const && (sym->type->kind != SC_TY_SLICE || sym->is_static_storage)) {
             sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a const object");
             return;
         }
@@ -1962,6 +1987,9 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 } else if (!tc->unevaluated && sym->type->func.needs_direct_call) {
                     sc_diag_error(tc->ctx->diag, "SC0225", e->span,
                                   "this built-in requires a direct call so its safety contract can be checked");
+                } else if (!tc->unevaluated && sym->type->func.requires_lock_count > 0) {
+                    sc_diag_error(tc->ctx->diag, "SC0703", e->span,
+                                  "cannot convert [[sc::requires_lock]] function to a plain function pointer");
                 }
             }
             return e->ty;
@@ -1981,6 +2009,20 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 bool addressable = sc_is_lvalue(o) || o->kind == SC_EXPR_STR;
                 if (!addressable && op_ty->kind != SC_TY_ERROR) {
                     sc_diag_error(tc->ctx->diag, "SC0229", e->span, "cannot take the address of an rvalue");
+                }
+                const ScExpr *root = o;
+                while (root->kind == SC_EXPR_MEMBER && !root->member.is_arrow) root = root->member.base;
+                if (root->kind == SC_EXPR_IDENT) {
+                    const ScSymEntry *rsym = sc_lookup_sym(tc, root->ident);
+                    if (rsym != nullptr && rsym->is_atomic) {
+                        sc_diag_error(tc->ctx->diag, "SC0702", e->span,
+                                      "cannot take a plain non-atomic address of an _Atomic variable");
+                    }
+                    if (rsym != nullptr && rsym->is_static_storage && rsym->is_const &&
+                        op_ty->kind == SC_TY_SLICE) {
+                        sc_diag_error(tc->ctx->diag, "SC0229", e->span,
+                                      "cannot take the address of a static const slice");
+                    }
                 }
                 ScType *inner = op_ty;
                 if (sc_expr_bitfield(e->unary.operand) != nullptr) {
@@ -3093,6 +3135,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                           sc_lookup_sym(tc, s->var.name) != nullptr;
             ScSymEntry *entry = sc_push_sym(tc, s->var.name, ty, s->var.is_const);
             entry->local_decl = s;
+            entry->is_static_storage = s->var.is_static;
             if (rename) {
                 s->var.renamed_for_defer = true;
                 ScInterner *in = tc->ctx->intern;
@@ -3481,6 +3524,10 @@ static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
     }
     ScType *type = sc_resolve_type(tc, d->global.type);
     if (!sc_require_complete_record(tc, type, d->span)) return;
+    if (d->global.is_atomic && type->kind != SC_TY_ERROR && !sc_type_is_atomic_scalar(type)) {
+        sc_diag_error(tc->ctx->diag, "SC0702", d->span,
+                      "_Atomic globals are restricted to lock-free scalar integer and bool types");
+    }
     d->global.resolved_type = type;
     sc_check_array_storage(tc, type, d->span);
     if (d->global.init != nullptr) {
@@ -3493,6 +3540,9 @@ static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
     }
     ScSymEntry *entry = sc_push_sym(tc, d->name, type, d->global.is_const);
     entry->required_guard = d->global.guarded_by;
+    entry->is_static_storage = true;
+    entry->is_atomic = d->global.is_atomic;
+    entry->is_thread_local = d->global.is_thread_local;
     uint64_t bits;
     if (sc_constexpr_value(tc, d->global.type, type, d->global.init, &bits)) {
         entry->int_constant = bits;
@@ -3766,6 +3816,20 @@ bool sc_typecheck(ScArena *arena,
             ft->func.param_count = d->func.param_count;
             ft->func.is_unsafe = d->func.is_unsafe;
             ft->func.is_variadic = d->func.is_variadic;
+            ft->func.requires_lock_count = d->func.requires_lock_count;
+            for (uint8_t li = 0; li < d->func.requires_lock_count; ++li) {
+                ft->func.requires_locks[li] = d->func.requires_locks[li];
+            }
+            for (size_t k = 0; k < i; ++k) {
+                const ScDecl *prev = tu->decls[k];
+                if (prev->kind != SC_DECL_FUNC || prev->name != d->name) continue;
+                if (!sc_func_locks_equal(prev->func.requires_locks, prev->func.requires_lock_count,
+                                         d->func.requires_locks, d->func.requires_lock_count)) {
+                    sc_diag_error(diag, "SC0703", d->span,
+                                  "function declaration disagrees with prior declaration on [[sc::requires_lock]]");
+                    break;
+                }
+            }
             ft->func.has_body = d->func.body != nullptr;
             if (!ft->func.has_body) {
                 /* Contract text documents the boundary but cannot validate a foreign body. */

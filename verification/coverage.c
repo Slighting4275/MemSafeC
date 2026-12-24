@@ -109,23 +109,27 @@ static void check_threads(const char *compiler, const char *path) {
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
         char source[256];
         snprintf(source, sizeof source,
-                 "[[sc::guarded_by(lock)]] static int value = 7; int main(void) { %s }\n", cases[i]);
+                 "static const int lock = 0; [[sc::guarded_by(lock)]] static int value = 7; int main(void) { %s }\n",
+                 cases[i]);
         write_fixture(path, source);
         reject(compiler, path, "error[SC0703]");
     }
     FILE *out = fopen(path, "w");
     REQUIRE(out != nullptr);
+    REQUIRE(fputs("static const int lock = 0;\n", out) >= 0);
     for (size_t i = 0; i < 65; ++i) {
         fprintf(out, "[[sc::guarded_by(lock)]] static int guarded%zu = 0;\n", i);
     }
     REQUIRE(fputs("int main(void) { return guarded64; }\n", out) >= 0 && fclose(out) == 0);
     reject(compiler, path, "error[SC0703]");
 
-    write_fixture(path, "[[sc::guarded_by(lock)]] static int value = 7;\n"
+    write_fixture(path, "static const int lock = 0;\n"
+                        "[[sc::guarded_by(lock)]] static int value = 7;\n"
                         "int main(void) { return sizeof(value) == sizeof(int) ? 0 : 1; }\n");
     Blob checked = command_output((const char *const[]){ compiler, "check", path, nullptr });
     free(checked.data);
-    write_fixture(path, "[[sc::guarded_by(lock)]] static int value = 7;\n"
+    write_fixture(path, "static const int lock = 0;\n"
+                        "[[sc::guarded_by(lock)]] static int value = 7;\n"
                         "int main(void) { int value = 2; return value ? 0 : 1; }\n");
     checked = command_output((const char *const[]){ compiler, "check", path, nullptr });
     free(checked.data);

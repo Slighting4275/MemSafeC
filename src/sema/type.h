@@ -120,6 +120,8 @@ struct ScType {
             bool needs_direct_call; /* A built-in contract checked at the call site. */
             bool is_variadic;
             bool address_taken;
+            ScSymId requires_locks[SC_MAX_FUNC_LOCKS];
+            uint8_t requires_lock_count;
         } func;
     };
 };

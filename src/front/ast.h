@@ -540,6 +540,8 @@ typedef enum ScDeclKind : uint8_t {
     SC_DECL_STATIC_ASSERT,
 } ScDeclKind;
 
+static constexpr size_t SC_MAX_FUNC_LOCKS = 8;
+
 typedef struct ScDecl {
     ScDeclKind kind;
     ScSymId name;
@@ -563,7 +565,8 @@ typedef struct ScDecl {
             bool has_defer;
             ScVrpBinding *vrp_bindings;
             size_t vrp_binding_count;
-            ScSymId requires_lock; /* [[sc::requires_lock(mtx)]] */
+            ScSymId requires_locks[SC_MAX_FUNC_LOCKS]; /* [[sc::requires_lock(mtx)]] */
+            uint8_t requires_lock_count;
             ScType *resolved_signature;
         } func;
         struct {

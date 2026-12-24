@@ -1247,6 +1247,8 @@ int main(void) {
             "#include <stdint.h>\n"
             "struct Acc { int64_t a; int64_t b; };\n"
             "static const int g_mtx = 0;\n"
+            "static const int64_t g_base_arr[4] = { 1, 2, 3, 10 };\n"
+            "static const struct Acc g_base_acc = { .a = 20, .b = 8 };\n"
             "[[sc::guarded_by(g_mtx)]] static int64_t g_counter = 10;\n"
             "[[sc::guarded_by(g_mtx)]] static int64_t g_arr[4] = { 1, 2, 3, 4 };\n"
             "[[sc::guarded_by(g_mtx)]] static struct Acc g_acc = { .a = 5, .b = 7 };\n"
@@ -1265,7 +1267,12 @@ int main(void) {
             "    return sum - 2;\n"      /* 42 */
             "}\n"
             "int main(void) {\n"
-            "    return (int)compute();\n"
+            "    const int64_t s[_Slice] = g_base_arr[0..4];\n"
+            "    int64_t sum = g_base_acc.a + g_base_acc.b;\n" /* 28 */
+            "    for (size_t i = 0; i < s.len; ++i) {\n"
+            "        sum += s[i];\n"     /* + 16 = 44 */
+            "    }\n"
+            "    return (int)(sum - 2);\n" /* 42 */
             "}\n");
 
         if (!nh_triple(SC_BIN, "globals_data", gd_src, gd_stem, nullptr, 42)) return 1;

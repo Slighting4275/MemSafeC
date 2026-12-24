@@ -193,6 +193,41 @@ static void sc_collect_slices_stmt(ScEmitter *em, const ScStmt *s) {
     }
 }
 
+typedef struct ScRestrictRec {
+    const ScStructInfo *record;
+    const struct ScRestrictRec *parent;
+} ScRestrictRec;
+
+/* Q4 & Q7: Never emit `restrict` on interior-mutable ([[sc::cell]]) types,
+ * `void *` (which erases pointee type and Cell provenance), or any composite
+ * type containing them. Fail closed on nullptr. */
+static bool sc_type_blocks_restrict(const ScType *ty, const ScRestrictRec *records) {
+    if (ty == nullptr) return true;
+    switch (ty->kind) {
+        case SC_TY_PRIM:
+            return ty->prim == SC_PRIM_VOID;
+        case SC_TY_STRUCT: {
+            if (ty->record == nullptr || ty->record->is_interior_mutable) return true;
+            for (const ScRestrictRec *r = records; r != nullptr; r = r->parent) {
+                if (r->record == ty->record) return false;
+            }
+            ScRestrictRec cur = { .record = ty->record, .parent = records };
+            for (size_t i = 0; i < ty->record->field_count; ++i) {
+                if (sc_type_blocks_restrict(ty->record->fields[i].type, &cur)) return true;
+            }
+            return false;
+        }
+        case SC_TY_ARRAY:
+            return sc_type_blocks_restrict(ty->array.elem, records);
+        case SC_TY_SLICE:
+            return sc_type_blocks_restrict(ty->slice.elem, records);
+        case SC_TY_PTR:
+            return sc_type_blocks_restrict(ty->ptr.inner, records);
+        default:
+            return false;
+    }
+}
+
 static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name, bool allow_restrict) {
     if (ty == nullptr) {
         fputs("int", em->out);
@@ -237,10 +272,11 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
             }
             sc_emit_type(em, ty->ptr.inner, nullptr, false);
             fputs(" *", em->out);
-            /* Q4 & Q7: emit restrict on exclusive mutable borrows, NEVER on interior-mutable types */
+            /* Q4 & Q7: emit restrict on exclusive mutable borrows, NEVER on
+             * interior-mutable types, void *, or structs containing void * */
             bool is_excl_mut_borrow =
                 allow_restrict && !ty->ptr.is_owned && !ty->ptr.inner->is_const &&
-                !sc_type_is_interior_mutable(ty->ptr.inner);
+                !sc_type_blocks_restrict(ty->ptr.inner, nullptr);
             if (is_excl_mut_borrow) {
                 fputs("restrict ", em->out);
             }
@@ -1646,6 +1682,7 @@ bool sc_emit_c23(const ScInterner *intern,
         if (d->kind == SC_DECL_GLOBAL) {
             if (d->global.is_static) fputs("[[maybe_unused]] static ", out);
             if (d->global.is_thread_local) fputs("thread_local ", out);
+            if (d->global.is_atomic) fputs("_Atomic ", out);
             sc_emit_type(&em, d->global.resolved_type, sc_intern_str(intern, d->name), false);
             if (d->global.init != nullptr) {
                 fputs(" = ", out);

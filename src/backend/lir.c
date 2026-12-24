@@ -2710,6 +2710,16 @@ bool sc_lir_lower(ScArena *arena,
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_GLOBAL) {
+            if (d->global.is_atomic) {
+                sc_diag_error(diag, "SC0802", d->span,
+                              "native backend does not support _Atomic globals yet; compile with Backend A (C23/Fil-C)");
+                return false;
+            }
+            if (d->global.is_thread_local) {
+                sc_diag_error(diag, "SC0802", d->span,
+                              "native backend does not support thread_local globals yet; compile with Backend A (C23/Fil-C)");
+                return false;
+            }
             if (d->global.is_const && d->global.init != nullptr && d->global.init->kind == SC_EXPR_INT) {
                 gconst_count++;
             } else if (d->global.resolved_type != nullptr) {
