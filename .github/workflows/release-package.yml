@@ -24,16 +24,18 @@ jobs:
           persist-credentials: false
       - id: filc
         uses: ./.github/actions/setup-filc
+      - name: Link the pinned Fil-C installation
+        env:
+          FILC_ROOT: ${{ steps.filc.outputs.root }}
+        run: sudo ln -sT "$FILC_ROOT" /opt/fil
       - name: Build and verify the tagged source archive
         id: package
         shell: bash
-        env:
-          FILC_ROOT: ${{ steps.filc.outputs.root }}
         run: |
           commit="$(git rev-parse --verify "${GITHUB_REF}^{commit}")"
           test "$commit" = "$(git rev-parse HEAD)"
-          make -j4 FILCC="$FILC_ROOT/bin/filcc" dist DIST_REV="$GITHUB_REF"
-          make -j4 FILCC="$FILC_ROOT/bin/filcc" check-release DIST_REV="$GITHUB_REF_NAME"
+          make -j4 dist DIST_REV="$GITHUB_REF"
+          make -j4 check-release DIST_REV="$GITHUB_REF_NAME"
           printf 'base=build/safec23-%s\n' "$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
