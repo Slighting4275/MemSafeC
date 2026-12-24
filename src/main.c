@@ -108,12 +108,17 @@ static bool build_c(ScFrontend *fe, const ScDriverOptions *o) {
 }
 
 int main(int argc, char **argv) {
-    ScDriverOptions o;
+    ScDriverOptions o = {};
     int status = sc_driver_parse(argc, argv, &o, stdout, stderr);
     if (status >= 0) return status;
-    if (o.command == SC_CMD_BINDGEN) return run_bindgen(&o);
+    if (o.command == SC_CMD_BINDGEN) {
+        int rc = run_bindgen(&o);
+        sc_driver_options_destroy(&o);
+        return rc;
+    }
 
-    ScFrontendSource sources[SC_MAX_INPUTS] = {};
+    ScFrontendSource *sources = calloc(o.input_count > 0 ? o.input_count : 1, sizeof(*sources));
+    if (sources == nullptr) abort();
     for (size_t i = 0; i < o.input_count; ++i) sources[i] = (ScFrontendSource){ .path = o.inputs[i] };
     const ScFrontendOptions frontend = {
         .sources = sources, .source_count = o.input_count,
@@ -141,6 +146,10 @@ int main(int argc, char **argv) {
             }
         }
         sc_frontend_destroy(&fe);
-        if (!retry) return ok ? 0 : 1;
+        if (!retry) {
+            free(sources);
+            sc_driver_options_destroy(&o);
+            return ok ? 0 : 1;
+        }
     }
 }

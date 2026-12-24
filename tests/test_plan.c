@@ -156,6 +156,8 @@ static const PlanStep PLAN[] = {
     { T | P | S, "Checking runtime and native failure contracts", { "@t/runtime_contract_test", "@bin" } },
     { T | P | S, "Checking general native arena and exit-plan lowering invariants",
       { "@t/arena_exit_wf_test", "@bin" } },
+    { T | P | S, "Checking multi-TU static isolation, duplicate diagnostics, per-TU include roots and lifted driver caps",
+      { "@t/multi_tu_wf_test", "@bin" } },
     { T | P | S, "Checking terminal review of memory safety suggestions",
       { "@t/review_test", "@bin" } },
     { T | P | S, "Checking sc_pack round trips and guarded memory access on both backends",

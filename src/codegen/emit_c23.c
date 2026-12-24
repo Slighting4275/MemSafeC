@@ -1617,7 +1617,7 @@ static void sc_emit_function(ScEmitter *em, const ScDecl *d, bool prototype_only
     bool with_body = d->func.body != nullptr && !prototype_only;
     if (d->func.is_static) fputs("static ", out);
     if (d->func.is_extern) fputs("extern ", out);
-    sc_emit_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, d->name), false);
+    sc_emit_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, sc_decl_emitted_name(d)), false);
     fputc('(', out);
     if (d->func.param_count == 0 && !d->func.is_variadic) {
         fputs("void", out);
@@ -2047,7 +2047,7 @@ bool sc_emit_c23(const ScInterner *intern,
             if (d->global.is_static) fputs("[[maybe_unused]] static ", out);
             if (d->global.is_thread_local) fputs("thread_local ", out);
             if (d->global.is_atomic) fputs("_Atomic ", out);
-            sc_emit_type(&em, d->global.resolved_type, sc_intern_str(intern, d->name), false);
+            sc_emit_type(&em, d->global.resolved_type, sc_intern_str(intern, sc_decl_emitted_name(d)), false);
             if (d->global.init != nullptr) {
                 fputs(" = ", out);
                 em.static_init = true;

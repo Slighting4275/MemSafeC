@@ -47,24 +47,45 @@ void sc_cbackend_runtime_root(char *out, size_t n) {
     snprintf(out, n, ".");
 }
 
+void sc_ccommand_destroy(ScCCommand *command) {
+    if (command == nullptr) return;
+    if (command->include_args != nullptr) {
+        for (size_t i = 0; i < command->include_arg_count; ++i) {
+            free(command->include_args[i]);
+        }
+        free(command->include_args);
+    }
+    free(command->argv);
+    *command = (ScCCommand){};
+}
+
 static bool sc_command_push(ScCCommand *command, const char *arg) {
-    if (command->argc >= SC_CC_MAX_ARGS) return false;
+    if (command->argc >= command->arg_cap) return false;
     command->argv[command->argc++] = (char *)arg;
     command->argv[command->argc] = nullptr;
     return true;
 }
 
 static bool sc_command_include(ScCCommand *command, size_t slot, const char *dir, const char *suffix) {
-    char *buf = command->include_args[slot];
-    int n = snprintf(buf, sizeof command->include_args[slot], "-I%s%s", dir, suffix);
-    return n >= 0 && (size_t)n < sizeof command->include_args[slot] && sc_command_push(command, buf);
+    int n = snprintf(nullptr, 0, "-I%s%s", dir, suffix);
+    if (n < 0 || (size_t)n >= SC_CC_INCLUDE_ARG_MAX) return false;
+    char *buf = malloc((size_t)n + 1);
+    if (buf == nullptr) abort();
+    snprintf(buf, (size_t)n + 1, "-I%s%s", dir, suffix);
+    command->include_args[slot] = buf;
+    if (slot >= command->include_arg_count) command->include_arg_count = slot + 1;
+    return sc_command_push(command, buf);
 }
 
 bool sc_cbackend_command(const ScCBackendOptions *o, const char *runtime_root, const char *c_path,
                          ScCCommand *command) {
-    command->argc = 0;
-    command->argv[0] = nullptr;
+    *command = (ScCCommand){};
     if (o->include_dir_count > SC_MAX_INCLUDE_DIRS || o->link_obj_count > SC_MAX_LINK_OBJS) return false;
+    size_t cap = 9 + 2 + o->include_dir_count + 3 + o->link_obj_count;
+    command->argv = calloc(cap + 1, sizeof(*command->argv));
+    command->include_args = calloc(o->include_dir_count + 2, sizeof(*command->include_args));
+    if (command->argv == nullptr || command->include_args == nullptr) abort();
+    command->arg_cap = cap;
     /* M5c: --trap-overflow checks are explicit SC_OVF_* calls in the emitted C
      * (GCC's -ftrapv misses some multiplications), so wrap semantics are
      * always requested for everything else. */
@@ -85,6 +106,7 @@ bool sc_cbackend_command(const ScCBackendOptions *o, const char *runtime_root, c
     ok = ok && sc_command_push(command, "-o") && sc_command_push(command, o->output_path) &&
          sc_command_push(command, c_path);
     for (size_t i = 0; ok && i < o->link_obj_count; ++i) ok = sc_command_push(command, o->link_objs[i]);
+    if (!ok) sc_ccommand_destroy(command);
     return ok;
 }
 
@@ -125,15 +147,14 @@ bool sc_cbackend_build(ScFrontend *fe, const ScCBackendOptions *o) {
 
     char root[4096] = {};
     sc_cbackend_runtime_root(root, sizeof root);
-    ScCCommand *command = malloc(sizeof *command);
-    if (command == nullptr) abort();
-    bool ok = sc_cbackend_command(o, root, c_path, command);
+    ScCCommand command = {};
+    bool ok = sc_cbackend_command(o, root, c_path, &command);
     if (!ok) {
         sc_diag_error(&fe->diag, "SC0801", nowhere, "backend C23 compiler command does not fit its limits");
-    } else if (sc_run_argv(command->argv) != 0) {
+    } else if (sc_run_argv(command.argv) != 0) {
         sc_diag_error(&fe->diag, "SC0801", nowhere, "backend C23 compiler failed");
         ok = false;
     }
-    free(command);
+    sc_ccommand_destroy(&command);
     return ok;
 }

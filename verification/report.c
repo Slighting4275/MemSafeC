@@ -142,7 +142,8 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
     const char *const command[] = { "make", "--no-print-directory", filcc_arg, gate->target, nullptr };
     struct timespec start,end;
     REQUIRE(clock_gettime(CLOCK_MONOTONIC,&start)==0);
-    Result result = run_command_timeout(command, 600);
+    static constexpr int GATE_TIMEOUT_SECONDS = 1200;
+    Result result = run_command_timeout(command, GATE_TIMEOUT_SECONDS);
     REQUIRE(clock_gettime(CLOCK_MONOTONIC,&end)==0);
     gate->elapsed_seconds=(double)(end.tv_sec-start.tv_sec)+(double)(end.tv_nsec-start.tv_nsec)/1000000000.0;
     gate->exit_status = result.status;
@@ -157,7 +158,8 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          strstr(result.out.data, "PASS [opt_wf_test] MSC-025 volatile VRP/LIR stack promotion & 3-way trap-preservation differential oracle") == nullptr ||
                          strstr(result.out.data, "PASS [intern_wf_test] cap boundaries, overflow guards, rehash bijection, load factor, transactional publication") == nullptr ||
                          strstr(result.out.data, "PASS [runtime_contract_test] all Rank #1 MSC-024 runtime & native failure contracts verified") == nullptr ||
-                         strstr(result.out.data, "PASS [arena-exit-wf] all Rank #2 general native arena & exit-plan invariant checks passed") == nullptr;
+                         strstr(result.out.data, "PASS [arena-exit-wf] all Rank #2 general native arena & exit-plan invariant checks passed") == nullptr ||
+                         strstr(result.out.data, "PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps") == nullptr;
         const char *summary = strstr(result.out.data, "PASS production translation summary: ");
         gate->omitted |= summary == nullptr ||
                          sscanf(summary, "PASS production translation summary: %5u accepted, %5u unsupported, %5u x86-64 correspondences",

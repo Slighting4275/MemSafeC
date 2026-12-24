@@ -35,15 +35,21 @@ static bool frontend_parse_source(ScFrontend *fe, const ScFrontendSource *source
 }
 
 /* Each source is its own preprocessing unit; their declarations form one
- * whole-program translation unit in source order (Q19). */
+ * whole-program translation unit in source order (Q19), with each top-level
+ * declaration tagged by its originating tu_id. */
 static bool frontend_parse(ScFrontend *fe) {
     const ScFrontendOptions *o = &fe->options;
-    const ScPpOptions pp = { .include_dirs = o->include_dirs, .include_dir_count = o->include_dir_count };
     ScTranslationUnit *units = calloc(o->source_count != 0 ? o->source_count : 1, sizeof *units);
     if (units == nullptr) abort();
     size_t total = 0;
     bool ok = true;
     for (size_t i = 0; ok && i < o->source_count; ++i) {
+        const ScPpOptions pp = {
+            .include_dirs = o->include_dirs,
+            .include_dir_count = o->include_dir_count,
+            .tu_include_dirs = o->sources[i].include_dirs,
+            .tu_include_dir_count = o->sources[i].include_dir_count,
+        };
         ok = frontend_parse_source(fe, &o->sources[i], &pp, &units[i]);
         if (units[i].decl_count > SIZE_MAX - total) abort();
         total += units[i].decl_count;
@@ -52,9 +58,13 @@ static bool frontend_parse(ScFrontend *fe) {
         fe->tu = (ScTranslationUnit){
             .decl_count = total,
             .decls = total > 0 ? sc_arena_alloc_array(&fe->arena, ScDecl *, total) : nullptr,
+            .tu_count = (uint32_t)o->source_count,
         };
         size_t at = 0;
         for (size_t i = 0; i < o->source_count; ++i) {
+            for (size_t j = 0; j < units[i].decl_count; ++j) {
+                units[i].decls[j]->tu_id = (uint32_t)i;
+            }
             if (units[i].decl_count > 0) memcpy(fe->tu.decls + at, units[i].decls, units[i].decl_count * sizeof(ScDecl *));
             at += units[i].decl_count;
         }

@@ -3550,7 +3550,7 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
             bool is_mtx = (gty != nullptr && gty->kind == SC_TY_STRUCT &&
                            gty->record != nullptr && gty->record->is_mutex);
             tc.globals[tc.global_count++] = (ScGlobalInfo){
-                .name = d->name,
+                .name = sc_decl_emitted_name(d),
                 .span = d->span,
                 .is_const = d->global.is_const,
                 .is_atomic = d->global.is_atomic,
@@ -3566,7 +3566,7 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
                 tc.funcs = nf;
             }
             tc.funcs[tc.func_count++] = (ScFuncSummary){
-                .name = d->name,
+                .name = sc_decl_emitted_name(d),
                 .decl = d,
                 .address_taken = d->func.resolved_signature != nullptr &&
                                  d->func.resolved_signature->func.address_taken,
@@ -3623,7 +3623,7 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
                              "non-Send types (such as const Cell *, void *, or ScLockGuard) cannot be shared across threads even behind a mutex",
                              "store a Send type (such as a [[sc::cell]] struct by value or a Sync shared reference) inside [[sc::guarded_by]]");
             }
-            if (d->global.guarded_by == d->name) {
+            if (d->global.guarded_by == sc_decl_emitted_name(d)) {
                 sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", d->span,
                              "[[sc::guarded_by]] variable cannot be guarded by itself",
                              nullptr, 0,

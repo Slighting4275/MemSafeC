@@ -25,21 +25,23 @@ typedef enum ScCommand : uint8_t {
  * Backend A runs (cc, clang, gcc ...). */
 typedef enum ScBackend : uint8_t { SC_BACKEND_FILCC, SC_BACKEND_NATIVE, SC_BACKEND_CC } ScBackend;
 
-static constexpr size_t SC_MAX_INPUTS = 64;
-static constexpr size_t SC_MAX_INCLUDE_DIRS = 32;
+static constexpr size_t SC_MAX_INPUTS = 4096;
+static constexpr size_t SC_MAX_INCLUDE_DIRS = 4096;
 static constexpr size_t SC_MAX_LINK_OBJS = 16;
 
 typedef struct ScDriverOptions {
     ScCommand command;
     const char *command_name;
-    const char *inputs[SC_MAX_INPUTS];
+    const char **inputs;
     size_t input_count;
+    size_t input_cap;
     const char *output_path; /* Null when -o is absent. */
     ScBackend backend;
     const char *c_compiler; /* The C compiler for SC_BACKEND_CC. */
     ScTargetInfo target;    /* With --cpu-features applied. */
-    const char *include_dirs[SC_MAX_INCLUDE_DIRS];
+    const char **include_dirs;
     size_t include_dir_count;
+    size_t include_dir_cap;
     bool trap_overflow;
     bool fp_reassociate;
     bool retain_bounds_checks;
@@ -50,9 +52,13 @@ typedef struct ScDriverOptions {
     uint32_t recursion_limit;
 } ScDriverOptions;
 
-/* Parses argv. Returns -1 when compilation should proceed with *options;
- * otherwise the process exit status, after writing help or the version to out
- * or an error (with an SC00xx code) to err. */
+/* Parses argv. Returns -1 when compilation should proceed with *options (caller
+ * must release dynamic arrays with sc_driver_options_destroy); otherwise the
+ * process exit status (with any temporary allocations already released), after
+ * writing help or the version to out or an error (with an SC00xx code) to err. */
 int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *options, FILE *out, FILE *err);
+
+/* Releases heap-allocated input and include-directory arrays inside *options. */
+void sc_driver_options_destroy(ScDriverOptions *options);
 
 #endif /* SC_DRIVER_OPTIONS_H */

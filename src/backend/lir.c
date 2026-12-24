@@ -2811,7 +2811,7 @@ bool sc_lir_lower(ScArena *arena,
             if (d->kind == SC_DECL_GLOBAL && d->global.is_const &&
                 d->global.init != nullptr && d->global.init->kind == SC_EXPR_INT) {
                 gconsts[gi++] = (ScLirGlobalConst){
-                    .name = d->name,
+                    .name = sc_decl_emitted_name(d),
                     .val = (int64_t)d->global.init->int_lit.val,
                 };
             } else if (d->kind == SC_DECL_ENUM) {
@@ -2838,7 +2838,7 @@ bool sc_lir_lower(ScArena *arena,
             uint32_t off = lir_alloc_data(out_prog, diag, d->span, sz, al);
             if (off == UINT32_MAX) return false;
             gvars[vi++] = (ScLirGlobalVar){
-                .name = d->name,
+                .name = sc_decl_emitted_name(d),
                 .data_off = off,
                 .scalar_size = lir_scalar_size(target, gty),
                 .is_f32 = lir_is_f32(gty),
@@ -2852,7 +2852,7 @@ bool sc_lir_lower(ScArena *arena,
         const ScDecl *d = fn_decls[i];
 
         ScLirFunc *fn = &out_prog->funcs[fi++];
-        fn->name = d->name;
+        fn->name = sc_decl_emitted_name(d);
         fn->span = d->span;
         fn->param_count = (uint32_t)d->func.param_count;
         if (out_prog->debug_info) {

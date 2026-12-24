@@ -288,7 +288,7 @@ static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const ch
     if (rel_path == nullptr || rel_path[0] == '\0') {
         return SC_FILE_NONE;
     }
-    char path_buf[1024] = {};
+    char path_buf[4096] = {};
 
     /* 1. Relative to current file's directory */
     const ScSourceFile *cf = sc_srcmgr_get(pp->srcmgr, cur_file);
@@ -305,7 +305,22 @@ static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const ch
         }
     }
 
-    /* 2. Configured -I include directories (zero silent truncation) */
+    /* 2. Per-TU private include directories (take precedence over global -I) */
+    if (pp->opts != nullptr) {
+        for (size_t i = 0; i < pp->opts->tu_include_dir_count; ++i) {
+            const char *dir = pp->opts->tu_include_dirs[i];
+            if (dir == nullptr) continue;
+            if (!sc_pp_join_path(path_buf, sizeof(path_buf), dir, strlen(dir), rel_path)) {
+                continue;
+            }
+            ScFileId fid = sc_srcmgr_load_file(pp->srcmgr, path_buf);
+            if (fid != SC_FILE_NONE) {
+                return fid;
+            }
+        }
+    }
+
+    /* 3. Configured global -I include directories (zero silent truncation) */
     if (pp->opts != nullptr) {
         for (size_t i = 0; i < pp->opts->include_dir_count; ++i) {
             const char *dir = pp->opts->include_dirs[i];
@@ -320,7 +335,7 @@ static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const ch
         }
     }
 
-    /* 3. Direct path */
+    /* 4. Direct path */
     return sc_srcmgr_load_file(pp->srcmgr, rel_path);
 }
 

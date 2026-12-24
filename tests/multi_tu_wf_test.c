@@ -1,0 +1,712 @@
+#define _POSIX_C_SOURCE 200809L
+
+/*
+ * Multi-TU Isolation & Driver Plumbing Test Suite (`multi-tu-wf-test`)
+ *
+ * Group 1: TU-private `static` function & global isolation on BOTH Backend A
+ *          (--backend=filcc) and Backend B (--backend=native), including
+ *          scalar const globals, .data array globals, forward static
+ *          prototypes, mixed static vs non-static same-name symbols across
+ *          TUs, emitted-name mangling verification, and cross-TU visibility
+ *          rejection.
+ * Group 2: Explicit compile-time sema diagnostics (SC0227) for duplicate
+ *          non-static functions, duplicate non-static globals, duplicate
+ *          same-TU static functions/globals, conflicting static/non-static
+ *          linkage within one TU, colliding enum variants across distinct
+ *          enum types, and conflicting typedef redefinitions (while preserving
+ *          identical shared-header typedef/tag re-declarations).
+ * Group 3: Per-TU include search root isolation (`ScFrontendSource.include_dirs`)
+ *          resolving each TU's private `priv.h` without shadowing or leaking
+ *          to sibling TUs, executed on both Backend A and Backend B.
+ * Group 4: Lifted fixed driver caps (>64 input files and >32 -I include dirs)
+ *          verified both in `sc_driver_parse` and end-to-end through the CLI
+ *          compiler on both backends.
+ */
+
+#include "backend/native.h"
+#include "codegen/emit_c23.h"
+#include "common/target.h"
+#include "driver/cbackend.h"
+#include "driver/frontend.h"
+#include "driver/options.h"
+#include "test_process.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static void write_text_file(const char *path, const char *text) {
+    FILE *fp = fopen(path, "wb");
+    REQUIRE(fp != nullptr);
+    size_t len = strlen(text);
+    REQUIRE(fwrite(text, 1, len, fp) == len);
+    REQUIRE(fclose(fp) == 0);
+}
+
+static void make_dir(const char *path) {
+    REQUIRE(mkdir(path, 0700) == 0);
+}
+
+typedef struct MultiCheckResult {
+    bool ok;
+    char diag[4096];
+    char emitted[16384];
+} MultiCheckResult;
+
+static MultiCheckResult check_multi_tu(const ScFrontendSource *sources,
+                                       size_t source_count,
+                                       const char *const *global_inc,
+                                       size_t global_inc_count,
+                                       bool emit_c) {
+    MultiCheckResult res = {};
+    ScTargetInfo target = sc_target_default();
+    FILE *df = tmpfile();
+    REQUIRE(df != nullptr);
+
+    ScFrontendOptions opts = {
+        .sources = sources,
+        .source_count = source_count,
+        .include_dirs = global_inc,
+        .include_dir_count = global_inc_count,
+        .target = &target,
+        .diagnostics = df,
+    };
+    ScFrontend fe = {};
+    sc_frontend_init(&fe, &opts);
+    ScFrontendStage stage = sc_frontend_run(&fe, SC_STAGE_CHECKED);
+    res.ok = (stage == SC_STAGE_CHECKED && !fe.failed && !sc_diag_has_errors(&fe.diag));
+
+    if (res.ok && emit_c) {
+        FILE *cf = tmpfile();
+        REQUIRE(cf != nullptr);
+        ScEmitOptions eopts = {};
+        REQUIRE(sc_emit_c23(&fe.intern, &fe.sema, &fe.tu, &eopts, cf));
+        REQUIRE(fflush(cf) == 0 && fseek(cf, 0, SEEK_SET) == 0);
+        size_t cn = fread(res.emitted, 1, sizeof(res.emitted) - 1, cf);
+        res.emitted[cn] = '\0';
+        REQUIRE(fclose(cf) == 0);
+    }
+
+    REQUIRE(fflush(df) == 0 && fseek(df, 0, SEEK_SET) == 0);
+    size_t dn = fread(res.diag, 1, sizeof(res.diag) - 1, df);
+    res.diag[dn] = '\0';
+    REQUIRE(fclose(df) == 0);
+
+    sc_frontend_destroy(&fe);
+    return res;
+}
+
+static void expect_multi_fail(const char *label,
+                              const ScFrontendSource *sources,
+                              size_t count,
+                              const char *code) {
+    MultiCheckResult r = check_multi_tu(sources, count, nullptr, 0, false);
+    if (r.ok || strstr(r.diag, code) == nullptr) {
+        fprintf(stderr, "FAIL [multi_tu_wf_test] expected %s for %s (ok=%d):\n%s\n",
+                code, label, (int)r.ok, r.diag);
+        exit(1);
+    }
+}
+
+static void expect_multi_pass(const char *label,
+                              const ScFrontendSource *sources,
+                              size_t count) {
+    MultiCheckResult r = check_multi_tu(sources, count, nullptr, 0, false);
+    if (!r.ok) {
+        fprintf(stderr, "FAIL [multi_tu_wf_test] expected PASS for %s:\n%s\n",
+                label, r.diag);
+        exit(1);
+    }
+}
+
+static void run_cli_build_and_exec(const char *compiler,
+                                   const char *backend_flag,
+                                   const char *out_bin,
+                                   const char *const *extra_args,
+                                   size_t extra_count) {
+    const char **argv = calloc(6 + extra_count + 1, sizeof(*argv));
+    REQUIRE(argv != nullptr);
+    size_t k = 0;
+    argv[k++] = compiler;
+    argv[k++] = "build";
+    argv[k++] = backend_flag;
+    argv[k++] = "--no-review";
+    argv[k++] = "-o";
+    argv[k++] = out_bin;
+    for (size_t i = 0; i < extra_count; ++i) argv[k++] = extra_args[i];
+    argv[k] = nullptr;
+
+    Result build_res = run_command_timeout(argv, 120);
+    if (build_res.status != 0) {
+        fprintf(stderr, "FAIL [multi_tu_wf_test] build (%s) failed (status %d):\nstdout:\n%s\nstderr:\n%s\n",
+                backend_flag, build_res.status, build_res.out.data, build_res.err.data);
+        free_result(build_res);
+        free(argv);
+        exit(1);
+    }
+    free_result(build_res);
+    free(argv);
+
+    const char *const run_argv[] = { out_bin, nullptr };
+    Result exec_res = run_command_timeout(run_argv, 30);
+    if (exec_res.status != 0) {
+        fprintf(stderr, "FAIL [multi_tu_wf_test] exec (%s -> %s) exited %d:\nstdout:\n%s\nstderr:\n%s\n",
+                backend_flag, out_bin, exec_res.status, exec_res.out.data, exec_res.err.data);
+        free_result(exec_res);
+        exit(1);
+    }
+    free_result(exec_res);
+}
+
+/* Group 1: TU-private `static` isolation on Backend A (--backend=filcc) and Backend B (--backend=native). */
+static void test_group1_static_isolation(const char *compiler) {
+    char tmp[] = "build/multi-tu-g1.XXXXXX";
+    REQUIRE(mkdtemp(tmp) != nullptr);
+
+    char path_a[512], path_b[512], path_c[512], bin_filc[512], bin_native[512];
+    snprintf(path_a, sizeof(path_a), "%s/tu_a.sc", tmp);
+    snprintf(path_b, sizeof(path_b), "%s/tu_b.sc", tmp);
+    snprintf(path_c, sizeof(path_c), "%s/tu_c.sc", tmp);
+    snprintf(bin_filc, sizeof(bin_filc), "%s/prog_filc", tmp);
+    snprintf(bin_native, sizeof(bin_native), "%s/prog_native", tmp);
+
+    /* Three TUs:
+     * - tu_a: static const k=17, static const table[2]={3,4}, forward static helper(), static shared_name()=11
+     * - tu_b: static const k=200, static const table[2]={5,6}, static helper(), static shared_name()=22
+     * - tu_c: non-static shared_name()=33, main() combines all three TUs and checks exact values. */
+    const char *src_a =
+        "static const int k = 17;\n"
+        "static const int table[2] = { 3, 4 };\n"
+        "static int helper(void);\n"
+        "static int shared_name(void) { return 11; }\n"
+        "int from_a(void) { return helper() + table[1u] + shared_name(); }\n"
+        "static int helper(void) { return k + table[0u]; }\n";
+    const char *src_b =
+        "static const int k = 200;\n"
+        "static const int table[2] = { 5, 6 };\n"
+        "static int helper(void) { return k + table[0u]; }\n"
+        "static int shared_name(void) { return 22; }\n"
+        "int from_b(void) { return helper() + table[1u] + shared_name(); }\n";
+    const char *src_c =
+        "int from_a(void);\n"
+        "int from_b(void);\n"
+        "int shared_name(void) { return 33; }\n"
+        "int main(void) {\n"
+        "    int a = from_a();\n"
+        "    int b = from_b();\n"
+        "    int c = shared_name();\n"
+        "    if (a != (17 + 3 + 4 + 11)) return 1;\n"
+        "    if (b != (200 + 5 + 6 + 22)) return 2;\n"
+        "    if (c != 33) return 3;\n"
+        "    return 0;\n"
+        "}\n";
+
+    write_text_file(path_a, src_a);
+    write_text_file(path_b, src_b);
+    write_text_file(path_c, src_c);
+
+    /* Verify emitted C mangles TU-private statics and keeps main / non-static unmangled. */
+    ScFrontendSource mem_sources[3] = {
+        { .path = "tu_a.sc", .text = src_a, .length = strlen(src_a) },
+        { .path = "tu_b.sc", .text = src_b, .length = strlen(src_b) },
+        { .path = "tu_c.sc", .text = src_c, .length = strlen(src_c) },
+    };
+    MultiCheckResult em = check_multi_tu(mem_sources, 3, nullptr, 0, true);
+    REQUIRE(em.ok);
+    REQUIRE(strstr(em.emitted, "__sc_tu0_helper") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu1_helper") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu0_k") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu1_k") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu0_shared_name") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu1_shared_name") != nullptr);
+    REQUIRE(strstr(em.emitted, "int32_t shared_name(void)") != nullptr);
+    REQUIRE(strstr(em.emitted, "int32_t main(void)") != nullptr);
+
+    /* Compile & execute on BOTH --backend=filcc and --backend=native. */
+    const char *files[3] = { path_a, path_b, path_c };
+    run_cli_build_and_exec(compiler, "--backend=filcc", bin_filc, files, 3);
+    run_cli_build_and_exec(compiler, "--backend=native", bin_native, files, 3);
+
+    /* Cross-TU reference to another TU's static function or global must fail with SC0212. */
+    const char *priv_def = "static const int secret_val = 42;\nstatic int secret_fn(void) { return secret_val; }\n";
+    const char *call_priv_fn = "int main(void) { return secret_fn(); }\n";
+    const char *read_priv_val = "int main(void) { return secret_val; }\n";
+    ScFrontendSource leak_fn[2] = {
+        { .path = "a.sc", .text = priv_def, .length = strlen(priv_def) },
+        { .path = "b.sc", .text = call_priv_fn, .length = strlen(call_priv_fn) },
+    };
+    expect_multi_fail("cross-TU static function visibility", leak_fn, 2, "SC0212");
+    ScFrontendSource leak_val[2] = {
+        { .path = "a.sc", .text = priv_def, .length = strlen(priv_def) },
+        { .path = "b.sc", .text = read_priv_val, .length = strlen(read_priv_val) },
+    };
+    expect_multi_fail("cross-TU static global visibility", leak_val, 2, "SC0212");
+
+    /* Cleanup temp files. */
+    char bin_filc_c[520];
+    snprintf(bin_filc_c, sizeof(bin_filc_c), "%s.c", bin_filc);
+    unlink(path_a);
+    unlink(path_b);
+    unlink(path_c);
+    unlink(bin_filc);
+    unlink(bin_filc_c);
+    unlink(bin_native);
+    rmdir(tmp);
+}
+
+/* Group 2: Explicit compile-time sema rejections for duplicate / conflicting symbols. */
+static void test_group2_duplicate_diagnostics(void) {
+    /* 1. Duplicate non-static function across TUs */
+    const char *dup_fn_a = "int foo(void) { return 1; }\n";
+    const char *dup_fn_b = "int foo(void) { return 2; }\nint main(void) { return foo(); }\n";
+    ScFrontendSource dup_fn[2] = {
+        { .path = "a.sc", .text = dup_fn_a, .length = strlen(dup_fn_a) },
+        { .path = "b.sc", .text = dup_fn_b, .length = strlen(dup_fn_b) },
+    };
+    expect_multi_fail("duplicate non-static function across TUs", dup_fn, 2, "SC0227");
+
+    /* 2. Duplicate non-static global across TUs */
+    const char *dup_g_a = "const int g_val = 1;\n";
+    const char *dup_g_b = "const int g_val = 2;\nint main(void) { return g_val; }\n";
+    ScFrontendSource dup_g[2] = {
+        { .path = "a.sc", .text = dup_g_a, .length = strlen(dup_g_a) },
+        { .path = "b.sc", .text = dup_g_b, .length = strlen(dup_g_b) },
+    };
+    expect_multi_fail("duplicate non-static global across TUs", dup_g, 2, "SC0227");
+
+    /* 3. Duplicate static function within the SAME TU */
+    const char *dup_sfn_src =
+        "static int helper(void) { return 1; }\n"
+        "static int helper(void) { return 2; }\n"
+        "int main(void) { return helper(); }\n";
+    ScFrontendSource dup_sfn[1] = {
+        { .path = "same.sc", .text = dup_sfn_src, .length = strlen(dup_sfn_src) },
+    };
+    expect_multi_fail("duplicate static function in same TU", dup_sfn, 1, "SC0227");
+
+    /* 4. Duplicate static global within the SAME TU */
+    const char *dup_sg_src =
+        "static const int k = 1;\n"
+        "static const int k = 2;\n"
+        "int main(void) { return k; }\n";
+    ScFrontendSource dup_sg[1] = {
+        { .path = "same.sc", .text = dup_sg_src, .length = strlen(dup_sg_src) },
+    };
+    expect_multi_fail("duplicate static global in same TU", dup_sg, 1, "SC0227");
+
+    /* 5. Conflicting static and non-static function declaration in the SAME TU */
+    const char *conflict_link_src =
+        "static int f(void);\n"
+        "int f(void) { return 1; }\n"
+        "int main(void) { return f(); }\n";
+    ScFrontendSource conflict_link[1] = {
+        { .path = "same.sc", .text = conflict_link_src, .length = strlen(conflict_link_src) },
+    };
+    expect_multi_fail("conflicting static vs non-static in same TU", conflict_link, 1, "SC0227");
+
+    /* 6. Colliding enum variant names across distinct enum types */
+    const char *enum_a = "enum ColorA { SHARED_TAG = 1 };\n";
+    const char *enum_b = "enum ColorB { SHARED_TAG = 2 };\nint main(void) { return (int)SHARED_TAG; }\n";
+    ScFrontendSource dup_enum[2] = {
+        { .path = "a.sc", .text = enum_a, .length = strlen(enum_a) },
+        { .path = "b.sc", .text = enum_b, .length = strlen(enum_b) },
+    };
+    expect_multi_fail("colliding enum variants across distinct enums", dup_enum, 2, "SC0227");
+
+    /* 7. Conflicting typedef redefinitions targeting different types */
+    const char *td_a = "#include <stdint.h>\ntypedef int32_t Alias;\n";
+    const char *td_b = "#include <stdint.h>\ntypedef uint32_t Alias;\nint main(void) { Alias x = 0; return (int)x; }\n";
+    ScFrontendSource bad_td[2] = {
+        { .path = "a.sc", .text = td_a, .length = strlen(td_a) },
+        { .path = "b.sc", .text = td_b, .length = strlen(td_b) },
+    };
+    expect_multi_fail("conflicting typedef redefinition (int32_t vs uint32_t)", bad_td, 2, "SC0227");
+
+    const char *td_sl_a = "#include <stdint.h>\ntypedef const int32_t[_Slice] View;\n";
+    const char *td_sl_b = "#include <stdint.h>\ntypedef int32_t[_Slice] View;\nint main(void) { return 0; }\n";
+    ScFrontendSource bad_td_sl[2] = {
+        { .path = "a.sc", .text = td_sl_a, .length = strlen(td_sl_a) },
+        { .path = "b.sc", .text = td_sl_b, .length = strlen(td_sl_b) },
+    };
+    expect_multi_fail("conflicting typedef redefinition (const slice vs mut slice)", bad_td_sl, 2, "SC0227");
+
+    /* 8. Positive control: identical typedef and identical enum from a shared header across two TUs */
+    const char *ok_a =
+        "#include <stdint.h>\n"
+        "enum SharedE { SE_ONE = 1, SE_TWO = 2 };\n"
+        "typedef const int32_t[_Slice] View;\n"
+        "int use_a(void) { return (int)SE_ONE; }\n";
+    const char *ok_b =
+        "#include <stdint.h>\n"
+        "enum SharedE { SE_ONE = 1, SE_TWO = 2 };\n"
+        "typedef const int32_t[_Slice] View;\n"
+        "int use_a(void);\n"
+        "int main(void) { return use_a() + (int)SE_TWO - 3; }\n";
+    ScFrontendSource ok_shared[2] = {
+        { .path = "a.sc", .text = ok_a, .length = strlen(ok_a) },
+        { .path = "b.sc", .text = ok_b, .length = strlen(ok_b) },
+    };
+    expect_multi_pass("identical shared-header typedef and enum across TUs", ok_shared, 2);
+}
+
+/* Group 3: Per-TU include search root isolation (both Backend A and Backend B). */
+static void test_group3_per_tu_include_roots(void) {
+    char tmp[] = "build/multi-tu-g3.XXXXXX";
+    REQUIRE(mkdtemp(tmp) != nullptr);
+
+    char dir_a[512], dir_b[512], dir_g[512];
+    char priv_a[540], priv_b[540], priv_g[540], pub_g[540], only_a[540];
+    snprintf(dir_a, sizeof(dir_a), "%s/pkg_a", tmp);
+    snprintf(dir_b, sizeof(dir_b), "%s/pkg_b", tmp);
+    snprintf(dir_g, sizeof(dir_g), "%s/global", tmp);
+    make_dir(dir_a);
+    make_dir(dir_b);
+    make_dir(dir_g);
+
+    snprintf(priv_a, sizeof(priv_a), "%s/priv.h", dir_a);
+    snprintf(only_a, sizeof(only_a), "%s/only_a.h", dir_a);
+    snprintf(priv_b, sizeof(priv_b), "%s/priv.h", dir_b);
+    snprintf(priv_g, sizeof(priv_g), "%s/priv.h", dir_g);
+    snprintf(pub_g, sizeof(pub_g), "%s/pub.h", dir_g);
+
+    write_text_file(priv_a, "#define PRIV_VAL 31\n");
+    write_text_file(only_a, "#define ONLY_A_VAL 1\n");
+    write_text_file(priv_b, "#define PRIV_VAL 69\n");
+    write_text_file(priv_g, "#define PRIV_VAL 999\n");
+    write_text_file(pub_g, "#define PUB_VAL 100\n");
+
+    const char *tu_a_src =
+        "#include \"priv.h\"\n"
+        "#include \"pub.h\"\n"
+        "#include \"only_a.h\"\n"
+        "int get_a(void) { return PRIV_VAL + PUB_VAL + ONLY_A_VAL; }\n";
+    const char *tu_b_src =
+        "#include \"priv.h\"\n"
+        "#include \"pub.h\"\n"
+        "int get_a(void);\n"
+        "int main(void) {\n"
+        "    if (get_a() != 132) return 1;\n"
+        "    if ((PRIV_VAL + PUB_VAL) != 169) return 2;\n"
+        "    return 0;\n"
+        "}\n";
+
+    const char *inc_a[1] = { dir_a };
+    const char *inc_b[1] = { dir_b };
+    const char *inc_g[1] = { dir_g };
+    ScFrontendSource sources[2] = {
+        { .path = "tu_a.sc", .text = tu_a_src, .length = strlen(tu_a_src), .include_dirs = inc_a, .include_dir_count = 1 },
+        { .path = "tu_b.sc", .text = tu_b_src, .length = strlen(tu_b_src), .include_dirs = inc_b, .include_dir_count = 1 },
+    };
+
+    /* Build and execute via Backend A (sc_cbackend_build) and Backend B (sc_native_compile). */
+    ScTargetInfo target = sc_target_default();
+    ScFrontend fe = {};
+    ScFrontendOptions fopts = {
+        .sources = sources,
+        .source_count = 2,
+        .include_dirs = inc_g,
+        .include_dir_count = 1,
+        .target = &target,
+        .diagnostics = stderr,
+    };
+    sc_frontend_init(&fe, &fopts);
+    REQUIRE(sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED);
+
+    char bin_a[540], bin_a_c[550], bin_b[540];
+    snprintf(bin_a, sizeof(bin_a), "%s/inc_filc", tmp);
+    snprintf(bin_a_c, sizeof(bin_a_c), "%s.c", bin_a);
+    snprintf(bin_b, sizeof(bin_b), "%s/inc_native", tmp);
+
+    ScCBackendOptions cb = {
+        .compiler = "/opt/fil/bin/filcc",
+        .filc = true,
+        .output_path = bin_a,
+    };
+    REQUIRE(sc_cbackend_build(&fe, &cb));
+    Result ra = run_command_timeout((const char *const[]){ bin_a, nullptr }, 30);
+    REQUIRE(ra.status == 0);
+    free_result(ra);
+
+    ScNativeOptions nopts = {};
+    ScNativeImage image = {};
+    char lerr[256] = {};
+    REQUIRE(sc_native_compile(&fe.arena, &fe.intern, &fe.diag, &fe.sema, &fe.tu, &nopts, &image, lerr, sizeof(lerr)) == SC_NATIVE_OK);
+    REQUIRE(sc_native_write_executable(&image, &target, &fe.intern, &fe.sources, false, bin_b));
+    sc_native_image_destroy(&image);
+    Result rb = run_command_timeout((const char *const[]){ bin_b, nullptr }, 30);
+    REQUIRE(rb.status == 0);
+    free_result(rb);
+    sc_frontend_destroy(&fe);
+
+    /* Negative control: TU B cannot include TU A's private header `only_a.h`. */
+    const char *tu_b_leak = "#include \"only_a.h\"\nint main(void) { return ONLY_A_VAL; }\n";
+    ScFrontendSource leak_sources[2] = {
+        { .path = "tu_a.sc", .text = tu_a_src, .length = strlen(tu_a_src), .include_dirs = inc_a, .include_dir_count = 1 },
+        { .path = "tu_b.sc", .text = tu_b_leak, .length = strlen(tu_b_leak), .include_dirs = inc_b, .include_dir_count = 1 },
+    };
+    MultiCheckResult leak = check_multi_tu(leak_sources, 2, inc_g, 1, false);
+    REQUIRE(!leak.ok && strstr(leak.diag, "SC0025") != nullptr);
+
+    /* Cleanup temp files. */
+    unlink(priv_a);
+    unlink(only_a);
+    unlink(priv_b);
+    unlink(priv_g);
+    unlink(pub_g);
+    unlink(bin_a);
+    unlink(bin_a_c);
+    unlink(bin_b);
+    rmdir(dir_a);
+    rmdir(dir_b);
+    rmdir(dir_g);
+    rmdir(tmp);
+}
+
+/* Group 4: Lifted fixed caps (>64 inputs and >32 -I include dirs). */
+static void test_group4_lifted_caps(const char *compiler) {
+    /* 1. Direct sc_driver_parse check with 80 inputs and 48 -I dirs */
+    static constexpr size_t N_INC = 48;
+    static constexpr size_t N_IN = 80;
+    size_t argc = 2 + 2 * N_INC + N_IN;
+    char **argv = calloc(argc + 1, sizeof(*argv));
+    REQUIRE(argv != nullptr);
+    size_t k = 0;
+    argv[k++] = (char *)"safec23";
+    argv[k++] = (char *)"check";
+    for (size_t i = 0; i < N_INC; ++i) {
+        argv[k++] = (char *)"-I";
+        argv[k++] = (char *)"inc_dir";
+    }
+    for (size_t i = 0; i < N_IN; ++i) argv[k++] = (char *)"file.sc";
+    FILE *out = tmpfile(), *err = tmpfile();
+    REQUIRE(out != nullptr && err != nullptr);
+    ScDriverOptions opts = {};
+    int status = sc_driver_parse((int)k, argv, &opts, out, err);
+    REQUIRE(status == -1);
+    REQUIRE(opts.include_dir_count == N_INC);
+    REQUIRE(opts.input_count == N_IN);
+    sc_driver_options_destroy(&opts);
+    fclose(out);
+    fclose(err);
+    free(argv);
+
+    /* 2. End-to-end 70-TU build with 36 -I directories on BOTH backends */
+    char tmp[] = "build/multi-tu-g4.XXXXXX";
+    REQUIRE(mkdtemp(tmp) != nullptr);
+
+    static constexpr size_t N_HELPERS = 69;
+    static constexpr size_t N_DIRS = 36;
+    char dir_paths[N_DIRS][512];
+    char file_paths[N_HELPERS + 1][512];
+    for (size_t i = 0; i < N_DIRS; ++i) {
+        snprintf(dir_paths[i], sizeof(dir_paths[i]), "%s/inc_%zu", tmp, i);
+        make_dir(dir_paths[i]);
+    }
+    /* Put a header in the LAST include dir (index 35 > old cap 32) to prove it is searched! */
+    char hdr_path[540];
+    snprintf(hdr_path, sizeof(hdr_path), "%s/deep_inc.h", dir_paths[N_DIRS - 1]);
+    write_text_file(hdr_path, "#define DEEP_BONUS 7\n");
+
+    for (size_t i = 0; i < N_HELPERS; ++i) {
+        snprintf(file_paths[i], sizeof(file_paths[i]), "%s/mod_%zu.sc", tmp, i);
+        char src[256];
+        snprintf(src, sizeof(src),
+                 "static const int k = %zu;\n"
+                 "static int helper(void) { return k + 1; }\n"
+                 "int fn_%zu(void) { return helper(); }\n",
+                 i, i);
+        write_text_file(file_paths[i], src);
+    }
+
+    snprintf(file_paths[N_HELPERS], sizeof(file_paths[N_HELPERS]), "%s/main.sc", tmp);
+    FILE *mfp = fopen(file_paths[N_HELPERS], "wb");
+    REQUIRE(mfp != nullptr);
+    fputs("#include \"deep_inc.h\"\n", mfp);
+    for (size_t i = 0; i < N_HELPERS; ++i) fprintf(mfp, "int fn_%zu(void);\n", i);
+    fputs("int main(void) {\n    int sum = DEEP_BONUS;\n", mfp);
+    size_t expected = 7;
+    for (size_t i = 0; i < N_HELPERS; ++i) {
+        fprintf(mfp, "    sum += fn_%zu();\n", i);
+        expected += i + 1;
+    }
+    fprintf(mfp, "    return sum == %zu ? 0 : 1;\n}\n", expected);
+    REQUIRE(fclose(mfp) == 0);
+
+    size_t extra_count = 2 * N_DIRS + (N_HELPERS + 1);
+    const char **extra = calloc(extra_count, sizeof(*extra));
+    REQUIRE(extra != nullptr);
+    k = 0;
+    for (size_t i = 0; i < N_DIRS; ++i) {
+        extra[k++] = "-I";
+        extra[k++] = dir_paths[i];
+    }
+    for (size_t i = 0; i <= N_HELPERS; ++i) extra[k++] = file_paths[i];
+
+    char bin_filc[540], bin_filc_c[550], bin_native[540];
+    snprintf(bin_filc, sizeof(bin_filc), "%s/many_filc", tmp);
+    snprintf(bin_filc_c, sizeof(bin_filc_c), "%s.c", bin_filc);
+    snprintf(bin_native, sizeof(bin_native), "%s/many_native", tmp);
+
+    run_cli_build_and_exec(compiler, "--backend=filcc", bin_filc, extra, extra_count);
+    run_cli_build_and_exec(compiler, "--backend=native", bin_native, extra, extra_count);
+    free(extra);
+
+    /* Cleanup temp tree */
+    unlink(hdr_path);
+    for (size_t i = 0; i < N_DIRS; ++i) rmdir(dir_paths[i]);
+    for (size_t i = 0; i <= N_HELPERS; ++i) unlink(file_paths[i]);
+    unlink(bin_filc);
+    unlink(bin_filc_c);
+    unlink(bin_native);
+    rmdir(tmp);
+}
+
+/* Group 5: Multi-TU static function pointers, sc_thread_spawn/sc_thread_scope_spawn,
+ * and static ScMutex / [[sc::guarded_by]] / [[sc::requires_lock]] / sc_lock_acquire. */
+static void test_group5_static_concurrency_and_fnptrs(const char *compiler) {
+    char tmp[] = "build/multi-tu-g5.XXXXXX";
+    REQUIRE(mkdtemp(tmp) != nullptr);
+
+    /* Part A: static function pointers across two TUs on BOTH --backend=filcc and --backend=native. */
+    const char *fp_a =
+        "static int transform(int x) { return x + 10; }\n"
+        "int apply_a(int x) {\n"
+        "    int (*fp)(int) = transform;\n"
+        "    return fp(x);\n"
+        "}\n";
+    const char *fp_b =
+        "static int transform(int x) { return x * 3; }\n"
+        "int apply_a(int x);\n"
+        "int main(void) {\n"
+        "    int (*fp)(int) = transform;\n"
+        "    if (apply_a(5) != 15) return 1;\n"
+        "    if (fp(5) != 15) return 2;\n"
+        "    if (apply_a(7) != 17) return 3;\n"
+        "    if (fp(7) != 21) return 4;\n"
+        "    return 0;\n"
+        "}\n";
+
+    char fp_path_a[512], fp_path_b[512], fp_bin_filc[512], fp_bin_filc_c[520], fp_bin_native[512];
+    snprintf(fp_path_a, sizeof(fp_path_a), "%s/fp_a.sc", tmp);
+    snprintf(fp_path_b, sizeof(fp_path_b), "%s/fp_b.sc", tmp);
+    snprintf(fp_bin_filc, sizeof(fp_bin_filc), "%s/fp_filc", tmp);
+    snprintf(fp_bin_filc_c, sizeof(fp_bin_filc_c), "%s.c", fp_bin_filc);
+    snprintf(fp_bin_native, sizeof(fp_bin_native), "%s/fp_native", tmp);
+    write_text_file(fp_path_a, fp_a);
+    write_text_file(fp_path_b, fp_b);
+    const char *fp_files[2] = { fp_path_a, fp_path_b };
+    run_cli_build_and_exec(compiler, "--backend=filcc", fp_bin_filc, fp_files, 2);
+    run_cli_build_and_exec(compiler, "--backend=native", fp_bin_native, fp_files, 2);
+
+    /* Part B: static ScMutex + [[sc::guarded_by]] + [[sc::requires_lock]] + sc_lock_acquire +
+     * static sc_thread_spawn / sc_thread_scope_spawn workers with colliding names across two TUs. */
+    const char *conc_a =
+        "#include <stdint.h>\n"
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static int state = 10;\n"
+        "[[sc::requires_lock(mtx)]] static int read_state(void) { return state; }\n"
+        "static int64_t worker(int x) { return (int64_t)(x + 100); }\n"
+        "static void scoped_worker(int *p) { *p += 20; }\n"
+        "int run_tu_a(void) {\n"
+        "    int total = 0;\n"
+        "    {\n"
+        "        ScLockGuard g = sc_lock_acquire(&mtx);\n"
+        "        state += 5;\n"
+        "        total += read_state();\n"
+        "        sc_lock_unlock(g);\n"
+        "    }\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, 7);\n"
+        "    total += (int)sc_thread_join(h);\n"
+        "    int local = 3;\n"
+        "    {\n"
+        "        ScThreadScope scope = sc_thread_scope();\n"
+        "        sc_thread_scope_spawn(&scope, scoped_worker, &local);\n"
+        "    }\n"
+        "    total += local;\n"
+        "    return total;\n" /* 15 + 107 + 23 = 145 */
+        "}\n";
+    const char *conc_b =
+        "#include <stdint.h>\n"
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static int state = 40;\n"
+        "[[sc::requires_lock(mtx)]] static int read_state(void) { return state; }\n"
+        "static int64_t worker(int x) { return (int64_t)(x + 200); }\n"
+        "static void scoped_worker(int *p) { *p += 50; }\n"
+        "int run_tu_a(void);\n"
+        "int main(void) {\n"
+        "    int a = run_tu_a();\n"
+        "    int b = 0;\n"
+        "    {\n"
+        "        ScLockGuard g = sc_lock_acquire(&mtx);\n"
+        "        state += 2;\n"
+        "        b += read_state();\n"
+        "        sc_lock_unlock(g);\n"
+        "    }\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, 9);\n"
+        "    b += (int)sc_thread_join(h);\n"
+        "    int local = 4;\n"
+        "    {\n"
+        "        ScThreadScope scope = sc_thread_scope();\n"
+        "        sc_thread_scope_spawn(&scope, scoped_worker, &local);\n"
+        "    }\n"
+        "    b += local;\n" /* 42 + 209 + 54 = 305 */
+        "    if (a != 145) return 1;\n"
+        "    if (b != 305) return 2;\n"
+        "    return 0;\n"
+        "}\n";
+
+    ScFrontendSource conc_mem[2] = {
+        { .path = "conc_a.sc", .text = conc_a, .length = strlen(conc_a) },
+        { .path = "conc_b.sc", .text = conc_b, .length = strlen(conc_b) },
+    };
+    MultiCheckResult em = check_multi_tu(conc_mem, 2, nullptr, 0, true);
+    if (!em.ok) {
+        fprintf(stderr, "FAIL [multi_tu_wf_test] Group 5 concurrency check failed:\n%s\n", em.diag);
+        exit(1);
+    }
+    REQUIRE(strstr(em.emitted, "__sc_tu0_mtx") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu1_mtx") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu0_state") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu1_state") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu0_read_state") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu1_read_state") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu0_worker") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu1_worker") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu0_scoped_worker") != nullptr);
+    REQUIRE(strstr(em.emitted, "__sc_tu1_scoped_worker") != nullptr);
+
+    char conc_path_a[512], conc_path_b[512], conc_bin[512], conc_bin_c[520];
+    snprintf(conc_path_a, sizeof(conc_path_a), "%s/conc_a.sc", tmp);
+    snprintf(conc_path_b, sizeof(conc_path_b), "%s/conc_b.sc", tmp);
+    snprintf(conc_bin, sizeof(conc_bin), "%s/conc_filc", tmp);
+    snprintf(conc_bin_c, sizeof(conc_bin_c), "%s.c", conc_bin);
+    write_text_file(conc_path_a, conc_a);
+    write_text_file(conc_path_b, conc_b);
+    const char *conc_files[2] = { conc_path_a, conc_path_b };
+    run_cli_build_and_exec(compiler, "--backend=filcc", conc_bin, conc_files, 2);
+
+    unlink(fp_path_a);
+    unlink(fp_path_b);
+    unlink(fp_bin_filc);
+    unlink(fp_bin_filc_c);
+    unlink(fp_bin_native);
+    unlink(conc_path_a);
+    unlink(conc_path_b);
+    unlink(conc_bin);
+    unlink(conc_bin_c);
+    rmdir(tmp);
+}
+
+int main(int argc, char **argv) {
+    const char *compiler = argc > 1 ? argv[1] : "./build/safec23";
+    test_group1_static_isolation(compiler);
+    test_group2_duplicate_diagnostics();
+    test_group3_per_tu_include_roots();
+    test_group4_lifted_caps(compiler);
+    test_group5_static_concurrency_and_fnptrs(compiler);
+    printf("PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps\n");
+    return 0;
+}

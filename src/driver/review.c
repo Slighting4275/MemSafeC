@@ -48,12 +48,16 @@ void sc_review_attach(ScReview *review, ScDiagEngine *diag) {
 }
 
 static bool check_choice(const ScFrontend *failed, const ScReviewChoice *choice) {
-    ScFrontendSource sources[SC_MAX_INPUTS];
     ScFrontendOptions options = failed->options;
     if (options.source_count > SC_MAX_INPUTS) return false;
+    ScFrontendSource *sources = calloc(options.source_count > 0 ? options.source_count : 1, sizeof *sources);
+    if (sources == nullptr) return false;
     FILE *quiet = tmpfile();
-    if (quiet == nullptr) return false;
-    memcpy(sources, options.sources, options.source_count * sizeof *sources);
+    if (quiet == nullptr) {
+        free(sources);
+        return false;
+    }
+    if (options.source_count > 0) memcpy(sources, options.sources, options.source_count * sizeof *sources);
     sources[choice->input].text = choice->text;
     sources[choice->input].length = choice->length;
     options.sources = sources;
@@ -63,6 +67,7 @@ static bool check_choice(const ScFrontend *failed, const ScReviewChoice *choice)
     bool checked = sc_frontend_run(&probe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED;
     sc_frontend_destroy(&probe);
     fclose(quiet);
+    free(sources);
     return checked;
 }
 

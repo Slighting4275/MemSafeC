@@ -10,6 +10,8 @@
 typedef struct ScPpOptions {
     const char *const *include_dirs;
     size_t include_dir_count;
+    const char *const *tu_include_dirs;
+    size_t tu_include_dir_count;
 } ScPpOptions;
 
 [[nodiscard]] bool sc_preprocess_file(ScArena *arena,

@@ -546,6 +546,8 @@ static constexpr size_t SC_MAX_FUNC_LOCKS = 8;
 typedef struct ScDecl {
     ScDeclKind kind;
     ScSymId name;
+    ScSymId emitted_name; /* Mangled symbol for TU-private static decls, or SC_SYM_NONE/name. */
+    uint32_t tu_id;       /* Originating translation unit index assigned by frontend_parse. */
     ScSpan span;
     /* Expanded definition and root source for whole-program tag merging. */
     const ScToken *tag_tokens;
@@ -609,9 +611,14 @@ typedef struct ScDecl {
     };
 } ScDecl;
 
+static inline ScSymId sc_decl_emitted_name(const ScDecl *d) {
+    return d->emitted_name != SC_SYM_NONE ? d->emitted_name : d->name;
+}
+
 typedef struct ScTranslationUnit {
     ScDecl **decls;
     size_t decl_count;
+    uint32_t tu_count;
 } ScTranslationUnit;
 
 #endif /* SC_FRONT_AST_H */

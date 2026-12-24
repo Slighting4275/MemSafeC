@@ -76,6 +76,7 @@ typedef struct ScStructInfo {
     bool needs_glue;
     ScSymId glue_name;
     ScSpan decl_span; /* the struct declaration, for the glue function's line info */
+    uint32_t decl_tu_id;
 } ScStructInfo;
 
 /* A struct whose drop is compiler-generated: it owns something and names no

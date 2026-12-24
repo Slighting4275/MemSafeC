@@ -24,9 +24,13 @@ typedef struct ScCstrUse {
 
 typedef struct ScSymEntry {
     ScSymId name;
+    ScSymId orig_name;
+    ScSymId emitted_name;
     ScType *type;
     bool is_const;
     uint32_t scope_depth;
+    uint32_t tu_id;
+    bool is_tu_private;
     uint32_t decl_id;  /* M5c: unique per declaration, indexes ScTypeChecker.decl_mutated */
     const ScCstrProof *cstr_proof;
     ScStmt *local_decl;
@@ -87,6 +91,7 @@ typedef struct ScTypeChecker {
     size_t global_sym_count;
     size_t sym_cap;
     uint32_t scope_depth;
+    uint32_t current_tu_id;
 
     ScTypedefEntry *typedefs;
     size_t td_count;
@@ -229,6 +234,8 @@ static ScVrpBinding *sc_record_vrp_binding(ScTypeChecker *tc, const ScType *type
     return binding;
 }
 
+static const ScSymEntry *sc_lookup_sym_scoped(const ScTypeChecker *tc, ScSymId name);
+
 /* M5c: an identifier place is reassigned or has its address taken. */
 static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address_taken) {
     if (place == nullptr || tc->unevaluated) return;
@@ -243,12 +250,9 @@ static void sc_mark_mutated(ScTypeChecker *tc, const ScExpr *place, bool address
         else if (tc->in_defer) binding->written_in_defer = true;
     }
     if (place->kind != SC_EXPR_IDENT) return;
-    for (size_t i = tc->sym_count; i > 0; --i) {
-        if (tc->syms[i - 1].name == place->ident ||
-            (tc->syms[i - 1].local_decl && tc->syms[i - 1].local_decl->var.name == place->ident)) {
-            tc->decl_mutated[tc->syms[i - 1].decl_id] = true;
-            return;
-        }
+    const ScSymEntry *sym = sc_lookup_sym_scoped(tc, place->ident);
+    if (sym != nullptr) {
+        tc->decl_mutated[sym->decl_id] = true;
     }
 }
 
@@ -273,6 +277,52 @@ static const ScSymEntry *sc_lookup_sym(const ScTypeChecker *tc, ScSymId name) {
         }
     }
     return nullptr;
+}
+
+/* TU-aware symbol resolution: locals shadow TU-private statics of the current
+ * TU, which in turn shadow non-static external/builtin symbols. A static symbol
+ * from another TU is never visible. */
+static const ScSymEntry *sc_lookup_sym_scoped(const ScTypeChecker *tc, ScSymId name) {
+    for (size_t i = tc->sym_count; i > 0; --i) {
+        const ScSymEntry *e = &tc->syms[i - 1];
+        if (e->scope_depth == 0) break;
+        if (e->name == name || (e->local_decl != nullptr && e->local_decl->var.name == name)) {
+            return e;
+        }
+    }
+    for (size_t i = tc->sym_count; i > 0; --i) {
+        const ScSymEntry *e = &tc->syms[i - 1];
+        if (e->scope_depth > 0) continue;
+        if (e->is_tu_private && e->tu_id == tc->current_tu_id &&
+            (e->orig_name == name || e->name == name)) {
+            return e;
+        }
+    }
+    for (size_t i = tc->sym_count; i > 0; --i) {
+        const ScSymEntry *e = &tc->syms[i - 1];
+        if (e->scope_depth > 0 || e->is_tu_private) continue;
+        if (e->name == name) return e;
+    }
+    return nullptr;
+}
+
+static ScSymId sc_mangle_tu_sym(ScInterner *intern, uint32_t tu_id, ScSymId name) {
+    const char *raw = sc_intern_str(intern, name);
+    size_t raw_len = sc_intern_len(intern, name);
+    char prefix[32];
+    int plen = snprintf(prefix, sizeof(prefix), "__sc_tu%u_", tu_id);
+    if (plen <= 0 || (size_t)plen >= sizeof(prefix)) abort();
+    size_t total = 0;
+    if (ckd_add(&total, (size_t)plen, raw_len)) abort();
+    char stack_buf[256];
+    char *buf = total < sizeof(stack_buf) ? stack_buf : malloc(total + 1);
+    if (buf == nullptr) abort();
+    memcpy(buf, prefix, (size_t)plen);
+    memcpy(buf + plen, raw, raw_len);
+    buf[total] = '\0';
+    ScSymId id = sc_intern_n(intern, buf, total);
+    if (buf != stack_buf) free(buf);
+    return id;
 }
 
 /* ---- Drop glue (ADR 0001) -------------------------------------------------
@@ -1308,6 +1358,47 @@ static bool sc_type_is_atomic_scalar(const ScType *t) {
     return t->prim == SC_PRIM_BOOL || sc_type_is_integer(t);
 }
 
+/* Strict type identity for typedef redefinition checks: permits identical
+ * re-declarations from a shared header while rejecting any differing type or
+ * qualifier target. */
+static bool sc_typedef_types_same(const ScType *a, const ScType *b) {
+    if (a == b) return true;
+    if (a == nullptr || b == nullptr) return false;
+    if (a->kind == SC_TY_ERROR || b->kind == SC_TY_ERROR) return true;
+    if (a->kind != b->kind || a->is_const != b->is_const || a->is_volatile != b->is_volatile) return false;
+    switch (a->kind) {
+        case SC_TY_PRIM:   return a->prim == b->prim;
+        case SC_TY_BITINT: return a->bitint.bits == b->bitint.bits && a->bitint.is_unsigned == b->bitint.is_unsigned;
+        case SC_TY_STRUCT: return a->record == b->record;
+        case SC_TY_ENUM:   return a->enum_info == b->enum_info;
+        case SC_TY_PTR:
+            return a->ptr.is_owned == b->ptr.is_owned &&
+                   a->ptr.is_nullable == b->ptr.is_nullable &&
+                   sc_typedef_types_same(a->ptr.inner, b->ptr.inner);
+        case SC_TY_ARRAY:
+            return a->array.len == b->array.len && sc_typedef_types_same(a->array.elem, b->array.elem);
+        case SC_TY_SLICE:
+            return a->slice.is_owned == b->slice.is_owned &&
+                   a->slice.is_const_elem == b->slice.is_const_elem &&
+                   sc_typedef_types_same(a->slice.elem, b->slice.elem);
+        case SC_TY_FUNC: {
+            if (!sc_typedef_types_same(a->func.ret, b->func.ret)) return false;
+            if (a->func.param_count != b->func.param_count ||
+                a->func.is_unsafe != b->func.is_unsafe ||
+                a->func.is_variadic != b->func.is_variadic) return false;
+            if (!sc_func_locks_equal(a->func.requires_locks, a->func.requires_lock_count,
+                                     b->func.requires_locks, b->func.requires_lock_count)) {
+                return false;
+            }
+            for (size_t i = 0; i < a->func.param_count; ++i) {
+                if (!sc_typedef_types_same(a->func.params[i], b->func.params[i])) return false;
+            }
+            return true;
+        }
+        default: return true;
+    }
+}
+
 static bool sc_types_equal(const ScType *a, const ScType *b) {
     if (a == b) return true;
     if (a == nullptr || b == nullptr) return false;
@@ -1433,7 +1524,7 @@ static bool sc_crt_string(const ScExpr *e) {
 
 static const ScCstrProof *sc_local_cstr(const ScTypeChecker *tc, const ScExpr *e) {
     if (e == nullptr || e->kind != SC_EXPR_IDENT || e->ident == tc->initializing_name) return nullptr;
-    const ScSymEntry *entry = sc_lookup_sym(tc, e->ident);
+    const ScSymEntry *entry = sc_lookup_sym_scoped(tc, e->ident);
     return entry != nullptr ? entry->cstr_proof : nullptr;
 }
 
@@ -1466,7 +1557,7 @@ static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan spa
     if (t == nullptr || t->ty == nullptr || t->ty == tc->ctx->ty_error) return;
     bool lvalue = sc_is_lvalue(t);
     if (t->kind == SC_EXPR_IDENT) {
-        const ScSymEntry *sym = sc_lookup_sym(tc, t->ident);
+        const ScSymEntry *sym = sc_lookup_sym_scoped(tc, t->ident);
         lvalue = sym != nullptr && sym->type != nullptr && sym->type->kind != SC_TY_FUNC;
         /* `const T[_Slice] s` declares const elements (Q10): a local `s` may be re-sliced,
          * but global/static const slices live in shared static storage and cannot be reassigned. */
@@ -1957,7 +2048,8 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
 static size_t sc_earlier_global(const ScTypeChecker *tc, ScSymId name) {
     for (size_t i = tc->earlier_decl_count; i > 0; --i) {
         const ScDecl *decl = tc->earlier_decls[i - 1];
-        if (decl->kind == SC_DECL_GLOBAL && decl->name == name) return i - 1;
+        if (decl->kind == SC_DECL_GLOBAL && decl->name == name &&
+            (!decl->global.is_static || decl->tu_id == tc->current_tu_id)) return i - 1;
     }
     return SIZE_MAX;
 }
@@ -2008,14 +2100,17 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             e->ty = tc->ctx->ty_nullptr;
             return e->ty;
         case SC_EXPR_IDENT: {
-            const ScSymEntry *sym = sc_lookup_sym(tc, e->ident);
+            const ScSymEntry *sym = sc_lookup_sym_scoped(tc, e->ident);
             if (sym == nullptr) {
                 size_t earlier = sc_earlier_global(tc, e->ident);
                 if (earlier != SIZE_MAX) {
                     size_t saved = tc->earlier_decl_count;
+                    uint32_t saved_tu = tc->current_tu_id;
                     tc->earlier_decl_count = earlier;
+                    tc->current_tu_id = tc->earlier_decls[earlier]->tu_id;
                     ScType *type = sc_resolve_type(tc, tc->earlier_decls[earlier]->global.type);
                     tc->earlier_decl_count = saved;
+                    tc->current_tu_id = saved_tu;
                     return type != nullptr ? type : tc->ctx->ty_error;
                 }
                 sc_diag_error(tc->ctx->diag, "SC0212", e->span, "undeclared identifier");
@@ -2024,6 +2119,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             }
             e->ty = sym->type;
             if (sym->local_decl != nullptr) e->ident = sym->local_decl->var.name;
+            else if (sym->emitted_name != SC_SYM_NONE) e->ident = sym->emitted_name;
             if (!tc->unevaluated && e->ty->kind == SC_TY_FUNC && !tc->checking_callee) e->ty->func.address_taken = true;
             e->vrp_binding = sym->vrp_binding;
             e->required_guard = sym->required_guard;
@@ -2071,7 +2167,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 const ScExpr *root = o;
                 while (root->kind == SC_EXPR_MEMBER && !root->member.is_arrow) root = root->member.base;
                 if (root->kind == SC_EXPR_IDENT) {
-                    const ScSymEntry *rsym = sc_lookup_sym(tc, root->ident);
+                    const ScSymEntry *rsym = sc_lookup_sym_scoped(tc, root->ident);
                     if (rsym != nullptr && rsym->is_atomic) {
                         sc_diag_error(tc->ctx->diag, "SC0702", e->span,
                                       "cannot take a plain non-atomic address of an _Atomic variable");
@@ -2213,7 +2309,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             if (tc->ctx->diag->recursion_limit_exceeded) return tc->ctx->ty_error;
             if (e->call.callee->kind == SC_EXPR_IDENT) {
                 const char *cname = sc_intern_str(tc->ctx->intern, e->call.callee->ident);
-                const ScSymEntry *csym = sc_lookup_sym(tc, e->call.callee->ident);
+                const ScSymEntry *csym = sc_lookup_sym_scoped(tc, e->call.callee->ident);
                 bool is_builtin_ident = (csym != nullptr && csym->is_builtin);
                 e->call.is_builtin_call = is_builtin_ident;
                 bool is_cell_get = strcmp(cname, "sc_cell_get") == 0;
@@ -2498,7 +2594,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         case SC_EXPR_INDEX: {
             if (!sc_resolve_generic(tc, e->index.base)) return tc->ctx->ty_error;
             const ScExpr *base = e->index.base;
-            const ScSymEntry *sym = base->kind == SC_EXPR_IDENT ? sc_lookup_sym(tc, base->ident) : nullptr;
+            const ScSymEntry *sym = base->kind == SC_EXPR_IDENT ? sc_lookup_sym_scoped(tc, base->ident) : nullptr;
             bool crt_index = tc->crt_argc != nullptr && sym != nullptr &&
                              sym->decl_id == tc->crt_argv_decl;
             if (crt_index) tc->crt_argv_subscript_base = base;
@@ -2518,7 +2614,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
             if (crt_index) {
-                const ScSymEntry *count = sc_lookup_sym(tc, tc->crt_argc->ident);
+                const ScSymEntry *count = sc_lookup_sym_scoped(tc, tc->crt_argc->ident);
                 if (tc->initializing_name == base->ident || tc->initializing_name == tc->crt_argc->ident ||
                     count == nullptr || count->decl_id != tc->crt_argc_decl) {
                     sc_diag_error(tc->ctx->diag, "SC0202", e->span, "checked argv access requires the original argc and argv parameters");
@@ -3013,7 +3109,7 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             *out = (ScConstVal){ sc_fold_reduce((uint64_t)(int64_t)e->char_val, et), et };
             return true;
         case SC_EXPR_IDENT: {
-            const ScSymEntry *sym = sc_lookup_sym(tc, e->ident);
+            const ScSymEntry *sym = sc_lookup_sym_scoped(tc, e->ident);
             uint64_t bits;
             if (sym != nullptr) {
                 if (!sym->has_int_constant) return false;
@@ -3028,12 +3124,15 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
                 if (!cached->checked) {
                     cached->checked = true;
                     size_t saved = tc->earlier_decl_count, saved_order = tc->decl_order;
+                    uint32_t saved_tu = tc->current_tu_id;
                     tc->earlier_decl_count = earlier;
                     tc->decl_order = earlier;
+                    tc->current_tu_id = decl->tu_id;
                     (void)sc_check_expr_as(tc, decl->global.init, e->ty);
                     cached->known = sc_constexpr_value(tc, decl->global.type, e->ty, decl->global.init, &cached->bits);
                     tc->earlier_decl_count = saved;
                     tc->decl_order = saved_order;
+                    tc->current_tu_id = saved_tu;
                 }
                 if (!cached->known) return false;
                 bits = cached->bits;
@@ -3202,7 +3301,7 @@ static bool sc_array_bound(ScTypeChecker *tc, ScExpr *expr, ScSpan span, uint64_
  * integer constant expression. */
 static bool sc_fold_tag(ScTypeChecker *tc, const ScExpr *e, int64_t *out) {
     if (e->kind == SC_EXPR_IDENT) {
-        const ScSymEntry *sym = sc_lookup_sym(tc, e->ident);
+        const ScSymEntry *sym = sc_lookup_sym_scoped(tc, e->ident);
         return sym != nullptr && sym->is_const && sym->scope_depth == 0 &&
                sc_lookup_enum_val(tc->ctx, e->ident, out);
     }
@@ -3423,7 +3522,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
              * visible. Give the hiding local a fresh lowering name, keeping
              * its source name for lookup and redeclaration diagnostics. */
             bool rename = tc->function != nullptr && tc->function->func.has_defer &&
-                          sc_lookup_sym(tc, s->var.name) != nullptr;
+                          sc_lookup_sym_scoped(tc, s->var.name) != nullptr;
             ScSymEntry *entry = sc_push_sym(tc, s->var.name, ty, s->var.is_const);
             entry->local_decl = s;
             entry->is_static_storage = s->var.is_static;
@@ -4023,7 +4122,12 @@ static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
     } else {
         sc_reject_zeroed(tc, type, d->span, "this global");
     }
-    ScSymEntry *entry = sc_push_sym(tc, d->name, type, d->global.is_const);
+    ScSymId emitted = sc_decl_emitted_name(d);
+    ScSymEntry *entry = sc_push_sym(tc, emitted, type, d->global.is_const);
+    entry->orig_name = d->name;
+    entry->emitted_name = (emitted != d->name) ? emitted : SC_SYM_NONE;
+    entry->tu_id = d->tu_id;
+    entry->is_tu_private = d->global.is_static;
     entry->required_guard = d->global.guarded_by;
     entry->is_static_storage = true;
     entry->is_atomic = d->global.is_atomic;
@@ -4092,6 +4196,24 @@ bool sc_typecheck(ScArena *arena,
             ety->is_const = true;
             ety->enum_info = ei;
             for (size_t v = 0; v < ei->variant_count; ++v) {
+                bool dup = false;
+                for (size_t pv = 0; pv < v && !dup; ++pv) {
+                    if (ei->variants[pv].name == ei->variants[v].name) dup = true;
+                }
+                for (size_t pe = 0; pe + 1 < out_ctx->enum_count && !dup; ++pe) {
+                    const ScEnumInfo *prev_e = out_ctx->enums[pe];
+                    for (size_t pv = 0; pv < prev_e->variant_count; ++pv) {
+                        if (prev_e->variants[pv].name == ei->variants[v].name) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                }
+                if (dup) {
+                    sc_diag_error(diag, "SC0227", ei->variants[v].span,
+                                  "colliding enum variant name");
+                    continue;
+                }
                 ScSymEntry *entry = sc_push_sym(&tc, ei->variants[v].name, ety, true);
                 entry->int_constant = (uint64_t)ei->variants[v].value;
                 entry->has_int_constant = true;
@@ -4104,6 +4226,7 @@ bool sc_typecheck(ScArena *arena,
             ScStructInfo *si = sc_arena_alloc(arena, ScStructInfo);
             si->name = d->name;
             si->decl_span = d->span;
+            si->decl_tu_id = d->tu_id;
             si->is_union = d->record.is_union;
             si->completion_order = d->record.is_forward ? SIZE_MAX : d->record.has_forward ? i : 0;
             si->is_packed = d->record.is_packed;
@@ -4131,16 +4254,29 @@ bool sc_typecheck(ScArena *arena,
         tc.earlier_decl_count = i;
         tc.decl_order = i;
         ScDecl *d = tu->decls[i];
+        tc.current_tu_id = d->tu_id;
         if (d->kind == SC_DECL_TYPEDEF) {
             ScType *t = sc_resolve_type(&tc, d->typedef_d.type);
-            if (tc.td_count >= tc.td_cap) {
-                size_t nc = tc.td_cap == 0 ? 16 : tc.td_cap * 2;
-                ScTypedefEntry *nt = realloc(tc.typedefs, nc * sizeof(ScTypedefEntry));
-                if (nt == nullptr) abort();
-                tc.typedefs = nt;
-                tc.td_cap = nc;
+            bool existing_td = false;
+            for (size_t k = 0; k < tc.td_count; ++k) {
+                if (tc.typedefs[k].name == d->name) {
+                    if (!sc_typedef_types_same(tc.typedefs[k].type, t)) {
+                        sc_diag_error(diag, "SC0227", d->span, "conflicting typedef redefinition");
+                    }
+                    existing_td = true;
+                    break;
+                }
             }
-            tc.typedefs[tc.td_count++] = (ScTypedefEntry){ .name = d->name, .type = t };
+            if (!existing_td) {
+                if (tc.td_count >= tc.td_cap) {
+                    size_t nc = tc.td_cap == 0 ? 16 : tc.td_cap * 2;
+                    ScTypedefEntry *nt = realloc(tc.typedefs, nc * sizeof(ScTypedefEntry));
+                    if (nt == nullptr) abort();
+                    tc.typedefs = nt;
+                    tc.td_cap = nc;
+                }
+                tc.typedefs[tc.td_count++] = (ScTypedefEntry){ .name = d->name, .type = t };
+            }
         } else if (d->kind == SC_DECL_STRUCT && !d->record.is_forward) {
             ScStructInfo *si = sc_lookup_struct(out_ctx, d->name);
             uint32_t value_depth = 1;
@@ -4354,7 +4490,11 @@ bool sc_typecheck(ScArena *arena,
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         tc.decl_order = i;
+        tc.current_tu_id = d->tu_id;
         if (d->kind == SC_DECL_FUNC) {
+            bool mangle_static = tu->tu_count > 1 && d->func.is_static &&
+                                 strcmp(sc_intern_str(intern, d->name), "main") != 0;
+            d->emitted_name = mangle_static ? sc_mangle_tu_sym(intern, d->tu_id, d->name) : d->name;
             if (d->func.is_variadic) {
                 sc_diag_error(diag, "SC0205", d->span,
                               "C variadic function definition is forbidden in safe mode");
@@ -4377,12 +4517,32 @@ bool sc_typecheck(ScArena *arena,
             }
             for (size_t k = 0; k < i; ++k) {
                 const ScDecl *prev = tu->decls[k];
-                if (prev->kind != SC_DECL_FUNC || prev->name != d->name) continue;
-                if (!sc_func_locks_equal(prev->func.requires_locks, prev->func.requires_lock_count,
-                                         d->func.requires_locks, d->func.requires_lock_count)) {
-                    sc_diag_error(diag, "SC0703", d->span,
-                                  "function declaration disagrees with prior declaration on [[sc::requires_lock]]");
-                    break;
+                if (prev->name != d->name) continue;
+                if (prev->kind == SC_DECL_FUNC) {
+                    if ((prev->func.is_static || d->func.is_static) && prev->tu_id != d->tu_id) continue;
+                    if (prev->tu_id == d->tu_id && prev->func.is_static != d->func.is_static) {
+                        sc_diag_error(diag, "SC0227", d->span,
+                                      "conflicting static and non-static function declarations in the same translation unit");
+                        break;
+                    }
+                    if (!sc_func_locks_equal(prev->func.requires_locks, prev->func.requires_lock_count,
+                                             d->func.requires_locks, d->func.requires_lock_count)) {
+                        sc_diag_error(diag, "SC0703", d->span,
+                                      "function declaration disagrees with prior declaration on [[sc::requires_lock]]");
+                        break;
+                    }
+                    if (prev->func.body != nullptr && d->func.body != nullptr) {
+                        sc_diag_error(diag, "SC0227", d->span,
+                                      d->func.is_static
+                                          ? "duplicate static function definition in the same translation unit"
+                                          : "duplicate non-static function definition");
+                        break;
+                    }
+                } else if (prev->kind == SC_DECL_GLOBAL) {
+                    if ((!prev->global.is_static && !d->func.is_static) || prev->tu_id == d->tu_id) {
+                        sc_diag_error(diag, "SC0227", d->span, "redefinition of symbol as a different kind");
+                        break;
+                    }
                 }
             }
             ft->func.has_body = d->func.body != nullptr;
@@ -4391,6 +4551,9 @@ bool sc_typecheck(ScArena *arena,
                 for (size_t k = 0; k < tu->decl_count; ++k) {
                     const ScDecl *o = tu->decls[k];
                     if (o->kind != SC_DECL_FUNC || o->name != d->name || o->func.body == nullptr) continue;
+                    if (d->func.is_static || o->func.is_static) {
+                        if (!d->func.is_static || !o->func.is_static || o->tu_id != d->tu_id) continue;
+                    }
                     ft->func.has_body = true;
                     ft->func.is_unsafe |= o->func.is_unsafe;
                 }
@@ -4420,7 +4583,11 @@ bool sc_typecheck(ScArena *arena,
                     }
                 }
             }
-            sc_push_sym(&tc, d->name, ft, true);
+            ScSymEntry *entry = sc_push_sym(&tc, d->emitted_name, ft, true);
+            entry->orig_name = d->name;
+            entry->emitted_name = mangle_static ? d->emitted_name : SC_SYM_NONE;
+            entry->tu_id = d->tu_id;
+            entry->is_tu_private = d->func.is_static;
         } else if (d->kind == SC_DECL_STATIC_ASSERT) {
             (void)sc_check_expr(&tc, d->static_assert_d.cond);
             int64_t val = 0;
@@ -4431,7 +4598,73 @@ bool sc_typecheck(ScArena *arena,
                 sc_diag_error(diag, "SC0220", d->span, msg);
             }
         } else if (d->kind == SC_DECL_GLOBAL) {
+            bool mangle_static = tu->tu_count > 1 && d->global.is_static;
+            d->emitted_name = mangle_static ? sc_mangle_tu_sym(intern, d->tu_id, d->name) : d->name;
+            for (size_t k = 0; k < i; ++k) {
+                const ScDecl *prev = tu->decls[k];
+                if (prev->name != d->name) continue;
+                if (prev->kind == SC_DECL_GLOBAL) {
+                    if (!prev->global.is_static && !d->global.is_static) {
+                        sc_diag_error(diag, "SC0227", d->span, "duplicate non-static global definition");
+                        break;
+                    }
+                    if (prev->tu_id == d->tu_id) {
+                        sc_diag_error(diag, "SC0227", d->span,
+                                      "duplicate static global definition in the same translation unit");
+                        break;
+                    }
+                } else if (prev->kind == SC_DECL_FUNC) {
+                    if ((!prev->func.is_static && !d->global.is_static) || prev->tu_id == d->tu_id) {
+                        sc_diag_error(diag, "SC0227", d->span, "redefinition of symbol as a different kind");
+                        break;
+                    }
+                }
+            }
             sc_check_global(&tc, d);
+        }
+    }
+
+    /* Rewrite lock and custom-destructor references targeting TU-private static
+     * symbols to their mangled emitted names so downstream checks and drop glue
+     * match unambiguously across TUs. */
+    if (tu->tu_count > 1) {
+        for (size_t i = 0; i < tu->decl_count; ++i) {
+            ScDecl *d = tu->decls[i];
+            tc.current_tu_id = d->tu_id;
+            if (d->kind == SC_DECL_GLOBAL && d->global.guarded_by != SC_SYM_NONE) {
+                const ScSymEntry *mtx = sc_lookup_sym_scoped(&tc, d->global.guarded_by);
+                if (mtx != nullptr && mtx->emitted_name != SC_SYM_NONE) {
+                    d->global.guarded_by = mtx->emitted_name;
+                    ScSymId gname = sc_decl_emitted_name(d);
+                    for (size_t s = 0; s < tc.sym_count; ++s) {
+                        if (tc.syms[s].scope_depth == 0 && tc.syms[s].name == gname) {
+                            tc.syms[s].required_guard = mtx->emitted_name;
+                        }
+                    }
+                }
+            } else if (d->kind == SC_DECL_FUNC && d->func.requires_lock_count > 0) {
+                for (uint8_t li = 0; li < d->func.requires_lock_count; ++li) {
+                    const ScSymEntry *mtx = sc_lookup_sym_scoped(&tc, d->func.requires_locks[li]);
+                    if (mtx != nullptr && mtx->emitted_name != SC_SYM_NONE) {
+                        d->func.requires_locks[li] = mtx->emitted_name;
+                        if (d->func.resolved_signature != nullptr) {
+                            d->func.resolved_signature->func.requires_locks[li] = mtx->emitted_name;
+                        }
+                    }
+                }
+            }
+        }
+        for (size_t i = 0; i < out_ctx->struct_count; ++i) {
+            ScStructInfo *si = out_ctx->structs[i];
+            tc.current_tu_id = si->decl_tu_id;
+            if (si->drop_fn != SC_SYM_NONE) {
+                const ScSymEntry *fn = sc_lookup_sym_scoped(&tc, si->drop_fn);
+                if (fn != nullptr && fn->emitted_name != SC_SYM_NONE) si->drop_fn = fn->emitted_name;
+            }
+            if (si->drop_ptr_fn != SC_SYM_NONE) {
+                const ScSymEntry *fn = sc_lookup_sym_scoped(&tc, si->drop_ptr_fn);
+                if (fn != nullptr && fn->emitted_name != SC_SYM_NONE) si->drop_ptr_fn = fn->emitted_name;
+            }
         }
     }
 
@@ -4440,6 +4673,7 @@ bool sc_typecheck(ScArena *arena,
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];
         tc.decl_order = i;
+        tc.current_tu_id = d->tu_id;
         if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
             tc.function = d;
             d->func.vrp_bindings = nullptr;

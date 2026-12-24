@@ -39,11 +39,14 @@ typedef enum ScFrontendStage : uint8_t {
     SC_STAGE_CHECKED,  /* MIR lowered and the move, borrow and flow checks passed with no errors. */
 } ScFrontendStage;
 
-/* A source to compile: text, or the file at path when text is null. */
+/* A source to compile: text, or the file at path when text is null.
+ * Optional per-TU include directories are searched before global -I roots. */
 typedef struct ScFrontendSource {
     const char *path;
     const char *text;
     size_t length;
+    const char *const *include_dirs;
+    size_t include_dir_count;
 } ScFrontendSource;
 
 typedef struct ScFrontendOptions {

@@ -27,17 +27,25 @@ typedef struct ScCBackendOptions {
  * -Wno-unused-function),
  * 2 runtime -I, the user -I, then -o, the output and the C file, then link objects. */
 static constexpr size_t SC_CC_MAX_ARGS = 9 + 2 + SC_MAX_INCLUDE_DIRS + 3 + SC_MAX_LINK_OBJS;
+static constexpr size_t SC_CC_INCLUDE_ARG_MAX = 4200;
 
 typedef struct ScCCommand {
-    char *argv[SC_CC_MAX_ARGS + 1]; /* Null-terminated. */
+    char **argv;            /* Null-terminated, heap-allocated. */
     size_t argc;
-    char include_args[SC_MAX_INCLUDE_DIRS + 2][4200];
+    size_t arg_cap;
+    char **include_args;    /* Owned "-I..." strings, heap-allocated. */
+    size_t include_arg_count;
 } ScCCommand;
 
 /* Fills *command with the compiler invocation for c_path, using the runtime
- * headers under runtime_root. Returns false if an argument does not fit. */
+ * headers under runtime_root. Caller must release *command with
+ * sc_ccommand_destroy when done (on failure *command is already clean).
+ * Returns false if an argument does not fit. */
 [[nodiscard]] bool sc_cbackend_command(const ScCBackendOptions *options, const char *runtime_root,
                                        const char *c_path, ScCCommand *command);
+
+/* Releases heap-allocated buffers owned by *command. */
+void sc_ccommand_destroy(ScCCommand *command);
 
 /* Locates include/safec23.h and stdlib/: $SAFEC23_HOME, else the directory
  * holding the compiler binary or up to two parents (or their share/safec23),

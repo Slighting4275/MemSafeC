@@ -92,7 +92,34 @@ static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) 
     return -1;
 }
 
+void sc_driver_options_destroy(ScDriverOptions *options) {
+    if (options == nullptr) return;
+    free(options->inputs);
+    free(options->include_dirs);
+    options->inputs = nullptr;
+    options->input_count = 0;
+    options->input_cap = 0;
+    options->include_dirs = nullptr;
+    options->include_dir_count = 0;
+    options->include_dir_cap = 0;
+}
+
+static bool sc_driver_push_str(const char ***items, size_t *count, size_t *cap, size_t max_count, const char *val) {
+    if (*count >= max_count) return false;
+    if (*count >= *cap) {
+        size_t nc = *cap == 0 ? 16 : *cap * 2;
+        if (nc > max_count) nc = max_count;
+        const char **grown = realloc(*items, nc * sizeof(*grown));
+        if (grown == nullptr) abort();
+        *items = grown;
+        *cap = nc;
+    }
+    (*items)[(*count)++] = val;
+    return true;
+}
+
 int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out, FILE *err) {
+    *o = (ScDriverOptions){};
     if (argc < 2) {
         sc_print_usage(err);
         return 2;
@@ -125,15 +152,17 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
         if (strcmp(arg, "-o") == 0 && i + 1 < argc) {
             o->output_path = argv[++i];
         } else if (strcmp(arg, "-I") == 0 && i + 1 < argc) {
-            if (o->include_dir_count >= SC_MAX_INCLUDE_DIRS) {
+            if (!sc_driver_push_str(&o->include_dirs, &o->include_dir_count, &o->include_dir_cap,
+                                    SC_MAX_INCLUDE_DIRS, argv[++i])) {
                 fprintf(err, "error[SC0003]: too many -I include directories (max %zu)\n", SC_MAX_INCLUDE_DIRS);
+                sc_driver_options_destroy(o);
                 return 2;
             }
-            o->include_dirs[o->include_dir_count++] = argv[++i];
         } else if (strncmp(arg, "--target=", 9) == 0) {
             if (!sc_target_parse(arg + 9, &o->target)) {
                 fprintf(err, "error[SC0007]: unsupported target triple '%s' (supported: %s)\n",
                         arg + 9, sc_target_list_help());
+                sc_driver_options_destroy(o);
                 return 2;
             }
         } else if (strncmp(arg, "--backend=", 10) == 0) {
@@ -141,24 +170,29 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
         } else if (strncmp(arg, "--cpu-features=", sizeof "--cpu-features=" - 1) == 0) {
             if (cpu_features != nullptr) {
                 fputs("error[SC0012]: --cpu-features can only be specified once\n", err);
+                sc_driver_options_destroy(o);
                 return 2;
             }
             cpu_features = arg + sizeof "--cpu-features=" - 1;
             if (strcmp(cpu_features, "sse2") != 0 && strcmp(cpu_features, "avx2") != 0) {
                 fprintf(err, "error[SC0012]: unsupported CPU feature set '%s' (expected sse2 or avx2)\n", cpu_features);
+                sc_driver_options_destroy(o);
                 return 2;
             }
         } else if (strcmp(arg, "--cpu-features") == 0) {
             fputs("error[SC0012]: use --cpu-features=sse2 or --cpu-features=avx2\n", err);
+            sc_driver_options_destroy(o);
             return 2;
         } else if (strcmp(arg, "--fp-reassociate") == 0) {
             if (o->fp_reassociate) {
                 fputs("error[SC0014]: --fp-reassociate can only be specified once\n", err);
+                sc_driver_options_destroy(o);
                 return 2;
             }
             o->fp_reassociate = true;
         } else if (strncmp(arg, "--fp-reassociate=", sizeof "--fp-reassociate=" - 1) == 0) {
             fputs("error[SC0014]: --fp-reassociate does not take a value\n", err);
+            sc_driver_options_destroy(o);
             return 2;
         } else if (strcmp(arg, "--retain-bounds-checks") == 0) {
             o->retain_bounds_checks = true;
@@ -166,6 +200,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             /* Default for native Linux ELF64 */
         } else if (strncmp(arg, "--link-obj=", 11) == 0 || strcmp(arg, "--link-obj") == 0) {
             fputs("error[SC0008]: linking unchecked foreign objects is disabled; pass checked source files\n", err);
+            sc_driver_options_destroy(o);
             return 2;
         } else if (strcmp(arg, "-g") == 0) {
             o->debug_info = true;
@@ -183,6 +218,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
                 limit == 0 || limit > SC_MAX_RECURSION_LIMIT) {
                 fprintf(err, "error[SC0002]: --recursion-limit must be an integer from 1 to %u\n",
                         SC_MAX_RECURSION_LIMIT);
+                sc_driver_options_destroy(o);
                 return 2;
             }
             o->recursion_limit = (uint32_t)limit;
@@ -190,13 +226,15 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             o->werror = true;
         } else if (arg[0] == '-') {
             fprintf(err, "error[SC0002]: unknown option '%s'\n", arg);
+            sc_driver_options_destroy(o);
             return 2;
-        } else if (o->input_count < SC_MAX_INPUTS) {
-            o->inputs[o->input_count++] = arg;
-        } else {
+        } else if (!sc_driver_push_str(&o->inputs, &o->input_count, &o->input_cap, SC_MAX_INPUTS, arg)) {
             fprintf(err, "error[SC0003]: too many input files (max %zu)\n", SC_MAX_INPUTS);
+            sc_driver_options_destroy(o);
             return 2;
         }
     }
-    return sc_validate(o, cpu_features, err);
+    int status = sc_validate(o, cpu_features, err);
+    if (status >= 0) sc_driver_options_destroy(o);
+    return status;
 }

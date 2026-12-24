@@ -1642,14 +1642,14 @@ bool sc_lower_to_mir(ScArena *arena,
             continue;
         }
         ScMirFunc *fn = &out_prog->funcs[fi++];
-        fn->name = d->name;
+        fn->name = sc_decl_emitted_name(d);
         fn->span = d->span;
         fn->ret_type = d->func.resolved_ret_type;
         fn->is_unsafe = d->func.is_unsafe;
         fn->is_static = d->func.is_static;
         for (size_t i = 0; i < tu->decl_count; ++i) {
             const ScDecl *decl = tu->decls[i];
-            if (decl->kind == SC_DECL_FUNC && decl->name == fn->name && decl->func.resolved_signature != nullptr &&
+            if (decl->kind == SC_DECL_FUNC && sc_decl_emitted_name(decl) == fn->name && decl->func.resolved_signature != nullptr &&
                 decl->func.resolved_signature->func.address_taken) fn->address_taken = true;
         }
 

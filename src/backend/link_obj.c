@@ -451,6 +451,18 @@ bool sc_link_foreign_object(ScCodeObj *obj, ScInterner *intern, const ScTargetIn
 /* Final pass after all code (native + foreign) is placed: patch every native
  * call / function-address relocation, rejecting unresolved symbols. */
 bool sc_codeobj_resolve_calls(ScCodeObj *obj, const ScInterner *intern, char *err, size_t errlen) {
+    /* Fail closed if duplicate symbol names ever reach final native linking. */
+    for (size_t i = 0; i < obj->func_count; ++i) {
+        ScSymId nm = obj->funcs[i].name;
+        if (nm == SC_SYM_NONE) continue;
+        for (size_t j = i + 1; j < obj->func_count; ++j) {
+            if (obj->funcs[j].name == nm) {
+                lo_err(err, errlen, "duplicate symbol '%s' in native link image", sc_intern_str(intern, nm));
+                return false;
+            }
+        }
+    }
+
     if (obj->entry_sym != SC_SYM_NONE) {
         const char *name = sc_intern_str(intern, obj->entry_sym);
         const ScFuncSpan *entry = lo_find_symbol(obj, obj->entry_sym);
