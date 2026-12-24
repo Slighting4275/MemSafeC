@@ -123,6 +123,7 @@ struct ScType {
             size_t param_count;
             bool is_unsafe;
             bool is_foreign; /* No checked definition in the program. */
+            bool is_filc_extern; /* Allowlisted [[sc::filc_extern]] Fil-C bridge symbol. */
             bool has_body; /* A definition in the checked program, including through a prototype. */
             bool needs_direct_call; /* A built-in contract checked at the call site. */
             bool is_variadic;

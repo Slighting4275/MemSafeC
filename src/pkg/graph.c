@@ -381,6 +381,33 @@ static bool enforce_safety_tiers(const ScPkgGraph *g, char *err, size_t err_cap)
     return true;
 }
 
+static bool enforce_unique_filc_exports(const ScPkgGraph *g, char *err, size_t err_cap) {
+    for (size_t i = 0; i < g->count; ++i) {
+        const ScPkgNode *a = &g->nodes[i];
+        if (!a->manifest.has_filc_c || a->manifest.filc_c_exported_symbol_count == 0) continue;
+        for (size_t j = i + 1; j < g->count; ++j) {
+            const ScPkgNode *b = &g->nodes[j];
+            if (!b->manifest.has_filc_c || b->manifest.filc_c_exported_symbol_count == 0) continue;
+            for (size_t sa = 0; sa < a->manifest.filc_c_exported_symbol_count; ++sa) {
+                for (size_t sb = 0; sb < b->manifest.filc_c_exported_symbol_count; ++sb) {
+                    if (strcmp(a->manifest.filc_c_exported_symbols[sa],
+                               b->manifest.filc_c_exported_symbols[sb]) == 0) {
+                        if (err != nullptr && err_cap > 0) {
+                            snprintf(err, err_cap,
+                                     "duplicate [filc_c].exported_symbols entry '%s' declared by packages '%s' and '%s'",
+                                     a->manifest.filc_c_exported_symbols[sa],
+                                     a->manifest.name,
+                                     b->manifest.name);
+                        }
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
 bool sc_pkg_graph_resolve(const char *root_dir,
                           const ScPkgResolveOpts *opts,
                           ScPkgGraph *out,
@@ -457,7 +484,8 @@ bool sc_pkg_graph_resolve(const char *root_dir,
     }
     out->root_index = root_idx;
 
-    if (!enforce_safety_tiers(out, err, err_cap)) {
+    if (!enforce_safety_tiers(out, err, err_cap) ||
+        !enforce_unique_filc_exports(out, err, err_cap)) {
         sc_pkg_graph_destroy(out);
         return false;
     }

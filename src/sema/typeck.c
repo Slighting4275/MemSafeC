@@ -85,6 +85,7 @@ typedef struct ScTemporaryGlue {
 
 typedef struct ScTypeChecker {
     ScSemaContext *ctx;
+    const ScTranslationUnit *tu;
 
     ScSymEntry *syms;
     size_t sym_count;
@@ -277,6 +278,19 @@ static const ScSymEntry *sc_lookup_sym(const ScTypeChecker *tc, ScSymId name) {
         }
     }
     return nullptr;
+}
+
+static bool sc_tu_allows_filc_extern(const ScTranslationUnit *tu, uint32_t tu_id, const char *name) {
+    if (tu == nullptr || tu->tu_filc_externs == nullptr || tu_id >= tu->tu_count || name == nullptr) {
+        return false;
+    }
+    const ScTuFilcExtern *allow = &tu->tu_filc_externs[tu_id];
+    for (size_t i = 0; i < allow->count; ++i) {
+        if (allow->symbols[i] != nullptr && strcmp(allow->symbols[i], name) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* TU-aware symbol resolution: locals shadow TU-private statics of the current
@@ -2132,7 +2146,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             if (!tc->unevaluated && sym->scope_depth == 0 && sym->type->kind == SC_TY_FUNC &&
                 strcmp(sc_intern_str(tc->ctx->intern, e->ident), "main") == 0) tc->crt_main_reference = e;
             if (sym->type->kind == SC_TY_FUNC && !tc->checking_callee) {
-                if (sym->type->func.is_foreign) {
+                if (sym->type->func.is_foreign || sym->type->func.is_filc_extern) {
                     sc_diag_error(tc->ctx->diag, "SC0226", e->span,
                                   "foreign function addresses cannot be checked");
                 } else if (sym->type->func.is_unsafe) {
@@ -2359,7 +2373,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                         e->ty = tc->ctx->ty_error;
                         return e->ty;
                     }
-                    if (fn_fty->func.is_foreign) {
+                    if (fn_fty->func.is_foreign || fn_fty->func.is_filc_extern) {
                         sc_diag_error(tc->ctx->diag, "SC0226", e->call.args[fn_idx]->span,
                                       "cannot spawn an unchecked foreign function");
                         e->ty = tc->ctx->ty_error;
@@ -2524,6 +2538,14 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 if (fty->func.is_foreign) {
                     sc_diag_error(tc->ctx->diag, "SC0226", e->span,
                                   "calls to unchecked foreign functions are disabled");
+                } else if (fty->func.is_filc_extern) {
+                    const char *cname = (e->call.callee->kind == SC_EXPR_IDENT)
+                                            ? sc_intern_str(tc->ctx->intern, e->call.callee->ident)
+                                            : nullptr;
+                    if (cname == nullptr || !sc_tu_allows_filc_extern(tc->tu, tc->current_tu_id, cname)) {
+                        sc_diag_error(tc->ctx->diag, "SC0226", e->span,
+                                      "[[sc::filc_extern]] symbol may only be called from its declaring filc-c package");
+                    }
                 } else if (fty->func.is_unsafe) {
                     sc_diag_error(tc->ctx->diag, "SC0204", e->span,
                                   "this function is reserved for compiler-generated code");
@@ -4167,7 +4189,7 @@ bool sc_typecheck(ScArena *arena,
     out_ctx->ty_error = sc_arena_alloc(arena, ScType);
     out_ctx->ty_error->kind = SC_TY_ERROR;
 
-    ScTypeChecker tc = { .ctx = out_ctx };
+    ScTypeChecker tc = { .ctx = out_ctx, .tu = tu };
     sc_register_builtins(&tc);
 
     /* Pass 1: Register all enum and struct/union names */
@@ -4531,6 +4553,11 @@ bool sc_typecheck(ScArena *arena,
                                       "function declaration disagrees with prior declaration on [[sc::requires_lock]]");
                         break;
                     }
+                    if (prev->tu_id == d->tu_id && prev->func.is_filc_extern != d->func.is_filc_extern) {
+                        sc_diag_error(diag, "SC0227", d->span,
+                                      "conflicting [[sc::filc_extern]] and non-[[sc::filc_extern]] declarations in the same translation unit");
+                        break;
+                    }
                     if (prev->func.body != nullptr && d->func.body != nullptr) {
                         sc_diag_error(diag, "SC0227", d->span,
                                       d->func.is_static
@@ -4557,7 +4584,27 @@ bool sc_typecheck(ScArena *arena,
                     ft->func.has_body = true;
                     ft->func.is_unsafe |= o->func.is_unsafe;
                 }
-                ft->func.is_foreign = !ft->func.has_body;
+                if (d->func.is_filc_extern) {
+                    const char *fname = sc_intern_str(intern, d->name);
+                    if (ft->func.has_body) {
+                        sc_diag_error(diag, "SC0227", d->span,
+                                      "[[sc::filc_extern]] declaration conflicts with a Safe C23 function definition");
+                        ft->func.is_foreign = true;
+                    } else if (strcmp(fname, "main") == 0) {
+                        sc_diag_error(diag, "SC0226", d->span,
+                                      "main cannot be declared [[sc::filc_extern]]");
+                        ft->func.is_foreign = true;
+                    } else if (sc_tu_allows_filc_extern(tu, d->tu_id, fname)) {
+                        ft->func.is_filc_extern = true;
+                        ft->func.is_foreign = false;
+                    } else {
+                        sc_diag_error(diag, "SC0226", d->span,
+                                      "[[sc::filc_extern]] requires a filc-c package listing this symbol in [filc_c].exported_symbols");
+                        ft->func.is_foreign = true;
+                    }
+                } else {
+                    ft->func.is_foreign = !ft->func.has_body;
+                }
             }
             if (d->func.param_count > 0) {
                 ft->func.params = sc_arena_alloc_array(arena, ScType *, d->func.param_count);
@@ -4587,7 +4634,7 @@ bool sc_typecheck(ScArena *arena,
             entry->orig_name = d->name;
             entry->emitted_name = mangle_static ? d->emitted_name : SC_SYM_NONE;
             entry->tu_id = d->tu_id;
-            entry->is_tu_private = d->func.is_static;
+            entry->is_tu_private = d->func.is_static || d->func.is_filc_extern;
         } else if (d->kind == SC_DECL_STATIC_ASSERT) {
             (void)sc_check_expr(&tc, d->static_assert_d.cond);
             int64_t val = 0;

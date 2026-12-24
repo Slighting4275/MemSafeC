@@ -112,7 +112,7 @@ static const char *sc_pkg_help(const char *code) {
         { "SC0904", "Run 'safec23 pkg fetch' to regenerate safec23.lock, or revert unexpected changes before using --locked." },
         { "SC0905", "Resolve the SemVer version conflict, registry configuration, min_compiler, or yanked-version error and re-run 'safec23 pkg update'." },
         { "SC0906", "Build packages with effective_safety = \"filc-c\" using --backend=filcc instead of --backend=native." },
-        { "SC0907", "Compiling [filc_c] C sources requires Wave 1C; run 'safec23 pkg verify' to validate the manifest and graph." },
+        { "SC0907", "Legacy diagnostic code reserved from pre-Wave-1C [filc_c] builds; use --backend=filcc with safec23 pkg check/build." },
         { "SC0908", "Fix the sparse registry config, bucket layout, duplicate version, tarball checksum, or output directory and re-run 'safec23 pkg registry-verify'." },
     };
     for (size_t i = 0; i < sizeof hints / sizeof hints[0]; ++i) {

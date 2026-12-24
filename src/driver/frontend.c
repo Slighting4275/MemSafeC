@@ -55,10 +55,28 @@ static bool frontend_parse(ScFrontend *fe) {
         total += units[i].decl_count;
     }
     if (ok) {
+        bool has_filc_extern = false;
+        for (size_t i = 0; i < o->source_count; ++i) {
+            if (o->sources[i].filc_extern_symbol_count > 0) {
+                has_filc_extern = true;
+                break;
+            }
+        }
+        ScTuFilcExtern *tu_filc_externs = nullptr;
+        if (has_filc_extern && o->source_count > 0) {
+            tu_filc_externs = sc_arena_alloc_array(&fe->arena, ScTuFilcExtern, o->source_count);
+            for (size_t i = 0; i < o->source_count; ++i) {
+                tu_filc_externs[i] = (ScTuFilcExtern){
+                    .symbols = o->sources[i].filc_extern_symbols,
+                    .count = o->sources[i].filc_extern_symbol_count,
+                };
+            }
+        }
         fe->tu = (ScTranslationUnit){
             .decl_count = total,
             .decls = total > 0 ? sc_arena_alloc_array(&fe->arena, ScDecl *, total) : nullptr,
             .tu_count = (uint32_t)o->source_count,
+            .tu_filc_externs = tu_filc_externs,
         };
         size_t at = 0;
         for (size_t i = 0; i < o->source_count; ++i) {

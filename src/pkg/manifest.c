@@ -4,6 +4,7 @@
 #include "pkg/index.h"
 #include "pkg/semver.h"
 #include "pkg/toml.h"
+#include "driver/cbackend.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -296,6 +297,7 @@ static bool valid_cflag(const char *flag, char *err, size_t err_cap) {
 
 static bool valid_c_symbol(const char *s) {
     if (s == nullptr || s[0] == '\0') return false;
+    if (strcmp(s, "main") == 0 || strncmp(s, "_sc_", 4) == 0) return false;
     if (!((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z') || s[0] == '_')) return false;
     for (const char *p = s + 1; *p != '\0'; ++p) {
         if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
@@ -380,6 +382,8 @@ void sc_pkg_manifest_destroy(ScPkgManifest *m) {
     free(m->filc_c_cflags);
     for (size_t i = 0; i < m->filc_c_exported_symbol_count; ++i) free(m->filc_c_exported_symbols[i]);
     free(m->filc_c_exported_symbols);
+    for (size_t i = 0; i < m->filc_c_sys_lib_count; ++i) free(m->filc_c_sys_libs[i]);
+    free(m->filc_c_sys_libs);
     *m = (ScPkgManifest){};
 }
 
@@ -731,14 +735,29 @@ bool sc_pkg_manifest_load(const char *pkg_root,
             if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "[filc_c] must be a table");
             goto fail;
         }
-        static const char *const FC_KEYS[] = { "sources", "include_dirs", "headers", "cflags", "exported_symbols" };
+        static const char *const FC_KEYS[] = {
+            "c_sources", "sources", "c_include_dirs", "include_dirs",
+            "headers", "cflags", "exported_symbols", "filc_sys_libs"
+        };
         if (!reject_unknown_keys(&fc_v->table, "[filc_c]", FC_KEYS, sizeof(FC_KEYS) / sizeof(FC_KEYS[0]), err, err_cap)) {
             goto fail;
         }
+        if (sc_toml_table_get(&fc_v->table, "c_sources") != nullptr &&
+            sc_toml_table_get(&fc_v->table, "sources") != nullptr) {
+            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "[filc_c] cannot specify both 'c_sources' and 'sources'");
+            goto fail;
+        }
+        if (sc_toml_table_get(&fc_v->table, "c_include_dirs") != nullptr &&
+            sc_toml_table_get(&fc_v->table, "include_dirs") != nullptr) {
+            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "[filc_c] cannot specify both 'c_include_dirs' and 'include_dirs'");
+            goto fail;
+        }
+        const char *src_key = sc_toml_table_get(&fc_v->table, "c_sources") != nullptr ? "c_sources" : "sources";
+        const char *inc_key = sc_toml_table_get(&fc_v->table, "c_include_dirs") != nullptr ? "c_include_dirs" : "include_dirs";
         out->has_filc_c = true;
-        if (!parse_rel_path_array(&fc_v->table, "[filc_c]", "sources", false, pkg_root, true,
+        if (!parse_rel_path_array(&fc_v->table, "[filc_c]", src_key, false, pkg_root, true,
                                   &out->filc_c_sources, &out->filc_c_source_count, err, err_cap) ||
-            !parse_rel_path_array(&fc_v->table, "[filc_c]", "include_dirs", false, pkg_root, false,
+            !parse_rel_path_array(&fc_v->table, "[filc_c]", inc_key, false, pkg_root, false,
                                   &out->filc_c_include_dirs, &out->filc_c_include_dir_count, err, err_cap) ||
             !parse_rel_path_array(&fc_v->table, "[filc_c]", "headers", false, pkg_root, true,
                                   &out->filc_c_headers, &out->filc_c_header_count, err, err_cap)) {
@@ -776,6 +795,33 @@ bool sc_pkg_manifest_load(const char *pkg_root,
                         goto fail;
                     }
                     out->filc_c_exported_symbols[out->filc_c_exported_symbol_count++] = pkg_strdup(el->str);
+                }
+            }
+        }
+        const ScTomlValue *sl_v = sc_toml_table_get(&fc_v->table, "filc_sys_libs");
+        if (sl_v != nullptr) {
+            if (sl_v->kind != SC_TOML_ARRAY) {
+                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "[filc_c].filc_sys_libs must be an array of strings");
+                goto fail;
+            }
+            if (sl_v->array.count > SC_MAX_FILC_SYS_LIBS) {
+                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "[filc_c].filc_sys_libs exceeds limit (%zu)", SC_MAX_FILC_SYS_LIBS);
+                goto fail;
+            }
+            if (sl_v->array.count > 0) {
+                out->filc_c_sys_libs = calloc(sl_v->array.count, sizeof(*out->filc_c_sys_libs));
+                if (out->filc_c_sys_libs == nullptr) abort();
+                for (size_t i = 0; i < sl_v->array.count; ++i) {
+                    const ScTomlValue *el = sl_v->array.items[i];
+                    if (el->kind != SC_TOML_STRING || !sc_cbackend_valid_sys_lib(el->str)) {
+                        if (err != nullptr && err_cap > 0) {
+                            snprintf(err, err_cap,
+                                     "disallowed [filc_c].filc_sys_libs entry '%s' (allowlisted: m, z, pthread)",
+                                     (el->kind == SC_TOML_STRING && el->str != nullptr) ? el->str : "");
+                        }
+                        goto fail;
+                    }
+                    out->filc_c_sys_libs[out->filc_c_sys_lib_count++] = pkg_strdup(el->str);
                 }
             }
         }

@@ -23,6 +23,9 @@
  *          traversal, symlinks, hardlinks, FIFOs, and setuid/setgid modes.
  */
 
+#include "backend/native.h"
+#include "common/target.h"
+#include "driver/frontend.h"
 #include "pkg/cache.h"
 #include "pkg/fetch.h"
 #include "pkg/graph.h"
@@ -35,6 +38,7 @@
 #include "pkg/toml.h"
 #include "test_process.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -51,6 +55,18 @@ static void write_file_str(const char *path, const char *text) {
     size_t len = strlen(text);
     REQUIRE(fwrite(text, 1, len, fp) == len);
     REQUIRE(fclose(fp) == 0);
+}
+
+static size_t count_dir_entries(const char *dir_path) {
+    DIR *d = opendir(dir_path);
+    REQUIRE(d != nullptr);
+    size_t n = 0;
+    for (struct dirent *e = readdir(d); e != nullptr; e = readdir(d)) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        ++n;
+    }
+    closedir(d);
+    return n;
 }
 
 static void mkdir_req(const char *path) {
@@ -663,24 +679,32 @@ static void test_group3_negative_matrix(const char *compiler, const char *work) 
     });
     expect_cli_ok("exec fc_out", (const char *const[]){ fc_out, nullptr });
 
-    /* 10. filc-c package with [filc_c] C sources passes verify and reports Wave 1C on build (SC0907). */
+    /* 10. filc-c package with [filc_c] C sources passes verify, check, and builds cleanly under --backend=filcc (Wave 1C). */
     char fc_bridge[PATH_MAX];
     snprintf(fc_bridge, sizeof(fc_bridge), "%s/fc_bridge", work);
     snprintf(p, sizeof(p), "%s/src", fc_bridge); mkdir_req(p);
     snprintf(p, sizeof(p), "%s/csrc", fc_bridge); mkdir_req(p);
-    snprintf(p, sizeof(p), "%s/src/main.sc", fc_bridge); write_file_str(p, "int main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/src/main.sc", fc_bridge);
+    write_file_str(p, "[[sc::filc_extern]] int shim(void);\nint main(void) { return shim() == 1 ? 0 : 1; }\n");
     snprintf(p, sizeof(p), "%s/csrc/shim.c", fc_bridge); write_file_str(p, "int shim(void) { return 1; }\n");
     snprintf(p, sizeof(p), "%s/safec23.toml", fc_bridge);
     write_file_str(p,
         "schema = 1\n[package]\nname = \"fc_bridge\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
         "[[bin]]\nname = \"fc_bridge\"\nentry = \"src/main.sc\"\n"
-        "[filc_c]\nsources = [\"csrc/shim.c\"]\n");
+        "[filc_c]\nc_sources = [\"csrc/shim.c\"]\nexported_symbols = [\"shim\"]\n");
     expect_cli_ok("filc-c with [filc_c] passes pkg verify", (const char *const[]){
         compiler, "pkg", "verify", "--manifest-dir", fc_bridge, nullptr
     });
-    expect_cli_fail("filc-c with [filc_c] reports Wave 1C on build", (const char *const[]){
+    expect_cli_ok("filc-c with [filc_c] passes pkg check", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", fc_bridge, nullptr
+    });
+    expect_cli_ok("filc-c with [filc_c] builds under --backend=filcc", (const char *const[]){
         compiler, "pkg", "build", "--backend=filcc", "--manifest-dir", fc_bridge, "-o", fc_out, nullptr
-    }, "Wave 1C");
+    });
+    expect_cli_ok("exec fc_bridge output", (const char *const[]){ fc_out, nullptr });
+    expect_cli_fail("filc-c with [filc_c] rejects --backend=native", (const char *const[]){
+        compiler, "pkg", "build", "--backend=native", "--manifest-dir", fc_bridge, "-o", fc_out, nullptr
+    }, "SC0906");
 }
 
 /* Group 4: Malicious tar pre-extraction rejections. */
@@ -1616,6 +1640,559 @@ static void test_group6_phase3_registry_and_site(const char *compiler, const cha
     unsetenv("SAFEC23_REGISTRY_URL");
 }
 
+/* Group 7: Wave 1C source-only [filc_c] C-bridge compilation, package-scoped
+ * [[sc::filc_extern]] allowlisting, Fil-C runtime OOB isolation proof,
+ * registry/pack/audit integration, and negative fail-closed matrix. */
+static void test_group7_wave1c_filc_bridge(const char *compiler, const char *work) {
+    char p[PATH_MAX], err[512];
+
+    /* 1. Positive end-to-end [filc-c] library + filc-c binary app build, run, pack,
+     *    registry-add, registry-verify --tarballs, registry-site, and pkg audit. */
+    char bridge_lib[PATH_MAX], bridge_app[PATH_MAX], bridge_bin[PATH_MAX];
+    snprintf(bridge_lib, sizeof(bridge_lib), "%s/w1c_bridge", work);
+    snprintf(bridge_app, sizeof(bridge_app), "%s/w1c_app", work);
+    snprintf(bridge_bin, sizeof(bridge_bin), "%s/w1c_app_bin", work);
+
+    snprintf(p, sizeof(p), "%s/include/w1c_bridge", bridge_lib); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src", bridge_lib); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc/include", bridge_lib); mkdir_req(p);
+
+    snprintf(p, sizeof(p), "%s/csrc/include/bridge_priv.h", bridge_lib);
+    write_file_str(p,
+        "#ifndef W1C_BRIDGE_PRIV_H\n"
+        "#define W1C_BRIDGE_PRIV_H\n"
+        "#include <stddef.h>\n"
+        "#include <stdint.h>\n"
+        "#define W1C_SCALE 7\n"
+        "struct W1cPair { int32_t a; int32_t b; };\n"
+        "typedef struct { const int32_t *ptr; size_t len; } W1cIntSlice;\n"
+        "int c_bridge_compute(int x, int y);\n"
+        "int c_bridge_hypot_int(int a, int b);\n"
+        "int32_t c_bridge_pair_slice(struct W1cPair p, W1cIntSlice xs);\n"
+        "#endif\n");
+
+    snprintf(p, sizeof(p), "%s/csrc/bridge.c", bridge_lib);
+    write_file_str(p,
+        "#include \"bridge_priv.h\"\n"
+        "#include <math.h>\n"
+        "int c_bridge_compute(int x, int y) {\n"
+        "    return (x + y) * W1C_SCALE;\n"
+        "}\n"
+        "int c_bridge_hypot_int(int a, int b) {\n"
+        "    double r = sqrt((double)(a * a + b * b));\n"
+        "    return (int)(r + 0.5);\n"
+        "}\n"
+        "int32_t c_bridge_pair_slice(struct W1cPair p, W1cIntSlice xs) {\n"
+        "    int32_t acc = p.a + p.b;\n"
+        "    for (size_t i = 0; i < xs.len; ++i) acc += xs.ptr[i];\n"
+        "    return acc;\n"
+        "}\n");
+
+    snprintf(p, sizeof(p), "%s/include/w1c_bridge/w1c_bridge.h", bridge_lib);
+    write_file_str(p,
+        "#ifndef W1C_BRIDGE_H\n"
+        "#define W1C_BRIDGE_H\n"
+        "struct W1cPair { int a; int b; };\n"
+        "int w1c_safe_compute(int x, int y);\n"
+        "int w1c_safe_hypot(int a, int b);\n"
+        "int w1c_safe_pair_slice(struct W1cPair p, const int[_Slice] xs);\n"
+        "#endif\n");
+
+    snprintf(p, sizeof(p), "%s/src/wrapper.sc", bridge_lib);
+    write_file_str(p,
+        "#include \"w1c_bridge/w1c_bridge.h\"\n"
+        "[[sc::filc_extern]] int c_bridge_compute(int x, int y);\n"
+        "[[sc::filc_extern]] int c_bridge_hypot_int(int a, int b);\n"
+        "[[sc::filc_extern]] int c_bridge_pair_slice(struct W1cPair p, const int[_Slice] xs);\n"
+        "int w1c_safe_compute(int x, int y) {\n"
+        "    return c_bridge_compute(x, y);\n"
+        "}\n"
+        "int w1c_safe_hypot(int a, int b) {\n"
+        "    return c_bridge_hypot_int(a, b);\n"
+        "}\n"
+        "int w1c_safe_pair_slice(struct W1cPair p, const int[_Slice] xs) {\n"
+        "    return c_bridge_pair_slice(p, xs);\n"
+        "}\n");
+
+    snprintf(p, sizeof(p), "%s/safec23.toml", bridge_lib);
+    write_file_str(p,
+        "schema = 1\n"
+        "[package]\n"
+        "name = \"w1c_bridge\"\n"
+        "version = \"1.0.0\"\n"
+        "edition = \"2026\"\n"
+        "license = \"MIT\"\n"
+        "safety = \"filc-c\"\n"
+        "[lib]\n"
+        "include_dir = \"include\"\n"
+        "sources = [\"src/wrapper.sc\"]\n"
+        "[filc_c]\n"
+        "c_sources = [\"csrc/bridge.c\"]\n"
+        "c_include_dirs = [\"csrc/include\"]\n"
+        "exported_symbols = [\"c_bridge_compute\", \"c_bridge_hypot_int\", \"c_bridge_pair_slice\"]\n"
+        "filc_sys_libs = [\"m\"]\n");
+
+    snprintf(p, sizeof(p), "%s/src", bridge_app); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", bridge_app);
+    write_file_str(p,
+        "#include \"w1c_bridge/w1c_bridge.h\"\n"
+        "int main(void) {\n"
+        "    int v = w1c_safe_compute(2, 4);\n"
+        "    int h = w1c_safe_hypot(3, 4);\n"
+        "    int vals[3] = { 10, 20, 30 };\n"
+        "    struct W1cPair pr = { .a = 3, .b = 4 };\n"
+        "    int ps = w1c_safe_pair_slice(pr, vals[0..3]);\n"
+        "    sc_print(\"bridge=\");\n"
+        "    sc_print_i64(v);\n"
+        "    sc_print(\" hypot=\");\n"
+        "    sc_print_i64(h);\n"
+        "    sc_print(\" pair_slice=\");\n"
+        "    sc_print_i64(ps);\n"
+        "    sc_print(\"\\n\");\n"
+        "    return (v == 42 && h == 5 && ps == 67) ? 0 : 1;\n"
+        "}\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", bridge_app);
+    write_file_str(p,
+        "schema = 1\n"
+        "[package]\n"
+        "name = \"w1c_app\"\n"
+        "version = \"1.0.0\"\n"
+        "edition = \"2026\"\n"
+        "license = \"MIT\"\n"
+        "safety = \"filc-c\"\n"
+        "[[bin]]\n"
+        "name = \"w1c_app\"\n"
+        "entry = \"src/main.sc\"\n"
+        "[dependencies]\n"
+        "w1c_bridge = { path = \"../w1c_bridge\" }\n");
+
+    /* Isolate TMPDIR around bridge check/build/failure to verify zero stale temp .o dirs remain. */
+    char probe_tmp[] = "/tmp/sc_pkg_wf_bridge_tmp_XXXXXX";
+    REQUIRE(mkdtemp(probe_tmp) != nullptr);
+    const char *prev_tmp = getenv("TMPDIR");
+    char saved_tmp[PATH_MAX] = {};
+    if (prev_tmp != nullptr) snprintf(saved_tmp, sizeof(saved_tmp), "%s", prev_tmp);
+    REQUIRE(setenv("TMPDIR", probe_tmp, 1) == 0);
+
+    expect_cli_ok("wave1c pkg check bridge_app", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", bridge_app, nullptr
+    });
+    REQUIRE(count_dir_entries(probe_tmp) == 0);
+    expect_cli_ok("wave1c pkg build --backend=filcc bridge_app", (const char *const[]){
+        compiler, "pkg", "build", "--backend=filcc", "--manifest-dir", bridge_app, "-o", bridge_bin, nullptr
+    });
+    REQUIRE(count_dir_entries(probe_tmp) == 0);
+    expect_cli_ok_contains("wave1c exec bridge_app", (const char *const[]){ bridge_bin, nullptr },
+                           "bridge=42 hypot=5 pair_slice=67");
+
+    /* Confirm tree_sha256 covers both [filc_c].c_sources and headers under c_include_dirs. */
+    ScPkgManifest bm = {};
+    char hash_orig[65] = {}, hash_mod_c[65] = {}, hash_mod_h[65] = {};
+    REQUIRE(sc_pkg_manifest_load(bridge_lib, nullptr, &bm, err, sizeof(err)));
+    REQUIRE(sc_pkg_compute_tree_sha256(bridge_lib, &bm, hash_orig, err, sizeof(err)));
+    snprintf(p, sizeof(p), "%s/csrc/bridge.c", bridge_lib);
+    char *orig_bridge_c = read_file_all(p, nullptr);
+    write_file_str(p,
+        "#include \"bridge_priv.h\"\n#include <math.h>\n"
+        "int c_bridge_compute(int x, int y) { return (x + y) * W1C_SCALE + 0; }\n"
+        "int c_bridge_hypot_int(int a, int b) { return (int)(sqrt((double)(a * a + b * b)) + 0.5); }\n");
+    REQUIRE(sc_pkg_compute_tree_sha256(bridge_lib, &bm, hash_mod_c, err, sizeof(err)));
+    REQUIRE(strcmp(hash_orig, hash_mod_c) != 0);
+    write_file_str(p, orig_bridge_c);
+    free(orig_bridge_c);
+
+    snprintf(p, sizeof(p), "%s/csrc/include/bridge_priv.h", bridge_lib);
+    char *orig_priv_h = read_file_all(p, nullptr);
+    write_file_str(p,
+        "#ifndef W1C_BRIDGE_PRIV_H\n#define W1C_BRIDGE_PRIV_H\n"
+        "/* drift */\n#define W1C_SCALE 7\n"
+        "int c_bridge_compute(int x, int y);\nint c_bridge_hypot_int(int a, int b);\n#endif\n");
+    REQUIRE(sc_pkg_compute_tree_sha256(bridge_lib, &bm, hash_mod_h, err, sizeof(err)));
+    REQUIRE(strcmp(hash_orig, hash_mod_h) != 0);
+    write_file_str(p, orig_priv_h);
+    free(orig_priv_h);
+    sc_pkg_manifest_destroy(&bm);
+
+    /* Confirm pkg check fails when a [filc_c] C bridge source has a compile error. */
+    char broken_bridge[PATH_MAX];
+    snprintf(broken_bridge, sizeof(broken_bridge), "%s/w1c_broken_c", work);
+    snprintf(p, sizeof(p), "%s/src", broken_bridge); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc", broken_bridge); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/lib.sc", broken_bridge);
+    write_file_str(p, "[[sc::filc_extern]] int brk(void);\nint wrap_brk(void) { return brk(); }\n");
+    snprintf(p, sizeof(p), "%s/csrc/brk.c", broken_bridge);
+    write_file_str(p, "int brk(void) { return undeclared_c_ident; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", broken_bridge);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_brk\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[lib]\nsources = [\"src/lib.sc\"]\n"
+        "[filc_c]\nc_sources = [\"csrc/brk.c\"]\nexported_symbols = [\"brk\"]\n");
+    expect_cli_fail("broken [filc_c] C source fails at pkg check", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", broken_bridge, nullptr
+    }, "SC0801");
+    REQUIRE(count_dir_entries(probe_tmp) == 0);
+    if (prev_tmp != nullptr) REQUIRE(setenv("TMPDIR", saved_tmp, 1) == 0);
+    else unsetenv("TMPDIR");
+    REQUIRE(rmdir(probe_tmp) == 0);
+
+    /* Confirm pkg pack -> registry-add -> registry-verify --tarballs -> registry-site -> pkg audit
+     * cleanly handles [filc-c] packages including c_sources/headers and [filc-c] catalog badge. */
+    char w1c_idx[PATH_MAX], w1c_dl[PATH_MAX], w1c_site[PATH_MAX];
+    char canon_idx[PATH_MAX], canon_dl[PATH_MAX], dl_tmpl[PATH_MAX + 64];
+    snprintf(w1c_idx, sizeof(w1c_idx), "%s/w1c_reg_idx", work);
+    snprintf(w1c_dl, sizeof(w1c_dl), "%s/w1c_reg_dl", work);
+    snprintf(w1c_site, sizeof(w1c_site), "%s/w1c_reg_site", work);
+    mkdir_req(w1c_idx);
+    mkdir_req(w1c_dl);
+    REQUIRE(realpath(w1c_idx, canon_idx) != nullptr);
+    REQUIRE(realpath(w1c_dl, canon_dl) != nullptr);
+    snprintf(dl_tmpl, sizeof(dl_tmpl), "file://%s/{crate}-{version}.tar.gz", canon_dl);
+
+    expect_cli_ok("wave1c registry-init", (const char *const[]){
+        compiler, "pkg", "registry-init", "--allow-file-url", canon_idx, "--dl", dl_tmpl, nullptr
+    });
+    expect_cli_ok("wave1c pkg pack w1c_bridge", (const char *const[]){
+        compiler, "pkg", "pack", "--manifest-dir", bridge_lib, "-o", canon_dl, nullptr
+    });
+    char packed_tgz[PATH_MAX];
+    snprintf(packed_tgz, sizeof(packed_tgz), "%s/w1c_bridge-1.0.0.tar.gz", canon_dl);
+    expect_cli_ok("wave1c registry-add w1c_bridge", (const char *const[]){
+        compiler, "pkg", "registry-add", "--allow-file-url", canon_idx, packed_tgz, nullptr
+    });
+    expect_cli_ok("wave1c registry-verify --tarballs", (const char *const[]){
+        compiler, "pkg", "registry-verify", "--allow-file-url", "--tarballs", canon_dl, canon_idx, nullptr
+    });
+    expect_cli_ok_contains("wave1c registry-site includes filc-c package", (const char *const[]){
+        compiler, "pkg", "registry-site", "--allow-file-url", canon_idx, "-o", w1c_site, nullptr
+    }, "1 package(s), 1 version(s) (0 pure, 1 filc-c)");
+
+    snprintf(p, sizeof(p), "%s/index.html", w1c_site);
+    char *w1c_index_html = read_file_all(p, nullptr);
+    REQUIRE(strstr(w1c_index_html, "badge-filc") != nullptr);
+    REQUIRE(strstr(w1c_index_html, "w1c_bridge") != nullptr);
+    free(w1c_index_html);
+
+    snprintf(p, sizeof(p), "%s/registry-summary.json", w1c_site);
+    char *w1c_sum = read_file_all(p, nullptr);
+    REQUIRE(strstr(w1c_sum, "\"filc_c_packages\": 1") != nullptr);
+    free(w1c_sum);
+
+    Result aud_r = run_cli((const char *const[]){
+        compiler, "pkg", "audit", "--manifest-dir", bridge_app, nullptr
+    });
+    REQUIRE(aud_r.status == 0);
+    REQUIRE(strstr(aud_r.out.data, "effective_safety: filc-c") != nullptr);
+    REQUIRE(strstr(aud_r.out.data, "c_sources: [csrc/bridge.c]") != nullptr);
+    REQUIRE(strstr(aud_r.out.data, "exported_symbols: [c_bridge_compute, c_bridge_hypot_int, c_bridge_pair_slice]") != nullptr);
+    REQUIRE(strstr(aud_r.out.data, "filc_sys_libs: [m]") != nullptr);
+    free_result(aud_r);
+
+    /* 2. Fil-C runtime isolation proof: [filc-c] C bridge with deliberate OOB write/read
+     *    compiles cleanly via /opt/fil/bin/filcc and deterministically traps/aborts at runtime. */
+    char oob_pkg[PATH_MAX], oob_bin[PATH_MAX];
+    snprintf(oob_pkg, sizeof(oob_pkg), "%s/w1c_oob", work);
+    snprintf(oob_bin, sizeof(oob_bin), "%s/w1c_oob_bin", work);
+    snprintf(p, sizeof(p), "%s/src", oob_pkg); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc", oob_pkg); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc/oob.c", oob_pkg);
+    write_file_str(p,
+        "int c_trigger_oob(int idx) {\n"
+        "    int buf[4] = { 1, 2, 3, 4 };\n"
+        "    volatile int i = idx;\n"
+        "    buf[i] = 99;\n"
+        "    return buf[i];\n"
+        "}\n");
+    snprintf(p, sizeof(p), "%s/src/main.sc", oob_pkg);
+    write_file_str(p,
+        "[[sc::filc_extern]] int c_trigger_oob(int idx);\n"
+        "int main(void) {\n"
+        "    return c_trigger_oob(10);\n"
+        "}\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", oob_pkg);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_oob\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"w1c_oob\"\nentry = \"src/main.sc\"\n"
+        "[filc_c]\nc_sources = [\"csrc/oob.c\"]\nexported_symbols = [\"c_trigger_oob\"]\n");
+    expect_cli_ok("wave1c OOB bridge builds via /opt/fil/bin/filcc", (const char *const[]){
+        compiler, "pkg", "build", "--backend=filcc", "--manifest-dir", oob_pkg, "-o", oob_bin, nullptr
+    });
+    Result oob_r = run_cli((const char *const[]){ oob_bin, nullptr });
+    /* Fil-C deterministically aborts/traps (negative signal or non-zero status + safety panic). */
+    REQUIRE(oob_r.status != 0);
+    REQUIRE(oob_r.status < 0 || strstr(oob_r.err.data, "filc safety error") != nullptr ||
+            strstr(oob_r.err.data, "panic") != nullptr);
+    free_result(oob_r);
+
+    /* 3. Negative fail-closed matrix. */
+    /* 3a. pure package declaring/calling [[sc::filc_extern]] -> rejected (SC0226). */
+    char neg_pure[PATH_MAX];
+    snprintf(neg_pure, sizeof(neg_pure), "%s/w1c_neg_pure", work);
+    snprintf(p, sizeof(p), "%s/src", neg_pure); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_pure);
+    write_file_str(p,
+        "[[sc::filc_extern]] int c_bridge_compute(int x, int y);\n"
+        "int main(void) { return c_bridge_compute(1, 2); }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", neg_pure);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_neg_pure\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[[bin]]\nname = \"w1c_neg_pure\"\nentry = \"src/main.sc\"\n");
+    expect_cli_fail("pure package [[sc::filc_extern]] rejected", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", neg_pure, nullptr
+    }, "SC0226");
+
+    /* Direct safec23 check outside a filc-c package also rejects [[sc::filc_extern]] (SC0226). */
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_pure);
+    expect_cli_fail("direct CLI [[sc::filc_extern]] rejected", (const char *const[]){
+        compiler, "check", p, nullptr
+    }, "SC0226");
+
+    /* 3b. filc-c package calling extern NOT listed in [filc_c].exported_symbols -> SC0226. */
+    char neg_unlist[PATH_MAX];
+    snprintf(neg_unlist, sizeof(neg_unlist), "%s/w1c_neg_unlisted", work);
+    snprintf(p, sizeof(p), "%s/src", neg_unlist); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc", neg_unlist); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc/u.c", neg_unlist);
+    write_file_str(p, "int allowed_fn(void) { return 1; }\nint secret_fn(void) { return 2; }\n");
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_unlist);
+    write_file_str(p,
+        "[[sc::filc_extern]] int secret_fn(void);\n"
+        "int main(void) { return secret_fn(); }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", neg_unlist);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_neg_unlisted\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"w1c_neg_unlisted\"\nentry = \"src/main.sc\"\n"
+        "[filc_c]\nc_sources = [\"csrc/u.c\"]\nexported_symbols = [\"allowed_fn\"]\n");
+    expect_cli_fail("unlisted [[sc::filc_extern]] rejected with SC0226", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", neg_unlist, nullptr
+    }, "SC0226");
+
+    /* Plain extern without [[sc::filc_extern]] also fails with SC0226 even if symbol is in exported_symbols. */
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_unlist);
+    write_file_str(p,
+        "extern int allowed_fn(void);\n"
+        "int main(void) { return allowed_fn(); }\n");
+    expect_cli_fail("plain extern without [[sc::filc_extern]] rejected with SC0226", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", neg_unlist, nullptr
+    }, "SC0226");
+
+    /* Taking raw function pointer to [[sc::filc_extern]] symbol rejected with SC0226. */
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_unlist);
+    write_file_str(p,
+        "[[sc::filc_extern]] int allowed_fn(void);\n"
+        "int main(void) { int (*fp)(void) = allowed_fn; return fp(); }\n");
+    expect_cli_fail("function pointer to [[sc::filc_extern]] rejected with SC0226", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", neg_unlist, nullptr
+    }, "SC0226");
+
+    /* Cross-package direct call/declaration of another filc-c package's bridge symbol rejected. */
+    char neg_cross[PATH_MAX];
+    snprintf(neg_cross, sizeof(neg_cross), "%s/w1c_neg_cross", work);
+    snprintf(p, sizeof(p), "%s/src", neg_cross); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_cross);
+    write_file_str(p,
+        "[[sc::filc_extern]] int c_bridge_compute(int x, int y);\n"
+        "int main(void) { return c_bridge_compute(1, 2); }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", neg_cross);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_neg_cross\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"w1c_neg_cross\"\nentry = \"src/main.sc\"\n"
+        "[dependencies]\nw1c_bridge = { path = \"../w1c_bridge\" }\n");
+    expect_cli_fail("cross-package [[sc::filc_extern]] redeclaration rejected with SC0226", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", neg_cross, nullptr
+    }, "SC0226");
+
+    /* Even without redeclaring it, another package cannot invoke w1c_bridge's [[sc::filc_extern]] directly. */
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_cross);
+    write_file_str(p,
+        "#include \"w1c_bridge/w1c_bridge.h\"\n"
+        "int main(void) { return c_bridge_compute(1, 2); }\n");
+    expect_cli_fail("cross-package undeclared bridge call rejected", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", neg_cross, nullptr
+    }, "SC0212");
+
+    /* 3c. filc-c package .sc file trying to #include "bridge_priv.h" from c_include_dirs -> rejected. */
+    char neg_inc[PATH_MAX];
+    snprintf(neg_inc, sizeof(neg_inc), "%s/w1c_neg_inc", work);
+    snprintf(p, sizeof(p), "%s/src", neg_inc); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc/include", neg_inc); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc/include/bridge_priv.h", neg_inc);
+    write_file_str(p, "#define SECRET 1\n");
+    snprintf(p, sizeof(p), "%s/csrc/b.c", neg_inc);
+    write_file_str(p, "#include \"bridge_priv.h\"\nint b_fn(void) { return SECRET; }\n");
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_inc);
+    write_file_str(p, "#include \"bridge_priv.h\"\nint main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", neg_inc);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_neg_inc\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"w1c_neg_inc\"\nentry = \"src/main.sc\"\n"
+        "[filc_c]\nc_sources = [\"csrc/b.c\"]\nc_include_dirs = [\"csrc/include\"]\nexported_symbols = [\"b_fn\"]\n");
+    expect_cli_fail(".sc cannot #include private c_include_dirs header", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", neg_inc, nullptr
+    }, "bridge_priv.h");
+
+    /* 3d. Non-allowlisted filc_sys_libs ("foo" and "-Wl,--evil") -> rejected. */
+    char neg_lib[PATH_MAX];
+    snprintf(neg_lib, sizeof(neg_lib), "%s/w1c_neg_syslib", work);
+    snprintf(p, sizeof(p), "%s/src", neg_lib); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc", neg_lib); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_lib); write_file_str(p, "int main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/csrc/s.c", neg_lib); write_file_str(p, "int s_fn(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", neg_lib);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_neg_lib\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"w1c_neg_lib\"\nentry = \"src/main.sc\"\n"
+        "[filc_c]\nc_sources = [\"csrc/s.c\"]\nfilc_sys_libs = [\"foo\"]\n");
+    ScPkgManifest bad_m = {};
+    REQUIRE(!sc_pkg_manifest_load(neg_lib, nullptr, &bad_m, err, sizeof(err)));
+    REQUIRE(strstr(err, "filc_sys_libs") != nullptr);
+
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_neg_lib\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"w1c_neg_lib\"\nentry = \"src/main.sc\"\n"
+        "[filc_c]\nc_sources = [\"csrc/s.c\"]\nfilc_sys_libs = [\"-Wl,--evil\"]\n");
+    REQUIRE(!sc_pkg_manifest_load(neg_lib, nullptr, &bad_m, err, sizeof(err)));
+    REQUIRE(strstr(err, "filc_sys_libs") != nullptr);
+
+    /* 3e. filc-c package built with --backend=native -> SC0906. */
+    expect_cli_fail("w1c_app rejects --backend=native with SC0906", (const char *const[]){
+        compiler, "pkg", "build", "--backend=native", "--manifest-dir", bridge_app, "-o", bridge_bin, nullptr
+    }, "SC0906");
+
+    /* 3f. pure app depending transitively on w1c_bridge -> rejected with exact chain. */
+    char pure_mid[PATH_MAX], pure_top[PATH_MAX];
+    snprintf(pure_mid, sizeof(pure_mid), "%s/w1c_pure_mid", work);
+    snprintf(pure_top, sizeof(pure_top), "%s/w1c_pure_top", work);
+    snprintf(p, sizeof(p), "%s/src", pure_mid); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src", pure_top); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/mid.sc", pure_mid); write_file_str(p, "int w1c_mid(void) { return 1; }\n");
+    snprintf(p, sizeof(p), "%s/src/main.sc", pure_top); write_file_str(p, "int main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", pure_mid);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_pure_mid\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[lib]\nsources = [\"src/mid.sc\"]\n[dependencies]\nw1c_bridge = { path = \"../w1c_bridge\" }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", pure_top);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_pure_top\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[[bin]]\nname = \"w1c_pure_top\"\nentry = \"src/main.sc\"\n[dependencies]\nw1c_pure_mid = { path = \"../w1c_pure_mid\" }\n");
+    expect_cli_fail("pure -> w1c_pure_mid -> w1c_bridge rejected with exact chain", (const char *const[]){
+        compiler, "pkg", "verify", "--manifest-dir", pure_top, nullptr
+    }, "w1c_pure_top (pure) -> w1c_pure_mid (pure) -> w1c_bridge (filc-c)");
+
+    /* 3g. [[sc::filc_extern]] variadic prototype -> SC0205. */
+    char neg_var[PATH_MAX];
+    snprintf(neg_var, sizeof(neg_var), "%s/w1c_neg_variadic", work);
+    snprintf(p, sizeof(p), "%s/src", neg_var); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc", neg_var); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc/v.c", neg_var); write_file_str(p, "int var_fn(int a, ...) { return a; }\n");
+    snprintf(p, sizeof(p), "%s/src/main.sc", neg_var);
+    write_file_str(p,
+        "[[sc::filc_extern]] int var_fn(int a, ...);\n"
+        "int main(void) { return var_fn(1, 2); }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", neg_var);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_neg_var\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"w1c_neg_var\"\nentry = \"src/main.sc\"\n"
+        "[filc_c]\nc_sources = [\"csrc/v.c\"]\nexported_symbols = [\"var_fn\"]\n");
+    expect_cli_fail("variadic [[sc::filc_extern]] rejected with SC0205", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", neg_var, nullptr
+    }, "SC0205");
+
+    /* 3h. Verify Backend B (LIR) fails closed with SC0802 if a [[sc::filc_extern]] TU reaches native lowering. */
+    const char *lir_src =
+        "[[sc::filc_extern]] int c_only(int x);\n"
+        "int main(void) { return c_only(7); }\n";
+    const char *allow_syms[] = { "c_only" };
+    ScTargetInfo target = sc_target_default();
+    ScFrontendSource fs = {
+        .path = "w1c_lir_probe.sc",
+        .text = lir_src,
+        .length = strlen(lir_src),
+        .filc_extern_symbols = allow_syms,
+        .filc_extern_symbol_count = 1,
+    };
+    FILE *diag_fp = tmpfile();
+    REQUIRE(diag_fp != nullptr);
+    ScFrontendOptions fopts = {
+        .sources = &fs,
+        .source_count = 1,
+        .target = &target,
+        .diagnostics = diag_fp,
+    };
+    ScFrontend fe = {};
+    sc_frontend_init(&fe, &fopts);
+    REQUIRE(sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED);
+    ScNativeOptions nopts = {};
+    ScNativeImage img = {};
+    char lerr[256] = {};
+    REQUIRE(sc_native_compile(&fe.arena, &fe.intern, &fe.diag, &fe.sema, &fe.tu,
+                              &nopts, &img, lerr, sizeof(lerr)) == SC_NATIVE_LOWERING_FAILED);
+    sc_native_image_destroy(&img);
+    sc_frontend_destroy(&fe);
+    fflush(diag_fp);
+    rewind(diag_fp);
+    char diag_buf[1024] = {};
+    size_t dn = fread(diag_buf, 1, sizeof(diag_buf) - 1, diag_fp);
+    diag_buf[dn] = '\0';
+    fclose(diag_fp);
+    REQUIRE(strstr(diag_buf, "SC0802") != nullptr);
+
+    /* 3i. Confirm SC0008 (--link-obj) and SC0241 (__unsafe) remain permanently closed. */
+    snprintf(p, sizeof(p), "%s/w1c_unsafe.sc", work);
+    write_file_str(p, "int main(void) { __unsafe { return 0; } }\n");
+    expect_cli_fail("__unsafe remains permanently closed (SC0241)", (const char *const[]){
+        compiler, "check", p, nullptr
+    }, "SC0241");
+    expect_cli_fail("--link-obj remains permanently closed (SC0008)", (const char *const[]){
+        compiler, "build", "--link-obj", "foo.o", p, nullptr
+    }, "SC0008");
+
+    /* 3j. Two distinct filc-c packages declaring the same symbol in [filc_c].exported_symbols
+     *     are rejected cleanly before compilation or linking. */
+    char dup_a[PATH_MAX], dup_b[PATH_MAX], dup_app[PATH_MAX];
+    snprintf(dup_a, sizeof(dup_a), "%s/w1c_dup_a", work);
+    snprintf(dup_b, sizeof(dup_b), "%s/w1c_dup_b", work);
+    snprintf(dup_app, sizeof(dup_app), "%s/w1c_dup_app", work);
+    snprintf(p, sizeof(p), "%s/src", dup_a); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc", dup_a); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/lib.sc", dup_a);
+    write_file_str(p, "[[sc::filc_extern]] int shared_bridge_sym(void);\nint dup_a_wrap(void) { return shared_bridge_sym(); }\n");
+    snprintf(p, sizeof(p), "%s/csrc/a.c", dup_a);
+    write_file_str(p, "int shared_bridge_sym(void) { return 1; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", dup_a);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_dup_a\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[lib]\nsources = [\"src/lib.sc\"]\n"
+        "[filc_c]\nc_sources = [\"csrc/a.c\"]\nexported_symbols = [\"shared_bridge_sym\"]\n");
+
+    snprintf(p, sizeof(p), "%s/src", dup_b); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc", dup_b); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/lib.sc", dup_b);
+    write_file_str(p, "[[sc::filc_extern]] int shared_bridge_sym(void);\nint dup_b_wrap(void) { return shared_bridge_sym(); }\n");
+    snprintf(p, sizeof(p), "%s/csrc/b.c", dup_b);
+    write_file_str(p, "int shared_bridge_sym(void) { return 2; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", dup_b);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_dup_b\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[lib]\nsources = [\"src/lib.sc\"]\n"
+        "[filc_c]\nc_sources = [\"csrc/b.c\"]\nexported_symbols = [\"shared_bridge_sym\"]\n");
+
+    snprintf(p, sizeof(p), "%s/src", dup_app); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", dup_app);
+    write_file_str(p, "int main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", dup_app);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"w1c_dup_app\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"w1c_dup_app\"\nentry = \"src/main.sc\"\n"
+        "[dependencies]\nw1c_dup_a = { path = \"../w1c_dup_a\" }\nw1c_dup_b = { path = \"../w1c_dup_b\" }\n");
+
+    expect_cli_fail("duplicate [filc_c].exported_symbols across packages rejected at pkg check", (const char *const[]){
+        compiler, "pkg", "check", "--manifest-dir", dup_app, nullptr
+    }, "duplicate [filc_c].exported_symbols");
+    expect_cli_fail("duplicate [filc_c].exported_symbols across packages rejected before linking", (const char *const[]){
+        compiler, "pkg", "build", "--backend=filcc", "--manifest-dir", dup_app, "-o", bridge_bin, nullptr
+    }, "duplicate [filc_c].exported_symbols");
+}
+
 /* Offline unit check for built-in Bulkheads default registry & strict precedence:
  * [registries].<name> in safec23.toml -> SAFEC23_REGISTRY_URL (for "default") -> SC_PKG_DEFAULT_REGISTRY_URL. */
 static void test_default_registry_precedence(void) {
@@ -1698,6 +2275,7 @@ int main(int argc, char **argv) {
     test_group4_malicious_tars(work, cache_dir);
     test_group5_phase2_sparse_registry(compiler, work, cache_dir);
     test_group6_phase3_registry_and_site(compiler, work);
+    test_group7_wave1c_filc_bridge(compiler, work);
 
     cleanup_temp_dirs();
     struct stat st;

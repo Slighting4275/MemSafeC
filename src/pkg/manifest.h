@@ -86,6 +86,8 @@ typedef struct ScPkgManifest {
     size_t filc_c_cflag_count;
     char **filc_c_exported_symbols;
     size_t filc_c_exported_symbol_count;
+    char **filc_c_sys_libs;
+    size_t filc_c_sys_lib_count;
 } ScPkgManifest;
 
 typedef struct ScPkgManifestOpts {

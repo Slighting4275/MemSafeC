@@ -3,14 +3,17 @@
  * Backend A compiler command (driver/cbackend.c).
  */
 
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 
 #include "driver/cbackend.h"
 #include "driver/options.h"
 
+#include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int failures;
 
@@ -197,11 +200,134 @@ static void test_command(void) {
     const char *long_dirs[] = { long_dir };
     o = (ScCBackendOptions){ .compiler = "cc", .output_path = "a", .include_dirs = long_dirs, .include_dir_count = 1 };
     CHECK(!sc_cbackend_command(&o, ".", "a.c", &command));
+
+    /* Allowlisted filc_sys_libs emit -l<lib>; non-allowlisted or flag-injection entries fail closed. */
+    CHECK(sc_cbackend_valid_sys_lib("m"));
+    CHECK(sc_cbackend_valid_sys_lib("z"));
+    CHECK(sc_cbackend_valid_sys_lib("pthread"));
+    CHECK(!sc_cbackend_valid_sys_lib("foo"));
+    CHECK(!sc_cbackend_valid_sys_lib("-Wl,--evil"));
+    CHECK(!sc_cbackend_valid_sys_lib("/usr/lib/libm.so"));
+    CHECK(!sc_cbackend_valid_sys_lib(""));
+    CHECK(!sc_cbackend_valid_sys_lib(nullptr));
+
+    const char *ok_libs[] = { "m", "z", "pthread" };
+    o = (ScCBackendOptions){ .compiler = "/opt/fil/bin/filcc", .filc = true, .output_path = "out",
+                             .filc_sys_libs = ok_libs, .filc_sys_lib_count = 3 };
+    CHECK(sc_cbackend_command(&o, "/rt", "out.c", &command));
+    CHECK(command.argc >= 3 &&
+          strcmp(command.argv[command.argc - 3], "-lm") == 0 &&
+          strcmp(command.argv[command.argc - 2], "-lz") == 0 &&
+          strcmp(command.argv[command.argc - 1], "-lpthread") == 0);
+    sc_ccommand_destroy(&command);
+
+    const char *bad_lib1[] = { "foo" };
+    o = (ScCBackendOptions){ .compiler = "/opt/fil/bin/filcc", .filc = true, .output_path = "out",
+                             .filc_sys_libs = bad_lib1, .filc_sys_lib_count = 1 };
+    CHECK(!sc_cbackend_command(&o, "/rt", "out.c", &command));
+
+    const char *bad_lib2[] = { "-Wl,--evil" };
+    o = (ScCBackendOptions){ .compiler = "/opt/fil/bin/filcc", .filc = true, .output_path = "out",
+                             .filc_sys_libs = bad_lib2, .filc_sys_lib_count = 1 };
+    CHECK(!sc_cbackend_command(&o, "/rt", "out.c", &command));
+}
+
+static size_t count_entries(const char *dir_path) {
+    DIR *d = opendir(dir_path);
+    if (d == nullptr) return SIZE_MAX;
+    size_t n = 0;
+    for (struct dirent *e = readdir(d); e != nullptr; e = readdir(d)) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        ++n;
+    }
+    closedir(d);
+    return n;
+}
+
+static void test_bridge_path_safety_and_cleanup(void) {
+    char probe_tmp[] = "/tmp/sc_drv_bridge_tmp_XXXXXX";
+    CHECK(mkdtemp(probe_tmp) != nullptr);
+    char src_dir[] = "/tmp/sc_drv_bridge_src_XXXXXX";
+    CHECK(mkdtemp(src_dir) != nullptr);
+
+    char good_c[PATH_MAX], bad_c[PATH_MAX];
+    snprintf(good_c, sizeof good_c, "%s/good.c", src_dir);
+    snprintf(bad_c, sizeof bad_c, "%s/bad.c", src_dir);
+    FILE *fp = fopen(good_c, "wb");
+    CHECK(fp != nullptr);
+    if (fp != nullptr) { fputs("int drv_bridge_ok(int x) { return x + 1; }\n", fp); fclose(fp); }
+    fp = fopen(bad_c, "wb");
+    CHECK(fp != nullptr);
+    if (fp != nullptr) { fputs("int drv_bridge_bad(void) { return missing_sym; }\n", fp); fclose(fp); }
+
+    const char *prev_tmp = getenv("TMPDIR");
+    char saved_tmp[PATH_MAX] = {};
+    if (prev_tmp != nullptr) snprintf(saved_tmp, sizeof saved_tmp, "%s", prev_tmp);
+    CHECK(setenv("TMPDIR", probe_tmp, 1) == 0);
+
+    FILE *diag_fp = tmpfile();
+    CHECK(diag_fp != nullptr);
+    ScSourceManager sm = {};
+    sc_srcmgr_init(&sm);
+    ScDiagEngine diag = {};
+    sc_diag_init(&diag, &sm, diag_fp);
+
+    /* Reject flag-like and response-file c_source and c_include_dirs, leaving zero temp dirs. */
+    const ScFilcBridgeUnit flag_src = { .c_source = "-x" };
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &flag_src, 1, nullptr, 0));
+    CHECK(count_entries(probe_tmp) == 0);
+
+    const ScFilcBridgeUnit rsp_src = { .c_source = "@evil.rsp" };
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &rsp_src, 1, nullptr, 0));
+    CHECK(count_entries(probe_tmp) == 0);
+
+    const ScFilcBridgeUnit missing_rel_src = { .c_source = "relative_nonexistent.c" };
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &missing_rel_src, 1, nullptr, 0));
+    CHECK(count_entries(probe_tmp) == 0);
+
+    const char *bad_inc1[] = { "-I/etc" };
+    const ScFilcBridgeUnit flag_inc = { .c_source = good_c, .c_include_dirs = bad_inc1, .c_include_dir_count = 1 };
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &flag_inc, 1, nullptr, 0));
+    CHECK(count_entries(probe_tmp) == 0);
+
+    const char *bad_inc2[] = { "@inc.rsp" };
+    const ScFilcBridgeUnit rsp_inc = { .c_source = good_c, .c_include_dirs = bad_inc2, .c_include_dir_count = 1 };
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &rsp_inc, 1, nullptr, 0));
+    CHECK(count_entries(probe_tmp) == 0);
+
+    const char *bad_inc3[] = { "relative/missing/inc" };
+    const ScFilcBridgeUnit rel_inc = { .c_source = good_c, .c_include_dirs = bad_inc3, .c_include_dir_count = 1 };
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &rel_inc, 1, nullptr, 0));
+    CHECK(count_entries(probe_tmp) == 0);
+
+    /* Successful bridge compilation cleans up its temp directory completely. */
+    const char *ok_inc[] = { src_dir };
+    const ScFilcBridgeUnit ok_unit = { .c_source = good_c, .c_include_dirs = ok_inc, .c_include_dir_count = 1 };
+    CHECK(sc_cbackend_check_filc_bridges(&diag, &ok_unit, 1, nullptr, 0));
+    CHECK(count_entries(probe_tmp) == 0);
+
+    /* Multi-unit partial failure (unit 0 succeeds, unit 1 fails) still removes all .o files and temp dir. */
+    const ScFilcBridgeUnit partial_units[2] = {
+        { .c_source = good_c, .c_include_dirs = ok_inc, .c_include_dir_count = 1 },
+        { .c_source = bad_c,  .c_include_dirs = ok_inc, .c_include_dir_count = 1 },
+    };
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, partial_units, 2, nullptr, 0));
+    CHECK(count_entries(probe_tmp) == 0);
+
+    sc_srcmgr_destroy(&sm);
+    if (diag_fp != nullptr) fclose(diag_fp);
+    if (prev_tmp != nullptr) setenv("TMPDIR", saved_tmp, 1);
+    else unsetenv("TMPDIR");
+    (void)unlink(good_c);
+    (void)unlink(bad_c);
+    (void)rmdir(src_dir);
+    (void)rmdir(probe_tmp);
 }
 
 int main(void) {
     test_options();
     test_command();
+    test_bridge_path_safety_and_cleanup();
     if (failures != 0) return 1;
     printf("PASS [driver] option rules and Backend A compiler command\n");
     return 0;

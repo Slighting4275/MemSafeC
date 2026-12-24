@@ -563,6 +563,7 @@ typedef struct ScDecl {
             ScStmt *body; /* nullptr if prototype */
             bool is_unsafe;
             bool is_extern;
+            bool is_filc_extern;
             bool is_static;
             bool is_variadic;
             bool has_defer;
@@ -615,10 +616,16 @@ static inline ScSymId sc_decl_emitted_name(const ScDecl *d) {
     return d->emitted_name != SC_SYM_NONE ? d->emitted_name : d->name;
 }
 
+typedef struct ScTuFilcExtern {
+    const char *const *symbols;
+    size_t count;
+} ScTuFilcExtern;
+
 typedef struct ScTranslationUnit {
     ScDecl **decls;
     size_t decl_count;
     uint32_t tu_count;
+    const ScTuFilcExtern *tu_filc_externs; /* Per-TU package-scoped [[sc::filc_extern]] allowlist, or nullptr. */
 } ScTranslationUnit;
 
 #endif /* SC_FRONT_AST_H */

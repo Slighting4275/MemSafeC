@@ -201,14 +201,16 @@ typedef struct ScAttrInfo {
     uint8_t requires_lock_count;
     bool is_cell;
     bool is_packed;
+    bool is_filc_extern;
     ScSpan cell_span;
     ScSpan guarded_by_span;
     ScSpan requires_lock_span;
+    ScSpan filc_extern_span;
 } ScAttrInfo;
 
 [[nodiscard]] static bool sc_reject_misplaced_attrs(ScParser *p, const ScAttrInfo *attrs,
                                                     bool allow_cell, bool allow_guarded_by,
-                                                    bool allow_requires_lock) {
+                                                    bool allow_requires_lock, bool allow_filc_extern) {
     if (!allow_cell && attrs->is_cell) {
         sc_diag_error(p->diag, "SC0110", attrs->cell_span,
                       "[[sc::cell]] is only valid on a struct or union definition");
@@ -222,6 +224,11 @@ typedef struct ScAttrInfo {
     if (!allow_requires_lock && attrs->requires_lock_count > 0) {
         sc_diag_error(p->diag, "SC0110", attrs->requires_lock_span,
                       "[[sc::requires_lock]] is only valid on a function declaration");
+        return false;
+    }
+    if (!allow_filc_extern && attrs->is_filc_extern) {
+        sc_diag_error(p->diag, "SC0110", attrs->filc_extern_span,
+                      "[[sc::filc_extern]] is only valid on a bodyless function declaration");
         return false;
     }
     return true;
@@ -248,14 +255,16 @@ typedef struct ScAttrInfo {
                 const char *aname = sc_intern_str(p->intern, attr.sym);
                 bool is_cell = strcmp(aname, "cell") == 0;
                 bool is_packed = strcmp(aname, "packed") == 0;
+                bool is_filc_extern = strcmp(aname, "filc_extern") == 0;
                 bool is_guarded_by = strcmp(aname, "guarded_by") == 0;
                 bool is_requires_lock = strcmp(aname, "requires_lock") == 0;
 
-                if (is_cell || is_packed) {
+                if (is_cell || is_packed || is_filc_extern) {
                     if (sc_peek(p).kind == SC_TOK_LPAREN) {
                         sc_diag_error(p->diag, "SC0110", sc_peek(p).span,
                                       is_cell ? "[[sc::cell]] takes no arguments"
-                                              : "[[sc::packed]] takes no arguments");
+                                              : is_packed ? "[[sc::packed]] takes no arguments"
+                                                          : "[[sc::filc_extern]] takes no arguments");
                         return false;
                     }
                     if (out != nullptr) {
@@ -266,6 +275,13 @@ typedef struct ScAttrInfo {
                             }
                             out->is_cell = true;
                             out->cell_span = attr.span;
+                        } else if (is_filc_extern) {
+                            if (out->is_filc_extern) {
+                                sc_diag_error(p->diag, "SC0110", attr.span, "duplicate [[sc::filc_extern]] attribute");
+                                return false;
+                            }
+                            out->is_filc_extern = true;
+                            out->filc_extern_span = attr.span;
                         } else {
                             out->is_packed = true;
                         }
@@ -1441,7 +1457,7 @@ static ScStmt *sc_parse_stmt_impl(ScParser *p) {
         sc_diag_error(p->diag, "SC0245", sc_peek(p).span, "[[sc::packed]] belongs on a record definition");
         return nullptr;
     }
-    if (!sc_reject_misplaced_attrs(p, &sattrs, false, false, false)) return nullptr;
+    if (!sc_reject_misplaced_attrs(p, &sattrs, false, false, false, false)) return nullptr;
     ScToken t = sc_peek(p);
 
     if (t.kind == SC_TOK_LBRACE) {
@@ -1796,7 +1812,7 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
 
     ScToken semi = sc_peek(p);
     if (sc_match(p, SC_TOK_SEMI)) {
-        if (!sc_reject_misplaced_attrs(p, attrs, false, false, false)) return nullptr;
+        if (!sc_reject_misplaced_attrs(p, attrs, false, false, false, false)) return nullptr;
         if (attrs->is_cell || attrs->is_packed || attrs->tagged_by != SC_SYM_NONE ||
             attrs->drop_fn != SC_SYM_NONE || attrs->drop_ptr_fn != SC_SYM_NONE || lt_count != 0) {
             sc_diag_error(p->diag, "SC0118", start, "record layout, ownership and lifetimes belong on the definition");
@@ -1810,7 +1826,7 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
         d->record.is_forward = true;
         return d;
     }
-    if (!sc_reject_misplaced_attrs(p, attrs, true, false, false)) return nullptr;
+    if (!sc_reject_misplaced_attrs(p, attrs, true, false, false, false)) return nullptr;
 
     if (!sc_expect(p, SC_TOK_LBRACE, "expected '{' in struct/union definition")) return nullptr;
 
@@ -1825,7 +1841,7 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
             free(fields);
             return nullptr;
         }
-        if (!sc_reject_misplaced_attrs(p, &fattr, false, false, false)) { free(fields); return nullptr; }
+        if (!sc_reject_misplaced_attrs(p, &fattr, false, false, false, false)) { free(fields); return nullptr; }
         /* Anonymous tagged union block inside a struct: `union { [[sc::when(A)]] int a; ... };` */
         if (!is_union && sc_peek(p).kind == SC_TOK_KW_UNION && sc_peek_at(p, 1).kind == SC_TOK_LBRACE) {
             sc_advance(p); /* union */
@@ -1833,7 +1849,7 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
             while (sc_peek(p).kind != SC_TOK_RBRACE && sc_peek(p).kind != SC_TOK_EOF) {
                 ScAttrInfo vattr = {};
                 if (!sc_parse_attributes(p, &vattr)) { free(fields); return nullptr; }
-                if (!sc_reject_misplaced_attrs(p, &vattr, false, false, false)) { free(fields); return nullptr; }
+                if (!sc_reject_misplaced_attrs(p, &vattr, false, false, false, false)) { free(fields); return nullptr; }
                 ScSpan vstart = sc_peek(p).span;
                 ScSymId vname = SC_SYM_NONE;
                 ScAstType *vty = sc_parse_type_with_declarator(p, &vname);
@@ -2007,7 +2023,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
 
     /* Top-level static_assert(...) */
     if (sc_peek(p).kind == SC_TOK_KW_STATIC_ASSERT) {
-        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false)) return nullptr;
+        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false, false)) return nullptr;
         sc_advance(p);
         if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after static_assert")) return nullptr;
         ScExpr *cond = sc_parse_assign(p);
@@ -2031,7 +2047,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
     if (sc_peek(p).kind == SC_TOK_KW_ENUM &&
         sc_peek_at(p, 1).kind == SC_TOK_IDENT &&
         (sc_peek_at(p, 2).kind == SC_TOK_LBRACE || sc_peek_at(p, 2).kind == SC_TOK_COLON)) {
-        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false)) return nullptr;
+        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false, false)) return nullptr;
         sc_advance(p);
         return sc_parse_enum_decl(p, start);
     }
@@ -2041,7 +2057,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         if ((sc_peek(p).kind == SC_TOK_KW_STRUCT || sc_peek(p).kind == SC_TOK_KW_UNION) &&
             (sc_peek_at(p, 1).kind == SC_TOK_LBRACE ||
              (sc_peek_at(p, 1).kind == SC_TOK_IDENT && sc_peek_at(p, 2).kind == SC_TOK_LBRACE))) {
-            if (!sc_reject_misplaced_attrs(p, &attrs, true, false, false)) return nullptr;
+            if (!sc_reject_misplaced_attrs(p, &attrs, true, false, false, false)) return nullptr;
             bool is_union = (sc_advance(p).kind == SC_TOK_KW_UNION);
             ScSymId tag = SC_SYM_NONE;
             if (sc_peek(p).kind == SC_TOK_IDENT) {
@@ -2060,7 +2076,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
                         free(fields);
                         return nullptr;
                     }
-                    if (!sc_reject_misplaced_attrs(p, &fattr, false, false, false)) { free(fields); return nullptr; }
+                    if (!sc_reject_misplaced_attrs(p, &fattr, false, false, false, false)) { free(fields); return nullptr; }
                     ScSpan fstart = sc_peek(p).span;
                     ScSymId fname = SC_SYM_NONE;
                     ScAstType *fty = sc_parse_type_with_declarator(p, &fname);
@@ -2110,7 +2126,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
             sc_diag_error(p->diag, "SC0245", start, "[[sc::packed]] belongs on a record definition");
             return nullptr;
         }
-        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false)) return nullptr;
+        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false, false)) return nullptr;
         ScSymId alias = SC_SYM_NONE;
         ScAstType *ty = sc_parse_type_with_declarator(p, &alias);
         if (ty == nullptr) return nullptr;
@@ -2152,6 +2168,9 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         else if (sc_match(p, SC_TOK_KW_INLINE))       { /* accepted */ }
         else if (sc_match(p, SC_TOK_KW_ATOMIC))       is_atomic = true;
         else if (sc_match(p, SC_TOK_KW_THREAD_LOCAL)) is_thread_local = true;
+        else if (sc_peek(p).kind == SC_TOK_LBRACKET2) {
+            if (!sc_parse_attributes(p, &attrs)) return nullptr;
+        }
         else break;
     }
 
@@ -2165,7 +2184,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
 
     /* Function declaration or definition */
     if (sc_match(p, SC_TOK_LPAREN)) {
-        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, true)) return nullptr;
+        if (!sc_reject_misplaced_attrs(p, &attrs, false, false, true, true)) return nullptr;
         if (is_atomic || is_thread_local) {
             sc_diag_error(p->diag, "SC0110", start,
                           "_Atomic and thread_local are not valid on function declarations");
@@ -2222,6 +2241,21 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
             end_span = semi.span;
         }
 
+        if (attrs.is_filc_extern) {
+            if (body != nullptr) {
+                sc_diag_error(p->diag, "SC0110", attrs.filc_extern_span,
+                              "[[sc::filc_extern]] is only valid on a bodyless function declaration");
+                free(params);
+                return nullptr;
+            }
+            if (is_static) {
+                sc_diag_error(p->diag, "SC0110", attrs.filc_extern_span,
+                              "[[sc::filc_extern]] function declaration cannot be static");
+                free(params);
+                return nullptr;
+            }
+        }
+
         ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
         d->kind = SC_DECL_FUNC;
         d->name = name;
@@ -2230,6 +2264,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
         d->func.param_count = count;
         d->func.body = body;
         d->func.is_extern = is_extern;
+        d->func.is_filc_extern = attrs.is_filc_extern;
         d->func.is_static = is_static;
         d->func.is_variadic = is_variadic;
         d->func.requires_lock_count = attrs.requires_lock_count;
@@ -2245,7 +2280,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
     }
 
     /* Global variable declaration */
-    if (!sc_reject_misplaced_attrs(p, &attrs, false, true, false)) return nullptr;
+    if (!sc_reject_misplaced_attrs(p, &attrs, false, true, false, false)) return nullptr;
     ScExpr *init = nullptr;
     if (sc_match(p, SC_TOK_EQ)) {
         init = sc_parse_assign(p);

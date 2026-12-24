@@ -2097,6 +2097,13 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
                 return SC_VREG_NONE;
             }
         }
+        if (e->call.callee->ty != nullptr && e->call.callee->ty->kind == SC_TY_FUNC &&
+            e->call.callee->ty->func.is_filc_extern) {
+            sc_diag_error(lc->diag, "SC0802", e->span,
+                          "native backend does not support [[sc::filc_extern]] calls; compile with --backend=filcc");
+            lc->unsupported = true;
+            return SC_VREG_NONE;
+        }
         if (indirect || cn == SC_SYM_NONE || !e->call.is_builtin_call ||
             !lir_is_intrinsic_name(sc_intern_str(lc->intern, cn))) {
             return lir_lower_abi_call(lc, e);
@@ -2783,6 +2790,11 @@ bool sc_lir_lower(ScArena *arena,
                 gvar_count++;
             }
         } else if (d->kind == SC_DECL_FUNC) {
+            if (d->func.is_filc_extern) {
+                sc_diag_error(diag, "SC0802", d->span,
+                              "native backend does not support [[sc::filc_extern]] declarations; compile with --backend=filcc");
+                return false;
+            }
             if (d->func.resolved_ret_type != nullptr && d->func.resolved_ret_type->kind == SC_TY_STRUCT &&
                 d->func.resolved_ret_type->record != nullptr && d->func.resolved_ret_type->record->is_runtime_builtin) {
                 sc_diag_error(diag, "SC0802", d->span,

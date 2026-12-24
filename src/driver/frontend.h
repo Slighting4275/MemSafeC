@@ -47,6 +47,10 @@ typedef struct ScFrontendSource {
     size_t length;
     const char *const *include_dirs;
     size_t include_dir_count;
+    /* Driver-internal (package-scoped, never CLI-settable): exact C symbol names
+     * from [filc_c].exported_symbols that this TU's package may bind via [[sc::filc_extern]]. */
+    const char *const *filc_extern_symbols;
+    size_t filc_extern_symbol_count;
 } ScFrontendSource;
 
 typedef struct ScFrontendOptions {

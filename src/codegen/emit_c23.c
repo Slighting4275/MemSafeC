@@ -1616,7 +1616,7 @@ static void sc_emit_function(ScEmitter *em, const ScDecl *d, bool prototype_only
     FILE *out = em->out;
     bool with_body = d->func.body != nullptr && !prototype_only;
     if (d->func.is_static) fputs("static ", out);
-    if (d->func.is_extern) fputs("extern ", out);
+    if (d->func.is_extern || d->func.is_filc_extern) fputs("extern ", out);
     sc_emit_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, sc_decl_emitted_name(d)), false);
     fputc('(', out);
     if (d->func.param_count == 0 && !d->func.is_variadic) {

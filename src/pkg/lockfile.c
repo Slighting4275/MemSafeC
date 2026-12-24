@@ -55,12 +55,50 @@ static int cmp_str_ptr(const void *a, const void *b) {
     return strcmp(sa, sb);
 }
 
+static bool check_no_symlinks_in_rel(const char *pkg_root, const char *rel, bool must_exist,
+                                     char *err, size_t err_cap) {
+    if (!sc_pkg_valid_rel_path(rel)) {
+        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid or escaping package path '%s'", rel ? rel : "");
+        return false;
+    }
+    char walk[PATH_MAX];
+    int wn = snprintf(walk, sizeof(walk), "%s", pkg_root);
+    if (wn <= 0 || (size_t)wn >= sizeof(walk)) return false;
+    size_t wlen = (size_t)wn;
+    const char *p = rel;
+    while (*p != '\0') {
+        const char *slash = strchr(p, '/');
+        size_t slen = slash != nullptr ? (size_t)(slash - p) : strlen(p);
+        if (wlen + 1 + slen >= sizeof(walk)) return false;
+        walk[wlen++] = '/';
+        memcpy(walk + wlen, p, slen);
+        wlen += slen;
+        walk[wlen] = '\0';
+        struct stat st;
+        if (lstat(walk, &st) != 0) {
+            if (must_exist) {
+                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "missing package path '%s'", rel);
+                return false;
+            }
+            return true;
+        }
+        if (S_ISLNK(st.st_mode)) {
+            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "forbidden symlink '%s' inside package tree", rel);
+            return false;
+        }
+        if (slash == nullptr) break;
+        p = slash + 1;
+    }
+    return true;
+}
+
 static bool collect_dir_files(const char *pkg_root, const char *rel_dir, size_t depth,
                               RelPathList *list, char *err, size_t err_cap) {
     if (depth > 32) {
         if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "directory nesting depth exceeded in '%s'", rel_dir);
         return false;
     }
+    if (!check_no_symlinks_in_rel(pkg_root, rel_dir, false, err, err_cap)) return false;
     char full[PATH_MAX];
     int n = snprintf(full, sizeof(full), "%s/%s", pkg_root, rel_dir);
     if (n <= 0 || (size_t)n >= sizeof(full)) return false;
@@ -203,6 +241,11 @@ bool sc_pkg_compute_tree_sha256(const char *pkg_root,
 
     for (size_t i = 0; i < count; ++i) {
         const char *rel = paths[i];
+        if (!check_no_symlinks_in_rel(pkg_root, rel, true, err, err_cap)) {
+            sc_pkg_free_file_list(paths, count);
+            free(preimage.data);
+            return false;
+        }
         char full[PATH_MAX];
         int fn = snprintf(full, sizeof(full), "%s/%s", pkg_root, rel);
         if (fn <= 0 || (size_t)fn >= sizeof(full)) {

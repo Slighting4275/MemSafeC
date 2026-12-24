@@ -344,11 +344,6 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         sc_pkg_graph_destroy(&g);
         return 1;
     }
-    if (g.has_filc_c_bridge) {
-        fprintf(err, "error[SC0907]: [filc_c] C-bridge compilation requires Wave 1C (manifest and safety-tier checks passed)\n");
-        sc_pkg_graph_destroy(&g);
-        return 1;
-    }
 
     /* Select binary target if present. */
     const ScPkgBin *selected_bin = nullptr;
@@ -400,6 +395,83 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         }
     }
 
+    /* Assemble per-package private [filc_c] bridge compilation units & allowlisted sys libs. */
+    PkgIncludeSet *pkg_c_incs = calloc(g.count, sizeof(*pkg_c_incs));
+    if (pkg_c_incs == nullptr) abort();
+    size_t bridge_unit_count = 0;
+    const char *sys_libs[SC_MAX_FILC_SYS_LIBS] = {};
+    size_t sys_lib_count = 0;
+    for (size_t t = 0; t < g.topo_count; ++t) {
+        size_t ni = g.topo_order[t];
+        const ScPkgNode *n = &g.nodes[ni];
+        if (!n->manifest.has_filc_c) continue;
+        for (size_t j = 0; j < n->manifest.filc_c_include_dir_count; ++j) {
+            char cdir[PATH_MAX];
+            snprintf(cdir, sizeof(cdir), "%s/%s", n->root_dir, n->manifest.filc_c_include_dirs[j]);
+            add_unique_dir(&pkg_c_incs[ni], cdir);
+        }
+        bridge_unit_count += n->manifest.filc_c_source_count;
+        for (size_t l = 0; l < n->manifest.filc_c_sys_lib_count; ++l) {
+            const char *lib = n->manifest.filc_c_sys_libs[l];
+            bool dup = false;
+            for (size_t k = 0; k < sys_lib_count; ++k) {
+                if (strcmp(sys_libs[k], lib) == 0) { dup = true; break; }
+            }
+            if (!dup) {
+                if (sys_lib_count >= SC_MAX_FILC_SYS_LIBS) {
+                    fprintf(err, "error[SC0801]: transitive [filc_c].filc_sys_libs count exceeds limit (%zu)\n",
+                            SC_MAX_FILC_SYS_LIBS);
+                    for (size_t i = 0; i < g.count; ++i) {
+                        for (size_t j = 0; j < pkg_incs[i].count; ++j) free(pkg_incs[i].dirs[j]);
+                        free(pkg_incs[i].dirs);
+                        for (size_t j = 0; j < pkg_c_incs[i].count; ++j) free(pkg_c_incs[i].dirs[j]);
+                        free(pkg_c_incs[i].dirs);
+                    }
+                    free(pkg_incs);
+                    free(pkg_c_incs);
+                    sc_pkg_graph_destroy(&g);
+                    return 1;
+                }
+                sys_libs[sys_lib_count++] = lib;
+            }
+        }
+    }
+    if (bridge_unit_count > SC_MAX_FILC_BRIDGE_UNITS) {
+        fprintf(err, "error[SC0801]: [filc_c] bridge C source count (%zu) exceeds limit (%zu)\n",
+                bridge_unit_count, SC_MAX_FILC_BRIDGE_UNITS);
+        for (size_t i = 0; i < g.count; ++i) {
+            for (size_t j = 0; j < pkg_incs[i].count; ++j) free(pkg_incs[i].dirs[j]);
+            free(pkg_incs[i].dirs);
+            for (size_t j = 0; j < pkg_c_incs[i].count; ++j) free(pkg_c_incs[i].dirs[j]);
+            free(pkg_c_incs[i].dirs);
+        }
+        free(pkg_incs);
+        free(pkg_c_incs);
+        sc_pkg_graph_destroy(&g);
+        return 1;
+    }
+
+    ScFilcBridgeUnit *bridge_units = bridge_unit_count > 0 ? calloc(bridge_unit_count, sizeof(*bridge_units)) : nullptr;
+    char **owned_bridge_paths = bridge_unit_count > 0 ? calloc(bridge_unit_count, sizeof(*owned_bridge_paths)) : nullptr;
+    if (bridge_unit_count > 0 && (bridge_units == nullptr || owned_bridge_paths == nullptr)) abort();
+    size_t b_idx = 0;
+    for (size_t t = 0; t < g.topo_count; ++t) {
+        size_t ni = g.topo_order[t];
+        const ScPkgNode *n = &g.nodes[ni];
+        if (!n->manifest.has_filc_c) continue;
+        for (size_t j = 0; j < n->manifest.filc_c_source_count; ++j) {
+            char cpath[PATH_MAX];
+            snprintf(cpath, sizeof(cpath), "%s/%s", n->root_dir, n->manifest.filc_c_sources[j]);
+            owned_bridge_paths[b_idx] = pkg_xstrdup(cpath);
+            bridge_units[b_idx] = (ScFilcBridgeUnit){
+                .c_source = owned_bridge_paths[b_idx],
+                .c_include_dirs = (const char *const *)pkg_c_incs[ni].dirs,
+                .c_include_dir_count = pkg_c_incs[ni].count,
+            };
+            b_idx++;
+        }
+    }
+
     /* Assemble ordered ScFrontendSource[] across packages in topological order. */
     size_t total_sources = 0;
     for (size_t t = 0; t < g.topo_count; ++t) {
@@ -410,11 +482,17 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
 
     if (total_sources == 0 || total_sources > SC_MAX_INPUTS) {
         fprintf(err, "error[SC0003]: invalid package source count (%zu, max %zu)\n", total_sources, SC_MAX_INPUTS);
+        for (size_t i = 0; i < b_idx; ++i) free(owned_bridge_paths[i]);
+        free(owned_bridge_paths);
+        free(bridge_units);
         for (size_t i = 0; i < g.count; ++i) {
             for (size_t j = 0; j < pkg_incs[i].count; ++j) free(pkg_incs[i].dirs[j]);
             free(pkg_incs[i].dirs);
+            for (size_t j = 0; j < pkg_c_incs[i].count; ++j) free(pkg_c_incs[i].dirs[j]);
+            free(pkg_c_incs[i].dirs);
         }
         free(pkg_incs);
+        free(pkg_c_incs);
         sc_pkg_graph_destroy(&g);
         return 1;
     }
@@ -428,6 +506,14 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         size_t ni = g.topo_order[t];
         const ScPkgNode *n = &g.nodes[ni];
         if (!n->manifest.has_lib) continue;
+        const char *const *fc_syms =
+            (n->manifest.safety == SC_PKG_SAFETY_FILC_C && n->manifest.has_filc_c)
+                ? (const char *const *)n->manifest.filc_c_exported_symbols
+                : nullptr;
+        size_t fc_sym_count =
+            (n->manifest.safety == SC_PKG_SAFETY_FILC_C && n->manifest.has_filc_c)
+                ? n->manifest.filc_c_exported_symbol_count
+                : 0;
         for (size_t j = 0; j < n->manifest.lib_source_count; ++j) {
             char fpath[PATH_MAX];
             snprintf(fpath, sizeof(fpath), "%s/%s", n->root_dir, n->manifest.lib_sources[j]);
@@ -436,6 +522,8 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
                 .path = owned_paths[s_idx],
                 .include_dirs = (const char *const *)pkg_incs[ni].dirs,
                 .include_dir_count = pkg_incs[ni].count,
+                .filc_extern_symbols = fc_syms,
+                .filc_extern_symbol_count = fc_sym_count,
             };
             s_idx++;
         }
@@ -444,10 +532,20 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         char bpath[PATH_MAX];
         snprintf(bpath, sizeof(bpath), "%s/%s", root->root_dir, selected_bin->entry);
         owned_paths[s_idx] = pkg_xstrdup(bpath);
+        const char *const *fc_syms =
+            (root->manifest.safety == SC_PKG_SAFETY_FILC_C && root->manifest.has_filc_c)
+                ? (const char *const *)root->manifest.filc_c_exported_symbols
+                : nullptr;
+        size_t fc_sym_count =
+            (root->manifest.safety == SC_PKG_SAFETY_FILC_C && root->manifest.has_filc_c)
+                ? root->manifest.filc_c_exported_symbol_count
+                : 0;
         sources[s_idx] = (ScFrontendSource){
             .path = owned_paths[s_idx],
             .include_dirs = (const char *const *)pkg_incs[g.root_index].dirs,
             .include_dir_count = pkg_incs[g.root_index].count,
+            .filc_extern_symbols = fc_syms,
+            .filc_extern_symbol_count = fc_sym_count,
         };
         s_idx++;
     }
@@ -517,6 +615,10 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
                     .trap_overflow = trap_overflow,
                     .debug_info = o->debug_info,
                     .output_path = out_path,
+                    .filc_bridge_units = bridge_units,
+                    .filc_bridge_unit_count = b_idx,
+                    .filc_sys_libs = sys_libs,
+                    .filc_sys_lib_count = sys_lib_count,
                 };
                 ok = sc_cbackend_build(&fe, &cb);
             }
@@ -529,21 +631,32 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
                     out_path);
         }
     } else if (ok) {
-        fprintf(out, "%s '%s' (%zu package(s), %zu TU(s), effective_safety=%s)\n",
-                do_build ? "built library" : "checked",
-                root->manifest.name, g.count, s_idx,
-                sc_pkg_safety_str(g.effective_safety));
+        if (b_idx > 0 || sys_lib_count > 0) {
+            ok = sc_cbackend_check_filc_bridges(&fe.diag, bridge_units, b_idx, sys_libs, sys_lib_count);
+        }
+        if (ok) {
+            fprintf(out, "%s '%s' (%zu package(s), %zu TU(s), effective_safety=%s)\n",
+                    do_build ? "built library" : "checked",
+                    root->manifest.name, g.count, s_idx,
+                    sc_pkg_safety_str(g.effective_safety));
+        }
     }
 
     sc_frontend_destroy(&fe);
+    for (size_t i = 0; i < b_idx; ++i) free(owned_bridge_paths[i]);
+    free(owned_bridge_paths);
+    free(bridge_units);
     for (size_t i = 0; i < s_idx; ++i) free(owned_paths[i]);
     free(owned_paths);
     free(sources);
     for (size_t i = 0; i < g.count; ++i) {
         for (size_t j = 0; j < pkg_incs[i].count; ++j) free(pkg_incs[i].dirs[j]);
         free(pkg_incs[i].dirs);
+        for (size_t j = 0; j < pkg_c_incs[i].count; ++j) free(pkg_c_incs[i].dirs[j]);
+        free(pkg_c_incs[i].dirs);
     }
     free(pkg_incs);
+    free(pkg_c_incs);
     sc_pkg_graph_destroy(&g);
     return ok ? 0 : 1;
 }
@@ -659,6 +772,14 @@ static int cmd_audit(const ScDriverOptions *o, FILE *out, FILE *err) {
                 fputs(n->manifest.filc_c_exported_symbols[s], out);
             }
             fputs("]\n", out);
+            if (n->manifest.filc_c_sys_lib_count > 0) {
+                fprintf(out, "    filc_sys_libs: [");
+                for (size_t s = 0; s < n->manifest.filc_c_sys_lib_count; ++s) {
+                    if (s > 0) fputs(", ", out);
+                    fputs(n->manifest.filc_c_sys_libs[s], out);
+                }
+                fputs("]\n", out);
+            }
         }
     }
 
