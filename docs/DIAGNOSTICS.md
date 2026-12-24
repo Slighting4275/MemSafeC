@@ -121,3 +121,5 @@ SC0308 is retired (ADR 0004) and is not reused.
 `SC0906` reports an attempt to build or check a package whose transitive `effective_safety` is `"filc-c"` with `--backend=native`. Build `filc-c` packages with `--backend=filcc`.
 
 `SC0907` reports a `filc-c` package declaring `[filc_c]` C sources during `safec23 pkg check` or `safec23 pkg build`. Manifest and safety-tier validation succeed under `safec23 pkg verify`; compiling `[filc_c]` C-bridge sources is scheduled for Wave 1C.
+
+`SC0908` reports a static sparse registry publishing, yank, verification, or catalog generation error (`safec23 pkg registry-init`, `registry-add`, `registry-yank`, `registry-verify`, `registry-site`), such as an invalid `dl` template, duplicate immutable `(name, version)` release, misplaced bucket file, archive/tree SHA-256 mismatch, or package check failure.

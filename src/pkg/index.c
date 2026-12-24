@@ -952,23 +952,16 @@ void sc_pkg_index_config_destroy(ScPkgIndexConfig *cfg) {
     *cfg = (ScPkgIndexConfig){};
 }
 
-bool sc_pkg_index_load_config(const char *cache_root,
-                              const char *base_url,
-                              bool allow_file_urls,
-                              bool refresh,
-                              ScPkgIndexConfig *out,
-                              char *err, size_t err_cap) {
+bool sc_pkg_index_parse_config_file(const char *config_path,
+                                    bool allow_file_urls,
+                                    ScPkgIndexConfig *out,
+                                    char *err, size_t err_cap) {
     *out = (ScPkgIndexConfig){};
     if (err != nullptr && err_cap > 0) err[0] = '\0';
 
-    char cache_path[PATH_MAX];
-    if (!ensure_index_file(cache_root, base_url, "config.json", "config.json", "_config",
-                           allow_file_urls, refresh, cache_path, sizeof(cache_path), err, err_cap)) {
-        return false;
-    }
     char *raw = nullptr;
     size_t len = 0;
-    if (!read_file_bounded(cache_path, &raw, &len, err, err_cap)) return false;
+    if (!read_file_bounded(config_path, &raw, &len, err, err_cap)) return false;
 
     JsonVal *root = json_parse(raw, len, err, err_cap);
     free(raw);
@@ -1019,6 +1012,23 @@ bool sc_pkg_index_load_config(const char *cache_root,
     out->dl = idx_strdup(dl->str);
     json_free(root);
     return true;
+}
+
+bool sc_pkg_index_load_config(const char *cache_root,
+                              const char *base_url,
+                              bool allow_file_urls,
+                              bool refresh,
+                              ScPkgIndexConfig *out,
+                              char *err, size_t err_cap) {
+    *out = (ScPkgIndexConfig){};
+    if (err != nullptr && err_cap > 0) err[0] = '\0';
+
+    char cache_path[PATH_MAX];
+    if (!ensure_index_file(cache_root, base_url, "config.json", "config.json", "_config",
+                           allow_file_urls, refresh, cache_path, sizeof(cache_path), err, err_cap)) {
+        return false;
+    }
+    return sc_pkg_index_parse_config_file(cache_path, allow_file_urls, out, err, err_cap);
 }
 
 bool sc_pkg_index_dl_url(const ScPkgIndexConfig *cfg,
@@ -1244,32 +1254,21 @@ fail:
     return false;
 }
 
-bool sc_pkg_index_load_pkg(const char *cache_root,
-                           const char *base_url,
-                           const char *pkg_name,
-                           bool allow_file_urls,
-                           bool refresh,
-                           ScPkgIndexPkg *out,
-                           char *err, size_t err_cap) {
+bool sc_pkg_index_parse_pkg_file(const char *bucket_file_path,
+                                 const char *pkg_name,
+                                 bool reject_duplicates,
+                                 ScPkgIndexPkg *out,
+                                 char *err, size_t err_cap) {
     *out = (ScPkgIndexPkg){};
     if (err != nullptr && err_cap > 0) err[0] = '\0';
-
-    char bucket[128];
-    if (!sc_pkg_index_bucket_path(pkg_name, bucket, sizeof(bucket), err, err_cap)) return false;
-
-    char cache_rel[256];
-    int rn = snprintf(cache_rel, sizeof(cache_rel), "entries/%s", bucket);
-    if (rn <= 0 || (size_t)rn >= sizeof(cache_rel)) return false;
-
-    char cache_path[PATH_MAX];
-    if (!ensure_index_file(cache_root, base_url, bucket, cache_rel, pkg_name,
-                           allow_file_urls, refresh, cache_path, sizeof(cache_path), err, err_cap)) {
+    if (!sc_pkg_valid_name(pkg_name)) {
+        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid package name '%s'", pkg_name ? pkg_name : "");
         return false;
     }
 
     char *raw = nullptr;
     size_t len = 0;
-    if (!read_file_bounded(cache_path, &raw, &len, err, err_cap)) return false;
+    if (!read_file_bounded(bucket_file_path, &raw, &len, err, err_cap)) return false;
 
     size_t cap = 0;
     size_t pos = 0;
@@ -1304,10 +1303,19 @@ bool sc_pkg_index_load_pkg(const char *cache_root,
             sc_pkg_index_pkg_destroy(out);
             return false;
         }
-        /* Keep latest entry if the same version appears multiple times (e.g. yank update appended). */
         bool replaced = false;
         for (size_t i = 0; i < out->count; ++i) {
             if (strcmp(out->entries[i].vers, ent.vers) == 0) {
+                if (reject_duplicates) {
+                    if (err != nullptr && err_cap > 0) {
+                        snprintf(err, err_cap, "duplicate version '%s' for package '%s' in sparse index",
+                                 ent.vers, pkg_name);
+                    }
+                    index_entry_destroy(&ent);
+                    free(raw);
+                    sc_pkg_index_pkg_destroy(out);
+                    return false;
+                }
                 index_entry_destroy(&out->entries[i]);
                 out->entries[i] = ent;
                 replaced = true;
@@ -1331,4 +1339,29 @@ bool sc_pkg_index_load_pkg(const char *cache_root,
         return false;
     }
     return true;
+}
+
+bool sc_pkg_index_load_pkg(const char *cache_root,
+                           const char *base_url,
+                           const char *pkg_name,
+                           bool allow_file_urls,
+                           bool refresh,
+                           ScPkgIndexPkg *out,
+                           char *err, size_t err_cap) {
+    *out = (ScPkgIndexPkg){};
+    if (err != nullptr && err_cap > 0) err[0] = '\0';
+
+    char bucket[128];
+    if (!sc_pkg_index_bucket_path(pkg_name, bucket, sizeof(bucket), err, err_cap)) return false;
+
+    char cache_rel[256];
+    int rn = snprintf(cache_rel, sizeof(cache_rel), "entries/%s", bucket);
+    if (rn <= 0 || (size_t)rn >= sizeof(cache_rel)) return false;
+
+    char cache_path[PATH_MAX];
+    if (!ensure_index_file(cache_root, base_url, bucket, cache_rel, pkg_name,
+                           allow_file_urls, refresh, cache_path, sizeof(cache_path), err, err_cap)) {
+        return false;
+    }
+    return sc_pkg_index_parse_pkg_file(cache_path, pkg_name, false, out, err, err_cap);
 }

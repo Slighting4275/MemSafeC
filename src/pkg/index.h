@@ -73,6 +73,13 @@ typedef struct ScPkgIndexConfig {
                                             bool refresh,
                                             ScPkgIndexConfig *out,
                                             char *err, size_t err_cap);
+
+/* Parses a local config.json file strictly (validating dl template and
+ * index_version == 1) without going through the client cache. */
+[[nodiscard]] bool sc_pkg_index_parse_config_file(const char *config_path,
+                                                  bool allow_file_urls,
+                                                  ScPkgIndexConfig *out,
+                                                  char *err, size_t err_cap);
 void sc_pkg_index_config_destroy(ScPkgIndexConfig *cfg);
 
 /* Expands config.dl template replacing {crate} and {version}, validating scheme. */
@@ -92,6 +99,14 @@ void sc_pkg_index_config_destroy(ScPkgIndexConfig *cfg);
                                          bool refresh,
                                          ScPkgIndexPkg *out,
                                          char *err, size_t err_cap);
+
+/* Parses a local NDJSON bucket file for pkg_name directly. When
+ * reject_duplicates is true, duplicate version lines fail closed. */
+[[nodiscard]] bool sc_pkg_index_parse_pkg_file(const char *bucket_file_path,
+                                               const char *pkg_name,
+                                               bool reject_duplicates,
+                                               ScPkgIndexPkg *out,
+                                               char *err, size_t err_cap);
 void sc_pkg_index_pkg_destroy(ScPkgIndexPkg *pkg);
 
 #endif /* SC_PKG_INDEX_H */

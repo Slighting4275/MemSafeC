@@ -20,7 +20,7 @@ static void sc_print_usage(FILE *out) {
             "  emit-ll      Emit direct LLVM IR (.ll) [M4]\n"
             "  bindgen      Generate draft FFI contracts from a C23 header [M3]\n"
             "  verify-filc  Emit C23 and compile/verify through filcc\n"
-            "  pkg          Declarative package manager (init, fetch, verify, check, build, pack, tree, audit, add, update)\n"
+            "  pkg          Declarative package manager (init, fetch, verify, check, build, pack, tree, audit, add, update, registry-init, registry-add, registry-yank, registry-verify, registry-site)\n"
             "\n"
             "Options:\n"
             "  -o <path>            Output file path\n"
@@ -54,16 +54,21 @@ static ScCommand sc_parse_command(const char *arg) {
 }
 
 static ScPkgSubcmd sc_parse_pkg_subcmd(const char *arg) {
-    if (strcmp(arg, "init") == 0)   return SC_PKG_INIT;
-    if (strcmp(arg, "fetch") == 0)  return SC_PKG_FETCH;
-    if (strcmp(arg, "verify") == 0) return SC_PKG_VERIFY;
-    if (strcmp(arg, "check") == 0)  return SC_PKG_CHECK;
-    if (strcmp(arg, "build") == 0)  return SC_PKG_BUILD;
-    if (strcmp(arg, "pack") == 0)   return SC_PKG_PACK;
-    if (strcmp(arg, "tree") == 0)   return SC_PKG_TREE;
-    if (strcmp(arg, "audit") == 0)  return SC_PKG_AUDIT;
-    if (strcmp(arg, "add") == 0)    return SC_PKG_ADD;
-    if (strcmp(arg, "update") == 0) return SC_PKG_UPDATE;
+    if (strcmp(arg, "init") == 0)            return SC_PKG_INIT;
+    if (strcmp(arg, "fetch") == 0)           return SC_PKG_FETCH;
+    if (strcmp(arg, "verify") == 0)          return SC_PKG_VERIFY;
+    if (strcmp(arg, "check") == 0)           return SC_PKG_CHECK;
+    if (strcmp(arg, "build") == 0)           return SC_PKG_BUILD;
+    if (strcmp(arg, "pack") == 0)            return SC_PKG_PACK;
+    if (strcmp(arg, "tree") == 0)            return SC_PKG_TREE;
+    if (strcmp(arg, "audit") == 0)           return SC_PKG_AUDIT;
+    if (strcmp(arg, "add") == 0)             return SC_PKG_ADD;
+    if (strcmp(arg, "update") == 0)          return SC_PKG_UPDATE;
+    if (strcmp(arg, "registry-init") == 0)   return SC_PKG_REGISTRY_INIT;
+    if (strcmp(arg, "registry-add") == 0)    return SC_PKG_REGISTRY_ADD;
+    if (strcmp(arg, "registry-yank") == 0)   return SC_PKG_REGISTRY_YANK;
+    if (strcmp(arg, "registry-verify") == 0) return SC_PKG_REGISTRY_VERIFY;
+    if (strcmp(arg, "registry-site") == 0)   return SC_PKG_REGISTRY_SITE;
     return SC_PKG_NONE;
 }
 
@@ -167,12 +172,12 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
     int start_idx = 2;
     if (o->command == SC_CMD_PKG) {
         if (argc < 3) {
-            fputs("error[SC0001]: missing 'pkg' subcommand (expected init, fetch, verify, check, build, pack, tree, audit, add, update)\n", err);
+            fputs("error[SC0001]: missing 'pkg' subcommand (expected init, fetch, verify, check, build, pack, tree, audit, add, update, registry-init, registry-add, registry-yank, registry-verify, registry-site)\n", err);
             return 2;
         }
         o->pkg_subcmd = sc_parse_pkg_subcmd(argv[2]);
         if (o->pkg_subcmd == SC_PKG_NONE) {
-            fprintf(err, "error[SC0001]: unknown 'pkg' subcommand '%s' (expected init, fetch, verify, check, build, pack, tree, audit, add, update)\n",
+            fprintf(err, "error[SC0001]: unknown 'pkg' subcommand '%s' (expected init, fetch, verify, check, build, pack, tree, audit, add, update, registry-init, registry-add, registry-yank, registry-verify, registry-site)\n",
                     argv[2]);
             return 2;
         }
@@ -209,6 +214,16 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             o->pkg_version = argv[++i];
         } else if (o->command == SC_CMD_PKG && strcmp(arg, "--path") == 0 && i + 1 < argc) {
             o->pkg_dep_path = argv[++i];
+        } else if (o->command == SC_CMD_PKG && strcmp(arg, "--dl") == 0 && i + 1 < argc) {
+            o->pkg_dl_template = argv[++i];
+        } else if (o->command == SC_CMD_PKG && strncmp(arg, "--dl=", 5) == 0) {
+            o->pkg_dl_template = arg + 5;
+        } else if (o->command == SC_CMD_PKG && strcmp(arg, "--undo") == 0) {
+            o->pkg_yank_undo = true;
+        } else if (o->command == SC_CMD_PKG && strcmp(arg, "--tarballs") == 0 && i + 1 < argc) {
+            o->pkg_tarballs_dir = argv[++i];
+        } else if (o->command == SC_CMD_PKG && strncmp(arg, "--tarballs=", 11) == 0) {
+            o->pkg_tarballs_dir = arg + 11;
         } else if (strcmp(arg, "-I") == 0 && i + 1 < argc) {
             if (!sc_driver_push_str(&o->include_dirs, &o->include_dir_count, &o->include_dir_cap,
                                     SC_MAX_INCLUDE_DIRS, argv[++i])) {

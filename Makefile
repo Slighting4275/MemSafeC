@@ -136,6 +136,7 @@ PKG_SRCS := \
 	src/pkg/lockfile.c \
 	src/pkg/graph.c \
 	src/pkg/pack.c \
+	src/pkg/registry.c \
 	src/pkg/pkg.c
 
 TOOLS_SRCS := \

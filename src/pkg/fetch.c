@@ -660,6 +660,17 @@ static bool find_extracted_pkg_root(const char *stage_dir, char *out_root, size_
     return false;
 }
 
+bool sc_pkg_extract_tar_gz_validated(const char *archive_path,
+                                     const char *staging_dir,
+                                     char *out_pkg_root,
+                                     size_t out_cap,
+                                     char *err,
+                                     size_t err_cap) {
+    if (err != nullptr && err_cap > 0) err[0] = '\0';
+    if (!stream_tar_gz(archive_path, staging_dir, err, err_cap)) return false;
+    return find_extracted_pkg_root(staging_dir, out_pkg_root, out_cap, err, err_cap);
+}
+
 bool sc_pkg_ensure_cached(const char *cache_root,
                           const char *url,
                           const char expected_sha256[65],

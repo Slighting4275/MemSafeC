@@ -34,6 +34,11 @@ typedef enum ScPkgSubcmd : uint8_t {
     SC_PKG_AUDIT,
     SC_PKG_ADD,
     SC_PKG_UPDATE,
+    SC_PKG_REGISTRY_INIT,
+    SC_PKG_REGISTRY_ADD,
+    SC_PKG_REGISTRY_YANK,
+    SC_PKG_REGISTRY_VERIFY,
+    SC_PKG_REGISTRY_SITE,
 } ScPkgSubcmd;
 
 /* --backend=: filcc (default), native, or any other value names the C compiler
@@ -51,12 +56,15 @@ typedef struct ScDriverOptions {
     bool pkg_init_lib;
     bool pkg_locked;
     bool pkg_allow_file_url;
+    bool pkg_yank_undo;
     const char *pkg_name;
     const char *pkg_bin;
     const char *pkg_dir;
     const char *pkg_registry;
     const char *pkg_version;
     const char *pkg_dep_path;
+    const char *pkg_dl_template;
+    const char *pkg_tarballs_dir;
     bool backend_explicit;
     bool trap_overflow_explicit;
     bool werror_explicit;

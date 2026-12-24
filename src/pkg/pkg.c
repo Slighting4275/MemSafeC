@@ -6,6 +6,7 @@
 #include "pkg/index.h"
 #include "pkg/lockfile.h"
 #include "pkg/pack.h"
+#include "pkg/registry.h"
 #include "pkg/semver.h"
 #include "backend/native.h"
 #include "driver/cbackend.h"
@@ -305,13 +306,14 @@ static void add_unique_dir(PkgIncludeSet *set, const char *dir) {
     set->dirs[set->count++] = pkg_xstrdup(dir);
 }
 
-static int cmd_check_or_build(const ScDriverOptions *o, bool do_build, FILE *out, FILE *err) {
+static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool allow_fetch_resolve,
+                                   FILE *out, FILE *err) {
     const char *dir = (o->pkg_dir != nullptr && o->pkg_dir[0] != '\0') ? o->pkg_dir : ".";
     ScPkgResolveOpts ropts = {
-        .allow_fetch = false,
+        .allow_fetch = allow_fetch_resolve,
         .allow_file_urls = o->pkg_allow_file_url,
-        .refresh_index = false,
-        .honor_lockfile = true,
+        .refresh_index = allow_fetch_resolve,
+        .honor_lockfile = !allow_fetch_resolve,
     };
     ScPkgGraph g = {};
     char errbuf[512] = {};
@@ -544,6 +546,10 @@ static int cmd_check_or_build(const ScDriverOptions *o, bool do_build, FILE *out
     free(pkg_incs);
     sc_pkg_graph_destroy(&g);
     return ok ? 0 : 1;
+}
+
+static int cmd_check_or_build(const ScDriverOptions *o, bool do_build, FILE *out, FILE *err) {
+    return cmd_check_or_build_impl(o, do_build, false, out, err);
 }
 
 static void print_tree_node(const ScPkgGraph *g, size_t idx, const char *prefix,
@@ -981,20 +987,130 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
     return 0;
 }
 
+typedef struct RegCheckCtx {
+    const ScDriverOptions *opts;
+    FILE *out;
+    FILE *err;
+} RegCheckCtx;
+
+static bool registry_add_check_cb(const char *pkg_dir, bool allow_file_urls, void *ctx,
+                                  char *err, size_t err_cap) {
+    const RegCheckCtx *rc = (const RegCheckCtx *)ctx;
+    ScDriverOptions sub = *rc->opts;
+    sub.pkg_dir = pkg_dir;
+    sub.pkg_locked = false;
+    sub.pkg_allow_file_url = allow_file_urls;
+    sub.output_path = nullptr;
+    int status = cmd_check_or_build_impl(&sub, false, true, rc->out, rc->err);
+    if (status != 0) {
+        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "package check failed for extracted archive");
+        return false;
+    }
+    return true;
+}
+
+static int cmd_registry_init(const ScDriverOptions *o, FILE *out, FILE *err) {
+    if (o->input_count != 1 || o->pkg_dl_template == nullptr || o->pkg_dl_template[0] == '\0') {
+        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-init <dir> --dl <https-template>\n");
+        return 2;
+    }
+    char errbuf[512] = {};
+    if (!sc_pkg_registry_init(o->inputs[0], o->pkg_dl_template, o->pkg_allow_file_url, errbuf, sizeof(errbuf))) {
+        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        return 1;
+    }
+    fprintf(out, "initialized sparse registry in %s (dl=%s)\n", o->inputs[0], o->pkg_dl_template);
+    return 0;
+}
+
+static int cmd_registry_add(const ScDriverOptions *o, FILE *out, FILE *err) {
+    if (o->input_count != 2) {
+        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-add <index-dir> <pkg-tar.gz>\n");
+        return 2;
+    }
+    RegCheckCtx rctx = { .opts = o, .out = out, .err = err };
+    char name[96] = {}, ver[128] = {}, bucket[PATH_MAX] = {}, errbuf[512] = {};
+    if (!sc_pkg_registry_add(o->inputs[0], o->inputs[1], o->pkg_allow_file_url,
+                             registry_add_check_cb, &rctx,
+                             name, sizeof(name), ver, sizeof(ver), bucket, sizeof(bucket),
+                             errbuf, sizeof(errbuf))) {
+        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        return 1;
+    }
+    fprintf(out, "published %s v%s -> %s\n", name, ver, bucket);
+    return 0;
+}
+
+static int cmd_registry_yank(const ScDriverOptions *o, FILE *out, FILE *err) {
+    if (o->input_count != 3) {
+        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-yank <index-dir> <name> <version> [--undo]\n");
+        return 2;
+    }
+    char errbuf[512] = {};
+    if (!sc_pkg_registry_yank(o->inputs[0], o->inputs[1], o->inputs[2],
+                              o->pkg_yank_undo, o->pkg_allow_file_url, errbuf, sizeof(errbuf))) {
+        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        return 1;
+    }
+    fprintf(out, "%s %s v%s in %s\n",
+            o->pkg_yank_undo ? "unyanked" : "yanked", o->inputs[1], o->inputs[2], o->inputs[0]);
+    return 0;
+}
+
+static int cmd_registry_verify(const ScDriverOptions *o, FILE *out, FILE *err) {
+    if (o->input_count != 1) {
+        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-verify <index-dir> [--tarballs <dl-dir>]\n");
+        return 2;
+    }
+    ScPkgRegistryVerifyStats stats = {};
+    char errbuf[512] = {};
+    if (!sc_pkg_registry_verify(o->inputs[0], o->pkg_tarballs_dir, o->pkg_allow_file_url,
+                                &stats, errbuf, sizeof(errbuf))) {
+        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        return 1;
+    }
+    fprintf(out, "verified registry '%s': %zu package(s), %zu version(s), %zu tarball(s)\n",
+            o->inputs[0], stats.package_count, stats.version_count, stats.tarball_count);
+    return 0;
+}
+
+static int cmd_registry_site(const ScDriverOptions *o, FILE *out, FILE *err) {
+    if (o->input_count != 1 || o->output_path == nullptr || o->output_path[0] == '\0') {
+        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-site <index-dir> -o <site-dir>\n");
+        return 2;
+    }
+    ScPkgRegistrySiteStats stats = {};
+    char errbuf[512] = {};
+    if (!sc_pkg_registry_site(o->inputs[0], o->output_path, o->pkg_allow_file_url,
+                              &stats, errbuf, sizeof(errbuf))) {
+        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        return 1;
+    }
+    fprintf(out, "generated registry catalog in %s: %zu package(s), %zu version(s) (%zu pure, %zu filc-c)\n",
+            o->output_path, stats.package_count, stats.version_count,
+            stats.pure_packages, stats.filc_c_packages);
+    return 0;
+}
+
 int sc_pkg_run(const ScDriverOptions *o, FILE *out, FILE *err) {
     switch (o->pkg_subcmd) {
-    case SC_PKG_INIT:   return cmd_init(o, out, err);
-    case SC_PKG_FETCH:  return cmd_fetch(o, out, err);
-    case SC_PKG_VERIFY: return cmd_verify(o, out, err);
-    case SC_PKG_CHECK:  return cmd_check_or_build(o, false, out, err);
-    case SC_PKG_BUILD:  return cmd_check_or_build(o, true, out, err);
-    case SC_PKG_PACK:   return cmd_pack(o, out, err);
-    case SC_PKG_TREE:   return cmd_tree(o, out, err);
-    case SC_PKG_AUDIT:  return cmd_audit(o, out, err);
-    case SC_PKG_ADD:    return cmd_add(o, out, err);
-    case SC_PKG_UPDATE: return cmd_update(o, out, err);
-    case SC_PKG_NONE:   break;
+    case SC_PKG_INIT:            return cmd_init(o, out, err);
+    case SC_PKG_FETCH:           return cmd_fetch(o, out, err);
+    case SC_PKG_VERIFY:          return cmd_verify(o, out, err);
+    case SC_PKG_CHECK:           return cmd_check_or_build(o, false, out, err);
+    case SC_PKG_BUILD:           return cmd_check_or_build(o, true, out, err);
+    case SC_PKG_PACK:            return cmd_pack(o, out, err);
+    case SC_PKG_TREE:            return cmd_tree(o, out, err);
+    case SC_PKG_AUDIT:           return cmd_audit(o, out, err);
+    case SC_PKG_ADD:             return cmd_add(o, out, err);
+    case SC_PKG_UPDATE:          return cmd_update(o, out, err);
+    case SC_PKG_REGISTRY_INIT:   return cmd_registry_init(o, out, err);
+    case SC_PKG_REGISTRY_ADD:    return cmd_registry_add(o, out, err);
+    case SC_PKG_REGISTRY_YANK:   return cmd_registry_yank(o, out, err);
+    case SC_PKG_REGISTRY_VERIFY: return cmd_registry_verify(o, out, err);
+    case SC_PKG_REGISTRY_SITE:   return cmd_registry_site(o, out, err);
+    case SC_PKG_NONE:            break;
     }
-    fprintf(err, "error[SC0001]: missing or unknown 'pkg' subcommand (expected init, fetch, verify, check, build, pack, tree, audit, add, update)\n");
+    fprintf(err, "error[SC0001]: missing or unknown 'pkg' subcommand\n");
     return 2;
 }

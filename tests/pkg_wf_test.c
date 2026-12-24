@@ -30,6 +30,7 @@
 #include "pkg/lockfile.h"
 #include "pkg/manifest.h"
 #include "pkg/pack.h"
+#include "pkg/registry.h"
 #include "pkg/semver.h"
 #include "pkg/toml.h"
 #include "test_process.h"
@@ -1351,6 +1352,270 @@ static void test_group5_phase2_sparse_registry(const char *compiler, const char 
     unsetenv("SAFEC23_REGISTRY_URL");
 }
 
+/* Group 6: Phase 3 — static sparse registry publishing, verification, yanking,
+ * self-contained static web catalog generator, and fresh dual-backend consumer. */
+static void test_group6_phase3_registry_and_site(const char *compiler, const char *work) {
+    char p3_index[PATH_MAX], p3_dl[PATH_MAX], p3_site[PATH_MAX], p[PATH_MAX];
+    char canon_idx[PATH_MAX], canon_dl[PATH_MAX], dl_tpl[PATH_MAX + 64], err[512] = {};
+    snprintf(p3_index, sizeof(p3_index), "%s/p3_index", work);
+    snprintf(p3_dl, sizeof(p3_dl), "%s/p3_dl", work);
+    snprintf(p3_site, sizeof(p3_site), "%s/p3_site", work);
+    mkdir_req(p3_dl);
+    REQUIRE(realpath(p3_dl, canon_dl) != nullptr);
+    snprintf(dl_tpl, sizeof(dl_tpl), "file://%s/{crate}-{version}.tar.gz", canon_dl);
+
+    /* 1. registry-init: rejects http:// and file:// without --allow-file-url, succeeds with --allow-file-url. */
+    expect_cli_fail("registry-init rejects plain http://", (const char *const[]){
+        compiler, "pkg", "registry-init", p3_index, "--dl", "http://example.com/{crate}-{version}.tar.gz", nullptr
+    }, "SC0908");
+    expect_cli_fail("registry-init rejects file:// without --allow-file-url", (const char *const[]){
+        compiler, "pkg", "registry-init", p3_index, "--dl", dl_tpl, nullptr
+    }, "SC0908");
+    expect_cli_ok("registry-init scaffolds config.json", (const char *const[]){
+        compiler, "pkg", "registry-init", p3_index, "--allow-file-url", "--dl", dl_tpl, nullptr
+    });
+    /* Re-initializing an existing registry must fail closed. */
+    expect_cli_fail("registry-init rejects existing registry", (const char *const[]){
+        compiler, "pkg", "registry-init", p3_index, "--allow-file-url", "--dl", dl_tpl, nullptr
+    }, "already initialized");
+
+    REQUIRE(realpath(p3_index, canon_idx) != nullptr);
+    snprintf(p, sizeof(p), "%s/config.json", canon_idx);
+    char *cfg_txt = read_file_all(p, nullptr);
+    REQUIRE(strstr(cfg_txt, "\"index_version\": 1") != nullptr);
+    REQUIRE(strstr(cfg_txt, "\"api\": null") != nullptr);
+    free(cfg_txt);
+
+    /* 2. Pack 2 interconnected pure packages: p3_base (1.0.0 & 1.1.0) and p3_ext (1.0.0 -> p3_base ">=1.0, <2.0"). */
+    const char *base_vers[2] = { "1.0.0", "1.1.0" };
+    const int base_vals[2] = { 10, 25 };
+    for (int i = 0; i < 2; ++i) {
+        char bdir[PATH_MAX];
+        snprintf(bdir, sizeof(bdir), "%s/p3_src/p3_base_%s", work, base_vers[i]);
+        snprintf(p, sizeof(p), "%s/include/p3_base", bdir); mkdir_req(p);
+        snprintf(p, sizeof(p), "%s/src", bdir); mkdir_req(p);
+        char toml[512], code[256];
+        snprintf(toml, sizeof(toml),
+            "schema = 1\n[package]\nname = \"p3_base\"\nversion = \"%s\"\nedition = \"2026\"\n"
+            "license = \"MIT\"\nsafety = \"pure\"\n[lib]\ninclude_dir = \"include\"\nsources = [\"src/base.sc\"]\n",
+            base_vers[i]);
+        snprintf(p, sizeof(p), "%s/safec23.toml", bdir); write_file_str(p, toml);
+        snprintf(p, sizeof(p), "%s/include/p3_base/p3_base.h", bdir); write_file_str(p, "int p3_base_num(void);\n");
+        snprintf(code, sizeof(code),
+            "#include \"p3_base/p3_base.h\"\nint p3_base_num(void) { return %d; }\n", base_vals[i]);
+        snprintf(p, sizeof(p), "%s/src/base.sc", bdir); write_file_str(p, code);
+
+        expect_cli_ok("pkg pack p3_base", (const char *const[]){
+            compiler, "pkg", "pack", "--manifest-dir", bdir, "-o", canon_dl, nullptr
+        });
+        char tgz[PATH_MAX];
+        snprintf(tgz, sizeof(tgz), "%s/p3_base-%s.tar.gz", canon_dl, base_vers[i]);
+        expect_cli_ok("registry-add p3_base", (const char *const[]){
+            compiler, "pkg", "registry-add", "--allow-file-url", canon_idx, tgz, nullptr
+        });
+    }
+
+    /* Duplicate (name, version) release must be rejected (immutable releases). */
+    char base100_tgz[PATH_MAX];
+    snprintf(base100_tgz, sizeof(base100_tgz), "%s/p3_base-1.0.0.tar.gz", canon_dl);
+    expect_cli_fail("registry-add rejects duplicate release", (const char *const[]){
+        compiler, "pkg", "registry-add", "--allow-file-url", canon_idx, base100_tgz, nullptr
+    }, "duplicate release");
+
+    /* Build & pack p3_ext 1.0.0 depending on p3_base ">=1.0, <2.0" (exercises '>' and '<' HTML escaping!). */
+    char reg_url[PATH_MAX + 24];
+    snprintf(reg_url, sizeof(reg_url), "sparse+file://%s", canon_idx);
+    REQUIRE(setenv("SAFEC23_REGISTRY_URL", reg_url, 1) == 0);
+
+    char edir[PATH_MAX];
+    snprintf(edir, sizeof(edir), "%s/p3_src/p3_ext_1.0.0", work);
+    snprintf(p, sizeof(p), "%s/include/p3_ext", edir); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src", edir); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/safec23.toml", edir);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"p3_ext\"\nversion = \"1.0.0\"\nedition = \"2026\"\n"
+        "license = \"MIT\"\nsafety = \"pure\"\n[lib]\ninclude_dir = \"include\"\nsources = [\"src/ext.sc\"]\n"
+        "[dependencies]\np3_base = \">=1.0, <2.0\"\n");
+    snprintf(p, sizeof(p), "%s/include/p3_ext/p3_ext.h", edir); write_file_str(p, "int p3_ext_num(void);\n");
+    snprintf(p, sizeof(p), "%s/src/ext.sc", edir);
+    write_file_str(p,
+        "#include \"p3_base/p3_base.h\"\n"
+        "#include \"p3_ext/p3_ext.h\"\n"
+        "int p3_ext_num(void) { return p3_base_num() + 17; }\n");
+
+    expect_cli_ok("pkg fetch p3_ext", (const char *const[]){
+        compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", edir, nullptr
+    });
+    expect_cli_ok("pkg pack p3_ext", (const char *const[]){
+        compiler, "pkg", "pack", "--allow-file-url", "--manifest-dir", edir, "-o", canon_dl, nullptr
+    });
+
+    /* Unset SAFEC23_REGISTRY_URL to prove registry-add checks p3_ext against canon_idx itself. */
+    unsetenv("SAFEC23_REGISTRY_URL");
+    char ext100_tgz[PATH_MAX];
+    snprintf(ext100_tgz, sizeof(ext100_tgz), "%s/p3_ext-1.0.0.tar.gz", canon_dl);
+    expect_cli_ok("registry-add p3_ext (checks against target index)", (const char *const[]){
+        compiler, "pkg", "registry-add", "--allow-file-url", canon_idx, ext100_tgz, nullptr
+    });
+
+    /* 3. registry-verify --tarballs verifies all bucket files, checksums, tar safety, and tree_cksum. */
+    expect_cli_ok_contains("registry-verify --tarballs passes", (const char *const[]){
+        compiler, "pkg", "registry-verify", "--allow-file-url", "--tarballs", canon_dl, canon_idx, nullptr
+    }, "2 package(s), 3 version(s), 3 tarball(s)");
+
+    /* Negative: misplaced bucket file fails registry-verify. */
+    char bad_bucket[PATH_MAX];
+    snprintf(bad_bucket, sizeof(bad_bucket), "%s/1/p3_base", canon_idx);
+    snprintf(p, sizeof(p), "%s/1", canon_idx); mkdir_req(p);
+    write_file_str(bad_bucket, "{}\n");
+    expect_cli_fail("registry-verify rejects misplaced bucket file", (const char *const[]){
+        compiler, "pkg", "registry-verify", "--allow-file-url", canon_idx, nullptr
+    }, "misplaced bucket");
+    unlink(bad_bucket);
+    rmdir(p);
+
+    /* 4. registry-yank and --undo preserve checksums & other versions cleanly. */
+    char base_bucket[PATH_MAX];
+    snprintf(base_bucket, sizeof(base_bucket), "%s/p3/_b/p3_base", canon_idx);
+    char *before_yank = read_file_all(base_bucket, nullptr);
+    REQUIRE(strstr(before_yank, "\"yanked\":true") == nullptr);
+    free(before_yank);
+
+    expect_cli_ok("registry-yank p3_base 1.0.0", (const char *const[]){
+        compiler, "pkg", "registry-yank", "--allow-file-url", canon_idx, "p3_base", "1.0.0", nullptr
+    });
+    char *after_yank = read_file_all(base_bucket, nullptr);
+    REQUIRE(strstr(after_yank, "\"vers\":\"1.0.0\"") != nullptr);
+    REQUIRE(strstr(after_yank, "\"yanked\":true") != nullptr);
+    REQUIRE(strstr(after_yank, "\"yanked\":false") != nullptr);
+    free(after_yank);
+
+    expect_cli_ok("registry-yank --undo p3_base 1.0.0", (const char *const[]){
+        compiler, "pkg", "registry-yank", "--allow-file-url", "--undo", canon_idx, "p3_base", "1.0.0", nullptr
+    });
+    char *after_undo = read_file_all(base_bucket, nullptr);
+    REQUIRE(strstr(after_undo, "\"yanked\":true") == nullptr);
+    free(after_undo);
+
+    /* Re-yank 1.0.0 so registry-verify, registry-site, and consumer verify yanked handling end-to-end. */
+    expect_cli_ok("re-yank p3_base 1.0.0", (const char *const[]){
+        compiler, "pkg", "registry-yank", "--allow-file-url", canon_idx, "p3_base", "1.0.0", nullptr
+    });
+    expect_cli_ok("registry-verify --tarballs still passes after yank", (const char *const[]){
+        compiler, "pkg", "registry-verify", "--allow-file-url", "--tarballs", canon_dl, canon_idx, nullptr
+    });
+
+    /* 5. registry-site generates self-contained static HTML + JSON catalog with HTML escaping & reverse deps. */
+    char esc_buf[128];
+    REQUIRE(sc_pkg_html_escape("<script>alert(\"x&'y'\")</script>", esc_buf, sizeof(esc_buf)));
+    REQUIRE(strcmp(esc_buf, "&lt;script&gt;alert(&quot;x&amp;&#39;y&#39;&quot;)&lt;/script&gt;") == 0);
+
+    expect_cli_ok_contains("registry-site generates catalog", (const char *const[]){
+        compiler, "pkg", "registry-site", "--allow-file-url", canon_idx, "-o", p3_site, nullptr
+    }, "2 package(s), 3 version(s) (2 pure, 0 filc-c)");
+
+    snprintf(p, sizeof(p), "%s/index.html", p3_site);
+    char *site_index = read_file_all(p, nullptr);
+    REQUIRE(strstr(site_index, "<title>Bulkheads - MemSafeC Package Registry</title>") != nullptr);
+    REQUIRE(strstr(site_index, "<h1>Bulkheads - MemSafeC Package Registry</h1>") != nullptr);
+    REQUIRE(strstr(site_index, "href=\"style.css\"") != nullptr);
+    REQUIRE(strstr(site_index, "href=\"registry-summary.json\"") != nullptr);
+    REQUIRE(strstr(site_index, "href=\"search-index.json\"") != nullptr);
+    REQUIRE(strstr(site_index, "fetch('search-index.json')") != nullptr);
+    REQUIRE(strstr(site_index, "href=\"pkg/p3_base/index.html\"") != nullptr);
+    REQUIRE(strstr(site_index, "href=\"pkg/p3_ext/index.html\"") != nullptr);
+    REQUIRE(strstr(site_index, "href=\"/") == nullptr); /* subpath-safe: zero root-relative URLs */
+    REQUIRE(strstr(site_index, "src=\"/") == nullptr);
+    REQUIRE(strstr(site_index, "fetch('/") == nullptr);
+    REQUIRE(strstr(site_index, "fetch(\"/") == nullptr);
+    REQUIRE(strstr(site_index, "https://") == nullptr); /* zero external CDN links */
+    REQUIRE(strstr(site_index, "innerHTML") == nullptr);
+    free(site_index);
+
+    snprintf(p, sizeof(p), "%s/search-index.json", p3_site);
+    char *search_json = read_file_all(p, nullptr);
+    REQUIRE(strstr(search_json, "\"name\":\"p3_base\"") != nullptr);
+    REQUIRE(strstr(search_json, "\"latest\":\"1.1.0\"") != nullptr);
+    REQUIRE(strstr(search_json, "\"rev_deps\":[\"p3_ext\"]") != nullptr);
+    REQUIRE(strstr(search_json, "\"name\":\"p3_ext\"") != nullptr);
+    REQUIRE(strstr(search_json, "\"deps\":[\"p3_base\"]") != nullptr);
+    free(search_json);
+
+    snprintf(p, sizeof(p), "%s/registry-summary.json", p3_site);
+    char *sum_json = read_file_all(p, nullptr);
+    REQUIRE(strstr(sum_json, "\"total_packages\": 2") != nullptr);
+    REQUIRE(strstr(sum_json, "\"total_versions\": 3") != nullptr);
+    REQUIRE(strstr(sum_json, "\"pure_packages\": 2") != nullptr);
+    REQUIRE(strstr(sum_json, "\"filc_c_packages\": 0") != nullptr);
+    REQUIRE(strstr(sum_json, "\"yanked_versions\": 1") != nullptr);
+    free(sum_json);
+
+    snprintf(p, sizeof(p), "%s/pkg/p3_ext/index.html", p3_site);
+    char *ext_html = read_file_all(p, nullptr);
+    REQUIRE(strstr(ext_html, "Bulkheads - MemSafeC Package Registry</title>") != nullptr);
+    REQUIRE(strstr(ext_html, "href=\"../../style.css\"") != nullptr);
+    REQUIRE(strstr(ext_html, "href=\"../../index.html\"") != nullptr);
+    REQUIRE(strstr(ext_html, "Bulkheads</a>") != nullptr);
+    REQUIRE(strstr(ext_html, "safec23 pkg add p3_ext") != nullptr);
+    REQUIRE(strstr(ext_html, "href=\"../p3_base/index.html\"") != nullptr);
+    REQUIRE(strstr(ext_html, "href=\"/") == nullptr);
+    REQUIRE(strstr(ext_html, "src=\"/") == nullptr);
+    /* Verify '>' and '<' in SemVer req ">=1.0, <2.0" are strictly HTML-escaped! */
+    REQUIRE(strstr(ext_html, "&gt;=1.0, &lt;2.0") != nullptr);
+    REQUIRE(strstr(ext_html, ">=1.0, <2.0") == nullptr);
+    free(ext_html);
+
+    snprintf(p, sizeof(p), "%s/pkg/p3_base/index.html", p3_site);
+    char *base_html = read_file_all(p, nullptr);
+    REQUIRE(strstr(base_html, "Bulkheads - MemSafeC Package Registry</title>") != nullptr);
+    REQUIRE(strstr(base_html, "href=\"../../style.css\"") != nullptr);
+    REQUIRE(strstr(base_html, "href=\"../../index.html\"") != nullptr);
+    REQUIRE(strstr(base_html, "safec23 pkg add p3_base") != nullptr);
+    REQUIRE(strstr(base_html, "badge-yanked") != nullptr);
+    /* Verify reverse-dependency link back to p3_ext and HTML-escaped constraint. */
+    REQUIRE(strstr(base_html, "Reverse Dependencies") != nullptr);
+    REQUIRE(strstr(base_html, "href=\"../p3_ext/index.html\"") != nullptr);
+    REQUIRE(strstr(base_html, "href=\"/") == nullptr);
+    REQUIRE(strstr(base_html, "src=\"/") == nullptr);
+    REQUIRE(strstr(base_html, "&gt;=1.0, &lt;2.0") != nullptr);
+    free(base_html);
+
+    /* 6. Fresh consumer project consumes the published registry via pkg add + pkg build (filcc & native). */
+    REQUIRE(setenv("SAFEC23_REGISTRY_URL", reg_url, 1) == 0);
+    char consumer[PATH_MAX];
+    snprintf(consumer, sizeof(consumer), "%s/p3_consumer", work);
+    expect_cli_ok("pkg init consumer app", (const char *const[]){
+        compiler, "pkg", "init", "--bin", "--name", "p3_app", "--dir", consumer, nullptr
+    });
+    expect_cli_ok("pkg add p3_ext from published registry", (const char *const[]){
+        compiler, "pkg", "add", "p3_ext", "--allow-file-url", "--manifest-dir", consumer, nullptr
+    });
+    snprintf(p, sizeof(p), "%s/src/main.sc", consumer);
+    write_file_str(p,
+        "#include \"p3_ext/p3_ext.h\"\n"
+        "int main(void) {\n"
+        "    /* p3_base 1.1.0 (25) + 17 == 42 (skips yanked 1.0.0) */\n"
+        "    return p3_ext_num() == 42 ? 0 : 1;\n"
+        "}\n");
+
+    char out_filc[PATH_MAX], out_native[PATH_MAX];
+    snprintf(out_filc, sizeof(out_filc), "%s/p3_app_filc", work);
+    snprintf(out_native, sizeof(out_native), "%s/p3_app_native", work);
+    expect_cli_ok("pkg build p3_app filcc", (const char *const[]){
+        compiler, "pkg", "build", "--allow-file-url", "--backend=filcc",
+        "--manifest-dir", consumer, "-o", out_filc, nullptr
+    });
+    expect_cli_ok("exec p3_app_filc", (const char *const[]){ out_filc, nullptr });
+    expect_cli_ok("pkg build p3_app native", (const char *const[]){
+        compiler, "pkg", "build", "--allow-file-url", "--backend=native",
+        "--manifest-dir", consumer, "-o", out_native, nullptr
+    });
+    expect_cli_ok("exec p3_app_native", (const char *const[]){ out_native, nullptr });
+
+    (void)err;
+    unsetenv("SAFEC23_REGISTRY_URL");
+}
+
 static char g_cleanup_work[PATH_MAX];
 static char g_cleanup_cache[PATH_MAX];
 
@@ -1384,6 +1649,7 @@ int main(int argc, char **argv) {
     test_group3_negative_matrix(compiler, work);
     test_group4_malicious_tars(work, cache_dir);
     test_group5_phase2_sparse_registry(compiler, work, cache_dir);
+    test_group6_phase3_registry_and_site(compiler, work);
 
     cleanup_temp_dirs();
     struct stat st;

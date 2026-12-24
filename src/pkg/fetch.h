@@ -23,6 +23,16 @@
 /* Pre-extraction validator over a gzip-compressed tar archive. */
 [[nodiscard]] bool sc_pkg_validate_tar_gz(const char *archive_path, char *err, size_t err_cap);
 
+/* Validates and extracts a gzipped tar archive into staging_dir using the
+ * single streaming tar validator/extractor, writing the resolved package root
+ * directory (containing safec23.toml) to out_pkg_root. */
+[[nodiscard]] bool sc_pkg_extract_tar_gz_validated(const char *archive_path,
+                                                   const char *staging_dir,
+                                                   char *out_pkg_root,
+                                                   size_t out_cap,
+                                                   char *err,
+                                                   size_t err_cap);
+
 /* Ensures the archive pinned by (url, expected_sha256) is verified in
  * <cache_root>/downloads/sha256/<2>/<64>.tar.gz and extracted into
  * <cache_root>/src/sha256/<2>/<64>/.
