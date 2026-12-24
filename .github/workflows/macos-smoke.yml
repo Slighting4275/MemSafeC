@@ -17,11 +17,13 @@ jobs:
           persist-credentials: false
       - id: filc
         uses: ./.github/actions/setup-filc
-      - name: Cross-build Mach-O executables
+      - name: Link the pinned Fil-C installation
         env:
           FILC_ROOT: ${{ steps.filc.outputs.root }}
+        run: sudo ln -sT "$FILC_ROOT" /opt/fil
+      - name: Cross-build Mach-O executables
         run: |
-          make -j4 FILCC="$FILC_ROOT/bin/filcc" release build/tests/filcc_workflows
+          make -j4 release build/tests/filcc_workflows
           mkdir -p build/macos-smoke
           for target in aarch64-macos x86_64-macos; do
             build/tests/filcc_workflows macos-smoke-build build/safec23 "$target" "build/macos-smoke/$target"
