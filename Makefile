@@ -127,11 +127,15 @@ DRIVER_SRCS := \
 
 PKG_SRCS := \
 	src/pkg/toml.c \
+	src/pkg/semver.c \
+	src/pkg/index.c \
 	src/pkg/manifest.c \
 	src/pkg/cache.c \
 	src/pkg/fetch.c \
+	src/pkg/resolve.c \
 	src/pkg/lockfile.c \
 	src/pkg/graph.c \
+	src/pkg/pack.c \
 	src/pkg/pkg.c
 
 TOOLS_SRCS := \

@@ -4,11 +4,15 @@
 #include "pkg/cache.h"
 #include "pkg/fetch.h"
 #include "pkg/lockfile.h"
+#include "pkg/resolve.h"
+#include "pkg/semver.h"
+#include "driver/version.h"
 
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static char *gr_strdup(const char *s) {
     size_t n = strlen(s);
@@ -34,6 +38,7 @@ void sc_pkg_graph_destroy(ScPkgGraph *g) {
 typedef struct Resolver {
     ScPkgGraph *g;
     const ScPkgResolveOpts *opts;
+    ScPkgResolution registry_res;
     char cache_root[PATH_MAX];
     bool has_cache_root;
     size_t stack[SC_PKG_MAX_PACKAGES];
@@ -75,6 +80,8 @@ static int cmp_dep_idx(const void *a, const void *b) {
 static bool resolve_node(Resolver *r,
                          const char *pkg_dir,
                          const char *expected_name,
+                         const char *expected_version,
+                         const char *expected_tree_sha,
                          const char *source_label,
                          const char archive_sha256[65],
                          size_t *out_idx) {
@@ -95,6 +102,34 @@ static bool resolve_node(Resolver *r,
         }
         sc_pkg_manifest_destroy(&manifest);
         return false;
+    }
+    if (expected_version != nullptr && strcmp(manifest.version, expected_version) != 0) {
+        if (r->err != nullptr && r->err_cap > 0) {
+            snprintf(r->err, r->err_cap, "registry package '%s' resolved version %s but archive manifest declares %s",
+                     manifest.name, expected_version, manifest.version);
+        }
+        sc_pkg_manifest_destroy(&manifest);
+        return false;
+    }
+    if (manifest.min_compiler != nullptr) {
+        ScSemver req_c = {}, cur_c = {};
+        if (sc_semver_parse(manifest.min_compiler, &req_c, nullptr, 0) &&
+            sc_semver_parse(SC_VERSION, &cur_c, nullptr, 0)) {
+            int cmp = sc_semver_cmp(&cur_c, &req_c);
+            sc_semver_destroy(&req_c);
+            sc_semver_destroy(&cur_c);
+            if (cmp < 0) {
+                if (r->err != nullptr && r->err_cap > 0) {
+                    snprintf(r->err, r->err_cap, "package '%s' %s requires min_compiler %s, but current safec23 is %s",
+                             manifest.name, manifest.version, manifest.min_compiler, SC_VERSION);
+                }
+                sc_pkg_manifest_destroy(&manifest);
+                return false;
+            }
+        } else {
+            sc_semver_destroy(&req_c);
+            sc_semver_destroy(&cur_c);
+        }
     }
 
     /* Check if package name already exists in graph (diamond or cycle or conflict). */
@@ -151,6 +186,15 @@ static bool resolve_node(Resolver *r,
         sc_pkg_manifest_destroy(&manifest);
         return false;
     }
+    if (expected_tree_sha != nullptr && expected_tree_sha[0] != '\0' &&
+        strcmp(tree_hash, expected_tree_sha) != 0) {
+        if (r->err != nullptr && r->err_cap > 0) {
+            snprintf(r->err, r->err_cap, "tree_sha256 mismatch for '%s' %s: index %s vs extracted %s",
+                     manifest.name, manifest.version, expected_tree_sha, tree_hash);
+        }
+        sc_pkg_manifest_destroy(&manifest);
+        return false;
+    }
 
     if (r->g->count >= r->g->cap) {
         size_t nc = r->g->cap == 0 ? 16 : r->g->cap * 2;
@@ -204,6 +248,8 @@ static bool resolve_node(Resolver *r,
         char dep_dir[PATH_MAX];
         char dep_source[PATH_MAX + 32];
         char dep_archive_sha[65] = {};
+        const char *dep_expected_ver = nullptr;
+        const char *dep_expected_tree = nullptr;
         if (dep->kind == SC_PKG_DEP_PATH) {
             int dn = snprintf(dep_dir, sizeof(dep_dir), "%s/%s", r->g->nodes[idx].root_dir, dep->path);
             int sn = snprintf(dep_source, sizeof(dep_source), "path:%s", dep->path);
@@ -212,7 +258,7 @@ static bool resolve_node(Resolver *r,
                 free(dep_order);
                 return false;
             }
-        } else {
+        } else if (dep->kind == SC_PKG_DEP_URL) {
             if (!ensure_cache_root_loaded(r)) {
                 free(dep_indices);
                 free(dep_order);
@@ -234,10 +280,44 @@ static bool resolve_node(Resolver *r,
                 return false;
             }
             memcpy(dep_archive_sha, dep->sha256, 65);
+        } else {
+            const ScPkgResolvedPkg *rp = sc_pkg_resolution_find(&r->registry_res, dep->name);
+            if (rp == nullptr) {
+                if (r->err != nullptr && r->err_cap > 0) {
+                    snprintf(r->err, r->err_cap, "registry package '%s' was not resolved by solver", dep->name);
+                }
+                free(dep_indices);
+                free(dep_order);
+                return false;
+            }
+            if (!ensure_cache_root_loaded(r)) {
+                free(dep_indices);
+                free(dep_order);
+                return false;
+            }
+            bool allow_fetch = r->opts != nullptr && r->opts->allow_fetch;
+            bool allow_file = r->opts != nullptr && r->opts->allow_file_urls;
+            if (!sc_pkg_ensure_cached(r->cache_root, rp->dl_url, rp->cksum,
+                                      allow_file, allow_fetch,
+                                      dep_dir, sizeof(dep_dir), r->err, r->err_cap)) {
+                free(dep_indices);
+                free(dep_order);
+                return false;
+            }
+            int sn = snprintf(dep_source, sizeof(dep_source), "%s", rp->source);
+            if (sn <= 0 || (size_t)sn >= sizeof(dep_source)) {
+                free(dep_indices);
+                free(dep_order);
+                return false;
+            }
+            memcpy(dep_archive_sha, rp->cksum, 65);
+            dep_expected_ver = rp->version;
+            dep_expected_tree = rp->tree_cksum;
         }
 
         size_t child_idx = SIZE_MAX;
-        if (!resolve_node(r, dep_dir, dep->name, dep_source, dep_archive_sha, &child_idx)) {
+        if (!resolve_node(r, dep_dir, dep->name, dep_expected_ver, dep_expected_tree,
+                          dep_source, dep_archive_sha, &child_idx)) {
             free(dep_indices);
             free(dep_order);
             return false;
@@ -318,9 +398,60 @@ bool sc_pkg_graph_resolve(const char *root_dir,
         .err = err,
         .err_cap = err_cap,
     };
+
+    /* Pre-solve any registry dependencies purely from sparse-index metadata
+     * BEFORE downloading any tarball. */
+    char canon_root[PATH_MAX];
+    if (realpath(root_dir, canon_root) != nullptr) {
+        ScPkgManifestOpts mopts = { .allow_file_urls = opts != nullptr && opts->allow_file_urls };
+        ScPkgManifest root_m = {};
+        if (sc_pkg_manifest_load(canon_root, &mopts, &root_m, err, err_cap)) {
+            if (ensure_cache_root_loaded(&r)) {
+                ScPkgLockfile existing_lf = {};
+                bool have_lf = false;
+                if (opts != nullptr && opts->honor_lockfile) {
+                    char lf_path[PATH_MAX];
+                    int ln = snprintf(lf_path, sizeof(lf_path), "%s/safec23.lock", canon_root);
+                    struct stat st;
+                    if (ln > 0 && (size_t)ln < sizeof(lf_path) && lstat(lf_path, &st) == 0 && S_ISREG(st.st_mode)) {
+                        char lf_err[256] = {};
+                        if (sc_pkg_lockfile_read(lf_path, &existing_lf, lf_err, sizeof(lf_err))) {
+                            have_lf = true;
+                        }
+                    }
+                }
+                ScPkgSolverOpts sopts = {
+                    .cache_root = r.cache_root,
+                    .allow_file_urls = opts != nullptr && opts->allow_file_urls,
+                    .refresh_index = opts != nullptr && opts->refresh_index,
+                    .honor_lockfile = opts != nullptr && opts->honor_lockfile,
+                    .lockfile = have_lf ? &existing_lf : nullptr,
+                };
+                bool solved = sc_pkg_resolve_registry(canon_root, &root_m, &sopts, &r.registry_res, err, err_cap);
+                if (have_lf) sc_pkg_lockfile_destroy(&existing_lf);
+                sc_pkg_manifest_destroy(&root_m);
+                if (!solved) {
+                    sc_pkg_resolution_destroy(&r.registry_res);
+                    sc_pkg_graph_destroy(out);
+                    return false;
+                }
+            } else {
+                sc_pkg_manifest_destroy(&root_m);
+                sc_pkg_graph_destroy(out);
+                return false;
+            }
+        } else {
+            /* Let resolve_node report manifest error cleanly (err already set). */
+            sc_pkg_graph_destroy(out);
+            return false;
+        }
+    }
+
     char empty_sha[65] = {};
     size_t root_idx = SIZE_MAX;
-    if (!resolve_node(&r, root_dir, nullptr, "root", empty_sha, &root_idx)) {
+    bool ok = resolve_node(&r, root_dir, nullptr, nullptr, nullptr, "root", empty_sha, &root_idx);
+    sc_pkg_resolution_destroy(&r.registry_res);
+    if (!ok) {
         sc_pkg_graph_destroy(out);
         return false;
     }

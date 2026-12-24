@@ -29,6 +29,11 @@ typedef enum ScPkgSubcmd : uint8_t {
     SC_PKG_VERIFY,
     SC_PKG_CHECK,
     SC_PKG_BUILD,
+    SC_PKG_PACK,
+    SC_PKG_TREE,
+    SC_PKG_AUDIT,
+    SC_PKG_ADD,
+    SC_PKG_UPDATE,
 } ScPkgSubcmd;
 
 /* --backend=: filcc (default), native, or any other value names the C compiler
@@ -49,6 +54,9 @@ typedef struct ScDriverOptions {
     const char *pkg_name;
     const char *pkg_bin;
     const char *pkg_dir;
+    const char *pkg_registry;
+    const char *pkg_version;
+    const char *pkg_dep_path;
     bool backend_explicit;
     bool trap_overflow_explicit;
     bool werror_explicit;

@@ -110,6 +110,7 @@ static const char *sc_pkg_help(const char *code) {
         { "SC0902", "Use a valid [a-z][a-z0-9_-]* package name and specify --bin <name> when multiple [[bin]] targets exist." },
         { "SC0903", "Fix the manifest, dependency cycle, safety-tier constraint, or archive integrity error and re-run 'safec23 pkg fetch'." },
         { "SC0904", "Run 'safec23 pkg fetch' to regenerate safec23.lock, or revert unexpected changes before using --locked." },
+        { "SC0905", "Resolve the SemVer version conflict, registry configuration, min_compiler, or yanked-version error and re-run 'safec23 pkg update'." },
         { "SC0906", "Build packages with effective_safety = \"filc-c\" using --backend=filcc instead of --backend=native." },
         { "SC0907", "Compiling [filc_c] C sources requires Wave 1C; run 'safec23 pkg verify' to validate the manifest and graph." },
     };

@@ -26,8 +26,11 @@
 #include "pkg/cache.h"
 #include "pkg/fetch.h"
 #include "pkg/graph.h"
+#include "pkg/index.h"
 #include "pkg/lockfile.h"
 #include "pkg/manifest.h"
+#include "pkg/pack.h"
+#include "pkg/semver.h"
 #include "pkg/toml.h"
 #include "test_process.h"
 
@@ -778,6 +781,576 @@ static void test_group4_malicious_tars(const char *work, const char *cache_dir) 
     REQUIRE(lstat(sealed_root, &st) != 0);
 }
 
+static void expect_cli_ok_contains(const char *label, const char *const argv[], const char *needle) {
+    Result r = run_cli(argv);
+    bool matched = (needle == nullptr) ||
+                   (strstr(r.out.data, needle) != nullptr) ||
+                   (strstr(r.err.data, needle) != nullptr);
+    if (r.status != 0 || !matched) {
+        fprintf(stderr, "FAIL [pkg_wf_test] expected OK containing '%s' for %s (status %d):\nstdout:\n%s\nstderr:\n%s\n",
+                needle ? needle : "", label, r.status, r.out.data, r.err.data);
+        free_result(r);
+        exit(1);
+    }
+    free_result(r);
+}
+
+static void append_file_str(const char *path, const char *text) {
+    FILE *fp = fopen(path, "ab");
+    REQUIRE(fp != nullptr);
+    size_t len = strlen(text);
+    REQUIRE(fwrite(text, 1, len, fp) == len);
+    REQUIRE(fclose(fp) == 0);
+}
+
+static char *read_file_all(const char *path, size_t *out_len) {
+    FILE *fp = fopen(path, "rb");
+    REQUIRE(fp != nullptr);
+    REQUIRE(fseek(fp, 0, SEEK_END) == 0);
+    long sz = ftell(fp);
+    REQUIRE(sz >= 0);
+    REQUIRE(fseek(fp, 0, SEEK_SET) == 0);
+    char *buf = malloc((size_t)sz + 1);
+    REQUIRE(buf != nullptr);
+    if (sz > 0) REQUIRE(fread(buf, 1, (size_t)sz, fp) == (size_t)sz);
+    buf[sz] = '\0';
+    REQUIRE(fclose(fp) == 0);
+    if (out_len != nullptr) *out_len = (size_t)sz;
+    return buf;
+}
+
+static void publish_index_line(const char *index_dir, const char *pkg_name, const char *json_line) {
+    char rel[128], err[256] = {};
+    REQUIRE(sc_pkg_index_bucket_path(pkg_name, rel, sizeof(rel), err, sizeof(err)));
+    char full[PATH_MAX];
+    snprintf(full, sizeof(full), "%s/%s", index_dir, rel);
+    char *sl = strrchr(full, '/');
+    REQUIRE(sl != nullptr);
+    *sl = '\0';
+    mkdir_req(full);
+    *sl = '/';
+    append_file_str(full, json_line);
+    append_file_str(full, "\n");
+}
+
+static void make_core_version(const char *compiler, const char *work, const char *dl_dir,
+                              const char *index_dir, const char *vers, int ret_val, bool yanked) {
+    char dir[PATH_MAX], p[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s/reg_src/core_%s", work, vers);
+    snprintf(p, sizeof(p), "%s/include/core", dir); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src", dir); mkdir_req(p);
+    char toml[512];
+    snprintf(toml, sizeof(toml),
+        "schema = 1\n"
+        "[package]\n"
+        "name = \"core\"\n"
+        "version = \"%s\"\n"
+        "edition = \"2026\"\n"
+        "license = \"MIT\"\n"
+        "safety = \"pure\"\n"
+        "[lib]\n"
+        "include_dir = \"include\"\n"
+        "sources = [\"src/core.sc\"]\n", vers);
+    snprintf(p, sizeof(p), "%s/safec23.toml", dir); write_file_str(p, toml);
+    snprintf(p, sizeof(p), "%s/include/core/core.h", dir); write_file_str(p, "int core_ver_val(void);\n");
+    char sc_code[256];
+    snprintf(sc_code, sizeof(sc_code),
+        "#include \"core/core.h\"\n"
+        "static int helper(void) { return %d; }\n"
+        "int core_ver_val(void) { return helper(); }\n", ret_val);
+    snprintf(p, sizeof(p), "%s/src/core.sc", dir); write_file_str(p, sc_code);
+
+    expect_cli_ok("pkg pack core", (const char *const[]){
+        compiler, "pkg", "pack", "--manifest-dir", dir, "-o", dl_dir, nullptr
+    });
+
+    char idx_file[PATH_MAX];
+    snprintf(idx_file, sizeof(idx_file), "%s/core-%s.index.json", dl_dir, vers);
+    char *line = read_file_all(idx_file, nullptr);
+    size_t len = strlen(line);
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+    if (yanked) {
+        char *yk = strstr(line, "\"yanked\":false");
+        REQUIRE(yk != nullptr);
+        char patched[2048];
+        size_t pre = (size_t)(yk - line);
+        snprintf(patched, sizeof(patched), "%.*s\"yanked\":true%s", (int)pre, line, yk + 14);
+        publish_index_line(index_dir, "core", patched);
+    } else {
+        publish_index_line(index_dir, "core", line);
+    }
+    free(line);
+}
+
+static void make_mid_lib(const char *work, const char *dl_dir, const char *index_dir,
+                         const char *pkg_name, const char *vers, const char *core_req, int offset) {
+    char dir[PATH_MAX], p[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s/reg_src/%s_%s", work, pkg_name, vers);
+    snprintf(p, sizeof(p), "%s/include/%s", dir, pkg_name); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src", dir); mkdir_req(p);
+    char toml[1024];
+    snprintf(toml, sizeof(toml),
+        "schema = 1\n"
+        "[package]\n"
+        "name = \"%s\"\n"
+        "version = \"%s\"\n"
+        "edition = \"2026\"\n"
+        "license = \"MIT\"\n"
+        "safety = \"pure\"\n"
+        "[lib]\n"
+        "include_dir = \"include\"\n"
+        "sources = [\"src/lib.sc\"]\n"
+        "[dependencies]\n"
+        "core = \"%s\"\n", pkg_name, vers, core_req);
+    snprintf(p, sizeof(p), "%s/safec23.toml", dir); write_file_str(p, toml);
+    char hdr[256], sc[512];
+    snprintf(hdr, sizeof(hdr), "int %s_val(void);\n", pkg_name);
+    snprintf(p, sizeof(p), "%s/include/%s/%s.h", dir, pkg_name, pkg_name); write_file_str(p, hdr);
+    snprintf(sc, sizeof(sc),
+        "#include \"core/core.h\"\n"
+        "#include \"%s/%s.h\"\n"
+        "static int helper(void) { return %d; }\n"
+        "int %s_val(void) { return core_ver_val() + helper(); }\n",
+        pkg_name, pkg_name, offset, pkg_name);
+    snprintf(p, sizeof(p), "%s/src/lib.sc", dir); write_file_str(p, sc);
+
+    /* Pack directly via sc_pkg_pack (validates tar + emits index JSON). */
+    ScPkgPackResult pr = {};
+    char err[512] = {};
+    REQUIRE(sc_pkg_pack(dir, dl_dir, true, &pr, err, sizeof(err)));
+    REQUIRE(sc_pkg_validate_tar_gz(pr.tgz_path, err, sizeof(err)));
+    publish_index_line(index_dir, pkg_name, pr.index_json_line);
+    sc_pkg_pack_result_destroy(&pr);
+}
+
+/* Group 5: Phase 2 — sparse index, SemVer 2.0.0 solver, reproducible pkg pack,
+ * diamond resolution, yanked/--locked/audit/update/add, pre-download filters. */
+static void test_group5_phase2_sparse_registry(const char *compiler, const char *work, const char *cache_dir) {
+    char err[512] = {};
+
+    /* 1. Unit checks: RFC 2789 bucket path mapping & SemVer 2.0.0 precedence/matching. */
+    char bucket[64];
+    REQUIRE(sc_pkg_index_bucket_path("a", bucket, sizeof(bucket), err, sizeof(err)) && strcmp(bucket, "1/a") == 0);
+    REQUIRE(sc_pkg_index_bucket_path("ab", bucket, sizeof(bucket), err, sizeof(err)) && strcmp(bucket, "2/ab") == 0);
+    REQUIRE(sc_pkg_index_bucket_path("abc", bucket, sizeof(bucket), err, sizeof(err)) && strcmp(bucket, "3/a/abc") == 0);
+    REQUIRE(sc_pkg_index_bucket_path("core", bucket, sizeof(bucket), err, sizeof(err)) && strcmp(bucket, "co/re/core") == 0);
+
+    static const char *const ORDERED_VERS[] = {
+        "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta",
+        "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.2.0", "2.0.0"
+    };
+    for (size_t i = 0; i + 1 < sizeof(ORDERED_VERS) / sizeof(ORDERED_VERS[0]); ++i) {
+        ScSemver a = {}, b = {};
+        REQUIRE(sc_semver_parse(ORDERED_VERS[i], &a, err, sizeof(err)));
+        REQUIRE(sc_semver_parse(ORDERED_VERS[i + 1], &b, err, sizeof(err)));
+        REQUIRE(sc_semver_cmp(&a, &b) < 0);
+        sc_semver_destroy(&a);
+        sc_semver_destroy(&b);
+    }
+    ScSemver bm1 = {}, bm2 = {};
+    REQUIRE(sc_semver_parse("1.0.0+build.1", &bm1, err, sizeof(err)));
+    REQUIRE(sc_semver_parse("1.0.0+build.2", &bm2, err, sizeof(err)));
+    REQUIRE(sc_semver_cmp(&bm1, &bm2) == 0);
+    sc_semver_destroy(&bm1);
+    sc_semver_destroy(&bm2);
+
+    ScSemverReq rq = {};
+    ScSemver v130 = {}, v140 = {}, v130_pre = {}, v032 = {}, v040 = {};
+    REQUIRE(sc_semver_parse("1.3.0", &v130, err, sizeof(err)));
+    REQUIRE(sc_semver_parse("1.4.0", &v140, err, sizeof(err)));
+    REQUIRE(sc_semver_parse("1.3.0-alpha.1", &v130_pre, err, sizeof(err)));
+    REQUIRE(sc_semver_parse("0.3.2", &v032, err, sizeof(err)));
+    REQUIRE(sc_semver_parse("0.4.0", &v040, err, sizeof(err)));
+    REQUIRE(sc_semver_req_parse(">=1.0, <1.4", &rq, err, sizeof(err)));
+    REQUIRE(sc_semver_req_matches(&rq, &v130));
+    REQUIRE(!sc_semver_req_matches(&rq, &v140));
+    REQUIRE(!sc_semver_req_matches(&rq, &v130_pre));
+    sc_semver_req_destroy(&rq);
+    REQUIRE(sc_semver_req_parse("^0.3.1", &rq, err, sizeof(err)));
+    REQUIRE(sc_semver_req_matches(&rq, &v032));
+    REQUIRE(!sc_semver_req_matches(&rq, &v040));
+    sc_semver_req_destroy(&rq);
+    sc_semver_destroy(&v130); sc_semver_destroy(&v140); sc_semver_destroy(&v130_pre);
+    sc_semver_destroy(&v032); sc_semver_destroy(&v040);
+
+    /* 2. Build local static sparse index fixture + byte-for-byte reproducible pkg pack test. */
+    char index_dir[PATH_MAX], dl_dir[PATH_MAX], canon_index[PATH_MAX], canon_dl[PATH_MAX], p[PATH_MAX];
+    snprintf(index_dir, sizeof(index_dir), "%s/sparse_index", work);
+    snprintf(dl_dir, sizeof(dl_dir), "%s/sparse_dl", work);
+    mkdir_req(index_dir);
+    mkdir_req(dl_dir);
+    REQUIRE(realpath(index_dir, canon_index) != nullptr);
+    REQUIRE(realpath(dl_dir, canon_dl) != nullptr);
+
+    char cfg_json[PATH_MAX + 128];
+    snprintf(cfg_json, sizeof(cfg_json),
+             "{\"dl\":\"file://%s/{crate}-{version}.tar.gz\",\"api\":null,\"index_version\":1}\n",
+             canon_dl);
+    snprintf(p, sizeof(p), "%s/config.json", canon_index);
+    write_file_str(p, cfg_json);
+
+    /* Verify non-HTTPS config.json dl is rejected without --allow-file-url. */
+    ScPkgIndexConfig bad_cfg = {};
+    char base_idx_url[PATH_MAX + 16];
+    snprintf(base_idx_url, sizeof(base_idx_url), "file://%s", canon_index);
+    REQUIRE(!sc_pkg_index_load_config(cache_dir, base_idx_url, false, true, &bad_cfg, err, sizeof(err)));
+
+    /* Publish core 1.0.0, 1.2.0, 1.3.0, 1.3.1 (yanked), 1.4.0 */
+    make_core_version(compiler, work, canon_dl, canon_index, "1.0.0", 10, false);
+    make_core_version(compiler, work, canon_dl, canon_index, "1.2.0", 20, false);
+    make_core_version(compiler, work, canon_dl, canon_index, "1.3.0", 30, false);
+    make_core_version(compiler, work, canon_dl, canon_index, "1.3.1", 31, true);
+    make_core_version(compiler, work, canon_dl, canon_index, "1.4.0", 40, false);
+
+    /* Reproducibility check: pack core 1.3.0 twice into distinct dirs -> byte-identical .tar.gz */
+    char core130_dir[PATH_MAX], rep1[PATH_MAX], rep2[PATH_MAX];
+    snprintf(core130_dir, sizeof(core130_dir), "%s/reg_src/core_1.3.0", work);
+    snprintf(rep1, sizeof(rep1), "%s/repro_pack_1", work);
+    snprintf(rep2, sizeof(rep2), "%s/repro_pack_2", work);
+    expect_cli_ok("pkg pack repro run 1", (const char *const[]){
+        compiler, "pkg", "pack", "--manifest-dir", core130_dir, "-o", rep1, nullptr
+    });
+    expect_cli_ok("pkg pack repro run 2", (const char *const[]){
+        compiler, "pkg", "pack", "--manifest-dir", core130_dir, "-o", rep2, nullptr
+    });
+    char tgz1[PATH_MAX], tgz2[PATH_MAX];
+    snprintf(tgz1, sizeof(tgz1), "%s/core-1.3.0.tar.gz", rep1);
+    snprintf(tgz2, sizeof(tgz2), "%s/core-1.3.0.tar.gz", rep2);
+    REQUIRE(sc_pkg_validate_tar_gz(tgz1, err, sizeof(err)));
+    size_t sz1 = 0, sz2 = 0;
+    char *b1 = read_file_all(tgz1, &sz1);
+    char *b2 = read_file_all(tgz2, &sz2);
+    REQUIRE(sz1 > 0 && sz1 == sz2 && memcmp(b1, b2, sz1) == 0);
+    free(b1);
+    free(b2);
+
+    /* Publish pkg_a 1.0.0 (core ^1.2), pkg_b 1.0.0 (core >=1.0, <1.4), old_b 1.0.0 (core >=1.0, <1.2) */
+    make_mid_lib(work, canon_dl, canon_index, "reg_a", "1.0.0", "^1.2", 5);
+    make_mid_lib(work, canon_dl, canon_index, "reg_b", "1.0.0", ">=1.0, <1.4", 7);
+    make_mid_lib(work, canon_dl, canon_index, "old_b", "1.0.0", ">=1.0, <1.2", 1);
+
+    /* 3. Diamond resolution: app -> reg_a ^1.0, reg_b ^1.0 => resolves core 1.3.0 (skipping 1.4.0 & yanked 1.3.1). */
+    char dapp[PATH_MAX];
+    snprintf(dapp, sizeof(dapp), "%s/diamond_app", work);
+    snprintf(p, sizeof(p), "%s/src", dapp); mkdir_req(p);
+    char dapp_toml[PATH_MAX + 512];
+    snprintf(dapp_toml, sizeof(dapp_toml),
+        "schema = 1\n"
+        "[package]\n"
+        "name = \"diamond_app\"\n"
+        "version = \"1.0.0\"\n"
+        "edition = \"2026\"\n"
+        "license = \"MIT\"\n"
+        "safety = \"pure\"\n"
+        "[[bin]]\n"
+        "name = \"diamond_app\"\n"
+        "entry = \"src/main.sc\"\n"
+        "[registries]\n"
+        "default = \"sparse+file://%s\"\n"
+        "[dependencies]\n"
+        "reg_a = \"^1.0\"\n"
+        "reg_b = { version = \"^1.0\", registry = \"default\" }\n",
+        canon_index);
+    snprintf(p, sizeof(p), "%s/safec23.toml", dapp); write_file_str(p, dapp_toml);
+    snprintf(p, sizeof(p), "%s/src/main.sc", dapp);
+    write_file_str(p,
+        "#include \"reg_a/reg_a.h\"\n"
+        "#include \"reg_b/reg_b.h\"\n"
+        "int main(void) {\n"
+        "    int total = reg_a_val() + reg_b_val();\n"
+        "    /* core 1.3.0 -> 30: (30+5) + (30+7) = 72 */\n"
+        "    return total == 72 ? 0 : 1;\n"
+        "}\n");
+
+    expect_cli_ok("pkg fetch diamond registry app", (const char *const[]){
+        compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    });
+
+    /* Confirm safec23.lock records source = "sparse+..." and core 1.3.0 */
+    snprintf(p, sizeof(p), "%s/safec23.lock", dapp);
+    char *lock_txt = read_file_all(p, nullptr);
+    REQUIRE(strstr(lock_txt, "source = \"sparse+file://") != nullptr);
+    REQUIRE(strstr(lock_txt, "version = \"1.3.0\"") != nullptr);
+    REQUIRE(strstr(lock_txt, "version = \"1.3.1\"") == nullptr);
+    REQUIRE(strstr(lock_txt, "version = \"1.4.0\"") == nullptr);
+    free(lock_txt);
+
+    expect_cli_ok("pkg verify --locked diamond app", (const char *const[]){
+        compiler, "pkg", "verify", "--locked", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    });
+
+    char out_filc[PATH_MAX], out_native[PATH_MAX];
+    snprintf(out_filc, sizeof(out_filc), "%s/diamond_filc", work);
+    snprintf(out_native, sizeof(out_native), "%s/diamond_native", work);
+    expect_cli_ok("pkg build diamond app filcc", (const char *const[]){
+        compiler, "pkg", "build", "--locked", "--allow-file-url", "--backend=filcc",
+        "--manifest-dir", dapp, "-o", out_filc, nullptr
+    });
+    expect_cli_ok("exec diamond_filc", (const char *const[]){ out_filc, nullptr });
+    expect_cli_ok("pkg build diamond app native", (const char *const[]){
+        compiler, "pkg", "build", "--locked", "--allow-file-url", "--backend=native",
+        "--manifest-dir", dapp, "-o", out_native, nullptr
+    });
+    expect_cli_ok("exec diamond_native", (const char *const[]){ out_native, nullptr });
+
+    /* Verify pkg tree output (badges, versions, diamond marker) */
+    Result tr = run_cli((const char *const[]){
+        compiler, "pkg", "tree", "--locked", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    });
+    REQUIRE(tr.status == 0);
+    REQUIRE(strstr(tr.out.data, "diamond_app v1.0.0 [pure]") != nullptr);
+    REQUIRE(strstr(tr.out.data, "reg_a v1.0.0 [pure]") != nullptr);
+    REQUIRE(strstr(tr.out.data, "reg_b v1.0.0 [pure]") != nullptr);
+    REQUIRE(strstr(tr.out.data, "core v1.3.0 [pure]") != nullptr);
+    REQUIRE(strstr(tr.out.data, "(*)") != nullptr);
+    free_result(tr);
+
+    /* Clean pkg audit before yanking */
+    expect_cli_ok_contains("pkg audit clean diamond app", (const char *const[]){
+        compiler, "pkg", "audit", "--locked", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    }, "yanked packages: none");
+
+    /* 4. Yank pinned core 1.3.0 and publish non-yanked core 1.3.2 ->
+     *    verify --locked preserves 1.3.0, pkg audit flags it, pkg update upgrades to 1.3.2! */
+    char idx130[PATH_MAX];
+    snprintf(idx130, sizeof(idx130), "%s/core-1.3.0.index.json", canon_dl);
+    char *l130 = read_file_all(idx130, nullptr);
+    size_t l130_len = strlen(l130);
+    while (l130_len > 0 && (l130[l130_len - 1] == '\n' || l130[l130_len - 1] == '\r')) l130[--l130_len] = '\0';
+    char *yk_pos = strstr(l130, "\"yanked\":false");
+    REQUIRE(yk_pos != nullptr);
+    char yanked_130[2048];
+    snprintf(yanked_130, sizeof(yanked_130), "%.*s\"yanked\":true%s", (int)(yk_pos - l130), l130, yk_pos + 14);
+    free(l130);
+    publish_index_line(canon_index, "core", yanked_130);
+    make_core_version(compiler, work, canon_dl, canon_index, "1.3.2", 32, false);
+
+    /* pkg audit refreshes index and flags pinned yanked core 1.3.0 */
+    expect_cli_ok_contains("pkg audit flags pinned yanked core 1.3.0", (const char *const[]){
+        compiler, "pkg", "audit", "--locked", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    }, "yanked version pinned in safec23.lock: core v1.3.0");
+
+    /* verify --locked & check --locked STILL SUCCEED using pinned yanked 1.3.0 */
+    expect_cli_ok("verify --locked preserves pinned yanked 1.3.0", (const char *const[]){
+        compiler, "pkg", "verify", "--locked", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    });
+    expect_cli_ok("check --locked preserves pinned yanked 1.3.0", (const char *const[]){
+        compiler, "pkg", "check", "--locked", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    });
+
+    /* pkg update skips yanked 1.3.0 and upgrades safec23.lock to 1.3.2 */
+    expect_cli_ok("pkg update upgrades to 1.3.2", (const char *const[]){
+        compiler, "pkg", "update", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    });
+    snprintf(p, sizeof(p), "%s/safec23.lock", dapp);
+    lock_txt = read_file_all(p, nullptr);
+    REQUIRE(strstr(lock_txt, "version = \"1.3.2\"") != nullptr);
+    REQUIRE(strstr(lock_txt, "version = \"1.3.0\"") == nullptr);
+    free(lock_txt);
+    expect_cli_ok_contains("pkg audit clean after update", (const char *const[]){
+        compiler, "pkg", "audit", "--locked", "--allow-file-url", "--manifest-dir", dapp, nullptr
+    }, "yanked packages: none");
+
+    /* 5. pkg add via SAFEC23_REGISTRY_URL override */
+    char reg_env[PATH_MAX + 24];
+    snprintf(reg_env, sizeof(reg_env), "sparse+file://%s", canon_index);
+    REQUIRE(setenv("SAFEC23_REGISTRY_URL", reg_env, 1) == 0);
+    char add_app[PATH_MAX];
+    snprintf(add_app, sizeof(add_app), "%s/add_app", work);
+    expect_cli_ok("pkg init for pkg add", (const char *const[]){
+        compiler, "pkg", "init", "--bin", "--name", "add_app", "--dir", add_app, nullptr
+    });
+    expect_cli_ok("pkg add core", (const char *const[]){
+        compiler, "pkg", "add", "core", "--allow-file-url", "--manifest-dir", add_app, nullptr
+    });
+    expect_cli_ok("pkg check --locked after pkg add", (const char *const[]){
+        compiler, "pkg", "check", "--locked", "--allow-file-url", "--manifest-dir", add_app, nullptr
+    });
+
+    /* 6. Pre-download rejection: safety_tier == "filc-c" for pure root (NO tarball exists!) */
+    static const char FAKE_SHA_A[] = "1111111111111111111111111111111111111111111111111111111111111111";
+    static const char FAKE_SHA_B[] = "2222222222222222222222222222222222222222222222222222222222222222";
+    char bad_line[512];
+    snprintf(bad_line, sizeof(bad_line),
+             "{\"name\":\"filc_only\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"%s\","
+             "\"tree_cksum\":null,\"safety_tier\":\"filc-c\",\"min_compiler\":null,\"yanked\":false}",
+             FAKE_SHA_A);
+    publish_index_line(canon_index, "filc_only", bad_line);
+
+    char pure_fail[PATH_MAX];
+    snprintf(pure_fail, sizeof(pure_fail), "%s/pure_rejects_filcc_reg", work);
+    snprintf(p, sizeof(p), "%s/src", pure_fail); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", pure_fail); write_file_str(p, "int main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", pure_fail);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"pure_fail\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[[bin]]\nname = \"pure_fail\"\nentry = \"src/main.sc\"\n"
+        "[dependencies]\nfilc_only = \"^1.0\"\n");
+    expect_cli_fail("pure root rejects filc-c registry dep before download", (const char *const[]){
+        compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", pure_fail, nullptr
+    }, "safety-tier violation");
+    char fake_dl[PATH_MAX];
+    REQUIRE(sc_pkg_cache_download_path(cache_dir, FAKE_SHA_A, fake_dl, sizeof(fake_dl)));
+    struct stat st;
+    REQUIRE(lstat(fake_dl, &st) != 0);
+
+    /* 7. Pre-download rejection: min_compiler > current compiler */
+    snprintf(bad_line, sizeof(bad_line),
+             "{\"name\":\"future_lib\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"%s\","
+             "\"tree_cksum\":null,\"safety_tier\":\"pure\",\"min_compiler\":\"99.0.0\",\"yanked\":false}",
+             FAKE_SHA_B);
+    publish_index_line(canon_index, "future_lib", bad_line);
+
+    char fut_fail[PATH_MAX];
+    snprintf(fut_fail, sizeof(fut_fail), "%s/future_min_compiler", work);
+    snprintf(p, sizeof(p), "%s/src", fut_fail); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", fut_fail); write_file_str(p, "int main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", fut_fail);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"fut_fail\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[[bin]]\nname = \"fut_fail\"\nentry = \"src/main.sc\"\n"
+        "[dependencies]\nfuture_lib = \"^1.0\"\n");
+    expect_cli_fail("min_compiler > current rejected before download", (const char *const[]){
+        compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", fut_fail, nullptr
+    }, "min_compiler 99.0.0");
+
+    /* 8. Unsatisfiable SemVer conflict reports both conflicting packages */
+    char conf_app[PATH_MAX];
+    snprintf(conf_app, sizeof(conf_app), "%s/conflict_app", work);
+    snprintf(p, sizeof(p), "%s/src", conf_app); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", conf_app); write_file_str(p, "int main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", conf_app);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"conf_app\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[[bin]]\nname = \"conf_app\"\nentry = \"src/main.sc\"\n"
+        "[dependencies]\nreg_a = \"^1.0\"\nold_b = \"^1.0\"\n");
+    Result cr = run_cli((const char *const[]){
+        compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", conf_app, nullptr
+    });
+    REQUIRE(cr.status != 0);
+    REQUIRE(strstr(cr.err.data, "unsatisfiable version conflict for package 'core'") != nullptr);
+    REQUIRE(strstr(cr.err.data, "reg_a") != nullptr);
+    REQUIRE(strstr(cr.err.data, "old_b") != nullptr);
+    free_result(cr);
+
+    /* 9. pkg audit lists filc-c packages with c_sources and exported_symbols */
+    char aud_fc[PATH_MAX];
+    snprintf(aud_fc, sizeof(aud_fc), "%s/audit_filc_c", work);
+    snprintf(p, sizeof(p), "%s/src", aud_fc); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/csrc", aud_fc); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", aud_fc); write_file_str(p, "int main(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/csrc/shim.c", aud_fc); write_file_str(p, "int shim_run(void) { return 0; }\n");
+    snprintf(p, sizeof(p), "%s/safec23.toml", aud_fc);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"aud_fc\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"filc-c\"\n"
+        "[[bin]]\nname = \"aud_fc\"\nentry = \"src/main.sc\"\n"
+        "[filc_c]\nsources = [\"csrc/shim.c\"]\nexported_symbols = [\"shim_init\", \"shim_run\"]\n");
+    Result ar = run_cli((const char *const[]){
+        compiler, "pkg", "audit", "--manifest-dir", aud_fc, nullptr
+    });
+    REQUIRE(ar.status == 0);
+    REQUIRE(strstr(ar.out.data, "effective_safety: filc-c") != nullptr);
+    REQUIRE(strstr(ar.out.data, "c_sources: [csrc/shim.c]") != nullptr);
+    REQUIRE(strstr(ar.out.data, "exported_symbols: [shim_init, shim_run]") != nullptr);
+    free_result(ar);
+
+    /* 10. Sparse-index safety negatives: spoofed entry.name, NUL byte, truncated JSON,
+     *     and malformed {crate}/{version} dl template substitution. */
+    char bad_idx_line[512];
+    snprintf(bad_idx_line, sizeof(bad_idx_line),
+             "{\"name\":\"other_pkg\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"%s\","
+             "\"tree_cksum\":null,\"safety_tier\":\"pure\",\"min_compiler\":null,\"yanked\":false}",
+             FAKE_SHA_A);
+    publish_index_line(canon_index, "spoof_pkg", bad_idx_line);
+    ScPkgIndexPkg bad_ipkg = {};
+    REQUIRE(!sc_pkg_index_load_pkg(cache_dir, base_idx_url, "spoof_pkg", true, true, &bad_ipkg, err, sizeof(err)));
+    REQUIRE(strstr(err, "name mismatch") != nullptr);
+
+    /* Truncated / malformed NDJSON line rejected. */
+    publish_index_line(canon_index, "trunc_pkg", "{\"name\":\"trunc_pkg\",\"vers\":\"1.0.0\"");
+    REQUIRE(!sc_pkg_index_load_pkg(cache_dir, base_idx_url, "trunc_pkg", true, true, &bad_ipkg, err, sizeof(err)));
+
+    /* Embedded NUL byte in sparse index rejected. */
+    char nul_rel[128], nul_path[PATH_MAX];
+    REQUIRE(sc_pkg_index_bucket_path("nul_pkg", nul_rel, sizeof(nul_rel), err, sizeof(err)));
+    snprintf(nul_path, sizeof(nul_path), "%s/%s", canon_index, nul_rel);
+    char *nul_sl = strrchr(nul_path, '/');
+    REQUIRE(nul_sl != nullptr);
+    *nul_sl = '\0'; mkdir_req(nul_path); *nul_sl = '/';
+    FILE *nfp = fopen(nul_path, "wb");
+    REQUIRE(nfp != nullptr);
+    static const char NUL_PAYLOAD[] = "{\"name\":\"nul_pkg\",\"vers\":\"1.0.0\"}\0\n";
+    REQUIRE(fwrite(NUL_PAYLOAD, 1, sizeof(NUL_PAYLOAD) - 1, nfp) == sizeof(NUL_PAYLOAD) - 1);
+    REQUIRE(fclose(nfp) == 0);
+    REQUIRE(!sc_pkg_index_load_pkg(cache_dir, base_idx_url, "nul_pkg", true, true, &bad_ipkg, err, sizeof(err)));
+    REQUIRE(strstr(err, "NUL") != nullptr);
+
+    /* Malformed {crate}/{version} dl URL substitution rejected (/, \, .., %, ?, #, whitespace). */
+    ScPkgIndexConfig dl_cfg = { .dl = (char *)"https://example.com/dl/{crate}/{version}.tar.gz", .index_version = 1 };
+    char dl_out[512];
+    REQUIRE(sc_pkg_index_dl_url(&dl_cfg, "core", "1.2.3", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+    REQUIRE(!sc_pkg_index_dl_url(&dl_cfg, "../evil", "1.2.3", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+    REQUIRE(!sc_pkg_index_dl_url(&dl_cfg, "core/evil", "1.2.3", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+    REQUIRE(!sc_pkg_index_dl_url(&dl_cfg, "core", "1.2.3/../../x", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+    REQUIRE(!sc_pkg_index_dl_url(&dl_cfg, "core", "1.2.3\\x", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+    REQUIRE(!sc_pkg_index_dl_url(&dl_cfg, "core", "1.2.3?q=1", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+    REQUIRE(!sc_pkg_index_dl_url(&dl_cfg, "core", "1.2.3#frag", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+    REQUIRE(!sc_pkg_index_dl_url(&dl_cfg, "core", "1.2.3%2f", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+    REQUIRE(!sc_pkg_index_dl_url(&dl_cfg, "core", "1.2.3 bad", false, dl_out, sizeof(dl_out), err, sizeof(err)));
+
+    /* 11. Pack hygiene: excludes .git/, build/, stray root files & rejects symlinks/escapes. */
+    char hyg_dir[PATH_MAX], hyg_out[PATH_MAX];
+    snprintf(hyg_dir, sizeof(hyg_dir), "%s/pack_hygiene", work);
+    snprintf(hyg_out, sizeof(hyg_out), "%s/pack_hygiene_out", work);
+    snprintf(p, sizeof(p), "%s/include/hyg", hyg_dir); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src", hyg_dir); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/.git", hyg_dir); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/build", hyg_dir); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/safec23.toml", hyg_dir);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"hyg\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[lib]\ninclude_dir = \"include\"\nsources = [\"src/hyg.sc\"]\n");
+    snprintf(p, sizeof(p), "%s/include/hyg/hyg.h", hyg_dir); write_file_str(p, "int hyg_val(void);\n");
+    snprintf(p, sizeof(p), "%s/src/hyg.sc", hyg_dir); write_file_str(p, "#include \"hyg/hyg.h\"\nint hyg_val(void) { return 7; }\n");
+    snprintf(p, sizeof(p), "%s/.git/HEAD", hyg_dir); write_file_str(p, "ref: refs/heads/main\n");
+    snprintf(p, sizeof(p), "%s/build/junk.o", hyg_dir); write_file_str(p, "junk\n");
+    snprintf(p, sizeof(p), "%s/stray_secret.txt", hyg_dir); write_file_str(p, "secret\n");
+    char root_sym[PATH_MAX];
+    snprintf(root_sym, sizeof(root_sym), "%s/stray_link", hyg_dir);
+    REQUIRE(symlink("/etc/hosts", root_sym) == 0);
+
+    ScPkgPackResult hpr = {};
+    REQUIRE(sc_pkg_pack(hyg_dir, hyg_out, true, &hpr, err, sizeof(err)));
+    Result tar_list = run_cli((const char *const[]){ "tar", "-tzf", hpr.tgz_path, nullptr });
+    REQUIRE(tar_list.status == 0);
+    REQUIRE(strstr(tar_list.out.data, "hyg-0.1.0/safec23.toml") != nullptr);
+    REQUIRE(strstr(tar_list.out.data, "hyg-0.1.0/include/hyg/hyg.h") != nullptr);
+    REQUIRE(strstr(tar_list.out.data, "hyg-0.1.0/src/hyg.sc") != nullptr);
+    REQUIRE(strstr(tar_list.out.data, ".git") == nullptr);
+    REQUIRE(strstr(tar_list.out.data, "build") == nullptr);
+    REQUIRE(strstr(tar_list.out.data, "stray_secret") == nullptr);
+    REQUIRE(strstr(tar_list.out.data, "stray_link") == nullptr);
+    free_result(tar_list);
+    sc_pkg_pack_result_destroy(&hpr);
+
+    /* Symlink inside packed src/ tree must cause sc_pkg_pack to fail closed. */
+    char bad_src_sym[PATH_MAX];
+    snprintf(bad_src_sym, sizeof(bad_src_sym), "%s/src/bad_link.h", hyg_dir);
+    REQUIRE(symlink("../stray_secret.txt", bad_src_sym) == 0);
+    REQUIRE(!sc_pkg_pack(hyg_dir, hyg_out, true, &hpr, err, sizeof(err)));
+    REQUIRE(strstr(err, "symlink") != nullptr);
+    unlink(bad_src_sym);
+
+    /* include_dir = "." must be rejected so package root cannot be swept into archive. */
+    snprintf(p, sizeof(p), "%s/safec23.toml", hyg_dir);
+    write_file_str(p,
+        "schema = 1\n[package]\nname = \"hyg\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[lib]\ninclude_dir = \".\"\nsources = [\"src/hyg.sc\"]\n");
+    REQUIRE(!sc_pkg_pack(hyg_dir, hyg_out, true, &hpr, err, sizeof(err)));
+
+    unsetenv("SAFEC23_REGISTRY_URL");
+}
+
 static char g_cleanup_work[PATH_MAX];
 static char g_cleanup_cache[PATH_MAX];
 
@@ -810,6 +1383,7 @@ int main(int argc, char **argv) {
     test_group2_tar_cache_and_lockfile(compiler, work, cache_dir);
     test_group3_negative_matrix(compiler, work);
     test_group4_malicious_tars(work, cache_dir);
+    test_group5_phase2_sparse_registry(compiler, work, cache_dir);
 
     cleanup_temp_dirs();
     struct stat st;

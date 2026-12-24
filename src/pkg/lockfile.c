@@ -135,11 +135,20 @@ static bool bb_append(ByteBuf *b, const void *src, size_t n) {
     return true;
 }
 
-bool sc_pkg_compute_tree_sha256(const char *pkg_root,
-                                const ScPkgManifest *m,
-                                char out_hex[65],
-                                char *err,
-                                size_t err_cap) {
+void sc_pkg_free_file_list(char **paths, size_t count) {
+    if (paths == nullptr) return;
+    for (size_t i = 0; i < count; ++i) free(paths[i]);
+    free(paths);
+}
+
+bool sc_pkg_collect_tree_files(const char *pkg_root,
+                               const ScPkgManifest *m,
+                               char ***out_paths,
+                               size_t *out_count,
+                               char *err,
+                               size_t err_cap) {
+    *out_paths = nullptr;
+    *out_count = 0;
     RelPathList list = {};
     rpl_add(&list, "safec23.toml");
 
@@ -170,33 +179,46 @@ bool sc_pkg_compute_tree_sha256(const char *pkg_root,
     }
 
     qsort(list.items, list.count, sizeof(list.items[0]), cmp_str_ptr);
+    *out_paths = list.items;
+    *out_count = list.count;
+    return true;
+}
+
+bool sc_pkg_compute_tree_sha256(const char *pkg_root,
+                                const ScPkgManifest *m,
+                                char out_hex[65],
+                                char *err,
+                                size_t err_cap) {
+    char **paths = nullptr;
+    size_t count = 0;
+    if (!sc_pkg_collect_tree_files(pkg_root, m, &paths, &count, err, err_cap)) return false;
 
     ByteBuf preimage = {};
     static const char HEADER[] = "safec23-tree-v1\n";
     if (!bb_append(&preimage, HEADER, sizeof(HEADER) - 1)) {
-        rpl_free(&list);
+        sc_pkg_free_file_list(paths, count);
         free(preimage.data);
         return false;
     }
 
-    for (size_t i = 0; i < list.count; ++i) {
-        const char *rel = list.items[i];
+    for (size_t i = 0; i < count; ++i) {
+        const char *rel = paths[i];
         char full[PATH_MAX];
         int fn = snprintf(full, sizeof(full), "%s/%s", pkg_root, rel);
         if (fn <= 0 || (size_t)fn >= sizeof(full)) {
-            rpl_free(&list);
+            sc_pkg_free_file_list(paths, count);
             free(preimage.data);
             return false;
         }
         struct stat st;
         if (lstat(full, &st) != 0 || !S_ISREG(st.st_mode)) {
             if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "cannot hash package file '%s' (missing or non-regular)", rel);
-            rpl_free(&list);
+            sc_pkg_free_file_list(paths, count);
             free(preimage.data);
             return false;
         }
         if (st.st_size < 0 || (uint64_t)st.st_size > SC_PKG_MAX_ARCHIVE_BYTES) {
-            rpl_free(&list);
+            sc_pkg_free_file_list(paths, count);
             free(preimage.data);
             return false;
         }
@@ -204,7 +226,7 @@ bool sc_pkg_compute_tree_sha256(const char *pkg_root,
         char meta[PATH_MAX + 64];
         int mn = snprintf(meta, sizeof(meta), "file %zu %s %zu\n", strlen(rel), rel, fsz);
         if (mn <= 0 || (size_t)mn >= sizeof(meta) || !bb_append(&preimage, meta, (size_t)mn)) {
-            rpl_free(&list);
+            sc_pkg_free_file_list(paths, count);
             free(preimage.data);
             return false;
         }
@@ -212,7 +234,7 @@ bool sc_pkg_compute_tree_sha256(const char *pkg_root,
             FILE *fp = fopen(full, "rb");
             if (fp == nullptr) {
                 if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "cannot open '%s' for tree hash", full);
-                rpl_free(&list);
+                sc_pkg_free_file_list(paths, count);
                 free(preimage.data);
                 return false;
             }
@@ -223,7 +245,7 @@ bool sc_pkg_compute_tree_sha256(const char *pkg_root,
             if (fclose(fp) != 0) ok = false;
             if (!ok || !bb_append(&preimage, fbuf, fsz)) {
                 free(fbuf);
-                rpl_free(&list);
+                sc_pkg_free_file_list(paths, count);
                 free(preimage.data);
                 if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "I/O error hashing '%s'", rel);
                 return false;
@@ -231,7 +253,7 @@ bool sc_pkg_compute_tree_sha256(const char *pkg_root,
             free(fbuf);
         }
         if (!bb_append(&preimage, "\n", 1)) {
-            rpl_free(&list);
+            sc_pkg_free_file_list(paths, count);
             free(preimage.data);
             return false;
         }
@@ -239,7 +261,7 @@ bool sc_pkg_compute_tree_sha256(const char *pkg_root,
 
     sc_pkg_sha256_hex(preimage.data, preimage.len, out_hex);
     free(preimage.data);
-    rpl_free(&list);
+    sc_pkg_free_file_list(paths, count);
     return true;
 }
 

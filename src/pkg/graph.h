@@ -40,8 +40,10 @@ typedef struct ScPkgGraph {
 } ScPkgGraph;
 
 typedef struct ScPkgResolveOpts {
-    bool allow_fetch;      /* True for `pkg fetch`; false (offline) for verify/check/build */
+    bool allow_fetch;      /* True for `pkg fetch`/`update`/`add`; false (offline) for verify/check/build */
     bool allow_file_urls;  /* Explicit test mode flag for file:// URLs */
+    bool refresh_index;    /* True to refresh sparse index metadata (ETag/304) */
+    bool honor_lockfile;   /* True to pin registry versions from existing safec23.lock (incl. yanked) */
     const char *cache_root; /* Optional override; nullptr resolves via sc_pkg_cache_root */
 } ScPkgResolveOpts;
 

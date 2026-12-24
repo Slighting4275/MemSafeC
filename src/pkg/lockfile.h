@@ -30,6 +30,17 @@ typedef struct ScPkgLockfile {
     size_t package_count;
 } ScPkgLockfile;
 
+/* Collects canonical sorted relative paths of all package files (safec23.toml,
+ * headers, declared sources, src/, and [filc_c] files). Caller frees each string
+ * and the array via sc_pkg_free_file_list. */
+[[nodiscard]] bool sc_pkg_collect_tree_files(const char *pkg_root,
+                                             const ScPkgManifest *m,
+                                             char ***out_paths,
+                                             size_t *out_count,
+                                             char *err,
+                                             size_t err_cap);
+void sc_pkg_free_file_list(char **paths, size_t count);
+
 /* Computes canonical tree_sha256 over sorted (relpath, bytes) of manifest,
  * headers, and declared source files under pkg_root. */
 [[nodiscard]] bool sc_pkg_compute_tree_sha256(const char *pkg_root,

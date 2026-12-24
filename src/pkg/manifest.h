@@ -21,7 +21,13 @@ typedef enum ScPkgSafety : uint8_t {
 typedef enum ScPkgDepKind : uint8_t {
     SC_PKG_DEP_PATH = 0,
     SC_PKG_DEP_URL,
+    SC_PKG_DEP_REGISTRY,
 } ScPkgDepKind;
+
+typedef struct ScPkgRegistry {
+    char *name;
+    char *index_url; /* Raw validated URL from [registries] */
+} ScPkgRegistry;
 
 typedef struct ScPkgBin {
     char *name;
@@ -34,6 +40,8 @@ typedef struct ScPkgDep {
     char *path;        /* For SC_PKG_DEP_PATH */
     char *url;         /* For SC_PKG_DEP_URL */
     char sha256[65];   /* For SC_PKG_DEP_URL (64 lowercase hex + NUL) */
+    char *version_req; /* For SC_PKG_DEP_REGISTRY */
+    char *registry;    /* For SC_PKG_DEP_REGISTRY (nullptr -> "default") */
 } ScPkgDep;
 
 typedef struct ScPkgManifest {
@@ -61,6 +69,9 @@ typedef struct ScPkgManifest {
     bool has_werror;
     bool werror;
 
+    ScPkgRegistry *registries;
+    size_t registry_count;
+
     ScPkgDep *deps;
     size_t dep_count;
 
@@ -73,6 +84,8 @@ typedef struct ScPkgManifest {
     size_t filc_c_header_count;
     char **filc_c_cflags;
     size_t filc_c_cflag_count;
+    char **filc_c_exported_symbols;
+    size_t filc_c_exported_symbol_count;
 } ScPkgManifest;
 
 typedef struct ScPkgManifestOpts {
@@ -108,5 +121,15 @@ bool sc_pkg_valid_rel_path(const char *rel);
 void sc_pkg_manifest_destroy(ScPkgManifest *m);
 
 const char *sc_pkg_safety_str(ScPkgSafety s);
+
+/* Resolves a registry name (nullptr -> "default") against manifest [registries]
+ * and SAFEC23_REGISTRY_URL (for "default"), returning normalized base URL and
+ * canonical "sparse+<base>" source string. */
+[[nodiscard]] bool sc_pkg_manifest_resolve_registry(const ScPkgManifest *m,
+                                                    const char *reg_name,
+                                                    bool allow_file_urls,
+                                                    char *out_base, size_t base_cap,
+                                                    char *out_source, size_t src_cap,
+                                                    char *err, size_t err_cap);
 
 #endif /* SC_PKG_MANIFEST_H */

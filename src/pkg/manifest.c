@@ -1,6 +1,8 @@
 #define _XOPEN_SOURCE 700
 
 #include "pkg/manifest.h"
+#include "pkg/index.h"
+#include "pkg/semver.h"
 #include "pkg/toml.h"
 
 #include <errno.h>
@@ -103,6 +105,7 @@ bool sc_pkg_valid_rel_path(const char *rel) {
         const char *slash = strchr(p, '/');
         size_t len = slash != nullptr ? (size_t)(slash - p) : strlen(p);
         if (len == 0) return false; /* empty segment like a//b or trailing / */
+        if (len == 1 && p[0] == '.') return false;
         if (len == 2 && p[0] == '.' && p[1] == '.') return false;
         if (slash == nullptr) break;
         p = slash + 1;
@@ -291,6 +294,50 @@ static bool valid_cflag(const char *flag, char *err, size_t err_cap) {
     return true;
 }
 
+static bool valid_c_symbol(const char *s) {
+    if (s == nullptr || s[0] == '\0') return false;
+    if (!((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z') || s[0] == '_')) return false;
+    for (const char *p = s + 1; *p != '\0'; ++p) {
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+              (*p >= '0' && *p <= '9') || *p == '_')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool sc_pkg_manifest_resolve_registry(const ScPkgManifest *m,
+                                      const char *reg_name,
+                                      bool allow_file_urls,
+                                      char *out_base, size_t base_cap,
+                                      char *out_source, size_t src_cap,
+                                      char *err, size_t err_cap) {
+    const char *name = (reg_name != nullptr && reg_name[0] != '\0') ? reg_name : "default";
+    const char *raw = nullptr;
+
+    if (strcmp(name, "default") == 0) {
+        const char *env = getenv("SAFEC23_REGISTRY_URL");
+        if (env != nullptr && env[0] != '\0') raw = env;
+    }
+    if (raw == nullptr && m != nullptr) {
+        for (size_t i = 0; i < m->registry_count; ++i) {
+            if (strcmp(m->registries[i].name, name) == 0) {
+                raw = m->registries[i].index_url;
+                break;
+            }
+        }
+    }
+    if (raw == nullptr) {
+        if (err != nullptr && err_cap > 0) {
+            snprintf(err, err_cap,
+                     "registry '%s' is not configured (define [registries].%s in safec23.toml or set SAFEC23_REGISTRY_URL)",
+                     name, name);
+        }
+        return false;
+    }
+    return sc_pkg_index_normalize_url(raw, allow_file_urls, out_base, base_cap, out_source, src_cap, err, err_cap);
+}
+
 void sc_pkg_manifest_destroy(ScPkgManifest *m) {
     if (m == nullptr) return;
     free(m->name);
@@ -306,10 +353,17 @@ void sc_pkg_manifest_destroy(ScPkgManifest *m) {
         free(m->bins[i].entry);
     }
     free(m->bins);
+    for (size_t i = 0; i < m->registry_count; ++i) {
+        free(m->registries[i].name);
+        free(m->registries[i].index_url);
+    }
+    free(m->registries);
     for (size_t i = 0; i < m->dep_count; ++i) {
         free(m->deps[i].name);
         free(m->deps[i].path);
         free(m->deps[i].url);
+        free(m->deps[i].version_req);
+        free(m->deps[i].registry);
     }
     free(m->deps);
     for (size_t i = 0; i < m->filc_c_source_count; ++i) free(m->filc_c_sources[i]);
@@ -320,6 +374,8 @@ void sc_pkg_manifest_destroy(ScPkgManifest *m) {
     free(m->filc_c_headers);
     for (size_t i = 0; i < m->filc_c_cflag_count; ++i) free(m->filc_c_cflags[i]);
     free(m->filc_c_cflags);
+    for (size_t i = 0; i < m->filc_c_exported_symbol_count; ++i) free(m->filc_c_exported_symbols[i]);
+    free(m->filc_c_exported_symbols);
     *m = (ScPkgManifest){};
 }
 
@@ -341,7 +397,9 @@ bool sc_pkg_manifest_load(const char *pkg_root,
     ScTomlValue *root = nullptr;
     if (!sc_toml_parse_file(manifest_path, &root, err, err_cap)) return false;
 
-    static const char *const TOP_KEYS[] = { "schema", "package", "lib", "bin", "build", "dependencies", "filc_c" };
+    static const char *const TOP_KEYS[] = {
+        "schema", "package", "lib", "bin", "build", "registries", "dependencies", "filc_c"
+    };
     if (!reject_unknown_keys(&root->table, "manifest root", TOP_KEYS, sizeof(TOP_KEYS) / sizeof(TOP_KEYS[0]), err, err_cap)) {
         goto fail;
     }
@@ -515,6 +573,45 @@ bool sc_pkg_manifest_load(const char *pkg_root,
         }
     }
 
+    /* [registries] */
+    const ScTomlValue *regs_v = sc_toml_table_get(&root->table, "registries");
+    if (regs_v != nullptr) {
+        if (regs_v->kind != SC_TOML_TABLE) {
+            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "[registries] must be a table");
+            goto fail;
+        }
+        if (regs_v->table.count > 0) {
+            out->registries = calloc(regs_v->table.count, sizeof(*out->registries));
+            if (out->registries == nullptr) abort();
+        }
+        static const char *const REG_KEYS[] = { "index" };
+        for (size_t i = 0; i < regs_v->table.count; ++i) {
+            const char *rname = regs_v->table.entries[i].key;
+            const ScTomlValue *rv = regs_v->table.entries[i].val;
+            if (!sc_pkg_valid_name(rname)) {
+                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid registry name '%s'", rname);
+                goto fail;
+            }
+            const char *rurl = nullptr;
+            if (rv->kind == SC_TOML_STRING) {
+                rurl = rv->str;
+            } else if (rv->kind == SC_TOML_TABLE) {
+                if (!reject_unknown_keys(&rv->table, "[registries]", REG_KEYS, 1, err, err_cap)) goto fail;
+                if (!get_req_str(&rv->table, "[registries]", "index", &rurl, err, err_cap)) goto fail;
+            } else {
+                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "registry '%s' must be a URL string or { index = \"...\" } table", rname);
+                goto fail;
+            }
+            if (!sc_pkg_index_normalize_url(rurl, allow_file_urls, nullptr, 0, nullptr, 0, err, err_cap)) {
+                goto fail;
+            }
+            out->registries[out->registry_count++] = (ScPkgRegistry){
+                .name = pkg_strdup(rname),
+                .index_url = pkg_strdup(rurl),
+            };
+        }
+    }
+
     /* [dependencies] */
     const ScTomlValue *deps_v = sc_toml_table_get(&root->table, "dependencies");
     if (deps_v != nullptr) {
@@ -526,7 +623,7 @@ bool sc_pkg_manifest_load(const char *pkg_root,
             out->deps = calloc(deps_v->table.count, sizeof(*out->deps));
             if (out->deps == nullptr) abort();
         }
-        static const char *const DEP_KEYS[] = { "path", "url", "sha256" };
+        static const char *const DEP_KEYS[] = { "path", "url", "sha256", "version", "registry" };
         for (size_t i = 0; i < deps_v->table.count; ++i) {
             const char *dname = deps_v->table.entries[i].key;
             const ScTomlValue *dv = deps_v->table.entries[i].val;
@@ -534,8 +631,19 @@ bool sc_pkg_manifest_load(const char *pkg_root,
                 if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid dependency name '%s'", dname);
                 goto fail;
             }
+            if (dv->kind == SC_TOML_STRING) {
+                ScSemverReq rq = {};
+                if (!sc_semver_req_parse(dv->str, &rq, err, err_cap)) goto fail;
+                sc_semver_req_destroy(&rq);
+                out->deps[out->dep_count++] = (ScPkgDep){
+                    .name = pkg_strdup(dname),
+                    .kind = SC_PKG_DEP_REGISTRY,
+                    .version_req = pkg_strdup(dv->str),
+                };
+                continue;
+            }
             if (dv->kind != SC_TOML_TABLE) {
-                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "dependency '%s' must be an inline table", dname);
+                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "dependency '%s' must be a SemVer string or inline table", dname);
                 goto fail;
             }
             if (!reject_unknown_keys(&dv->table, "[dependencies]", DEP_KEYS, sizeof(DEP_KEYS) / sizeof(DEP_KEYS[0]), err, err_cap)) {
@@ -544,8 +652,14 @@ bool sc_pkg_manifest_load(const char *pkg_root,
             const ScTomlValue *dp = sc_toml_table_get(&dv->table, "path");
             const ScTomlValue *du = sc_toml_table_get(&dv->table, "url");
             const ScTomlValue *ds = sc_toml_table_get(&dv->table, "sha256");
-            if (dp != nullptr && (du != nullptr || ds != nullptr)) {
-                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "dependency '%s' cannot specify both 'path' and 'url'/'sha256'", dname);
+            const ScTomlValue *dver = sc_toml_table_get(&dv->table, "version");
+            const ScTomlValue *dreg = sc_toml_table_get(&dv->table, "registry");
+            int modes = (dp != nullptr ? 1 : 0) + ((du != nullptr || ds != nullptr) ? 1 : 0) +
+                        ((dver != nullptr || dreg != nullptr) ? 1 : 0);
+            if (modes != 1) {
+                if (err != nullptr && err_cap > 0) {
+                    snprintf(err, err_cap, "dependency '%s' must specify exactly one of 'path', ('url' + 'sha256'), or 'version'", dname);
+                }
                 goto fail;
             }
             if (dp != nullptr) {
@@ -577,8 +691,27 @@ bool sc_pkg_manifest_load(const char *pkg_root,
                 memcpy(dep.sha256, ds->str, 65);
                 out->deps[out->dep_count++] = dep;
             } else {
-                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "dependency '%s' requires 'path' or ('url' + 'sha256')", dname);
-                goto fail;
+                if (dver == nullptr || dver->kind != SC_TOML_STRING) {
+                    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "registry dependency '%s' requires a 'version' SemVer string", dname);
+                    goto fail;
+                }
+                ScSemverReq rq = {};
+                if (!sc_semver_req_parse(dver->str, &rq, err, err_cap)) goto fail;
+                sc_semver_req_destroy(&rq);
+                char *reg_copy = nullptr;
+                if (dreg != nullptr) {
+                    if (dreg->kind != SC_TOML_STRING || !sc_pkg_valid_name(dreg->str)) {
+                        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "dependency '%s' registry must be a valid registry name", dname);
+                        goto fail;
+                    }
+                    reg_copy = pkg_strdup(dreg->str);
+                }
+                out->deps[out->dep_count++] = (ScPkgDep){
+                    .name = pkg_strdup(dname),
+                    .kind = SC_PKG_DEP_REGISTRY,
+                    .version_req = pkg_strdup(dver->str),
+                    .registry = reg_copy,
+                };
             }
         }
     }
@@ -594,7 +727,7 @@ bool sc_pkg_manifest_load(const char *pkg_root,
             if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "[filc_c] must be a table");
             goto fail;
         }
-        static const char *const FC_KEYS[] = { "sources", "include_dirs", "headers", "cflags" };
+        static const char *const FC_KEYS[] = { "sources", "include_dirs", "headers", "cflags", "exported_symbols" };
         if (!reject_unknown_keys(&fc_v->table, "[filc_c]", FC_KEYS, sizeof(FC_KEYS) / sizeof(FC_KEYS[0]), err, err_cap)) {
             goto fail;
         }
@@ -620,6 +753,25 @@ bool sc_pkg_manifest_load(const char *pkg_root,
                     const ScTomlValue *el = cf_v->array.items[i];
                     if (el->kind != SC_TOML_STRING || !valid_cflag(el->str, err, err_cap)) goto fail;
                     out->filc_c_cflags[out->filc_c_cflag_count++] = pkg_strdup(el->str);
+                }
+            }
+        }
+        const ScTomlValue *es_v = sc_toml_table_get(&fc_v->table, "exported_symbols");
+        if (es_v != nullptr) {
+            if (es_v->kind != SC_TOML_ARRAY) {
+                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "[filc_c].exported_symbols must be an array of strings");
+                goto fail;
+            }
+            if (es_v->array.count > 0) {
+                out->filc_c_exported_symbols = calloc(es_v->array.count, sizeof(*out->filc_c_exported_symbols));
+                if (out->filc_c_exported_symbols == nullptr) abort();
+                for (size_t i = 0; i < es_v->array.count; ++i) {
+                    const ScTomlValue *el = es_v->array.items[i];
+                    if (el->kind != SC_TOML_STRING || !valid_c_symbol(el->str)) {
+                        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid C symbol in [filc_c].exported_symbols[%zu]", i);
+                        goto fail;
+                    }
+                    out->filc_c_exported_symbols[out->filc_c_exported_symbol_count++] = pkg_strdup(el->str);
                 }
             }
         }
