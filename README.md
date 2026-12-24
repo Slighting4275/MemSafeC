@@ -75,6 +75,24 @@ make -j4
 make -j4 safety-validation
 ```
 
+## Bulkheads Package Registry
+
+**Bulkheads** is the built-in default static sparse package registry for `safec23 pkg`:
+
+- **Primary catalog & sparse index (GitHub Pages):** https://slighting4275.github.io/bulkheads/
+- **Mirror (GitLab Pages):** https://slighting4275.gitlab.io/bulkheads/
+
+With zero configuration, `safec23 pkg` resolves dependencies against Bulkheads (precedence: explicit `[registries].<name>` in `safec23.toml` → `SAFEC23_REGISTRY_URL` for `"default"` → built-in `https://slighting4275.github.io/bulkheads`):
+
+```sh
+safec23 pkg init --bin && safec23 pkg add sc-frame && safec23 pkg build
+```
+
+Packages declare an explicit safety tier enforced transitively before download:
+
+- **`[pure]`** — Checked Safe C23 source only (`[filc_c]` forbidden). Compiles on both `--backend=filcc` and `--backend=native`, and may depend only on other `[pure]` packages.
+- **`[filc-c]`** — Safe C23 packages permitted to bridge C FFI sources under Fil-C's memory-safe InvisiCaps runtime (`--backend=filcc` only; rejected on `--backend=native` with `SC0906`). May depend on both `[pure]` and `[filc-c]` packages.
+
 ## Benchmarks (Plain C vs. Fil-C vs. Native SSE2 / AVX2)
 
 On an AVX2 Linux x86-64 host, `SC_BENCH_AVX2=1 make bench` compares both native SIMD modes against Plain C `-O3` and Fil-C. At M14d (`d357b7e`), two sequential seven-run blocks pinned to logical CPU 1 verified checksum exit `76` every time. Ratios are medians of the paired comparisons against Plain C `-O3`.

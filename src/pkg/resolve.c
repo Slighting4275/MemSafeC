@@ -540,18 +540,19 @@ static bool collect_local_constraints(Solver *s, const char *pkg_dir, const ScPk
         const ScPkgDep *dep = &m->deps[i];
         if (dep->kind == SC_PKG_DEP_REGISTRY) {
             char base_url[PATH_MAX], source[PATH_MAX + 16];
-            /* Prefer local manifest's [registries], falling back to root manifest's [registries] / env. */
-            char tmp_err[256] = {};
-            bool ok = sc_pkg_manifest_resolve_registry(m, dep->registry, s->opts->allow_file_urls,
-                                                       base_url, sizeof(base_url), source, sizeof(source),
-                                                       tmp_err, sizeof(tmp_err));
-            if (!ok && m != root_manifest) {
-                ok = sc_pkg_manifest_resolve_registry(root_manifest, dep->registry, s->opts->allow_file_urls,
-                                                      base_url, sizeof(base_url), source, sizeof(source),
-                                                      err, err_cap);
-            } else if (!ok) {
-                if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "%s", tmp_err);
+            /* Prefer local manifest's explicit [registries], falling back to root manifest's [registries], env, then built-in default. */
+            const char *rname = (dep->registry != nullptr && dep->registry[0] != '\0') ? dep->registry : "default";
+            bool m_has_reg = false;
+            for (size_t ri = 0; ri < m->registry_count; ++ri) {
+                if (strcmp(m->registries[ri].name, rname) == 0) {
+                    m_has_reg = true;
+                    break;
+                }
             }
+            const ScPkgManifest *reg_src = (m_has_reg || m == root_manifest) ? m : root_manifest;
+            bool ok = sc_pkg_manifest_resolve_registry(reg_src, dep->registry, s->opts->allow_file_urls,
+                                                       base_url, sizeof(base_url), source, sizeof(source),
+                                                       err, err_cap);
             if (!ok) return false;
 
             size_t reg_idx = 0;

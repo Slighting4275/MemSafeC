@@ -122,9 +122,11 @@ void sc_pkg_manifest_destroy(ScPkgManifest *m);
 
 const char *sc_pkg_safety_str(ScPkgSafety s);
 
-/* Resolves a registry name (nullptr -> "default") against manifest [registries]
- * and SAFEC23_REGISTRY_URL (for "default"), returning normalized base URL and
- * canonical "sparse+<base>" source string. */
+/* Resolves a registry name (nullptr -> "default") using strict precedence:
+ * 1. Explicit [registries].<name> in safec23.toml
+ * 2. SAFEC23_REGISTRY_URL env override (for "default")
+ * 3. Built-in SC_PKG_DEFAULT_REGISTRY_URL fallback (for "default")
+ * Returns normalized base URL and canonical "sparse+<base>" source string. */
 [[nodiscard]] bool sc_pkg_manifest_resolve_registry(const ScPkgManifest *m,
                                                     const char *reg_name,
                                                     bool allow_file_urls,

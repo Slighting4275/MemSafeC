@@ -315,11 +315,7 @@ bool sc_pkg_manifest_resolve_registry(const ScPkgManifest *m,
     const char *name = (reg_name != nullptr && reg_name[0] != '\0') ? reg_name : "default";
     const char *raw = nullptr;
 
-    if (strcmp(name, "default") == 0) {
-        const char *env = getenv("SAFEC23_REGISTRY_URL");
-        if (env != nullptr && env[0] != '\0') raw = env;
-    }
-    if (raw == nullptr && m != nullptr) {
+    if (m != nullptr) {
         for (size_t i = 0; i < m->registry_count; ++i) {
             if (strcmp(m->registries[i].name, name) == 0) {
                 raw = m->registries[i].index_url;
@@ -327,10 +323,18 @@ bool sc_pkg_manifest_resolve_registry(const ScPkgManifest *m,
             }
         }
     }
+    if (raw == nullptr && strcmp(name, "default") == 0) {
+        const char *env = getenv("SAFEC23_REGISTRY_URL");
+        if (env != nullptr && env[0] != '\0') {
+            raw = env;
+        } else {
+            raw = SC_PKG_DEFAULT_REGISTRY_URL;
+        }
+    }
     if (raw == nullptr) {
         if (err != nullptr && err_cap > 0) {
             snprintf(err, err_cap,
-                     "registry '%s' is not configured (define [registries].%s in safec23.toml or set SAFEC23_REGISTRY_URL)",
+                     "registry '%s' is not configured (define [registries].%s in safec23.toml)",
                      name, name);
         }
         return false;

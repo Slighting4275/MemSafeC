@@ -1616,6 +1616,52 @@ static void test_group6_phase3_registry_and_site(const char *compiler, const cha
     unsetenv("SAFEC23_REGISTRY_URL");
 }
 
+/* Offline unit check for built-in Bulkheads default registry & strict precedence:
+ * [registries].<name> in safec23.toml -> SAFEC23_REGISTRY_URL (for "default") -> SC_PKG_DEFAULT_REGISTRY_URL. */
+static void test_default_registry_precedence(void) {
+    char base[PATH_MAX] = {};
+    char src[PATH_MAX + 16] = {};
+    char err[256] = {};
+    ScPkgManifest empty = {};
+
+    unsetenv("SAFEC23_REGISTRY_URL");
+    REQUIRE(strcmp(SC_PKG_DEFAULT_REGISTRY_URL, "https://slighting4275.github.io/bulkheads") == 0);
+
+    /* 1. Unset env & empty manifest -> built-in Bulkheads default. */
+    REQUIRE(sc_pkg_manifest_resolve_registry(&empty, nullptr, false, base, sizeof(base), src, sizeof(src), err, sizeof(err)));
+    REQUIRE(strcmp(base, "https://slighting4275.github.io/bulkheads") == 0);
+    REQUIRE(strcmp(src, "sparse+https://slighting4275.github.io/bulkheads") == 0);
+
+    REQUIRE(sc_pkg_manifest_resolve_registry(&empty, "default", false, base, sizeof(base), src, sizeof(src), err, sizeof(err)));
+    REQUIRE(strcmp(base, "https://slighting4275.github.io/bulkheads") == 0);
+
+    /* Unconfigured non-default registry must still fail closed. */
+    REQUIRE(!sc_pkg_manifest_resolve_registry(&empty, "mirror", false, base, sizeof(base), src, sizeof(src), err, sizeof(err)));
+
+    /* 2. SAFEC23_REGISTRY_URL overrides built-in default (for "default" only). */
+    REQUIRE(setenv("SAFEC23_REGISTRY_URL", "https://slighting4275.gitlab.io/bulkheads/", 1) == 0);
+    REQUIRE(sc_pkg_manifest_resolve_registry(&empty, nullptr, false, base, sizeof(base), src, sizeof(src), err, sizeof(err)));
+    REQUIRE(strcmp(base, "https://slighting4275.gitlab.io/bulkheads") == 0);
+    REQUIRE(strcmp(src, "sparse+https://slighting4275.gitlab.io/bulkheads") == 0);
+    REQUIRE(!sc_pkg_manifest_resolve_registry(&empty, "mirror", false, base, sizeof(base), src, sizeof(src), err, sizeof(err)));
+
+    /* 3. Explicit [registries].default in safec23.toml overrides SAFEC23_REGISTRY_URL and built-in default. */
+    ScPkgRegistry regs[2] = {
+        { .name = (char *)"default", .index_url = (char *)"sparse+https://toml.example.org/bulkheads/" },
+        { .name = (char *)"mirror",  .index_url = (char *)"https://mirror.example.org/bulkheads" },
+    };
+    ScPkgManifest with_regs = { .registries = regs, .registry_count = 2 };
+    REQUIRE(sc_pkg_manifest_resolve_registry(&with_regs, nullptr, false, base, sizeof(base), src, sizeof(src), err, sizeof(err)));
+    REQUIRE(strcmp(base, "https://toml.example.org/bulkheads") == 0);
+    REQUIRE(strcmp(src, "sparse+https://toml.example.org/bulkheads") == 0);
+
+    REQUIRE(sc_pkg_manifest_resolve_registry(&with_regs, "mirror", false, base, sizeof(base), src, sizeof(src), err, sizeof(err)));
+    REQUIRE(strcmp(base, "https://mirror.example.org/bulkheads") == 0);
+    REQUIRE(strcmp(src, "sparse+https://mirror.example.org/bulkheads") == 0);
+
+    unsetenv("SAFEC23_REGISTRY_URL");
+}
+
 static char g_cleanup_work[PATH_MAX];
 static char g_cleanup_cache[PATH_MAX];
 
@@ -1634,6 +1680,7 @@ int main(int argc, char **argv) {
     const char *compiler = argc > 1 ? argv[1] : "./build/safec23";
 
     atexit(cleanup_temp_dirs);
+    unsetenv("SAFEC23_REGISTRY_URL");
 
     char cache_dir[] = "/tmp/sc_pkg_wf_cache_XXXXXX";
     REQUIRE(mkdtemp(cache_dir) != nullptr);
@@ -1644,6 +1691,7 @@ int main(int argc, char **argv) {
     REQUIRE(mkdtemp(work) != nullptr);
     snprintf(g_cleanup_work, sizeof(g_cleanup_work), "%s", work);
 
+    test_default_registry_precedence();
     test_group1_init_and_multi_pkg(compiler, work);
     test_group2_tar_cache_and_lockfile(compiler, work, cache_dir);
     test_group3_negative_matrix(compiler, work);

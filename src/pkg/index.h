@@ -23,6 +23,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Built-in default sparse registry URL (Bulkheads). */
+#define SC_PKG_DEFAULT_REGISTRY_URL "https://slighting4275.github.io/bulkheads"
+
 typedef struct ScPkgIndexDep {
     char *name;
     char *req;
