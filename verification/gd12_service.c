@@ -40,50 +40,86 @@ static bool option(const char **s,const char *normal,const char *variant,bool *f
 static bool decode(const char *unit,Program *p) {
     const char *s=strstr(unit,"static inline FILE **sc_fd_table_slot(");
     const char *lookup="    FILE **slot = sc_fd_table_slot(fd);\n"
-        "    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);\n"
-        "    if (slot == nullptr || state == nullptr || __c11_atomic_load(state, 5) != 2U || *slot == nullptr) return -1;\n";
+        "    _Atomic(uint32_t) *state = sc_fd_state_slot(fd);\n"
+        "    if (slot == nullptr || state == nullptr) return -1;\n"
+        "    uint32_t cur = __c11_atomic_load(state, memory_order_relaxed);\n"
+        "    for (;;) {\n"
+        "        if ((cur & 7U) != 2U || cur >= 0xFFFFFFF0U) return -1;\n"
+        "        if (__c11_atomic_compare_exchange_weak(state, &cur, cur + 8U,\n"
+        "                                                  memory_order_acquire, memory_order_relaxed)) {\n"
+        "            break;\n"
+        "        }\n"
+        "    }\n"
+        "    FILE *f = *slot;\n"
+        "    int64_t res = -1;\n";
+    const char *release="    if (__c11_atomic_fetch_sub(state, 8U, memory_order_acq_rel) == (4U | 8U)) {\n"
+        "        if (f != nullptr) (void)fclose(f);\n"
+        "        *slot = nullptr;\n"
+        "        __c11_atomic_store(state, 0U, memory_order_release);\n"
+        "    }\n"
+        "    return res;\n}\n";
     if (!s || !take(&s,"static inline FILE **sc_fd_table_slot(int32_t fd) {\n"
         "    static FILE *tbl[32] = {};\n"
         "    if (fd < 3 || fd >= 35) return nullptr;\n"
-        "    return &tbl[fd - 3];\n}\n\n"
-        "static inline _Atomic(uint8_t) *sc_fd_state_slot(int32_t fd) {\n"
-        "    static _Atomic(uint8_t) state[32] = {};\n"
+        "    return &tbl[fd - 3];\n}\n\n\n\n\n\n\n\n"
+        "static inline _Atomic(uint32_t) *sc_fd_state_slot(int32_t fd) {\n"
+        "    static _Atomic(uint32_t) state[32] = {};\n"
         "    if (fd < 3 || fd >= 35) return nullptr;\n"
         "    return &state[fd - 3];\n}\n")) return false;
     s=strstr(s,"static inline int64_t sc_read_fd(");
     return s && take(&s,"static inline int64_t sc_read_fd(int32_t fd, uint8_t *buf, size_t len) {\n")
         && take(&s,lookup)
-        && take(&s,"    clearerr(*slot);\n    size_t n = fread(buf, 1, len, *slot);\n"
-            "    if (n > (size_t)")
+        && take(&s,"    if (f != nullptr) {\n"
+            "        clearerr(f);\n"
+            "        size_t n = fread(buf, 1, len, f);\n"
+            "        if (n <= (size_t)")
         && take_i64_max(&s)
-        && take(&s,") return -1;\n"
-            "    return n == 0 ")
+        && take(&s,") {\n"
+            "            res = n == 0 ")
         && option(&s,"&&","||",&p->read_or)
-        && take(&s," ferror(*slot) ? -1 : (int64_t)n;\n}\n\n"
-            "static inline int64_t sc_write_fd(int32_t fd, const uint8_t *buf, size_t len) {\n")
+        && take(&s," ferror(f) ? -1 : (int64_t)n;\n"
+            "        }\n"
+            "    }\n")
+        && take(&s,release)
+        && take(&s,"\nstatic inline int64_t sc_write_fd(int32_t fd, const uint8_t *buf, size_t len) {\n")
         && take(&s,lookup)
-        && take(&s,"    clearerr(*slot);\n    size_t n = fwrite(buf, 1, len, *slot);\n"
-            "    if (n > (size_t)")
+        && take(&s,"    if (f != nullptr) {\n"
+            "        clearerr(f);\n"
+            "        size_t n = fwrite(buf, 1, len, f);\n"
+            "        if (n <= (size_t)")
         && take_i64_max(&s)
-        && take(&s,") return -1;\n"
-            "    bool short_write = n > 0 && n < len;\n"
-            "    if ((fflush(*slot) ")
+        && take(&s,") {\n"
+            "            bool short_write = n > 0 && n < len;\n"
+            "            if (!((fflush(f) ")
         && option(&s,"!=","==",&p->flush_success)
         && take(&s," 0 && !short_write) || (n == 0 ")
         && option(&s,"&&","||",&p->write_or)
-        && take(&s," ferror(*slot))) return -1;\n    return (int64_t)n;\n}\n\n"
-            "static inline int32_t sc_close_fd(int32_t fd) {\n"
+        && take(&s," ferror(f)))) {\n"
+            "                res = (int64_t)n;\n"
+            "            }\n"
+            "        }\n"
+            "    }\n")
+        && take(&s,release)
+        && take(&s,"\nstatic inline int32_t sc_close_fd(int32_t fd) {\n"
             "    FILE **slot = sc_fd_table_slot(fd);\n"
-            "    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);\n"
-            "    uint8_t open_state = 2U;\n"
-            "    if (slot == nullptr || state == nullptr ||\n"
-            "        !__c11_atomic_compare_exchange_strong(state, &open_state, 1U, 5, 5)) {\n"
-            "        return -1;\n"
+            "    _Atomic(uint32_t) *state = sc_fd_state_slot(fd);\n"
+            "    if (slot == nullptr || state == nullptr) return -1;\n"
+            "    uint32_t cur = __c11_atomic_load(state, memory_order_relaxed);\n"
+            "    for (;;) {\n"
+            "        if ((cur & 7U) != 2U) return -1;\n"
+            "        uint32_t next = (cur & ~7U) | 4U;\n"
+            "        if (__c11_atomic_compare_exchange_weak(state, &cur, next,\n"
+            "                                                  memory_order_acq_rel, memory_order_relaxed)) {\n"
+            "            break;\n"
+            "        }\n"
+            "    }\n"
+            "    if ((cur & ~7U) != 0U) {\n"
+            "        return 0;\n"
             "    }\n"
             "    FILE *f = *slot;\n")
         && option(&s,"    *slot = nullptr;\n","    ;\n",&p->retain)
         && take(&s,"    int rc = f != nullptr ? fclose(f) : (-1);\n"
-            "    __c11_atomic_store(state, 0U, 5);\n"
+            "    __c11_atomic_store(state, 0U, memory_order_release);\n"
             "    return rc ")
         && option(&s,"==","!=",&p->invert_close)
         && take(&s," 0 ? 0 : -1;\n}\n");

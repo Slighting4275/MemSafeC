@@ -109,7 +109,7 @@ static inline int64_t sc_print_u64(uint64_t v) {
 }
 
 static inline void sc_memcpy(uint8_t *dst, const uint8_t *src, size_t n) {
-    if (n > 0) memcpy(dst, src, n);
+    if (n > 0) memmove(dst, src, n);
 }
 
 static inline void sc_memset(uint8_t *dst, uint8_t val, size_t n) {
@@ -126,8 +126,14 @@ static inline FILE **sc_fd_table_slot(int32_t fd) {
     return &tbl[fd - 3];
 }
 
-static inline _Atomic(uint8_t) *sc_fd_state_slot(int32_t fd) {
-    static _Atomic(uint8_t) state[32] = {};
+/* Slot state word bits:
+ *   0: FREE
+ *   bit 0 (1U): INIT
+ *   bit 1 (2U): OPEN
+ *   bit 2 (4U): CLOSING
+ *   bits 3..31 (+8U per active I/O): in-flight active_refcount */
+static inline _Atomic(uint32_t) *sc_fd_state_slot(int32_t fd) {
+    static _Atomic(uint32_t) state[32] = {};
     if (fd < 3 || fd >= 35) return nullptr;
     return &state[fd - 3];
 }
@@ -135,15 +141,16 @@ static inline _Atomic(uint8_t) *sc_fd_state_slot(int32_t fd) {
 static inline int32_t sc_open_mode(const char *path, const char *mode) {
     for (int32_t fd = 3; fd < 35; ++fd) {
         FILE **slot = sc_fd_table_slot(fd);
-        _Atomic(uint8_t) *state = sc_fd_state_slot(fd);
-        uint8_t free_state = 0U;
+        _Atomic(uint32_t) *state = sc_fd_state_slot(fd);
+        uint32_t free_state = 0U;
         if (slot == nullptr || state == nullptr ||
-            !atomic_compare_exchange_strong(state, &free_state, 1U)) {
+            !atomic_compare_exchange_strong_explicit(state, &free_state, 1U,
+                                                     memory_order_acq_rel, memory_order_relaxed)) {
             continue;
         }
         FILE *f = fopen(path, mode);
         if (f == nullptr) {
-            atomic_store(state, 0U);
+            atomic_store_explicit(state, 0U, memory_order_release);
             return -1;
         }
         /* Report short writes at fwrite, before a buffered flush can
@@ -151,11 +158,11 @@ static inline int32_t sc_open_mode(const char *path, const char *mode) {
          * if configuring the newly acquired stream fails. */
         if (mode[0] == 'w' && setvbuf(f, nullptr, _IONBF, 0) != 0) {
             (void)fclose(f);
-            atomic_store(state, 0U);
+            atomic_store_explicit(state, 0U, memory_order_release);
             return -1;
         }
         *slot = f;
-        atomic_store(state, 2U);
+        atomic_store_explicit(state, 2U, memory_order_release);
         return fd;
     }
     return -1;
@@ -166,38 +173,85 @@ static inline int32_t sc_open_write(const char *path) { return sc_open_mode(path
 
 static inline int64_t sc_read_fd(int32_t fd, uint8_t *buf, size_t len) {
     FILE **slot = sc_fd_table_slot(fd);
-    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);
-    if (slot == nullptr || state == nullptr || atomic_load(state) != 2U || *slot == nullptr) return -1;
-    clearerr(*slot);
-    size_t n = fread(buf, 1, len, *slot);
-    if (n > (size_t)INT64_MAX) return -1;
-    return n == 0 && ferror(*slot) ? -1 : (int64_t)n;
+    _Atomic(uint32_t) *state = sc_fd_state_slot(fd);
+    if (slot == nullptr || state == nullptr) return -1;
+    uint32_t cur = atomic_load_explicit(state, memory_order_relaxed);
+    for (;;) {
+        if ((cur & 7U) != 2U || cur >= 0xFFFFFFF0U) return -1;
+        if (atomic_compare_exchange_weak_explicit(state, &cur, cur + 8U,
+                                                  memory_order_acquire, memory_order_relaxed)) {
+            break;
+        }
+    }
+    FILE *f = *slot;
+    int64_t res = -1;
+    if (f != nullptr) {
+        clearerr(f);
+        size_t n = fread(buf, 1, len, f);
+        if (n <= (size_t)INT64_MAX) {
+            res = n == 0 && ferror(f) ? -1 : (int64_t)n;
+        }
+    }
+    if (atomic_fetch_sub_explicit(state, 8U, memory_order_acq_rel) == (4U | 8U)) {
+        if (f != nullptr) (void)fclose(f);
+        *slot = nullptr;
+        atomic_store_explicit(state, 0U, memory_order_release);
+    }
+    return res;
 }
 
 static inline int64_t sc_write_fd(int32_t fd, const uint8_t *buf, size_t len) {
     FILE **slot = sc_fd_table_slot(fd);
-    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);
-    if (slot == nullptr || state == nullptr || atomic_load(state) != 2U || *slot == nullptr) return -1;
-    clearerr(*slot);
-    size_t n = fwrite(buf, 1, len, *slot);
-    if (n > (size_t)INT64_MAX) return -1;
-    bool short_write = n > 0 && n < len;
-    if ((fflush(*slot) != 0 && !short_write) || (n == 0 && ferror(*slot))) return -1;
-    return (int64_t)n;
+    _Atomic(uint32_t) *state = sc_fd_state_slot(fd);
+    if (slot == nullptr || state == nullptr) return -1;
+    uint32_t cur = atomic_load_explicit(state, memory_order_relaxed);
+    for (;;) {
+        if ((cur & 7U) != 2U || cur >= 0xFFFFFFF0U) return -1;
+        if (atomic_compare_exchange_weak_explicit(state, &cur, cur + 8U,
+                                                  memory_order_acquire, memory_order_relaxed)) {
+            break;
+        }
+    }
+    FILE *f = *slot;
+    int64_t res = -1;
+    if (f != nullptr) {
+        clearerr(f);
+        size_t n = fwrite(buf, 1, len, f);
+        if (n <= (size_t)INT64_MAX) {
+            bool short_write = n > 0 && n < len;
+            if (!((fflush(f) != 0 && !short_write) || (n == 0 && ferror(f)))) {
+                res = (int64_t)n;
+            }
+        }
+    }
+    if (atomic_fetch_sub_explicit(state, 8U, memory_order_acq_rel) == (4U | 8U)) {
+        if (f != nullptr) (void)fclose(f);
+        *slot = nullptr;
+        atomic_store_explicit(state, 0U, memory_order_release);
+    }
+    return res;
 }
 
 static inline int32_t sc_close_fd(int32_t fd) {
     FILE **slot = sc_fd_table_slot(fd);
-    _Atomic(uint8_t) *state = sc_fd_state_slot(fd);
-    uint8_t open_state = 2U;
-    if (slot == nullptr || state == nullptr ||
-        !atomic_compare_exchange_strong(state, &open_state, 1U)) {
-        return -1;
+    _Atomic(uint32_t) *state = sc_fd_state_slot(fd);
+    if (slot == nullptr || state == nullptr) return -1;
+    uint32_t cur = atomic_load_explicit(state, memory_order_relaxed);
+    for (;;) {
+        if ((cur & 7U) != 2U) return -1;
+        uint32_t next = (cur & ~7U) | 4U;
+        if (atomic_compare_exchange_weak_explicit(state, &cur, next,
+                                                  memory_order_acq_rel, memory_order_relaxed)) {
+            break;
+        }
+    }
+    if ((cur & ~7U) != 0U) {
+        return 0;
     }
     FILE *f = *slot;
     *slot = nullptr;
     int rc = f != nullptr ? fclose(f) : EOF;
-    atomic_store(state, 0U);
+    atomic_store_explicit(state, 0U, memory_order_release);
     return rc == 0 ? 0 : -1;
 }
 

@@ -224,6 +224,7 @@ typedef struct ScLirInst {
     bool keep_copy;    /* Preserve the live-range split until register allocation. */
     bool slice_descriptor; /* A local slice slot, or a promoted store to one of its words. */
     bool narrow_slot; /* Nonvolatile integer allocation with a 1-, 2-, or 4-byte value. */
+    bool is_volatile; /* Volatile stack allocation: never promote out of memory. */
     bool is_f32;        /* Widen a float LOAD to double or narrow a double for a float STORE. */
     /* Instruction selection's choice for this instruction (backend/select.h),
      * zero until a target's pass runs. form is that target's own enum. A form

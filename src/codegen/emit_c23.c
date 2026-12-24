@@ -301,6 +301,7 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
         case SC_TY_SLICE: {
             char sname[128] = {};
             sc_format_slice_name(em->intern, ty, sname, sizeof(sname));
+            if (ty->is_volatile) fputs("volatile ", em->out);
             fputs(sname, em->out);
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
@@ -1073,7 +1074,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         }
         case SC_EXPR_CALL: {
-            if (e->call.callee->kind == SC_EXPR_IDENT) {
+            if (e->call.callee->kind == SC_EXPR_IDENT && e->call.is_builtin_call) {
                 const char *cname = sc_intern_str(em->intern, e->call.callee->ident);
                 if (strcmp(cname, "sc_cell_get") == 0 && e->call.arg_count == 1) {
                     fputs("({ const ", em->out);

@@ -7,15 +7,16 @@ static bool decode_open(const char *unit,OpenCode *code) {
     return s && take(&s,"static inline int32_t sc_open_mode(const char *path, const char *mode) {\n"
         "    for (int32_t fd = 3; fd < 35; ++fd) {\n"
         "        FILE **slot = sc_fd_table_slot(fd);\n"
-        "        _Atomic(uint8_t) *state = sc_fd_state_slot(fd);\n"
-        "        uint8_t free_state = 0U;\n"
+        "        _Atomic(uint32_t) *state = sc_fd_state_slot(fd);\n"
+        "        uint32_t free_state = 0U;\n"
         "        if (slot == nullptr || state == nullptr ||\n"
-        "            !__c11_atomic_compare_exchange_strong(state, &free_state, 1U, 5, 5)) {\n"
+        "            !__c11_atomic_compare_exchange_strong(state, &free_state, 1U,\n"
+        "                                                     memory_order_acq_rel, memory_order_relaxed)) {\n"
         "            continue;\n"
         "        }\n"
         "        FILE *f = fopen(path, mode);\n"
         "        if (f == nullptr) {\n"
-        "            __c11_atomic_store(state, 0U, 5);\n"
+        "            __c11_atomic_store(state, 0U, memory_order_release);\n"
         "            return -1;\n"
         "        }\n\n\n\n"
         "        if (mode[0] ")
@@ -24,9 +25,9 @@ static bool decode_open(const char *unit,OpenCode *code) {
         && option(&s,"!=","==",&code->invert)
         && take(&s," 0) {\n")
         && option(&s,"            (void)fclose(f);\n","            ;\n",&code->leak)
-        && take(&s,"            __c11_atomic_store(state, 0U, 5);\n"
+        && take(&s,"            __c11_atomic_store(state, 0U, memory_order_release);\n"
             "            return -1;\n        }\n")
-        && option(&s,"        *slot = f;\n        __c11_atomic_store(state, 2U, 5);\n","        ;\n",&code->publish)
+        && option(&s,"        *slot = f;\n        __c11_atomic_store(state, 2U, memory_order_release);\n","        ;\n",&code->publish)
         && take(&s,"        return fd;\n    }\n    return -1;\n}\n");
 }
 static bool acquisition(OpenCode code) {

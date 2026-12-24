@@ -167,7 +167,8 @@ static ScValue sc_convert(ScValue x, ScIntType t) {
 }
 
 static bool sc_tracks(const ScVrp *v, const ScVrpBinding *b) {
-    return b != nullptr && sc_binding_type(v, b).bits != 0 &&
+    return b != nullptr && b->type != nullptr && !b->type->is_volatile &&
+           sc_binding_type(v, b).bits != 0 &&
            !b->written_in_defer && !(v->has_defer && b->address_taken);
 }
 
@@ -1125,7 +1126,8 @@ static void sc_after_slice_read(const ScVrp *v, ScVrpState *s, const ScExpr *e) 
     ScValue index = sc_value(v, s, e->index.index);
     ScValue length = sc_binding_value(v, s, slice);
     if (index.range.lo >= 0 && index.bound.valid &&
-        (index.bound.binding == nullptr || !index.bound.binding->address_taken)) {
+        (index.bound.binding == nullptr ||
+         (!index.bound.binding->address_taken && !index.bound.binding->type->is_volatile))) {
         sc_assume_order(s, index, length, true);
     }
 }

@@ -37,7 +37,7 @@ static void limited_write(rlim_t limit) {
     struct rlimit prior;
     struct stat state_stat;
     FILE **slot=sc_fd_table_slot(3);
-    _Atomic(uint8_t) *state=sc_fd_state_slot(3);
+    _Atomic(uint32_t) *state=sc_fd_state_slot(3);
     *slot=tmpfile();
     if (!*slot || !state || getrlimit(RLIMIT_FSIZE,&prior) || prior.rlim_cur<limit) exit(4);
     atomic_store(state, 2U);
@@ -61,7 +61,7 @@ int main(void) {
             flush_failure=outcome&1;
             close_failure=outcome&2;
             FILE **slot=sc_fd_table_slot(3);
-            _Atomic(uint8_t) *state=sc_fd_state_slot(3);
+            _Atomic(uint32_t) *state=sc_fd_state_slot(3);
             *slot=tmpfile();
             if (!*slot || !state) return 4;
             atomic_store(state, 2U);

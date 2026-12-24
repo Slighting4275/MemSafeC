@@ -36,6 +36,7 @@ typedef struct ScSymEntry {
     bool is_static_storage;
     bool is_atomic;
     bool is_thread_local;
+    bool is_builtin;
     ScVrpBinding *vrp_binding;
     ScSymId required_guard;
 } ScSymEntry;
@@ -123,6 +124,7 @@ typedef struct ScTypeChecker {
     bool checking_callee;
     bool unevaluated;
     const ScType *stdout_type;
+    const ScType *stderr_type;
     ScSymId initializing_name;
     bool initializing_static;
     bool checking_array_bound;
@@ -1215,6 +1217,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             ScType *t = sc_arena_alloc(a, ScType);
             t->kind = SC_TY_ARRAY;
             t->is_const = at->is_const;
+            t->is_volatile = at->is_volatile;
             t->array.elem = elem;
             t->array.len = len;
             return t;
@@ -1225,6 +1228,7 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             ScType *t = sc_arena_alloc(a, ScType);
             t->kind = SC_TY_SLICE;
             t->is_const = at->is_const;
+            t->is_volatile = at->is_volatile || elem->is_volatile;
             t->slice.elem = elem;
             t->slice.is_const_elem = at->is_const || elem->is_const;
             t->slice.is_owned = at->is_owned;
@@ -1649,7 +1653,31 @@ static bool sc_place_projects_into_cell(const ScExpr *e) {
     return false;
 }
 
+/* C23 <stdckdint.h> §7.20.1: standard signed or unsigned integer types
+ * (excludes plain char, bool, _BitInt(N), and enumerated types). */
+static bool sc_is_stdckdint_type(const ScType *ty) {
+    if (ty == nullptr || ty->kind != SC_TY_PRIM) return false;
+    switch (ty->prim) {
+        case SC_PRIM_I8:   case SC_PRIM_U8:
+        case SC_PRIM_I16:  case SC_PRIM_U16:
+        case SC_PRIM_I32:  case SC_PRIM_U32:
+        case SC_PRIM_LONG: case SC_PRIM_ULONG:
+        case SC_PRIM_LLONG: case SC_PRIM_ULLONG:
+        case SC_PRIM_I64:  case SC_PRIM_U64:
+        case SC_PRIM_ISIZE: case SC_PRIM_USIZE:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScType *fty) {
+    if (!fty->func.is_variadic && call->call.arg_count != fty->func.param_count) {
+        sc_diag_error(tc->ctx->diag, "SC0214", call->span,
+                      call->call.arg_count < fty->func.param_count
+                          ? "too few arguments in function call"
+                          : "too many arguments in function call");
+    }
     for (size_t i = 0; i < call->call.arg_count && i < fty->func.param_count; ++i) {
         const ScExpr *arg = call->call.args[i];
         const ScType *param = fty->func.params[i];
@@ -1661,7 +1689,8 @@ static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScTy
             continue;
         }
         if (sc_assignable_but_null(param, arg->ty, true)) continue;
-        if (i == 0 && fty == tc->stdout_type && call->call.extent_check != nullptr) {
+        if (i == 0 && (fty == tc->stdout_type || fty == tc->stderr_type) &&
+            call->call.extent_check != nullptr) {
             ScType byte = { .kind = SC_TY_PRIM, .prim = SC_PRIM_U8, .is_const = true };
             ScType bytes = { .kind = SC_TY_PTR, .ptr.inner = &byte };
             if (sc_assignable_but_null(&bytes, arg->ty, true)) {
@@ -2184,14 +2213,16 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             if (tc->ctx->diag->recursion_limit_exceeded) return tc->ctx->ty_error;
             if (e->call.callee->kind == SC_EXPR_IDENT) {
                 const char *cname = sc_intern_str(tc->ctx->intern, e->call.callee->ident);
+                const ScSymEntry *csym = sc_lookup_sym(tc, e->call.callee->ident);
+                bool is_builtin_ident = (csym != nullptr && csym->is_builtin);
+                e->call.is_builtin_call = is_builtin_ident;
                 bool is_cell_get = strcmp(cname, "sc_cell_get") == 0;
                 bool is_cell_set = strcmp(cname, "sc_cell_set") == 0;
                 bool is_cell_replace = strcmp(cname, "sc_cell_replace") == 0;
-                const ScSymEntry *csym = (is_cell_get || is_cell_set || is_cell_replace)
-                                             ? sc_lookup_sym(tc, e->call.callee->ident)
-                                             : nullptr;
-                if ((is_cell_get || is_cell_set || is_cell_replace) &&
-                    (csym == nullptr || csym->scope_depth == 0)) {
+                bool is_ckd_op = strcmp(cname, "ckd_add") == 0 ||
+                                 strcmp(cname, "ckd_sub") == 0 ||
+                                 strcmp(cname, "ckd_mul") == 0;
+                if ((is_cell_get || is_cell_set || is_cell_replace) && is_builtin_ident) {
                     size_t need_args = is_cell_get ? 1 : 2;
                     if (e->call.arg_count != need_args) {
                         sc_diag_error(tc->ctx->diag, "SC0704", e->span,
@@ -2221,6 +2252,55 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     cfty->func.params = sc_arena_alloc_array(a, ScType *, need_args);
                     cfty->func.params[0] = cell_cptr;
                     if (need_args == 2) cfty->func.params[1] = cell_val;
+                    e->call.callee->ty = cfty;
+                    fty = cfty;
+                } else if (is_ckd_op && is_builtin_ident) {
+                    if (e->call.arg_count != 3) {
+                        sc_diag_error(tc->ctx->diag, "SC0214", e->span,
+                                      "checked arithmetic built-in requires exactly 3 arguments");
+                        e->ty = tc->ctx->ty_error;
+                        return e->ty;
+                    }
+                    const ScType *parg = e->call.args[0]->ty;
+                    const ScType *lhs_ty = e->call.args[1]->ty;
+                    const ScType *rhs_ty = e->call.args[2]->ty;
+                    if ((parg != nullptr && parg->kind == SC_TY_ERROR) ||
+                        (lhs_ty != nullptr && lhs_ty->kind == SC_TY_ERROR) ||
+                        (rhs_ty != nullptr && rhs_ty->kind == SC_TY_ERROR)) {
+                        e->ty = tc->ctx->ty_error;
+                        return e->ty;
+                    }
+                    if (parg == nullptr || parg->kind != SC_TY_PTR || parg->ptr.inner == nullptr ||
+                        parg->ptr.inner->is_const || !sc_is_stdckdint_type(parg->ptr.inner)) {
+                        sc_diag_error(tc->ctx->diag, "SC0214", e->call.args[0]->span,
+                                      "checked arithmetic result argument must be a non-const pointer to a standard signed or unsigned integer type");
+                        e->ty = tc->ctx->ty_error;
+                        return e->ty;
+                    }
+                    if (!sc_is_stdckdint_type(lhs_ty)) {
+                        sc_diag_error(tc->ctx->diag, "SC0214", e->call.args[1]->span,
+                                      "checked arithmetic operand must have a standard signed or unsigned integer type");
+                        e->ty = tc->ctx->ty_error;
+                        return e->ty;
+                    }
+                    if (!sc_is_stdckdint_type(rhs_ty)) {
+                        sc_diag_error(tc->ctx->diag, "SC0214", e->call.args[2]->span,
+                                      "checked arithmetic operand must have a standard signed or unsigned integer type");
+                        e->ty = tc->ctx->ty_error;
+                        return e->ty;
+                    }
+                    ScType *res_inner = sc_clone_with_const(a, parg->ptr.inner, false);
+                    ScType *res_ptr = sc_make_ptr(a, res_inner, false, false);
+                    ScType *cfty = sc_arena_alloc(a, ScType);
+                    cfty->kind = SC_TY_FUNC;
+                    cfty->func.has_body = true;
+                    cfty->func.needs_direct_call = true;
+                    cfty->func.ret = tc->ctx->ty_bool;
+                    cfty->func.param_count = 3;
+                    cfty->func.params = sc_arena_alloc_array(a, ScType *, 3);
+                    cfty->func.params[0] = res_ptr;
+                    cfty->func.params[1] = e->call.args[1]->ty;
+                    cfty->func.params[2] = e->call.args[2]->ty;
                     e->call.callee->ty = cfty;
                     fty = cfty;
                 } else {
@@ -3076,11 +3156,9 @@ static void sc_check_bitfield_decl(ScTypeChecker *tc, const ScStructInfo *si, Sc
  * ------------------------------------------------------------------------- */
 
 static void sc_check_builtin_call(ScTypeChecker *tc, ScExpr *call) {
+    if (!call->call.is_builtin_call) return;
     const char *fname = sc_intern_str(tc->ctx->intern, call->call.callee->ident);
     if (strncmp(fname, "sc_", 3) != 0) return;
-    /* A user definition with the same name shadows the built-in. */
-    const ScSymEntry *sym = sc_lookup_sym(tc, call->call.callee->ident);
-    if (sym != nullptr && sym->scope_depth > 0) return;
     const ScBuiltin *builtin = sc_builtin_find(fname);
     if (builtin == nullptr) return;
     const ScBuiltinContract *r = &builtin->contract;
@@ -3484,7 +3562,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     malloc_ty->func.param_count = 1;
     malloc_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
     malloc_ty->func.params[0] = tc->ctx->ty_usize;
-    sc_push_sym(tc, sc_intern(in, "malloc"), malloc_ty, true);
+    sc_push_sym(tc, sc_intern(in, "malloc"), malloc_ty, true)->is_builtin = true;
 
     /* void free(void *_Owned _Nullable) */
     ScType *free_ty = sc_arena_alloc(a, ScType);
@@ -3494,7 +3572,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     free_ty->func.param_count = 1;
     free_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
     free_ty->func.params[0] = sc_make_ptr(a, tc->ctx->ty_void, true, true);
-    sc_push_sym(tc, sc_intern(in, "free"), free_ty, true);
+    sc_push_sym(tc, sc_intern(in, "free"), free_ty, true)->is_builtin = true;
 
     /* int puts(const char *) */
     ScType *puts_ty = sc_arena_alloc(a, ScType);
@@ -3504,7 +3582,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     puts_ty->func.param_count = 1;
     puts_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
     puts_ty->func.params[0] = sc_make_ptr(a, sc_make_prim(a, SC_PRIM_CHAR, true), false, false);
-    sc_push_sym(tc, sc_intern(in, "puts"), puts_ty, true);
+    sc_push_sym(tc, sc_intern(in, "puts"), puts_ty, true)->is_builtin = true;
 
     /* Built-in synchronization records: ScMutex and RAII ScLockGuard */
     ScStructInfo *mtx_rec = sc_arena_alloc(a, ScStructInfo);
@@ -3558,7 +3636,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     acq_ty->func.param_count = 1;
     acq_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
     acq_ty->func.params[0] = mtx_ptr;
-    sc_push_sym(tc, sc_intern(in, "sc_lock_acquire"), acq_ty, true);
+    sc_push_sym(tc, sc_intern(in, "sc_lock_acquire"), acq_ty, true)->is_builtin = true;
 
     /* void sc_lock_release(ScLockGuard *) */
     ScType *rel_ty = sc_arena_alloc(a, ScType);
@@ -3569,7 +3647,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     rel_ty->func.param_count = 1;
     rel_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
     rel_ty->func.params[0] = guard_ptr;
-    sc_push_sym(tc, sc_intern(in, "sc_lock_release"), rel_ty, true);
+    sc_push_sym(tc, sc_intern(in, "sc_lock_release"), rel_ty, true)->is_builtin = true;
 
     /* void sc_lock_unlock(ScLockGuard) */
     ScType *unl_ty = sc_arena_alloc(a, ScType);
@@ -3580,7 +3658,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     unl_ty->func.param_count = 1;
     unl_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
     unl_ty->func.params[0] = guard_ty;
-    sc_push_sym(tc, sc_intern(in, "sc_lock_unlock"), unl_ty, true);
+    sc_push_sym(tc, sc_intern(in, "sc_lock_unlock"), unl_ty, true)->is_builtin = true;
 
     /* void sc_mutex_lock(ScMutex *) & void sc_mutex_unlock(ScMutex *) */
     const char *mtx_ops[2] = { "sc_mutex_lock", "sc_mutex_unlock" };
@@ -3593,7 +3671,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
         op_ty->func.param_count = 1;
         op_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
         op_ty->func.params[0] = mtx_ptr;
-        sc_push_sym(tc, sc_intern(in, mtx_ops[i]), op_ty, true);
+        sc_push_sym(tc, sc_intern(in, mtx_ops[i]), op_ty, true)->is_builtin = true;
     }
 
     /* Type-generic [[sc::cell]] primitives: sc_cell_get, sc_cell_set, sc_cell_replace */
@@ -3604,7 +3682,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
         cty->func.has_body = true;
         cty->func.needs_direct_call = true;
         cty->func.ret = tc->ctx->ty_void;
-        sc_push_sym(tc, sc_intern(in, cell_ops[i]), cty, true);
+        sc_push_sym(tc, sc_intern(in, cell_ops[i]), cty, true)->is_builtin = true;
     }
 
     /* C23 <stdckdint.h>: bool ckd_add(T *res, a, b), ckd_sub, ckd_mul */
@@ -3613,7 +3691,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
         ScType *ckd_ty = sc_arena_alloc(a, ScType);
         ckd_ty->kind = SC_TY_FUNC;
         ckd_ty->func.ret = tc->ctx->ty_bool;
-        sc_push_sym(tc, sc_intern(in, ckd_names[i]), ckd_ty, true);
+        sc_push_sym(tc, sc_intern(in, ckd_names[i]), ckd_ty, true)->is_builtin = true;
     }
 
     /* Unchecked int printf(const char *, ...) */
@@ -3622,7 +3700,7 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     printf_ty->func.ret = tc->ctx->ty_i32;
     printf_ty->func.is_foreign = true;
     printf_ty->func.is_variadic = true;
-    sc_push_sym(tc, sc_intern(in, "printf"), printf_ty, true);
+    sc_push_sym(tc, sc_intern(in, "printf"), printf_ty, true)->is_builtin = true;
 }
 
 static bool sc_same_tag_definition(const ScDecl *a, const ScDecl *b) {
@@ -4042,6 +4120,7 @@ bool sc_typecheck(ScArena *arena,
         ft->kind = SC_TY_FUNC;
         ft->func.ret = sc_builtin_ctype(arena, out_ctx, row->sig.ret);
         if (row->id == SC_BI_WRITE_STDOUT) tc.stdout_type = ft;
+        if (row->id == SC_BI_WRITE_STDERR) tc.stderr_type = ft;
         const ScBuiltinContract *contract = &row->contract;
         ft->func.needs_direct_call = contract->len_arg >= 0 || contract->str_args[0] >= 0 || contract->gated;
         ft->func.param_count = row->sig.param_count;
@@ -4051,7 +4130,7 @@ bool sc_typecheck(ScArena *arena,
                 ft->func.params[p] = sc_builtin_ctype(arena, out_ctx, row->sig.params[p]);
             }
         }
-        sc_push_sym(&tc, sc_intern(intern, row->name), ft, true);
+        sc_push_sym(&tc, sc_intern(intern, row->name), ft, true)->is_builtin = true;
     }
     for (size_t i = 0; i < tu->decl_count && !diag->recursion_limit_exceeded; ++i) {
         ScDecl *d = tu->decls[i];

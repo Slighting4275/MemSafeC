@@ -614,10 +614,13 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
         sl->kind = SC_AST_TY_SLICE;
         sl->span = sc_span_merge(ty->span, lb.span);
         sl->is_const = ty->is_const;
+        sl->is_volatile = ty->is_volatile;
         sl->slice.elem = ty;
-        while (sc_peek(p).kind == SC_TOK_KW_OWNED || sc_peek(p).kind == SC_TOK_KW_CONST) {
+        while (sc_peek(p).kind == SC_TOK_KW_OWNED || sc_peek(p).kind == SC_TOK_KW_CONST ||
+               sc_peek(p).kind == SC_TOK_KW_VOLATILE) {
             if (sc_match(p, SC_TOK_KW_OWNED)) sl->is_owned = true;
             if (sc_match(p, SC_TOK_KW_CONST)) sl->is_const = true;
+            if (sc_match(p, SC_TOK_KW_VOLATILE)) sl->is_volatile = true;
         }
         ty = sl;
     }
@@ -732,6 +735,7 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
             sl->kind = SC_AST_TY_SLICE;
             sl->span = (*suffix)->span;
             sl->is_const = (*suffix)->is_const;
+            sl->is_volatile = (*suffix)->is_volatile;
             sl->slice.elem = *suffix;
             if (sc_match(p, SC_TOK_KW_OWNED)) {
                 sl->is_owned = true;

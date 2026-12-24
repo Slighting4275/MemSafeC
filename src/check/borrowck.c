@@ -357,6 +357,67 @@ static void sc_apply_drop_transfers(ScBorrowState *st, const ScDropTransfer *row
     } while (changed);
 }
 
+static bool sc_bitset_any(const ScBitSet *bs) {
+    if (bs == nullptr || bs->words == nullptr) return false;
+    for (uint32_t w = 0; w < bs->num_words; ++w) {
+        if (bs->words[w] != 0) return true;
+    }
+    return false;
+}
+
+static bool sc_call_args_alias(const ScBorrowState *st, uint32_t n_locals,
+                               const ScLoan *loans, uint32_t n_loans,
+                               uint32_t arg_a, uint32_t arg_b, bool check_same_loan) {
+    if (arg_a >= n_locals || arg_b >= n_locals) return false;
+    if (!sc_bitset_any(&st->loans[arg_a]) || !sc_bitset_any(&st->loans[arg_b])) return false;
+    if (check_same_loan && (arg_a == arg_b || sc_bitset_intersects(&st->loans[arg_a], &st->loans[arg_b]))) {
+        return true;
+    }
+    for (uint32_t ka = 0; ka < n_loans; ++ka) {
+        if (!sc_bitset_test(&st->loans[arg_a], ka)) continue;
+        for (uint32_t kb = 0; kb < n_loans; ++kb) {
+            if (!sc_bitset_test(&st->loans[arg_b], kb)) continue;
+            if (!check_same_loan && ka == kb) continue;
+            if (sc_place_conflicts(loans[ka].place, loans[kb].place) ||
+                sc_ancestor_conflict(loans, &loans[kb], st, n_locals, loans[ka].place) ||
+                sc_ancestor_conflict(loans, &loans[ka], st, n_locals, loans[kb].place)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void sc_check_call_mut_aliasing(ScDiagEngine *diag, const ScBorrowState *st,
+                                       const ScLoan *loans, uint32_t n_loans,
+                                       uint32_t n_locals, const ScMirStmt *s) {
+    if (diag == nullptr || s->callee_type == nullptr || s->callee_type->kind != SC_TY_FUNC) return;
+    for (size_t a = 0; a < s->call_arg_count; ++a) {
+        if (a >= s->callee_type->func.param_count ||
+            !sc_type_is_mut_borrow(s->callee_type->func.params[a])) continue;
+        uint32_t arg_a = s->call_args[a];
+        if (arg_a >= n_locals || st->invalid[arg_a]) continue;
+        for (size_t b = 0; b < s->call_arg_count; ++b) {
+            if (b == a) continue;
+            uint32_t arg_b = s->call_args[b];
+            if (arg_b >= n_locals || st->invalid[arg_b]) continue;
+            bool b_is_mut = b < s->callee_type->func.param_count &&
+                            sc_type_is_mut_borrow(s->callee_type->func.params[b]);
+            if (sc_call_args_alias(st, n_locals, loans, n_loans, arg_a, arg_b, !b_is_mut)) {
+                ScDiagLabel labels[1] = {
+                    { .span = s->span, .message = "aliasing arguments passed to mutable borrow parameter", .is_primary = true },
+                };
+                sc_diag_emit(diag, SC_DIAG_ERROR, "SC0401", s->span,
+                             "cannot pass aliasing borrows when a parameter is mutable",
+                             labels, 1,
+                             "Safe C23 enforces Aliasing XOR Mutability (Polonius NLL)",
+                             "pass non-overlapping arguments or avoid aliasing a mutable borrow in the same call");
+                return;
+            }
+        }
+    }
+}
+
 static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                                      const ScMirBlock *bb,
                                      ScLoan *loans,
@@ -492,6 +553,7 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                         }
                     }
                 }
+                sc_check_call_mut_aliasing(diag, st, loans, n_loans, n_locals, s);
                 /* Implicit reborrow effects apply to continuation demand.
                  * All argument uses precede the call body. Explicit two-phase
                  * reservations above still activate in argument order. */

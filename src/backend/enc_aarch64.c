@@ -1095,17 +1095,30 @@ static size_t a64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
         case LIR_CKD_MUL:
             a64_load_vreg(out_obj, fn, 9, ins->a);
             a64_load_vreg(out_obj, fn, 10, ins->b);
-            if (ins->op == LIR_CKD_ADD) {
-                a64_emit(out_obj, 0xAB0A0129U); /* adds x9, x9, x10 */
-                a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
-            } else if (ins->op == LIR_CKD_SUB) {
-                a64_emit(out_obj, 0xEB0A0129U); /* subs x9, x9, x10 */
-                a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
+            if (ins->is_unsigned) {
+                if (ins->op == LIR_CKD_ADD) {
+                    a64_emit(out_obj, 0xAB0A0129U); /* adds x9, x9, x10 */
+                    a64_emit(out_obj, 0x9A9F37EBU); /* cset x11, hs (carry) */
+                } else if (ins->op == LIR_CKD_SUB) {
+                    a64_emit(out_obj, 0xEB0A0129U); /* subs x9, x9, x10 */
+                    a64_emit(out_obj, 0x9A9F27EBU); /* cset x11, lo (borrow) */
+                } else {
+                    a64_emit(out_obj, 0x9BCA7D2BU); /* umulh x11, x9, x10 */
+                    a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
+                }
             } else {
-                a64_emit(out_obj, 0x9B4A7D2BU); /* smulh x11, x9, x10 */
-                a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
-                a64_emit(out_obj, 0xEB89FD7FU); /* cmp x11, x9, asr #63 */
-                a64_emit(out_obj, 0x9A9F07EBU); /* cset x11, ne */
+                if (ins->op == LIR_CKD_ADD) {
+                    a64_emit(out_obj, 0xAB0A0129U); /* adds x9, x9, x10 */
+                    a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
+                } else if (ins->op == LIR_CKD_SUB) {
+                    a64_emit(out_obj, 0xEB0A0129U); /* subs x9, x9, x10 */
+                    a64_emit(out_obj, 0x9A9F77EBU); /* cset x11, vs */
+                } else {
+                    a64_emit(out_obj, 0x9B4A7D2BU); /* smulh x11, x9, x10 */
+                    a64_emit(out_obj, 0x9B0A7D29U); /* mul x9, x9, x10 */
+                    a64_emit(out_obj, 0xEB89FD7FU); /* cmp x11, x9, asr #63 */
+                    a64_emit(out_obj, 0x9A9F07EBU); /* cset x11, ne */
+                }
             }
             a64_store_vreg(out_obj, fn, ins->dst2, 9);
             a64_store_vreg(out_obj, fn, ins->dst, 11);

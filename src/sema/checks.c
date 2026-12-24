@@ -28,8 +28,7 @@ static const ScExpr *sc_byte_slice_subscript(const ScExpr *buffer) {
 ScExtentCheck sc_extent_check(ScExpr *call, const ScBuiltin *builtin) {
     const ScBuiltinContract *contract = &builtin->contract;
     ScExtentCheck check = { .call = call, .length_arg = contract->len_arg };
-    bool guard = builtin->id == SC_BI_WRITE_STDOUT || builtin->id == SC_BI_READ_FD ||
-                 builtin->id == SC_BI_MEMCPY || builtin->id == SC_BI_MEMSET || builtin->id == SC_BI_MEMCMP;
+    bool guard = contract->len_arg >= 0;
     for (size_t p = 0; p < sizeof contract->ptr_args / sizeof contract->ptr_args[0]; ++p) {
         int arg = contract->ptr_args[p];
         if (arg < 0 || (size_t)arg >= call->call.arg_count) continue;

@@ -164,16 +164,18 @@ void sc_lir_promote_stack(ScLirFunc *fn) {
         /* SPEC-LIMIT-M18B-SIMD-NARROW: the vector path and its scalar
          * continuation share one allocation. Leave their established
          * interference graph intact. */
-        if (ins != nullptr && ins->op == LIR_ALLOCA && ins->narrow_slot && !sc_lir_has(fn, SC_LIR_VECTORS)) {
-            addr[v].root = v + 1;
-            slots[v].words = 1;
-            slots[v].width = ins->size_bytes;
-            slots[v].is_unsigned = ins->is_unsigned;
-        } else if (ins != nullptr && ins->op == LIR_ALLOCA && (ins->imm == 8 || ins->imm == 16)) {
-            addr[v].root = v + 1;
-            slots[v].words = (uint8_t)(ins->imm / 8);
-            slots[v].width = 8;
-            slots[v].slice_descriptor = ins->slice_descriptor;
+        if (ins != nullptr && ins->op == LIR_ALLOCA && !ins->is_volatile) {
+            if (ins->narrow_slot && !sc_lir_has(fn, SC_LIR_VECTORS)) {
+                addr[v].root = v + 1;
+                slots[v].words = 1;
+                slots[v].width = ins->size_bytes;
+                slots[v].is_unsigned = ins->is_unsigned;
+            } else if (ins->imm == 8 || ins->imm == 16) {
+                addr[v].root = v + 1;
+                slots[v].words = (uint8_t)(ins->imm / 8);
+                slots[v].width = 8;
+                slots[v].slice_descriptor = ins->slice_descriptor;
+            }
         }
     }
     bool changed;

@@ -972,15 +972,73 @@ uint32_t lir_lower_builtin(ScLirLower *lc, const ScBuiltin *bi, const ScExpr *e,
     case SC_BI_CKD_ADD:
     case SC_BI_CKD_SUB:
     case SC_BI_CKD_MUL: {
-        ScLirOp cop = bi->id == SC_BI_CKD_ADD ? LIR_CKD_ADD
-                      : (bi->id == SC_BI_CKD_SUB ? LIR_CKD_SUB : LIR_CKD_MUL);
-        uint32_t res_v = lir_new_vreg(lc->fn);
-        lir_emit(lc, (ScLirInst){ .op = cop, .dst = r, .dst2 = res_v, .a = args[1], .b = args[2] });
+        /* Exact C23 <stdckdint.h> infinite-precision semantics across all signed
+         * and unsigned widths (8..64 bits) and mixed operand/result signedness.
+         * Represent operands as a = sa*2^64 + ua, b = sb*2^64 + ub with
+         * sa, sb in {0, -1}, compute exact mathematical (hi, lo) such that
+         * M = hi*2^64 + lo, store truncated lo into *result, and return
+         * (lo != canon_lo) || (hi != expected_hi). */
         const ScType *pt = e->call.args[0]->ty;
-        uint8_t sz = (pt != nullptr && pt->kind == SC_TY_PTR)
-                         ? lir_scalar_size(lc->target, pt->ptr.inner)
-                         : 8;
-        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = args[0], .b = res_v, .size_bytes = sz });
+        const ScType *rt = (pt != nullptr && pt->kind == SC_TY_PTR && pt->ptr.inner != nullptr)
+                               ? pt->ptr.inner
+                               : lc->sema->ty_i64;
+        ScCType rct = sc_ctype_of_type(lc->target, rt);
+        ScCType act = sc_ctype_of_type(lc->target, e->call.args[1]->ty);
+        ScCType bct = sc_ctype_of_type(lc->target, e->call.args[2]->ty);
+        uint8_t r_sz = (rct.bits >= 8 && rct.bits <= 64) ? (uint8_t)(rct.bits / 8U) : 8;
+        uint8_t a_sz = (act.bits >= 8 && act.bits <= 64) ? (uint8_t)(act.bits / 8U) : 8;
+        uint8_t b_sz = (bct.bits >= 8 && bct.bits <= 64) ? (uint8_t)(bct.bits / 8U) : 8;
+
+        uint32_t ua = args[1];
+        if (a_sz < 8) {
+            uint32_t ext = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_EXTEND, .dst = ext, .a = ua,
+                                      .size_bytes = a_sz, .is_unsigned = act.is_u });
+            ua = ext;
+        }
+        uint32_t ub = args[2];
+        if (b_sz < 8) {
+            uint32_t ext = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_EXTEND, .dst = ext, .a = ub,
+                                      .size_bytes = b_sz, .is_unsigned = bct.is_u });
+            ub = ext;
+        }
+
+        uint32_t c63 = lir_k(lc, 63);
+        uint32_t sa = act.is_u ? lir_k(lc, 0) : lir_op2(lc, LIR_SAR, ua, c63);
+        uint32_t sb = bct.is_u ? lir_k(lc, 0) : lir_op2(lc, LIR_SAR, ub, c63);
+
+        uint32_t lo = lir_new_vreg(lc->fn);
+        uint32_t aux = lir_new_vreg(lc->fn);
+        uint32_t hi = SC_VREG_NONE;
+        if (bi->id == SC_BI_CKD_ADD) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_CKD_ADD, .dst = aux, .dst2 = lo,
+                                      .a = ua, .b = ub, .is_unsigned = true });
+            hi = lir_op2(lc, LIR_ADD, lir_op2(lc, LIR_ADD, sa, sb), aux);
+        } else if (bi->id == SC_BI_CKD_SUB) {
+            lir_emit(lc, (ScLirInst){ .op = LIR_CKD_SUB, .dst = aux, .dst2 = lo,
+                                      .a = ua, .b = ub, .is_unsigned = true });
+            hi = lir_op2(lc, LIR_SUB, lir_op2(lc, LIR_SUB, sa, sb), aux);
+        } else {
+            lir_emit(lc, (ScLirInst){ .op = LIR_CKD_MUL, .dst = aux, .dst2 = lo,
+                                      .a = ua, .b = ub, .is_unsigned = true });
+            uint32_t adj_a = lir_op2(lc, LIR_AND, sa, ub);
+            uint32_t adj_b = lir_op2(lc, LIR_AND, sb, ua);
+            hi = lir_op2(lc, LIR_SUB, lir_op2(lc, LIR_SUB, aux, adj_a), adj_b);
+        }
+
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = args[0], .b = lo, .size_bytes = r_sz });
+
+        uint32_t canon_lo = lo;
+        if (r_sz < 8) {
+            canon_lo = lir_new_vreg(lc->fn);
+            lir_emit(lc, (ScLirInst){ .op = LIR_EXTEND, .dst = canon_lo, .a = lo,
+                                      .size_bytes = r_sz, .is_unsigned = rct.is_u });
+        }
+        uint32_t expected_hi = rct.is_u ? lir_k(lc, 0) : lir_op2(lc, LIR_SAR, canon_lo, c63);
+        uint32_t lo_mismatch = lir_op2(lc, LIR_CMP_NE, lo, canon_lo);
+        uint32_t hi_mismatch = lir_op2(lc, LIR_CMP_NE, hi, expected_hi);
+        lir_emit(lc, (ScLirInst){ .op = LIR_OR, .dst = r, .a = lo_mismatch, .b = hi_mismatch });
         return r;
     }
     }

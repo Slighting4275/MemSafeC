@@ -153,6 +153,8 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          strstr(result.out.data, "PASS [parse_wf_test] cursor bounds, recursion budgets, strict progress, transactional TU, enum bounds, roundtrip") == nullptr ||
                          strstr(result.out.data, "PASS [thread_wf_test] MSC-017 restrict/alias, MSC-019 Sync/TLS/Atomic, MSC-020/021 locks/escapes, sync.h traps & contention") == nullptr ||
                          strstr(result.out.data, "PASS [thread_wf_test] Wave B: MSC-017 Cell/flowck, MSC-019 Send/Core5, MSC-020/021 CFG lock-guards/loans & Fil-C exec") == nullptr ||
+                         strstr(result.out.data, "PASS [builtins_wf_test] MSC-023 ckd_* precision, 10 EXTENT guards, sc_memcpy aliasing, arity/shadowing & FD concurrency") == nullptr ||
+                         strstr(result.out.data, "PASS [opt_wf_test] MSC-025 volatile VRP/LIR stack promotion & 3-way trap-preservation differential oracle") == nullptr ||
                          strstr(result.out.data, "PASS [intern_wf_test] cap boundaries, overflow guards, rehash bijection, load factor, transactional publication") == nullptr ||
                          strstr(result.out.data, "PASS [runtime_contract_test] all Rank #1 MSC-024 runtime & native failure contracts verified") == nullptr ||
                          strstr(result.out.data, "PASS [arena-exit-wf] all Rank #2 general native arena & exit-plan invariant checks passed") == nullptr;

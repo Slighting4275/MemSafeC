@@ -1873,12 +1873,26 @@ static uint32_t lir_alloca(ScLirLower *lc, uint64_t bytes) {
     return lir_alloca_aligned(lc, bytes, 8);
 }
 
+static bool lir_type_has_volatile(const ScType *ty) {
+    if (ty == nullptr) return false;
+    if (ty->is_volatile) return true;
+    if (ty->kind == SC_TY_ARRAY) return lir_type_has_volatile(ty->array.elem);
+    if (ty->kind == SC_TY_STRUCT && ty->record != nullptr) {
+        for (size_t i = 0; i < ty->record->field_count; ++i) {
+            if (lir_type_has_volatile(ty->record->fields[i].type)) return true;
+        }
+    }
+    return false;
+}
+
 static uint32_t lir_typed_alloca(ScLirLower *lc, const ScType *ty, uint64_t bytes, uint8_t width) {
     uint32_t slot = lir_new_vreg(lc->fn);
+    bool is_vol = lir_type_has_volatile(ty);
     lir_emit(lc, (ScLirInst){ .op = LIR_ALLOCA, .dst = slot, .imm = (int64_t)bytes,
                               .stack_align = sc_layout_of(lc->target, (ScType *)ty).align,
                               .size_bytes = width,
-                              .narrow_slot = width < 8 && !ty->is_volatile && sc_type_is_integer(ty),
+                              .narrow_slot = width < 8 && !is_vol && sc_type_is_integer(ty),
+                              .is_volatile = is_vol,
                               .is_unsigned = lir_is_unsigned(lc->target, ty),
                               .slice_descriptor = ty->kind == SC_TY_SLICE });
     return slot;
@@ -2047,7 +2061,7 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
     {
         ScSymId cn = e->call.callee->kind == SC_EXPR_IDENT ? e->call.callee->ident : SC_SYM_NONE;
         bool indirect = e->call.callee->ty != nullptr && e->call.callee->ty->kind == SC_TY_PTR;
-        if (!indirect && cn != SC_SYM_NONE) {
+        if (!indirect && cn != SC_SYM_NONE && e->call.is_builtin_call) {
             const char *name = sc_intern_str(lc->intern, cn);
             if (strcmp(name, "sc_cell_get") == 0 && e->call.arg_count == 1) {
                 uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
@@ -2080,7 +2094,8 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
                 return SC_VREG_NONE;
             }
         }
-        if (indirect || cn == SC_SYM_NONE || !lir_is_intrinsic_name(sc_intern_str(lc->intern, cn))) {
+        if (indirect || cn == SC_SYM_NONE || !e->call.is_builtin_call ||
+            !lir_is_intrinsic_name(sc_intern_str(lc->intern, cn))) {
             return lir_lower_abi_call(lc, e);
         }
     }
@@ -2891,6 +2906,13 @@ bool sc_lir_lower(ScArena *arena,
             if (a->cls.is_aggregate) {
                 uint64_t ssz = a->cls.size;
                 uint32_t slot = lir_alloca_aligned(&lc, ssz, a->cls.align);
+                if (lir_type_has_volatile(pt)) {
+                    ScLirBlock *cur_bb = &lc.fn->blocks[lc.cur_bb];
+                    if (cur_bb->inst_count > 0 && cur_bb->insts[cur_bb->inst_count - 1].op == LIR_ALLOCA &&
+                        cur_bb->insts[cur_bb->inst_count - 1].dst == slot) {
+                        cur_bb->insts[cur_bb->inst_count - 1].is_volatile = true;
+                    }
+                }
                 if (a->cls.pass == SC_PASS_INDIRECT) {
                     lir_emit_copy_bytes(&lc, slot, pvals[p][0], ssz);
                 } else {

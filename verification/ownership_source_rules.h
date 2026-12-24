@@ -688,6 +688,7 @@ static bool admit_solver(const char *unit) {
         "} "
         "} "
         "} "
+        "sc_check_call_mut_aliasing(diag, st, loans, n_loans, n_locals, s); "
         "for(size_t a=0;a<s->call_arg_count;++a){uint32_t arg=s->call_args[a];"
         "if (arg<n_locals && s->callee_type != nullptr && s->callee_type->kind == SC_TY_FUNC &&"
         "a < s->callee_type->func.param_count && sc_type_is_mut_borrow(s->callee_type->func.params[a])) {"

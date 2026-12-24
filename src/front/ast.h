@@ -235,6 +235,7 @@ struct ScExpr {
             size_t arg_count;
             ScExtentCheck *extent_check;
             const ScCallSequence *sequence;
+            bool is_builtin_call;
         } call;
         struct {
             ScExpr *base;

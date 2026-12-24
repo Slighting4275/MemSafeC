@@ -213,14 +213,36 @@ static void x64_patch_short(ScCodeObj *o, size_t displacement, size_t target) {
     o->code[displacement] = (uint8_t)delta;
 }
 
-/* The public descriptor is int32_t. Store the full HANDLE separately, using
- * the same 3..34 descriptor range as Backend A. Allocate the table on demand. */
+static size_t x64_jump_near(ScCodeObj *o, uint8_t cc) {
+    if (cc == 0xE9) {
+        sc_codeobj_emit_u8(o, 0xE9);
+    } else {
+        sc_codeobj_emit_u8(o, 0x0F);
+        sc_codeobj_emit_u8(o, cc);
+    }
+    size_t displacement = o->code_len;
+    sc_codeobj_emit_u32(o, 0);
+    return displacement;
+}
+
+static void x64_patch_near(ScCodeObj *o, size_t displacement, size_t target) {
+    ptrdiff_t delta = (ptrdiff_t)target - (ptrdiff_t)(displacement + 4);
+    if (delta < INT32_MIN || delta > INT32_MAX) abort();
+    uint32_t rel = (uint32_t)(int32_t)delta;
+    memcpy(o->code + displacement, &rel, sizeof rel);
+}
+
+/* The public descriptor is int32_t. Store the full HANDLE and lock-free atomic
+ * slot state word together (16 bytes/slot: [0..7]=HANDLE, [8..11]=state,
+ * [12..15]=pad), using the same 3..34 descriptor range and state encoding
+ * (0=FREE, 1=INIT, 2=OPEN, 4=CLOSING, +8 per active I/O) as Backend A. */
 static constexpr uint32_t X64_WIN_FD_COUNT = 32;
+static constexpr uint32_t X64_WIN_FD_SLOT_BYTES = 16;
 
 static void x64_win_fd_table_addr(ScCodeObj *o, uint32_t *offset) {
     if (*offset == UINT32_MAX) {
-        size_t aligned = (o->data_len + 7) & ~(size_t)7;
-        size_t size = aligned + X64_WIN_FD_COUNT * 8;
+        size_t aligned = (o->data_len + 15) & ~(size_t)15;
+        size_t size = aligned + (size_t)X64_WIN_FD_COUNT * X64_WIN_FD_SLOT_BYTES;
         if (size > UINT32_MAX) abort();
         uint8_t *data = realloc(o->data, size);
         if (data == nullptr) abort();
@@ -237,24 +259,31 @@ static void x64_win_fd_table_addr(ScCodeObj *o, uint32_t *offset) {
 
 static void x64_win_open(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins, uint32_t *table) {
     bool write = ins->imm != 0;
-    /* Reserve with INVALID_HANDLE_VALUE before CREATE_ALWAYS can truncate a file. */
+    /* Reserve FREE (0) -> INIT (1) before CREATE_ALWAYS can truncate a file. */
     x64_win_fd_table_addr(o, table);
-    x64_mov_imm32(o, X64_RDX, -1);
-    static const uint8_t FIRST[] = { 0x31, 0xC9 }; /* xor ecx,ecx */
-    x64_emit_bytes(o, FIRST, sizeof FIRST);
+    static const uint8_t SCAN_INIT[] = {
+        0x4D, 0x89, 0xD3,                   /* mov r11,r10 */
+        0x31, 0xC9,                         /* xor ecx,ecx */
+        0xBA, 0x01, 0x00, 0x00, 0x00,       /* mov edx,1 (INIT) */
+    };
+    x64_emit_bytes(o, SCAN_INIT, sizeof SCAN_INIT);
     size_t again = o->code_len;
     static const uint8_t CLAIM[] = {
-        0x31, 0xC0,                         /* xor eax,eax */
-        0xF0, 0x49, 0x0F, 0xB1, 0x14, 0xCA, /* lock cmpxchg [r10+rcx*8],rdx */
+        0x31, 0xC0,                         /* xor eax,eax (expected FREE=0) */
+        0xF0, 0x41, 0x0F, 0xB1, 0x53, 0x08, /* lock cmpxchg [r11+8],edx */
     };
     x64_emit_bytes(o, CLAIM, sizeof CLAIM);
     size_t claimed = x64_jump_short(o, 0x74);
-    static const uint8_t NEXT[] = { 0xFF, 0xC1, 0x83, 0xF9, X64_WIN_FD_COUNT }; /* inc ecx; cmp ecx,32 */
+    static const uint8_t NEXT[] = {
+        0x49, 0x83, 0xC3, X64_WIN_FD_SLOT_BYTES, /* add r11,16 */
+        0xFF, 0xC1,                              /* inc ecx */
+        0x83, 0xF9, X64_WIN_FD_COUNT,            /* cmp ecx,32 */
+    };
     x64_emit_bytes(o, NEXT, sizeof NEXT);
     x64_patch_short(o, x64_jump_short(o, 0x72), again);
 
     x64_mov_imm32(o, X64_RAX, -1);
-    size_t full = x64_jump_short(o, 0xEB);
+    size_t full = x64_jump_near(o, 0xE9);
     x64_patch_short(o, claimed, o->code_len);
 
     static const uint8_t ARGUMENTS[] = {
@@ -272,22 +301,31 @@ static void x64_win_open(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *ins
     x64_store_rsp_rax(o, 32);
     x64_call_win_import(o, SC_WIN_CREATEFILE);
     x64_win_fd_table_addr(o, table);
-    static const uint8_t PUBLISH[] = {
+    static const uint8_t SLOT_ADDR[] = {
         0x8B, 0x4C, 0x24, 0x38,       /* mov ecx,[rsp+56] */
-        0x48, 0x89, 0xC2,              /* mov rdx,rax */
-        0x45, 0x31, 0xDB,              /* xor r11d,r11d */
-        0x48, 0x83, 0xF8, 0xFF,       /* cmp rax,-1 */
-        0x49, 0x0F, 0x44, 0xD3,       /* cmove rdx,r11: release the slot on failure */
-        0x49, 0x89, 0x14, 0xCA,       /* mov [r10+rcx*8],rdx */
+        0x49, 0x89, 0xCB,             /* mov r11,rcx */
+        0x49, 0xC1, 0xE3, 0x04,       /* shl r11,4 */
+        0x4D, 0x01, 0xD3,             /* add r11,r10 */
+        0x48, 0x83, 0xF8, 0xFF,       /* cmp rax,-1 (INVALID_HANDLE_VALUE) */
     };
-    x64_emit_bytes(o, PUBLISH, sizeof PUBLISH);
-    size_t invalid = x64_jump_short(o, 0x74);
-    static const uint8_t DESCRIPTOR[] = { 0x8D, 0x41, 0x03 }; /* lea eax,[rcx+3] */
-    x64_emit_bytes(o, DESCRIPTOR, sizeof DESCRIPTOR);
-    x64_patch_short(o, invalid, o->code_len);
+    x64_emit_bytes(o, SLOT_ADDR, sizeof SLOT_ADDR);
+    size_t open_fail = x64_jump_short(o, 0x74);
+    static const uint8_t PUBLISH_OK[] = {
+        0x49, 0x89, 0x03,                         /* mov [r11],rax (publish HANDLE) */
+        0x41, 0xC7, 0x43, 0x08, 0x02, 0, 0, 0,    /* mov dword [r11+8],2 (OPEN) */
+        0x8D, 0x41, 0x03,                         /* lea eax,[rcx+3] */
+    };
+    x64_emit_bytes(o, PUBLISH_OK, sizeof PUBLISH_OK);
+    size_t open_done = x64_jump_short(o, 0xEB);
+    x64_patch_short(o, open_fail, o->code_len);
+    static const uint8_t PUBLISH_FAIL[] = {
+        0x41, 0xC7, 0x43, 0x08, 0x00, 0, 0, 0,    /* mov dword [r11+8],0 (FREE) */
+    };
+    x64_emit_bytes(o, PUBLISH_FAIL, sizeof PUBLISH_FAIL);
+    x64_patch_short(o, open_done, o->code_len);
     static const uint8_t RESTORE[] = { 0x48, 0x83, 0xC4, 0x40 };
     x64_emit_bytes(o, RESTORE, sizeof RESTORE);
-    x64_patch_short(o, full, o->code_len);
+    x64_patch_near(o, full, o->code_len);
     x64_store_vreg(o, fn, ins->dst, X64_RAX);
 }
 
@@ -295,66 +333,172 @@ static void x64_win_fd_op(ScCodeObj *o, const ScLirFunc *fn, const ScLirInst *in
     bool close = ins->op == LIR_SYSCALL_CLOSE;
     x64_load_vreg(o, fn, X64_RAX, ins->a);
     static const uint8_t CHECK_FD[] = {
-        0x83, 0xE8, 0x03,              /* sub eax,3 */
-        0x83, 0xF8, X64_WIN_FD_COUNT, /* cmp eax,32 */
+        0x83, 0xE8, 0x03,              /* sub eax,3 (zero-extends to rax) */
+        0x83, 0xF8, X64_WIN_FD_COUNT,  /* cmp eax,32 */
     };
     x64_emit_bytes(o, CHECK_FD, sizeof CHECK_FD);
-    size_t bad_fd = x64_jump_short(o, 0x73); /* jae */
+    size_t bad_fd = x64_jump_near(o, 0x83); /* jae */
     x64_win_fd_table_addr(o, table);
-    static const uint8_t LOOKUP[] = {
-        0x4D, 0x8D, 0x1C, 0xC2,       /* lea r11,[r10+rax*8] */
-        0x49, 0x8B, 0x03,              /* mov rax,[r11] */
-        0x48, 0x89, 0xC1,              /* mov rcx,rax */
-        0x48, 0x8D, 0x50, 0x01,       /* lea rdx,[rax+1] */
-        0x48, 0x83, 0xFA, 0x01,       /* cmp rdx,1: zero (empty) or -1 (reserved) */
+    static const uint8_t SLOT_PTR[] = {
+        0x48, 0xC1, 0xE0, 0x04,       /* shl rax,4 */
+        0x4D, 0x8D, 0x1C, 0x02,       /* lea r11,[r10+rax] */
+        0x41, 0x8B, 0x43, 0x08,       /* mov eax,[r11+8] (cur = state) */
     };
-    x64_emit_bytes(o, LOOKUP, sizeof LOOKUP);
-    size_t unused = x64_jump_short(o, 0x76); /* jbe */
+    x64_emit_bytes(o, SLOT_PTR, sizeof SLOT_PTR);
 
-    size_t failed;
-    size_t changed = 0;
+    size_t fail_not_open = 0;
+    size_t fail_overflow = 0;
+    size_t fail_close = 0;
+    size_t success = 0;
     if (close) {
-        static const uint8_t RELEASE[] = {
-            0x31, 0xD2,                         /* xor edx,edx */
-            0xF0, 0x49, 0x0F, 0xB1, 0x13,     /* lock cmpxchg [r11],rdx */
+        size_t close_retry = o->code_len;
+        static const uint8_t CHECK_OPEN[] = {
+            0x89, 0xC2,                         /* mov edx,eax */
+            0x83, 0xE2, 0x07,                   /* and edx,7 */
+            0x83, 0xFA, 0x02,                   /* cmp edx,2 (OPEN && !CLOSING) */
         };
-        x64_emit_bytes(o, RELEASE, sizeof RELEASE);
-        changed = x64_jump_short(o, 0x75); /* jne */
+        x64_emit_bytes(o, CHECK_OPEN, sizeof CHECK_OPEN);
+        fail_not_open = x64_jump_near(o, 0x85); /* jne */
+        static const uint8_t CAS_CLOSING[] = {
+            0x89, 0xC2,                         /* mov edx,eax */
+            0x83, 0xE2, 0xF8,                   /* and edx,-8 (keep refcount) */
+            0x83, 0xCA, 0x04,                   /* or edx,4 (set CLOSING, clear OPEN) */
+            0xF0, 0x41, 0x0F, 0xB1, 0x53, 0x08, /* lock cmpxchg [r11+8],edx */
+        };
+        x64_emit_bytes(o, CAS_CLOSING, sizeof CAS_CLOSING);
+        x64_patch_short(o, x64_jump_short(o, 0x75), close_retry);
+        static const uint8_t TEST_REFS[] = {
+            0xA9, 0xF8, 0xFF, 0xFF, 0xFF,       /* test eax,-8 (active_refcount != 0?) */
+        };
+        x64_emit_bytes(o, TEST_REFS, sizeof TEST_REFS);
+        size_t handoff = x64_jump_short(o, 0x75); /* jnz -> return 0 */
+
+        static const uint8_t SYNC_CLOSE_PRE[] = {
+            0x49, 0x8B, 0x0B,                   /* mov rcx,[r11] (HANDLE h) */
+            0x49, 0xC7, 0x03, 0, 0, 0, 0,       /* mov qword [r11],0 */
+            0x48, 0x85, 0xC9,                   /* test rcx,rcx */
+        };
+        x64_emit_bytes(o, SYNC_CLOSE_PRE, sizeof SYNC_CLOSE_PRE);
+        size_t null_handle = x64_jump_short(o, 0x74);
+        static const uint8_t SAVE_R11[] = {
+            0x48, 0x83, 0xEC, 0x30,             /* sub rsp,48 */
+            0x4C, 0x89, 0x5C, 0x24, 0x20,       /* mov [rsp+32],r11 */
+        };
+        x64_emit_bytes(o, SAVE_R11, sizeof SAVE_R11);
         x64_call_win_import(o, SC_WIN_CLOSEHANDLE);
-        static const uint8_t TEST_CLOSE[] = { 0x85, 0xC0 }; /* test eax,eax */
-        x64_emit_bytes(o, TEST_CLOSE, sizeof TEST_CLOSE);
-        failed = x64_jump_short(o, 0x74);
+        static const uint8_t RESTORE_R11[] = {
+            0x4C, 0x8B, 0x5C, 0x24, 0x20,       /* mov r11,[rsp+32] */
+            0x48, 0x83, 0xC4, 0x30,             /* add rsp,48 */
+            0x41, 0xC7, 0x43, 0x08, 0, 0, 0, 0, /* mov dword [r11+8],0 (FREE) */
+            0x85, 0xC0,                         /* test eax,eax */
+        };
+        x64_emit_bytes(o, RESTORE_R11, sizeof RESTORE_R11);
+        fail_close = x64_jump_near(o, 0x84); /* jz */
+        x64_patch_short(o, handoff, o->code_len);
         x64_mov_imm32(o, X64_RAX, 0);
+        success = x64_jump_near(o, 0xE9);
+
+        x64_patch_short(o, null_handle, o->code_len);
+        static const uint8_t FREE_NULL[] = {
+            0x41, 0xC7, 0x43, 0x08, 0, 0, 0, 0, /* mov dword [r11+8],0 (FREE) */
+        };
+        x64_emit_bytes(o, FREE_NULL, sizeof FREE_NULL);
     } else {
+        size_t io_retry = o->code_len;
+        static const uint8_t CHECK_OPEN[] = {
+            0x89, 0xC2,                         /* mov edx,eax */
+            0x83, 0xE2, 0x07,                   /* and edx,7 */
+            0x83, 0xFA, 0x02,                   /* cmp edx,2 (OPEN && !CLOSING) */
+        };
+        x64_emit_bytes(o, CHECK_OPEN, sizeof CHECK_OPEN);
+        fail_not_open = x64_jump_near(o, 0x85); /* jne */
+        static const uint8_t CHECK_OVF[] = {
+            0x3D, 0xF0, 0xFF, 0xFF, 0xFF,       /* cmp eax,0xFFFFFFF0 */
+        };
+        x64_emit_bytes(o, CHECK_OVF, sizeof CHECK_OVF);
+        fail_overflow = x64_jump_near(o, 0x83); /* jae */
+        static const uint8_t CAS_INC[] = {
+            0x8D, 0x50, 0x08,                   /* lea edx,[rax+8] */
+            0xF0, 0x41, 0x0F, 0xB1, 0x53, 0x08, /* lock cmpxchg [r11+8],edx */
+        };
+        x64_emit_bytes(o, CAS_INC, sizeof CAS_INC);
+        x64_patch_short(o, x64_jump_short(o, 0x75), io_retry);
+
+        /* Snapshot HANDLE once while refcount is held. */
+        static const uint8_t SNAPSHOT[] = {
+            0x49, 0x8B, 0x0B,                   /* mov rcx,[r11] */
+        };
+        x64_emit_bytes(o, SNAPSHOT, sizeof SNAPSHOT);
         x64_load_vreg(o, fn, X64_RDX, ins->b);
         x64_load_vreg(o, fn, X64_R8, ins->args[0]);
         static const uint8_t CALL_ARGS[] = {
             0xB8, 0xFF, 0xFF, 0xFF, 0xFF,                /* mov eax,DWORD_MAX */
             0x49, 0x39, 0xC0,                             /* cmp r8,rax */
             0x4C, 0x0F, 0x47, 0xC0,                      /* cmova r8,rax */
-            0x48, 0x83, 0xEC, 0x30,                      /* sub rsp,48 */
-            0x48, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0, /* overlapped: NULL */
-            0xC7, 0x44, 0x24, 0x28, 0, 0, 0, 0,        /* transferred = 0 */
-            0x4C, 0x8D, 0x4C, 0x24, 0x28,                /* lea r9,[rsp+40]: bytes transferred */
+            0x48, 0x83, 0xEC, 0x40,                      /* sub rsp,64 */
+            0x4C, 0x89, 0x5C, 0x24, 0x30,                /* mov [rsp+48],r11 */
+            0x48, 0x89, 0x4C, 0x24, 0x38,                /* mov [rsp+56],rcx (HANDLE) */
+            0x48, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0,    /* overlapped: NULL */
+            0xC7, 0x44, 0x24, 0x28, 0, 0, 0, 0,          /* transferred = 0 */
+            0x4C, 0x8D, 0x4C, 0x24, 0x28,                /* lea r9,[rsp+40] */
+            0x48, 0x85, 0xC9,                            /* test rcx,rcx */
         };
         x64_emit_bytes(o, CALL_ARGS, sizeof CALL_ARGS);
+        size_t null_io = x64_jump_short(o, 0x74);
         x64_call_win_import(o, ins->op == LIR_SYSCALL_READ_FD ? SC_WIN_READFILE : SC_WIN_WRITEFILE);
         static const uint8_t RESULT[] = {
-            0x89, 0xC1,                /* mov ecx,eax: Win32 BOOL */
-            0x8B, 0x44, 0x24, 0x28,   /* mov eax,[rsp+40] */
-            0x48, 0x83, 0xC4, 0x30,   /* add rsp,48 */
-            0x85, 0xC9,                /* test ecx,ecx */
+            0x89, 0xC1,                         /* mov ecx,eax: Win32 BOOL */
+            0x8B, 0x44, 0x24, 0x28,             /* mov eax,[rsp+40] */
+            0x48, 0xC7, 0xC2, 0xFF, 0xFF, 0xFF, 0xFF, /* mov rdx,-1 */
+            0x85, 0xC9,                         /* test ecx,ecx */
+            0x48, 0x0F, 0x44, 0xC2,             /* cmove rax,rdx */
         };
         x64_emit_bytes(o, RESULT, sizeof RESULT);
-        failed = x64_jump_short(o, 0x74);
+        size_t after_io = x64_jump_short(o, 0xEB);
+        x64_patch_short(o, null_io, o->code_len);
+        x64_mov_imm64(o, X64_RAX, UINT64_MAX);
+        x64_patch_short(o, after_io, o->code_len);
+
+        /* Release refcount; if last departing I/O thread under CLOSING, close HANDLE and free slot. */
+        static const uint8_t DEC_REF[] = {
+            0x4C, 0x8B, 0x5C, 0x24, 0x30,       /* mov r11,[rsp+48] */
+            0xBA, 0xF8, 0xFF, 0xFF, 0xFF,       /* mov edx,-8 */
+            0xF0, 0x41, 0x0F, 0xC1, 0x53, 0x08, /* lock xadd [r11+8],edx */
+            0x83, 0xFA, 0x0C,                   /* cmp edx,12 (CLOSING | 1*8) */
+        };
+        x64_emit_bytes(o, DEC_REF, sizeof DEC_REF);
+        size_t no_handoff = x64_jump_short(o, 0x75);
+        static const uint8_t HANDOFF_PRE[] = {
+            0x48, 0x89, 0x44, 0x24, 0x20,       /* mov [rsp+32],rax (save I/O result) */
+            0x49, 0xC7, 0x03, 0, 0, 0, 0,       /* mov qword [r11],0 */
+            0x48, 0x8B, 0x4C, 0x24, 0x38,       /* mov rcx,[rsp+56] (HANDLE) */
+            0x48, 0x85, 0xC9,                   /* test rcx,rcx */
+        };
+        x64_emit_bytes(o, HANDOFF_PRE, sizeof HANDOFF_PRE);
+        size_t skip_close = x64_jump_short(o, 0x74);
+        x64_call_win_import(o, SC_WIN_CLOSEHANDLE);
+        x64_patch_short(o, skip_close, o->code_len);
+        static const uint8_t HANDOFF_POST[] = {
+            0x4C, 0x8B, 0x5C, 0x24, 0x30,       /* mov r11,[rsp+48] */
+            0x41, 0xC7, 0x43, 0x08, 0, 0, 0, 0, /* mov dword [r11+8],0 (FREE) */
+            0x48, 0x8B, 0x44, 0x24, 0x20,       /* mov rax,[rsp+32] (restore I/O result) */
+        };
+        x64_emit_bytes(o, HANDOFF_POST, sizeof HANDOFF_POST);
+        x64_patch_short(o, no_handoff, o->code_len);
+        static const uint8_t POP_IO[] = { 0x48, 0x83, 0xC4, 0x40 }; /* add rsp,64 */
+        x64_emit_bytes(o, POP_IO, sizeof POP_IO);
+        success = x64_jump_near(o, 0xE9);
     }
-    size_t success = x64_jump_short(o, 0xEB);
-    x64_patch_short(o, bad_fd, o->code_len);
-    x64_patch_short(o, unused, o->code_len);
-    if (close) x64_patch_short(o, changed, o->code_len);
-    x64_patch_short(o, failed, o->code_len);
+
+    x64_patch_near(o, bad_fd, o->code_len);
+    x64_patch_near(o, fail_not_open, o->code_len);
+    if (close) {
+        x64_patch_near(o, fail_close, o->code_len);
+    } else {
+        x64_patch_near(o, fail_overflow, o->code_len);
+    }
     x64_mov_imm64(o, X64_RAX, UINT64_MAX);
-    x64_patch_short(o, success, o->code_len);
+    x64_patch_near(o, success, o->code_len);
     x64_store_vreg(o, fn, ins->dst, X64_RAX);
 }
 
@@ -2254,16 +2398,30 @@ static size_t x64_instruction(const ScEncFunction *f, const ScLirBlock *bb, size
         case LIR_CKD_MUL: {
             x64_load_vreg(out_obj, fn, X64_RAX, ins->a);
             x64_load_vreg(out_obj, fn, X64_RCX, ins->b);
-            if (ins->op == LIR_CKD_ADD) {
-                sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x01); sc_codeobj_emit_u8(out_obj, 0xC8);
-            } else if (ins->op == LIR_CKD_SUB) {
-                sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x29); sc_codeobj_emit_u8(out_obj, 0xC8);
+            if (ins->is_unsigned) {
+                if (ins->op == LIR_CKD_ADD) {
+                    sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x01); sc_codeobj_emit_u8(out_obj, 0xC8); /* add rax, rcx */
+                    sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x92); sc_codeobj_emit_u8(out_obj, 0xC2); /* setc dl */
+                    sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xB6); sc_codeobj_emit_u8(out_obj, 0xD2); /* movzx rdx, dl */
+                } else if (ins->op == LIR_CKD_SUB) {
+                    sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x29); sc_codeobj_emit_u8(out_obj, 0xC8); /* sub rax, rcx */
+                    sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x92); sc_codeobj_emit_u8(out_obj, 0xC2); /* setc dl (borrow) */
+                    sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xB6); sc_codeobj_emit_u8(out_obj, 0xD2); /* movzx rdx, dl */
+                } else {
+                    sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0xF7); sc_codeobj_emit_u8(out_obj, 0xE1); /* mul rcx -> rdx:rax */
+                }
             } else {
-                sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F);
-                sc_codeobj_emit_u8(out_obj, 0xAF); sc_codeobj_emit_u8(out_obj, 0xC1);
+                if (ins->op == LIR_CKD_ADD) {
+                    sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x01); sc_codeobj_emit_u8(out_obj, 0xC8);
+                } else if (ins->op == LIR_CKD_SUB) {
+                    sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x29); sc_codeobj_emit_u8(out_obj, 0xC8);
+                } else {
+                    sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F);
+                    sc_codeobj_emit_u8(out_obj, 0xAF); sc_codeobj_emit_u8(out_obj, 0xC1);
+                }
+                sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x90); sc_codeobj_emit_u8(out_obj, 0xC2); /* seto dl */
+                sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xB6); sc_codeobj_emit_u8(out_obj, 0xD2); /* movzx rdx, dl */
             }
-            sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0x90); sc_codeobj_emit_u8(out_obj, 0xC2); /* seto dl */
-            sc_codeobj_emit_u8(out_obj, 0x48); sc_codeobj_emit_u8(out_obj, 0x0F); sc_codeobj_emit_u8(out_obj, 0xB6); sc_codeobj_emit_u8(out_obj, 0xD2); /* movzx rdx, dl */
             x64_store_vreg(out_obj, fn, ins->dst2, X64_RAX);
             x64_store_vreg(out_obj, fn, ins->dst, X64_RDX);
             break;
