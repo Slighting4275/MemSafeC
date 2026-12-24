@@ -4,6 +4,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Linux-only default CI & opt-in macOS smoke (`.github/workflows`)
+
+- **Linux-only default CI policy (`.github/workflows/release-package.yml`, `.github/workflows/macos-smoke.yml`):** Kept `.github/workflows/macos-smoke.yml` strictly manual/callable (`workflow_dispatch` / `workflow_call` only) and gated the `macos` job in `.github/workflows/release-package.yml` behind a `workflow_dispatch` boolean input `run_macos` (default `false`) so pushes and release tags gate on Linux only while allowing macOS smoke to be opted in manually.
+
 ### Checked thread spawning, RAII `ScJoinHandle`, and lexical `ScThreadScope` — MSC-019 (`refactor/msc019-thread-spawn`)
 
 - **Portable fail-closed thread runtime (`stdlib/sync.h`):** Added `ScJoinHandle` with atomic `EMPTY`/`LIVE`/`JOINED` lifecycle states, `sc_thread_join` (consuming `ScJoinHandle` by move and returning `int64_t`), RAII `sc_thread_drop_handle` (auto-joining unjoined handles on scope exit with jthread semantics), and lexical `ScThreadScope` (`OPEN`/`CLOSED`, `sc_thread_scope`, `sc_thread_scope_spawn_raw`, `sc_thread_scope_drop`) across POSIX (`pthread_create`/`pthread_join`) and Windows (`CreateThread`/`WaitForSingleObject`), trapping via `SC_TRAP()` on every OS or contract error with zero `<stdbool.h>` or glibc `_NP` macros.

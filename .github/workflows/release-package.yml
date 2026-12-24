@@ -3,6 +3,12 @@ name: Verify release package
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      run_macos:
+        description: 'Also run macOS native smoke validation (opt-in)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,10 +18,12 @@ jobs:
     uses: ./.github/workflows/safety.yml
 
   macos:
+    if: ${{ inputs.run_macos }}
     uses: ./.github/workflows/macos-smoke.yml
 
   package:
     needs: [safety, macos]
+    if: ${{ !cancelled() && needs.safety.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
