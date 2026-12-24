@@ -2047,6 +2047,39 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
     {
         ScSymId cn = e->call.callee->kind == SC_EXPR_IDENT ? e->call.callee->ident : SC_SYM_NONE;
         bool indirect = e->call.callee->ty != nullptr && e->call.callee->ty->kind == SC_TY_PTR;
+        if (!indirect && cn != SC_SYM_NONE) {
+            const char *name = sc_intern_str(lc->intern, cn);
+            if (strcmp(name, "sc_cell_get") == 0 && e->call.arg_count == 1) {
+                uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
+                uint64_t sz = sc_layout_of(lc->target, e->ty).size;
+                uint32_t slot = lir_alloca(lc, sz > 0 ? sz : 8);
+                lir_emit_copy_bytes(lc, slot, ptr, sz);
+                return slot;
+            }
+            if (strcmp(name, "sc_cell_set") == 0 && e->call.arg_count == 2) {
+                uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
+                lir_store_value(lc, ptr, e->call.args[1]->ty, e->call.args[1]);
+                return SC_VREG_NONE;
+            }
+            if (strcmp(name, "sc_cell_replace") == 0 && e->call.arg_count == 2) {
+                uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
+                uint64_t sz = sc_layout_of(lc->target, e->ty).size;
+                uint32_t val_slot = lir_alloca(lc, sz > 0 ? sz : 8);
+                lir_store_value(lc, val_slot, e->ty, e->call.args[1]);
+                uint32_t old_slot = lir_alloca(lc, sz > 0 ? sz : 8);
+                lir_emit_copy_bytes(lc, old_slot, ptr, sz);
+                lir_emit_copy_bytes(lc, ptr, val_slot, sz);
+                return old_slot;
+            }
+            if (strcmp(name, "sc_lock_acquire") == 0 || strcmp(name, "sc_lock_unlock") == 0 ||
+                strcmp(name, "sc_lock_release") == 0 || strcmp(name, "sc_mutex_lock") == 0 ||
+                strcmp(name, "sc_mutex_unlock") == 0) {
+                sc_diag_error(lc->diag, "SC0802", e->span,
+                              "native backend does not support runtime lock builtins yet; compile with Backend A (C23/Fil-C)");
+                lc->unsupported = true;
+                return SC_VREG_NONE;
+            }
+        }
         if (indirect || cn == SC_SYM_NONE || !lir_is_intrinsic_name(sc_intern_str(lc->intern, cn))) {
             return lir_lower_abi_call(lc, e);
         }
@@ -2718,6 +2751,12 @@ bool sc_lir_lower(ScArena *arena,
             if (d->global.is_thread_local) {
                 sc_diag_error(diag, "SC0802", d->span,
                               "native backend does not support thread_local globals yet; compile with Backend A (C23/Fil-C)");
+                return false;
+            }
+            if (d->global.resolved_type != nullptr && d->global.resolved_type->kind == SC_TY_STRUCT &&
+                d->global.resolved_type->record != nullptr && d->global.resolved_type->record->is_runtime_builtin) {
+                sc_diag_error(diag, "SC0802", d->span,
+                              "native backend does not support ScMutex/ScLockGuard globals yet; compile with Backend A (C23/Fil-C)");
                 return false;
             }
             if (d->global.is_const && d->global.init != nullptr && d->global.init->kind == SC_EXPR_INT) {

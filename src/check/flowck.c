@@ -60,12 +60,14 @@ static bool sc_whole_local(const ScMirFunc *fn, ScMirPlace p) {
 
 /* Forget every tag a test narrowed through a pointer variable: a call, or a
  * whole value stored through some pointer, may have replaced the pointee.
- * A test through a pointer to const survives, because nothing may write the
- * pointee while that shared borrow is live. */
+ * A test through a pointer to const survives only if the pointee contains no
+ * interior mutability ([[sc::cell]] or opaque forward records). */
 static void sc_forget_pointer_tags(const ScMirFunc *fn, ScFlowSlot *st) {
     for (size_t l = 0; l < fn->local_count; ++l) {
         const ScType *t = fn->locals[l].type;
-        if (t != nullptr && t->kind == SC_TY_PTR && (t->ptr.inner == nullptr || !t->ptr.inner->is_const)) {
+        if (t != nullptr && t->kind == SC_TY_PTR &&
+            (t->ptr.inner == nullptr || !t->ptr.inner->is_const ||
+             sc_type_is_interior_mutable(t->ptr.inner))) {
             st[l].has_tag = false;
         }
     }

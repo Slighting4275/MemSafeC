@@ -207,7 +207,7 @@ static bool sc_type_blocks_restrict(const ScType *ty, const ScRestrictRec *recor
         case SC_TY_PRIM:
             return ty->prim == SC_PRIM_VOID;
         case SC_TY_STRUCT: {
-            if (ty->record == nullptr || ty->record->is_interior_mutable) return true;
+            if (ty->record == nullptr || ty->record->is_interior_mutable || ty->record->is_runtime_builtin) return true;
             for (const ScRestrictRec *r = records; r != nullptr; r = r->parent) {
                 if (r->record == ty->record) return false;
             }
@@ -1073,6 +1073,49 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             break;
         }
         case SC_EXPR_CALL: {
+            if (e->call.callee->kind == SC_EXPR_IDENT) {
+                const char *cname = sc_intern_str(em->intern, e->call.callee->ident);
+                if (strcmp(cname, "sc_cell_get") == 0 && e->call.arg_count == 1) {
+                    fputs("({ const ", em->out);
+                    sc_emit_type(em, e->ty, nullptr, false);
+                    fputs(" *_sc_cp = (", em->out);
+                    sc_emit_expr(em, e->call.args[0], false, nullptr);
+                    fputs("); *_sc_cp; })", em->out);
+                    break;
+                }
+                if (strcmp(cname, "sc_cell_set") == 0 && e->call.arg_count == 2) {
+                    ScType unqual = *e->call.args[1]->ty;
+                    unqual.is_const = false;
+                    fputs("({ ", em->out);
+                    sc_emit_type(em, &unqual, nullptr, false);
+                    fputs(" *_sc_cp = (", em->out);
+                    sc_emit_type(em, &unqual, nullptr, false);
+                    fputs(" *)(", em->out);
+                    sc_emit_expr(em, e->call.args[0], false, nullptr);
+                    fputs("); ", em->out);
+                    sc_emit_type(em, &unqual, "_sc_cv", false);
+                    fputs(" = (", em->out);
+                    sc_emit_expr(em, e->call.args[1], false, &unqual);
+                    fputs("); *_sc_cp = _sc_cv; (void)0; })", em->out);
+                    break;
+                }
+                if (strcmp(cname, "sc_cell_replace") == 0 && e->call.arg_count == 2) {
+                    fputs("({ ", em->out);
+                    sc_emit_type(em, e->ty, nullptr, false);
+                    fputs(" *_sc_cp = (", em->out);
+                    sc_emit_type(em, e->ty, nullptr, false);
+                    fputs(" *)(", em->out);
+                    sc_emit_expr(em, e->call.args[0], false, nullptr);
+                    fputs("); ", em->out);
+                    sc_emit_type(em, e->ty, "_sc_cv", false);
+                    fputs(" = (", em->out);
+                    sc_emit_expr(em, e->call.args[1], false, e->ty);
+                    fputs("); ", em->out);
+                    sc_emit_type(em, e->ty, "_sc_old", false);
+                    fputs(" = *_sc_cp; *_sc_cp = _sc_cv; _sc_old; })", em->out);
+                    break;
+                }
+            }
             ScByteCallPlan plan = sc_byte_call_plan(e);
             if (plan.step_count != 0) {
                 sc_emit_byte_slice_call(em, e, &plan);
@@ -1554,6 +1597,57 @@ static void sc_emit_function(ScEmitter *em, const ScDecl *d, bool prototype_only
     }
 }
 
+static bool sc_type_uses_sync(const ScType *ty) {
+    if (ty == nullptr) return false;
+    switch (ty->kind) {
+        case SC_TY_STRUCT:
+            return ty->record != nullptr && ty->record->is_runtime_builtin;
+        case SC_TY_PTR:
+            return sc_type_uses_sync(ty->ptr.inner);
+        case SC_TY_ARRAY:
+            return sc_type_uses_sync(ty->array.elem);
+        case SC_TY_SLICE:
+            return sc_type_uses_sync(ty->slice.elem);
+        default:
+            return false;
+    }
+}
+
+static bool sc_stmt_uses_sync(const ScStmt *s) {
+    if (s == nullptr) return false;
+    switch (s->kind) {
+        case SC_STMT_BLOCK:
+            for (size_t i = 0; i < s->block.count; ++i) {
+                if (sc_stmt_uses_sync(s->block.stmts[i])) return true;
+            }
+            return false;
+        case SC_STMT_VAR:
+            return sc_type_uses_sync(s->var.resolved_type);
+        case SC_STMT_IF:
+            return sc_stmt_uses_sync(s->if_s.then_br) || sc_stmt_uses_sync(s->if_s.else_br);
+        case SC_STMT_WHILE:
+        case SC_STMT_DO_WHILE:
+            return sc_stmt_uses_sync(s->while_s.body);
+        case SC_STMT_FOR:
+            return sc_stmt_uses_sync(s->for_s.init) || sc_stmt_uses_sync(s->for_s.body);
+        case SC_STMT_LABEL:
+            return sc_stmt_uses_sync(s->label_s.stmt);
+        case SC_STMT_DEFER:
+            return sc_stmt_uses_sync(s->defer_s.body);
+        case SC_STMT_ARENA:
+            return sc_stmt_uses_sync(s->arena_s.body);
+        case SC_STMT_SWITCH:
+            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
+                for (size_t si = 0; si < s->switch_s.cases[ci].stmt_count; ++si) {
+                    if (sc_stmt_uses_sync(s->switch_s.cases[ci].stmts[si])) return true;
+                }
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
 bool sc_emit_c23(const ScInterner *intern,
                  const ScSemaContext *sema,
                  const ScTranslationUnit *tu,
@@ -1567,28 +1661,46 @@ bool sc_emit_c23(const ScInterner *intern,
     };
 
     /* Collect all slice types across the TU so we can emit their C structs first */
+    bool uses_sync = false;
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *record = sema->structs[i];
-        for (size_t f = 0; f < record->field_count; ++f) sc_register_slice(&em, record->fields[f].type);
+        for (size_t f = 0; f < record->field_count; ++f) {
+            sc_register_slice(&em, record->fields[f].type);
+            uses_sync |= sc_type_uses_sync(record->fields[f].type);
+        }
     }
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_FUNC) {
             sc_register_slice(&em, d->func.resolved_ret_type);
+            uses_sync |= sc_type_uses_sync(d->func.resolved_ret_type);
             for (size_t p = 0; p < d->func.param_count; ++p) {
                 sc_register_slice(&em, d->func.params[p].resolved_type);
+                uses_sync |= sc_type_uses_sync(d->func.params[p].resolved_type);
             }
             sc_collect_slices_stmt(&em, d->func.body);
+            uses_sync |= sc_stmt_uses_sync(d->func.body);
         } else if (d->kind == SC_DECL_GLOBAL) {
             sc_register_slice(&em, d->global.resolved_type);
+            uses_sync |= sc_type_uses_sync(d->global.resolved_type);
             sc_collect_slices_expr(&em, d->global.init);
         }
     }
 
-    fputs("/* Generated by safec23 (Backend A: Optimizing C23 Emitter) */\n"
-          "#include \"safec23.h\"\n"
-          "#include \"arena.h\"\n"
-          "#include <math.h>\n"
+    fputs("/* Generated by safec23 (Backend A: Optimizing C23 Emitter) */\n", out);
+    if (uses_sync) {
+        fputs("#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(_XOPEN_SOURCE) && !defined(_GNU_SOURCE)\n"
+              "#define _POSIX_C_SOURCE 200809L\n"
+              "#endif\n",
+              out);
+    }
+    fputs("#include \"safec23.h\"\n"
+          "#include \"arena.h\"\n",
+          out);
+    if (uses_sync) {
+        fputs("#include \"sync.h\"\n", out);
+    }
+    fputs("#include <math.h>\n"
           "#include <stdbool.h>\n"
           "#include <stdckdint.h>\n"
           "#include <stddef.h>\n"

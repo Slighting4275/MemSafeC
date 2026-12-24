@@ -956,6 +956,8 @@ static ScStructInfo *sc_lookup_struct(const ScSemaContext *ctx, ScSymId name) {
             return ctx->structs[i];
         }
     }
+    if (ctx->mutex_record != nullptr && ctx->mutex_record->name == name) return ctx->mutex_record;
+    if (ctx->lock_guard_record != nullptr && ctx->lock_guard_record->name == name) return ctx->lock_guard_record;
     return nullptr;
 }
 
@@ -1626,11 +1628,38 @@ static void sc_check_init_value(ScTypeChecker *tc, const ScType *dst, const ScTy
 /* A call argument initializes its parameter, so it is checked the same way;
  * an array argument decays to a pointer to its first element. Arguments past
  * the parameters of a variadic function are not checked here. */
+static bool sc_place_projects_into_cell(const ScExpr *e) {
+    for (const ScExpr *cur = e; cur != nullptr;) {
+        if (cur->kind == SC_EXPR_MEMBER) {
+            const ScType *bt = cur->member.base->ty;
+            if (cur->member.is_arrow && bt != nullptr && bt->kind == SC_TY_PTR) {
+                bt = bt->ptr.inner;
+            }
+            if (bt != nullptr && bt->kind == SC_TY_STRUCT &&
+                bt->record != nullptr && bt->record->is_cell) {
+                return true;
+            }
+            cur = cur->member.base;
+        } else if (cur->kind == SC_EXPR_INDEX) {
+            cur = cur->index.base;
+        } else {
+            break;
+        }
+    }
+    return false;
+}
+
 static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScType *fty) {
     for (size_t i = 0; i < call->call.arg_count && i < fty->func.param_count; ++i) {
         const ScExpr *arg = call->call.args[i];
         const ScType *param = fty->func.params[i];
         if (arg->ty == nullptr || arg->ty->kind == SC_TY_ERROR || param == nullptr) continue;
+        if (arg->ty->kind == SC_TY_ARRAY && param->kind == SC_TY_PTR &&
+            sc_place_projects_into_cell(arg)) {
+            sc_diag_error(tc->ctx->diag, "SC0704", arg->span,
+                          "cannot form a pointer into a [[sc::cell]]'s inner array storage");
+            continue;
+        }
         if (sc_assignable_but_null(param, arg->ty, true)) continue;
         if (i == 0 && fty == tc->stdout_type && call->call.extent_check != nullptr) {
             ScType byte = { .kind = SC_TY_PRIM, .prim = SC_PRIM_U8, .is_const = true };
@@ -2032,6 +2061,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     sc_diag_error(tc->ctx->diag, "SC0246", e->span,
                                   "cannot borrow a packed member that requires alignment greater than one byte");
                 }
+                if (sc_place_projects_into_cell(o)) {
+                    sc_diag_error(tc->ctx->diag, "SC0704", e->span,
+                                  "cannot take a direct reference into a [[sc::cell]]'s inner storage");
+                }
                 /* A pointer to the tag would write it past the direct-write check. */
                 if (o->kind == SC_EXPR_MEMBER) {
                     const ScType *bt = o->member.base->ty;
@@ -2150,7 +2183,49 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             }
             if (tc->ctx->diag->recursion_limit_exceeded) return tc->ctx->ty_error;
             if (e->call.callee->kind == SC_EXPR_IDENT) {
-                sc_check_builtin_call(tc, e);
+                const char *cname = sc_intern_str(tc->ctx->intern, e->call.callee->ident);
+                bool is_cell_get = strcmp(cname, "sc_cell_get") == 0;
+                bool is_cell_set = strcmp(cname, "sc_cell_set") == 0;
+                bool is_cell_replace = strcmp(cname, "sc_cell_replace") == 0;
+                const ScSymEntry *csym = (is_cell_get || is_cell_set || is_cell_replace)
+                                             ? sc_lookup_sym(tc, e->call.callee->ident)
+                                             : nullptr;
+                if ((is_cell_get || is_cell_set || is_cell_replace) &&
+                    (csym == nullptr || csym->scope_depth == 0)) {
+                    size_t need_args = is_cell_get ? 1 : 2;
+                    if (e->call.arg_count != need_args) {
+                        sc_diag_error(tc->ctx->diag, "SC0704", e->span,
+                                      "cell primitive called with wrong number of arguments");
+                        e->ty = tc->ctx->ty_error;
+                        return e->ty;
+                    }
+                    const ScType *parg = e->call.args[0]->ty;
+                    if (parg == nullptr || parg->kind != SC_TY_PTR || parg->ptr.inner == nullptr ||
+                        parg->ptr.inner->kind != SC_TY_STRUCT || parg->ptr.inner->record == nullptr ||
+                        !parg->ptr.inner->record->is_cell) {
+                        sc_diag_error(tc->ctx->diag, "SC0704", e->call.args[0]->span,
+                                      "cell primitive requires a pointer to a [[sc::cell]] struct");
+                        e->ty = tc->ctx->ty_error;
+                        return e->ty;
+                    }
+                    ScType *cell_val = sc_arena_alloc(a, ScType);
+                    cell_val->kind = SC_TY_STRUCT;
+                    cell_val->record = parg->ptr.inner->record;
+                    ScType *cell_cptr = sc_make_ptr(a, sc_clone_with_const(a, cell_val, true), false, false);
+                    ScType *cfty = sc_arena_alloc(a, ScType);
+                    cfty->kind = SC_TY_FUNC;
+                    cfty->func.has_body = true;
+                    cfty->func.needs_direct_call = true;
+                    cfty->func.ret = is_cell_set ? tc->ctx->ty_void : cell_val;
+                    cfty->func.param_count = need_args;
+                    cfty->func.params = sc_arena_alloc_array(a, ScType *, need_args);
+                    cfty->func.params[0] = cell_cptr;
+                    if (need_args == 2) cfty->func.params[1] = cell_val;
+                    e->call.callee->ty = cfty;
+                    fty = cfty;
+                } else {
+                    sc_check_builtin_call(tc, e);
+                }
             }
             if (fty->kind == SC_TY_FUNC) {
                 if (!sc_require_complete_record(tc, fty->func.ret, e->span)) return tc->ctx->ty_error;
@@ -2306,6 +2381,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
         }
         case SC_EXPR_SUBSLICE: {
             ScType *bty = sc_check_expr(tc, e->subslice.base);
+            if (sc_place_projects_into_cell(e->subslice.base)) {
+                sc_diag_error(tc->ctx->diag, "SC0704", e->span,
+                              "cannot form a subslice into a [[sc::cell]]'s inner storage");
+            }
             ScType *lo_ty = sc_check_expr(tc, e->subslice.lo);
             ScType *hi_ty = sc_check_expr(tc, e->subslice.hi);
             if (!sc_type_is_unsigned_int(lo_ty) && e->subslice.lo->kind != SC_EXPR_INT) {
@@ -2486,6 +2565,12 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             if (type != nullptr && (type->kind == SC_TY_SLICE || type->kind == SC_TY_FUNC ||
                                     (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_VOID))) {
                 sc_diag_error(tc->ctx->diag, "SC0214", e->span, "this type cannot be initialized with a brace list");
+                return tc->ctx->ty_error;
+            }
+            if (type != nullptr && type->kind == SC_TY_STRUCT &&
+                type->record != nullptr && type->record->is_lock_guard) {
+                sc_diag_error(tc->ctx->diag, "SC0703", e->span,
+                              "ScLockGuard can only be created via sc_lock_acquire");
                 return tc->ctx->ty_error;
             }
             if (type != nullptr && type->kind == SC_TY_ARRAY && type->array.elem != nullptr &&
@@ -3421,6 +3506,107 @@ static void sc_register_builtins(ScTypeChecker *tc) {
     puts_ty->func.params[0] = sc_make_ptr(a, sc_make_prim(a, SC_PRIM_CHAR, true), false, false);
     sc_push_sym(tc, sc_intern(in, "puts"), puts_ty, true);
 
+    /* Built-in synchronization records: ScMutex and RAII ScLockGuard */
+    ScStructInfo *mtx_rec = sc_arena_alloc(a, ScStructInfo);
+    mtx_rec->name = sc_intern(in, "ScMutex");
+    mtx_rec->value_nesting_depth = 1;
+    mtx_rec->byte_size = 64;
+    mtx_rec->byte_align = 8;
+    mtx_rec->layout_computed = true;
+    mtx_rec->is_mutex = true;
+    mtx_rec->is_runtime_builtin = true;
+    tc->ctx->mutex_record = mtx_rec;
+
+    ScStructInfo *guard_rec = sc_arena_alloc(a, ScStructInfo);
+    guard_rec->name = sc_intern(in, "ScLockGuard");
+    guard_rec->value_nesting_depth = 1;
+    guard_rec->byte_size = tc->ctx->target->ptr_size;
+    guard_rec->byte_align = (uint32_t)tc->ctx->target->ptr_align;
+    guard_rec->layout_computed = true;
+    guard_rec->is_lock_guard = true;
+    guard_rec->is_runtime_builtin = true;
+    guard_rec->drop_fn = sc_intern(in, "sc_lock_release");
+    guard_rec->reaches_destructor = true;
+    tc->ctx->lock_guard_record = guard_rec;
+
+    ScType *mtx_ty = sc_arena_alloc(a, ScType);
+    mtx_ty->kind = SC_TY_STRUCT;
+    mtx_ty->record = mtx_rec;
+    ScType *guard_ty = sc_arena_alloc(a, ScType);
+    guard_ty->kind = SC_TY_STRUCT;
+    guard_ty->record = guard_rec;
+
+    if (tc->td_count + 2 > tc->td_cap) {
+        size_t nc = tc->td_cap == 0 ? 16 : tc->td_cap * 2;
+        ScTypedefEntry *nt = realloc(tc->typedefs, nc * sizeof(ScTypedefEntry));
+        if (nt == nullptr) abort();
+        tc->typedefs = nt;
+        tc->td_cap = nc;
+    }
+    tc->typedefs[tc->td_count++] = (ScTypedefEntry){ .name = mtx_rec->name, .type = mtx_ty };
+    tc->typedefs[tc->td_count++] = (ScTypedefEntry){ .name = guard_rec->name, .type = guard_ty };
+
+    ScType *mtx_ptr = sc_make_ptr(a, mtx_ty, false, false);
+    ScType *guard_ptr = sc_make_ptr(a, guard_ty, false, false);
+
+    /* ScLockGuard sc_lock_acquire(ScMutex *) */
+    ScType *acq_ty = sc_arena_alloc(a, ScType);
+    acq_ty->kind = SC_TY_FUNC;
+    acq_ty->func.has_body = true;
+    acq_ty->func.needs_direct_call = true;
+    acq_ty->func.ret = guard_ty;
+    acq_ty->func.param_count = 1;
+    acq_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
+    acq_ty->func.params[0] = mtx_ptr;
+    sc_push_sym(tc, sc_intern(in, "sc_lock_acquire"), acq_ty, true);
+
+    /* void sc_lock_release(ScLockGuard *) */
+    ScType *rel_ty = sc_arena_alloc(a, ScType);
+    rel_ty->kind = SC_TY_FUNC;
+    rel_ty->func.has_body = true;
+    rel_ty->func.needs_direct_call = true;
+    rel_ty->func.ret = tc->ctx->ty_void;
+    rel_ty->func.param_count = 1;
+    rel_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
+    rel_ty->func.params[0] = guard_ptr;
+    sc_push_sym(tc, sc_intern(in, "sc_lock_release"), rel_ty, true);
+
+    /* void sc_lock_unlock(ScLockGuard) */
+    ScType *unl_ty = sc_arena_alloc(a, ScType);
+    unl_ty->kind = SC_TY_FUNC;
+    unl_ty->func.has_body = true;
+    unl_ty->func.needs_direct_call = true;
+    unl_ty->func.ret = tc->ctx->ty_void;
+    unl_ty->func.param_count = 1;
+    unl_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
+    unl_ty->func.params[0] = guard_ty;
+    sc_push_sym(tc, sc_intern(in, "sc_lock_unlock"), unl_ty, true);
+
+    /* void sc_mutex_lock(ScMutex *) & void sc_mutex_unlock(ScMutex *) */
+    const char *mtx_ops[2] = { "sc_mutex_lock", "sc_mutex_unlock" };
+    for (int i = 0; i < 2; ++i) {
+        ScType *op_ty = sc_arena_alloc(a, ScType);
+        op_ty->kind = SC_TY_FUNC;
+        op_ty->func.has_body = true;
+        op_ty->func.needs_direct_call = true;
+        op_ty->func.ret = tc->ctx->ty_void;
+        op_ty->func.param_count = 1;
+        op_ty->func.params = sc_arena_alloc_array(a, ScType *, 1);
+        op_ty->func.params[0] = mtx_ptr;
+        sc_push_sym(tc, sc_intern(in, mtx_ops[i]), op_ty, true);
+    }
+
+    /* Type-generic [[sc::cell]] primitives: sc_cell_get, sc_cell_set, sc_cell_replace */
+    const char *cell_ops[3] = { "sc_cell_get", "sc_cell_set", "sc_cell_replace" };
+    for (int i = 0; i < 3; ++i) {
+        ScType *cty = sc_arena_alloc(a, ScType);
+        cty->kind = SC_TY_FUNC;
+        cty->func.has_body = true;
+        cty->func.needs_direct_call = true;
+        cty->func.ret = tc->ctx->ty_void;
+        sc_push_sym(tc, sc_intern(in, cell_ops[i]), cty, true);
+    }
+
     /* C23 <stdckdint.h>: bool ckd_add(T *res, a, b), ckd_sub, ckd_mul */
     const char *ckd_names[3] = { "ckd_add", "ckd_sub", "ckd_mul" };
     for (int i = 0; i < 3; ++i) {
@@ -3517,13 +3703,15 @@ static bool sc_supported_packed_field(const ScTargetInfo *target, ScType *type) 
 }
 
 static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
+    ScType *type = sc_resolve_type(tc, d->global.type);
+    if (!sc_require_complete_record(tc, type, d->span)) return;
+    bool is_builtin_mutex = (type->kind == SC_TY_STRUCT && type->record != nullptr &&
+                             type->record->is_mutex);
     if (!d->global.is_const && !d->global.is_atomic && !d->global.is_thread_local &&
-        d->global.guarded_by == SC_SYM_NONE) {
+        d->global.guarded_by == SC_SYM_NONE && !is_builtin_mutex) {
         sc_diag_error(tc->ctx->diag, "SC0207", d->span,
                       "unsynchronized mutable global variable is forbidden in safe mode");
     }
-    ScType *type = sc_resolve_type(tc, d->global.type);
-    if (!sc_require_complete_record(tc, type, d->span)) return;
     if (d->global.is_atomic && type->kind != SC_TY_ERROR && !sc_type_is_atomic_scalar(type)) {
         sc_diag_error(tc->ctx->diag, "SC0702", d->span,
                       "_Atomic globals are restricted to lock-free scalar integer and bool types");
@@ -3622,6 +3810,7 @@ bool sc_typecheck(ScArena *arena,
             si->is_union = d->record.is_union;
             si->completion_order = d->record.is_forward ? SIZE_MAX : d->record.has_forward ? i : 0;
             si->is_packed = d->record.is_packed;
+            si->is_cell = d->record.is_cell;
             si->is_interior_mutable = d->record.is_cell || d->record.is_forward;
             si->tagged_by = d->record.tagged_by;
             si->is_tagged_union = (d->record.tagged_by != SC_SYM_NONE);
@@ -3776,6 +3965,74 @@ bool sc_typecheck(ScArena *arena,
         }
     } while (changed);
     sc_glue_settle_destructors(out_ctx);
+
+    /* Q7 (MSC-017): Enforce Copy-only payload invariant on [[sc::cell]] structs. */
+    for (size_t i = 0; i < out_ctx->struct_count; ++i) {
+        const ScStructInfo *si = out_ctx->structs[i];
+        if (!si->is_cell) continue;
+        if (si->drop_fn != SC_SYM_NONE || si->drop_ptr_fn != SC_SYM_NONE) {
+            sc_diag_error(diag, "SC0704", si->decl_span,
+                          "[[sc::cell]] struct must be Copy-only and cannot declare [[sc::drop]] or [[sc::drop_ptr]]");
+        }
+        if (si->is_tagged_union || si->is_union) {
+            sc_diag_error(diag, "SC0704", si->decl_span,
+                          "[[sc::cell]] cannot be applied to a tagged union");
+        }
+        for (size_t f = 0; f < si->field_count; ++f) {
+            const ScType *ft = si->fields[f].type;
+            /* Unwrap fixed arrays to inspect element type. */
+            while (ft != nullptr && ft->kind == SC_TY_ARRAY) ft = ft->array.elem;
+            if (ft == nullptr || ft->kind == SC_TY_ERROR) continue;
+            bool bad = false;
+            const char *reason = nullptr;
+            if (sc_type_is_owned(ft) || sc_type_contains_owning_array(ft)) {
+                bad = true;
+                reason = "[[sc::cell]] field must be Copy-only and cannot hold _Owned or droppable types";
+            } else if (ft->kind == SC_TY_PTR || ft->kind == SC_TY_SLICE || sc_type_contains_reference(ft)) {
+                bad = true;
+                reason = "[[sc::cell]] field must be Copy-only and cannot contain references or pointers";
+            } else if (ft->kind == SC_TY_STRUCT && ft->record != nullptr) {
+                /* Transitive check for nested tagged unions, custom drops, or runtime builtins. */
+                const ScStructInfo *stack[64];
+                size_t sp = 0;
+                stack[sp++] = ft->record;
+                while (sp > 0 && !bad) {
+                    const ScStructInfo *r = stack[--sp];
+                    if (r->is_tagged_union || r->is_union) {
+                        bad = true;
+                        reason = "[[sc::cell]] field cannot contain a tagged union";
+                    } else if (r->drop_fn != SC_SYM_NONE || r->drop_ptr_fn != SC_SYM_NONE ||
+                               r->has_owned_fields || r->has_owning_array) {
+                        bad = true;
+                        reason = "[[sc::cell]] field cannot contain owned or custom-drop types";
+                    } else if (r->has_reference_fields) {
+                        bad = true;
+                        reason = "[[sc::cell]] field cannot contain references";
+                    } else if (r->is_runtime_builtin) {
+                        bad = true;
+                        reason = "[[sc::cell]] field cannot contain synchronization primitives";
+                    } else {
+                        for (size_t k = 0; k < r->field_count && sp < 64; ++k) {
+                            const ScType *sf = r->fields[k].type;
+                            while (sf != nullptr && sf->kind == SC_TY_ARRAY) sf = sf->array.elem;
+                            if (sf != nullptr && sf->kind == SC_TY_STRUCT && sf->record != nullptr) {
+                                stack[sp++] = sf->record;
+                            }
+                        }
+                    }
+                }
+            } else if (ft->kind != SC_TY_PRIM && ft->kind != SC_TY_ENUM && ft->kind != SC_TY_BITINT) {
+                bad = true;
+                reason = "[[sc::cell]] field must have a Copy-only value type";
+            } else if (ft->kind == SC_TY_PRIM && ft->prim == SC_PRIM_VOID) {
+                bad = true;
+                reason = "[[sc::cell]] field cannot have type void";
+            }
+            if (bad) {
+                sc_diag_error(diag, "SC0704", si->decl_span, reason);
+            }
+        }
+    }
 
     /* Pass 3: Register built-in safe intrinsics, function signatures & globals */
     for (size_t i = 0; i < SC_BUILTIN_COUNT; ++i) {

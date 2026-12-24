@@ -253,4 +253,29 @@ static inline void sc_mutex_destroy(ScMutex *m) {
 
 #endif
 
+/*
+ * Checked RAII Lock Guard — deterministic unlock on scope exit or explicit
+ * early release. Moving or dropping a guard ends its lock authority.
+ */
+typedef struct ScLockGuard {
+    ScMutex *mtx;
+} ScLockGuard;
+
+static inline ScLockGuard sc_lock_acquire(ScMutex *m) {
+    sc_mutex_lock(m);
+    return (ScLockGuard){ .mtx = m };
+}
+
+static inline void sc_lock_release(ScLockGuard *g) {
+    if (g != nullptr && g->mtx != nullptr) {
+        ScMutex *m = g->mtx;
+        g->mtx = nullptr;
+        sc_mutex_unlock(m);
+    }
+}
+
+static inline void sc_lock_unlock(ScLockGuard g) {
+    sc_lock_release(&g);
+}
+
 #endif /* SC_STDLIB_SYNC_H */

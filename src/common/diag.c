@@ -92,8 +92,10 @@ static const char *sc_safety_help(const char *code) {
         { "SC0505", "Prove the pointer is non-null before assigning it, or use a nullable slot and handle nullptr." },
         { "SC0601", "Use a valid index or range, or guard it against the buffer length before accessing it." },
         { "SC0602", "Check that the index is nonnegative and in range before converting it to size_t." },
+        { "SC0701", "Use a Send type when transferring or protecting data across threads or mutex boundaries." },
         { "SC0702", "Use a Sync type such as an appropriate atomic type for a global shared value." },
         { "SC0703", "Acquire the required mutex before accessing the protected value." },
+        { "SC0704", "Keep [[sc::cell]] payloads Copy-only and access them by value via sc_cell_get, sc_cell_set, or sc_cell_replace." },
     };
     for (size_t i = 0; i < sizeof hints / sizeof hints[0]; ++i) {
         if (strcmp(code, hints[i].code) == 0) return hints[i].help;

@@ -20,6 +20,7 @@
 #include "backend/lir.h"
 #include "codegen/emit_c23.h"
 #include "common/target.h"
+#include "driver/cbackend.h"
 #include "driver/frontend.h"
 #include "test_process.h"
 
@@ -28,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <unistd.h>
 
 typedef struct CheckResult {
     bool ok;
@@ -686,6 +688,576 @@ static void test_group4_sync_traps_and_contention(const char *self) {
     }
 }
 
+static void run_filc_sc_program(const char *label, const char *src) {
+    ScTargetInfo target = sc_target_default();
+    FILE *df = tmpfile();
+    REQUIRE(df != nullptr);
+
+    ScFrontendSource s = { .path = "<thread-wf-exec>", .text = src, .length = strlen(src) };
+    ScFrontendOptions opts = {
+        .sources = &s,
+        .source_count = 1,
+        .target = &target,
+        .diagnostics = df,
+    };
+    ScFrontend fe = {};
+    sc_frontend_init(&fe, &opts);
+    ScFrontendStage stage = sc_frontend_run(&fe, SC_STAGE_CHECKED);
+    if (stage != SC_STAGE_CHECKED || fe.failed || sc_diag_has_errors(&fe.diag)) {
+        REQUIRE(fflush(df) == 0 && fseek(df, 0, SEEK_SET) == 0);
+        char diag[4096] = {};
+        size_t dn = fread(diag, 1, sizeof(diag) - 1, df);
+        diag[dn] = '\0';
+        fprintf(stderr, "FAIL [thread_wf_test] frontend failed for exec test %s:\n%s\n", label, diag);
+        exit(1);
+    }
+
+    char out_path[256];
+    char c_path[264];
+    snprintf(out_path, sizeof out_path, "build/tests/sc_thread_wf_%ld_%s", (long)getpid(), label);
+    snprintf(c_path, sizeof c_path, "%s.c", out_path);
+
+    ScCBackendOptions cbo = {
+        .compiler = "/opt/fil/bin/filcc",
+        .output_path = out_path,
+        .filc = true,
+        .warnings_as_errors = true,
+    };
+    bool built = sc_cbackend_build(&fe, &cbo);
+    sc_frontend_destroy(&fe);
+    REQUIRE(fclose(df) == 0);
+    if (!built) {
+        fprintf(stderr, "FAIL [thread_wf_test] Fil-C build failed for %s\n", label);
+        exit(1);
+    }
+
+    Result r = run_command_timeout((const char *const[]){ out_path, nullptr }, 15);
+    (void)unlink(out_path);
+    (void)unlink(c_path);
+    if (r.status != 0) {
+        fprintf(stderr, "FAIL [thread_wf_test] Fil-C execution failed for %s (status=%d)\nout=%s\nerr=%s\n",
+                label, r.status, r.out.data, r.err.data);
+        free_result(r);
+        exit(1);
+    }
+    free_result(r);
+}
+
+/* -------------------------------------------------------------------------
+ * Group 5: MSC-017 Wave B — Cell Copy-only, encapsulation, cell primitives,
+ *          and flowck interior-mutable tag invalidation (Gap 17.6)
+ * ------------------------------------------------------------------------- */
+static void test_group5_cell_encapsulation_and_flow(void) {
+    /* 5a. Copy-only payload invariant on [[sc::cell]] (SC0704) */
+    expect_fail("cell with _Owned pointer field",
+        "[[sc::cell]] struct BadOwned { int * _Owned _Nullable p; };\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell with _Owned slice field",
+        "[[sc::cell]] struct BadSlice { int s[_Slice] _Owned; };\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell with [[sc::drop]]",
+        "[[sc::cell]] [[sc::drop(drop_c)]] struct BadDrop { int v; };\n"
+        "static void drop_c(struct BadDrop *c) { (void)c; }\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell with [[sc::drop_ptr]]",
+        "[[sc::cell]] [[sc::drop_ptr(drop_p)]] struct BadDropPtr { int v; };\n"
+        "static void drop_p(struct BadDropPtr *c) { (void)c; }\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell on tagged union",
+        "enum K : int { K_A = 0, K_B = 1 };\n"
+        "[[sc::cell]] [[sc::tagged_by(tag)]] struct BadTag {\n"
+        "    enum K tag;\n"
+        "    union { [[sc::when(K_A)]] int a; [[sc::when(K_B)]] int b; };\n"
+        "};\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell containing tagged union field",
+        "enum K : int { K_A = 0, K_B = 1 };\n"
+        "[[sc::tagged_by(tag)]] struct TU {\n"
+        "    enum K tag;\n"
+        "    union { [[sc::when(K_A)]] int a; [[sc::when(K_B)]] int b; };\n"
+        "};\n"
+        "[[sc::cell]] struct BadWrapTU { struct TU u; };\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell containing const pointer reference",
+        "[[sc::cell]] struct BadRef { const int * _Nullable p; };\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell containing slice reference",
+        "[[sc::cell]] struct BadSliceRef { const int s[_Slice]; };\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell containing struct with reference",
+        "struct RefWrap { const int * _Nullable p; };\n"
+        "[[sc::cell]] struct BadNestedRef { struct RefWrap w; };\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    expect_fail("cell containing ScMutex",
+        "[[sc::cell]] struct BadMtxCell { ScMutex m; };\n"
+        "int main(void) { return 0; }\n", "SC0704");
+
+    /* 5b. Reject direct references & subslices into [[sc::cell]] storage (SC0704) */
+    expect_fail("&c.field rejected",
+        "[[sc::cell]] struct C { int v; };\n"
+        "int main(void) { struct C c = { .v = 1 }; int *p = &c.v; return *p; }\n", "SC0704");
+
+    expect_fail("&c->field rejected",
+        "[[sc::cell]] struct C { int v; };\n"
+        "static const int *bad(const struct C *c) { return &c->v; }\n"
+        "int main(void) { struct C c = { .v = 1 }; return *bad(&c); }\n", "SC0704");
+
+    expect_fail("&c.arr[0] rejected",
+        "[[sc::cell]] struct C { int arr[4]; };\n"
+        "int main(void) { struct C c = { .arr = { 1, 2, 3, 4 } }; int *p = &c.arr[0u]; return *p; }\n", "SC0704");
+
+    expect_fail("&outer.c.v rejected",
+        "[[sc::cell]] struct C { int v; };\n"
+        "struct Outer { struct C c; int other; };\n"
+        "int main(void) { struct Outer o = { .c = { .v = 1 }, .other = 2 }; int *p = &o.c.v; return *p; }\n", "SC0704");
+
+    expect_fail("c.arr[0..2] subslice rejected",
+        "[[sc::cell]] struct C { int arr[4]; };\n"
+        "int main(void) { struct C c = { .arr = { 1, 2, 3, 4 } }; int s[_Slice] = c.arr[0..2]; return s[0u]; }\n", "SC0704");
+
+    expect_fail("cp->arr[0..2] subslice rejected",
+        "[[sc::cell]] struct C { int arr[4]; };\n"
+        "static int bad(const struct C *cp) { const int s[_Slice] = cp->arr[0..2]; return s[0u]; }\n"
+        "int main(void) { struct C c = { .arr = { 1, 2, 3, 4 } }; return bad(&c); }\n", "SC0704");
+
+    expect_fail("c.arr pointer decay rejected",
+        "[[sc::cell]] struct C { int arr[4]; };\n"
+        "static int read_p(const int *p) { return *p; }\n"
+        "int main(void) { struct C c = { .arr = { 1, 2, 3, 4 } }; return read_p(c.arr); }\n", "SC0704");
+
+    /* 5c. Checked sc_cell_get / sc_cell_set / sc_cell_replace (Fil-C exec + Backend B LIR) */
+    const char *cell_exec_src =
+        "[[sc::cell]] struct Counter { int v; int steps; };\n"
+        "struct Holder { struct Counter cell; int tag; };\n"
+        "static int bump_shared(const struct Counter *c, int delta) {\n"
+        "    struct Counter cur = sc_cell_get(c);\n"
+        "    struct Counter next = { .v = cur.v + delta, .steps = cur.steps + 1 };\n"
+        "    struct Counter prev = sc_cell_replace(c, next);\n"
+        "    return prev.v;\n"
+        "}\n"
+        "int main(void) {\n"
+        "    struct Holder h = { .cell = { .v = 10, .steps = 0 }, .tag = 99 };\n"
+        "    const struct Counter *alias1 = &h.cell;\n"
+        "    const struct Counter *alias2 = &h.cell;\n"
+        "    int *tag_ref = &h.tag;\n"
+        "    int old1 = bump_shared(alias1, 5);\n"
+        "    int old2 = bump_shared(alias2, 7);\n"
+        "    sc_cell_set(alias1, (struct Counter){ .v = sc_cell_get(alias2).v + *tag_ref, .steps = 3 });\n"
+        "    struct Counter fin = sc_cell_get(&h.cell);\n"
+        "    return (old1 == 10 && old2 == 15 && fin.v == 121 && fin.steps == 3) ? 0 : 1;\n"
+        "}\n";
+    run_filc_sc_program("cell_primitives", cell_exec_src);
+    CheckResult cell_lir = run_frontend_case(cell_exec_src, false, true);
+    REQUIRE(cell_lir.ok && cell_lir.lir_ok);
+
+    /* Reject cell primitives on non-cell or unnarrowed nullable pointer */
+    expect_fail("sc_cell_get on plain struct",
+        "struct Plain { int v; };\n"
+        "int main(void) { struct Plain p = { .v = 1 }; return sc_cell_get(&p).v; }\n", "SC0704");
+
+    expect_fail("sc_cell_set wrong arity",
+        "[[sc::cell]] struct C { int v; };\n"
+        "int main(void) { struct C c = { .v = 1 }; sc_cell_set(&c); return 0; }\n", "SC0704");
+
+    expect_fail("sc_cell_get on unnarrowed _Nullable cell ptr",
+        "[[sc::cell]] struct C { int v; };\n"
+        "static int bad(const struct C * _Nullable p) { return sc_cell_get(p).v; }\n"
+        "int main(void) { return bad(nullptr); }\n", "SC0505");
+
+    /* 5d. Gap 17.6: flowck interior-mutable tag invalidation across calls */
+    expect_fail("flowck invalidates const ptr tag when pointee contains [[sc::cell]]",
+        "enum Tag : int { T_INT = 0, T_CELL = 1 };\n"
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "[[sc::tagged_by(tag)]] struct MaybeCell {\n"
+        "    enum Tag tag;\n"
+        "    union { [[sc::when(T_INT)]] int n; [[sc::when(T_CELL)]] struct IntCell c; };\n"
+        "};\n"
+        "static void opaque_call(const struct MaybeCell *p) { (void)p; }\n"
+        "static int bad(const struct MaybeCell *p) {\n"
+        "    if (p->tag == T_CELL) {\n"
+        "        opaque_call(p);\n"
+        "        return p->c.v;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+        "int main(void) { return 0; }\n", "SC0504");
+
+    expect_pass("flowck preserves const ptr tag for plain non-interior-mutable tagged union",
+        "enum Tag : int { T_A = 0, T_B = 1 };\n"
+        "[[sc::tagged_by(tag)]] struct PlainTU {\n"
+        "    enum Tag tag;\n"
+        "    union { [[sc::when(T_A)]] int a; [[sc::when(T_B)]] int b; };\n"
+        "};\n"
+        "static void opaque_call(const struct PlainTU *p) { (void)p; }\n"
+        "static int ok(const struct PlainTU *p) {\n"
+        "    if (p->tag == T_A) {\n"
+        "        opaque_call(p);\n"
+        "        return p->a;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+        "int main(void) { struct PlainTU u = { .tag = T_A, .a = 5 }; return ok(&u) == 5 ? 0 : 1; }\n");
+
+    expect_pass("flowck accepts re-narrowed const ptr tag after call on interior-mutable tagged union",
+        "enum Tag : int { T_INT = 0, T_CELL = 1 };\n"
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "[[sc::tagged_by(tag)]] struct MaybeCell {\n"
+        "    enum Tag tag;\n"
+        "    union { [[sc::when(T_INT)]] int n; [[sc::when(T_CELL)]] struct IntCell c; };\n"
+        "};\n"
+        "static void opaque_call(const struct MaybeCell *p) { (void)p; }\n"
+        "static int ok(const struct MaybeCell *p) {\n"
+        "    if (p->tag == T_CELL) {\n"
+        "        opaque_call(p);\n"
+        "        if (p->tag == T_CELL) return p->c.v;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+        "int main(void) { return 0; }\n");
+}
+
+/* -------------------------------------------------------------------------
+ * Group 6: MSC-019 Wave B — Structural Send (SC0701) & Core 5 Parity
+ * ------------------------------------------------------------------------- */
+static void test_group6_send_matrix(void) {
+    /* Core 5 positive controls: WORD, CELL_WORD, MUTEX_CELL, SHARED_WORD, EXCLUSIVE_WORD */
+    expect_pass("Send positive matrix: primitives, _BitInt, enum, Cell by value, const int *, int *, Cell *, owned",
+        "enum E : int { E_ONE = 1 };\n"
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "struct SendNode { int v; const struct SendNode * _Nullable next; };\n"
+        "struct CellList { struct IntCell c; struct CellList * _Nullable next; };\n"
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_word = 1;\n"
+        "[[sc::guarded_by(g_mtx)]] static _BitInt(24) g_bi = 2;\n"
+        "[[sc::guarded_by(g_mtx)]] static enum E g_en = E_ONE;\n"
+        "[[sc::guarded_by(g_mtx)]] static struct IntCell g_cell = { .v = 3 };\n"
+        "[[sc::guarded_by(g_mtx)]] static const int * _Nullable g_shared_word = nullptr;\n"
+        "[[sc::guarded_by(g_mtx)]] static int * _Nullable g_excl_word = nullptr;\n"
+        "[[sc::guarded_by(g_mtx)]] static int * _Owned _Nullable g_owned_word = nullptr;\n"
+        "[[sc::guarded_by(g_mtx)]] static struct IntCell * _Nullable g_excl_cell = nullptr;\n"
+        "[[sc::guarded_by(g_mtx)]] static struct SendNode g_rec_ok = { .v = 1, .next = nullptr };\n"
+        "[[sc::guarded_by(g_mtx)]] static struct CellList g_rec_cell_excl = { .c = { .v = 2 }, .next = nullptr };\n"
+        "int main(void) { return 0; }\n");
+
+    /* Gap 19.1: non-Send types inside [[sc::guarded_by]] -> SC0701 */
+    expect_fail("guarded_by const Cell * rejected (SC0701, Core 5 SHARED_CELL)",
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static const struct IntCell * _Nullable g_p = nullptr;\n"
+        "int main(void) { return 0; }\n", "SC0701");
+
+    expect_fail("guarded_by struct holding const Cell * rejected (SC0701)",
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "struct Wrap { const struct IntCell * _Nullable p; };\n"
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static struct Wrap g_w = { .p = nullptr };\n"
+        "int main(void) { return 0; }\n", "SC0701");
+
+    expect_fail("guarded_by void * rejected (SC0701)",
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static void * _Nullable g_vp = nullptr;\n"
+        "int main(void) { return 0; }\n", "SC0701");
+
+    expect_fail("guarded_by const void * rejected (SC0701)",
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static const void * _Nullable g_cvp = nullptr;\n"
+        "int main(void) { return 0; }\n", "SC0701");
+
+    expect_fail("guarded_by const Cell[_Slice] rejected (SC0701)",
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "struct SliceWrap { const struct IntCell s[_Slice]; };\n"
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static struct SliceWrap * _Nullable g_sw = nullptr;\n"
+        "int main(void) { return 0; }\n", "SC0701");
+
+    expect_fail("guarded_by tagged union with non-Send variant rejected (SC0701)",
+        "enum K : int { K_INT = 0, K_BAD = 1 };\n"
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "[[sc::tagged_by(tag)]] struct BadTU {\n"
+        "    enum K tag;\n"
+        "    union { [[sc::when(K_INT)]] int n; [[sc::when(K_BAD)]] const struct IntCell * _Nullable p; };\n"
+        "};\n"
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static struct BadTU g_tu = { .tag = K_INT, .n = 1 };\n"
+        "int main(void) { return 0; }\n", "SC0701");
+
+    expect_fail("guarded_by recursive struct with Cell + const self-ptr rejected (SC0701)",
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "struct BadRec { struct IntCell c; const struct BadRec * _Nullable self; };\n"
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static struct BadRec g_r = { .c = { .v = 1 }, .self = nullptr };\n"
+        "int main(void) { return 0; }\n", "SC0701");
+
+    expect_fail("guarded_by ScLockGuard pointer rejected (SC0701)",
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static ScLockGuard * _Nullable g_gp = nullptr;\n"
+        "int main(void) { return 0; }\n", "SC0701");
+
+    expect_fail("guarded_by opaque forward struct pointer rejected (SC0701)",
+        "struct Opaque;\n"
+        "static ScMutex mtx = {};\n"
+        "[[sc::guarded_by(mtx)]] static struct Opaque * _Nullable g_op = nullptr;\n"
+        "int main(void) { return 0; }\n", "SC0701");
+}
+
+/* -------------------------------------------------------------------------
+ * Group 7: MSC-020/MSC-021 Wave B — CFG Must-Hold Lock-Guard Dataflow,
+ *          Loan Binding, Fil-C Execution & Backend B Fail-Closed SC0802
+ * ------------------------------------------------------------------------- */
+static void test_group7_cfg_lock_guards(void) {
+    /* 7a. Valid RAII + defer lock acquisition calling [[sc::requires_lock]] from main() -> Fil-C exec */
+    const char *valid_lock_exec_src =
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_counter = 0;\n"
+        "[[sc::guarded_by(g_mtx)]] static struct IntCell g_cell = { .v = 10 };\n"
+        "[[sc::requires_lock(g_mtx)]] static int bump_both(int delta) {\n"
+        "    g_counter += delta;\n"
+        "    struct IntCell cur = sc_cell_get(&g_cell);\n"
+        "    sc_cell_set(&g_cell, (struct IntCell){ .v = cur.v + delta });\n"
+        "    return g_counter;\n"
+        "}\n"
+        "int main(void) {\n"
+        "    int v1 = 0;\n"
+        "    {\n"
+        "        ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "        v1 = bump_both(5);\n"
+        "        const int *p = &g_counter;\n"
+        "        if (*p != 5) return 2;\n"
+        "    }\n"
+        "    {\n"
+        "        sc_mutex_lock(&g_mtx);\n"
+        "        defer { sc_mutex_unlock(&g_mtx); }\n"
+        "        defer { g_counter += 2; }\n"
+        "        (void)bump_both(3);\n"
+        "    }\n"
+        "    int v2 = 0;\n"
+        "    int cv = 0;\n"
+        "    {\n"
+        "        ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "        ScLockGuard g2 = g;\n"
+        "        v2 = g_counter;\n"
+        "        cv = sc_cell_get(&g_cell).v;\n"
+        "        sc_lock_unlock(g2);\n"
+        "    }\n"
+        "    return (v1 == 5 && v2 == 10 && cv == 18) ? 0 : 1;\n"
+        "}\n";
+    run_filc_sc_program("raii_and_defer_locks", valid_lock_exec_src);
+
+    /* Backend B must fail cleanly with SC0802 (never silently drop locks) */
+    CheckResult lock_lir = run_frontend_case(valid_lock_exec_src, false, true);
+    REQUIRE(lock_lir.ok);
+    REQUIRE(!lock_lir.lir_ok);
+    REQUIRE(strstr(lock_lir.diag, "SC0802") != nullptr);
+
+    /* 7b. Access after guard move into helper */
+    expect_fail("access after guard move to helper",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "static void consume_guard(ScLockGuard g) { (void)g; }\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    consume_guard(g);\n"
+        "    g_val += 1;\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    /* 7c. Access after guard move into nested block that drops */
+    expect_fail("access after guard move into inner block",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    { ScLockGuard g2 = g; }\n"
+        "    g_val += 1;\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    /* 7d. Access after early sc_lock_unlock / sc_lock_release / RAII block exit */
+    expect_fail("access after sc_lock_unlock(g)",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    sc_lock_unlock(g);\n"
+        "    g_val += 1;\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("access after sc_lock_release(&g)",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    sc_lock_release(&g);\n"
+        "    g_val += 1;\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("access after RAII guard block exit",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "int main(void) {\n"
+        "    { ScLockGuard g = sc_lock_acquire(&g_mtx); g_val += 1; }\n"
+        "    return g_val;\n"
+        "}\n", "SC0703");
+
+    /* 7e. CFG intersection at if/else and switch joins */
+    expect_fail("lock acquired on only one if branch",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "static int bad(bool cond) {\n"
+        "    if (cond) { sc_mutex_lock(&g_mtx); }\n"
+        "    int x = g_val;\n"
+        "    if (cond) { sc_mutex_unlock(&g_mtx); }\n"
+        "    return x;\n"
+        "}\n"
+        "int main(void) { return bad(true); }\n", "SC0703");
+
+    expect_fail("guard unlocked on only one if branch",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "static int bad(bool cond) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    if (cond) { sc_lock_unlock(g); }\n"
+        "    return g_val;\n"
+        "}\n"
+        "int main(void) { return bad(false); }\n", "SC0703");
+
+    expect_fail("lock acquired on only one switch case",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "static int bad(int k) {\n"
+        "    switch (k) {\n"
+        "        case 0: sc_mutex_lock(&g_mtx); break;\n"
+        "        default: break;\n"
+        "    }\n"
+        "    return g_val;\n"
+        "}\n"
+        "int main(void) { return bad(0); }\n", "SC0703");
+
+    /* 7f. Lock released inside loop body (loop-header intersection!) */
+    expect_fail("lock released inside while loop body",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "int main(void) {\n"
+        "    sc_mutex_lock(&g_mtx);\n"
+        "    int i = 0;\n"
+        "    while (i < 2) {\n"
+        "        g_val += 1;\n"
+        "        sc_mutex_unlock(&g_mtx);\n"
+        "        i += 1;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    /* 7g. defer LIFO ordering accessing guarded data AFTER unlock */
+    expect_fail("defer LIFO runs guarded access after unlock",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "int main(void) {\n"
+        "    sc_mutex_lock(&g_mtx);\n"
+        "    defer { g_val += 1; }\n"
+        "    defer { sc_mutex_unlock(&g_mtx); }\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("defer accesses guarded data after early sc_lock_unlock(g)",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    defer { g_val += 1; }\n"
+        "    sc_lock_unlock(g);\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    /* 7h. goto bypassing lock acquisition */
+    expect_fail("goto bypassing sc_mutex_lock",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "static int bad(bool skip) {\n"
+        "    if (skip) goto after_lock;\n"
+        "    sc_mutex_lock(&g_mtx);\n"
+        "after_lock:\n"
+        "    return g_val;\n"
+        "}\n"
+        "int main(void) { return bad(true); }\n", "SC0703");
+
+    /* 7i. Guarded-loan binding: borrowed pointer/subslice used after guard release */
+    expect_fail("borrowed pointer to guarded data used after guard block exit",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 42;\n"
+        "int main(void) {\n"
+        "    const int * _Nullable p = nullptr;\n"
+        "    {\n"
+        "        ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "        p = &g_val;\n"
+        "    }\n"
+        "    if (p != nullptr) return *p;\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("borrowed pointer to guarded data used after unlock + relock",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 42;\n"
+        "int main(void) {\n"
+        "    const int * _Nullable p = nullptr;\n"
+        "    {\n"
+        "        ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "        p = &g_val;\n"
+        "    }\n"
+        "    {\n"
+        "        ScLockGuard g2 = sc_lock_acquire(&g_mtx);\n"
+        "        if (p != nullptr) return *p;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("borrowed subslice of guarded array used after early unlock",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_arr[4] = { 1, 2, 3, 4 };\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    const int s[_Slice] = g_arr[0..4];\n"
+        "    sc_lock_unlock(g);\n"
+        "    return s[0u];\n"
+        "}\n", "SC0703");
+
+    /* 7j. Self-relock, leaked imperative lock, and forged guard rejected */
+    expect_fail("self-relock deadlock rejected",
+        "static ScMutex g_mtx = {};\n"
+        "int main(void) {\n"
+        "    ScLockGuard g1 = sc_lock_acquire(&g_mtx);\n"
+        "    ScLockGuard g2 = sc_lock_acquire(&g_mtx);\n"
+        "    (void)g1; (void)g2;\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("leaked imperative lock on return rejected",
+        "static ScMutex g_mtx = {};\n"
+        "int main(void) {\n"
+        "    sc_mutex_lock(&g_mtx);\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("forged ScLockGuard brace initializer rejected",
+        "int main(void) {\n"
+        "    ScLockGuard g = {};\n"
+        "    (void)g;\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--probe") == 0) {
         return run_trap_probe(argv[2]);
@@ -694,6 +1266,10 @@ int main(int argc, char **argv) {
     test_group2_sync_tls_atomic();
     test_group3_locks_and_escapes();
     test_group4_sync_traps_and_contention(argv[0]);
+    test_group5_cell_encapsulation_and_flow();
+    test_group6_send_matrix();
+    test_group7_cfg_lock_guards();
     puts("PASS [thread_wf_test] MSC-017 restrict/alias, MSC-019 Sync/TLS/Atomic, MSC-020/021 locks/escapes, sync.h traps & contention");
+    puts("PASS [thread_wf_test] Wave B: MSC-017 Cell/flowck, MSC-019 Send/Core5, MSC-020/021 CFG lock-guards/loans & Fil-C exec");
     return 0;
 }

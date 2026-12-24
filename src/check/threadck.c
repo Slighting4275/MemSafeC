@@ -34,16 +34,19 @@
  *       conflicting mutation or reborrow.
  */
 
-typedef struct ScSyncRecord {
+typedef struct ScTraitRecord {
     const ScStructInfo *record;
-    const struct ScSyncRecord *parent;
-} ScSyncRecord;
+    bool checking_sync;
+    const struct ScTraitRecord *parent;
+} ScTraitRecord;
 
 static bool sc_type_is_sync(ScDiagEngine *diag, ScSpan span, const ScType *ty,
-                            const ScSyncRecord *records);
+                            const ScTraitRecord *records);
+static bool sc_type_is_send(ScDiagEngine *diag, ScSpan span, const ScType *ty,
+                            const ScTraitRecord *records);
 
 static bool sc_type_is_sync_impl(ScDiagEngine *diag, ScSpan span, const ScType *ty,
-                                 const ScSyncRecord *records) {
+                                 const ScTraitRecord *records) {
     switch (ty->kind) {
         case SC_TY_PRIM:
             return ty->prim != SC_PRIM_VOID;
@@ -52,14 +55,17 @@ static bool sc_type_is_sync_impl(ScDiagEngine *diag, ScSpan span, const ScType *
         case SC_TY_BITINT:
             return true;
         case SC_TY_STRUCT: {
-            if (ty->record == nullptr || ty->record->is_interior_mutable) {
-                return false; /* Q14: Cell<T> is never Sync */
+            if (ty->record == nullptr) return false;
+            if (ty->record->is_mutex) return true;
+            if (ty->record->is_lock_guard) return false;
+            if (ty->record->is_interior_mutable || ty->record->value_nesting_depth == 0) {
+                return false; /* Q14: Cell<T> and opaque records are never Sync */
             }
             /* A back edge through a pointer adds no new fields to check. */
-            for (const ScSyncRecord *r = records; r != nullptr; r = r->parent) {
-                if (r->record == ty->record) return true;
+            for (const ScTraitRecord *r = records; r != nullptr; r = r->parent) {
+                if (r->record == ty->record && r->checking_sync) return true;
             }
-            ScSyncRecord current = { .record = ty->record, .parent = records };
+            ScTraitRecord current = { .record = ty->record, .checking_sync = true, .parent = records };
             for (size_t i = 0; i < ty->record->field_count; ++i) {
                 if (!sc_type_is_sync(diag, span, ty->record->fields[i].type, &current)) {
                     return false;
@@ -70,7 +76,7 @@ static bool sc_type_is_sync_impl(ScDiagEngine *diag, ScSpan span, const ScType *
         case SC_TY_ARRAY:
             return sc_type_is_sync(diag, span, ty->array.elem, records);
         case SC_TY_SLICE:
-            if (ty->slice.is_owned || !ty->slice.is_const_elem) return false;
+            if (ty->slice.elem == nullptr || ty->slice.is_owned || !ty->slice.is_const_elem) return false;
             return sc_type_is_sync(diag, span, ty->slice.elem, records);
         case SC_TY_PTR:
             if (ty->ptr.inner == nullptr || ty->ptr.is_owned) return false;
@@ -85,10 +91,67 @@ static bool sc_type_is_sync_impl(ScDiagEngine *diag, ScSpan span, const ScType *
 }
 
 static bool sc_type_is_sync(ScDiagEngine *diag, ScSpan span, const ScType *ty,
-                            const ScSyncRecord *records) {
+                            const ScTraitRecord *records) {
     if (ty == nullptr) return false; /* Fail closed */
     if (!sc_recursion_enter(diag, span)) return false;
     bool result = sc_type_is_sync_impl(diag, span, ty, records);
+    sc_recursion_leave(diag);
+    return result;
+}
+
+static bool sc_type_is_send_impl(ScDiagEngine *diag, ScSpan span, const ScType *ty,
+                                 const ScTraitRecord *records) {
+    switch (ty->kind) {
+        case SC_TY_PRIM:
+            return ty->prim != SC_PRIM_VOID;
+        case SC_TY_ENUM:
+        case SC_TY_NULLPTR:
+        case SC_TY_BITINT:
+            return true;
+        case SC_TY_STRUCT: {
+            if (ty->record == nullptr) return false;
+            if (ty->record->is_mutex) return true;
+            if (ty->record->is_lock_guard) return false; /* POSIX lock guard must unlock on locking thread */
+            if (ty->record->value_nesting_depth == 0) return false; /* Opaque forward record: fail closed */
+            /* [[sc::cell]] structs are Send iff all fields are Send (and remain !Sync). */
+            for (const ScTraitRecord *r = records; r != nullptr; r = r->parent) {
+                if (r->record == ty->record && !r->checking_sync) return true;
+            }
+            ScTraitRecord current = { .record = ty->record, .checking_sync = false, .parent = records };
+            for (size_t i = 0; i < ty->record->field_count; ++i) {
+                if (!sc_type_is_send(diag, span, ty->record->fields[i].type, &current)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case SC_TY_ARRAY:
+            return sc_type_is_send(diag, span, ty->array.elem, records);
+        case SC_TY_SLICE:
+            if (ty->slice.elem == nullptr) return false;
+            if (!ty->slice.is_owned && ty->slice.is_const_elem) {
+                return sc_type_is_sync(diag, span, ty->slice.elem, records);
+            }
+            return sc_type_is_send(diag, span, ty->slice.elem, records);
+        case SC_TY_PTR:
+            if (ty->ptr.inner == nullptr) return false;
+            if (ty->ptr.inner->kind == SC_TY_PRIM && ty->ptr.inner->prim == SC_PRIM_VOID) {
+                return false; /* void * / const void * / void *_Owned: !Send */
+            }
+            if (!ty->ptr.is_owned && ty->ptr.inner->is_const) {
+                return sc_type_is_sync(diag, span, ty->ptr.inner, records);
+            }
+            return sc_type_is_send(diag, span, ty->ptr.inner, records);
+        default:
+            return false; /* SC_TY_ERROR / SC_TY_FUNC / unknown: fail closed */
+    }
+}
+
+static bool sc_type_is_send(ScDiagEngine *diag, ScSpan span, const ScType *ty,
+                            const ScTraitRecord *records) {
+    if (ty == nullptr) return false; /* Fail closed */
+    if (!sc_recursion_enter(diag, span)) return false;
+    bool result = sc_type_is_send_impl(diag, span, ty, records);
     sc_recursion_leave(diag);
     return result;
 }
@@ -102,6 +165,7 @@ typedef struct ScGlobalInfo {
     bool is_const;
     bool is_atomic;
     bool is_thread_local;
+    bool is_mutex;
     ScSymId guarded_by;
     bool accessed_by_addr_taken;
     bool written_by_addr_taken;
@@ -151,6 +215,7 @@ typedef struct ScThreadCtx {
 
     const ScSymId *held_locks;
     uint8_t held_lock_count;
+    bool check_locks_in_ast;
     bool emit_diags;
     bool taint_changed;
 
@@ -612,7 +677,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
 static void sc_thread_place_subexprs(ScThreadCtx *tc, const ScExpr *e) {
     if (e == nullptr) return;
     if (e->kind == SC_EXPR_IDENT) {
-        if (tc->emit_diags && e->required_guard != SC_SYM_NONE && !sc_lock_held(tc, e->required_guard)) {
+        if (tc->emit_diags && tc->check_locks_in_ast && e->required_guard != SC_SYM_NONE && !sc_lock_held(tc, e->required_guard)) {
             sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0703", e->span,
                          "access to [[sc::guarded_by]] variable requires holding its mutex",
                          nullptr, 0,
@@ -677,7 +742,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
     if (e == nullptr) return empty;
     switch (e->kind) {
         case SC_EXPR_IDENT: {
-            if (tc->emit_diags && e->required_guard != SC_SYM_NONE && !sc_lock_held(tc, e->required_guard)) {
+            if (tc->emit_diags && tc->check_locks_in_ast && e->required_guard != SC_SYM_NONE && !sc_lock_held(tc, e->required_guard)) {
                 sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0703", e->span,
                              "access to [[sc::guarded_by]] variable requires holding its mutex",
                              nullptr, 0,
@@ -692,7 +757,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
                 return empty;
             }
             size_t gi = sc_find_global(tc, e->ident);
-            if (gi != SIZE_MAX && !tc->globals[gi].is_const) {
+            if (gi != SIZE_MAX && !tc->globals[gi].is_const && !tc->globals[gi].is_mutex) {
                 /* Direct read of a mutable global conflicts with any live mutable borrow of it. */
                 sc_invalidate_global_borrows(tc, tc->globals[gi].name, false, false, SC_SYM_NONE,
                                              init_local_skip, e->span);
@@ -710,7 +775,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
                     ScRefOrigin out = {};
                     out.from_tls = g->is_thread_local;
                     out.from_guarded = (g->guarded_by != SC_SYM_NONE);
-                    if (!g->is_const) {
+                    if (!g->is_const && !g->is_mutex) {
                         out.mut_global = g->name;
                         out.mut_is_write = is_mut;
                         out.mut_has_field = root.has_field;
@@ -810,10 +875,10 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
         case SC_EXPR_CALL: {
             (void)sc_thread_expr(tc, e->call.callee, SIZE_MAX);
 
-            /* 1. Interprocedural [[sc::requires_lock]] check at call site */
+            /* 1. Interprocedural [[sc::requires_lock]] check at call site (initializers only; function bodies use CFG pass) */
             const ScType *cty = e->call.callee->ty;
             const ScType *fty = (cty != nullptr && cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
-            if (tc->emit_diags && fty != nullptr && fty->kind == SC_TY_FUNC) {
+            if (tc->emit_diags && tc->check_locks_in_ast && fty != nullptr && fty->kind == SC_TY_FUNC) {
                 for (uint8_t li = 0; li < fty->func.requires_lock_count; ++li) {
                     if (!sc_lock_held(tc, fty->func.requires_locks[li])) {
                         sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0703", e->span,
@@ -1073,11 +1138,14 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
                     /* Static-local initializers run with no locks held. */
                     const ScSymId *saved_locks = tc->held_locks;
                     uint8_t saved_count = tc->held_lock_count;
+                    bool saved_ast_locks = tc->check_locks_in_ast;
                     tc->held_locks = nullptr;
                     tc->held_lock_count = 0;
+                    tc->check_locks_in_ast = true;
                     init_o = sc_thread_expr(tc, s->var.init, SIZE_MAX);
                     tc->held_locks = saved_locks;
                     tc->held_lock_count = saved_count;
+                    tc->check_locks_in_ast = saved_ast_locks;
                     sc_emit_escape_error(tc, init_o, s->span, false, "a static variable initializer");
                 } else {
                     init_o = sc_thread_expr(tc, s->var.init, SIZE_MAX);
@@ -1198,6 +1266,1520 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
     }
 }
 
+/* =========================================================================
+ * Pass 6: CFG Must-Hold Lock-Guard Dataflow & Guarded-Loan Binding
+ *         (MSC-020 / MSC-021)
+ *
+ * Builds an exact per-function CFG over statements (honoring ScExitPlan
+ * LIFO defer + drop order on block exit, return, break, continue, goto,
+ * if/else, switch, loops, short-circuit &&/||, and ternary ?:) and solves
+ * a monotone must-hold/may-hold + guarded-loan dataflow fixpoint:
+ *   - Must-hold joins INTERSECT incoming held-lock sets (never union).
+ *   - May-hold joins UNION incoming held-lock sets (catching self-relock
+ *     and leaked imperative locks on return).
+ *   - Guard moves/drops/unlocks remove lock authority and invalidate any
+ *     local reference/subslice derived from [[sc::guarded_by(mtx)]].
+ * ========================================================================= */
+
+static constexpr uint32_t SC_LOCK_LOCAL_NONE = UINT32_MAX;
+static constexpr uint32_t SC_LOCK_MTX_NONE   = UINT32_MAX;
+static constexpr uint32_t SC_LOCK_MTX_MULTI  = UINT32_MAX - 1u;
+
+static inline bool sc_bs_get(const uint64_t *w, size_t bit) {
+    return (w[bit >> 6] & (1ULL << (bit & 63u))) != 0;
+}
+static inline void sc_bs_set(uint64_t *w, size_t bit) {
+    w[bit >> 6] |= (1ULL << (bit & 63u));
+}
+static inline void sc_bs_clear(uint64_t *w, size_t bit) {
+    w[bit >> 6] &= ~(1ULL << (bit & 63u));
+}
+
+static bool sc_type_is_lock_guard_ty(const ScType *ty) {
+    return ty != nullptr && ty->kind == SC_TY_STRUCT &&
+           ty->record != nullptr && ty->record->is_lock_guard;
+}
+
+typedef enum ScLockOpKind : uint8_t {
+    SC_LOP_ACQUIRE_GUARD = 0,
+    SC_LOP_ACQUIRE_IMPERATIVE,
+    SC_LOP_RELEASE_IMPERATIVE,
+    SC_LOP_GUARD_MOVE,
+    SC_LOP_GUARD_DROP,
+    SC_LOP_REQUIRE_LOCK,
+    SC_LOP_LOAN_SET,
+    SC_LOP_LOAN_CLEAR,
+    SC_LOP_LOAN_COPY,
+    SC_LOP_LOAN_USE,
+} ScLockOpKind;
+
+typedef struct ScLockOp {
+    ScLockOpKind kind;
+    ScSpan span;
+    uint32_t local;
+    uint32_t src_local;
+    uint32_t mtx;
+    bool flag; /* is_call for REQUIRE_LOCK; overwrite_whole for LOAN_SET/COPY */
+} ScLockOp;
+
+typedef struct ScLockBlock {
+    ScLockOp *ops;
+    size_t op_count;
+    size_t op_cap;
+    uint32_t *succs;
+    size_t succ_count;
+    size_t succ_cap;
+    uint32_t *preds;
+    size_t pred_count;
+    size_t pred_cap;
+    bool closed;
+    bool is_return;
+    ScSpan return_span;
+} ScLockBlock;
+
+typedef struct ScLockLocal {
+    ScSymId name;
+    const void *decl;
+    const ScType *type;
+    bool is_lock_guard;
+    bool has_ref;
+} ScLockLocal;
+
+typedef struct ScLockScopeVar {
+    ScSymId name;
+    uint32_t local_id;
+    const void *decl;
+} ScLockScopeVar;
+
+typedef struct ScLockLabel {
+    ScSymId name;
+    uint32_t block;
+} ScLockLabel;
+
+typedef struct ScLockCfg {
+    const ScThreadCtx *tc;
+    ScLockBlock *blocks;
+    uint32_t block_count;
+    uint32_t block_cap;
+    uint32_t cur_block;
+
+    ScLockLocal *locals;
+    uint32_t local_count;
+    uint32_t local_cap;
+
+    ScLockScopeVar *scope;
+    size_t scope_count;
+    size_t scope_cap;
+
+    ScLockLabel *labels;
+    size_t label_count;
+    size_t label_cap;
+
+    uint32_t break_target;
+    uint32_t continue_target;
+} ScLockCfg;
+
+static uint32_t sc_lcfg_add_block(ScLockCfg *cfg) {
+    if (cfg->block_count >= cfg->block_cap) {
+        uint32_t nc = cfg->block_cap == 0 ? 16 : cfg->block_cap * 2;
+        ScLockBlock *nb = realloc(cfg->blocks, nc * sizeof(ScLockBlock));
+        if (nb == nullptr) abort();
+        cfg->blocks = nb;
+        cfg->block_cap = nc;
+    }
+    uint32_t id = cfg->block_count++;
+    cfg->blocks[id] = (ScLockBlock){};
+    return id;
+}
+
+static void sc_lcfg_add_edge(ScLockCfg *cfg, uint32_t from, uint32_t to) {
+    ScLockBlock *b = &cfg->blocks[from];
+    for (size_t i = 0; i < b->succ_count; ++i) {
+        if (b->succs[i] == to) return;
+    }
+    if (b->succ_count >= b->succ_cap) {
+        size_t nc = b->succ_cap == 0 ? 4 : b->succ_cap * 2;
+        uint32_t *ns = realloc(b->succs, nc * sizeof(uint32_t));
+        if (ns == nullptr) abort();
+        b->succs = ns;
+        b->succ_cap = nc;
+    }
+    b->succs[b->succ_count++] = to;
+
+    ScLockBlock *dst = &cfg->blocks[to];
+    if (dst->pred_count >= dst->pred_cap) {
+        size_t nc = dst->pred_cap == 0 ? 4 : dst->pred_cap * 2;
+        uint32_t *np = realloc(dst->preds, nc * sizeof(uint32_t));
+        if (np == nullptr) abort();
+        dst->preds = np;
+        dst->pred_cap = nc;
+    }
+    dst->preds[dst->pred_count++] = from;
+}
+
+static void sc_lcfg_emit(ScLockCfg *cfg, ScLockOp op) {
+    ScLockBlock *b = &cfg->blocks[cfg->cur_block];
+    if (b->closed) return;
+    if (b->op_count >= b->op_cap) {
+        size_t nc = b->op_cap == 0 ? 16 : b->op_cap * 2;
+        ScLockOp *no = realloc(b->ops, nc * sizeof(ScLockOp));
+        if (no == nullptr) abort();
+        b->ops = no;
+        b->op_cap = nc;
+    }
+    b->ops[b->op_count++] = op;
+}
+
+static void sc_lcfg_jump(ScLockCfg *cfg, uint32_t target) {
+    ScLockBlock *b = &cfg->blocks[cfg->cur_block];
+    if (!b->closed) {
+        sc_lcfg_add_edge(cfg, cfg->cur_block, target);
+        b->closed = true;
+    }
+}
+
+static uint32_t sc_lcfg_label_block(ScLockCfg *cfg, ScSymId name) {
+    for (size_t i = 0; i < cfg->label_count; ++i) {
+        if (cfg->labels[i].name == name) return cfg->labels[i].block;
+    }
+    if (cfg->label_count >= cfg->label_cap) {
+        size_t nc = cfg->label_cap == 0 ? 8 : cfg->label_cap * 2;
+        ScLockLabel *nl = realloc(cfg->labels, nc * sizeof(ScLockLabel));
+        if (nl == nullptr) abort();
+        cfg->labels = nl;
+        cfg->label_cap = nc;
+    }
+    uint32_t bb = sc_lcfg_add_block(cfg);
+    cfg->labels[cfg->label_count++] = (ScLockLabel){ .name = name, .block = bb };
+    return bb;
+}
+
+static uint32_t sc_lcfg_add_local(ScLockCfg *cfg, ScSymId name, const ScType *type,
+                                  const void *decl, bool push_scope) {
+    if (cfg->local_count >= cfg->local_cap) {
+        uint32_t nc = cfg->local_cap == 0 ? 32 : cfg->local_cap * 2;
+        ScLockLocal *nl = realloc(cfg->locals, nc * sizeof(ScLockLocal));
+        if (nl == nullptr) abort();
+        cfg->locals = nl;
+        cfg->local_cap = nc;
+    }
+    uint32_t id = cfg->local_count++;
+    cfg->locals[id] = (ScLockLocal){
+        .name = name,
+        .decl = decl,
+        .type = type,
+        .is_lock_guard = sc_type_is_lock_guard_ty(type),
+        .has_ref = sc_type_contains_reference(type),
+    };
+    if (push_scope && name != SC_SYM_NONE) {
+        if (cfg->scope_count >= cfg->scope_cap) {
+            size_t nc = cfg->scope_cap == 0 ? 32 : cfg->scope_cap * 2;
+            ScLockScopeVar *ns = realloc(cfg->scope, nc * sizeof(ScLockScopeVar));
+            if (ns == nullptr) abort();
+            cfg->scope = ns;
+            cfg->scope_cap = nc;
+        }
+        cfg->scope[cfg->scope_count++] = (ScLockScopeVar){
+            .name = name,
+            .local_id = id,
+            .decl = decl,
+        };
+    }
+    return id;
+}
+
+static uint32_t sc_lcfg_lookup_var(const ScLockCfg *cfg, ScSymId name) {
+    if (name == SC_SYM_NONE) return SC_LOCK_LOCAL_NONE;
+    for (size_t i = cfg->scope_count; i > 0; --i) {
+        if (cfg->scope[i - 1].name == name) return cfg->scope[i - 1].local_id;
+    }
+    return SC_LOCK_LOCAL_NONE;
+}
+
+static uint32_t sc_lcfg_lookup_decl(const ScLockCfg *cfg, const void *decl) {
+    if (decl == nullptr) return SC_LOCK_LOCAL_NONE;
+    for (size_t i = cfg->scope_count; i > 0; --i) {
+        if (cfg->scope[i - 1].decl == decl) return cfg->scope[i - 1].local_id;
+    }
+    for (uint32_t i = cfg->local_count; i > 0; --i) {
+        if (cfg->locals[i - 1].decl == decl) return i - 1;
+    }
+    return SC_LOCK_LOCAL_NONE;
+}
+
+static uint32_t sc_lcfg_extract_global_mutex(const ScLockCfg *cfg, const ScExpr *arg) {
+    if (arg == nullptr || arg->kind != SC_EXPR_UNARY || arg->unary.op != SC_TOK_AMP) {
+        return SC_LOCK_MTX_NONE;
+    }
+    const ScExpr *op = arg->unary.operand;
+    if (op == nullptr || op->kind != SC_EXPR_IDENT) return SC_LOCK_MTX_NONE;
+    if (sc_lcfg_lookup_var(cfg, op->ident) != SC_LOCK_LOCAL_NONE) return SC_LOCK_MTX_NONE;
+    size_t gi = sc_find_global(cfg->tc, op->ident);
+    return gi != SIZE_MAX ? (uint32_t)gi : SC_LOCK_MTX_NONE;
+}
+
+static uint32_t sc_lcfg_extract_guard_ident(const ScLockCfg *cfg, const ScExpr *e) {
+    if (e == nullptr || e->kind != SC_EXPR_IDENT) return SC_LOCK_LOCAL_NONE;
+    uint32_t lid = sc_lcfg_lookup_var(cfg, e->ident);
+    if (lid != SC_LOCK_LOCAL_NONE && cfg->locals[lid].is_lock_guard) return lid;
+    return SC_LOCK_LOCAL_NONE;
+}
+
+typedef struct ScLockExprVal {
+    bool is_acquire;
+    uint32_t acquire_mtx;
+    bool is_guard_move;
+    uint32_t guard_src;
+    bool has_loan_mtx;
+    uint32_t loan_mtx;
+    uint32_t loan_local;
+} ScLockExprVal;
+
+static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool allow_guard_move);
+static void sc_lcfg_lower_stmt(ScLockCfg *cfg, const ScStmt *s);
+
+static void sc_lcfg_lower_exit(ScLockCfg *cfg, const ScExitPlan *plan, ScSpan span) {
+    if (plan == nullptr) return;
+    for (uint32_t i = 0; i < plan->count; ++i) {
+        const ScExitAction *a = &plan->actions[i];
+        if (a->kind == SC_EXIT_DEFER) {
+            if (!cfg->blocks[cfg->cur_block].closed) {
+                sc_lcfg_lower_stmt(cfg, a->stmt);
+            }
+        } else if (a->kind == SC_EXIT_DROP && !a->returned) {
+            uint32_t lid = sc_lcfg_lookup_decl(cfg, a->decl);
+            if (lid != SC_LOCK_LOCAL_NONE && cfg->locals[lid].is_lock_guard) {
+                sc_lcfg_emit(cfg, (ScLockOp){
+                    .kind = SC_LOP_GUARD_DROP,
+                    .span = span,
+                    .local = lid,
+                });
+            }
+        }
+    }
+}
+
+/* Classify whether an lvalue expression is rooted at a local or a guarded global. */
+static bool sc_lcfg_lvalue_guarded_global(const ScLockCfg *cfg, const ScExpr *e, uint32_t *out_mtx) {
+    const ScExpr *cur = e;
+    while (cur != nullptr) {
+        if (cur->kind == SC_EXPR_MEMBER && !cur->member.is_arrow) {
+            cur = cur->member.base;
+        } else if (cur->kind == SC_EXPR_INDEX && cur->index.base->ty != nullptr &&
+                   cur->index.base->ty->kind == SC_TY_ARRAY) {
+            cur = cur->index.base;
+        } else {
+            break;
+        }
+    }
+    if (cur != nullptr && cur->kind == SC_EXPR_IDENT &&
+        sc_lcfg_lookup_var(cfg, cur->ident) == SC_LOCK_LOCAL_NONE) {
+        size_t gi = sc_find_global(cfg->tc, cur->ident);
+        if (gi != SIZE_MAX && cfg->tc->globals[gi].guarded_by != SC_SYM_NONE) {
+            size_t mi = sc_find_global(cfg->tc, cfg->tc->globals[gi].guarded_by);
+            if (mi != SIZE_MAX) {
+                *out_mtx = (uint32_t)mi;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static uint32_t sc_lcfg_lvalue_local_root(const ScLockCfg *cfg, const ScExpr *e, bool *out_whole) {
+    bool whole = true;
+    const ScExpr *cur = e;
+    while (cur != nullptr) {
+        if (cur->kind == SC_EXPR_MEMBER && !cur->member.is_arrow) {
+            whole = false;
+            cur = cur->member.base;
+        } else if (cur->kind == SC_EXPR_INDEX && cur->index.base->ty != nullptr &&
+                   cur->index.base->ty->kind == SC_TY_ARRAY) {
+            whole = false;
+            cur = cur->index.base;
+        } else {
+            break;
+        }
+    }
+    if (cur != nullptr && cur->kind == SC_EXPR_IDENT) {
+        uint32_t lid = sc_lcfg_lookup_var(cfg, cur->ident);
+        if (lid != SC_LOCK_LOCAL_NONE) {
+            *out_whole = whole;
+            return lid;
+        }
+    }
+    *out_whole = false;
+    return SC_LOCK_LOCAL_NONE;
+}
+
+static void sc_lcfg_lower_place_indices(ScLockCfg *cfg, const ScExpr *e) {
+    if (e == nullptr) return;
+    if (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) {
+        sc_lcfg_lower_place_indices(cfg, e->member.base);
+    } else if (e->kind == SC_EXPR_INDEX && e->index.base->ty != nullptr &&
+               e->index.base->ty->kind == SC_TY_ARRAY) {
+        sc_lcfg_lower_place_indices(cfg, e->index.base);
+        (void)sc_lcfg_lower_expr(cfg, e->index.index, false);
+    }
+}
+
+static void sc_lcfg_bind_loan(ScLockCfg *cfg, uint32_t dst_local, ScLockExprVal val,
+                              bool overwrite_whole, ScSpan span) {
+    if (dst_local == SC_LOCK_LOCAL_NONE || !cfg->locals[dst_local].has_ref) return;
+    if (val.has_loan_mtx) {
+        sc_lcfg_emit(cfg, (ScLockOp){
+            .kind = SC_LOP_LOAN_SET,
+            .span = span,
+            .local = dst_local,
+            .mtx = val.loan_mtx,
+            .flag = overwrite_whole,
+        });
+    } else if (val.loan_local != SC_LOCK_LOCAL_NONE) {
+        sc_lcfg_emit(cfg, (ScLockOp){
+            .kind = SC_LOP_LOAN_COPY,
+            .span = span,
+            .local = dst_local,
+            .src_local = val.loan_local,
+            .flag = overwrite_whole,
+        });
+    } else if (overwrite_whole) {
+        sc_lcfg_emit(cfg, (ScLockOp){
+            .kind = SC_LOP_LOAN_CLEAR,
+            .span = span,
+            .local = dst_local,
+        });
+    }
+}
+
+static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool allow_guard_move) {
+    ScLockExprVal empty = { .acquire_mtx = SC_LOCK_MTX_NONE, .guard_src = SC_LOCK_LOCAL_NONE,
+                            .loan_mtx = SC_LOCK_MTX_NONE, .loan_local = SC_LOCK_LOCAL_NONE };
+    if (e == nullptr) return empty;
+    if (!sc_recursion_enter(cfg->tc->diag, e->span)) return empty;
+
+    ScLockExprVal res = empty;
+    switch (e->kind) {
+        case SC_EXPR_IDENT: {
+            if (e->required_guard != SC_SYM_NONE) {
+                size_t mi = sc_find_global(cfg->tc, e->required_guard);
+                if (mi != SIZE_MAX) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_REQUIRE_LOCK,
+                        .span = e->span,
+                        .mtx = (uint32_t)mi,
+                        .flag = false,
+                    });
+                }
+            }
+            uint32_t lid = sc_lcfg_lookup_var(cfg, e->ident);
+            if (lid != SC_LOCK_LOCAL_NONE) {
+                if (allow_guard_move && cfg->locals[lid].is_lock_guard) {
+                    res.is_guard_move = true;
+                    res.guard_src = lid;
+                }
+                if (cfg->locals[lid].has_ref) {
+                    res.loan_local = lid;
+                }
+            }
+            break;
+        }
+        case SC_EXPR_UNARY: {
+            if (e->unary.op == SC_TOK_AMP) {
+                uint32_t gmtx = SC_LOCK_MTX_NONE;
+                if (sc_lcfg_lvalue_guarded_global(cfg, e->unary.operand, &gmtx)) {
+                    sc_lcfg_lower_place_indices(cfg, e->unary.operand);
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_REQUIRE_LOCK,
+                        .span = e->span,
+                        .mtx = gmtx,
+                        .flag = false,
+                    });
+                    res.has_loan_mtx = true;
+                    res.loan_mtx = gmtx;
+                    break;
+                }
+                ScLockExprVal inner = sc_lcfg_lower_expr(cfg, e->unary.operand, false);
+                res.has_loan_mtx = inner.has_loan_mtx;
+                res.loan_mtx = inner.loan_mtx;
+                res.loan_local = inner.loan_local;
+                break;
+            }
+            if (e->unary.op == SC_TOK_STAR) {
+                ScLockExprVal inner = sc_lcfg_lower_expr(cfg, e->unary.operand, false);
+                if (inner.loan_local != SC_LOCK_LOCAL_NONE) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_LOAN_USE,
+                        .span = e->span,
+                        .local = inner.loan_local,
+                    });
+                }
+                if (sc_type_contains_reference(e->ty)) {
+                    res.has_loan_mtx = inner.has_loan_mtx;
+                    res.loan_mtx = inner.loan_mtx;
+                    res.loan_local = inner.loan_local;
+                }
+                break;
+            }
+            (void)sc_lcfg_lower_expr(cfg, e->unary.operand, false);
+            break;
+        }
+        case SC_EXPR_BINARY: {
+            ScTokKind op = e->binary.op;
+            if (op == SC_TOK_AMPAMP || op == SC_TOK_PIPEPIPE) {
+                (void)sc_lcfg_lower_expr(cfg, e->binary.lhs, false);
+                uint32_t rhs_bb = sc_lcfg_add_block(cfg);
+                uint32_t done_bb = sc_lcfg_add_block(cfg);
+                if (!cfg->blocks[cfg->cur_block].closed) {
+                    sc_lcfg_add_edge(cfg, cfg->cur_block, rhs_bb);
+                    sc_lcfg_add_edge(cfg, cfg->cur_block, done_bb);
+                    cfg->blocks[cfg->cur_block].closed = true;
+                }
+                cfg->cur_block = rhs_bb;
+                (void)sc_lcfg_lower_expr(cfg, e->binary.rhs, false);
+                sc_lcfg_jump(cfg, done_bb);
+                cfg->cur_block = done_bb;
+                break;
+            }
+            if (op == SC_TOK_EQ) {
+                bool whole = false;
+                uint32_t lhs_lid = sc_lcfg_lvalue_local_root(cfg, e->binary.lhs, &whole);
+                bool lhs_is_guard = (lhs_lid != SC_LOCK_LOCAL_NONE && whole && cfg->locals[lhs_lid].is_lock_guard);
+                ScLockExprVal rhs_v = sc_lcfg_lower_expr(cfg, e->binary.rhs, lhs_is_guard);
+                if (!lhs_is_guard) {
+                    /* Moving a guard into a non-local slot consumes it out of the caller. */
+                    uint32_t rhs_gid = sc_lcfg_extract_guard_ident(cfg, e->binary.rhs);
+                    if (rhs_gid != SC_LOCK_LOCAL_NONE) {
+                        sc_lcfg_emit(cfg, (ScLockOp){
+                            .kind = SC_LOP_GUARD_MOVE,
+                            .span = e->span,
+                            .local = SC_LOCK_LOCAL_NONE,
+                            .src_local = rhs_gid,
+                        });
+                    }
+                }
+                if (e->binary.overwrite != nullptr && lhs_is_guard) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_GUARD_DROP,
+                        .span = e->span,
+                        .local = lhs_lid,
+                    });
+                }
+                if (lhs_is_guard) {
+                    if (rhs_v.is_acquire) {
+                        sc_lcfg_emit(cfg, (ScLockOp){
+                            .kind = SC_LOP_ACQUIRE_GUARD,
+                            .span = e->span,
+                            .local = lhs_lid,
+                            .mtx = rhs_v.acquire_mtx,
+                        });
+                    } else if (rhs_v.is_guard_move) {
+                        sc_lcfg_emit(cfg, (ScLockOp){
+                            .kind = SC_LOP_GUARD_MOVE,
+                            .span = e->span,
+                            .local = lhs_lid,
+                            .src_local = rhs_v.guard_src,
+                        });
+                    }
+                } else if (lhs_lid != SC_LOCK_LOCAL_NONE) {
+                    sc_lcfg_lower_place_indices(cfg, e->binary.lhs);
+                    sc_lcfg_bind_loan(cfg, lhs_lid, rhs_v, whole, e->span);
+                } else {
+                    (void)sc_lcfg_lower_expr(cfg, e->binary.lhs, false);
+                }
+                if (sc_type_contains_reference(e->ty)) {
+                    res.has_loan_mtx = rhs_v.has_loan_mtx;
+                    res.loan_mtx = rhs_v.loan_mtx;
+                    res.loan_local = rhs_v.loan_local;
+                }
+                break;
+            }
+            (void)sc_lcfg_lower_expr(cfg, e->binary.lhs, false);
+            (void)sc_lcfg_lower_expr(cfg, e->binary.rhs, false);
+            break;
+        }
+        case SC_EXPR_TERNARY: {
+            (void)sc_lcfg_lower_expr(cfg, e->ternary.cond, false);
+            uint32_t tmp_id = SC_LOCK_LOCAL_NONE;
+            if (sc_type_contains_reference(e->ty) || sc_type_is_lock_guard_ty(e->ty)) {
+                tmp_id = sc_lcfg_add_local(cfg, SC_SYM_NONE, e->ty, nullptr, false);
+            }
+            uint32_t then_bb = sc_lcfg_add_block(cfg);
+            uint32_t else_bb = sc_lcfg_add_block(cfg);
+            uint32_t join_bb = sc_lcfg_add_block(cfg);
+            if (!cfg->blocks[cfg->cur_block].closed) {
+                sc_lcfg_add_edge(cfg, cfg->cur_block, then_bb);
+                sc_lcfg_add_edge(cfg, cfg->cur_block, else_bb);
+                cfg->blocks[cfg->cur_block].closed = true;
+            }
+            const ScExpr *branches[2] = { e->ternary.then_expr, e->ternary.else_expr };
+            const uint32_t bbs[2] = { then_bb, else_bb };
+            for (int bi = 0; bi < 2; ++bi) {
+                cfg->cur_block = bbs[bi];
+                ScLockExprVal bv = sc_lcfg_lower_expr(cfg, branches[bi], allow_guard_move);
+                if (tmp_id != SC_LOCK_LOCAL_NONE) {
+                    if (cfg->locals[tmp_id].is_lock_guard) {
+                        if (bv.is_acquire) {
+                            sc_lcfg_emit(cfg, (ScLockOp){
+                                .kind = SC_LOP_ACQUIRE_GUARD,
+                                .span = branches[bi]->span,
+                                .local = tmp_id,
+                                .mtx = bv.acquire_mtx,
+                            });
+                        } else if (bv.is_guard_move) {
+                            sc_lcfg_emit(cfg, (ScLockOp){
+                                .kind = SC_LOP_GUARD_MOVE,
+                                .span = branches[bi]->span,
+                                .local = tmp_id,
+                                .src_local = bv.guard_src,
+                            });
+                        }
+                    } else {
+                        sc_lcfg_bind_loan(cfg, tmp_id, bv, true, branches[bi]->span);
+                    }
+                }
+                sc_lcfg_jump(cfg, join_bb);
+            }
+            cfg->cur_block = join_bb;
+            if (tmp_id != SC_LOCK_LOCAL_NONE) {
+                if (cfg->locals[tmp_id].is_lock_guard) {
+                    res.is_guard_move = true;
+                    res.guard_src = tmp_id;
+                } else {
+                    res.loan_local = tmp_id;
+                }
+            }
+            break;
+        }
+        case SC_EXPR_CALL: {
+            bool direct = (e->call.callee->kind == SC_EXPR_IDENT &&
+                           sc_lcfg_lookup_var(cfg, e->call.callee->ident) == SC_LOCK_LOCAL_NONE);
+            const char *cname = (direct && cfg->tc->sema != nullptr && cfg->tc->sema->intern != nullptr)
+                                    ? sc_intern_str(cfg->tc->sema->intern, e->call.callee->ident)
+                                    : nullptr;
+            if (cname != nullptr) {
+                if (strcmp(cname, "sc_lock_acquire") == 0 && e->call.arg_count == 1) {
+                    uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
+                    if (mi != SC_LOCK_MTX_NONE) {
+                        res.is_acquire = true;
+                        res.acquire_mtx = mi;
+                    }
+                    break;
+                }
+                if (strcmp(cname, "sc_lock_unlock") == 0 && e->call.arg_count == 1) {
+                    ScLockExprVal av = sc_lcfg_lower_expr(cfg, e->call.args[0], true);
+                    if (av.is_guard_move) {
+                        sc_lcfg_emit(cfg, (ScLockOp){
+                            .kind = SC_LOP_GUARD_MOVE,
+                            .span = e->span,
+                            .local = SC_LOCK_LOCAL_NONE,
+                            .src_local = av.guard_src,
+                        });
+                    }
+                    break;
+                }
+                if (strcmp(cname, "sc_lock_release") == 0 && e->call.arg_count == 1) {
+                    const ScExpr *a0 = e->call.args[0];
+                    if (a0->kind == SC_EXPR_UNARY && a0->unary.op == SC_TOK_AMP) {
+                        uint32_t gid = sc_lcfg_extract_guard_ident(cfg, a0->unary.operand);
+                        if (gid != SC_LOCK_LOCAL_NONE) {
+                            sc_lcfg_emit(cfg, (ScLockOp){
+                                .kind = SC_LOP_GUARD_DROP,
+                                .span = e->span,
+                                .local = gid,
+                            });
+                            break;
+                        }
+                    }
+                    (void)sc_lcfg_lower_expr(cfg, a0, false);
+                    break;
+                }
+                if (strcmp(cname, "sc_mutex_lock") == 0 && e->call.arg_count == 1) {
+                    uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
+                    if (mi != SC_LOCK_MTX_NONE) {
+                        sc_lcfg_emit(cfg, (ScLockOp){
+                            .kind = SC_LOP_ACQUIRE_IMPERATIVE,
+                            .span = e->span,
+                            .mtx = mi,
+                        });
+                    }
+                    break;
+                }
+                if (strcmp(cname, "sc_mutex_unlock") == 0 && e->call.arg_count == 1) {
+                    uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
+                    if (mi != SC_LOCK_MTX_NONE) {
+                        sc_lcfg_emit(cfg, (ScLockOp){
+                            .kind = SC_LOP_RELEASE_IMPERATIVE,
+                            .span = e->span,
+                            .mtx = mi,
+                        });
+                    }
+                    break;
+                }
+            }
+
+            (void)sc_lcfg_lower_expr(cfg, e->call.callee, false);
+            const ScType *cty = e->call.callee->ty;
+            const ScType *fty = (cty != nullptr && cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
+            if (fty != nullptr && fty->kind == SC_TY_FUNC) {
+                for (uint8_t li = 0; li < fty->func.requires_lock_count; ++li) {
+                    size_t mi = sc_find_global(cfg->tc, fty->func.requires_locks[li]);
+                    if (mi != SIZE_MAX) {
+                        sc_lcfg_emit(cfg, (ScLockOp){
+                            .kind = SC_LOP_REQUIRE_LOCK,
+                            .span = e->span,
+                            .mtx = (uint32_t)mi,
+                            .flag = true,
+                        });
+                    }
+                }
+            }
+            uint32_t ret_tmp = sc_type_contains_reference(e->ty)
+                                   ? sc_lcfg_add_local(cfg, SC_SYM_NONE, e->ty, nullptr, false)
+                                   : SC_LOCK_LOCAL_NONE;
+            for (size_t i = 0; i < e->call.arg_count; ++i) {
+                const ScExpr *arg = e->call.args[i];
+                bool moves_guard = sc_type_is_lock_guard_ty(arg->ty);
+                ScLockExprVal av = sc_lcfg_lower_expr(cfg, arg, moves_guard);
+                if (av.is_guard_move) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_GUARD_MOVE,
+                        .span = arg->span,
+                        .local = SC_LOCK_LOCAL_NONE,
+                        .src_local = av.guard_src,
+                    });
+                } else if (av.is_acquire) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_ACQUIRE_GUARD,
+                        .span = arg->span,
+                        .local = SC_LOCK_LOCAL_NONE,
+                        .mtx = av.acquire_mtx,
+                    });
+                }
+                if (av.loan_local != SC_LOCK_LOCAL_NONE) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_LOAN_USE,
+                        .span = arg->span,
+                        .local = av.loan_local,
+                    });
+                }
+                bool noescape = (fty != nullptr && fty->kind == SC_TY_FUNC && i < fty->func.param_count &&
+                                 fty->func.params[i]->kind == SC_TY_PTR && fty->func.params[i]->ptr.is_noescape);
+                if (ret_tmp != SC_LOCK_LOCAL_NONE && !noescape) {
+                    sc_lcfg_bind_loan(cfg, ret_tmp, av, false, e->span);
+                }
+            }
+            if (ret_tmp != SC_LOCK_LOCAL_NONE) {
+                res.loan_local = ret_tmp;
+            }
+            break;
+        }
+        case SC_EXPR_MEMBER: {
+            ScLockExprVal bv = sc_lcfg_lower_expr(cfg, e->member.base, false);
+            if (e->member.is_arrow && bv.loan_local != SC_LOCK_LOCAL_NONE) {
+                sc_lcfg_emit(cfg, (ScLockOp){
+                    .kind = SC_LOP_LOAN_USE,
+                    .span = e->span,
+                    .local = bv.loan_local,
+                });
+            }
+            if (sc_type_contains_reference(e->ty)) {
+                res.has_loan_mtx = bv.has_loan_mtx;
+                res.loan_mtx = bv.loan_mtx;
+                res.loan_local = bv.loan_local;
+            }
+            break;
+        }
+        case SC_EXPR_INDEX: {
+            ScLockExprVal bv = sc_lcfg_lower_expr(cfg, e->index.base, false);
+            if (e->index.base->ty != nullptr && e->index.base->ty->kind == SC_TY_SLICE &&
+                bv.loan_local != SC_LOCK_LOCAL_NONE) {
+                sc_lcfg_emit(cfg, (ScLockOp){
+                    .kind = SC_LOP_LOAN_USE,
+                    .span = e->span,
+                    .local = bv.loan_local,
+                });
+            }
+            (void)sc_lcfg_lower_expr(cfg, e->index.index, false);
+            if (sc_type_contains_reference(e->ty)) {
+                res.has_loan_mtx = bv.has_loan_mtx;
+                res.loan_mtx = bv.loan_mtx;
+                res.loan_local = bv.loan_local;
+            }
+            break;
+        }
+        case SC_EXPR_SUBSLICE: {
+            uint32_t gmtx = SC_LOCK_MTX_NONE;
+            if (sc_lcfg_lvalue_guarded_global(cfg, e->subslice.base, &gmtx)) {
+                sc_lcfg_lower_place_indices(cfg, e->subslice.base);
+                sc_lcfg_emit(cfg, (ScLockOp){
+                    .kind = SC_LOP_REQUIRE_LOCK,
+                    .span = e->span,
+                    .mtx = gmtx,
+                    .flag = false,
+                });
+                (void)sc_lcfg_lower_expr(cfg, e->subslice.lo, false);
+                (void)sc_lcfg_lower_expr(cfg, e->subslice.hi, false);
+                res.has_loan_mtx = true;
+                res.loan_mtx = gmtx;
+                break;
+            }
+            ScLockExprVal bv = sc_lcfg_lower_expr(cfg, e->subslice.base, false);
+            if (e->subslice.base->ty != nullptr && e->subslice.base->ty->kind == SC_TY_SLICE &&
+                bv.loan_local != SC_LOCK_LOCAL_NONE) {
+                sc_lcfg_emit(cfg, (ScLockOp){
+                    .kind = SC_LOP_LOAN_USE,
+                    .span = e->span,
+                    .local = bv.loan_local,
+                });
+            }
+            (void)sc_lcfg_lower_expr(cfg, e->subslice.lo, false);
+            (void)sc_lcfg_lower_expr(cfg, e->subslice.hi, false);
+            res.has_loan_mtx = bv.has_loan_mtx;
+            res.loan_mtx = bv.loan_mtx;
+            res.loan_local = bv.loan_local;
+            break;
+        }
+        case SC_EXPR_TAKE:
+            (void)sc_lcfg_lower_expr(cfg, e->take.place, false);
+            break;
+        case SC_EXPR_CAST:
+        case SC_EXPR_BIT_CAST: {
+            ScLockExprVal iv = sc_lcfg_lower_expr(cfg, e->cast.expr, false);
+            if (sc_type_contains_reference(e->ty)) {
+                res.has_loan_mtx = iv.has_loan_mtx;
+                res.loan_mtx = iv.loan_mtx;
+                res.loan_local = iv.loan_local;
+            }
+            break;
+        }
+        case SC_EXPR_INIT_LIST: {
+            uint32_t tmp_id = sc_type_contains_reference(e->ty)
+                                  ? sc_lcfg_add_local(cfg, SC_SYM_NONE, e->ty, nullptr, false)
+                                  : SC_LOCK_LOCAL_NONE;
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                const ScExpr *iv_expr = e->init_list.items[i].value;
+                bool moves_guard = sc_type_is_lock_guard_ty(iv_expr->ty);
+                ScLockExprVal iv = sc_lcfg_lower_expr(cfg, iv_expr, moves_guard);
+                if (iv.is_guard_move) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_GUARD_MOVE,
+                        .span = iv_expr->span,
+                        .local = SC_LOCK_LOCAL_NONE,
+                        .src_local = iv.guard_src,
+                    });
+                } else if (iv.is_acquire) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_ACQUIRE_GUARD,
+                        .span = iv_expr->span,
+                        .local = SC_LOCK_LOCAL_NONE,
+                        .mtx = iv.acquire_mtx,
+                    });
+                }
+                if (tmp_id != SC_LOCK_LOCAL_NONE) {
+                    sc_lcfg_bind_loan(cfg, tmp_id, iv, false, iv_expr->span);
+                }
+            }
+            if (tmp_id != SC_LOCK_LOCAL_NONE) res.loan_local = tmp_id;
+            break;
+        }
+        default:
+            break;
+    }
+
+    sc_recursion_leave(cfg->tc->diag);
+    return res;
+}
+
+static void sc_lcfg_lower_stmt(ScLockCfg *cfg, const ScStmt *s) {
+    if (s == nullptr) return;
+    if (!sc_recursion_enter(cfg->tc->diag, s->span)) return;
+
+    switch (s->kind) {
+        case SC_STMT_BLOCK: {
+            size_t saved_scope = cfg->scope_count;
+            for (size_t i = 0; i < s->block.count; ++i) {
+                sc_lcfg_lower_stmt(cfg, s->block.stmts[i]);
+            }
+            sc_lcfg_lower_exit(cfg, &s->exit, s->span);
+            cfg->scope_count = saved_scope;
+            break;
+        }
+        case SC_STMT_VAR: {
+            if (s->var.is_static) {
+                /* Static locals are checked in Pass 5 with no locks held. */
+                (void)sc_lcfg_add_local(cfg, s->var.name, s->var.resolved_type, s, true);
+                break;
+            }
+            bool is_guard = sc_type_is_lock_guard_ty(s->var.resolved_type);
+            ScLockExprVal init_v = { .acquire_mtx = SC_LOCK_MTX_NONE, .guard_src = SC_LOCK_LOCAL_NONE,
+                                     .loan_mtx = SC_LOCK_MTX_NONE, .loan_local = SC_LOCK_LOCAL_NONE };
+            if (s->var.init != nullptr) {
+                init_v = sc_lcfg_lower_expr(cfg, s->var.init, is_guard);
+            }
+            uint32_t lid = sc_lcfg_add_local(cfg, s->var.name, s->var.resolved_type, s, true);
+            if (is_guard) {
+                if (init_v.is_acquire) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_ACQUIRE_GUARD,
+                        .span = s->span,
+                        .local = lid,
+                        .mtx = init_v.acquire_mtx,
+                    });
+                } else if (init_v.is_guard_move) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_GUARD_MOVE,
+                        .span = s->span,
+                        .local = lid,
+                        .src_local = init_v.guard_src,
+                    });
+                }
+            } else {
+                sc_lcfg_bind_loan(cfg, lid, init_v, true, s->span);
+            }
+            break;
+        }
+        case SC_STMT_EXPR: {
+            ScLockExprVal v = sc_lcfg_lower_expr(cfg, s->expr.expr, false);
+            if (v.is_acquire) {
+                /* Discarded temporary guard: acquires and immediately drops. */
+                sc_lcfg_emit(cfg, (ScLockOp){
+                    .kind = SC_LOP_ACQUIRE_GUARD,
+                    .span = s->span,
+                    .local = SC_LOCK_LOCAL_NONE,
+                    .mtx = v.acquire_mtx,
+                });
+            }
+            break;
+        }
+        case SC_STMT_IF: {
+            (void)sc_lcfg_lower_expr(cfg, s->if_s.cond, false);
+            uint32_t then_bb = sc_lcfg_add_block(cfg);
+            uint32_t else_bb = s->if_s.else_br != nullptr ? sc_lcfg_add_block(cfg) : SC_BLOCK_NONE;
+            uint32_t join_bb = sc_lcfg_add_block(cfg);
+            if (!cfg->blocks[cfg->cur_block].closed) {
+                sc_lcfg_add_edge(cfg, cfg->cur_block, then_bb);
+                sc_lcfg_add_edge(cfg, cfg->cur_block, else_bb != SC_BLOCK_NONE ? else_bb : join_bb);
+                cfg->blocks[cfg->cur_block].closed = true;
+            }
+            cfg->cur_block = then_bb;
+            sc_lcfg_lower_stmt(cfg, s->if_s.then_br);
+            sc_lcfg_jump(cfg, join_bb);
+            if (else_bb != SC_BLOCK_NONE) {
+                cfg->cur_block = else_bb;
+                sc_lcfg_lower_stmt(cfg, s->if_s.else_br);
+                sc_lcfg_jump(cfg, join_bb);
+            }
+            cfg->cur_block = join_bb;
+            break;
+        }
+        case SC_STMT_WHILE: {
+            uint32_t hdr_bb = sc_lcfg_add_block(cfg);
+            uint32_t body_bb = sc_lcfg_add_block(cfg);
+            uint32_t exit_bb = sc_lcfg_add_block(cfg);
+            sc_lcfg_jump(cfg, hdr_bb);
+            cfg->cur_block = hdr_bb;
+            (void)sc_lcfg_lower_expr(cfg, s->while_s.cond, false);
+            if (!cfg->blocks[cfg->cur_block].closed) {
+                sc_lcfg_add_edge(cfg, cfg->cur_block, body_bb);
+                sc_lcfg_add_edge(cfg, cfg->cur_block, exit_bb);
+                cfg->blocks[cfg->cur_block].closed = true;
+            }
+            uint32_t prev_brk = cfg->break_target;
+            uint32_t prev_cnt = cfg->continue_target;
+            cfg->break_target = exit_bb;
+            cfg->continue_target = hdr_bb;
+            cfg->cur_block = body_bb;
+            sc_lcfg_lower_stmt(cfg, s->while_s.body);
+            sc_lcfg_jump(cfg, hdr_bb);
+            cfg->break_target = prev_brk;
+            cfg->continue_target = prev_cnt;
+            cfg->cur_block = exit_bb;
+            break;
+        }
+        case SC_STMT_DO_WHILE: {
+            uint32_t body_bb = sc_lcfg_add_block(cfg);
+            uint32_t cond_bb = sc_lcfg_add_block(cfg);
+            uint32_t exit_bb = sc_lcfg_add_block(cfg);
+            sc_lcfg_jump(cfg, body_bb);
+            uint32_t prev_brk = cfg->break_target;
+            uint32_t prev_cnt = cfg->continue_target;
+            cfg->break_target = exit_bb;
+            cfg->continue_target = cond_bb;
+            cfg->cur_block = body_bb;
+            sc_lcfg_lower_stmt(cfg, s->while_s.body);
+            sc_lcfg_jump(cfg, cond_bb);
+            cfg->cur_block = cond_bb;
+            (void)sc_lcfg_lower_expr(cfg, s->while_s.cond, false);
+            if (!cfg->blocks[cfg->cur_block].closed) {
+                sc_lcfg_add_edge(cfg, cfg->cur_block, body_bb);
+                sc_lcfg_add_edge(cfg, cfg->cur_block, exit_bb);
+                cfg->blocks[cfg->cur_block].closed = true;
+            }
+            cfg->break_target = prev_brk;
+            cfg->continue_target = prev_cnt;
+            cfg->cur_block = exit_bb;
+            break;
+        }
+        case SC_STMT_FOR: {
+            size_t saved_scope = cfg->scope_count;
+            sc_lcfg_lower_stmt(cfg, s->for_s.init);
+            uint32_t cond_bb = sc_lcfg_add_block(cfg);
+            uint32_t body_bb = sc_lcfg_add_block(cfg);
+            uint32_t step_bb = sc_lcfg_add_block(cfg);
+            uint32_t exit_bb = sc_lcfg_add_block(cfg);
+            sc_lcfg_jump(cfg, cond_bb);
+            cfg->cur_block = cond_bb;
+            if (s->for_s.cond != nullptr) {
+                (void)sc_lcfg_lower_expr(cfg, s->for_s.cond, false);
+                if (!cfg->blocks[cfg->cur_block].closed) {
+                    sc_lcfg_add_edge(cfg, cfg->cur_block, body_bb);
+                    sc_lcfg_add_edge(cfg, cfg->cur_block, exit_bb);
+                    cfg->blocks[cfg->cur_block].closed = true;
+                }
+            } else {
+                sc_lcfg_jump(cfg, body_bb);
+            }
+            uint32_t prev_brk = cfg->break_target;
+            uint32_t prev_cnt = cfg->continue_target;
+            cfg->break_target = exit_bb;
+            cfg->continue_target = step_bb;
+            cfg->cur_block = body_bb;
+            sc_lcfg_lower_stmt(cfg, s->for_s.body);
+            sc_lcfg_jump(cfg, step_bb);
+            cfg->cur_block = step_bb;
+            (void)sc_lcfg_lower_expr(cfg, s->for_s.step, false);
+            sc_lcfg_jump(cfg, cond_bb);
+            cfg->break_target = prev_brk;
+            cfg->continue_target = prev_cnt;
+            cfg->cur_block = exit_bb;
+            sc_lcfg_lower_exit(cfg, &s->exit, s->span);
+            cfg->scope_count = saved_scope;
+            break;
+        }
+        case SC_STMT_SWITCH: {
+            (void)sc_lcfg_lower_expr(cfg, s->switch_s.cond, false);
+            uint32_t dispatch_bb = cfg->cur_block;
+            uint32_t exit_bb = sc_lcfg_add_block(cfg);
+            size_t nc = s->switch_s.case_count;
+            uint32_t *case_bbs = nc > 0 ? malloc(nc * sizeof(uint32_t)) : nullptr;
+            if (nc > 0 && case_bbs == nullptr) abort();
+            bool has_default = false;
+            for (size_t ci = 0; ci < nc; ++ci) {
+                case_bbs[ci] = sc_lcfg_add_block(cfg);
+                if (s->switch_s.cases[ci].is_default) has_default = true;
+                if (!cfg->blocks[dispatch_bb].closed) {
+                    sc_lcfg_add_edge(cfg, dispatch_bb, case_bbs[ci]);
+                }
+            }
+            if (!has_default && !cfg->blocks[dispatch_bb].closed) {
+                sc_lcfg_add_edge(cfg, dispatch_bb, exit_bb);
+            }
+            cfg->blocks[dispatch_bb].closed = true;
+
+            uint32_t prev_brk = cfg->break_target;
+            cfg->break_target = exit_bb;
+            for (size_t ci = 0; ci < nc; ++ci) {
+                cfg->cur_block = case_bbs[ci];
+                size_t saved_scope = cfg->scope_count;
+                for (size_t si = 0; si < s->switch_s.cases[ci].stmt_count; ++si) {
+                    sc_lcfg_lower_stmt(cfg, s->switch_s.cases[ci].stmts[si]);
+                }
+                cfg->scope_count = saved_scope;
+                sc_lcfg_jump(cfg, ci + 1 < nc ? case_bbs[ci + 1] : exit_bb);
+            }
+            free(case_bbs);
+            cfg->break_target = prev_brk;
+            cfg->cur_block = exit_bb;
+            break;
+        }
+        case SC_STMT_BREAK:
+            sc_lcfg_lower_exit(cfg, &s->exit, s->span);
+            if (cfg->break_target != SC_BLOCK_NONE) sc_lcfg_jump(cfg, cfg->break_target);
+            cfg->cur_block = sc_lcfg_add_block(cfg);
+            break;
+        case SC_STMT_CONTINUE:
+            sc_lcfg_lower_exit(cfg, &s->exit, s->span);
+            if (cfg->continue_target != SC_BLOCK_NONE) sc_lcfg_jump(cfg, cfg->continue_target);
+            cfg->cur_block = sc_lcfg_add_block(cfg);
+            break;
+        case SC_STMT_GOTO: {
+            sc_lcfg_lower_exit(cfg, &s->exit, s->span);
+            uint32_t target = sc_lcfg_label_block(cfg, s->goto_s.label);
+            sc_lcfg_jump(cfg, target);
+            cfg->cur_block = sc_lcfg_add_block(cfg);
+            break;
+        }
+        case SC_STMT_LABEL: {
+            uint32_t lbb = sc_lcfg_label_block(cfg, s->label_s.label);
+            sc_lcfg_jump(cfg, lbb);
+            cfg->cur_block = lbb;
+            sc_lcfg_lower_stmt(cfg, s->label_s.stmt);
+            break;
+        }
+        case SC_STMT_RETURN: {
+            if (s->ret.expr != nullptr) {
+                bool moves_guard = sc_type_is_lock_guard_ty(s->ret.expr->ty);
+                ScLockExprVal rv = sc_lcfg_lower_expr(cfg, s->ret.expr, moves_guard);
+                if (rv.is_guard_move) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_GUARD_MOVE,
+                        .span = s->ret.expr->span,
+                        .local = SC_LOCK_LOCAL_NONE,
+                        .src_local = rv.guard_src,
+                    });
+                }
+                if (rv.loan_local != SC_LOCK_LOCAL_NONE) {
+                    sc_lcfg_emit(cfg, (ScLockOp){
+                        .kind = SC_LOP_LOAN_USE,
+                        .span = s->ret.expr->span,
+                        .local = rv.loan_local,
+                    });
+                }
+            }
+            sc_lcfg_lower_exit(cfg, &s->exit, s->span);
+            if (!cfg->blocks[cfg->cur_block].closed) {
+                cfg->blocks[cfg->cur_block].is_return = true;
+                cfg->blocks[cfg->cur_block].return_span = s->span;
+                cfg->blocks[cfg->cur_block].closed = true;
+            }
+            cfg->cur_block = sc_lcfg_add_block(cfg);
+            break;
+        }
+        case SC_STMT_DEFER:
+            /* Executed via ScExitPlan (SC_EXIT_DEFER) at scope exits and jumps. */
+            break;
+        case SC_STMT_ARENA:
+            sc_lcfg_lower_stmt(cfg, s->arena_s.body);
+            break;
+        default:
+            break;
+    }
+
+    sc_recursion_leave(cfg->tc->diag);
+}
+
+typedef struct ScLockState {
+    bool reachable;
+    uint64_t *must_held;
+    uint64_t *may_held;
+    uint64_t *imp_must;
+    uint64_t *imp_may;
+    uint32_t *guard_must;
+    uint32_t *guard_may;
+    uint64_t *loan_mtx; /* L * nwords */
+    uint8_t *loan_invalid; /* L */
+} ScLockState;
+
+static void sc_lstate_init(ScLockState *st, size_t nwords, uint32_t nlocals) {
+    st->reachable = false;
+    st->must_held = calloc(nwords, sizeof(uint64_t));
+    st->may_held = calloc(nwords, sizeof(uint64_t));
+    st->imp_must = calloc(nwords, sizeof(uint64_t));
+    st->imp_may = calloc(nwords, sizeof(uint64_t));
+    st->guard_must = nlocals > 0 ? malloc(nlocals * sizeof(uint32_t)) : nullptr;
+    st->guard_may = nlocals > 0 ? malloc(nlocals * sizeof(uint32_t)) : nullptr;
+    st->loan_mtx = nlocals > 0 ? calloc((size_t)nlocals * nwords, sizeof(uint64_t)) : nullptr;
+    st->loan_invalid = nlocals > 0 ? calloc(nlocals, sizeof(uint8_t)) : nullptr;
+    if (st->must_held == nullptr || st->may_held == nullptr || st->imp_must == nullptr ||
+        st->imp_may == nullptr ||
+        (nlocals > 0 && (st->guard_must == nullptr || st->guard_may == nullptr ||
+                         st->loan_mtx == nullptr || st->loan_invalid == nullptr))) {
+        abort();
+    }
+    for (uint32_t l = 0; l < nlocals; ++l) {
+        st->guard_must[l] = SC_LOCK_MTX_NONE;
+        st->guard_may[l] = SC_LOCK_MTX_NONE;
+    }
+}
+
+static void sc_lstate_free(ScLockState *st) {
+    free(st->must_held);
+    free(st->may_held);
+    free(st->imp_must);
+    free(st->imp_may);
+    free(st->guard_must);
+    free(st->guard_may);
+    free(st->loan_mtx);
+    free(st->loan_invalid);
+}
+
+static void sc_lstate_copy(ScLockState *dst, const ScLockState *src, size_t nwords, uint32_t nlocals) {
+    dst->reachable = src->reachable;
+    memcpy(dst->must_held, src->must_held, nwords * sizeof(uint64_t));
+    memcpy(dst->may_held, src->may_held, nwords * sizeof(uint64_t));
+    memcpy(dst->imp_must, src->imp_must, nwords * sizeof(uint64_t));
+    memcpy(dst->imp_may, src->imp_may, nwords * sizeof(uint64_t));
+    if (nlocals > 0) {
+        memcpy(dst->guard_must, src->guard_must, nlocals * sizeof(uint32_t));
+        memcpy(dst->guard_may, src->guard_may, nlocals * sizeof(uint32_t));
+        memcpy(dst->loan_mtx, src->loan_mtx, (size_t)nlocals * nwords * sizeof(uint64_t));
+        memcpy(dst->loan_invalid, src->loan_invalid, nlocals * sizeof(uint8_t));
+    }
+}
+
+static bool sc_lstate_equals(const ScLockState *a, const ScLockState *b, size_t nwords, uint32_t nlocals) {
+    if (a->reachable != b->reachable) return false;
+    if (memcmp(a->must_held, b->must_held, nwords * sizeof(uint64_t)) != 0) return false;
+    if (memcmp(a->may_held, b->may_held, nwords * sizeof(uint64_t)) != 0) return false;
+    if (memcmp(a->imp_must, b->imp_must, nwords * sizeof(uint64_t)) != 0) return false;
+    if (memcmp(a->imp_may, b->imp_may, nwords * sizeof(uint64_t)) != 0) return false;
+    if (nlocals > 0) {
+        if (memcmp(a->guard_must, b->guard_must, nlocals * sizeof(uint32_t)) != 0) return false;
+        if (memcmp(a->guard_may, b->guard_may, nlocals * sizeof(uint32_t)) != 0) return false;
+        if (memcmp(a->loan_mtx, b->loan_mtx, (size_t)nlocals * nwords * sizeof(uint64_t)) != 0) return false;
+        if (memcmp(a->loan_invalid, b->loan_invalid, nlocals * sizeof(uint8_t)) != 0) return false;
+    }
+    return true;
+}
+
+static void sc_lstate_join_into(ScLockState *acc, const ScLockState *pred, size_t nwords, uint32_t nlocals) {
+    if (!pred->reachable) return;
+    if (!acc->reachable) {
+        sc_lstate_copy(acc, pred, nwords, nlocals);
+        return;
+    }
+    /* Must-hold joins INTERSECT; may-hold and loans UNION. */
+    for (size_t w = 0; w < nwords; ++w) {
+        acc->must_held[w] &= pred->must_held[w];
+        acc->imp_must[w]  &= pred->imp_must[w];
+        acc->may_held[w]  |= pred->may_held[w];
+        acc->imp_may[w]   |= pred->imp_may[w];
+    }
+    for (uint32_t l = 0; l < nlocals; ++l) {
+        if (acc->guard_must[l] != pred->guard_must[l]) {
+            acc->guard_must[l] = SC_LOCK_MTX_NONE;
+        }
+        if (acc->guard_may[l] != pred->guard_may[l]) {
+            if (acc->guard_may[l] == SC_LOCK_MTX_NONE) {
+                acc->guard_may[l] = pred->guard_may[l];
+            } else if (pred->guard_may[l] != SC_LOCK_MTX_NONE) {
+                acc->guard_may[l] = SC_LOCK_MTX_MULTI;
+            }
+        }
+        uint64_t *al = &acc->loan_mtx[(size_t)l * nwords];
+        const uint64_t *pl = &pred->loan_mtx[(size_t)l * nwords];
+        for (size_t w = 0; w < nwords; ++w) al[w] |= pl[w];
+        acc->loan_invalid[l] |= pred->loan_invalid[l];
+    }
+}
+
+static void sc_lstate_recompute_held(ScLockState *st, const uint64_t *entry_locks,
+                                     size_t nwords, uint32_t nlocals, size_t nmtx) {
+    for (size_t w = 0; w < nwords; ++w) {
+        st->must_held[w] = entry_locks[w] | st->imp_must[w];
+        st->may_held[w]  = entry_locks[w] | st->imp_may[w];
+    }
+    for (uint32_t l = 0; l < nlocals; ++l) {
+        if (st->guard_must[l] < nmtx) {
+            sc_bs_set(st->must_held, st->guard_must[l]);
+            sc_bs_set(st->may_held, st->guard_must[l]);
+        }
+        if (st->guard_may[l] < nmtx) {
+            sc_bs_set(st->may_held, st->guard_may[l]);
+        }
+    }
+}
+
+static void sc_lstate_invalidate_loans_for_mtx(ScLockState *st, uint32_t mtx, size_t nwords, uint32_t nlocals) {
+    for (uint32_t l = 0; l < nlocals; ++l) {
+        const uint64_t *lm = &st->loan_mtx[(size_t)l * nwords];
+        if (sc_bs_get(lm, mtx)) {
+            st->loan_invalid[l] = 1;
+        }
+    }
+}
+
+static void sc_lstate_release_guard(ScLockState *st, uint32_t lid, const uint64_t *entry_locks,
+                                    size_t nwords, uint32_t nlocals, size_t nmtx) {
+    uint32_t old_must = st->guard_must[lid];
+    uint32_t old_may = st->guard_may[lid];
+    st->guard_must[lid] = SC_LOCK_MTX_NONE;
+    st->guard_may[lid] = SC_LOCK_MTX_NONE;
+    sc_lstate_recompute_held(st, entry_locks, nwords, nlocals, nmtx);
+    if (old_must < nmtx && !sc_bs_get(st->must_held, old_must)) {
+        sc_lstate_invalidate_loans_for_mtx(st, old_must, nwords, nlocals);
+    }
+    if (old_may < nmtx && old_may != old_must && !sc_bs_get(st->must_held, old_may)) {
+        sc_lstate_invalidate_loans_for_mtx(st, old_may, nwords, nlocals);
+    } else if (old_may == SC_LOCK_MTX_MULTI) {
+        for (uint32_t l = 0; l < nlocals; ++l) {
+            const uint64_t *lm = &st->loan_mtx[(size_t)l * nwords];
+            for (size_t w = 0; w < nwords; ++w) {
+                if ((lm[w] & ~st->must_held[w]) != 0) {
+                    st->loan_invalid[l] = 1;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+static void sc_lcfg_transfer_block(const ScLockCfg *cfg, const ScLockBlock *bb,
+                                   ScLockState *st, const uint64_t *entry_locks,
+                                   size_t nwords, size_t nmtx, bool emit_diags) {
+    if (!st->reachable) return;
+    uint32_t nlocals = cfg->local_count;
+    ScDiagEngine *diag = cfg->tc->diag;
+
+    for (size_t i = 0; i < bb->op_count; ++i) {
+        const ScLockOp *op = &bb->ops[i];
+        switch (op->kind) {
+            case SC_LOP_ACQUIRE_GUARD: {
+                if (op->mtx >= nmtx) break;
+                if (emit_diags && sc_bs_get(st->may_held, op->mtx)) {
+                    sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", op->span,
+                                 "cannot acquire mutex that may already be held on this path",
+                                 nullptr, 0,
+                                 "re-locking a non-recursive mutex deadlocks (and traps under PTHREAD_MUTEX_ERRORCHECK)",
+                                 "release the existing lock guard before acquiring the mutex again");
+                }
+                if (op->local != SC_LOCK_LOCAL_NONE) {
+                    st->guard_must[op->local] = op->mtx;
+                    st->guard_may[op->local] = op->mtx;
+                    sc_lstate_recompute_held(st, entry_locks, nwords, nlocals, nmtx);
+                }
+                break;
+            }
+            case SC_LOP_ACQUIRE_IMPERATIVE: {
+                if (op->mtx >= nmtx) break;
+                if (emit_diags && sc_bs_get(st->may_held, op->mtx)) {
+                    sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", op->span,
+                                 "cannot lock mutex that may already be held on this path",
+                                 nullptr, 0,
+                                 "re-locking a non-recursive mutex deadlocks (and traps under PTHREAD_MUTEX_ERRORCHECK)",
+                                 "unlock the mutex before acquiring it again");
+                }
+                sc_bs_set(st->imp_must, op->mtx);
+                sc_bs_set(st->imp_may, op->mtx);
+                sc_lstate_recompute_held(st, entry_locks, nwords, nlocals, nmtx);
+                break;
+            }
+            case SC_LOP_RELEASE_IMPERATIVE: {
+                if (op->mtx >= nmtx) break;
+                if (emit_diags) {
+                    if (!sc_bs_get(st->must_held, op->mtx)) {
+                        sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", op->span,
+                                     "cannot unlock mutex that is not held on all paths",
+                                     nullptr, 0,
+                                     "unlocking an unheld mutex traps at runtime",
+                                     "ensure the mutex is acquired on every path reaching this unlock");
+                    } else if (!sc_bs_get(st->imp_must, op->mtx)) {
+                        sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", op->span,
+                                     "cannot call sc_mutex_unlock on a mutex owned by an active ScLockGuard or caller contract",
+                                     nullptr, 0,
+                                     "manually unlocking a guarded mutex would cause a double-unlock on guard drop or caller return",
+                                     "release the ScLockGuard with sc_lock_unlock(guard) instead");
+                    }
+                }
+                sc_bs_clear(st->imp_must, op->mtx);
+                sc_bs_clear(st->imp_may, op->mtx);
+                sc_lstate_recompute_held(st, entry_locks, nwords, nlocals, nmtx);
+                if (!sc_bs_get(st->must_held, op->mtx)) {
+                    sc_lstate_invalidate_loans_for_mtx(st, op->mtx, nwords, nlocals);
+                }
+                break;
+            }
+            case SC_LOP_GUARD_MOVE: {
+                if (op->src_local >= nlocals) break;
+                if (op->local != SC_LOCK_LOCAL_NONE && op->local < nlocals) {
+                    uint32_t m_must = st->guard_must[op->src_local];
+                    uint32_t m_may = st->guard_may[op->src_local];
+                    st->guard_must[op->src_local] = SC_LOCK_MTX_NONE;
+                    st->guard_may[op->src_local] = SC_LOCK_MTX_NONE;
+                    st->guard_must[op->local] = m_must;
+                    st->guard_may[op->local] = m_may;
+                    sc_lstate_recompute_held(st, entry_locks, nwords, nlocals, nmtx);
+                } else {
+                    /* Moved out to callee / sc_lock_unlock / aggregate / return: ends lock authority here. */
+                    sc_lstate_release_guard(st, op->src_local, entry_locks, nwords, nlocals, nmtx);
+                }
+                break;
+            }
+            case SC_LOP_GUARD_DROP: {
+                if (op->local >= nlocals) break;
+                sc_lstate_release_guard(st, op->local, entry_locks, nwords, nlocals, nmtx);
+                break;
+            }
+            case SC_LOP_REQUIRE_LOCK: {
+                if (op->mtx >= nmtx) break;
+                if (emit_diags && !sc_bs_get(st->must_held, op->mtx)) {
+                    if (op->flag) {
+                        sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", op->span,
+                                     "calling [[sc::requires_lock]] function requires holding its mutex on all paths",
+                                     nullptr, 0,
+                                     "callee requires a mutex that is not statically proven held at this program point",
+                                     "acquire the mutex with ScLockGuard / sc_lock_acquire or annotate the caller with [[sc::requires_lock(...)]]");
+                    } else {
+                        sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", op->span,
+                                     "access to [[sc::guarded_by]] variable requires holding its mutex on all paths",
+                                     nullptr, 0,
+                                     "variable is protected by a mutex that is not statically proven held at this program point",
+                                     "acquire the mutex with ScLockGuard / sc_lock_acquire or annotate the function with [[sc::requires_lock(...)]]");
+                    }
+                }
+                break;
+            }
+            case SC_LOP_LOAN_SET: {
+                if (op->local >= nlocals || op->mtx >= nmtx) break;
+                uint64_t *lm = &st->loan_mtx[(size_t)op->local * nwords];
+                if (op->flag) {
+                    memset(lm, 0, nwords * sizeof(uint64_t));
+                    st->loan_invalid[op->local] = 0;
+                }
+                sc_bs_set(lm, op->mtx);
+                if (!sc_bs_get(st->must_held, op->mtx)) {
+                    st->loan_invalid[op->local] = 1;
+                }
+                break;
+            }
+            case SC_LOP_LOAN_CLEAR: {
+                if (op->local >= nlocals) break;
+                memset(&st->loan_mtx[(size_t)op->local * nwords], 0, nwords * sizeof(uint64_t));
+                st->loan_invalid[op->local] = 0;
+                break;
+            }
+            case SC_LOP_LOAN_COPY: {
+                if (op->local >= nlocals || op->src_local >= nlocals) break;
+                uint64_t *dl = &st->loan_mtx[(size_t)op->local * nwords];
+                const uint64_t *sl = &st->loan_mtx[(size_t)op->src_local * nwords];
+                if (op->flag) {
+                    memcpy(dl, sl, nwords * sizeof(uint64_t));
+                    st->loan_invalid[op->local] = st->loan_invalid[op->src_local];
+                } else {
+                    for (size_t w = 0; w < nwords; ++w) dl[w] |= sl[w];
+                    st->loan_invalid[op->local] |= st->loan_invalid[op->src_local];
+                }
+                break;
+            }
+            case SC_LOP_LOAN_USE: {
+                if (!emit_diags || op->local >= nlocals) break;
+                bool bad = st->loan_invalid[op->local] != 0;
+                const uint64_t *lm = &st->loan_mtx[(size_t)op->local * nwords];
+                for (size_t w = 0; !bad && w < nwords; ++w) {
+                    if ((lm[w] & ~st->must_held[w]) != 0) bad = true;
+                }
+                if (bad) {
+                    sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", op->span,
+                                 "cannot use reference derived from [[sc::guarded_by]] storage after its protecting mutex was released",
+                                 nullptr, 0,
+                                 "the protecting mutex left the must-hold set before this reference was used",
+                                 "finish using references to guarded data before unlocking or moving/dropping the lock guard");
+                }
+                break;
+            }
+        }
+    }
+
+    if (emit_diags && bb->is_return) {
+        for (size_t m = 0; m < nmtx; ++m) {
+            if (sc_bs_get(st->imp_may, m)) {
+                sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", bb->return_span,
+                             "mutex acquired with sc_mutex_lock is not released on all exit paths",
+                             nullptr, 0,
+                             "returning while still holding an imperatively locked mutex leaks the lock and causes deadlock",
+                             "pair sc_mutex_lock with `defer { sc_mutex_unlock(&mtx); }` or use an RAII ScLockGuard");
+                break;
+            }
+        }
+    }
+}
+
+static void sc_check_func_lock_cfg(const ScThreadCtx *tc, const ScDecl *fn_decl) {
+    if (fn_decl->func.body == nullptr || tc->global_count == 0) return;
+
+    ScLockCfg cfg = {
+        .tc = tc,
+        .break_target = SC_BLOCK_NONE,
+        .continue_target = SC_BLOCK_NONE,
+    };
+    cfg.cur_block = sc_lcfg_add_block(&cfg);
+
+    for (size_t p = 0; p < fn_decl->func.param_count; ++p) {
+        (void)sc_lcfg_add_local(&cfg, fn_decl->func.params[p].name,
+                                fn_decl->func.params[p].resolved_type,
+                                &fn_decl->func.params[p], true);
+    }
+    sc_lcfg_lower_stmt(&cfg, fn_decl->func.body);
+    if (!cfg.blocks[cfg.cur_block].closed) {
+        cfg.blocks[cfg.cur_block].is_return = true;
+        cfg.blocks[cfg.cur_block].return_span = fn_decl->span;
+        cfg.blocks[cfg.cur_block].closed = true;
+    }
+
+    size_t nmtx = tc->global_count;
+    size_t nwords = (nmtx + 63u) / 64u;
+    if (nwords == 0) nwords = 1;
+    uint32_t nblocks = cfg.block_count;
+    uint32_t nlocals = cfg.local_count;
+
+    uint64_t *entry_locks = calloc(nwords, sizeof(uint64_t));
+    ScLockState *in_st = calloc(nblocks, sizeof(ScLockState));
+    ScLockState *out_st = calloc(nblocks, sizeof(ScLockState));
+    ScLockState tmp = {};
+    if (entry_locks == nullptr || in_st == nullptr || out_st == nullptr) abort();
+
+    for (uint8_t li = 0; li < fn_decl->func.requires_lock_count; ++li) {
+        size_t mi = sc_find_global(tc, fn_decl->func.requires_locks[li]);
+        if (mi != SIZE_MAX) sc_bs_set(entry_locks, mi);
+    }
+
+    for (uint32_t b = 0; b < nblocks; ++b) {
+        sc_lstate_init(&in_st[b], nwords, nlocals);
+        sc_lstate_init(&out_st[b], nwords, nlocals);
+    }
+    sc_lstate_init(&tmp, nwords, nlocals);
+
+    /* Seed entry block (b == 0) with function's [[sc::requires_lock]] set. */
+    in_st[0].reachable = true;
+    memcpy(in_st[0].must_held, entry_locks, nwords * sizeof(uint64_t));
+    memcpy(in_st[0].may_held, entry_locks, nwords * sizeof(uint64_t));
+
+    /* Monotone fixpoint over the CFG (must-hold intersects at every join). */
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (uint32_t b = 0; b < nblocks; ++b) {
+            const ScLockBlock *bb = &cfg.blocks[b];
+            if (b > 0) {
+                tmp.reachable = false;
+                for (size_t p = 0; p < bb->pred_count; ++p) {
+                    sc_lstate_join_into(&tmp, &out_st[bb->preds[p]], nwords, nlocals);
+                }
+                sc_lstate_copy(&in_st[b], &tmp, nwords, nlocals);
+            } else {
+                sc_lstate_copy(&tmp, &in_st[0], nwords, nlocals);
+            }
+            sc_lcfg_transfer_block(&cfg, bb, &tmp, entry_locks, nwords, nmtx, false);
+            if (!sc_lstate_equals(&out_st[b], &tmp, nwords, nlocals)) {
+                sc_lstate_copy(&out_st[b], &tmp, nwords, nlocals);
+                changed = true;
+            }
+        }
+    }
+
+    /* Final diagnostic pass over converged block entry states. */
+    for (uint32_t b = 0; b < nblocks; ++b) {
+        sc_lstate_copy(&tmp, &in_st[b], nwords, nlocals);
+        sc_lcfg_transfer_block(&cfg, &cfg.blocks[b], &tmp, entry_locks, nwords, nmtx, true);
+    }
+
+    for (uint32_t b = 0; b < nblocks; ++b) {
+        sc_lstate_free(&in_st[b]);
+        sc_lstate_free(&out_st[b]);
+        free(cfg.blocks[b].ops);
+        free(cfg.blocks[b].succs);
+        free(cfg.blocks[b].preds);
+    }
+    sc_lstate_free(&tmp);
+    free(in_st);
+    free(out_st);
+    free(entry_locks);
+    free(cfg.blocks);
+    free(cfg.locals);
+    free(cfg.scope);
+    free(cfg.labels);
+}
+
 bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTranslationUnit *tu) {
     ScThreadCtx tc = {
         .diag = diag,
@@ -1216,12 +2798,16 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
                 if (ng == nullptr) abort();
                 tc.globals = ng;
             }
+            const ScType *gty = d->global.resolved_type;
+            bool is_mtx = (gty != nullptr && gty->kind == SC_TY_STRUCT &&
+                           gty->record != nullptr && gty->record->is_mutex);
             tc.globals[tc.global_count++] = (ScGlobalInfo){
                 .name = d->name,
                 .span = d->span,
                 .is_const = d->global.is_const,
                 .is_atomic = d->global.is_atomic,
                 .is_thread_local = d->global.is_thread_local,
+                .is_mutex = is_mtx,
                 .guarded_by = d->global.guarded_by,
             };
         } else if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
@@ -1240,7 +2826,7 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
         }
     }
 
-    /* Pass 2: Validate globals (Sync, declared mutex, global initializers with no locks held) */
+    /* Pass 2: Validate globals (Sync, Send, declared mutex, global initializers with no locks held) */
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
         if (d->kind != SC_DECL_GLOBAL) continue;
@@ -1256,6 +2842,15 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
         }
 
         if (d->global.guarded_by != SC_SYM_NONE) {
+            /* Q14 (MSC-019): [[sc::guarded_by]] globals must be Send (fail-closed). */
+            if (!sc_type_is_send(diag, d->span, d->global.resolved_type, nullptr)) {
+                if (diag->recursion_limit_exceeded) goto cleanup;
+                sc_diag_emit(diag, SC_DIAG_ERROR, "SC0701", d->span,
+                             "[[sc::guarded_by]] global variable must have a Send type",
+                             nullptr, 0,
+                             "non-Send types (such as const Cell *, void *, or ScLockGuard) cannot be shared across threads even behind a mutex",
+                             "store a Send type (such as a [[sc::cell]] struct by value or a Sync shared reference) inside [[sc::guarded_by]]");
+            }
             if (d->global.guarded_by == d->name) {
                 sc_diag_emit(diag, SC_DIAG_ERROR, "SC0703", d->span,
                              "[[sc::guarded_by]] variable cannot be guarded by itself",
@@ -1275,6 +2870,7 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
         if (d->global.init != nullptr) {
             tc.held_locks = nullptr;
             tc.held_lock_count = 0;
+            tc.check_locks_in_ast = true;
             tc.local_count = 0;
             ScRefOrigin init_o = sc_thread_expr(&tc, d->global.init, SIZE_MAX);
             sc_emit_escape_error(&tc, init_o, d->span, false, "a global initializer");
@@ -1355,19 +2951,21 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
         }
     }
 
-    /* Pass 5: Check all function bodies */
+    /* Pass 5 & 6: Check all function bodies (escapes/aliasing + CFG must-hold locks) */
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
         if (d->kind != SC_DECL_FUNC || d->func.body == nullptr) continue;
 
         tc.held_locks = d->func.requires_locks;
         tc.held_lock_count = d->func.requires_lock_count;
+        tc.check_locks_in_ast = false;
         tc.local_count = 0;
         tc.emit_diags = true;
         for (size_t p = 0; p < d->func.param_count; ++p) {
             (void)sc_push_local(&tc, d->func.params[p].name, d->func.params[p].resolved_type, true, false);
         }
         sc_thread_stmt(&tc, d->func.body);
+        sc_check_func_lock_cfg(&tc, d);
     }
 
 cleanup:

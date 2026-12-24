@@ -60,7 +60,11 @@ typedef struct ScStructInfo {
     bool has_owned_fields;
     bool has_owning_array;
     bool has_reference_fields;
+    bool is_cell;
     bool is_interior_mutable;
+    bool is_mutex;
+    bool is_lock_guard;
+    bool is_runtime_builtin;
     ScSymId drop_fn;
     ScSymId drop_ptr_fn;
     /* Drop glue (ADR 0001). reaches_destructor: dropping a value of this type
