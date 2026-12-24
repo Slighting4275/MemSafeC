@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [20.1.0] - 2026-12-23
+
 ### MSC-024 structural hardening and induction (`refactor/pp-wf-induction`)
 
 - **Preprocessor monotonic state & `WF(PPState)` induction (`a62a2a5`):** Replaced impure spelling lookup (`snprintf` + `sc_intern_n` in `sc_pp_text`), non-transactional argument caches, and live interior pointers in `src/front/pp.c` with a private monotonic chunked `ScPpArena`, pure `sc_pp_text`, transactional `sc_pp_expand_arg`, and index/slice handles. Breaks the GD35–GD44 five-row mutual-recursion cycle (`P03 ↔ P05 ↔ P06 ↔ P09 ↔ P12`) via a single written induction in [pp-wf-induction.md](docs/verification/pp-wf-induction.md), discharging `P03`, `03a`, `05a`/`05b`, expansion-scope `05c`, `06a`, `P09`, and `P12` (conditional on `lex`/`srcmgr`/`intern`). Separated `src/tools/bindgen.c` (`P08`, `P11`, and bindgen's `P10`) out of the release-blocking MSC-024 generated-binary TCB ([ADR 0007](docs/adr/0007-pp-monotonic-state-and-bindgen-tcb.md)); `src/front/pp.c` stays in the compiler frontend TCB.
