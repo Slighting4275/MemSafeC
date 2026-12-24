@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [20.3.0] - 2026-12-24
+
 ### Source-only `[filc_c]` C-bridge compilation & package-scoped `[[sc::filc_extern]]` — Wave 1C (`feat/pkg-wave1c-filc-bridge`)
 
 - **Package-scoped `[[sc::filc_extern]]` language gate (`src/front/ast.h`, `src/front/parse.c`, `src/driver/frontend.h`, `src/driver/frontend.c`, `src/sema/type.h`, `src/sema/typeck.c`, `src/codegen/emit_c23.c`, `src/backend/lir.c`):** Added bodyless, non-static `[[sc::filc_extern]]` function declaration parsing and a driver-internal (non-CLI-bypassable) per-TU `filc_extern_symbols` allowlist populated exclusively by `src/pkg/pkg.c` for `safety = "filc-c"` packages declaring `[filc_c].exported_symbols`. `typeck.c` permits bypassing `SC0226` solely for direct calls to exact allowlisted symbols within the declaring `filc-c` package (keeping `SC0205` variadic rejection, raw function-pointer `SC0226` rejection, custom-destructor `SC0226` rejection, cross-package isolation, `SC0008`, and `SC0241` permanently closed). `emit_c23.c` emits matching unmangled C `extern` prototypes, and `lir.c` fails closed with `SC0802` if any `[[sc::filc_extern]]` declaration or call reaches Backend B (`--backend=native`).
