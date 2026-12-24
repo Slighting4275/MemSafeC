@@ -64,6 +64,8 @@ typedef struct ScStructInfo {
     bool is_interior_mutable;
     bool is_mutex;
     bool is_lock_guard;
+    bool is_join_handle;
+    bool is_thread_scope;
     bool is_runtime_builtin;
     ScSymId drop_fn;
     ScSymId drop_ptr_fn;

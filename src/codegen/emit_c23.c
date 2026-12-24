@@ -14,6 +14,13 @@ typedef struct ScSliceTypeReg {
     bool is_const_elem;
 } ScSliceTypeReg;
 
+typedef struct ScThreadSpawnSite {
+    const ScExpr *call;
+    const ScType *fn_type;
+    bool is_scoped;
+    size_t id;
+} ScThreadSpawnSite;
+
 typedef struct ScEmitter {
     const ScInterner *intern;
     const ScSemaContext *sema;
@@ -28,6 +35,10 @@ typedef struct ScEmitter {
     ScSliceTypeReg *slices;
     size_t slice_count;
     size_t slice_cap;
+
+    ScThreadSpawnSite *spawns;
+    size_t spawn_count;
+    size_t spawn_cap;
 } ScEmitter;
 
 static void sc_indent(ScEmitter *em) {
@@ -1076,6 +1087,46 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         case SC_EXPR_CALL: {
             if (e->call.callee->kind == SC_EXPR_IDENT && e->call.is_builtin_call) {
                 const char *cname = sc_intern_str(em->intern, e->call.callee->ident);
+                if (strcmp(cname, "sc_thread_spawn") == 0 || strcmp(cname, "sc_thread_scope_spawn") == 0) {
+                    const ScThreadSpawnSite *sp = nullptr;
+                    for (size_t si = 0; si < em->spawn_count; ++si) {
+                        if (em->spawns[si].call == e) {
+                            sp = &em->spawns[si];
+                            break;
+                        }
+                    }
+                    if (sp != nullptr) {
+                        const char *pfx = sp->is_scoped ? "_sc_thr_scope_spawn_" : "_sc_thr_spawn_";
+                        if (e->call.sequence != nullptr) {
+                            const ScCallSequence *plan = e->call.sequence;
+                            fputc('(', em->out);
+                            for (size_t i = 0; i < e->call.arg_count; ++i) {
+                                fprintf(em->out, "_sc_arg_%zu_%zu = &(typeof(*_sc_arg_%zu_%zu)){ .value = (",
+                                        plan->id, i, plan->id, i);
+                                sc_emit_call_arg(em, e, i, plan->signature->func.params[i]);
+                                fputs(") }, ", em->out);
+                            }
+                            fprintf(em->out, "%s%zu(", pfx, sp->id);
+                            for (size_t i = 0; i < e->call.arg_count; ++i) {
+                                if (i != 0) fputs(", ", em->out);
+                                fprintf(em->out, "_sc_arg_%zu_%zu->value", plan->id, i);
+                            }
+                            fputs("))", em->out);
+                            break;
+                        }
+                        fprintf(em->out, "%s%zu(", pfx, sp->id);
+                        const ScType *cty = e->call.callee->ty;
+                        for (size_t i = 0; i < e->call.arg_count; ++i) {
+                            if (i > 0) fputs(", ", em->out);
+                            const ScType *pty = (cty != nullptr && cty->kind == SC_TY_FUNC && i < cty->func.param_count)
+                                                    ? cty->func.params[i]
+                                                    : nullptr;
+                            sc_emit_call_arg(em, e, i, pty);
+                        }
+                        fputc(')', em->out);
+                        break;
+                    }
+                }
                 if (strcmp(cname, "sc_cell_get") == 0 && e->call.arg_count == 1) {
                     fputs("({ const ", em->out);
                     sc_emit_type(em, e->ty, nullptr, false);
@@ -1614,6 +1665,199 @@ static bool sc_type_uses_sync(const ScType *ty) {
     }
 }
 
+static void sc_register_spawn(ScEmitter *em, const ScExpr *e, bool is_scoped) {
+    size_t fn_idx = is_scoped ? 1 : 0;
+    if (e->call.arg_count <= fn_idx) return;
+    const ScType *ft = e->call.args[fn_idx]->ty;
+    if (ft != nullptr && ft->kind == SC_TY_PTR) ft = ft->ptr.inner;
+    if (ft == nullptr || ft->kind != SC_TY_FUNC || ft->func.param_count != 1) return;
+    sc_register_slice(em, ft->func.params[0]);
+    if (em->spawn_count >= em->spawn_cap) {
+        size_t nc = em->spawn_cap == 0 ? 8 : em->spawn_cap * 2;
+        ScThreadSpawnSite *ns = realloc(em->spawns, nc * sizeof(ScThreadSpawnSite));
+        if (ns == nullptr) abort();
+        em->spawns = ns;
+        em->spawn_cap = nc;
+    }
+    size_t id = em->spawn_count++;
+    em->spawns[id] = (ScThreadSpawnSite){
+        .call = e,
+        .fn_type = ft,
+        .is_scoped = is_scoped,
+        .id = id,
+    };
+}
+
+static void sc_collect_spawns_expr(ScEmitter *em, const ScExpr *e) {
+    if (e == nullptr) return;
+    switch (e->kind) {
+        case SC_EXPR_UNARY:
+            sc_collect_spawns_expr(em, e->unary.operand);
+            break;
+        case SC_EXPR_BINARY:
+            sc_collect_spawns_expr(em, e->binary.lhs);
+            sc_collect_spawns_expr(em, e->binary.rhs);
+            break;
+        case SC_EXPR_TERNARY:
+            sc_collect_spawns_expr(em, e->ternary.cond);
+            sc_collect_spawns_expr(em, e->ternary.then_expr);
+            sc_collect_spawns_expr(em, e->ternary.else_expr);
+            break;
+        case SC_EXPR_CALL:
+            if (e->call.is_builtin_call && e->call.callee->kind == SC_EXPR_IDENT) {
+                const char *cname = sc_intern_str(em->intern, e->call.callee->ident);
+                if (strcmp(cname, "sc_thread_spawn") == 0 && e->call.arg_count == 2) {
+                    sc_register_spawn(em, e, false);
+                } else if (strcmp(cname, "sc_thread_scope_spawn") == 0 && e->call.arg_count == 3) {
+                    sc_register_spawn(em, e, true);
+                }
+            }
+            sc_collect_spawns_expr(em, e->call.callee);
+            for (size_t i = 0; i < e->call.arg_count; ++i) {
+                sc_collect_spawns_expr(em, e->call.args[i]);
+            }
+            break;
+        case SC_EXPR_MEMBER:
+            sc_collect_spawns_expr(em, e->member.base);
+            break;
+        case SC_EXPR_INDEX:
+            sc_collect_spawns_expr(em, e->index.base);
+            sc_collect_spawns_expr(em, e->index.index);
+            break;
+        case SC_EXPR_SUBSLICE:
+            sc_collect_spawns_expr(em, e->subslice.base);
+            sc_collect_spawns_expr(em, e->subslice.lo);
+            sc_collect_spawns_expr(em, e->subslice.hi);
+            break;
+        case SC_EXPR_TAKE:
+            sc_collect_spawns_expr(em, e->take.place);
+            break;
+        case SC_EXPR_CAST:
+        case SC_EXPR_BIT_CAST:
+            sc_collect_spawns_expr(em, e->cast.expr);
+            break;
+        case SC_EXPR_INIT_LIST:
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                sc_collect_spawns_expr(em, e->init_list.items[i].value);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+static void sc_collect_spawns_stmt(ScEmitter *em, const ScStmt *s) {
+    if (s == nullptr) return;
+    switch (s->kind) {
+        case SC_STMT_BLOCK:
+            for (size_t i = 0; i < s->block.count; ++i) sc_collect_spawns_stmt(em, s->block.stmts[i]);
+            break;
+        case SC_STMT_VAR:
+            sc_collect_spawns_expr(em, s->var.init);
+            break;
+        case SC_STMT_EXPR:
+            sc_collect_spawns_expr(em, s->expr.expr);
+            break;
+        case SC_STMT_IF:
+            sc_collect_spawns_expr(em, s->if_s.cond);
+            sc_collect_spawns_stmt(em, s->if_s.then_br);
+            sc_collect_spawns_stmt(em, s->if_s.else_br);
+            break;
+        case SC_STMT_WHILE:
+        case SC_STMT_DO_WHILE:
+            sc_collect_spawns_expr(em, s->while_s.cond);
+            sc_collect_spawns_stmt(em, s->while_s.body);
+            break;
+        case SC_STMT_FOR:
+            sc_collect_spawns_stmt(em, s->for_s.init);
+            sc_collect_spawns_expr(em, s->for_s.cond);
+            sc_collect_spawns_expr(em, s->for_s.step);
+            sc_collect_spawns_stmt(em, s->for_s.body);
+            break;
+        case SC_STMT_RETURN:
+            sc_collect_spawns_expr(em, s->ret.expr);
+            break;
+        case SC_STMT_LABEL:
+            sc_collect_spawns_stmt(em, s->label_s.stmt);
+            break;
+        case SC_STMT_DEFER:
+            sc_collect_spawns_stmt(em, s->defer_s.body);
+            break;
+        case SC_STMT_ARENA:
+            sc_collect_spawns_stmt(em, s->arena_s.body);
+            break;
+        case SC_STMT_SWITCH:
+            sc_collect_spawns_expr(em, s->switch_s.cond);
+            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
+                for (size_t si = 0; si < s->switch_s.cases[ci].stmt_count; ++si) {
+                    sc_collect_spawns_stmt(em, s->switch_s.cases[ci].stmts[si]);
+                }
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+static void sc_emit_thread_trampoline(ScEmitter *em, const ScThreadSpawnSite *sp) {
+    FILE *out = em->out;
+    const ScType *ft = sp->fn_type;
+    const ScType *raw_param = ft->func.params[0];
+    ScType param_ty = *raw_param;
+    if (param_ty.kind == SC_TY_ARRAY) {
+        param_ty = (ScType){ .kind = SC_TY_PTR, .ptr.inner = raw_param->array.elem };
+    } else {
+        param_ty.is_const = false;
+        param_ty.is_restrict = false;
+    }
+    ScType fn_ptr_ty = { .kind = SC_TY_PTR, .ptr.inner = (ScType *)ft };
+    bool is_void_ret = ft->func.ret != nullptr && ft->func.ret->kind == SC_TY_PRIM &&
+                       ft->func.ret->prim == SC_PRIM_VOID;
+
+    fprintf(out, "typedef struct _sc_thr_box_%zu { ", sp->id);
+    sc_emit_type(em, &fn_ptr_ty, "fn", false);
+    fputs("; ", out);
+    sc_emit_type(em, &param_ty, "arg", false);
+    fprintf(out, "; } _sc_thr_box_%zu;\n", sp->id);
+
+    fprintf(out, "static int64_t _sc_thr_tramp_%zu(void *_sc_raw) {\n", sp->id);
+    fprintf(out, "    _sc_thr_box_%zu *_sc_box = (_sc_thr_box_%zu *)_sc_raw;\n    ", sp->id, sp->id);
+    sc_emit_type(em, &fn_ptr_ty, "_sc_fn", false);
+    fputs(" = _sc_box->fn;\n    ", out);
+    sc_emit_type(em, &param_ty, "_sc_arg", false);
+    fputs(" = _sc_box->arg;\n"
+          "    free(_sc_box);\n",
+          out);
+    if (is_void_ret) {
+        fputs("    _sc_fn(_sc_arg);\n"
+              "    return 0;\n",
+              out);
+    } else {
+        fputs("    return (int64_t)_sc_fn(_sc_arg);\n", out);
+    }
+    fputs("}\n", out);
+
+    if (sp->is_scoped) {
+        fprintf(out, "static inline void _sc_thr_scope_spawn_%zu(struct ScThreadScope *_sc_scope, ", sp->id);
+    } else {
+        fprintf(out, "static inline struct ScJoinHandle _sc_thr_spawn_%zu(", sp->id);
+    }
+    sc_emit_type(em, &fn_ptr_ty, "_sc_fn", false);
+    fputs(", ", out);
+    sc_emit_type(em, &param_ty, "_sc_arg", false);
+    fputs(") {\n", out);
+    fprintf(out, "    _sc_thr_box_%zu *_sc_box = (_sc_thr_box_%zu *)malloc(sizeof(_sc_thr_box_%zu));\n"
+                 "    if (_sc_box == nullptr) SC_TRAP();\n"
+                 "    _sc_thr_box_%zu _sc_init = { .fn = _sc_fn, .arg = _sc_arg };\n"
+                 "    memcpy(_sc_box, &_sc_init, sizeof(_sc_thr_box_%zu));\n",
+            sp->id, sp->id, sp->id, sp->id, sp->id);
+    if (sp->is_scoped) {
+        fprintf(out, "    sc_thread_scope_spawn_raw(_sc_scope, _sc_thr_tramp_%zu, _sc_box);\n}\n\n", sp->id);
+    } else {
+        fprintf(out, "    return sc_thread_spawn_raw(_sc_thr_tramp_%zu, _sc_box);\n}\n\n", sp->id);
+    }
+}
+
 static bool sc_stmt_uses_sync(const ScStmt *s) {
     if (s == nullptr) return false;
     switch (s->kind) {
@@ -1680,6 +1924,7 @@ bool sc_emit_c23(const ScInterner *intern,
                 uses_sync |= sc_type_uses_sync(d->func.params[p].resolved_type);
             }
             sc_collect_slices_stmt(&em, d->func.body);
+            sc_collect_spawns_stmt(&em, d->func.body);
             uses_sync |= sc_stmt_uses_sync(d->func.body);
         } else if (d->kind == SC_DECL_GLOBAL) {
             sc_register_slice(&em, d->global.resolved_type);
@@ -1687,6 +1932,7 @@ bool sc_emit_c23(const ScInterner *intern,
             sc_collect_slices_expr(&em, d->global.init);
         }
     }
+    if (em.spawn_count > 0) uses_sync = true;
 
     fputs("/* Generated by safec23 (Backend A: Optimizing C23 Emitter) */\n", out);
     if (uses_sync) {
@@ -1789,6 +2035,11 @@ bool sc_emit_c23(const ScInterner *intern,
     for (size_t i = 0; i < sema->glue_count; ++i) sc_emit_function(&em, sema->glue[i].with_frees, true);
     if (sema->glue_count > 0) fputc('\n', out);
 
+    /* Type-safe thread spawn trampolines (MSC-019) */
+    for (size_t i = 0; i < em.spawn_count; ++i) {
+        sc_emit_thread_trampoline(&em, &em.spawns[i]);
+    }
+
     /* Emit globals and functions */
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
@@ -1812,6 +2063,7 @@ bool sc_emit_c23(const ScInterner *intern,
     /* Drop glue bodies come last: they call destructors defined above. */
     for (size_t i = 0; i < sema->glue_count; ++i) sc_emit_function(&em, sema->glue[i].with_frees, false);
 
+    free(em.spawns);
     free(em.slices);
     return true;
 }

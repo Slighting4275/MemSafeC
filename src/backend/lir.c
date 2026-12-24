@@ -2087,9 +2087,12 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
             }
             if (strcmp(name, "sc_lock_acquire") == 0 || strcmp(name, "sc_lock_unlock") == 0 ||
                 strcmp(name, "sc_lock_release") == 0 || strcmp(name, "sc_mutex_lock") == 0 ||
-                strcmp(name, "sc_mutex_unlock") == 0) {
+                strcmp(name, "sc_mutex_unlock") == 0 || strcmp(name, "sc_thread_spawn") == 0 ||
+                strcmp(name, "sc_thread_join") == 0 || strcmp(name, "sc_thread_drop_handle") == 0 ||
+                strcmp(name, "sc_thread_scope") == 0 || strcmp(name, "sc_thread_scope_spawn") == 0 ||
+                strcmp(name, "sc_thread_scope_drop") == 0) {
                 sc_diag_error(lc->diag, "SC0802", e->span,
-                              "native backend does not support runtime lock builtins yet; compile with Backend A (C23/Fil-C)");
+                              "native backend does not support runtime sync/thread builtins yet; compile with Backend A (C23/Fil-C)");
                 lc->unsupported = true;
                 return SC_VREG_NONE;
             }
@@ -2771,13 +2774,30 @@ bool sc_lir_lower(ScArena *arena,
             if (d->global.resolved_type != nullptr && d->global.resolved_type->kind == SC_TY_STRUCT &&
                 d->global.resolved_type->record != nullptr && d->global.resolved_type->record->is_runtime_builtin) {
                 sc_diag_error(diag, "SC0802", d->span,
-                              "native backend does not support ScMutex/ScLockGuard globals yet; compile with Backend A (C23/Fil-C)");
+                              "native backend does not support ScMutex/ScLockGuard/ScJoinHandle/ScThreadScope globals yet; compile with Backend A (C23/Fil-C)");
                 return false;
             }
             if (d->global.is_const && d->global.init != nullptr && d->global.init->kind == SC_EXPR_INT) {
                 gconst_count++;
             } else if (d->global.resolved_type != nullptr) {
                 gvar_count++;
+            }
+        } else if (d->kind == SC_DECL_FUNC) {
+            if (d->func.resolved_ret_type != nullptr && d->func.resolved_ret_type->kind == SC_TY_STRUCT &&
+                d->func.resolved_ret_type->record != nullptr && d->func.resolved_ret_type->record->is_runtime_builtin) {
+                sc_diag_error(diag, "SC0802", d->span,
+                              "native backend does not support ScMutex/ScLockGuard/ScJoinHandle/ScThreadScope values yet; compile with Backend A (C23/Fil-C)");
+                return false;
+            }
+            for (size_t p = 0; p < d->func.param_count; ++p) {
+                const ScType *pt = d->func.params[p].resolved_type;
+                if (pt != nullptr && pt->kind == SC_TY_PTR) pt = pt->ptr.inner;
+                if (pt != nullptr && pt->kind == SC_TY_STRUCT && pt->record != nullptr &&
+                    pt->record->is_runtime_builtin) {
+                    sc_diag_error(diag, "SC0802", d->func.params[p].span,
+                                  "native backend does not support ScMutex/ScLockGuard/ScJoinHandle/ScThreadScope parameters yet; compile with Backend A (C23/Fil-C)");
+                    return false;
+                }
             }
         } else if (d->kind == SC_DECL_ENUM) {
             gconst_count += d->enum_d.variant_count;

@@ -337,4 +337,188 @@ static inline void sc_lock_unlock(ScLockGuard g) {
     sc_lock_release(&g);
 }
 
+/*
+ * Checked OS Thread Spawning (`ScJoinHandle` & lexical `ScThreadScope`) — MSC-019
+ *
+ * Lifecycle state (`ScJoinHandle.state` & `ScThreadNode.state`):
+ *   0 = EMPTY, 1 = LIVE, 2 = JOINED
+ *
+ * Scope state (`ScThreadScope.state`):
+ *   0 = OPEN, 1 = CLOSED
+ *
+ * Fail-closed jthread semantics:
+ *   - Every OS error (allocation, thread creation, thread join, handle close),
+ *     nullptr handle/scope/entry, double-join, joining an EMPTY/JOINED handle,
+ *     or spawning into a CLOSED scope traps deterministically via SC_TRAP().
+ *   - Dropping an unjoined LIVE ScJoinHandle auto-joins on scope exit so
+ *     spawned threads never silently detach or leak.
+ *   - Dropping a ScThreadScope joins every child thread before outer locals
+ *     or enclosing arenas are destroyed.
+ */
+enum : uint32_t {
+    SC_THREAD_STATE_EMPTY  = 0u,
+    SC_THREAD_STATE_LIVE   = 1u,
+    SC_THREAD_STATE_JOINED = 2u,
+    SC_SCOPE_STATE_OPEN    = 0u,
+    SC_SCOPE_STATE_CLOSED  = 1u,
+};
+
+typedef int64_t (*ScThreadEntryFn)(void *payload);
+
+typedef struct ScThreadNode {
+    _Atomic(uint32_t) state;
+    int64_t result;
+    ScThreadEntryFn entry;
+    void *payload;
+    struct ScThreadNode *next;
+#if defined(_WIN32)
+    HANDLE raw;
+#else
+    pthread_t raw;
+#endif
+} ScThreadNode;
+
+typedef struct ScJoinHandle {
+    _Atomic(uint32_t) state;
+    ScThreadNode *node;
+} ScJoinHandle;
+
+#define SC_JOIN_HANDLE_EMPTY { .state = SC_THREAD_STATE_EMPTY, .node = nullptr }
+
+typedef struct ScThreadScope {
+    _Atomic(uint32_t) state;
+    ScThreadNode *head;
+} ScThreadScope;
+
+#define SC_THREAD_SCOPE_INIT { .state = SC_SCOPE_STATE_OPEN, .head = nullptr }
+
+#if defined(_WIN32)
+static inline DWORD WINAPI sc_thread_os_entry(LPVOID raw_node) {
+    ScThreadNode *node = (ScThreadNode *)raw_node;
+    if (node == nullptr || node->entry == nullptr) SC_TRAP();
+    node->result = node->entry(node->payload);
+    return 0u;
+}
+#else
+static inline void *sc_thread_os_entry(void *raw_node) {
+    ScThreadNode *node = (ScThreadNode *)raw_node;
+    if (node == nullptr || node->entry == nullptr) SC_TRAP();
+    node->result = node->entry(node->payload);
+    return nullptr;
+}
+#endif
+
+static inline ScThreadNode *sc_thread_spawn_node(ScThreadEntryFn entry, void *payload) {
+    if (entry == nullptr) SC_TRAP();
+    ScThreadNode *node = (ScThreadNode *)calloc(1u, sizeof(ScThreadNode));
+    if (node == nullptr) SC_TRAP();
+    atomic_store_explicit(&node->state, SC_THREAD_STATE_LIVE, memory_order_relaxed);
+    node->entry = entry;
+    node->payload = payload;
+    node->next = nullptr;
+#if defined(_WIN32)
+    HANDLE raw = CreateThread(nullptr, 0u, sc_thread_os_entry, node, 0u, nullptr);
+    if (raw == nullptr) {
+        free(node);
+        SC_TRAP();
+    }
+    node->raw = raw;
+#else
+    if (pthread_create(&node->raw, nullptr, sc_thread_os_entry, node) != 0) {
+        free(node);
+        SC_TRAP();
+    }
+#endif
+    return node;
+}
+
+static inline int64_t sc_thread_join_node(ScThreadNode *node) {
+    if (node == nullptr) SC_TRAP();
+    uint32_t expected = SC_THREAD_STATE_LIVE;
+    if (!atomic_compare_exchange_strong_explicit(
+            &node->state, &expected, SC_THREAD_STATE_JOINED,
+            memory_order_acq_rel, memory_order_acquire)) {
+        SC_TRAP();
+    }
+#if defined(_WIN32)
+    if (WaitForSingleObject(node->raw, INFINITE) != WAIT_OBJECT_0) SC_TRAP();
+    if (!CloseHandle(node->raw)) SC_TRAP();
+#else
+    if (pthread_join(node->raw, nullptr) != 0) SC_TRAP();
+#endif
+    int64_t res = node->result;
+    free(node);
+    return res;
+}
+
+static inline ScJoinHandle sc_thread_spawn_raw(ScThreadEntryFn entry, void *payload) {
+    ScThreadNode *node = sc_thread_spawn_node(entry, payload);
+    return (ScJoinHandle){
+        .state = SC_THREAD_STATE_LIVE,
+        .node = node,
+    };
+}
+
+static inline int64_t sc_thread_join(ScJoinHandle h) {
+    uint32_t expected = SC_THREAD_STATE_LIVE;
+    if (!atomic_compare_exchange_strong_explicit(
+            &h.state, &expected, SC_THREAD_STATE_JOINED,
+            memory_order_acq_rel, memory_order_acquire)) {
+        SC_TRAP();
+    }
+    ScThreadNode *node = h.node;
+    h.node = nullptr;
+    return sc_thread_join_node(node);
+}
+
+static inline void sc_thread_drop_handle(ScJoinHandle *h) {
+    if (h == nullptr) SC_TRAP();
+    uint32_t st = atomic_load_explicit(&h->state, memory_order_acquire);
+    if (st == SC_THREAD_STATE_EMPTY || st == SC_THREAD_STATE_JOINED) {
+        return;
+    }
+    if (st != SC_THREAD_STATE_LIVE) SC_TRAP();
+    if (!atomic_compare_exchange_strong_explicit(
+            &h->state, &st, SC_THREAD_STATE_JOINED,
+            memory_order_acq_rel, memory_order_acquire)) {
+        SC_TRAP();
+    }
+    ScThreadNode *node = h->node;
+    h->node = nullptr;
+    (void)sc_thread_join_node(node);
+}
+
+static inline ScThreadScope sc_thread_scope(void) {
+    return (ScThreadScope)SC_THREAD_SCOPE_INIT;
+}
+
+static inline void sc_thread_scope_spawn_raw(ScThreadScope *scope, ScThreadEntryFn entry, void *payload) {
+    if (scope == nullptr) SC_TRAP();
+    if (atomic_load_explicit(&scope->state, memory_order_acquire) != SC_SCOPE_STATE_OPEN) {
+        SC_TRAP();
+    }
+    ScThreadNode *node = sc_thread_spawn_node(entry, payload);
+    node->next = scope->head;
+    scope->head = node;
+}
+
+static inline void sc_thread_scope_drop(ScThreadScope *scope) {
+    if (scope == nullptr) SC_TRAP();
+    uint32_t expected = SC_SCOPE_STATE_OPEN;
+    if (!atomic_compare_exchange_strong_explicit(
+            &scope->state, &expected, SC_SCOPE_STATE_CLOSED,
+            memory_order_acq_rel, memory_order_acquire)) {
+        if (expected == SC_SCOPE_STATE_CLOSED) return;
+        SC_TRAP();
+    }
+    ScThreadNode *cur = scope->head;
+    scope->head = nullptr;
+    while (cur != nullptr) {
+        ScThreadNode *next = cur->next;
+        cur->next = nullptr;
+        (void)sc_thread_join_node(cur);
+        cur = next;
+    }
+}
+
 #endif /* SC_STDLIB_SYNC_H */

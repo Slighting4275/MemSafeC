@@ -29,6 +29,8 @@ typedef struct ScSemaContext {
     size_t struct_cap;
     ScStructInfo *mutex_record;
     ScStructInfo *lock_guard_record;
+    ScStructInfo *join_handle_record;
+    ScStructInfo *thread_scope_record;
 
     ScEnumInfo **enums;
     size_t enum_count;

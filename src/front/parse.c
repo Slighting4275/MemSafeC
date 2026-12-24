@@ -124,7 +124,8 @@ static bool sc_is_typedef_name(const ScParser *p, ScSymId name) {
         }
     }
     const char *s = sc_intern_str(p->intern, name);
-    return strcmp(s, "ScMutex") == 0 || strcmp(s, "ScLockGuard") == 0;
+    return strcmp(s, "ScMutex") == 0 || strcmp(s, "ScLockGuard") == 0 ||
+           strcmp(s, "ScJoinHandle") == 0 || strcmp(s, "ScThreadScope") == 0;
 }
 
 static bool sc_is_builtin_type_name(const ScParser *p, ScSymId sym, ScPrimKind *out_prim) {

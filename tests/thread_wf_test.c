@@ -601,7 +601,56 @@ static int run_trap_probe(const char *probe) {
         sc_mutex_destroy(&m);
         return 0;
     }
+    if (strcmp(probe, "thread-join-empty") == 0) {
+        ScJoinHandle h = SC_JOIN_HANDLE_EMPTY;
+        (void)sc_thread_join(h);
+        return 0;
+    }
+    if (strcmp(probe, "thread-drop-null") == 0) {
+        sc_thread_drop_handle(nullptr);
+        return 0;
+    }
+    if (strcmp(probe, "thread-spawn-null-entry") == 0) {
+        (void)sc_thread_spawn_raw(nullptr, nullptr);
+        return 0;
+    }
+    if (strcmp(probe, "scope-drop-null") == 0) {
+        sc_thread_scope_drop(nullptr);
+        return 0;
+    }
+    if (strcmp(probe, "scope-spawn-null") == 0) {
+        sc_thread_scope_spawn_raw(nullptr, nullptr, nullptr);
+        return 0;
+    }
     return 2;
+}
+
+static int64_t thread_probe_noop(void *p) {
+    (void)p;
+    return 123;
+}
+
+static int run_thread_trap_probe(const char *probe) {
+    if (strcmp(probe, "thread-double-join") == 0) {
+        ScJoinHandle h = sc_thread_spawn_raw(thread_probe_noop, nullptr);
+        sc_thread_drop_handle(&h);
+        (void)sc_thread_join(h);
+        return 0;
+    }
+    if (strcmp(probe, "thread-double-join-copy") == 0) {
+        ScJoinHandle h1 = sc_thread_spawn_raw(thread_probe_noop, nullptr);
+        ScJoinHandle h2 = h1;
+        (void)sc_thread_join(h1);
+        (void)sc_thread_join(h2);
+        return 0;
+    }
+    if (strcmp(probe, "scope-spawn-closed") == 0) {
+        ScThreadScope s = sc_thread_scope();
+        sc_thread_scope_drop(&s);
+        sc_thread_scope_spawn_raw(&s, thread_probe_noop, nullptr);
+        return 0;
+    }
+    return run_trap_probe(probe);
 }
 
 typedef struct ContentionState {
@@ -1258,9 +1307,481 @@ static void test_group7_cfg_lock_guards(void) {
         "}\n", "SC0703");
 }
 
+/* -------------------------------------------------------------------------
+ * Group 8: MSC-019 Wave C — Checked Thread Spawning (`sc_thread_spawn`),
+ *          RAII `ScJoinHandle`, Lexical `ScThreadScope`, and Trap Probes
+ * ------------------------------------------------------------------------- */
+static void test_group8_thread_spawn_and_scope(const char *self) {
+    /* 8a. Fil-C compile-and-run: detached sc_thread_spawn with Copy + _Owned
+     *     payloads, ScMutex + [[sc::guarded_by]] + ScLockGuard synchronization,
+     *     explicit sc_thread_join return values, and RAII auto-join on drop. */
+    const char *spawn_exec_src =
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int64_t g_sum = 0;\n"
+        "[[sc::guarded_by(g_mtx)]] static int64_t g_drops = 0;\n"
+        "[[sc::guarded_by(g_mtx)]] static int64_t g_drop_count = 0;\n"
+        "[[sc::drop(drop_work)]] struct OwnedWork { int64_t val; int64_t mult; };\n"
+        "static void drop_work(struct OwnedWork *w) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    g_drops += w->val;\n"
+        "    g_drop_count += 1;\n"
+        "}\n"
+        "static int64_t copy_worker(int64_t x) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    g_sum += x;\n"
+        "    return x * 2;\n"
+        "}\n"
+        "static int64_t owned_worker(struct OwnedWork w) {\n"
+        "    int64_t v = w.val * w.mult;\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    g_sum += v;\n"
+        "    return v;\n"
+        "}\n"
+        "static void auto_join_worker(int64_t delta) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    g_sum += delta;\n"
+        "}\n"
+        "static ScJoinHandle spawn_helper(int64_t x) {\n"
+        "    return sc_thread_spawn(copy_worker, x);\n"
+        "}\n"
+        "static int64_t maybe_spawn_owned(bool send_it, int64_t val) {\n"
+        "    struct OwnedWork cw = { .val = val, .mult = 2 };\n"
+        "    int64_t res = 0;\n"
+        "    if (send_it) {\n"
+        "        ScJoinHandle hc = sc_thread_spawn(owned_worker, cw);\n"
+        "        res = sc_thread_join(hc);\n"
+        "    }\n"
+        "    return res;\n"
+        "}\n"
+        "int main(void) {\n"
+        "    ScJoinHandle h1 = spawn_helper(10);\n"
+        "    struct OwnedWork w = { .val = 7, .mult = 3 };\n"
+        "    ScJoinHandle h2 = sc_thread_spawn(owned_worker, w);\n"
+        "    int64_t r1 = sc_thread_join(h1);\n"
+        "    int64_t r2 = sc_thread_join(h2);\n"
+        "    int64_t r3 = maybe_spawn_owned(true, 13);\n"
+        "    int64_t r4 = maybe_spawn_owned(false, 19);\n"
+        "    {\n"
+        "        ScJoinHandle h3 = sc_thread_spawn(auto_join_worker, 100);\n"
+        "        ScJoinHandle h4 = h3;\n"
+        "        (void)h4;\n"
+        "    }\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    int64_t total = g_sum;\n"
+        "    int64_t drops = g_drops;\n"
+        "    int64_t drop_count = g_drop_count;\n"
+        "    sc_lock_unlock(g);\n"
+        "    return (r1 == 20 && r2 == 21 && r3 == 26 && r4 == 0 && total == 157 && drops == 39 && drop_count == 3) ? 0 : 1;\n"
+        "}\n";
+    CheckResult spawn_em = run_frontend_case(spawn_exec_src, true, false);
+    REQUIRE(spawn_em.ok);
+    REQUIRE(strstr(spawn_em.emitted, "free(_sc_box);") != nullptr);
+    const char *worker_body = strstr(spawn_em.emitted, "owned_worker(");
+    const char *main_body = strstr(spawn_em.emitted, "int32_t main(void)");
+    REQUIRE(worker_body != nullptr && main_body != nullptr && strstr(worker_body, "drop_work(&w);") < main_body);
+    REQUIRE(strstr(spawn_em.emitted, "_sc_live_cw = false") != nullptr);
+    run_filc_sc_program("thread_spawn_owned_and_autojoin", spawn_exec_src);
+
+    /* 8b. Fil-C compile-and-run: lexical ScThreadScope concurrently reading
+     *     shared Sync stack data and mutating disjoint stack slices + outer arena. */
+    const char *scope_exec_src =
+        "static ScMutex g_smtx = {};\n"
+        "[[sc::guarded_by(g_smtx)]] static int64_t g_read_sum = 0;\n"
+        "struct DisjointWork {\n"
+        "    int left[4];\n"
+        "    int right[4];\n"
+        "};\n"
+        "static void reader_worker(const int *cfg) {\n"
+        "    int v = *cfg;\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_smtx);\n"
+        "    g_read_sum += (int64_t)v;\n"
+        "}\n"
+        "static void scale_slice(int s[_Slice]) {\n"
+        "    for (size_t i = 0; i < s.len; ++i) {\n"
+        "        s[i] = s[i] * 3;\n"
+        "    }\n"
+        "}\n"
+        "static void bump_arena_int(int *p) {\n"
+        "    *p += 50;\n"
+        "}\n"
+        "int main(void) {\n"
+        "    int shared_cfg = 11;\n"
+        "    struct DisjointWork w = { .left = { 1, 2, 3, 4 }, .right = { 5, 6, 7, 8 } };\n"
+        "    arena Scratch {\n"
+        "        int *ap = arena_alloc(Scratch, int);\n"
+        "        *ap = 5;\n"
+        "        {\n"
+        "            ScThreadScope scope = sc_thread_scope();\n"
+        "            sc_thread_scope_spawn(&scope, reader_worker, &shared_cfg);\n"
+        "            sc_thread_scope_spawn(&scope, reader_worker, &shared_cfg);\n"
+        "            sc_thread_scope_spawn(&scope, scale_slice, w.left[0..4]);\n"
+        "            sc_thread_scope_spawn(&scope, scale_slice, w.right[0..4]);\n"
+        "            sc_thread_scope_spawn(&scope, bump_arena_int, ap);\n"
+        "        }\n"
+        "        if (*ap != 55) return 2;\n"
+        "    }\n"
+        "    int sum = 0;\n"
+        "    for (size_t i = 0; i < 4; ++i) sum += w.left[i] + w.right[i];\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_smtx);\n"
+        "    int64_t rsum = g_read_sum;\n"
+        "    sc_lock_unlock(g);\n"
+        "    return (sum == 108 && rsum == 22) ? 0 : 1;\n"
+        "}\n";
+    run_filc_sc_program("thread_scope_shared_and_disjoint", scope_exec_src);
+
+    /* 8c. Positive control: 'static globals (&g_const, &g_mtx) allowed in sc_thread_spawn */
+    expect_pass("sc_thread_spawn allows 'static const global and ScMutex pointers",
+        "static const int g_cfg = 9;\n"
+        "static ScMutex g_mtx = {};\n"
+        "struct StaticArgs { const int *cfg; ScMutex *mtx; };\n"
+        "static int64_t worker(struct StaticArgs a) {\n"
+        "    ScLockGuard g = sc_lock_acquire(a.mtx);\n"
+        "    int v = *a.cfg;\n"
+        "    sc_lock_unlock(g);\n"
+        "    return (int64_t)v;\n"
+        "}\n"
+        "int main(void) {\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, (struct StaticArgs){ .cfg = &g_cfg, .mtx = &g_mtx });\n"
+        "    return sc_thread_join(h) == 9 ? 0 : 1;\n"
+        "}\n");
+
+    /* 8d. Compile-fail: non-Send arguments into sc_thread_spawn -> SC0701 */
+    expect_fail("sc_thread_spawn rejects const Cell * (SC0701)",
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "static void bad(const struct IntCell *p) { (void)p; }\n"
+        "int main(void) {\n"
+        "    const struct IntCell * _Nullable p = nullptr;\n"
+        "    ScJoinHandle h = sc_thread_spawn(bad, p);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    return 0;\n"
+        "}\n", "SC0701");
+
+    expect_fail("sc_thread_spawn rejects void * (SC0701)",
+        "static void bad(void * _Nullable p) { (void)p; }\n"
+        "int main(void) {\n"
+        "    ScJoinHandle h = sc_thread_spawn(bad, nullptr);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    return 0;\n"
+        "}\n", "SC0701");
+
+    expect_fail("sc_thread_spawn rejects ScLockGuard (SC0701)",
+        "static ScMutex g_mtx = {};\n"
+        "static void bad(ScLockGuard g) { sc_lock_unlock(g); }\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    ScJoinHandle h = sc_thread_spawn(bad, g);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    return 0;\n"
+        "}\n", "SC0701");
+
+    /* 8e. Compile-fail: non-'static borrows into sc_thread_spawn */
+    expect_fail("sc_thread_spawn rejects stack local pointer (SC0402)",
+        "static void worker(const int *p) { (void)*p; }\n"
+        "int main(void) {\n"
+        "    int x = 42;\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, &x);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    return 0;\n"
+        "}\n", "SC0402");
+
+    expect_fail("sc_thread_spawn rejects stack subslice (SC0402)",
+        "static void worker(const int s[_Slice]) { (void)s.len; }\n"
+        "int main(void) {\n"
+        "    int arr[4] = { 1, 2, 3, 4 };\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, arr[0..4]);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    return 0;\n"
+        "}\n", "SC0402");
+
+    expect_fail("sc_thread_spawn rejects non-'static parameter pointer (SC0402)",
+        "static void worker(const int *p) { (void)*p; }\n"
+        "static ScJoinHandle launch(const int *p) {\n"
+        "    return sc_thread_spawn(worker, p);\n"
+        "}\n"
+        "int main(void) { int x = 1; ScJoinHandle h = launch(&x); (void)sc_thread_join(h); return 0; }\n", "SC0402");
+
+    expect_fail("sc_thread_spawn rejects lexical arena pointer (SC0403)",
+        "static void worker(int *p) { *p = 1; }\n"
+        "int main(void) {\n"
+        "    arena A {\n"
+        "        int *p = arena_alloc(A, int);\n"
+        "        ScJoinHandle h = sc_thread_spawn(worker, p);\n"
+        "        (void)sc_thread_join(h);\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", "SC0403");
+
+    expect_fail("sc_thread_spawn rejects thread_local pointer (SC0405)",
+        "static thread_local int g_tls = 7;\n"
+        "static void worker(int *p) { *p = 8; }\n"
+        "int main(void) {\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, &g_tls);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    return 0;\n"
+        "}\n", "SC0405");
+
+    expect_fail("sc_thread_spawn rejects guarded_by pointer (SC0703)",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 1;\n"
+        "static void worker(int *p) { *p = 2; }\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, &g_val);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    sc_lock_unlock(g);\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    /* 8f. Compile-fail: [[sc::requires_lock]] callee rejected in spawn & scope_spawn */
+    expect_fail("sc_thread_spawn rejects [[sc::requires_lock]] callee (SC0703)",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "[[sc::requires_lock(g_mtx)]] static void locked_fn(int x) { g_val += x; }\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    ScJoinHandle h = sc_thread_spawn(locked_fn, 1);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    sc_lock_unlock(g);\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("sc_thread_scope_spawn rejects [[sc::requires_lock]] callee (SC0703)",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "[[sc::requires_lock(g_mtx)]] static void locked_fn(int x) { g_val += x; }\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, locked_fn, 1);\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    /* 8g. Compile-fail: ScThreadScope soundness (non-Sync shared borrow,
+     *     shorter-lived variable, inner arena, arena reset, TLS/guarded,
+     *     conflicting mutable borrows, parent conflict, and scope escape) */
+    expect_fail("sc_thread_scope_spawn rejects non-Sync shared borrow const Cell * (SC0701)",
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "static void bad_reader(const struct IntCell *p) { (void)sc_cell_get(p).v; }\n"
+        "int main(void) {\n"
+        "    struct IntCell c = { .v = 1 };\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, bad_reader, &c);\n"
+        "    return 0;\n"
+        "}\n", "SC0701");
+
+    expect_fail("sc_thread_scope_spawn rejects borrowing variable declared after scope (SC0405)",
+        "static void worker(const int *p) { (void)*p; }\n"
+        "int main(void) {\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    int later = 42;\n"
+        "    sc_thread_scope_spawn(&scope, worker, &later);\n"
+        "    return 0;\n"
+        "}\n", "SC0405");
+
+    expect_fail("sc_thread_scope_spawn rejects borrowing inner-block variable (SC0405)",
+        "static void worker(const int *p) { (void)*p; }\n"
+        "int main(void) {\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    {\n"
+        "        int inner = 99;\n"
+        "        sc_thread_scope_spawn(&scope, worker, &inner);\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", "SC0405");
+
+    expect_fail("sc_thread_scope_spawn rejects inner arena shorter-lived than scope (SC0403)",
+        "static void worker(int *p) { *p = 1; }\n"
+        "int main(void) {\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    arena Inner {\n"
+        "        int *p = arena_alloc(Inner, int);\n"
+        "        sc_thread_scope_spawn(&scope, worker, p);\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", "SC0403");
+
+    expect_fail("arena reset while live ScThreadScope borrows arena rejected (SC0406)",
+        "static void worker(int *p) { *p = 1; }\n"
+        "int main(void) {\n"
+        "    arena A {\n"
+        "        int *p = arena_alloc(A, int);\n"
+        "        ScThreadScope scope = sc_thread_scope();\n"
+        "        sc_thread_scope_spawn(&scope, worker, p);\n"
+        "        arena reset A;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", "SC0406");
+
+    expect_fail("sc_thread_scope_spawn rejects thread_local pointer (SC0405)",
+        "static thread_local int g_tls = 1;\n"
+        "static void worker(int *p) { *p = 2; }\n"
+        "int main(void) {\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, worker, &g_tls);\n"
+        "    return 0;\n"
+        "}\n", "SC0405");
+
+    expect_fail("sc_thread_scope_spawn rejects guarded_by pointer (SC0703)",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 1;\n"
+        "static void worker(int *p) { *p = 2; }\n"
+        "int main(void) {\n"
+        "    ScLockGuard g = sc_lock_acquire(&g_mtx);\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, worker, &g_val);\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_fail("sc_thread_scope_spawn rejects two overlapping mutable borrows (SC0401)",
+        "static void writer(int *p) { *p += 1; }\n"
+        "int main(void) {\n"
+        "    int x = 0;\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, writer, &x);\n"
+        "    sc_thread_scope_spawn(&scope, writer, &x);\n"
+        "    return 0;\n"
+        "}\n", "SC0401");
+
+    expect_fail("parent mutation while live ScThreadScope child holds const T * rejected (SC0401)",
+        "static void reader(const int *p) { (void)*p; }\n"
+        "int main(void) {\n"
+        "    int x = 1;\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, reader, &x);\n"
+        "    x = 2;\n"
+        "    return 0;\n"
+        "}\n", "SC0401");
+
+    expect_fail("parent read while live ScThreadScope child holds mutable T * rejected (SC0401)",
+        "static void writer(int *p) { *p += 1; }\n"
+        "int main(void) {\n"
+        "    int x = 1;\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, writer, &x);\n"
+        "    int v = x;\n"
+        "    return v;\n"
+        "}\n", "SC0401");
+
+    expect_fail("parent write while live ScThreadScope child holds mutable T * rejected (SC0401)",
+        "static void writer(int *p) { *p += 1; }\n"
+        "int main(void) {\n"
+        "    int x = 1;\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, writer, &x);\n"
+        "    x = 9;\n"
+        "    return 0;\n"
+        "}\n", "SC0401");
+
+    expect_fail("sc_thread_scope_spawn rejects mutable borrow in loop into outer scope (SC0401)",
+        "static void writer(int *p) { *p += 1; }\n"
+        "int main(void) {\n"
+        "    int x = 0;\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    for (int i = 0; i < 2; ++i) {\n"
+        "        sc_thread_scope_spawn(&scope, writer, &x);\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n", "SC0401");
+
+    expect_fail("sc_thread_scope_spawn rejects const Cell[_Slice] (SC0701)",
+        "[[sc::cell]] struct IntCell { int v; };\n"
+        "static void bad_slice(const struct IntCell s[_Slice]) { (void)s.len; }\n"
+        "int main(void) {\n"
+        "    struct IntCell arr[2] = { { .v = 1 }, { .v = 2 } };\n"
+        "    ScThreadScope scope = sc_thread_scope();\n"
+        "    sc_thread_scope_spawn(&scope, bad_slice, arr[0..2]);\n"
+        "    return 0;\n"
+        "}\n", "SC0701");
+
+    expect_fail("ScThreadScope cannot escape via function return (SC0703)",
+        "static ScThreadScope make_scope(void) { return sc_thread_scope(); }\n"
+        "int main(void) { (void)make_scope; return 0; }\n", "SC0703");
+
+    expect_fail("ScThreadScope cannot be stored in a struct field (SC0703)",
+        "struct HoldScope { ScThreadScope s; };\n"
+        "int main(void) { return 0; }\n", "SC0703");
+
+    expect_fail("ScThreadScope cannot be passed as a parameter (SC0703)",
+        "static void take_scope(ScThreadScope *s) { (void)s; }\n"
+        "int main(void) { (void)take_scope; return 0; }\n", "SC0703");
+
+    expect_fail("ScThreadScope cannot be forged with brace initializer (SC0703)",
+        "int main(void) { ScThreadScope s = {}; (void)s; return 0; }\n", "SC0703");
+
+    /* 8h. Compile-fail: ScJoinHandle moveck (double-join, use-after-join, forgery) */
+    expect_fail("double sc_thread_join on same ScJoinHandle rejected (SC0302)",
+        "static int64_t worker(int x) { return (int64_t)x; }\n"
+        "int main(void) {\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, 5);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    return 0;\n"
+        "}\n", "SC0302");
+
+    expect_fail("use-after-join move of ScJoinHandle rejected (SC0302)",
+        "static int64_t worker(int x) { return (int64_t)x; }\n"
+        "int main(void) {\n"
+        "    ScJoinHandle h = sc_thread_spawn(worker, 5);\n"
+        "    (void)sc_thread_join(h);\n"
+        "    ScJoinHandle h2 = h;\n"
+        "    (void)sc_thread_join(h2);\n"
+        "    return 0;\n"
+        "}\n", "SC0302");
+
+    expect_fail("forged ScJoinHandle brace initializer rejected (SC0703)",
+        "int main(void) { ScJoinHandle h = {}; (void)h; return 0; }\n", "SC0703");
+
+    /* 8i. Backend B fail-closed SC0802 on sc_thread_spawn / ScThreadScope */
+    {
+        CheckResult r1 = run_frontend_case(
+            "static int64_t worker(int x) { return (int64_t)x; }\n"
+            "int main(void) {\n"
+            "    ScJoinHandle h = sc_thread_spawn(worker, 1);\n"
+            "    return (int)sc_thread_join(h) == 1 ? 0 : 1;\n"
+            "}\n",
+            false, true);
+        REQUIRE(r1.ok && !r1.lir_ok && strstr(r1.diag, "SC0802") != nullptr);
+
+        CheckResult r2 = run_frontend_case(
+            "static void worker(const int *p) { (void)*p; }\n"
+            "int main(void) {\n"
+            "    int x = 1;\n"
+            "    ScThreadScope scope = sc_thread_scope();\n"
+            "    sc_thread_scope_spawn(&scope, worker, &x);\n"
+            "    return 0;\n"
+            "}\n",
+            false, true);
+        REQUIRE(r2.ok && !r2.lir_ok && strstr(r2.diag, "SC0802") != nullptr);
+    }
+
+    /* 8j. Runtime fault probes in stdlib/sync.h (child-process traps) */
+    static const char *const thread_probes[] = {
+        "thread-join-empty",
+        "thread-double-join",
+        "thread-double-join-copy",
+        "thread-drop-null",
+        "thread-spawn-null-entry",
+        "scope-drop-null",
+        "scope-spawn-null",
+        "scope-spawn-closed",
+    };
+    const int trap_status = target_trap_status(TEST_RUN_FILC);
+    for (size_t i = 0; i < sizeof(thread_probes) / sizeof(thread_probes[0]); ++i) {
+        Result r = run_command_timeout((const char *const[]){ self, "--probe", thread_probes[i], nullptr }, 10);
+        bool trapped = (r.status == trap_status || r.status < 0);
+        if (!trapped) {
+            fprintf(stderr, "FAIL [thread_wf_test] thread probe '%s' did not trap (status=%d)\nerr=%s\n",
+                    thread_probes[i], r.status, r.err.data);
+            free_result(r);
+            exit(1);
+        }
+        free_result(r);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--probe") == 0) {
-        return run_trap_probe(argv[2]);
+        return run_thread_trap_probe(argv[2]);
     }
     test_group1_restrict_and_aliasing();
     test_group2_sync_tls_atomic();
@@ -1269,7 +1790,9 @@ int main(int argc, char **argv) {
     test_group5_cell_encapsulation_and_flow();
     test_group6_send_matrix();
     test_group7_cfg_lock_guards();
+    test_group8_thread_spawn_and_scope(argv[0]);
     puts("PASS [thread_wf_test] MSC-017 restrict/alias, MSC-019 Sync/TLS/Atomic, MSC-020/021 locks/escapes, sync.h traps & contention");
     puts("PASS [thread_wf_test] Wave B: MSC-017 Cell/flowck, MSC-019 Send/Core5, MSC-020/021 CFG lock-guards/loans & Fil-C exec");
+    puts("PASS [thread_wf_test] Wave C: MSC-019 sc_thread_spawn, RAII ScJoinHandle, lexical ScThreadScope, traps & Fil-C exec");
     return 0;
 }
