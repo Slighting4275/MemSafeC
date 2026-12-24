@@ -95,12 +95,13 @@ Both blocks met the native limits of 1.50× for SSE2 and 1.00× for AVX2. Backen
 
 | Area | Status | Evidence & Scope | Details |
 |---|---|---|---|
-| Preprocessor macro expansion (`P03`, `P05`, `P06a`, `P09`, `P12`) | **Discharged (written induction)** | Monotonic `ScPpArena`, pure `sc_pp_text`, transactional `sc_pp_expand_arg`, zero interior pointers; `make pp-wf-test` + `make codegen-identity`. Breaks the GD35–GD44 5-row cycle. | [pp-wf-induction.md](docs/verification/pp-wf-induction.md) |
+| Preprocessor macro expansion & directives (`P03`, `P05`, `P06a`, `P07`, `P09`, `P12`) | **Discharged (written induction)** | Monotonic `ScPpArena`, pure `sc_pp_text`, transactional `sc_pp_expand_arg`, zero interior pointers, lexicographic directive/include measure & typed `ScPpCondStack`; `make pp-wf-test` + `make codegen-identity`. Breaks the GD35–GD44 5-row cycle and closes `P07`. | [pp-wf-induction.md](docs/verification/pp-wf-induction.md) |
+| Parser (`P10` in `src/front/parse.c`) | **Discharged (written induction)** | EOF-sentinel & wrap-safe cursor guards, recursion depth budgets across all cycles, `ckd_mul` scratch growth, strict loop progress, enum overflow guards, transactional `out_tu`; `make parse-wf-test`. | [parse-wf-induction.md](docs/verification/parse-wf-induction.md) |
 | String interner (`06b` / `P06`) | **Discharged (written induction)** | Checked capacity/byte-size guards, widened load factor, transactional publication order; `make intern-wf-test`. | [intern-wf-induction.md](docs/verification/intern-wf-induction.md) |
 | Runtime & native failure contracts (MSC-024 Rank #1) | **Closed (tested parity & fault injection)** | Win64 `SC0802` syscall gate & CRT guards, Linux `-errno -> -1` parity, single-write `sc_print_f64`, stdio/clock/sleep/fd-table/arena hardening; `make runtime-contract-test`. | [runtime-contracts-wf.md](docs/verification/runtime-contracts-wf.md) |
 | Native arena & exit-plan lowering (MSC-024 Rank #2) | **Closed (LIR invariants & cross-backend)** | Control-flow-closed `defer` & `goto`-across-`defer` Q9 check, closed-arena invariant on `arena free`, fail-closed `SC0807`, pass-by-pass `WF_exit`/`WF_arena`/`WF_barrier` checks; `make arena-exit-wf-test`. | [arena-exit-wf.md](docs/verification/arena-exit-wf.md) |
 | `bindgen` (`P08`, `P11`, bindgen `P10`) | **Separated from binary TCB** | Draft-only `__unsafe extern` generator; checked builds reject `__unsafe` (`MSC-022`). Standalone tool remains unproved. | [ADR 0007](docs/adr/0007-pp-monotonic-state-and-bindgen-tcb.md) · [TCB](docs/TRUSTED_COMPUTING_BASE.md#concrete-interfaces) |
-| Open `MSC-024` obligations | **Open** | Preprocessor directive loop (`P07`), parser (`P10` in `src/front/parse.c`), full translation validation beyond modeled fragments, physical hardware runs on Linux AArch64 / Win64 / macOS x86-64 & arm64, mechanized proofs, and independent external review. | [VERIFICATION_STATUS.md](docs/VERIFICATION_STATUS.md) |
+| Open `MSC-024` obligations | **Open** | Backend A concurrent close-during-active-I/O discipline, full translation validation beyond modeled fragments, physical hardware runs on Linux AArch64 / Win64 / macOS x86-64 & arm64, mechanized proofs, and independent external review. | [VERIFICATION_STATUS.md](docs/VERIFICATION_STATUS.md) |
 | Historical GD1–GD44 archive | **Archived intact** | Full chronological record of GD1–GD44 increments and earlier pre-refactor milestones (opt-in replay via `VERIFY_HISTORICAL_ARCHIVE=1`). | [VERIFICATION_LOG.md](docs/VERIFICATION_LOG.md) |
 
 ---
@@ -205,7 +206,7 @@ make safety-validation  # Run the Fil-C-only gates and save verification reports
 VERIFY_CROSS=1 make safety-validation  # Include the existing QEMU and Wine runners
 make safety-test  # Verify rejected programs, runtime bounds traps, and sc_pack round trips
 make verify-filc-policy  # Check the driver, required flags and implicit rule guards
-make pp-wf-test intern-wf-test runtime-contract-test arena-exit-wf-test  # Focused WF & MSC-024 suites
+make pp-wf-test parse-wf-test intern-wf-test runtime-contract-test arena-exit-wf-test  # Focused WF & MSC-024 suites
 make bench    # Compare plain and generated C through Fil-C
 make fuzz     # Run compiler mutation fuzzing and generated runtime cases
 make fuzz-runtime  # Compare generated runtime cases on Fil-C and native

@@ -271,7 +271,23 @@ static bool sc_pp_is_curated_std_header(const char *name) {
     return false;
 }
 
+static bool sc_pp_join_path(char *buf, size_t cap, const char *dir, size_t dir_len, const char *rel) {
+    size_t rel_len = strlen(rel);
+    if (rel_len == 0) return false;
+    size_t total = 0;
+    if (ckd_add(&total, dir_len, 1) || ckd_add(&total, total, rel_len) || total >= cap) {
+        return false;
+    }
+    if (dir_len > 0) memcpy(buf, dir, dir_len);
+    buf[dir_len] = '/';
+    memcpy(buf + dir_len + 1, rel, rel_len + 1);
+    return true;
+}
+
 static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const char *rel_path) {
+    if (rel_path == nullptr || rel_path[0] == '\0') {
+        return SC_FILE_NONE;
+    }
     char path_buf[1024] = {};
 
     /* 1. Relative to current file's directory */
@@ -280,10 +296,7 @@ static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const ch
         const char *slash = strrchr(cf->path, '/');
         if (slash != nullptr) {
             size_t dir_len = (size_t)(slash - cf->path);
-            if (dir_len + 1 + strlen(rel_path) + 1 < sizeof(path_buf)) {
-                memcpy(path_buf, cf->path, dir_len);
-                path_buf[dir_len] = '/';
-                strcpy(path_buf + dir_len + 1, rel_path);
+            if (sc_pp_join_path(path_buf, sizeof(path_buf), cf->path, dir_len, rel_path)) {
                 ScFileId fid = sc_srcmgr_load_file(pp->srcmgr, path_buf);
                 if (fid != SC_FILE_NONE) {
                     return fid;
@@ -292,10 +305,14 @@ static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const ch
         }
     }
 
-    /* 2. Configured -I include directories */
+    /* 2. Configured -I include directories (zero silent truncation) */
     if (pp->opts != nullptr) {
         for (size_t i = 0; i < pp->opts->include_dir_count; ++i) {
-            snprintf(path_buf, sizeof(path_buf), "%s/%s", pp->opts->include_dirs[i], rel_path);
+            const char *dir = pp->opts->include_dirs[i];
+            if (dir == nullptr) continue;
+            if (!sc_pp_join_path(path_buf, sizeof(path_buf), dir, strlen(dir), rel_path)) {
+                continue;
+            }
             ScFileId fid = sc_srcmgr_load_file(pp->srcmgr, path_buf);
             if (fid != SC_FILE_NONE) {
                 return fid;
@@ -768,7 +785,8 @@ static bool sc_pp_push_source_token(ScPpState *pp, ScTokenVec *out, const ScPpTo
 
 static bool sc_pp_expand_source(ScPpState *pp, const ScToken *raw, size_t count, ScTokenVec *out) {
     while (count != 0 && (!sc_pp_identifier(*raw) || sc_pp_find_macro_index(pp, raw->sym) == SC_PP_NO_MACRO)) {
-        ScPpToken token = { .token = *raw++ };
+        ScPpToken token = { .token = *raw, .spelling = raw->span };
+        ++raw;
         if (!sc_pp_push_source_token(pp, out, &token)) return false;
         --count;
     }
@@ -1034,9 +1052,20 @@ static bool sc_pp_eval_if_expr(ScPpState *pp, ScSpan span, const ScToken *line, 
     return ok;
 }
 
-static bool sc_pp_parent_active(const bool *active_stack, uint32_t depth) {
+typedef struct ScPpCondFrame {
+    bool active;
+    bool taken;
+    bool else_seen;
+} ScPpCondFrame;
+
+typedef struct ScPpCondStack {
+    ScPpCondFrame frames[SC_PP_MAX_IF_DEPTH];
+    uint32_t depth;
+} ScPpCondStack;
+
+static bool sc_pp_cond_active(const ScPpCondStack *conds, uint32_t depth) {
     for (uint32_t i = 0; i < depth; ++i) {
-        if (!active_stack[i]) return false;
+        if (!conds->frames[i].active) return false;
     }
     return true;
 }
@@ -1056,11 +1085,15 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
     } else {
         ok = sc_pp_expand_line(pp, line, count, &expanded);
     }
+    if (!ok) {
+        free(expanded.data);
+        return false;
+    }
     const char *header = nullptr;
     char angle[1024];
-    if (ok && expanded.len == 1 && expanded.data[0].token.kind == SC_TOK_STR_LIT) {
+    if (expanded.len == 1 && expanded.data[0].token.kind == SC_TOK_STR_LIT) {
         header = sc_intern_str(pp->intern, expanded.data[0].token.sym);
-    } else if (ok && expanded.len > 2 && expanded.data[0].token.kind == SC_TOK_LT &&
+    } else if (expanded.len > 2 && expanded.data[0].token.kind == SC_TOK_LT &&
                expanded.data[expanded.len - 1].token.kind == SC_TOK_GT) {
         size_t used = 0;
         for (size_t i = 1; i + 1 < expanded.len; ++i) {
@@ -1073,10 +1106,10 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
             used += text.len;
         }
         angle[used] = '\0';
-        if (ok) header = angle;
+        if (ok && used > 0) header = angle;
     }
     free(expanded.data);
-    if (header == nullptr) {
+    if (header == nullptr || header[0] == '\0') {
         sc_diag_error(pp->diag, "SC0024", span, "expected a header name after #include");
         return false;
     }
@@ -1129,23 +1162,37 @@ static bool sc_pp_embed_limit(ScPpState *pp, const ScToken *line, size_t count, 
     return true;
 }
 
+static constexpr size_t SC_PP_MAX_EMBED_BYTES = 16 * 1024 * 1024;
+
 static bool sc_pp_embed(ScPpState *pp, ScFileId current, ScSpan span,
                         const ScToken *line, size_t count, ScTokenVec *out) {
     if (count == 0 || line[0].kind != SC_TOK_STR_LIT) {
         sc_diag_error(pp->diag, "SC0027", span, "expected quoted file path after #embed");
         return false;
     }
+    const char *path_str = sc_intern_str(pp->intern, line[0].sym);
+    if (path_str[0] == '\0') {
+        sc_diag_error(pp->diag, "SC0027", line[0].span, "expected non-empty file path after #embed");
+        return false;
+    }
     uint64_t limit = UINT64_MAX;
     if (!sc_pp_embed_limit(pp, line + 1, count - 1, &limit)) return false;
 
     ScToken path = line[0];
-    ScFileId file = sc_pp_resolve_include(pp, current, sc_intern_str(pp->intern, path.sym));
+    ScFileId file = sc_pp_resolve_include(pp, current, path_str);
     if (file == SC_FILE_NONE) {
         sc_diag_error(pp->diag, "SC0028", path.span, "#embed file not found");
         return false;
     }
     const ScSourceFile *resource = sc_srcmgr_get(pp->srcmgr, file);
+    if (resource == nullptr) {
+        sc_diag_error(pp->diag, "SC0028", path.span, "#embed file not found");
+        return false;
+    }
     size_t len = limit < resource->len ? (size_t)limit : resource->len;
+    if (len > SC_PP_MAX_EMBED_BYTES) {
+        return sc_pp_embed_parameter_error(pp, path.span, "#embed resource exceeds maximum byte limit");
+    }
     for (size_t i = 0; i < len; ++i) {
         if (i > 0) sc_tokvec_push(out, (ScToken){ .kind = SC_TOK_COMMA, .span = path.span });
         sc_tokvec_push(out, (ScToken){
@@ -1158,6 +1205,158 @@ static bool sc_pp_embed(ScPpState *pp, ScFileId current, ScSpan span,
     return true;
 }
 
+static bool sc_pp_line_directive(ScPpState *pp, ScSpan span, const ScToken *args, size_t arg_count) {
+    ScPpTokens expanded = {};
+    bool ok = sc_pp_expand_line(pp, args, arg_count, &expanded);
+    for (size_t i = 0; ok && i < expanded.len; ++i) {
+        ok = sc_pp_validate_source_token(pp, &expanded.data[i]);
+    }
+    if (ok) {
+        if (expanded.len == 0 || expanded.len > 2) {
+            ok = sc_pp_macro_error(pp, span, "#line expects a positive line number and optional filename");
+        } else {
+            ScToken num = expanded.data[0].token;
+            if (num.kind != SC_TOK_INT_LIT || !num.int_is_decimal || num.int_is_unsigned ||
+                num.int_long_count != 0 || num.int_val == 0 || num.int_val > UINT32_MAX) {
+                ok = sc_pp_macro_error(pp, num.span, "#line requires a positive decimal integer");
+            } else if (expanded.len == 2 && expanded.data[1].token.kind != SC_TOK_STR_LIT) {
+                ok = sc_pp_macro_error(pp, expanded.data[1].token.span,
+                                       "#line filename must be a string literal");
+            }
+        }
+    }
+    free(expanded.data);
+    return ok;
+}
+
+static bool sc_pp_process_directive(ScPpState *pp, ScFileId file_id, ScPpCondStack *conds,
+                                    const ScToken *line, size_t line_len, ScTokenVec *out) {
+    if (line_len == 0) {
+        return true; /* Empty # null directive */
+    }
+    bool currently_active = sc_pp_cond_active(conds, conds->depth);
+    ScToken dir = line[0];
+    const ScToken *args = line + 1;
+    size_t arg_count = line_len - 1;
+    const char *dir_name = (dir.kind == SC_TOK_IDENT || dir.kind == SC_TOK_KW_IF ||
+                            dir.kind == SC_TOK_KW_ELSE)
+                               ? sc_intern_str(pp->intern, dir.sym)
+                               : "";
+
+    if (strcmp(dir_name, "ifdef") == 0 || strcmp(dir_name, "ifndef") == 0) {
+        if (conds->depth >= SC_PP_MAX_IF_DEPTH) {
+            sc_diag_error(pp->diag, "SC0021", dir.span, "#if nesting too deep");
+            return false;
+        }
+        bool cond = false;
+        if (currently_active) {
+            if (arg_count != 1 || !sc_pp_identifier(args[0])) {
+                return sc_pp_macro_error(pp, dir.span,
+                                         "expected a single macro name after #ifdef/#ifndef");
+            }
+            bool is_def = sc_pp_find_macro_index(pp, args[0].sym) != SC_PP_NO_MACRO;
+            cond = (dir_name[2] == 'n') ? !is_def : is_def;
+        }
+        conds->frames[conds->depth++] = (ScPpCondFrame){
+            .active = currently_active && cond,
+            .taken = cond,
+            .else_seen = false,
+        };
+        return true;
+    }
+
+    if (strcmp(dir_name, "if") == 0) {
+        if (conds->depth >= SC_PP_MAX_IF_DEPTH) {
+            sc_diag_error(pp->diag, "SC0021", dir.span, "#if nesting too deep");
+            return false;
+        }
+        bool cond = false;
+        if (currently_active && !sc_pp_eval_if_expr(pp, dir.span, args, arg_count, &cond)) {
+            return false;
+        }
+        conds->frames[conds->depth++] = (ScPpCondFrame){
+            .active = currently_active && cond,
+            .taken = cond,
+            .else_seen = false,
+        };
+        return true;
+    }
+
+    if (strcmp(dir_name, "elif") == 0 || strcmp(dir_name, "else") == 0) {
+        bool is_else = dir.kind == SC_TOK_KW_ELSE;
+        if (conds->depth == 0) {
+            sc_diag_error(pp->diag, "SC0022", dir.span, "#elif or #else without matching #if");
+            return false;
+        }
+        ScPpCondFrame *top = &conds->frames[conds->depth - 1];
+        if (top->else_seen) {
+            sc_diag_error(pp->diag, "SC0022", dir.span,
+                          is_else ? "duplicate #else in conditional block" : "#elif after #else");
+            return false;
+        }
+        if (is_else && arg_count != 0) {
+            return sc_pp_macro_error(pp, args[0].span, "unexpected tokens after #else");
+        }
+        bool available = sc_pp_cond_active(conds, conds->depth - 1) && !top->taken;
+        bool cond = is_else && available;
+        if (available && !is_else && !sc_pp_eval_if_expr(pp, dir.span, args, arg_count, &cond)) {
+            return false;
+        }
+        top->active = cond;
+        top->taken |= cond || is_else;
+        top->else_seen |= is_else;
+        return true;
+    }
+
+    if (strcmp(dir_name, "endif") == 0) {
+        if (conds->depth == 0) {
+            sc_diag_error(pp->diag, "SC0023", dir.span, "#endif without matching #if");
+            return false;
+        }
+        if (arg_count != 0) {
+            return sc_pp_macro_error(pp, args[0].span, "unexpected tokens after #endif");
+        }
+        conds->depth--;
+        return true;
+    }
+
+    if (!currently_active) {
+        return true;
+    }
+    if (strcmp(dir_name, "define") == 0) {
+        return sc_pp_parse_define(pp, dir.span, args, arg_count);
+    }
+    if (strcmp(dir_name, "undef") == 0) {
+        if (arg_count != 1 || !sc_pp_identifier(args[0])) {
+            return sc_pp_macro_error(pp, dir.span, "expected a single macro name after #undef");
+        }
+        sc_pp_undef(pp, args[0].sym);
+        return true;
+    }
+    if (strcmp(dir_name, "embed") == 0) {
+        return sc_pp_embed(pp, file_id, dir.span, args, arg_count, out);
+    }
+    if (strcmp(dir_name, "include") == 0) {
+        return sc_pp_include(pp, file_id, dir.span, args, arg_count, out);
+    }
+    if (strcmp(dir_name, "line") == 0) {
+        return sc_pp_line_directive(pp, dir.span, args, arg_count);
+    }
+    if (strcmp(dir_name, "pragma") == 0) {
+        return true;
+    }
+    if (strcmp(dir_name, "error") == 0) {
+        return sc_pp_macro_error(pp, dir.span, "#error directive encountered");
+    }
+    return sc_pp_macro_error(pp, dir.span, "unsupported preprocessing directive");
+}
+
+/* Well-founded lexicographic measure for P07 termination:
+ *   mu(pp, raw, i) = (SC_PP_MAX_INCLUDE_DEPTH - pp->include_depth, raw.len - i)
+ * Every loop iteration strictly advances i (decreasing raw.len - i), and every
+ * recursive #include strictly increases pp->include_depth while bounded by
+ * SC_PP_MAX_INCLUDE_DEPTH. Conditional nesting is bounded by SC_PP_MAX_IF_DEPTH
+ * and must return to depth 0 before EOF. */
 static bool sc_pp_process_file(ScPpState *pp, ScFileId file_id, ScTokenVec *out) {
     if (pp->include_depth >= SC_PP_MAX_INCLUDE_DEPTH) {
         sc_diag_error(pp->diag, "SC0020", sc_span_make(file_id, 0, 1),
@@ -1172,116 +1371,40 @@ static bool sc_pp_process_file(ScPpState *pp, ScFileId file_id, ScTokenVec *out)
         return false;
     }
 
-    bool active_stack[SC_PP_MAX_IF_DEPTH] = {};
-    bool taken_stack[SC_PP_MAX_IF_DEPTH] = {};
-    uint32_t if_depth = 0;
-
+    ScPpCondStack conds = {};
     size_t i = 0;
     bool ok = true;
 
     while (i < raw.len && raw.data[i].kind != SC_TOK_EOF) {
-        bool currently_active = sc_pp_parent_active(active_stack, if_depth);
-
+        size_t step_start = i;
         ScToken tok = raw.data[i];
         if (tok.kind == SC_TOK_HASH && tok.at_bol) {
             i++;
-            /* Collect all tokens on this directive line */
+            /* Collect all tokens on this directive line (strictly advances i >= step_start + 1). */
             size_t line_start = i;
             while (i < raw.len && raw.data[i].kind != SC_TOK_EOF && !raw.data[i].at_bol) {
                 i++;
             }
-            size_t line_end = i;
-            if (line_start == line_end) {
-                continue; /* Empty # directive */
+            if (!sc_pp_process_directive(pp, file_id, &conds, raw.data + line_start, i - line_start, out)) {
+                ok = false;
+                break;
             }
-            ScToken dir = raw.data[line_start];
-            const char *dir_name = (dir.kind == SC_TOK_IDENT || dir.kind == SC_TOK_KW_IF ||
-                                    dir.kind == SC_TOK_KW_ELSE)
-                                       ? sc_intern_str(pp->intern, dir.sym)
-                                       : "";
-
-            if (strcmp(dir_name, "ifdef") == 0 || strcmp(dir_name, "ifndef") == 0) {
-                if (if_depth >= SC_PP_MAX_IF_DEPTH) {
-                    sc_diag_error(pp->diag, "SC0021", dir.span, "#if nesting too deep");
-                    ok = false;
-                    break;
-                }
-                bool cond = false;
-                if (currently_active && line_start + 1 < line_end) {
-                    ScToken id_tok = raw.data[line_start + 1];
-                    bool is_def = sc_pp_find_macro_index(pp, id_tok.sym) != SC_PP_NO_MACRO;
-                    cond = (dir_name[2] == 'n') ? !is_def : is_def;
-                }
-                active_stack[if_depth] = currently_active && cond;
-                taken_stack[if_depth] = cond;
-                if_depth++;
-            } else if (strcmp(dir_name, "if") == 0) {
-                if (if_depth >= SC_PP_MAX_IF_DEPTH) {
-                    sc_diag_error(pp->diag, "SC0021", dir.span, "#if nesting too deep");
-                    ok = false;
-                    break;
-                }
-                bool cond = false;
-                if (currently_active && !sc_pp_eval_if_expr(pp, dir.span, raw.data + line_start + 1,
-                                                            line_end - line_start - 1, &cond)) {
-                    ok = false;
-                    break;
-                }
-                active_stack[if_depth] = cond;
-                taken_stack[if_depth] = cond;
-                if_depth++;
-            } else if (strcmp(dir_name, "elif") == 0 || strcmp(dir_name, "else") == 0) {
-                bool is_else = dir.kind == SC_TOK_KW_ELSE;
-                if (if_depth == 0) {
-                    sc_diag_error(pp->diag, "SC0022", dir.span, "#elif or #else without matching #if");
-                    ok = false;
-                    break;
-                }
-                bool available = sc_pp_parent_active(active_stack, if_depth - 1) && !taken_stack[if_depth - 1];
-                bool cond = is_else && available;
-                if (available && !is_else && !sc_pp_eval_if_expr(pp, dir.span, raw.data + line_start + 1,
-                                                                line_end - line_start - 1, &cond)) {
-                    ok = false;
-                    break;
-                }
-                active_stack[if_depth - 1] = cond;
-                taken_stack[if_depth - 1] |= cond || is_else;
-            } else if (strcmp(dir_name, "endif") == 0) {
-                if (if_depth == 0) {
-                    sc_diag_error(pp->diag, "SC0023", dir.span, "#endif without matching #if");
-                    ok = false;
-                    break;
-                }
-                if_depth--;
-            } else if (!currently_active) {
-                continue;
-            } else if (strcmp(dir_name, "define") == 0) {
-                ok = sc_pp_parse_define(pp, dir.span, raw.data + line_start + 1, line_end - line_start - 1);
-                if (!ok) break;
-            } else if (strcmp(dir_name, "undef") == 0) {
-                if (line_start + 1 < line_end) {
-                    sc_pp_undef(pp, raw.data[line_start + 1].sym);
-                }
-            } else if (strcmp(dir_name, "embed") == 0) {
-                ok = sc_pp_embed(pp, file_id, dir.span, raw.data + line_start + 1, line_end - line_start - 1, out);
-                if (!ok) break;
-            } else if (strcmp(dir_name, "include") == 0) {
-                ok = sc_pp_include(pp, file_id, dir.span, raw.data + line_start + 1, line_end - line_start - 1, out);
-                if (!ok) break;
+        } else {
+            bool currently_active = sc_pp_cond_active(&conds, conds.depth);
+            size_t start = i++;
+            while (i < raw.len && raw.data[i].kind != SC_TOK_EOF &&
+                   !(raw.data[i].kind == SC_TOK_HASH && raw.data[i].at_bol)) {
+                ++i;
             }
-            continue;
+            if (currently_active && !sc_pp_expand_source(pp, raw.data + start, i - start, out)) {
+                ok = false;
+                break;
+            }
         }
-
-        size_t start = i++;
-        while (i < raw.len && raw.data[i].kind != SC_TOK_EOF &&
-               !(raw.data[i].kind == SC_TOK_HASH && raw.data[i].at_bol)) ++i;
-        if (currently_active && !sc_pp_expand_source(pp, raw.data + start, i - start, out)) {
-            ok = false;
-            break;
-        }
+        if (i <= step_start) abort(); /* Unreachable by construction; enforces strict measure drop. */
     }
 
-    if (ok && if_depth > 0) {
+    if (ok && conds.depth > 0) {
         sc_diag_error(pp->diag, "SC0026", sc_span_make(file_id, 0, 1),
                       "unterminated #if/#ifdef directive");
         ok = false;

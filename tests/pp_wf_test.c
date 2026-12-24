@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static void fail_at(const char *expr, int line) {
     fprintf(stderr, "FAIL [pp_wf_test:%d]: %s\n", line, expr);
@@ -363,12 +364,280 @@ static void test_bindgen_roundtrip(void) {
     CHECK(fclose(bad_out) == 0);
 }
 
+static void test_p07_include_depth_and_paths(void) {
+    /* Verify exact include depth bound (SC_PP_MAX_INCLUDE_DEPTH = 64):
+     * depth 0 includes depth 1 ... includes depth 63 (64 files total) succeeds;
+     * depth 63 including depth 64 fails deterministically with SC0020. */
+    char dir_path[128] = "build/tests/pp_wf_p07";
+    (void)mkdir("build", 0755);
+    (void)mkdir("build/tests", 0755);
+    (void)mkdir(dir_path, 0755);
+
+    char path[256];
+    /* Create chain inc_0.h -> inc_1.h -> ... -> inc_63.h (leaf). */
+    for (uint32_t d = 0; d < SC_PP_MAX_INCLUDE_DEPTH; ++d) {
+        snprintf(path, sizeof(path), "%s/inc_%u.h", dir_path, d);
+        FILE *fp = fopen(path, "wb");
+        CHECK(fp != nullptr);
+        if (d + 1 < SC_PP_MAX_INCLUDE_DEPTH) {
+            fprintf(fp, "#include \"inc_%u.h\"\n", d + 1);
+        } else {
+            fputs("int ok_leaf = 42;\n", fp);
+        }
+        CHECK(fclose(fp) == 0);
+    }
+
+    ScArena arena = {};
+    sc_arena_init(&arena, 16384);
+    ScInterner intern = {};
+    sc_intern_init(&intern, &arena, 128);
+    ScSourceManager srcmgr = {};
+    sc_srcmgr_init(&srcmgr);
+    ScDiagEngine diag = {};
+    sc_diag_init(&diag, &srcmgr, nullptr);
+    ScTokenVec out = {};
+    sc_tokvec_init(&out);
+
+    snprintf(path, sizeof(path), "%s/inc_0.h", dir_path);
+    ScFileId root = sc_srcmgr_load_file(&srcmgr, path);
+    CHECK(root != SC_FILE_NONE);
+    CHECK(sc_preprocess_file(&arena, &srcmgr, &intern, &diag, root, nullptr, &out));
+    CHECK(!sc_diag_has_errors(&diag));
+    /* int ok_leaf = 42 ; EOF -> 6 tokens */
+    CHECK(out.len == 6);
+    CHECK(out.data[3].kind == SC_TOK_INT_LIT && out.data[3].int_val == 42);
+    sc_tokvec_destroy(&out);
+
+    /* Self-include cycle must terminate deterministically at depth 64 with SC0020. */
+    snprintf(path, sizeof(path), "%s/self_cycle.h", dir_path);
+    FILE *fp = fopen(path, "wb");
+    CHECK(fp != nullptr);
+    fputs("#include \"self_cycle.h\"\n", fp);
+    CHECK(fclose(fp) == 0);
+
+    FILE *diag_buf = tmpfile();
+    CHECK(diag_buf != nullptr);
+    ScDiagEngine cycle_diag = {};
+    sc_diag_init(&cycle_diag, &srcmgr, diag_buf);
+    ScTokenVec cycle_out = {};
+    sc_tokvec_init(&cycle_out);
+    ScFileId cycle_fid = sc_srcmgr_load_file(&srcmgr, path);
+    CHECK(cycle_fid != SC_FILE_NONE);
+    CHECK(!sc_preprocess_file(&arena, &srcmgr, &intern, &cycle_diag, cycle_fid, nullptr, &cycle_out));
+    CHECK(sc_diag_has_errors(&cycle_diag));
+    CHECK(fflush(diag_buf) == 0 && fseek(diag_buf, 0, SEEK_SET) == 0);
+    char err_text[1024] = {};
+    size_t n = fread(err_text, 1, sizeof(err_text) - 1, diag_buf);
+    err_text[n] = '\0';
+    CHECK(fclose(diag_buf) == 0);
+    CHECK(strstr(err_text, "SC0020") != nullptr);
+    sc_tokvec_destroy(&cycle_out);
+
+    /* Oversized -I path must never silently truncate in sc_pp_join_path. */
+    char long_dir[1100];
+    memset(long_dir, 'a', sizeof(long_dir) - 1);
+    long_dir[sizeof(long_dir) - 1] = '\0';
+    char joined[1024];
+    CHECK(!sc_pp_join_path(joined, sizeof(joined), long_dir, strlen(long_dir), "x.h"));
+    CHECK(!sc_pp_join_path(joined, sizeof(joined), "dir", 3, ""));
+    CHECK(sc_pp_join_path(joined, sizeof(joined), "dir", 3, "x.h"));
+    CHECK(strcmp(joined, "dir/x.h") == 0);
+
+    /* Empty #include "" and #include <> must fail with SC0024. */
+    const char *bad_incs[] = {
+        "#include \"\"\n",
+        "#include <>\n",
+        "#include\n",
+    };
+    for (size_t i = 0; i < sizeof(bad_incs) / sizeof(bad_incs[0]); ++i) {
+        FILE *tf = tmpfile();
+        CHECK(tf != nullptr);
+        ScDiagEngine d = {};
+        sc_diag_init(&d, &srcmgr, tf);
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        CHECK(!preprocess_str(bad_incs[i], &arena, &srcmgr, &intern, &d, &v));
+        CHECK(sc_diag_has_errors(&d));
+        CHECK(fflush(tf) == 0 && fseek(tf, 0, SEEK_SET) == 0);
+        char buf[512] = {};
+        size_t nb = fread(buf, 1, sizeof(buf) - 1, tf);
+        buf[nb] = '\0';
+        CHECK(fclose(tf) == 0);
+        CHECK(strstr(buf, "SC0024") != nullptr);
+        sc_tokvec_destroy(&v);
+    }
+
+    sc_srcmgr_destroy(&srcmgr);
+    sc_intern_destroy(&intern);
+    sc_arena_destroy(&arena);
+}
+
+static void test_p07_directives_conds_crlf_eof(void) {
+    ScArena arena = {};
+    sc_arena_init(&arena, 16384);
+    ScInterner intern = {};
+    sc_intern_init(&intern, &arena, 128);
+    ScSourceManager srcmgr = {};
+    sc_srcmgr_init(&srcmgr);
+
+    /* 1. Exact SC_PP_MAX_IF_DEPTH (64) succeeds; 65 fails with SC0021. */
+    char deep_ok[2048] = {};
+    size_t off = 0;
+    for (uint32_t d = 0; d < SC_PP_MAX_IF_DEPTH; ++d) {
+        off += (size_t)snprintf(deep_ok + off, sizeof(deep_ok) - off, "#if 1\n");
+    }
+    off += (size_t)snprintf(deep_ok + off, sizeof(deep_ok) - off, "77\n");
+    for (uint32_t d = 0; d < SC_PP_MAX_IF_DEPTH; ++d) {
+        off += (size_t)snprintf(deep_ok + off, sizeof(deep_ok) - off, "#endif\n");
+    }
+    {
+        ScDiagEngine d = {};
+        sc_diag_init(&d, &srcmgr, nullptr);
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        CHECK(preprocess_str(deep_ok, &arena, &srcmgr, &intern, &d, &v));
+        CHECK(!sc_diag_has_errors(&d));
+        CHECK(v.len == 2 && v.data[0].kind == SC_TOK_INT_LIT && v.data[0].int_val == 77);
+        sc_tokvec_destroy(&v);
+    }
+
+    char deep_bad[2100] = {};
+    off = 0;
+    for (uint32_t d = 0; d <= SC_PP_MAX_IF_DEPTH; ++d) {
+        off += (size_t)snprintf(deep_bad + off, sizeof(deep_bad) - off, "#if 1\n");
+    }
+    for (uint32_t d = 0; d <= SC_PP_MAX_IF_DEPTH; ++d) {
+        off += (size_t)snprintf(deep_bad + off, sizeof(deep_bad) - off, "#endif\n");
+    }
+    {
+        FILE *tf = tmpfile();
+        CHECK(tf != nullptr);
+        ScDiagEngine d = {};
+        sc_diag_init(&d, &srcmgr, tf);
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        CHECK(!preprocess_str(deep_bad, &arena, &srcmgr, &intern, &d, &v));
+        CHECK(fflush(tf) == 0 && fseek(tf, 0, SEEK_SET) == 0);
+        char buf[512] = {};
+        size_t n = fread(buf, 1, sizeof(buf) - 1, tf);
+        buf[n] = '\0';
+        CHECK(fclose(tf) == 0);
+        CHECK(strstr(buf, "SC0021") != nullptr);
+        sc_tokvec_destroy(&v);
+    }
+
+    /* 2. Conditional-stack, malformed directive, #line, and #error rejection table. */
+    const struct { const char *src; const char *code; } reject_cases[] = {
+        { "#if 1\nint x;\n", "SC0026" },
+        { "#ifdef FOO\n", "SC0026" },
+        { "#else\n", "SC0022" },
+        { "#elif 1\n", "SC0022" },
+        { "#endif\n", "SC0023" },
+        { "#if 1\n#else\n#else\n#endif\n", "SC0022" },
+        { "#if 1\n#else\n#elif 1\n#endif\n", "SC0022" },
+        { "#if 0\n#else\n#elif 1\n#endif\n", "SC0022" },
+        { "#if 1\n#else extra\n#endif\n", "SC0029" },
+        { "#if 1\n#endif extra\n", "SC0029" },
+        { "#ifdef\n#endif\n", "SC0029" },
+        { "#ifndef 123\n#endif\n", "SC0029" },
+        { "#ifdef A B\n#endif\n", "SC0029" },
+        { "#undef\n", "SC0029" },
+        { "#undef 42\n", "SC0029" },
+        { "#undef A B\n", "SC0029" },
+        { "#error forced failure\n", "SC0029" },
+        { "#bogus_directive 1\n", "SC0029" },
+        { "#line\n", "SC0029" },
+        { "#line 0\n", "SC0029" },
+        { "#line \"no_num.sc\"\n", "SC0029" },
+        { "#line 10 20\n", "SC0029" },
+        { "#line 10U\n", "SC0029" },
+        { "#embed \"\"\n", "SC0027" },
+    };
+    for (size_t i = 0; i < sizeof(reject_cases) / sizeof(reject_cases[0]); ++i) {
+        FILE *tf = tmpfile();
+        CHECK(tf != nullptr);
+        ScDiagEngine d = {};
+        sc_diag_init(&d, &srcmgr, tf);
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        CHECK(!preprocess_str(reject_cases[i].src, &arena, &srcmgr, &intern, &d, &v));
+        CHECK(sc_diag_has_errors(&d));
+        CHECK(fflush(tf) == 0 && fseek(tf, 0, SEEK_SET) == 0);
+        char buf[512] = {};
+        size_t n = fread(buf, 1, sizeof(buf) - 1, tf);
+        buf[n] = '\0';
+        CHECK(fclose(tf) == 0);
+        CHECK(strstr(buf, reject_cases[i].code) != nullptr);
+        sc_tokvec_destroy(&v);
+    }
+
+    /* 3. Valid #line, #pragma, skipped inactive directives, CRLF, and EOF boundaries. */
+    const char *crlf_and_line =
+        "#pragma once\r\n"
+        "#define LN 42\r\n"
+        "#define FN \"virtual.sc\"\r\n"
+        "#line 10\r\n"
+        "#line LN FN\r\n"
+        "#\r\n"
+        "#if 0\r\n"
+        "#bogus_in_inactive\r\n"
+        "#error skipped\r\n"
+        "#ifdef\r\n"
+        "#endif\r\n"
+        "#elif 1\r\n"
+        "int a = LN;\r\n"
+        "#elif (1 / 0)\r\n"
+        "int unreachable = 0;\r\n"
+        "#else\r\n"
+        "int also_unreachable = 0;\r\n"
+        "#endif"; /* No trailing newline at EOF */
+    {
+        ScDiagEngine d = {};
+        sc_diag_init(&d, &srcmgr, nullptr);
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        CHECK(preprocess_str(crlf_and_line, &arena, &srcmgr, &intern, &d, &v));
+        CHECK(!sc_diag_has_errors(&d));
+        /* int a = 42 ; EOF */
+        CHECK(v.len == 6);
+        CHECK(v.data[0].kind == SC_TOK_KW_INT);
+        CHECK(v.data[1].kind == SC_TOK_IDENT && strcmp(sc_intern_str(&intern, v.data[1].sym), "a") == 0);
+        CHECK(v.data[3].kind == SC_TOK_INT_LIT && v.data[3].int_val == 42);
+        CHECK(v.data[5].kind == SC_TOK_EOF);
+        sc_tokvec_destroy(&v);
+    }
+
+    /* 4. Empty input & EOF-without-newline directive edge cases. */
+    const char *eof_edge_cases[] = {
+        "",
+        "#",
+        "#define Z 9",
+        "#line 1",
+    };
+    for (size_t i = 0; i < sizeof(eof_edge_cases) / sizeof(eof_edge_cases[0]); ++i) {
+        ScDiagEngine d = {};
+        sc_diag_init(&d, &srcmgr, nullptr);
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        CHECK(preprocess_str(eof_edge_cases[i], &arena, &srcmgr, &intern, &d, &v));
+        CHECK(!sc_diag_has_errors(&d));
+        CHECK(v.len == 1 && v.data[0].kind == SC_TOK_EOF);
+        sc_tokvec_destroy(&v);
+    }
+
+    sc_srcmgr_destroy(&srcmgr);
+    sc_intern_destroy(&intern);
+    sc_arena_destroy(&arena);
+}
+
 int main(void) {
     test_arena_monotonicity();
     test_pure_decimal_and_text();
     test_transactional_arg_cache();
     test_predefined_macros_and_deep_recursion();
     test_bindgen_roundtrip();
-    puts("PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen");
+    test_p07_include_depth_and_paths();
+    test_p07_directives_conds_crlf_eof();
+    puts("PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen, P07 directives");
     return 0;
 }

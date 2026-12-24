@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Frontend well-founded induction closure — P07 & P10 (`refactor/p07-p10-frontend-wf`)
+
+- **Preprocessor directive/include loop (`P07` in `src/front/pp.c`):** Extracted modular `sc_pp_process_directive` with typed `ScPpCondStack` (`active`, `taken`, `else_seen`) and explicit lexicographic measure `(SC_PP_MAX_INCLUDE_DEPTH - include_depth, raw.len - i)`. Replaced `snprintf` in `sc_pp_resolve_include` with `ckd_add`-checked `sc_pp_join_path` (zero silent path truncation), validated `#ifdef`/`#ifndef`/`#undef`/`#else`/`#endif`/`#line`/`#error`/unknown active directives and `#include`/`#embed` bounds deterministically, populated `.spelling` on the `sc_pp_expand_source` fast path, and extended `tests/pp_wf_test.c` (`make pp-wf-test`) with include-depth, conditional-stack, `#line`, CRLF, and EOF-boundary regressions ([pp-wf-induction.md](docs/verification/pp-wf-induction.md)).
+- **Parser well-foundedness & termination (`P10` in `src/front/parse.c`):** Added upfront EOF-sentinel and wrap-safe cursor guards (`SC0110`), unified all 12 parser scratch-vector resizes under `ckd_mul`-checked `sc_parser_grow`, made `sc_parse_attributes` and `sc_parse_lifetime_params` `[[nodiscard]] bool` with error propagation, added missing `nullptr` checks in `typeof`/`_Take`/`sc_bit_cast`/parenthesized expressions, eliminated signed `int64_t` overflow UB in `sc_parse_enum_decl` (`INT64_MIN` / `INT64_MAX + 1` → `SC0128`), restored local tag scopes on block/`switch` errors, added defensive loop-progress checks, and made `out_tu` publication transactional on failure. Added `tests/parse_wf_test.c` (`make parse-wf-test`) wired into `verify-proofs`, `safety-test`, `pre-tag`, `test`, `verification/filc_policy.c`, and `verification/report.c` ([parse-wf-induction.md](docs/verification/parse-wf-induction.md)).
+
 ## [20.1.0] - 2026-12-23
 
 ### MSC-024 structural hardening and induction (`refactor/pp-wf-induction`)

@@ -149,7 +149,8 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
     gate->omitted = has_omission(result.out) || has_omission(result.err);
     if (strcmp(gate->target, "verify-proofs") == 0 && result.status == 0) {
         gate->omitted |= result.out.size != strlen(result.out.data) ||
-                         strstr(result.out.data, "PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen") == nullptr ||
+                         strstr(result.out.data, "PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen, P07 directives") == nullptr ||
+                         strstr(result.out.data, "PASS [parse_wf_test] cursor bounds, recursion budgets, strict progress, transactional TU, enum bounds, roundtrip") == nullptr ||
                          strstr(result.out.data, "PASS [intern_wf_test] cap boundaries, overflow guards, rehash bijection, load factor, transactional publication") == nullptr ||
                          strstr(result.out.data, "PASS [runtime_contract_test] all Rank #1 MSC-024 runtime & native failure contracts verified") == nullptr ||
                          strstr(result.out.data, "PASS [arena-exit-wf] all Rank #2 general native arena & exit-plan invariant checks passed") == nullptr;
