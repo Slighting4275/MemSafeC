@@ -35,6 +35,8 @@ static size_t g_mock_fread_ret = 0;
 static int g_mock_ferror_ret = 0;
 static bool g_mock_fwrite_active = false;
 static size_t g_mock_fwrite_ret = 0;
+static bool g_mock_write_active = false;
+static ssize_t g_mock_write_ret = 0;
 static bool g_mock_fflush_active = false;
 static int g_mock_fflush_ret = 0;
 static bool g_mock_clock_active = false;
@@ -56,6 +58,11 @@ static size_t hook_fread(void *ptr, size_t sz, size_t n, FILE *f) {
 static size_t hook_fwrite(const void *ptr, size_t sz, size_t n, FILE *f) {
     if (g_mock_fwrite_active) return g_mock_fwrite_ret;
     return fwrite(ptr, sz, n, f);
+}
+
+static ssize_t hook_write(int fd, const void *buf, size_t len) {
+    if (g_mock_write_active) return g_mock_write_ret;
+    return write(fd, buf, len);
 }
 
 static int hook_fflush(FILE *f) {
@@ -98,6 +105,7 @@ static void hook_free(void *p) {
 #define fopen hook_fopen
 #define fread hook_fread
 #define fwrite hook_fwrite
+#define write hook_write
 #define fflush hook_fflush
 #define ferror hook_ferror
 #define timespec_get hook_timespec_get
@@ -112,6 +120,7 @@ static void hook_free(void *p) {
 #undef timespec_get
 #undef ferror
 #undef fflush
+#undef write
 #undef fwrite
 #undef fread
 #undef fopen
@@ -167,28 +176,34 @@ void run_injected_runtime_faults(void) {
     FCHECK(sc_sleep_ms(0ULL) == 0);
 
     /* 5. sc_write_stdout / sc_write_stderr:
-     *    - genuine partial write (0 < n < len) is preserved even if fflush returns EOF
-     *    - buffered flush failure (n == len, fflush == EOF, e.g. /dev/full) returns -1
-     *    - zero-byte error (n == 0, len > 0, ferror != 0, fflush == 0) returns -1 */
+     *    - POSIX sc_write_stdout uses write(1, ...) directly (preserving short
+     *      writes, returning -1 on write errors or len > INT64_MAX)
+     *    - sc_write_stderr preserves genuine partial writes even if fflush
+     *      returns EOF, and returns -1 on flush failure or zero-byte error */
+    g_mock_write_active = true;
+    g_mock_write_ret = 3;
+    FCHECK(sc_write_stdout("ABCDEFG", 7) == 3);
+    g_mock_write_ret = -1;
+    FCHECK(sc_write_stdout("ABCDEFG", 7) == -1);
+    FCHECK(sc_write_stdout("ABCDEFG", (size_t)INT64_MAX + 1U) == -1);
+    g_mock_write_active = false;
+
     g_mock_fwrite_active = true;
     g_mock_fflush_active = true;
 
     g_mock_fwrite_ret = 3;
     g_mock_fflush_ret = EOF;
     g_mock_ferror_ret = 1;
-    FCHECK(sc_write_stdout("ABCDEFG", 7) == 3);
     FCHECK(sc_write_stderr("ABCDEFG", 7) == 3);
 
     g_mock_fwrite_ret = 7;
     g_mock_fflush_ret = EOF;
     g_mock_ferror_ret = 0;
-    FCHECK(sc_write_stdout("ABCDEFG", 7) == -1);
     FCHECK(sc_write_stderr("ABCDEFG", 7) == -1);
 
     g_mock_fwrite_ret = 0;
     g_mock_fflush_ret = 0;
     g_mock_ferror_ret = 1;
-    FCHECK(sc_write_stdout("ABCDEFG", 7) == -1);
     FCHECK(sc_write_stderr("ABCDEFG", 7) == -1);
 
     g_mock_fwrite_active = false;

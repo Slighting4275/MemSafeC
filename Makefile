@@ -384,9 +384,9 @@ $(TEST_DIR)/thread_wf_test: tests/thread_wf_test.c tests/test_process.c tests/te
 thread-wf-test: $(TEST_DIR)/thread_wf_test
 	./$(TEST_DIR)/thread_wf_test
 
-$(TEST_DIR)/builtins_wf_test: tests/builtins_wf_test.c tests/test_process.c tests/test_process.h include/safec23.h $(LIB_REL_OBJS)
+$(TEST_DIR)/builtins_wf_test: tests/builtins_wf_test.c tests/test_process.c tests/test_process.h include/safec23.h stdlib/sync.h stdlib/vec.h stdlib/slice.h stdlib/str.h stdlib/arena.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -Itests -pthread -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -Itests -Istdlib -pthread -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 .PHONY: builtins-wf-test
 builtins-wf-test: $(BIN_RELEASE) $(TEST_DIR)/builtins_wf_test

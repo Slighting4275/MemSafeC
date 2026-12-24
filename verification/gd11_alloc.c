@@ -91,6 +91,7 @@ static bool tail(const char **s,Op *ops,bool fresh){
 }
 static bool decode(const char *s,Code *r){
     if(!take(&s,"static inline void *sc_rt_arena_alloc(ScRtArena *a, size_t size, size_t align) {\n"
+               "    if (a == nullptr) abort();\n"
                "    if (align == 0) align = alignof(max_align_t);\n"
                "    if (size == 0) size = 1;\n"
                "    if ((align & (align - 1)) != 0) abort();\n"

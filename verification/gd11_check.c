@@ -58,6 +58,7 @@ static void check_drain(const char *path) {
     if (ferror(file) || fclose(file)) exit(4);
     if (n==sizeof unit) exit(3);
     const char *head="static inline void sc_rt_arena_free(ScRtArena *a) {\n"
+                     "    if (a == nullptr) abort();\n"
                      "    while (a->head != nullptr) {\n"
                      "        ScRtArenaChunk *cur = a->head;\n";
     const char *action[]={"        ScRtArenaChunk *next = cur->next;\n",

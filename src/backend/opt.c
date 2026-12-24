@@ -174,9 +174,18 @@ static void sc_opt_func(ScLirFunc *fn) {
                     case LIR_AND:    r = va & vb; break;
                     case LIR_OR:     r = va | vb; break;
                     case LIR_XOR:    r = va ^ vb; break;
-                    case LIR_SHL:    r = (vb >= 0 && vb < 64) ? (int64_t)(ua << ub) : 0; break;
-                    case LIR_SHR:    r = (vb >= 0 && vb < 64) ? (int64_t)(ua >> ub) : 0; break;
-                    case LIR_SAR:    r = (vb >= 0 && vb < 64) ? (va >> vb) : 0; break;
+                    case LIR_SHL:
+                        if (vb >= 0 && vb < 64) r = (int64_t)(ua << ub);
+                        else folded = false;
+                        break;
+                    case LIR_SHR:
+                        if (vb >= 0 && vb < 64) r = (int64_t)(ua >> ub);
+                        else folded = false;
+                        break;
+                    case LIR_SAR:
+                        if (vb >= 0 && vb < 64) r = (va >> vb);
+                        else folded = false;
+                        break;
                     case LIR_ROTL64: {
                         uint64_t s = ub & 63ULL;
                         r = (int64_t)(s == 0 ? ua : ((ua << s) | (ua >> (64ULL - s))));

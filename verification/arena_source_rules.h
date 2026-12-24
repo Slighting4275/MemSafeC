@@ -20,6 +20,7 @@ static bool verify_c_arena(const char *unit) {
         "static inline size_t sc_rt_arena_padding ( const uint8_t * base , size_t used , size_t align ) {"
         "return ( size_t ) ( 0 - ( ( uintptr_t ) base + used ) ) & ( align - 1 ) ; }"
         "static inline void * sc_rt_arena_alloc ( ScRtArena * a , size_t size , size_t align ) {"
+        "if ( a == nullptr ) abort ( ) ;"
         "if ( align == 0 ) align = alignof ( max_align_t ) ; if ( size == 0 ) size = 1 ;"
         "if ( ( align & ( align - 1 ) ) != 0 ) abort ( ) ;"
         "ScRtArenaChunk * head = a -> head ;"
@@ -38,7 +39,7 @@ static bool verify_c_arena(const char *unit) {
         "if ( off > cap || size > cap - off ) { free ( c -> data ) ; free ( c ) ; abort ( ) ; }"
         "c -> next = a -> head ; c -> cap = cap ; c -> used = off + size ;"
         "void * p = c -> data + off ; memset ( p , 0 , size ) ; a -> head = c ; return p ; }"
-        "static inline void sc_rt_arena_free ( ScRtArena * a ) { while ( a -> head != nullptr ) {"
+        "static inline void sc_rt_arena_free ( ScRtArena * a ) { if ( a == nullptr ) abort ( ) ; while ( a -> head != nullptr ) {"
         "ScRtArenaChunk * cur = a -> head ; ScRtArenaChunk * next = cur -> next ;"
         "free ( cur -> data ) ; free ( cur ) ; a -> head = next ; } }");
 }

@@ -9,9 +9,16 @@
  * Safe C23 Concurrency Primitives — Fail-Closed Portable OS Shim
  * (_WIN32 / __APPLE__ / __linux__ glibc & musl Fil-C)
  *
- * Every contract violation (nullptr mutex, self-relock deadlock, non-owner or
- * double unlock, use-after-destroy, double-destroy, destroying a locked mutex,
- * or unexpected OS error) deterministically traps via SC_TRAP().
+ * State word layout (`ScMutex.state`):
+ *   bits 0..1 (`SC_MUTEX_STATE_MASK = 3u`):
+ *     0 = UNINIT, 1 = INITIALIZING, 2 = READY, 3 = DESTROYED
+ *   bits 2..31 (`+4u` per active OS-call caller):
+ *     in-flight active-caller pin count.
+ *
+ * Every contract violation (nullptr mutex, re-initializing an active/destroyed
+ * mutex, self-relock deadlock, non-owner or double unlock, use-after-destroy,
+ * double-destroy, destroying a locked or concurrently in-flight mutex, or
+ * unexpected OS error) deterministically traps via SC_TRAP().
  */
 
 #include "safec23.h"
@@ -21,6 +28,10 @@ enum : uint32_t {
     SC_MUTEX_STATE_INITIALIZING = 1u,
     SC_MUTEX_STATE_READY        = 2u,
     SC_MUTEX_STATE_DESTROYED    = 3u,
+    SC_MUTEX_STATE_MASK         = 3u,
+    SC_MUTEX_ACTIVE_STEP        = 4u,
+    SC_MUTEX_ACTIVE_MASK        = ~3u,
+    SC_MUTEX_ACTIVE_LIMIT       = 0xFFFFFFF0u,
 };
 
 #if defined(_WIN32)
@@ -34,67 +45,92 @@ typedef struct ScMutex {
 
 #define SC_MUTEX_INIT { .state = SC_MUTEX_STATE_UNINIT, .owner = 0u, .raw = SRWLOCK_INIT }
 
-static inline void sc_mutex_ensure_ready(ScMutex *m) {
+static inline void sc_mutex_pin(ScMutex *m) {
     if (m == nullptr) SC_TRAP();
+    uint32_t st = atomic_load_explicit(&m->state, memory_order_acquire);
     for (;;) {
-        uint32_t st = atomic_load_explicit(&m->state, memory_order_acquire);
-        if (st == SC_MUTEX_STATE_READY) return;
-        if (st == SC_MUTEX_STATE_DESTROYED) SC_TRAP();
+        uint32_t kind = st & SC_MUTEX_STATE_MASK;
+        if (kind == SC_MUTEX_STATE_READY) {
+            if ((st & SC_MUTEX_ACTIVE_MASK) >= SC_MUTEX_ACTIVE_LIMIT) SC_TRAP();
+            if (atomic_compare_exchange_weak_explicit(
+                    &m->state, &st, st + SC_MUTEX_ACTIVE_STEP,
+                    memory_order_acquire, memory_order_acquire)) {
+                return;
+            }
+            continue;
+        }
+        if (kind == SC_MUTEX_STATE_DESTROYED) SC_TRAP();
         if (st == SC_MUTEX_STATE_UNINIT) {
-            uint32_t expected = SC_MUTEX_STATE_UNINIT;
             if (atomic_compare_exchange_strong_explicit(
-                    &m->state, &expected, SC_MUTEX_STATE_INITIALIZING,
+                    &m->state, &st, SC_MUTEX_STATE_INITIALIZING,
                     memory_order_acq_rel, memory_order_acquire)) {
                 InitializeSRWLock(&m->raw);
                 atomic_store_explicit(&m->owner, 0u, memory_order_relaxed);
-                atomic_store_explicit(&m->state, SC_MUTEX_STATE_READY, memory_order_release);
+                atomic_store_explicit(&m->state, SC_MUTEX_STATE_READY | SC_MUTEX_ACTIVE_STEP,
+                                      memory_order_release);
                 return;
             }
-        } else if (st == SC_MUTEX_STATE_INITIALIZING) {
-            SwitchToThread();
-        } else {
-            SC_TRAP();
+            continue;
         }
+        if (kind == SC_MUTEX_STATE_INITIALIZING) {
+            SwitchToThread();
+            st = atomic_load_explicit(&m->state, memory_order_acquire);
+            continue;
+        }
+        SC_TRAP();
+    }
+}
+
+static inline void sc_mutex_unpin(ScMutex *m) {
+    uint32_t prev = atomic_fetch_sub_explicit(&m->state, SC_MUTEX_ACTIVE_STEP, memory_order_acq_rel);
+    if ((prev & SC_MUTEX_STATE_MASK) != SC_MUTEX_STATE_READY ||
+        (prev & SC_MUTEX_ACTIVE_MASK) < SC_MUTEX_ACTIVE_STEP) {
+        SC_TRAP();
     }
 }
 
 static inline void sc_mutex_init(ScMutex *m) {
     if (m == nullptr) SC_TRAP();
-    atomic_init(&m->state, SC_MUTEX_STATE_INITIALIZING);
-    atomic_init(&m->owner, 0u);
+    uint32_t expected = SC_MUTEX_STATE_UNINIT;
+    if (!atomic_compare_exchange_strong_explicit(
+            &m->state, &expected, SC_MUTEX_STATE_INITIALIZING,
+            memory_order_acq_rel, memory_order_acquire)) {
+        SC_TRAP();
+    }
     InitializeSRWLock(&m->raw);
+    atomic_store_explicit(&m->owner, 0u, memory_order_relaxed);
     atomic_store_explicit(&m->state, SC_MUTEX_STATE_READY, memory_order_release);
 }
 
 static inline void sc_mutex_lock(ScMutex *m) {
-    sc_mutex_ensure_ready(m);
+    sc_mutex_pin(m);
     DWORD tid = GetCurrentThreadId();
     if (tid == 0u) SC_TRAP();
     if (atomic_load_explicit(&m->owner, memory_order_acquire) == tid) SC_TRAP();
     AcquireSRWLockExclusive(&m->raw);
-    if (atomic_load_explicit(&m->state, memory_order_acquire) != SC_MUTEX_STATE_READY) {
-        ReleaseSRWLockExclusive(&m->raw);
-        SC_TRAP();
-    }
     atomic_store_explicit(&m->owner, tid, memory_order_release);
+    sc_mutex_unpin(m);
 }
 
 static inline bool sc_mutex_trylock(ScMutex *m) {
-    sc_mutex_ensure_ready(m);
+    sc_mutex_pin(m);
     DWORD tid = GetCurrentThreadId();
     if (tid == 0u) SC_TRAP();
-    if (atomic_load_explicit(&m->owner, memory_order_acquire) == tid) return false;
-    if (!TryAcquireSRWLockExclusive(&m->raw)) return false;
-    if (atomic_load_explicit(&m->state, memory_order_acquire) != SC_MUTEX_STATE_READY) {
-        ReleaseSRWLockExclusive(&m->raw);
-        SC_TRAP();
+    if (atomic_load_explicit(&m->owner, memory_order_acquire) == tid) {
+        sc_mutex_unpin(m);
+        return false;
+    }
+    if (!TryAcquireSRWLockExclusive(&m->raw)) {
+        sc_mutex_unpin(m);
+        return false;
     }
     atomic_store_explicit(&m->owner, tid, memory_order_release);
+    sc_mutex_unpin(m);
     return true;
 }
 
 static inline void sc_mutex_unlock(ScMutex *m) {
-    sc_mutex_ensure_ready(m);
+    sc_mutex_pin(m);
     DWORD tid = GetCurrentThreadId();
     if (tid == 0u) SC_TRAP();
     DWORD expected = tid;
@@ -104,27 +140,28 @@ static inline void sc_mutex_unlock(ScMutex *m) {
         SC_TRAP();
     }
     ReleaseSRWLockExclusive(&m->raw);
+    sc_mutex_unpin(m);
 }
 
 static inline void sc_mutex_destroy(ScMutex *m) {
     if (m == nullptr) SC_TRAP();
+    uint32_t st = atomic_load_explicit(&m->state, memory_order_acquire);
     for (;;) {
-        uint32_t st = atomic_load_explicit(&m->state, memory_order_acquire);
-        if (st == SC_MUTEX_STATE_DESTROYED) SC_TRAP();
+        uint32_t kind = st & SC_MUTEX_STATE_MASK;
+        if (kind == SC_MUTEX_STATE_DESTROYED || kind == SC_MUTEX_STATE_INITIALIZING) SC_TRAP();
         if (st == SC_MUTEX_STATE_UNINIT) {
-            uint32_t expected = SC_MUTEX_STATE_UNINIT;
             if (atomic_compare_exchange_strong_explicit(
-                    &m->state, &expected, SC_MUTEX_STATE_DESTROYED,
+                    &m->state, &st, SC_MUTEX_STATE_DESTROYED,
                     memory_order_acq_rel, memory_order_acquire)) {
                 return;
             }
             continue;
         }
-        if (st == SC_MUTEX_STATE_READY) {
+        if (kind == SC_MUTEX_STATE_READY) {
+            if ((st & SC_MUTEX_ACTIVE_MASK) != 0u) SC_TRAP();
             if (atomic_load_explicit(&m->owner, memory_order_acquire) != 0u) SC_TRAP();
-            uint32_t expected = SC_MUTEX_STATE_READY;
             if (atomic_compare_exchange_strong_explicit(
-                    &m->state, &expected, SC_MUTEX_STATE_DESTROYED,
+                    &m->state, &st, SC_MUTEX_STATE_DESTROYED,
                     memory_order_acq_rel, memory_order_acquire)) {
                 if (!TryAcquireSRWLockExclusive(&m->raw)) SC_TRAP();
                 if (atomic_load_explicit(&m->owner, memory_order_acquire) != 0u) {
@@ -134,10 +171,6 @@ static inline void sc_mutex_destroy(ScMutex *m) {
                 ReleaseSRWLockExclusive(&m->raw);
                 return;
             }
-            continue;
-        }
-        if (st == SC_MUTEX_STATE_INITIALIZING) {
-            SwitchToThread();
             continue;
         }
         SC_TRAP();
@@ -168,72 +201,102 @@ static inline void sc_mutex_init_raw_errorcheck(pthread_mutex_t *raw) {
     if (rc != 0 || drc != 0) SC_TRAP();
 }
 
-static inline void sc_mutex_ensure_ready(ScMutex *m) {
+static inline void sc_mutex_pin(ScMutex *m) {
     if (m == nullptr) SC_TRAP();
+    uint32_t st = atomic_load_explicit(&m->state, memory_order_acquire);
     for (;;) {
-        uint32_t st = atomic_load_explicit(&m->state, memory_order_acquire);
-        if (st == SC_MUTEX_STATE_READY) return;
-        if (st == SC_MUTEX_STATE_DESTROYED) SC_TRAP();
-        if (st == SC_MUTEX_STATE_UNINIT) {
-            uint32_t expected = SC_MUTEX_STATE_UNINIT;
-            if (atomic_compare_exchange_strong_explicit(
-                    &m->state, &expected, SC_MUTEX_STATE_INITIALIZING,
-                    memory_order_acq_rel, memory_order_acquire)) {
-                sc_mutex_init_raw_errorcheck(&m->raw);
-                atomic_store_explicit(&m->state, SC_MUTEX_STATE_READY, memory_order_release);
+        uint32_t kind = st & SC_MUTEX_STATE_MASK;
+        if (kind == SC_MUTEX_STATE_READY) {
+            if ((st & SC_MUTEX_ACTIVE_MASK) >= SC_MUTEX_ACTIVE_LIMIT) SC_TRAP();
+            if (atomic_compare_exchange_weak_explicit(
+                    &m->state, &st, st + SC_MUTEX_ACTIVE_STEP,
+                    memory_order_acquire, memory_order_acquire)) {
                 return;
             }
-        } else if (st == SC_MUTEX_STATE_INITIALIZING) {
-            sched_yield();
-        } else {
-            SC_TRAP();
+            continue;
         }
+        if (kind == SC_MUTEX_STATE_DESTROYED) SC_TRAP();
+        if (st == SC_MUTEX_STATE_UNINIT) {
+            if (atomic_compare_exchange_strong_explicit(
+                    &m->state, &st, SC_MUTEX_STATE_INITIALIZING,
+                    memory_order_acq_rel, memory_order_acquire)) {
+                sc_mutex_init_raw_errorcheck(&m->raw);
+                atomic_store_explicit(&m->state, SC_MUTEX_STATE_READY | SC_MUTEX_ACTIVE_STEP,
+                                      memory_order_release);
+                return;
+            }
+            continue;
+        }
+        if (kind == SC_MUTEX_STATE_INITIALIZING) {
+            sched_yield();
+            st = atomic_load_explicit(&m->state, memory_order_acquire);
+            continue;
+        }
+        SC_TRAP();
+    }
+}
+
+static inline void sc_mutex_unpin(ScMutex *m) {
+    uint32_t prev = atomic_fetch_sub_explicit(&m->state, SC_MUTEX_ACTIVE_STEP, memory_order_acq_rel);
+    if ((prev & SC_MUTEX_STATE_MASK) != SC_MUTEX_STATE_READY ||
+        (prev & SC_MUTEX_ACTIVE_MASK) < SC_MUTEX_ACTIVE_STEP) {
+        SC_TRAP();
     }
 }
 
 static inline void sc_mutex_init(ScMutex *m) {
     if (m == nullptr) SC_TRAP();
-    atomic_init(&m->state, SC_MUTEX_STATE_INITIALIZING);
+    uint32_t expected = SC_MUTEX_STATE_UNINIT;
+    if (!atomic_compare_exchange_strong_explicit(
+            &m->state, &expected, SC_MUTEX_STATE_INITIALIZING,
+            memory_order_acq_rel, memory_order_acquire)) {
+        SC_TRAP();
+    }
     sc_mutex_init_raw_errorcheck(&m->raw);
     atomic_store_explicit(&m->state, SC_MUTEX_STATE_READY, memory_order_release);
 }
 
 static inline void sc_mutex_lock(ScMutex *m) {
-    sc_mutex_ensure_ready(m);
-    if (pthread_mutex_lock(&m->raw) != 0) SC_TRAP();
+    sc_mutex_pin(m);
+    int rc = pthread_mutex_lock(&m->raw);
+    sc_mutex_unpin(m);
+    if (rc != 0) SC_TRAP();
 }
 
 static inline bool sc_mutex_trylock(ScMutex *m) {
-    sc_mutex_ensure_ready(m);
+    sc_mutex_pin(m);
     int rc = pthread_mutex_trylock(&m->raw);
+    sc_mutex_unpin(m);
     if (rc == 0) return true;
     if (rc == EBUSY) return false;
     SC_TRAP();
 }
 
 static inline void sc_mutex_unlock(ScMutex *m) {
-    sc_mutex_ensure_ready(m);
-    if (pthread_mutex_unlock(&m->raw) != 0) SC_TRAP();
+    sc_mutex_pin(m);
+    int rc = pthread_mutex_unlock(&m->raw);
+    sc_mutex_unpin(m);
+    if (rc != 0) SC_TRAP();
 }
 
 static inline void sc_mutex_destroy(ScMutex *m) {
     if (m == nullptr) SC_TRAP();
+    uint32_t st = atomic_load_explicit(&m->state, memory_order_acquire);
     for (;;) {
-        uint32_t st = atomic_load_explicit(&m->state, memory_order_acquire);
-        if (st == SC_MUTEX_STATE_DESTROYED) SC_TRAP();
+        uint32_t kind = st & SC_MUTEX_STATE_MASK;
+        if (kind == SC_MUTEX_STATE_DESTROYED || kind == SC_MUTEX_STATE_INITIALIZING) SC_TRAP();
         if (st == SC_MUTEX_STATE_UNINIT) {
-            uint32_t expected = SC_MUTEX_STATE_UNINIT;
             if (atomic_compare_exchange_strong_explicit(
-                    &m->state, &expected, SC_MUTEX_STATE_DESTROYED,
+                    &m->state, &st, SC_MUTEX_STATE_DESTROYED,
                     memory_order_acq_rel, memory_order_acquire)) {
                 return;
             }
             continue;
         }
-        if (st == SC_MUTEX_STATE_READY) {
-            uint32_t expected = SC_MUTEX_STATE_READY;
+        if (kind == SC_MUTEX_STATE_READY) {
+            if ((st & SC_MUTEX_ACTIVE_MASK) != 0u) SC_TRAP();
             if (atomic_compare_exchange_strong_explicit(
-                    &m->state, &expected, SC_MUTEX_STATE_DESTROYED,
+                    &m->state, &st, SC_MUTEX_STATE_DESTROYED,
                     memory_order_acq_rel, memory_order_acquire)) {
                 /* Verify mutex is unlocked across both glibc and musl before destroying. */
                 if (pthread_mutex_trylock(&m->raw) != 0) SC_TRAP();
@@ -241,10 +304,6 @@ static inline void sc_mutex_destroy(ScMutex *m) {
                 if (pthread_mutex_destroy(&m->raw) != 0) SC_TRAP();
                 return;
             }
-            continue;
-        }
-        if (st == SC_MUTEX_STATE_INITIALIZING) {
-            sched_yield();
             continue;
         }
         SC_TRAP();

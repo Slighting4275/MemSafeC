@@ -31,6 +31,7 @@
 #include "driver/frontend.h"
 #include "test_process.h"
 
+#include <inttypes.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,6 +39,31 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <unistd.h>
+
+static bool host_has_avx2(void) {
+    FILE *cpuinfo = fopen("/proc/cpuinfo", "r");
+    if (cpuinfo == nullptr) return false;
+    char line[8192];
+    bool seen = false;
+    bool ok = true;
+    while (fgets(line, sizeof line, cpuinfo) != nullptr) {
+        if (strncmp(line, "flags", 5) != 0) continue;
+        seen = true;
+        if (strstr(line, " avx2 ") == nullptr && strstr(line, " avx2\n") == nullptr) {
+            ok = false;
+            break;
+        }
+    }
+    fclose(cpuinfo);
+    return seen && ok;
+}
+
+static uint64_t splitmix64_next(uint64_t *state) {
+    uint64_t z = (*state += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
 
 static void write_text_file(const char *path, const char *text) {
     FILE *f = fopen(path, "wb");
@@ -657,16 +683,411 @@ static void test_3way_trap_preservation(const char *compiler, const char *dir) {
     puts("PASS [opt-wf] 3-way trap-preservation oracle (15 cases x 3 backends: volatile, div/mod, shifts, short-circuit, defer, overflow, vector)");
 }
 
+/* ---------------------------------------------------------------------------
+ * Group 1c (Wave B): Direct opt.c out-of-range shift non-folding & lir_op.c
+ *                    SC_OP_EFFECT + DCE preservation assertions
+ * ------------------------------------------------------------------------- */
+static void test_opt_shift_and_simd_effects(void) {
+    /* Verify all 8 memory-accessing SIMD ops carry SC_OP_EFFECT. */
+    static const ScLirOp MEM_SIMD_OPS[] = {
+        LIR_VPCM_DECODE,
+        LIR_VPCM_STEREO,
+        LIR_VPCM_INTERLEAVE,
+        LIR_VPCM_PACK,
+        LIR_VBYTE_WIDEN,
+        LIR_VBYTE_PACK,
+        LIR_VF32_INDEX_LOAD,
+        LIR_VPIXEL_STORE,
+    };
+    for (size_t i = 0; i < sizeof(MEM_SIMD_OPS) / sizeof(MEM_SIMD_OPS[0]); ++i) {
+        if (!sc_lir_op_is(MEM_SIMD_OPS[i], SC_OP_EFFECT)) {
+            fprintf(stderr, "FAIL [opt_wf_test] SIMD op %s missing SC_OP_EFFECT\n",
+                    sc_lir_op_name(MEM_SIMD_OPS[i]));
+            exit(1);
+        }
+    }
+
+    /* Build synthetic LIR to verify opt.c:
+     *   - NEVER folds LIR_SHL / LIR_SHR / LIR_SAR when shift amount < 0 or >= 64
+     *   - DOES fold in-range shifts (positive control)
+     *   - DCE NEVER drops memory-accessing SIMD ops (LIR_VF32_INDEX_LOAD, LIR_VPCM_DECODE) */
+    ScTargetInfo target = sc_target_default();
+    ScArena arena;
+    sc_arena_init(&arena, 16384);
+    ScLirFunc fn = {};
+    fn.vreg_count = 17;
+    fn.block_count = 1;
+    fn.block_cap = 1;
+    fn.blocks = sc_arena_calloc_aligned(&arena, 1, sizeof(ScLirBlock), alignof(ScLirBlock));
+    ScLirBlock *bb = &fn.blocks[0];
+    bb->id = 0;
+    bb->inst_cap = 32;
+    bb->insts = sc_arena_calloc_aligned(&arena, bb->inst_cap, sizeof(ScLirInst), alignof(ScLirInst));
+
+    /* Helper: ScLirInst defaults must use SC_VREG_NONE for unused vreg fields. */
+    #define EMIT_K(d, v) \
+        (bb->insts[bb->inst_count++] = (ScLirInst){ \
+            .op = LIR_CONST, .dst = (d), .dst2 = SC_VREG_NONE, \
+            .a = SC_VREG_NONE, .b = SC_VREG_NONE, .imm = (v) })
+    #define EMIT_OP(o, d, va, vb) \
+        (bb->insts[bb->inst_count++] = (ScLirInst){ \
+            .op = (o), .dst = (d), .dst2 = SC_VREG_NONE, .a = (va), .b = (vb) })
+
+    /* v0 = 256, v1 = -1 (bad), v2 = 64 (bad), v3 = 2 (ok), v4 = -8 */
+    EMIT_K(0, 256);
+    EMIT_K(1, -1);
+    EMIT_K(2, 64);
+    EMIT_K(3, 2);
+    EMIT_K(4, -8);
+    /* Bad shifts (must remain shifts, NOT folded to LIR_CONST) */
+    EMIT_OP(LIR_SHL, 5, 0, 1);
+    EMIT_OP(LIR_SHR, 6, 0, 2);
+    EMIT_OP(LIR_SAR, 7, 4, 2);
+    /* Good shifts (positive controls: must fold to 1024, 64, -2 -> sum 1086) */
+    EMIT_OP(LIR_SHL, 8, 0, 3);
+    EMIT_OP(LIR_SHR, 9, 0, 3);
+    EMIT_OP(LIR_SAR, 10, 4, 3);
+    /* Unused memory-accessing SIMD ops (must survive DCE via SC_OP_EFFECT) */
+    EMIT_OP(LIR_VF32_INDEX_LOAD, 11, 0, 3);
+    EMIT_OP(LIR_VPCM_DECODE, SC_VREG_NONE, 0, 3);
+    /* Keep v5..v10 live through single return value */
+    EMIT_OP(LIR_ADD, 12, 5, 6);
+    EMIT_OP(LIR_ADD, 13, 12, 7);
+    EMIT_OP(LIR_ADD, 14, 8, 9);
+    EMIT_OP(LIR_ADD, 15, 14, 10);
+    EMIT_OP(LIR_ADD, 16, 13, 15);
+    #undef EMIT_OP
+    #undef EMIT_K
+    bb->term = (ScLirTerm){ .kind = LIR_TERM_RET, .ret_val = 16, .ret_val2 = SC_VREG_NONE };
+
+    ScLirProgram prog = { .funcs = &fn, .func_count = 1 };
+    sc_lir_optimize(&arena, &prog, &target);
+
+    bool saw_bad_shl = false, saw_bad_shr = false, saw_bad_sar = false;
+    bool saw_good_folded = false;
+    bool saw_vf32_load = false, saw_vpcm_decode = false;
+    for (size_t i = 0; i < bb->inst_count; ++i) {
+        const ScLirInst *ins = &bb->insts[i];
+        if (ins->dst == 5) { REQUIRE(ins->op == LIR_SHL); saw_bad_shl = true; }
+        if (ins->dst == 6) { REQUIRE(ins->op == LIR_SHR); saw_bad_shr = true; }
+        if (ins->dst == 7) { REQUIRE(ins->op == LIR_SAR); saw_bad_sar = true; }
+        if (ins->dst == 15 && ins->op == LIR_CONST && ins->imm == 1086) saw_good_folded = true;
+        if (ins->op == LIR_VF32_INDEX_LOAD) saw_vf32_load = true;
+        if (ins->op == LIR_VPCM_DECODE) saw_vpcm_decode = true;
+    }
+    REQUIRE(saw_bad_shl && saw_bad_shr && saw_bad_sar);
+    REQUIRE(saw_good_folded);
+    REQUIRE(saw_vf32_load && saw_vpcm_decode);
+
+    sc_arena_destroy(&arena);
+    puts("PASS [opt-wf] opt.c out-of-range shift non-folding & lir_op.c 8 memory-SIMD SC_OP_EFFECT/DCE invariants");
+}
+
+/* ---------------------------------------------------------------------------
+ * Group 3 (Wave B): Batched Deterministic SplitMix64 Differential Sweep
+ *   144 seed-0 generated functions batched into 3 compiled modules:
+ *     Batch 1: 64 wrapping-mode mixed arithmetic/shift/div/volatile/slice/ckd functions
+ *     Batch 2: 48 --trap-overflow safe functions (checked shifts/divs/volatile/reductions)
+ *     Batch 3: 32 --trap-overflow trap/no-trap dispatch cases (via argv[1])
+ *   Compared across:
+ *     - --backend=native --cpu-features=sse2
+ *     - --backend=native --cpu-features=avx2 (compiled always; executed when host has AVX2)
+ *     - --backend=native --retain-bounds-checks
+ *     - --backend=filcc
+ * ------------------------------------------------------------------------- */
+static void append_str(FILE *fp, const char *s) {
+    REQUIRE(fputs(s, fp) != EOF);
+}
+
+static void generate_batch1_wrapping(const char *path, uint64_t *rng) {
+    FILE *fp = fopen(path, "wb");
+    REQUIRE(fp != nullptr);
+    append_str(fp, "#include <stdint.h>\n");
+    for (unsigned f = 0; f < 64; ++f) {
+        uint64_t a = splitmix64_next(rng);
+        uint64_t b = splitmix64_next(rng);
+        uint64_t c = splitmix64_next(rng);
+        unsigned sh = (unsigned)(a & 31u);
+        unsigned sh64 = (unsigned)((b >> 3) & 63u);
+        int32_t div32 = (int32_t)((c % 29u) + 1u);
+        if (c & 1u) div32 = -div32;
+        unsigned len = 4u + (unsigned)(a % 29u); /* 4..32 */
+        fprintf(fp,
+            "static uint64_t wrap_fn_%u(uint64_t seed) {\n"
+            "    int64_t x = (int64_t)(seed ^ %" PRIu64 "ULL);\n"
+            "    uint64_t u = seed + %" PRIu64 "ULL;\n"
+            "    int32_t s32 = (int32_t)(x ^ (int64_t)(u >> %uu));\n"
+            "    s32 = (s32 / %d) + (s32 %% %d);\n"
+            "    uint64_t acc = (uint64_t)(int64_t)s32 ^ (u << %uu) ^ (u >> %uu);\n"
+            "    int64_t ckd_r = 0;\n"
+            "    bool ov = ckd_add(&ckd_r, x, (int64_t)%" PRId64 "LL);\n"
+            "    acc ^= (uint64_t)ckd_r + (ov ? 131u : 7u);\n"
+            "    uint8_t arr[%u] = {};\n"
+            "    volatile size_t vk = %uu;\n"
+            "    for (size_t i = 0u; i < %uu; ++i) {\n"
+            "        arr[i] = (uint8_t)((seed + i * %uu + %" PRIu64 "ULL) & 255u);\n"
+            "    }\n"
+            "    const uint8_t[_Slice] sl = arr[0..%u];\n"
+            "    for (size_t i = 0u; i < sl.len; ++i) {\n"
+            "        acc = (acc * 1099511628211ULL) ^ (uint64_t)sl[i];\n"
+            "    }\n"
+            "    if (vk < sl.len) acc ^= (uint64_t)sl[vk] << 8u;\n"
+            "    return acc ^ (uint64_t)(x >> %uu);\n"
+            "}\n",
+            f, a, b, sh, div32, div32, sh64, (63u - sh64),
+            (int64_t)c, len, (unsigned)(b % len), len, (unsigned)((c % 7u) + 1u),
+            (a & 255u), len, sh64);
+    }
+    append_str(fp,
+        "int main(void) {\n"
+        "    uint64_t h = 14695981039346656037ULL;\n");
+    for (unsigned f = 0; f < 64; ++f) {
+        fprintf(fp, "    h = (h ^ wrap_fn_%u(h)) * 1099511628211ULL;\n", f);
+    }
+    append_str(fp,
+        "    sc_print_hex64(h);\n"
+        "    sc_print(\"\\n\");\n"
+        "    return 0;\n"
+        "}\n");
+    REQUIRE(fclose(fp) == 0);
+}
+
+static void generate_batch2_trap_overflow(const char *path, uint64_t *rng) {
+    FILE *fp = fopen(path, "wb");
+    REQUIRE(fp != nullptr);
+    append_str(fp, "#include <stdint.h>\n");
+    for (unsigned f = 0; f < 48; ++f) {
+        uint64_t a = splitmix64_next(rng);
+        uint64_t b = splitmix64_next(rng);
+        int32_t k1 = (int32_t)((a % 2001u) - 1000u);
+        int32_t k2 = (int32_t)((b % 2001u) - 1000u);
+        int32_t d = (int32_t)((a % 17u) + 1u);
+        unsigned sh = (unsigned)(b % 15u);
+        unsigned n = 8u + (unsigned)(a % 25u);
+        fprintf(fp,
+            "static uint64_t ovf_fn_%u(int32_t x) {\n"
+            "    int32_t y = (x %% 1000) + (%d);\n"
+            "    int32_t z = (y * 7) - (%d);\n"
+            "    int32_t q = (z / %d) + (z %% %d);\n"
+            "    uint32_t u = ((uint32_t)(q + 50000)) << %uu;\n"
+            "    int32_t vals[%u] = {};\n"
+            "    for (size_t i = 0u; i < %uu; ++i) {\n"
+            "        vals[i] = (int32_t)(q + (int32_t)i * 3);\n"
+            "    }\n"
+            "    const int32_t[_Slice] sl = vals[0..%u];\n"
+            "    int64_t sum = 0;\n"
+            "    for (size_t i = 0u; i < sl.len; ++i) sum += (int64_t)sl[i];\n"
+            "    volatile int32_t v = q;\n"
+            "    return (uint64_t)(sum ^ (int64_t)u ^ (int64_t)v);\n"
+            "}\n",
+            f, k1, k2, d, d, sh, n, n, n);
+    }
+    append_str(fp,
+        "int main(void) {\n"
+        "    uint64_t h = 0xcbf29ce484222325ULL;\n");
+    for (unsigned f = 0; f < 48; ++f) {
+        fprintf(fp, "    h = (h ^ ovf_fn_%u((int32_t)(h & 4095u))) * 0x100000001b3ULL;\n", f);
+    }
+    append_str(fp,
+        "    sc_print_hex64(h);\n"
+        "    sc_print(\"\\n\");\n"
+        "    return 0;\n"
+        "}\n");
+    REQUIRE(fclose(fp) == 0);
+}
+
+static void generate_batch3_trap_dispatch(const char *path, uint64_t *rng, bool expect_trap[32]) {
+    FILE *fp = fopen(path, "wb");
+    REQUIRE(fp != nullptr);
+    append_str(fp,
+        "#include <stdint.h>\n"
+        "static int32_t id32(int32_t x) { return x; }\n"
+        "static int64_t id64(int64_t x) { return x; }\n"
+        "static size_t idsz(size_t x) { return x; }\n"
+        "int main(int argc, char **argv) {\n"
+        "    if (argc != 2) return 2;\n"
+        "    int64_t cid = sc_parse_i64(argv[1]);\n"
+        "    uint8_t buf[8] = { 10, 20, 30, 40, 50, 60, 70, 80 };\n"
+        "    const uint8_t[_Slice] sl = buf[0..8];\n"
+        "    sc_write_stdout(\"P\", 1u);\n"
+        "    switch (cid) {\n");
+    for (unsigned c = 0; c < 32; ++c) {
+        uint64_t r = splitmix64_next(rng);
+        unsigned kind = c % 8u;
+        bool traps = ((r & 1u) != 0u) || (c < 8u); /* ensure every trap kind executes both trapping & non-trapping */
+        if (c >= 8u && c < 16u) traps = false;
+        expect_trap[c] = traps;
+        fprintf(fp, "        case %u: {\n", c);
+        switch (kind) {
+            case 0: /* slice index OOB vs in-bounds */
+                fprintf(fp, "            size_t k = idsz(%uu);\n"
+                            "            sc_print_u64(sl[k]);\n", traps ? 8u + (unsigned)(r & 3u) : (unsigned)(r & 7u));
+                break;
+            case 1: /* volatile index OOB vs in-bounds */
+                fprintf(fp, "            volatile size_t vk = %uu;\n"
+                            "            sc_print_u64(buf[vk]);\n", traps ? 8u + (unsigned)(r & 7u) : (unsigned)(r & 7u));
+                break;
+            case 2: /* div by zero vs nonzero */
+                fprintf(fp, "            int64_t d = id64(%lldLL);\n"
+                            "            sc_print_i64(id64(%lldLL) / d);\n",
+                        traps ? 0LL : (long long)((r % 9u) + 1u), (long long)((r % 100u) + 10u));
+                break;
+            case 3: /* INT32_MIN / -1 vs safe */
+                fprintf(fp, "            int32_t a = id32(%d);\n"
+                            "            int32_t b = id32(%d);\n"
+                            "            sc_print_i64((int64_t)(a / b));\n",
+                        traps ? (-2147483647 - 1) : -1000, traps ? -1 : 3);
+                break;
+            case 4: /* shift >= 32 vs in-range */
+                fprintf(fp, "            int32_t sh = id32(%d);\n"
+                            "            sc_print_i64((int64_t)(id32(7) << sh));\n",
+                        traps ? (int)(32u + (r & 31u)) : (int)(r & 15u));
+                break;
+            case 5: /* negative shift vs in-range */
+                fprintf(fp, "            int64_t sh = id64(%lldLL);\n"
+                            "            sc_print_i64(id64(1024LL) >> sh);\n",
+                        traps ? -(long long)((r & 7u) + 1u) : (long long)(r & 7u));
+                break;
+            case 6: /* --trap-overflow signed add */
+                fprintf(fp, "            int32_t a = id32(%d);\n"
+                            "            int32_t b = id32(%d);\n"
+                            "            sc_print_i64((int64_t)(a + b));\n",
+                        traps ? 2147483647 : 1000, traps ? (int)((r & 7u) + 1u) : (int)(r & 255u));
+                break;
+            default: /* --trap-overflow signed mul */
+                fprintf(fp, "            int64_t a = id64(%lldLL);\n"
+                            "            int64_t b = id64(%lldLL);\n"
+                            "            sc_print_i64(a * b);\n",
+                        traps ? 4611686018427387904LL : 123LL, traps ? 4LL : (long long)((r & 31u) + 1u));
+                break;
+        }
+        append_str(fp, "            break;\n        }\n");
+    }
+    append_str(fp,
+        "        default: return 3;\n"
+        "    }\n"
+        "    sc_write_stdout(\"E\", 1u);\n"
+        "    return 0;\n"
+        "}\n");
+    REQUIRE(fclose(fp) == 0);
+}
+
+static void test_batched_splitmix64_sweep(const char *compiler, const char *dir) {
+    uint64_t rng = 0ULL; /* deterministic seed 0 */
+    bool run_avx2 = host_has_avx2();
+    char b1_src[256], b2_src[256], b3_src[256];
+    snprintf(b1_src, sizeof b1_src, "%s/fuzz_b1_wrap.sc", dir);
+    snprintf(b2_src, sizeof b2_src, "%s/fuzz_b2_ovf.sc", dir);
+    snprintf(b3_src, sizeof b3_src, "%s/fuzz_b3_trap.sc", dir);
+
+    bool expect_trap[32] = {};
+    generate_batch1_wrapping(b1_src, &rng);
+    generate_batch2_trap_overflow(b2_src, &rng);
+    generate_batch3_trap_dispatch(b3_src, &rng, expect_trap);
+
+    /* Helper loop for Batch 1 (wrapping) and Batch 2 (--trap-overflow) */
+    const char *batch_srcs[2] = { b1_src, b2_src };
+    const char *batch_names[2] = { "b1_wrap", "b2_ovf" };
+    const char *batch_ovf[2] = { nullptr, "--trap-overflow" };
+    for (size_t bi = 0; bi < 2; ++bi) {
+        char bin_fil[256], bin_sse2[256], bin_avx2[256], bin_ret[256];
+        snprintf(bin_fil, sizeof bin_fil, "%s/%s_fil", dir, batch_names[bi]);
+        snprintf(bin_sse2, sizeof bin_sse2, "%s/%s_sse2", dir, batch_names[bi]);
+        snprintf(bin_avx2, sizeof bin_avx2, "%s/%s_avx2", dir, batch_names[bi]);
+        snprintf(bin_ret, sizeof bin_ret, "%s/%s_ret", dir, batch_names[bi]);
+
+        build_bin(compiler, "--backend=filcc", batch_ovf[bi], nullptr, bin_fil, batch_srcs[bi]);
+        build_bin(compiler, "--backend=native", "--cpu-features=sse2", batch_ovf[bi], bin_sse2, batch_srcs[bi]);
+        build_bin(compiler, "--backend=native", "--cpu-features=avx2", batch_ovf[bi], bin_avx2, batch_srcs[bi]);
+        build_bin(compiler, "--backend=native", "--retain-bounds-checks", batch_ovf[bi], bin_ret, batch_srcs[bi]);
+
+        const char *bins[4] = { bin_fil, bin_sse2, bin_ret, bin_avx2 };
+        size_t nbins = run_avx2 ? 4 : 3;
+        Result res[4];
+        for (size_t k = 0; k < nbins; ++k) {
+            res[k] = run_command_timeout((const char *const[]){ bins[k], nullptr }, 15);
+            if (res[k].status != 0) {
+                fprintf(stderr, "FAIL [opt_wf_test] %s backend %zu exited %d (err='%s')\n",
+                        batch_names[bi], k, res[k].status, res[k].err.data);
+                exit(1);
+            }
+        }
+        for (size_t k = 1; k < nbins; ++k) {
+            if (res[0].out.size != res[k].out.size ||
+                memcmp(res[0].out.data, res[k].out.data, res[0].out.size) != 0) {
+                fprintf(stderr, "FAIL [opt_wf_test] %s digest mismatch backend 0 ('%s') vs %zu ('%s')\n",
+                        batch_names[bi], res[0].out.data, k, res[k].out.data);
+                exit(1);
+            }
+        }
+        for (size_t k = 0; k < nbins; ++k) free_result(res[k]);
+    }
+
+    /* Batch 3: 32 trap/no-trap dispatch cases across 4 compiled binaries */
+    {
+        char bin_fil[256], bin_sse2[256], bin_avx2[256], bin_ret[256];
+        snprintf(bin_fil, sizeof bin_fil, "%s/b3_trap_fil", dir);
+        snprintf(bin_sse2, sizeof bin_sse2, "%s/b3_trap_sse2", dir);
+        snprintf(bin_avx2, sizeof bin_avx2, "%s/b3_trap_avx2", dir);
+        snprintf(bin_ret, sizeof bin_ret, "%s/b3_trap_ret", dir);
+
+        build_bin(compiler, "--backend=filcc", "--trap-overflow", nullptr, bin_fil, b3_src);
+        build_bin(compiler, "--backend=native", "--cpu-features=sse2", "--trap-overflow", bin_sse2, b3_src);
+        build_bin(compiler, "--backend=native", "--cpu-features=avx2", "--trap-overflow", bin_avx2, b3_src);
+        build_bin(compiler, "--backend=native", "--retain-bounds-checks", "--trap-overflow", bin_ret, b3_src);
+
+        const char *bins[4] = { bin_fil, bin_sse2, bin_ret, bin_avx2 };
+        size_t nbins = run_avx2 ? 4 : 3;
+        for (unsigned c = 0; c < 32; ++c) {
+            char cid_str[16];
+            snprintf(cid_str, sizeof cid_str, "%u", c);
+            Result res[4];
+            for (size_t k = 0; k < nbins; ++k) {
+                res[k] = run_command_timeout((const char *const[]){ bins[k], cid_str, nullptr }, 10);
+                if (expect_trap[c]) {
+                    int want_sig = (k == 0) ? -SIGTRAP : -SIGILL;
+                    if (res[k].status != want_sig) {
+                        fprintf(stderr, "FAIL [opt_wf_test] fuzz trap case %u backend %zu expected %d, got %d (out='%s')\n",
+                                c, k, want_sig, res[k].status, res[k].out.data);
+                        exit(1);
+                    }
+                    REQUIRE(strcmp(res[k].out.data, "P") == 0);
+                } else {
+                    if (res[k].status != 0) {
+                        fprintf(stderr, "FAIL [opt_wf_test] fuzz safe case %u backend %zu exited %d (out='%s')\n",
+                                c, k, res[k].status, res[k].out.data);
+                        exit(1);
+                    }
+                }
+            }
+            for (size_t k = 1; k < nbins; ++k) {
+                if (res[0].out.size != res[k].out.size ||
+                    memcmp(res[0].out.data, res[k].out.data, res[0].out.size) != 0) {
+                    fprintf(stderr, "FAIL [opt_wf_test] fuzz case %u stdout mismatch backend 0 ('%s') vs %zu ('%s')\n",
+                            c, res[0].out.data, k, res[k].out.data);
+                    exit(1);
+                }
+            }
+            for (size_t k = 0; k < nbins; ++k) free_result(res[k]);
+        }
+    }
+
+    printf("PASS [opt-wf] Wave B: batched SplitMix64 differential sweep (144 generated functions in 3 modules x %s)\n",
+           run_avx2 ? "4 backends: Fil-C, SSE2, AVX2, retain-bounds" : "3 backends: Fil-C, SSE2, retain-bounds");
+}
+
 int main(int argc, char **argv) {
     const char *compiler = argc >= 2 ? argv[1] : "./build/safec23";
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
 
     test_vrp_volatile_soundness();
     test_lir_volatile_stack_preservation();
+    test_opt_shift_and_simd_effects();
 
     char dir[] = "build/tests/opt-wf.XXXXXX";
     REQUIRE(mkdtemp(dir) != nullptr);
     test_3way_trap_preservation(compiler, dir);
+    test_batched_splitmix64_sweep(compiler, dir);
 
     puts("PASS [opt_wf_test] MSC-025 volatile VRP/LIR stack promotion & 3-way trap-preservation differential oracle");
     return 0;

@@ -44,6 +44,7 @@ static inline size_t sc_rt_arena_padding(const uint8_t *base, size_t used, size_
 }
 
 static inline void *sc_rt_arena_alloc(ScRtArena *a, size_t size, size_t align) {
+    if (a == nullptr) abort();
     if (align == 0) align = alignof(max_align_t);
     if (size == 0) size = 1;
     if ((align & (align - 1)) != 0) abort();
@@ -86,6 +87,7 @@ static inline void *sc_rt_arena_alloc(ScRtArena *a, size_t size, size_t align) {
 }
 
 static inline void sc_rt_arena_free(ScRtArena *a) {
+    if (a == nullptr) abort();
     while (a->head != nullptr) {
         ScRtArenaChunk *cur = a->head;
         ScRtArenaChunk *next = cur->next;

@@ -23,13 +23,22 @@
 #include <threads.h>
 #endif
 #include <time.h>
+#if defined(__unix__) || defined(__APPLE__)
+#include <unistd.h>
+#endif
 
-/* M5c: flushed per call, like Native Backend B's one write(2) per call, so
- * output written before a trap is not lost and stays ordered with sc_write_fd.
- * Clear sticky errors, guard size_t->int64_t conversion, and preserve genuine
- * partial writes (0 < n < len) without clobbering them to -1 while still
- * reporting flush failures (e.g. /dev/full) and zero-byte write errors. */
+/* M5c / Cluster 2 Wave B: on POSIX, write directly to fd 1 (matching Native
+ * Backend B's single write(2) syscall) so redirected stdout preserves exact
+ * partial-write byte counts under RLIMIT_FSIZE / pipes without stdio buffer
+ * inflation or loss before a trap. On non-POSIX targets, flush per call while
+ * preserving genuine short writes and reporting flush/zero-byte errors. */
 static inline int64_t sc_write_stdout(const char *buf, size_t len) {
+#if defined(__unix__) || defined(__APPLE__)
+    if (len > (size_t)INT64_MAX) return -1;
+    ssize_t n = write(1, buf, len);
+    if (n < 0 || (uint64_t)n > (uint64_t)INT64_MAX) return -1;
+    return (int64_t)n;
+#else
     clearerr(stdout);
     size_t n = fwrite(buf, 1, len, stdout);
     if (n > (size_t)INT64_MAX) return -1;
@@ -37,6 +46,7 @@ static inline int64_t sc_write_stdout(const char *buf, size_t len) {
     if (fflush(stdout) == EOF && !short_write) return -1;
     if (n == 0 && len > 0 && ferror(stdout)) return -1;
     return (int64_t)n;
+#endif
 }
 
 static inline int64_t sc_write_stderr(const char *buf, size_t len) {
@@ -443,7 +453,11 @@ static inline uint64_t sc_fnv1a64(const uint8_t *data, size_t len) {
 }
 
 static inline int32_t sc_unlink(const char *path) {
+#if defined(__unix__) || defined(__APPLE__)
+    return unlink(path) == 0 ? 0 : -1;
+#else
     return remove(path) == 0 ? 0 : -1;
+#endif
 }
 
 static inline int32_t sc_rename(const char *old_path, const char *new_path) {

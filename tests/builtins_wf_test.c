@@ -20,6 +20,11 @@
  */
 
 #include "safec23.h"
+#include "arena.h"
+#include "slice.h"
+#include "str.h"
+#include "sync.h"
+#include "vec.h"
 #include "backend/native.h"
 #include "common/target.h"
 #include "driver/cbackend.h"
@@ -29,6 +34,7 @@
 
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -36,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -968,7 +975,413 @@ static void test_fd_slot_concurrency_hammer(const char *dir) {
     puts("PASS [builtins-wf] multi-threaded Fil-C FD slot hammer (zero UAF/null-deref/ABA, 32/32 slots reclaimed)");
 }
 
+/* ---------------------------------------------------------------------------
+ * Group 4 (Wave B): stdlib/sync.h, vec.h, slice.h, str.h, arena.h, I/O parity
+ *                   & &slice[slice.len] / &arr[arr.len] (len == 0) checks
+ * ------------------------------------------------------------------------- */
+SC_DEFINE_VEC(ScTestI32Vec, int32_t)
+
+typedef struct ScTestU8Slice {
+    uint8_t *ptr;
+    size_t len;
+} ScTestU8Slice;
+
+typedef struct SyncDestroyRace {
+    ScMutex mtx;
+    _Atomic(uint32_t) waiter_entered;
+} SyncDestroyRace;
+
+static void *sync_inflight_waiter(void *arg) {
+    SyncDestroyRace *r = (SyncDestroyRace *)arg;
+    atomic_store_explicit(&r->waiter_entered, 1u, memory_order_release);
+    sc_mutex_lock(&r->mtx);
+    sc_mutex_unlock(&r->mtx);
+    return nullptr;
+}
+
+static int run_wave_b_probe(const char *probe) {
+    REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
+
+    /* stdlib/sync.h destroy & re-init races */
+    if (strcmp(probe, "sync-reinit-ready") == 0) {
+        ScMutex m = SC_MUTEX_INIT;
+        sc_mutex_init(&m);
+        sc_mutex_init(&m);
+        return 0;
+    }
+    if (strcmp(probe, "sync-reinit-active") == 0) {
+        ScMutex m = SC_MUTEX_INIT;
+        sc_mutex_lock(&m);
+        sc_mutex_init(&m);
+        return 0;
+    }
+    if (strcmp(probe, "sync-reinit-destroyed") == 0) {
+        ScMutex m = SC_MUTEX_INIT;
+        sc_mutex_init(&m);
+        sc_mutex_destroy(&m);
+        sc_mutex_init(&m);
+        return 0;
+    }
+    if (strcmp(probe, "sync-destroy-while-locked") == 0) {
+        ScMutex m = SC_MUTEX_INIT;
+        sc_mutex_lock(&m);
+        sc_mutex_destroy(&m);
+        return 0;
+    }
+    if (strcmp(probe, "sync-destroy-inflight") == 0) {
+        SyncDestroyRace race = { .mtx = SC_MUTEX_INIT };
+        atomic_init(&race.waiter_entered, 0u);
+        sc_mutex_lock(&race.mtx);
+        pthread_t t;
+        REQUIRE(pthread_create(&t, nullptr, sync_inflight_waiter, &race) == 0);
+        while (atomic_load_explicit(&race.waiter_entered, memory_order_acquire) == 0u ||
+               (atomic_load_explicit(&race.mtx.state, memory_order_acquire) & SC_MUTEX_ACTIVE_MASK) == 0u) {
+            sched_yield();
+        }
+        /* Must trap via SC_TRAP() because waiter is actively pinned inside sc_mutex_lock. */
+        sc_mutex_destroy(&race.mtx);
+        return 0;
+    }
+
+    /* stdlib/vec.h invariants & bounds */
+    if (strcmp(probe, "vec-null-push") == 0) {
+        ScTestI32Vec_push(nullptr, 1);
+        return 0;
+    }
+    if (strcmp(probe, "vec-null-get") == 0) {
+        (void)ScTestI32Vec_get(nullptr, 0);
+        return 0;
+    }
+    if (strcmp(probe, "vec-null-free") == 0) {
+        ScTestI32Vec_free(nullptr);
+        return 0;
+    }
+    if (strcmp(probe, "vec-bad-len-gt-cap") == 0) {
+        int32_t dummy[2] = { 1, 2 };
+        ScTestI32Vec bad = { .ptr = dummy, .len = 5, .cap = 2 };
+        ScTestI32Vec_push(&bad, 3);
+        return 0;
+    }
+    if (strcmp(probe, "vec-null-ptr-nonzero-cap") == 0) {
+        ScTestI32Vec bad = { .ptr = nullptr, .len = 0, .cap = 4 };
+        ScTestI32Vec_push(&bad, 3);
+        return 0;
+    }
+    if (strcmp(probe, "vec-get-oob") == 0) {
+        ScTestI32Vec v = {};
+        ScTestI32Vec_push(&v, 7);
+        (void)ScTestI32Vec_get(&v, 1);
+        return 0;
+    }
+    if (strcmp(probe, "vec-set-oob") == 0) {
+        ScTestI32Vec v = {};
+        ScTestI32Vec_push(&v, 7);
+        ScTestI32Vec_set(&v, 1, 9);
+        return 0;
+    }
+    if (strcmp(probe, "vec-pop-empty") == 0) {
+        ScTestI32Vec v = {};
+        (void)ScTestI32Vec_pop(&v);
+        return 0;
+    }
+    if (strcmp(probe, "vec-cap-overflow") == 0) {
+        int32_t dummy = 0;
+        ScTestI32Vec bad = { .ptr = &dummy, .len = (SIZE_MAX / 2u) + 1u, .cap = (SIZE_MAX / 2u) + 1u };
+        ScTestI32Vec_push(&bad, 1);
+        return 0;
+    }
+
+    /* stdlib/slice.h contracts */
+    if (strcmp(probe, "slice-null-left") == 0) {
+        uint8_t buf[4] = {};
+        ScTestU8Slice s = { buf, 4 }, r = {};
+        SC_SPLIT_AT_MUT(ScTestU8Slice, s, 2, nullptr, &r);
+        return 0;
+    }
+    if (strcmp(probe, "slice-null-right") == 0) {
+        uint8_t buf[4] = {};
+        ScTestU8Slice s = { buf, 4 }, l = {};
+        SC_SPLIT_AT_MUT(ScTestU8Slice, s, 2, &l, nullptr);
+        return 0;
+    }
+    if (strcmp(probe, "slice-aliased-out") == 0) {
+        uint8_t buf[4] = {};
+        ScTestU8Slice s = { buf, 4 }, out = {};
+        SC_SPLIT_AT_MUT(ScTestU8Slice, s, 2, &out, &out);
+        return 0;
+    }
+    if (strcmp(probe, "slice-null-ptr-nonzero-len") == 0) {
+        ScTestU8Slice s = { nullptr, 3 }, l = {}, r = {};
+        SC_SPLIT_AT_MUT(ScTestU8Slice, s, 0, &l, &r);
+        return 0;
+    }
+    if (strcmp(probe, "slice-mid-oob") == 0) {
+        uint8_t buf[3] = {};
+        ScTestU8Slice s = { buf, 3 }, l = {}, r = {};
+        SC_SPLIT_AT_MUT(ScTestU8Slice, s, 4, &l, &r);
+        return 0;
+    }
+
+    /* stdlib/str.h contracts */
+    if (strcmp(probe, "str-from-null") == 0) {
+        (void)sc_str_from_cstr(nullptr);
+        return 0;
+    }
+    if (strcmp(probe, "strv-eq-null-a") == 0) {
+        (void)sc_strv_eq((ScStrView){ nullptr, 2 }, (ScStrView){ "ab", 2 });
+        return 0;
+    }
+    if (strcmp(probe, "strv-eq-null-b") == 0) {
+        (void)sc_strv_eq((ScStrView){ "ab", 2 }, (ScStrView){ nullptr, 2 });
+        return 0;
+    }
+    if (strcmp(probe, "strv-eq-null-mismatch-len") == 0) {
+        (void)sc_strv_eq((ScStrView){ nullptr, 3 }, (ScStrView){ "a", 1 });
+        return 0;
+    }
+
+    /* stdlib/arena.h nullptr contracts */
+    if (strcmp(probe, "arena-null-alloc") == 0) {
+        (void)sc_rt_arena_alloc(nullptr, 16, 8);
+        return 0;
+    }
+    if (strcmp(probe, "arena-null-free") == 0) {
+        sc_rt_arena_free(nullptr);
+        return 0;
+    }
+    return 2;
+}
+
+typedef struct SyncContendCtx {
+    ScMutex mtx;
+    uint64_t total;
+} SyncContendCtx;
+
+static void *sync_contend_worker(void *arg) {
+    SyncContendCtx *ctx = (SyncContendCtx *)arg;
+    for (unsigned i = 0; i < 800; ++i) {
+        if ((i & 3u) == 0u && sc_mutex_trylock(&ctx->mtx)) {
+            ctx->total += 1u;
+            sc_mutex_unlock(&ctx->mtx);
+        } else {
+            sc_mutex_lock(&ctx->mtx);
+            ctx->total += 1u;
+            sc_mutex_unlock(&ctx->mtx);
+        }
+    }
+    return nullptr;
+}
+
+static void test_stdlib_and_wave_b_contracts(const char *self, const char *compiler, const char *dir) {
+    /* 4a. Positive controls for vec.h, slice.h, str.h + safec23.h co-inclusion, sync.h contention */
+    {
+        ScTestI32Vec v = {};
+        for (int32_t i = 0; i < 25; ++i) ScTestI32Vec_push(&v, i * 3);
+        REQUIRE(v.len == 25 && v.cap >= 25);
+        REQUIRE(ScTestI32Vec_get(&v, 0) == 0 && ScTestI32Vec_get(&v, 24) == 72);
+        ScTestI32Vec_set(&v, 10, 999);
+        REQUIRE(ScTestI32Vec_get(&v, 10) == 999);
+        REQUIRE(ScTestI32Vec_pop(&v) == 72 && v.len == 24);
+        ScTestI32Vec_free(&v);
+        REQUIRE(v.ptr == nullptr && v.len == 0 && v.cap == 0);
+    }
+    {
+        uint8_t buf[5] = { 10, 20, 30, 40, 50 };
+        ScTestU8Slice s = { buf, 5 }, l = {}, r = {};
+        SC_SPLIT_AT_MUT(ScTestU8Slice, s, 2, &l, &r);
+        REQUIRE(l.ptr == buf && l.len == 2 && r.ptr == buf + 2 && r.len == 3);
+        ScTestU8Slice empty = { nullptr, 0 }, el = {}, er = {};
+        SC_SPLIT_AT_MUT(ScTestU8Slice, empty, 0, &el, &er);
+        REQUIRE(el.ptr == nullptr && el.len == 0 && er.ptr == nullptr && er.len == 0);
+    }
+    {
+        /* Co-inclusion of safec23.h (sc_str_eq) and stdlib/str.h (sc_strv_eq) in one TU */
+        REQUIRE(sc_str_eq("alpha", "alpha") && !sc_str_eq("alpha", "beta"));
+        ScStrView a = sc_str_from_cstr("alpha");
+        ScStrView b = sc_str_from_cstr("alpha");
+        ScStrView c = sc_str_from_cstr("beta");
+        REQUIRE(sc_strv_eq(a, b) && !sc_strv_eq(a, c));
+        REQUIRE(sc_strv_eq((ScStrView){ nullptr, 0 }, (ScStrView){ "", 0 }));
+    }
+    {
+        SyncContendCtx ctx = {};
+        sc_mutex_init(&ctx.mtx);
+        pthread_t threads[4];
+        for (size_t i = 0; i < 4; ++i) REQUIRE(pthread_create(&threads[i], nullptr, sync_contend_worker, &ctx) == 0);
+        for (size_t i = 0; i < 4; ++i) REQUIRE(pthread_join(threads[i], nullptr) == 0);
+        REQUIRE(ctx.total == 4u * 800u);
+        sc_mutex_destroy(&ctx.mtx);
+    }
+
+    /* 4b. Child-process trap probes for sync.h, vec.h, slice.h, str.h, arena.h */
+    static const char *const PROBES[] = {
+        "sync-reinit-ready",
+        "sync-reinit-active",
+        "sync-reinit-destroyed",
+        "sync-destroy-while-locked",
+        "sync-destroy-inflight",
+        "vec-null-push",
+        "vec-null-get",
+        "vec-null-free",
+        "vec-bad-len-gt-cap",
+        "vec-null-ptr-nonzero-cap",
+        "vec-get-oob",
+        "vec-set-oob",
+        "vec-pop-empty",
+        "vec-cap-overflow",
+        "slice-null-left",
+        "slice-null-right",
+        "slice-aliased-out",
+        "slice-null-ptr-nonzero-len",
+        "slice-mid-oob",
+        "str-from-null",
+        "strv-eq-null-a",
+        "strv-eq-null-b",
+        "strv-eq-null-mismatch-len",
+        "arena-null-alloc",
+        "arena-null-free",
+    };
+    const int trap_status = target_trap_status(TEST_RUN_FILC);
+    for (size_t i = 0; i < sizeof(PROBES) / sizeof(PROBES[0]); ++i) {
+        Result r = run_command_timeout((const char *const[]){ self, "--probe", PROBES[i], nullptr }, 10);
+        bool trapped = (r.status == -trap_status || r.status == -SIGABRT || r.status == -SIGILL ||
+                        r.status == -SIGTRAP || r.status == -SIGKILL ||
+                        (r.status != 0 && strstr(r.err.data, "filc") != nullptr));
+        if (!trapped) {
+            fprintf(stderr, "FAIL [builtins_wf_test] probe '%s' did not trap (status=%d, err='%s')\n",
+                    PROBES[i], r.status, r.err.data);
+            exit(1);
+        }
+        free_result(r);
+    }
+
+    /* 4c. &slice[slice.len] and &arr[arr.len] with len == 0 must NOT silently pass VRP */
+    expect_fail("sc_write_stdout(&arr[arr.len], 0u)",
+        "#include <stdint.h>\n"
+        "int main(void) {\n"
+        "    uint8_t arr[4] = { 1, 2, 3, 4 };\n"
+        "    return (int)sc_write_stdout(&arr[4u], 0u);\n"
+        "}\n", "SC0225");
+    expect_fail("sc_write_stdout(&slice[slice.len], 0u)",
+        "#include <stdint.h>\n"
+        "int main(void) {\n"
+        "    uint8_t arr[4] = { 1, 2, 3, 4 };\n"
+        "    const uint8_t[_Slice] s = arr[0..4];\n"
+        "    return (int)sc_write_stdout(&s[s.len], 0u);\n"
+        "}\n", "SC0225");
+    expect_fail("sc_memcpy(&arr[4u], &arr[0u], 0u)",
+        "#include <stdint.h>\n"
+        "int main(void) {\n"
+        "    uint8_t a[4] = { 1, 2, 3, 4 };\n"
+        "    uint8_t b[4] = { 5, 6, 7, 8 };\n"
+        "    sc_memcpy(&a[4u], &b[0u], 0u);\n"
+        "    return 0;\n"
+        "}\n", "SC0225");
+    expect_pass("in-bounds zero-length sc_write_stdout(&arr[3u], 0u) and &s[3u]",
+        "#include <stdint.h>\n"
+        "int main(void) {\n"
+        "    uint8_t arr[4] = { 1, 2, 3, 4 };\n"
+        "    const uint8_t[_Slice] s = arr[0..4];\n"
+        "    int64_t a = sc_write_stdout(&arr[3u], 0u);\n"
+        "    int64_t b = sc_write_stdout(&s[3u], 0u);\n"
+        "    return (int)(a + b);\n"
+        "}\n");
+
+    /* 4d. Backend A/B redirected stdout RLIMIT_FSIZE=3 partial-write parity */
+    {
+        char src[256], bin_fil[256], bin_nat[256], out_f[256];
+        snprintf(src, sizeof src, "%s/stdout_fsize.sc", dir);
+        snprintf(bin_fil, sizeof bin_fil, "%s/stdout_fsize_fil", dir);
+        snprintf(bin_nat, sizeof bin_nat, "%s/stdout_fsize_nat", dir);
+        write_text_file(src,
+            "#include <stdint.h>\n"
+            "int main(void) {\n"
+            "    int64_t n1 = sc_write_stdout(\"ABCDEFG\", 7u);\n"
+            "    int64_t n2 = sc_write_stdout(\"XYZ\", 3u);\n"
+            "    if (n1 != 3) return 10;\n"
+            "    if (n2 != -1) return 11;\n"
+            "    return 0;\n"
+            "}\n");
+        build_bin(compiler, "--backend=filcc", nullptr, bin_fil, src);
+        build_bin(compiler, "--backend=native", nullptr, bin_nat, src);
+
+        const char *bins[2] = { bin_fil, bin_nat };
+        for (size_t k = 0; k < 2; ++k) {
+            snprintf(out_f, sizeof out_f, "%s/stdout_fsize_%zu.bin", dir, k);
+            fflush(stdout);
+            fflush(stderr);
+            pid_t pid = fork();
+            REQUIRE(pid >= 0);
+            if (pid == 0) {
+                signal(SIGXFSZ, SIG_IGN);
+                struct rlimit rl = { 3, 3 };
+                if (setrlimit(RLIMIT_FSIZE, &rl) != 0) _exit(125);
+                int fd = open(out_f, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0) _exit(126);
+                close(fd);
+                char *const argv[] = { (char *)bins[k], nullptr };
+                execv(bins[k], argv);
+                _exit(127);
+            }
+            int st = 0;
+            REQUIRE(waitpid(pid, &st, 0) == pid);
+            if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+                fprintf(stderr, "FAIL [builtins_wf_test] redirected stdout RLIMIT_FSIZE backend %zu failed (status=0x%x exit=%d)\n",
+                        k, st, WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+                exit(1);
+            }
+            FILE *fp = fopen(out_f, "rb");
+            REQUIRE(fp != nullptr);
+            char got[16] = {};
+            size_t gn = fread(got, 1, sizeof got, fp);
+            REQUIRE(fclose(fp) == 0);
+            REQUIRE(gn == 3 && memcmp(got, "ABC", 3) == 0);
+        }
+    }
+
+    /* 4e. Backend A/B sc_unlink empty-directory rejection parity */
+    {
+        char src[256], bin_fil[256], bin_nat[256], empty_dir[256], reg_file[256];
+        snprintf(src, sizeof src, "%s/unlink_parity.sc", dir);
+        snprintf(bin_fil, sizeof bin_fil, "%s/unlink_parity_fil", dir);
+        snprintf(bin_nat, sizeof bin_nat, "%s/unlink_parity_nat", dir);
+        write_text_file(src,
+            "#include <stdint.h>\n"
+            "int main(int argc, char **argv) {\n"
+            "    if (argc != 3) return 2;\n"
+            "    if (sc_unlink(argv[1]) != -1) return 10;\n"
+            "    if (sc_unlink(argv[2]) != 0) return 11;\n"
+            "    if (sc_unlink(argv[2]) != -1) return 12;\n"
+            "    return 0;\n"
+            "}\n");
+        build_bin(compiler, "--backend=filcc", nullptr, bin_fil, src);
+        build_bin(compiler, "--backend=native", nullptr, bin_nat, src);
+
+        const char *bins[2] = { bin_fil, bin_nat };
+        for (size_t k = 0; k < 2; ++k) {
+            snprintf(empty_dir, sizeof empty_dir, "%s/empty_dir_%zu", dir, k);
+            snprintf(reg_file, sizeof reg_file, "%s/reg_file_%zu.tmp", dir, k);
+            REQUIRE(mkdir(empty_dir, 0755) == 0);
+            write_text_file(reg_file, "ok");
+            Result r = run_command_timeout((const char *const[]){ bins[k], empty_dir, reg_file, nullptr }, 10);
+            if (r.status != 0) {
+                fprintf(stderr, "FAIL [builtins_wf_test] sc_unlink parity backend %zu failed (status=%d)\n", k, r.status);
+                exit(1);
+            }
+            free_result(r);
+            struct stat st = {};
+            REQUIRE(stat(empty_dir, &st) == 0 && S_ISDIR(st.st_mode));
+            REQUIRE(rmdir(empty_dir) == 0);
+        }
+    }
+
+    puts("PASS [builtins-wf] Wave B: sync.h destroy/re-init, vec/slice/str/arena contracts, stdout RLIMIT_FSIZE & unlink parity, &s[s.len] VRP");
+}
+
 int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "--probe") == 0) {
+        return run_wave_b_probe(argv[2]);
+    }
     const char *compiler = argc >= 2 ? argv[1] : "./build/safec23";
     REQUIRE(setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 }) == 0);
 
@@ -979,6 +1392,7 @@ int main(int argc, char **argv) {
     test_ckd_differential_oracle(compiler, dir);
     test_all_10_extent_builtins(compiler, dir);
     test_fd_slot_concurrency_hammer(dir);
+    test_stdlib_and_wave_b_contracts(argv[0], compiler, dir);
 
     puts("PASS [builtins_wf_test] MSC-023 ckd_* precision, 10 EXTENT guards, sc_memcpy aliasing, arity/shadowing & FD concurrency");
     return 0;

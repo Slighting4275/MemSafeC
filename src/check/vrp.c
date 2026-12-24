@@ -899,7 +899,7 @@ static ScValue sc_extent(const ScVrp *v, const ScVrpState *s, const ScExpr *ptr)
             ScValue idx = sc_value(v, s, place->index.index);
             if (idx.type.bits == 0 || idx.range.lo < 0) return sc_unknown_value((ScIntType){});
             if (sc_fixed_array(place->index.base) && sc_object_bytes(v, array, &bytes) &&
-                idx.range.hi <= array->array.len && array->array.len != 0) {
+                idx.range.hi < array->array.len && array->array.len != 0) {
                 ScValue unit = sc_constant_value(size_type, bytes / array->array.len);
                 ScValue offset = sc_arithmetic(SC_TOK_STAR, sc_convert(idx, size_type), unit);
                 return sc_arithmetic(SC_TOK_MINUS, sc_constant_value(size_type, bytes), offset);
@@ -908,7 +908,7 @@ static ScValue sc_extent(const ScVrp *v, const ScVrpState *s, const ScExpr *ptr)
                 sc_object_bytes(v, array->slice.elem, &bytes)) {
                 ScValue length = sc_binding_value(v, s, place->index.base->vrp_binding);
                 idx = sc_convert(idx, size_type);
-                if (sc_proves_order(v, s, idx, length, false)) {
+                if (sc_proves_order(v, s, idx, length, true)) {
                     ScValue remaining = sc_arithmetic(SC_TOK_MINUS, length, idx);
                     return sc_arithmetic(SC_TOK_STAR, remaining, sc_constant_value(size_type, bytes));
                 }
@@ -1094,7 +1094,13 @@ static ScValue sc_slice_value(const ScVrp *v, const ScVrpState *s, const ScExpr 
     if (e != nullptr && e->kind == SC_EXPR_SUBSLICE) {
         ScValue lo = sc_convert(sc_value(v, s, e->subslice.lo), t);
         ScValue hi = sc_convert(sc_value(v, s, e->subslice.hi), t);
-        return sc_arithmetic(SC_TOK_MINUS, hi, lo);
+        ScValue len = sc_arithmetic(SC_TOK_MINUS, hi, lo);
+        if (lo.type.bits != 0 && hi.type.bits != 0 &&
+            sc_proves_order(v, s, lo, hi, true) && len.range.lo < 1 && len.range.hi >= 1) {
+            len.range.lo = 1;
+            if (len.range.lo == len.range.hi) len.bound = sc_constant_bound(len.range.lo);
+        }
+        return len;
     }
     return sc_unknown_value(t);
 }
