@@ -346,6 +346,8 @@ static const StaticCase STATIC_CASES[] = {
     { "ok: fd built-ins",         nullptr,  HDR "int main(void) { uint8_t buf[8] = {}; int32_t fd = sc_open_read(\"/proc/version\"); int64_t n = sc_read_fd(fd, &buf[2], 6); sc_close_fd(fd); return n >= 0 ? 0 : 1; }\n" },
     { "ok: getrandom array",      nullptr,  HDR "int main(void) { uint8_t seed[8] = {}; int64_t n = sc_getrandom(seed, 8); return n == 8 ? 0 : 1; }\n" },
     { "ok: literal strings",      nullptr,  HDR "int main(void) { const char *msg = \"hi\\n\"; sc_print(msg); sc_print(\"x\"); int64_t n = sc_write_stdout(\"abc\", 3); return (int)sc_strlen(msg) + (int)n - 6; }\n" },
+    { "unguarded &view[0]", "SC0225", HDR "int main(int argc, char **argv) { (void)argv; uint8_t a[2] = { 1, 2 }; const uint8_t[_Slice] view = a[0..(size_t)argc + 2]; return (int)sc_write_stdout(&view[0], view.len); }\n" },
+    { "ok: &view[0] after an empty check", nullptr, HDR "int main(int argc, char **argv) { (void)argv; uint8_t a[2] = { 1, 2 }; const uint8_t[_Slice] view = a[0..(size_t)argc]; if (view.len == 0) return 1; return (int)sc_write_stdout(&view[0], view.len) - 1; }\n" },
     { "ok: unused contract annotation", nullptr, HDR "[[sc::ffi_contract(\"reviewed: pure integer function\")]]\nextern int64_t c_func(int64_t x);\nint main(void) { return 0; }\n" },
     { "raw pages in __unsafe",    "SC0241",  HDR "int main(int argc, char **argv) { __unsafe { uint8_t *p = sc_alloc_pages(4096); p[0] = 1; sc_free_pages(p, 4096); } return 0; }\n" },
     { "ok: sc_exit skips defer",  nullptr,  HDR "int main(void) { defer sc_print(\"x\"); sc_exit(3); return 0; }\n" },
@@ -494,6 +496,15 @@ static const TrapCase TRAP_CASES[] = {
       "const uint8_t[_Slice] view = a[1..3]; return sc_write_stdout(&view[0], view.len) == 2 ? 0 : 1; }\n" },
     { "write_stdout out of bounds byte subview", TRAP, TRAP, "", HDR ARGS
       "uint8_t a[2] = { 'a', 'b' }; const uint8_t[_Slice] view = a[0..(size_t)argc + 2];\n"
+      "if (view.len == 0) return 1;\n"
+      "return (int)sc_write_stdout(&view[0], view.len); }\n" },
+    { "write_stdout guarded byte subview", 0, 0, "a", HDR ARGS
+      "uint8_t a[2] = { 'a', 'b' }; const uint8_t[_Slice] view = a[0..(size_t)argc];\n"
+      "if (view.len == 0) return 1;\n"
+      "return sc_write_stdout(&view[0], view.len) == 1 ? 0 : 2; }\n" },
+    { "write_stdout guarded empty subview", 7, 7, "", HDR ARGS
+      "uint8_t a[2] = { 'a', 'b' }; const uint8_t[_Slice] view = a[0..(size_t)argc - 1];\n"
+      "if (view.len == 0) return 7;\n"
       "return (int)sc_write_stdout(&view[0], view.len); }\n" },
     { "glue: indexed take evaluates its slot once", 0, 0, "", HDR
       "#include \"../../tests/owned_arrays/take.sc\"\n" },

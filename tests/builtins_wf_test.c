@@ -1378,6 +1378,129 @@ static void test_stdlib_and_wave_b_contracts(const char *self, const char *compi
     puts("PASS [builtins-wf] Wave B: sync.h destroy/re-init, vec/slice/str/arena contracts, stdout RLIMIT_FSIZE & unlink parity, &s[s.len] VRP");
 }
 
+/* An early exit on an empty slice proves &s[0], as `if (s.len > 0) { ... }`
+ * does. One run covers every accepted form with an empty and a full slice. */
+static const char GUARDS_ACCEPTED[] =
+    "#include <stddef.h>\n"
+    "#include <stdint.h>\n"
+    "#define GUARD(name, condition) \\\n"
+    "    static int64_t name(const uint8_t[_Slice] s) { if (condition) return -7; return sc_write_stdout(&s[0], s.len); }\n"
+    "GUARD(equal, s.len == 0)\n"
+    "GUARD(reversed, 0 == s.len)\n"
+    "GUARD(below_one, s.len < 1)\n"
+    "GUARD(at_most_zero, s.len <= 0)\n"
+    "GUARD(negated, !s.len)\n"
+    "GUARD(not_unequal, !(s.len != 0))\n"
+    "GUARD(either, s.len == 0 || s.len > 100)\n"
+    "static int64_t positive(const uint8_t[_Slice] s) { if (s.len > 0) { return sc_write_stdout(&s[0], s.len); } return -7; }\n"
+    "static int64_t unequal(const uint8_t[_Slice] s) { if (s.len != 0) { return sc_write_stdout(&s[0], s.len); } return -7; }\n"
+    "static int64_t truthy(const uint8_t[_Slice] s) { if (s.len) return sc_write_stdout(&s[0], s.len); return -7; }\n"
+    "static int64_t other_arm(const uint8_t[_Slice] s) {\n"
+    "    if (s.len == 0) { return -7; } else { return sc_write_stdout(&s[0], s.len); }\n"
+    "}\n"
+    "static int64_t every_path(const uint8_t[_Slice] s, bool b) {\n"
+    "    if (s.len == 0) { if (b) { return -7; } else { return -7; } }\n"
+    "    return sc_write_stdout(&s[0], s.len);\n"
+    "}\n"
+    "static int64_t broken(const uint8_t[_Slice] s) {\n"
+    "    int64_t n = -7;\n"
+    "    for (int i = 0; i < 1; ++i) { if (s.len == 0) break; n = sc_write_stdout(&s[0], s.len); }\n"
+    "    return n;\n"
+    "}\n"
+    "static int64_t continued(const uint8_t[_Slice] s) {\n"
+    "    int64_t n = -7;\n"
+    "    for (int i = 0; i < 1; ++i) { if (s.len == 0) continue; n = sc_write_stdout(&s[0], s.len); }\n"
+    "    return n;\n"
+    "}\n"
+    "static int64_t guarded_again(const uint8_t[_Slice] s, const uint8_t[_Slice] t) {\n"
+    "    if (s.len == 0) return -7;\n"
+    "    s = t;\n"
+    "    if (s.len == 0) return -7;\n"
+    "    return sc_write_stdout(&s[0], s.len);\n"
+    "}\n"
+    "static int64_t exits(const uint8_t[_Slice] s) { if (s.len == 0) sc_exit(9); return sc_write_stdout(&s[0], s.len); }\n"
+    "static bool all(const uint8_t[_Slice] s, int64_t n) {\n"
+    "    return equal(s) == n && reversed(s) == n && below_one(s) == n && at_most_zero(s) == n && negated(s) == n &&\n"
+    "           not_unequal(s) == n && either(s) == n && positive(s) == n && unequal(s) == n && truthy(s) == n &&\n"
+    "           other_arm(s) == n && every_path(s, true) == n && every_path(s, false) == n && broken(s) == n &&\n"
+    "           continued(s) == n && guarded_again(s, s) == n;\n"
+    "}\n"
+    "int main(void) {\n"
+    "    const uint8_t a[2] = { 'o', 'k' };\n"
+    "    if (!all(a[0..2], 2) || !all(a[1..1], -7)) return 1;\n"
+    "    if (exits(a[0..2]) != 2) return 2;\n"
+    "    return (int)exits(a[2..2]);\n"
+    "}\n";
+
+typedef struct GuardCase {
+    const char *name;
+    const char *body; /* Of a function that takes slices s and t and a bool b. */
+} GuardCase;
+
+#define WRITE_S " return sc_write_stdout(&s[0], s.len); "
+
+static const GuardCase GUARDS_REJECTED[] = {
+    { "no guard", WRITE_S },
+    { "branch does not exit", "if (s.len == 0) { b = !b; }" WRITE_S },
+    { "exit on some paths", "if (s.len == 0) { if (b) return -7; }" WRITE_S },
+    { "guard needs another condition", "if (s.len == 0 && b) return -7;" WRITE_S },
+    { "guard on another slice", "if (t.len == 0) return -7;" WRITE_S },
+    { "inverted guard", "if (s.len != 0) return -7;" WRITE_S },
+    { "guard on another length", "if (s.len == 5) return -7;" WRITE_S },
+    { "break leaves for the use", "for (;;) { if (s.len == 0) break; return 0; }" WRITE_S },
+    { "continue leaves for the use", "for (int i = 0; i < 1; ++i) { if (s.len == 0) continue; b = !b; }" WRITE_S },
+    { "reassigned", "if (s.len == 0) return -7; s = t;" WRITE_S },
+    { "reassigned on one path", "if (s.len == 0) return -7; if (b) s = t;" WRITE_S },
+    { "sliced again", "if (s.len == 0) return -7; s = s[1..s.len];" WRITE_S },
+    { "more than the guard proves", "if (s.len == 0) return -7; return sc_write_stdout(&s[0], 2);" },
+    { "next element", "if (s.len == 0) return -7; return sc_write_stdout(&s[1], 1);" },
+};
+
+/* Both backends must refuse to write a program, not only the shared checks. */
+static void test_empty_slice_guards(const char *compiler, const char *dir) {
+    static const char *const BACKENDS[] = { "--backend=filcc", "--backend=native" };
+    char src[256], bin[256], generated[256];
+    REQUIRE(snprintf(src, sizeof src, "%s/guards.sc", dir) < (int)sizeof src);
+    REQUIRE(snprintf(bin, sizeof bin, "%s/guards", dir) < (int)sizeof bin);
+    REQUIRE(snprintf(generated, sizeof generated, "%s/guards.c", dir) < (int)sizeof generated);
+
+    char expected[64] = "";
+    for (size_t i = 0; i < 17; ++i) strcat(expected, "ok"); /* 16 forms, one of them called twice. */
+    for (size_t b = 0; b < 2; ++b) {
+        write_text_file(src, GUARDS_ACCEPTED);
+        build_bin(compiler, BACKENDS[b], nullptr, bin, src);
+        Result r = run_command_timeout((const char *const[]){ bin, nullptr }, 10);
+        if (r.status != 9 || strcmp(r.out.data, expected) != 0) {
+            fprintf(stderr, "FAIL [builtins_wf_test] slice guards %s: status=%d, out='%s'\n", BACKENDS[b], r.status, r.out.data);
+            exit(1);
+        }
+        free_result(r);
+        REQUIRE(unlink(bin) == 0);
+
+        for (size_t i = 0; i < sizeof GUARDS_REJECTED / sizeof *GUARDS_REJECTED; ++i) {
+            char program[1024];
+            int n = snprintf(program, sizeof program,
+                "#include <stddef.h>\n#include <stdint.h>\n"
+                "static int64_t f(const uint8_t[_Slice] s, const uint8_t[_Slice] t, bool b) { (void)b; (void)t; %s }\n"
+                "int main(void) { const uint8_t a[2] = {}; return (int)f(a[0..2], a[0..0], true); }\n",
+                GUARDS_REJECTED[i].body);
+            REQUIRE(n > 0 && (size_t)n < sizeof program);
+            write_text_file(src, program);
+            r = run_command_timeout((const char *const[]){ compiler, "build", "--no-review", BACKENDS[b], "-o", bin, src,
+                                                           nullptr }, 60);
+            if (r.status != 1 || strstr(r.err.data, "error[SC0225]") == nullptr || access(bin, F_OK) == 0) {
+                fprintf(stderr, "FAIL [builtins_wf_test] slice guard '%s' %s: expected SC0225, got status=%d:\n%s\n",
+                        GUARDS_REJECTED[i].name, BACKENDS[b], r.status, r.err.data);
+                exit(1);
+            }
+            free_result(r);
+            (void)unlink(generated);
+        }
+    }
+    printf("PASS [builtins-wf] empty-slice guards: 16 forms prove &s[0], %zu do not (filcc + native)\n",
+           sizeof GUARDS_REJECTED / sizeof *GUARDS_REJECTED);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--probe") == 0) {
         return run_wave_b_probe(argv[2]);
@@ -1393,6 +1516,7 @@ int main(int argc, char **argv) {
     test_all_10_extent_builtins(compiler, dir);
     test_fd_slot_concurrency_hammer(dir);
     test_stdlib_and_wave_b_contracts(argv[0], compiler, dir);
+    test_empty_slice_guards(compiler, dir);
 
     puts("PASS [builtins_wf_test] MSC-023 ckd_* precision, 10 EXTENT guards, sc_memcpy aliasing, arity/shadowing & FD concurrency");
     return 0;

@@ -514,6 +514,8 @@ static void sc_emit_escaped_str(FILE *out, const char *s, size_t len) {
     for (size_t i = 0; i < len; ++i) {
         unsigned char c = (unsigned char)s[i];
         switch (c) {
+            /* Three digits, so that a digit after it is not part of the escape. */
+            case '\0': fputs("\\000", out); break;
             case '\n': fputs("\\n", out); break;
             case '\r': fputs("\\r", out); break;
             case '\t': fputs("\\t", out); break;

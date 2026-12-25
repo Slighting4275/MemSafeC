@@ -40,7 +40,8 @@ static const Expected m9a_cases[] = {
     { .name = "divide", .scalar_trap = true },
     { .name = "narrow_product", .traps_on_overflow = true },
     { .name = "call_in_body" },
-    { .name = "volatile_input" },
+    /* Volatile accesses keep their bounds check and stay scalar. */
+    { .name = "volatile_input", .scalar_trap = true },
 };
 
 static const Expected edge_cases[] = {

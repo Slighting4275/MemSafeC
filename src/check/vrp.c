@@ -670,6 +670,22 @@ static void sc_assume_order(ScVrpState *s, ScValue a, ScValue b, bool strict) {
     sc_add_relation(s, a.bound, b.bound, strict);
 }
 
+/* x != n removes n from x's range only where n is one of its ends, as 0 is for
+ * a slice length. A range that holds nothing but n is left alone: the edge is
+ * dead, and code on it keeps the facts it has. */
+static void sc_assume_unequal(ScVrpState *s, ScValue a, ScValue b) {
+    if (a.type.bits == 0 || b.type.bits == 0) return;
+    if (a.range.lo == a.range.hi) {
+        ScValue swap = a;
+        a = b;
+        b = swap;
+    }
+    if (b.range.lo != b.range.hi || a.range.lo == a.range.hi) return;
+    ScVrpInt n = b.range.lo;
+    if (a.range.lo == n) sc_narrow_bound(s, a.bound, n + 1, false);
+    if (a.range.hi == n) sc_narrow_bound(s, a.bound, n - 1, true);
+}
+
 /* N <= end - start implies start + N <= end only when the subtraction
  * has already been shown to be non-wrapping on this edge. */
 static void sc_assume_remaining(const ScVrp *v, ScVrpState *s, ScValue minimum,
@@ -722,7 +738,13 @@ static void sc_assume_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool 
         sc_assume(v, s, e->unary.operand, !truth);
         return;
     }
-    if (e->kind != SC_EXPR_BINARY) return;
+    if (e->kind != SC_EXPR_BINARY) {
+        if (truth) {
+            ScValue x = sc_value(v, s, e);
+            sc_assume_unequal(s, x, sc_constant_value(x.type, 0));
+        }
+        return;
+    }
     ScTokKind op = e->binary.op;
     const ScExpr *lhs = e->binary.lhs;
     const ScExpr *rhs = e->binary.rhs;
@@ -763,7 +785,7 @@ static void sc_assume_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool 
             if ((op == SC_TOK_EQEQ) == truth) {
                 sc_assume_order(s, a, b, false);
                 sc_assume_order(s, b, a, false);
-            }
+            } else sc_assume_unequal(s, a, b);
             break;
         default:
             break;
@@ -1436,6 +1458,12 @@ static size_t sc_build_cfg(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets 
     return entry;
 }
 
+/* sc_exit ends the process on every backend, so nothing follows the call. */
+static bool sc_never_returns(const ScVrp *v, const ScExpr *e) {
+    return e != nullptr && e->kind == SC_EXPR_CALL && e->call.is_builtin_call &&
+           strcmp(sc_intern_str(v->sema->intern, e->call.callee->ident), "sc_exit") == 0;
+}
+
 static size_t sc_build_cfg_impl(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets targets) {
     ScVrpBlock block = { .next = next };
     switch (s->kind) {
@@ -1450,6 +1478,7 @@ static size_t sc_build_cfg_impl(ScVrp *v, const ScStmt *s, size_t next, ScVrpTar
             break;
         case SC_STMT_EXPR:
             block.expr = s->expr.expr;
+            if (sc_never_returns(v, s->expr.expr)) block.next = SC_VRP_EXIT;
             break;
         case SC_STMT_IF:
             block.expr = s->if_s.cond;

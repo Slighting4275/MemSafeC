@@ -1,5 +1,5 @@
 /*
- * Static initializers and nested subscripts on both backends.
+ * Static and aggregate initializers and nested subscripts on both backends.
  *
  *   1. Values: constants that refer to earlier constants, integer wraparound,
  *      floating conversions, aggregates and bitfields give the same result on
@@ -11,6 +11,11 @@
  *      writes no program, instead of storing zeros.
  *   4. a[b[c[0]]] parses as subscripts, keeps its bounds checks, and leaves the
  *      `]]` of attribute lists alone.
+ *   5. A string literal that fills a character array inside an automatic aggregate
+ *      stores its bytes and zeros after them, as Backend A does, and the native
+ *      backend rejects the forms it cannot store.
+ *   6. A string literal keeps the bytes after an embedded NUL in every position,
+ *      compared byte for byte.
  *
  * Usage: static_init_wf_test COMPILER. Outputs go under build/, since /tmp may
  * be mounted noexec. QEMU and Wine runs happen where those tools exist.
@@ -134,10 +139,16 @@ static Section pe_section(Blob image, const char *name) {
     return (Section){};
 }
 
-/* The first pointer in .data must be the address of `text` and its NUL. */
-static void require_pointer_to(Blob image, Section data, Section constants, const char *text) {
+static bool contains(Blob image, const char *bytes, size_t size) {
+    for (size_t i = 0; size <= image.size && i <= image.size - size; ++i) {
+        if (memcmp(image.data + i, bytes, size) == 0) return true;
+    }
+    return false;
+}
+
+/* The first pointer in .data must be the address of the `size` bytes of `text`. */
+static void require_pointer_to(Blob image, Section data, Section constants, const char *text, size_t size) {
     uint64_t pointer = read_le(image, data.offset, 8);
-    size_t size = strlen(text) + 1;
     REQUIRE(pointer >= constants.address && pointer - constants.address <= constants.size - size);
     REQUIRE(memcmp(image.data + constants.offset + (pointer - constants.address), text, size) == 0);
 }
@@ -181,7 +192,8 @@ static void write_image(const char *path, Blob image) {
 }
 
 static void test_images(const Setup *s) {
-    static const char TEXT[] = "exact static \xc3\xa9 text";
+    static const char SOURCE[] = "exact static \xc3\xa9\\0 text"; /* As the program spells it. */
+    static const char TEXT[] = "exact static \xc3\xa9\0 text";
     static const char *const DECLARATIONS[] = {
         "static const char *const s = \"%s\";\nint main(void) { return *s == 'e' ? 0 : 1; }\n",
         "static const auto s = \"%s\";\nint main(void) { return *s == 'e' ? 0 : 1; }\n",
@@ -191,7 +203,7 @@ static void test_images(const Setup *s) {
     for (size_t i = 0; i < sizeof DECLARATIONS / sizeof *DECLARATIONS; ++i) {
         const char *hole = strstr(DECLARATIONS[i], "%s");
         char program[256];
-        int n = snprintf(program, sizeof program, "%.*s%s%s", (int)(hole - DECLARATIONS[i]), DECLARATIONS[i], TEXT,
+        int n = snprintf(program, sizeof program, "%.*s%s%s", (int)(hole - DECLARATIONS[i]), DECLARATIONS[i], SOURCE,
                          hole + 2);
         REQUIRE(n > 0 && (size_t)n < sizeof program);
         write_file(s->source, program);
@@ -199,14 +211,14 @@ static void test_images(const Setup *s) {
         for (size_t t = 0; t < 2; ++t) {
             require_compiled(s, "--backend=native", ELF[t], s->source);
             Blob image = read_file(s->program);
-            require_pointer_to(image, elf_section(image, ".data"), elf_section(image, ".rodata"), TEXT);
+            require_pointer_to(image, elf_section(image, ".data"), elf_section(image, ".rodata"), TEXT, sizeof TEXT);
             free(image.data);
         }
         require_compiled(s, "--backend=native", "--target=x86_64-windows-msvc", s->source);
         Blob image = read_file(s->program);
-        require_pointer_to(image, pe_section(image, ".data"), pe_section(image, ".rdata"), TEXT);
+        require_pointer_to(image, pe_section(image, ".data"), pe_section(image, ".rdata"), TEXT, sizeof TEXT);
         REQUIRE(rebase_pe(image, 0x150000000) == 1);
-        require_pointer_to(image, pe_section(image, ".data"), pe_section(image, ".rdata"), TEXT);
+        require_pointer_to(image, pe_section(image, ".data"), pe_section(image, ".rdata"), TEXT, sizeof TEXT);
         free(image.data);
     }
 
@@ -248,6 +260,19 @@ static const Rejection REJECTIONS[] = {
     { "SC0801", "SC0802", "static int f(void) { return 4; }\nstruct S { int a; int b; };\n"
                           "static const struct S x = { 1, f() };\nint main(void) { return x.b; }\n" },
     { "SC0801", "SC0802", "static const int a[2] = {1, 2};\nstatic const int *const x = &a[2];\nint main(void) { return *x; }\n" },
+    /* The array took the raw bytes of the literal, whatever its element type. */
+    { "SC0801", "SC0802", "struct S { _BitInt(8) b[4]; };\nstatic const struct S x = { \"ab\" };\nint main(void) { return x.b[0] == 0 ? 0 : 1; }\n" },
+    { "SC0801", "SC0802", "struct S { char b[4][1]; };\nstatic const struct S x = { \"ab\" };\nint main(void) { return x.b[0][0]; }\n" },
+    /* In automatic storage every string literal was a silent array of zeros. */
+    { "SC0801", "SC0802", "struct S { char name[3]; };\nint main(void) { struct S x = { \"abcd\" }; return x.name[0]; }\n" },
+    { "SC0801", "SC0802", "struct S { char name[3]; };\nint main(void) { return ((struct S){ .name = \"abcd\" }).name[0]; }\n" },
+    { "SC0801", "SC0802", "#include <stdint.h>\nstruct S { uint16_t u[4]; };\nint main(void) { struct S x = { \"ab\" }; return x.u[0]; }\n" },
+    { "SC0801", "SC0802", "enum E : unsigned char { A, B };\nstruct S { enum E e[4]; };\n"
+                          "int main(void) { struct S x = { \"ab\" }; return x.e[0] == A ? 0 : 1; }\n" },
+    { nullptr, "SC0802", "struct S { bool b[4]; };\nint main(void) { struct S x = { \"ab\" }; return x.b[0] ? 0 : 1; }\n" },
+    /* This copied the slice's pointer into the array. */
+    { "SC0801", "SC0802", "#include <stdint.h>\nstruct S { uint8_t b[4]; };\n"
+                          "int main(void) { struct S x = { sc_bytes(\"ab\") }; return x.b[0]; }\n" },
     /* Backend A folds these reads of constant objects as an extension. */
     { nullptr, "SC0802", "static const int a[2] = {1, 2};\nstatic const int x = a[1];\nint main(void) { return x == 2 ? 0 : 1; }\n" },
     { nullptr, "SC0802", "static const char *const a = \"a\";\nstatic const char *const x = a;\nint main(void) { return *x == 'a' ? 0 : 1; }\n" },
@@ -278,6 +303,60 @@ static void require_rejected(const Setup *s, const char *backend, const char *op
     }
     REQUIRE(r.status == 1 && strstr(r.err.data, expected) != nullptr && access(s->program, F_OK) != 0);
     free_result(r);
+}
+
+/* What tests/static_init/embedded_nul.sc writes, in order. */
+static const char NUL_BYTES[] =
+    "ab\0cd" "ef\0gh\0" "\0" "\0\0x" "y\0001;" "z\0\0"
+    "wx\0yz\0\0\0" "op\0qr\0\0\0" "st\0uv\0\0\0"
+    "AB\0CD";
+
+static void require_bytes(const Setup *s, const Target *t, const char *source, const char *expected, size_t size) {
+    require_compiled(s, t->backend, t->option, source);
+    if (!can_run(s, t->runner)) return;
+    Result r = run_target(t->runner, (const char *const[]){ s->program, nullptr }, (RunOptions){ .seconds = SECONDS });
+    if (r.status != 0 || r.out.size != size || memcmp(r.out.data, expected, size) != 0) {
+        fprintf(stderr, "%s %s %s: status %d, expected %zu bytes, got %zu:", source, t->backend,
+                t->option != nullptr ? t->option : "", r.status, size, r.out.size);
+        for (size_t i = 0; i < r.out.size; ++i) fprintf(stderr, " %02x", (unsigned)(unsigned char)r.out.data[i]);
+        fprintf(stderr, "\n%s", r.err.data);
+    }
+    REQUIRE(r.status == 0 && r.out.size == size && memcmp(r.out.data, expected, size) == 0);
+    free_result(r);
+}
+
+static void test_embedded_nul(const Setup *s) {
+    static const char *const BACKENDS[] = { "--backend=filcc", "--backend=native" };
+    write_file(s->source, "int main(void) { return sc_write_stdout(\"ab\\0cd\", 5) == 5 ? 0 : 1; }\n");
+    for (size_t i = 0; i < sizeof TARGETS / sizeof *TARGETS; ++i) {
+        require_bytes(s, &TARGETS[i], s->source, "ab\0cd", 5);
+        require_bytes(s, &TARGETS[i], "tests/static_init/embedded_nul.sc", NUL_BYTES, sizeof NUL_BYTES - 1);
+    }
+    /* The literal's extent is its 5 bytes and its own NUL. */
+    write_file(s->source, "int main(void) { return sc_write_stdout(\"ab\\0cd\", 7) == 7 ? 0 : 1; }\n");
+    for (size_t i = 0; i < 2; ++i) require_rejected(s, BACKENDS[i], nullptr, "SC0225");
+
+    /* Checked code cannot read past the first NUL behind a `const char *`, so
+     * look for the whole literal in the program. */
+    static const char *const POINTERS[] = {
+        "int main(void) { const char *s = \"head\\0tail\"; return *s == 'h' ? 0 : 1; }\n",
+        "struct S { const char *s; };\nint main(void) { struct S x = { \"head\\0tail\" }; return *x.s == 'h' ? 0 : 1; }\n",
+        "static int f(const char *s) { return *s; }\nint main(void) { return f(\"head\\0tail\") == 'h' ? 0 : 1; }\n",
+        "int main(int argc, char **argv) { (void)argv; const char *s = argc > 9 ? \"x\" : \"head\\0tail\"; return *s == 'h' ? 0 : 1; }\n",
+    };
+    static const char *const LINKED[] = { "--target=x86_64-linux-gnu", "--target=aarch64-linux-gnu",
+        "--target=x86_64-windows-msvc", "--target=x86_64-macos", "--target=aarch64-macos" };
+    for (size_t i = 0; i < sizeof POINTERS / sizeof *POINTERS; ++i) {
+        write_file(s->source, POINTERS[i]);
+        for (size_t t = 0; t < sizeof LINKED / sizeof *LINKED; ++t) {
+            require_compiled(s, "--backend=native", LINKED[t], s->source);
+            Blob image = read_file(s->program);
+            REQUIRE(contains(image, "head\0tail", sizeof "head\0tail"));
+            free(image.data);
+        }
+    }
+    printf("PASS embedded NULs: %zu exact bytes on filcc and native, whole literals behind pointers on 5 targets\n",
+           sizeof NUL_BYTES - 1);
 }
 
 static void test_rejections(const Setup *s) {
@@ -380,9 +459,21 @@ int main(int argc, char **argv) {
     REQUIRE(snprintf(s.program, sizeof s.program, "%s/probe.exe", work) < (int)sizeof s.program);
     REQUIRE(snprintf(s.generated, sizeof s.generated, "%s/probe.exe.c", work) < (int)sizeof s.generated);
 
+    /* Never the user's ~/.wine; `make test` uses the same private prefix. */
+    if (s.has_wine && getenv("WINEPREFIX") == nullptr) {
+        char build[PATH_SIZE], prefix[PATH_SIZE + 16];
+        REQUIRE(snprintf(build, sizeof build, "%.*s", (int)(slash - argv[1]), argv[1]) < (int)sizeof build);
+        char *root = realpath(build, nullptr);
+        REQUIRE(root != nullptr && snprintf(prefix, sizeof prefix, "%s/wine-legacy", root) < (int)sizeof prefix);
+        REQUIRE(setenv("WINEPREFIX", prefix, 1) == 0);
+        free(root);
+    }
+
     test_fixture(&s, "tests/static_init/values.sc", "static values ok");
     test_fixture(&s, "tests/static_init/pointers.sc", "static pointers ok");
     test_fixture(&s, "tests/static_init/subscripts.sc", "nested subscripts ok");
+    test_fixture(&s, "tests/static_init/automatic_strings.sc", "automatic strings ok");
+    test_embedded_nul(&s);
     test_images(&s);
     test_rejections(&s);
     test_subscript_traps(&s);

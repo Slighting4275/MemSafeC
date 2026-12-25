@@ -164,6 +164,19 @@ static bool lir_static_pointer(ScLirLower *lc, uint32_t off, const ScExpr *init)
     return true;
 }
 
+/* The bytes that string literal `init` stores in array `ty`, without its NUL.
+ * nullptr when `ty` is not a character array or is too short: Backend A's C
+ * then rejects the program or reads the literal as a pointer. */
+static const char *lir_char_array_text(const ScLirLower *lc, const ScType *ty, const ScExpr *init, size_t *len) {
+    const ScType *elem = ty->array.elem;
+    if (elem->kind != SC_TY_PRIM ||
+        (elem->prim != SC_PRIM_CHAR && elem->prim != SC_PRIM_I8 && elem->prim != SC_PRIM_U8)) return nullptr;
+    /* sc_bytes("...") is a slice, not a literal that can fill an array. */
+    if (init->ty == nullptr || init->ty->kind != SC_TY_PTR) return nullptr;
+    *len = sc_intern_len(lc->intern, init->str_sym);
+    return *len <= ty->array.len ? sc_intern_str(lc->intern, init->str_sym) : nullptr;
+}
+
 /* Writes the initializer of an object with static storage at `off` in .data,
  * which holds zeros. False, with *failed set to the culprit, when its value is
  * not known at compile time: the program must then be rejected, because the
@@ -176,9 +189,10 @@ static bool lir_static_init(ScLirLower *lc, uint32_t off, ScType *ty, const ScEx
         return true;
     }
     if (init->kind == SC_EXPR_STR && ty->kind == SC_TY_ARRAY) {
-        size_t len = sc_intern_len(lc->intern, init->str_sym);
-        if (sc_layout_of(lc->target, ty->array.elem).size != 1 || len > ty->array.len) return false;
-        memcpy(lc->prog->data + off, sc_intern_str(lc->intern, init->str_sym), len);
+        size_t len = 0;
+        const char *text = lir_char_array_text(lc, ty, init, &len);
+        if (text == nullptr) return false;
+        memcpy(lc->prog->data + off, text, len);
         return true;
     }
     if (init->kind != SC_EXPR_INIT_LIST) return ty->kind == SC_TY_PTR && lir_static_pointer(lc, off, init);
@@ -804,6 +818,32 @@ static uint32_t lir_ptr_add(ScLirLower *lc, uint32_t base, uint64_t off) {
     return off == 0 ? base : lir_op2(lc, LIR_ADD, base, lir_k(lc, (int64_t)off));
 }
 
+/* An aggregate initializer without a lowering must stop the build: leaving the
+ * destination alone would give it a wrong value. */
+static void lir_reject_aggregate(ScLirLower *lc, const ScExpr *value) {
+    if (lc->unsupported) return;
+    lc->unsupported = true;
+    sc_diag_error(lc->diag, "SC0802", value->span, value->kind == SC_EXPR_STR
+                  ? "native backend can initialize only a character array that is long enough from a string literal"
+                  : "native backend cannot lower this aggregate initializer; compile with --backend=filcc");
+}
+
+/* Stores a string literal in the character array at `dst` and zeros the rest. */
+static void lir_store_string(ScLirLower *lc, uint32_t dst, const ScType *ty, const ScExpr *value) {
+    size_t len = 0;
+    const char *text = lir_char_array_text(lc, ty, value, &len);
+    if (text == nullptr) {
+        lir_reject_aggregate(lc, value);
+        return;
+    }
+    if (len > 0) {
+        uint32_t src = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_STR_ADDR, .dst = src, .imm = lir_add_rodata(lc->prog, text, len) });
+        lir_emit_copy_bytes(lc, dst, src, len);
+    }
+    if (len < ty->array.len) lir_emit_zero_bytes(lc, lir_ptr_add(lc, dst, len), ty->array.len - len);
+}
+
 /* Stores `value` (of declared type `ty`) at address `dst`: aggregates are
  * initialized in place or copied from their source, scalars converted. */
 static void lir_store_value(ScLirLower *lc, uint32_t dst, const ScType *ty, const ScExpr *value) {
@@ -813,10 +853,15 @@ static void lir_store_value(ScLirLower *lc, uint32_t dst, const ScType *ty, cons
             lir_init_into(lc, dst, ty, value);
             return;
         }
+        if (ty->kind == SC_TY_ARRAY && value->kind == SC_EXPR_STR) {
+            lir_store_string(lc, dst, ty, value);
+            return;
+        }
         uint64_t sz = sc_layout_of(lc->target, (ScType *)ty).size;
         uint32_t src = value->kind == SC_EXPR_CALL ? lir_lower_call(lc, value, nullptr)
                                                    : lir_lower_lvalue_addr(lc, value);
         if (src != SC_VREG_NONE) lir_emit_copy_bytes(lc, dst, src, sz);
+        else lir_reject_aggregate(lc, value);
         return;
     }
     if (ty->kind == SC_TY_SLICE) {
@@ -1456,8 +1501,9 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             return r;
         }
         case SC_EXPR_STR: {
-            const char *s = sc_intern_str(lc->intern, e->str_sym);
-            uint32_t off = lir_add_rodata(lc->prog, s, strlen(s));
+            /* Not strlen: a literal can hold NULs, and its extent covers all of it. */
+            uint32_t off = lir_add_rodata(lc->prog, sc_intern_str(lc->intern, e->str_sym),
+                                          sc_intern_len(lc->intern, e->str_sym));
             uint32_t r = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_STR_ADDR, .dst = r, .imm = (int64_t)off });
             return r;
