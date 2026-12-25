@@ -468,6 +468,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
                 .c_source = owned_bridge_paths[b_idx],
                 .c_include_dirs = (const char *const *)pkg_c_incs[ni].dirs,
                 .c_include_dir_count = pkg_c_incs[ni].count,
+                .package = (uint32_t)ni,
             };
             b_idx++;
         }
@@ -500,7 +501,8 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
 
     ScFrontendSource *sources = calloc(total_sources, sizeof(*sources));
     char **owned_paths = calloc(total_sources, sizeof(*owned_paths));
-    if (sources == nullptr || owned_paths == nullptr) abort();
+    uint32_t *tu_packages = calloc(total_sources, sizeof(*tu_packages));
+    if (sources == nullptr || owned_paths == nullptr || tu_packages == nullptr) abort();
 
     size_t s_idx = 0;
     for (size_t t = 0; t < g.topo_count; ++t) {
@@ -519,6 +521,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
             char fpath[PATH_MAX];
             snprintf(fpath, sizeof(fpath), "%s/%s", n->root_dir, n->manifest.lib_sources[j]);
             owned_paths[s_idx] = pkg_xstrdup(fpath);
+            tu_packages[s_idx] = (uint32_t)ni;
             sources[s_idx] = (ScFrontendSource){
                 .path = owned_paths[s_idx],
                 .include_dirs = (const char *const *)pkg_incs[ni].dirs,
@@ -533,6 +536,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         char bpath[PATH_MAX];
         snprintf(bpath, sizeof(bpath), "%s/%s", root->root_dir, selected_bin->entry);
         owned_paths[s_idx] = pkg_xstrdup(bpath);
+        tu_packages[s_idx] = (uint32_t)g.root_index;
         const char *const *fc_syms =
             (root->manifest.safety == SC_PKG_SAFETY_FILC_C && root->manifest.has_filc_c)
                 ? (const char *const *)root->manifest.filc_c_exported_symbols
@@ -564,7 +568,25 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
 
     ScFrontend fe = {};
     sc_frontend_init(&fe, &fopts);
+    /* Type checking merges tags repeated across packages, so keep the parsed
+     * declarations that show which package saw each definition. */
+    ScDecl **parsed_decls = nullptr;
+    size_t parsed_decl_count = 0;
+    if (b_idx > 0 && sc_frontend_run(&fe, SC_STAGE_PARSED) == SC_STAGE_PARSED && fe.tu.decl_count > 0) {
+        parsed_decl_count = fe.tu.decl_count;
+        parsed_decls = calloc(parsed_decl_count, sizeof(*parsed_decls));
+        if (parsed_decls == nullptr) abort();
+        memcpy(parsed_decls, fe.tu.decls, parsed_decl_count * sizeof(*parsed_decls));
+    }
     bool ok = sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED;
+    const ScFilcBridgeAbi bridge_abi = {
+        .intern = &fe.intern,
+        .sema = &fe.sema,
+        .tu = &fe.tu,
+        .tu_packages = tu_packages,
+        .parsed_decls = parsed_decls,
+        .parsed_decl_count = parsed_decl_count,
+    };
 
     if (ok && do_build && selected_bin != nullptr) {
         char default_out[PATH_MAX];
@@ -616,6 +638,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
                     .trap_overflow = trap_overflow,
                     .debug_info = o->debug_info,
                     .output_path = out_path,
+                    .filc_bridge_abi = &bridge_abi,
                     .filc_bridge_units = bridge_units,
                     .filc_bridge_unit_count = b_idx,
                     .filc_sys_libs = sys_libs,
@@ -633,7 +656,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         }
     } else if (ok) {
         if (b_idx > 0 || sys_lib_count > 0) {
-            ok = sc_cbackend_check_filc_bridges(&fe.diag, bridge_units, b_idx, sys_libs, sys_lib_count);
+            ok = sc_cbackend_check_filc_bridges(&fe.diag, &bridge_abi, bridge_units, b_idx, sys_libs, sys_lib_count);
         }
         if (ok) {
             fprintf(out, "%s '%s' (%zu package(s), %zu TU(s), effective_safety=%s)\n",
@@ -644,6 +667,8 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
     }
 
     sc_frontend_destroy(&fe);
+    free(parsed_decls);
+    free(tu_packages);
     for (size_t i = 0; i < b_idx; ++i) free(owned_bridge_paths[i]);
     free(owned_bridge_paths);
     free(bridge_units);

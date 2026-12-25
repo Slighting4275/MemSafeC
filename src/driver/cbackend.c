@@ -5,6 +5,7 @@
 #include "codegen/emit_c23.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -192,10 +193,106 @@ static void sc_cleanup_bridge_tmp(const char *tmp_dir, char **obj_paths, size_t 
     }
 }
 
+/* One package's generated ABI header. Only the package being compiled has its
+ * directory on disk, so no bridge can reach another package's header. */
+typedef struct ScBridgeHeader {
+    char dir[PATH_MAX];
+    char path[PATH_MAX];
+} ScBridgeHeader;
+
+static void sc_bridge_header_remove(ScBridgeHeader *header) {
+    if (header->path[0] != '\0') (void)unlink(header->path);
+    if (header->dir[0] != '\0') (void)rmdir(header->dir);
+    *header = (ScBridgeHeader){};
+}
+
+/* Writes <tmp_dir>/abi_<package>/sc_filc_bridge.h, sealed read-only. */
+static bool sc_bridge_header_create(const ScFilcBridgeAbi *abi, uint32_t package, const char *tmp_dir,
+                                    ScBridgeHeader *header) {
+    *header = (ScBridgeHeader){};
+    char dir[PATH_MAX], path[PATH_MAX];
+    int dn = snprintf(dir, sizeof dir, "%s/abi_%u", tmp_dir, (unsigned)package);
+    if (dn <= 0 || (size_t)dn >= sizeof dir) return false;
+    int pn = snprintf(path, sizeof path, "%s/sc_filc_bridge.h", dir);
+    if (pn <= 0 || (size_t)pn >= sizeof path) return false;
+    if (mkdir(dir, 0700) != 0) return false;
+    memcpy(header->dir, dir, (size_t)dn + 1);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    memcpy(header->path, path, (size_t)pn + 1);
+    FILE *fp = fdopen(fd, "wb");
+    if (fp == nullptr) {
+        (void)close(fd);
+        return false;
+    }
+    bool ok = sc_emit_filc_bridge_header(abi, package, fp) && fflush(fp) == 0 && fchmod(fd, 0444) == 0;
+    return fclose(fp) == 0 && ok;
+}
+
+/* /opt/fil/bin/filcc -std=c23 -O2 -Wall -Wextra -Werror=incompatible-pointer-types [-g] -c <c_source>
+ * -include <header> -I<header dir> -I<dirs...> -o <obj>
+ * The generated header comes first either way, so a source that never
+ * includes it is still checked against its package's prototypes. */
+static bool sc_compile_bridge_unit(const ScFilcBridgeUnit *u, const char *canon_src, const ScBridgeHeader *header,
+                                   bool debug_info, const char *obj_path) {
+    size_t argv_cap = 14 + u->c_include_dir_count;
+    char **argv = calloc(argv_cap + 1, sizeof(*argv));
+    char **inc_args = calloc(u->c_include_dir_count + 1, sizeof(*inc_args));
+    if (argv == nullptr || inc_args == nullptr) abort();
+
+    size_t argc = 0;
+    argv[argc++] = (char *)SC_FILCC_PATH;
+    argv[argc++] = (char *)"-std=c23";
+    argv[argc++] = (char *)"-O2";
+    argv[argc++] = (char *)"-Wall";
+    argv[argc++] = (char *)"-Wextra";
+    argv[argc++] = (char *)"-Werror=incompatible-pointer-types";
+    if (debug_info) argv[argc++] = (char *)"-g";
+    argv[argc++] = (char *)"-c";
+    argv[argc++] = (char *)canon_src;
+    argv[argc++] = (char *)"-include";
+    argv[argc++] = (char *)header->path;
+
+    bool args_ok = true;
+    for (size_t j = 0; j <= u->c_include_dir_count; ++j) {
+        const char *dir = j == 0 ? header->dir : u->c_include_dirs[j - 1];
+        if (dir == nullptr || dir[0] == '\0' || dir[0] == '-' || dir[0] == '@') {
+            args_ok = false;
+            break;
+        }
+        char canon_dir[PATH_MAX];
+        const char *resolved_dir = realpath(dir, canon_dir) != nullptr ? canon_dir : dir;
+        if (resolved_dir[0] != '/') {
+            args_ok = false;
+            break;
+        }
+        int in = snprintf(nullptr, 0, "-I%s", resolved_dir);
+        if (in < 0 || (size_t)in >= SC_CC_INCLUDE_ARG_MAX) {
+            args_ok = false;
+            break;
+        }
+        inc_args[j] = malloc((size_t)in + 1);
+        if (inc_args[j] == nullptr) abort();
+        snprintf(inc_args[j], (size_t)in + 1, "-I%s", resolved_dir);
+        argv[argc++] = inc_args[j];
+    }
+    argv[argc++] = (char *)"-o";
+    argv[argc++] = (char *)obj_path;
+    argv[argc] = nullptr;
+
+    int rc = args_ok ? sc_run_argv(argv) : -1;
+    for (size_t j = 0; j <= u->c_include_dir_count; ++j) free(inc_args[j]);
+    free(inc_args);
+    free(argv);
+    return rc == 0;
+}
+
 /* Compiles each [filc_c] bridge .c source independently using pinned
- * /opt/fil/bin/filcc with ONLY its own package-private c_include_dirs into
- * ephemeral object files inside a private mkdtemp directory. */
+ * /opt/fil/bin/filcc with ONLY its own package-private c_include_dirs and
+ * generated ABI header into ephemeral object files inside a private mkdtemp
+ * directory. */
 static bool sc_compile_filc_bridges(ScDiagEngine *diag,
+                                    const ScFilcBridgeAbi *abi,
                                     const ScFilcBridgeUnit *units,
                                     size_t unit_count,
                                     bool debug_info,
@@ -207,6 +304,10 @@ static bool sc_compile_filc_bridges(ScDiagEngine *diag,
     if (unit_count == 0) return true;
     if (unit_count > SC_MAX_FILC_BRIDGE_UNITS) {
         sc_diag_error(diag, "SC0801", nowhere, "[filc_c] bridge compilation unit limit exceeded");
+        return false;
+    }
+    if (abi == nullptr) {
+        sc_diag_error(diag, "SC0801", nowhere, "[filc_c] bridge compilation has no [[sc::filc_extern]] ABI to check");
         return false;
     }
 
@@ -222,90 +323,45 @@ static bool sc_compile_filc_bridges(ScDiagEngine *diag,
     char **objs = calloc(unit_count, sizeof(*objs));
     if (objs == nullptr) abort();
 
-    for (size_t i = 0; i < unit_count; ++i) {
+    ScBridgeHeader header = {};
+    const char *failure = nullptr;
+    for (size_t i = 0; failure == nullptr && i < unit_count; ++i) {
         const ScFilcBridgeUnit *u = &units[i];
         char canon_src[PATH_MAX];
         if (u->c_source == nullptr || u->c_source[0] == '\0' || u->c_source[0] == '-' ||
             u->c_source[0] == '@' ||
             u->c_include_dir_count > SC_MAX_FILC_BRIDGE_INCLUDES ||
             realpath(u->c_source, canon_src) == nullptr || canon_src[0] != '/') {
-            sc_diag_error(diag, "SC0801", nowhere, "invalid [filc_c] bridge compilation unit");
-            sc_cleanup_bridge_tmp(out_tmp_dir, objs, unit_count);
-            out_tmp_dir[0] = '\0';
-            return false;
+            failure = "invalid [filc_c] bridge compilation unit";
+            break;
         }
         char obj_buf[PATH_MAX];
         int on = snprintf(obj_buf, sizeof(obj_buf), "%s/bridge_%zu.o", out_tmp_dir, i);
         if (on <= 0 || (size_t)on >= sizeof(obj_buf)) {
-            sc_diag_error(diag, "SC0801", nowhere, "[filc_c] bridge object path too long");
-            sc_cleanup_bridge_tmp(out_tmp_dir, objs, unit_count);
-            out_tmp_dir[0] = '\0';
-            return false;
+            failure = "[filc_c] bridge object path too long";
+            break;
         }
         objs[i] = malloc((size_t)on + 1);
         if (objs[i] == nullptr) abort();
         memcpy(objs[i], obj_buf, (size_t)on + 1);
 
-        /* /opt/fil/bin/filcc -std=c23 -O2 -Wall -Wextra [-g] -c <c_source> -I<dirs...> -o <obj> */
-        size_t argv_cap = 10 + u->c_include_dir_count;
-        char **argv = calloc(argv_cap + 1, sizeof(*argv));
-        char **inc_args = u->c_include_dir_count > 0 ? calloc(u->c_include_dir_count, sizeof(*inc_args)) : nullptr;
-        if (argv == nullptr || (u->c_include_dir_count > 0 && inc_args == nullptr)) abort();
-
-        size_t argc = 0;
-        argv[argc++] = (char *)SC_FILCC_PATH;
-        argv[argc++] = (char *)"-std=c23";
-        argv[argc++] = (char *)"-O2";
-        argv[argc++] = (char *)"-Wall";
-        argv[argc++] = (char *)"-Wextra";
-        if (debug_info) argv[argc++] = (char *)"-g";
-        argv[argc++] = (char *)"-c";
-        argv[argc++] = canon_src;
-
-        bool args_ok = true;
-        for (size_t j = 0; j < u->c_include_dir_count; ++j) {
-            const char *dir = u->c_include_dirs[j];
-            if (dir == nullptr || dir[0] == '\0' || dir[0] == '-' || dir[0] == '@') {
-                args_ok = false;
+        if (i == 0 || units[i - 1].package != u->package) {
+            sc_bridge_header_remove(&header);
+            if (!sc_bridge_header_create(abi, u->package, out_tmp_dir, &header)) {
+                failure = "failed to write generated [filc_c] bridge header";
                 break;
             }
-            char canon_dir[PATH_MAX];
-            const char *resolved_dir = dir;
-            if (realpath(dir, canon_dir) != nullptr) {
-                resolved_dir = canon_dir;
-            } else if (dir[0] != '/') {
-                args_ok = false;
-                break;
-            }
-            if (resolved_dir[0] != '/') {
-                args_ok = false;
-                break;
-            }
-            int in = snprintf(nullptr, 0, "-I%s", resolved_dir);
-            if (in < 0 || (size_t)in >= SC_CC_INCLUDE_ARG_MAX) {
-                args_ok = false;
-                break;
-            }
-            inc_args[j] = malloc((size_t)in + 1);
-            if (inc_args[j] == nullptr) abort();
-            snprintf(inc_args[j], (size_t)in + 1, "-I%s", resolved_dir);
-            argv[argc++] = inc_args[j];
         }
-        argv[argc++] = (char *)"-o";
-        argv[argc++] = objs[i];
-        argv[argc] = nullptr;
-
-        int rc = args_ok ? sc_run_argv(argv) : -1;
-        for (size_t j = 0; j < u->c_include_dir_count; ++j) free(inc_args[j]);
-        free(inc_args);
-        free(argv);
-
-        if (rc != 0) {
-            sc_diag_error(diag, "SC0801", nowhere, "[filc_c] C-bridge compilation failed under /opt/fil/bin/filcc");
-            sc_cleanup_bridge_tmp(out_tmp_dir, objs, unit_count);
-            out_tmp_dir[0] = '\0';
-            return false;
+        if (!sc_compile_bridge_unit(u, canon_src, &header, debug_info, objs[i])) {
+            failure = "[filc_c] C-bridge compilation failed under /opt/fil/bin/filcc";
         }
+    }
+    sc_bridge_header_remove(&header);
+    if (failure != nullptr) {
+        sc_diag_error(diag, "SC0801", nowhere, failure);
+        sc_cleanup_bridge_tmp(out_tmp_dir, objs, unit_count);
+        out_tmp_dir[0] = '\0';
+        return false;
     }
 
     *out_obj_paths = objs;
@@ -313,6 +369,7 @@ static bool sc_compile_filc_bridges(ScDiagEngine *diag,
 }
 
 bool sc_cbackend_check_filc_bridges(ScDiagEngine *diag,
+                                    const ScFilcBridgeAbi *abi,
                                     const ScFilcBridgeUnit *units,
                                     size_t unit_count,
                                     const char *const *sys_libs,
@@ -331,7 +388,7 @@ bool sc_cbackend_check_filc_bridges(ScDiagEngine *diag,
     if (unit_count == 0) return true;
     char tmp_dir[PATH_MAX] = {};
     char **objs = nullptr;
-    bool ok = sc_compile_filc_bridges(diag, units, unit_count, false, tmp_dir, &objs);
+    bool ok = sc_compile_filc_bridges(diag, abi, units, unit_count, false, tmp_dir, &objs);
     sc_cleanup_bridge_tmp(tmp_dir, objs, unit_count);
     return ok;
 }
@@ -371,7 +428,7 @@ bool sc_cbackend_build(ScFrontend *fe, const ScCBackendOptions *o) {
     char tmp_dir[PATH_MAX] = {};
     char **bridge_objs = nullptr;
     if (o->filc_bridge_unit_count > 0 &&
-        !sc_compile_filc_bridges(&fe->diag, o->filc_bridge_units, o->filc_bridge_unit_count,
+        !sc_compile_filc_bridges(&fe->diag, o->filc_bridge_abi, o->filc_bridge_units, o->filc_bridge_unit_count,
                                  o->debug_info, tmp_dir, &bridge_objs)) {
         return false;
     }

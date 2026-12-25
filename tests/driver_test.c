@@ -272,38 +272,47 @@ static void test_bridge_path_safety_and_cleanup(void) {
     ScDiagEngine diag = {};
     sc_diag_init(&diag, &sm, diag_fp);
 
+    /* A program with no [[sc::filc_extern]] functions: its generated header is empty. */
+    ScArena abi_arena = {};
+    sc_arena_init(&abi_arena, 1024);
+    ScInterner abi_intern = {};
+    sc_intern_init(&abi_intern, &abi_arena, 16);
+    const ScSemaContext abi_sema = {};
+    const ScTranslationUnit abi_tu = {};
+    const ScFilcBridgeAbi abi = { .intern = &abi_intern, .sema = &abi_sema, .tu = &abi_tu };
+
     /* Reject flag-like and response-file c_source and c_include_dirs, leaving zero temp dirs. */
     const ScFilcBridgeUnit flag_src = { .c_source = "-x" };
-    CHECK(!sc_cbackend_check_filc_bridges(&diag, &flag_src, 1, nullptr, 0));
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &abi, &flag_src, 1, nullptr, 0));
     CHECK(count_entries(probe_tmp) == 0);
 
     const ScFilcBridgeUnit rsp_src = { .c_source = "@evil.rsp" };
-    CHECK(!sc_cbackend_check_filc_bridges(&diag, &rsp_src, 1, nullptr, 0));
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &abi, &rsp_src, 1, nullptr, 0));
     CHECK(count_entries(probe_tmp) == 0);
 
     const ScFilcBridgeUnit missing_rel_src = { .c_source = "relative_nonexistent.c" };
-    CHECK(!sc_cbackend_check_filc_bridges(&diag, &missing_rel_src, 1, nullptr, 0));
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &abi, &missing_rel_src, 1, nullptr, 0));
     CHECK(count_entries(probe_tmp) == 0);
 
     const char *bad_inc1[] = { "-I/etc" };
     const ScFilcBridgeUnit flag_inc = { .c_source = good_c, .c_include_dirs = bad_inc1, .c_include_dir_count = 1 };
-    CHECK(!sc_cbackend_check_filc_bridges(&diag, &flag_inc, 1, nullptr, 0));
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &abi, &flag_inc, 1, nullptr, 0));
     CHECK(count_entries(probe_tmp) == 0);
 
     const char *bad_inc2[] = { "@inc.rsp" };
     const ScFilcBridgeUnit rsp_inc = { .c_source = good_c, .c_include_dirs = bad_inc2, .c_include_dir_count = 1 };
-    CHECK(!sc_cbackend_check_filc_bridges(&diag, &rsp_inc, 1, nullptr, 0));
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &abi, &rsp_inc, 1, nullptr, 0));
     CHECK(count_entries(probe_tmp) == 0);
 
     const char *bad_inc3[] = { "relative/missing/inc" };
     const ScFilcBridgeUnit rel_inc = { .c_source = good_c, .c_include_dirs = bad_inc3, .c_include_dir_count = 1 };
-    CHECK(!sc_cbackend_check_filc_bridges(&diag, &rel_inc, 1, nullptr, 0));
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &abi, &rel_inc, 1, nullptr, 0));
     CHECK(count_entries(probe_tmp) == 0);
 
     /* Successful bridge compilation cleans up its temp directory completely. */
     const char *ok_inc[] = { src_dir };
     const ScFilcBridgeUnit ok_unit = { .c_source = good_c, .c_include_dirs = ok_inc, .c_include_dir_count = 1 };
-    CHECK(sc_cbackend_check_filc_bridges(&diag, &ok_unit, 1, nullptr, 0));
+    CHECK(sc_cbackend_check_filc_bridges(&diag, &abi, &ok_unit, 1, nullptr, 0));
     CHECK(count_entries(probe_tmp) == 0);
 
     /* Multi-unit partial failure (unit 0 succeeds, unit 1 fails) still removes all .o files and temp dir. */
@@ -311,10 +320,12 @@ static void test_bridge_path_safety_and_cleanup(void) {
         { .c_source = good_c, .c_include_dirs = ok_inc, .c_include_dir_count = 1 },
         { .c_source = bad_c,  .c_include_dirs = ok_inc, .c_include_dir_count = 1 },
     };
-    CHECK(!sc_cbackend_check_filc_bridges(&diag, partial_units, 2, nullptr, 0));
+    CHECK(!sc_cbackend_check_filc_bridges(&diag, &abi, partial_units, 2, nullptr, 0));
     CHECK(count_entries(probe_tmp) == 0);
 
     sc_srcmgr_destroy(&sm);
+    sc_intern_destroy(&abi_intern);
+    sc_arena_destroy(&abi_arena);
     if (diag_fp != nullptr) fclose(diag_fp);
     if (prev_tmp != nullptr) setenv("TMPDIR", saved_tmp, 1);
     else unsetenv("TMPDIR");

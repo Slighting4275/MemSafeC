@@ -5,16 +5,34 @@
 #include "front/ast.h"
 #include "sema/typeck.h"
 
+#include <stdint.h>
 #include <stdio.h>
 
 typedef struct ScEmitOptions {
     bool trap_overflow;
 } ScEmitOptions;
 
+/* A checked program and the package each of its sources belongs to. */
+typedef struct ScFilcBridgeAbi {
+    const ScInterner *intern;
+    const ScSemaContext *sema;
+    const ScTranslationUnit *tu;
+    const uint32_t *tu_packages;   /* Package index of each source, tu->tu_count entries. */
+    ScDecl *const *parsed_decls;   /* Every declaration at SC_STAGE_PARSED, before repeated tags are merged. */
+    size_t parsed_decl_count;
+} ScFilcBridgeAbi;
+
 [[nodiscard]] bool sc_emit_c23(const ScInterner *intern,
                                const ScSemaContext *sema,
                                const ScTranslationUnit *tu,
                                const ScEmitOptions *opts,
                                FILE *out);
+
+/* Writes sc_filc_bridge.h for one package: the prototypes of its allowed
+ * [[sc::filc_extern]] functions and the types their signatures reach, laid out
+ * as sc_emit_c23 emits them. A record defined only in another package's
+ * private sources is left opaque unless a signature needs it by value.
+ * Returns false on a write error. */
+[[nodiscard]] bool sc_emit_filc_bridge_header(const ScFilcBridgeAbi *abi, uint32_t package, FILE *out);
 
 #endif /* SC_CODEGEN_EMIT_C23_H */

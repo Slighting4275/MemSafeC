@@ -1893,6 +1893,73 @@ static bool sc_stmt_uses_sync(const ScStmt *s) {
     }
 }
 
+/* Type definitions shared by the program and its [filc_c] bridge headers, so
+ * both sides of a bridge call see one layout. */
+static void sc_emit_enum_def(ScEmitter *em, const ScEnumInfo *ei) {
+    FILE *out = em->out;
+    fprintf(out, "enum %s : %s {\n",
+            sc_intern_str(em->intern, ei->name),
+            sc_prim_c_name(ei->underlying));
+    for (size_t v = 0; v < ei->variant_count; ++v) {
+        fprintf(out, "    %s = %lld,\n",
+                sc_intern_str(em->intern, ei->variants[v].name),
+                (long long)ei->variants[v].value);
+    }
+    fputs("};\n\n", out);
+}
+
+static void sc_emit_record_forward(ScEmitter *em, const ScStructInfo *si) {
+    fprintf(em->out, "%s %s;\n", si->is_union ? "union" : "struct", sc_intern_str(em->intern, si->name));
+}
+
+static void sc_emit_slice_def(ScEmitter *em, const ScSliceTypeReg *sr) {
+    FILE *out = em->out;
+    fprintf(out, "typedef struct %s { ", sr->name);
+    if (sr->is_const_elem && !sr->elem->is_const) {
+        fputs("const ", out);
+    }
+    sc_emit_type(em, sr->elem, nullptr, false);
+    fprintf(out, " *ptr; size_t len; } %s;\n", sr->name);
+}
+
+/* Includes C-ABI transparent tagged unions. */
+static void sc_emit_record_def(ScEmitter *em, const ScStructInfo *si) {
+    FILE *out = em->out;
+    const char *tag = sc_intern_str(em->intern, si->name);
+    fprintf(out, "struct %s%s {\n", si->is_packed ? "[[gnu::packed]] " : "", tag);
+    bool in_union = false;
+    for (size_t f = 0; f < si->field_count; ++f) {
+        if (si->fields[f].is_union_variant && !in_union) {
+            fputs("    union {\n", out);
+            in_union = true;
+        } else if (!si->fields[f].is_union_variant && in_union) {
+            fputs("    };\n", out);
+            in_union = false;
+        }
+        fputs(in_union ? "        " : "    ", out);
+        const char *fname = si->fields[f].name == SC_SYM_NONE ? "" : sc_intern_str(em->intern, si->fields[f].name);
+        sc_emit_type(em, si->fields[f].type, fname, false);
+        if (si->fields[f].is_bitfield) {
+            fprintf(out, " : %u", (unsigned)si->fields[f].bit_width);
+        }
+        fputs(";\n", out);
+    }
+    if (in_union) {
+        fputs("    };\n", out);
+    }
+    fputs("};\n\n", out);
+    if (si->is_packed) {
+        fprintf(out, "static_assert(sizeof(struct %s) == %llu && alignof(struct %s) == %u, "
+                     "\"packed record size or alignment mismatch\");\n",
+                tag, (unsigned long long)si->byte_size, tag, (unsigned)si->byte_align);
+        for (size_t f = 0; f < si->field_count; ++f) {
+            fprintf(out, "static_assert(offsetof(struct %s, %s) == %llu, \"packed field offset mismatch\");\n",
+                    tag, sc_intern_str(em->intern, si->fields[f].name), (unsigned long long)si->fields[f].byte_offset);
+        }
+        fputc('\n', out);
+    }
+}
+
 bool sc_emit_c23(const ScInterner *intern,
                  const ScSemaContext *sema,
                  const ScTranslationUnit *tu,
@@ -1957,77 +2024,22 @@ bool sc_emit_c23(const ScInterner *intern,
           out);
 
     /* Emit enum definitions first */
-    for (size_t i = 0; i < sema->enum_count; ++i) {
-        const ScEnumInfo *ei = sema->enums[i];
-        fprintf(out, "enum %s : %s {\n",
-                sc_intern_str(intern, ei->name),
-                sc_prim_c_name(ei->underlying));
-        for (size_t v = 0; v < ei->variant_count; ++v) {
-            fprintf(out, "    %s = %lld,\n",
-                    sc_intern_str(intern, ei->variants[v].name),
-                    (long long)ei->variants[v].value);
-        }
-        fputs("};\n\n", out);
-    }
+    for (size_t i = 0; i < sema->enum_count; ++i) sc_emit_enum_def(&em, sema->enums[i]);
 
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
-        if (si->completion_order != 0) {
-            fprintf(out, "%s %s;\n", si->is_union ? "union" : "struct", sc_intern_str(intern, si->name));
-        }
+        if (si->completion_order != 0) sc_emit_record_forward(&em, si);
     }
 
     /* Emit generated slice struct definitions */
-    for (size_t i = 0; i < em.slice_count; ++i) {
-        const ScSliceTypeReg *sr = &em.slices[i];
-        fprintf(out, "typedef struct %s { ", sr->name);
-        if (sr->is_const_elem && !sr->elem->is_const) {
-            fputs("const ", out);
-        }
-        sc_emit_type(&em, sr->elem, nullptr, false);
-        fprintf(out, " *ptr; size_t len; } %s;\n", sr->name);
-    }
+    for (size_t i = 0; i < em.slice_count; ++i) sc_emit_slice_def(&em, &em.slices[i]);
     if (em.slice_count > 0) {
         fputc('\n', out);
     }
 
-    /* Emit struct definitions (including C-ABI transparent tagged unions) */
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
-        if (si->value_nesting_depth == 0) continue;
-        const char *tag = sc_intern_str(intern, si->name);
-        fprintf(out, "struct %s%s {\n", si->is_packed ? "[[gnu::packed]] " : "", tag);
-        bool in_union = false;
-        for (size_t f = 0; f < si->field_count; ++f) {
-            if (si->fields[f].is_union_variant && !in_union) {
-                fputs("    union {\n", out);
-                in_union = true;
-            } else if (!si->fields[f].is_union_variant && in_union) {
-                fputs("    };\n", out);
-                in_union = false;
-            }
-            fputs(in_union ? "        " : "    ", out);
-            const char *fname = si->fields[f].name == SC_SYM_NONE ? "" : sc_intern_str(intern, si->fields[f].name);
-            sc_emit_type(&em, si->fields[f].type, fname, false);
-            if (si->fields[f].is_bitfield) {
-                fprintf(out, " : %u", (unsigned)si->fields[f].bit_width);
-            }
-            fputs(";\n", out);
-        }
-        if (in_union) {
-            fputs("    };\n", out);
-        }
-        fputs("};\n\n", out);
-        if (si->is_packed) {
-            fprintf(out, "static_assert(sizeof(struct %s) == %llu && alignof(struct %s) == %u, "
-                         "\"packed record size or alignment mismatch\");\n",
-                    tag, (unsigned long long)si->byte_size, tag, (unsigned)si->byte_align);
-            for (size_t f = 0; f < si->field_count; ++f) {
-                fprintf(out, "static_assert(offsetof(struct %s, %s) == %llu, \"packed field offset mismatch\");\n",
-                        tag, sc_intern_str(intern, si->fields[f].name), (unsigned long long)si->fields[f].byte_offset);
-            }
-            fputc('\n', out);
-        }
+        if (si->value_nesting_depth != 0) sc_emit_record_def(&em, si);
     }
 
     /* Drop glue prototypes, all before any body, so glue for mutually
@@ -2066,4 +2078,175 @@ bool sc_emit_c23(const ScInterner *intern,
     free(em.spawns);
     free(em.slices);
     return true;
+}
+
+/* The types one package's [[sc::filc_extern]] signatures reach. */
+typedef struct ScBridgeRecord {
+    const ScStructInfo *info;
+    bool defined; /* False: only a forward declaration is emitted. */
+} ScBridgeRecord;
+
+typedef struct ScBridgeTypes {
+    ScEmitter *em;
+    const ScFilcBridgeAbi *abi;
+    uint32_t package;
+    ScBridgeRecord *records;
+    size_t record_count;
+    size_t record_cap;
+    const ScEnumInfo **enums;
+    size_t enum_count;
+    size_t enum_cap;
+    bool uses_ssize;
+} ScBridgeTypes;
+
+static bool sc_bridge_owns_tu(const ScFilcBridgeAbi *abi, uint32_t package, uint32_t tu_id) {
+    return tu_id < abi->tu->tu_count && abi->tu_packages[tu_id] == package;
+}
+
+/* Tags from every package share one namespace, and merging keeps a single
+ * definition. The declarations as parsed still tell which packages saw it. */
+static bool sc_bridge_sees_definition(const ScBridgeTypes *types, const ScStructInfo *record) {
+    for (size_t i = 0; i < types->abi->parsed_decl_count; ++i) {
+        const ScDecl *d = types->abi->parsed_decls[i];
+        if (d->kind == SC_DECL_STRUCT && !d->record.is_forward && d->name == record->name &&
+            sc_bridge_owns_tu(types->abi, types->package, d->tu_id)) return true;
+    }
+    return false;
+}
+
+/* Runtime records such as ScMutex are defined in sync.h, which a bridge does
+ * not include, so a record holding one stays opaque. */
+static bool sc_bridge_can_define(const ScStructInfo *record) {
+    if (record->value_nesting_depth == 0 || record->is_runtime_builtin) return false;
+    for (size_t f = 0; f < record->field_count; ++f) {
+        const ScType *ty = record->fields[f].type;
+        while (ty->kind == SC_TY_ARRAY) ty = ty->array.elem;
+        if (ty->kind == SC_TY_STRUCT && !sc_bridge_can_define(ty->record)) return false;
+    }
+    return true;
+}
+
+static size_t sc_bridge_record_slot(ScBridgeTypes *types, const ScStructInfo *record) {
+    for (size_t i = 0; i < types->record_count; ++i) {
+        if (types->records[i].info == record) return i;
+    }
+    if (types->record_count >= types->record_cap) {
+        size_t nc = types->record_cap == 0 ? 8 : types->record_cap * 2;
+        ScBridgeRecord *nr = realloc(types->records, nc * sizeof *nr);
+        if (nr == nullptr) abort();
+        types->records = nr;
+        types->record_cap = nc;
+    }
+    types->records[types->record_count] = (ScBridgeRecord){ .info = record };
+    return types->record_count++;
+}
+
+static void sc_bridge_add_enum(ScBridgeTypes *types, const ScEnumInfo *info) {
+    for (size_t i = 0; i < types->enum_count; ++i) {
+        if (types->enums[i] == info) return;
+    }
+    if (types->enum_count >= types->enum_cap) {
+        size_t nc = types->enum_cap == 0 ? 8 : types->enum_cap * 2;
+        const ScEnumInfo **ne = realloc(types->enums, nc * sizeof *ne);
+        if (ne == nullptr) abort();
+        types->enums = ne;
+        types->enum_cap = nc;
+    }
+    types->enums[types->enum_count++] = info;
+}
+
+/* `by_value`: the C declaration needs the complete type, not only its tag. */
+static void sc_bridge_collect(ScBridgeTypes *types, const ScType *ty, bool by_value) {
+    if (ty == nullptr) return;
+    switch (ty->kind) {
+        case SC_TY_PRIM:
+            types->uses_ssize |= ty->prim == SC_PRIM_ISIZE;
+            break;
+        case SC_TY_ENUM:
+            sc_bridge_add_enum(types, ty->enum_info);
+            break;
+        case SC_TY_STRUCT: {
+            const ScStructInfo *record = ty->record;
+            size_t slot = sc_bridge_record_slot(types, record);
+            if (types->records[slot].defined || !sc_bridge_can_define(record) ||
+                (!by_value && !sc_bridge_sees_definition(types, record))) break;
+            types->records[slot].defined = true;
+            for (size_t f = 0; f < record->field_count; ++f) sc_bridge_collect(types, record->fields[f].type, true);
+            break;
+        }
+        case SC_TY_PTR:
+            sc_bridge_collect(types, ty->ptr.inner, false);
+            break;
+        case SC_TY_ARRAY:
+            sc_bridge_collect(types, ty->array.elem, true);
+            break;
+        case SC_TY_SLICE:
+            sc_register_slice(types->em, ty);
+            sc_bridge_collect(types, ty->slice.elem, false);
+            break;
+        case SC_TY_FUNC:
+            sc_bridge_collect(types, ty->func.ret, true);
+            for (size_t p = 0; p < ty->func.param_count; ++p) sc_bridge_collect(types, ty->func.params[p], true);
+            break;
+        default:
+            break;
+    }
+}
+
+static bool sc_bridge_exports(const ScFilcBridgeAbi *abi, uint32_t package, const ScDecl *d) {
+    return d->kind == SC_DECL_FUNC && d->func.body == nullptr && d->func.is_filc_extern &&
+           d->func.resolved_signature != nullptr && d->func.resolved_signature->func.is_filc_extern &&
+           sc_bridge_owns_tu(abi, package, d->tu_id);
+}
+
+bool sc_emit_filc_bridge_header(const ScFilcBridgeAbi *abi, uint32_t package, FILE *out) {
+    const ScSemaContext *sema = abi->sema;
+    ScEmitter em = { .intern = abi->intern, .sema = sema, .out = out };
+    ScBridgeTypes types = { .em = &em, .abi = abi, .package = package };
+    for (size_t i = 0; i < abi->tu->decl_count; ++i) {
+        const ScDecl *d = abi->tu->decls[i];
+        if (sc_bridge_exports(abi, package, d)) sc_bridge_collect(&types, d->func.resolved_signature, true);
+    }
+
+    /* The header is force-included ahead of the bridge's own first line.
+     * glibc fixes its feature macros at the first system header, so its guard
+     * is reopened for a bridge that then defines _GNU_SOURCE or similar. */
+    fputs("/* Generated by safec23: C ABI of this package's [[sc::filc_extern]] functions. */\n"
+          "#ifndef SC_FILC_BRIDGE_H\n"
+          "#define SC_FILC_BRIDGE_H\n\n"
+          "#include <stdint.h>\n"
+          "#include <stddef.h>\n"
+          "#undef _FEATURES_H\n\n",
+          out);
+    if (types.uses_ssize) fputs("typedef ptrdiff_t ssize_t;\n\n", out);
+
+    /* Definitions keep the program's order, which respects by-value nesting. */
+    for (size_t i = 0; i < sema->enum_count; ++i) {
+        for (size_t k = 0; k < types.enum_count; ++k) {
+            if (types.enums[k] == sema->enums[i]) sc_emit_enum_def(&em, sema->enums[i]);
+        }
+    }
+    for (size_t k = 0; k < types.record_count; ++k) sc_emit_record_forward(&em, types.records[k].info);
+    for (size_t i = 0; i < em.slice_count; ++i) sc_emit_slice_def(&em, &em.slices[i]);
+    if (types.record_count > 0 || em.slice_count > 0) fputc('\n', out);
+    for (size_t i = 0; i < sema->struct_count; ++i) {
+        for (size_t k = 0; k < types.record_count; ++k) {
+            if (types.records[k].info == sema->structs[i] && types.records[k].defined) {
+                sc_emit_record_def(&em, sema->structs[i]);
+            }
+        }
+    }
+
+    /* A prototype repeated by several sources of the package is emitted each
+     * time, so the C compiler also rejects sources that disagree. */
+    for (size_t i = 0; i < abi->tu->decl_count; ++i) {
+        const ScDecl *d = abi->tu->decls[i];
+        if (sc_bridge_exports(abi, package, d)) sc_emit_function(&em, d, false);
+    }
+    fputs("#endif /* SC_FILC_BRIDGE_H */\n", out);
+
+    free(types.records);
+    free(types.enums);
+    free(em.slices);
+    return ferror(out) == 0;
 }

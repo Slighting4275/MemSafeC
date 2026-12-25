@@ -7,6 +7,7 @@
  * running anything.
  */
 
+#include "codegen/emit_c23.h"
 #include "driver/frontend.h"
 #include "driver/options.h"
 
@@ -20,6 +21,7 @@ typedef struct ScFilcBridgeUnit {
     const char *c_source;
     const char *const *c_include_dirs;
     size_t c_include_dir_count; /* At most SC_MAX_FILC_BRIDGE_INCLUDES. */
+    uint32_t package;           /* The package whose ABI header applies, as in ScFilcBridgeAbi.tu_packages. */
 } ScFilcBridgeUnit;
 
 typedef struct ScCBackendOptions {
@@ -34,6 +36,7 @@ typedef struct ScCBackendOptions {
     const char *const *link_objs;
     size_t link_obj_count;    /* At most SC_MAX_LINK_OBJS. */
     /* Internal-only [filc_c] bridge compilation units and allowlisted system libs. */
+    const ScFilcBridgeAbi *filc_bridge_abi; /* Required when there are bridge units. */
     const ScFilcBridgeUnit *filc_bridge_units;
     size_t filc_bridge_unit_count; /* At most SC_MAX_FILC_BRIDGE_UNITS. */
     const char *const *filc_sys_libs;
@@ -75,9 +78,12 @@ void sc_ccommand_destroy(ScCCommand *command);
 void sc_cbackend_runtime_root(char *out, size_t size);
 
 /* Compiles each [filc_c] bridge .c source independently with /opt/fil/bin/filcc
- * into a private mkdtemp directory (cleaned up unconditionally) to validate
- * C-bridge syntax, types, and Fil-C acceptance during `pkg check`. */
+ * into a private mkdtemp directory (cleaned up unconditionally) during
+ * `pkg check`. Each source is force-included with its package's generated
+ * sc_filc_bridge.h, so a definition that disagrees with its
+ * [[sc::filc_extern]] prototype fails to compile. */
 [[nodiscard]] bool sc_cbackend_check_filc_bridges(ScDiagEngine *diag,
+                                                  const ScFilcBridgeAbi *abi,
                                                   const ScFilcBridgeUnit *units,
                                                   size_t unit_count,
                                                   const char *const *sys_libs,
