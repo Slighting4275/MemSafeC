@@ -26,6 +26,7 @@
 #include "backend/native.h"
 #include "common/target.h"
 #include "driver/frontend.h"
+#include "driver/version.h"
 #include "pkg/cache.h"
 #include "pkg/fetch.h"
 #include "pkg/graph.h"
@@ -1213,7 +1214,7 @@ static void test_group5_phase2_sparse_registry(const char *compiler, const char 
         "[dependencies]\nfilc_only = \"^1.0\"\n");
     expect_cli_fail("pure root rejects filc-c registry dep before download", (const char *const[]){
         compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", pure_fail, nullptr
-    }, "safety-tier violation");
+    }, "has safety = \"filc-c\", which is forbidden by 'pure' package 'pure_fail'");
     char fake_dl[PATH_MAX];
     REQUIRE(sc_pkg_cache_download_path(cache_dir, FAKE_SHA_A, fake_dl, sizeof(fake_dl)));
     struct stat st;
@@ -1238,6 +1239,80 @@ static void test_group5_phase2_sparse_registry(const char *compiler, const char 
     expect_cli_fail("min_compiler > current rejected before download", (const char *const[]){
         compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", fut_fail, nullptr
     }, "min_compiler 99.0.0");
+
+    /* 7b. `pkg add` and the solver name the same specific blocker, before any download,
+     *     leaving safec23.toml untouched. SAFEC23_REGISTRY_URL is still set from step 5. */
+    static const struct {
+        const char *name, *vers, *tier, *min_compiler, *yanked;
+    } BLOCKED[] = {
+        /* Two compiler-blocked versions: the smaller min_compiler is reported. */
+        { "future_two", "1.0.0", "pure", "\"98.0.0\"", "false" },
+        { "future_two", "1.1.0", "pure", "\"99.0.0\"", "false" },
+        { "gone_lib", "1.0.0", "pure", "null", "true" },
+        /* Yanked AND filc-c: opting in to filc-c would not help, so report the yank. */
+        { "gone_filc", "1.0.0", "filc-c", "null", "true" },
+        { "both_lib", "1.0.0", "filc-c", "\"99.0.0\"", "false" },
+        { "pre_lib", "1.0.0-rc.1", "pure", "null", "false" },
+    };
+    for (size_t i = 0; i < sizeof(BLOCKED) / sizeof(BLOCKED[0]); ++i) {
+        snprintf(bad_line, sizeof(bad_line),
+                 "{\"name\":\"%s\",\"vers\":\"%s\",\"deps\":[],\"cksum\":\"%s\","
+                 "\"tree_cksum\":null,\"safety_tier\":\"%s\",\"min_compiler\":%s,\"yanked\":%s}",
+                 BLOCKED[i].name, BLOCKED[i].vers, FAKE_SHA_A, BLOCKED[i].tier,
+                 BLOCKED[i].min_compiler, BLOCKED[i].yanked);
+        publish_index_line(canon_index, BLOCKED[i].name, bad_line);
+    }
+    char future_msg[256], both_msg[256];
+    snprintf(future_msg, sizeof(future_msg),
+             "package 'future_two' (e.g. v1.0.0) requires min_compiler 98.0.0, but current safec23 is %s", SC_VERSION);
+    snprintf(both_msg, sizeof(both_msg),
+             "requires min_compiler 99.0.0, but current safec23 is %s; it also has safety = \"filc-c\", "
+             "which is forbidden by 'pure' package 'add_app'", SC_VERSION);
+    const struct {
+        const char *spec, *needle;
+    } ADD_REJECTS[] = {
+        { "filc_only", "package 'filc_only' (e.g. v1.0.0) has safety = \"filc-c\", which is forbidden by 'pure' package "
+                       "'add_app' (set safety = \"filc-c\" in safec23.toml to opt in)" },
+        { "filc_only@^1.0", "package 'filc_only' (e.g. v1.0.0) has safety = \"filc-c\", which is forbidden by 'pure' package "
+                            "'add_app' (set safety = \"filc-c\" in safec23.toml to opt in)" },
+        { "future_two", future_msg },
+        { "future_two@^1.0", future_msg },
+        { "gone_lib", "matching versions of package 'gone_lib' exist (e.g. v1.0.0), but all of them are yanked" },
+        { "gone_lib@^1.0", "matching versions of package 'gone_lib' exist (e.g. v1.0.0), but all of them are yanked" },
+        { "gone_filc", "matching versions of package 'gone_filc' exist (e.g. v1.0.0), but all of them are yanked" },
+        { "gone_filc@^1.0", "matching versions of package 'gone_filc' exist (e.g. v1.0.0), but all of them are yanked" },
+        { "both_lib", both_msg },
+        { "both_lib@^1.0", both_msg },
+        { "pre_lib", "package 'pre_lib' has only pre-release versions; request one explicitly (e.g. 'pre_lib@=1.0.0-rc.1')" },
+    };
+    snprintf(p, sizeof(p), "%s/safec23.toml", add_app);
+    char *add_toml = read_file_all(p, nullptr);
+    for (size_t i = 0; i < sizeof(ADD_REJECTS) / sizeof(ADD_REJECTS[0]); ++i) {
+        expect_cli_fail(ADD_REJECTS[i].spec, (const char *const[]){
+            compiler, "pkg", "add", ADD_REJECTS[i].spec, "--allow-file-url", "--manifest-dir", add_app, nullptr
+        }, ADD_REJECTS[i].needle);
+        char *after = read_file_all(p, nullptr);
+        REQUIRE(strcmp(after, add_toml) == 0);
+        free(after);
+        REQUIRE(lstat(fake_dl, &st) != 0);
+    }
+    free(add_toml);
+
+    /* A 'pure' registry package that needs filc-c is named without the opt-in hint:
+     * the user cannot edit its manifest. */
+    snprintf(bad_line, sizeof(bad_line),
+             "{\"name\":\"pure_mid\",\"vers\":\"1.0.0\",\"deps\":[{\"name\":\"filc_only\",\"req\":\"^1.0\",\"kind\":\"normal\"}],"
+             "\"cksum\":\"%s\",\"tree_cksum\":null,\"safety_tier\":\"pure\",\"min_compiler\":null,\"yanked\":false}",
+             FAKE_SHA_A);
+    publish_index_line(canon_index, "pure_mid", bad_line);
+    Result mr = run_cli((const char *const[]){
+        compiler, "pkg", "add", "pure_mid", "--allow-file-url", "--manifest-dir", add_app, nullptr
+    });
+    REQUIRE(mr.status != 0);
+    REQUIRE(strstr(mr.err.data, "forbidden by 'pure' package 'pure_mid'") != nullptr);
+    REQUIRE(strstr(mr.err.data, "to opt in") == nullptr);
+    free_result(mr);
+    REQUIRE(lstat(fake_dl, &st) != 0);
 
     /* 8. Unsatisfiable SemVer conflict reports both conflicting packages */
     char conf_app[PATH_MAX];

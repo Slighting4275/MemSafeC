@@ -42,6 +42,70 @@ const ScPkgResolvedPkg *sc_pkg_resolution_find(const ScPkgResolution *res, const
     return nullptr;
 }
 
+/* ==== Rejection diagnostics (shared by the solver and `pkg add`) ==== */
+
+static bool vers_less(const char *a, const char *b) {
+    ScSemver va = {}, vb = {};
+    bool less = sc_semver_parse(a, &va, nullptr, 0) && sc_semver_parse(b, &vb, nullptr, 0) &&
+                sc_semver_cmp(&va, &vb) < 0;
+    sc_semver_destroy(&va);
+    sc_semver_destroy(&vb);
+    return less;
+}
+
+static void keep_highest(const ScPkgIndexEntry **slot, const ScPkgIndexEntry *ent) {
+    if (*slot == nullptr || vers_less((*slot)->vers, ent->vers)) *slot = ent;
+}
+
+bool sc_pkg_reject_note(ScPkgRejects *r, const ScPkgIndexEntry *ent, bool require_pure, bool allow_yanked) {
+    if (ent->yanked && !allow_yanked) {
+        keep_highest(&r->yanked, ent);
+        return true;
+    }
+    bool tier = require_pure && ent->safety_tier == SC_PKG_SAFETY_FILC_C;
+    bool compiler = ent->min_compiler != nullptr && vers_less(SC_VERSION, ent->min_compiler);
+    if (tier && compiler) {
+        keep_highest(&r->tier_and_compiler, ent);
+    } else if (tier) {
+        keep_highest(&r->tier, ent);
+    } else if (compiler) {
+        /* Name the smallest compiler upgrade that unblocks a version. */
+        if (r->compiler == nullptr || vers_less(ent->min_compiler, r->compiler->min_compiler)) {
+            r->compiler = ent;
+        } else if (!vers_less(r->compiler->min_compiler, ent->min_compiler)) {
+            keep_highest(&r->compiler, ent);
+        }
+    }
+    return tier || compiler;
+}
+
+bool sc_pkg_reject_format(const ScPkgRejects *r, const char *name,
+                          const char *pure_by, bool pure_by_is_local,
+                          char *buf, size_t cap) {
+    const char *by = pure_by != nullptr ? pure_by : "root";
+    const char *hint = pure_by_is_local ? " (set safety = \"filc-c\" in safec23.toml to opt in)" : "";
+    if (r->tier != nullptr) {
+        snprintf(buf, cap,
+                 "package '%s' (e.g. v%s) has safety = \"filc-c\", which is forbidden by 'pure' package '%s'%s",
+                 name, r->tier->vers, by, hint);
+    } else if (r->compiler != nullptr) {
+        snprintf(buf, cap,
+                 "package '%s' (e.g. v%s) requires min_compiler %s, but current safec23 is %s",
+                 name, r->compiler->vers, r->compiler->min_compiler, SC_VERSION);
+    } else if (r->tier_and_compiler != nullptr) {
+        snprintf(buf, cap,
+                 "package '%s' (e.g. v%s) requires min_compiler %s, but current safec23 is %s; "
+                 "it also has safety = \"filc-c\", which is forbidden by 'pure' package '%s'%s",
+                 name, r->tier_and_compiler->vers, r->tier_and_compiler->min_compiler, SC_VERSION, by, hint);
+    } else if (r->yanked != nullptr) {
+        snprintf(buf, cap, "matching versions of package '%s' exist (e.g. v%s), but all of them are yanked",
+                 name, r->yanked->vers);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 /* ==== Solver internal state ==== */
 
 typedef struct CachedRegistry {
@@ -63,7 +127,8 @@ typedef struct Constraint {
     char *req_str;
     ScSemverReq req;
     size_t reg_idx;
-    bool require_pure;
+    char *pure_by;       /* Nearest 'pure' package forcing the tier; nullptr when unrestricted. */
+    bool pure_by_is_local; /* pure_by is the root or a path dependency (its manifest is editable). */
 } Constraint;
 
 typedef struct Assignment {
@@ -113,6 +178,7 @@ static void solver_destroy(Solver *s) {
         free(s->constraints[i].target);
         free(s->constraints[i].requester);
         free(s->constraints[i].req_str);
+        free(s->constraints[i].pure_by);
         sc_semver_req_destroy(&s->constraints[i].req);
     }
     free(s->constraints);
@@ -208,7 +274,8 @@ static bool solver_get_pkg_meta(Solver *s, const char *name, size_t reg_idx,
 }
 
 static bool solver_push_constraint(Solver *s, const char *target, const char *requester,
-                                   const char *req_str, size_t reg_idx, bool require_pure,
+                                   const char *req_str, size_t reg_idx,
+                                   const char *pure_by, bool pure_by_is_local,
                                    char *err, size_t err_cap) {
     ScSemverReq req = {};
     if (!sc_semver_req_parse(req_str, &req, err, err_cap)) return false;
@@ -225,7 +292,8 @@ static bool solver_push_constraint(Solver *s, const char *target, const char *re
         .req_str = rs_strdup(req_str),
         .req = req,
         .reg_idx = reg_idx,
-        .require_pure = require_pure,
+        .pure_by = pure_by != nullptr ? rs_strdup(pure_by) : nullptr,
+        .pure_by_is_local = pure_by_is_local,
     };
     return true;
 }
@@ -236,6 +304,7 @@ static void solver_pop_constraints(Solver *s, size_t mark) {
         free(s->constraints[s->constraint_count].target);
         free(s->constraints[s->constraint_count].requester);
         free(s->constraints[s->constraint_count].req_str);
+        free(s->constraints[s->constraint_count].pure_by);
         sc_semver_req_destroy(&s->constraints[s->constraint_count].req);
     }
 }
@@ -306,18 +375,18 @@ static bool assigned_find(const Solver *s, const char *name, size_t *out_aidx) {
     return false;
 }
 
-static bool target_requires_pure(const Solver *s, const char *name, const char **out_pure_req) {
+/* First active constraint that restricts `name` to pure packages, or nullptr. */
+static const Constraint *pure_constraint(const Solver *s, const char *name) {
     for (size_t c = 0; c < s->constraint_count; ++c) {
-        if (strcmp(s->constraints[c].target, name) == 0 && s->constraints[c].require_pure) {
-            if (out_pure_req != nullptr) *out_pure_req = s->constraints[c].requester;
-            return true;
+        if (s->constraints[c].pure_by != nullptr && strcmp(s->constraints[c].target, name) == 0) {
+            return &s->constraints[c];
         }
     }
-    return false;
+    return nullptr;
 }
 
-static void record_failure_diag(Solver *s, const CachedPkgMeta *meta, bool require_pure,
-                                const char *pure_requester) {
+static void record_failure_diag(Solver *s, const CachedPkgMeta *meta,
+                                const ScPkgLockEntry *pin) {
     if (s->best_err[0] != '\0') return;
 
     /* Check if two active constraints have incompatible SemVer ranges. */
@@ -349,11 +418,13 @@ static void record_failure_diag(Solver *s, const CachedPkgMeta *meta, bool requi
         }
     }
 
-    /* Otherwise diagnose why matching SemVer entries were rejected (safety_tier, min_compiler, yanked). */
-    const ScPkgIndexEntry *rej_safety = nullptr;
-    const ScPkgIndexEntry *rej_compiler = nullptr;
-    const ScPkgIndexEntry *rej_yanked = nullptr;
+    /* Otherwise name what blocked the versions that do match every SemVer range.
+     * A lockfile pin is the only candidate and may legitimately be yanked. */
+    const Constraint *pure = pure_constraint(s, meta->name);
+    ScPkgRejects rejects = {};
     for (size_t e = 0; e < meta->pkg.count; ++e) {
+        const ScPkgIndexEntry *ent = &meta->pkg.entries[e];
+        if (pin != nullptr && strcmp(pin->version, ent->vers) != 0) continue;
         bool semver_ok = true;
         for (size_t k = 0; k < c_cnt; ++k) {
             if (!sc_semver_req_matches(&s->constraints[c_indices[k]].req, &meta->parsed_vers[e])) {
@@ -362,33 +433,17 @@ static void record_failure_diag(Solver *s, const CachedPkgMeta *meta, bool requi
             }
         }
         if (!semver_ok) continue;
-        const ScPkgIndexEntry *ent = &meta->pkg.entries[e];
-        if (require_pure && ent->safety_tier == SC_PKG_SAFETY_FILC_C && rej_safety == nullptr) {
-            rej_safety = ent;
-        }
-        if (ent->min_compiler != nullptr && rej_compiler == nullptr) {
-            ScSemver mc = {};
-            if (sc_semver_parse(ent->min_compiler, &mc, nullptr, 0)) {
-                if (sc_semver_cmp(&s->compiler_ver, &mc) < 0) rej_compiler = ent;
-                sc_semver_destroy(&mc);
-            }
-        }
-        if (ent->yanked && rej_yanked == nullptr) rej_yanked = ent;
+        /* Another version is still usable here: backtracking will try it, so nothing is blocked yet. */
+        if (!sc_pkg_reject_note(&rejects, ent, pure != nullptr, pin != nullptr)) return;
     }
 
-    if (rej_safety != nullptr) {
-        snprintf(s->best_err, sizeof(s->best_err),
-                 "safety-tier violation: pure package '%s' cannot depend on filc-c package '%s' %s (rejected before download)",
-                 pure_requester ? pure_requester : "root", meta->name, rej_safety->vers);
-    } else if (rej_compiler != nullptr) {
-        snprintf(s->best_err, sizeof(s->best_err),
-                 "package '%s' %s requires min_compiler %s, but current safec23 is %s",
-                 meta->name, rej_compiler->vers, rej_compiler->min_compiler, SC_VERSION);
-    } else if (rej_yanked != nullptr) {
-        snprintf(s->best_err, sizeof(s->best_err),
-                 "all matching versions of package '%s' (e.g. %s) are yanked",
-                 meta->name, rej_yanked->vers);
-    } else if (c_cnt > 0) {
+    if (sc_pkg_reject_format(&rejects, meta->name,
+                             pure != nullptr ? pure->pure_by : nullptr,
+                             pure != nullptr && pure->pure_by_is_local,
+                             s->best_err, sizeof(s->best_err))) {
+        return;
+    }
+    if (c_cnt > 0) {
         const Constraint *c0 = &s->constraints[c_indices[0]];
         snprintf(s->best_err, sizeof(s->best_err),
                  "no version of package '%s' satisfies requirement '%s' requested by '%s'",
@@ -403,11 +458,10 @@ static bool solve_backtrack(Solver *s, char *err, size_t err_cap) {
     for (size_t i = 0; i < s->assigned_count; ++i) {
         const CachedPkgMeta *meta = &s->metas[s->assigned[i].meta_idx];
         size_t ei = s->assigned[i].entry_idx;
-        const char *pure_req = nullptr;
-        bool req_pure = target_requires_pure(s, meta->name, &pure_req);
+        bool req_pure = pure_constraint(s, meta->name) != nullptr;
         const ScPkgLockEntry *pin = find_lock_pin(s, meta->name, s->regs[meta->reg_idx].source);
         if (!entry_passes_filters(s, meta, ei, pin, req_pure, nullptr)) {
-            record_failure_diag(s, meta, req_pure, pure_req);
+            record_failure_diag(s, meta, pin);
             return false;
         }
     }
@@ -441,8 +495,7 @@ static bool solve_backtrack(Solver *s, char *err, size_t err_cap) {
     if (!solver_get_pkg_meta(s, next_name, next_reg, &meta_idx, err, err_cap)) return false;
 
     const CachedPkgMeta *meta = &s->metas[meta_idx];
-    const char *pure_req = nullptr;
-    bool req_pure = target_requires_pure(s, next_name, &pure_req);
+    bool req_pure = pure_constraint(s, next_name) != nullptr;
     const ScPkgLockEntry *pin = find_lock_pin(s, next_name, s->regs[next_reg].source);
 
     /* Build candidate order: locked pin first (and exclusive when honor_lockfile & pin exists),
@@ -486,12 +539,13 @@ static bool solve_backtrack(Solver *s, char *err, size_t err_cap) {
 
         size_t c_mark = s->constraint_count;
         const ScPkgIndexEntry *ent = &s->metas[meta_idx].pkg.entries[ei];
-        bool child_pure = req_pure || (ent->safety_tier == SC_PKG_SAFETY_PURE);
+        /* A filc-c entry is only ever assigned when nothing requires pure, so it adds no restriction. */
+        const char *child_pure_by = ent->safety_tier == SC_PKG_SAFETY_PURE ? ent->name : nullptr;
         bool push_ok = true;
         for (size_t d = 0; d < ent->dep_count; ++d) {
             if (ent->deps[d].kind != nullptr && strcmp(ent->deps[d].kind, "normal") != 0) continue;
             if (!solver_push_constraint(s, ent->deps[d].name, ent->name, ent->deps[d].req,
-                                        s->metas[meta_idx].reg_idx, child_pure, err, err_cap)) {
+                                        s->metas[meta_idx].reg_idx, child_pure_by, false, err, err_cap)) {
                 push_ok = false;
                 break;
             }
@@ -514,7 +568,7 @@ static bool solve_backtrack(Solver *s, char *err, size_t err_cap) {
 
     free(order);
     if (!tried_any) {
-        record_failure_diag(s, &s->metas[meta_idx], req_pure, pure_req);
+        record_failure_diag(s, &s->metas[meta_idx], pin);
     }
     return false;
 }
@@ -522,7 +576,7 @@ static bool solve_backtrack(Solver *s, char *err, size_t err_cap) {
 /* Recursively collects registry constraints from root and any local path deps. */
 static bool collect_local_constraints(Solver *s, const char *pkg_dir, const ScPkgManifest *m,
                                       const ScPkgManifest *root_manifest,
-                                      bool ancestor_pure,
+                                      const char *ancestor_pure_by,
                                       char visited[SC_SOLVER_MAX_PKGS][PATH_MAX],
                                       size_t *visited_count,
                                       char *err, size_t err_cap) {
@@ -535,7 +589,7 @@ static bool collect_local_constraints(Solver *s, const char *pkg_dir, const ScPk
             snprintf(visited[(*visited_count)++], PATH_MAX, "%s", self_canon);
         }
     }
-    bool req_pure = ancestor_pure || (m->safety == SC_PKG_SAFETY_PURE);
+    const char *pure_by = m->safety == SC_PKG_SAFETY_PURE ? m->name : ancestor_pure_by;
     for (size_t i = 0; i < m->dep_count; ++i) {
         const ScPkgDep *dep = &m->deps[i];
         if (dep->kind == SC_PKG_DEP_REGISTRY) {
@@ -557,7 +611,7 @@ static bool collect_local_constraints(Solver *s, const char *pkg_dir, const ScPk
 
             size_t reg_idx = 0;
             if (!solver_get_registry(s, base_url, source, &reg_idx, err, err_cap)) return false;
-            if (!solver_push_constraint(s, dep->name, m->name, dep->version_req, reg_idx, req_pure, err, err_cap)) {
+            if (!solver_push_constraint(s, dep->name, m->name, dep->version_req, reg_idx, pure_by, true, err, err_cap)) {
                 return false;
             }
         } else if (dep->kind == SC_PKG_DEP_PATH) {
@@ -573,7 +627,7 @@ static bool collect_local_constraints(Solver *s, const char *pkg_dir, const ScPk
             ScPkgManifestOpts mopts = { .allow_file_urls = s->opts->allow_file_urls };
             ScPkgManifest sub = {};
             if (!sc_pkg_manifest_load(canon, &mopts, &sub, err, err_cap)) return false;
-            bool ok = collect_local_constraints(s, canon, &sub, root_manifest, req_pure, visited, visited_count, err, err_cap);
+            bool ok = collect_local_constraints(s, canon, &sub, root_manifest, pure_by, visited, visited_count, err, err_cap);
             sc_pkg_manifest_destroy(&sub);
             if (!ok) return false;
         }
@@ -599,7 +653,7 @@ bool sc_pkg_resolve_registry(const char *root_dir,
     if (visited == nullptr) abort();
     size_t visited_count = 0;
     bool col_ok = collect_local_constraints(&s, root_dir, root_manifest, root_manifest,
-                                            root_manifest->safety == SC_PKG_SAFETY_PURE,
+                                            nullptr,
                                             visited, &visited_count, err, err_cap);
     free(visited);
     if (!col_ok) {

@@ -4,6 +4,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Specific `safec23 pkg` rejection diagnostics (`fix/pkg-rejection-diagnostics`)
+
+- **`SC0905` names the real blocker (`src/pkg/resolve.c`, `src/pkg/resolve.h`, `src/pkg/pkg.c`, `tests/pkg_wf_test.c`, `docs/DIAGNOSTICS.md`):** `pkg add` and the SemVer solver now share one rejection classifier. When no version is usable they report a `safety = "filc-c"` package forbidden by a named `pure` package, the lowest required `min_compiler` versus the current `safec23`, or that every matching version is yanked, instead of `no compatible non-yanked version`. `pkg add` also says when only pre-release versions exist. The solver no longer blames the safety tier for a yanked version or reports "all yanked" while a usable version remains. Rejection still happens before any tarball download and leaves `safec23.toml` unchanged.
+
 ## [20.3.0] - 2026-12-24
 
 ### Source-only `[filc_c]` C-bridge compilation & package-scoped `[[sc::filc_extern]]` — Wave 1C (`feat/pkg-wave1c-filc-bridge`)

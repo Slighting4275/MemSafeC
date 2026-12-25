@@ -7,6 +7,7 @@
 #include "pkg/lockfile.h"
 #include "pkg/pack.h"
 #include "pkg/registry.h"
+#include "pkg/resolve.h"
 #include "pkg/semver.h"
 #include "backend/native.h"
 #include "driver/cbackend.h"
@@ -955,25 +956,25 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
                 sc_pkg_manifest_destroy(&m);
                 return 1;
             }
-            ScSemver cur_c = {}, best_v = {};
+            ScSemver best_v = {};
             bool have_best = false;
             char best_str[96] = {};
-            (void)sc_semver_parse(SC_VERSION, &cur_c, nullptr, 0);
+            ScPkgRejects rejects = {};
+            const ScPkgIndexEntry *prerelease = nullptr;
+            bool require_pure = m.safety == SC_PKG_SAFETY_PURE;
             for (size_t i = 0; i < ipkg.count; ++i) {
                 const ScPkgIndexEntry *e = &ipkg.entries[i];
-                if (e->yanked) continue;
-                if (m.safety == SC_PKG_SAFETY_PURE && e->safety_tier == SC_PKG_SAFETY_FILC_C) continue;
-                if (e->min_compiler != nullptr) {
-                    ScSemver mc = {};
-                    if (sc_semver_parse(e->min_compiler, &mc, nullptr, 0)) {
-                        int c = sc_semver_cmp(&cur_c, &mc);
-                        sc_semver_destroy(&mc);
-                        if (c < 0) continue;
-                    }
-                }
                 ScSemver cand = {};
                 if (!sc_semver_parse(e->vers, &cand, nullptr, 0)) continue;
-                if (cand.prerelease_count > 0) { sc_semver_destroy(&cand); continue; }
+                if (cand.prerelease_count > 0) {
+                    if (!e->yanked) prerelease = e;
+                    sc_semver_destroy(&cand);
+                    continue;
+                }
+                if (sc_pkg_reject_note(&rejects, e, require_pure, false)) {
+                    sc_semver_destroy(&cand);
+                    continue;
+                }
                 if (!have_best || sc_semver_cmp(&cand, &best_v) > 0) {
                     if (have_best) sc_semver_destroy(&best_v);
                     best_v = cand;
@@ -984,13 +985,21 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
                 }
             }
             if (have_best) sc_semver_destroy(&best_v);
-            sc_semver_destroy(&cur_c);
-            sc_pkg_index_pkg_destroy(&ipkg);
             if (!have_best) {
-                fprintf(err, "error[SC0905]: no compatible non-yanked version of '%s' found in registry\n", dep_name);
+                /* Rejected from index metadata alone: no tarball has been requested. */
+                if (sc_pkg_reject_format(&rejects, dep_name, m.name, true, errbuf, sizeof(errbuf))) {
+                    fprintf(err, "error[SC0905]: %s\n", errbuf);
+                } else if (prerelease != nullptr) {
+                    fprintf(err, "error[SC0905]: package '%s' has only pre-release versions; request one explicitly (e.g. '%s@=%s')\n",
+                            dep_name, dep_name, prerelease->vers);
+                } else {
+                    fprintf(err, "error[SC0905]: no version of package '%s' found in registry\n", dep_name);
+                }
+                sc_pkg_index_pkg_destroy(&ipkg);
                 sc_pkg_manifest_destroy(&m);
                 return 1;
             }
+            sc_pkg_index_pkg_destroy(&ipkg);
             snprintf(auto_req, sizeof(auto_req), "^%s", best_str);
             req_str = auto_req;
         } else {

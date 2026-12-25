@@ -13,6 +13,7 @@
  * - Reports exact conflicting requesters on unsatisfiable SemVer ranges.
  */
 
+#include "pkg/index.h"
 #include "pkg/lockfile.h"
 #include "pkg/manifest.h"
 
@@ -42,6 +43,26 @@ typedef struct ScPkgSolverOpts {
     bool honor_lockfile;  /* True under --locked or offline lockfile-backed runs */
     const ScPkgLockfile *lockfile; /* Optional existing safec23.lock */
 } ScPkgSolverOpts;
+
+/* Why registry versions were skipped before download. Each skipped entry is
+ * counted once: a yanked entry only as yanked, since no manifest or compiler
+ * change makes it selectable. Pointers borrow from the ScPkgIndexPkg. */
+typedef struct ScPkgRejects {
+    const ScPkgIndexEntry *tier;              /* Highest version blocked only by safety = "filc-c" */
+    const ScPkgIndexEntry *compiler;          /* Lowest min_compiler among versions blocked only by it */
+    const ScPkgIndexEntry *tier_and_compiler; /* Highest version blocked by both */
+    const ScPkgIndexEntry *yanked;            /* Highest yanked version */
+} ScPkgRejects;
+
+/* Records why ent is unusable; returns false (recording nothing) if it is usable. */
+bool sc_pkg_reject_note(ScPkgRejects *r, const ScPkgIndexEntry *ent, bool require_pure, bool allow_yanked);
+
+/* Formats the most actionable recorded blocker; returns false if none was recorded.
+ * pure_by names the 'pure' package enforcing the tier. The opt-in hint is added only
+ * when pure_by_is_local, because a registry package's manifest cannot be edited. */
+[[nodiscard]] bool sc_pkg_reject_format(const ScPkgRejects *r, const char *name,
+                                        const char *pure_by, bool pure_by_is_local,
+                                        char *buf, size_t cap);
 
 /* Solves all registry dependencies reachable from root_dir (including those
  * declared by local path dependencies) purely from sparse-index metadata. */

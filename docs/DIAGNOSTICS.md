@@ -116,7 +116,7 @@ SC0308 is retired (ADR 0004) and is not reused.
 
 `SC0904` reports a `safec23.lock` error: a missing lockfile under `--locked`, a malformed lockfile, a package-graph or `tree_sha256` drift mismatch against the recorded lockfile, or a failure writing `safec23.lock`. Run `safec23 pkg fetch` to refresh the lockfile or revert unexpected source edits.
 
-`SC0905` reports a sparse-registry or SemVer resolution error during `safec23 pkg fetch`, `update`, `add`, `pack`, `tree`, or `audit` (such as an unsatisfiable version conflict between two dependents, an unconfigured registry, an incompatible `min_compiler`, or all matching versions being yanked).
+`SC0905` reports a sparse-registry or SemVer resolution error during `safec23 pkg fetch`, `update`, `add`, `pack`, `tree`, or `audit` (such as an unsatisfiable version conflict between two dependents or an unconfigured registry). When every matching version is unusable, the message names the blocker before any tarball is downloaded: `safety = "filc-c"` under a `pure` dependent, a `min_compiler` newer than the current `safec23`, or all matching versions being yanked.
 
 `SC0906` reports an attempt to build or check a package whose transitive `effective_safety` is `"filc-c"` with `--backend=native`. Build `filc-c` packages with `--backend=filcc`.
 
