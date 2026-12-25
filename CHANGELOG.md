@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [20.4.0] - 2026-12-25
+
 ### Empty-slice guards and string literals in aggregates (`fix/slice-guard-and-struct-str-init`)
 
 - **An early exit proves a non-empty slice (`src/check/vrp.c`):** `if (s.len == 0) return ...;` did not prove `&s[0]`, so code had to be written as `if (s.len > 0) { ... }`. Range analysis now also learns from the `!=` side of a comparison with either end of a range, and from a bare `s.len` or `!s.len`. This covers `== 0`, `0 ==`, `!= 0` and `!s.len` followed by `return`, `break`, `continue` or `sc_exit`. Assigning or slicing `s` again still discards the proof, and a branch that can fall through proves nothing: both report `SC0225`.
