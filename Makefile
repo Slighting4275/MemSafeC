@@ -36,7 +36,9 @@ DESTDIR ?=
 DIST_REV ?= HEAD
 STD   := -std=c23
 WARN  := -Wall -Wextra -Werror
-INC   := -Isrc -Iinclude
+BUILD_DIR := build
+SELFHOST_DIR := $(BUILD_DIR)/selfhost
+INC   := -Isrc -Iinclude -I$(SELFHOST_DIR)
 
 # Host sources are relative to the source root. Retain full debug records
 # without baking the worktree's absolute path into DW_AT_comp_dir.
@@ -44,7 +46,6 @@ HOST_DEBUG := -g -fdebug-compilation-dir=.
 CFLAGS_RELEASE := $(STD) -O2 $(HOST_DEBUG) $(WARN) $(INC) -MMD -MP
 CFLAGS_DEBUG   := $(STD) -O0 $(HOST_DEBUG) -fno-inline $(WARN) $(INC) -MMD -MP
 
-BUILD_DIR   := build
 OBJ_REL_DIR := $(BUILD_DIR)/obj-release
 OBJ_DBG_DIR := $(BUILD_DIR)/obj-debug
 TEST_DIR    := $(BUILD_DIR)/tests
@@ -55,6 +56,7 @@ SC_FUZZ_REPLAY ?= $(BUILD_DIR)/m6c-baseline
 
 BIN_RELEASE := $(BUILD_DIR)/safec23
 BIN_DEBUG   := $(BUILD_DIR)/safec23-debug
+BIN_STAGE0  := $(BUILD_DIR)/safec23-stage0
 
 COMMON_SRCS := \
 	src/common/arena.c \
@@ -123,7 +125,8 @@ DRIVER_SRCS := \
 	src/driver/frontend.c \
 	src/driver/options.c \
 	src/driver/review.c \
-	src/driver/cbackend.c
+	src/driver/cbackend.c \
+	src/driver/library.c
 
 PKG_SRCS := \
 	src/pkg/toml.c \
@@ -144,12 +147,19 @@ TOOLS_SRCS := \
 
 COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) $(BACKEND_SRCS) $(TOOLS_SRCS) $(DRIVER_SRCS) $(PKG_SRCS) src/main.c
 
-REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS))
-DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS))
+# Compiler modules written in Safe C23: src/pkg/NAME.sc is emitted as NAME_sc.c.
+SELFHOST_UNITS := semver_sc
 
+REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o)
+DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o)
 COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
-DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d)
+
+# The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg.
+STAGE0_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
+	src/driver/frontend.c src/driver/options.c src/driver/library.c src/stage0.c
+STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
+DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d
 
 .PHONY: all release debug install dist test safety-test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-runtime fuzz-replay pre-tag spec-limits release-facts check-release verify-release codegen-identity clean
 
@@ -225,6 +235,29 @@ $(BIN_RELEASE): $(REL_OBJS)
 $(BIN_DEBUG): $(DBG_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_DEBUG) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+
+# Stage 0 is linked from C23 sources only and emits the Safe C23 modules that
+# every other compiler binary links. A generated unit reaches its final path only
+# complete, with its header.
+$(BIN_STAGE0): $(STAGE0_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+
+$(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/pkg/%.sc $(BIN_STAGE0)
+	new=$(SELFHOST_DIR)/new.$$$$ && mkdir -p $$new && ./$(BIN_STAGE0) emit-c --lib --lib-header=$$new/$*_sc.h -o $$new/$*_sc.c $< && mv -f $$new/$*_sc.h $$new/$*_sc.c $(SELFHOST_DIR)/ && rmdir $$new
+
+# Kept: the fixed-point gate compares them with what the finished compiler emits.
+.SECONDARY: $(foreach u,$(SELFHOST_UNITS),$(SELFHOST_DIR)/$(u).c $(SELFHOST_DIR)/$(u).h)
+
+$(OBJ_REL_DIR)/pkg/semver.o $(OBJ_DBG_DIR)/pkg/semver.o: $(SELFHOST_DIR)/semver_sc.h
+
+$(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -fwrapv -Istdlib -c -o $@ $<
+
+$(OBJ_DBG_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_DEBUG) -fwrapv -Istdlib -c -o $@ $<
 
 $(OBJ_REL_DIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -454,6 +487,14 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
+$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/pkg/semver.o $(OBJ_REL_DIR)/selfhost/semver_sc.o
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
+
+.PHONY: selfhost-wf-test
+selfhost-wf-test: $(BIN_RELEASE) $(TEST_DIR)/selfhost_wf_test
+	./$(TEST_DIR)/selfhost_wf_test ./$(BIN_RELEASE)
+
 $(TEST_DIR)/ctype_test: tests/ctype_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
@@ -522,7 +563,7 @@ $(TEST_DIR)/io_extent_test: tests/io_extent_test.c tests/test_process.c tests/te
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 SAFETY_TEST_BINS := $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/io_extent_test \
-	$(TEST_DIR)/pp_wf_test $(TEST_DIR)/parse_wf_test $(TEST_DIR)/thread_wf_test $(TEST_DIR)/builtins_wf_test $(TEST_DIR)/opt_wf_test $(TEST_DIR)/intern_wf_test $(TEST_DIR)/runtime_contract_test $(TEST_DIR)/arena_exit_wf_test $(TEST_DIR)/multi_tu_wf_test $(TEST_DIR)/pkg_wf_test
+	$(TEST_DIR)/pp_wf_test $(TEST_DIR)/parse_wf_test $(TEST_DIR)/thread_wf_test $(TEST_DIR)/builtins_wf_test $(TEST_DIR)/opt_wf_test $(TEST_DIR)/intern_wf_test $(TEST_DIR)/runtime_contract_test $(TEST_DIR)/arena_exit_wf_test $(TEST_DIR)/multi_tu_wf_test $(TEST_DIR)/pkg_wf_test $(TEST_DIR)/selfhost_wf_test
 
 safety-test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(SAFETY_TEST_BINS)
 	./$(TEST_DIR)/filcc_workflows suite safety "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
@@ -728,7 +769,7 @@ $(TEST_DIR)/lifetime_control: verification/lifetime_control.c verification/autho
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter-out src/check/moveck.c $(OBJ_REL_DIR)/check/moveck.o,$(filter %.c %.o,$^)) && mv -f $@.new.$$$$ $@
 
-verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test builtins-wf-test opt-wf-test intern-wf-test runtime-contract-test arena-exit-wf-test multi-tu-wf-test pkg-wf-test $(TEST_DIR)/ownership_test $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
+verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test builtins-wf-test opt-wf-test intern-wf-test runtime-contract-test arena-exit-wf-test multi-tu-wf-test pkg-wf-test selfhost-wf-test $(TEST_DIR)/ownership_test $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
                $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation \
                $(TEST_DIR)/translation_contracts $(TEST_DIR)/produce_regalloc $(TEST_DIR)/check_regalloc \

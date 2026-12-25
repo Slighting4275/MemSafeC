@@ -321,6 +321,9 @@ GDB can inspect parameters and locals with stack homes or live register location
 # Emit lowered optimizing C23
 ./build/safec23 emit-c -o program.c program.sc
 
+# Emit a library unit (no main) and its C header, to link into a C program
+./build/safec23 emit-c --lib --lib-header=unit.h -o unit.c unit.sc
+
 # Compile and verify through Fil-C InvisiCaps
 ./build/safec23 verify-filc -o build/program_filc program.sc
 

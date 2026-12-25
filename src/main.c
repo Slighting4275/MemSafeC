@@ -4,6 +4,7 @@
 #include "codegen/emit_c23.h"
 #include "driver/cbackend.h"
 #include "driver/frontend.h"
+#include "driver/library.h"
 #include "driver/options.h"
 #include "driver/review.h"
 #include "pkg/pkg.h"
@@ -145,7 +146,7 @@ int main(int argc, char **argv) {
         if (ok) {
             switch (o.command) {
             case SC_CMD_CHECK: break;
-            case SC_CMD_EMIT_C: ok = emit_c(&fe, &o); break;
+            case SC_CMD_EMIT_C: ok = o.emit_library ? sc_library_emit(&fe, &o) : emit_c(&fe, &o); break;
             case SC_CMD_BUILD: ok = o.backend == SC_BACKEND_NATIVE ? build_native(&fe, &o) : build_c(&fe, &o); break;
             case SC_CMD_VERIFY_FILC: ok = build_c(&fe, &o); break;
             case SC_CMD_NONE: case SC_CMD_EMIT_LL: case SC_CMD_BINDGEN: case SC_CMD_PKG: ok = false; break;

@@ -102,6 +102,20 @@ static void test_options(void) {
     p = parse("check -I");
     CHECK(p.status == 2 && strstr(p.err, "unknown option '-I'") != nullptr);
 
+    p = parse("emit-c --lib --lib-header=a.h -o a.c a.sc");
+    CHECK(p.status == -1 && p.options.command == SC_CMD_EMIT_C && p.options.emit_library);
+    CHECK(p.options.library_header_path != nullptr && strcmp(p.options.library_header_path, "a.h") == 0);
+    sc_driver_options_destroy(&p.options);
+    p = parse("emit-c a.sc");
+    CHECK(p.status == -1 && !p.options.emit_library && p.options.library_header_path == nullptr);
+    sc_driver_options_destroy(&p.options);
+    p = parse("emit-c --lib-header=a.h a.sc");
+    CHECK(p.status == 2 && strstr(p.err, "SC0016") != nullptr);
+    p = parse("emit-c --lib --lib-header= a.sc");
+    CHECK(p.status == 2 && strstr(p.err, "SC0016") != nullptr);
+    p = parse("build --lib a.sc");
+    CHECK(p.status == 2 && strstr(p.err, "unknown option '--lib'") != nullptr);
+
     /* Exceeding the lifted SC_MAX_INCLUDE_DIRS cap still fails cleanly with SC0003. */
     size_t many_argc = 2 + 2 * (SC_MAX_INCLUDE_DIRS + 1) + 1;
     char **many_argv = calloc(many_argc + 1, sizeof(*many_argv));

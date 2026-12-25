@@ -5,6 +5,7 @@ H_PP := $(H_AST:.ast=.i)
 $(H_PP): $(H_DIR)/%.i: src/%.c Makefile verification/gd20.mk
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
+$(H_DIR)/pkg/semver.i: $(SELFHOST_DIR)/semver_sc.h
 $(H_AST): %.ast: %.i
 	$(FILCC) $(STD) $(WARN) -O2 -g -fdebug-compilation-dir=. -Xclang -ast-dump -fsyntax-only $< >$@.new && mv $@.new $@
 $(TEST_DIR)/gd20_inventory $(TEST_DIR)/gd20_generate $(TEST_DIR)/gd20_check: $(TEST_DIR)/%: verification/%.c $(OBJ_REL_DIR)/backend/sha256.o

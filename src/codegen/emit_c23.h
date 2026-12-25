@@ -10,6 +10,7 @@
 
 typedef struct ScEmitOptions {
     bool trap_overflow;
+    bool library; /* A unit linked into another program: statics it never uses must not warn. */
 } ScEmitOptions;
 
 /* A checked program and the package each of its sources belongs to. */
@@ -27,6 +28,15 @@ typedef struct ScFilcBridgeAbi {
                                const ScTranslationUnit *tu,
                                const ScEmitOptions *opts,
                                FILE *out);
+
+/* Writes a C header for a unit emitted with opts->library: its types and the
+ * prototypes of the functions it defines with external linkage, as sc_emit_c23
+ * emits them. guard names the include guard. Returns false on a write error. */
+[[nodiscard]] bool sc_emit_library_header(const ScInterner *intern,
+                                          const ScSemaContext *sema,
+                                          const ScTranslationUnit *tu,
+                                          const char *guard,
+                                          FILE *out);
 
 /* Writes sc_filc_bridge.h for one package: the prototypes of its allowed
  * [[sc::filc_extern]] functions and the types their signatures reach, laid out

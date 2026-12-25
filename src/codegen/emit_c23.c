@@ -28,6 +28,7 @@ typedef struct ScEmitter {
     FILE *out;
     int indent;
     bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
+    bool library; /* opts->library */
     bool static_init;
     const ScType *return_type;
     const ScDecl *flag_params; /* ADR 0004: its flagged parameters get their drop flags at the body's top */
@@ -1615,6 +1616,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
 static void sc_emit_function(ScEmitter *em, const ScDecl *d, bool prototype_only) {
     FILE *out = em->out;
     bool with_body = d->func.body != nullptr && !prototype_only;
+    if (d->func.is_static && em->library) fputs("[[maybe_unused]] ", out);
     if (d->func.is_static) fputs("static ", out);
     if (d->func.is_extern || d->func.is_filc_extern) fputs("extern ", out);
     sc_emit_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, sc_decl_emitted_name(d)), false);
@@ -1960,6 +1962,60 @@ static void sc_emit_record_def(ScEmitter *em, const ScStructInfo *si) {
     }
 }
 
+/* Collects the slice types and thread spawns of the unit, so their C structs
+ * and trampolines can come first. Returns whether it needs sync.h. */
+static bool sc_collect_unit(ScEmitter *em, const ScTranslationUnit *tu) {
+    const ScSemaContext *sema = em->sema;
+    bool uses_sync = false;
+    for (size_t i = 0; i < sema->struct_count; ++i) {
+        const ScStructInfo *record = sema->structs[i];
+        for (size_t f = 0; f < record->field_count; ++f) {
+            sc_register_slice(em, record->fields[f].type);
+            uses_sync |= sc_type_uses_sync(record->fields[f].type);
+        }
+    }
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind == SC_DECL_FUNC) {
+            sc_register_slice(em, d->func.resolved_ret_type);
+            uses_sync |= sc_type_uses_sync(d->func.resolved_ret_type);
+            for (size_t p = 0; p < d->func.param_count; ++p) {
+                sc_register_slice(em, d->func.params[p].resolved_type);
+                uses_sync |= sc_type_uses_sync(d->func.params[p].resolved_type);
+            }
+            sc_collect_slices_stmt(em, d->func.body);
+            sc_collect_spawns_stmt(em, d->func.body);
+            uses_sync |= sc_stmt_uses_sync(d->func.body);
+        } else if (d->kind == SC_DECL_GLOBAL) {
+            sc_register_slice(em, d->global.resolved_type);
+            uses_sync |= sc_type_uses_sync(d->global.resolved_type);
+            sc_collect_slices_expr(em, d->global.init);
+        }
+    }
+    return uses_sync || em->spawn_count > 0;
+}
+
+/* Enum, slice and record definitions, in an order that respects by-value nesting. */
+static void sc_emit_unit_types(ScEmitter *em) {
+    const ScSemaContext *sema = em->sema;
+    for (size_t i = 0; i < sema->enum_count; ++i) sc_emit_enum_def(em, sema->enums[i]);
+
+    for (size_t i = 0; i < sema->struct_count; ++i) {
+        const ScStructInfo *si = sema->structs[i];
+        if (si->completion_order != 0) sc_emit_record_forward(em, si);
+    }
+
+    for (size_t i = 0; i < em->slice_count; ++i) sc_emit_slice_def(em, &em->slices[i]);
+    if (em->slice_count > 0) {
+        fputc('\n', em->out);
+    }
+
+    for (size_t i = 0; i < sema->struct_count; ++i) {
+        const ScStructInfo *si = sema->structs[i];
+        if (si->value_nesting_depth != 0) sc_emit_record_def(em, si);
+    }
+}
+
 bool sc_emit_c23(const ScInterner *intern,
                  const ScSemaContext *sema,
                  const ScTranslationUnit *tu,
@@ -1970,36 +2026,9 @@ bool sc_emit_c23(const ScInterner *intern,
         .sema = sema,
         .opts = opts,
         .out = out,
+        .library = opts->library,
     };
-
-    /* Collect all slice types across the TU so we can emit their C structs first */
-    bool uses_sync = false;
-    for (size_t i = 0; i < sema->struct_count; ++i) {
-        const ScStructInfo *record = sema->structs[i];
-        for (size_t f = 0; f < record->field_count; ++f) {
-            sc_register_slice(&em, record->fields[f].type);
-            uses_sync |= sc_type_uses_sync(record->fields[f].type);
-        }
-    }
-    for (size_t i = 0; i < tu->decl_count; ++i) {
-        const ScDecl *d = tu->decls[i];
-        if (d->kind == SC_DECL_FUNC) {
-            sc_register_slice(&em, d->func.resolved_ret_type);
-            uses_sync |= sc_type_uses_sync(d->func.resolved_ret_type);
-            for (size_t p = 0; p < d->func.param_count; ++p) {
-                sc_register_slice(&em, d->func.params[p].resolved_type);
-                uses_sync |= sc_type_uses_sync(d->func.params[p].resolved_type);
-            }
-            sc_collect_slices_stmt(&em, d->func.body);
-            sc_collect_spawns_stmt(&em, d->func.body);
-            uses_sync |= sc_stmt_uses_sync(d->func.body);
-        } else if (d->kind == SC_DECL_GLOBAL) {
-            sc_register_slice(&em, d->global.resolved_type);
-            uses_sync |= sc_type_uses_sync(d->global.resolved_type);
-            sc_collect_slices_expr(&em, d->global.init);
-        }
-    }
-    if (em.spawn_count > 0) uses_sync = true;
+    bool uses_sync = sc_collect_unit(&em, tu);
 
     fputs("/* Generated by safec23 (Backend A: Optimizing C23 Emitter) */\n", out);
     if (uses_sync) {
@@ -2014,33 +2043,16 @@ bool sc_emit_c23(const ScInterner *intern,
     if (uses_sync) {
         fputs("#include \"sync.h\"\n", out);
     }
-    fputs("#include <math.h>\n"
-          "#include <stdbool.h>\n"
-          "#include <stdckdint.h>\n"
+    fputs("#include <math.h>\n", out);
+    if (!em.library) fputs("#include <stdbool.h>\n", out); /* bool is a C23 keyword. */
+    fputs("#include <stdckdint.h>\n"
           "#include <stddef.h>\n"
           "#include <stdint.h>\n"
           "#include <stdio.h>\n"
           "#include <stdlib.h>\n\n",
           out);
 
-    /* Emit enum definitions first */
-    for (size_t i = 0; i < sema->enum_count; ++i) sc_emit_enum_def(&em, sema->enums[i]);
-
-    for (size_t i = 0; i < sema->struct_count; ++i) {
-        const ScStructInfo *si = sema->structs[i];
-        if (si->completion_order != 0) sc_emit_record_forward(&em, si);
-    }
-
-    /* Emit generated slice struct definitions */
-    for (size_t i = 0; i < em.slice_count; ++i) sc_emit_slice_def(&em, &em.slices[i]);
-    if (em.slice_count > 0) {
-        fputc('\n', out);
-    }
-
-    for (size_t i = 0; i < sema->struct_count; ++i) {
-        const ScStructInfo *si = sema->structs[i];
-        if (si->value_nesting_depth != 0) sc_emit_record_def(&em, si);
-    }
+    sc_emit_unit_types(&em);
 
     /* Drop glue prototypes, all before any body, so glue for mutually
      * recursive types can call each other in any declaration order. */
@@ -2078,6 +2090,35 @@ bool sc_emit_c23(const ScInterner *intern,
     free(em.spawns);
     free(em.slices);
     return true;
+}
+
+bool sc_emit_library_header(const ScInterner *intern,
+                            const ScSemaContext *sema,
+                            const ScTranslationUnit *tu,
+                            const char *guard,
+                            FILE *out) {
+    ScEmitter em = { .intern = intern, .sema = sema, .out = out, .library = true };
+    bool uses_sync = sc_collect_unit(&em, tu);
+
+    fprintf(out, "/* Generated by safec23: C ABI of a Safe C23 library unit. */\n"
+                 "#ifndef %s\n"
+                 "#define %s\n\n"
+                 "#include \"safec23.h\"\n",
+            guard, guard);
+    if (uses_sync) fputs("#include \"sync.h\"\n", out);
+    fputs("#include <stddef.h>\n"
+          "#include <stdint.h>\n\n",
+          out);
+    sc_emit_unit_types(&em);
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (d->kind == SC_DECL_FUNC && d->func.body != nullptr && !d->func.is_static) sc_emit_function(&em, d, true);
+    }
+    fprintf(out, "\n#endif /* %s */\n", guard);
+
+    free(em.spawns);
+    free(em.slices);
+    return ferror(out) == 0;
 }
 
 /* The types one package's [[sc::filc_extern]] signatures reach. */

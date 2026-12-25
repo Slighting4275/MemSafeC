@@ -72,6 +72,8 @@ typedef struct ScDriverOptions {
     size_t input_count;
     size_t input_cap;
     const char *output_path; /* Null when -o is absent. */
+    bool emit_library;       /* emit-c --lib: a unit to link into another C program, without main. */
+    const char *library_header_path; /* emit-c --lib-header=: null when absent. */
     ScBackend backend;
     const char *c_compiler; /* The C compiler for SC_BACKEND_CC. */
     ScTargetInfo target;    /* With --cpu-features applied. */

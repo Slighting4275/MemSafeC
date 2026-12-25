@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Incremental self-hosting stage 1: SemVer in Safe C23 (`feat/selfhost-stage1-semver`)
+
+- **`safec23 emit-c --lib` (`src/driver/library.c`, `src/driver/options.c`, `src/codegen/emit_c23.c`):** Emits a Safe C23 file without `main` as a C23 unit to link into a C program. All safety checks run and bounds checks stay. `--lib-header=<path>` also writes a header with the unit's types and prototypes. `SC0016` reports a unit that declares `main` or a misused `--lib-header`. Output of plain `emit-c` is unchanged.
+- **Two-stage bootstrap (`Makefile`, `src/stage0.c`):** `filcc` builds `build/safec23-stage0`, which emits `build/selfhost/semver_sc.c` and its header for `build/safec23`. No generated C is checked in, and `make release` still needs only `filcc`.
+- **SemVer core ported (`src/pkg/semver.sc`, `src/pkg/semver.c`):** Parsing, precedence and requirement matching are now Safe C23 over bounds-checked slices. `semver.c` is a shim that keeps the `semver.h` API, its error text and allocation, so callers are unchanged.
+- **Gate (`tests/selfhost_wf_test.c`):** `make selfhost-wf-test`, also part of `verify-proofs` and `safety-validation`, checks the stage 0/1 byte fixed point, SemVer parity across `filcc`, native and the C API, linking of library units, and rejection of unsafe ones. See [Stage 1](docs/SELF_HOSTING_ASSESSMENT.md#stage-1-the-semver-core).
+
 ### Generated `sc_filc_bridge.h` ABI headers for `[filc_c]` bridges (`feat/filc-bridge-abi-header`)
 
 - **Bridge signatures are checked at compile time (`src/codegen/emit_c23.h`, `src/codegen/emit_c23.c`, `src/driver/cbackend.h`, `src/driver/cbackend.c`, `src/pkg/pkg.c`):** `pkg check` and `pkg build` generate one `sc_filc_bridge.h` per `filc-c` package. It holds the prototypes of that package's `[[sc::filc_extern]]` functions and the enums, structs and slice typedefs (`sc_slice_*`) their signatures reach, emitted by the same code as the Safe C23 translation unit. `/opt/fil/bin/filcc` force-includes it for every `c_sources` file, so a C definition whose parameters, return type or struct layout disagree with the Safe C23 declaration now fails with `SC0801` instead of building. `-Werror=incompatible-pointer-types` is also on for bridges.

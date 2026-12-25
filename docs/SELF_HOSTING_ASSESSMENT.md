@@ -25,4 +25,18 @@ The existing checked tools and fixtures demonstrate algorithms on the admitted s
 2. Use stage one to compile exactly the same source with pinned target, runtime, headers, options and input ordering.
 3. Repeat with stage two. Compare the complete stage two and three executables, embedded metadata, generated images, diagnostics, traces, emitted IR and all validation outcomes. Preserve every variant. Repeat in clean directories and verify physical ABI behavior separately.
 
-A fixed point only establishes agreement under the chosen inputs. Shared parser errors, inherited miscompilations, compromised seeds, runtimes, assemblage of executable files, OS services and processor behavior remain trusted. Independent semantics, diverse bootstrap checks where authorized in the future, and external review remain necessary. No bootstrap implementation was attempted.
+A fixed point only establishes agreement under the chosen inputs. Shared parser errors, inherited miscompilations, compromised seeds, runtimes, assemblage of executable files, OS services and processor behavior remain trusted. Independent semantics, diverse bootstrap checks where authorized in the future, and external review remain necessary. This study attempted no bootstrap implementation; the section below records the first one.
+
+## Stage 1: the SemVer core
+
+One compiler module is now written in Safe C23: `src/pkg/semver.sc`, which holds SemVer parsing, precedence and requirement matching. The rest of the compiler is still C23, and Fil-C still compiles everything, so this narrows no trust in the host toolchain.
+
+The build has three steps and uses no checked-in generated C:
+
+1. `filcc` compiles `build/safec23-stage0`, which is the frontend, the checkers and the C23 emitter with a driver that accepts only `emit-c --lib` (`src/stage0.c`). It contains nothing from `src/pkg/`, so it does not depend on the module it translates.
+2. Stage 0 checks `src/pkg/semver.sc` and writes `build/selfhost/semver_sc.c` and `build/selfhost/semver_sc.h`.
+3. `filcc` compiles that unit into `build/safec23` with the other sources. `src/pkg/semver.c` keeps the C API of `semver.h`: it owns allocation and error text and calls the generated functions through the generated header, so a signature or layout mismatch fails to compile.
+
+`emit-c --lib` runs every check that `emit-c` runs and keeps the bounds checks. It differs in output only: static functions may be unused, and `main` is rejected with `SC0016`. The checker guarantees the unit's own code, not its C callers. A C caller must pass non-null pointers and slices whose length matches their storage.
+
+`make selfhost-wf-test` requires that `build/safec23` emit the same bytes as stage 0 for the unit and its header, that the module give the same answers through `filcc`, the native backend and the C API, and that both stages reject unsafe library units. The fixed point covers emitted C text, not executables: `filcc -O2` output varies between runs.

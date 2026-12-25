@@ -24,6 +24,8 @@ static void sc_print_usage(FILE *out) {
             "\n"
             "Options:\n"
             "  -o <path>            Output file path\n"
+            "  --lib                With emit-c: emit a unit to link into a C program, without main\n"
+            "  --lib-header=<path>  With emit-c --lib: also write a C header for its functions\n"
             "  -I <dir>             Add header include directory\n"
             "  --target=<triple>    Target ABI (%s)\n"
             "  --backend=<mode>     Backend: filcc (default) or native (from-scratch cross-compiler)\n"
@@ -101,6 +103,10 @@ static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) 
     }
     if (o->retain_bounds_checks && !native_build) {
         fputs("error[SC0015]: --retain-bounds-checks requires build --backend=native\n", err);
+        return 2;
+    }
+    if (o->library_header_path != nullptr && (!o->emit_library || o->library_header_path[0] == '\0')) {
+        fputs("error[SC0016]: --lib-header needs a path and requires emit-c --lib\n", err);
         return 2;
     }
     if (o->command != SC_CMD_PKG && o->input_count == 0) {
@@ -187,6 +193,10 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
         const char *arg = argv[i];
         if (strcmp(arg, "-o") == 0 && i + 1 < argc) {
             o->output_path = argv[++i];
+        } else if (o->command == SC_CMD_EMIT_C && strcmp(arg, "--lib") == 0) {
+            o->emit_library = true;
+        } else if (o->command == SC_CMD_EMIT_C && strncmp(arg, "--lib-header=", sizeof "--lib-header=" - 1) == 0) {
+            o->library_header_path = arg + sizeof "--lib-header=" - 1;
         } else if (o->command == SC_CMD_PKG && strcmp(arg, "--lib") == 0) {
             o->pkg_init_lib = true;
         } else if (o->command == SC_CMD_PKG && strcmp(arg, "--bin") == 0) {

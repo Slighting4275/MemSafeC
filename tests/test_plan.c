@@ -160,6 +160,8 @@ static const PlanStep PLAN[] = {
       { "@t/multi_tu_wf_test", "@bin" } },
     { T | P | S, "Checking offline declarative package manager, lockfile, content-addressed cache and tar safety gate",
       { "@t/pkg_wf_test", "@bin" } },
+    { T | P | S, "Checking the self-hosted SemVer module: bootstrap fixed point, dual-backend parity and emit-c --lib safety",
+      { "@t/selfhost_wf_test", "@bin" } },
     { T | P | S, "Checking terminal review of memory safety suggestions",
       { "@t/review_test", "@bin" } },
     { T | P | S, "Checking sc_pack round trips and guarded memory access on both backends",
