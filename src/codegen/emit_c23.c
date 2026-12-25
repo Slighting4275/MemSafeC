@@ -864,8 +864,61 @@ static void sc_emit_place_update(ScEmitter *em, const ScExpr *lhs, const ScExpr 
     fputs(yield_old ? "); _sc_old; })" : "); })", em->out);
 }
 
+/* Whether Backend A renders some arithmetic in a constant as a checked
+ * statement expression, which C does not allow in a static initializer. */
+static bool sc_emit_is_checked_arith(ScEmitter *em, const ScExpr *e) {
+    bool trap = em->opts != nullptr && em->opts->trap_overflow;
+    switch (e->kind) {
+        case SC_EXPR_UNARY:
+            return (trap && e->unary.op == SC_TOK_MINUS) || sc_emit_is_checked_arith(em, e->unary.operand);
+        case SC_EXPR_BINARY: {
+            bool overflows = e->binary.op == SC_TOK_PLUS || e->binary.op == SC_TOK_MINUS || e->binary.op == SC_TOK_STAR;
+            return (trap && overflows) || (sc_arith_check(e->binary.op) != SC_ARITH_NONE &&
+                                           sc_emit_is_int(e->binary.lhs->ty) && sc_emit_is_int(e->binary.rhs->ty)) ||
+                   sc_emit_is_checked_arith(em, e->binary.lhs) || sc_emit_is_checked_arith(em, e->binary.rhs);
+        }
+        case SC_EXPR_TERNARY:
+            return sc_emit_is_checked_arith(em, e->ternary.cond) || sc_emit_is_checked_arith(em, e->ternary.then_expr) ||
+                   sc_emit_is_checked_arith(em, e->ternary.else_expr);
+        case SC_EXPR_CAST:
+            return sc_emit_is_checked_arith(em, e->cast.expr);
+        default:
+            return false;
+    }
+}
+
+/* The value type checking computed for a static initializer, as a literal. */
+static void sc_emit_static_value(ScEmitter *em, const ScExpr *e, const ScType *type) {
+    ScCType to = sc_ctype_of_type(em->sema->target, type);
+    if (to.kind == SC_C_FLOAT) {
+        ScExpr literal = { .kind = SC_EXPR_FLOAT, .float_is_f32 = to.bits == 32 };
+        if (literal.float_is_f32) {
+            uint32_t word = (uint32_t)e->static_bits;
+            float single;
+            memcpy(&single, &word, sizeof single);
+            literal.float_val = single;
+        } else {
+            memcpy(&literal.float_val, &e->static_bits, sizeof literal.float_val);
+        }
+        sc_emit_expr_inner(em, &literal, false, nullptr);
+    } else if (to.kind == SC_C_BOOL) {
+        fputs(e->static_bits != 0 ? "true" : "false", em->out);
+    } else if (to.is_u) {
+        fprintf(em->out, "%llu%s", (unsigned long long)e->static_bits, e->static_bits > UINT32_MAX ? "ULL" : "U");
+    } else {
+        int64_t value = (int64_t)e->static_bits;
+        if (value == INT64_MIN) fputs("(-9223372036854775807LL - 1)", em->out);
+        else fprintf(em->out, "%lld%s", (long long)value, value > INT32_MAX || value <= INT32_MIN ? "LL" : "");
+    }
+}
+
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
     if (e == nullptr) return;
+    if (em->static_init && e->has_static_bits && target_ty != nullptr &&
+        (e->static_narrows || sc_emit_is_checked_arith(em, e))) {
+        sc_emit_static_value(em, e, target_ty);
+        return;
+    }
     switch (e->kind) {
         case SC_EXPR_INT: {
             if (!e->int_lit.is_unsigned && e->int_lit.val > (uint64_t)INT64_MAX) {
@@ -1290,7 +1343,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                     sc_emit_expr(em, e->index.index, false, nullptr);
                     fputs("])", em->out);
                 } else fputs("[_sc_argi]; })", em->out);
-            } else if (plan.kind == SC_INDEX_ARRAY && plan.check_bounds) {
+            } else if (plan.kind == SC_INDEX_ARRAY && plan.check_bounds &&
+                       !(em->static_init && e->index.index->kind == SC_EXPR_INT &&
+                         e->index.index->int_lit.val < bty->array.len)) { /* Such an element is a C address constant. */
                 fputs("(*({ size_t _sc_i = (size_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fprintf(em->out, "); if (_sc_i >= %lluU) SC_TRAP(); &(",

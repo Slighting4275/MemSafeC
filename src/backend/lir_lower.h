@@ -24,11 +24,15 @@ typedef struct ScLirVar {
     uint8_t size_bytes;
     bool is_f32;
     uint32_t scope_depth;
+    bool in_data;       /* static storage at data_off */
+    uint32_t data_off;
 } ScLirVar;
 
 typedef struct ScLirGlobalConst {
     ScSymId name;
     int64_t val;
+    ScType *type;       /* nullptr for an enumerator, which has no storage */
+    uint32_t data_off;  /* UINT32_MAX until something takes its address */
 } ScLirGlobalConst;
 
 typedef struct ScLirGlobalVar {
@@ -88,7 +92,7 @@ typedef struct ScLirLower {
     size_t var_count;
     size_t var_cap;
 
-    const ScLirGlobalConst *globals;
+    ScLirGlobalConst *globals;
     size_t global_count;
 
     const ScLirGlobalVar *gvars;

@@ -573,8 +573,16 @@ $(TEST_DIR)/io_extent_test: tests/io_extent_test.c tests/test_process.c tests/te
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
+$(TEST_DIR)/static_init_wf_test: tests/static_init_wf_test.c tests/test_process.c tests/test_process.h
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
+
+.PHONY: static-init-wf-test
+static-init-wf-test: $(BIN_RELEASE) $(TEST_DIR)/static_init_wf_test
+	./$(TEST_DIR)/static_init_wf_test ./$(BIN_RELEASE)
+
 SAFETY_TEST_BINS := $(TEST_DIR)/no_unsafe $(TEST_DIR)/review_test $(TEST_DIR)/runtime_fuzz $(TEST_DIR)/io_extent_test \
-	$(TEST_DIR)/pp_wf_test $(TEST_DIR)/parse_wf_test $(TEST_DIR)/thread_wf_test $(TEST_DIR)/builtins_wf_test $(TEST_DIR)/opt_wf_test $(TEST_DIR)/intern_wf_test $(TEST_DIR)/runtime_contract_test $(TEST_DIR)/arena_exit_wf_test $(TEST_DIR)/multi_tu_wf_test $(TEST_DIR)/pkg_wf_test $(TEST_DIR)/selfhost_wf_test
+	$(TEST_DIR)/pp_wf_test $(TEST_DIR)/parse_wf_test $(TEST_DIR)/thread_wf_test $(TEST_DIR)/builtins_wf_test $(TEST_DIR)/opt_wf_test $(TEST_DIR)/intern_wf_test $(TEST_DIR)/runtime_contract_test $(TEST_DIR)/arena_exit_wf_test $(TEST_DIR)/multi_tu_wf_test $(TEST_DIR)/pkg_wf_test $(TEST_DIR)/selfhost_wf_test $(TEST_DIR)/static_init_wf_test
 
 safety-test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(SAFETY_TEST_BINS)
 	./$(TEST_DIR)/filcc_workflows suite safety "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
@@ -780,7 +788,7 @@ $(TEST_DIR)/lifetime_control: verification/lifetime_control.c verification/autho
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter-out src/check/moveck.c $(OBJ_REL_DIR)/check/moveck.o,$(filter %.c %.o,$^)) && mv -f $@.new.$$$$ $@
 
-verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test builtins-wf-test opt-wf-test intern-wf-test runtime-contract-test arena-exit-wf-test multi-tu-wf-test pkg-wf-test selfhost-wf-test $(TEST_DIR)/ownership_test $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
+verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test builtins-wf-test opt-wf-test intern-wf-test runtime-contract-test arena-exit-wf-test multi-tu-wf-test pkg-wf-test selfhost-wf-test static-init-wf-test $(TEST_DIR)/ownership_test $(TEST_DIR)/proof_certificates $(TEST_DIR)/check_refinement $(TEST_DIR)/produce_refinement \
                $(TEST_DIR)/check_bounds_theorem $(TEST_DIR)/check_affine_theorems \
                $(TEST_DIR)/check_translation $(TEST_DIR)/check_translation_rules $(TEST_DIR)/produce_translation \
                $(TEST_DIR)/translation_contracts $(TEST_DIR)/produce_regalloc $(TEST_DIR)/check_regalloc \

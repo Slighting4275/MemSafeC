@@ -384,6 +384,13 @@ static inline void sc_lir_mark(ScLirFunc *fn, enum ScLirContent content) {
     fn->contents |= content;
 }
 
+/* A pointer in .data that the linker fills with the address of static storage. */
+typedef struct ScLirDataPointer {
+    uint32_t offset; /* of the 8-byte pointer in .data */
+    uint32_t target; /* offset of what it points to in .rodata or .data */
+    bool in_rodata;
+} ScLirDataPointer;
+
 typedef struct ScLirProgram {
     ScLirFunc *funcs;
     size_t func_count;
@@ -393,6 +400,8 @@ typedef struct ScLirProgram {
     uint8_t *data;
     size_t data_len;
     size_t data_cap;
+    ScLirDataPointer *data_pointers;
+    size_t data_pointer_count, data_pointer_cap;
     bool trap_overflow;
     bool debug_info;
     bool fp_reassociate;

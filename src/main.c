@@ -141,7 +141,7 @@ int main(int argc, char **argv) {
         sc_frontend_init(&fe, &frontend);
         if (interactive) sc_review_attach(&review, &fe.diag);
         if (o.dump_layouts && sc_frontend_run(&fe, SC_STAGE_TYPED) == SC_STAGE_TYPED) dump_layouts(&fe, &o.target);
-        bool ok = sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED;
+        bool ok = sc_frontend_complete(&fe);
         bool retry = !ok && interactive && sc_review_choose(&review, &fe);
         if (ok) {
             switch (o.command) {

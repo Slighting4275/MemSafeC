@@ -183,8 +183,12 @@ struct ScExpr {
     ScExprKind kind;
     ScSpan span;
     ScType *ty; /* Populated by typeck */
-    uint64_t static_int_value;
-    bool has_static_int_value; /* Folded integer expression used to initialize static storage. */
+    /* A static initializer that is an arithmetic constant, converted to the
+     * object it initializes: a sign- or zero-extended integer, or the bits of a
+     * float or double. */
+    uint64_t static_bits;
+    bool has_static_bits;
+    bool static_narrows; /* The conversion loses more than a sign, which C compilers warn about. */
     ScVrpBinding *vrp_binding; /* Only on identifier expressions. */
     ScSymId required_guard; /* Resolved guarded-global identifier; zero for other bindings. */
     bool is_array_param; /* C passes an array parameter as a pointer. */

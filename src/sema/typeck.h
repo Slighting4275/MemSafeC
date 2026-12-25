@@ -38,6 +38,7 @@ typedef struct ScSemaContext {
 
     ScDropGlue *glue; /* whole structs in declaration order, then temporary cleanups */
     size_t glue_count;
+    const ScExpr *static_slice; /* The first slice that initializes static storage, which no backend can lower. */
 
     ScType *ty_void;
     ScType *ty_bool;

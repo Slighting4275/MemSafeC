@@ -145,7 +145,7 @@ bool sc_link_elf64(const ScTargetInfo *target,
         memcpy(img + data_off, obj->data, data_size);
     }
 
-    /* Patch PC-relative .rodata and .data relocations */
+    /* Patch PC-relative .rodata and .data relocations, and absolute pointers in .data */
     for (size_t r = 0; r < obj->reloc_count; ++r) {
         ScRelocKind rk = obj->relocs[r].kind;
         if (rk == SC_RELOC_X64_RODATA_RIP32 || rk == SC_RELOC_X64_DATA_RIP32) {
@@ -161,6 +161,9 @@ bool sc_link_elf64(const ScTargetInfo *target,
             uint32_t immlo = ((uint32_t)delta & 0x3U) << 29;
             uint32_t immhi = (((uint32_t)delta >> 2) & 0x7FFFFU) << 5;
             wr_u32(img + TEXT_OFF + obj->relocs[r].offset, 0x10000009U | immlo | immhi);
+        } else if (rk == SC_RELOC_DATA_ABS64_RODATA || rk == SC_RELOC_DATA_ABS64_DATA) {
+            uint64_t base = (rk == SC_RELOC_DATA_ABS64_DATA) ? data_off : rodata_off;
+            wr_u64(img + data_off + obj->relocs[r].offset, BASE_VADDR + base + obj->relocs[r].addend);
         }
     }
 

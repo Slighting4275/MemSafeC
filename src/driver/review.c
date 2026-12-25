@@ -64,7 +64,7 @@ static bool check_choice(const ScFrontend *failed, const ScReviewChoice *choice)
     options.diagnostics = quiet;
     ScFrontend probe;
     sc_frontend_init(&probe, &options);
-    bool checked = sc_frontend_run(&probe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED;
+    bool checked = sc_frontend_complete(&probe);
     sc_frontend_destroy(&probe);
     fclose(quiet);
     free(sources);

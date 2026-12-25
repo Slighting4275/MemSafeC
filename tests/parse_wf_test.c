@@ -372,11 +372,51 @@ static void test_prefix_truncation_and_roundtrip(void) {
     sc_arena_destroy(&lex_arena);
 }
 
+/* The lexer joins the brackets that close two subscripts into the `]]` of an
+ * attribute list. Each may close one level, and none may be left over. */
+static void test_nested_subscripts(void) {
+    static const char *const accepted[] = {
+        "int f(void) { return a[b[0]]; }\n",
+        "int f(void) { return a[b[c[0]]]; }\n",
+        "int f(void) { return a[b[c[d[0]]]]; }\n",
+        "int f(void) { return a[b[c[d[e[0]]]]][0]; }\n",
+        "int f(void) { return a[b[0]][c[d[0]]]; }\n",
+        "int f(void) { return a[b[0]..c[1]].len; }\n",
+        "int f(void) { return a[f(b[0])] + a[(b[0])]; }\n",
+        "int f(void) { return a[ b[ 0 ] ]; }\n",
+        "int a[sizeof(int[2])];\nint f(int p[N[0]]) { return 0; }\n",
+        "int f(void) { return a[sizeof(int[_Slice])] + a[b[0].c[1]]; }\n",
+        "[[nodiscard]] int f(void) { [[maybe_unused]] int x = a[b[0]]; return x; }\n",
+        "[[deprecated(\"a[b[0]]\")]] int f(void) { return 0; }\n",
+    };
+    for (size_t i = 0; i < sizeof accepted / sizeof *accepted; ++i) {
+        ParseRunResult r = parse_source_str(accepted[i], 128);
+        CHECK(r.ok && r.error_count == 0);
+    }
+    static const char *const rejected[] = {
+        "int f(void) { return a[b[0]; }\n",
+        "int f(void) { return a[0]]; }\n",
+        "int f(void) { return a[b[0]]]; }\n",
+        "int f(void) { return a[(b[0]]); }\n",
+        "int f(void) { return a[f(b[0]]); }\n",
+        "int f(void) { return a[[0]]; }\n",
+        "int f(void) { int x[2]]; return 0; }\n",
+        "[[nodiscard] int f(void) { return 0; }\n",
+        "[[nodiscard] ] int f(void) { return 0; }\n",
+        "[[nodiscard]]] int f(void) { return 0; }\n",
+    };
+    for (size_t i = 0; i < sizeof rejected / sizeof *rejected; ++i) {
+        ParseRunResult r = parse_source_str(rejected[i], 128);
+        CHECK(!r.ok && r.error_count > 0);
+    }
+}
+
 int main(void) {
     test_cursor_and_sentinel_safety();
     test_recursion_depth_budgets();
     test_adversarial_malformed_and_enum_bounds();
     test_prefix_truncation_and_roundtrip();
+    test_nested_subscripts();
     puts("PASS [parse_wf_test] cursor bounds, recursion budgets, strict progress, transactional TU, enum bounds, roundtrip");
     return 0;
 }

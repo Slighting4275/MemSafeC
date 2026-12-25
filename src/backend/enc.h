@@ -19,6 +19,9 @@ typedef enum ScRelocKind : uint8_t {
     SC_RELOC_X64_WIN64_IMPORT_RIP32, /* M5d: `call [rip+IAT slot]`, addend = ScWinImport */
     SC_RELOC_X64_MACHO_IMPORT_RIP32,
     SC_RELOC_ARM64_MACHO_IMPORT_PAGE,
+    /* An 8-byte absolute address at `offset` in .data; ELF and PE only. */
+    SC_RELOC_DATA_ABS64_RODATA,
+    SC_RELOC_DATA_ABS64_DATA,
 } ScRelocKind;
 
 /* Stable libSystem import order in a native Mach-O image. */
@@ -141,6 +144,8 @@ void sc_codeobj_add_reloc(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScS
 void sc_codeobj_add_reloc_addend(ScCodeObj *obj, ScRelocKind kind, uint32_t offset, ScSymId sym, uint32_t addend);
 void sc_codeobj_set_rodata(ScCodeObj *obj, const uint8_t *data, size_t len);
 void sc_codeobj_set_data(ScCodeObj *obj, const uint8_t *data, size_t len);
+/* Relocations for the pointers that static initializers put in .data. */
+void sc_codeobj_add_data_pointers(ScCodeObj *obj, const ScLirProgram *prog);
 void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame);
 void sc_codeobj_add_location(ScCodeObj *obj, ScArena *arena, uint32_t start, ScLirLocation source,
                             ScLirDebugLive debug_live);

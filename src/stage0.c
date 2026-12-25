@@ -32,7 +32,7 @@ int main(int argc, char **argv) {
     };
     ScFrontend fe;
     sc_frontend_init(&fe, &frontend);
-    bool ok = sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED && sc_library_emit(&fe, &o);
+    bool ok = sc_frontend_complete(&fe) && sc_library_emit(&fe, &o);
     sc_frontend_destroy(&fe);
     free(sources);
     sc_driver_options_destroy(&o);

@@ -159,6 +159,15 @@ ScFrontendStage sc_frontend_run(ScFrontend *fe, ScFrontendStage until) {
     return fe->stage;
 }
 
+bool sc_frontend_complete(ScFrontend *fe) {
+    if (sc_frontend_run(fe, SC_STAGE_CHECKED) != SC_STAGE_CHECKED) return false;
+    if (fe->sema.static_slice == nullptr) return true;
+    sc_diag_error(&fe->diag, "SC0214", fe->sema.static_slice->span,
+                  "a slice with static storage cannot have an initializer; return it from a function");
+    fe->failed = true;
+    return false;
+}
+
 void sc_frontend_destroy(ScFrontend *fe) {
     sc_mir_program_destroy(&fe->mir);
     sc_sema_destroy(&fe->sema);

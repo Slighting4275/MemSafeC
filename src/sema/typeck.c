@@ -5,6 +5,7 @@
 #include "sema/ctype.h"
 #include "sema/exits.h"
 
+#include <math.h>
 #include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,8 @@ typedef struct ScSymEntry {
     ScStmt *local_decl;
     uint64_t int_constant;
     bool has_int_constant;
+    uint64_t static_bits; /* Value of an initialized const scalar, for later static initializers. */
+    bool has_static_bits;
     bool is_array_param;
     bool is_static_storage;
     bool is_atomic;
@@ -1688,6 +1691,8 @@ static bool sc_check_array_initializer(ScTypeChecker *tc, ScExpr *list, const Sc
 static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type);
 static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
 static bool sc_fold_tag(ScTypeChecker *tc, const ScExpr *e, int64_t *out);
+static bool sc_static_value(ScTypeChecker *tc, const ScType *type, const ScExpr *init, uint64_t *bits, bool *narrows);
+static void sc_static_bitfield(const ScTypeChecker *tc, const ScStructField *field, ScExpr *init);
 
 /* Assignable as far as typeck decides: a _Nullable value going into a
  * non-nullable pointer must match in every other way (pointee, const,
@@ -2116,12 +2121,13 @@ static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_t
     ScType *type = sc_check_expr_as(tc, e, init_type);
     if (e != nullptr) type = sc_adopt_literal(tc, e, init_type);
     if (init_type == nullptr || sc_type_is_owned(init_type)) sc_plan_temporary_move(tc, e);
-    if (tc->initializing_static && e != nullptr && type != nullptr &&
-        (sc_type_is_integer(type) || type->kind == SC_TY_ENUM || (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_BOOL))) {
-        int64_t value;
-        if (sc_eval_const_int(tc, e, &value)) {
-            e->static_int_value = (uint64_t)value;
-            e->has_static_int_value = true;
+    if (tc->initializing_static && !tc->unevaluated && e != nullptr && type != nullptr) {
+        const ScType *slot = init_type != nullptr ? init_type : type;
+        if (type->kind == SC_TY_SLICE) {
+            /* Its type is still checked in full; sc_frontend_complete then rejects it. */
+            if (tc->ctx->static_slice == nullptr) tc->ctx->static_slice = e;
+        } else {
+            e->has_static_bits = sc_static_value(tc, slot, e, &e->static_bits, &e->static_narrows);
         }
     }
     return type;
@@ -2132,8 +2138,8 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
 }
 
 /* A file-scope variable's declared type, or the one `auto` takes from its
- * initializer. Inference is limited to the initializers that both backends
- * evaluate: the native one stores any other static initializer as zeros. */
+ * initializer. Inference is limited to the initializers whose value is known
+ * here and to string literals, which both backends evaluate. */
 static ScType *sc_global_type(ScTypeChecker *tc, const ScDecl *d) {
     const ScAstType *declared = d->global.type;
     if (declared->kind != SC_AST_TY_AUTO) return sc_resolve_type(tc, declared);
@@ -2147,10 +2153,9 @@ static ScType *sc_global_type(ScTypeChecker *tc, const ScDecl *d) {
     const ScType *value = sc_check_initializer(tc, init, nullptr);
     tc->initializing_static = was_static;
     if (value == nullptr || value->kind == SC_TY_ERROR) return tc->ctx->ty_error;
-    const ScExpr *literal = init->kind == SC_EXPR_UNARY && init->unary.op == SC_TOK_MINUS ? init->unary.operand : init;
-    if (!init->has_static_int_value && literal->kind != SC_EXPR_FLOAT) {
+    if (!init->has_static_bits && init->kind != SC_EXPR_STR) {
         sc_diag_error(tc->ctx->diag, "SC0214", init->span,
-                      "file-scope `auto` needs an integer constant expression or a floating literal");
+                      "file-scope `auto` needs an arithmetic constant expression or a string literal");
         return tc->ctx->ty_error;
     }
     ScType *type = sc_clone_with_const(tc->ctx->arena, value, declared->is_const);
@@ -3057,6 +3062,9 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 }
                 item->destination_type = item_type;
                 ScType *value_type = sc_check_initializer(tc, item->value, item_type);
+                if (is_struct && item->destination < type->record->field_count) {
+                    sc_static_bitfield(tc, &type->record->fields[item->destination], item->value);
+                }
                 if (item_type != nullptr && item_type->kind == SC_TY_ARRAY && sc_type_needs_drop(item_type) &&
                     item->value->kind != SC_EXPR_INIT_LIST) {
                     sc_diag_error(tc->ctx->diag, "SC0214", item->span, "an owning array requires a brace initializer");
@@ -3102,7 +3110,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
  * a shift count outside the type) is not a constant: the folder never
  * computes it. Types wider than 64 bits are not folded. */
 typedef struct ScConstVal {
-    uint64_t v;
+    uint64_t v; /* For a floating type, which only SC_FOLD_STATIC produces, the bits of a double. */
     ScCType t;
 } ScConstVal;
 
@@ -3110,7 +3118,13 @@ typedef enum ScFoldMode {
     SC_FOLD_VALUE,             /* existing Safe C arithmetic, including signed wrap */
     SC_FOLD_INTEGER_CONSTANT,  /* checked integer constant expression */
     SC_FOLD_UNEVALUATED_CONST,  /* validate the operands of a short-circuited expression */
+    SC_FOLD_STATIC,             /* static initializer: also floating values and earlier const statics */
 } ScFoldMode;
+
+/* Only what C accepts in an integer constant expression. */
+static bool sc_fold_strict(ScFoldMode mode) {
+    return mode == SC_FOLD_INTEGER_CONSTANT || mode == SC_FOLD_UNEVALUATED_CONST;
+}
 
 static constexpr ScCType sc_fold_int = { SC_C_INT, 32, false, false };
 
@@ -3138,6 +3152,102 @@ static bool sc_fold_is_min(uint64_t v, ScCType t) {
     return !t.is_u && v == (UINT64_MAX << (t.bits - 1U));
 }
 
+/* SC_FOLD_STATIC: arithmetic constants of static initializers. Conversions with
+ * no defined result, such as 300.0 to uint8_t, are not constants. */
+static bool sc_fold_is_float(ScConstVal x) { return x.t.kind == SC_C_FLOAT; }
+
+static double sc_fold_double(ScConstVal x) {
+    double f;
+    memcpy(&f, &x.v, sizeof f);
+    return f;
+}
+
+static ScConstVal sc_fold_from_double(double f, ScCType t) {
+    ScConstVal x = { 0, t };
+    memcpy(&x.v, &f, sizeof f);
+    return x;
+}
+
+static bool sc_fold_truth(ScConstVal x) { return sc_fold_is_float(x) ? sc_fold_double(x) != 0.0 : x.v != 0; }
+
+static bool sc_fold_static_conv(ScConstVal x, ScCType to, ScConstVal *out) {
+    if (to.kind == SC_C_BOOL) {
+        *out = (ScConstVal){ sc_fold_truth(x), to };
+        return true;
+    }
+    if (to.kind == SC_C_FLOAT) {
+        double f = 0.0;
+        if (sc_fold_is_float(x)) {
+            f = sc_fold_double(x);
+            if (to.bits == 32 && isfinite(f)) {
+                f = (float)f;
+                if (!isfinite(f)) return false;
+            }
+        } else if (to.bits == 32) {
+            /* One rounding: through double, a 64-bit integer could round twice. */
+            f = x.t.is_u ? (float)x.v : (float)(int64_t)x.v;
+        } else {
+            f = x.t.is_u ? (double)x.v : (double)(int64_t)x.v;
+        }
+        *out = sc_fold_from_double(f, to);
+        return true;
+    }
+    if (to.kind != SC_C_INT || to.bits == 0 || to.bits > 64) return false;
+    if (sc_fold_is_float(x)) {
+        double f = sc_fold_double(x);
+        double end = 2.0 * (double)(UINT64_C(1) << (to.bits - 1U - !to.is_u)); /* The first value too large. */
+        bool above = to.is_u ? f > -1.0 : f >= -end || f > -end - 1.0; /* False for a NaN. */
+        if (!above || f >= end) return false;
+        x = (ScConstVal){ to.is_u ? (uint64_t)f : (uint64_t)(int64_t)f, to };
+    }
+    *out = sc_fold_conv(x, to);
+    return true;
+}
+
+/* Whether converting `from` to `to` changed the value in a way that a C
+ * compiler reports for a constant: a dropped fraction, an inexact integer, or
+ * lost high bits. A mere change of sign, such as -1 in a uint8_t, is not. */
+static bool sc_fold_narrows(ScConstVal from, ScConstVal to) {
+    if (to.t.kind == SC_C_BOOL) return false;
+    if (sc_fold_is_float(from)) {
+        return !sc_fold_is_float(to) && (to.t.is_u ? (double)to.v : (double)(int64_t)to.v) != sc_fold_double(from);
+    }
+    if (sc_fold_is_float(to)) {
+        ScConstVal back = {};
+        return !sc_fold_static_conv(to, from.t, &back) || back.v != from.v;
+    }
+    if (to.t.bits >= from.t.bits || sc_fold_conv(to, from.t).v == from.v) return false;
+    int64_t lowest = (int64_t)(UINT64_MAX << (to.t.bits - 1U));
+    return from.t.is_u || !to.t.is_u || (int64_t)from.v >= 0 || (int64_t)from.v < lowest;
+}
+
+static bool sc_fold_float_binary(ScTokKind op, ScConstVal a, ScConstVal b, ScConstVal *out) {
+    ScCType t = sc_ctype_common_float(a.t, b.t);
+    if (!sc_fold_static_conv(a, t, &a) || !sc_fold_static_conv(b, t, &b)) return false;
+    double x = sc_fold_double(a), y = sc_fold_double(b), r = 0.0;
+    bool single = t.bits == 32, truth = false;
+    switch (op) {
+        case SC_TOK_PLUS:  r = single ? (float)x + (float)y : x + y; break;
+        case SC_TOK_MINUS: r = single ? (float)x - (float)y : x - y; break;
+        case SC_TOK_STAR:  r = single ? (float)x * (float)y : x * y; break;
+        case SC_TOK_SLASH: r = single ? (float)x / (float)y : x / y; break;
+        case SC_TOK_EQEQ:    truth = x == y; break;
+        case SC_TOK_BANG_EQ: truth = x != y; break;
+        case SC_TOK_LT:      truth = x < y; break;
+        case SC_TOK_LT_EQ:   truth = x <= y; break;
+        case SC_TOK_GT:      truth = x > y; break;
+        case SC_TOK_GT_EQ:   truth = x >= y; break;
+        default: return false;
+    }
+    if (op != SC_TOK_PLUS && op != SC_TOK_MINUS && op != SC_TOK_STAR && op != SC_TOK_SLASH) {
+        *out = (ScConstVal){ truth, sc_fold_int };
+        return true;
+    }
+    if (!isfinite(r)) return false; /* Overflow, a division by zero, or an operand that was not finite. */
+    *out = sc_fold_from_double(r, t);
+    return true;
+}
+
 static bool sc_fold(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, ScConstVal *out);
 
 static bool sc_constexpr_value(ScTypeChecker *tc, const ScAstType *ast, const ScType *type,
@@ -3157,16 +3267,17 @@ static bool sc_fold_binary(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, 
     if (!sc_fold(tc, e->binary.lhs, mode, &a)) return false;
     if (op == SC_TOK_AMPAMP || op == SC_TOK_PIPEPIPE) {
         /* the right operand is evaluated only when it decides the result */
-        if ((op == SC_TOK_AMPAMP) == (a.v == 0)) {
-            if (mode != SC_FOLD_VALUE && !sc_fold(tc, e->binary.rhs, SC_FOLD_UNEVALUATED_CONST, &b)) return false;
+        if ((op == SC_TOK_AMPAMP) == !sc_fold_truth(a)) {
+            if (sc_fold_strict(mode) && !sc_fold(tc, e->binary.rhs, SC_FOLD_UNEVALUATED_CONST, &b)) return false;
             *out = (ScConstVal){ op == SC_TOK_PIPEPIPE, sc_fold_int };
             return true;
         }
         if (!sc_fold(tc, e->binary.rhs, mode, &b)) return false;
-        *out = (ScConstVal){ b.v != 0, sc_fold_int };
+        *out = (ScConstVal){ sc_fold_truth(b), sc_fold_int };
         return true;
     }
     if (!sc_fold(tc, e->binary.rhs, mode, &b)) return false;
+    if (sc_fold_is_float(a) || sc_fold_is_float(b)) return sc_fold_float_binary(op, a, b, out);
     if (op == SC_TOK_LSHIFT || op == SC_TOK_RSHIFT) {
         ScCType t = sc_ctype_promote(sc_fold_type(a.t));
         if (t.bits > 64) return false;
@@ -3192,7 +3303,7 @@ static bool sc_fold_binary(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, 
     a = sc_fold_conv(a, t);
     b = sc_fold_conv(b, t);
     int64_t sa = (int64_t)a.v, sb = (int64_t)b.v;
-    if (mode == SC_FOLD_INTEGER_CONSTANT && !t.is_u &&
+    if ((mode == SC_FOLD_INTEGER_CONSTANT || mode == SC_FOLD_STATIC) && !t.is_u &&
         (op == SC_TOK_PLUS || op == SC_TOK_MINUS || op == SC_TOK_STAR)) {
         int64_t value;
         bool overflow = op == SC_TOK_PLUS ? ckd_add(&value, sa, sb)
@@ -3248,6 +3359,12 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
         case SC_EXPR_BOOL:
             *out = (ScConstVal){ e->bool_val ? 1U : 0U, sc_fold_int };
             return true;
+        case SC_EXPR_FLOAT: {
+            if (mode != SC_FOLD_STATIC) return false;
+            ScCType type = sc_ctype_of_expr(target, tc->ctx->diag, e);
+            return type.kind == SC_C_FLOAT &&
+                   sc_fold_static_conv(sc_fold_from_double(e->float_val, (ScCType){ .kind = SC_C_FLOAT, .bits = 64 }), type, out);
+        }
         case SC_EXPR_CHAR:
             *out = (ScConstVal){ sc_fold_reduce((uint64_t)(int64_t)e->char_val, et), et };
             return true;
@@ -3255,9 +3372,23 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             const ScSymEntry *sym = sc_lookup_sym_scoped(tc, e->ident);
             uint64_t bits;
             if (sym != nullptr) {
-                if (!sym->has_int_constant) return false;
-                et = sc_fold_type(sc_ctype_of_type(target, sym->type));
-                bits = sym->int_constant;
+                ScCType type = sc_ctype_of_type(target, sym->type);
+                if (!sym->has_int_constant && (mode != SC_FOLD_STATIC || !sym->has_static_bits)) return false;
+                bits = sym->has_int_constant ? sym->int_constant : sym->static_bits;
+                et = sc_fold_type(type);
+                if (type.kind == SC_C_FLOAT) {
+                    double f;
+                    if (type.bits == 32) {
+                        uint32_t word = (uint32_t)bits;
+                        float single;
+                        memcpy(&single, &word, sizeof single);
+                        f = single;
+                    } else {
+                        memcpy(&f, &bits, sizeof f);
+                    }
+                    *out = sc_fold_from_double(f, type);
+                    return true;
+                }
             } else {
                 size_t earlier = sc_earlier_global(tc, e->ident);
                 if (earlier == SIZE_MAX) return false;
@@ -3286,16 +3417,17 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
         }
         case SC_EXPR_INIT_LIST: {
             ScCType type = sc_ctype_of_type(target, e->ty);
-            if (mode == SC_FOLD_VALUE || !sc_ctype_is_int(type) || type.bits > 64 ||
-                e->init_list.count > 1) return false;
-            ScConstVal item = {};
+            if (mode == SC_FOLD_VALUE || type.kind == SC_C_OTHER || type.bits > 64 || e->init_list.count > 1 ||
+                (mode != SC_FOLD_STATIC && !sc_ctype_is_int(type))) return false;
+            ScConstVal item = { 0, sc_fold_int };
             if (e->init_list.count == 1 && !sc_fold(tc, e->init_list.items[0].value, mode, &item)) return false;
+            if (mode == SC_FOLD_STATIC) return sc_fold_static_conv(item, type, out);
             *out = sc_fold_conv(item, type);
             return true;
         }
         case SC_EXPR_TYPE_QUERY: {
             if (!e->type_query.alignment) {
-                if (mode != SC_FOLD_VALUE) {
+                if (sc_fold_strict(mode)) {
                     if (!sc_complete_object_type(tc, e->type_query.resolved_type)) return false;
                     *out = (ScConstVal){ e->type_query.value, et };
                     return true;
@@ -3315,15 +3447,20 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             const ScExpr *operand = e->sizeof_expr.expr;
             const ScType *t = operand != nullptr ? operand->ty : nullptr;
             if (t == nullptr || t->kind == SC_TY_ERROR) return false;
-            if (mode != SC_FOLD_VALUE && !sc_complete_object_type(tc, t)) return false;
+            if (sc_fold_strict(mode) && !sc_complete_object_type(tc, t)) return false;
             *out = (ScConstVal){ e->sizeof_expr.value, et };
             return true;
         }
         case SC_EXPR_CAST: {
             ScCType to = sc_ctype_of_expr(target, tc->ctx->diag, e);
-            if (to.kind != SC_C_BOOL && (!sc_ctype_is_int(to) || to.bits > 64)) return false;
+            if (mode != SC_FOLD_STATIC && to.kind != SC_C_BOOL && (!sc_ctype_is_int(to) || to.bits > 64)) return false;
             ScConstVal x = {};
             if (!sc_fold(tc, e->cast.expr, mode, &x)) return false;
+            if (mode == SC_FOLD_STATIC) {
+                if (!sc_fold_static_conv(x, to, out)) return false;
+                if (to.kind == SC_C_BOOL) out->t = sc_fold_int;
+                return true;
+            }
             *out = sc_fold_conv(x, to.kind == SC_C_BOOL ? (ScCType){ SC_C_BOOL, 1, true, false } : to);
             if (to.kind == SC_C_BOOL) out->t = sc_fold_int;
             return true;
@@ -3332,7 +3469,12 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             ScConstVal x = {};
             if (!sc_fold(tc, e->unary.operand, mode, &x)) return false;
             if (e->unary.op == SC_TOK_BANG) {
-                *out = (ScConstVal){ x.v == 0, sc_fold_int };
+                *out = (ScConstVal){ !sc_fold_truth(x), sc_fold_int };
+                return true;
+            }
+            if (sc_fold_is_float(x)) {
+                if (e->unary.op != SC_TOK_PLUS && e->unary.op != SC_TOK_MINUS) return false;
+                *out = e->unary.op == SC_TOK_PLUS ? x : sc_fold_from_double(-sc_fold_double(x), x.t);
                 return true;
             }
             ScCType t = sc_ctype_promote(sc_fold_type(x.t));
@@ -3341,7 +3483,7 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             switch (e->unary.op) {
                 case SC_TOK_PLUS:  *out = x; return true;
                 case SC_TOK_MINUS:
-                    if (mode == SC_FOLD_INTEGER_CONSTANT && sc_fold_is_min(x.v, t)) return false;
+                    if ((mode == SC_FOLD_INTEGER_CONSTANT || mode == SC_FOLD_STATIC) && sc_fold_is_min(x.v, t)) return false;
                     *out = (ScConstVal){ sc_fold_reduce(0U - x.v, t), t };
                     return true;
                 case SC_TOK_TILDE: *out = (ScConstVal){ sc_fold_reduce(~x.v, t), t }; return true;
@@ -3354,10 +3496,15 @@ static bool sc_fold_impl(ScTypeChecker *tc, const ScExpr *e, ScFoldMode mode, Sc
             ScConstVal c = {}, x = {}, y = {};
             if (!sc_fold(tc, e->ternary.cond, mode, &c)) return false;
             /* C evaluates only the chosen arm, but the result has the common type of both */
-            if (!sc_fold(tc, c.v != 0 ? e->ternary.then_expr : e->ternary.else_expr, mode, &x)) return false;
-            const ScExpr *other = c.v != 0 ? e->ternary.else_expr : e->ternary.then_expr;
-            if (mode != SC_FOLD_VALUE && !sc_fold(tc, other, SC_FOLD_UNEVALUATED_CONST, &y)) return false;
-            y.t = sc_fold_type(sc_ctype_of_expr(target, tc->ctx->diag, other));
+            if (!sc_fold(tc, sc_fold_truth(c) ? e->ternary.then_expr : e->ternary.else_expr, mode, &x)) return false;
+            const ScExpr *other = sc_fold_truth(c) ? e->ternary.else_expr : e->ternary.then_expr;
+            if (sc_fold_strict(mode) && !sc_fold(tc, other, SC_FOLD_UNEVALUATED_CONST, &y)) return false;
+            y.t = sc_ctype_of_expr(target, tc->ctx->diag, other);
+            if (mode == SC_FOLD_STATIC) {
+                ScCType floating = sc_ctype_common_float(x.t, y.t);
+                if (floating.kind == SC_C_FLOAT) return sc_fold_static_conv(x, floating, out);
+            }
+            y.t = sc_fold_type(y.t);
             ScCType t = sc_ctype_common(sc_fold_type(x.t), y.t);
             if (!sc_ctype_is_int(t) || t.bits > 64) return false;
             *out = sc_fold_conv(x, t);
@@ -3384,6 +3531,45 @@ static bool sc_eval_const_int(ScTypeChecker *tc, const ScExpr *e, int64_t *out) 
     if (!sc_fold(tc, e, SC_FOLD_VALUE, &v)) return false;
     *out = (int64_t)v.v;
     return true;
+}
+
+/* The value of a scalar initializer with static storage in a slot of type
+ * `type`, as ScExpr.static_bits describes it. False if it is not an arithmetic
+ * constant or its value does not fit a floating or integer slot at all. */
+static bool sc_static_value(ScTypeChecker *tc, const ScType *type, const ScExpr *init, uint64_t *bits, bool *narrows) {
+    ScCType to = sc_ctype_of_type(tc->ctx->target, type);
+    if (to.kind == SC_C_OTHER || to.bits == 0 || to.bits > 64) return false;
+    ScConstVal from = {}, value = {};
+    if (!sc_fold(tc, init, SC_FOLD_STATIC, &from) || !sc_fold_static_conv(from, to, &value)) return false;
+    *narrows = sc_fold_narrows(from, value);
+    *bits = value.v;
+    if (to.kind == SC_C_FLOAT && to.bits == 32) {
+        float single = (float)sc_fold_double(value);
+        uint32_t word;
+        memcpy(&word, &single, sizeof word);
+        *bits = word;
+    }
+    return true;
+}
+
+/* Reduces a bitfield's static value from its declared type to its width. */
+static void sc_static_bitfield(const ScTypeChecker *tc, const ScStructField *field, ScExpr *init) {
+    ScCType type = sc_ctype_of_type(tc->ctx->target, field->type);
+    if (!field->is_bitfield || !init->has_static_bits || !sc_ctype_is_int(type) || field->bit_width >= type.bits) return;
+    ScCType narrow = type;
+    narrow.bits = field->bit_width;
+    uint64_t reduced = sc_fold_reduce(init->static_bits, narrow);
+    if (reduced != init->static_bits) init->static_narrows = true;
+    init->static_bits = reduced;
+}
+
+/* Later static initializers can read an initialized const scalar. */
+static void sc_record_static_value(ScTypeChecker *tc, ScSymEntry *entry, const ScAstType *ast, const ScExpr *init) {
+    bool constant = ast->is_constexpr || (entry->is_const && entry->is_static_storage &&
+                                          !entry->is_atomic && !entry->is_thread_local);
+    if (!constant || init == nullptr || entry->type == nullptr || entry->type->is_volatile) return;
+    bool narrows;
+    entry->has_static_bits = sc_static_value(tc, entry->type, init, &entry->static_bits, &narrows);
 }
 
 static void sc_check_switch_label(ScTypeChecker *tc, ScSwitchCase *cases, size_t index,
@@ -3670,6 +3856,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 entry->int_constant = bits;
                 entry->has_int_constant = true;
             }
+            sc_record_static_value(tc, entry, s->var.type, s->var.init);
             sc_check_const_array_owner(tc, ty, s->var.is_const, s->span);
             if (s->var.is_static) {
                 sc_check_array_storage(tc, ty, s->span);
@@ -4268,6 +4455,7 @@ static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
         entry->int_constant = bits;
         entry->has_int_constant = true;
     }
+    sc_record_static_value(tc, entry, d->global.type, d->global.init);
 }
 
 bool sc_typecheck(ScArena *arena,

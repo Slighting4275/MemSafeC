@@ -2683,6 +2683,7 @@ bool sc_encode_x86_64(ScInterner *intern,
 
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     sc_codeobj_set_data(out_obj, prog->data, prog->data_len);
+    sc_codeobj_add_data_pointers(out_obj, prog);
     X64Encoder encoder = { .is_win = is_win, .win_fd_table = UINT32_MAX };
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {

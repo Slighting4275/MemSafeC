@@ -13,6 +13,7 @@
  *                          from kernel32.dll (ExitProcess) and ucrtbase.dll
  *                          (puts, malloc, free) + .xdata UNWIND_INFO
  *   - .pdata (RVA 0x3000): RUNTIME_FUNCTION unwind entries for every function
+ *   - .data and .reloc when static storage exists and holds pointers
  */
 
 static void pe_u16(uint8_t *p, uint16_t v) {
@@ -35,6 +36,39 @@ static void pe_u64(uint8_t *p, uint64_t v) {
 static uint32_t pe_align(uint32_t v, uint32_t a) {
     uint32_t r = v % a;
     return r == 0 ? v : v + (a - r);
+}
+
+static bool pe_is_data_pointer(const ScReloc *reloc) {
+    return reloc->kind == SC_RELOC_DATA_ABS64_RODATA || reloc->kind == SC_RELOC_DATA_ABS64_DATA;
+}
+
+/* Base relocations: the loader adjusts each absolute pointer in .data when it
+ * moves the image. One block per page that has any; returns their size and
+ * writes them to `out` unless it is nullptr. */
+static uint32_t pe_base_relocs(const ScCodeObj *obj, uint32_t data_rva, uint32_t page_size, uint8_t *out) {
+    uint32_t size = 0;
+    bool any = false;
+    for (size_t r = 0; r < obj->reloc_count && !any; ++r) any = pe_is_data_pointer(&obj->relocs[r]);
+    if (!any) return 0;
+    for (uint32_t page = 0; page < obj->data_len; page += page_size) {
+        uint32_t entries = 0;
+        for (size_t r = 0; r < obj->reloc_count; ++r) {
+            const ScReloc *reloc = &obj->relocs[r];
+            if (!pe_is_data_pointer(reloc) || reloc->offset / page_size != page / page_size) continue;
+            if (out != nullptr) {
+                pe_u16(out + size + 8 + entries * 2, (uint16_t)(10U << 12 | reloc->offset % page_size)); /* DIR64 */
+            }
+            entries++;
+        }
+        if (entries == 0) continue;
+        uint32_t block = pe_align(8 + entries * 2, 4); /* Padding is an ABSOLUTE entry, which is zero. */
+        if (out != nullptr) {
+            pe_u32(out + size, data_rva + page);
+            pe_u32(out + size + 4, block);
+        }
+        size += block;
+    }
+    return size;
 }
 
 bool sc_link_pe32plus(const ScTargetInfo *target,
@@ -87,7 +121,12 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
 
     uint32_t size_of_image = has_data ? (data_rva + pe_align(data_vsz, SECT_ALIGN))
                                       : (pdata_rva + pe_align(pdata_vsz, SECT_ALIGN));
-    uint32_t total_file_sz = data_file_off + data_raw_sz;
+    uint32_t reloc_vsz = has_data ? pe_base_relocs(obj, data_rva, SECT_ALIGN, nullptr) : 0U;
+    uint32_t reloc_raw_sz = pe_align(reloc_vsz, FILE_ALIGN);
+    uint32_t reloc_rva = size_of_image;
+    uint32_t reloc_file_off = data_file_off + data_raw_sz;
+    size_of_image += pe_align(reloc_vsz, SECT_ALIGN);
+    uint32_t total_file_sz = reloc_file_off + reloc_raw_sz;
 
     uint8_t *img = calloc(1, total_file_sz);
     if (img == nullptr) return false;
@@ -101,7 +140,8 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     pe[0] = 'P'; pe[1] = 'E'; pe[2] = 0; pe[3] = 0;
     uint8_t *coff = pe + 4;
     pe_u16(coff + 0, 0x8664); /* IMAGE_FILE_MACHINE_AMD64 */
-    pe_u16(coff + 2, has_data ? 4 : 3); /* NumberOfSections: .text, .rdata, .pdata [, .data] */
+    /* NumberOfSections: .text, .rdata, .pdata [, .data [, .reloc]] */
+    pe_u16(coff + 2, reloc_vsz > 0 ? 5 : has_data ? 4 : 3);
     pe_u16(coff + 16, 240);   /* SizeOfOptionalHeader */
     pe_u16(coff + 18, 0x0022);/* EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE */
 
@@ -118,7 +158,7 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     pe_u16(opt + 0, 0x020B); /* PE32+ */
     opt[2] = 14; opt[3] = 0; /* Linker version */
     pe_u32(opt + 4, text_raw_sz);
-    pe_u32(opt + 8, rdata_raw_sz + pdata_raw_sz + data_raw_sz);
+    pe_u32(opt + 8, rdata_raw_sz + pdata_raw_sz + data_raw_sz + reloc_raw_sz);
     pe_u32(opt + 16, text_rva + obj->entry_offset); /* AddressOfEntryPoint */
     pe_u32(opt + 20, text_rva);                     /* BaseOfCode */
     pe_u64(opt + 24, IMAGE_BASE);
@@ -144,6 +184,11 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
     /* [3] Exception Table (.pdata) */
     pe_u32(dd + 3 * 8 + 0, pdata_rva);
     pe_u32(dd + 3 * 8 + 4, pdata_vsz);
+    /* [5] Base Relocation Table (.reloc) */
+    if (reloc_vsz > 0) {
+        pe_u32(dd + 5 * 8 + 0, reloc_rva);
+        pe_u32(dd + 5 * 8 + 4, reloc_vsz);
+    }
     /* [12] IAT */
     pe_u32(dd + 12 * 8 + 0, rdata_rva + OFF_K32_IAT);
     pe_u32(dd + 12 * 8 + 4, OFF_K32_NAME - OFF_K32_IAT); /* both IATs */
@@ -184,6 +229,15 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
         pe_u32(sh + 16, data_raw_sz);
         pe_u32(sh + 20, data_file_off);
         pe_u32(sh + 36, 0xC0000040U); /* INITIALIZED_DATA | READ | WRITE */
+    }
+    if (reloc_vsz > 0) {
+        sh += 40;
+        memcpy(sh + 0, ".reloc", 6);
+        pe_u32(sh + 8, reloc_vsz);
+        pe_u32(sh + 12, reloc_rva);
+        pe_u32(sh + 16, reloc_raw_sz);
+        pe_u32(sh + 20, reloc_file_off);
+        pe_u32(sh + 36, 0x42000040U); /* INITIALIZED_DATA | DISCARDABLE | READ */
     }
 
     /* 5. Copy .text and patch RIP-relative relocations */
@@ -272,6 +326,13 @@ bool sc_link_pe32plus(const ScTargetInfo *target,
 
     if (has_data) {
         memcpy(img + data_file_off, obj->data, obj->data_len);
+        for (size_t r = 0; r < obj->reloc_count; ++r) {
+            const ScReloc *reloc = &obj->relocs[r];
+            if (!pe_is_data_pointer(reloc)) continue;
+            uint32_t base = reloc->kind == SC_RELOC_DATA_ABS64_DATA ? data_rva : rdata_rva + OFF_RODATA;
+            pe_u64(img + data_file_off + reloc->offset, IMAGE_BASE + base + reloc->addend);
+        }
+        (void)pe_base_relocs(obj, data_rva, SECT_ALIGN, img + reloc_file_off);
     }
 
     FILE *fp = fopen(out_path, "wb");

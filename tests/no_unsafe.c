@@ -120,11 +120,11 @@ static const Rejection REJECTIONS[] = {
     { "SC0207", "auto g = 5; int main(void) { return g; }\n" },
     { "SC0207", "static auto g = 5; int main(void) { return g; }\n" },
     { "SC0214", "static const auto g; int main(void) { return 0; }\n" },
-    { "SC0214", "static const auto s = \"abc\"; int main(void) { return 0; }\n" },
+    { "SC0214", "static const int a = 3; static const auto g = &a; int main(void) { return *g; }\n" },
     { "SC0214", "static const auto g = nullptr; int main(void) { return 0; }\n" },
     { "SC0214", "static const auto g = {1}; int main(void) { return 0; }\n" },
     { "SC0214", "static int f(void) { return 1; } static const auto g = f(); int main(void) { return g; }\n" },
-    { "SC0214", "static const int a = 3; static const auto g = a; int main(void) { return g; }\n" },
+    { "SC0214", "static const int a[2] = {1, 2}; static const auto g = a[0]; int main(void) { return g; }\n" },
     { "SC0212", "static const auto g = g; int main(void) { return 0; }\n" },
     { "SC0228", "static const auto a[2] = {1, 2}; int main(void) { return 0; }\n" },
     { "SC0228", "static const auto *p = nullptr; int main(void) { return 0; }\n" },
@@ -353,14 +353,18 @@ int main(int argc, char **argv) {
         "static const enum Level typed_level = HIGH;\n"
         "static constexpr auto COUNT = 6;\n"
         "static const auto twice = COUNT * 2;\n"
+        "static const auto next = twice + g;\n"
+        "static const auto text = \"abc\";\n"
         "typedef uint8_t Row[COUNT];\n"
         "struct Sized { uint8_t rows[COUNT]; uint8_t word[sizeof(COUNT)]; };\n"
         "static_assert(sizeof(g) == 4 && sizeof(wide) == 8 && sizeof(big) == 4 && sizeof(narrow) == 1 &&\n"
         "              sizeof(ready) == 1 && sizeof(single) == 4 && sizeof(real) == 8);\n"
+        "static_assert(_Generic(text, const char *: 1, default: 0) && sizeof(next) == 4);\n"
         "static_assert(_Generic(g, int: 1, default: 0) && _Generic(big, unsigned: 1, default: 0));\n"
         "int main(void) { constexpr auto LOCAL = 3; uint8_t bytes[LOCAL] = {};\n"
         "return g == 5 && wide == -5000000000 && big / 1000000000U == 4 && narrow == 200 && ready &&\n"
         "single * 2.0F == 5.0F && real * 2.0 == -5.0 && level == HIGH && typed_level == HIGH && twice == 12 &&\n"
+        "next == 17 && *text == 97 &&\n"
         "sizeof(Row) == 6 && sizeof(struct Sized) == 10 && sizeof(bytes) == 3 ? 0 : 1; }\n");
     require_checked_program(compiler, source, output, include_dir, "");
     write_source(source,

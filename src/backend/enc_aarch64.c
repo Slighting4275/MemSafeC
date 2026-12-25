@@ -1358,6 +1358,7 @@ bool sc_encode_aarch64(ScInterner *intern,
 
     sc_codeobj_set_rodata(out_obj, prog->rodata, prog->rodata_len);
     sc_codeobj_set_data(out_obj, prog->data, prog->data_len);
+    sc_codeobj_add_data_pointers(out_obj, prog);
     out_obj->entry_offset = 0;
     if (target->os == SC_OS_LINUX) {
         sc_cfi_begin(out_obj, SC_ARCH_AARCH64);

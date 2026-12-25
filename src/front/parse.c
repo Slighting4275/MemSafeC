@@ -28,6 +28,7 @@ typedef struct ScParser {
     const ScLocalTag *block_tags;
     const ScLocalTag *all_local_tags;
     size_t local_tag_count;
+    size_t half_closed; /* 1 + the position of a `]]` whose first `]` is already used, or 0. */
 } ScParser;
 
 static const ScLocalTag *sc_find_local_tag(const ScParser *p, ScSymId name, const ScLocalTag *stop) {
@@ -101,6 +102,28 @@ static bool sc_expect(ScParser *p, ScTokKind kind, const char *msg) {
     }
     sc_diag_error(p->diag, "SC0110", sc_peek(p).span, msg);
     return false;
+}
+
+/* The `]` that closes a subscript or an array or slice declarator. The lexer
+ * joins two adjacent brackets into the `]]` that ends an attribute list, but in
+ * a[b[0]] they close two subscripts. Each call takes one half; the token is
+ * consumed with its second half. */
+static bool sc_expect_rbracket(ScParser *p, ScSpan *span, const char *msg) {
+    ScToken t = sc_peek(p);
+    *span = t.span;
+    if (t.kind != SC_TOK_RBRACKET2 || p->diag->recursion_limit_exceeded) {
+        return sc_expect(p, SC_TOK_RBRACKET, msg);
+    }
+    bool second = p->half_closed == p->pos + 1;
+    span->len = 1;
+    if (second) {
+        span->offset++;
+        p->half_closed = 0;
+        sc_advance(p);
+    } else {
+        p->half_closed = p->pos + 1;
+    }
+    return true;
 }
 
 static void sc_register_typedef(ScParser *p, ScSymId name) {
@@ -625,7 +648,7 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
     if (sc_peek(p).kind == SC_TOK_LBRACKET && sc_peek_at(p, 1).kind == SC_TOK_KW_SLICE) {
         ScToken lb = sc_advance(p);
         sc_advance(p); /* _Slice */
-        if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after _Slice")) {
+        if (!sc_expect_rbracket(p, &(ScSpan){}, "expected ']' after _Slice")) {
             return nullptr;
         }
         ScAstType *sl = sc_arena_alloc(p->arena, ScAstType);
@@ -746,7 +769,7 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
     ScAstType **suffix = &ty;
     while (sc_match(p, SC_TOK_LBRACKET)) {
         if (sc_match(p, SC_TOK_KW_SLICE)) {
-            if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after _Slice")) {
+            if (!sc_expect_rbracket(p, &(ScSpan){}, "expected ']' after _Slice")) {
                 return nullptr;
             }
             ScAstType *sl = sc_arena_alloc(p->arena, ScAstType);
@@ -770,7 +793,7 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
                 arr->array.len_expr = sc_parse_expr(p);
                 if (arr->array.len_expr == nullptr) return nullptr;
             }
-            if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' in array declarator")) {
+            if (!sc_expect_rbracket(p, &(ScSpan){}, "expected ']' in array declarator")) {
                 return nullptr;
             }
             *suffix = arr;
@@ -1086,21 +1109,21 @@ static ScExpr *sc_parse_postfix(ScParser *p) {
             if (sc_match(p, SC_TOK_DOTDOT)) {
                 ScExpr *hi = sc_parse_expr(p);
                 if (hi == nullptr) return nullptr;
-                ScToken rb = sc_peek(p);
-                if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after sub-slice")) return nullptr;
+                ScSpan rb;
+                if (!sc_expect_rbracket(p, &rb, "expected ']' after sub-slice")) return nullptr;
                 ScExpr *sub = sc_arena_alloc(p->arena, ScExpr);
                 sub->kind = SC_EXPR_SUBSLICE;
-                sub->span = sc_span_merge(expr->span, rb.span);
+                sub->span = sc_span_merge(expr->span, rb);
                 sub->subslice.base = expr;
                 sub->subslice.lo = first;
                 sub->subslice.hi = hi;
                 expr = sub;
             } else {
-                ScToken rb = sc_peek(p);
-                if (!sc_expect(p, SC_TOK_RBRACKET, "expected ']' after index")) return nullptr;
+                ScSpan rb;
+                if (!sc_expect_rbracket(p, &rb, "expected ']' after index")) return nullptr;
                 ScExpr *idx = sc_arena_alloc(p->arena, ScExpr);
                 idx->kind = SC_EXPR_INDEX;
-                idx->span = sc_span_merge(expr->span, rb.span);
+                idx->span = sc_span_merge(expr->span, rb);
                 idx->index.base = expr;
                 idx->index.index = first;
                 expr = idx;

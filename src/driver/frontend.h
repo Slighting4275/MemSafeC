@@ -84,6 +84,10 @@ void sc_frontend_init(ScFrontend *fe, const ScFrontendOptions *options);
  * furthest stage reached. Call again with a later stage to continue. */
 ScFrontendStage sc_frontend_run(ScFrontend *fe, ScFrontendStage until);
 
+/* Runs every stage, then rejects what is well typed but has no lowering in
+ * either backend. True if the program can be compiled. */
+[[nodiscard]] bool sc_frontend_complete(ScFrontend *fe);
+
 void sc_frontend_destroy(ScFrontend *fe);
 
 #endif /* SC_DRIVER_FRONTEND_H */

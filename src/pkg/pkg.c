@@ -578,7 +578,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         if (parsed_decls == nullptr) abort();
         memcpy(parsed_decls, fe.tu.decls, parsed_decl_count * sizeof(*parsed_decls));
     }
-    bool ok = sc_frontend_run(&fe, SC_STAGE_CHECKED) == SC_STAGE_CHECKED;
+    bool ok = sc_frontend_complete(&fe);
     const ScFilcBridgeAbi bridge_abi = {
         .intern = &fe.intern,
         .sema = &fe.sema,

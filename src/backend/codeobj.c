@@ -89,6 +89,14 @@ void sc_codeobj_set_data(ScCodeObj *obj, const uint8_t *data, size_t len) {
     }
 }
 
+void sc_codeobj_add_data_pointers(ScCodeObj *obj, const ScLirProgram *prog) {
+    for (size_t i = 0; i < prog->data_pointer_count; ++i) {
+        const ScLirDataPointer *pointer = &prog->data_pointers[i];
+        sc_codeobj_add_reloc_addend(obj, pointer->in_rodata ? SC_RELOC_DATA_ABS64_RODATA : SC_RELOC_DATA_ABS64_DATA,
+                                    pointer->offset, SC_SYM_NONE, pointer->target);
+    }
+}
+
 void sc_codeobj_add_func(ScCodeObj *obj, ScSymId name, uint32_t start, uint32_t end, uint32_t frame) {
     if (obj->func_count >= obj->func_cap) {
         size_t nc = obj->func_cap == 0 ? 16 : obj->func_cap * 2;
