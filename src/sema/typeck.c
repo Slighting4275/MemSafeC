@@ -1262,11 +1262,6 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             uint64_t len;
             if (!sc_array_bound(tc, at->array.len_expr, at->span, &len)) return tc->ctx->ty_error;
             ScType *elem = sc_resolve_type(tc, at->array.elem);
-            if (elem == nullptr) {
-                sc_diag_error(tc->ctx->diag, "SC0228", at->span,
-                              "`auto` type inference needs a plain identifier declarator (no array, pointer or slice)");
-                return tc->ctx->ty_error;
-            }
             if (elem == tc->ctx->ty_error) return elem;
             if (!sc_complete_object_type(tc, elem)) {
                 sc_diag_error(tc->ctx->diag, "SC0233", at->span, "array element must have complete object type");
@@ -1300,7 +1295,10 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             return t;
         }
         case SC_AST_TY_AUTO:
-            return nullptr; /* Resolved from initializer in SC_STMT_VAR */
+            /* A variable's own `auto` is inferred by its declaration and never gets here. */
+            sc_diag_error(tc->ctx->diag, "SC0228", at->span,
+                          "`auto` can only be the whole type of an initialized variable (no array, pointer or slice)");
+            return tc->ctx->ty_error;
         case SC_AST_TY_TYPEOF: {
             ScType *t;
             if (at->typeof_t.type != nullptr) {
@@ -2119,7 +2117,7 @@ static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_t
     if (e != nullptr) type = sc_adopt_literal(tc, e, init_type);
     if (init_type == nullptr || sc_type_is_owned(init_type)) sc_plan_temporary_move(tc, e);
     if (tc->initializing_static && e != nullptr && type != nullptr &&
-        (sc_type_is_integer(type) || (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_BOOL))) {
+        (sc_type_is_integer(type) || type->kind == SC_TY_ENUM || (type->kind == SC_TY_PRIM && type->prim == SC_PRIM_BOOL))) {
         int64_t value;
         if (sc_eval_const_int(tc, e, &value)) {
             e->static_int_value = (uint64_t)value;
@@ -2131,6 +2129,32 @@ static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_t
 
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
     return sc_check_expr_as(tc, e, nullptr);
+}
+
+/* A file-scope variable's declared type, or the one `auto` takes from its
+ * initializer. Inference is limited to the initializers that both backends
+ * evaluate: the native one stores any other static initializer as zeros. */
+static ScType *sc_global_type(ScTypeChecker *tc, const ScDecl *d) {
+    const ScAstType *declared = d->global.type;
+    if (declared->kind != SC_AST_TY_AUTO) return sc_resolve_type(tc, declared);
+    ScExpr *init = d->global.init;
+    if (init == nullptr) {
+        sc_diag_error(tc->ctx->diag, "SC0214", d->span, "auto variable requires an initializer");
+        return tc->ctx->ty_error;
+    }
+    bool was_static = tc->initializing_static;
+    tc->initializing_static = true;
+    const ScType *value = sc_check_initializer(tc, init, nullptr);
+    tc->initializing_static = was_static;
+    if (value == nullptr || value->kind == SC_TY_ERROR) return tc->ctx->ty_error;
+    const ScExpr *literal = init->kind == SC_EXPR_UNARY && init->unary.op == SC_TOK_MINUS ? init->unary.operand : init;
+    if (!init->has_static_int_value && literal->kind != SC_EXPR_FLOAT) {
+        sc_diag_error(tc->ctx->diag, "SC0214", init->span,
+                      "file-scope `auto` needs an integer constant expression or a floating literal");
+        return tc->ctx->ty_error;
+    }
+    ScType *type = sc_clone_with_const(tc->ctx->arena, value, declared->is_const);
+    return declared->is_volatile ? sc_qualify_volatile(tc->ctx->arena, type) : type;
 }
 
 /* Typedefs and record fields are checked before global initializers. An earlier
@@ -2200,10 +2224,10 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                     uint32_t saved_tu = tc->current_tu_id;
                     tc->earlier_decl_count = earlier;
                     tc->current_tu_id = tc->earlier_decls[earlier]->tu_id;
-                    ScType *type = sc_resolve_type(tc, tc->earlier_decls[earlier]->global.type);
+                    ScType *type = sc_global_type(tc, tc->earlier_decls[earlier]);
                     tc->earlier_decl_count = saved;
                     tc->current_tu_id = saved_tu;
-                    return type != nullptr ? type : tc->ctx->ty_error;
+                    return type;
                 }
                 sc_diag_error(tc->ctx->diag, "SC0212", e->span, "undeclared identifier");
                 e->ty = tc->ctx->ty_error;
@@ -3585,25 +3609,9 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 sc_diag_error(tc->ctx->diag, "SC0207", s->span,
                               "unsynchronized mutable static variable is forbidden in safe mode");
             }
-            ScType *ty = sc_resolve_type(tc, s->var.type);
+            /* Null until the initializer gives `auto` its type. */
+            ScType *ty = s->var.type->kind == SC_AST_TY_AUTO ? nullptr : sc_resolve_type(tc, s->var.type);
             if (!sc_require_complete_record(tc, ty, s->span)) return;
-            /* M5d: C23 infers `auto` only for a plain identifier declarator.
-             * `auto a[4] = {...}` left a null element type that the native
-             * back end then dereferenced (found by the extended fuzz pass). */
-            for (const ScType *h = ty; h != nullptr;) {
-                const ScType *next = h->kind == SC_TY_ARRAY ? h->array.elem
-                                   : h->kind == SC_TY_PTR   ? h->ptr.inner
-                                   : h->kind == SC_TY_SLICE ? h->slice.elem
-                                                            : h;
-                if (next == h) break;
-                if (next == nullptr) {
-                    sc_diag_error(tc->ctx->diag, "SC0228", s->span,
-                                  "`auto` type inference needs a plain identifier declarator (no array, pointer or slice)");
-                    ty = tc->ctx->ty_error;
-                    break;
-                }
-                h = next;
-            }
             /* M5d: a second declaration of a name in the same block scope
              * (C 6.7p3) was accepted and silently shadowed in native code. */
             for (size_t i = tc->sym_count; i > 0 && tc->syms[i - 1].scope_depth == tc->scope_depth; --i) {
@@ -4219,7 +4227,8 @@ static bool sc_supported_packed_field(const ScTargetInfo *target, ScType *type) 
 }
 
 static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
-    ScType *type = sc_resolve_type(tc, d->global.type);
+    bool inferred = d->global.type->kind == SC_AST_TY_AUTO; /* sc_global_type then checks the initializer. */
+    ScType *type = sc_global_type(tc, d);
     if (!sc_require_complete_record(tc, type, d->span)) return;
     bool is_builtin_mutex = (type->kind == SC_TY_STRUCT && type->record != nullptr &&
                              type->record->is_mutex);
@@ -4234,7 +4243,9 @@ static void sc_check_global(ScTypeChecker *tc, ScDecl *d) {
     }
     d->global.resolved_type = type;
     sc_check_array_storage(tc, type, d->span);
-    if (d->global.init != nullptr) {
+    if (inferred) {
+        /* Its type is the initializer's. */
+    } else if (d->global.init != nullptr) {
         tc->initializing_static = true;
         ScType *ity = sc_check_initializer(tc, d->global.init, type);
         tc->initializing_static = false;

@@ -40,3 +40,18 @@ The build has three steps and uses no checked-in generated C:
 `emit-c --lib` runs every check that `emit-c` runs and keeps the bounds checks. It differs in output only: static functions may be unused, and `main` is rejected with `SC0016`. The checker guarantees the unit's own code, not its C callers. A C caller must pass non-null pointers and slices whose length matches their storage.
 
 `make selfhost-wf-test` requires that `build/safec23` emit the same bytes as stage 0 for the unit and its header, that the module give the same answers through `filcc`, the native backend and the C API, and that both stages reject unsafe library units. The fixed point covers emitted C text, not executables: `filcc -O2` output varies between runs.
+
+## Stage 2: SHA-256
+
+A second module is now written in Safe C23: `src/backend/sha256.sc`, which holds SHA-256 compression, streaming init, update and final, and the one-shot digest. `src/backend/sha256.c` keeps the C API of `sha256.h` and only calls the generated one-shot function.
+
+The bootstrap has the same three steps for both modules. Stage 0 emits `semver_sc` and `sha256_sc` separately, and their private functions stay static, so the two units link together without clashes. Stage 0 contains no SHA-256 code, so the bootstrap is not circular.
+
+`make selfhost-wf-test` covers both modules:
+
+- `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes for each module.
+- `tests/selfhost/sha256_harness.sc` must print the same digests through `filcc` and the native backend. The expected digests are fixed in the test and came from coreutils `sha256sum`. They cover the NIST vectors, one million `a` bytes and lengths 55, 56, 63, 64, 65, 119, 120 and 128. The C API must give the same digests.
+- For each of those eight lengths, every first-update size, followed by updates of 1, 3, 55, 63, 64 or 65 bytes, must give the one-shot digest.
+- An output slice shorter than 32 bytes must trap on both backends.
+
+This module has a wider reach than SemVer. It hashes Mach-O code signatures, package archives and verification evidence, so the packaging and evidence tools now link code that this compiler emitted. A miscompiled SHA-256 could therefore affect both a result and the tool that records it. The fixed digests above and the `sha256sum -c` checks of the evidence archives do not depend on this code.

@@ -147,15 +147,20 @@ TOOLS_SRCS := \
 
 COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) $(BACKEND_SRCS) $(TOOLS_SRCS) $(DRIVER_SRCS) $(PKG_SRCS) src/main.c
 
-# Compiler modules written in Safe C23: src/pkg/NAME.sc is emitted as NAME_sc.c.
-SELFHOST_UNITS := semver_sc
+# Compiler modules written in Safe C23: NAME.sc in src/pkg or src/backend is
+# emitted as NAME_sc.c.
+SELFHOST_UNITS := semver_sc sha256_sc
 
 REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o)
 DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o)
 COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 
-# The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg.
+# SHA-256 for the tools that do not link the whole compiler.
+SHA256_OBJS := $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_REL_DIR)/selfhost/sha256_sc.o
+
+# The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg
+# and src/backend.
 STAGE0_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
 	src/driver/frontend.c src/driver/options.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
@@ -182,14 +187,14 @@ dist: private export DIST_REV := $(DIST_REV)
 dist: $(BUILD_DIR)/package
 	./$(BUILD_DIR)/package "$(BUILD_DIR)"
 
-$(BUILD_DIR)/package: tools/package.c $(OBJ_REL_DIR)/backend/sha256.o
+$(BUILD_DIR)/package: tools/package.c $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
 # Release record written by `make dist`: build/safec23-<commit>.release.
 RELEASE_RECORD ?= $(BUILD_DIR)/safec23-$(shell git rev-parse --verify --quiet $(DIST_REV)^{commit} 2>/dev/null).release
 
-$(BUILD_DIR)/release: tools/release.c $(OBJ_REL_DIR)/backend/sha256.o
+$(BUILD_DIR)/release: tools/release.c $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
@@ -243,13 +248,19 @@ $(BIN_STAGE0): $(STAGE0_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
+EMIT_SELFHOST = new=$(SELFHOST_DIR)/new.$$$$ && mkdir -p $$new && ./$(BIN_STAGE0) emit-c --lib --lib-header=$$new/$*_sc.h -o $$new/$*_sc.c $< && mv -f $$new/$*_sc.h $$new/$*_sc.c $(SELFHOST_DIR)/ && rmdir $$new
+
 $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/pkg/%.sc $(BIN_STAGE0)
-	new=$(SELFHOST_DIR)/new.$$$$ && mkdir -p $$new && ./$(BIN_STAGE0) emit-c --lib --lib-header=$$new/$*_sc.h -o $$new/$*_sc.c $< && mv -f $$new/$*_sc.h $$new/$*_sc.c $(SELFHOST_DIR)/ && rmdir $$new
+	$(EMIT_SELFHOST)
+
+$(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/backend/%.sc $(BIN_STAGE0)
+	$(EMIT_SELFHOST)
 
 # Kept: the fixed-point gate compares them with what the finished compiler emits.
 .SECONDARY: $(foreach u,$(SELFHOST_UNITS),$(SELFHOST_DIR)/$(u).c $(SELFHOST_DIR)/$(u).h)
 
 $(OBJ_REL_DIR)/pkg/semver.o $(OBJ_DBG_DIR)/pkg/semver.o: $(SELFHOST_DIR)/semver_sc.h
+$(OBJ_REL_DIR)/backend/sha256.o $(OBJ_DBG_DIR)/backend/sha256.o: $(SELFHOST_DIR)/sha256_sc.h
 
 $(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -348,7 +359,7 @@ $(TEST_DIR)/run_m1_tests: tests/run_m1_tests.c tests/test_process.c tests/test_p
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
-NATIVE_HARNESS := tests/native_harness.c tests/native_harness.h tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/backend/sha256.o
+NATIVE_HARNESS := tests/native_harness.c tests/native_harness.h tests/test_process.c tests/test_process.h $(SHA256_OBJS)
 
 $(TEST_DIR)/run_m4_tests: tests/run_m4_tests.c $(NATIVE_HARNESS)
 	@mkdir -p $(dir $@)
@@ -393,7 +404,7 @@ $(TEST_DIR)/m14a_wave_fixtures: tests/m14a/fixtures.c
 WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_plan.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_pack.c tests/filcc_simd.c tests/m19/macho.c \
                  tests/filcc_inspector.c tests/filcc_lifetime.c tests/filcc_debug.c tests/filcc_audit.c
 
-$(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc tools/sc_pack/format.h $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc tools/sc_pack/format.h $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -487,7 +498,7 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/pkg/semver.o $(OBJ_REL_DIR)/selfhost/semver_sc.o
+$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/pkg/semver.o $(OBJ_REL_DIR)/selfhost/semver_sc.o $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -586,7 +597,7 @@ $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c
 bench: $(BIN_RELEASE) $(TEST_DIR)/bench_suite
 	./$(TEST_DIR)/bench_suite
 
-$(TEST_DIR)/bench_sc_wav: tests/bench/sc_wav_pairs.c $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/bench_sc_wav: tests/bench/sc_wav_pairs.c $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
@@ -673,11 +684,11 @@ codegen-identity: $(BIN_RELEASE) $(TEST_DIR)/codegen_identity
 VERIFY_RUNNER := tests/test_process.c tests/test_process.h
 VERIFY_FLAGS := $(CFLAGS_RELEASE) -Itests
 
-$(TEST_DIR)/compare_host: verification/compare_host.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/compare_host: verification/compare_host.c $(VERIFY_RUNNER) $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/host_dependencies: verification/host_dependencies.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/host_dependencies: verification/host_dependencies.c $(VERIFY_RUNNER) $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -697,7 +708,7 @@ $(TEST_DIR)/proof_certificates: verification/proof_test.c verification/certifica
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c,$^) && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/verification_report: verification/report.c $(VERIFY_RUNNER) $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/verification_report: verification/report.c $(VERIFY_RUNNER) $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -751,7 +762,7 @@ $(TEST_DIR)/simd_validation: verification/simd.c $(VERIFY_RUNNER) $(LIB_REL_OBJS
 verify-vector-targets: $(TEST_DIR)/simd_validation
 	./$(TEST_DIR)/simd_validation --extended
 
-$(TEST_DIR)/check_refinement: verification/check_refinement.c verification/refinement.c verification/refinement.h verification/certificate.c verification/certificate.h verification/core.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o verification/lir_witness.c verification/lir_witness.h
+$(TEST_DIR)/check_refinement: verification/check_refinement.c verification/refinement.c verification/refinement.h verification/certificate.c verification/certificate.h verification/core.h verification/evidence.c verification/evidence.h $(SHA256_OBJS) verification/lir_witness.c verification/lir_witness.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -820,7 +831,7 @@ verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test buil
 	./$(TEST_DIR)/produce_arena_lir ./$(TEST_DIR)/check_arena_lir ./$(BIN_RELEASE) "$(TRANSLATION_REV)" $(TEST_DIR)/arena_lifecycle_native
 	./$(TEST_DIR)/produce_regalloc ./$(TEST_DIR)/check_regalloc ./$(BIN_RELEASE) "$(TRANSLATION_REV)"
 
-$(TEST_DIR)/check_regalloc: verification/check_regalloc.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h) verification/evidence.h
+$(TEST_DIR)/check_regalloc: verification/check_regalloc.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c $(SHA256_OBJS) $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h) verification/evidence.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -864,14 +875,14 @@ $(TEST_DIR)/arena_lifecycle_scalar: verification/arena_lifecycle.sc $(BIN_RELEAS
 	@mkdir -p $(dir $@)
 	./$(BIN_RELEASE) build --backend=native --retain-bounds-checks --no-review -o $@ $<
 
-$(TEST_DIR)/check_arena_x86: verification/check_arena_x86.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h)
+$(TEST_DIR)/check_arena_x86: verification/check_arena_x86.c verification/translation_x86.c verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c $(SHA256_OBJS) $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o $(wildcard verification/translation*.h)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 # An extracted archive can supply its independently verified commit explicitly.
 TRANSLATION_REV = $(or $(shell git rev-parse --verify HEAD 2>/dev/null),unbound)
 
-$(TEST_DIR)/check_translation: $(TEST_DIR)/check_translation.o $(TEST_DIR)/translation_input.o verification/translation_x86.c verification/translation_x86.h verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c verification/evidence.h $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_values.o
+$(TEST_DIR)/check_translation: $(TEST_DIR)/check_translation.o $(TEST_DIR)/translation_input.o verification/translation_x86.c verification/translation_x86.h verification/arena_x86_model.h verification/arena_guard_model.h verification/arena_guard_logic.h verification/evidence.c verification/evidence.h $(SHA256_OBJS) $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -931,7 +942,7 @@ $(TEST_DIR)/produce_arena_lir: verification/produce_arena_lir.c verification/are
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/check_arena_lir: verification/check_arena_lir.c verification/arena_lir.h verification/arena_paths.h verification/arena_lir_construction.h verification/arena_lir_passes.h verification/arena_lir_composition.h verification/arena_arithmetic_rules.h verification/affine_consequence.h verification/arena_chain_rules.h verification/arena_rules.h verification/alignment_rules.h verification/arena_guard_logic.h verification/evidence.c $(OBJ_REL_DIR)/backend/sha256.o $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o
+$(TEST_DIR)/check_arena_lir: verification/check_arena_lir.c verification/arena_lir.h verification/arena_paths.h verification/arena_lir_construction.h verification/arena_lir_passes.h verification/arena_lir_composition.h verification/arena_arithmetic_rules.h verification/affine_consequence.h verification/arena_chain_rules.h verification/arena_rules.h verification/alignment_rules.h verification/arena_guard_logic.h verification/evidence.c $(SHA256_OBJS) $(TEST_DIR)/translation_input.o $(TEST_DIR)/translation_values.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 

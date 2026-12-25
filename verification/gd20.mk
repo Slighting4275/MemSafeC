@@ -6,11 +6,12 @@ $(H_PP): $(H_DIR)/%.i: src/%.c Makefile verification/gd20.mk
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 $(H_DIR)/pkg/semver.i: $(SELFHOST_DIR)/semver_sc.h
+$(H_DIR)/backend/sha256.i: $(SELFHOST_DIR)/sha256_sc.h
 $(H_AST): %.ast: %.i
 	$(FILCC) $(STD) $(WARN) -O2 -g -fdebug-compilation-dir=. -Xclang -ast-dump -fsyntax-only $< >$@.new && mv $@.new $@
-$(TEST_DIR)/gd20_inventory $(TEST_DIR)/gd20_generate $(TEST_DIR)/gd20_check: $(TEST_DIR)/%: verification/%.c $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd20_inventory $(TEST_DIR)/gd20_generate $(TEST_DIR)/gd20_check: $(TEST_DIR)/%: verification/%.c $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(OBJ_REL_DIR)/backend/sha256.o && mv -f $@.new.$$$$ $@
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(SHA256_OBJS) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd20_fault: verification/gd20_fault.c $(filter-out $(OBJ_REL_DIR)/mir/lower.o,$(LIB_REL_OBJS)) src/mir/lower.c
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(filter %.o,$^) && mv -f $@.new.$$$$ $@
 $(H_DIR)/functions.tsv: $(TEST_DIR)/function_inventory $(H_AST)

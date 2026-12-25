@@ -425,6 +425,7 @@ static ScAstType *sc_parse_base_type(ScParser *p) {
             at->is_const = is_const;
             at->is_volatile = is_volatile;
             at->is_restrict = is_restrict;
+            at->is_constexpr = is_constexpr;
             return at;
         } else if (t.kind == SC_TOK_KW_TYPEOF || t.kind == SC_TOK_KW_TYPEOF_UNQUAL) {
             bool unqual = (t.kind == SC_TOK_KW_TYPEOF_UNQUAL);

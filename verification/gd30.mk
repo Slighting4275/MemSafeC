@@ -1,7 +1,7 @@
 G30 := verification/gd30
 D30 := $(BUILD_DIR)/gd30
 T30 := $(TEST_DIR)/gd30
-J30 := $(OBJ_REL_DIR)/backend/sha256.o
+J30 := $(SHA256_OBJS)
 $(T30)_generate: $(G30)/generate.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@

@@ -1,6 +1,6 @@
-$(TEST_DIR)/gd23_generate $(TEST_DIR)/gd23_check: $(TEST_DIR)/%: verification/%.c $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd23_generate $(TEST_DIR)/gd23_check: $(TEST_DIR)/%: verification/%.c $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(OBJ_REL_DIR)/backend/sha256.o && mv -f $@.new.$$$$ $@
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(SHA256_OBJS) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd23_check: verification/gd23_syntax.h verification/gd23_eval.h verification/gd23_kernel.h verification/gd23_contract.h verification/affine_consequence.h src/common/intern.h
 $(TEST_DIR)/gd23_witness: verification/gd23_witness.c $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/common/arena.o
 	@mkdir -p $(dir $@)

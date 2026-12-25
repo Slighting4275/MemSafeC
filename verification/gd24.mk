@@ -1,7 +1,7 @@
-$(TEST_DIR)/gd24_generate: verification/gd24_generate.c verification/gd24_wire.h $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd24_generate: verification/gd24_generate.c verification/gd24_wire.h $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(OBJ_REL_DIR)/backend/sha256.o && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd24_check: verification/gd24_check.c verification/gd24_subject.c $(wildcard verification/gd24_*.h) verification/gd22_history.c verification/gd23_check.c $(wildcard verification/gd2[123]_*.h) verification/gd18_source.c verification/affine_consequence.h $(OBJ_REL_DIR)/backend/sha256.o
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(SHA256_OBJS) && mv -f $@.new.$$$$ $@
+$(TEST_DIR)/gd24_check: verification/gd24_check.c verification/gd24_subject.c $(wildcard verification/gd24_*.h) verification/gd22_history.c verification/gd23_check.c $(wildcard verification/gd2[123]_*.h) verification/gd18_source.c verification/affine_consequence.h $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(filter verification/gd24_%.c %.o,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd24_witness: verification/gd24_witness.c verification/gd24_input.h src/front/pp.c $(filter-out $(OBJ_REL_DIR)/front/pp.o,$(LIB_REL_OBJS))

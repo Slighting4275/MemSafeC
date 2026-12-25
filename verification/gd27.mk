@@ -1,9 +1,9 @@
 GD27_SRC := verification/gd27_check.c verification/gd27_source.c verification/gd27_frames.c verification/gd25_subject.c verification/gd24_subject.c
 GD27_INPUTS := $(GD26_SRC) $(GD26_INPUTS) $(wildcard verification/gd27*.h)
-$(TEST_DIR)/gd27_check: $(GD27_SRC) $(GD27_INPUTS) $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd27_check: $(GD27_SRC) $(GD27_INPUTS) $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(GD27_SRC) $(filter %.o,$^) && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd27_generate: verification/gd27_generate.c $(wildcard verification/gd2[567]_wire.h) $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd27_generate: verification/gd27_generate.c $(wildcard verification/gd2[567]_wire.h) $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(filter %.o,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd27_child.cert: $(TEST_DIR)/gd27_generate $(TEST_DIR)/gd26_route.cert

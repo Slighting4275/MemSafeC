@@ -1,10 +1,10 @@
 GD25_INPUTS := $(wildcard verification/gd25*.h verification/gd24*.h verification/gd23*.h verification/gd22*.h verification/gd21*.h) verification/gd24_check.c verification/gd23_origin.c verification/gd23_check.c verification/gd22_history.c verification/gd18_source.c verification/affine_consequence.h
 GD25_SRC := verification/gd25_check.c verification/gd25_subject.c verification/gd24_subject.c
 GD25_UNITS := $(addprefix $(OBJ_REL_DIR)/,common/arena.i common/intern.i common/span.i common/diag.i front/lex.i front/pp.i front/parse.i tools/bindgen.i driver/frontend.i)
-$(TEST_DIR)/gd25_generate: verification/gd25_generate.c verification/gd25_wire.h src/front/token.h $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd25_generate: verification/gd25_generate.c verification/gd25_wire.h src/front/token.h $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(filter %.o,$^) && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd25_check: $(GD25_SRC) $(GD25_INPUTS) $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd25_check: $(GD25_SRC) $(GD25_INPUTS) $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(GD25_SRC) $(filter %.o,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd25_prefix.cert: $(TEST_DIR)/gd25_generate $(TEST_DIR)/gd24_join.cert

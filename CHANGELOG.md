@@ -4,6 +4,14 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Self-hosting stage 2: SHA-256 in Safe C23, and file-scope `auto` (`feat/selfhost-stage2-sha256`)
+
+- **SHA-256 core ported (`src/backend/sha256.sc`, `src/backend/sha256.c`):** Compression, streaming init/update/final and the one-shot digest are now Safe C23 over bounds-checked slices. `sha256.c` is a shim that keeps the `sha256.h` API, so callers are unchanged. Digests match the previous C implementation.
+- **Bootstrap for several modules (`Makefile`, `verification/filc_policy.c`):** Stage 0 emits `semver_sc` and `sha256_sc` with one shared recipe, and both link into `build/safec23`. The Fil-C policy admits exactly these two bootstrap commands. The verification and packaging tools that hash files link the generated module, so they now need stage 0 built first.
+- **File-scope `auto` no longer crashes (`src/sema/typeck.c`, `src/front/parse.c`):** `static const auto g = 5;` dereferenced a null type. File-scope `auto` now takes its type from an integer constant expression or a floating literal, the same on both backends. Any other initializer, including a string literal, or a missing one reports `SC0214`. `auto` as a parameter, return, member or cast type also crashed and now reports `SC0228`. `constexpr auto` works in array bounds.
+- **Enum constants in native static data (`src/sema/typeck.c`):** `static const enum E e = A;` read as 0 on the native backend. It now holds its value.
+- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost/sha256_harness.sc`, `tests/no_unsafe.c`):** `make selfhost-wf-test` checks the stage 0/1 fixed point for both modules, and SHA-256 on `filcc`, native and through the C API: NIST vectors, lengths around the block and padding boundaries, 4068 streamed splits and a trap on a short output buffer. `no_unsafe` rejects 17 `auto` misuses in every command mode and runs the accepted forms on both backends. See [Stage 2](docs/SELF_HOSTING_ASSESSMENT.md#stage-2-sha-256).
+
 ### String literals as `const uint8_t[_Slice]` (`feat/string-literal-slices`)
 
 - **Literals where a byte slice is expected (`src/sema/typeck.c`, `src/front/lex.c`):** `"abc"` now initializes, assigns, passes and returns as a `const uint8_t[_Slice]`, including as an arm of `?:`. `sc_bytes("...")` gives the same value where nothing else sets the type. The slice holds the exact decoded bytes without the terminating NUL, so `"a\0b"` has length 3 and `""` has length 0 with a valid pointer. Its storage is static and read-only. `const char *` uses such as `sc_print("...")` are unchanged. See [Q10](docs/SPEC.md#q10--slices-t_slice--counted_by--sized_by-invariants).

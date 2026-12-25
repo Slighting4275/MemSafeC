@@ -1,7 +1,7 @@
 GD19_INPUTS := $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/common/arena.i verification/primitive_registry.tsv $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/check/regionck.i
-$(TEST_DIR)/gd19_check $(TEST_DIR)/gd19_generate: $(TEST_DIR)/%: verification/%.c $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd19_check $(TEST_DIR)/gd19_generate: $(TEST_DIR)/%: verification/%.c $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(OBJ_REL_DIR)/backend/sha256.o && mv -f $@.new.$$$$ $@
+	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(SHA256_OBJS) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd19_check: verification/gd19_scope.h verification/gd19_walk.h verification/gd19_graph.h verification/gd17_storage.h verification/gd18_source.c verification/gd18_kernel.h verification/gd18_collect.h verification/gd18_export.h
 $(TEST_DIR)/gd19.cert: $(TEST_DIR)/gd19_generate $(GD19_INPUTS)
 	./$< $(GD19_INPUTS) >$@.new.$$$$ && mv -f $@.new.$$$$ $@

@@ -1,6 +1,6 @@
 G28 := verification/gd28
 G28_PARENT := $(GD27_INPUTS) $(GD27_SRC) $(wildcard verification/gd2[2-4]*.h)
-G28_SHARED := verification/gd27_frames.c verification/gd25_subject.c verification/gd24_subject.c $(OBJ_REL_DIR)/backend/sha256.o
+G28_SHARED := verification/gd27_frames.c verification/gd25_subject.c verification/gd24_subject.c $(SHA256_OBJS)
 G28_RUNS := pointers process payload frontier paste nested
 $(TEST_DIR)/gd28_nested $(TEST_DIR)/gd28_paste: $(TEST_DIR)/gd28_%: $(G28)/%.c $(G28)/%_source.c $(G28_SHARED) $(G28_PARENT)
 	@mkdir -p $(dir $@)

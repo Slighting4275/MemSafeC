@@ -1,9 +1,9 @@
 GD26_SRC := verification/gd26_check.c verification/gd26_cuts.c verification/gd25_subject.c verification/gd24_subject.c
 GD26_INPUTS := $(GD25_INPUTS) verification/gd25_check.c $(wildcard verification/gd26*.h)
-$(TEST_DIR)/gd26_generate: verification/gd26_generate.c verification/gd26_wire.h verification/gd25_wire.h $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd26_generate: verification/gd26_generate.c verification/gd26_wire.h verification/gd25_wire.h $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< $(filter %.o,$^) && mv -f $@.new.$$$$ $@
-$(TEST_DIR)/gd26_check: $(GD26_SRC) $(GD26_INPUTS) $(OBJ_REL_DIR)/backend/sha256.o
+$(TEST_DIR)/gd26_check: $(GD26_SRC) $(GD26_INPUTS) $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $(GD26_SRC) $(filter %.o,$^) && mv -f $@.new.$$$$ $@
 $(TEST_DIR)/gd26_fault: verification/gd26_fault.c src/front/lex.c src/front/pp.c src/common/span.c $(filter-out $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/common/span.o,$(LIB_REL_OBJS))

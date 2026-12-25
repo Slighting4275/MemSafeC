@@ -1,10 +1,11 @@
 /*
- * The self-hosting gate. src/pkg/semver.sc is a compiler module written in Safe
- * C23: build/safec23-stage0 emits it and build/safec23 links the result.
+ * The self-hosting gate. src/pkg/semver.sc and src/backend/sha256.sc are
+ * compiler modules written in Safe C23: build/safec23-stage0 emits them and
+ * build/safec23 links the results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0.
- *   2. The module answers the same queries alike on both backends and through
- *      the C API the compiler itself uses.
+ *   2. Each module gives the same answers on both backends and through the C API
+ *      the compiler itself uses.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
  *      checks, and library mode rejects everything ordinary compilation does.
  *   4. String literals become const uint8_t[_Slice] values with the same bytes
@@ -16,6 +17,7 @@
 
 #define _XOPEN_SOURCE 700
 
+#include "backend/sha256.h"
 #include "pkg/semver.h"
 #include "test_process.h"
 
@@ -24,8 +26,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#define MODULE "src/pkg/semver.sc"
-#define HARNESS "tests/selfhost/semver_harness.sc"
+#define SEMVER_HARNESS "tests/selfhost/semver_harness.sc"
+#define SHA256_HARNESS "tests/selfhost/sha256_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -69,25 +71,36 @@ static void require_same_file(const char *a_dir, const char *b_dir, const char *
     free(b.data);
 }
 
-static void test_fixed_point(const Setup *s) {
+typedef struct Module {
+    const char *source;
+    const char *unit;
+    const char *header;
+} Module;
+
+static const Module MODULES[] = {
+    { "src/pkg/semver.sc", "semver_sc.c", "semver_sc.h" },
+    { "src/backend/sha256.sc", "sha256_sc.c", "sha256_sc.h" },
+};
+
+static void test_fixed_point(const Setup *s, const Module *m) {
     /* Stage 0 runs again to show that the linked unit is not stale. */
     const char *const stages[] = { s->stage0, s->compiler };
     for (size_t i = 0; i < 2; ++i) {
         char unit[PATH_SIZE], header[PATH_SIZE], header_option[PATH_SIZE + 16];
-        path_in(unit, s->work, "semver_sc.c");
-        path_in(header, s->work, "semver_sc.h");
+        path_in(unit, s->work, m->unit);
+        path_in(header, s->work, m->header);
         snprintf(header_option, sizeof header_option, "--lib-header=%s", header);
-        require_success((const char *const[]){ stages[i], "emit-c", "--lib", header_option, "-o", unit, MODULE, nullptr });
-        require_same_file(s->generated, s->work, "semver_sc.c");
-        require_same_file(s->generated, s->work, "semver_sc.h");
+        require_success((const char *const[]){ stages[i], "emit-c", "--lib", header_option, "-o", unit, m->source, nullptr });
+        require_same_file(s->generated, s->work, m->unit);
+        require_same_file(s->generated, s->work, m->header);
 
         Blob text = read_file(unit);
         REQUIRE(strstr(text.data, "stdbool.h") == nullptr && strstr(text.data, " main(") == nullptr);
         free(text.data);
-        remove_file(s, "semver_sc.c");
-        remove_file(s, "semver_sc.h");
+        remove_file(s, m->unit);
+        remove_file(s, m->header);
     }
-    puts("PASS self-host fixed point: stage 0 and stage 1 emit identical semver_sc.c and semver_sc.h");
+    printf("PASS self-host fixed point: stage 0 and stage 1 emit identical %s and %s\n", m->unit, m->header);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -97,7 +110,7 @@ typedef struct Case {
     const char *answer;
 } Case;
 
-/* What HARNESS prints for its own string-literal arguments, before any query. */
+/* What SEMVER_HARNESS prints for its own string-literal arguments, before any query. */
 static const char LITERAL_ANSWERS[] =
     "0 1 2 3 -6:5 -12:1 +14:7\n1\n2\n" /* "1.2.3-alpha.1+build.7", "", "1.2.3\0" */
     "-1\n1\n";
@@ -220,7 +233,7 @@ static size_t ask_all(FILE *queries, FILE *answers, const Case *cases, size_t co
     return count;
 }
 
-static void test_backends(const Setup *s) {
+static void test_semver(const Setup *s) {
     char query_path[PATH_SIZE], answer_path[PATH_SIZE], binary[PATH_SIZE];
     path_in(query_path, s->work, "queries");
     path_in(answer_path, s->work, "answers");
@@ -244,7 +257,7 @@ static void test_backends(const Setup *s) {
     static const char *const backends[] = { "--backend=filcc", "--backend=native" };
     for (size_t i = 0; i < 2; ++i) {
         require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
-                                               HARNESS, nullptr });
+                                               SEMVER_HARNESS, nullptr });
         Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
         if (strcmp(got.data, expected.data) != 0) fprintf(stderr, "wrong answers with %s:\n%s", backends[i], got.data);
         REQUIRE(got.size == expected.size && memcmp(got.data, expected.data, got.size) == 0);
@@ -256,6 +269,90 @@ static void test_backends(const Setup *s) {
     remove_file(s, "queries");
     remove_file(s, "answers");
     printf("PASS self-host backends: %zu SemVer queries answered alike by filcc, native and the C API\n", count);
+}
+
+/* ------------------------------------------------------------------------- */
+
+typedef struct Digest {
+    size_t length;
+    const char *hex;
+    const char *text; /* Null for a prefix of the pattern i * 7 + 3. */
+} Digest;
+
+/* The NIST examples and the lengths around the padding boundaries, whose
+ * digests came from another implementation (GNU coreutils sha256sum). */
+static const Digest DIGESTS[] = {
+    { 0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "" },
+    { 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "abc" },
+    { 56, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+      "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" },
+    { 55, "e7313d333c272e639f790978283f9eb392e843d0f29b7016828bb1daa4aac70b", nullptr },
+    { 56, "4324d65f3c103567f5589c710bc08f8523f929a9272e3af36fc968e52abc6c27", nullptr },
+    { 63, "81c80242132f230c3bd41b3e63bbcff16107339549214a99614ff26664625055", nullptr },
+    { 64, "39e3d7b6b5d075d37d053ad89b24b41bef4f3c29760c84447cab3f3be1882241", nullptr },
+    { 65, "aacca6ff74fdbb296d165a45cecfa04e5127bc008770fbbdd48006f2d2fae95e", nullptr },
+    { 119, "9ce7368e4daf32341631b492e80359dc9f594b48453cd0dd5bf0b19279cc177e", nullptr },
+    { 120, "7836b787757e95e58b3ca5aec90b1b004e8deba1e50e9675af9cabf1a13a04b5", nullptr },
+    { 128, "d2742f1f4ac6bb7ca2b239ee18402ba8b3f9f8e652d2a72973c2b9ba11c08cf6", nullptr },
+};
+static constexpr size_t DIGEST_COUNT = sizeof DIGESTS / sizeof *DIGESTS;
+static constexpr size_t TEXT_COUNT = 3; /* They come first. */
+static constexpr size_t MILLION = 1'000'000;
+static const char MILLION_HEX[] = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0";
+
+static void check_sha256_api(const uint8_t *data, size_t length, const char *hex) {
+    uint8_t digest[32];
+    char got[65];
+    sc_sha256(data, length, digest);
+    for (size_t i = 0; i < 32; ++i) snprintf(got + 2 * i, 3, "%02x", digest[i]);
+    REQUIRE(strcmp(got, hex) == 0);
+}
+
+static void test_sha256(const Setup *s) {
+    static constexpr size_t STEPS = 6; /* Chunk sizes SHA256_HARNESS tries after each first piece. */
+    uint8_t pattern[128];
+    for (size_t i = 0; i < sizeof pattern; ++i) pattern[i] = (uint8_t)(i * 7 + 3);
+    char expected[2048];
+    size_t used = 0, splits = 0;
+    for (size_t i = 0; i < TEXT_COUNT; ++i) {
+        const Digest *d = &DIGESTS[i];
+        check_sha256_api((const uint8_t *)d->text, d->length, d->hex);
+        used += (size_t)snprintf(expected + used, sizeof expected - used, "%s\n", d->hex);
+    }
+    used += (size_t)snprintf(expected + used, sizeof expected - used, "%s\n", MILLION_HEX);
+    for (size_t i = TEXT_COUNT; i < DIGEST_COUNT; ++i) {
+        const Digest *d = &DIGESTS[i];
+        size_t ways = (d->length + 1) * STEPS;
+        check_sha256_api(pattern, d->length, d->hex);
+        used += (size_t)snprintf(expected + used, sizeof expected - used, "%zu %s %zu\n", d->length, d->hex, ways);
+        REQUIRE(used < sizeof expected);
+        splits += ways;
+    }
+    check_sha256_api(nullptr, 0, DIGESTS[0].hex);
+    uint8_t *million = malloc(MILLION);
+    REQUIRE(million != nullptr);
+    memset(million, 'a', MILLION);
+    check_sha256_api(million, MILLION, MILLION_HEX);
+    free(million);
+
+    char binary[PATH_SIZE];
+    path_in(binary, s->work, "sha256");
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               SHA256_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, nullptr });
+        if (strcmp(got.data, expected) != 0) fprintf(stderr, "wrong digests with %s:\n%s", backends[i], got.data);
+        REQUIRE(strcmp(got.data, expected) == 0);
+        free(got.data);
+        Result trap = run_command_timeout((const char *const[]){ binary, "short", nullptr }, SECONDS);
+        REQUIRE(trap.status == -SIGILL || trap.status == -SIGTRAP);
+        free_result(trap);
+        remove_file(s, "sha256");
+        if (i == 0) remove_file(s, "sha256.c");
+    }
+    printf("PASS self-host backends: %zu SHA-256 digests and %zu streamed splits alike on filcc and native, "
+           "the digests also through the C API\n", DIGEST_COUNT + 1, splits);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -552,13 +649,14 @@ int main(int argc, char **argv) {
     path_in(s.work, build, "selfhost-wf.XXXXXX");
     REQUIRE(mkdtemp(s.work) != nullptr);
 
-    test_fixed_point(&s);
-    test_backends(&s);
+    for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) test_fixed_point(&s, &MODULES[i]);
+    test_semver(&s);
+    test_sha256(&s);
     test_library_link(&s);
     test_rejections(&s);
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer and SHA-256 parity, emit-c --lib linking & safety gates");
     return 0;
 }
