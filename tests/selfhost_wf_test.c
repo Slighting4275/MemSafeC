@@ -7,6 +7,8 @@
  *      the C API the compiler itself uses.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
  *      checks, and library mode rejects everything ordinary compilation does.
+ *   4. String literals become const uint8_t[_Slice] values with the same bytes
+ *      and traps on both backends and in library units.
  *
  * Usage: selfhost_wf_test COMPILER, with the bootstrap outputs beside it.
  * Outputs go under build/, since /tmp may be mounted noexec.
@@ -24,6 +26,7 @@
 
 #define MODULE "src/pkg/semver.sc"
 #define HARNESS "tests/selfhost/semver_harness.sc"
+#define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
 static constexpr size_t PATH_SIZE = 512;
@@ -93,6 +96,11 @@ typedef struct Case {
     const char *query;
     const char *answer;
 } Case;
+
+/* What HARNESS prints for its own string-literal arguments, before any query. */
+static const char LITERAL_ANSWERS[] =
+    "0 1 2 3 -6:5 -12:1 +14:7\n1\n2\n" /* "1.2.3-alpha.1+build.7", "", "1.2.3\0" */
+    "-1\n1\n";
 
 /* Numbers after "p", and after "e", are enum SvStatus values. */
 static const Case PARSE_CASES[] = {
@@ -219,6 +227,7 @@ static void test_backends(const Setup *s) {
     path_in(binary, s->work, "harness");
     FILE *queries = fopen(query_path, "wb"), *answers = fopen(answer_path, "wb");
     REQUIRE(queries != nullptr && answers != nullptr);
+    REQUIRE(fputs(LITERAL_ANSWERS, answers) >= 0);
     size_t count = ask_all(queries, answers, PARSE_CASES, sizeof PARSE_CASES / sizeof *PARSE_CASES);
     count += ask_all(queries, answers, ORDER_CASES, sizeof ORDER_CASES / sizeof *ORDER_CASES);
     count += ask_all(queries, answers, MATCH_CASES, sizeof MATCH_CASES / sizeof *MATCH_CASES);
@@ -378,6 +387,157 @@ static void test_rejections(const Setup *s) {
     printf("PASS self-host safety: %zu unsafe units rejected by both stages in library mode\n", COUNT);
 }
 
+/* ------------------------------------------------------------------------- */
+
+/* What BYTE_LITERALS prints: each value's length, then its bytes. */
+static const char BYTE_LITERAL_ANSWERS[] =
+    "0\n3 97 98 99\n5 10 9 13 34 92\n3 97 0 98\n3 0 127 255\n6 108 105 110 101 49 10\n6 7 8 12 11 63 39\n"
+    "0\n3 97 98 99\n3 97 0 98\n"
+    "3 111 110 101\n3 116 119 111\n2 113 114\n"
+    "3 50 51 52\n0\n3 121 101 115\n4 116 101 120 116\n2 1 2\n"
+    "4 97 117 116 111\n2 101 108\n3 0\n97\n1\n"
+    "1 5 2 100\n3 0 97\n";
+
+static const Rejection BYTE_LITERAL_REJECTIONS[] = {
+    /* A literal never becomes a mutable or owned slice. */
+    { "SC0214", "void f(void) { uint8_t[_Slice] s = \"abc\"; }\n" },
+    { "SC0214", "void f(uint8_t[_Slice] s) { s = \"abc\"; }\n" },
+    { "SC0214", "void g(uint8_t[_Slice] s) {}\nvoid f(void) { g(\"abc\"); }\n" },
+    { "SC0214", "uint8_t[_Slice] f(void) { return \"abc\"; }\n" },
+    { "SC0214", "struct S { uint8_t[_Slice] s; };\nvoid f(void) { struct S v = { .s = \"abc\" }; }\n" },
+    { "SC0214", "void f(void) { uint8_t[_Slice] s = sc_bytes(\"abc\"); }\n" },
+    { "SC0214", "void f(void) { const uint8_t[_Slice] _Owned s = \"abc\"; }\n" },
+    { "SC0214", "void f(const char[_Slice] s) { s = \"abc\"; }\n" },
+    /* Nor through a conditional, whose result is read-only if either arm is. */
+    { "SC0214", "void f(bool c, uint8_t[_Slice] m) { uint8_t[_Slice] s = c ? m : \"abc\"; }\n" },
+    { "SC0214", "void f(bool c, uint8_t[_Slice] m, const uint8_t[_Slice] r) { uint8_t[_Slice] s = c ? m : r; }\n" },
+    { "SC0214", "void f(bool c, const uint8_t[_Slice] r) { const uint8_t[_Slice] s = c ? r : 5; }\n" },
+    { "SC0229", "void f(void) { const uint8_t[_Slice] s = \"abc\"; s[0] = 1; }\n" },
+    { "SC0229", "void f(void) { sc_bytes(\"abc\")[0] = 1; }\n" },
+    { "SC0229", "void f(void) { const uint8_t[_Slice] *p = &sc_bytes(\"abc\"); }\n" },
+    { "SC0225", "void f(const char *p) { const uint8_t[_Slice] s = sc_bytes(p); }\n" },
+    { "SC0225", "void f(void) { const uint8_t[_Slice] s = sc_bytes(\"a\", \"b\"); }\n" },
+    /* Escapes this compiler does not decode as C would, and static storage. */
+    { "SC0214", "void f(void) { const uint8_t[_Slice] s = \"\\101\"; }\n" },
+    { "SC0214", "void f(void) { const uint8_t[_Slice] s = \"\\x123\"; }\n" },
+    { "SC0214", "static const uint8_t[_Slice] s = \"abc\";\n" },
+    { "SC0214", "void f(void) { static const uint8_t[_Slice] s = \"abc\"; }\n" },
+    /* Only the literal is static: the other arm still points into the frame. */
+    { "SC0402", "const uint8_t[_Slice] f(bool c) { uint8_t b[2] = { 1, 2 }; return c ? \"abc\" : b[0..2]; }\n" },
+};
+
+static void test_byte_literals(const Setup *s) {
+    char binary[PATH_SIZE], source[PATH_SIZE], unit[PATH_SIZE];
+    path_in(binary, s->work, "literals");
+    path_in(source, s->work, "reject.sc");
+    path_in(unit, s->work, "reject.out");
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static constexpr size_t TRAPS = 4;
+    static constexpr size_t REJECTED = sizeof BYTE_LITERAL_REJECTIONS / sizeof *BYTE_LITERAL_REJECTIONS;
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-o", binary,
+                                               BYTE_LITERALS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, nullptr });
+        if (strcmp(got.data, BYTE_LITERAL_ANSWERS) != 0) fprintf(stderr, "wrong bytes with %s:\n%s", backends[i], got.data);
+        REQUIRE(strcmp(got.data, BYTE_LITERAL_ANSWERS) == 0);
+        free(got.data);
+        for (size_t count = 1; count <= TRAPS; ++count) {
+            const char *argv[TRAPS + 2] = { binary };
+            for (size_t a = 1; a <= count; ++a) argv[a] = "x";
+            Result trap = run_command_timeout(argv, SECONDS);
+            REQUIRE(trap.status == -SIGILL || trap.status == -SIGTRAP);
+            free_result(trap);
+        }
+        remove_file(s, "literals");
+        if (i == 0) remove_file(s, "literals.c");
+    }
+
+    for (size_t i = 0; i < REJECTED; ++i) {
+        const Rejection *c = &BYTE_LITERAL_REJECTIONS[i];
+        char text[512], code[32];
+        int n = snprintf(text, sizeof text, "#include <stddef.h>\n#include <stdint.h>\n%s", c->source);
+        REQUIRE(n > 0 && (size_t)n < sizeof text);
+        write_file(source, text);
+        snprintf(code, sizeof code, "error[%s]", c->code);
+        const char *const modes[][7] = {
+            { s->stage0, "emit-c", "--lib", "-o", unit, source, nullptr },
+            { s->compiler, "emit-c", "--lib", "-o", unit, source, nullptr },
+            { s->compiler, "build", backends[0], "-o", unit, source, nullptr },
+            { s->compiler, "build", backends[1], "-o", unit, source, nullptr },
+        };
+        for (size_t m = 0; m < sizeof modes / sizeof *modes; ++m) {
+            Result r = run_command_timeout(modes[m], SECONDS);
+            if (r.status != 1 || strstr(r.err.data, code) == nullptr) {
+                fprintf(stderr, "expected %s for:\n%s%s", code, c->source, r.err.data);
+            }
+            REQUIRE(r.status == 1 && strstr(r.err.data, code) != nullptr && access(unit, F_OK) != 0);
+            free_result(r);
+        }
+    }
+    remove_file(s, "reject.sc");
+    printf("PASS byte-string literals: exact bytes and %zu traps alike on both backends, %zu misuses rejected\n", TRAPS, REJECTED);
+}
+
+/* Two units that hold the same literals, linked into one C program. */
+static void test_byte_literal_library(const Setup *s) {
+    emit_library(s,
+                 "#include <stddef.h>\n#include <stdint.h>\n"
+                 "struct Named { const uint8_t[_Slice] name; uint32_t id; };\n"
+                 "const uint8_t[_Slice] word(uint32_t n) { return n == 0 ? \"\" : n == 1 ? \"abc\" : \"a\\0b\"; }\n"
+                 "struct Named named(void) { struct Named v = { .name = \"\\x00\\x7f\\xff\", .id = 7 }; return v; }\n",
+                 "words");
+    emit_library(s,
+                 "#include <stddef.h>\n#include <stdint.h>\n"
+                 "uint8_t letter(size_t i) { const uint8_t[_Slice] s = \"abc\"; return s[i]; }\n"
+                 "size_t empty(void) { return sc_bytes(\"\").len; }\n",
+                 "letters");
+    /* Both stages must agree on the new arrays too. */
+    char source[PATH_SIZE], unit[PATH_SIZE], again[PATH_SIZE];
+    path_in(source, s->work, "words.sc");
+    path_in(unit, s->work, "words.c");
+    path_in(again, s->work, "words0.c");
+    require_success((const char *const[]){ s->stage0, "emit-c", "--lib", "-o", again, source, nullptr });
+    Blob one = read_file(unit), zero = read_file(again);
+    REQUIRE(one.size == zero.size && memcmp(one.data, zero.data, one.size) == 0);
+    REQUIRE(strstr(one.data, "static const uint8_t _sc_bytes_0[1] = { 0 };") != nullptr);
+    free(one.data);
+    free(zero.data);
+
+    char program[PATH_SIZE], binary[PATH_SIZE], words[PATH_SIZE], letters[PATH_SIZE], include[PATH_SIZE + 2];
+    path_in(program, s->work, "program.c");
+    path_in(binary, s->work, "program");
+    path_in(words, s->work, "words.o");
+    path_in(letters, s->work, "letters.o");
+    snprintf(include, sizeof include, "-I%s", s->work);
+    write_file(program,
+               "#include \"words.h\"\n"
+               "#include <string.h>\n"
+               "uint8_t letter(size_t i);\n"
+               "size_t empty(void);\n"
+               "int main(int argc, char **argv) {\n"
+               "    (void)argv;\n"
+               "    if (argc > 1) return letter(3);\n"
+               "    sc_slice_c_uint8_t none = word(0), abc = word(1), nul = word(2);\n"
+               "    struct Named v = named();\n"
+               "    if (none.len != 0 || none.ptr == nullptr || empty() != 0) return 1;\n"
+               "    if (abc.len != 3 || memcmp(abc.ptr, \"abc\", 3) != 0) return 2;\n"
+               "    if (nul.len != 3 || memcmp(nul.ptr, \"a\\0b\", 3) != 0) return 3;\n"
+               "    if (v.name.len != 3 || memcmp(v.name.ptr, \"\\x00\\x7f\\xff\", 3) != 0 || v.id != 7) return 4;\n"
+               "    return letter(2) == 'c' && word(1).ptr == abc.ptr ? 0 : 5;\n"
+               "}\n");
+    require_success((const char *const[]){ FILCC, "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
+                                           include, "-o", binary, program, words, letters, nullptr });
+    require_success((const char *const[]){ binary, nullptr });
+    Result trap = run_command_timeout((const char *const[]){ binary, "x", nullptr }, SECONDS);
+    REQUIRE(trap.status == -SIGILL || trap.status == -SIGTRAP);
+    free_result(trap);
+
+    static const char *const files[] = { "words.sc", "words.c", "words0.c", "words.o", "words.h", "letters.sc", "letters.c",
+                                         "letters.o", "letters.h", "program.c", "program" };
+    for (size_t i = 0; i < sizeof files / sizeof *files; ++i) remove_file(s, files[i]);
+    puts("PASS byte-string library units: static literals returned to C, two linked units, both stages alike");
+}
+
 int main(int argc, char **argv) {
     REQUIRE(argc == 2);
     const char *slash = strrchr(argv[1], '/');
@@ -396,6 +556,8 @@ int main(int argc, char **argv) {
     test_backends(&s);
     test_library_link(&s);
     test_rejections(&s);
+    test_byte_literals(&s);
+    test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
     puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer parity, emit-c --lib linking & safety gates");
     return 0;

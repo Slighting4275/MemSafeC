@@ -183,6 +183,10 @@ The [GD31 verification contract](verification/gd31/rules.md) requires a paste to
 ### Q10 — Slices (`T[_Slice]`) & `counted_by` / `sized_by` Invariants
 - **Orthogonal Slice Qualifiers:** `const T[_Slice]`, `T[_Slice]`, `T[_Slice] _Owned`.
 - **Owned Slice Base Integrity:** Re-slicing cannot overwrite the base pointer of a `T[_Slice] _Owned`; borrowing sub-slices `s[lo..hi]` yields non-owning slices.
+- **String literals as byte slices:** A string literal is a `const uint8_t[_Slice]` where one is expected: initializing or assigning a variable, field or array element, passing an argument, returning, and as an arm of `?:` beside a byte slice. `sc_bytes("...")` gives the same value where nothing else sets the type, as in `sc_bytes("abc").len`. A program that declares its own `sc_bytes` keeps it.
+  - The slice covers the decoded bytes without the terminating NUL: `""` has length 0 and a valid pointer, and `"a\0b"` has length 3. Each `\x` escape must fit a byte, and octal escapes other than `\0` are rejected (`SC0214`).
+  - The bytes are read-only and static, so the slice may be returned or stored anywhere. It never converts to a mutable or `_Owned` slice (`SC0214`), its elements cannot be assigned (`SC0229`), and indexing and sub-slicing are bounds-checked as usual.
+  - Elsewhere a string literal is still a `const char *`, as for `sc_print("...")`. A slice with static storage cannot be initialized from a literal.
 - **Symmetric `counted_by` / `sized_by` lock.** Replace the pointer and its count or size together.
 
 ### Q11 — Lifetime Elision & Safe Function Pointers

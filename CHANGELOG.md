@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### String literals as `const uint8_t[_Slice]` (`feat/string-literal-slices`)
+
+- **Literals where a byte slice is expected (`src/sema/typeck.c`, `src/front/lex.c`):** `"abc"` now initializes, assigns, passes and returns as a `const uint8_t[_Slice]`, including as an arm of `?:`. `sc_bytes("...")` gives the same value where nothing else sets the type. The slice holds the exact decoded bytes without the terminating NUL, so `"a\0b"` has length 3 and `""` has length 0 with a valid pointer. Its storage is static and read-only. `const char *` uses such as `sc_print("...")` are unchanged. See [Q10](docs/SPEC.md#q10--slices-t_slice--counted_by--sized_by-invariants).
+- **Both backends (`src/codegen/emit_c23.c`, `src/backend/lir.c`):** Backend A emits one `static const uint8_t` array per distinct literal and unit, also with `--lib`. Backend B places the bytes in `.rodata`. Programs without byte literals compile to the same bytes as before.
+- **Slice conditionals:** `c ? mutable : read_only` took the type of its first arm, so the checks missed the lost `const`. The result is now read-only if either arm is, and arms with different element types report `SC0214`. The native backend now compiles slice conditionals and an index into a sub-slice, such as `s[1..4][0]`, which failed with `SC0802`.
+- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost/byte_literals.sc`, `tests/selfhost/semver_harness.sc`):** `make selfhost-wf-test` compares exact bytes and traps on both backends, rejects 21 misuses in every mode, links two library units with the same literals into a C program, and passes literals straight to the SemVer core.
+
 ### Incremental self-hosting stage 1: SemVer in Safe C23 (`feat/selfhost-stage1-semver`)
 
 - **`safec23 emit-c --lib` (`src/driver/library.c`, `src/driver/options.c`, `src/codegen/emit_c23.c`):** Emits a Safe C23 file without `main` as a C23 unit to link into a C program. All safety checks run and bounds checks stay. `--lib-header=<path>` also writes a header with the unit's types and prototypes. `SC0016` reports a unit that declares `main` or a misused `--lib-header`. Output of plain `emit-c` is unchanged.

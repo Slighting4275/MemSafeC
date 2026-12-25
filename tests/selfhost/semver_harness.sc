@@ -1,6 +1,7 @@
 /*
- * Runs src/pkg/semver.sc itself on the queries in a file, one per line with
- * tab-separated fields, and prints one line per answer:
+ * Runs src/pkg/semver.sc itself on a few versions written as string literals,
+ * then on the queries in a file, one per line with tab-separated fields, and
+ * prints one line per answer:
  *   p VERSION      status, or "0 MAJOR MINOR PATCH" with " -AT:LEN" for each
  *                  prerelease identifier and " +AT:LEN" for build metadata
  *   c A B          negative, 0 or positive precedence as "-1", "0" or "1"
@@ -113,6 +114,15 @@ static size_t field_end(const uint8_t[_Slice] text, size_t at) {
     return p;
 }
 
+/* Literals reach the module as its const uint8_t[_Slice] parameters directly. */
+static void print_literals(void) {
+    print_parsed("1.2.3-alpha.1+build.7");
+    print_parsed("");
+    print_parsed("1.2.3\0");
+    print_order("1.0.0-alpha.1", "1.0.0-alpha.beta");
+    print_match("^1.2, <1.5", "1.4.9");
+}
+
 int main(int argc, char *argv[]) {
     if (argc != 2) return 2;
     int fd = sc_open_read(argv[1]);
@@ -122,6 +132,7 @@ int main(int argc, char *argv[]) {
     if (sc_close_fd(fd) != 0 || got <= 0 || (size_t)got >= sizeof(buffer)) return 4;
     const uint8_t[_Slice] text = buffer[0..(size_t)got];
 
+    print_literals();
     size_t at = 0;
     while (at + 2 < text.len) {
         uint8_t query = text[at];

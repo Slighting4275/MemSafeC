@@ -944,6 +944,7 @@ static ScExpr *sc_parse_primary(ScParser *p) {
             e->kind = SC_EXPR_STR;
             e->span = t.span;
             e->str_sym = t.sym;
+            e->str_inexact = t.str_inexact;
             return e;
         }
         case SC_TOK_KW_NULLPTR: {

@@ -301,6 +301,29 @@ static uint64_t sc_parse_escape(const char *src, size_t len, size_t *pos) {
     }
 }
 
+/* Whether sc_parse_escape gives every escape of the string literal whose text
+ * starts at `pos` its C value. It does not for octal escapes other than \0,
+ * \x without a value of 0 to 0xff, and letters C gives another meaning. */
+static bool sc_escapes_match_c(const char *src, size_t len, size_t pos) {
+    while (pos < len && src[pos] != '"' && src[pos] != '\n') {
+        if (src[pos++] != '\\') continue;
+        if (pos >= len) break;
+        char c = src[pos++];
+        if (c == '0') {
+            if (pos < len && src[pos] >= '0' && src[pos] <= '7') return false;
+        } else if (c == 'x') {
+            size_t digits = pos;
+            while (pos < len && src[pos] == '0') ++pos;
+            size_t significant = pos;
+            while (pos < len && isxdigit((unsigned char)src[pos])) ++pos;
+            if (pos == digits || pos - significant > 2) return false;
+        } else if (c == '\0' || strchr("nrt\\'\"abfv?", c) == nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool sc_parse_int_suffix(const char *suffix, size_t len, ScToken *tok) {
     size_t pos = 0;
     if (pos < len && (suffix[pos] == 'u' || suffix[pos] == 'U')) {
@@ -557,6 +580,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
 
         /* String literal */
         if (c == '"') {
+            tok.str_inexact = !sc_escapes_match_c(src, len, i + 1);
             i++;
             size_t cap = 64;
             size_t slen = 0;

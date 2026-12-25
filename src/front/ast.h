@@ -209,7 +209,10 @@ struct ScExpr {
         double float_val;
         bool bool_val;
         uint64_t char_val;
-        ScSymId str_sym;
+        struct {
+            ScSymId str_sym;
+            bool str_inexact; /* From the token: unusable as exact bytes. */
+        };
         ScSymId ident;
         struct {
             ScTokKind op;

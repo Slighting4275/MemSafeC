@@ -838,6 +838,7 @@ static void lir_emit_index_check(ScLirLower *lc, uint32_t idx, uint32_t len) {
 }
 
 static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e);
+static uint32_t lir_aggregate_temp(ScLirLower *lc, const ScExpr *ae, const ScType *ty, uint32_t min_align);
 
 static void lir_note_volatile(ScLirFunc *fn, const ScExpr *e) {
     if (e->ty != nullptr && e->ty->is_volatile) sc_lir_mark(fn, SC_LIR_VOLATILE_ACCESS);
@@ -909,7 +910,10 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         (e->ty->kind == SC_TY_STRUCT || e->ty->kind == SC_TY_SLICE)) {
         return lir_lower_call(lc, e, nullptr); /* address of the call's result buffer */
     }
-    if (e->kind == SC_EXPR_TERNARY && e->ty->kind == SC_TY_STRUCT) {
+    if ((e->kind == SC_EXPR_STR || e->kind == SC_EXPR_SUBSLICE) && e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
+        return lir_aggregate_temp(lc, e, e->ty, 8);
+    }
+    if (e->kind == SC_EXPR_TERNARY && (e->ty->kind == SC_TY_STRUCT || e->ty->kind == SC_TY_SLICE)) {
         ScLayout layout = sc_layout_of(lc->target, e->ty);
         uint32_t slot = lir_alloca_aligned(lc, layout.size, layout.align);
         uint32_t yes = lir_add_bb(lc->fn), no = lir_add_bb(lc->fn), join = lir_add_bb(lc->fn);
@@ -957,11 +961,17 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         return base_addr;
     }
     if (e->kind == SC_EXPR_INDEX) {
+        /* A base that is itself a sub-slice or conditional is evaluated before the index, as in Backend A. */
+        const ScExpr *base = e->index.base;
+        uint32_t sl_addr = SC_VREG_NONE;
+        if ((base->kind == SC_EXPR_SUBSLICE || base->kind == SC_EXPR_TERNARY) && base->ty->kind == SC_TY_SLICE) {
+            sl_addr = lir_lower_lvalue_addr(lc, base);
+        }
         uint32_t idx = lir_lower_expr(lc, e->index.index);
         bool retain = lc->prog->retain_bounds_checks;
         ScIndexPlan plan = sc_index_plan(e, retain);
         if (plan.kind == SC_INDEX_SLICE) {
-            uint32_t sl_addr = lir_lower_lvalue_addr(lc, e->index.base);
+            if (sl_addr == SC_VREG_NONE) sl_addr = lir_lower_lvalue_addr(lc, base);
             uint32_t ptr_v = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_LOAD, .dst = ptr_v, .a = sl_addr, .size_bytes = 8, .is_unsigned = true });
             if (plan.check_bounds && (retain || !e->index.bounds_after_check)) {
@@ -1782,6 +1792,15 @@ void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *ae, uint32_t *out_ptr, u
 }
 
 static void lir_lower_slice_pair_impl(ScLirLower *lc, const ScExpr *ae, uint32_t *out_ptr, uint32_t *out_len) {
+    if (ae->kind == SC_EXPR_STR) {
+        /* The NUL lir_add_rodata appends keeps an empty slice's pointer valid. */
+        size_t len = sc_intern_len(lc->intern, ae->str_sym);
+        *out_ptr = lir_new_vreg(lc->fn);
+        lir_emit(lc, (ScLirInst){ .op = LIR_STR_ADDR, .dst = *out_ptr,
+                                  .imm = lir_add_rodata(lc->prog, sc_intern_str(lc->intern, ae->str_sym), len) });
+        *out_len = lir_k(lc, (int64_t)len);
+        return;
+    }
     if (ae->kind == SC_EXPR_SUBSLICE) {
         bool capture = sc_subslice_capture_first(ae);
         uint32_t lo = SC_VREG_NONE, hi = SC_VREG_NONE;

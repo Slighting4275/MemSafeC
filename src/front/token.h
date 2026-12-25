@@ -154,6 +154,7 @@ typedef struct ScToken {
     bool int_is_unsigned;
     uint8_t int_long_count;
     bool int_is_decimal;  /* M5c: radix decides the C23 literal type ladder */
+    bool str_inexact;     /* STR_LIT: has an escape whose decoding differs from C. */
     bool at_bol;         /* First non-whitespace token on a line */
     bool has_leading_space;
 } ScToken;

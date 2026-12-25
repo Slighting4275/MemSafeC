@@ -40,6 +40,10 @@ typedef struct ScEmitter {
     ScThreadSpawnSite *spawns;
     size_t spawn_count;
     size_t spawn_cap;
+
+    ScSymId *bytes;
+    size_t bytes_count;
+    size_t bytes_cap;
 } ScEmitter;
 
 static void sc_indent(ScEmitter *em) {
@@ -109,12 +113,56 @@ static void sc_register_slice(ScEmitter *em, const ScType *sl) {
     em->slices[em->slice_count++] = reg;
 }
 
+/* String literals used as byte slices are emitted as file-scope arrays named
+ * by their position here, one per distinct content, in order of first use. */
+static size_t sc_bytes_index(const ScEmitter *em, ScSymId text) {
+    size_t i = 0;
+    while (i < em->bytes_count && em->bytes[i] != text) ++i;
+    return i;
+}
+
+static void sc_register_bytes(ScEmitter *em, ScSymId text) {
+    if (sc_bytes_index(em, text) < em->bytes_count) return;
+    if (em->bytes_count >= em->bytes_cap) {
+        size_t cap = em->bytes_cap == 0 ? 8 : em->bytes_cap * 2;
+        ScSymId *grown = realloc(em->bytes, cap * sizeof(ScSymId));
+        if (grown == nullptr) abort();
+        em->bytes = grown;
+        em->bytes_cap = cap;
+    }
+    em->bytes[em->bytes_count++] = text;
+}
+
+static void sc_emit_bytes_arrays(ScEmitter *em) {
+    for (size_t i = 0; i < em->bytes_count; ++i) {
+        const char *text = sc_intern_str(em->intern, em->bytes[i]);
+        size_t len = sc_intern_len(em->intern, em->bytes[i]);
+        /* C has no empty array. One unused byte keeps the slice's pointer valid. */
+        fprintf(em->out, "[[maybe_unused]] static const uint8_t _sc_bytes_%zu[%zu] = { ", i, len > 0 ? len : 1);
+        if (len == 0) fputs("0", em->out);
+        for (size_t b = 0; b < len; ++b) fprintf(em->out, "%s0x%02x", b > 0 ? ", " : "", (unsigned)(uint8_t)text[b]);
+        fputs(" };\n", em->out);
+    }
+    if (em->bytes_count > 0) fputc('\n', em->out);
+}
+
+static void sc_emit_bytes_slice(ScEmitter *em, const ScExpr *e) {
+    size_t index = sc_bytes_index(em, e->str_sym);
+    if (index == em->bytes_count) abort(); /* sc_collect_unit visits every emitted expression. */
+    char name[128];
+    sc_format_slice_name(em->intern, e->ty, name, sizeof(name));
+    fprintf(em->out, "((%s){ .ptr = _sc_bytes_%zu, .len = %zu })", name, index, sc_intern_len(em->intern, e->str_sym));
+}
+
 static void sc_collect_slices_expr(ScEmitter *em, const ScExpr *e) {
     if (e == nullptr) return;
     if (e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
         sc_register_slice(em, e->ty);
     }
     switch (e->kind) {
+        case SC_EXPR_STR:
+            if (e->ty != nullptr && e->ty->kind == SC_TY_SLICE) sc_register_bytes(em, e->str_sym);
+            break;
         case SC_EXPR_UNARY: sc_collect_slices_expr(em, e->unary.operand); break;
         case SC_EXPR_BINARY:
             sc_collect_slices_expr(em, e->binary.lhs);
@@ -861,6 +909,10 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             fprintf(em->out, "(%lld)", (long long)(int64_t)e->char_val);
             break;
         case SC_EXPR_STR:
+            if (e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
+                sc_emit_bytes_slice(em, e);
+                break;
+            }
             sc_emit_escaped_str(em->out, sc_intern_str(em->intern, e->str_sym),
                                 sc_intern_len(em->intern, e->str_sym));
             break;
@@ -897,6 +949,8 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             break;
         case SC_EXPR_TERNARY:
+            /* C needs both arms to have one slice struct type. */
+            if (target_ty == nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE) target_ty = e->ty;
             fputs("((", em->out);
             sc_emit_condition(em, e->ternary.cond);
             fputs(") ? (", em->out);
@@ -2053,6 +2107,7 @@ bool sc_emit_c23(const ScInterner *intern,
           out);
 
     sc_emit_unit_types(&em);
+    sc_emit_bytes_arrays(&em);
 
     /* Drop glue prototypes, all before any body, so glue for mutually
      * recursive types can call each other in any declaration order. */
@@ -2088,6 +2143,7 @@ bool sc_emit_c23(const ScInterner *intern,
     for (size_t i = 0; i < sema->glue_count; ++i) sc_emit_function(&em, sema->glue[i].with_frees, false);
 
     free(em.spawns);
+    free(em.bytes);
     free(em.slices);
     return true;
 }
@@ -2117,6 +2173,7 @@ bool sc_emit_library_header(const ScInterner *intern,
     fprintf(out, "\n#endif /* %s */\n", guard);
 
     free(em.spawns);
+    free(em.bytes);
     free(em.slices);
     return ferror(out) == 0;
 }
