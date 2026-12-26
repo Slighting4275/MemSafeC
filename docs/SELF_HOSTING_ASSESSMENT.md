@@ -74,3 +74,26 @@ Stage 0 contains nothing from `src/pkg/`, so the bootstrap is still not circular
 The port was also compared once with the C parser of v20.5.0, linked into the same Fil-C program. Results, trees and error text, including truncated error buffers, agreed on 20.8 million inputs: every string of up to four bytes over the TOML punctuation, both sides of every limit, 20,500 TOML and lock files with mutations, and generated documents. Six faults planted in the new parser were each found. That program is not part of the repository, because it needs the old source.
 
 The Safe C23 parser first kept one flaw of the C parser: `"\u0000"` was accepted, and because the C API returns C strings, the value ended there. The key `"a\u0000b"` was read as `a`. Both `\u0000` and `\U00000000` are now errors in strings and quoted keys, with the text `NUL escape is not permitted in strings or keys`. A raw zero byte was already an error anywhere in a file. This is the only input on which the port now differs from the C parser on purpose, and it departs from TOML 1.0, which allows the escape.
+
+## Stage 4: the registry index
+
+The fourth module is `src/pkg/index.sc`, which reads what a package registry sends. It was chosen over the other two candidates because more of it is pure parsing. `lockfile.c` mostly walks directories and checks a tree that `toml.sc` has already parsed, and `manifest.c` resolves paths on disk between its checks.
+
+The module holds the JSON parser with its limits, the checks on `config.json` and on each entry of a package file, the splitting of package files into lines, the rules for registry and download URLs, the path of a package in the index, and the ETag taken from a cached file or a response header. It allocates nothing and builds the same kind of tree as `toml.sc`. An exported function counts the brackets and commas of a text to bound its nodes, so the usual `config.json` needs only a few.
+
+`src/pkg/index.c` is larger than the other shims because it is also the transport: it runs `curl`, writes the cache and reads the files. The two rules that other modules own stay with them. Package names are checked by `sc_pkg_valid_name`, and versions and requirements by `semver.h`. The core tells the shim which fields it accepted before it stopped, so the shim can check them in the original order and report the same first error as before.
+
+Stage 0 contains nothing from `src/pkg/`, so the bootstrap is still not circular, and the four units link without clashes.
+
+`make selfhost-wf-test` checks for this module:
+
+- `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes, as for the other three, and the header must not name the parser's state, its output buffer type or its limits.
+- `tests/selfhost/index_harness.sc` must print the same trees, entries, URLs, paths, ETags and errors through `filcc` and the native backend, and `index.h` must give the same results with the expected error text. ETags are the exception: `index.h` does not expose them. Each limit is tried at its largest value and one past it.
+- For each valid JSON text, every smaller node or byte array must be refused without a trap. The same holds for every output buffer too small for a path or URL.
+- Following a tree through a slice that is one node short, and asking for the path of an empty name, must trap on both backends.
+
+The port was also compared once with the C version it replaces, both compiled into one Fil-C program with their files in memory. Results and error text, including truncated error buffers, agreed on 22.8 million inputs: every string of up to four tokens from a set of 28, both sides of every limit, and generated and mutated JSON, `config.json` and package files, URLs, templates and headers. That comparison includes the two ETag readers. Eighteen faults planted in the new code were each found. That program is not part of the repository, because it needs the old source.
+
+Two behaviors were kept although they look like oversights: a dependency that is not an object, or whose `kind` is not a string, is rejected with an empty error message.
+
+One limit of library units showed up. Two headers written by `--lib-header` cannot be included in the same C file if both use a slice type, because each defines `sc_slice_c_uint8_t` and the pinned `filcc` does not accept the repeated definition. The compiler itself never needs that, but the checks for this module are in their own file for that reason.

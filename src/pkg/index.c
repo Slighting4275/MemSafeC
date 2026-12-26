@@ -1,14 +1,20 @@
+/*
+ * The C API of index.h over the Safe C23 core in index.sc, and the transport: the
+ * cache, curl and the files. The core parses and checks. This file moves the
+ * bytes, owns the memory, words the errors, and applies the rules for package
+ * names (manifest.h) and versions (semver.h).
+ */
+
 #define _XOPEN_SOURCE 700
 
 #include "pkg/index.h"
+#include "index_sc.h" /* Generated from index.sc by the bootstrap. */
 #include "pkg/cache.h"
 #include "pkg/semver.h"
 
-#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,553 +22,161 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+static_assert((int)IX_PURE == SC_PKG_SAFETY_PURE && (int)IX_FILC_C == SC_PKG_SAFETY_FILC_C);
+
+/* Same values as the limits in index.sc; selfhost_wf_test checks both sides. */
 static constexpr size_t SC_JSON_MAX_BYTES = 4 * 1024 * 1024;
 static constexpr size_t SC_JSON_MAX_LINE_BYTES = 128 * 1024;
-static constexpr size_t SC_JSON_MAX_LINES = 16384;
-static constexpr size_t SC_JSON_MAX_DEPTH = 16;
-static constexpr size_t SC_JSON_MAX_STR = 65536;
-static constexpr size_t SC_JSON_MAX_ENTRIES = 8192;
-static constexpr size_t SC_INDEX_MAX_VERS_LEN = 128;
 
-static bool valid_url_token(const char *s) {
-    if (s == nullptr || s[0] == '\0') return false;
-    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; ++p) {
-        unsigned char c = *p;
-        if (c <= 0x20 || c >= 0x7F) return false;
-        if (c == '/' || c == '\\' || c == '%' || c == '?' || c == '#') return false;
-        if (c == '.' && p[1] == '.') return false;
-    }
-    return true;
-}
-
-static bool valid_dl_url_chars(const char *u) {
-    if (u == nullptr || u[0] == '\0') return false;
-    for (const unsigned char *p = (const unsigned char *)u; *p != '\0'; ++p) {
-        unsigned char c = *p;
-        if (c <= 0x20 || c >= 0x7F || c == '\\') return false;
-        if (c == '/' && p[1] == '.' && p[2] == '.' && (p[3] == '/' || p[3] == '\0')) return false;
-    }
-    return true;
-}
-
-static char *idx_strdup(const char *s) {
-    size_t n = strlen(s);
-    char *p = malloc(n + 1);
+static void *allocate(size_t count, size_t size) {
+    void *p = calloc(count, size);
     if (p == nullptr) abort();
-    memcpy(p, s, n + 1);
     return p;
 }
 
-static char *idx_strndup(const char *s, size_t n) {
-    char *p = malloc(n + 1);
-    if (p == nullptr) abort();
-    if (n > 0) memcpy(p, s, n);
-    p[n] = '\0';
+static sc_slice_c_uint8_t view(const char *s, size_t len) {
+    return (sc_slice_c_uint8_t){ .ptr = (const uint8_t *)s, .len = len };
+}
+
+static sc_slice_c_uint8_t bytes(const char *s) {
+    return view(s, s != nullptr ? strlen(s) : 0);
+}
+
+/* All of a C string's buffer but the byte for its NUL. */
+static sc_slice_uint8_t room(char *buffer, size_t cap) {
+    return (sc_slice_uint8_t){ .ptr = (uint8_t *)buffer, .len = cap > 0 ? cap - 1 : 0 };
+}
+
+/* ==== Parsed JSON ==== */
+
+/* Strings in `bytes` do not end in a NUL. */
+typedef struct Tree {
+    struct IxNode *nodes;
+    size_t node_count;
+    char *bytes;
+    size_t byte_count;
+} Tree;
+
+static void tree_free(Tree *t) {
+    free(t->nodes);
+    free(t->bytes);
+    *t = (Tree){};
+}
+
+static sc_slice_c_struct_IxNode tree_nodes(const Tree *t) {
+    return (sc_slice_c_struct_IxNode){ .ptr = t->nodes, .len = t->node_count };
+}
+
+static char *copy_span(const Tree *t, struct IxSpan span) {
+    char *p = allocate(span.len + 1, 1);
+    memcpy(p, t->bytes + span.at, span.len);
     return p;
 }
 
-/* ==== Bounded zero-dependency JSON parser ==== */
+static char *copy_string(const char *s) {
+    char *p = allocate(strlen(s) + 1, 1);
+    strcpy(p, s);
+    return p;
+}
 
-typedef enum JsonKind : uint8_t {
-    J_NULL = 0,
-    J_BOOL,
-    J_INT,
-    J_STR,
-    J_ARRAY,
-    J_OBJECT,
-} JsonKind;
+static void copy_digest(char out[65], const Tree *t, struct IxSpan span) {
+    memcpy(out, t->bytes + span.at, span.len); /* 64 or nothing. */
+    out[span.len] = '\0';
+}
 
-typedef struct JsonVal JsonVal;
-typedef struct JsonPair {
-    char *key;
-    JsonVal *val;
-} JsonPair;
-
-struct JsonVal {
-    JsonKind kind;
-    union {
-        bool boolean;
-        int64_t integer;
-        char *str;
-        struct { JsonVal **items; size_t count; } arr;
-        struct { JsonPair *pairs; size_t count; } obj;
-    };
+static const char *const json_messages[] = {
+    [IX_NO_ROOM] = "parser storage exhausted",
+    [IX_NO_VALUE] = "unexpected end of JSON input",
+    [IX_BAD_TOKEN] = "unexpected token in JSON",
+    [IX_TRAILING_TEXT] = "unexpected trailing characters after JSON value",
+    [IX_TOO_DEEP] = "JSON nesting depth exceeded",
+    [IX_NO_QUOTE] = "expected '\"'",
+    [IX_STRING_CONTROL] = "unescaped control character in JSON string",
+    [IX_LONG_STRING] = "JSON string exceeds size limit",
+    [IX_OPEN_STRING] = "unterminated JSON string",
+    [IX_OPEN_ESCAPE] = "unterminated escape in JSON string",
+    [IX_BAD_ESCAPE] = "unknown JSON escape sequence",
+    [IX_BAD_HEX] = "invalid \\uXXXX escape",
+    [IX_LONE_SURROGATE] = "unpaired UTF-16 surrogate",
+    [IX_BAD_SURROGATE] = "invalid low UTF-16 surrogate",
+    [IX_BAD_CODEPOINT] = "invalid or oversized UTF-8 codepoint in JSON string",
+    [IX_BAD_NUMBER] = "malformed JSON number",
+    [IX_LEADING_ZERO] = "leading zero in JSON number",
+    [IX_INT_RANGE] = "JSON integer overflow",
+    [IX_NEGATIVE_RANGE] = "JSON integer underflow",
+    [IX_FRACTION] = "floating-point numbers are unsupported in sparse index JSON",
+    [IX_LONG_ARRAY] = "JSON array exceeds entry limit",
+    [IX_BAD_ARRAY] = "expected ',' or ']' in JSON array",
+    [IX_LONG_OBJECT] = "JSON object exceeds entry limit",
+    [IX_DUPLICATE_KEY] = "duplicate key in JSON object",
+    [IX_NO_COLON] = "expected ':' after JSON object key",
+    [IX_BAD_OBJECT] = "expected ',' or '}' in JSON object",
 };
 
-static void json_free(JsonVal *v) {
-    if (v == nullptr) return;
-    switch (v->kind) {
-    case J_STR:
-        free(v->str);
-        break;
-    case J_ARRAY:
-        for (size_t i = 0; i < v->arr.count; ++i) json_free(v->arr.items[i]);
-        free(v->arr.items);
-        break;
-    case J_OBJECT:
-        for (size_t i = 0; i < v->obj.count; ++i) {
-            free(v->obj.pairs[i].key);
-            json_free(v->obj.pairs[i].val);
-        }
-        free(v->obj.pairs);
-        break;
-    case J_NULL:
-    case J_BOOL:
-    case J_INT:
-        break;
+static bool tree_parse(sc_slice_c_uint8_t text, Tree *out, char *err, size_t err_cap) {
+    size_t count = sc_index_core_nodes(text);
+    *out = (Tree){ .nodes = allocate(count, sizeof(*out->nodes)), .node_count = count,
+                   .bytes = allocate(text.len + 1, 1), .byte_count = text.len };
+    size_t offset = 0;
+    enum IxStatus status = sc_index_core_parse(text, (sc_slice_struct_IxNode){ .ptr = out->nodes, .len = count },
+                                               (sc_slice_uint8_t){ .ptr = (uint8_t *)out->bytes, .len = text.len }, &offset);
+    if (status == IX_OK) return true;
+    tree_free(out);
+    if (err != nullptr && err_cap > 0) {
+        if (status == IX_INPUT_TOO_LONG) snprintf(err, err_cap, "JSON payload exceeds %zu-byte limit", SC_JSON_MAX_BYTES);
+        else if (status == IX_NUL_BYTE) snprintf(err, err_cap, "NUL byte forbidden in sparse index JSON");
+        else snprintf(err, err_cap, "JSON parse error at offset %zu: %s", offset, json_messages[status]);
     }
-    free(v);
+    return false;
 }
 
-static const JsonVal *json_obj_get(const JsonVal *obj, const char *key) {
-    if (obj == nullptr || obj->kind != J_OBJECT) return nullptr;
-    for (size_t i = 0; i < obj->obj.count; ++i) {
-        if (strcmp(obj->obj.pairs[i].key, key) == 0) return obj->obj.pairs[i].val;
-    }
-    return nullptr;
+/* Whether s is a version, or a requirement, by the rules of semver.h, which words
+ * the error. */
+static bool check_semver(const char *s, char *err, size_t err_cap) {
+    ScSemver v = {};
+    bool ok = sc_semver_parse(s, &v, err, err_cap);
+    sc_semver_destroy(&v);
+    return ok;
 }
 
-typedef struct JsonParser {
-    const char *src;
-    size_t len;
-    size_t pos;
-    size_t depth;
-    char *err;
-    size_t err_cap;
-} JsonParser;
-
-static void jp_err(JsonParser *p, const char *msg) {
-    if (p->err != nullptr && p->err_cap > 0 && p->err[0] == '\0') {
-        snprintf(p->err, p->err_cap, "JSON parse error at offset %zu: %s", p->pos, msg);
-    }
+static bool check_requirement(const char *s, char *err, size_t err_cap) {
+    ScSemverReq r = {};
+    bool ok = sc_semver_req_parse(s, &r, err, err_cap);
+    sc_semver_req_destroy(&r);
+    return ok;
 }
 
-static void jp_ws(JsonParser *p) {
-    while (p->pos < p->len) {
-        char c = p->src[p->pos];
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') p->pos++;
-        else break;
-    }
-}
-
-static bool jp_hex4(JsonParser *p, uint32_t *out) {
-    if (p->pos + 4 > p->len) return false;
-    uint32_t v = 0;
-    for (size_t i = 0; i < 4; ++i) {
-        char c = p->src[p->pos++];
-        uint32_t d;
-        if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
-        else if (c >= 'a' && c <= 'f') d = 10U + (uint32_t)(c - 'a');
-        else if (c >= 'A' && c <= 'F') d = 10U + (uint32_t)(c - 'A');
-        else return false;
-        v = (v << 4) | d;
-    }
-    *out = v;
-    return true;
-}
-
-static bool jp_append_utf8(char **buf, size_t *len, size_t *cap, uint32_t cp) {
-    if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
-    char tmp[4];
-    size_t n = 0;
-    if (cp < 0x80) {
-        tmp[n++] = (char)cp;
-    } else if (cp < 0x800) {
-        tmp[n++] = (char)(0xC0 | (cp >> 6));
-        tmp[n++] = (char)(0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-        tmp[n++] = (char)(0xE0 | (cp >> 12));
-        tmp[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        tmp[n++] = (char)(0x80 | (cp & 0x3F));
-    } else {
-        tmp[n++] = (char)(0xF0 | (cp >> 18));
-        tmp[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
-        tmp[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        tmp[n++] = (char)(0x80 | (cp & 0x3F));
-    }
-    if (*len + n > SC_JSON_MAX_STR) return false;
-    if (*len + n + 1 > *cap) {
-        size_t nc = *cap == 0 ? 64 : *cap * 2;
-        while (nc < *len + n + 1) nc *= 2;
-        char *nb = realloc(*buf, nc);
-        if (nb == nullptr) abort();
-        *buf = nb;
-        *cap = nc;
-    }
-    memcpy(*buf + *len, tmp, n);
-    *len += n;
-    (*buf)[*len] = '\0';
-    return true;
-}
-
-static char *jp_parse_str_raw(JsonParser *p) {
-    if (p->pos >= p->len || p->src[p->pos] != '"') {
-        jp_err(p, "expected '\"'");
-        return nullptr;
-    }
-    p->pos++;
-    char *buf = malloc(64);
-    if (buf == nullptr) abort();
-    buf[0] = '\0';
-    size_t len = 0, cap = 64;
-
-    while (p->pos < p->len) {
-        unsigned char c = (unsigned char)p->src[p->pos++];
-        if (c == '"') return buf;
-        if (c < 0x20) {
-            jp_err(p, "unescaped control character in JSON string");
-            free(buf);
-            return nullptr;
-        }
-        if (c == '\\') {
-            if (p->pos >= p->len) {
-                jp_err(p, "unterminated escape in JSON string");
-                free(buf);
-                return nullptr;
-            }
-            char e = p->src[p->pos++];
-            char outc = 0;
-            switch (e) {
-            case '"':  outc = '"'; break;
-            case '\\': outc = '\\'; break;
-            case '/':  outc = '/'; break;
-            case 'b':  outc = '\b'; break;
-            case 'f':  outc = '\f'; break;
-            case 'n':  outc = '\n'; break;
-            case 'r':  outc = '\r'; break;
-            case 't':  outc = '\t'; break;
-            case 'u': {
-                uint32_t cp = 0;
-                if (!jp_hex4(p, &cp)) {
-                    jp_err(p, "invalid \\uXXXX escape");
-                    free(buf);
-                    return nullptr;
-                }
-                if (cp >= 0xD800 && cp <= 0xDBFF) {
-                    if (p->pos + 2 > p->len || p->src[p->pos] != '\\' || p->src[p->pos + 1] != 'u') {
-                        jp_err(p, "unpaired UTF-16 surrogate");
-                        free(buf);
-                        return nullptr;
-                    }
-                    p->pos += 2;
-                    uint32_t low = 0;
-                    if (!jp_hex4(p, &low) || low < 0xDC00 || low > 0xDFFF) {
-                        jp_err(p, "invalid low UTF-16 surrogate");
-                        free(buf);
-                        return nullptr;
-                    }
-                    cp = 0x10000U + (((cp - 0xD800U) << 10) | (low - 0xDC00U));
-                }
-                if (!jp_append_utf8(&buf, &len, &cap, cp)) {
-                    jp_err(p, "invalid or oversized UTF-8 codepoint in JSON string");
-                    free(buf);
-                    return nullptr;
-                }
-                continue;
-            }
-            default:
-                jp_err(p, "unknown JSON escape sequence");
-                free(buf);
-                return nullptr;
-            }
-            if (len + 1 > SC_JSON_MAX_STR) {
-                jp_err(p, "JSON string exceeds size limit");
-                free(buf);
-                return nullptr;
-            }
-            if (len + 2 > cap) {
-                cap *= 2;
-                char *nb = realloc(buf, cap);
-                if (nb == nullptr) abort();
-                buf = nb;
-            }
-            buf[len++] = outc;
-            buf[len] = '\0';
-        } else {
-            if (len + 1 > SC_JSON_MAX_STR) {
-                jp_err(p, "JSON string exceeds size limit");
-                free(buf);
-                return nullptr;
-            }
-            if (len + 2 > cap) {
-                cap *= 2;
-                char *nb = realloc(buf, cap);
-                if (nb == nullptr) abort();
-                buf = nb;
-            }
-            buf[len++] = (char)c;
-            buf[len] = '\0';
-        }
-    }
-    jp_err(p, "unterminated JSON string");
-    free(buf);
-    return nullptr;
-}
-
-static JsonVal *jp_parse_val(JsonParser *p);
-
-static JsonVal *jp_parse_array(JsonParser *p) {
-    p->pos++; /* '[' */
-    JsonVal *v = calloc(1, sizeof(*v));
-    if (v == nullptr) abort();
-    v->kind = J_ARRAY;
-    size_t cap = 0;
-
-    jp_ws(p);
-    if (p->pos < p->len && p->src[p->pos] == ']') {
-        p->pos++;
-        return v;
-    }
-    for (;;) {
-        if (v->arr.count >= SC_JSON_MAX_ENTRIES) {
-            jp_err(p, "JSON array exceeds entry limit");
-            json_free(v);
-            return nullptr;
-        }
-        JsonVal *el = jp_parse_val(p);
-        if (el == nullptr) { json_free(v); return nullptr; }
-        if (v->arr.count >= cap) {
-            cap = cap == 0 ? 8 : cap * 2;
-            JsonVal **ni = realloc(v->arr.items, cap * sizeof(*ni));
-            if (ni == nullptr) abort();
-            v->arr.items = ni;
-        }
-        v->arr.items[v->arr.count++] = el;
-        jp_ws(p);
-        if (p->pos < p->len && p->src[p->pos] == ',') {
-            p->pos++;
-            continue;
-        }
-        if (p->pos < p->len && p->src[p->pos] == ']') {
-            p->pos++;
-            return v;
-        }
-        jp_err(p, "expected ',' or ']' in JSON array");
-        json_free(v);
-        return nullptr;
-    }
-}
-
-static JsonVal *jp_parse_object(JsonParser *p) {
-    p->pos++; /* '{' */
-    JsonVal *v = calloc(1, sizeof(*v));
-    if (v == nullptr) abort();
-    v->kind = J_OBJECT;
-    size_t cap = 0;
-
-    jp_ws(p);
-    if (p->pos < p->len && p->src[p->pos] == '}') {
-        p->pos++;
-        return v;
-    }
-    for (;;) {
-        if (v->obj.count >= SC_JSON_MAX_ENTRIES) {
-            jp_err(p, "JSON object exceeds entry limit");
-            json_free(v);
-            return nullptr;
-        }
-        jp_ws(p);
-        char *key = jp_parse_str_raw(p);
-        if (key == nullptr) { json_free(v); return nullptr; }
-        for (size_t i = 0; i < v->obj.count; ++i) {
-            if (strcmp(v->obj.pairs[i].key, key) == 0) {
-                jp_err(p, "duplicate key in JSON object");
-                free(key);
-                json_free(v);
-                return nullptr;
-            }
-        }
-        jp_ws(p);
-        if (p->pos >= p->len || p->src[p->pos] != ':') {
-            jp_err(p, "expected ':' after JSON object key");
-            free(key);
-            json_free(v);
-            return nullptr;
-        }
-        p->pos++;
-        JsonVal *val = jp_parse_val(p);
-        if (val == nullptr) { free(key); json_free(v); return nullptr; }
-        if (v->obj.count >= cap) {
-            cap = cap == 0 ? 8 : cap * 2;
-            JsonPair *np = realloc(v->obj.pairs, cap * sizeof(*np));
-            if (np == nullptr) abort();
-            v->obj.pairs = np;
-        }
-        v->obj.pairs[v->obj.count++] = (JsonPair){ .key = key, .val = val };
-        jp_ws(p);
-        if (p->pos < p->len && p->src[p->pos] == ',') {
-            p->pos++;
-            continue;
-        }
-        if (p->pos < p->len && p->src[p->pos] == '}') {
-            p->pos++;
-            return v;
-        }
-        jp_err(p, "expected ',' or '}' in JSON object");
-        json_free(v);
-        return nullptr;
-    }
-}
-
-static JsonVal *jp_parse_val(JsonParser *p) {
-    jp_ws(p);
-    if (p->pos >= p->len) {
-        jp_err(p, "unexpected end of JSON input");
-        return nullptr;
-    }
-    char c = p->src[p->pos];
-    if (c == '{' || c == '[') {
-        if (p->depth >= SC_JSON_MAX_DEPTH) {
-            jp_err(p, "JSON nesting depth exceeded");
-            return nullptr;
-        }
-        p->depth++;
-        JsonVal *res = (c == '{') ? jp_parse_object(p) : jp_parse_array(p);
-        p->depth--;
-        return res;
-    }
-    if (c == '"') {
-        char *s = jp_parse_str_raw(p);
-        if (s == nullptr) return nullptr;
-        JsonVal *v = calloc(1, sizeof(*v));
-        if (v == nullptr) abort();
-        v->kind = J_STR;
-        v->str = s;
-        return v;
-    }
-    if (p->pos + 4 <= p->len && memcmp(p->src + p->pos, "true", 4) == 0) {
-        p->pos += 4;
-        JsonVal *v = calloc(1, sizeof(*v));
-        if (v == nullptr) abort();
-        v->kind = J_BOOL;
-        v->boolean = true;
-        return v;
-    }
-    if (p->pos + 5 <= p->len && memcmp(p->src + p->pos, "false", 5) == 0) {
-        p->pos += 5;
-        JsonVal *v = calloc(1, sizeof(*v));
-        if (v == nullptr) abort();
-        v->kind = J_BOOL;
-        v->boolean = false;
-        return v;
-    }
-    if (p->pos + 4 <= p->len && memcmp(p->src + p->pos, "null", 4) == 0) {
-        p->pos += 4;
-        JsonVal *v = calloc(1, sizeof(*v));
-        if (v == nullptr) abort();
-        v->kind = J_NULL;
-        return v;
-    }
-    if (c == '-' || (c >= '0' && c <= '9')) {
-        bool neg = false;
-        if (c == '-') { neg = true; p->pos++; }
-        if (p->pos >= p->len || p->src[p->pos] < '0' || p->src[p->pos] > '9') {
-            jp_err(p, "malformed JSON number");
-            return nullptr;
-        }
-        if (p->src[p->pos] == '0' && p->pos + 1 < p->len &&
-            p->src[p->pos + 1] >= '0' && p->src[p->pos + 1] <= '9') {
-            jp_err(p, "leading zero in JSON number");
-            return nullptr;
-        }
-        uint64_t mag = 0;
-        while (p->pos < p->len && p->src[p->pos] >= '0' && p->src[p->pos] <= '9') {
-            uint64_t tmp = 0;
-            if (ckd_mul(&tmp, mag, 10ULL) || ckd_add(&mag, tmp, (uint64_t)(p->src[p->pos] - '0'))) {
-                jp_err(p, "JSON integer overflow");
-                return nullptr;
-            }
-            p->pos++;
-        }
-        if (p->pos < p->len && (p->src[p->pos] == '.' || p->src[p->pos] == 'e' || p->src[p->pos] == 'E')) {
-            jp_err(p, "floating-point numbers are unsupported in sparse index JSON");
-            return nullptr;
-        }
-        int64_t val = 0;
-        if (neg) {
-            if (mag > (uint64_t)INT64_MAX + 1ULL) { jp_err(p, "JSON integer underflow"); return nullptr; }
-            val = (mag == (uint64_t)INT64_MAX + 1ULL) ? INT64_MIN : -(int64_t)mag;
-        } else {
-            if (mag > (uint64_t)INT64_MAX) { jp_err(p, "JSON integer overflow"); return nullptr; }
-            val = (int64_t)mag;
-        }
-        JsonVal *v = calloc(1, sizeof(*v));
-        if (v == nullptr) abort();
-        v->kind = J_INT;
-        v->integer = val;
-        return v;
-    }
-    jp_err(p, "unexpected token in JSON");
-    return nullptr;
-}
-
-static JsonVal *json_parse(const char *src, size_t len, char *err, size_t err_cap) {
-    if (len > SC_JSON_MAX_BYTES) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "JSON payload exceeds %zu-byte limit", SC_JSON_MAX_BYTES);
-        return nullptr;
-    }
-    if (len > 0 && memchr(src, '\0', len) != nullptr) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "NUL byte forbidden in sparse index JSON");
-        return nullptr;
-    }
-    JsonParser p = { .src = src, .len = len, .err = err, .err_cap = err_cap };
-    JsonVal *v = jp_parse_val(&p);
-    if (v == nullptr) return nullptr;
-    jp_ws(&p);
-    if (p.pos != p.len) {
-        jp_err(&p, "unexpected trailing characters after JSON value");
-        json_free(v);
-        return nullptr;
-    }
-    return v;
-}
-
-/* ==== URL & bucket path helpers ==== */
+/* ==== URLs and paths ==== */
 
 bool sc_pkg_index_normalize_url(const char *raw_url,
                                 bool allow_file_urls,
                                 char *out_base, size_t base_cap,
                                 char *out_source, size_t src_cap,
                                 char *err, size_t err_cap) {
-    if (raw_url == nullptr || raw_url[0] == '\0') {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "empty registry index URL");
+    static const char *const formats[] = {
+        [IX_EMPTY_URL] = "empty registry index URL",
+        [IX_HTTP_URL] = "plain http:// registry URLs are forbidden (use sparse+https://): '%s'",
+        [IX_FILE_URL] = "file:// registry URLs require --allow-file-url: '%s'",
+        [IX_UNKNOWN_SCHEME] = "unsupported registry URL scheme (expected sparse+https://): '%s'",
+        [IX_NO_HOST] = "malformed registry URL '%s'",
+    };
+    struct IxSpan base = {};
+    enum IxStatus status = sc_index_core_base_url(bytes(raw_url), allow_file_urls, &base);
+    if (status != IX_OK) {
+        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, formats[status], raw_url);
         return false;
     }
-    const char *u = raw_url;
-    if (strncmp(u, "sparse+", 7) == 0) u += 7;
-
-    if (strncmp(u, "https://", 8) == 0 && u[8] != '\0') {
-        /* ok */
-    } else if (strncmp(u, "http://", 7) == 0) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "plain http:// registry URLs are forbidden (use sparse+https://): '%s'", raw_url);
-        return false;
-    } else if (strncmp(u, "file://", 7) == 0 && u[7] != '\0') {
-        if (!allow_file_urls) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "file:// registry URLs require --allow-file-url: '%s'", raw_url);
-            return false;
-        }
-    } else {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "unsupported registry URL scheme (expected sparse+https://): '%s'", raw_url);
-        return false;
-    }
-
-    size_t len = strlen(u);
-    while (len > 0 && u[len - 1] == '/') len--;
-    if (len == 0 || (strncmp(u, "https://", 8) == 0 && len <= 8) ||
-        (strncmp(u, "file://", 7) == 0 && len <= 7)) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "malformed registry URL '%s'", raw_url);
-        return false;
-    }
+    const char *u = raw_url + base.at;
     if (out_base != nullptr) {
-        if (len >= base_cap) {
+        if (base.len >= base_cap) {
             if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "registry URL too long");
             return false;
         }
-        memcpy(out_base, u, len);
-        out_base[len] = '\0';
+        memcpy(out_base, u, base.len);
+        out_base[base.len] = '\0';
     }
     if (out_source != nullptr) {
-        int n = snprintf(out_source, src_cap, "sparse+%.*s", (int)len, u);
+        int n = snprintf(out_source, src_cap, "sparse+%.*s", (int)base.len, u);
         if (n <= 0 || (size_t)n >= src_cap) {
             if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "registry source string too long");
             return false;
@@ -578,16 +192,12 @@ bool sc_pkg_index_bucket_path(const char *pkg_name,
         if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid package name '%s'", pkg_name ? pkg_name : "");
         return false;
     }
-    size_t len = strlen(pkg_name);
-    int n = 0;
-    if (len == 1) n = snprintf(out_rel, cap, "1/%s", pkg_name);
-    else if (len == 2) n = snprintf(out_rel, cap, "2/%s", pkg_name);
-    else if (len == 3) n = snprintf(out_rel, cap, "3/%c/%s", pkg_name[0], pkg_name);
-    else n = snprintf(out_rel, cap, "%.2s/%.2s/%s", pkg_name, pkg_name + 2, pkg_name);
-    if (n <= 0 || (size_t)n >= cap) {
+    size_t len = 0;
+    if (sc_index_core_bucket_path(bytes(pkg_name), room(out_rel, cap), &len) != IX_OK) {
         if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "index bucket path too long");
         return false;
     }
+    out_rel[len] = '\0';
     return true;
 }
 
@@ -677,38 +287,15 @@ static bool write_atomic_bytes(const char *dst_path, const uint8_t *data, size_t
     return true;
 }
 
-static bool valid_etag_header_val(const char *s, size_t n) {
-    if (n == 0) return false;
-    for (size_t i = 0; i < n; ++i) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 0x20 || c >= 0x7F) return false;
-    }
-    return true;
-}
-
 static bool read_etag(const char *etag_path, char *out, size_t cap) {
     out[0] = '\0';
     FILE *fp = fopen(etag_path, "rb");
     if (fp == nullptr) return false;
     size_t n = fread(out, 1, cap - 1, fp);
     fclose(fp);
+    n = sc_index_core_cached_etag(view(out, n)).len;
     out[n] = '\0';
-    while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' ')) {
-        out[--n] = '\0';
-    }
-    if (!valid_etag_header_val(out, n)) {
-        out[0] = '\0';
-        return false;
-    }
-    return true;
-}
-
-static bool ascii_starts_with_icase(const char *s, const char *prefix) {
-    for (; *prefix != '\0'; ++s, ++prefix) {
-        if (*s == '\0') return false;
-        if (tolower((unsigned char)*s) != tolower((unsigned char)*prefix)) return false;
-    }
-    return true;
+    return n > 0;
 }
 
 static void extract_etag_from_headers(const char *hdr_path, char *out, size_t cap) {
@@ -717,15 +304,10 @@ static void extract_etag_from_headers(const char *hdr_path, char *out, size_t ca
     if (fp == nullptr) return;
     char line[1024];
     while (fgets(line, sizeof(line), fp) != nullptr) {
-        if (ascii_starts_with_icase(line, "etag:")) {
-            const char *v = line + 5;
-            while (*v == ' ' || *v == '\t') v++;
-            size_t n = strlen(v);
-            while (n > 0 && (v[n - 1] == '\n' || v[n - 1] == '\r' || v[n - 1] == ' ')) n--;
-            if (n > 0 && n < cap && valid_etag_header_val(v, n)) {
-                memcpy(out, v, n);
-                out[n] = '\0';
-            }
+        struct IxSpan etag = sc_index_core_header_etag(bytes(line));
+        if (etag.len > 0 && etag.len < cap) {
+            memcpy(out, line + etag.at, etag.len);
+            out[etag.len] = '\0';
         }
     }
     fclose(fp);
@@ -885,7 +467,7 @@ static bool ensure_index_file(const char *cache_root,
                               size_t out_cap,
                               char *err, size_t err_cap) {
     if (!sc_pkg_valid_rel_path(rel_url_path) || !sc_pkg_valid_rel_path(cache_rel_path) ||
-        !valid_url_token(etag_name)) {
+        !sc_index_core_is_url_token(bytes(etag_name))) {
         if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid sparse index relative or etag path");
         return false;
     }
@@ -956,61 +538,36 @@ bool sc_pkg_index_parse_config_file(const char *config_path,
                                     bool allow_file_urls,
                                     ScPkgIndexConfig *out,
                                     char *err, size_t err_cap) {
+    static const char *const formats[] = {
+        [IX_CONFIG_NOT_OBJECT] = "index config.json must be a JSON object",
+        [IX_BAD_TEMPLATE] = "index config.json missing or malformed 'dl' string",
+        [IX_FILE_TEMPLATE] = "non-HTTPS 'dl' template in config.json forbidden without --allow-file-url",
+        [IX_TEMPLATE_NOT_HTTPS] = "non-HTTPS 'dl' template forbidden in config.json: '%s'",
+        [IX_BAD_API] = "index config.json 'api' must be null or string",
+        [IX_BAD_INDEX_VERSION] = "unsupported sparse index_version (expected 1)",
+    };
     *out = (ScPkgIndexConfig){};
     if (err != nullptr && err_cap > 0) err[0] = '\0';
 
     char *raw = nullptr;
     size_t len = 0;
     if (!read_file_bounded(config_path, &raw, &len, err, err_cap)) return false;
-
-    JsonVal *root = json_parse(raw, len, err, err_cap);
+    Tree tree = {};
+    bool parsed = tree_parse(view(raw, len), &tree, err, err_cap);
     free(raw);
-    if (root == nullptr) return false;
-    if (root->kind != J_OBJECT) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "index config.json must be a JSON object");
-        json_free(root);
-        return false;
-    }
+    if (!parsed) return false;
 
-    const JsonVal *dl = json_obj_get(root, "dl");
-    if (dl == nullptr || dl->kind != J_STR || dl->str[0] == '\0' || !valid_dl_url_chars(dl->str)) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "index config.json missing or malformed 'dl' string");
-        json_free(root);
+    struct IxSpan template = {};
+    enum IxStatus status = sc_index_core_config(tree_nodes(&tree), view(tree.bytes, tree.byte_count), allow_file_urls,
+                                                &template);
+    char *dl = copy_span(&tree, template);
+    tree_free(&tree);
+    if (status != IX_OK) {
+        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, formats[status], dl);
+        free(dl);
         return false;
     }
-    if (strncmp(dl->str, "https://", 8) == 0 && dl->str[8] != '\0') {
-        /* ok */
-    } else if (strncmp(dl->str, "file://", 7) == 0 && dl->str[7] != '\0') {
-        if (!allow_file_urls) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "non-HTTPS 'dl' template in config.json forbidden without --allow-file-url");
-            json_free(root);
-            return false;
-        }
-    } else {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "non-HTTPS 'dl' template forbidden in config.json: '%s'", dl->str);
-        json_free(root);
-        return false;
-    }
-
-    const JsonVal *api = json_obj_get(root, "api");
-    if (api != nullptr && api->kind != J_NULL && api->kind != J_STR) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "index config.json 'api' must be null or string");
-        json_free(root);
-        return false;
-    }
-    const JsonVal *iv = json_obj_get(root, "index_version");
-    if (iv != nullptr) {
-        if (iv->kind != J_INT || iv->integer != 1) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "unsupported sparse index_version (expected 1)");
-            json_free(root);
-            return false;
-        }
-        out->index_version = iv->integer;
-    } else {
-        out->index_version = 1;
-    }
-    out->dl = idx_strdup(dl->str);
-    json_free(root);
+    *out = (ScPkgIndexConfig){ .dl = dl, .index_version = 1 };
     return true;
 }
 
@@ -1037,74 +594,33 @@ bool sc_pkg_index_dl_url(const ScPkgIndexConfig *cfg,
                          bool allow_file_urls,
                          char *out_url, size_t cap,
                          char *err, size_t err_cap) {
+    static const char *const formats[] = {
+        [IX_BAD_TEMPLATE] = "malformed 'dl' template in config.json",
+        [IX_NO_ROOM] = "download URL too long",
+        [IX_BAD_URL] = "expanded download URL contains forbidden characters or path traversal",
+        [IX_URL_NOT_HTTPS] = "expanded download URL '%s' is not HTTPS",
+    };
     if (err != nullptr && err_cap > 0) err[0] = '\0';
     if (cfg == nullptr || cfg->dl == nullptr || pkg_name == nullptr || version == nullptr) {
         if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid arguments to sparse index dl URL expansion");
         return false;
     }
-    if (!sc_pkg_valid_name(pkg_name) || !valid_url_token(pkg_name)) {
+    if (!sc_pkg_valid_name(pkg_name)) {
         if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid package name '%s' for download URL substitution", pkg_name);
         return false;
     }
-    if (strlen(version) > SC_INDEX_MAX_VERS_LEN || !valid_url_token(version)) {
+    if (!sc_index_core_is_version(bytes(version))) {
         if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid version '%s' for download URL substitution", version);
         return false;
     }
-    ScSemver sv_chk = {};
-    if (!sc_semver_parse(version, &sv_chk, err, err_cap)) return false;
-    sc_semver_destroy(&sv_chk);
+    if (!check_semver(version, err, err_cap)) return false;
 
-    if (!valid_dl_url_chars(cfg->dl)) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "malformed 'dl' template in config.json");
-        return false;
-    }
-
-    const char *tpl = cfg->dl;
-    bool has_placeholder = (strstr(tpl, "{crate}") != nullptr) || (strstr(tpl, "{version}") != nullptr);
-    size_t out_pos = 0;
-
-    if (!has_placeholder) {
-        size_t tlen = strlen(tpl);
-        while (tlen > 0 && tpl[tlen - 1] == '/') tlen--;
-        int n = snprintf(out_url, cap, "%.*s/%s/%s/download", (int)tlen, tpl, pkg_name, version);
-        if (n <= 0 || (size_t)n >= cap) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "download URL too long");
-            return false;
-        }
-    } else {
-        const char *p = tpl;
-        while (*p != '\0') {
-            const char *rep = nullptr;
-            size_t adv = 0;
-            if (strncmp(p, "{crate}", 7) == 0) { rep = pkg_name; adv = 7; }
-            else if (strncmp(p, "{version}", 9) == 0) { rep = version; adv = 9; }
-            if (rep != nullptr) {
-                size_t rlen = strlen(rep);
-                if (out_pos + rlen >= cap) {
-                    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "download URL too long");
-                    return false;
-                }
-                memcpy(out_url + out_pos, rep, rlen);
-                out_pos += rlen;
-                p += adv;
-            } else {
-                if (out_pos + 1 >= cap) {
-                    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "download URL too long");
-                    return false;
-                }
-                out_url[out_pos++] = *p++;
-            }
-        }
-        out_url[out_pos] = '\0';
-    }
-
-    if (!valid_dl_url_chars(out_url)) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "expanded download URL contains forbidden characters or path traversal");
-        return false;
-    }
-    if (strncmp(out_url, "https://", 8) == 0) return true;
-    if (strncmp(out_url, "file://", 7) == 0 && allow_file_urls) return true;
-    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "expanded download URL '%s' is not HTTPS", out_url);
+    size_t len = 0;
+    enum IxStatus status = sc_index_core_download_url(bytes(cfg->dl), bytes(pkg_name), bytes(version), allow_file_urls,
+                                                      room(out_url, cap), &len);
+    if (cap > 0) out_url[len] = '\0';
+    if (status == IX_OK) return true;
+    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, formats[status], out_url);
     return false;
 }
 
@@ -1130,127 +646,129 @@ void sc_pkg_index_pkg_destroy(ScPkgIndexPkg *pkg) {
     *pkg = (ScPkgIndexPkg){};
 }
 
-static bool parse_index_entry_line(const char *line, size_t len, const char *expected_name,
-                                   ScPkgIndexEntry *out, char *err, size_t err_cap) {
-    *out = (ScPkgIndexEntry){};
-    JsonVal *obj = json_parse(line, len, err, err_cap);
-    if (obj == nullptr) return false;
-    if (obj->kind != J_OBJECT) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index line must be a JSON object");
-        json_free(obj);
+/* The tier is for IX_BAD_TIER. A dependency that is no object, or has a kind that is
+ * no string, never had a message. */
+static void report_entry(char *err, size_t cap, enum IxStatus status, const char *name, const char *version,
+                         const char *tier) {
+    static const char *const formats[] = {
+        [IX_ENTRY_NOT_OBJECT] = "sparse index line must be a JSON object",
+        [IX_WRONG_NAME] = "sparse index entry name mismatch (expected '%s')",
+        [IX_BAD_VERSION] = "sparse index entry for '%s' has missing or invalid 'vers'",
+        [IX_BAD_CHECKSUM] = "sparse index entry '%s %s' has invalid 'cksum'",
+        [IX_BAD_TREE_CHECKSUM] = "sparse index entry '%s %s' has invalid 'tree_cksum'",
+        [IX_NO_TIER] = "sparse index entry '%s %s' missing 'safety_tier'",
+        [IX_BAD_MIN_COMPILER] = "invalid min_compiler in sparse index for '%s %s'",
+        [IX_BAD_YANKED] = "invalid 'yanked' boolean in sparse index for '%s %s'",
+        [IX_BAD_DEPS] = "invalid 'deps' array in sparse index for '%s %s'",
+        [IX_DEP_NOT_OBJECT] = "",
+        [IX_BAD_DEP] = "malformed dep in sparse index for '%s %s'",
+        [IX_BAD_DEP_KIND] = "",
+    };
+    if (err == nullptr || cap == 0) return;
+    if (status == IX_BAD_TIER) snprintf(err, cap, "invalid safety_tier '%s' in sparse index for '%s %s'", tier, name, version);
+    else snprintf(err, cap, formats[status], name, version);
+}
+
+/* Adds the dependency *at and moves *at to the next. */
+static bool own_dep(const Tree *t, size_t *at, ScPkgIndexEntry *out, char *err, size_t err_cap) {
+    struct IxDep dep = {};
+    enum IxStatus status = sc_index_core_dep(tree_nodes(t), view(t->bytes, t->byte_count), at, &dep);
+    if (status == IX_OK || status == IX_BAD_DEP_KIND) {
+        ScPkgIndexDep *d = &out->deps[out->dep_count++];
+        *d = (ScPkgIndexDep){ .name = copy_span(t, dep.name), .req = copy_span(t, dep.requirement),
+                              .kind = dep.has_kind ? copy_span(t, dep.kind) : copy_string("normal") };
+        if (!sc_pkg_valid_name(d->name)) status = IX_BAD_DEP;
+        else if (!check_requirement(d->req, err, err_cap)) return false;
+    }
+    if (status == IX_OK) return true;
+    report_entry(err, err_cap, status, out->name, out->vers, nullptr);
+    return false;
+}
+
+static bool own_entry(const Tree *t, const char *name, ScPkgIndexEntry *out, char *err, size_t err_cap) {
+    struct IxEntry e = {};
+    enum IxStatus status = sc_index_core_entry(tree_nodes(t), view(t->bytes, t->byte_count), bytes(name), &e);
+    *out = (ScPkgIndexEntry){ .name = copy_string(name), .vers = copy_span(t, e.version),
+                              .min_compiler = e.has_min_compiler ? copy_span(t, e.min_compiler) : nullptr,
+                              .safety_tier = (ScPkgSafety)e.tier, .yanked = e.yanked };
+    copy_digest(out->cksum, t, e.checksum);
+    copy_digest(out->tree_cksum, t, e.tree_checksum);
+    /* The core got past a version it returns, so SemVer has the first say. */
+    if (e.version.len > 0 && !check_semver(out->vers, err, err_cap)) return false;
+    if (out->min_compiler != nullptr && !check_semver(out->min_compiler, err, err_cap)) return false;
+    if (status != IX_OK) {
+        char *tier = copy_span(t, e.tier_name);
+        report_entry(err, err_cap, status, name, out->vers, tier);
+        free(tier);
         return false;
     }
-
-    const JsonVal *vn = json_obj_get(obj, "name");
-    const JsonVal *vv = json_obj_get(obj, "vers");
-    const JsonVal *vc = json_obj_get(obj, "cksum");
-    const JsonVal *vt = json_obj_get(obj, "tree_cksum");
-    const JsonVal *vs = json_obj_get(obj, "safety_tier");
-    const JsonVal *vm = json_obj_get(obj, "min_compiler");
-    const JsonVal *vy = json_obj_get(obj, "yanked");
-    const JsonVal *vd = json_obj_get(obj, "deps");
-
-    if (vn == nullptr || vn->kind != J_STR || !sc_pkg_valid_name(vn->str) ||
-        strcmp(vn->str, expected_name) != 0) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index entry name mismatch (expected '%s')", expected_name);
-        goto fail;
+    if (e.dep_count == 0) return true;
+    out->deps = allocate(e.dep_count, sizeof(*out->deps));
+    size_t at = e.first_dep;
+    for (size_t i = 0; i < e.dep_count; ++i) {
+        if (!own_dep(t, &at, out, err, err_cap)) return false;
     }
-    if (vv == nullptr || vv->kind != J_STR || strlen(vv->str) > SC_INDEX_MAX_VERS_LEN ||
-        !valid_url_token(vv->str)) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index entry for '%s' has missing or invalid 'vers'", expected_name);
-        goto fail;
-    }
-    ScSemver sv_chk = {};
-    if (!sc_semver_parse(vv->str, &sv_chk, err, err_cap)) goto fail;
-    sc_semver_destroy(&sv_chk);
-
-    if (vc == nullptr || vc->kind != J_STR || !sc_pkg_valid_sha256_hex(vc->str)) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index entry '%s %s' has invalid 'cksum'", expected_name, vv->str);
-        goto fail;
-    }
-    if (vt != nullptr && vt->kind != J_NULL) {
-        if (vt->kind != J_STR || !sc_pkg_valid_sha256_hex(vt->str)) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index entry '%s %s' has invalid 'tree_cksum'", expected_name, vv->str);
-            goto fail;
-        }
-        memcpy(out->tree_cksum, vt->str, 65);
-    }
-
-    if (vs == nullptr || vs->kind != J_STR) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index entry '%s %s' missing 'safety_tier'", expected_name, vv->str);
-        goto fail;
-    }
-    if (strcmp(vs->str, "pure") == 0) out->safety_tier = SC_PKG_SAFETY_PURE;
-    else if (strcmp(vs->str, "filc-c") == 0) out->safety_tier = SC_PKG_SAFETY_FILC_C;
-    else {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid safety_tier '%s' in sparse index for '%s %s'", vs->str, expected_name, vv->str);
-        goto fail;
-    }
-
-    if (vm != nullptr && vm->kind != J_NULL) {
-        if (vm->kind != J_STR) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid min_compiler in sparse index for '%s %s'", expected_name, vv->str);
-            goto fail;
-        }
-        ScSemver mc_chk = {};
-        if (!sc_semver_parse(vm->str, &mc_chk, err, err_cap)) goto fail;
-        sc_semver_destroy(&mc_chk);
-        out->min_compiler = idx_strdup(vm->str);
-    }
-
-    if (vy != nullptr) {
-        if (vy->kind != J_BOOL) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid 'yanked' boolean in sparse index for '%s %s'", expected_name, vv->str);
-            goto fail;
-        }
-        out->yanked = vy->boolean;
-    }
-
-    if (vd != nullptr) {
-        if (vd->kind != J_ARRAY) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "invalid 'deps' array in sparse index for '%s %s'", expected_name, vv->str);
-            goto fail;
-        }
-        if (vd->arr.count > 0) {
-            out->deps = calloc(vd->arr.count, sizeof(*out->deps));
-            if (out->deps == nullptr) abort();
-            for (size_t i = 0; i < vd->arr.count; ++i) {
-                const JsonVal *d = vd->arr.items[i];
-                if (d->kind != J_OBJECT) goto fail;
-                const JsonVal *dn = json_obj_get(d, "name");
-                const JsonVal *dr = json_obj_get(d, "req");
-                const JsonVal *dk = json_obj_get(d, "kind");
-                if (dn == nullptr || dn->kind != J_STR || !sc_pkg_valid_name(dn->str) ||
-                    dr == nullptr || dr->kind != J_STR) {
-                    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "malformed dep in sparse index for '%s %s'", expected_name, vv->str);
-                    goto fail;
-                }
-                ScSemverReq rq_chk = {};
-                if (!sc_semver_req_parse(dr->str, &rq_chk, err, err_cap)) goto fail;
-                sc_semver_req_destroy(&rq_chk);
-                const char *kstr = "normal";
-                if (dk != nullptr && dk->kind != J_NULL) {
-                    if (dk->kind != J_STR) goto fail;
-                    kstr = dk->str;
-                }
-                out->deps[out->dep_count++] = (ScPkgIndexDep){
-                    .name = idx_strdup(dn->str),
-                    .req = idx_strdup(dr->str),
-                    .kind = idx_strdup(kstr),
-                };
-            }
-        }
-    }
-
-    out->name = idx_strdup(vn->str);
-    out->vers = idx_strdup(vv->str);
-    memcpy(out->cksum, vc->str, 65);
-    json_free(obj);
     return true;
+}
 
-fail:
-    json_free(obj);
-    index_entry_destroy(out);
+static bool parse_index_entry_line(sc_slice_c_uint8_t line, const char *name, ScPkgIndexEntry *out, char *err, size_t err_cap) {
+    Tree tree = {};
+    if (!tree_parse(line, &tree, err, err_cap)) return false;
+    bool ok = own_entry(&tree, name, out, err, err_cap);
+    tree_free(&tree);
+    if (!ok) index_entry_destroy(out);
+    return ok;
+}
+
+/* Adds an entry, or puts it in the place of one with the same version unless
+ * that is an error. Takes the entry either way. */
+static bool add_entry(ScPkgIndexPkg *pkg, size_t *cap, ScPkgIndexEntry entry, bool reject_duplicates, char *err, size_t err_cap) {
+    for (size_t i = 0; i < pkg->count; ++i) {
+        if (strcmp(pkg->entries[i].vers, entry.vers) != 0) continue;
+        if (reject_duplicates) {
+            if (err != nullptr && err_cap > 0) {
+                snprintf(err, err_cap, "duplicate version '%s' for package '%s' in sparse index", entry.vers, entry.name);
+            }
+            index_entry_destroy(&entry);
+            return false;
+        }
+        index_entry_destroy(&pkg->entries[i]);
+        pkg->entries[i] = entry;
+        return true;
+    }
+    if (pkg->count >= *cap) {
+        *cap = *cap == 0 ? 8 : *cap * 2;
+        ScPkgIndexEntry *entries = realloc(pkg->entries, *cap * sizeof(*entries));
+        if (entries == nullptr) abort();
+        pkg->entries = entries;
+    }
+    pkg->entries[pkg->count++] = entry;
+    return true;
+}
+
+static bool parse_lines(const char *raw, size_t len, const char *pkg_name, bool reject_duplicates, ScPkgIndexPkg *out,
+                        char *err, size_t err_cap) {
+    struct IxLines lines = {};
+    size_t cap = 0;
+    for (;;) {
+        struct IxSpan line = {};
+        enum IxStatus status = sc_index_core_next_line(view(raw, len), out->count, &lines, &line);
+        if (status == IX_NO_MORE_LINES) break;
+        if (status != IX_OK) {
+            if (err != nullptr && err_cap > 0) {
+                if (status == IX_LONG_LINE) snprintf(err, err_cap, "sparse index line exceeds %zu-byte limit for '%s'", SC_JSON_MAX_LINE_BYTES, pkg_name);
+                else snprintf(err, err_cap, "too many index entries for '%s'", pkg_name);
+            }
+            return false;
+        }
+        ScPkgIndexEntry entry = {};
+        if (!parse_index_entry_line(view(raw + line.at, line.len), pkg_name, &entry, err, err_cap) ||
+            !add_entry(out, &cap, entry, reject_duplicates, err, err_cap)) {
+            return false;
+        }
+    }
+    if (out->count > 0) return true;
+    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index contains no versions for '%s'", pkg_name);
     return false;
 }
 
@@ -1269,76 +787,10 @@ bool sc_pkg_index_parse_pkg_file(const char *bucket_file_path,
     char *raw = nullptr;
     size_t len = 0;
     if (!read_file_bounded(bucket_file_path, &raw, &len, err, err_cap)) return false;
-
-    size_t cap = 0;
-    size_t pos = 0;
-    size_t total_lines = 0;
-    while (pos < len) {
-        size_t start = pos;
-        while (pos < len && raw[pos] != '\n') pos++;
-        size_t end = pos;
-        if (pos < len && raw[pos] == '\n') pos++;
-        if (end - start > SC_JSON_MAX_LINE_BYTES) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index line exceeds %zu-byte limit for '%s'", SC_JSON_MAX_LINE_BYTES, pkg_name);
-            free(raw);
-            sc_pkg_index_pkg_destroy(out);
-            return false;
-        }
-        while (end > start && (raw[end - 1] == '\r' || raw[end - 1] == ' ' || raw[end - 1] == '\t')) end--;
-        while (start < end && (raw[start] == ' ' || raw[start] == '\t')) start++;
-        if (start == end) continue; /* skip blank lines */
-
-        if (++total_lines > SC_JSON_MAX_LINES || out->count >= SC_JSON_MAX_ENTRIES) {
-            if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "too many index entries for '%s'", pkg_name);
-            free(raw);
-            sc_pkg_index_pkg_destroy(out);
-            return false;
-        }
-        ScPkgIndexEntry ent = {};
-        char *line_copy = idx_strndup(raw + start, end - start);
-        bool ok = parse_index_entry_line(line_copy, end - start, pkg_name, &ent, err, err_cap);
-        free(line_copy);
-        if (!ok) {
-            free(raw);
-            sc_pkg_index_pkg_destroy(out);
-            return false;
-        }
-        bool replaced = false;
-        for (size_t i = 0; i < out->count; ++i) {
-            if (strcmp(out->entries[i].vers, ent.vers) == 0) {
-                if (reject_duplicates) {
-                    if (err != nullptr && err_cap > 0) {
-                        snprintf(err, err_cap, "duplicate version '%s' for package '%s' in sparse index",
-                                 ent.vers, pkg_name);
-                    }
-                    index_entry_destroy(&ent);
-                    free(raw);
-                    sc_pkg_index_pkg_destroy(out);
-                    return false;
-                }
-                index_entry_destroy(&out->entries[i]);
-                out->entries[i] = ent;
-                replaced = true;
-                break;
-            }
-        }
-        if (!replaced) {
-            if (out->count >= cap) {
-                cap = cap == 0 ? 8 : cap * 2;
-                ScPkgIndexEntry *ne = realloc(out->entries, cap * sizeof(*ne));
-                if (ne == nullptr) abort();
-                out->entries = ne;
-            }
-            out->entries[out->count++] = ent;
-        }
-    }
+    bool ok = parse_lines(raw, len, pkg_name, reject_duplicates, out, err, err_cap);
     free(raw);
-    if (out->count == 0) {
-        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "sparse index contains no versions for '%s'", pkg_name);
-        sc_pkg_index_pkg_destroy(out);
-        return false;
-    }
-    return true;
+    if (!ok) sc_pkg_index_pkg_destroy(out);
+    return ok;
 }
 
 bool sc_pkg_index_load_pkg(const char *cache_root,

@@ -7,6 +7,7 @@ $(H_PP): $(H_DIR)/%.i: src/%.c Makefile verification/gd20.mk
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 $(H_DIR)/pkg/semver.i: $(SELFHOST_DIR)/semver_sc.h
 $(H_DIR)/pkg/toml.i: $(SELFHOST_DIR)/toml_sc.h
+$(H_DIR)/pkg/index.i: $(SELFHOST_DIR)/index_sc.h
 $(H_DIR)/backend/sha256.i: $(SELFHOST_DIR)/sha256_sc.h
 $(H_AST): %.ast: %.i
 	$(FILCC) $(STD) $(WARN) -O2 -g -fdebug-compilation-dir=. -Xclang -ast-dump -fsyntax-only $< >$@.new && mv $@.new $@

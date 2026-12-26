@@ -1,7 +1,7 @@
 /*
- * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc and
- * src/pkg/toml.sc are compiler modules written in Safe C23: build/safec23-stage0
- * emits them and build/safec23 links the results.
+ * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc,
+ * src/pkg/toml.sc and src/pkg/index.sc are compiler modules written in Safe C23:
+ * build/safec23-stage0 emits them and build/safec23 links the results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0.
  *   2. Each module gives the same answers on both backends and through the C API
@@ -21,6 +21,7 @@
 #include "backend/sha256.h"
 #include "pkg/semver.h"
 #include "pkg/toml.h"
+#include "selfhost_index.h"
 #include "test_process.h"
 #include "toml_sc.h" /* For enum TmStatus. */
 
@@ -32,6 +33,7 @@
 #define SEMVER_HARNESS "tests/selfhost/semver_harness.sc"
 #define SHA256_HARNESS "tests/selfhost/sha256_harness.sc"
 #define TOML_HARNESS "tests/selfhost/toml_harness.sc"
+#define INDEX_HARNESS "tests/selfhost/index_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -85,6 +87,7 @@ static const Module MODULES[] = {
     { "src/pkg/semver.sc", "semver_sc.c", "semver_sc.h" },
     { "src/backend/sha256.sc", "sha256_sc.c", "sha256_sc.h" },
     { "src/pkg/toml.sc", "toml_sc.c", "toml_sc.h" },
+    { "src/pkg/index.sc", "index_sc.c", "index_sc.h" },
 };
 
 static void test_fixed_point(const Setup *s, const Module *m) {
@@ -710,6 +713,49 @@ static void test_toml(const Setup *s) {
 
 /* ------------------------------------------------------------------------- */
 
+static void test_index(const Setup *s) {
+    char query_path[PATH_SIZE], file[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "texts");
+    path_in(file, s->work, "index-file");
+    path_in(binary, s->work, "index");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    IndexCounts counts = selfhost_index_cases(file, queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    /* A tree that is one node short, and a package name too short for its path. */
+    char short_path[PATH_SIZE], name_path[PATH_SIZE];
+    path_in(short_path, s->work, "short");
+    path_in(name_path, s->work, "name");
+    write_file(short_path, "j 13\n{\"a\":1,\"b\":2}");
+    write_file(name_path, "b 0\n");
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               INDEX_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (strcmp(got.data, expected.data) != 0) fprintf(stderr, "wrong answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(got.size == expected.size && memcmp(got.data, expected.data, got.size) == 0);
+        free(got.data);
+        Result trap = run_command_timeout((const char *const[]){ binary, short_path, "short", nullptr }, SECONDS);
+        REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "{\"a\":1,") == 0);
+        free_result(trap);
+        trap = run_command_timeout((const char *const[]){ binary, name_path, nullptr }, SECONDS);
+        REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && trap.out.size == 0);
+        free_result(trap);
+        remove_file(s, "index");
+    }
+    free(expected.data);
+    static const char *const files[] = { "texts", "index-file", "short", "name" };
+    for (size_t i = 0; i < sizeof files / sizeof *files; ++i) remove_file(s, files[i]);
+    printf("PASS self-host backends: %zu JSON trees with their buffer sizes, %zu JSON errors, %zu limits, %zu index files "
+           "and %zu URLs, paths and ETags alike on filcc, native and the C API\n",
+           counts.trees, counts.json_errors, counts.limits, counts.files, counts.urls);
+}
+
+/* ------------------------------------------------------------------------- */
+
 static void emit_library(const Setup *s, const char *source_text, const char *name) {
     char source[PATH_SIZE], unit[PATH_SIZE], object[PATH_SIZE], header[PATH_SIZE], file[64], option[PATH_SIZE + 16];
     snprintf(file, sizeof file, "%s.sc", name);
@@ -793,15 +839,18 @@ static void require_header(const char *header, const char *const *shown, const c
 }
 
 static void test_library_header(const Setup *s) {
-    static const char *const MODULE_SHOWN[][5] = {
+    static const char *const MODULE_SHOWN[][8] = {
         { "enum SvStatus : uint8_t {", "enum SvOp : uint8_t {", "struct SvIdent {", "struct SvParsedClause {", nullptr },
         { "struct ShaState {", "} sc_slice_c_uint8_t;", nullptr },
         { "enum TmStatus : uint8_t {", "enum TmKind : uint8_t {", "struct TmNode {", "struct TmReport {", nullptr },
+        { "enum IxStatus : uint8_t {", "enum IxKind : uint8_t {", "enum IxTier : uint8_t {", "struct IxNode {",
+          "struct IxEntry {", "struct IxDep {", "struct IxLines {", nullptr },
     };
-    static const char *const MODULE_HIDDEN[][4] = {
+    static const char *const MODULE_HIDDEN[][5] = {
         { "sync.h", nullptr },
         { "sc_slice_uint32_t", nullptr },
         { "TmParser", "TmLimit", "TM_MAX_", nullptr },
+        { "IxParser", "IxWriter", "IxLimit", "IX_MAX_", nullptr },
     };
     for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) {
         char header[PATH_SIZE];
@@ -1118,12 +1167,13 @@ int main(int argc, char **argv) {
     test_semver(&s);
     test_sha256(&s);
     test_toml(&s);
+    test_index(&s);
     test_library_link(&s);
     test_library_header(&s);
     test_rejections(&s);
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256 and TOML parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML and package index parity, emit-c --lib linking & safety gates");
     return 0;
 }

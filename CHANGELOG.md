@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Self-hosting stage 4: the registry index in Safe C23 (`feat/selfhost-stage4-pkg`)
+
+- **Index core ported (`src/pkg/index.sc`, `src/pkg/index.c`):** The code that reads what a package registry sends is now Safe C23 over bounds-checked slices: the JSON parser, `config.json`, the lines and entries of package files, registry and download URLs, index paths, and ETag headers. It allocates nothing. `index.c` keeps files, the cache and `curl`, owns the memory and words the errors, and still takes the rules for package names from `manifest.c` and for versions from `semver.sc`. The `index.h` API, results and error text are unchanged.
+- **Four-module bootstrap (`Makefile`, `verification/filc_policy.c`, `verification/report.c`, `verification/gd20.mk`):** Stage 0 also emits `index_sc`, with the same recipe as the other three. The Fil-C policy admits exactly these four bootstrap commands. The validation report counts `verify-proofs` as complete only if the index checks ran.
+- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost_index.c`, `tests/selfhost/index_harness.sc`):** `make selfhost-wf-test` checks the stage 0/1 fixed point for all four modules. It compares 12 JSON trees, 37 JSON errors, both sides of 14 limits, 59 index files and 56 URLs, paths and ETags on `filcc`, native and through the C API, and requires every buffer smaller than a text needs to be refused without a trap. See [Stage 4](docs/SELF_HOSTING_ASSESSMENT.md#stage-4-the-registry-index).
+
 ### NUL escapes in TOML, integer limits and library headers (`fix/toml-nul-and-lib-ergonomics`)
 
 - **`\u0000` no longer cuts TOML keys short (`src/pkg/toml.sc`, `src/pkg/toml.c`):** A manifest or lockfile with the quoted key `"a\u0000b"` was read as if the key were `a`, and string values ended at the escape too. `\u0000` and `\U00000000` are now errors in strings and quoted keys: `NUL escape is not permitted in strings or keys`. `\u0001` and the other escapes are unchanged, and a raw zero byte is still rejected anywhere in the file. TOML 1.0 allows the escape, so a file that used it must drop it.

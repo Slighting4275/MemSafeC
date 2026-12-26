@@ -161,7 +161,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          strstr(result.out.data, "PASS [arena-exit-wf] all Rank #2 general native arena & exit-plan invariant checks passed") == nullptr ||
                          strstr(result.out.data, "PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps") == nullptr ||
                          strstr(result.out.data, "PASS [pkg_wf_test] manifest/TOML, graph/safety-tiers, content-addressed cache/tar validator, lockfile & multi-pkg build (filcc+native)") == nullptr ||
-                         strstr(result.out.data, "PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256 and TOML parity, emit-c --lib linking & safety gates") == nullptr ||
+                         strstr(result.out.data, "PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML and package index parity, emit-c --lib linking & safety gates") == nullptr ||
                          strstr(result.out.data, "PASS [static_init_wf_test] static values, string pointers, fail-closed initializers & nested subscripts") == nullptr;
         const char *summary = strstr(result.out.data, "PASS production translation summary: ");
         gate->omitted |= summary == nullptr ||
