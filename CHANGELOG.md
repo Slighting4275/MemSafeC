@@ -4,6 +4,15 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Array arguments that escape, and same-named statics in loops (`fix/array-arg-escape-and-multi-tu-inline`)
+
+- **An array passed to a function keeps its lifetime (`src/mir/lower.c`):** Since 20.2.0, `return peek(data);` was accepted when `peek` returns a slice or pointer into its array parameter and `data` is a local array, so the caller read a dead stack frame. The borrow recorded for the overlap check reset the origin recorded just before it. The origin is now recorded last, and the call reports `SC0402`, or `SC0405` for a store into a longer-lived variable. This covers pointer and array parameters, struct fields, rows, structs that hold a slice, calls through several functions and calls through a function pointer.
+- **Array literals are local storage (`src/mir/lower.c`):** `return ((int[4]){1, 2, 3, 4})[0..4];` was also accepted, as was the same literal passed to such a function. Both now report `SC0402`.
+- **A loop calls the function it names (`src/backend/lir_loops.c`):** Since 20.3.0, when two files are compiled together and one has a `static` function with the name of the other's external function, a vectorized native loop could inline the static one's body and compute wrong values. The lookup compared source names where the call already held the per-file name. For the same reason, loops in multi-file programs no longer inlined their own static helpers, and ran without SIMD. Both lookups now compare the per-file name.
+- **Source names in native debug information (`src/backend/dwarf.c`, `src/backend/lir.h`):** With `-g` and more than one file, static functions were listed as `__sc_tu0_name`. They now have the name written in the source.
+- **Proof inputs (`verification/call_rules.h`, `verification/ownership_source_rules.h`):** `make verify-proofs` compares these functions with a stored copy of their source, and the copy held the wrong order of the two borrow records. It now requires the address after the borrow, as it already did for `&x` arguments, and rejects the old order.
+- **Tests (`tests/lifetime_cases.inc`, `tests/filcc_lifetime.c`, `tests/multi_tu_wf_test.c`, `tests/test_plan.c`):** `m12c` rejects 12 more escapes and accepts one more valid program. The new `lifetimes` step checks the verdicts of `m12a`, `m12b` and `m12c` without an emulator, so `make safety-test` and CI now run them. `make multi-tu-wf-test` runs a same-named static in vectorized loops on both backends, in both file orders, and checks the names in the debug information.
+
 ### Slice and command-line ergonomics (`feat/slice-cli-ergonomics`)
 
 - **Open-ended sub-slices (`src/front/parse.c`, `src/sema/typeck.c`, `src/codegen/emit_c23.c`, `src/backend/lir.c`):** `s[n..]`, `s[..m]` and `s[..]` mean `s[n..s.len]`, `s[0..m]` and `s[0..s.len]`. The base is evaluated once, and `const`, borrows and lifetimes carry over as in the closed form. `n > s.len` is rejected with `SC0601` where the length is known, as for a fixed array, and traps otherwise. Both backends and `emit-c --lib` accept all three.

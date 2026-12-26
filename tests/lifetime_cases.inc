@@ -1536,6 +1536,97 @@ static const LifetimeCase m12c[] = {
         "    store(select_field(&pair), stable[0..4]);\n"
         "    return pair.second;\n"
         "}\n" },
+    /* An array argument decays to a pointer into the caller's storage. */
+    { "array_argument_pointer_parameter", "SC0402", 4, 5, 21,
+        "static const int *pointer(const int *input) { return input; }\n"
+        "const int *escape(void) {\n"
+        "    int data[4] = {};\n"
+        "    return pointer(data);\n"
+        "}\n" },
+    { "array_argument_mutable", "SC0402", 4, 5, 18,
+        "static int[_Slice] peek(int input[4]) { input[0] = 1; return input[0..4]; }\n"
+        "int[_Slice] escape(void) {\n"
+        "    int data[4] = {};\n"
+        "    return peek(data);\n"
+        "}\n" },
+    { "array_argument_open_slice", "SC0402", 4, 5, 18,
+        "static const int[_Slice] peek(const int input[4]) { return input[..]; }\n"
+        "const int[_Slice] escape(void) {\n"
+        "    int data[4] = {};\n"
+        "    return peek(data);\n"
+        "}\n" },
+    { "array_argument_runtime_bound", "SC0402", 7, 5, 21,
+        "static const int[_Slice] peek(const int input[4], size_t n) {\n"
+        "    if (n > 4) return input[0..0];\n"
+        "    return input[0..n];\n"
+        "}\n"
+        "const int[_Slice] escape(void) {\n"
+        "    int data[4] = {};\n"
+        "    return peek(data, 2);\n"
+        "}\n" },
+    { "array_argument_two_hops", "SC0402", 5, 5, 21,
+        "static const int[_Slice] peek(const int input[4]) { return input[0..4]; }\n"
+        "static const int[_Slice] forward(const int input[4]) { return peek(input); }\n"
+        "const int[_Slice] escape(void) {\n"
+        "    int data[4] = {};\n"
+        "    return forward(data);\n"
+        "}\n" },
+    { "array_argument_in_struct", "SC0402", 5, 5, 18,
+        "struct View { const int[_Slice] items; };\n"
+        "static struct View wrap(const int input[4]) { return (struct View){ .items = input[0..4] }; }\n"
+        "struct View escape(void) {\n"
+        "    int data[4] = {};\n"
+        "    return wrap(data);\n"
+        "}\n" },
+    { "array_argument_field", "SC0402", 5, 5, 25,
+        "struct Buffer { int data[4]; };\n"
+        "static const int[_Slice] peek(const int input[4]) { return input[0..4]; }\n"
+        "const int[_Slice] escape(void) {\n"
+        "    struct Buffer buffer = {};\n"
+        "    return peek(buffer.data);\n"
+        "}\n" },
+    { "array_argument_row", "SC0402", 4, 5, 21,
+        "static const int[_Slice] peek(const int input[4]) { return input[0..4]; }\n"
+        "const int[_Slice] escape(void) {\n"
+        "    int rows[2][4] = {};\n"
+        "    return peek(rows[1]);\n"
+        "}\n" },
+    { "array_argument_indirect_call", "SC0402", 5, 5, 18,
+        "static const int[_Slice] peek(const int input[4]) { return input[0..4]; }\n"
+        "const int[_Slice] escape(void) {\n"
+        "    const int[_Slice] (*call)(const int[4]) = peek;\n"
+        "    int data[4] = {};\n"
+        "    return call(data);\n"
+        "}\n" },
+    { "array_argument_outer_store", "SC0405", 7, 9, 19,
+        "static const int stable[4] = {1, 2, 3, 4};\n"
+        "static const int[_Slice] peek(const int input[4]) { return input[0..4]; }\n"
+        "void escape(void) {\n"
+        "    const int[_Slice] result = stable[0..4];\n"
+        "    {\n"
+        "        int data[4] = {};\n"
+        "        result = peek(data);\n"
+        "    }\n"
+        "}\n" },
+    { "array_literal_return", "SC0402", 2, 5, 36,
+        "const int[_Slice] escape(void) {\n"
+        "    return ((int[4]){1, 2, 3, 4})[0..4];\n"
+        "}\n" },
+    { "array_literal_argument", "SC0402", 3, 5, 34,
+        "static const int[_Slice] peek(const int input[4]) { return input[0..4]; }\n"
+        "const int[_Slice] escape(void) {\n"
+        "    return peek((int[4]){1, 2, 3, 4});\n"
+        "}\n" },
+    { "array_argument_within_lifetime", nullptr, 0, 0, 0,
+        "static const int stable[4] = {1, 2, 3, 4};\n"
+        "static const int[_Slice] peek(const int input[4]) { return input[0..4]; }\n"
+        "const int[_Slice] forward(void) { return peek(stable); }\n"
+        "int local(void) {\n"
+        "    int data[4] = {};\n"
+        "    const int[_Slice] named = peek(data);\n"
+        "    const int[_Slice] literal = peek((int[4]){1, 2, 3, 4});\n"
+        "    return named[0] + literal[3];\n"
+        "}\n" },
 };
 static const char reuse_source[] =
         "\n"

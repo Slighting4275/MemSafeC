@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 
 /*
  * Multi-TU Isolation & Driver Plumbing Test Suite (`multi-tu-wf-test`)
@@ -21,6 +21,9 @@
  * Group 4: Lifted fixed driver caps (>64 input files and >32 -I include dirs)
  *          verified both in `sc_driver_parse` and end-to-end through the CLI
  *          compiler on both backends.
+ * Group 6: A loop calling an extern function never uses the body of a
+ *          same-named static from another TU, and native debug info names
+ *          functions as the source does.
  */
 
 #include "backend/native.h"
@@ -700,6 +703,89 @@ static void test_group5_static_concurrency_and_fnptrs(const char *compiler) {
     rmdir(tmp);
 }
 
+/* Group 6: a loop that calls a function must use that function's body, not a
+ * same-named static from another TU, and debug info must use source names. */
+static void test_group6_static_name_clash_in_loops(const char *compiler) {
+    char tmp[] = "build/multi-tu-g6.XXXXXX";
+    REQUIRE(mkdtemp(tmp) != nullptr);
+    char path_static[512], path_extern[512], path_main[512], bin[512];
+    snprintf(path_static, sizeof(path_static), "%s/static.sc", tmp);
+    snprintf(path_extern, sizeof(path_extern), "%s/extern.sc", tmp);
+    snprintf(path_main, sizeof(path_main), "%s/main.sc", tmp);
+    snprintf(bin, sizeof(bin), "%s/prog", tmp);
+
+    /* Both statics have a shape that the native vectorizer inlines. */
+    write_text_file(path_static,
+        "static float scale(float a) { return a * (float)10; }\n"
+        "static uint8_t narrow(float v) {\n"
+        "    int32_t whole = (int32_t)v;\n"
+        "    int32_t lower = whole > 0 ? whole : 0;\n"
+        "    int32_t bounded = lower < 255 ? lower : 255;\n"
+        "    return (uint8_t)bounded;\n"
+        "}\n"
+        "float static_scale(float a) { return scale(a); }\n"
+        "uint8_t static_narrow(float v) { return narrow(v); }\n");
+    write_text_file(path_extern,
+        "float scale(float a) { return a + (float)1; }\n"
+        "uint8_t narrow(float v) { return v > (float)0 ? 7 : 9; }\n");
+    write_text_file(path_main,
+        "float scale(float a);\n"
+        "uint8_t narrow(float v);\n"
+        "float static_scale(float a);\n"
+        "uint8_t static_narrow(float v);\n"
+        "static void scale_all(float[_Slice] a, float[_Slice] b) {\n"
+        "    for (size_t i = 0; i < a.len; ++i) {\n"
+        "        float x = scale(a[i]);\n"
+        "        float y = scale(b[i]);\n"
+        "        a[i] = x;\n"
+        "        b[i] = y;\n"
+        "    }\n"
+        "}\n"
+        "static void narrow_all(uint8_t[_Slice] out, const float[_Slice] in) {\n"
+        "    for (size_t i = 0; i < out.len; ++i) {\n"
+        "        out[i] = narrow(in[i]);\n"
+        "    }\n"
+        "}\n"
+        "int main(void) {\n"
+        "    float a[37] = {};\n"
+        "    float b[37] = {};\n"
+        "    uint8_t bytes[37] = {};\n"
+        "    for (size_t i = 0; i < 37; ++i) a[i] = (float)2;\n"
+        "    narrow_all(bytes[0..37], a[0..37]);\n"
+        "    scale_all(a[0..37], b[0..37]);\n"
+        "    for (size_t i = 0; i < 37; ++i) {\n"
+        "        if (a[i] != (float)3 || b[i] != (float)1) return 1;\n"
+        "        if (bytes[i] != 7) return 2;\n"
+        "    }\n"
+        "    if (static_scale((float)2) != (float)20) return 3;\n"
+        "    if (static_narrow((float)300) != 255) return 4;\n"
+        "    return 0;\n"
+        "}\n");
+
+    /* The static comes first in one order and last in the other. */
+    const char *const orders[2][4] = {
+        { path_static, path_extern, path_main, "-g" },
+        { path_main, path_extern, path_static, "-g" },
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        run_cli_build_and_exec(compiler, "--backend=filcc", bin, orders[i], 4);
+        run_cli_build_and_exec(compiler, "--backend=native", bin, orders[i], 4);
+        Blob image = read_file(bin);
+        if (memmem(image.data, image.size, "scale_all", sizeof "scale_all") == nullptr ||
+            memmem(image.data, image.size, "__sc_tu", strlen("__sc_tu")) != nullptr) {
+            fprintf(stderr, "FAIL [multi_tu_wf_test] native debug info does not use source names\n");
+            exit(1);
+        }
+        free(image.data);
+    }
+
+    unlink(path_static);
+    unlink(path_extern);
+    unlink(path_main);
+    unlink(bin);
+    rmdir(tmp);
+}
+
 int main(int argc, char **argv) {
     const char *compiler = argc > 1 ? argv[1] : "./build/safec23";
     test_group1_static_isolation(compiler);
@@ -707,6 +793,7 @@ int main(int argc, char **argv) {
     test_group3_per_tu_include_roots();
     test_group4_lifted_caps(compiler);
     test_group5_static_concurrency_and_fnptrs(compiler);
-    printf("PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps\n");
+    test_group6_static_name_clash_in_loops(compiler);
+    printf("PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps, same-named statics in vector loops, source names in debug info\n");
     return 0;
 }

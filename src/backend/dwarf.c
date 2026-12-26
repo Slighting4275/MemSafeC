@@ -980,7 +980,7 @@ static void dwarf_emit_function(ScDwarf *d, const ScDwarfFunction *fn) {
     ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
     size_t entry = info->size;
     dwarf_uleb(info, AB_FUNCTION);
-    dwarf_symbol(d, fn->lir->name);
+    dwarf_symbol(d, fn->lir->debug_name);
     dwarf_decl(d, fn->lir->span);
     dwarf_type_ref(d, dwarf_type(d, fn->lir->debug_return_type));
     dwarf_uint(info, d->text + fn->code->start_off, 8);
@@ -1016,7 +1016,7 @@ static void dwarf_emit_abstracts(ScDwarf *d) {
         const ScLirFunc *fn = &prog->funcs[i];
         d->abstracts[i] = (uint32_t)info->size;
         dwarf_uleb(info, AB_ABSTRACT);
-        dwarf_symbol(d, fn->name);
+        dwarf_symbol(d, fn->debug_name);
         dwarf_decl(d, fn->span);
         dwarf_type_ref(d, dwarf_type(d, fn->debug_return_type));
         dwarf_uleb(info, DW_INL_inlined);

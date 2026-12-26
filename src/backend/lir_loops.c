@@ -1052,7 +1052,8 @@ static const ScDecl *lir_find_planar_helper(const ScLirLower *lc, const ScExpr *
         call->call.arg_count > 4) return nullptr;
     for (size_t i = 0; i < lc->tu->decl_count; ++i) {
         const ScDecl *decl = lc->tu->decls[i];
-        if (decl->name != callee->ident || decl->kind != SC_DECL_FUNC || decl->func.body == nullptr) continue;
+        if (sc_decl_emitted_name(decl) != callee->ident || decl->kind != SC_DECL_FUNC ||
+            decl->func.body == nullptr) continue;
         const ScStmt *body = decl->func.body;
         if (!decl->func.is_static || decl->func.is_variadic || decl->func.is_unsafe ||
             decl->func.param_count != call->call.arg_count || !lir_is_f32(decl->func.resolved_ret_type) ||
@@ -1366,7 +1367,8 @@ static const ScExpr *lir_trunc_helper_input(ScLirLower *lc, const ScExpr *call, 
         !lir_planar_index(read, iv) || !lir_is_f32(read->ty)) return nullptr;
     for (size_t i = 0; i < lc->tu->decl_count; ++i) {
         const ScDecl *d = lc->tu->decls[i];
-        if (d->kind != SC_DECL_FUNC || d->name != callee->ident || d->func.body == nullptr) continue;
+        if (d->kind != SC_DECL_FUNC || sc_decl_emitted_name(d) != callee->ident ||
+            d->func.body == nullptr) continue;
         const ScStmt *body = d->func.body;
         if (!d->func.is_static || d->func.is_unsafe || d->func.is_variadic || d->func.param_count != 1 ||
             !lir_unsigned_byte(d->func.resolved_ret_type) || !lir_is_f32(d->func.params[0].resolved_type) ||

@@ -573,7 +573,7 @@ static ScMirPlace sc_ref_place_impl(ScLowerCtx *lc, const ScExpr *e, const ScMir
             break;
     }
     uint32_t value = sc_lower_expr(lc, e, nullptr, false);
-    if (e->ty != nullptr && e->ty->kind == SC_TY_STRUCT) return sc_place_local(value);
+    if (e->kind == SC_EXPR_INIT_LIST || (e->ty != nullptr && e->ty->kind == SC_TY_STRUCT)) return sc_place_local(value);
     return sc_place_local(SC_STORAGE_UNKNOWN);
 }
 
@@ -1140,7 +1140,6 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         *ptr = (ScType){ .kind = SC_TY_PTR, .ptr.inner = arg->ty->array.elem };
                         ScMirPlace storage = sc_ref_array(lc, arg);
                         uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ptr, arg->span, false, true);
-                        sc_mir_ref(lc, SC_REF_ADDRESS, arg->span, sc_place_local(tmp), storage);
                         ref_args[i] = tmp;
                         ScMirPlace array;
                         arg_locs[i] = SC_LOCAL_NONE;
@@ -1156,6 +1155,8 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                             });
                             arg_locs[i] = tmp;
                         }
+                        /* After the borrow, which resets the origin of tmp. */
+                        sc_mir_ref(lc, SC_REF_ADDRESS, arg->span, sc_place_local(tmp), storage);
                     } else {
                         bool arg_moves = (param_ty == nullptr) || sc_type_is_owned(param_ty);
                         uint32_t value = sc_lower_expr(lc, arg, param_ty, arg_moves);

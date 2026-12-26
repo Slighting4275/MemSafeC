@@ -358,6 +358,7 @@ static constexpr uint8_t SC_LIR_VECTOR_PATTERNS = SC_LIR_VECTORS | SC_LIR_BYTE_M
 
 typedef struct ScLirFunc {
     ScSymId name;
+    ScSymId debug_name; /* As written in the source; name may be mangled. */
     ScSpan span;
     uint32_t param_count;
     uint32_t vreg_count;

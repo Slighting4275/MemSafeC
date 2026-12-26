@@ -3029,6 +3029,7 @@ bool sc_lir_lower(ScArena *arena,
 
         ScLirFunc *fn = &out_prog->funcs[fi++];
         fn->name = sc_decl_emitted_name(d);
+        fn->debug_name = d->name;
         fn->span = d->span;
         fn->param_count = (uint32_t)d->func.param_count;
         if (out_prog->debug_info) {

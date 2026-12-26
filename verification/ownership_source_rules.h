@@ -193,7 +193,7 @@ static bool admit_local_creation(const char *unit) {
         "break; "
         "} "
         "uint32_t value = sc_lower_expr(lc, e, nullptr, false); "
-        "if (e->ty != nullptr && e->ty->kind == SC_TY_STRUCT) return sc_place_local(value); "
+        "if (e->kind == SC_EXPR_INIT_LIST || (e->ty != nullptr && e->ty->kind == SC_TY_STRUCT)) return sc_place_local(value); "
         "return sc_place_local(SC_STORAGE_UNKNOWN); "
         "}")) return false;
     if (!cleanup_body(unit, "static uint32_t sc_ref_snapshot(ScLowerCtx *lc, uint32_t local, ScSpan span) {",

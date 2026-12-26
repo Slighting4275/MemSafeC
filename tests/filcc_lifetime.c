@@ -98,7 +98,12 @@ static void lifetime_runtime(void) {
 }
 
 void lifetime_tests(const char *mode) {
-    if (strcmp(mode, "m12a") == 0) check_lifetimes(mode, m12a, sizeof m12a / sizeof m12a[0]);
+    if (strcmp(mode, "lifetimes") == 0) {
+        /* The verdicts alone, for hosts without the emulators the runtime parts need. */
+        check_lifetimes("m12a", m12a, sizeof m12a / sizeof m12a[0]);
+        check_lifetimes("m12b", m12b, sizeof m12b / sizeof m12b[0]);
+        check_lifetimes("m12c", m12c, sizeof m12c / sizeof m12c[0]);
+    } else if (strcmp(mode, "m12a") == 0) check_lifetimes(mode, m12a, sizeof m12a / sizeof m12a[0]);
     else if (strcmp(mode, "m12b") == 0) {
         check_lifetimes(mode, m12b, sizeof m12b / sizeof m12b[0]);
         arena_reuse();
