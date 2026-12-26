@@ -622,11 +622,11 @@ static void write_text(const char *path, const char *text, int size, size_t capa
     write_file(path, text);
 }
 
-/* The generated C calls `free_sized`; owners.c supplies it to show each free. */
+/* owner_free.h sends each SC_FREE_SIZED in the generated C to owners.c, which shows it. */
 static void run_owners(const char *source, const char *image) {
     command_ok((const char *const[]){ compiler, "emit-c", "--lib", "-o", source, "tests/types/owners.sc", nullptr });
     command_ok((const char *const[]){ "/opt/fil/bin/filcc", "-std=c23", "-O1", "-Wall", "-Wextra", "-Werror", "-Iinclude",
-        "-Istdlib", "-Dfree_sized=owner_free", "-o", image, source, "tests/types/owners.c", nullptr });
+        "-Istdlib", "-include", "tests/types/owner_free.h", "-o", image, source, "tests/types/owners.c", nullptr });
     Blob expected = read_file("tests/types/owners.txt");
     require_result("owners", run_test(BACKEND_FILC, image, nullptr), 0, expected.data, nullptr);
     free(expected.data);

@@ -6,8 +6,7 @@ struct W { int a; };
 struct R { const int *q; };
 struct Slice { struct W *ptr; size_t len; };
 
-/* The generated code is compiled with -Dfree_sized=owner_free. */
-void owner_free(void *p, size_t size);
+/* Called by the generated code for every free. owner_free.h, which is included first, declares it. */
 void owner_free(void *p, size_t) {
     if (p == nullptr) return;
     fflush(stdout);
