@@ -1,7 +1,8 @@
 /*
  * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc,
- * src/pkg/toml.sc and src/pkg/index.sc are compiler modules written in Safe C23:
- * build/safec23-stage0 emits them and build/safec23 links the results.
+ * src/pkg/toml.sc, src/pkg/index.sc and src/pkg/resolve.sc are compiler modules
+ * written in Safe C23: build/safec23-stage0 emits them and build/safec23 links the
+ * results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0.
  *   2. Each module gives the same answers on both backends and through the C API
@@ -23,6 +24,7 @@
 #include "pkg/semver.h"
 #include "pkg/toml.h"
 #include "selfhost_index.h"
+#include "selfhost_resolve.h"
 #include "test_process.h"
 #include "toml_sc.h" /* For enum TmStatus. */
 
@@ -35,6 +37,7 @@
 #define SHA256_HARNESS "tests/selfhost/sha256_harness.sc"
 #define TOML_HARNESS "tests/selfhost/toml_harness.sc"
 #define INDEX_HARNESS "tests/selfhost/index_harness.sc"
+#define RESOLVE_HARNESS "tests/selfhost/resolve_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -89,6 +92,7 @@ static const Module MODULES[] = {
     { "src/backend/sha256.sc", "sha256_sc.c", "sha256_sc.h" },
     { "src/pkg/toml.sc", "toml_sc.c", "toml_sc.h" },
     { "src/pkg/index.sc", "index_sc.c", "index_sc.h" },
+    { "src/pkg/resolve.sc", "resolve_sc.c", "resolve_sc.h" },
 };
 
 static void test_fixed_point(const Setup *s, const Module *m) {
@@ -757,6 +761,48 @@ static void test_index(const Setup *s) {
 
 /* ------------------------------------------------------------------------- */
 
+static void test_resolve(const Setup *s) {
+    char query_path[PATH_SIZE], dir[PATH_SIZE], binary[PATH_SIZE], short_path[PATH_SIZE];
+    path_in(query_path, s->work, "registries");
+    path_in(dir, s->work, "resolve-files");
+    path_in(binary, s->work, "resolve");
+    path_in(short_path, s->work, "short");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    ResolveCounts counts = selfhost_resolve_cases(dir, queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    /* Arrays that end before the last match or requirement that the search reads. */
+    write_file(short_path, "r|a|^1|0|pure\nr|b|*|0|pure\np|a|0\nv|1.0.0|-\nv|0.9.0|-\np|b|0\nv|1.0.0|-\n.\n");
+    static const struct { const char *array, *output; } TRAPS[] = { { "matches", "a b " }, { "requirements", "a " } };
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               RESOLVE_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (strcmp(got.data, expected.data) != 0) fprintf(stderr, "wrong answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(got.size == expected.size && memcmp(got.data, expected.data, got.size) == 0);
+        free(got.data);
+        got = command_output((const char *const[]){ binary, short_path, nullptr });
+        REQUIRE(strcmp(got.data, "a b > a=1.0.0 b=1.0.0\n") == 0);
+        free(got.data);
+        for (size_t t = 0; t < sizeof TRAPS / sizeof *TRAPS; ++t) {
+            Result trap = run_command_timeout((const char *const[]){ binary, short_path, TRAPS[t].array, nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, TRAPS[t].output) == 0);
+            free_result(trap);
+        }
+        remove_file(s, "resolve");
+    }
+    free(expected.data);
+    remove_file(s, "registries");
+    remove_file(s, "short");
+    printf("PASS self-host backends: %zu solved registries, %zu errors and %zu limits of the dependency solver alike on "
+           "filcc, native and the C API\n", counts.solved, counts.failed, counts.limits);
+}
+
+/* ------------------------------------------------------------------------- */
+
 static void emit_library(const Setup *s, const char *source_text, const char *name) {
     char source[PATH_SIZE], unit[PATH_SIZE], object[PATH_SIZE], header[PATH_SIZE], file[64], option[PATH_SIZE + 16];
     snprintf(file, sizeof file, "%s.sc", name);
@@ -846,12 +892,15 @@ static void test_library_header(const Setup *s) {
         { "enum TmStatus : uint8_t {", "enum TmKind : uint8_t {", "struct TmNode {", "struct TmReport {", nullptr },
         { "enum IxStatus : uint8_t {", "enum IxKind : uint8_t {", "enum IxTier : uint8_t {", "struct IxNode {",
           "struct IxEntry {", "struct IxDep {", "struct IxLines {", nullptr },
+        { "enum RsStatus : uint8_t {", "enum RsBlock : uint8_t {", "enum RsReason : uint8_t {", "enum RsPhase : uint8_t {",
+          "struct RsTables {", "struct RsSearch {", "struct RsBlame {", nullptr },
     };
     static const char *const MODULE_HIDDEN[][5] = {
         { "sync.h", nullptr },
         { "sc_slice_uint32_t", nullptr },
         { "TmParser", "TmLimit", "TM_MAX_", nullptr },
         { "IxParser", "IxWriter", "IxLimit", "IX_MAX_", nullptr },
+        { "RsLimit", "RS_MAX_", "sync.h", nullptr },
     };
     for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) {
         char header[PATH_SIZE];
@@ -959,11 +1008,12 @@ static void check_program(const Setup *s, const char *include, const char *text,
 }
 
 /* Every order of the module headers in one C file, where a slice made once goes to
- * three modules, and small units that share slice names with each other. */
+ * four modules, and small units that share slice names with each other. */
 static void test_shared_headers(const Setup *s) {
     static constexpr size_t COUNT = sizeof MODULES / sizeof *MODULES;
-    size_t orders = 0;
-    for (size_t code = 0; code < COUNT * COUNT * COUNT * COUNT; ++code) {
+    size_t orders = 0, codes = 1;
+    for (size_t i = 0; i < COUNT; ++i) codes *= COUNT;
+    for (size_t code = 0; code < codes; ++code) {
         size_t order[COUNT];
         unsigned used = 0;
         for (size_t i = 0, rest = code; i < COUNT; ++i, rest /= COUNT) {
@@ -972,20 +1022,21 @@ static void test_shared_headers(const Setup *s) {
         }
         if (used != (1U << COUNT) - 1) continue;
         char text[1024];
-        int n = snprintf(text, sizeof text,
-                         "#include \"%s\"\n#include \"%s\"\n#include \"%s\"\n#include \"%s\"\n"
-                         "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version);\n"
-                         "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version) {\n"
-                         "    sc_sha256_core_digest(text, digest);\n"
-                         "    return sc_semver_core_parse(text, version) == SV_OK && sc_index_core_is_version(text) &&\n"
-                         "           TM_OK == 0 && IX_OK == 0;\n"
-                         "}\n",
-                         MODULES[order[0]].header, MODULES[order[1]].header, MODULES[order[2]].header, MODULES[order[3]].header);
+        int n = 0;
+        for (size_t i = 0; i < COUNT; ++i) n += snprintf(text + n, sizeof text - (size_t)n, "#include \"%s\"\n", MODULES[order[i]].header);
+        n += snprintf(text + n, sizeof text - (size_t)n,
+                      "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version);\n"
+                      "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version) {\n"
+                      "    sc_sha256_core_digest(text, digest);\n"
+                      "    const struct RsPackage package = { .name = text };\n"
+                      "    return sc_semver_core_parse(text, version) == SV_OK && sc_index_core_is_version(package.name) &&\n"
+                      "           TM_OK == 0 && IX_OK == 0 && RS_LOAD == 0;\n"
+                      "}\n");
         REQUIRE(n > 0 && (size_t)n < sizeof text);
         check_program(s, s->generated, text, nullptr);
         ++orders;
     }
-    REQUIRE(orders == 24);
+    REQUIRE(orders == 120);
 
     /* Tags that differ in case only, and elements that once shared the name `any`:
      * enums, _BitInt, pointers and slices, beside integers spelled with several words. */
@@ -1137,7 +1188,7 @@ static void test_shared_headers(const Setup *s) {
             remove_file(s, name);
         }
     }
-    printf("PASS self-host shared headers: all %zu orders of the four module headers in one C file, slices of different enums, _BitInt and integers in either order, and conflicting slices refused\n",
+    printf("PASS self-host shared headers: all %zu orders of the five module headers in one C file, slices of different enums, _BitInt and integers in either order, and conflicting slices refused\n",
            orders);
 }
 
@@ -1371,6 +1422,7 @@ int main(int argc, char **argv) {
     test_sha256(&s);
     test_toml(&s);
     test_index(&s);
+    test_resolve(&s);
     test_library_link(&s);
     test_library_header(&s);
     test_shared_headers(&s);
@@ -1378,6 +1430,6 @@ int main(int argc, char **argv) {
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML and package index parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index and dependency solver parity, emit-c --lib linking & safety gates");
     return 0;
 }

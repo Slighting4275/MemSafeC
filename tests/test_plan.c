@@ -167,7 +167,7 @@ static const PlanStep PLAN[] = {
       { "@t/multi_tu_wf_test", "@bin" } },
     { T | P | S, "Checking offline declarative package manager, lockfile, content-addressed cache and tar safety gate",
       { "@t/pkg_wf_test", "@bin" } },
-    { T | P | S, "Checking the self-hosted SemVer and SHA-256 modules: bootstrap fixed point, dual-backend parity and emit-c --lib safety",
+    { T | P | S, "Checking the self-hosted compiler modules: bootstrap fixed point, dual-backend parity and emit-c --lib safety",
       { "@t/selfhost_wf_test", "@bin" } },
     { T | P | S, "Checking static initializers, string pointers and nested subscripts on both backends",
       { "@t/static_init_wf_test", "@bin" } },

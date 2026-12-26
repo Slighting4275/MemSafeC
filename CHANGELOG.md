@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### The dependency solver is written in Safe C23 (`feat/selfhost-stage5`)
+
+- **Fifth self-hosted module (`src/pkg/resolve.sc`):** It chooses the package versions: the backtracking search, the rules for yanked, `filc-c` and too new versions, lockfile pins, the limits and the choice of what to blame. Stage 0 emits it like the other four, and `build/safec23` links the result. No generated C is checked in.
+- **`src/pkg/resolve.c` is the I/O side:** It reads manifests and the index, answers the solver's questions about versions with `semver.h`, and writes the messages. `resolve.h` is unchanged. Results and messages are the same as before.
+- **One difference without an error buffer:** With a null or one-byte buffer, the old solver took a registry conflict, a package it could not load or a limit for an ordinary dead end and went on searching. It now stops, as it always did with a buffer. The compiler always passes one.
+- **Tests (`tests/selfhost/resolve_harness.sc`, `tests/selfhost_resolve.c`):** `make selfhost-wf-test` solves 42 registries through `filcc`, the native backend and `resolve.h`, on both sides of the limits of 256 packages, 4096 steps back and 64 compared requirements, and requires a trap for two arrays that are one item short. The fixed point, the private names and the headers in one C file, now in all 120 orders, cover five modules.
+
 ## [20.6.0] - 2026-12-26
 
 ### Casts, redeclarations, `?:` and `==` check their types (`fix/sema-casts-and-redecls`)
