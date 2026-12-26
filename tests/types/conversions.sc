@@ -1,4 +1,5 @@
-/* Conversions that lose nothing: each must compile and run on both backends. */
+/* Conversions that lose nothing, and declarations, `?:` and `==` whose types
+ * agree: each must compile and run on both backends. */
 #include "safec23.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -10,6 +11,7 @@ static int sum(const int v[3]) { return v[0] + v[1] + v[2]; }
 static int sum_rows(const int m[2][3]) { return sum(m[0]) + sum(m[1]); }
 static int sum_cube(const int c[2][2][3]) { return sum_rows(c[0]) + sum_rows(c[1]); }
 static int second(int *const p[2]) { return *p[1]; }
+static int second_of(const int v[2]) { return v[1]; }
 
 static int64_t total(const _BitInt(24)[_Slice] s) {
     int64_t n = 0;
@@ -44,12 +46,38 @@ typedef int (*Rows)(const int m[2][3]);
 typedef int64_t (*Total)(const _BitInt(24)[_Slice] s);
 typedef int (*Twice)(int n);
 
+/* Repeated declarations agree. `const` on a parameter that is a copy does not count. */
+static int twice(int n);
+static int twice(const int n);
+static int maybe(const int *_Nullable p);
+static int maybe(const int *_Nullable const p);
+static int64_t total(const _BitInt(24)[_Slice] s);
+static int sum_rows(const int m[2][3]);
+static int combine(const int[_Slice] s, int *_Owned _Nullable p);
+
 static int peek(const int *_Noescape p) { return *p; }
 static int maybe(const int *_Nullable p) { if (p == nullptr) return -1; return *p; }
 static int *_Nullable find(int *p, int want) { if (*p == want) return p; return nullptr; }
 static void consume(int *_Owned _Nullable p) { if (p != nullptr) sc_print("unexpected"); }
 static int twice(const int n) { return n * 2; }
 static const char *_Static label(int which) { return which > 0 ? "B" : "A"; }
+
+typedef int (*Sum)(const int[_Slice] s);
+typedef int (*Combine)(const int[_Slice] s, int *_Owned _Nullable p);
+struct Ops { Sum sum; };
+static int combine(const int[_Slice] s, int *_Owned _Nullable p) { if (p != nullptr) return -1; return add(s); }
+static int run(Combine f, int[_Slice] s) { return f(s, nullptr); }
+
+static const int seven = 7;
+static const int eight = 8;
+/* Static only if both arms are. */
+static const int *_Static either(bool k, const int *_Static a, const int *_Static b) { return k ? a : b; }
+static const int *_Static _Nullable maybe_static(bool k, const int *_Static a) { return k ? a : nullptr; }
+static int borrowed(bool k, const int *_Static s) {
+    int x = 5;
+    const int *r = k ? s : &x;
+    return *r;
+}
 
 int main(void) {
     int a[3] = {1, 2, 3};
@@ -87,7 +115,6 @@ int main(void) {
     Consume take = consume;
     Rows rows = sum_rows;
     Total sums = total;
-    const _BitInt(24)[_Slice] view = b[0..2];
     Twice dbl = twice;
     Label name = label;
     int four = 4;
@@ -95,7 +122,38 @@ int main(void) {
     take(nullptr);
     sc_print("\nfunctions");
     show(any(hit)); show(read(&four)); show(dbl(4));
-    show(rows(m)); show(sums(view)); show(*name(1));
+    show(rows(m)); show(sums(b[0..2])); show(*name(1));
+
+    /* A mutable slice through every form of indirect call that takes a const one. */
+    int[_Slice] all = s[0..3];
+    int z[2] = {1, 2};
+    bool yes = z[0] == 1;
+    Sum direct = add;
+    struct Ops ops = { .sum = add };
+    sc_print("\nindirect");
+    show(direct(z[0..2])); show(direct(all)); show(ops.sum(all)); show((&ops)->sum(all));
+    show(direct(yes ? all : z[0..2])); show((yes ? direct : add)(all)); show(run(combine, all));
+
+    const int *_Nullable absent = maybe_static(!yes, &seven);
+    volatile int v = 9;
+    const int nine = 9;
+    int longer[4] = {1, 2, 3, 4};
+    double mixed = yes ? 1 : 2.5;
+    double other = yes ? 2.5 : 1;
+    _BitInt(8) narrow = -3;
+    _BitInt(40) broad = 5000000000;
+    sc_print("\nchoices");
+    show(*either(yes, &seven, &eight)); show(*either(!yes, &seven, &eight));
+    show(borrowed(yes, &seven)); show(borrowed(!yes, &seven)); show(*(yes ? &v : &nine));
+    show((int64_t)(mixed * 2)); show((int64_t)(other * 2));
+    show((int64_t)(yes ? narrow : broad)); show((int64_t)(yes ? broad : narrow));
+    show(sum(yes ? a : s)); show(second_of(yes ? longer : z)); show(second_of(yes ? z : longer));
+
+    const int *view = &x;
+    const void *opaque = view;
+    sc_print("\nequal");
+    show(absent == nullptr); show(p == view); show(opaque == p); show(p != &four);
+    show(dbl == twice); show(label != name); show(yes == 1); show((int64_t)(broad == 5000000000));
     sc_print("\n");
     return 0;
 }

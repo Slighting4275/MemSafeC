@@ -2111,6 +2111,135 @@ static size_t sc_earlier_global(const ScTypeChecker *tc, ScSymId name) {
     return SIZE_MAX;
 }
 
+/* Integers, enums, bool, _BitInt and floating types: what casts convert
+ * between and what the usual arithmetic conversions apply to. */
+static bool sc_is_arithmetic(const ScTypeChecker *tc, const ScType *t) {
+    return sc_ctype_of_type(tc->ctx->target, t).kind != SC_C_OTHER;
+}
+
+static bool sc_is_void(const ScType *t) {
+    return t->kind == SC_TY_PRIM && t->prim == SC_PRIM_VOID;
+}
+
+/* A cast converts one arithmetic value to another, or discards any value.
+ * Anything else would reinterpret bytes: a record or slice built that way can
+ * hold a forged pointer or length. Arrays and functions decay to pointers. */
+static void sc_check_cast(ScTypeChecker *tc, const ScType *dst, const ScType *src, ScSpan span) {
+    if (dst->kind == SC_TY_ERROR || src->kind == SC_TY_ERROR || sc_is_void(dst)) return;
+    if (sc_is_arithmetic(tc, dst) && sc_is_arithmetic(tc, src)) return;
+    bool decays = src->kind == SC_TY_NULLPTR || src->kind == SC_TY_ARRAY || src->kind == SC_TY_FUNC;
+    if (dst->kind == SC_TY_PTR || src->kind == SC_TY_PTR || (decays && sc_is_arithmetic(tc, dst))) {
+        sc_diag_error(tc->ctx->diag, "SC0203", span, "raw pointer cast is forbidden in safe mode");
+        return;
+    }
+    sc_diag_error(tc->ctx->diag, "SC0214", span,
+                  "a cast converts between arithmetic types only, not records, slices or arrays");
+}
+
+/* The type of `c ? a : b` when an arm is a pointer, or nullptr if the arms do
+ * not mix. Either arm may be the result, so it is `_Nullable`, `_Noescape`,
+ * `const` or `volatile` if one of them is, and `_Static` only if both are.
+ * nullptr refers to nothing, so it leaves `_Static` alone. */
+static ScType *sc_join_pointers(ScTypeChecker *tc, const ScType *a, const ScType *b) {
+    ScArena *arena = tc->ctx->arena;
+    if (a->kind != SC_TY_PTR) {
+        const ScType *swap = a;
+        a = b;
+        b = swap;
+    }
+    ScType *joined = sc_arena_alloc(arena, ScType);
+    *joined = *a;
+    if (b->kind == SC_TY_NULLPTR) {
+        joined->ptr.is_nullable = true;
+        return joined;
+    }
+    if (b->kind != SC_TY_PTR) return nullptr;
+    joined->ptr.is_nullable |= b->ptr.is_nullable;
+    joined->ptr.is_noescape |= b->ptr.is_noescape;
+    joined->ptr.is_static_lt &= b->ptr.is_static_lt;
+
+    /* The arm that is `void *` or has more qualifiers names the pointee. */
+    ScType *x = a->ptr.inner, *y = b->ptr.inner;
+    ScQuals xq = sc_type_quals(x), yq = sc_type_quals(y);
+    bool from_b = sc_is_void(y) || (!sc_is_void(x) && sc_quals_dropped(xq, yq));
+    ScType *inner = from_b ? y : x;
+    /* It names the lifetime too, unless it is `_Static`: the other may not be. */
+    const ScType *lender = from_b ? b : a;
+    if (lender->ptr.is_static_lt) lender = from_b ? a : b;
+    joined->ptr.lifetime = lender->ptr.lifetime;
+    ScQuals quals = { xq.is_const || yq.is_const, xq.is_volatile || yq.is_volatile, xq.is_restrict || yq.is_restrict };
+    /* Neither arm has them all. A row or slice keeps its qualifiers on its elements. */
+    if (!sc_quals_equal(sc_type_quals(inner), quals) && inner->kind != SC_TY_ARRAY && inner->kind != SC_TY_SLICE) {
+        ScType *qualified = sc_arena_alloc(arena, ScType);
+        *qualified = *inner;
+        qualified->is_const = quals.is_const;
+        qualified->is_volatile = quals.is_volatile;
+        qualified->is_restrict = quals.is_restrict;
+        inner = qualified;
+    }
+    joined->ptr.inner = inner;
+    return sc_is_assignable(joined, a) && sc_is_assignable(joined, b) ? joined : nullptr;
+}
+
+/* The type of `c ? a : b`, or nullptr with *why set if the arms do not mix. */
+static ScType *sc_join_arms(ScTypeChecker *tc, ScExpr *e, ScType *a, ScType *b, const char **why) {
+    if (a->kind == SC_TY_FUNC) a = sc_make_ptr(tc->ctx->arena, a, false, false);
+    if (b->kind == SC_TY_FUNC) b = sc_make_ptr(tc->ctx->arena, b, false, false);
+    if (a->kind == SC_TY_PTR || b->kind == SC_TY_PTR) {
+        *why = "conditional branches have incompatible pointer types";
+        return sc_join_pointers(tc, a, b);
+    }
+    if (a->kind == SC_TY_ARRAY && b->kind == SC_TY_ARRAY) {
+        /* Either arm may be indexed, so the result has the shorter length, and
+         * is `const` or `volatile` if either arm is. */
+        *why = "conditional branches have incompatible array types";
+        ScQuals aq = sc_type_quals(a), bq = sc_type_quals(b);
+        bool from_b = sc_quals_dropped(aq, bq);
+        if (!sc_types_equal(a->array.elem, b->array.elem) || (from_b && sc_quals_dropped(bq, aq))) return nullptr;
+        ScType *joined = sc_arena_alloc(tc->ctx->arena, ScType);
+        *joined = from_b ? *b : *a;
+        joined->array.len = a->array.len < b->array.len ? a->array.len : b->array.len;
+        return joined;
+    }
+    if (sc_is_arithmetic(tc, a) && sc_is_arithmetic(tc, b)) {
+        if ((sc_ctype_of_type(tc->ctx->target, a).kind == SC_C_FLOAT) ==
+            (sc_ctype_of_type(tc->ctx->target, b).kind == SC_C_FLOAT)) return a;
+        /* A floating arm makes the result floating, even as an index or enum. */
+        e->ty = a;
+        ScType *common = sc_arena_alloc(tc->ctx->arena, ScType);
+        *common = sc_ctype_value_type(tc->ctx->target, tc->ctx->diag, e);
+        return common;
+    }
+    *why = "conditional branches have incompatible types";
+    return (a->kind == SC_TY_NULLPTR && b->kind == SC_TY_NULLPTR) || (sc_is_void(a) && sc_is_void(b)) ? a : nullptr;
+}
+
+/* What a pointer, or an array or function used as one, points to. */
+static const ScType *sc_pointee(const ScType *t) {
+    if (t->kind == SC_TY_PTR) return t->ptr.inner;
+    if (t->kind == SC_TY_ARRAY) return t->array.elem;
+    return t->kind == SC_TY_FUNC ? t : nullptr;
+}
+
+/* `==` and `!=` compare two arithmetic values, or two pointers that could
+ * refer to the same object. A null pointer is written nullptr: 0 is a number. */
+static void sc_check_equality(ScTypeChecker *tc, const ScType *a, const ScType *b, ScSpan span) {
+    if (a->kind == SC_TY_ERROR || b->kind == SC_TY_ERROR) return;
+    if (sc_is_arithmetic(tc, a) && sc_is_arithmetic(tc, b)) return;
+    const ScType *x = sc_pointee(a), *y = sc_pointee(b);
+    bool a_pointer = x != nullptr || a->kind == SC_TY_NULLPTR;
+    bool b_pointer = y != nullptr || b->kind == SC_TY_NULLPTR;
+    const char *why = "`==` and `!=` compare numbers or pointers, not records or slices";
+    if (a_pointer && b_pointer) {
+        if (x == nullptr || y == nullptr || sc_types_equal(x, y)) return;
+        if ((sc_is_void(x) && y->kind != SC_TY_FUNC) || (sc_is_void(y) && x->kind != SC_TY_FUNC)) return;
+        why = "comparison of incompatible pointer types";
+    } else if ((a_pointer && sc_is_arithmetic(tc, b)) || (b_pointer && sc_is_arithmetic(tc, a))) {
+        why = "comparison of a pointer with a number; a null pointer is nullptr";
+    }
+    sc_diag_error(tc->ctx->diag, "SC0214", span, why);
+}
+
 static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     ScArena *a = tc->ctx->arena;
 
@@ -2333,6 +2462,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 return e->ty;
             }
 
+            if (op == SC_TOK_EQEQ || op == SC_TOK_BANG_EQ) sc_check_equality(tc, lt, rt, e->span);
             if (op == SC_TOK_EQEQ || op == SC_TOK_BANG_EQ ||
                 op == SC_TOK_LT || op == SC_TOK_LT_EQ ||
                 op == SC_TOK_GT || op == SC_TOK_GT_EQ ||
@@ -2852,27 +2982,11 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 sc_diag_error(tc->ctx->diag, "SC0214", e->span, "conditional branches have incompatible slice types");
                 return tc->ctx->ty_error;
             }
-            if (tty->kind == SC_TY_FUNC) tty = sc_make_ptr(a, tty, false, false);
-            if (ety->kind == SC_TY_FUNC) ety = sc_make_ptr(a, ety, false, false);
-            ScType *pointers[] = { tty, ety };
-            for (size_t i = 0; i < 2; ++i) {
-                if (pointers[i]->kind != SC_TY_PTR) continue;
-                const ScType *other = pointers[1 - i];
-                ScType joined = *pointers[i];
-                joined.ptr.is_nullable |= other->kind == SC_TY_NULLPTR ||
-                                          (other->kind == SC_TY_PTR && other->ptr.is_nullable);
-                if (sc_is_assignable(&joined, other)) {
-                    e->ty = sc_arena_alloc(a, ScType);
-                    *e->ty = joined;
-                    return e->ty;
-                }
-            }
-            if (tty->kind == SC_TY_PTR || ety->kind == SC_TY_PTR) {
-                sc_diag_error(tc->ctx->diag, "SC0214", e->span, "conditional branches have incompatible pointer types");
-                e->ty = tc->ctx->ty_error;
-                return e->ty;
-            }
-            e->ty = (tty->kind == SC_TY_NULLPTR) ? ety : tty;
+            const char *why = nullptr;
+            ScType *joined = tty == tc->ctx->ty_error || ety == tc->ctx->ty_error
+                                 ? tc->ctx->ty_error : sc_join_arms(tc, e, tty, ety, &why);
+            if (joined == nullptr) sc_diag_error(tc->ctx->diag, "SC0214", e->span, why);
+            e->ty = joined != nullptr ? joined : tc->ctx->ty_error;
             return e->ty;
         }
         case SC_EXPR_BIT_CAST: {
@@ -2897,14 +3011,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             ScType *dst = sc_resolve_type(tc, e->cast.target_type);
             ScType *src = sc_check_expr(tc, e->cast.expr);
             if (!sc_require_complete_record(tc, dst, e->span)) return tc->ctx->ty_error;
-            if ((dst->kind == SC_TY_PTR || src->kind == SC_TY_PTR)) {
-                /* Discarding a pointer does not create a new reference. */
-                bool is_void_discard = (dst->kind == SC_TY_PRIM && dst->prim == SC_PRIM_VOID);
-                if (!is_void_discard) {
-                    sc_diag_error(tc->ctx->diag, "SC0203", e->span,
-                                  "raw pointer cast is forbidden in safe mode");
-                }
-            }
+            sc_check_cast(tc, dst, src, e->span);
             e->ty = dst;
             return e->ty;
         }
@@ -4781,8 +4888,10 @@ bool sc_typecheck(ScArena *arena,
             for (uint8_t li = 0; li < d->func.requires_lock_count; ++li) {
                 ft->func.requires_locks[li] = d->func.requires_locks[li];
             }
-            for (size_t k = 0; k < i; ++k) {
-                const ScDecl *prev = tu->decls[k];
+            const ScDecl *prior = nullptr; /* The first declaration of the same function. */
+            size_t agreed = 0;
+            for (; agreed < i; ++agreed) {
+                const ScDecl *prev = tu->decls[agreed];
                 if (prev->name != d->name) continue;
                 if (prev->kind == SC_DECL_FUNC) {
                     if ((prev->func.is_static || d->func.is_static) && prev->tu_id != d->tu_id) continue;
@@ -4809,6 +4918,7 @@ bool sc_typecheck(ScArena *arena,
                                           : "duplicate non-static function definition");
                         break;
                     }
+                    if (prior == nullptr) prior = prev;
                 } else if (prev->kind == SC_DECL_GLOBAL) {
                     if ((!prev->global.is_static && !d->func.is_static) || prev->tu_id == d->tu_id) {
                         sc_diag_error(diag, "SC0227", d->span, "redefinition of symbol as a different kind");
@@ -4873,6 +4983,12 @@ bool sc_typecheck(ScArena *arena,
                         sc_require_complete_record(&tc, ft->func.params[p], d->func.params[p].span);
                     }
                 }
+            }
+            /* Calls are checked against whichever declaration is in scope, and
+             * the body against its own, so all of them have to agree. */
+            if (agreed == i && prior != nullptr && !sc_types_equal(prior->func.resolved_signature, ft)) {
+                sc_diag_error(diag, "SC0227", d->span,
+                              "function declaration does not match the earlier one's return type or parameters");
             }
             ScSymEntry *entry = sc_push_sym(&tc, d->emitted_name, ft, true);
             entry->orig_name = d->name;

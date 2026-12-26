@@ -13,7 +13,8 @@
  *          non-static functions, duplicate non-static globals, duplicate
  *          same-TU static functions/globals, conflicting static/non-static
  *          linkage within one TU, colliding enum variants across distinct
- *          enum types, and conflicting typedef redefinitions (while preserving
+ *          enum types, conflicting typedef redefinitions, and functions declared
+ *          with one type and defined with another in either order (while preserving
  *          identical shared-header typedef/tag re-declarations).
  * Group 3: Per-TU include search root isolation (`ScFrontendSource.include_dirs`)
  *          resolving each TU's private `priv.h` without shadowing or leaking
@@ -24,6 +25,8 @@
  * Group 6: A loop calling an extern function never uses the body of a
  *          same-named static from another TU, and native debug info names
  *          functions as the source does.
+ * Group 7: Declarations repeated by a shared header, and definitions that add
+ *          `const` to a by-value parameter, build and run on both backends.
  */
 
 #include "backend/native.h"
@@ -353,6 +356,42 @@ static void test_group2_duplicate_diagnostics(void) {
         { .path = "b.sc", .text = ok_b, .length = strlen(ok_b) },
     };
     expect_multi_pass("identical shared-header typedef and enum across TUs", ok_shared, 2);
+
+    /* 9. A function declared in one TU and defined in another with a different type */
+    static const struct { const char *label, *declared, *defined; } mismatches[] = {
+        { "fewer parameters", "int f(int a);", "int f(int a, int b) { return a + b; }" },
+        { "return type", "int f(int a);", "int64_t f(int a) { return a; }" },
+        { "pointee", "int f(const int8_t *p);", "int f(const int64_t *p) { return (int)*p; }" },
+        { "pointer to const", "int f(const int *p);", "int f(int *p) { *p = 1; return 0; }" },
+        { "slice of const", "int f(const int32_t[_Slice] s);", "int f(int32_t[_Slice] s) { s[0] = 1; return 0; }" },
+        { "const array elements", "int f(const int v[2]);", "int f(int v[2]) { v[0] = 1; return 0; }" },
+        { "_Nullable parameter", "int f(const int *_Nullable p);", "int f(const int *p) { return *p; }" },
+        { "_Owned parameter", "int f(int *p);", "int f(int *_Owned p) { return *p; }" },
+        { "_Noescape parameter", "const int *f(const int *_Noescape p);", "const int *f(const int *p) { return p; }" },
+        { "_Static result", "const int *_Static f(const int *p);", "const int *f(const int *p) { return p; }" },
+        { "_BitInt width", "int f(_BitInt(8) n);", "int f(_BitInt(64) n) { return (int)n; }" },
+        { "_BitInt sign", "int f(_BitInt(8) n);", "int f(unsigned _BitInt(8) n) { return (int)n; }" },
+    };
+    for (size_t i = 0; i < sizeof mismatches / sizeof mismatches[0]; ++i) {
+        char user[256], owner[256];
+        snprintf(user, sizeof user, "#include <stdint.h>\n%s\nint main(void) { return 0; }\n", mismatches[i].declared);
+        snprintf(owner, sizeof owner, "#include <stdint.h>\n%s\n", mismatches[i].defined);
+        ScFrontendSource tus[2] = {
+            { .path = "user.sc", .text = user, .length = strlen(user) },
+            { .path = "owner.sc", .text = owner, .length = strlen(owner) },
+        };
+        expect_multi_fail(mismatches[i].label, tus, 2, "SC0227");
+        ScFrontendSource reversed[2] = { tus[1], tus[0] };
+        expect_multi_fail(mismatches[i].label, reversed, 2, "SC0227");
+    }
+
+    const char *lock_a = "ScMutex m = {}; ScMutex n = {};\n[[sc::requires_lock(m)]] void f(void) {}\n";
+    const char *lock_b = "[[sc::requires_lock(n)]] void f(void);\nint main(void) { return 0; }\n";
+    ScFrontendSource locks[2] = {
+        { .path = "a.sc", .text = lock_a, .length = strlen(lock_a) },
+        { .path = "b.sc", .text = lock_b, .length = strlen(lock_b) },
+    };
+    expect_multi_fail("required locks", locks, 2, "SC0703");
 }
 
 /* Group 3: Per-TU include search root isolation (both Backend A and Backend B). */
@@ -791,6 +830,68 @@ static void test_group6_static_name_clash_in_loops(const char *compiler) {
     rmdir(tmp);
 }
 
+/* Group 7: a header that every TU includes repeats its declarations, `const` on
+ * a by-value parameter differs from the definition, and TU-private functions
+ * share a name but not a type. All of these are legal. */
+static void test_group7_agreeing_declarations(const char *compiler) {
+    char tmp[] = "build/multi-tu-g7.XXXXXX";
+    REQUIRE(mkdtemp(tmp) != nullptr);
+    char header[512], path_a[512], path_b[512], bin[512], bin_c[520];
+    snprintf(header, sizeof(header), "%s/shared.h", tmp);
+    snprintf(path_a, sizeof(path_a), "%s/a.sc", tmp);
+    snprintf(path_b, sizeof(path_b), "%s/b.sc", tmp);
+    snprintf(bin, sizeof(bin), "%s/prog", tmp);
+    snprintf(bin_c, sizeof(bin_c), "%s.c", bin);
+
+    write_text_file(header,
+        "#include <stdint.h>\n"
+        "struct Pair { int a; int b; };\n"
+        "int triple(int n);\n"
+        "int first(const struct Pair *_Noescape p);\n"
+        "int total(const int32_t[_Slice] s);\n"
+        "int corner(const int m[2][2]);\n"
+        "const int *_Nullable _Static lookup(int n, const int *_Static two);\n"
+        "int64_t widen(_BitInt(17) n);\n");
+    write_text_file(path_a,
+        "#include \"shared.h\"\n"
+        "int triple(int n);\n"
+        "static int helper(int n) { return n * 3; }\n"
+        "int triple(const int n) { return helper(n); }\n"
+        "int first(const struct Pair *_Noescape const p) { return p->a; }\n"
+        "int total(const int32_t[_Slice] s) {\n"
+        "    int n = 0;\n"
+        "    for (size_t i = 0; i < s.len; ++i) n += s[i];\n"
+        "    return n;\n"
+        "}\n"
+        "int corner(const int m[2][2]) { return m[1][1]; }\n"
+        "const int *_Nullable _Static lookup(int n, const int *_Static two) { return n == *two ? two : nullptr; }\n"
+        "int64_t widen(const _BitInt(17) n) { return (int64_t)n; }\n");
+    write_text_file(path_b,
+        "#include \"shared.h\"\n"
+        "static int64_t helper(const int *p) { return (int64_t)*p + 1; }\n"
+        "int main(void) {\n"
+        "    struct Pair p = { .a = 4, .b = 5 };\n"
+        "    int32_t v[3] = { 1, 2, 3 };\n"
+        "    int m[2][2] = { { 1, 2 }, { 3, 4 } };\n"
+        "    static const int two = 2;\n"
+        "    if (triple(5) != 15 || first(&p) != 4 || total(v[0..3]) != 6 || corner(m) != 4) return 1;\n"
+        "    const int *_Nullable found = lookup(2, &two);\n"
+        "    if (found == nullptr) return 2;\n"
+        "    if (*found != 2 || lookup(3, &two) != nullptr) return 3;\n"
+        "    if (widen(-9) != -9 || helper(&two) != 3) return 4;\n"
+        "    return 0;\n"
+        "}\n");
+
+    const char *files[2] = { path_a, path_b };
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    for (size_t i = 0; i < 2; ++i) {
+        run_cli_build_and_exec(compiler, backends[i], bin, files, 2);
+        REQUIRE(unlink(bin) == 0);
+    }
+    unlink(bin_c);
+    REQUIRE(unlink(header) == 0 && unlink(path_a) == 0 && unlink(path_b) == 0 && rmdir(tmp) == 0);
+}
+
 int main(int argc, char **argv) {
     const char *compiler = argc > 1 ? argv[1] : "./build/safec23";
     test_group1_static_isolation(compiler);
@@ -799,6 +900,7 @@ int main(int argc, char **argv) {
     test_group4_lifted_caps(compiler);
     test_group5_static_concurrency_and_fnptrs(compiler);
     test_group6_static_name_clash_in_loops(compiler);
-    printf("PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps, same-named statics in vector loops, source names in debug info\n");
+    test_group7_agreeing_declarations(compiler);
+    printf("PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps, same-named statics in vector loops, source names in debug info, function declarations that agree across TUs\n");
     return 0;
 }

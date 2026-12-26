@@ -4,6 +4,20 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Casts, redeclarations, `?:` and `==` check their types (`fix/sema-casts-and-redecls`)
+
+- **Casts of records, slices and arrays (`src/sema/typeck.c`):** Only casts with a pointer on one side were checked, so `(struct Holder)n` could make a pointer out of an integer, and the native backend compiled it. Casts now convert between arithmetic types or discard a value with `(void)`. Anything else reports `SC0214`, or `SC0203` for `nullptr`, an array or a function, whose address could be cast to an integer.
+- **Functions declared twice with different types:** A prototype with a missing parameter, another pointee, a `_Nullable` the definition lacks or a `_Static` it does not promise was accepted, and calls used it. All declarations of a function must now match, in one file or across files, or they report `SC0227`. `const` on a parameter that is a copy still does not matter. Differing locks and `static` were already rejected.
+- **`?:` is as restricted as both of its arms:**
+  - The result is `_Static` only if both arms are. A function could return `k ? s : p` as `_Static` when only `s` was. `k ? s : &x` is now an ordinary pointer.
+  - Arrays of different lengths took the length of the first arm, so native code could read past the second. They now take the shorter one.
+  - `nullptr` with a number or an array, and `void` with a value, report `SC0214`. A floating arm makes the result floating, so it can no longer be an index.
+  - Newly accepted: `const int *` with `volatile int *`, `const int *` with `void *`, and an enum with a floating value.
+- **`==` and `!=`:** Comparing a pointer with a number, pointers to different types, or records or slices reports `SC0214`. The native backend compiled all of these.
+- **Programs to update:** `p == 0` must be `p == nullptr`. Null checks already recognized only `nullptr`.
+- **Slices passed through a function pointer (`src/codegen/emit_c23.c`):** Passing `T[_Slice]` where the pointed-to function takes `const T[_Slice]` made `emit-c` and `--backend=filcc` write C that `filcc` rejects. The slice is now converted as in a direct call.
+- **Tests (`tests/filcc_types.c`, `tests/types/conversions.sc`, `tests/multi_tu_wf_test.c`):** `type-equality` now also declares a function twice with each of its 97 pairs of types, and uses the pointer and slice pairs as arms of `?:` and operands of `==`. It checks 88 single lines and rejects six more unsound programs. The multi-TU suite declares 12 mismatched functions in either order, and runs matching ones on `filcc` and native.
+
 ### Type equality checks every kind and qualifier (`fix/sema-type-equality-soundness`)
 
 - **Conversions no longer drop part of a type (`src/sema/ctype.c`, `src/sema/typeck.c`, `src/sema/type.h`):** Pointers, slices, arrays and function pointers were compared without some of their parts. Checked programs could read and write past an array through a `_BitInt` of another width, change a constant, or use a null, freed or dead pointer. These now report `SC0214`:

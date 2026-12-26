@@ -1353,6 +1353,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             sc_emit_expr(em, e->call.callee, false, nullptr);
             fputc('(', em->out);
             const ScType *cty = e->call.callee->ty;
+            if (cty != nullptr && cty->kind == SC_TY_PTR) cty = cty->ptr.inner;
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 if (i > 0) fputs(", ", em->out);
                 const ScType *pty = (cty != nullptr && cty->kind == SC_TY_FUNC && i < cty->func.param_count)
