@@ -1078,8 +1078,9 @@ static ScExpr *sc_omitted_bound(ScParser *p, ScExprKind kind) {
     return bound;
 }
 
-static ScExpr *sc_parse_postfix(ScParser *p) {
-    ScExpr *expr = sc_parse_primary(p);
+/* The calls, subscripts, members and ++/-- that follow a primary expression
+ * or a compound literal. */
+static ScExpr *sc_parse_suffixes(ScParser *p, ScExpr *expr) {
     if (expr == nullptr) return nullptr;
 
     while (true) {
@@ -1192,6 +1193,16 @@ static ScExpr *sc_parse_unary(ScParser *p) {
                 ScToken rp = sc_peek(p);
                 if (ty != nullptr && sc_expect(p, SC_TOK_RPAREN, alignment
                         ? "expected ')' after alignof type" : "expected ')' after sizeof type")) {
+                    if (!alignment && sc_peek(p).kind == SC_TOK_LBRACE) {
+                        /* sizeof applied to a compound literal, not to its type name. */
+                        ScExpr *literal = sc_parse_suffixes(p, sc_parse_init_list(p, ty, rp.span));
+                        if (literal == nullptr) return nullptr;
+                        ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
+                        e->kind = SC_EXPR_SIZEOF_EXPR;
+                        e->span = sc_span_merge(t.span, literal->span);
+                        e->sizeof_expr.expr = literal;
+                        return e;
+                    }
                     ScExpr *e = sc_arena_alloc(p->arena, ScExpr);
                     e->kind = SC_EXPR_TYPE_QUERY;
                     e->span = sc_span_merge(t.span, rp.span);
@@ -1240,7 +1251,7 @@ static ScExpr *sc_parse_unary(ScParser *p) {
             if (ty == nullptr) return nullptr;
             if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after cast type")) return nullptr;
             if (sc_peek(p).kind == SC_TOK_LBRACE) {
-                return sc_parse_init_list(p, ty, t.span);
+                return sc_parse_suffixes(p, sc_parse_init_list(p, ty, t.span));
             }
             ScExpr *operand = sc_parse_nested_unary(p);
             if (operand == nullptr) return nullptr;
@@ -1254,7 +1265,7 @@ static ScExpr *sc_parse_unary(ScParser *p) {
         p->pos = saved;
     }
 
-    return sc_parse_postfix(p);
+    return sc_parse_suffixes(p, sc_parse_primary(p));
 }
 
 static int sc_binop_prec(ScTokKind k) {

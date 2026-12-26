@@ -251,7 +251,7 @@ static bool admit_places(const char *unit) {
         "}")) return false;
     if (!cleanup_body(unit, "static bool sc_extract_place(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out) {",
         "if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return false; "
-        "bool result = sc_extract_place_impl(lc, e, out); "
+        "bool result = sc_select_place(lc, e, out) || sc_extract_place_impl(lc, e, out); "
         "sc_recursion_leave(lc->diag); "
         "return result; "
         "}")) return false;

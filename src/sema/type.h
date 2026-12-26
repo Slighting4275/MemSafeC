@@ -60,6 +60,7 @@ typedef struct ScStructInfo {
     bool has_owned_fields;
     bool has_owning_array;
     bool has_reference_fields;
+    bool has_const_member; /* such a record cannot be assigned as a whole (C 6.3.2.1p1) */
     bool is_cell;
     bool is_interior_mutable;
     bool is_mutex;
@@ -140,12 +141,13 @@ typedef struct ScQuals {
 
 /* The qualifiers of an object of this type. An array is as qualified as its
  * elements, whether `const` was written on the row or on the element. A slice
- * keeps the `const` and `volatile` of its elements in sc_slice_elem_quals;
- * only `const` on a typedef of a slice of mutable elements is its own. */
+ * keeps the `const` and `volatile` of its elements in sc_slice_elem_quals:
+ * `const T[_Slice]` can be re-sliced. Only `const` on the slice itself, from a
+ * typedef or a `const` record that holds it, is its own. */
 static inline ScQuals sc_type_quals(const ScType *t) {
     ScQuals q = {};
     for (;; t = t->array.elem) {
-        q.is_const |= t->is_const && !(t->kind == SC_TY_SLICE && t->slice.is_const_elem);
+        q.is_const |= t->is_const;
         q.is_volatile |= t->is_volatile && t->kind != SC_TY_SLICE;
         q.is_restrict |= t->is_restrict;
         if (t->kind != SC_TY_ARRAY || t->array.elem == nullptr) return q;
@@ -265,11 +267,14 @@ static inline bool sc_type_is_mut_borrow(const ScType *t) {
     if (t->kind == SC_TY_SLICE) {
         return !t->slice.is_owned && !t->slice.is_const_elem;
     }
+    /* Only a parameter: it holds the address of the caller's array. */
+    if (t->kind == SC_TY_ARRAY) return !sc_type_quals(t).is_const;
     return false;
 }
 
 static inline bool sc_type_is_shared_borrow(const ScType *t) {
     if (t == nullptr) return false;
+    if (t->kind == SC_TY_ARRAY) return sc_type_quals(t).is_const;
     if (t->kind == SC_TY_PTR) {
         return !t->ptr.is_owned && t->ptr.inner->is_const;
     }

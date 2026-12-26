@@ -33,6 +33,7 @@ static void run_missing_tools(const char *, int, char **) { missing_tools(); }
 static void run_missing_corpus(const char *, int, char **) { missing_corpus(); }
 static void run_lifetime(const char *mode, int, char **) { lifetime_tests(mode); }
 static void run_type_equality(const char *, int, char **) { type_equality(); }
+static void run_expressions(const char *, int, char **) { expressions(); }
 static void run_debug(const char *mode, int argc, char **argv) { debug_workflow(mode, first(argc, argv)); }
 static void run_img(const char *mode, int argc, char **argv) { img_workflow(mode, argc, argv); }
 static void run_img_audit(const char *, int, char **) { img_audit(); }
@@ -65,6 +66,7 @@ static const Workflow WORKFLOWS[] = {
     { "m12c", run_lifetime, 0, 0, false },
     { "lifetimes", run_lifetime, 0, 0, false },
     { "type-equality", run_type_equality, 0, 0, false },
+    { "expressions", run_expressions, 0, 0, false },
     { "wav-parity", run_io, 1, 1, false },
     { "wav-friction", run_io, 0, 0, false },
     { "wav-debug", run_debug, 1, 1, false },
@@ -177,6 +179,7 @@ static const PlanStep PLAN[] = {
       { "@t/runtime_fuzz", "@bin", "--control-flow", "0", "48" } },
     { P | S, "Checking every reference escape and lifetime verdict", { "@wf", "lifetimes", "@bin" } },
     { T | P | S, "Checking that no conversion drops a type or qualifier", { "@wf", "type-equality", "@bin" } },
+    { T | P | S, "Checking that both backends agree on operators, qualifiers and evaluation order", { "@wf", "expressions", "@bin" } },
     { T | P | S, "Checking cross-file arena borrows against the lifetime model",
       { "@t/runtime_fuzz", "@bin", "--lifetime", "0", "32" } },
     { P, "Pre-tag: sc_pack failed stdout returns an I/O error", { "@wf", "pack-stdout", "@bin" } },

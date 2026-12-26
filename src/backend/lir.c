@@ -984,6 +984,29 @@ static bool lir_is_argument_bytes(const ScExpr *e) {
     return e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE;
 }
 
+/* `x = y` for a struct or slice; the address of x. */
+static uint32_t lir_assign_aggregate(ScLirLower *lc, const ScExpr *e) {
+    const ScExpr *lhs = e->binary.lhs, *rhs = e->binary.rhs;
+    bool value_first = sc_assign_value_first(e);
+    uint32_t dst = value_first ? SC_VREG_NONE : lir_lower_lvalue_addr(lc, lhs);
+    if (lhs->ty->kind == SC_TY_STRUCT) {
+        uint32_t src = rhs->kind == SC_EXPR_CALL ? lir_lower_call(lc, rhs, nullptr) : lir_lower_lvalue_addr(lc, rhs);
+        if (value_first) dst = lir_lower_lvalue_addr(lc, lhs);
+        if (dst != SC_VREG_NONE && src != SC_VREG_NONE) {
+            lir_emit_copy_bytes(lc, dst, src, sc_layout_of(lc->target, lhs->ty).size);
+        }
+        return dst;
+    }
+    uint32_t ptr = SC_VREG_NONE, len = SC_VREG_NONE;
+    lir_lower_slice_pair(lc, rhs, &ptr, &len);
+    if (value_first) dst = lir_lower_lvalue_addr(lc, lhs);
+    if (dst != SC_VREG_NONE) {
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dst, .b = ptr, .size_bytes = 8 });
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_ptr_add(lc, dst, 8), .b = len, .size_bytes = 8 });
+    }
+    return dst;
+}
+
 static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_IDENT) {
         const ScLirVar *v = lir_lookup_var(lc, e->ident);
@@ -1048,6 +1071,17 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         lc->cur_bb = join;
         return slot;
     }
+    /* C 6.3.2.1p3: a selected array is the address of the selected arm. */
+    if (e->kind == SC_EXPR_TERNARY && e->ty->kind == SC_TY_ARRAY) return lir_lower_expr(lc, e);
+    if (e->kind == SC_EXPR_BINARY && e->binary.op == SC_TOK_EQ &&
+        (e->ty->kind == SC_TY_STRUCT || e->ty->kind == SC_TY_SLICE)) {
+        /* The value of an assignment is a copy, not the target itself. */
+        ScLayout layout = sc_layout_of(lc->target, e->ty);
+        uint32_t copy = lir_alloca_aligned(lc, layout.size, layout.align);
+        uint32_t target = lir_assign_aggregate(lc, e);
+        if (target != SC_VREG_NONE) lir_emit_copy_bytes(lc, copy, target, layout.size);
+        return copy;
+    }
     if (e->kind == SC_EXPR_MEMBER) {
         uint32_t base_addr = e->member.is_arrow
                                  ? lir_lower_expr(lc, e->member.base)
@@ -1089,9 +1123,18 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             base->ty->kind == SC_TY_SLICE) {
             sl_addr = lir_lower_lvalue_addr(lc, base);
         }
-        uint32_t idx = lir_lower_expr(lc, e->index.index);
         bool retain = lc->prog->retain_bounds_checks;
         ScIndexPlan plan = sc_index_plan(e, retain);
+        uint32_t first = SC_VREG_NONE;
+        if (sc_index_base_first(e)) {
+            if (plan.kind == SC_INDEX_SLICE) {
+                /* The index may store to the slice variable: hold its value. */
+                if (sl_addr == SC_VREG_NONE) sl_addr = lir_aggregate_temp(lc, base, base->ty, 8);
+            } else {
+                first = plan.kind == SC_INDEX_ARRAY ? lir_lower_lvalue_addr(lc, base) : lir_lower_expr(lc, base);
+            }
+        }
+        uint32_t idx = lir_lower_expr(lc, e->index.index);
         if (plan.kind == SC_INDEX_SLICE) {
             if (sl_addr == SC_VREG_NONE) sl_addr = lir_lower_lvalue_addr(lc, base);
             uint32_t ptr_v = lir_new_vreg(lc->fn);
@@ -1112,7 +1155,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             return elem_ptr;
         }
         if (plan.kind == SC_INDEX_ARRAY) {
-            uint32_t base_addr = lir_lower_lvalue_addr(lc, e->index.base);
+            uint32_t base_addr = first != SC_VREG_NONE ? first : lir_lower_lvalue_addr(lc, base);
             if (plan.check_bounds) {
                 /* Emit runtime unsigned bounds trap: if ((uint64_t)idx >= len) trap */
                 uint32_t len_v = lir_new_vreg(lc->fn);
@@ -1129,7 +1172,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
             if (plan.kind == SC_INDEX_ARGV && plan.check_bounds) {
                 lir_emit_index_check(lc, idx, lir_lower_expr(lc, plan.argv_count));
             }
-            uint32_t ptr_v = lir_lower_expr(lc, e->index.base);
+            uint32_t ptr_v = first != SC_VREG_NONE ? first : lir_lower_expr(lc, base);
             if (plan.kind == SC_INDEX_CSTR) lir_emit_index_check(lc, idx, lir_emit_strlen(lc, ptr_v));
             uint64_t elem_sz = sc_layout_of(lc->target, e->index.base->ty->ptr.inner).size;
             uint32_t off_v = lir_scale_index(lc, idx, elem_sz > 0 ? elem_sz : 1);
@@ -1481,7 +1524,8 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
      * position is its address; loading from it read the first 8 elements as a
      * pointer (sc_memcmp(a, b, n) on arrays crashed natively). */
     if (e->ty != nullptr && e->ty->kind == SC_TY_ARRAY &&
-        (e->kind == SC_EXPR_IDENT || e->kind == SC_EXPR_MEMBER || e->kind == SC_EXPR_INDEX)) {
+        (e->kind == SC_EXPR_IDENT || e->kind == SC_EXPR_MEMBER || e->kind == SC_EXPR_INDEX ||
+         e->kind == SC_EXPR_INIT_LIST || (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR))) {
         return lir_lower_lvalue_addr(lc, e);
     }
     switch (e->kind) {
@@ -1632,48 +1676,22 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
         }
         case SC_EXPR_BINARY: {
             if (e->binary.op == SC_TOK_EQ) {
-                if (e->binary.lhs->ty != nullptr && e->binary.lhs->ty->kind == SC_TY_STRUCT) {
-                    uint32_t dst_addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
-                    uint64_t sz = sc_layout_of(lc->target, e->binary.lhs->ty).size;
-                    if (e->binary.rhs->kind == SC_EXPR_CALL) {
-                        uint32_t buf = lir_lower_call(lc, e->binary.rhs, nullptr);
-                        if (dst_addr != SC_VREG_NONE) {
-                            lir_emit_copy_bytes(lc, dst_addr, buf, sz);
-                        }
-                    } else {
-                        uint32_t src_addr = lir_lower_lvalue_addr(lc, e->binary.rhs);
-                        if (dst_addr != SC_VREG_NONE && src_addr != SC_VREG_NONE) {
-                            lir_emit_copy_bytes(lc, dst_addr, src_addr, sz);
-                        }
-                    }
-                    return dst_addr;
+                if (e->binary.lhs->ty != nullptr &&
+                    (e->binary.lhs->ty->kind == SC_TY_STRUCT || e->binary.lhs->ty->kind == SC_TY_SLICE)) {
+                    return lir_assign_aggregate(lc, e);
                 }
-                if (e->binary.lhs->ty != nullptr && e->binary.lhs->ty->kind == SC_TY_SLICE) {
-                    uint32_t dst_addr = lir_lower_lvalue_addr(lc, e->binary.lhs);
-                    uint32_t p_v = SC_VREG_NONE, l_v = SC_VREG_NONE;
-                    lir_lower_slice_pair(lc, e->binary.rhs, &p_v, &l_v);
-                    if (dst_addr != SC_VREG_NONE) {
-                        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = dst_addr, .b = p_v, .size_bytes = 8 });
-                        uint32_t eight = lir_new_vreg(lc->fn);
-                        lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = eight, .imm = 8 });
-                        uint32_t len_slot = lir_new_vreg(lc->fn);
-                        lir_emit(lc, (ScLirInst){ .op = LIR_ADD, .dst = len_slot, .a = dst_addr, .b = eight });
-                        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = len_slot, .b = l_v, .size_bytes = 8 });
-                    }
-                    return p_v;
-                }
-                /* Evaluate a subscript call once, including its bounds check, before the RHS. */
-                bool early = e->binary.lhs->kind != SC_EXPR_IDENT &&
-                             sc_address_calls(e->binary.lhs) && !sc_expr_bitfield(e->binary.lhs);
-                uint32_t address = early ? lir_lower_lvalue_addr(lc, e->binary.lhs) : SC_VREG_NONE;
+                /* Evaluate a target with side effects once, including its bounds check, before the RHS. */
+                const ScStructField *bf = sc_expr_bitfield(e->binary.lhs);
+                bool early = sc_assign_target_first(e);
+                uint32_t address = SC_VREG_NONE;
+                if (early) address = bf != nullptr ? lir_bf_base(lc, e->binary.lhs) : lir_lower_lvalue_addr(lc, e->binary.lhs);
                 bool raw_f32 = lir_is_f32(e->binary.lhs->ty) &&
                                (lir_f32_binary_op(lc, e->binary.rhs) != LIR_NOP ||
                                 (e->binary.rhs->kind == SC_EXPR_BIT_CAST && lir_is_f32(e->binary.rhs->ty)));
                 uint32_t val = raw_f32 ? lir_lower_f32_operand(lc, e->binary.rhs) : lir_lower_expr(lc, e->binary.rhs);
                 if (!raw_f32) val = lir_coerce(lc, val, e->binary.rhs, e->binary.lhs->ty);
-                const ScStructField *bf = sc_expr_bitfield(e->binary.lhs);
                 if (bf != nullptr) {
-                    return lir_bf_write(lc, lir_bf_base(lc, e->binary.lhs), bf, val);
+                    return lir_bf_write(lc, early ? address : lir_bf_base(lc, e->binary.lhs), bf, val);
                 }
                 uint32_t addr = early ? address : lir_lower_lvalue_addr(lc, e->binary.lhs);
                 if (addr != SC_VREG_NONE) {
@@ -1690,9 +1708,12 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
                 e->binary.op == SC_TOK_PERCENT_EQ || e->binary.op == SC_TOK_AMP_EQ ||
                 e->binary.op == SC_TOK_PIPE_EQ || e->binary.op == SC_TOK_CARET_EQ ||
                 e->binary.op == SC_TOK_LSHIFT_EQ || e->binary.op == SC_TOK_RSHIFT_EQ) {
-                /* The place is evaluated before the right operand, and read after it. */
-                LirPlace place = lir_place(lc, e->binary.lhs);
+                /* The place is read after the right operand is evaluated. */
+                bool value_first = sc_assign_value_first(e);
+                LirPlace place = {};
+                if (!value_first) place = lir_place(lc, e->binary.lhs);
                 uint32_t rhs = lir_lower_expr(lc, e->binary.rhs);
+                if (value_first) place = lir_place(lc, e->binary.lhs);
                 uint32_t cur = lir_place_load(lc, place);
                 return lir_place_update(lc, place, e->binary.op, cur, lir_cty(lc, e->binary.lhs), rhs,
                                         lir_cty(lc, e->binary.rhs),
@@ -2117,7 +2138,8 @@ static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
         return lir_k(lc, 0);
     }
 
-    /* Q6: strict left-to-right argument evaluation. */
+    /* Q6: strict left-to-right evaluation: the called pointer, then the arguments. */
+    uint32_t fn_ptr = indirect ? lir_lower_expr(lc, e->call.callee) : SC_VREG_NONE;
     uint32_t *vals = sc_arena_alloc_array(lc->arena, uint32_t, n > 0 ? n : 1);
     for (size_t i = 0; i < n; ++i) {
         const ScExpr *ae = e->call.args[i];
@@ -2131,8 +2153,6 @@ static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
             vals[i] = v;
         }
     }
-
-    uint32_t fn_ptr = indirect ? lir_lower_expr(lc, e->call.callee) : SC_VREG_NONE;
 
     bool agg_ret = sig.ret.is_aggregate && sig.ret.pass != SC_PASS_VOID;
     uint32_t ret_buf = SC_VREG_NONE;

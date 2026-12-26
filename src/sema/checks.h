@@ -35,6 +35,23 @@ typedef struct ScIndexPlan {
 /* Access kind survives bounds-check elision. */
 ScIndexPlan sc_index_plan(const ScExpr *index, bool retain_bounds_checks);
 
+/*
+ * Evaluation order (docs/SPEC.md: strictly left to right). C leaves the base
+ * and index of a subscript, and the target and value of an assignment,
+ * unsequenced, so both backends ask here when the order can be observed.
+ */
+
+/* Evaluating the expression may write, call, or move. */
+bool sc_has_effects(const ScExpr *e);
+/* The subscript's base must be fixed before its index is evaluated. */
+bool sc_index_base_first(const ScExpr *index);
+/* An assignment evaluates its value and then its target, so that the value
+ * cannot leave the target's address dangling (ADR 0002). A target with side
+ * effects of its own is evaluated first. Neither holds when the order cannot
+ * be observed. */
+bool sc_assign_target_first(const ScExpr *assign);
+bool sc_assign_value_first(const ScExpr *assign);
+
 ScExtentCheck sc_extent_check(ScExpr *call, const ScBuiltin *builtin);
 
 typedef struct ScByteCallStep {

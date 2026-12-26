@@ -14,6 +14,70 @@ ScIndexPlan sc_index_plan(const ScExpr *e, bool retain_bounds_checks) {
     return (ScIndexPlan){ .kind = SC_INDEX_RAW };
 }
 
+/* Checked expression trees are depth limited. */
+bool sc_has_effects(const ScExpr *e) {
+    if (e == nullptr) return false;
+    switch (e->kind) {
+        case SC_EXPR_CALL: case SC_EXPR_TAKE: case SC_EXPR_ARENA_ALLOC: case SC_EXPR_DROP_FREE:
+            return true;
+        case SC_EXPR_UNARY:
+            return e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS ||
+                   sc_has_effects(e->unary.operand);
+        case SC_EXPR_BINARY:
+            return sc_is_assign_tok(e->binary.op) || sc_has_effects(e->binary.lhs) || sc_has_effects(e->binary.rhs);
+        case SC_EXPR_TERNARY:
+            return sc_has_effects(e->ternary.cond) || sc_has_effects(e->ternary.then_expr) ||
+                   sc_has_effects(e->ternary.else_expr);
+        case SC_EXPR_MEMBER: return sc_has_effects(e->member.base);
+        case SC_EXPR_INDEX: return sc_has_effects(e->index.base) || sc_has_effects(e->index.index);
+        case SC_EXPR_SUBSLICE:
+            return sc_has_effects(e->subslice.base) || sc_has_effects(e->subslice.lo) || sc_has_effects(e->subslice.hi);
+        case SC_EXPR_BIT_CAST:
+        case SC_EXPR_CAST: return sc_has_effects(e->cast.expr);
+        case SC_EXPR_INIT_LIST:
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                if (sc_has_effects(e->init_list.items[i].value)) return true;
+            }
+            return false;
+        case SC_EXPR_INT: case SC_EXPR_FLOAT: case SC_EXPR_BOOL: case SC_EXPR_CHAR: case SC_EXPR_STR:
+        case SC_EXPR_NULLPTR: case SC_EXPR_IDENT: case SC_EXPR_TYPE_QUERY: case SC_EXPR_SIZEOF_EXPR:
+        case SC_EXPR_GENERIC:
+            return false;
+    }
+    return false;
+}
+
+/* No evaluation can change which object the expression names. */
+static bool sc_is_fixed_place(const ScExpr *e) {
+    while (true) {
+        if (e->kind == SC_EXPR_IDENT) return !e->is_array_param;
+        if (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) {
+            e = e->member.base;
+        } else if (e->kind == SC_EXPR_INDEX && e->index.index->kind == SC_EXPR_INT &&
+                   sc_index_plan(e, false).kind == SC_INDEX_ARRAY) {
+            e = e->index.base;
+        } else {
+            return false;
+        }
+    }
+}
+
+bool sc_index_base_first(const ScExpr *e) {
+    const ScExpr *base = e->index.base, *index = e->index.index;
+    if (sc_has_effects(base)) return index->kind != SC_EXPR_INT;
+    if (!sc_has_effects(index)) return false;
+    return sc_index_plan(e, false).kind != SC_INDEX_ARRAY || !sc_is_fixed_place(base);
+}
+
+bool sc_assign_target_first(const ScExpr *e) {
+    const ScExpr *lhs = e->binary.lhs;
+    return e->binary.overwrite != nullptr ? sc_address_calls(lhs) : sc_has_effects(lhs);
+}
+
+bool sc_assign_value_first(const ScExpr *e) {
+    return !sc_has_effects(e->binary.lhs) && sc_has_effects(e->binary.rhs) && !sc_is_fixed_place(e->binary.lhs);
+}
+
 static const ScExpr *sc_byte_slice_subscript(const ScExpr *buffer) {
     if (buffer->kind != SC_EXPR_UNARY || buffer->unary.op != SC_TOK_AMP) return nullptr;
     const ScExpr *index = buffer->unary.operand;

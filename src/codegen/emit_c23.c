@@ -12,6 +12,8 @@ typedef struct ScSliceTypeReg {
     char name[128];
     const ScType *elem;
     bool is_const_elem;
+    bool is_volatile_elem;
+    size_t records_before; /* sc_type_records_before(elem) */
 } ScSliceTypeReg;
 
 typedef struct ScThreadSpawnSite {
@@ -30,6 +32,7 @@ typedef struct ScEmitter {
     bool lvalue_ctx; /* M5c: emitting an assignment target or ++/-- operand */
     bool library; /* opts->library */
     bool static_init;
+    bool unsequenced; /* C leaves this expression unsequenced with a sibling's */
     const ScType *return_type;
     const ScDecl *flag_params; /* ADR 0004: its flagged parameters get their drop flags at the body's top */
 
@@ -86,7 +89,20 @@ typedef struct ScNameWriter {
     size_t cap;
     size_t len;
     uint64_t hash;
+    bool in_function; /* Several names follow each other, so tags are written after their length. */
 } ScNameWriter;
+
+static void sc_name_append(ScNameWriter *w, const char *part);
+
+static void sc_name_append_tag(ScNameWriter *w, const char *kind, const char *tag) {
+    sc_name_append(w, kind);
+    if (w->in_function) {
+        char length[32];
+        snprintf(length, sizeof length, "%zu_", strlen(tag));
+        sc_name_append(w, length);
+    }
+    sc_name_append(w, tag);
+}
 
 static void sc_name_append(ScNameWriter *w, const char *part) {
     for (; *part != '\0'; ++part) {
@@ -103,21 +119,23 @@ static void sc_name_finish(ScNameWriter *w) {
     else snprintf(w->text + w->cap - TAIL, TAIL, "_%016llx", (unsigned long long)w->hash);
 }
 
+static const char *sc_qualifier_part(bool is_const, bool is_volatile) {
+    if (is_const) return is_volatile ? "cv_" : "c_";
+    return is_volatile ? "v_" : "";
+}
+
 /* Appends a name that only this C type has, as sc_emit_type writes it: tags keep
- * their case and their kind, and only pointers and slices contain another name.
- * Returns false for arrays, functions and nullptr_t, and for what contains them. */
+ * their case and their kind. Returns false for nullptr_t and what contains it. */
 static bool sc_append_type_name(ScNameWriter *w, const ScInterner *intern, const ScType *ty) {
     switch (ty->kind) {
         case SC_TY_PRIM:
             sc_name_append(w, sc_prim_c_name(ty->prim));
             return true;
         case SC_TY_STRUCT:
-            sc_name_append(w, "struct_");
-            sc_name_append(w, sc_intern_str(intern, ty->record->name));
+            sc_name_append_tag(w, "struct_", sc_intern_str(intern, ty->record->name));
             return true;
         case SC_TY_ENUM:
-            sc_name_append(w, "enum_");
-            sc_name_append(w, sc_intern_str(intern, ty->enum_info->name));
+            sc_name_append_tag(w, "enum_", sc_intern_str(intern, ty->enum_info->name));
             return true;
         case SC_TY_BITINT: {
             char bits[32];
@@ -127,31 +145,85 @@ static bool sc_append_type_name(ScNameWriter *w, const ScInterner *intern, const
         }
         case SC_TY_PTR:
             sc_name_append(w, "ptr_");
-            /* A const slice is written without its const. */
-            if (ty->ptr.inner->is_const && ty->ptr.inner->kind != SC_TY_SLICE) sc_name_append(w, "c_");
+            /* A const slice is written without its const, and names its own elements' qualifiers. */
+            if (ty->ptr.inner->kind != SC_TY_SLICE) {
+                sc_name_append(w, sc_qualifier_part(ty->ptr.inner->is_const, ty->ptr.inner->is_volatile));
+            }
             return sc_append_type_name(w, intern, ty->ptr.inner);
         case SC_TY_SLICE:
-            if (ty->is_volatile) sc_name_append(w, "volatile_");
-            sc_name_append(w, ty->slice.is_const_elem ? "slice_c_" : "slice_");
+            sc_name_append(w, "slice_");
+            sc_name_append(w, sc_qualifier_part(ty->slice.is_const_elem, ty->is_volatile));
             return sc_append_type_name(w, intern, ty->slice.elem);
+        case SC_TY_ARRAY: {
+            char bound[32];
+            snprintf(bound, sizeof bound, "array%llu_", (unsigned long long)ty->array.len);
+            sc_name_append(w, bound);
+            return sc_append_type_name(w, intern, ty->array.elem);
+        }
+        case SC_TY_FUNC: {
+            char count[32];
+            snprintf(count, sizeof count, "fn%zu", ty->func.param_count);
+            sc_name_append(w, count);
+            bool nested = w->in_function;
+            w->in_function = true;
+            /* Qualifiers of the result and the parameters themselves are not part of the type. */
+            for (size_t i = 0; i <= ty->func.param_count; ++i) {
+                sc_name_append(w, "__");
+                const ScType *part = i == 0 ? ty->func.ret : ty->func.params[i - 1];
+                if (!sc_append_type_name(w, intern, part)) return false;
+            }
+            w->in_function = nested;
+            return true;
+        }
         default:
             return false;
     }
 }
 
-/* `sc_slice_<element>`, or `sc_slice_c_<element>` for const elements. Elements
- * without a name of their own share `any`. */
+/* `sc_slice_<element>`, with `c_`, `v_` or `cv_` before a const or volatile
+ * element. Elements without a name of their own share `any`. */
 static void sc_format_slice_name(const ScInterner *intern, const ScType *sl, char *buf, size_t cap) {
-    const char *prefix = sl->slice.is_const_elem ? "sc_slice_c_" : "sc_slice_";
+    const char *quals = sc_qualifier_part(sl->slice.is_const_elem, sl->is_volatile);
     ScNameWriter w = { .text = buf, .cap = cap, .hash = 0xcbf29ce484222325U };
-    sc_name_append(&w, prefix);
+    sc_name_append(&w, "sc_slice_");
+    sc_name_append(&w, quals);
     if (sc_append_type_name(&w, intern, sl->slice.elem)) sc_name_finish(&w);
-    else snprintf(buf, cap, "%sany", prefix);
+    else snprintf(buf, cap, "sc_slice_%sany", quals);
+}
+
+/* How many of the unit's records must be defined before C accepts `ty` as the
+ * target of a pointer: an array needs its elements complete at any depth. */
+static size_t sc_type_records_before(const ScEmitter *em, const ScType *ty) {
+    if (ty == nullptr) return 0;
+    switch (ty->kind) {
+        case SC_TY_PTR: return sc_type_records_before(em, ty->ptr.inner);
+        case SC_TY_SLICE: return sc_type_records_before(em, ty->slice.elem);
+        case SC_TY_ARRAY:
+            if (ty->array.elem->kind != SC_TY_STRUCT) return sc_type_records_before(em, ty->array.elem);
+            for (size_t i = 0; i < em->sema->struct_count; ++i) {
+                if (em->sema->structs[i] == ty->array.elem->record) return i + 1;
+            }
+            return 0;
+        case SC_TY_FUNC: {
+            size_t last = sc_type_records_before(em, ty->func.ret);
+            for (size_t i = 0; i < ty->func.param_count; ++i) {
+                size_t records = sc_type_records_before(em, ty->func.params[i]);
+                if (records > last) last = records;
+            }
+            return last;
+        }
+        default: return 0;
+    }
 }
 
 static void sc_register_slice(ScEmitter *em, const ScType *sl) {
     while (sl != nullptr && (sl->kind == SC_TY_PTR || sl->kind == SC_TY_ARRAY)) {
         sl = sl->kind == SC_TY_PTR ? sl->ptr.inner : sl->array.elem;
+    }
+    if (sl != nullptr && sl->kind == SC_TY_FUNC) {
+        sc_register_slice(em, sl->func.ret);
+        for (size_t i = 0; i < sl->func.param_count; ++i) sc_register_slice(em, sl->func.params[i]);
+        return;
     }
     if (sl == nullptr || sl->kind != SC_TY_SLICE) return;
     sc_register_slice(em, sl->slice.elem); /* A slice in it is defined first. */
@@ -169,7 +241,9 @@ static void sc_register_slice(ScEmitter *em, const ScType *sl) {
         em->slices = ns;
         em->slice_cap = nc;
     }
-    ScSliceTypeReg reg = { .elem = sl->slice.elem, .is_const_elem = sl->slice.is_const_elem };
+    ScSliceTypeReg reg = { .elem = sl->slice.elem, .is_const_elem = sl->slice.is_const_elem,
+                           .is_volatile_elem = sl->is_volatile,
+                           .records_before = sc_type_records_before(em, sl->slice.elem) };
     strncpy(reg.name, sname, sizeof(reg.name) - 1);
     em->slices[em->slice_count++] = reg;
 }
@@ -349,35 +423,73 @@ static bool sc_type_blocks_restrict(const ScType *ty, const ScRestrictRec *recor
     }
 }
 
+static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name, bool allow_restrict);
+
+/* Writes `ty` so that a `*`, a name or a parameter list can follow it. C puts
+ * the bounds of an array and the parameters of a function pointer after the
+ * name, so those need typeof(). */
+static void sc_emit_base_type(ScEmitter *em, const ScType *ty) {
+    bool wrapped = ty != nullptr && (ty->kind == SC_TY_ARRAY ||
+                                     (ty->kind == SC_TY_PTR && ty->ptr.inner != nullptr && ty->ptr.inner->kind == SC_TY_FUNC));
+    if (wrapped) fputs("typeof(", em->out);
+    sc_emit_type(em, ty, nullptr, false);
+    if (wrapped) fputc(')', em->out);
+}
+
+/* C ignores the qualifiers of a returned value and filcc warns about them. */
+static void sc_emit_return_type(ScEmitter *em, const ScType *ty, const char *name) {
+    ScType plain = *ty;
+    plain.is_const = false;
+    if (ty->kind != SC_TY_SLICE) plain.is_volatile = false; /* A slice's describes its elements. */
+    if (ty->kind == SC_TY_PTR && ty->ptr.inner->kind != SC_TY_FUNC) {
+        sc_emit_type(em, &plain, name, false);
+    } else {
+        sc_emit_base_type(em, &plain);
+        if (name != nullptr) fprintf(em->out, " %s", name);
+    }
+}
+
+static void sc_emit_quals(ScEmitter *em, const ScType *ty) {
+    if (ty->is_const) fputs("const ", em->out);
+    if (ty->is_volatile) fputs("volatile ", em->out);
+}
+
 static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name, bool allow_restrict) {
     if (ty == nullptr) {
         fputs("int", em->out);
         if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
         return;
     }
+    /* A destructor may write to the object it drops, so C must not see it as
+     * const. The checker has already refused any other write. */
+    ScType object = *ty;
+    if (decl_name != nullptr && ty->is_const && sc_type_needs_drop(ty)) {
+        object.is_const = false;
+        ty = &object;
+    }
     switch (ty->kind) {
         case SC_TY_PRIM:
-            if (ty->is_const) fputs("const ", em->out);
+            sc_emit_quals(em, ty);
             fputs(sc_prim_c_name(ty->prim), em->out);
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
         case SC_TY_STRUCT:
-            if (ty->is_const) fputs("const ", em->out);
+            sc_emit_quals(em, ty);
             fprintf(em->out, "%s %s", ty->record->is_union ? "union" : "struct",
                     sc_intern_str(em->intern, ty->record->name));
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
         case SC_TY_ENUM:
-            if (ty->is_const) fputs("const ", em->out);
+            sc_emit_quals(em, ty);
             fprintf(em->out, "enum %s", sc_intern_str(em->intern, ty->enum_info->name));
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
         case SC_TY_PTR: {
             if (ty->ptr.inner != nullptr && ty->ptr.inner->kind == SC_TY_FUNC) {
                 const ScType *ft = ty->ptr.inner;
-                sc_emit_type(em, ft->func.ret, nullptr, false);
+                sc_emit_return_type(em, ft->func.ret, nullptr);
                 fputs(" (*", em->out);
-                if (ty->is_const) fputs("const ", em->out);
+                sc_emit_quals(em, ty);
                 if (decl_name != nullptr && decl_name[0] != '\0') fputs(decl_name, em->out);
                 fputs(")(", em->out);
                 if (ft->func.param_count == 0) {
@@ -391,7 +503,7 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
                 fputc(')', em->out);
                 break;
             }
-            sc_emit_type(em, ty->ptr.inner, nullptr, false);
+            sc_emit_base_type(em, ty->ptr.inner);
             fputs(" *", em->out);
             /* Q4 & Q7: emit restrict on exclusive mutable borrows, NEVER on
              * interior-mutable types, void *, or structs containing void * */
@@ -401,9 +513,7 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
             if (is_excl_mut_borrow) {
                 fputs("restrict ", em->out);
             }
-            if (ty->is_const) {
-                fputs("const ", em->out);
-            }
+            sc_emit_quals(em, ty);
             if (decl_name != nullptr && decl_name[0] != '\0') {
                 fputs(decl_name, em->out);
             }
@@ -412,7 +522,7 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
         case SC_TY_ARRAY: {
             const ScType *element = ty;
             while (element != nullptr && element->kind == SC_TY_ARRAY) element = element->array.elem;
-            sc_emit_type(em, element, nullptr, false);
+            sc_emit_base_type(em, element);
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             for (const ScType *array = ty; array != nullptr && array->kind == SC_TY_ARRAY; array = array->array.elem) {
                 fprintf(em->out, "[%llu]", (unsigned long long)array->array.len);
@@ -422,13 +532,12 @@ static void sc_emit_type(ScEmitter *em, const ScType *ty, const char *decl_name,
         case SC_TY_SLICE: {
             char sname[128] = {};
             sc_format_slice_name(em->intern, ty, sname, sizeof(sname));
-            if (ty->is_volatile) fputs("volatile ", em->out);
             fputs(sname, em->out);
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
             break;
         }
         case SC_TY_BITINT:
-            if (ty->is_const) fputs("const ", em->out);
+            sc_emit_quals(em, ty);
             if (ty->bitint.is_unsigned) fputs("unsigned ", em->out);
             fprintf(em->out, "_BitInt(%u)", ty->bitint.bits);
             if (decl_name != nullptr && decl_name[0] != '\0') fprintf(em->out, " %s", decl_name);
@@ -662,6 +771,16 @@ static void sc_emit_pin_record(ScEmitter *em, const ScExpr *m) {
 
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty);
 
+/* An operand, argument or initializer next to others. The back end evaluates
+ * them left to right, as Safe C23 requires, but C does not sequence them:
+ * assignments within become statement expressions, which do not interleave. */
+static void sc_emit_sibling(ScEmitter *em, const ScExpr *e, bool unsequenced, bool is_move_pos, const ScType *target_ty) {
+    bool outer = em->unsequenced;
+    em->unsequenced = outer || unsequenced;
+    sc_emit_expr(em, e, is_move_pos, target_ty);
+    em->unsequenced = outer;
+}
+
 static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScByteCallPlan *plan) {
     const ScExtentCheck *check = call->call.extent_check;
     fputs("({ ", em->out);
@@ -716,9 +835,30 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScB
 static void sc_emit_call_arg(ScEmitter *em, const ScExpr *call, size_t index, const ScType *param) {
     bool stdout_byte_arg = index == 0 && call->call.extent_check != nullptr &&
                            call->call.extent_check->stdout_byte_arg;
+    /* The back end copies a named record or slice argument at the call itself,
+     * after a later argument could have changed it. */
+    const ScExpr *arg = call->call.args[index];
+    bool hold = false;
+    if (arg->ty->kind == SC_TY_STRUCT || arg->ty->kind == SC_TY_SLICE) {
+        for (size_t i = index + 1; i < call->call.arg_count; ++i) hold |= sc_has_effects(call->call.args[i]);
+    }
+    /* Only drop glue passes a const or volatile object to a function that takes a
+     * mutable one: the program can no longer use the value. */
+    const ScType *object = arg->ty->kind == SC_TY_PTR ? arg->ty->ptr.inner : nullptr;
+    bool unqualify = param != nullptr && param->kind == SC_TY_PTR && object != nullptr &&
+                     ((object->is_const && !param->ptr.inner->is_const) ||
+                      (object->is_volatile && !param->ptr.inner->is_volatile));
+    if (unqualify) {
+        fputc('(', em->out);
+        sc_emit_type(em, param, nullptr, false);
+        fputs(")(", em->out);
+    }
     if (stdout_byte_arg) fputs("(const char *)(", em->out);
-    sc_emit_expr(em, call->call.args[index], true, param);
+    if (hold) fputs("({ auto _sc_v = (", em->out);
+    sc_emit_sibling(em, arg, call->call.arg_count > 1, true, param);
+    if (hold) fputs("); _sc_v; })", em->out);
     if (stdout_byte_arg) fputc(')', em->out);
+    if (unqualify) fputc(')', em->out);
 }
 
 static void sc_emit_call_sequence_decls(ScEmitter *em, const ScCallSequence *plan) {
@@ -901,7 +1041,12 @@ static void sc_emit_arith_check(ScEmitter *em, ScArithCheck check, const ScType 
  * or with yield_old the value x had (postfix ++). overflow, if set, is the
  * SC_OVF_* macro the arithmetic plan calls for. */
 static void sc_emit_place_update(ScEmitter *em, const ScExpr *lhs, const ScExpr *rhs, const char *op,
-                                 ScArithCheck check, const char *overflow, bool yield_old) {
+                                 ScArithCheck check, const char *overflow, bool yield_old, bool value_first) {
+    if (value_first) {
+        fputs("({ auto _sc_b = +(", em->out);
+        sc_emit_expr(em, rhs, false, nullptr);
+        fputs("); ", em->out);
+    }
     const char *place = "(*_sc_p)";
     char bf_place[512];
     if (sc_expr_bitfield(lhs) != nullptr || sc_expr_packed_member(lhs)) {
@@ -913,10 +1058,12 @@ static void sc_emit_place_update(ScEmitter *em, const ScExpr *lhs, const ScExpr 
         sc_emit_lvalue(em, lhs);
         fputs("); ", em->out);
     }
-    fputs("auto _sc_b = +(", em->out);
-    if (rhs != nullptr) sc_emit_expr(em, rhs, false, nullptr);
-    else fputc('1', em->out);
-    fputs("); ", em->out);
+    if (!value_first) {
+        fputs("auto _sc_b = +(", em->out);
+        if (rhs != nullptr) sc_emit_expr(em, rhs, false, nullptr);
+        else fputc('1', em->out);
+        fputs("); ", em->out);
+    }
     if (yield_old) fprintf(em->out, "auto _sc_old = +%s; ", place);
     sc_emit_arith_check(em, check, lhs->ty, place, "_sc_b");
     fprintf(em->out, "%s = (", place);
@@ -925,6 +1072,7 @@ static void sc_emit_place_update(ScEmitter *em, const ScExpr *lhs, const ScExpr 
     if (overflow != nullptr) fprintf(em->out, "%s(%s, _sc_b)", overflow, place);
     else fprintf(em->out, "%s %s _sc_b", place, op);
     fputs(yield_old ? "); _sc_old; })" : "); })", em->out);
+    if (value_first) fputs("; })", em->out);
 }
 
 /* Whether Backend A renders some arithmetic in a constant as a checked
@@ -975,8 +1123,54 @@ static void sc_emit_static_value(ScEmitter *em, const ScExpr *e, const ScType *t
     }
 }
 
+/* The array is in a value without a name: a compound literal, or part of what
+ * a call, `?:` or assignment yields. */
+static bool sc_emit_is_temporary_array(const ScExpr *e) {
+    while (true) {
+        if (e->kind == SC_EXPR_INDEX && e->index.base->ty->kind == SC_TY_ARRAY) {
+            e = e->index.base;
+        } else if (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) {
+            e = e->member.base;
+        } else if (e->kind == SC_EXPR_TERNARY && e->ty->kind == SC_TY_ARRAY) {
+            if (sc_emit_is_temporary_array(e->ternary.then_expr)) return true;
+            e = e->ternary.else_expr;
+        } else {
+            return e->kind == SC_EXPR_INIT_LIST || e->kind == SC_EXPR_CALL || e->kind == SC_EXPR_TERNARY ||
+                   e->kind == SC_EXPR_BINARY || e->kind == SC_EXPR_BIT_CAST;
+        }
+    }
+}
+
+static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty);
+
+/* C does not sequence the operands of most operators, so an assignment or ++/--
+ * among them is written `({ ...; })`, which does not interleave with the rest. */
 static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
     if (e == nullptr) return;
+    bool outer = em->unsequenced, changes = false;
+    if (e->kind == SC_EXPR_UNARY) {
+        changes = e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS;
+    } else if (e->kind == SC_EXPR_BINARY) {
+        changes = sc_emit_is_assign_op(e->binary.op);
+        if (e->binary.op != SC_TOK_AMPAMP && e->binary.op != SC_TOK_PIPEPIPE) em->unsequenced = !em->static_init;
+    }
+    /* A slice of volatile elements is a C type of its own, like a const one. */
+    bool view = target_ty != nullptr && target_ty->kind == SC_TY_SLICE && target_ty->is_volatile &&
+                e->ty != nullptr && e->ty->kind == SC_TY_SLICE && !e->ty->is_volatile &&
+                e->kind != SC_EXPR_SUBSLICE && e->kind != SC_EXPR_TERNARY;
+    if (view) fputs("({ auto _sc_view = (", em->out);
+    if (outer && changes) fputs("({ ", em->out);
+    sc_emit_expr_kind(em, e, is_move_pos, view ? nullptr : target_ty);
+    if (outer && changes) fputs("; })", em->out);
+    if (view) {
+        char name[128];
+        sc_format_slice_name(em->intern, target_ty, name, sizeof name);
+        fprintf(em->out, "); (%s){ .ptr = _sc_view.ptr, .len = _sc_view.len }; })", name);
+    }
+    em->unsequenced = outer;
+}
+
+static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
     if (em->static_init && e->has_static_bits && target_ty != nullptr &&
         (e->static_narrows || sc_emit_is_checked_arith(em, e))) {
         sc_emit_static_value(em, e, target_ty);
@@ -1133,7 +1327,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                  * as compound assignment; a postfix form yields the old value. */
                 bool inc = e->unary.op == SC_TOK_PLUSPLUS;
                 sc_emit_place_update(em, e->unary.operand, nullptr, inc ? "+" : "-", SC_ARITH_NONE,
-                                     inc ? "SC_OVF_ADD" : "SC_OVF_SUB", e->unary.is_postfix);
+                                     inc ? "SC_OVF_ADD" : "SC_OVF_SUB", e->unary.is_postfix, false);
                 break;
             }
             const char *op = "";
@@ -1195,7 +1389,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             const char *compound = int_operands ? sc_compound_c(op) : nullptr;
             if (compound != nullptr) {
                 sc_emit_place_update(em, e->binary.lhs, e->binary.rhs, compound, sc_arith_check(op),
-                                     ovf_ints && ovf_compound ? ovf_mac : nullptr, false);
+                                     ovf_ints && ovf_compound ? ovf_mac : nullptr, false, sc_assign_value_first(e));
             } else if (ovf_ints && ovf_mac != nullptr && !ovf_compound) {
                 /* M5c: --trap-overflow, binary + - * */
                 fprintf(em->out, "%s(", ovf_mac);
@@ -1215,15 +1409,27 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 fputs("_sc_a ", em->out);
                 fputs(sc_binop_c(op), em->out);
                 fputs(" _sc_b; })", em->out);
-            } else if (op == SC_TOK_EQ && e->binary.lhs->kind != SC_EXPR_IDENT &&
-                       sc_address_calls(e->binary.lhs) && !sc_expr_bitfield(e->binary.lhs) &&
-                       !sc_expr_packed_member(e->binary.lhs)) {
-                /* Plain C assignment does not sequence the subscript before the value. */
-                fputs("({ auto _sc_dest = &(", em->out);
-                sc_emit_lvalue(em, e->binary.lhs);
-                fputs("); (*_sc_dest = ", em->out);
-                sc_emit_expr(em, e->binary.rhs, true, e->binary.lhs->ty);
+            } else if (sc_emit_is_assign_op(op) && sc_assign_target_first(e)) {
+                /* Plain C assignment does not sequence the target before the value. */
+                const ScExpr *lhs = e->binary.lhs;
+                if (sc_expr_bitfield(lhs) != nullptr || sc_expr_packed_member(lhs)) {
+                    sc_emit_pin_record(em, lhs);
+                    fprintf(em->out, "(_sc_s->%s %s ", sc_intern_str(em->intern, lhs->member.field), sc_binop_c(op));
+                } else {
+                    fputs("({ auto _sc_dest = &(", em->out);
+                    sc_emit_lvalue(em, lhs);
+                    fprintf(em->out, "); (*_sc_dest %s ", sc_binop_c(op));
+                }
+                sc_emit_expr(em, e->binary.rhs, op == SC_TOK_EQ, op == SC_TOK_EQ ? lhs->ty : nullptr);
                 fputs("); })", em->out);
+            } else if (op == SC_TOK_EQ && sc_assign_value_first(e) &&
+                       (e->binary.lhs->ty->kind == SC_TY_STRUCT || e->binary.lhs->ty->kind == SC_TY_SLICE)) {
+                /* The back end would evaluate a record's target first. */
+                fputs("({ auto _sc_v = (", em->out);
+                sc_emit_expr(em, e->binary.rhs, true, e->binary.lhs->ty);
+                fputs("); (", em->out);
+                sc_emit_lvalue(em, e->binary.lhs);
+                fputs(" = _sc_v); })", em->out);
             } else if (int_operands && sc_emit_is_comparison(op) && !em->static_init) {
                 sc_emit_int_compare(em, e);
             } else {
@@ -1387,11 +1593,34 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         case SC_EXPR_INDEX: {
             const ScType *bty = e->index.base->ty;
             ScIndexPlan plan = sc_index_plan(e, false);
-            if (plan.kind == SC_INDEX_CSTR) {
-                fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
-                sc_emit_expr(em, e->index.index, false, nullptr);
-                fputs("); const char *_sc_argtext = ", em->out);
+            bool base_first = sc_index_base_first(e);
+            if (plan.kind == SC_INDEX_ARRAY && !em->static_init && (plan.check_bounds || base_first) &&
+                sc_emit_is_temporary_array(e->index.base)) {
+                /* The array ends with the expression it appears in, so no
+                 * statement expression may yield an address in it. */
+                fputs("(", em->out);
                 sc_emit_expr(em, e->index.base, false, nullptr);
+                fputs(")[({ size_t _sc_i = (size_t)(", em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputs("); ", em->out);
+                if (plan.check_bounds) {
+                    fprintf(em->out, "if (_sc_i >= %lluU) SC_TRAP(); ", (unsigned long long)bty->array.len);
+                }
+                fputs("_sc_i; })]", em->out);
+            } else if (plan.kind == SC_INDEX_CSTR) {
+                fputs("({ ", em->out);
+                if (base_first) {
+                    fputs("const char *_sc_argtext = ", em->out);
+                    sc_emit_expr(em, e->index.base, false, nullptr);
+                    fputs("; ", em->out);
+                }
+                fputs("uint64_t _sc_argi = (uint64_t)(", em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputs(")", em->out);
+                if (!base_first) {
+                    fputs("; const char *_sc_argtext = ", em->out);
+                    sc_emit_expr(em, e->index.base, false, nullptr);
+                }
                 fputs("; if (_sc_argi >= sc_strlen(_sc_argtext)) SC_TRAP(); _sc_argtext[_sc_argi]; })", em->out);
             } else if (plan.kind == SC_INDEX_ARGV) {
                 bool checked = plan.check_bounds;
@@ -1419,11 +1648,18 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             } else if (plan.kind == SC_INDEX_ARRAY && plan.check_bounds &&
                        !(em->static_init && e->index.index->kind == SC_EXPR_INT &&
                          e->index.index->int_lit.val < bty->array.len)) { /* Such an element is a C address constant. */
-                fputs("(*({ size_t _sc_i = (size_t)(", em->out);
+                fputs("(*({ ", em->out);
+                if (base_first) {
+                    fputs("auto _sc_a = (", em->out);
+                    sc_emit_expr(em, e->index.base, false, nullptr);
+                    fputs(") + 0; ", em->out);
+                }
+                fputs("size_t _sc_i = (size_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fprintf(em->out, "); if (_sc_i >= %lluU) SC_TRAP(); &(",
                         (unsigned long long)bty->array.len);
-                sc_emit_expr(em, e->index.base, false, nullptr);
+                if (base_first) fputs("_sc_a", em->out);
+                else sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs(")[_sc_i]; }))", em->out);
             } else if (plan.kind == SC_INDEX_SLICE && plan.check_bounds) {
                 fputs("(*({ auto _sc_s = (", em->out);
@@ -1431,6 +1667,12 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 fputs("); size_t _sc_i = (size_t)(", em->out);
                 sc_emit_expr(em, e->index.index, false, nullptr);
                 fputs("); if (_sc_i >= _sc_s.len) SC_TRAP(); &_sc_s.ptr[_sc_i]; }))", em->out);
+            } else if (base_first) {
+                fputs("(*({ auto _sc_a = (", em->out);
+                sc_emit_expr(em, e->index.base, false, nullptr);
+                fputs(plan.kind == SC_INDEX_SLICE ? ").ptr; &_sc_a[" : ") + 0; &_sc_a[", em->out);
+                sc_emit_expr(em, e->index.index, false, nullptr);
+                fputs("]; }))", em->out);
             } else if (plan.kind == SC_INDEX_SLICE) {
                 sc_emit_expr(em, e->index.base, false, nullptr);
                 fputs(".ptr[", em->out);
@@ -1488,7 +1730,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 if (item->field_name != SC_SYM_NONE) {
                     fprintf(em->out, ".%s = ", sc_intern_str(em->intern, item->field_name));
                 }
-                sc_emit_expr(em, item->value, true, item->destination_type);
+                sc_emit_sibling(em, item->value, e->init_list.count > 1, true, item->destination_type);
             }
             fputs(" }", em->out);
             break;
@@ -1498,7 +1740,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                                      ? e->ty->ptr.inner
                                      : em->sema->ty_i32;
             fputs("((", em->out);
-            sc_emit_type(em, elem, nullptr, false);
+            sc_emit_base_type(em, elem);
             fprintf(em->out, " *)sc_rt_arena_alloc(&_sc_arena_%s, sizeof(",
                     sc_intern_str(em->intern, e->arena_alloc.arena_name));
             sc_emit_type(em, elem, nullptr, false);
@@ -1512,16 +1754,20 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
         case SC_EXPR_DROP_FREE: {
             /* Drop glue frees as the short drop does; the place is non-null. */
             const ScExpr *place = e->drop_free.place;
-            if (place->ty->kind == SC_TY_SLICE) {
-                fputs("free(", em->out);
+            const ScType *object = place->ty->kind == SC_TY_SLICE ? nullptr : place->ty->ptr.inner;
+            bool qualified = object == nullptr ? place->ty->slice.is_const_elem || place->ty->is_volatile
+                                               : object->is_const || object->is_volatile;
+            const char *cast = qualified ? "(void *)" : "";
+            if (object == nullptr) {
+                fprintf(em->out, "free(%s", cast);
                 sc_emit_expr(em, place, false, nullptr);
                 fputs(".ptr)", em->out);
-            } else if (place->ty->ptr.inner->kind == SC_TY_PRIM && place->ty->ptr.inner->prim == SC_PRIM_VOID) {
-                fputs("free(", em->out);
+            } else if (object->kind == SC_TY_PRIM && object->prim == SC_PRIM_VOID) {
+                fprintf(em->out, "free(%s", cast);
                 sc_emit_expr(em, place, false, nullptr);
                 fputc(')', em->out);
             } else {
-                fputs("SC_FREE_SIZED(", em->out);
+                fprintf(em->out, "SC_FREE_SIZED(%s", cast);
                 sc_emit_expr(em, place, false, nullptr);
                 fputs(", sizeof(*", em->out);
                 sc_emit_expr(em, place, false, nullptr);
@@ -1801,7 +2047,7 @@ static void sc_emit_function(ScEmitter *em, const ScDecl *d, bool prototype_only
     if (d->func.is_static && em->library) fputs("[[maybe_unused]] ", out);
     if (d->func.is_static) fputs("static ", out);
     if (d->func.is_extern || d->func.is_filc_extern) fputs("extern ", out);
-    sc_emit_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, sc_decl_emitted_name(d)), false);
+    sc_emit_return_type(em, d->func.resolved_ret_type, sc_intern_str(em->intern, sc_decl_emitted_name(d)));
     fputc('(', out);
     if (d->func.param_count == 0 && !d->func.is_variadic) {
         fputs("void", out);
@@ -2098,23 +2344,30 @@ static void sc_emit_record_forward(ScEmitter *em, const ScStructInfo *si) {
     fprintf(em->out, "%s %s;\n", si->is_union ? "union" : "struct", sc_intern_str(em->intern, si->name));
 }
 
+static void sc_emit_slice_elem(ScEmitter *em, const ScSliceTypeReg *sr) {
+    ScType element = *sr->elem;
+    element.is_const = sr->is_const_elem;
+    if (element.kind != SC_TY_SLICE) element.is_volatile = sr->is_volatile_elem;
+    /* Qualifiers before typeof() of an array qualify its elements. */
+    if (element.kind == SC_TY_ARRAY) sc_emit_quals(em, &element);
+    sc_emit_base_type(em, &element);
+}
+
 /* Library units and headers of several units may share a C file, so each slice
  * type is guarded there. The guard keeps the case of the name, because tags may
  * differ in case only. Elements without a name of their own share `any`: there a
  * second definition must have the same elements. */
 static void sc_emit_slice_def(ScEmitter *em, const ScSliceTypeReg *sr) {
     FILE *out = em->out;
-    ScType element = *sr->elem;
-    element.is_const = sr->is_const_elem;
     const char *guard = sr->name + sizeof "sc_slice_" - 1;
     if (em->library) fprintf(out, "#ifndef SC_SLICE_%s_DEFINED\n#define SC_SLICE_%s_DEFINED\n", guard, guard);
     fprintf(out, "typedef struct %s { ", sr->name);
-    sc_emit_type(em, &element, nullptr, false);
+    sc_emit_slice_elem(em, sr);
     fprintf(out, " *ptr; size_t len; } %s;\n", sr->name);
     if (!em->library) return;
-    if (strcmp(guard, sr->is_const_elem ? "c_any" : "any") == 0) {
+    if (strcmp(guard + strlen(sc_qualifier_part(sr->is_const_elem, sr->is_volatile_elem)), "any") == 0) {
         fprintf(out, "#else\nstatic_assert(_Generic(((%s *)nullptr)->ptr, ", sr->name);
-        sc_emit_type(em, &element, nullptr, false);
+        sc_emit_slice_elem(em, sr);
         fprintf(out, " *: true, default: false), \"%s has other elements in an earlier header\");\n", sr->name);
     }
     fputs("#endif\n", out);
@@ -2331,6 +2584,18 @@ static bool sc_reaches_slice(const ScReachedTypes *types, const ScSliceTypeReg *
     return false;
 }
 
+/* The slices that need the unit's first `records` records and no later one. */
+static void sc_emit_slice_defs(ScEmitter *em, const ScReachedTypes *only, size_t records) {
+    bool any_slice = false;
+    for (size_t i = 0; i < em->slice_count; ++i) {
+        if (em->slices[i].records_before != records) continue;
+        if (only != nullptr && !sc_reaches_slice(only, &em->slices[i])) continue;
+        sc_emit_slice_def(em, &em->slices[i]);
+        any_slice = true;
+    }
+    if (any_slice) fputc('\n', em->out);
+}
+
 /* Enum, slice and record definitions, in an order that respects by-value
  * nesting: all of the unit's, or only those in `only` if it is not null. */
 static void sc_emit_unit_types(ScEmitter *em, const ScReachedTypes *only) {
@@ -2344,17 +2609,11 @@ static void sc_emit_unit_types(ScEmitter *em, const ScReachedTypes *only) {
         if (si->completion_order != 0 && (only == nullptr || sc_reaches_record(only, si))) sc_emit_record_forward(em, si);
     }
 
-    bool any_slice = false;
-    for (size_t i = 0; i < em->slice_count; ++i) {
-        if (only != nullptr && !sc_reaches_slice(only, &em->slices[i])) continue;
-        sc_emit_slice_def(em, &em->slices[i]);
-        any_slice = true;
-    }
-    if (any_slice) fputc('\n', em->out);
-
+    sc_emit_slice_defs(em, only, 0);
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
         if (si->value_nesting_depth != 0 && (only == nullptr || sc_reaches_record(only, si))) sc_emit_record_def(em, si);
+        sc_emit_slice_defs(em, only, i + 1);
     }
 }
 
@@ -2517,15 +2776,19 @@ bool sc_emit_filc_bridge_header(const ScFilcBridgeAbi *abi, uint32_t package, FI
         }
     }
     for (size_t k = 0; k < types.record_count; ++k) sc_emit_record_forward(&em, types.records[k].info);
-    for (size_t i = 0; i < em.slice_count; ++i) sc_emit_slice_def(&em, &em.slices[i]);
+    for (size_t i = 0; i < em.slice_count; ++i) {
+        if (em.slices[i].records_before == 0) sc_emit_slice_def(&em, &em.slices[i]);
+    }
     if (types.record_count > 0 || em.slice_count > 0) fputc('\n', out);
     for (size_t i = 0; i < sema->struct_count; ++i) {
+        if (i > 0) sc_emit_slice_defs(&em, nullptr, i);
         for (size_t k = 0; k < types.record_count; ++k) {
             if (types.records[k].info == sema->structs[i] && types.records[k].defined) {
                 sc_emit_record_def(&em, sema->structs[i]);
             }
         }
     }
+    if (sema->struct_count > 0) sc_emit_slice_defs(&em, nullptr, sema->struct_count);
 
     /* A prototype repeated by several sources of the package is emitted each
      * time, so the C compiler also rejects sources that disagree. */

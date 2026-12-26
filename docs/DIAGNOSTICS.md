@@ -36,6 +36,12 @@ The arms of `?:` must be both arithmetic, both pointers, both arrays, or two val
 
 `==` and `!=` compare two arithmetic values or two pointers. Pointers may differ in the outermost `const` or `volatile` of what they point to, and `void *` compares with any object pointer. Records and slices do not compare. Write a null pointer as `nullptr`, not `0`: the null checks that `SC0501` asks for only recognize `nullptr`.
 
+The other operators check their operands too. `+`, `-`, `*`, `/`, `<` and the like take arithmetic values, and `%`, `&`, `|`, `^`, `~`, `<<` and `>>` take integers. A condition, and an operand of `!`, `&&` or `||`, is a number or a pointer. An array or function there is always true, so `SC0214` reports it as well as a record or slice.
+
+`const` on an array, directly or through a typedef, is `const` on its elements at every depth. A record with a `const` member cannot be assigned as a whole. An array parameter such as `int x[2]` is a mutable borrow of the caller's array and `const int x[2]` a shared one, so `SC0401` applies to them as to pointers.
+
+A value that a call, assignment, `?:` or cast yields has no address: `&f().v`, `f().a[0..]` and `f().v = 1` report `SC0229`. Store it in a variable first. An array inside such a value may be passed only to a function that cannot keep a pointer to it.
+
 `SC0227` also reports a function declared again with another type, in the same file or in another file of the program. The return type, the number of parameters and the type of each must match, including `_Nullable`, `_Owned`, `_Static`, `_Noescape`, `_BitInt` width and signedness, and `const` behind a pointer, in a slice or on array elements. `const` on a parameter that is itself a copy does not count, so `int f(int n);` matches `int f(const int n) { ... }`. Declarations that require different locks report `SC0703`.
 
 `SC0214` also rejects any initializer for a slice with static storage, including a slice member of a static record: neither backend can build one at compile time. Keep the array static and return the slice from a function.

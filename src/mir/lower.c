@@ -29,6 +29,26 @@ typedef struct ScUnmarkedCase {
     uint32_t exit_block;
 } ScUnmarkedCase;
 
+/* `k ? a : b` on arrays is the address of one of them. Its view is a pointer
+ * that borrows whichever arm was selected, so that an access through the
+ * selection is checked like one through a pointer. */
+typedef struct ScArraySelect {
+    const ScExpr *expr;
+    uint32_t view; /* SC_LOCAL_NONE until the selection is evaluated */
+    bool is_mut;
+    struct ScArraySelect *next;
+} ScArraySelect;
+
+/* What an assignment still needs between its value and its store. */
+typedef struct ScPendingAssign {
+    const ScExpr *expr;
+    bool retarget;      /* the target is evaluated after the value (sc_assign_value_first) */
+    ScMirPlace storage; /* and is then this place */
+    uint32_t *holds;    /* borrows that keep an already evaluated target's owners in place */
+    uint32_t hold_count;
+    struct ScPendingAssign *outer;
+} ScPendingAssign;
+
 typedef struct ScLowerCtx {
     ScArena *arena;
     ScInterner *intern;
@@ -50,6 +70,12 @@ typedef struct ScLowerCtx {
     ScMirLabel *labels;
     const ScUnmarkedCase *unmarked_cases;
     const ScStmt *arena_region;
+
+    ScArraySelect *selects;      /* of the full expression being lowered */
+    ScPendingAssign *assign;     /* innermost assignment whose value is not lowered yet */
+    const ScExpr *callee;        /* function pointer the current call is about to load */
+    uint32_t expr_depth;
+    bool skip_variant_checks;
 } ScLowerCtx;
 
 static void sc_lower_stmt(ScLowerCtx *lc, const ScStmt *s);
@@ -280,9 +306,26 @@ static void sc_lower_exit(ScLowerCtx *lc, const ScExitPlan *plan, ScSpan span) {
 /* Extract a MIR place from an lvalue expression (x, s.a.b, *p, p->a, arr[i]) */
 static bool sc_extract_place_impl(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out);
 
+static ScArraySelect *sc_find_select(const ScLowerCtx *lc, const ScExpr *e) {
+    if (e->kind != SC_EXPR_TERNARY) return nullptr;
+    for (ScArraySelect *s = lc->selects; s != nullptr; s = s->next) {
+        if (s->expr == e) return s;
+    }
+    return nullptr;
+}
+
+/* An evaluated array selection is the pointee of its view. */
+static bool sc_select_place(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out) {
+    const ScArraySelect *select = sc_find_select(lc, e);
+    if (select == nullptr || select->view == SC_LOCAL_NONE) return false;
+    *out = sc_place_local(select->view);
+    out->has_deref = true;
+    return true;
+}
+
 static bool sc_extract_place(const ScLowerCtx *lc, const ScExpr *e, ScMirPlace *out) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return false;
-    bool result = sc_extract_place_impl(lc, e, out);
+    bool result = sc_select_place(lc, e, out) || sc_extract_place_impl(lc, e, out);
     sc_recursion_leave(lc->diag);
     return result;
 }
@@ -408,6 +451,7 @@ static bool sc_match_tag_cmp(const ScLowerCtx *lc, const ScExpr *cond,
 }
 
 static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move);
+static ScMirPlace sc_ref_place(ScLowerCtx *lc, const ScExpr *e);
 
 /* The tagged union whose variant `m` names: the struct itself for `u.f`, its
  * pointee for `p->f`. nullptr when `m` names no variant. */
@@ -428,7 +472,7 @@ static const ScStructField *sc_variant_of(const ScExpr *m) {
  * so its variant check names no local and always fails. */
 static void sc_check_variant(ScLowerCtx *lc, const ScExpr *m) {
     const ScStructField *fd = sc_variant_of(m);
-    if (fd == nullptr) return;
+    if (fd == nullptr || lc->skip_variant_checks) return;
     const ScExpr *base = m->member.base;
     uint32_t subject = base->kind == SC_EXPR_IDENT ? sc_lookup_var(lc, base->ident) : SC_LOCAL_NONE;
     sc_mir_emit(lc, (ScMirStmt){
@@ -445,9 +489,290 @@ static void sc_mir_ref(ScLowerCtx *lc, ScMirRefKind kind, ScSpan span,
                                .span = span, .dst = dst, .src = src });
 }
 
+/* The array selection a place expression reads its element of, if any. */
+static const ScExpr *sc_place_select(const ScExpr *e) {
+    while (true) {
+        if (e->kind == SC_EXPR_INDEX && e->index.base->ty->kind == SC_TY_ARRAY) {
+            e = e->index.base;
+        } else if (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) {
+            e = e->member.base;
+        } else {
+            return e->kind == SC_EXPR_TERNARY && e->ty->kind == SC_TY_ARRAY ? e : nullptr;
+        }
+    }
+}
+
+/* Say how the selection under a place will be borrowed once it is evaluated. */
+static void sc_expect_select(ScLowerCtx *lc, const ScExpr *place, bool is_mut) {
+    const ScExpr *e = sc_place_select(place);
+    if (e == nullptr) return;
+    ScArraySelect *select = sc_find_select(lc, e);
+    if (select == nullptr) {
+        select = sc_arena_alloc(lc->arena, ScArraySelect);
+        *select = (ScArraySelect){ .expr = e, .next = lc->selects };
+        lc->selects = select;
+    }
+    select->view = SC_LOCAL_NONE;
+    select->is_mut = is_mut;
+    sc_expect_select(lc, e->ternary.then_expr, is_mut);
+    sc_expect_select(lc, e->ternary.else_expr, is_mut);
+}
+
+static bool sc_same_span(ScSpan a, ScSpan b) {
+    return a.file_id == b.file_id && a.offset == b.offset && a.len == b.len;
+}
+
+/* Borrow the selected arm where the arm was evaluated: the lowered `?:` gave
+ * `result` the address of each arm in that arm's own block. */
+static void sc_borrow_selected(ScLowerCtx *lc, const ScExpr *e, uint32_t result, uint32_t first_block) {
+    ScArraySelect *select = sc_find_select(lc, e);
+    if (select == nullptr) {
+        sc_expect_select(lc, e, false);
+        select = sc_find_select(lc, e);
+    }
+    ScType *type = sc_arena_alloc(lc->arena, ScType);
+    *type = (ScType){ .kind = SC_TY_PTR, .ptr.inner = e->ty->array.elem };
+    uint32_t view = sc_mir_add_local(lc, SC_SYM_NONE, type, e->span, false, true);
+    ScSpan then_span = e->ternary.then_expr->span, else_span = e->ternary.else_expr->span;
+    bool known_arm = !sc_same_span(then_span, else_span);
+    uint32_t join = lc->cur_block;
+    for (uint32_t b = first_block; b < lc->fn->block_count; ++b) {
+        ScMirPlace storage = sc_place_local(SC_LOCAL_NONE);
+        ScSpan span = {};
+        const ScMirBlock *bb = &lc->fn->blocks[b];
+        for (size_t i = 0; i < bb->stmt_count; ++i) {
+            const ScMirStmt *s = &bb->stmts[i];
+            if (s->kind != SC_MIR_REF || s->ref_kind != SC_REF_ADDRESS || s->dst.local != result) continue;
+            storage = s->src;
+            span = s->span;
+        }
+        if (storage.local >= lc->fn->local_count) continue;
+        bool is_then = sc_same_span(span, then_span);
+        ScMirPlace arm = {};
+        if (!known_arm || !sc_extract_place(lc, is_then ? e->ternary.then_expr : e->ternary.else_expr, &arm)) {
+            /* No name for the arm: borrow all of the object it is in. */
+            arm = sc_place_local(storage.local);
+            arm.has_deref = storage.has_deref;
+            arm.has_index = storage.has_index;
+        }
+        lc->cur_block = b;
+        ScMirTerm term = lc->fn->blocks[b].term;
+        lc->fn->blocks[b].term = (ScMirTerm){};
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BORROW, .span = span, .dst = sc_place_local(view),
+                                     .src = arm, .is_mut = select->is_mut });
+        lc->fn->blocks[b].term = term;
+    }
+    lc->cur_block = join;
+    select->view = view;
+}
+
+static ScSymId sc_root_variable(const ScExpr *place) {
+    while (place != nullptr && place->kind != SC_EXPR_IDENT) place = sc_place_base(place);
+    return place != nullptr ? place->ident : SC_SYM_NONE;
+}
+
+typedef struct ScRewrite {
+    ScSymId root;
+    bool whole; /* only the variable itself, not what it points to */
+} ScRewrite;
+
+static bool sc_rewrites_place(const ScExpr *place, ScRewrite what) {
+    if (what.whole) return place->kind == SC_EXPR_IDENT && place->ident == what.root;
+    return sc_root_variable(place) == what.root;
+}
+
+static bool sc_may_rewrite(const ScExpr *e, ScRewrite what);
+
+static bool sc_call_may_rewrite(const ScExpr *e, ScRewrite what) {
+    const ScType *fty = e->call.callee->ty;
+    if (fty->kind == SC_TY_PTR) fty = fty->ptr.inner;
+    for (size_t i = 0; i < e->call.arg_count; ++i) {
+        const ScExpr *arg = e->call.args[i];
+        const ScType *param = fty->kind == SC_TY_FUNC && i < fty->func.param_count ? fty->func.params[i] : arg->ty;
+        if (!what.whole && sc_type_is_mut_borrow(param) && sc_root_variable(arg) == what.root) return true;
+        if (sc_type_is_shared_borrow(param) && arg->kind == SC_EXPR_UNARY && arg->unary.op == SC_TOK_AMP) {
+            if (sc_may_rewrite(arg->unary.operand, what)) return true;
+        } else if (sc_may_rewrite(arg, what)) {
+            return true;
+        }
+    }
+    return sc_may_rewrite(e->call.callee, what);
+}
+
+/* Evaluating `e` could store to the variable, or to something reached through
+ * it: by assignment, or by a callee it gives a mutable pointer to. */
+static bool sc_may_rewrite(const ScExpr *e, ScRewrite what) {
+    if (e == nullptr) return false;
+    switch (e->kind) {
+        case SC_EXPR_BINARY:
+            return (sc_is_assign_tok(e->binary.op) && sc_rewrites_place(e->binary.lhs, what)) ||
+                   sc_may_rewrite(e->binary.lhs, what) || sc_may_rewrite(e->binary.rhs, what);
+        case SC_EXPR_UNARY:
+            return (e->unary.op == SC_TOK_AMP && !(e->ty->kind == SC_TY_PTR && e->ty->ptr.inner->is_const) &&
+                    sc_rewrites_place(e->unary.operand, what)) || sc_may_rewrite(e->unary.operand, what);
+        case SC_EXPR_TAKE: return sc_rewrites_place(e->take.place, what) || sc_may_rewrite(e->take.place, what);
+        case SC_EXPR_TERNARY:
+            return sc_may_rewrite(e->ternary.cond, what) || sc_may_rewrite(e->ternary.then_expr, what) ||
+                   sc_may_rewrite(e->ternary.else_expr, what);
+        case SC_EXPR_CALL: return sc_call_may_rewrite(e, what);
+        case SC_EXPR_MEMBER: return sc_may_rewrite(e->member.base, what);
+        case SC_EXPR_INDEX: return sc_may_rewrite(e->index.base, what) || sc_may_rewrite(e->index.index, what);
+        case SC_EXPR_SUBSLICE:
+            return sc_may_rewrite(e->subslice.base, what) || sc_may_rewrite(e->subslice.lo, what) ||
+                   sc_may_rewrite(e->subslice.hi, what);
+        case SC_EXPR_CAST:
+        case SC_EXPR_BIT_CAST: return sc_may_rewrite(e->cast.expr, what);
+        case SC_EXPR_INIT_LIST:
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                if (sc_may_rewrite(e->init_list.items[i].value, what)) return true;
+            }
+            return false;
+        default: return false;
+    }
+}
+
+/* The target is evaluated before the value: the value must not free or
+ * replace an owner the target's address goes through. Borrow each such owner
+ * until the value is evaluated. */
+static void sc_hold_owners(ScLowerCtx *lc, ScPendingAssign *assign) {
+    const ScExpr *value = assign->expr->binary.rhs;
+    for (int pass = 0; pass < 2; ++pass) {
+        uint32_t count = 0;
+        for (const ScExpr *e = assign->expr->binary.lhs; e != nullptr; e = sc_place_base(e)) {
+            const ScExpr *owner = sc_place_base(e);
+            if (owner == nullptr || !(owner->ty->kind == SC_TY_PTR || owner->ty->kind == SC_TY_SLICE) ||
+                !sc_type_is_owned(owner->ty)) continue;
+            ScMirPlace place = {};
+            if (!sc_may_rewrite(value, (ScRewrite){ sc_root_variable(owner), owner->kind == SC_EXPR_IDENT }) ||
+                !sc_extract_place(lc, owner, &place)) continue;
+            if (pass != 0) {
+                uint32_t hold = sc_mir_add_local(lc, SC_SYM_NONE, owner->ty, owner->span, false, true);
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BORROW, .span = owner->span,
+                                             .dst = sc_place_local(hold), .src = place });
+                assign->holds[count] = hold;
+            }
+            ++count;
+        }
+        if (count == 0) return;
+        if (pass == 0) assign->holds = sc_arena_alloc_array(lc->arena, uint32_t, count);
+        assign->hold_count = count;
+    }
+}
+
+/* The value has been evaluated: evaluate the target now, or confirm that the
+ * target evaluated earlier is still there. */
+static void sc_finish_value(ScLowerCtx *lc, ScPendingAssign *assign) {
+    const ScExpr *lhs = assign->expr->binary.lhs;
+    if (assign->retarget) {
+        sc_expect_select(lc, lhs, true);
+        bool outer = lc->skip_variant_checks;
+        lc->skip_variant_checks =
+            !sc_may_rewrite(assign->expr->binary.rhs, (ScRewrite){ .root = sc_root_variable(lhs) });
+        assign->storage = sc_ref_place(lc, lhs);
+        lc->skip_variant_checks = outer;
+    } else {
+        for (const ScExpr *e = lhs; e != nullptr; e = sc_place_base(e)) {
+            if (e->kind == SC_EXPR_MEMBER &&
+                sc_may_rewrite(assign->expr->binary.rhs, (ScRewrite){ .root = sc_root_variable(e) })) {
+                sc_check_variant(lc, e);
+            }
+        }
+    }
+    for (uint32_t i = 0; i < assign->hold_count; ++i) {
+        ScMirPlace held = sc_place_local(assign->holds[i]);
+        held.has_deref = true;
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = lhs->span, .src = held });
+    }
+}
+
+/* Say how the selections directly under this expression will be used. */
+static void sc_expect_selects(ScLowerCtx *lc, const ScExpr *e, const ScType *expected_ty) {
+    if (e->kind == SC_EXPR_UNARY) {
+        bool is_mut = e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS;
+        if (e->unary.op == SC_TOK_AMP) {
+            is_mut = !(e->ty->kind == SC_TY_PTR && e->ty->ptr.inner->is_const) &&
+                     !(expected_ty != nullptr && expected_ty->kind == SC_TY_PTR && expected_ty->ptr.inner->is_const);
+        }
+        if (is_mut) sc_expect_select(lc, e->unary.operand, true);
+    } else if (e->kind == SC_EXPR_TAKE) {
+        sc_expect_select(lc, e->take.place, true);
+    } else if (e->kind == SC_EXPR_SUBSLICE) {
+        bool is_const = expected_ty != nullptr && expected_ty->kind == SC_TY_SLICE && expected_ty->slice.is_const_elem;
+        if (!e->ty->slice.is_const_elem && !is_const) sc_expect_select(lc, e->subslice.base, true);
+    } else if (e->kind == SC_EXPR_CALL) {
+        const ScType *fty = e->call.callee->ty;
+        if (fty != nullptr && fty->kind == SC_TY_PTR) fty = fty->ptr.inner;
+        if (fty == nullptr || fty->kind != SC_TY_FUNC) return;
+        for (size_t i = 0; i < e->call.arg_count && i < fty->func.param_count; ++i) {
+            if (e->call.args[i]->ty->kind == SC_TY_ARRAY && sc_type_is_mut_borrow(fty->func.params[i])) {
+                sc_expect_select(lc, e->call.args[i], true);
+            }
+        }
+    }
+}
+
+/* Checks that need the expression's operands evaluated. */
+static void sc_check_evaluated(ScLowerCtx *lc, const ScExpr *e, uint32_t result) {
+    ScMirPlace place = {};
+    if (e->kind == SC_EXPR_INDEX && e->index.base->ty->kind == SC_TY_ARRAY && sc_has_effects(e->index.index) &&
+        sc_extract_place(lc, e->index.base, &place)) {
+        /* The element is read after the index, which may have moved the array. */
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_READ_PLACE, .span = e->index.base->span, .src = place });
+    }
+    const ScExpr *select = nullptr;
+    if (e->kind == SC_EXPR_INDEX || e->kind == SC_EXPR_MEMBER) select = sc_place_select(e);
+    if (e->kind == SC_EXPR_SUBSLICE && e->subslice.base->ty->kind == SC_TY_ARRAY) select = sc_place_select(e->subslice.base);
+    if (select == nullptr || !sc_extract_place(lc, select, &place)) return;
+    if (e->kind == SC_EXPR_SUBSLICE) {
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_COPY_BORROW, .span = e->span, .dst = sc_place_local(result),
+                                     .src = sc_place_local(place.local) });
+    } else {
+        place.has_index = true;
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = e->span, .src = place });
+    }
+}
+
 static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_LOCAL_NONE;
+    bool is_callee = e == lc->callee;
+    const ScExpr *outer_callee = lc->callee;
+    ScPendingAssign *outer_assign = lc->assign;
+    ScPendingAssign assign = { .expr = e, .outer = outer_assign };
+    bool is_value = outer_assign != nullptr && outer_assign->expr->binary.rhs == e;
+    lc->callee = nullptr;
+    lc->assign = nullptr;
+    if (is_value && !outer_assign->retarget) sc_hold_owners(lc, outer_assign);
+    if (e->kind == SC_EXPR_CALL && e->call.callee->ty != nullptr && e->call.callee->ty->kind == SC_TY_PTR) {
+        lc->callee = e->call.callee;
+    } else if (e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op)) {
+        const ScExpr *lhs = e->binary.lhs;
+        bool has_select = sc_place_select(lhs) != nullptr;
+        if (e->binary.overwrite == nullptr && lhs->kind != SC_EXPR_IDENT) {
+            assign.retarget = sc_assign_value_first(e) || (has_select && !sc_has_effects(lhs));
+            lc->assign = &assign;
+        }
+        sc_expect_select(lc, lhs, !assign.retarget);
+    } else {
+        sc_expect_selects(lc, e, expected_ty);
+    }
+    uint32_t first_block = lc->fn->block_count;
+    ++lc->expr_depth;
     uint32_t result = sc_lower_expr_impl(lc, e, expected_ty, allow_move);
+    --lc->expr_depth;
+    lc->callee = outer_callee;
+    lc->assign = outer_assign;
+    if (e->kind == SC_EXPR_TERNARY && e->ty != nullptr && e->ty->kind == SC_TY_ARRAY) {
+        sc_borrow_selected(lc, e, result, first_block);
+    }
+    sc_check_evaluated(lc, e, result);
+    if (is_callee && result != SC_LOCAL_NONE) {
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(result) });
+    }
+    if (is_value) sc_finish_value(lc, outer_assign);
+    if (assign.retarget && e->binary.op == SC_TOK_EQ && sc_type_contains_reference(e->binary.lhs->ty)) {
+        sc_mir_ref(lc, SC_REF_STORE, e->span, assign.storage, sc_place_local(result));
+    }
+    if (lc->expr_depth == 0) lc->selects = nullptr;
     /* `argv[i]` read as bytes views storage that lives as long as the program. */
     if (e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
         sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(result), sc_place_local(SC_LOCAL_NONE));

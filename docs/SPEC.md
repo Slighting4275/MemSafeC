@@ -157,7 +157,7 @@ The [GD31 verification contract](verification/gd31/rules.md) requires a paste to
 - **Coarse Slice/Array Elements:** `slice[*]` / `arr[*]` is treated as a single place; splitting mutable slices uses safe stdlib helpers (`sc_split_at_mut`).
 - **Implicit Reborrowing:** Passing a mutable borrow `T *` to a callee reborrows it for the call duration without consuming the caller's borrow.
 - **Explicit Borrows of Owners:** an `_Owned` value is never reborrowed implicitly (Q5 item 6). An explicit borrow `&*p` of an owner is tracked like any borrow: consuming, moving or overwriting `p` while it lives is `SC0401`, and returning it, since `p` is dropped at return, is `SC0402`.
-- **Strict Left-to-Right Evaluation Order:** Function arguments and sub-expressions with side effects evaluate strictly left-to-right in Safe C23 (eliminating C's unspecified evaluation order).
+- **Strict Left-to-Right Evaluation Order:** Function arguments and sub-expressions with side effects evaluate strictly left-to-right in Safe C23 (eliminating C's unspecified evaluation order). This includes a function pointer before its arguments and the base of a subscript before its index. An assignment evaluates its value and then its target, so that the value cannot invalidate the target's address ([ADR 0002](adr/0002-drop-on-overwrite.md)). A target with side effects of its own, as in `a[i++] = f()`, is evaluated first.
 - **Two-Phase Borrows:** MIR call lowering separates borrow reservation from activation so patterns like `vec_push(&v, vec_len(&v))` work cleanly.
 
 ### Q7 — Lexical Arena Regions (`arena A`) & Interior Mutability

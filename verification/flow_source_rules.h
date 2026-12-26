@@ -530,6 +530,7 @@ static bool admit_destructor_selection(const char *unit) {
         "} "
         "}")) return false;
     if (!cleanup_body(unit, "static bool sc_drop_is_deep(const ScType *ty) {",
+        "if (sc_drop_is_qualified(ty)) return true; "
         "if (ty->kind == SC_TY_ARRAY) return true; "
         "if (ty->kind == SC_TY_STRUCT) return sc_struct_has_glue(ty->record); "
         "if (ty->kind == SC_TY_PTR && ty->ptr.is_owned && ty->ptr.inner->kind == SC_TY_STRUCT) { "

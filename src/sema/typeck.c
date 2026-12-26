@@ -182,19 +182,51 @@ static ScType *sc_builtin_ctype(ScArena *arena, const ScSemaContext *ctx, ScBuil
     abort(); /* the ckd_* rows are typed from their arguments */
 }
 
+/* A qualifier on an array is one on its elements too (C 6.7.4.1p10), which
+ * is where a write through an index looks for it. */
 static ScType *sc_clone_with_const(ScArena *a, const ScType *t, bool is_const) {
     ScType *c = sc_arena_alloc(a, ScType);
     *c = *t;
     c->is_const = is_const;
+    ScType *at = c;
+    while (at->kind == SC_TY_ARRAY && at->array.elem != nullptr) {
+        ScType *elem = sc_arena_alloc(a, ScType);
+        *elem = *at->array.elem;
+        elem->is_const = is_const;
+        at->array.elem = elem;
+        at = elem;
+    }
+    return c;
+}
+
+static ScType *sc_with_volatile(ScArena *a, const ScType *t, bool is_volatile) {
+    ScType *c = sc_arena_alloc(a, ScType);
+    *c = *t;
+    c->is_volatile = is_volatile;
+    ScType *at = c;
+    while (at->kind == SC_TY_ARRAY && at->array.elem != nullptr) {
+        ScType *elem = sc_arena_alloc(a, ScType);
+        *elem = *at->array.elem;
+        elem->is_volatile = is_volatile;
+        at->array.elem = elem;
+        at = elem;
+    }
     return c;
 }
 
 static ScType *sc_qualify_volatile(ScArena *a, ScType *type) {
-    if (type == nullptr || type->is_volatile) return type;
-    ScType *qualified = sc_arena_alloc(a, ScType);
-    *qualified = *type;
-    qualified->is_volatile = true;
-    return qualified;
+    return type == nullptr || type->is_volatile ? type : sc_with_volatile(a, type, true);
+}
+
+/* The type of a value: qualifiers belong to the object it was read from. A
+ * slice's `volatile` describes its elements, so it stays. */
+static ScType *sc_unqualified(ScArena *a, ScType *t) {
+    bool drop_volatile = t->is_volatile && t->kind != SC_TY_SLICE;
+    if (!t->is_const && !drop_volatile && !t->is_restrict) return t;
+    ScType *plain = sc_clone_with_const(a, t, false);
+    if (drop_volatile) plain = sc_with_volatile(a, plain, false);
+    plain->is_restrict = false;
+    return plain;
 }
 
 static ScSymEntry *sc_push_sym(ScTypeChecker *tc, ScSymId name, ScType *type, bool is_const) {
@@ -785,9 +817,18 @@ static void sc_plan_call_sequence(ScTypeChecker *tc, ScExpr *call, const ScType 
     call->call.sequence = plan;
 }
 
+/* C has no implicit conversion from what is dropped to the pointer that its
+ * destructor or free() takes. */
+static bool sc_drop_is_qualified(const ScType *ty) {
+    if (ty->is_const || ty->is_volatile) return true;
+    if (ty->kind == SC_TY_SLICE) return ty->slice.is_const_elem;
+    return ty->kind == SC_TY_PTR && (ty->ptr.inner->is_const || ty->ptr.inner->is_volatile);
+}
+
 /* A type whose drop is more than one statement Backend A always wrote the
- * same way: it has drop glue somewhere in it. */
+ * same way: it is qualified, or has drop glue somewhere in it. */
 static bool sc_drop_is_deep(const ScType *ty) {
+    if (sc_drop_is_qualified(ty)) return true;
     if (ty->kind == SC_TY_ARRAY) return true;
     if (ty->kind == SC_TY_STRUCT) return sc_struct_has_glue(ty->record);
     if (ty->kind == SC_TY_PTR && ty->ptr.is_owned && ty->ptr.inner->kind == SC_TY_STRUCT) {
@@ -1289,7 +1330,6 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             if (!sc_require_complete_record(tc, elem, at->span)) return tc->ctx->ty_error;
             ScType *t = sc_arena_alloc(a, ScType);
             t->kind = SC_TY_SLICE;
-            t->is_const = at->is_const;
             t->is_volatile = at->is_volatile || elem->is_volatile;
             t->slice.elem = elem;
             t->slice.is_const_elem = at->is_const || elem->is_const;
@@ -1312,14 +1352,12 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
                 if (recorded == nullptr || recorded == tc->ctx->ty_error) return tc->ctx->ty_error;
                 t = sc_arena_alloc(a, ScType);
                 *t = sc_ctype_value_type(tc->ctx->target, tc->ctx->diag, operand);
+                if (operand->kind == SC_EXPR_TERNARY && t->kind == SC_TY_ARRAY) {
+                    t = sc_make_ptr(a, t->array.elem, false, false); /* C 6.3.2.1p3 */
+                }
             }
             if (t == nullptr) return tc->ctx->ty_error;
-            if (at->typeof_t.unqual) {
-                ScType *unqualified = sc_clone_with_const(a, t, false);
-                unqualified->is_volatile = false;
-                unqualified->is_restrict = false;
-                return unqualified;
-            }
+            if (at->typeof_t.unqual) return sc_unqualified(a, t);
             return at->is_const ? sc_clone_with_const(a, t, true) : t;
         }
         case SC_AST_TY_BITINT: {
@@ -1436,13 +1474,28 @@ static const ScStmt *sc_lookup_arena(const ScTypeChecker *tc, ScSymId name) {
     return nullptr;
 }
 
+static bool sc_is_lvalue(const ScExpr *e);
+
+/* The array is an object, or `?:` selects one: its elements outlive the
+ * expression. The array in a call's result, for example, does not. */
+static bool sc_is_stored_array(const ScExpr *e) {
+    if (e->kind == SC_EXPR_TERNARY) {
+        return sc_is_stored_array(e->ternary.then_expr) && sc_is_stored_array(e->ternary.else_expr);
+    }
+    return sc_is_lvalue(e);
+}
+
 static bool sc_is_lvalue(const ScExpr *e) {
     while (e->kind == SC_EXPR_MEMBER) {
         if (e->member.is_arrow) return true;
         e = e->member.base;
     }
-    return e->kind == SC_EXPR_IDENT || (e->kind == SC_EXPR_INDEX && e->index.crt_argc == nullptr && !e->index.cstr_bytes) ||
-           (e->kind == SC_EXPR_INIT_LIST && e->init_list.type != nullptr) ||
+    if (e->kind == SC_EXPR_INDEX) {
+        const ScType *base = e->index.base->ty;
+        if (base != nullptr && base->kind == SC_TY_ARRAY) return sc_is_stored_array(e->index.base);
+        return e->index.crt_argc == nullptr && !e->index.cstr_bytes;
+    }
+    return e->kind == SC_EXPR_IDENT || (e->kind == SC_EXPR_INIT_LIST && e->init_list.type != nullptr) ||
            (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR);
 }
 
@@ -1483,6 +1536,7 @@ static bool sc_require_cstr(ScTypeChecker *tc, const ScExpr *e, bool crt_only) {
     return true;
 }
 
+
 /*
  * M5d: the operand of `=`, every compound assignment and `++`/`--` must be a
  * modifiable lvalue (C 6.5.16p2, 6.5.2.4p1), checked after the operand is
@@ -1514,8 +1568,12 @@ static void sc_check_write_target(ScTypeChecker *tc, const ScExpr *t, ScSpan spa
         sc_diag_error(tc->ctx->diag, "SC0229", span, "assignment target is not a modifiable lvalue");
         return;
     }
-    if (t->ty->is_const && t->ty->kind != SC_TY_SLICE) {
+    if (sc_type_quals(t->ty).is_const) {
         sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a const object");
+        return;
+    }
+    if (t->ty->kind == SC_TY_STRUCT && t->ty->record->has_const_member) {
+        sc_diag_error(tc->ctx->diag, "SC0229", span, "cannot assign to a record that has a const member");
         return;
     }
     if (t->kind == SC_EXPR_INDEX && t->index.base->ty != nullptr && t->index.base->ty->kind == SC_TY_SLICE &&
@@ -1709,6 +1767,31 @@ static bool sc_is_stdckdint_type(const ScType *ty) {
     }
 }
 
+static bool sc_type_holds_pointer(const ScType *t) {
+    if (t == nullptr) return false;
+    if (t->kind == SC_TY_ARRAY) return sc_type_holds_pointer(t->array.elem);
+    if (t->kind != SC_TY_STRUCT) return t->kind == SC_TY_PTR || t->kind == SC_TY_SLICE;
+    for (size_t f = 0; f < t->record->field_count; ++f) {
+        if (sc_type_holds_pointer(t->record->fields[f].type)) return true;
+    }
+    return false;
+}
+
+/* The callee could keep a pointer argument, in its result or through another
+ * parameter. */
+static bool sc_call_may_keep_pointer(const ScType *fty) {
+    if (sc_type_holds_pointer(fty->func.ret)) return true;
+    for (size_t p = 0; p < fty->func.param_count; ++p) {
+        const ScType *t = fty->func.params[p];
+        if (t == nullptr) continue;
+        if (t->kind == SC_TY_PTR && sc_type_holds_pointer(t->ptr.inner)) return true;
+        if (t->kind == SC_TY_ARRAY && sc_type_holds_pointer(t->array.elem)) return true;
+        if (t->kind == SC_TY_SLICE && sc_type_holds_pointer(t->slice.elem)) return true;
+        if (t->kind == SC_TY_STRUCT && sc_type_holds_pointer(t)) return true;
+    }
+    return false;
+}
+
 static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScType *fty) {
     if (!fty->func.is_variadic && call->call.arg_count != fty->func.param_count) {
         sc_diag_error(tc->ctx->diag, "SC0214", call->span,
@@ -1720,10 +1803,17 @@ static void sc_check_call_args(ScTypeChecker *tc, const ScExpr *call, const ScTy
         const ScExpr *arg = call->call.args[i];
         const ScType *param = fty->func.params[i];
         if (arg->ty == nullptr || arg->ty->kind == SC_TY_ERROR || param == nullptr) continue;
-        if (arg->ty->kind == SC_TY_ARRAY && param->kind == SC_TY_PTR &&
+        bool to_pointer = arg->ty->kind == SC_TY_ARRAY && (param->kind == SC_TY_PTR || param->kind == SC_TY_ARRAY);
+        if (to_pointer &&
             sc_place_projects_into_cell(arg)) {
             sc_diag_error(tc->ctx->diag, "SC0704", arg->span,
                           "cannot form a pointer into a [[sc::cell]]'s inner array storage");
+            continue;
+        }
+        if (to_pointer && !sc_is_stored_array(arg) &&
+            sc_call_may_keep_pointer(fty)) {
+            sc_diag_error(tc->ctx->diag, "SC0229", arg->span,
+                          "this array is an rvalue, and the function could keep a pointer to it");
             continue;
         }
         if (sc_assignable_but_null(param, arg->ty, true)) continue;
@@ -2055,12 +2145,14 @@ static ScType *sc_check_bytes_call(ScTypeChecker *tc, ScExpr *e) {
     return sc_text_to_bytes(tc, e);
 }
 
+static ScType *sc_auto_type(ScTypeChecker *tc, const ScExpr *init, ScType *type);
+
 static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     ScType *type = sc_check_expr_as(tc, e, init_type);
     if (e != nullptr) type = sc_adopt_text(tc, e, init_type);
     if (init_type == nullptr || sc_type_is_owned(init_type)) sc_plan_temporary_move(tc, e);
     if (tc->initializing_static && !tc->unevaluated && e != nullptr && type != nullptr) {
-        const ScType *slot = init_type != nullptr ? init_type : type;
+        const ScType *slot = init_type != nullptr ? init_type : sc_auto_type(tc, e, type);
         if (type->kind == SC_TY_SLICE) {
             /* Its type is still checked in full; sc_frontend_complete then rejects it. */
             if (tc->ctx->static_slice == nullptr) tc->ctx->static_slice = e;
@@ -2088,7 +2180,7 @@ static ScType *sc_global_type(ScTypeChecker *tc, const ScDecl *d) {
     }
     bool was_static = tc->initializing_static;
     tc->initializing_static = true;
-    const ScType *value = sc_check_initializer(tc, init, nullptr);
+    ScType *value = sc_check_initializer(tc, init, nullptr);
     tc->initializing_static = was_static;
     if (value == nullptr || value->kind == SC_TY_ERROR) return tc->ctx->ty_error;
     if (!init->has_static_bits && init->kind != SC_EXPR_STR) {
@@ -2096,7 +2188,7 @@ static ScType *sc_global_type(ScTypeChecker *tc, const ScDecl *d) {
                       "file-scope `auto` needs an arithmetic constant expression or a string literal");
         return tc->ctx->ty_error;
     }
-    ScType *type = sc_clone_with_const(tc->ctx->arena, value, declared->is_const);
+    ScType *type = sc_clone_with_const(tc->ctx->arena, sc_auto_type(tc, init, value), declared->is_const);
     return declared->is_volatile ? sc_qualify_volatile(tc->ctx->arena, type) : type;
 }
 
@@ -2212,6 +2304,106 @@ static ScType *sc_join_arms(ScTypeChecker *tc, ScExpr *e, ScType *a, ScType *b, 
     }
     *why = "conditional branches have incompatible types";
     return (a->kind == SC_TY_NULLPTR && b->kind == SC_TY_NULLPTR) || (sc_is_void(a) && sc_is_void(b)) ? a : nullptr;
+}
+
+static bool sc_is_function(const ScType *t) {
+    return t->kind == SC_TY_FUNC || (t->kind == SC_TY_PTR && t->ptr.inner->kind == SC_TY_FUNC);
+}
+
+/* Whether `e` names an object that lives as long as the program, or points to
+ * one. Only what is being returned is asked: the type of `&global` stays a
+ * plain pointer, so a variable it initializes may later hold any other. */
+static bool sc_is_static_address(const ScTypeChecker *tc, const ScExpr *e);
+
+static bool sc_is_static_place(const ScTypeChecker *tc, const ScExpr *e) {
+    for (;;) {
+        switch (e->kind) {
+            case SC_EXPR_IDENT: {
+                const ScSymEntry *sym = sc_lookup_sym_scoped(tc, e->ident);
+                return sym != nullptr && sym->is_static_storage && !sym->is_thread_local;
+            }
+            case SC_EXPR_MEMBER:
+                if (e->member.is_arrow) return sc_is_static_address(tc, e->member.base);
+                e = e->member.base;
+                break;
+            case SC_EXPR_INDEX:
+                if (e->index.base->ty == nullptr || e->index.base->ty->kind != SC_TY_ARRAY) return false;
+                e = e->index.base;
+                break;
+            case SC_EXPR_TERNARY:
+                if (!sc_is_static_place(tc, e->ternary.then_expr)) return false;
+                e = e->ternary.else_expr;
+                break;
+            case SC_EXPR_UNARY:
+                return e->unary.op == SC_TOK_STAR && sc_is_static_address(tc, e->unary.operand);
+            default:
+                return false;
+        }
+    }
+}
+
+static bool sc_is_static_address(const ScTypeChecker *tc, const ScExpr *e) {
+    for (;; e = e->ternary.else_expr) {
+        if (e->ty != nullptr && (e->ty->kind == SC_TY_NULLPTR || (e->ty->kind == SC_TY_PTR && e->ty->ptr.is_static_lt))) {
+            return true;
+        }
+        if (e->kind != SC_EXPR_TERNARY) {
+            return e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_AMP && sc_is_static_place(tc, e->unary.operand);
+        }
+        if (!sc_is_static_address(tc, e->ternary.then_expr)) return false;
+    }
+}
+
+/* The type `auto` takes from its initializer: that of the value, after the
+ * usual arithmetic conversions and without the qualifiers of the object it was
+ * read from. A function name gives a pointer to that function. */
+static ScType *sc_auto_type(ScTypeChecker *tc, const ScExpr *init, ScType *type) {
+    ScArena *a = tc->ctx->arena;
+    if (type->kind == SC_TY_FUNC) return sc_make_ptr(a, type, false, false);
+    if (type->kind != SC_TY_ERROR && sc_is_arithmetic(tc, type)) {
+        ScType *value = sc_arena_alloc(a, ScType);
+        *value = sc_ctype_value_type(tc->ctx->target, tc->ctx->diag, init);
+        type = value;
+    }
+    return sc_unqualified(a, type);
+}
+
+/* The operands of an arithmetic operator are numbers, and those of `%`, a
+ * shift or a bitwise operator are integers. A record or slice let through here
+ * would be read as its address: `a + 1` built a record at a forged one. */
+static bool sc_check_operand(ScTypeChecker *tc, ScTokKind op, const ScType *t, ScSpan span) {
+    if (t->kind == SC_TY_ERROR) return false;
+    if (t->kind == SC_TY_PTR || t->kind == SC_TY_ARRAY || t->kind == SC_TY_FUNC || t->kind == SC_TY_NULLPTR) {
+        sc_diag_error(tc->ctx->diag, "SC0202", span,
+                      "unchecked pointer arithmetic or ordering is disabled; use slice indices");
+        return false;
+    }
+    if (!sc_is_arithmetic(tc, t)) {
+        sc_diag_error(tc->ctx->diag, "SC0214", span, "this operator takes numbers, not records, slices or void");
+        return false;
+    }
+    bool integers = op == SC_TOK_PERCENT || op == SC_TOK_AMP || op == SC_TOK_PIPE || op == SC_TOK_CARET ||
+                    op == SC_TOK_TILDE || op == SC_TOK_LSHIFT || op == SC_TOK_RSHIFT;
+    if (!integers || sc_ctype_of_type(tc->ctx->target, t).kind != SC_C_FLOAT) return true;
+    sc_diag_error(tc->ctx->diag, "SC0214", span, "this operator takes integers, not floating-point numbers");
+    return false;
+}
+
+/* A condition is true when a number is not zero or a pointer is not null. An
+ * array or function is never null, so testing one is a mistake. */
+static void sc_check_truth(ScTypeChecker *tc, const ScExpr *e) {
+    if (e == nullptr || e->ty == nullptr) return;
+    const ScType *t = e->ty;
+    if (t->kind == SC_TY_ERROR || t->kind == SC_TY_PTR || t->kind == SC_TY_NULLPTR || sc_is_arithmetic(tc, t)) return;
+    bool address = t->kind == SC_TY_ARRAY || t->kind == SC_TY_FUNC;
+    sc_diag_error(tc->ctx->diag, "SC0214", e->span,
+                  address ? "an array or function used as a condition is always true"
+                          : "a condition must be a number or a pointer, not a record, slice or void");
+}
+
+static void sc_check_condition(ScTypeChecker *tc, ScExpr *e) {
+    (void)sc_check_expr(tc, e);
+    sc_check_truth(tc, e);
 }
 
 /* What a pointer, or an array or function used as one, points to. */
@@ -2337,7 +2529,20 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return e->ty;
         }
         case SC_EXPR_UNARY: {
+            const ScExpr *pointer = e->unary.op == SC_TOK_AMP && e->unary.operand->kind == SC_EXPR_UNARY &&
+                                    e->unary.operand->unary.op == SC_TOK_STAR ? e->unary.operand->unary.operand : nullptr;
             ScType *op_ty = sc_check_expr(tc, e->unary.operand);
+            if (e->unary.op == SC_TOK_STAR && sc_is_function(op_ty)) {
+                /* `*f` names the function `f` points to, which decays straight
+                 * back to `f`: it reads nothing, so later passes only see `f`. */
+                *e = *e->unary.operand;
+                return op_ty;
+            }
+            if (pointer != nullptr && pointer->ty != nullptr && pointer->ty->kind == SC_TY_PTR &&
+                sc_is_function(pointer->ty)) {
+                *e = *e->unary.operand; /* `&*f` is `f` */
+                return op_ty;
+            }
             if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
                 sc_check_write_target(tc, e->unary.operand, e->span);
             }
@@ -2405,11 +2610,14 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 if (op_ty->kind == SC_TY_PTR) {
                     sc_diag_error(tc->ctx->diag, "SC0202", e->span,
                                   "raw pointer arithmetic (++ / --) is forbidden in safe mode");
+                } else if (!sc_check_operand(tc, e->unary.op, op_ty, e->span)) {
+                    return tc->ctx->ty_error;
                 }
                 e->ty = op_ty;
                 return e->ty;
             }
             if (e->unary.op == SC_TOK_BANG) {
+                sc_check_truth(tc, e->unary.operand);
                 e->ty = tc->ctx->ty_bool;
                 return e->ty;
             }
@@ -2419,8 +2627,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 e->ty = tc->ctx->ty_error;
                 return e->ty;
             }
-            e->ty = op_ty;
-            return e->ty;
+            return sc_check_operand(tc, e->unary.op, op_ty, e->span) ? op_ty : tc->ctx->ty_error;
         }
         case SC_EXPR_BINARY: {
             ScType *lt = sc_check_expr(tc, e->binary.lhs);
@@ -2431,10 +2638,12 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 sc_check_write_target(tc, e->binary.lhs, e->span);
             }
 
-            if ((lt->kind == SC_TY_PTR || rt->kind == SC_TY_PTR) && op != SC_TOK_EQ &&
-                op != SC_TOK_EQEQ && op != SC_TOK_BANG_EQ && op != SC_TOK_AMPAMP && op != SC_TOK_PIPEPIPE) {
-                sc_diag_error(tc->ctx->diag, "SC0202", e->span,
-                              "unchecked pointer arithmetic or ordering is disabled; use slice indices");
+            if (op == SC_TOK_AMPAMP || op == SC_TOK_PIPEPIPE) {
+                sc_check_truth(tc, e->binary.lhs);
+                sc_check_truth(tc, e->binary.rhs);
+            } else if (op != SC_TOK_EQ && op != SC_TOK_EQEQ && op != SC_TOK_BANG_EQ &&
+                       !(sc_check_operand(tc, sc_arith_base_op(op), lt, e->span) &&
+                         sc_check_operand(tc, sc_arith_base_op(op), rt, e->span))) {
                 e->ty = tc->ctx->ty_error;
                 return e->ty;
             }
@@ -2735,7 +2944,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 }
                 sc_check_call_args(tc, e, fty);
                 if (tc->temporary_count != temporary_count) sc_plan_call_sequence(tc, e, fty);
-                e->ty = fty->func.ret;
+                /* A call yields a value, which a qualified return type does not qualify. */
+                e->ty = sc_unqualified(a, fty->func.ret);
                 return e->ty;
             }
             /* M5d: `pt.y(1, 2)` on an int was typed as an error with no
@@ -2899,6 +3109,9 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             ScType *sl = sc_arena_alloc(a, ScType);
             sl->kind = SC_TY_SLICE;
             if (bty->kind == SC_TY_ARRAY) {
+                if (!sc_is_stored_array(e->subslice.base)) {
+                    sc_diag_error(tc->ctx->diag, "SC0229", e->span, "cannot sub-slice an array that is an rvalue");
+                }
                 sl->slice.elem = bty->array.elem;
                 sl->slice.is_const_elem = bty->is_const || bty->array.elem->is_const;
                 sl->slice.is_owned = false;
@@ -2957,7 +3170,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return e->ty;
         }
         case SC_EXPR_TERNARY: {
-            (void)sc_check_expr(tc, e->ternary.cond);
+            sc_check_condition(tc, e->ternary.cond);
             ScType *tty = sc_check_expr(tc, e->ternary.then_expr);
             ScType *ety = sc_check_expr(tc, e->ternary.else_expr);
             if (tty->kind == SC_TY_STRUCT || ety->kind == SC_TY_STRUCT) {
@@ -3039,8 +3252,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             }
             if (operand->kind == SC_EXPR_STR && type->kind == SC_TY_PTR) {
                 e->sizeof_expr.value = (uint64_t)sc_intern_len(tc->ctx->intern, operand->str_sym) + 1U;
-            } else if (operand->is_array_param) {
-                e->sizeof_expr.value = tc->ctx->target->ptr_size;
+            } else if (operand->is_array_param || (operand->kind == SC_EXPR_TERNARY && type->kind == SC_TY_ARRAY)) {
+                e->sizeof_expr.value = tc->ctx->target->ptr_size; /* C 6.3.2.1p3: ?: has pointer type. */
             } else {
                 const ScTargetInfo *target = tc->ctx->target;
                 ScType value_type = sc_ctype_value_type(target, tc->ctx->diag, operand);
@@ -3870,7 +4083,8 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 tc->initializing_name = SC_SYM_NONE;
                 if (ty == nullptr) {
                     /* C23 `auto x = expr;` type inference */
-                    ty = s->var.is_const ? sc_clone_with_const(tc->ctx->arena, ity, true) : ity;
+                    ty = sc_auto_type(tc, s->var.init, ity);
+                    if (s->var.is_const) ty = sc_clone_with_const(tc->ctx->arena, ty, true);
                     if (s->var.type->is_volatile) ty = sc_qualify_volatile(tc->ctx->arena, ty);
                 }
                 s->var.resolved_type = ty;
@@ -3946,7 +4160,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             break;
         case SC_STMT_IF:
-            (void)sc_check_expr(tc, s->if_s.cond);
+            sc_check_condition(tc, s->if_s.cond);
             sc_check_stmt(tc, s->if_s.then_br);
             sc_check_stmt(tc, s->if_s.else_br);
             break;
@@ -4007,7 +4221,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                     ScSymId want_lt = tc->current_ret_type->ptr.lifetime;
                     bool want_static = tc->current_ret_type->ptr.is_static_lt;
                     ScSymId got_lt = rty->ptr.lifetime;
-                    bool got_static = rty->ptr.is_static_lt;
+                    bool got_static = sc_is_static_address(tc, s->ret.expr);
                     if (want_static && !got_static) {
                         sc_diag_error(tc->ctx->diag, "SC0404", s->ret.expr->span,
                                       "returned pointer does not satisfy required 'static lifetime");
@@ -4144,6 +4358,8 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             break;
         }
     }
+    if (s->kind == SC_STMT_WHILE || s->kind == SC_STMT_DO_WHILE) sc_check_truth(tc, s->while_s.cond);
+    if (s->kind == SC_STMT_FOR) sc_check_truth(tc, s->for_s.cond);
 }
 
 static void sc_register_builtins(ScTypeChecker *tc) {
@@ -4725,6 +4941,10 @@ bool sc_typecheck(ScArena *arena,
                                       "owned pointer or an owned slice, so the destructor can release it");
                     }
                     si->has_reference_fields |= sc_type_contains_reference(ft);
+                    const ScType *leaf = ft;
+                    while (leaf->kind == SC_TY_ARRAY && leaf->array.elem != nullptr) leaf = leaf->array.elem;
+                    si->has_const_member |= sc_type_quals(ft).is_const ||
+                                            (leaf->kind == SC_TY_STRUCT && leaf->record->has_const_member);
                     if (sc_type_is_interior_mutable(ft)) {
                         si->is_interior_mutable = true;
                     }

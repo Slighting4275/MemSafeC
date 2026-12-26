@@ -1,0 +1,236 @@
+op_okarith 7 1 0 1 2
+op_okcond 1 2 3
+op_nullif 2
+op_strif 1
+op_okenum 3 1
+op_okbit 5
+op_nullc 2
+op_litc 2
+op_ptrand 2
+op_enumop 3
+op_boolop 1
+const_okread 1 6 2
+const_okslw 9
+const_okmember 9 2
+const_okptrrow 4
+const_okptrrowc 4
+const_okptrmix 7
+const_unqual 9
+const_vol 9
+const_cfieldinit 1
+const_unq 9
+call_star 6
+call_plain 5
+call_stars 5
+call_name 5
+call_amp 5
+call_field 5
+call_param 5
+call_tern 5
+call_value 5
+call_addrstar 5
+call_valname 5
+call_tab 5 6
+call_narrow 5
+call_tabs 5
+call_ppx 5 6
+fn_ret 2
+fn_proto 2
+fn_slice 3
+fn_local 2
+fn_ptr 2
+fn_ident 2
+fn_ptrfield 5
+fn_retrow 2
+fn_retret 2
+fn_slicefn 5
+fn_castarr 2
+fn_slices2 5 4
+fn_slrec 7 2
+fn_slarr2 6 3
+fn_fnsl 6
+fn_fnfn 3
+fn_fncast 3
+fn_arena 4
+select_index 3 7
+select_write 9 7
+select_rec 4
+select_slice 7
+select_deref 4
+select_derefarg 6
+select_param 4
+select_member 4
+select_nest 7
+select_two 5
+select_order 1 2 4
+select_addr 9
+select_inc 5
+select_sizeof 8
+select_okshared 3 3
+select_okcallsh 7
+select_ptrs 3
+select_three 3 2 1
+select_sizeof3 8
+select_lit 7
+select_gridderef 6
+select_typeof 4 0
+select_sizeofp 8 8
+select_rhs 5
+select_rhs2 7
+select_loop 13
+select_refload 1
+result_int 4
+result_proto 4
+result_mixed 4
+result_rec 4
+result_vol 4
+result_ptr 4
+result_fptr 4
+result_enum 1
+result_auto 5
+result_autoc 5
+result_cast 4
+result_autorec 5
+result_bitint 4
+result_void 1
+result_retp 4
+result_fpret 2
+static_tern 7
+static_plain 7
+static_elem 2
+static_field 7
+static_tlocal 7
+static_sel 2
+static_star 7
+order_order 1 2 4
+order_orders 1 2 4
+order_orderw 1 2 3 9
+order_vrp 4
+order_vrp2 7
+order_vrp3 4
+order_vrps 4
+order_bin 1 2 3
+order_member 1 2 4
+order_callrec 1 2 4
+order_wr1 4 9
+order_sl1 5
+order_sub1 1
+order_ref1 4
+order_asg 2
+order_bitf 0 3
+order_idxasg 9 1
+order_fcomp 2 6
+order_bin2 6
+order_cmp2 1
+order_bit2 5
+order_fbin 6
+order_arg2 15
+order_arg3 1 2 3
+order_init2 1 5
+order_inits 1 5
+order_incs 1
+order_callrec2 7
+order_ternrec 7
+order_asgrec 7 5
+order_asgcopy 7
+order_packed 0 3
+order_arrow 5 9
+order_deref 5 9
+order_compasg 7
+order_structasg 9 0
+order_chain 4 4
+order_sliceasg 1 2
+order_argst 15
+order_argst2 15
+order_argsl 21
+order_initst 1 5
+order_rarg 9
+order_rarg2 11
+order_lit 8
+order_lit2 8
+order_litaddr 9
+order_tern 5 5
+order_land 1
+order_shift 4
+order_div 3
+order_ptrcmp 0
+order_mulneg -10
+order_args4 123
+order_litrow 6
+order_litmem 4
+order_litsize 8 8 4
+order_litsub 8
+order_selfinc 2
+order_selfasg 4
+order_calleefp 2 0
+order_argmem 15
+order_logic 1 0
+order_comp1 4 14
+order_compbf 1 4
+order_wrinc 9 1
+order_tag2 9
+order_stale2 7
+other_autof 7
+other_autofv 7
+other_autol 4294967296
+other_autot 3
+other_autou 4
+other_autosh 512
+other_autoneg -5
+other_autocmp 4
+other_passf 3
+other_vol 3
+other_autog 7
+other_autosl 7
+other_autoen 1
+other_autofn 5
+other_autoarr 3
+other_arrsh 7
+other_arrheldok 3
+other_arrheldok2 1
+other_arrself 2
+other_arrgrid 9
+other_arrfield 9 1
+volatile_scalar 7
+volatile_array 12
+volatile_array_typedef 6
+volatile_slice_from_plain 6
+volatile_slice_to_const 6
+volatile_slice_from_const 6
+volatile_slice_same 6
+volatile_record 5
+volatile_pointer 4
+volatile_function_pointer 4
+volatile_result_and_size 4 8
+volatile_copy 1
+volatile_narrow 3
+volatile_rows 21
+volatile_fields 3
+volatile_returned_pointer 9
+volatile_select 2
+volatile_conditions 3
+volatile_generic 1
+volatile_row_slice 7
+volatile_bitfield 5
+volatile_global 3
+volatile_switch 3
+volatile_argument 6
+drop_const_record 4 4
+drop_volatile_record 4 4
+drop_const_owner 7
+drop_const_slice 7
+drop_const_glue 7
+drop_overwrite 4 5 5
+drop_const_field 4
+drop_const_parameter 4
+drop_flagged 4
+drop_volatile_field 4
+drop_array 5 4
+drop_const_owner_field 7
+drop_owned_record 7
+drop_moved_const 7
+drop_qualified_pointee 7
+drop_const_pointee_destructor 7
+drop_const_pointee_glue 7
+drop_const_slice_field 7
+drop_const_slices 7
