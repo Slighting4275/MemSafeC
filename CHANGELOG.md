@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [20.5.0] - 2026-12-25
+
 ### Array arguments that escape, and same-named statics in loops (`fix/array-arg-escape-and-multi-tu-inline`)
 
 - **An array passed to a function keeps its lifetime (`src/mir/lower.c`):** Since 20.2.0, `return peek(data);` was accepted when `peek` returns a slice or pointer into its array parameter and `data` is a local array, so the caller read a dead stack frame. The borrow recorded for the overlap check reset the origin recorded just before it. The origin is now recorded last, and the call reports `SC0402`, or `SC0405` for a store into a longer-lived variable. This covers pointer and array parameters, struct fields, rows, structs that hold a slice, calls through several functions and calls through a function pointer.
