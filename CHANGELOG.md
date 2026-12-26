@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [20.6.0] - 2026-12-26
+
 ### Casts, redeclarations, `?:` and `==` check their types (`fix/sema-casts-and-redecls`)
 
 - **Casts of records, slices and arrays (`src/sema/typeck.c`):** Only casts with a pointer on one side were checked, so `(struct Holder)n` could make a pointer out of an integer, and the native backend compiled it. Casts now convert between arithmetic types or discard a value with `(void)`. Anything else reports `SC0214`, or `SC0203` for `nullptr`, an array or a function, whose address could be cast to an integer.
@@ -81,7 +83,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 - **Index core ported (`src/pkg/index.sc`, `src/pkg/index.c`):** The code that reads what a package registry sends is now Safe C23 over bounds-checked slices: the JSON parser, `config.json`, the lines and entries of package files, registry and download URLs, index paths, and ETag headers. It allocates nothing. `index.c` keeps files, the cache and `curl`, owns the memory and words the errors, and still takes the rules for package names from `manifest.c` and for versions from `semver.sc`. The `index.h` API, results and error text are unchanged.
 - **Four-module bootstrap (`Makefile`, `verification/filc_policy.c`, `verification/report.c`, `verification/gd20.mk`):** Stage 0 also emits `index_sc`, with the same recipe as the other three. The Fil-C policy admits exactly these four bootstrap commands. The validation report counts `verify-proofs` as complete only if the index checks ran.
-- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost_index.c`, `tests/selfhost/index_harness.sc`):** `make selfhost-wf-test` checks the stage 0/1 fixed point for all four modules. It compares 12 JSON trees, 37 JSON errors, both sides of 14 limits, 59 index files and 56 URLs, paths and ETags on `filcc`, native and through the C API, and requires every buffer smaller than a text needs to be refused without a trap. See [Stage 4](docs/SELF_HOSTING_ASSESSMENT.md#stage-4-the-registry-index).
+- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost_index.c`, `tests/selfhost/index_harness.sc`):** `make selfhost-wf-test` checks the stage 0/1 fixed point for all four modules. It compares 12 JSON trees, 37 JSON errors, both sides of 14 limits, 62 index files and 56 URLs, paths and ETags on `filcc`, native and through the C API, and requires every buffer smaller than a text needs to be refused without a trap. See [Stage 4](docs/SELF_HOSTING_ASSESSMENT.md#stage-4-the-registry-index).
 
 ### NUL escapes in TOML, integer limits and library headers (`fix/toml-nul-and-lib-ergonomics`)
 
@@ -89,13 +91,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **Integer limits (`src/front/pp.c`, `src/common/target.h`):** `#include <stdint.h>` now defines `INT8_MIN` to `UINT64_MAX`, `SIZE_MAX`, `PTRDIFF_MIN` and `PTRDIFF_MAX`, with the C23 type of the target on both backends. They reported `SC0212` before. A program's own definitions keep their meaning.
 - **Enumerators at the limits (`src/front/parse.c`, `src/codegen/emit_c23.c`):** An enumerator accepts `(-N - 1)`, the form of the minimums, so `A = INT64_MIN` works. `emit-c` wrote an enumerator with that value as `-9223372036854775808`, which `filcc` rejects. It now writes `(-9223372036854775807LL - 1)`.
 - **Library headers hold only public types (`src/codegen/emit_c23.c`):** `--lib-header` copied every type in the unit. It now defines the types that the signatures of exported functions reach, in source order. `sha256_sc.h` loses a slice type, and `toml_sc.h` loses the parser's state and limits. C code that used a private type from such a header must define its own.
-- **Tests (`tests/static_init_wf_test.c`, `tests/static_init/limits.sc`, `tests/selfhost_wf_test.c`, `tests/pkg_wf_test.c`):** `make static-init-wf-test` checks the value and type of all 15 limits on `filcc`, native x86-64, AArch64 and Win64, and compiles them for macOS. `make selfhost-wf-test` compares 19 trees and 65 errors, tries a raw zero byte in every position of a document, and checks the contents of the three module headers. `make pkg-wf-test` rejects the escapes in manifests and lockfiles.
+- **Tests (`tests/static_init_wf_test.c`, `tests/static_init/limits.sc`, `tests/selfhost_wf_test.c`, `tests/pkg_wf_test.c`):** `make static-init-wf-test` checks the value and type of all 15 limits on `filcc`, native x86-64, AArch64 and Win64, and compiles them for macOS. `make selfhost-wf-test` compares 19 trees and 65 errors, tries a raw zero byte in every position of a document, and checks the contents of the module headers. `make pkg-wf-test` rejects the escapes in manifests and lockfiles.
 
 ### Self-hosting stage 3: the TOML parser in Safe C23 (`feat/selfhost-stage3-pkg-parser`)
 
 - **TOML core ported (`src/pkg/toml.sc`, `src/pkg/toml.c`):** The parser behind `safec23.toml` and `safec23.lock` is now Safe C23 over bounds-checked slices: scanning, escapes, integers, table paths, duplicate keys and every limit. It allocates nothing and writes a tree of indices into arrays its caller supplies. `toml.c` is a shim that sizes those arrays, copies the tree into `ScTomlValue` and words the errors. The `toml.h` API, trees and error text are unchanged.
-- **Three-module bootstrap (`Makefile`, `verification/filc_policy.c`, `verification/report.c`, `verification/gd20.mk`):** Stage 0 also emits `toml_sc`, with the same recipe as `semver_sc` and `sha256_sc`. The Fil-C policy admits exactly these three bootstrap commands. The validation report counts `verify-proofs` as complete only if the TOML checks ran.
-- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost/toml_harness.sc`):** `make selfhost-wf-test` checks the stage 0/1 fixed point for all three modules. It compares 18 trees, 57 errors and both sides of 12 limits on `filcc`, native and through the C API, and requires every buffer smaller than a document needs to be refused without a trap. See [Stage 3](docs/SELF_HOSTING_ASSESSMENT.md#stage-3-the-toml-parser).
+- **Bootstrap (`Makefile`, `verification/filc_policy.c`, `verification/report.c`, `verification/gd20.mk`):** Stage 0 also emits `toml_sc`, with the same recipe as `semver_sc` and `sha256_sc`. The validation report counts `verify-proofs` as complete only if the TOML checks ran.
+- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost/toml_harness.sc`):** `make selfhost-wf-test` checks the stage 0/1 fixed point for this module too. It compares 19 trees, 65 errors and both sides of 12 limits on `filcc`, native and through the C API, and requires every buffer smaller than a document needs to be refused without a trap. See [Stage 3](docs/SELF_HOSTING_ASSESSMENT.md#stage-3-the-toml-parser).
 
 ### Documentation
 
