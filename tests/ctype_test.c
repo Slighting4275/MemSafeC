@@ -211,12 +211,89 @@ static void test_arith_plan(void) {
     CHECK(!sc_arith_traps(u40, true) && sc_arith_traps(i64, true) && !sc_arith_traps(i64, false));
 }
 
+/* Two function types that differ in one place, some of which no source can
+ * spell: a safe pointer type is never __unsafe, variadic or locked. All three
+ * comparisons must tell them apart, directly and behind a pointer. */
+static void test_type_equality(void) {
+    ScTargetInfo x64 = {};
+    CHECK(sc_target_parse("x86_64-linux-gnu", &x64));
+    ScType i32 = prim(SC_PRIM_I32), ci32 = i32, vi32 = i32, s8 = bitint(8, false), s64 = bitint(64, false);
+    ScType u8 = bitint(8, true), null = { .kind = SC_TY_NULLPTR };
+    ci32.is_const = vi32.is_volatile = true;
+    ScType ptr = { .kind = SC_TY_PTR, .ptr.inner = &i32 };
+    ScType cptr = ptr, vptr = ptr, owned = ptr, nullable = ptr, fixed = ptr, noescape = ptr, rptr = ptr, named = ptr;
+    cptr.ptr.inner = &ci32;
+    vptr.ptr.inner = &vi32;
+    owned.ptr.is_owned = nullable.ptr.is_nullable = fixed.ptr.is_static_lt = noescape.ptr.is_noescape = true;
+    rptr.is_restrict = true;
+    named.ptr.lifetime = 1;
+    ScType slice = { .kind = SC_TY_SLICE, .slice.elem = &i32 }, cslice = slice, oslice = slice, pslice = slice;
+    cslice.slice.is_const_elem = oslice.slice.is_owned = true;
+    pslice.slice.elem = &ptr;
+    ScType row = { .kind = SC_TY_ARRAY, .array = { .elem = &i32, .len = 3 } }, crow = row, row_of_const = row, longer = row;
+    crow.is_const = true;
+    row_of_const.array.elem = &ci32;
+    longer.array.len = 4;
+
+    const ScType *kinds[] = { &i32, &s8, &s64, &u8, &null, &ptr, &cptr, &vptr, &owned, &nullable, &fixed, &noescape,
+                              &slice, &cslice, &oslice, &pslice, &row, &crow, &longer };
+    static constexpr size_t kind_count = sizeof kinds / sizeof kinds[0];
+    for (size_t i = 0; i < kind_count; ++i) {
+        for (size_t j = 0; j < kind_count; ++j) {
+            const bool equal = i == j;
+            ScType a = { .kind = SC_TY_PTR, .ptr.inner = (ScType *)kinds[i] }, b = a;
+            b.ptr.inner = (ScType *)kinds[j];
+            ScType fa = { .kind = SC_TY_FUNC, .func = { .ret = &i32, .params = &a.ptr.inner, .param_count = 1 } }, fb = fa;
+            fb.func.params = &b.ptr.inner;
+            ScType ra = { .kind = SC_TY_FUNC, .func.ret = a.ptr.inner }, rb = ra;
+            rb.func.ret = b.ptr.inner;
+            const ScType *views[][2] = { { &a, &b }, { &fa, &fb }, { &ra, &rb } };
+            for (size_t v = 0; v < sizeof views / sizeof views[0]; ++v) {
+                const ScType *l = views[v][0], *r = views[v][1];
+                if (sc_types_equal(l, r) != equal || sc_typedef_types_same(l, r) != equal ||
+                    sc_ctype_generic_compatible(&x64, l, r) != equal) {
+                    fprintf(stderr, "FAIL [ctype] type equality, kinds %zu and %zu, view %zu\n", i, j, v);
+                    ++failures;
+                }
+            }
+        }
+    }
+
+    ScType *params[] = { &i32 };
+    const ScType fn = { .kind = SC_TY_FUNC, .func = { .ret = &i32, .params = params, .param_count = 1 } };
+    ScType variadic = fn, unchecked = fn, locked = fn, shorter = fn;
+    variadic.func.is_variadic = unchecked.func.is_unsafe = true;
+    locked.func.requires_locks[0] = 1;
+    locked.func.requires_lock_count = 1;
+    shorter.func.param_count = 0;
+    const ScType *functions[] = { &variadic, &unchecked, &locked, &shorter };
+    for (size_t i = 0; i < sizeof functions / sizeof functions[0]; ++i) {
+        CHECK(sc_types_equal(functions[i], functions[i]) && !sc_types_equal(&fn, functions[i]));
+        CHECK(!sc_typedef_types_same(&fn, functions[i]) && !sc_ctype_generic_compatible(&x64, &fn, functions[i]));
+    }
+
+    /* The outermost qualifiers are the caller's to check in one, and count in the others. */
+    CHECK(sc_types_equal(&i32, &ci32) && !sc_typedef_types_same(&i32, &ci32));
+    CHECK(!sc_ctype_generic_compatible(&x64, &i32, &ci32));
+    CHECK(sc_types_equal(&ptr, &rptr) && !sc_typedef_types_same(&ptr, &rptr));
+    /* const on a row is const on its elements, and a lifetime name is no part of the type. */
+    CHECK(sc_typedef_types_same(&crow, &row_of_const) && sc_ctype_generic_compatible(&x64, &crow, &row_of_const));
+    CHECK(sc_types_equal(&row, &crow) && sc_quals_dropped(sc_type_quals(&row), sc_type_quals(&row_of_const)));
+    CHECK(!sc_quals_dropped(sc_type_quals(&crow), sc_type_quals(&row)));
+    CHECK(sc_types_equal(&ptr, &named) && sc_typedef_types_same(&ptr, &named));
+    /* A literal's _Static does not stop it from selecting `const char *`. */
+    CHECK(sc_ctype_generic_compatible(&x64, &ptr, &fixed) && !sc_types_equal(&ptr, &fixed));
+    ScType c_long = prim(SC_PRIM_LONG), i64 = prim(SC_PRIM_I64);
+    CHECK(sc_ctype_generic_compatible(&x64, &c_long, &i64) && !sc_types_equal(&c_long, &i64));
+}
+
 int main(void) {
     test_signedness();
     test_conversions();
     test_expressions();
     test_arith_plan();
+    test_type_equality();
     if (failures != 0) return 1;
-    printf("PASS [ctype] signedness, promotion, usual arithmetic conversions, expression types and the arithmetic plan\n");
+    printf("PASS [ctype] signedness, promotion, usual arithmetic conversions, expression types, the arithmetic plan and type equality\n");
     return 0;
 }

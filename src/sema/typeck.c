@@ -1356,90 +1356,9 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
     return tc->ctx->ty_error;
 }
 
-static bool sc_func_locks_equal(const ScSymId *a, uint8_t ac, const ScSymId *b, uint8_t bc) {
-    if (ac != bc) return false;
-    for (uint8_t i = 0; i < ac; ++i) {
-        bool found = false;
-        for (uint8_t j = 0; j < bc; ++j) {
-            if (a[i] == b[j]) { found = true; break; }
-        }
-        if (!found) return false;
-    }
-    return true;
-}
-
 static bool sc_type_is_atomic_scalar(const ScType *t) {
     if (t == nullptr || t->kind != SC_TY_PRIM) return false;
     return t->prim == SC_PRIM_BOOL || sc_type_is_integer(t);
-}
-
-/* Strict type identity for typedef redefinition checks: permits identical
- * re-declarations from a shared header while rejecting any differing type or
- * qualifier target. */
-static bool sc_typedef_types_same(const ScType *a, const ScType *b) {
-    if (a == b) return true;
-    if (a == nullptr || b == nullptr) return false;
-    if (a->kind == SC_TY_ERROR || b->kind == SC_TY_ERROR) return true;
-    if (a->kind != b->kind || a->is_const != b->is_const || a->is_volatile != b->is_volatile) return false;
-    switch (a->kind) {
-        case SC_TY_PRIM:   return a->prim == b->prim;
-        case SC_TY_BITINT: return a->bitint.bits == b->bitint.bits && a->bitint.is_unsigned == b->bitint.is_unsigned;
-        case SC_TY_STRUCT: return a->record == b->record;
-        case SC_TY_ENUM:   return a->enum_info == b->enum_info;
-        case SC_TY_PTR:
-            return a->ptr.is_owned == b->ptr.is_owned &&
-                   a->ptr.is_nullable == b->ptr.is_nullable &&
-                   sc_typedef_types_same(a->ptr.inner, b->ptr.inner);
-        case SC_TY_ARRAY:
-            return a->array.len == b->array.len && sc_typedef_types_same(a->array.elem, b->array.elem);
-        case SC_TY_SLICE:
-            return a->slice.is_owned == b->slice.is_owned &&
-                   a->slice.is_const_elem == b->slice.is_const_elem &&
-                   sc_typedef_types_same(a->slice.elem, b->slice.elem);
-        case SC_TY_FUNC: {
-            if (!sc_typedef_types_same(a->func.ret, b->func.ret)) return false;
-            if (a->func.param_count != b->func.param_count ||
-                a->func.is_unsafe != b->func.is_unsafe ||
-                a->func.is_variadic != b->func.is_variadic) return false;
-            if (!sc_func_locks_equal(a->func.requires_locks, a->func.requires_lock_count,
-                                     b->func.requires_locks, b->func.requires_lock_count)) {
-                return false;
-            }
-            for (size_t i = 0; i < a->func.param_count; ++i) {
-                if (!sc_typedef_types_same(a->func.params[i], b->func.params[i])) return false;
-            }
-            return true;
-        }
-        default: return true;
-    }
-}
-
-static bool sc_types_equal(const ScType *a, const ScType *b) {
-    if (a == b) return true;
-    if (a == nullptr || b == nullptr) return false;
-    if (a->kind == SC_TY_ERROR || b->kind == SC_TY_ERROR) return true;
-    if (a->kind != b->kind) return false;
-    switch (a->kind) {
-        case SC_TY_PRIM:   return a->prim == b->prim;
-        case SC_TY_STRUCT: return a->record == b->record;
-        case SC_TY_ENUM:   return a->enum_info == b->enum_info;
-        case SC_TY_PTR:    return sc_types_equal(a->ptr.inner, b->ptr.inner);
-        case SC_TY_ARRAY:  return a->array.len == b->array.len && sc_types_equal(a->array.elem, b->array.elem);
-        case SC_TY_SLICE:  return sc_types_equal(a->slice.elem, b->slice.elem);
-        case SC_TY_FUNC: {
-            if (!sc_types_equal(a->func.ret, b->func.ret)) return false;
-            if (a->func.param_count != b->func.param_count) return false;
-            if (!sc_func_locks_equal(a->func.requires_locks, a->func.requires_lock_count,
-                                     b->func.requires_locks, b->func.requires_lock_count)) {
-                return false;
-            }
-            for (size_t i = 0; i < a->func.param_count; ++i) {
-                if (!sc_types_equal(a->func.params[i], b->func.params[i])) return false;
-            }
-            return true;
-        }
-        default:           return true;
-    }
 }
 
 static bool sc_is_assignable(const ScType *dst, const ScType *src) {
@@ -1466,8 +1385,8 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
         if (!dst->ptr.is_owned && src->ptr.is_owned) {
             return false;
         }
-        /* Cannot assign const T* to mutable T* */
-        if (src->ptr.inner->is_const && !dst->ptr.inner->is_const) {
+        /* Cannot assign const T* to mutable T*, nor drop volatile or restrict */
+        if (sc_quals_dropped(sc_type_quals(dst->ptr.inner), sc_type_quals(src->ptr.inner))) {
             return false;
         }
         /* A typed object can be viewed as opaque. Its type may only be
@@ -1479,13 +1398,19 @@ static bool sc_is_assignable(const ScType *dst, const ScType *src) {
         return sc_types_equal(dst->ptr.inner, src->ptr.inner);
     }
     if (dst->kind == SC_TY_SLICE && src->kind == SC_TY_SLICE) {
-        if (src->slice.is_const_elem && !dst->slice.is_const_elem) {
+        if (sc_quals_dropped(sc_slice_elem_quals(dst), sc_slice_elem_quals(src))) {
             return false;
         }
         if (dst->slice.is_owned != src->slice.is_owned) {
             return false;
         }
         return sc_types_equal(dst->slice.elem, src->slice.elem);
+    }
+    /* An array parameter is a view of the caller's array: T[N] may be read as
+     * const T[N], at any number of dimensions, and const T[N] stays const. */
+    if (dst->kind == SC_TY_ARRAY && src->kind == SC_TY_ARRAY &&
+        sc_quals_dropped(sc_type_quals(dst), sc_type_quals(src))) {
+        return false;
     }
     if (src->kind == SC_TY_PRIM && src->prim == SC_PRIM_BOOL && sc_type_is_integer(dst)) {
         return true;
@@ -1713,6 +1638,7 @@ static bool sc_assignable_but_null(const ScType *dst, const ScType *src, bool de
     if (decay && dst->kind == SC_TY_PTR && src->kind == SC_TY_ARRAY && src->array.elem != nullptr) {
         ScType elem = *src->array.elem;
         elem.is_const |= src->is_const;
+        elem.is_volatile |= src->is_volatile;
         ScType first = { .kind = SC_TY_PTR };
         first.ptr.inner = &elem;
         return sc_is_assignable(dst, &first);

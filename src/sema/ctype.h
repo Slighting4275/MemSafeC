@@ -72,6 +72,19 @@ bool sc_address_calls(const ScExpr *e);
  */
 ScCType sc_ctype_of_expr(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *e);
 
+/* Whether two types are the same apart from the qualifiers of the outermost
+ * object, which decide what a conversion may do and are the caller's to check.
+ * Everything below them must match exactly. */
+bool sc_types_equal(const ScType *a, const ScType *b);
+
+/* Strict type identity for typedef redefinition checks: permits identical
+ * re-declarations from a shared header while rejecting any differing type or
+ * qualifier target. */
+bool sc_typedef_types_same(const ScType *a, const ScType *b);
+
+/* Whether two functions require the same locks, in any order. */
+bool sc_func_locks_equal(const ScSymId *a, uint8_t ac, const ScSymId *b, uint8_t bc);
+
 /* Type compatibility for _Generic, including nominal integer types and
  * qualifiers. The caller applies the controlling expression's conversions. */
 bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, const ScType *b);

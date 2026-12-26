@@ -4,6 +4,19 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Type equality checks every kind and qualifier (`fix/sema-type-equality-soundness`)
+
+- **Conversions no longer drop part of a type (`src/sema/ctype.c`, `src/sema/typeck.c`, `src/sema/type.h`):** Pointers, slices, arrays and function pointers were compared without some of their parts. Checked programs could read and write past an array through a `_BitInt` of another width, change a constant, or use a null, freed or dead pointer. These now report `SC0214`:
+  - `_BitInt` of another width or signedness, behind a pointer or slice, in an array, or in a function type.
+  - Any difference below the first level, as from `int **` to `const int **` or `int *_Nullable *`, or from `int *v[_Slice]` to `int *_Nullable v[_Slice]`. This covers `const`, `volatile`, `restrict`, `_Nullable`, `_Owned`, `_Static` and `_Noescape`.
+  - Function pointers whose parameters or result differ in any of these, or that differ in being variadic, `__unsafe` or locked. `const` on a parameter that is a copy still does not matter, so `int f(const int x)` fits `int (*)(int)`.
+  - A `const` array passed as a mutable array parameter, `const T[N]` to `T[N]`, at any number of dimensions.
+  - A `volatile` object used through a pointer or slice without `volatile`.
+- **Still accepted:** Adding `const` or `volatile` at the first level: `T *` to `const T *`, `T[_Slice]` to `const T[_Slice]`, and `T[N]` or `T[M][N]` to a `const` array parameter.
+- **Programs to update:** `auto s = "text";` has the type `const char *_Static`, so `&s` no longer passes as `const char **`. Declare `const char *s` instead.
+- **One comparison for all three checks:** Typedef redefinitions (`SC0227`) and `_Generic` use the same comparison, so they now tell `_Static`, `_Noescape`, `__unsafe` and locks apart too. A string literal still selects `const char *`. `const` on an array typedef equals `const` on its elements.
+- **Tests (`tests/filcc_types.c`, `tests/types/conversions.sc`, `tests/ctype_test.c`):** The new `type-equality` step of `make safety-test` checks 97 pairs of types in both directions, as arguments, initializers, assignments, typedefs and `_Generic` selections. It rejects 28 unsound programs, nearly all of which compiled before, and runs the conversions that stay legal on `filcc` and native. `ctype_test` compares the type kinds and function flags directly, including those no source can spell.
+
 ### Slice type names in emitted C (`fix/emit-c-slice-type-names`)
 
 - **Integers spelled with several words (`src/codegen/emit_c23.c`):** Any use of a slice of `unsigned long`, `long long` or `unsigned long long` made `emit-c` and `--backend=filcc` write `struct sc_slice_unsigned long`, which `filcc` rejects. Spaces are now underscores: `sc_slice_unsigned_long`, `sc_slice_c_long_long`. Other integers already had one-word names, such as `sc_slice_uint16_t` for `unsigned short`, and keep them.

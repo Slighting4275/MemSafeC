@@ -170,62 +170,117 @@ static ScPrimKind sc_generic_primitive(const ScTargetInfo *target, ScPrimKind pr
     }
 }
 
-bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, const ScType *b) {
+/* What a comparison of two types may overlook. Everything else must match. */
+typedef struct ScTypeRules {
+    const ScTargetInfo *target; /* Compare integer names as C does, or nullptr for exact kinds. */
+    bool return_quals;          /* Qualifiers of a returned value itself count. */
+    bool param_quals;           /* Qualifiers of a parameter variable itself count. */
+} ScTypeRules;
+
+static bool sc_types_match(ScTypeRules rules, const ScType *a, const ScType *b);
+
+/* The same type for an object two views share: neither may see a qualifier
+ * the other does not, since either view can store into it. */
+static bool sc_objects_match(ScTypeRules rules, const ScType *a, const ScType *b) {
     if (a == b) return true;
     if (a == nullptr || b == nullptr) return false;
-    if (a->kind == SC_TY_ARRAY && b->kind == SC_TY_ARRAY) {
-        if (a->array.len != b->array.len) return false;
-        ScType left = *a->array.elem, right = *b->array.elem;
-        /* An array typedef can carry qualifiers at the wrapper while a
-         * direct declaration carries them on its elements. */
-        left.is_const |= a->is_const;
-        left.is_volatile |= a->is_volatile;
-        right.is_const |= b->is_const;
-        right.is_volatile |= b->is_volatile;
-        return sc_ctype_generic_compatible(target, &left, &right);
-    }
-    if (a->is_const != b->is_const || a->is_volatile != b->is_volatile ||
-        a->is_restrict != b->is_restrict) return false;
-    if (a->kind != b->kind) {
-        if (a->kind == SC_TY_ENUM && b->kind == SC_TY_PRIM) {
-            return sc_generic_primitive(target, a->enum_info->underlying) == sc_generic_primitive(target, b->prim);
+    if (a->kind == SC_TY_ERROR || b->kind == SC_TY_ERROR) return true;
+    return sc_quals_equal(sc_type_quals(a), sc_type_quals(b)) && sc_types_match(rules, a, b);
+}
+
+/* A parameter or returned value is a copy, so its own qualifiers can differ.
+ * An array parameter is a view of the caller's elements and theirs cannot. */
+static bool sc_values_match(ScTypeRules rules, bool quals, const ScType *a, const ScType *b) {
+    if (quals || (a != nullptr && a->kind == SC_TY_ARRAY)) return sc_objects_match(rules, a, b);
+    return sc_types_match(rules, a, b);
+}
+
+bool sc_func_locks_equal(const ScSymId *a, uint8_t ac, const ScSymId *b, uint8_t bc) {
+    if (ac != bc) return false;
+    for (uint8_t i = 0; i < ac; ++i) {
+        bool found = false;
+        for (uint8_t j = 0; j < bc; ++j) {
+            if (a[i] == b[j]) { found = true; break; }
         }
-        if (b->kind == SC_TY_ENUM && a->kind == SC_TY_PRIM) return sc_ctype_generic_compatible(target, b, a);
-        return false;
+        if (!found) return false;
+    }
+    return true;
+}
+
+/*
+ * Every type comparison ends here. The outermost qualifiers are the caller's
+ * to check; every kind and qualifier below them counts. Lifetime names are the
+ * exception: they are local to a declaration, and region checking treats a
+ * call through a pointer as if any input could reach any output.
+ */
+static bool sc_types_match(ScTypeRules rules, const ScType *a, const ScType *b) {
+    if (a == b) return true;
+    if (a == nullptr || b == nullptr) return false;
+    if (a->kind == SC_TY_ERROR || b->kind == SC_TY_ERROR) return true;
+    if (a->kind != b->kind) {
+        if (rules.target == nullptr) return false;
+        if (b->kind == SC_TY_ENUM) {
+            const ScType *swap = a;
+            a = b;
+            b = swap;
+        }
+        return a->kind == SC_TY_ENUM && b->kind == SC_TY_PRIM &&
+               sc_generic_primitive(rules.target, a->enum_info->underlying) ==
+                   sc_generic_primitive(rules.target, b->prim);
     }
     switch (a->kind) {
+        case SC_TY_ERROR:
+        case SC_TY_NULLPTR:
+            return true;
         case SC_TY_PRIM:
-            return sc_generic_primitive(target, a->prim) == sc_generic_primitive(target, b->prim);
-        case SC_TY_ENUM:
-            return a->enum_info == b->enum_info;
+            if (rules.target == nullptr) return a->prim == b->prim;
+            return sc_generic_primitive(rules.target, a->prim) == sc_generic_primitive(rules.target, b->prim);
         case SC_TY_STRUCT:
             return a->record == b->record;
+        case SC_TY_ENUM:
+            return a->enum_info == b->enum_info;
         case SC_TY_BITINT:
             return a->bitint.bits == b->bitint.bits && a->bitint.is_unsigned == b->bitint.is_unsigned;
         case SC_TY_PTR:
             return a->ptr.is_owned == b->ptr.is_owned && a->ptr.is_nullable == b->ptr.is_nullable &&
-                   sc_ctype_generic_compatible(target, a->ptr.inner, b->ptr.inner);
+                   a->ptr.is_static_lt == b->ptr.is_static_lt && a->ptr.is_noescape == b->ptr.is_noescape &&
+                   sc_objects_match(rules, a->ptr.inner, b->ptr.inner);
+        case SC_TY_ARRAY:
+            return a->array.len == b->array.len && sc_types_match(rules, a->array.elem, b->array.elem);
         case SC_TY_SLICE:
-            return a->slice.is_owned == b->slice.is_owned && a->slice.is_const_elem == b->slice.is_const_elem &&
-                   sc_ctype_generic_compatible(target, a->slice.elem, b->slice.elem);
+            return a->slice.is_owned == b->slice.is_owned &&
+                   sc_quals_equal(sc_slice_elem_quals(a), sc_slice_elem_quals(b)) &&
+                   sc_types_match(rules, a->slice.elem, b->slice.elem);
         case SC_TY_FUNC:
-            if (a->func.is_variadic != b->func.is_variadic || a->func.param_count != b->func.param_count ||
-                !sc_ctype_generic_compatible(target, a->func.ret, b->func.ret)) return false;
+            if (a->func.param_count != b->func.param_count || a->func.is_variadic != b->func.is_variadic ||
+                a->func.is_unsafe != b->func.is_unsafe ||
+                !sc_func_locks_equal(a->func.requires_locks, a->func.requires_lock_count,
+                                     b->func.requires_locks, b->func.requires_lock_count) ||
+                !sc_values_match(rules, rules.return_quals, a->func.ret, b->func.ret)) return false;
             for (size_t i = 0; i < a->func.param_count; ++i) {
-                const ScType *ap = a->func.params[i], *bp = b->func.params[i];
-                if (ap == nullptr || bp == nullptr) return false;
-                ScType unqualified_a = *ap, unqualified_b = *bp;
-                unqualified_a.is_const = unqualified_b.is_const = false;
-                unqualified_a.is_volatile = unqualified_b.is_volatile = false;
-                unqualified_a.is_restrict = unqualified_b.is_restrict = false;
-                if (!sc_ctype_generic_compatible(target, &unqualified_a, &unqualified_b)) return false;
+                if (!sc_values_match(rules, rules.param_quals, a->func.params[i], b->func.params[i])) return false;
             }
             return true;
-        case SC_TY_NULLPTR:
-            return true;
-        default:
-            return false;
     }
+    return false;
+}
+
+bool sc_types_equal(const ScType *a, const ScType *b) {
+    return sc_types_match((ScTypeRules){}, a, b);
+}
+
+bool sc_typedef_types_same(const ScType *a, const ScType *b) {
+    return sc_objects_match((ScTypeRules){ .return_quals = true, .param_quals = true }, a, b);
+}
+
+bool sc_ctype_generic_compatible(const ScTargetInfo *target, const ScType *a, const ScType *b) {
+    if (a == nullptr || b == nullptr) return a == b;
+    /* _Static and _Noescape on the value itself describe where it came from,
+     * so a string literal still selects `const char *`. */
+    ScType left = *a, right = *b;
+    if (left.kind == SC_TY_PTR) left.ptr.is_static_lt = left.ptr.is_noescape = false;
+    if (right.kind == SC_TY_PTR) right.ptr.is_static_lt = right.ptr.is_noescape = false;
+    return sc_objects_match((ScTypeRules){ .target = target, .return_quals = true }, &left, &right);
 }
 
 static ScType sc_promoted_operand(const ScTargetInfo *target, ScDiagEngine *diag, const ScExpr *expr) {

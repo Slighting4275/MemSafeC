@@ -404,7 +404,7 @@ $(TEST_DIR)/m14a_wave_fixtures: tests/m14a/fixtures.c
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
 WORKFLOW_SRCS := tests/filcc_workflows.c tests/test_plan.c tests/test_process.c tests/filcc_io.c tests/filcc_image.c tests/filcc_pack.c tests/filcc_simd.c tests/m19/macho.c \
-                 tests/filcc_inspector.c tests/filcc_lifetime.c tests/filcc_debug.c tests/filcc_audit.c
+                 tests/filcc_inspector.c tests/filcc_lifetime.c tests/filcc_types.c tests/filcc_debug.c tests/filcc_audit.c
 
 $(TEST_DIR)/filcc_workflows: $(WORKFLOW_SRCS) tests/filcc_workflows.h tests/m13c/harness.h tests/lifetime_cases.inc tools/sc_pack/format.h $(SHA256_OBJS)
 	@mkdir -p $(dir $@)

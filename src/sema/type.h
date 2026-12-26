@@ -134,6 +134,41 @@ struct ScType {
     };
 };
 
+typedef struct ScQuals {
+    bool is_const, is_volatile, is_restrict;
+} ScQuals;
+
+/* The qualifiers of an object of this type. An array is as qualified as its
+ * elements, whether `const` was written on the row or on the element. A slice
+ * keeps the `const` and `volatile` of its elements in sc_slice_elem_quals;
+ * only `const` on a typedef of a slice of mutable elements is its own. */
+static inline ScQuals sc_type_quals(const ScType *t) {
+    ScQuals q = {};
+    for (;; t = t->array.elem) {
+        q.is_const |= t->is_const && !(t->kind == SC_TY_SLICE && t->slice.is_const_elem);
+        q.is_volatile |= t->is_volatile && t->kind != SC_TY_SLICE;
+        q.is_restrict |= t->is_restrict;
+        if (t->kind != SC_TY_ARRAY || t->array.elem == nullptr) return q;
+    }
+}
+
+static inline ScQuals sc_slice_elem_quals(const ScType *slice) {
+    ScQuals q = sc_type_quals(slice->slice.elem);
+    q.is_const |= slice->slice.is_const_elem;
+    q.is_volatile |= slice->is_volatile;
+    return q;
+}
+
+static inline bool sc_quals_equal(ScQuals a, ScQuals b) {
+    return a.is_const == b.is_const && a.is_volatile == b.is_volatile && a.is_restrict == b.is_restrict;
+}
+
+/* Whether viewing a `src` object as `dst` would forget one of its qualifiers. */
+static inline bool sc_quals_dropped(ScQuals dst, ScQuals src) {
+    return (src.is_const && !dst.is_const) || (src.is_volatile && !dst.is_volatile) ||
+           (src.is_restrict && !dst.is_restrict);
+}
+
 static inline bool sc_type_is_integer(const ScType *t) {
     if (t == nullptr) return false;
     if (t->kind == SC_TY_BITINT) return true;
