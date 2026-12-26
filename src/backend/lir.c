@@ -849,7 +849,7 @@ static void lir_store_string(ScLirLower *lc, uint32_t dst, const ScType *ty, con
 static void lir_store_value(ScLirLower *lc, uint32_t dst, const ScType *ty, const ScExpr *value) {
     if (ty == nullptr || value == nullptr) return; /* rejected by typeck (SC0228); never lowered */
     if (ty->kind == SC_TY_STRUCT || ty->kind == SC_TY_ARRAY) {
-        if (value->kind == SC_EXPR_INIT_LIST) {
+        if (value->kind == SC_EXPR_INIT_LIST && value->capture_temporary == nullptr) {
             lir_init_into(lc, dst, ty, value);
             return;
         }
@@ -858,8 +858,9 @@ static void lir_store_value(ScLirLower *lc, uint32_t dst, const ScType *ty, cons
             return;
         }
         uint64_t sz = sc_layout_of(lc->target, (ScType *)ty).size;
-        uint32_t src = value->kind == SC_EXPR_CALL ? lir_lower_call(lc, value, nullptr)
-                                                   : lir_lower_lvalue_addr(lc, value);
+        /* lir_lower_lvalue_addr keeps the value of a temporary that is dropped. */
+        uint32_t src = value->kind == SC_EXPR_CALL && value->capture_temporary == nullptr
+                           ? lir_lower_call(lc, value, nullptr) : lir_lower_lvalue_addr(lc, value);
         if (src != SC_VREG_NONE) lir_emit_copy_bytes(lc, dst, src, sz);
         else lir_reject_aggregate(lc, value);
         return;
@@ -1185,6 +1186,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
 }
 
 static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e);
+static uint32_t lir_lower_expr_kind(ScLirLower *lc, const ScExpr *e);
 static uint32_t lir_f64_to_f32(ScLirLower *lc, uint32_t v);
 static uint32_t lir_f32_to_f64(ScLirLower *lc, uint32_t v);
 
@@ -1519,7 +1521,29 @@ static uint32_t lir_lower_arena_alloc(ScLirLower *lc, const ScExpr *e) {
     return lir_op2(lc, LIR_ADD, base, cur_off);
 }
 
+/* Keep a temporary pointer or slice until its full expression drops it.
+ * lir_lower_lvalue_addr keeps a record. */
+static void lir_capture_owner(ScLirLower *lc, const ScTemporaryDrop *capture, uint32_t ptr, uint32_t len) {
+    if (capture == nullptr || capture->drop_destructors == nullptr) return;
+    uint32_t storage = lir_lookup_var(lc, capture->storage)->slot_vreg;
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = storage, .b = ptr, .size_bytes = 8 });
+    if (len != SC_VREG_NONE) {
+        lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = lir_ptr_add(lc, storage, 8), .b = len, .size_bytes = 8 });
+    }
+    uint32_t live = lir_lookup_var(lc, capture->live)->slot_vreg;
+    lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = live, .b = lir_k(lc, 1), .size_bytes = 1 });
+}
+
 static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
+    const ScTemporaryDrop *capture = e->capture_temporary;
+    if (capture == nullptr) return lir_lower_expr_kind(lc, e);
+    if (e->ty->kind != SC_TY_PTR) return lir_lower_lvalue_addr(lc, e);
+    uint32_t value = lir_lower_expr_kind(lc, e);
+    lir_capture_owner(lc, capture, value, SC_VREG_NONE);
+    return value;
+}
+
+static uint32_t lir_lower_expr_kind(ScLirLower *lc, const ScExpr *e) {
     /* M5d: C 6.3.2.1p3 array-to-pointer decay. An array lvalue in rvalue
      * position is its address; loading from it read the first 8 elements as a
      * pointer (sc_memcmp(a, b, n) on arrays crashed natively). */
@@ -1931,6 +1955,7 @@ void lir_lower_slice_pair(ScLirLower *lc, const ScExpr *ae, uint32_t *out_ptr, u
     ScSpan saved = lc->span;
     if (ae->span.file_id != SC_FILE_NONE) lc->span = ae->span;
     lir_lower_slice_pair_impl(lc, ae, out_ptr, out_len);
+    lir_capture_owner(lc, ae->capture_temporary, *out_ptr, *out_len);
     lc->span = saved;
     sc_recursion_leave(lc->diag);
 }

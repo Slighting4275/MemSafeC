@@ -4,13 +4,13 @@ static bool root_body(const char *b){
     return cleanup_body(b,"static bool sc_projected_conflict(const ScLoan *loans, const ScLoan *child,",
         "const ScBitSet *parents, ScMirPlace access) {"
         "if(child->parents.words==nullptr||sc_bitset_intersects(&child->parents,parents)){"
-        "ScMirPlace path=child->place;path.local=access.local;"
+        "ScMirPlace path=child->through!=nullptr?*child->through:child->place;path.local=access.local;"
         "if(sc_place_conflicts(path,access))return true;}"
         "for(uint32_t w=0;w<child->ancestors.num_words;++w){uint64_t pending=child->ancestors.words[w];for(uint32_t k=64*w;pending!=0;++k,pending>>=1){"
         "if(!(pending&1))continue;"
         "const ScBitSet *row=&loans[k].parents;"
         "if(row->words==nullptr||!sc_bitset_intersects(row,parents))continue;"
-        "ScMirPlace path=loans[k].place;path.local=access.local;"
+        "ScMirPlace path=loans[k].through!=nullptr?*loans[k].through:loans[k].place;path.local=access.local;"
         "if(sc_place_conflicts(path,access))return true;}"
         "}return false;}");
 }

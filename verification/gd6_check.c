@@ -116,7 +116,7 @@ static int safety(State s,State expected){
             case 20:
                 if(u.width==1){
                     check(desc&&u.arg==34);desc=false;s.n=2;
-                    event(&s,'T');output(&s,1);output(&s,2);
+                    event(&s,'T');output(&s,1);
                 }else{
                     check(moved&&u.arg==36);output(&s,8);output(&s,s.owner);s.owner=0;
                 }
@@ -126,7 +126,8 @@ static int safety(State s,State expected){
             case 17:check(q&&u.extra&&!desc&&!moved);q=false;event(&s,'Z');break;
             case 16:check(arena&&!q&&u.extra);arena=false;event(&s,'F');break;
             case 21:
-                if(u.arg){check(!arena&&u.d==15&&u.arg==1);output(&s,s.owner);s.owner=0;}
+                if(u.d==26){check(arena&&!desc&&!moved&&s.n==2&&u.arg==1);output(&s,2);}
+                else if(u.arg){check(!arena&&u.d==15&&u.arg==1);output(&s,s.owner);s.owner=0;}
                 else check(moved&&!s.owner);
                 break;
             }

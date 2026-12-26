@@ -160,15 +160,19 @@ typedef struct ScExtentCheck {
     struct ScExtentCheck *next;
 } ScExtentCheck;
 
-/* A temporary record that loses an owned field. Capture it when evaluated,
- * then drop its remaining fields at the full-expression boundary. */
+/* A temporary that owns something no variable, parameter or field takes over.
+ * Capture it when evaluated, then drop it at the full-expression boundary, or
+ * drop only its remaining fields when `moved` names the one that moved out. */
 typedef struct ScTemporaryDrop {
+    struct ScExitAction *action; /* What MIR lowers the drop to. */
+    const ScSymId *moved;        /* Field names, innermost first. */
+    size_t moved_depth;
     ScSymId storage;
     ScSymId live;
     ScType *type;
     const ScStmt *drop;
     const ScStmt *drop_destructors; /* Null when native can skip capturing this temporary. */
-    const struct ScTemporaryDrop *next;
+    struct ScTemporaryDrop *next;
 } ScTemporaryDrop;
 
 typedef struct ScCallSequence {
@@ -199,8 +203,8 @@ struct ScExpr {
     bool clears_drop_flag;
     bool sets_drop_flag;
     bool is_drop_temporary; /* Identifier for the compiler's temporary storage. */
-    const ScTemporaryDrop *temporary_drops; /* Owned by this full expression. */
-    const ScTemporaryDrop *capture_temporary; /* Set on the temporary record expression. */
+    ScTemporaryDrop *temporary_drops; /* Owned by this full expression, last created first. */
+    ScTemporaryDrop *capture_temporary; /* Set on the expression that creates the temporary. */
     const ScCallSequence *call_sequences; /* Storage for calls in this full expression. */
 
     union {

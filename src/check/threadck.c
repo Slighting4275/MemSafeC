@@ -2506,6 +2506,18 @@ static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool al
                     }
                 }
                 if (e->binary.overwrite != nullptr && lhs_is_guard) {
+                    if (rhs_v.is_acquire) {
+                        /* The new lock is taken before the old guard is dropped. */
+                        uint32_t taken = sc_lcfg_add_local(cfg, SC_SYM_NONE, e->ty, nullptr, false);
+                        sc_lcfg_emit(cfg, (ScLockOp){
+                            .kind = SC_LOP_ACQUIRE_GUARD,
+                            .span = e->span,
+                            .local = taken,
+                            .mtx = rhs_v.acquire_mtx,
+                        });
+                        rhs_v = (ScLockExprVal){ .is_guard_move = true, .guard_src = taken,
+                            .acquire_mtx = SC_LOCK_MTX_NONE, .loan_mtx = SC_LOCK_MTX_NONE, .loan_local = SC_LOCK_LOCAL_NONE };
+                    }
                     sc_lcfg_emit(cfg, (ScLockOp){
                         .kind = SC_LOP_GUARD_DROP,
                         .span = e->span,
@@ -2838,6 +2850,22 @@ static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool al
     return res;
 }
 
+/* Nothing takes the value of `e`, so a guard it creates is dropped at once. */
+static void sc_lcfg_discard(ScLockCfg *cfg, const ScExpr *e) {
+    while (e != nullptr && e->kind == SC_EXPR_CAST) e = e->cast.expr;
+    ScLockExprVal value = sc_lcfg_lower_expr(cfg, e, false);
+    if (value.is_acquire) {
+        sc_lcfg_emit(cfg, (ScLockOp){
+            .kind = SC_LOP_ACQUIRE_GUARD,
+            .span = e->span,
+            .local = SC_LOCK_LOCAL_NONE,
+            .mtx = value.acquire_mtx,
+        });
+    } else if (value.is_guard_move) {
+        sc_lcfg_emit(cfg, (ScLockOp){ .kind = SC_LOP_GUARD_DROP, .span = e->span, .local = value.guard_src });
+    }
+}
+
 static void sc_lcfg_lower_stmt(ScLockCfg *cfg, const ScStmt *s) {
     if (s == nullptr) return;
     if (!sc_recursion_enter(cfg->tc->diag, s->span)) return;
@@ -2887,16 +2915,7 @@ static void sc_lcfg_lower_stmt(ScLockCfg *cfg, const ScStmt *s) {
             break;
         }
         case SC_STMT_EXPR: {
-            ScLockExprVal v = sc_lcfg_lower_expr(cfg, s->expr.expr, false);
-            if (v.is_acquire) {
-                /* Discarded temporary guard: acquires and immediately drops. */
-                sc_lcfg_emit(cfg, (ScLockOp){
-                    .kind = SC_LOP_ACQUIRE_GUARD,
-                    .span = s->span,
-                    .local = SC_LOCK_LOCAL_NONE,
-                    .mtx = v.acquire_mtx,
-                });
-            }
+            sc_lcfg_discard(cfg, s->expr.expr);
             break;
         }
         case SC_STMT_IF: {
@@ -2995,7 +3014,7 @@ static void sc_lcfg_lower_stmt(ScLockCfg *cfg, const ScStmt *s) {
             sc_lcfg_lower_stmt(cfg, s->for_s.body);
             sc_lcfg_jump(cfg, step_bb);
             cfg->cur_block = step_bb;
-            (void)sc_lcfg_lower_expr(cfg, s->for_s.step, false);
+            sc_lcfg_discard(cfg, s->for_s.step);
             sc_lcfg_jump(cfg, cond_bb);
             cfg->break_target = prev_brk;
             cfg->continue_target = prev_cnt;

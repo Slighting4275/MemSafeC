@@ -29,6 +29,7 @@ typedef struct ScLoan {
     ScBitSet ancestors;
     ScBitSet parents; /* Direct edges retain the projection coordinate system. */
     ScMirPlace place;
+    const ScMirPlace *through; /* The place in the coordinates of its parents, if they differ. */
     bool is_mut;
     bool is_two_phase;
     const ScStmt *arena_region;
@@ -68,7 +69,7 @@ static bool sc_extend_ancestry(ScLoan *loans, uint32_t site, const ScBitSet *par
 static bool sc_projected_conflict(const ScLoan *loans, const ScLoan *child,
                                   const ScBitSet *parents, ScMirPlace access) {
     if (child->parents.words == nullptr || sc_bitset_intersects(&child->parents, parents)) {
-        ScMirPlace path = child->place;
+        ScMirPlace path = child->through != nullptr ? *child->through : child->place;
         path.local = access.local;
         if (sc_place_conflicts(path, access)) return true;
     }
@@ -78,7 +79,7 @@ static bool sc_projected_conflict(const ScLoan *loans, const ScLoan *child,
             if (!(pending & 1)) continue;
             const ScBitSet *row = &loans[k].parents;
             if (row->words == nullptr || !sc_bitset_intersects(row, parents)) continue;
-            ScMirPlace path = loans[k].place;
+            ScMirPlace path = loans[k].through != nullptr ? *loans[k].through : loans[k].place;
             path.local = access.local;
             if (sc_place_conflicts(path, access)) return true;
         }
@@ -435,10 +436,11 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                 uint32_t lid = stmt_loan_map[i];
                 if (lid >= n_loans) break;
                 const ScLoan *ln = &loans[lid];
-                bool derived = ln->ancestors.words != nullptr && ln->place.local < n_locals;
+                uint32_t parent = ln->through != nullptr ? ln->through->local : ln->place.local;
+                bool derived = ln->ancestors.words != nullptr && parent < n_locals;
                 if (derived) {
-                    growth |= sc_extend_ancestry(loans, lid, &st->loans[ln->place.local]);
-                    sc_report_if_invalid(diag, st, loans, n_loans, ln->place.local, n_locals, s->span);
+                    growth |= sc_extend_ancestry(loans, lid, &st->loans[parent]);
+                    sc_report_if_invalid(diag, st, loans, n_loans, parent, n_locals, s->span);
                 }
                 if (!ln->is_two_phase) {
                     sc_invalidate_conflicting(
@@ -713,10 +715,12 @@ static void sc_check_borrows_func(ScArena *arena, ScDiagEngine *diag, const ScMi
             bool returned = bb->stmts[i].return_sources != nullptr;
             if (bb->stmts[i].kind == SC_MIR_BORROW || returned) {
                 stmt_maps[b][i] = lid;
+                bool derived = returned || bb->stmts[i].src.has_deref || bb->stmts[i].through != nullptr;
                 loans[lid] = (ScLoan){
                     .id = lid,
-                    .ancestors = returned || bb->stmts[i].src.has_deref ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
-                    .parents = returned || bb->stmts[i].src.has_deref ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
+                    .ancestors = derived ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
+                    .parents = derived ? sc_bitset_new(arena, n_loans) : (ScBitSet){},
+                    .through = bb->stmts[i].through,
                     .place = returned ? sc_place_local(SC_LOCAL_NONE) : bb->stmts[i].src,
                     .is_mut = returned ? sc_type_is_mut_borrow(fn->locals[bb->stmts[i].dst.local].type) : bb->stmts[i].is_mut,
                     .is_two_phase = bb->stmts[i].is_two_phase,

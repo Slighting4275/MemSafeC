@@ -145,6 +145,7 @@ typedef struct ScMirStmt {
     ScMirPlace src;
     bool is_mut;              /* For BORROW */
     bool is_two_phase;        /* For BORROW (two-phase call argument) */
+    const ScMirPlace *through; /* For BORROW: `src` as seen from the reference loaded on its path */
     bool in_unsafe;
     const ScStmt *arena_region; /* For ARENA_ENTER/EXIT and arena BORROW */
     const ScMirScope *arena_scope; /* Lexical scope enclosing ARENA_ENTER */

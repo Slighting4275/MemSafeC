@@ -115,6 +115,7 @@ typedef struct ScTypeChecker {
     bool in_defer;
     ScExpr *full_expr;
     size_t temporary_count;
+    size_t owner_count; /* Temporaries dropped whole, which need no glue of their own. */
     ScTemporaryGlue *temporary_glue;
     size_t call_sequence_count;
 
@@ -791,8 +792,8 @@ static void sc_plan_temporary_move_in(ScTypeChecker *tc, ScExpr *e, ScExpr *full
     ScTemporaryDrop *plan = sc_arena_alloc(tc->ctx->arena, ScTemporaryDrop);
     *plan = (ScTemporaryDrop){
         .storage = storage, .live = live, .type = type,
-        .drop = sc_glue_if(tc, guard, call),
-        .next = full->temporary_drops,
+        .drop = sc_glue_if(tc, guard, call), .next = full->temporary_drops,
+        .moved = path, .moved_depth = count,
     };
     if (destructors != nullptr) plan->drop_destructors = plan->drop;
     base->capture_temporary = plan;
@@ -815,6 +816,174 @@ static void sc_plan_call_sequence(ScTypeChecker *tc, ScExpr *call, const ScType 
     };
     tc->full_expr->call_sequences = plan;
     call->call.sequence = plan;
+}
+
+/* Whether `e`, of an owned type, creates its value rather than naming a place
+ * that holds one. */
+static bool sc_creates_owner(const ScExpr *e) {
+    switch (e->kind) {
+        case SC_EXPR_CALL:
+        case SC_EXPR_TAKE:
+            return true;
+        case SC_EXPR_INIT_LIST:
+            return e->init_list.type != nullptr;
+        case SC_EXPR_TERNARY:
+            return sc_creates_owner(e->ternary.then_expr) && sc_creates_owner(e->ternary.else_expr);
+        case SC_EXPR_CAST:
+        case SC_EXPR_BIT_CAST:
+            return !sc_type_is_owned(e->cast.expr->ty) || sc_creates_owner(e->cast.expr);
+        default:
+            return false;
+    }
+}
+
+/* Drop the whole value of `e` where the full expression ends. */
+static void sc_plan_owner(ScTypeChecker *tc, ScExpr *e) {
+    ScType *type = sc_arena_alloc(tc->ctx->arena, ScType);
+    *type = *e->ty;
+    type->is_const = type->is_volatile = false;
+    char name[48];
+    snprintf(name, sizeof name, "_sc_owner_%zu", tc->owner_count++);
+    ScSymId storage = sc_intern(tc->ctx->intern, name);
+    ScSymId live = sc_drop_flag_name(tc->ctx->intern, storage);
+    ScExpr *place = sc_glue_ident(tc, storage, type, e->span);
+    place->is_drop_temporary = true;
+    /* Destructor names resolve at file scope, whatever is declared here. */
+    ScTypeChecker glue_checker = *tc;
+    glue_checker.sym_count = tc->global_sym_count;
+    ScStmt *drop = sc_drop_place(&glue_checker, place, type, true, 0);
+    if (drop == nullptr) return;
+    ScStmt *destructors = sc_drop_place(&glue_checker, place, type, false, 0);
+    ScExpr *guard = sc_glue_ident(tc, live, tc->ctx->ty_bool, e->span);
+    ScTemporaryDrop *plan = sc_arena_alloc(tc->ctx->arena, ScTemporaryDrop);
+    *plan = (ScTemporaryDrop){
+        .storage = storage, .live = live, .type = type,
+        .drop = sc_glue_if(tc, guard, drop),
+        .drop_destructors = destructors != nullptr ? sc_glue_if(tc, guard, destructors) : nullptr,
+    };
+    e->capture_temporary = plan;
+}
+
+/* Visit `e` in evaluation order and capture every temporary owner in it that
+ * nothing takes over. `moved` says that the context of `e` takes its value. */
+static void sc_plan_owners(ScTypeChecker *tc, ScExpr *e, bool moved) {
+    if (e == nullptr || e->ty == nullptr || !sc_recursion_enter(tc->ctx->diag, e->span)) return;
+    size_t owners = tc->owner_count;
+    bool dropped = !moved && e->capture_temporary == nullptr && sc_type_is_owned(e->ty) && sc_creates_owner(e);
+    switch (e->kind) {
+        case SC_EXPR_UNARY:
+            sc_plan_owners(tc, e->unary.operand, false);
+            break;
+        case SC_EXPR_BINARY: {
+            bool takes = e->binary.op == SC_TOK_EQ && sc_type_is_owned(e->binary.lhs->ty);
+            bool value_first = sc_is_assign_tok(e->binary.op) && !sc_assign_target_first(e);
+            if (!value_first) sc_plan_owners(tc, e->binary.lhs, false);
+            sc_plan_owners(tc, e->binary.rhs, takes);
+            if (value_first) sc_plan_owners(tc, e->binary.lhs, false);
+            break;
+        }
+        case SC_EXPR_TERNARY:
+            sc_plan_owners(tc, e->ternary.cond, false);
+            sc_plan_owners(tc, e->ternary.then_expr, moved || dropped);
+            sc_plan_owners(tc, e->ternary.else_expr, moved || dropped);
+            break;
+        case SC_EXPR_CALL: {
+            const ScType *fn = e->call.callee->ty;
+            if (fn != nullptr && fn->kind == SC_TY_PTR) fn = fn->ptr.inner;
+            bool typed = fn != nullptr && fn->kind == SC_TY_FUNC;
+            sc_plan_owners(tc, e->call.callee, false);
+            for (size_t i = 0; i < e->call.arg_count; ++i) {
+                /* Without a parameter type the callee is assumed to take it. */
+                bool takes = !typed || i >= fn->func.param_count || sc_type_is_owned(fn->func.params[i]);
+                sc_plan_owners(tc, e->call.args[i], takes);
+            }
+            if (typed && tc->owner_count != owners && e->call.sequence == nullptr) sc_plan_call_sequence(tc, e, fn);
+            break;
+        }
+        case SC_EXPR_MEMBER:
+            /* A field that moves out takes the record along; what stays behind
+             * is already captured, if anything has to be dropped. */
+            sc_plan_owners(tc, e->member.base, moved && !e->member.is_arrow && sc_type_is_owned(e->ty));
+            break;
+        case SC_EXPR_INDEX:
+            sc_plan_owners(tc, e->index.base, false);
+            sc_plan_owners(tc, e->index.index, false);
+            break;
+        case SC_EXPR_SUBSLICE: {
+            bool base_first = sc_subslice_capture_first(e);
+            if (base_first) sc_plan_owners(tc, e->subslice.base, false);
+            sc_plan_owners(tc, e->subslice.lo, false);
+            sc_plan_owners(tc, e->subslice.hi, false);
+            if (!base_first) sc_plan_owners(tc, e->subslice.base, false);
+            break;
+        }
+        case SC_EXPR_TAKE:
+            sc_plan_owners(tc, e->take.place, false);
+            break;
+        case SC_EXPR_CAST:
+        case SC_EXPR_BIT_CAST:
+            sc_plan_owners(tc, e->cast.expr, sc_type_is_owned(e->ty) && (moved || dropped));
+            break;
+        case SC_EXPR_INIT_LIST:
+            for (size_t i = 0; i < e->init_list.count; ++i) {
+                const ScInitItem *item = &e->init_list.items[i];
+                sc_plan_owners(tc, item->value, item->destination_type != nullptr && sc_type_is_owned(item->destination_type));
+            }
+            break;
+        default: /* names, literals, and operands that are never evaluated */
+            break;
+    }
+    if (dropped) sc_plan_owner(tc, e);
+    ScTemporaryDrop *plan = e->capture_temporary;
+    if (plan != nullptr) {
+        plan->action = sc_arena_alloc(tc->ctx->arena, ScExitAction);
+        *plan->action = (ScExitAction){ .kind = SC_EXIT_DROP, .name = plan->storage, .type = plan->type };
+        plan->next = tc->full_expr->temporary_drops;
+        tc->full_expr->temporary_drops = plan;
+    }
+    sc_recursion_leave(tc->ctx->diag);
+}
+
+/* The full expression `e` is checked: settle which temporaries it drops, last
+ * created first. `moved` when the statement takes ownership of its value. */
+static void sc_finish_full_expr(ScTypeChecker *tc, ScExpr *e, bool moved) {
+    if (e == nullptr || tc->function == nullptr || tc->unevaluated || sc_diag_has_errors(tc->ctx->diag)) return;
+    ScExpr *outer = tc->full_expr;
+    tc->full_expr = e;
+    e->temporary_drops = nullptr;
+    sc_plan_owners(tc, e, moved);
+    tc->full_expr = outer;
+}
+
+/* The full expressions a statement evaluates itself. */
+static void sc_finish_full_exprs(ScTypeChecker *tc, const ScStmt *s) {
+    switch (s->kind) {
+        case SC_STMT_VAR:
+            if (!s->var.is_static) sc_finish_full_expr(tc, s->var.init, sc_type_is_owned(s->var.resolved_type));
+            break;
+        case SC_STMT_EXPR:
+            sc_finish_full_expr(tc, s->expr.expr, false);
+            break;
+        case SC_STMT_IF:
+            sc_finish_full_expr(tc, s->if_s.cond, false);
+            break;
+        case SC_STMT_WHILE:
+        case SC_STMT_DO_WHILE:
+            sc_finish_full_expr(tc, s->while_s.cond, false);
+            break;
+        case SC_STMT_FOR:
+            sc_finish_full_expr(tc, s->for_s.cond, false);
+            sc_finish_full_expr(tc, s->for_s.step, false);
+            break;
+        case SC_STMT_RETURN:
+            sc_finish_full_expr(tc, s->ret.expr, tc->current_ret_type != nullptr && sc_type_is_owned(tc->current_ret_type));
+            break;
+        case SC_STMT_SWITCH:
+            sc_finish_full_expr(tc, s->switch_s.cond, false);
+            break;
+        default: /* statements without an expression of their own */
+            break;
+    }
 }
 
 /* C has no implicit conversion from what is dropped to the pointer that its
@@ -2308,50 +2477,6 @@ static ScType *sc_join_arms(ScTypeChecker *tc, ScExpr *e, ScType *a, ScType *b, 
 
 static bool sc_is_function(const ScType *t) {
     return t->kind == SC_TY_FUNC || (t->kind == SC_TY_PTR && t->ptr.inner->kind == SC_TY_FUNC);
-}
-
-/* Whether `e` names an object that lives as long as the program, or points to
- * one. Only what is being returned is asked: the type of `&global` stays a
- * plain pointer, so a variable it initializes may later hold any other. */
-static bool sc_is_static_address(const ScTypeChecker *tc, const ScExpr *e);
-
-static bool sc_is_static_place(const ScTypeChecker *tc, const ScExpr *e) {
-    for (;;) {
-        switch (e->kind) {
-            case SC_EXPR_IDENT: {
-                const ScSymEntry *sym = sc_lookup_sym_scoped(tc, e->ident);
-                return sym != nullptr && sym->is_static_storage && !sym->is_thread_local;
-            }
-            case SC_EXPR_MEMBER:
-                if (e->member.is_arrow) return sc_is_static_address(tc, e->member.base);
-                e = e->member.base;
-                break;
-            case SC_EXPR_INDEX:
-                if (e->index.base->ty == nullptr || e->index.base->ty->kind != SC_TY_ARRAY) return false;
-                e = e->index.base;
-                break;
-            case SC_EXPR_TERNARY:
-                if (!sc_is_static_place(tc, e->ternary.then_expr)) return false;
-                e = e->ternary.else_expr;
-                break;
-            case SC_EXPR_UNARY:
-                return e->unary.op == SC_TOK_STAR && sc_is_static_address(tc, e->unary.operand);
-            default:
-                return false;
-        }
-    }
-}
-
-static bool sc_is_static_address(const ScTypeChecker *tc, const ScExpr *e) {
-    for (;; e = e->ternary.else_expr) {
-        if (e->ty != nullptr && (e->ty->kind == SC_TY_NULLPTR || (e->ty->kind == SC_TY_PTR && e->ty->ptr.is_static_lt))) {
-            return true;
-        }
-        if (e->kind != SC_EXPR_TERNARY) {
-            return e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_AMP && sc_is_static_place(tc, e->unary.operand);
-        }
-        if (!sc_is_static_address(tc, e->ternary.then_expr)) return false;
-    }
 }
 
 /* The type `auto` takes from its initializer: that of the value, after the
@@ -4219,14 +4344,10 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
                 if (tc->current_ret_type != nullptr &&
                     tc->current_ret_type->kind == SC_TY_PTR && rty->kind == SC_TY_PTR) {
                     ScSymId want_lt = tc->current_ret_type->ptr.lifetime;
-                    bool want_static = tc->current_ret_type->ptr.is_static_lt;
                     ScSymId got_lt = rty->ptr.lifetime;
-                    bool got_static = sc_is_static_address(tc, s->ret.expr);
-                    if (want_static && !got_static) {
-                        sc_diag_error(tc->ctx->diag, "SC0404", s->ret.expr->span,
-                                      "returned pointer does not satisfy required 'static lifetime");
-                    } else if (want_lt != SC_SYM_NONE && !got_static &&
-                               got_lt != SC_SYM_NONE && got_lt != want_lt) {
+                    /* regionck decides whether a value returned as _Static is. */
+                    if (want_lt != SC_SYM_NONE && !rty->ptr.is_static_lt &&
+                        got_lt != SC_SYM_NONE && got_lt != want_lt) {
                         sc_diag_error(tc->ctx->diag, "SC0404", s->ret.expr->span,
                                       "returned pointer lifetime does not match function return lifetime");
                     }
@@ -4360,6 +4481,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
     }
     if (s->kind == SC_STMT_WHILE || s->kind == SC_STMT_DO_WHILE) sc_check_truth(tc, s->while_s.cond);
     if (s->kind == SC_STMT_FOR) sc_check_truth(tc, s->for_s.cond);
+    sc_finish_full_exprs(tc, s);
 }
 
 static void sc_register_builtins(ScTypeChecker *tc) {

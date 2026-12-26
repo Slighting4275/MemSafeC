@@ -211,11 +211,16 @@ static bool admit_region_inputs(const char *unit) {
         "for (uint32_t i = 0; i < sc_region_width(view); ++i) { "
         "for (uint32_t id = SC_REGION_NULL + 1; id < check->origin_count; ++id) { "
         "ScRegionKind kind = check->origins[id].kind; "
-        "if ((kind == SC_REGION_LOCAL || kind == SC_REGION_ARENA) && sc_bitset_test(&state[view.slot + i], id)) { "
+        "if ((kind == SC_REGION_LOCAL || kind == SC_REGION_ARENA || sc_region_is_noescape(&check->origins[id])) && "
+        "sc_bitset_test(&state[view.slot + i], id)) { "
         "sc_region_escape(check, diag, stmt->span, id, true); "
         "return; "
         "} "
         "} "
+        "} "
+        "const ScBitSet *value = sc_region_width(view) == 1 ? &state[view.slot] : sc_region_untracked(check, stmt->src.local); "
+        "if (sc_region_not_static(check, value, check->fn->ret_type, sc_region_view_type(view)) != SC_REGION_NULL) { "
+        "sc_diag_error(diag, \"SC0404\", stmt->span, \"returned pointer does not satisfy required 'static lifetime\"); "
         "} "
         "}")) return false;
     if (!cleanup_body(unit, "static const ScBitSet *sc_region_argument_leaf(const ScRegionCheck *check, const ScBitSet *state,",
@@ -271,9 +276,8 @@ static bool admit_region_inputs(const char *unit) {
         "for (uint32_t l = 0; l < sc_region_width(actual); ++l) { "
         "const ScType *leaf = formal != nullptr && formal->kind == SC_TY_PTR "
         "? formal : sc_region_leaf_type(actual.layout, l); "
-        "if (leaf->kind == SC_TY_PTR && leaf->ptr.is_noescape) continue; "
         "const ScBitSet *input = &state[actual.slot + l]; "
-        "(void)sc_bitset_union_with(&check->mapped, input); "
+        "if (leaf->kind != SC_TY_PTR || !leaf->ptr.is_noescape) (void)sc_bitset_union_with(&check->mapped, input); "
         "for (uint32_t id = SC_REGION_NULL + 1; id < check->origin_count; ++id) { "
         "if (!sc_bitset_test(input, id)) continue; "
         "ScRegionView memory = check->origins[id].view; "
@@ -404,6 +408,7 @@ static bool admit_mir_flow(const char *unit) {
         "sc_type_contains_owning_array(e->ty->ptr.inner)) { "
         "sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(local) }); "
         "} "
+        "if (lc->owner_read == e) return lc->owner_place; "
         "return sc_ref_pointee(lc, sc_ref_snapshot(lc, local, e->span)); "
         "}")) return false;
     if (!cleanup_body(unit, "static ScMirPlace sc_ref_array(ScLowerCtx *lc, const ScExpr *e) {",

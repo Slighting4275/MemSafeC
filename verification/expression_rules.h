@@ -127,12 +127,12 @@ static bool ex_view_source(const char *u){
         "(void)sc_lower_expr(lc,e->subslice.hi,nullptr,false);"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_BOUNDS_CHECK,.span=e->span});"
         "uint32_t tmp=sc_mir_add_local(lc,SC_SYM_NONE,ty,e->span,false,true);"
-        "if(has_pl){if(base->ty->kind==SC_TY_SLICE&&!sc_type_is_owned(base->ty))base_pl=storage;"
         "bool want_mut=(ty->kind==SC_TY_SLICE&&!ty->slice.is_const_elem);"
         "if(expected_ty!=nullptr&&expected_ty->kind==SC_TY_SLICE&&expected_ty->slice.is_const_elem){want_mut=false;}"
+        "if(has_pl){if(base->ty->kind==SC_TY_SLICE&&!sc_type_is_owned(base->ty))base_pl=storage;"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_BORROW,.span=e->span,.dst=sc_place_local(tmp),"
-        ".src=base_pl,.is_mut=want_mut,});}else{sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_INIT,.span=e->span,"
-        ".dst=sc_place_local(tmp),.src=sc_place_local(SC_LOCAL_NONE)});}"
+        ".src=base_pl,.is_mut=want_mut,.through=sc_borrow_through(lc,base,base_pl,storage),});}"
+        "else{sc_borrow_computed(lc,storage,tmp,want_mut,e->span);}"
         "sc_mir_ref(lc,SC_REF_ADDRESS,e->span,sc_place_local(tmp),storage);return tmp;}");
 }
 static bool ex_replacement_source(const char *u){
@@ -153,7 +153,8 @@ static bool ex_replacement_source(const char *u){
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_DROP,.span=e->span,.dst=tracked?lhs_pl:sc_place_local(SC_LOCAL_NONE),"
         ".src=storage,.exit_action=e->binary.overwrite,"
         ".drop_phase=is_ref?SC_MIR_DROP_CHECK_OLD:SC_MIR_DROP_COMPLETE,});}"
-        "if(has_place){if(lhs_pl.has_deref){sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_NULL_CHECK,"
+        "if(has_place){if(!lhs_pl.has_deref||!sc_holder_named(e->binary.lhs))sc_use_holder(lc,storage,e->span);"
+        "if(lhs_pl.has_deref){sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_NULL_CHECK,"
         ".span=e->binary.lhs->span,.src=sc_place_local(lhs_pl.local),});"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_DEREF_WRITE,.span=e->span,.dst=lhs_pl,.src=storage,});") &&
         cleanup_body(s.next, "sc_mir_ref(lc, SC_REF_STORE, e->span, storage, sc_place_local(rhs_loc));",
@@ -219,7 +220,7 @@ static bool ex_routes(const char *u,FILE *out){
         }
     }
     printf("Expression dispatch: %u labels and %u internal decisions\n",outer,decisions);
-    return outer==23&&decisions==83&&!ferror(out);
+    return outer==23&&decisions==90&&!ferror(out);
 }
 static int expression_proof(char **argv){
     static char units[4][2*1024*1024];

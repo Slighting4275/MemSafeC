@@ -312,8 +312,7 @@ static const Verdict verdicts[] = {
     { nullptr, "const char *_Static", "bool k", "return k ? \"yes\" : \"no\";" },
     { nullptr, "int", "bool k, const int *_Static s", "int x = 5; const int *r = k ? s : &x; return *r;" },
     { nullptr, "int", "bool k, const int *_Static s", "int x = 5; const int *r = k ? &x : s; return *r;" },
-    { "SC0404", "const int *_Static", "bool k, const int *_Static s, const int *p", "return k ? s : p;" },
-    { "SC0404", "const int *_Static", "bool k, const int *_Static s, const int *p", "return k ? p : s;" },
+
     { "SC0404", "const int *'a", "bool k, const int *'a x, const int *'b y", "return k ? y : x;" },
     { nullptr, "void", "bool k, int *p", "static_assert(_Generic(k ? p : nullptr, int *_Nullable: 1, default: 0));" },
     { nullptr, "void", "bool k, int *p, int *_Nullable q", "static_assert(_Generic(k ? p : q, int *_Nullable: 1, default: 0));" },

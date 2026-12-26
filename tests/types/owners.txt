@@ -1,0 +1,67 @@
+lock_01 10 10 
+lock_05 10 
+lock_07 10 
+lock_08 10 
+lock_11 3 3 
+lock_14 10 
+lock_17 1 
+lock_19 3 10 
+lock_21 3 3 
+lock_23 3 
+lock_26 1 
+owner_01 ~1 f 9 ~2 f 
+owner_02 ~1 f 9 ~2 f 
+owner_03 ~1 f 1 ~2 f 
+owner_04 ~1 f 1 ~2 f 
+owner_05 ~1 f 1 ~2 f 
+owner_06 9 ~2 f ~1 f 
+owner_07 ~1 f 9 ~2 f 
+owner_08 ~1 f 9 ~2 f 
+owner_09 ~1 f 9 ~2 f 
+owner_10 ~2 f 3 ~1 f 
+owner_11 ~2 f ~1 f 3 
+owner_17 1 ~1 f ~2 f 
+owner_20 9 ~2 f ~1 f 
+owner_21 ~1 f 1 ~2 f 
+owner_22 ~1 f 9 ~2 f 
+owner_24 5 ~5 f ~2 f 
+owner_25 ~1 f 1 9 ~2 f 
+owner_26 9 ~2 f ~1 f 
+owner_27 ~1 f 9 ~2 f 
+owner_28 ~1 f 1 ~2 f 
+owner_30 ~1 f 9 ~2 f 
+owner_31 ~1 f ~2 f 9 
+owner_33 ~2 f ~1 f 
+owner_34 ~2 f 2 ~1 f 
+owner_35 ~1 f 1 ~2 f 
+field_03 1 ~2 f ~1 f 
+field_07 1 ~1 f ~2 f 
+field_10 ~1 f ~2 f 5 
+field_11 ~1 f 2 5 ~2 f 
+field_12 ~1 f 2 5 ~2 f 
+field_13 2 ~2 f 1 5 ~1 f 
+field_15 9 ~1 f ~2 f 
+field_16 1 ~1 f 9 ~2 f 
+field_19 1 2 ~2 f ~1 f 
+field_20 7 ~7 f ~2 f 
+field_23 1 ~1 f ~2 f 
+view_01 9 r5 f ~12 ~11 ~2 f ~1 f 
+view_02 ~12 ~11 9 r5 f ~2 f ~1 f 
+view_03 12 ~12 ~11 9 r5 f ~2 f ~1 f 
+view_04 2 ~12 ~11 9 r5 f ~2 f ~1 f 
+view_07 r5 f 9 ~12 ~11 ~2 f ~1 f 
+view_08 5 r5 f 9 ~12 ~11 ~2 f ~1 f 
+view_09 r5 f 5 ~12 ~11 ~2 f ~1 f 
+view_19 12 ~12 ~11 9 r5 f ~2 f ~1 f 
+view_22 11 ~12 ~11 r5 f ~2 f ~1 f 
+view_23 2 ~12 ~11 r5 f ~2 f ~1 f 
+through_4 1 r5 f ~12 ~11 ~2 f ~1 f 
+through_5 1 r5 f ~12 ~11 ~2 f ~1 f 
+through_d 1 r5 f ~12 ~11 ~2 f ~1 f 
+through_e 1 r5 f ~12 ~11 ~2 f ~1 f 
+array_8 2 9 r5 f ~12 ~11 ~2 f ~1 f 
+taken_01 ~1 f 9 ~2 f 
+taken_02 ~1 f 9 ~2 f 
+taken_03 1 ~1 f 9 ~2 f 
+taken_04 ~1 f 9 1 ~2 f 
+taken_06 3 ~3 f 9 ~2 f 

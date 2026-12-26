@@ -39,6 +39,13 @@ typedef struct ScArraySelect {
     struct ScArraySelect *next;
 } ScArraySelect;
 
+/* A temporary that the current full expression drops when it ends. */
+typedef struct ScOwnerTemp {
+    const ScTemporaryDrop *plan;
+    uint32_t local;
+    struct ScOwnerTemp *next;
+} ScOwnerTemp;
+
 /* What an assignment still needs between its value and its store. */
 typedef struct ScPendingAssign {
     const ScExpr *expr;
@@ -72,6 +79,9 @@ typedef struct ScLowerCtx {
     const ScStmt *arena_region;
 
     ScArraySelect *selects;      /* of the full expression being lowered */
+    ScOwnerTemp *owners;         /* of the full expression being lowered, last created first */
+    const ScExpr *owner_read;    /* last owner read out of a place, and that place */
+    ScMirPlace owner_place;
     ScPendingAssign *assign;     /* innermost assignment whose value is not lowered yet */
     const ScExpr *callee;        /* function pointer the current call is about to load */
     uint32_t expr_depth;
@@ -732,6 +742,60 @@ static void sc_check_evaluated(ScLowerCtx *lc, const ScExpr *e, uint32_t result)
     }
 }
 
+static ScMirPlace sc_ref_project(ScLowerCtx *lc, ScMirPlace place, uint32_t field);
+
+/* The temporaries an owned `?:` may select, when only some of its arms create
+ * one. Its value then stands for each of them. */
+static const ScTemporaryDrop *sc_selected_owner(const ScExpr *e) {
+    if (e->capture_temporary != nullptr) return e->capture_temporary;
+    if (e->kind == SC_EXPR_CAST || e->kind == SC_EXPR_BIT_CAST) return sc_selected_owner(e->cast.expr);
+    if (e->kind != SC_EXPR_TERNARY) return nullptr;
+    const ScTemporaryDrop *plan = sc_selected_owner(e->ternary.then_expr);
+    return plan != nullptr ? plan : sc_selected_owner(e->ternary.else_expr);
+}
+
+static void sc_keep_owner(ScLowerCtx *lc, const ScExpr *e, uint32_t local) {
+    if (local == SC_LOCAL_NONE || e->ty == nullptr || !sc_type_is_owned(e->ty)) return;
+    const ScTemporaryDrop *plan = sc_selected_owner(e);
+    if (plan == nullptr) return;
+    ScOwnerTemp *temp = sc_arena_alloc(lc->arena, ScOwnerTemp);
+    *temp = (ScOwnerTemp){ .plan = plan, .local = local, .next = lc->owners };
+    lc->owners = temp;
+}
+
+/* Drop the fields beside the one that moved out of a temporary record. */
+static void sc_drop_beside(ScLowerCtx *lc, const ScTemporaryDrop *plan, ScMirPlace place, const ScType *type,
+                           size_t depth, ScSpan span) {
+    const ScStructInfo *record = type->record;
+    for (size_t i = record->field_count; i-- > 0;) {
+        const ScStructField *field = &record->fields[i];
+        if (!sc_type_is_owned(field->type)) continue;
+        ScMirPlace member = sc_ref_project(lc, place, (uint32_t)i);
+        if (field->name == plan->moved[depth - 1]) {
+            if (depth > 1) sc_drop_beside(lc, plan, member, field->type, depth - 1, span);
+            continue;
+        }
+        ScExitAction *action = sc_arena_alloc(lc->arena, ScExitAction);
+        *action = (ScExitAction){ .kind = SC_EXIT_DROP, .name = plan->storage, .type = field->type };
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DROP, .span = span, .dst = member, .exit_action = action });
+    }
+}
+
+/* The full expression ends here: drop its temporaries, last created first. A
+ * borrow of one that is still used afterwards is then reported there. */
+static void sc_end_full_expr(ScLowerCtx *lc, ScSpan span) {
+    for (const ScOwnerTemp *temp = lc->owners; temp != nullptr; temp = temp->next) {
+        ScMirPlace place = sc_place_local(temp->local);
+        if (temp->plan->moved_depth != 0) {
+            sc_drop_beside(lc, temp->plan, place, temp->plan->type, temp->plan->moved_depth, span);
+        } else {
+            sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DROP, .span = span, .dst = place, .exit_action = temp->plan->action });
+        }
+    }
+    lc->owners = nullptr;
+}
+
+
 static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_LOCAL_NONE;
     bool is_callee = e == lc->callee;
@@ -768,6 +832,7 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
     if (is_callee && result != SC_LOCAL_NONE) {
         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(result) });
     }
+    sc_keep_owner(lc, e, result);
     if (is_value) sc_finish_value(lc, outer_assign);
     if (assign.retarget && e->binary.op == SC_TOK_EQ && sc_type_contains_reference(e->binary.lhs->ty)) {
         sc_mir_ref(lc, SC_REF_STORE, e->span, assign.storage, sc_place_local(result));
@@ -777,6 +842,7 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
     if (e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
         sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(result), sc_place_local(SC_LOCAL_NONE));
     }
+    if (lc->expr_depth == 0) sc_end_full_expr(lc, e->span);
 #ifdef SC_VERIFY_CONDITION
     sc_verify_expression(lc->fn, lc->cur_block, e, result);
 #endif
@@ -827,12 +893,21 @@ static ScMirPlace sc_ref_pointee(const ScLowerCtx *lc, uint32_t local) {
     return place;
 }
 
+/* `n->v` reads an owner without moving it, so its evaluated value is only a
+ * view. What the owner points to lives as long as the place it was read from. */
+static void sc_read_owner(ScLowerCtx *lc, const ScExpr *e, ScMirPlace place) {
+    if (e->ty == nullptr || !sc_type_is_owned(e->ty)) return;
+    lc->owner_read = e;
+    lc->owner_place = place;
+}
+
 static ScMirPlace sc_ref_indirect(ScLowerCtx *lc, const ScExpr *e) {
     uint32_t local = sc_lower_expr(lc, e, nullptr, false);
     if (e->ty != nullptr && e->ty->kind == SC_TY_PTR && e->ty->ptr.is_nullable &&
         sc_type_contains_owning_array(e->ty->ptr.inner)) {
         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(local) });
     }
+    if (lc->owner_read == e) return lc->owner_place;
     return sc_ref_pointee(lc, sc_ref_snapshot(lc, local, e->span));
 }
 
@@ -932,6 +1007,50 @@ static bool sc_named_field_read(const ScLowerCtx *lc, const ScExpr *e, ScMirPlac
            out->local < lc->fn->local_count && out->field_depth != 0;
 }
 
+/* An access through a reference uses the evaluated value that supplied the
+ * address, wherever it was read from, such as `h.k` in `h.k[0].a`. */
+static void sc_use_holder(ScLowerCtx *lc, ScMirPlace storage, ScSpan span) {
+    if (!storage.has_deref || storage.local >= lc->fn->local_count) return;
+    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = span, .src = sc_place_local(storage.local) });
+}
+
+/* The last reference the place `e` is reached through: `h.k` in `h.k[0].a`.
+ * What an owner points to belongs to the place that holds the owner. */
+static const ScExpr *sc_place_holder(const ScExpr *e) {
+    while (true) {
+        const ScExpr *base = e->kind == SC_EXPR_MEMBER ? e->member.base
+            : e->kind == SC_EXPR_INDEX ? e->index.base
+            : e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_STAR ? e->unary.operand : nullptr;
+        if (base == nullptr || sc_type_is_reference(base->ty)) return base;
+        e = base;
+    }
+}
+
+/* Whether a write to `e` already names the reference it goes through. */
+static bool sc_holder_named(const ScExpr *e) {
+    const ScExpr *holder = sc_place_holder(e);
+    return holder != nullptr && holder->kind == SC_EXPR_IDENT;
+}
+
+/* `place` names `e` by its path from a variable. When that path loads a
+ * reference on the way, a borrow of `e` also depends on the loaded value:
+ * return `e` as seen from it. */
+static const ScMirPlace *sc_borrow_through(ScLowerCtx *lc, const ScExpr *e, ScMirPlace place, ScMirPlace storage) {
+    ScMirPlace holder = {};
+    if (!storage.has_deref || storage.local >= lc->fn->local_count || storage.local == place.local) return nullptr;
+    const ScExpr *loaded = sc_place_holder(e);
+    if (loaded == nullptr || loaded->kind == SC_EXPR_IDENT || !sc_extract_place(lc, loaded, &holder)) return nullptr;
+    ScMirPlace *through = sc_arena_alloc(lc->arena, ScMirPlace);
+    *through = sc_place_local(storage.local);
+    through->has_deref = true;
+    through->has_index = place.has_index;
+    for (uint32_t i = holder.field_depth; i < place.field_depth; ++i) {
+        through->fields[through->field_depth++] = place.fields[i];
+    }
+    if (place.overlap_at > holder.field_depth) through->overlap_at = place.overlap_at - holder.field_depth;
+    return through;
+}
+
 /* Structural extraction cannot name a pointer returned by a call. Its
  * evaluated holder is still available. Keep the full reference path for
  * region analysis and use a conservative root for borrow conflicts. */
@@ -942,6 +1061,27 @@ static bool sc_computed_pointer(const ScLowerCtx *lc, ScMirPlace storage, ScMirP
     out->has_deref = true;
     out->has_index = storage.has_index;
     return true;
+}
+
+/* A place without a name, as seen from the value evaluated for its base. */
+static ScMirPlace sc_computed_place(ScMirPlace storage) {
+    ScMirPlace place = sc_place_local(storage.local);
+    place.has_deref = storage.has_deref;
+    place.has_index = storage.has_index;
+    return place;
+}
+
+/* `&place` or `base[lo..hi]` whose place has no name, such as `f(&x)->a`. It
+ * borrows through the value that was evaluated for its base, so the result
+ * keeps that value's loans, and dropping a temporary owner invalidates it. */
+static void sc_borrow_computed(ScLowerCtx *lc, ScMirPlace storage, uint32_t result, bool is_mut, ScSpan span) {
+    if (storage.local >= lc->fn->local_count) {
+        sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = span, .dst = sc_place_local(result),
+                                    .src = sc_place_local(SC_LOCAL_NONE) });
+        return;
+    }
+    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BORROW, .span = span, .dst = sc_place_local(result),
+                                .src = sc_computed_place(storage), .is_mut = is_mut });
 }
 
 static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
@@ -1043,10 +1183,10 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         .dst = sc_place_local(tmp),
                         .src = pl,
                         .is_mut = want_mut,
+                        .through = sc_borrow_through(lc, operand, pl, storage),
                     });
                 } else {
-                    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span,
-                                                .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+                    sc_borrow_computed(lc, storage, tmp, want_mut, e->span);
                 }
                 sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), storage);
                 return tmp;
@@ -1073,6 +1213,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     .dst = sc_place_local(tmp),
                     .src = sc_place_local(SC_LOCAL_NONE),
                 });
+                if (sc_type_is_owned(ty)) sc_read_owner(lc, e, sc_ref_pointee(lc, sc_ref_snapshot(lc, ptr_loc, e->span)));
                 if (sc_type_contains_reference(ty)) {
                     sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), sc_ref_pointee(lc, ptr_loc));
                     sc_ref_use(lc, tmp, e->span);
@@ -1085,6 +1226,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 ScMirPlace storage = sc_ref_place(lc, e->unary.operand);
                 ScMirPlace pl = {};
                 if (sc_extract_place(lc, e->unary.operand, &pl)) {
+                    sc_use_holder(lc, storage, e->span);
                     sc_mir_emit(lc, (ScMirStmt){
                         .kind = SC_MIR_READ_PLACE,
                         .span = e->span,
@@ -1152,6 +1294,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     });
                 }
                 if (has_place) {
+                    if (!lhs_pl.has_deref || !sc_holder_named(e->binary.lhs)) sc_use_holder(lc, storage, e->span);
                     if (lhs_pl.has_deref) {
                         /* Writing through a pointer: `*p = v` or `p->f = v` */
                         sc_mir_emit(lc, (ScMirStmt){
@@ -1238,6 +1381,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 ScMirPlace lhs_pl = {};
                 if (sc_extract_place(lc, e->binary.lhs, &lhs_pl) ||
                     sc_computed_pointer(lc, storage, &lhs_pl)) {
+                    if (!lhs_pl.has_deref || !sc_holder_named(e->binary.lhs)) sc_use_holder(lc, storage, e->span);
                     if (lhs_pl.has_deref) {
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_NULL_CHECK, .span = e->span, .src = sc_place_local(lhs_pl.local) });
                         sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = lhs_pl, .src = storage });
@@ -1305,9 +1449,11 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         .dst = sc_place_local(SC_LOCAL_NONE),
                     });
                 }
+                sc_use_holder(lc, storage, e->span);
             }
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+            if (!slice_member) sc_read_owner(lc, e, projected ? storage : sc_ref_member(lc, storage, e));
             if (sc_type_contains_reference(ty)) {
                 if (slice_member) {
                     sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), sc_ref_pointee(lc, base_loc));
@@ -1337,9 +1483,12 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 ScMirPlace access = has_base && e->index.base->kind == SC_EXPR_IDENT ? base_pl : storage;
                 access.has_deref = true;
                 sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_READ, .span = e->span, .src = access });
+            } else {
+                sc_use_holder(lc, storage, e->span);
             }
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+            sc_read_owner(lc, e, sc_ref_project(lc, storage, SC_FIELD_ELEMENT));
             if (sc_type_contains_reference(ty)) {
                 sc_mir_ref(lc, SC_REF_LOAD, e->span, sc_place_local(tmp), sc_ref_project(lc, storage, SC_FIELD_ELEMENT));
                 sc_ref_use(lc, tmp, e->span);
@@ -1362,22 +1511,22 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             (void)sc_lower_expr(lc, e->subslice.hi, nullptr, false);
             sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_BOUNDS_CHECK, .span = e->span });
             uint32_t tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
+            bool want_mut = (ty->kind == SC_TY_SLICE && !ty->slice.is_const_elem);
+            if (expected_ty != nullptr && expected_ty->kind == SC_TY_SLICE && expected_ty->slice.is_const_elem) {
+                want_mut = false;
+            }
             if (has_pl) {
                 if (base->ty->kind == SC_TY_SLICE && !sc_type_is_owned(base->ty)) base_pl = storage;
-                bool want_mut = (ty->kind == SC_TY_SLICE && !ty->slice.is_const_elem);
-                if (expected_ty != nullptr && expected_ty->kind == SC_TY_SLICE &&
-                    expected_ty->slice.is_const_elem) {
-                    want_mut = false;
-                }
                 sc_mir_emit(lc, (ScMirStmt){
                     .kind = SC_MIR_BORROW,
                     .span = e->span,
                     .dst = sc_place_local(tmp),
                     .src = base_pl,
                     .is_mut = want_mut,
+                    .through = sc_borrow_through(lc, base, base_pl, storage),
                 });
             } else {
-                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_INIT, .span = e->span, .dst = sc_place_local(tmp), .src = sc_place_local(SC_LOCAL_NONE) });
+                sc_borrow_computed(lc, storage, tmp, want_mut, e->span);
             }
             sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(tmp), storage);
             return tmp;
@@ -1468,7 +1617,9 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         ref_args[i] = tmp;
                         ScMirPlace array;
                         arg_locs[i] = SC_LOCAL_NONE;
-                        if (sc_extract_place(lc, arg, &array)) {
+                        bool named = sc_extract_place(lc, arg, &array);
+                        if (!named) array = sc_computed_place(storage);
+                        if (named || array.local < lc->fn->local_count) {
                             bool is_mut = sc_type_is_mut_borrow(param_ty);
                             sc_mir_emit(lc, (ScMirStmt){
                                 .kind = SC_MIR_BORROW,
@@ -1477,6 +1628,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                                 .src = array,
                                 .is_mut = is_mut,
                                 .is_two_phase = is_mut && i == 0 && e->call.arg_count > 1,
+                                .through = named ? sc_borrow_through(lc, arg, array, storage) : nullptr,
                             });
                             arg_locs[i] = tmp;
                         }

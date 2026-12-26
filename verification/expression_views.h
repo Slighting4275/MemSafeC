@@ -59,8 +59,8 @@ static bool ex_range_events(const ScMirFunc *fn,const ScMirStmt *s,const ScExpr 
     }
     const ScMirStmt *guard=s+6,*bind=s+7,*addr=s+8;
     if(guard->kind!=SC_MIR_BOUNDS_CHECK||guard->span.offset!=e->span.offset||
-       bind->kind!=(nested?SC_MIR_INIT:SC_MIR_BORROW)||bind->dst.local>=fn->local_count||
-       !fn->locals[bind->dst.local].is_temp||(!nested&&(!bind->is_mut||bind->src.local!=backing)))return false;
+       bind->kind!=SC_MIR_BORROW||bind->dst.local>=fn->local_count||
+       !fn->locals[bind->dst.local].is_temp||!bind->is_mut||bind->src.local!=backing||bind->src.has_deref!=nested)return false;
     return addr->kind==SC_MIR_REF&&addr->ref_kind==SC_REF_ADDRESS&&addr->src.local==backing&&
            addr->src.has_deref==nested&&addr->dst.local==bind->dst.local&&addr->span.offset==e->span.offset;
 }
@@ -193,14 +193,15 @@ static void ex_indirect(ScTargetInfo *target,FILE *out){
     const ScExpr *p=e->binary.lhs->unary.operand,*v=e->binary.rhs;
     REQUIRE(p->kind==SC_EXPR_CALL&&v->kind==SC_EXPR_CALL);
     const ScMirFunc *f=ex_mir(&fe,d);
-    REQUIRE(f&&f->block_count&&f->blocks[0].stmt_count>=13);
+    REQUIRE(f&&f->block_count&&f->blocks[0].stmt_count>=14);
     const ScMirStmt *s=f->blocks[0].stmts;
     uint32_t ptr=s[9].dst.local;
     REQUIRE(s[4].kind==SC_MIR_CALL&&s[4].callee_name==v->call.callee->ident&&
         s[9].kind==SC_MIR_CALL&&s[9].callee_name==p->call.callee->ident&&ptr<f->local_count&&
         s[10].kind==SC_MIR_DROP&&s[10].src.local==ptr&&s[10].src.has_deref&&
-        s[10].exit_action==e->binary.overwrite&&s[11].kind==SC_MIR_NULL_CHECK&&s[11].src.local==ptr&&
-        s[12].kind==SC_MIR_DEREF_WRITE&&s[12].dst.local==ptr&&s[12].src.local==ptr&&s[12].dst.has_deref);
+        s[10].exit_action==e->binary.overwrite&&s[11].kind==SC_MIR_DEREF_READ&&s[11].src.local==ptr&&
+        s[12].kind==SC_MIR_NULL_CHECK&&s[12].src.local==ptr&&
+        s[13].kind==SC_MIR_DEREF_WRITE&&s[13].dst.local==ptr&&s[13].src.local==ptr&&s[13].dst.has_deref);
     fprintf(out,"indirect %u %u %u\n",v->span.offset,p->span.offset,ptr);
     ex_execute(path,"expression-order",0,"12344");
     sc_frontend_destroy(&fe);

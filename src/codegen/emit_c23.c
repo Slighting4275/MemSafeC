@@ -960,10 +960,19 @@ static void sc_emit_expr_value(ScEmitter *em, const ScExpr *e, bool is_move_pos,
     em->lvalue_ctx = lv;
 }
 
+/* A temporary that is dropped whole is read or borrowed where it is kept. */
+static void sc_emit_kept_value(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
+    const ScTemporaryDrop *capture = e != nullptr ? e->capture_temporary : nullptr;
+    bool kept = capture != nullptr && capture->moved_depth == 0;
+    if (kept) fputs("(*({ (void)", em->out);
+    sc_emit_expr_value(em, e, is_move_pos, target_ty);
+    if (kept) fprintf(em->out, "; &%s.value; }))", sc_intern_str(em->intern, capture->storage));
+}
+
 static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const ScType *target_ty) {
     const ScTemporaryDrop *plan = e != nullptr ? e->temporary_drops : nullptr;
     if (plan == nullptr) {
-        sc_emit_expr_value(em, e, is_move_pos, target_ty);
+        sc_emit_kept_value(em, e, is_move_pos, target_ty);
         return;
     }
     bool yields_value = e->ty->kind != SC_TY_PRIM || e->ty->prim != SC_PRIM_VOID;
@@ -973,7 +982,7 @@ static void sc_emit_expr(ScEmitter *em, const ScExpr *e, bool is_move_pos, const
     sc_emit_call_sequence_decls(em, e->call_sequences);
     sc_indent(em);
     fputs(yields_value ? "auto _sc_expr_result = (" : "(void)(", em->out);
-    sc_emit_expr_value(em, e, is_move_pos, target_ty);
+    sc_emit_kept_value(em, e, is_move_pos, target_ty);
     fputs(");\n", em->out);
     sc_emit_temporary_drops(em, plan);
     if (yields_value) {

@@ -184,7 +184,7 @@ static bool prefix_steps(const char *unit) {
     if (!begin.next || !issue.next || !call.next || !activate.next || !copy.next) return false;
     need(&begin,"bool growth=");
     if (loan_literal(&begin) || begin.rejected) return false;
-    if (!need(&issue,"growth|=sc_extend_ancestry(loans,lid,&st->loans[ln->place.local]);") ||
+    if (!need(&issue,"growth|=sc_extend_ancestry(loans,lid,&st->loans[parent]);") ||
         !need(&call,"growth|=sc_extend_ancestry(loans,site,&st->loans[src]);}sc_bitset_clear_all(&st->loans[dst]);")) return false;
     need(&activate,"if(sc_bitset_test(&st->loans[arg],k)");
     bool disjoin=borrow_choice(&activate,"||","&&");

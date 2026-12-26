@@ -133,9 +133,10 @@ static bool verify_borrow_projection_sites(const char *unit) {
     if (transfer == nullptr) return false;
     return cleanup_body(transfer, "case SC_MIR_BORROW: {",
         "uint32_t lid = stmt_loan_map[i]; if (lid >= n_loans) break; const ScLoan *ln = &loans[lid];"
-        "bool derived = ln->ancestors.words != nullptr && ln->place.local < n_locals;"
-        "if (derived) {growth |= sc_extend_ancestry(loans, lid, &st->loans[ln->place.local]);"
-        "sc_report_if_invalid(diag, st, loans, n_loans, ln->place.local, n_locals, s->span);}"
+        "uint32_t parent = ln->through != nullptr ? ln->through->local : ln->place.local;"
+        "bool derived = ln->ancestors.words != nullptr && parent < n_locals;"
+        "if (derived) {growth |= sc_extend_ancestry(loans, lid, &st->loans[parent]);"
+        "sc_report_if_invalid(diag, st, loans, n_loans, parent, n_locals, s->span);}"
         "if (!ln->is_two_phase) { sc_invalidate_conflicting(st, n_locals, loans, n_loans, ln->place, ln->is_mut,"
         "s->dst.local, s->span, ln->is_mut ? \"conflicting mutable borrow occurs here\" : \"conflicting shared borrow occurs here\"); }"
         "if (s->dst.local < n_locals) { sc_bitset_clear_all(&st->loans[s->dst.local]);"

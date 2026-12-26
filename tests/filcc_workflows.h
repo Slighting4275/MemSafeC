@@ -39,6 +39,7 @@ const char *trap_message(TestBackend backend);
 void lifetime_tests(const char *mode);
 void type_equality(void);
 void expressions(void);
+void temporaries(void);
 void io_workflow(const char *mode, int argc, char **argv);
 void img_workflow(const char *mode, int argc, char **argv);
 void pack_workflow(const char *mode, const char *baseline);

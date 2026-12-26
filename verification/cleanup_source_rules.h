@@ -166,6 +166,7 @@ static bool verify_cleanup_annotations(const char *unit) {
         "memcpy(may, &may_in[b * n_locals], n_locals * sizeof(ScMoveState));"
         "for (size_t i = 0; i < bb->stmt_count; ++i) { const ScMirStmt *s = &bb->stmts[i];"
         "if (s->kind == SC_MIR_DROP && s->drop_phase == SC_MIR_DROP_CAPTURED) continue;"
+        "if (sc_is_field_drop(s)) { sc_record_owns(s->exit_action, SC_MV_INIT, SC_MV_INIT); continue; }"
         "if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->dst.local < n_locals) {"
         "sc_record_owns(s->exit_action, tmp[s->dst.local], may[s->dst.local]); }"
         "else if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->exit_action->overwrite) {"

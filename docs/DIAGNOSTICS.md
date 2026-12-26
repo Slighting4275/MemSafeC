@@ -32,7 +32,7 @@ A pointer, slice or array parameter may add `const` or `volatile` to what it ref
 
 A cast converts between arithmetic types: integers, enums, `bool`, `_BitInt` and floating types. `(void)` discards any value. `SC0214` rejects a cast to or from a record, slice or array, even to the same type, since it would reinterpret bytes as a pointer or length. `SC0203` rejects a cast to or from a pointer, including `nullptr` and an array or function, which stand for their address.
 
-The arms of `?:` must be both arithmetic, both pointers, both arrays, or two values of the same record or slice type, and `nullptr` goes only with a pointer. The result is `_Static` only if both arms are, so `k ? s : &x` is an ordinary pointer; `nullptr` leaves `_Static` alone. It is `_Nullable` or `_Noescape` if either arm is, and points to `const` or `volatile` if either arm does. Arrays of different lengths give the shorter length. A floating arm makes the result floating.
+The arms of `?:` must be both arithmetic, both pointers, both arrays, or two values of the same record or slice type, and `nullptr` goes only with a pointer. The result is `_Static` only if both arms are, so `k ? s : &x` is an ordinary pointer and `SC0405` rejects it for a `_Static` variable; `nullptr` leaves `_Static` alone. It is `_Nullable` or `_Noescape` if either arm is, and points to `const` or `volatile` if either arm does. Arrays of different lengths give the shorter length. A floating arm makes the result floating.
 
 `==` and `!=` compare two arithmetic values or two pointers. Pointers may differ in the outermost `const` or `volatile` of what they point to, and `void *` compares with any object pointer. Records and slices do not compare. Write a null pointer as `nullptr`, not `0`: the null checks that `SC0501` asks for only recognize `nullptr`.
 
@@ -41,6 +41,10 @@ The other operators check their operands too. `+`, `-`, `*`, `/`, `<` and the li
 `const` on an array, directly or through a typedef, is `const` on its elements at every depth. A record with a `const` member cannot be assigned as a whole. An array parameter such as `int x[2]` is a mutable borrow of the caller's array and `const int x[2]` a shared one, so `SC0401` applies to them as to pointers.
 
 A value that a call, assignment, `?:` or cast yields has no address: `&f().v`, `f().a[0..]` and `f().v = 1` report `SC0229`. Store it in a variable first. An array inside such a value may be passed only to a function that cannot keep a pointer to it.
+
+An owned value that nothing takes over, as in `make();` or `make().size`, is dropped at the end of the full expression. `SC0401` reports a borrow of it that is used later, such as `const int *q = &make(p)->a; use(q);`. Store the owner in a variable first. `SC0401` also follows a borrow through references held in fields, elements and call results: `&h.k->a` ends when the storage `h.k` points to is moved, dropped or changed, even if `h` itself is not.
+
+`_Static` is checked against where a reference came from, not against how its variable was declared. `const int *q = &global; return q;` may be returned as `_Static`. `SC0405` reports a reference to a local, a `thread_local`, or a parameter without `_Static` stored in a `_Static` variable, field, element or argument, and `SC0404` or `SC0402` reports one that is returned. `SC0405` and `SC0402` likewise report a `_Noescape` parameter that is stored or returned.
 
 `SC0227` also reports a function declared again with another type, in the same file or in another file of the program. The return type, the number of parameters and the type of each must match, including `_Nullable`, `_Owned`, `_Static`, `_Noescape`, `_BitInt` width and signedness, and `const` behind a pointer, in a slice or on array elements. `const` on a parameter that is itself a copy does not count, so `int f(int n);` matches `int f(const int n) { ... }`. Declarations that require different locks report `SC0703`.
 

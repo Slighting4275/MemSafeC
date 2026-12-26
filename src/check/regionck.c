@@ -574,6 +574,7 @@ static bool sc_arena_encloses(const ScStmt *outer, const ScStmt *inner) {
     return false;
 }
 
+static bool sc_region_is_noescape(const ScRegionOrigin *origin);
 static bool sc_region_outlives(const ScRegionCheck *check, uint32_t value, uint32_t target) {
     const ScRegionOrigin *src = &check->origins[value];
     const ScRegionOrigin *dst = &check->origins[target];
@@ -597,6 +598,7 @@ static bool sc_region_outlives(const ScRegionCheck *check, uint32_t value, uint3
         if (src->input_member == SC_LOCAL_NONE && sc_region_is_static(src->parameter->type)) return true;
         if (dst->kind == SC_REGION_LOCAL || dst->kind == SC_REGION_ARENA) return true;
         if (dst->kind == SC_REGION_PARAM) {
+            if (sc_region_is_noescape(src)) return false;
             if (check->infer_outlives && dst->view.layout != nullptr) return true;
             const ScType *in = check->fn->locals[src->local].type;
             const ScType *out = check->fn->locals[dst->local].type;
@@ -748,6 +750,12 @@ static void sc_region_record_store(ScRegionCheck *check, const ScBitSet *state, 
     }
 }
 
+static uint32_t sc_region_not_static(const ScRegionCheck *check, const ScBitSet *value, const ScType *want,
+                                     const ScType *got);
+static bool sc_region_check_static(const ScRegionCheck *check, const ScBitSet *value, const ScType *want,
+                                   const ScType *got, ScDiagEngine *diag, ScSpan span);
+static const ScType *sc_region_view_type(ScRegionView view);
+
 static bool sc_region_store(ScRegionCheck *check, ScBitSet *state, const ScMirStmt *stmt, ScDiagEngine *diag) {
     ScMirPlace dst = stmt->dst;
     ScRegionView source = sc_region_local_view(check, stmt->src);
@@ -764,6 +772,12 @@ static bool sc_region_store(ScRegionCheck *check, ScBitSet *state, const ScMirSt
     }
     for (uint32_t i = 0; i < sc_region_width(source) && diag != nullptr; ++i) {
         if (sc_region_check_store(check, &state[source.slot + i], targets, diag, stmt->span)) break;
+    }
+    const ScBitSet *stored = sc_region_width(source) == 1 ? &state[source.slot] : fallback;
+    for (uint32_t id = 0; id < check->origin_count && diag != nullptr; ++id) {
+        if (!sc_bitset_test(targets, id)) continue;
+        ScRegionView place = dst.has_deref ? sc_region_target_view(check, id, dst) : sc_region_local_view(check, dst);
+        if (sc_region_check_static(check, stored, sc_region_view_type(place), sc_region_view_type(source), diag, stmt->span)) break;
     }
     /* Snapshot only the source leaves. A previous destination can alias
      * a later source, including inside one shifted aggregate. */
@@ -789,11 +803,16 @@ static void sc_region_check_return(const ScRegionCheck *check, const ScBitSet *s
     for (uint32_t i = 0; i < sc_region_width(view); ++i) {
         for (uint32_t id = SC_REGION_NULL + 1; id < check->origin_count; ++id) {
             ScRegionKind kind = check->origins[id].kind;
-            if ((kind == SC_REGION_LOCAL || kind == SC_REGION_ARENA) && sc_bitset_test(&state[view.slot + i], id)) {
+            if ((kind == SC_REGION_LOCAL || kind == SC_REGION_ARENA || sc_region_is_noescape(&check->origins[id])) &&
+                sc_bitset_test(&state[view.slot + i], id)) {
                 sc_region_escape(check, diag, stmt->span, id, true);
                 return;
             }
         }
+    }
+    const ScBitSet *value = sc_region_width(view) == 1 ? &state[view.slot] : sc_region_untracked(check, stmt->src.local);
+    if (sc_region_not_static(check, value, check->fn->ret_type, sc_region_view_type(view)) != SC_REGION_NULL) {
+        sc_diag_error(diag, "SC0404", stmt->span, "returned pointer does not satisfy required 'static lifetime");
     }
 }
 
@@ -1161,9 +1180,9 @@ static void sc_region_opaque_call(ScRegionCheck *check, ScBitSet *state, const S
         for (uint32_t l = 0; l < sc_region_width(actual); ++l) {
             const ScType *leaf = formal != nullptr && formal->kind == SC_TY_PTR
                 ? formal : sc_region_leaf_type(actual.layout, l);
-            if (leaf->kind == SC_TY_PTR && leaf->ptr.is_noescape) continue;
             const ScBitSet *input = &state[actual.slot + l];
-            (void)sc_bitset_union_with(&check->mapped, input);
+            /* _Noescape covers the reference itself, not references read through it. */
+            if (leaf->kind != SC_TY_PTR || !leaf->ptr.is_noescape) (void)sc_bitset_union_with(&check->mapped, input);
             for (uint32_t id = SC_REGION_NULL + 1; id < check->origin_count; ++id) {
                 if (!sc_bitset_test(input, id)) continue;
                 ScRegionView memory = check->origins[id].view;
@@ -1221,9 +1240,66 @@ static void sc_region_mutations(ScRegionCheck *check, const ScBitSet *targets, u
     }
 }
 
+/* Function bodies and opaque calls trust a _Static reference, so every value
+ * that acquires the qualifier has to refer to static storage. */
+static uint32_t sc_region_not_static(const ScRegionCheck *check, const ScBitSet *value, const ScType *want,
+                                     const ScType *got) {
+    if (want == nullptr || !sc_region_is_static(want) || (got != nullptr && sc_region_is_static(got))) return SC_REGION_NULL;
+    for (uint32_t id = 0; id < check->origin_count; ++id) {
+        const ScRegionOrigin *origin = &check->origins[id];
+        if (origin->kind == SC_REGION_STATIC || origin->kind == SC_REGION_NULL || !sc_bitset_test(value, id)) continue;
+        if (origin->kind == SC_REGION_PARAM && origin->input_member == SC_LOCAL_NONE &&
+            sc_region_is_static(origin->parameter->type)) continue;
+        return id;
+    }
+    return SC_REGION_NULL;
+}
+
+static bool sc_region_check_static(const ScRegionCheck *check, const ScBitSet *value, const ScType *want,
+                                   const ScType *got, ScDiagEngine *diag, ScSpan span) {
+    uint32_t id = diag == nullptr ? SC_REGION_NULL : sc_region_not_static(check, value, want, got);
+    if (id == SC_REGION_NULL) return false;
+    ScRegionKind kind = check->origins[id].kind;
+    if (kind == SC_REGION_LOCAL || kind == SC_REGION_PARAM || kind == SC_REGION_ARENA) {
+        sc_region_escape(check, diag, span, id, false);
+    } else {
+        sc_diag_error(diag, "SC0405", span, "cannot prove that a _Static reference refers to static storage");
+    }
+    return true;
+}
+
+static const ScType *sc_region_view_type(ScRegionView view) {
+    return view.layout == nullptr ? nullptr : view.layout->type;
+}
+
+static bool sc_region_is_noescape(const ScRegionOrigin *origin) {
+    return origin->kind == SC_REGION_PARAM && origin->input_member == SC_LOCAL_NONE &&
+           origin->parameter->type->kind == SC_TY_PTR && origin->parameter->type->ptr.is_noescape;
+}
+
+static void sc_region_check_copy(const ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *stmt,
+                                 ScDiagEngine *diag) {
+    ScRegionView src = sc_region_local_view(check, stmt->src);
+    const ScBitSet *value = sc_region_width(src) == 1 ? &state[src.slot] : sc_region_untracked(check, stmt->src.local);
+    (void)sc_region_check_static(check, value, sc_region_view_type(sc_region_local_view(check, stmt->dst)),
+                                 sc_region_view_type(src), diag, stmt->span);
+}
+
+static void sc_region_check_arguments(const ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *call,
+                                      ScDiagEngine *diag) {
+    for (uint32_t a = 0; a < call->call_arg_count; ++a) {
+        const ScType *formal = sc_region_formal(call, a);
+        if (formal == nullptr || formal->kind != SC_TY_PTR) continue;
+        uint32_t local = call->ref_args[a];
+        (void)sc_region_check_static(check, sc_region_argument_leaf(check, state, call, a, 0), formal,
+                                     local < check->fn->local_count ? check->fn->locals[local].type : nullptr, diag, call->span);
+    }
+}
+
 static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStmt *stmt, ScDiagEngine *diag) {
     const ScRegionCheck *callee = sc_region_callee(check->program, stmt->callee_name);
     ScRegionView dst = sc_region_local_view(check, stmt->dst);
+    sc_region_check_arguments(check, state, stmt, diag);
     if (callee == nullptr) {
         sc_region_opaque_call(check, state, stmt, dst, diag);
         return true;
@@ -1730,6 +1806,7 @@ static bool sc_region_transfer(ScRegionCheck *check, const ScMirBlock *block,
             case SC_MIR_REF:
                 switch (stmt->ref_kind) {
                     case SC_REF_COPY:
+                        sc_region_check_copy(check, state, stmt, diag);
                         sc_region_write_values(check, state, state, dst, sc_region_local_view(check, stmt->src),
                                                sc_region_untracked(check, stmt->src.local), false);
                         break;

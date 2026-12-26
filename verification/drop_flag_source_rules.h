@@ -266,7 +266,8 @@ static bool verify_flag_temporary_construction(const char *unit) {
         "ScStmt *call = sc_glue_expr_stmt(tc, sc_glue_call(tc, drop_fn, signature, sc_glue_address_of(tc, place)));"
         "ScTemporaryDrop *plan = ((ScTemporaryDrop *)sc_arena_calloc_aligned((tc->ctx->arena), 1, sizeof(ScTemporaryDrop), alignof(ScTemporaryDrop)));"
         "*plan = (ScTemporaryDrop){.storage = storage, .live = live, .type = type,"
-        ".drop = sc_glue_if(tc, guard, call), .next = full->temporary_drops,};"
+        ".drop = sc_glue_if(tc, guard, call), .next = full->temporary_drops,"
+        ".moved = path, .moved_depth = count,};"
         "if (destructors != nullptr) plan->drop_destructors = plan->drop;"
         "base->capture_temporary = plan; full->temporary_drops = plan; }") &&
         cleanup_body(unit, "static void sc_plan_temporary_move(ScTypeChecker *tc, ScExpr *e) {",

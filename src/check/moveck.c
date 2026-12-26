@@ -74,6 +74,12 @@ static void sc_check_field_write(ScDiagEngine *diag, const ScMirFunc *fn, const 
                  "assign the whole struct instead");
 }
 
+/* The drop of one field of a temporary record that lost another: the record
+ * counts as moved, but this field is still there. */
+static bool sc_is_field_drop(const ScMirStmt *s) {
+    return s->kind == SC_MIR_DROP && s->exit_action != nullptr && !s->exit_action->overwrite && s->dst.field_depth != 0;
+}
+
 static void sc_transfer_stmt(const ScMirFunc *fn, const ScMirStmt *s, ScMoveState *st, ScDiagEngine *diag) {
     switch (s->kind) {
         case SC_MIR_INIT:
@@ -308,6 +314,10 @@ static void sc_check_moves_func(ScDiagEngine *diag, const ScMirFunc *fn) {
         for (size_t i = 0; i < bb->stmt_count; ++i) {
             const ScMirStmt *s = &bb->stmts[i];
             if (s->kind == SC_MIR_DROP && s->drop_phase == SC_MIR_DROP_CAPTURED) continue;
+            if (sc_is_field_drop(s)) {
+                sc_record_owns(s->exit_action, SC_MV_INIT, SC_MV_INIT);
+                continue;
+            }
             if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->dst.local < n_locals) {
                 sc_record_owns(s->exit_action, tmp[s->dst.local], may[s->dst.local]);
             } else if (s->kind == SC_MIR_DROP && s->exit_action != nullptr && s->exit_action->overwrite) {

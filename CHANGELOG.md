@@ -16,7 +16,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **`==` and `!=`:** Comparing a pointer with a number, pointers to different types, or records or slices reports `SC0214`. The native backend compiled all of these.
 - **Programs to update:** `p == 0` must be `p == nullptr`. Null checks already recognized only `nullptr`.
 - **Slices passed through a function pointer (`src/codegen/emit_c23.c`):** Passing `T[_Slice]` where the pointed-to function takes `const T[_Slice]` made `emit-c` and `--backend=filcc` write C that `filcc` rejects. The slice is now converted as in a direct call.
-- **Tests (`tests/filcc_types.c`, `tests/types/conversions.sc`, `tests/multi_tu_wf_test.c`):** `type-equality` now also declares a function twice with each of its 97 pairs of types, and uses the pointer and slice pairs as arms of `?:` and operands of `==`. It checks 88 single lines and rejects six more unsound programs. The multi-TU suite declares 12 mismatched functions in either order, and runs matching ones on `filcc` and native.
+- **Tests (`tests/filcc_types.c`, `tests/types/conversions.sc`, `tests/multi_tu_wf_test.c`):** `type-equality` now also declares a function twice with each of its 97 pairs of types, and uses the pointer and slice pairs as arms of `?:` and operands of `==`. It checks 86 single lines and rejects six more unsound programs. The multi-TU suite declares 12 mismatched functions in either order, and runs matching ones on `filcc` and native.
 
 ### Both backends agree on operators, qualifiers and evaluation order (`fix/sema-casts-and-redecls`)
 
@@ -33,7 +33,20 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **Compound literals:** `(int[2]){7, 8}[i]`, `(struct S){4}.v` and `sizeof (int[2]){1, 2}` parse as in C.
 - **`auto`:** `auto x = c;` drops the `const` of `c`, and `auto y = 1 + 2.5;` is a `double`. It took the type of the first operand.
 - **Programs to update:** `if (array)` is an error. A record with a `const` member cannot be assigned as a whole. An array cannot be passed twice to mutable parameters. C code that names the type of a slice of arrays, function pointers or volatile elements must use the new name instead of `sc_slice_any` or the plain one.
-- **Tests (`tests/filcc_expressions.c`, `tests/types/expressions.sc`):** The new `expressions` step of `make safety-test` rejects 125 programs, compares 236 cases on `filcc` and native, and checks that 7 out-of-bounds accesses trap on both.
+- **Tests (`tests/filcc_expressions.c`, `tests/types/expressions.sc`):** The new `expressions` step of `make safety-test` rejects 126 programs, compares 236 cases on `filcc` and native, and checks that 7 out-of-bounds accesses trap on both.
+
+### Temporaries are dropped, and borrows end with what they point to (`fix/sema-casts-and-redecls`)
+
+- **Temporary owners are dropped ([ADR 0008](docs/adr/0008-temporaries-end-with-their-full-expression.md)):** `make();`, `(void)make().size;` and `f(make().size)` never ran the destructor or freed the memory, on either backend. The value is now dropped at the end of the full expression, in reverse order of creation. A discarded `sc_lock_acquire(&m);` left the mutex locked, so the next lock trapped. It is now released.
+- **Borrows through another reference (`src/mir/lower.c`, `src/check/borrowck.c`):** These programs read or wrote freed or changed storage and were accepted. They now report `SC0401`:
+  - `&f(&x)->a`, `&*f(&x)` and `f(&x)->v[a..b]` recorded no borrow, so `x` could be moved while the result was in use.
+  - `&h.k->a`, `&a[1]->x` and `&(*g)->a` borrowed `h`, `a` or `g`, but not what the loaded pointer refers to. So did an array argument such as `f(h.k->items)`.
+  - `s[0].a`, `(*h.k).a`, `k->items[1].z`, `s[1]++`, `h.s[1] = 4` and `*h.k += 1` did not check that the pointer or slice was still valid.
+- **What an owner points to belongs to its place:** `return &n->v->a;` with an owned `v` was rejected, as if it pointed to a local. The same expression in a caller stayed valid after `n->v` was replaced.
+- **`_Static` follows where a reference came from (`src/check/regionck.c`):** `const int *_Static q = k ? s : &x;` was accepted, as were a local stored in a `_Static` field, element or pointer target, or passed to a `_Static` parameter. These report `SC0405`. `const int *q = &global; return q;` was rejected and now works. A `_Noescape` parameter that is stored or returned is now reported.
+- **Locks (`src/check/threadck.c`):** After `(void)(k ? sc_lock_acquire(&m) : sc_lock_acquire(&m));` the checker took `m` as still held and allowed unguarded access. `g = sc_lock_acquire(&m)` while `g` already holds `m` deadlocks, because the new lock is taken first, and now reports `SC0703`.
+- **Programs to update:** Destructors run for temporaries that used to leak. Keep an owner in a variable if a borrow of it must outlast the expression.
+- **Tests (`tests/filcc_temporaries.c`, `tests/types/temporaries.sc`, `tests/types/owners.sc`):** The new `temporaries` step of `make safety-test` rejects 181 programs and checks when each destructor and free runs in 179 others.
 
 ### Type equality checks every kind and qualifier (`fix/sema-type-equality-soundness`)
 

@@ -60,4 +60,4 @@ The change that made drop dispatch on a tagged union's tag sound landed first, a
 
 - **Drop flags:** lift `SC0308`, and stop leaking a value moved on some paths at scope exit.
 - **Arrays of owned elements** (ADR 0001 decision 9), whose element overwrites then follow decision 3.
-- **Temporaries:** moving a field out of a call result still leaks the rest (ADR 0001).
+- **Temporaries:** completed in [ADR 0008](0008-temporaries-end-with-their-full-expression.md).
