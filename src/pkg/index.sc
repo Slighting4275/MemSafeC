@@ -780,3 +780,12 @@ enum IxStatus sc_index_core_dep(const struct IxNode[_Slice] nodes, const uint8_t
     }
     return IX_OK;
 }
+
+/* What a status of sc_index_core_dep says about the dependency. */
+const uint8_t[_Slice] sc_index_core_dep_error(enum IxStatus status) {
+    switch (status) {
+        case IX_DEP_NOT_OBJECT: return "dep must be a JSON object";
+        case IX_BAD_DEP_KIND: return "dep 'kind' must be null or string";
+        default: return "malformed dep";
+    }
+}

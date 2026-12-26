@@ -3,8 +3,7 @@
 
 #include <stdio.h>
 
-/* The cases for src/pkg/index.sc. They are apart from selfhost_wf_test.c because
- * index_sc.h and toml_sc.h both define sc_slice_c_uint8_t. */
+/* The cases for src/pkg/index.sc, apart from selfhost_wf_test.c for their number. */
 
 typedef struct IndexCounts {
     size_t trees, json_errors, limits, files, urls;

@@ -297,10 +297,18 @@ static const Package PACKAGES[] = {
     { PURE ",\"yanked\":null}", nullptr, "invalid 'yanked' boolean" FOR, IX_BAD_YANKED },
     { PURE ",\"deps\":{}}", nullptr, "invalid 'deps' array" FOR, IX_BAD_DEPS },
     /* Dependencies. */
-    { PURE ",\"deps\":[1]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!48", "", IX_OK },
-    { PURE ",\"deps\":[{\"name\":\"a\"}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!49", "malformed dep" FOR, IX_OK },
-    { PURE ",\"deps\":[{\"req\":\"1\"}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!49", "malformed dep" FOR, IX_OK },
-    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\",\"kind\":1}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!50", "", IX_OK },
+    { PURE ",\"deps\":[1]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!48 dep must be a JSON object",
+      "dep must be a JSON object" FOR, IX_OK },
+    { PURE ",\"deps\":[{\"name\":\"a\"}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!49 malformed dep", "malformed dep" FOR, IX_OK },
+    { PURE ",\"deps\":[{\"req\":\"1\"}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!49 malformed dep", "malformed dep" FOR, IX_OK },
+    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\",\"kind\":1}]}",
+      "\"1.0.0\" \"" SHA "\" \"\" pure  [!50 dep 'kind' must be null or string", "dep 'kind' must be null or string" FOR, IX_OK },
+    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\"},null]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [\"a\" \"1\" \"normal\"!48 dep must be a JSON object",
+      "dep must be a JSON object" FOR, IX_OK },
+    { PURE ",\"deps\":[[\"a\",\"1\"]]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!48 dep must be a JSON object",
+      "dep must be a JSON object" FOR, IX_OK },
+    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\",\"kind\":{}}]}",
+      "\"1.0.0\" \"" SHA "\" \"\" pure  [!50 dep 'kind' must be null or string", "dep 'kind' must be null or string" FOR, IX_OK },
     /* The core leaves names and SemVer to index.c. */
     { PURE ",\"deps\":[{\"name\":\"A\",\"req\":\"1\"}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [\"A\" \"1\" \"normal\"]",
       "malformed dep" FOR, IX_OK },
@@ -311,7 +319,7 @@ static const Package PACKAGES[] = {
     /* The first problem in the order of the checks is the one reported. */
     { "{\"name\":\"demo\",\"vers\":\"01.0.0\"}", nullptr, "invalid SemVer 2.0.0 version '01.0.0'", IX_BAD_CHECKSUM },
     { PURE ",\"min_compiler\":\"x\",\"yanked\":1}", nullptr, "invalid SemVer 2.0.0 version 'x'", IX_BAD_YANKED },
-    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"!\",\"kind\":1}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!50",
+    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"!\",\"kind\":1}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!50 dep 'kind' must be null or string",
       "invalid SemVer operator in '!'", IX_OK },
 };
 
@@ -344,6 +352,7 @@ static void require_package(const char *text, size_t length, bool unique, const 
     bool ok = sc_pkg_index_parse_pkg_file(scratch, "demo", unique, &pkg, err, sizeof err);
     require_text(err, message != nullptr ? message : "");
     REQUIRE(ok == (message == nullptr) && ok == (pkg.count > 0));
+    REQUIRE(ok || err[0] != '\0');
     if (ok && entries != nullptr) require_entries(&pkg, entries);
     sc_pkg_index_pkg_destroy(&pkg);
     REQUIRE(sc_pkg_index_parse_pkg_file(scratch, "demo", unique, &pkg, nullptr, 0) == ok);

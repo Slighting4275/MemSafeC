@@ -1,8 +1,9 @@
 /*
  * The C API of index.h over the Safe C23 core in index.sc, and the transport: the
  * cache, curl and the files. The core parses and checks. This file moves the
- * bytes, owns the memory, words the errors, and applies the rules for package
- * names (manifest.h) and versions (semver.h).
+ * bytes, owns the memory, words the errors, all but what is wrong with a
+ * dependency, and applies the rules for package names (manifest.h) and versions
+ * (semver.h).
  */
 
 #define _XOPEN_SOURCE 700
@@ -45,6 +46,12 @@ static sc_slice_c_uint8_t bytes(const char *s) {
 /* All of a C string's buffer but the byte for its NUL. */
 static sc_slice_uint8_t room(char *buffer, size_t cap) {
     return (sc_slice_uint8_t){ .ptr = (uint8_t *)buffer, .len = cap > 0 ? cap - 1 : 0 };
+}
+
+/* Reports a message with nothing to fill in, and returns false for the caller to return. */
+static bool fail(char *err, size_t err_cap, const char *message) {
+    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "%s", message);
+    return false;
 }
 
 /* ==== Parsed JSON ==== */
@@ -254,14 +261,14 @@ static bool write_atomic_bytes(const char *dst_path, const uint8_t *data, size_t
     if (sl != nullptr && sl > dst_path) {
         char parent[PATH_MAX];
         size_t plen = (size_t)(sl - dst_path);
-        if (plen >= sizeof(parent)) return false;
+        if (plen >= sizeof(parent)) return fail(err, err_cap, "index cache path too long");
         memcpy(parent, dst_path, plen);
         parent[plen] = '\0';
         if (!sc_pkg_mkdir_p(parent, 0755, err, err_cap)) return false;
     }
     char tmp[PATH_MAX];
     int n = snprintf(tmp, sizeof(tmp), "%s.tmp.XXXXXX", dst_path);
-    if (n <= 0 || (size_t)n >= sizeof(tmp)) return false;
+    if (n <= 0 || (size_t)n >= sizeof(tmp)) return fail(err, err_cap, "index cache path too long");
     int fd = mkstemp(tmp);
     if (fd < 0) {
         if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "cannot create temp cache file for '%s'", dst_path);
@@ -321,7 +328,7 @@ static bool curl_fetch_with_etag(const char *url,
     if (sl != nullptr && sl > cache_path) {
         char parent[PATH_MAX];
         size_t plen = (size_t)(sl - cache_path);
-        if (plen >= sizeof(parent)) return false;
+        if (plen >= sizeof(parent)) return fail(err, err_cap, "index cache path too long");
         memcpy(parent, cache_path, plen);
         parent[plen] = '\0';
         if (!sc_pkg_mkdir_p(parent, 0755, err, err_cap)) return false;
@@ -330,12 +337,17 @@ static bool curl_fetch_with_etag(const char *url,
     char tmp_body[PATH_MAX], tmp_hdr[PATH_MAX];
     int bn = snprintf(tmp_body, sizeof(tmp_body), "%s.body.XXXXXX", cache_path);
     int hn = snprintf(tmp_hdr, sizeof(tmp_hdr), "%s.hdr.XXXXXX", cache_path);
-    if (bn <= 0 || (size_t)bn >= sizeof(tmp_body) || hn <= 0 || (size_t)hn >= sizeof(tmp_hdr)) return false;
+    if (bn <= 0 || (size_t)bn >= sizeof(tmp_body) || hn <= 0 || (size_t)hn >= sizeof(tmp_hdr)) {
+        return fail(err, err_cap, "index cache path too long");
+    }
     int bfd = mkstemp(tmp_body);
-    if (bfd < 0) return false;
-    close(bfd);
-    int hfd = mkstemp(tmp_hdr);
-    if (hfd < 0) { unlink(tmp_body); return false; }
+    if (bfd >= 0) close(bfd);
+    int hfd = bfd >= 0 ? mkstemp(tmp_hdr) : -1;
+    if (hfd < 0) {
+        if (bfd >= 0) unlink(tmp_body);
+        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "cannot create temp cache file for '%s'", cache_path);
+        return false;
+    }
     close(hfd);
 
     char etag_val[512] = {};
@@ -349,6 +361,7 @@ static bool curl_fetch_with_etag(const char *url,
     if (pipe(pipefd) != 0) {
         unlink(tmp_body);
         unlink(tmp_hdr);
+        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "cannot start curl for index URL '%s'", url);
         return false;
     }
 
@@ -360,6 +373,7 @@ static bool curl_fetch_with_etag(const char *url,
         close(pipefd[1]);
         unlink(tmp_body);
         unlink(tmp_hdr);
+        if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "cannot start curl for index URL '%s'", url);
         return false;
     }
     if (pid == 0) {
@@ -499,7 +513,7 @@ static bool ensure_index_file(const char *cache_root,
         }
         char src_file[PATH_MAX];
         int sn = snprintf(src_file, sizeof(src_file), "%s/%s", base_url + 7, rel_url_path);
-        if (sn <= 0 || (size_t)sn >= sizeof(src_file)) return false;
+        if (sn <= 0 || (size_t)sn >= sizeof(src_file)) return fail(err, err_cap, "index file path too long");
         char *buf = nullptr;
         size_t len = 0;
         if (!read_file_bounded(src_file, &buf, &len, err, err_cap)) return false;
@@ -518,7 +532,7 @@ static bool ensure_index_file(const char *cache_root,
     if (strncmp(base_url, "https://", 8) == 0) {
         char full_url[PATH_MAX + 256];
         int un = snprintf(full_url, sizeof(full_url), "%s/%s", base_url, rel_url_path);
-        if (un <= 0 || (size_t)un >= sizeof(full_url)) return false;
+        if (un <= 0 || (size_t)un >= sizeof(full_url)) return fail(err, err_cap, "index file URL too long");
         return curl_fetch_with_etag(full_url, out_cache_path, etag_path, err, err_cap);
     }
 
@@ -646,8 +660,7 @@ void sc_pkg_index_pkg_destroy(ScPkgIndexPkg *pkg) {
     *pkg = (ScPkgIndexPkg){};
 }
 
-/* The tier is for IX_BAD_TIER. A dependency that is no object, or has a kind that is
- * no string, never had a message. */
+/* The tier is for IX_BAD_TIER. report_dep words the statuses of dependencies. */
 static void report_entry(char *err, size_t cap, enum IxStatus status, const char *name, const char *version,
                          const char *tier) {
     static const char *const formats[] = {
@@ -660,13 +673,17 @@ static void report_entry(char *err, size_t cap, enum IxStatus status, const char
         [IX_BAD_MIN_COMPILER] = "invalid min_compiler in sparse index for '%s %s'",
         [IX_BAD_YANKED] = "invalid 'yanked' boolean in sparse index for '%s %s'",
         [IX_BAD_DEPS] = "invalid 'deps' array in sparse index for '%s %s'",
-        [IX_DEP_NOT_OBJECT] = "",
-        [IX_BAD_DEP] = "malformed dep in sparse index for '%s %s'",
-        [IX_BAD_DEP_KIND] = "",
     };
     if (err == nullptr || cap == 0) return;
     if (status == IX_BAD_TIER) snprintf(err, cap, "invalid safety_tier '%s' in sparse index for '%s %s'", tier, name, version);
     else snprintf(err, cap, formats[status], name, version);
+}
+
+static void report_dep(char *err, size_t cap, enum IxStatus status, const ScPkgIndexEntry *entry) {
+    sc_slice_c_uint8_t what = sc_index_core_dep_error(status);
+    if (err != nullptr && cap > 0) {
+        snprintf(err, cap, "%.*s in sparse index for '%s %s'", (int)what.len, (const char *)what.ptr, entry->name, entry->vers);
+    }
 }
 
 /* Adds the dependency *at and moves *at to the next. */
@@ -681,7 +698,7 @@ static bool own_dep(const Tree *t, size_t *at, ScPkgIndexEntry *out, char *err, 
         else if (!check_requirement(d->req, err, err_cap)) return false;
     }
     if (status == IX_OK) return true;
-    report_entry(err, err_cap, status, out->name, out->vers, nullptr);
+    report_dep(err, err_cap, status, out);
     return false;
 }
 
@@ -808,7 +825,7 @@ bool sc_pkg_index_load_pkg(const char *cache_root,
 
     char cache_rel[256];
     int rn = snprintf(cache_rel, sizeof(cache_rel), "entries/%s", bucket);
-    if (rn <= 0 || (size_t)rn >= sizeof(cache_rel)) return false;
+    if (rn <= 0 || (size_t)rn >= sizeof(cache_rel)) return fail(err, err_cap, "index cache path too long");
 
     char cache_path[PATH_MAX];
     if (!ensure_index_file(cache_root, base_url, bucket, cache_rel, pkg_name,

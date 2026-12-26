@@ -32,7 +32,8 @@ typedef struct ScFilcBridgeAbi {
 /* Writes a C header for a unit emitted with opts->library: the prototypes of
  * the functions it defines with external linkage and the types their signatures
  * reach, directly or through other types, as sc_emit_c23
- * emits them. guard names the include guard. Returns false on a write error. */
+ * emits them. guard names the include guard. Slice types have guards of their own, so
+ * one C file can include several of these headers. Returns false on a write error. */
 [[nodiscard]] bool sc_emit_library_header(const ScInterner *intern,
                                           const ScSemaContext *sema,
                                           const ScTranslationUnit *tu,

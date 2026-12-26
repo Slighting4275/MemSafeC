@@ -48,6 +48,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1039,6 +1040,64 @@ static void make_mid_lib(const char *work, const char *dl_dir, const char *index
     sc_pkg_pack_result_destroy(&pr);
 }
 
+/* `prefix` with "/." repeated until it is `length` bytes, which names the same place. */
+static void pad_path(char *out, size_t cap, const char *prefix, size_t length) {
+    size_t n = strlen(prefix);
+    REQUIRE(n <= length && length < cap);
+    memcpy(out, prefix, n);
+    if ((length - n) % 2 != 0) out[n++] = '/';
+    for (; n < length; n += 2) memcpy(out + n, "/.", 2);
+    out[length] = '\0';
+}
+
+static void require_load_error(const char *cache_root, const char *base_url, const char *message) {
+    char err[2 * PATH_MAX];
+    memset(err, 'x', sizeof(err) - 1);
+    err[sizeof(err) - 1] = '\0';
+    ScPkgIndexPkg pkg = {};
+    bool ok = sc_pkg_index_load_pkg(cache_root, base_url, "core", true, true, &pkg, err, sizeof(err));
+    if (ok || strcmp(err, message) != 0) fprintf(stderr, "expected \"%s\", got \"%s\"\n", message, err);
+    REQUIRE(!ok && strcmp(err, message) == 0);
+    REQUIRE(!sc_pkg_index_load_pkg(cache_root, base_url, "core", true, true, &pkg, nullptr, 0));
+}
+
+/* Fetching an index entry fails with a message wherever it stops. No case gets as far
+ * as running curl. */
+static void test_index_transport_errors(const char *cache_dir, const char *file_url) {
+    static const char HTTPS[] = "https://registry.invalid";
+    static const char ENTRY[] = "/index/0123456789abcdef/entries/co/re/core";
+    char long_root[PATH_MAX], long_url[2 * PATH_MAX];
+
+    /* The entry's own path fits, but not with the suffix of a temporary file. */
+    pad_path(long_root, sizeof(long_root), cache_dir, PATH_MAX - 1 - strlen(ENTRY));
+    require_load_error(long_root, file_url, "index cache path too long");
+    require_load_error(long_root, HTTPS, "index cache path too long");
+    pad_path(long_url, sizeof(long_url), file_url, PATH_MAX + 7);
+    require_load_error(cache_dir, long_url, "index file path too long");
+    pad_path(long_url, sizeof(long_url), HTTPS, PATH_MAX + 256);
+    require_load_error(cache_dir, long_url, "index file URL too long");
+
+    /* With no file descriptor left there is no temporary file, and with one there is no pipe. */
+    char root[PATH_MAX];
+    snprintf(root, sizeof(root), "%s/no_fds", cache_dir);
+    mkdir_req(root);
+    struct rlimit old = {};
+    REQUIRE(getrlimit(RLIMIT_NOFILE, &old) == 0);
+    int lowest = open("/dev/null", O_RDONLY);
+    REQUIRE(lowest >= 0 && close(lowest) == 0);
+    REQUIRE(setrlimit(RLIMIT_NOFILE, &(struct rlimit){ (rlim_t)lowest, old.rlim_max }) == 0);
+    char err[2 * PATH_MAX] = {};
+    ScPkgIndexPkg pkg = {};
+    bool no_file = !sc_pkg_index_load_pkg(root, HTTPS, "core", true, true, &pkg, err, sizeof(err)) &&
+                   strncmp(err, "cannot create temp cache file for '", 35) == 0;
+    REQUIRE(setrlimit(RLIMIT_NOFILE, &(struct rlimit){ (rlim_t)lowest + 1, old.rlim_max }) == 0);
+    bool no_pipe = !sc_pkg_index_load_pkg(root, HTTPS, "core", true, true, &pkg, err, sizeof(err)) &&
+                   strcmp(err, "cannot start curl for index URL 'https://registry.invalid/co/re/core'") == 0;
+    REQUIRE(setrlimit(RLIMIT_NOFILE, &old) == 0);
+    if (!no_file || !no_pipe) fprintf(stderr, "with no descriptors: \"%s\"\n", err);
+    REQUIRE(no_file && no_pipe);
+}
+
 /* Group 5: Phase 2 — sparse index, SemVer 2.0.0 solver, reproducible pkg pack,
  * diamond resolution, yanked/--locked/audit/update/add, pre-download filters. */
 static void test_group5_phase2_sparse_registry(const char *compiler, const char *work, const char *cache_dir) {
@@ -1455,6 +1514,25 @@ static void test_group5_phase2_sparse_registry(const char *compiler, const char 
     ScPkgIndexPkg bad_ipkg = {};
     REQUIRE(!sc_pkg_index_load_pkg(cache_dir, base_idx_url, "spoof_pkg", true, true, &bad_ipkg, err, sizeof(err)));
     REQUIRE(strstr(err, "name mismatch") != nullptr);
+
+    /* A malformed dependency is refused with a message that says what is wrong with it. */
+    static const struct { const char *name, *dep, *message; } BAD_DEPS[] = {
+        { "dep_scalar", "7", "dep must be a JSON object in sparse index for 'dep_scalar 1.0.0'" },
+        { "dep_null", "null", "dep must be a JSON object in sparse index for 'dep_null 1.0.0'" },
+        { "dep_kind", "{\"name\":\"core\",\"req\":\"^1.0\",\"kind\":1}",
+          "dep 'kind' must be null or string in sparse index for 'dep_kind 1.0.0'" },
+        { "dep_kinds", "{\"name\":\"core\",\"req\":\"^1.0\",\"kind\":[\"dev\"]}",
+          "dep 'kind' must be null or string in sparse index for 'dep_kinds 1.0.0'" },
+    };
+    for (size_t i = 0; i < sizeof(BAD_DEPS) / sizeof(BAD_DEPS[0]); ++i) {
+        snprintf(bad_idx_line, sizeof(bad_idx_line),
+                 "{\"name\":\"%s\",\"vers\":\"1.0.0\",\"deps\":[%s],\"cksum\":\"%s\",\"safety_tier\":\"pure\"}",
+                 BAD_DEPS[i].name, BAD_DEPS[i].dep, FAKE_SHA_A);
+        publish_index_line(canon_index, BAD_DEPS[i].name, bad_idx_line);
+        REQUIRE(!sc_pkg_index_load_pkg(cache_dir, base_idx_url, BAD_DEPS[i].name, true, true, &bad_ipkg, err, sizeof(err)));
+        REQUIRE(bad_ipkg.count == 0 && strcmp(err, BAD_DEPS[i].message) == 0);
+    }
+    test_index_transport_errors(cache_dir, base_idx_url);
 
     /* Truncated / malformed NDJSON line rejected. */
     publish_index_line(canon_index, "trunc_pkg", "{\"name\":\"trunc_pkg\",\"vers\":\"1.0.0\"");

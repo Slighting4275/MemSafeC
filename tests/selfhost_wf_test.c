@@ -7,8 +7,9 @@
  *   2. Each module gives the same answers on both backends and through the C API
  *      the compiler itself uses.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
- *      checks, their headers show only types that exported signatures reach, and
- *      library mode rejects everything ordinary compilation does.
+ *      checks, their headers show only types that exported signatures reach and
+ *      can share one C file, and library mode rejects everything ordinary
+ *      compilation does.
  *   4. String literals become const uint8_t[_Slice] values with the same bytes
  *      and traps on both backends and in library units.
  *
@@ -938,6 +939,119 @@ static void test_library_header(const Setup *s) {
     puts("PASS self-host library headers: only types that exported signatures reach, in order, in headers that compile alone");
 }
 
+/* Whether filcc accepts these lines as one C file. A failure must give `message`. */
+static void check_program(const Setup *s, const char *include, const char *text, const char *message) {
+    char program[PATH_SIZE], object[PATH_SIZE], option[PATH_SIZE + 2];
+    path_in(program, s->work, "program.c");
+    path_in(object, s->work, "program.o");
+    snprintf(option, sizeof option, "-I%s", include);
+    write_file(program, text);
+    Result r = run_command_timeout((const char *const[]){ FILCC, "-std=c23", "-O2", "-fwrapv", "-Wall", "-Wextra", "-Werror",
+                                                          "-Iinclude", "-Istdlib", option, "-c", "-o", object, program, nullptr },
+                                   SECONDS);
+    bool as_expected = message == nullptr ? r.status == 0 && r.err.size == 0
+                                          : r.status == 1 && strstr(r.err.data, message) != nullptr;
+    if (!as_expected) fprintf(stderr, "unexpected result for:\n%s%s", text, r.err.data);
+    REQUIRE(as_expected);
+    free_result(r);
+    remove_file(s, "program.c");
+    if (message == nullptr) remove_file(s, "program.o");
+}
+
+/* Every order of the module headers in one C file, where a slice made once goes to
+ * three modules, and small units that share slice names with each other. */
+static void test_shared_headers(const Setup *s) {
+    static constexpr size_t COUNT = sizeof MODULES / sizeof *MODULES;
+    size_t orders = 0;
+    for (size_t code = 0; code < COUNT * COUNT * COUNT * COUNT; ++code) {
+        size_t order[COUNT];
+        unsigned used = 0;
+        for (size_t i = 0, rest = code; i < COUNT; ++i, rest /= COUNT) {
+            order[i] = rest % COUNT;
+            used |= 1U << order[i];
+        }
+        if (used != (1U << COUNT) - 1) continue;
+        char text[1024];
+        int n = snprintf(text, sizeof text,
+                         "#include \"%s\"\n#include \"%s\"\n#include \"%s\"\n#include \"%s\"\n"
+                         "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version);\n"
+                         "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version) {\n"
+                         "    sc_sha256_core_digest(text, digest);\n"
+                         "    return sc_semver_core_parse(text, version) == SV_OK && sc_index_core_is_version(text) &&\n"
+                         "           TM_OK == 0 && IX_OK == 0;\n"
+                         "}\n",
+                         MODULES[order[0]].header, MODULES[order[1]].header, MODULES[order[2]].header, MODULES[order[3]].header);
+        REQUIRE(n > 0 && (size_t)n < sizeof text);
+        check_program(s, s->generated, text, nullptr);
+        ++orders;
+    }
+    REQUIRE(orders == 24);
+
+    /* Tags that differ in case only, and slices whose elements C has no tag for,
+     * which all share one name. */
+    static const char *const UNITS[][2] = {
+        { "upper", "#include <stddef.h>\n#include <stdint.h>\n"
+                   "struct Item { int32_t wide; };\n"
+                   "int32_t upper(const struct Item[_Slice] v) { return v[0].wide; }\n" },
+        { "lower", "#include <stddef.h>\n#include <stdint.h>\n"
+                   "struct item { int64_t tall; };\n"
+                   "int64_t lower(const struct item[_Slice] v) { return v[0].tall; }\n" },
+        { "bits", "#include <stddef.h>\n#include <stdint.h>\n"
+                  "size_t bits(const _BitInt(7)[_Slice] v) { return v.len; }\n" },
+        { "again", "#include <stddef.h>\n#include <stdint.h>\n"
+                   "size_t again(const _BitInt(7)[_Slice] v) { return v.len; }\n" },
+        { "shades", "#include <stddef.h>\n#include <stdint.h>\n"
+                    "enum Shade : uint32_t { DARK, LIGHT };\n"
+                    "size_t shades(const enum Shade[_Slice] v) { return v.len; }\n" },
+    };
+    static constexpr size_t UNIT_COUNT = sizeof UNITS / sizeof *UNITS;
+    for (size_t i = 0; i < UNIT_COUNT; ++i) emit_library(s, UNITS[i][1], UNITS[i][0]);
+    static const char USE[] = "int64_t use(sc_slice_c_struct_Item a, sc_slice_c_struct_item b);\n"
+                              "int64_t use(sc_slice_c_struct_Item a, sc_slice_c_struct_item b) { return a.ptr->wide + b.ptr->tall; }\n";
+    static const char OTHER[] = "sc_slice_c_any has other elements in an earlier header";
+    static const struct { const char *first, *second, *use, *message; } PAIRS[] = {
+        { "upper.h", "lower.h", USE, nullptr },
+        { "lower.h", "upper.h", USE, nullptr },
+        { "bits.h", "again.h", "", nullptr },
+        { "bits.h", "shades.h", "", OTHER },
+        { "shades.h", "again.h", "", OTHER },
+        /* The guards are the same in the units. */
+        { "upper.h", "lower.c", USE, nullptr },
+        { "bits.c", "again.c", "", nullptr },
+        { "bits.c", "shades.h", "", OTHER },
+    };
+    for (size_t i = 0; i < sizeof PAIRS / sizeof *PAIRS; ++i) {
+        char text[512];
+        snprintf(text, sizeof text, "#include \"%s\"\n#include \"%s\"\n%s", PAIRS[i].first, PAIRS[i].second, PAIRS[i].use);
+        check_program(s, s->work, text, PAIRS[i].message);
+    }
+
+    char source[PATH_SIZE], unit[PATH_SIZE];
+    path_in(source, s->work, "upper.sc");
+    path_in(unit, s->work, "upper.c");
+    Blob text = read_file(unit);
+    REQUIRE(strstr(text.data, "#ifndef SC_SLICE_c_struct_Item_DEFINED\n#define SC_SLICE_c_struct_Item_DEFINED\n"
+                              "typedef struct sc_slice_c_struct_Item { const struct Item *ptr; size_t len; } sc_slice_c_struct_Item;\n"
+                              "#endif\n") != nullptr);
+    free(text.data);
+    /* A program is one C file, so its types need no guards. */
+    require_success((const char *const[]){ s->compiler, "emit-c", "-o", unit, source, nullptr });
+    text = read_file(unit);
+    REQUIRE(strstr(text.data, "} sc_slice_c_struct_Item;") != nullptr && strstr(text.data, "SC_SLICE_") == nullptr);
+    free(text.data);
+
+    static const char *const suffixes[] = { "sc", "c", "o", "h" };
+    for (size_t i = 0; i < UNIT_COUNT; ++i) {
+        for (size_t k = 0; k < sizeof suffixes / sizeof *suffixes; ++k) {
+            char name[32];
+            snprintf(name, sizeof name, "%s.%s", UNITS[i][0], suffixes[k]);
+            remove_file(s, name);
+        }
+    }
+    printf("PASS self-host shared headers: all %zu orders of the four module headers in one C file, and conflicting slices refused\n",
+           orders);
+}
+
 typedef struct Rejection {
     const char *code;
     const char *source;
@@ -1170,6 +1284,7 @@ int main(int argc, char **argv) {
     test_index(&s);
     test_library_link(&s);
     test_library_header(&s);
+    test_shared_headers(&s);
     test_rejections(&s);
     test_byte_literals(&s);
     test_byte_literal_library(&s);

@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Library headers that share a C file, and index errors with text (`fix/lib-header-guards-and-index-errors`)
+
+- **Several `--lib-header` files in one C file (`src/codegen/emit_c23.c`):** Two such headers could not be included together if both used the same slice type, because each defined it. `emit-c --lib` now puts every slice definition, in the header and in the `.c` file, between `#ifndef SC_SLICE_<name>_DEFINED` and `#endif`, where `<name>` is the type's name after `sc_slice_`, as in `SC_SLICE_c_uint8_t_DEFINED`. Its case is kept, so slices of `struct Item` and `struct item` stay apart. Slices of enums and `_BitInt` all have the name `sc_slice_any` or `sc_slice_c_any`: a `static_assert` in the guard still stops headers that use one of these for different elements from compiling together, and says why. Output without `--lib` is unchanged.
+- **Rejected dependencies say why (`src/pkg/index.sc`, `src/pkg/index.c`):** A registry entry with a dependency that is not a JSON object, or whose `kind` is neither null nor a string, was rejected with an empty message. The messages are now `dep must be a JSON object in sparse index for 'demo 1.0.0'` and `dep 'kind' must be null or string in sparse index for 'demo 1.0.0'`.
+- **Index fetches say why (`src/pkg/index.c`):** Fetching an index file also failed without a message when a path or URL was too long, a temporary file could not be created, or `curl` could not be started. Each case now has one.
+- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost_index.c`, `tests/selfhost/index_harness.sc`, `tests/pkg_wf_test.c`):** `make selfhost-wf-test` compiles the four module headers together in all 24 orders, checks slices whose names differ in case only, refuses conflicting slices, and compares the dependency messages on `filcc`, native and through the C API. `make pkg-wf-test` checks them on a fetched index, and the messages for long paths and URLs and for a process without free file descriptors.
+
 ### Self-hosting stage 4: the registry index in Safe C23 (`feat/selfhost-stage4-pkg`)
 
 - **Index core ported (`src/pkg/index.sc`, `src/pkg/index.c`):** The code that reads what a package registry sends is now Safe C23 over bounds-checked slices: the JSON parser, `config.json`, the lines and entries of package files, registry and download URLs, index paths, and ETag headers. It allocates nothing. `index.c` keeps files, the cache and `curl`, owns the memory and words the errors, and still takes the rules for package names from `manifest.c` and for versions from `semver.sc`. The `index.h` API, results and error text are unchanged.

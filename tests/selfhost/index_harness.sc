@@ -12,9 +12,9 @@
  *   b    the path of a package's file
  *   d D  the archive URL for "TEMPLATE\nNAME\nVERSION"; D allows file:// URLs
  *   e h  the ETag in a cached file, and in a header line
- * A failure prints as "!STATUS", with the offset for JSON. b and d also require
- * IX_NO_ROOM for every smaller output. Strings print in quotes, and bytes outside
- * ASCII as \xx.
+ * A failure prints as "!STATUS", with the offset for JSON and the message for a
+ * dependency. b and d also require IX_NO_ROOM for every smaller output. Strings
+ * print in quotes, and bytes outside ASCII as \xx.
  *
  * With a second argument it follows a tree through one node too few, which must trap.
  */
@@ -139,6 +139,8 @@ static void print_entry(const uint8_t[_Slice] line, struct IxNode[_Slice] node_b
         status = sc_index_core_dep(nodes, bytes, &at, &d);
         if (status != IX_OK) {
             print_failure(status);
+            sc_print(" ");
+            print_bytes(sc_index_core_dep_error(status));
             return;
         }
         if (i > 0) sc_print(", ");

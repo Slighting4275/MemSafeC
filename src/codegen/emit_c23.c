@@ -2039,14 +2039,25 @@ static void sc_emit_record_forward(ScEmitter *em, const ScStructInfo *si) {
     fprintf(em->out, "%s %s;\n", si->is_union ? "union" : "struct", sc_intern_str(em->intern, si->name));
 }
 
+/* Library units and headers of several units may share a C file, so each slice
+ * type is guarded there. The guard keeps the case of the name, because struct
+ * tags may differ in case only. Slices of enums and bit-precise integers share
+ * the name of `any`: there a second definition must have the same elements. */
 static void sc_emit_slice_def(ScEmitter *em, const ScSliceTypeReg *sr) {
     FILE *out = em->out;
-    fprintf(out, "typedef struct %s { ", sr->name);
-    if (sr->is_const_elem && !sr->elem->is_const) {
-        fputs("const ", out);
-    }
+    const char *element_const = sr->is_const_elem && !sr->elem->is_const ? "const " : "";
+    const char *guard = sr->name + sizeof "sc_slice_" - 1;
+    if (em->library) fprintf(out, "#ifndef SC_SLICE_%s_DEFINED\n#define SC_SLICE_%s_DEFINED\n", guard, guard);
+    fprintf(out, "typedef struct %s { %s", sr->name, element_const);
     sc_emit_type(em, sr->elem, nullptr, false);
     fprintf(out, " *ptr; size_t len; } %s;\n", sr->name);
+    if (!em->library) return;
+    if (sr->elem->kind != SC_TY_PRIM && sr->elem->kind != SC_TY_STRUCT) {
+        fprintf(out, "#else\nstatic_assert(_Generic(((%s *)nullptr)->ptr, %s", sr->name, element_const);
+        sc_emit_type(em, sr->elem, nullptr, false);
+        fprintf(out, " *: true, default: false), \"%s has other elements in an earlier header\");\n", sr->name);
+    }
+    fputs("#endif\n", out);
 }
 
 /* Includes C-ABI transparent tagged unions. */
