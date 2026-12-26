@@ -4,6 +4,16 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Self-hosting stage 3: the TOML parser in Safe C23 (`feat/selfhost-stage3-pkg-parser`)
+
+- **TOML core ported (`src/pkg/toml.sc`, `src/pkg/toml.c`):** The parser behind `safec23.toml` and `safec23.lock` is now Safe C23 over bounds-checked slices: scanning, escapes, integers, table paths, duplicate keys and every limit. It allocates nothing and writes a tree of indices into arrays its caller supplies. `toml.c` is a shim that sizes those arrays, copies the tree into `ScTomlValue` and words the errors. The `toml.h` API, trees and error text are unchanged.
+- **Three-module bootstrap (`Makefile`, `verification/filc_policy.c`, `verification/report.c`, `verification/gd20.mk`):** Stage 0 also emits `toml_sc`, with the same recipe as `semver_sc` and `sha256_sc`. The Fil-C policy admits exactly these three bootstrap commands. The validation report counts `verify-proofs` as complete only if the TOML checks ran.
+- **Tests (`tests/selfhost_wf_test.c`, `tests/selfhost/toml_harness.sc`):** `make selfhost-wf-test` checks the stage 0/1 fixed point for all three modules. It compares 18 trees, 57 errors and both sides of 12 limits on `filcc`, native and through the C API, and requires every buffer smaller than a document needs to be refused without a trap. See [Stage 3](docs/SELF_HOSTING_ASSESSMENT.md#stage-3-the-toml-parser).
+
+### Documentation
+
+- **README:** The release text, archive name, checksum and packaging examples now describe v20.5.0 instead of v20.0.2, and the build section explains the two-stage bootstrap.
+
 ## [20.5.0] - 2026-12-25
 
 ### Array arguments that escape, and same-named statics in loops (`fix/array-arg-escape-and-multi-tu-inline`)

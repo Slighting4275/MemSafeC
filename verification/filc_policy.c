@@ -29,7 +29,8 @@ int main(void){
     REQUIRE(!r.status);
     static const char *const emitted[]={
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/semver_sc.h -o $new/semver_sc.c src/pkg/semver.sc && mv -f $new/semver_sc.h $new/semver_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/sha256_sc.h -o $new/sha256_sc.c src/backend/sha256.sc && mv -f $new/sha256_sc.h $new/sha256_sc.c build/selfhost/ && rmdir $new"};
+        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/sha256_sc.h -o $new/sha256_sc.c src/backend/sha256.sc && mv -f $new/sha256_sc.h $new/sha256_sc.c build/selfhost/ && rmdir $new",
+        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/toml_sc.h -o $new/toml_sc.c src/pkg/toml.sc && mv -f $new/toml_sc.h $new/toml_sc.c build/selfhost/ && rmdir $new"};
     static constexpr unsigned UNITS=sizeof emitted/sizeof *emitted;
     unsigned count=0,bootstraps[UNITS]={};
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){

@@ -55,3 +55,22 @@ The bootstrap has the same three steps for both modules. Stage 0 emits `semver_s
 - An output slice shorter than 32 bytes must trap on both backends.
 
 This module has a wider reach than SemVer. It hashes Mach-O code signatures, package archives and verification evidence, so the packaging and evidence tools now link code that this compiler emitted. A miscompiled SHA-256 could therefore affect both a result and the tool that records it. The fixed digests above and the `sha256sum -c` checks of the evidence archives do not depend on this code.
+
+## Stage 3: the TOML parser
+
+The third module is `src/pkg/toml.sc`, the parser for `safec23.toml` and `safec23.lock`. It is the first ported module that reads whole files written by others: manifests and lockfiles arrive with downloaded packages. It holds scanning, string escapes, integers, table paths, duplicate keys and all resource limits. `src/pkg/toml.c` keeps the C API of `toml.h`.
+
+The C parser built its tree with one allocation per value and freed partial trees on each of its error paths. The Safe C23 parser allocates nothing. It writes nodes that refer to each other by index into an array the caller supplies, and decoded strings into a second one, so a failure leaves nothing to free. The shim gives it `length / 2 + 16` nodes and `length` bytes. No document needs more, and if that were wrong the parser would report an error rather than write past the end. The shim then copies the finished tree into `ScTomlValue`. For the largest accepted file, 1 MiB, the node array is about 40 MiB while parsing runs.
+
+Stage 0 contains nothing from `src/pkg/`, so the bootstrap is still not circular, and the three units link without clashes.
+
+`make selfhost-wf-test` checks for this module:
+
+- `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes, as for the other two.
+- `tests/selfhost/toml_harness.sc` must print the same trees and errors through `filcc` and the native backend, and `toml.h` must give the same trees and the expected error text. The cases cover blanks, comments, line ends, escapes, integer bounds, table rules, and each limit at its largest value and one past it.
+- For each valid document, every smaller node or byte array must be refused without a trap, and the smallest accepted node array must hold exactly the tree.
+- Following a tree through a slice that is one node short must trap on both backends.
+
+The port was also compared once with the C parser of v20.5.0, linked into the same Fil-C program. Results, trees and error text, including truncated error buffers, agreed on 20.8 million inputs: every string of up to four bytes over the TOML punctuation, both sides of every limit, 20,500 TOML and lock files with mutations, and generated documents. Six faults planted in the new parser were each found. That program is not part of the repository, because it needs the old source.
+
+One old behavior is kept on purpose. `"\u0000"` is accepted, and because the C API returns C strings, the value ends there: the keys `"a\u0000b"` and `a` are duplicates.

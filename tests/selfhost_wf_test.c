@@ -1,7 +1,7 @@
 /*
- * The self-hosting gate. src/pkg/semver.sc and src/backend/sha256.sc are
- * compiler modules written in Safe C23: build/safec23-stage0 emits them and
- * build/safec23 links the results.
+ * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc and
+ * src/pkg/toml.sc are compiler modules written in Safe C23: build/safec23-stage0
+ * emits them and build/safec23 links the results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0.
  *   2. Each module gives the same answers on both backends and through the C API
@@ -19,7 +19,9 @@
 
 #include "backend/sha256.h"
 #include "pkg/semver.h"
+#include "pkg/toml.h"
 #include "test_process.h"
+#include "toml_sc.h" /* For enum TmStatus. */
 
 #include <signal.h>
 #include <stdlib.h>
@@ -28,6 +30,7 @@
 
 #define SEMVER_HARNESS "tests/selfhost/semver_harness.sc"
 #define SHA256_HARNESS "tests/selfhost/sha256_harness.sc"
+#define TOML_HARNESS "tests/selfhost/toml_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -80,6 +83,7 @@ typedef struct Module {
 static const Module MODULES[] = {
     { "src/pkg/semver.sc", "semver_sc.c", "semver_sc.h" },
     { "src/backend/sha256.sc", "sha256_sc.c", "sha256_sc.h" },
+    { "src/pkg/toml.sc", "toml_sc.c", "toml_sc.h" },
 };
 
 static void test_fixed_point(const Setup *s, const Module *m) {
@@ -351,6 +355,337 @@ static void test_sha256(const Setup *s) {
     }
     printf("PASS self-host backends: %zu SHA-256 digests and %zu streamed splits alike on filcc and native, "
            "the digests also through the C API\n", DIGEST_COUNT + 1, splits);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/* Valid documents, and their trees as TOML_HARNESS prints them. */
+static const Case DOCUMENTS[] = {
+    { "", "t{}" },
+    { " \t\r\n# only a comment", "t{}" },
+    { "\n# c\n\r\n  a=1 # c\r\n\t'b' = 2\n\"c\"=3", "t{\"a\"=1,\"b\"=2,\"c\"=3}" },
+    { "a-b_9 = true\n0 = false", "t{\"a-b_9\"=true,\"0\"=false}" },
+    { "\"\" = ''\n'k k' = \"\"", "t{\"\"=\"\",\"k k\"=\"\"}" },
+    /* Integers. */
+    { "a = [0, +1, -0, -17, 1_000_000]", "t{\"a\"=[0,1,0,-17,1000000]}" },
+    { "a = 9223372036854775807\nb = -9223372036854775808", "t{\"a\"=9223372036854775807,\"b\"=-9223372036854775808}" },
+    /* Strings and escapes. */
+    { "a = \"\\b\\t\\n\\f\\r\\\"\\\\\t'\"", "t{\"a\"=\"\\08\\09\\0a\\0c\\0d\\22\\5c\\09'\"}" },
+    { "a = \"\\u0041\\u007F\\u0080\\u07ff\\u0800\\uFFFF\\U00010000\\U0010ffff\"",
+      "t{\"a\"=\"A\\7f\\c2\\80\\df\\bf\\e0\\a0\\80\\ef\\bf\\bf\\f0\\90\\80\\80\\f4\\8f\\bf\\bf\"}" },
+    { "a = \"\\uD7FF\\uE000\"", "t{\"a\"=\"\\ed\\9f\\bf\\ee\\80\\80\"}" },
+    { "a = \"\xc3\xa9\xff\"", "t{\"a\"=\"\\c3\\a9\\ff\"}" },
+    { "a = 'C:\\n\"\t'", "t{\"a\"=\"C:\\5cn\\22\\09\"}" },
+    /* A C string ends at its first NUL. */
+    { "a = \"x\\u0000y\"", "t{\"a\"=\"x\"}" },
+    /* Arrays and inline tables. */
+    { "a = [ # c\n  1 , # c\n\r\n  [ ], [[2]],\n]", "t{\"a\"=[1,[],[[2]]]}" },
+    { "a = {}\nb = { c = 1, 'd' = {e = [true]} }", "t{\"a\"=i{},\"b\"=i{\"c\"=1,\"d\"=i{\"e\"=[true]}}}" },
+    /* Tables. */
+    { "[a.b]\nx = 1\n[a]\ny = 2\n[a.c]", "t{\"a\"=h{\"b\"=h{\"x\"=1},\"y\"=2,\"c\"=h{}}}" },
+    { "[ a . 'b c' ] # c", "t{\"a\"=t{\"b c\"=h{}}}" },
+    { "[[a]]\nx = 1\n[a.b]\ny = 2\n[[a]]\n[a.b]\n[[a.c]]", "t{\"a\"=a[h{\"x\"=1,\"b\"=h{\"y\"=2}},h{\"b\"=h{},\"c\"=a[h{}]}]}" },
+};
+
+typedef struct Failure {
+    const char *text;
+    const char *message; /* What toml.h gives after "line LINE: ". */
+    enum TmStatus status;
+    size_t line;
+    const char *about; /* The byte or name reported, as printed, or null. */
+} Failure;
+
+static const Failure FAILURES[] = {
+    /* Integers. */
+    { "a = [0, +1, -0, -17, 1_000_000, 0_]", "trailing underscore in integer literal", TM_TRAILING_UNDERSCORE, 1, nullptr },
+    { "a = 9223372036854775808", "integer literal out of int64_t range", TM_INT_RANGE, 1, nullptr },
+    { "a = -9223372036854775809", "negative integer literal out of int64_t range", TM_NEGATIVE_RANGE, 1, nullptr },
+    { "a = -18446744073709551616", "integer literal out of int64_t range", TM_INT_RANGE, 1, nullptr },
+    { "a = 01", "leading zeroes are not permitted in TOML integers", TM_LEADING_ZERO, 1, nullptr },
+    { "a = 0_1", "leading zeroes are not permitted in TOML integers", TM_LEADING_ZERO, 1, nullptr },
+    { "a = 1__0", "invalid underscore in integer literal", TM_BAD_UNDERSCORE, 1, nullptr },
+    { "a = _1", "invalid value token", TM_BAD_VALUE, 1, nullptr },
+    { "a = +", "invalid value token", TM_BAD_VALUE, 1, nullptr },
+    { "a = truer", "invalid value token", TM_BAD_VALUE, 1, nullptr },
+    { "a = 1.5", "unexpected trailing token '.'", TM_TRAILING_TOKEN, 1, "\".\"" },
+    /* Strings and escapes. */
+    { "a = \"\\uD800\"", "invalid unicode scalar value in string escape", TM_BAD_SCALAR, 1, nullptr },
+    { "a = \"\\uDFFF\"", "invalid unicode scalar value in string escape", TM_BAD_SCALAR, 1, nullptr },
+    { "a = \"\\U00110000\"", "invalid unicode scalar value in string escape", TM_BAD_SCALAR, 1, nullptr },
+    { "a = \"\\UFFFFFFFF\"", "invalid unicode scalar value in string escape", TM_BAD_SCALAR, 1, nullptr },
+    { "a = \"\\u12G4\"", "invalid hex digit in unicode escape", TM_BAD_HEX, 1, nullptr },
+    { "a = \"\\u12", "incomplete unicode escape", TM_SHORT_UNICODE, 1, nullptr },
+    { "a = \"\\x41\"", "unknown escape sequence '\\x'", TM_BAD_ESCAPE, 1, "\"x\"" },
+    { "a = \"\\", "unterminated escape sequence", TM_OPEN_ESCAPE, 1, nullptr },
+    { "a = \"b", "unterminated string literal", TM_OPEN_STRING, 1, nullptr },
+    { "a = \"b\n\"", "unterminated or invalid control character in string", TM_STRING_CONTROL, 1, nullptr },
+    { "a = \"\x7f\"", "unterminated or invalid control character in string", TM_STRING_CONTROL, 1, nullptr },
+    { "a = 'b", "unterminated literal string", TM_OPEN_LITERAL, 1, nullptr },
+    { "\n\na = '\x1f'", "invalid control character in literal string", TM_LITERAL_CONTROL, 3, nullptr },
+    { "a = \"\"\"b\"\"\"", "multiline strings are not supported in strict TOML subset", TM_MULTILINE_STRING, 1, nullptr },
+    { "a = '''b'''", "multiline literal strings are not supported in strict TOML subset", TM_MULTILINE_LITERAL, 1, nullptr },
+    /* C strings end at their first NUL, so both names are "a". */
+    { "a = 1\n\"a\\u0000b\" = 2", "duplicate key 'a'", TM_DUPLICATE_KEY, 2, "\"a\"" },
+    /* Arrays and inline tables. */
+    { "a = [1\n\n", "expected ',' or ']' in array", TM_BAD_ARRAY, 3, nullptr },
+    { "a = [1,\n", "unterminated array", TM_OPEN_ARRAY, 2, nullptr },
+    { "a = [1 2]", "expected ',' or ']' in array", TM_BAD_ARRAY, 1, nullptr },
+    { "a = [,]", "invalid value token", TM_BAD_VALUE, 1, nullptr },
+    { "a = {b = 1,}", "expected key near '}'", TM_BAD_KEY, 1, "\"}\"" },
+    { "a = {b = 1\n}", "expected ',' or '}' in inline table", TM_BAD_INLINE_TABLE, 1, nullptr },
+    { "a = {b 1}", "expected '=' in inline table", TM_NO_INLINE_EQUALS, 1, nullptr },
+    { "a = {b = 1, b = 2}", "duplicate key 'b'", TM_DUPLICATE_KEY, 1, "\"b\"" },
+    { "a = {b = 1,", "expected key", TM_NO_KEY, 1, nullptr },
+    /* Lines. */
+    { "a", "expected '=' after key", TM_NO_EQUALS, 1, nullptr },
+    { "a.b = 1", "expected '=' after key", TM_NO_EQUALS, 1, nullptr },
+    { "a = ", "expected value", TM_NO_VALUE, 1, nullptr },
+    { "a =\n1", "invalid value token", TM_BAD_VALUE, 1, nullptr },
+    { "a = 1 b = 2", "unexpected trailing token 'b'", TM_TRAILING_TOKEN, 1, "\"b\"" },
+    { "a = 1\r", "bare carriage return", TM_BARE_CR, 1, nullptr },
+    { "a = 1\rb = 2", "bare carriage return", TM_BARE_CR, 1, nullptr },
+    { "\xc3\xa9 = 1", "expected key near '\xc3'", TM_BAD_KEY, 1, "\"\\c3\"" },
+    /* Tables. */
+    { "[a]\n[b]\n[a]", "duplicate or conflicting table header '[a]'", TM_HEADER_CONFLICT, 3, "\"a\"" },
+    { "a = {}\n[a]", "duplicate or conflicting table header '[a]'", TM_HEADER_CONFLICT, 2, "\"a\"" },
+    { "[[a]]\n[a]\n", "duplicate or conflicting table header '[a]'", TM_HEADER_CONFLICT, 3, "\"a\"" },
+    { "a = {}\n[a.b]", "table path segment 'a' conflicts with existing non-table key", TM_PATH_CONFLICT, 2, "\"a\"" },
+    { "[t]\na = [{}]\n[t.a.b]", "table path segment 'a' conflicts with existing non-table key", TM_PATH_CONFLICT, 3, "\"a\"" },
+    { "a = []\n[[a]]", "array-of-tables header conflicts with existing non-table-array key", TM_ARRAY_HEADER_CONFLICT, 2, nullptr },
+    { "[a]\nb = 1\nb = 2", "duplicate key 'b'", TM_DUPLICATE_KEY, 3, "\"b\"" },
+    { "[a", "expected ']' closing table header", TM_OPEN_HEADER, 1, nullptr },
+    { "[[a]", "expected ']]' closing array-of-tables header", TM_OPEN_ARRAY_HEADER, 1, nullptr },
+    { "[[a] ]", "expected ']]' closing array-of-tables header", TM_OPEN_ARRAY_HEADER, 1, nullptr },
+    { "[]", "expected key near ']'", TM_BAD_KEY, 1, "\"]\"" },
+    { "[a.]", "expected key near ']'", TM_BAD_KEY, 1, "\"]\"" },
+    { "[a] b", "unexpected trailing token 'b'", TM_TRAILING_TOKEN, 1, "\"b\"" },
+};
+
+/* A document of `before`, `count` copies of `item`, `middle` and `count` copies
+ * of `closing`. With a suffix, each item is followed by its number and that. */
+typedef struct Limit {
+    const char *before, *item, *suffix, *middle, *closing;
+    size_t count;  /* The largest that parses; one more fails. */
+    size_t values; /* In the largest tree, the root included. */
+    enum TmStatus status;
+    size_t line;
+    const char *message;
+} Limit;
+
+static const Limit LIMITS[] = {
+    { "a = \"", "v", nullptr, "\"", "", 4096, 2, TM_LONG_STRING, 1, "string exceeds max length (4096)" },
+    { "a = \"v", "\\u20ac", nullptr, "\"", "", 1365, 2, TM_LONG_STRING, 1, "string exceeds max length (4096)" },
+    { "a = '", "v", nullptr, "'", "", 4096, 2, TM_LONG_STRING, 1, "string exceeds max length (4096)" },
+    { "", "k", nullptr, " = 1", "", 4096, 2, TM_LONG_KEY, 1, "key exceeds max length" },
+    { "", "k", "=1\n", "", "", 4096, 4097, TM_TOO_MANY_KEYS, 4097, "TOML key limit exceeded (max 4096)" },
+    { "a = [", "0,", nullptr, "]", "", 1024, 1026, TM_LONG_ARRAY, 1, "TOML array element limit exceeded (max 1024)" },
+    { "a = [", "{},", nullptr, "]", "", 512, 514, TM_TOO_MANY_INLINE_TABLES, 1, "TOML table limit exceeded (max 512)" },
+    { "", "[t", "]\n", "", "", 512, 513, TM_TOO_MANY_TABLES, 514, "TOML table limit exceeded" },
+    { "", "[[t]]\n", nullptr, "", "", 512, 514, TM_TOO_MANY_TABLES, 514, "TOML table limit exceeded" },
+    { "[a", ".a", nullptr, "]", "", 15, 17, TM_DEEP_HEADER, 1, "table header depth exceeded" },
+    { "a = ", "[", nullptr, "", "]", 16, 17, TM_TOO_DEEP, 1, "TOML nesting depth exceeded (max 16)" },
+    { "a = ", "{b = ", nullptr, "1", "}", 16, 18, TM_TOO_DEEP, 1, "TOML nesting depth exceeded (max 16)" },
+};
+
+static Blob limit_document(const Limit *l, size_t count) {
+    Blob text = {};
+    FILE *out = open_memstream(&text.data, &text.size);
+    REQUIRE(out != nullptr);
+    fputs(l->before, out);
+    for (size_t i = 0; i < count; ++i) {
+        fputs(l->item, out);
+        if (l->suffix != nullptr) fprintf(out, "%zu%s", i, l->suffix);
+    }
+    fputs(l->middle, out);
+    for (size_t i = 0; i < count; ++i) fputs(l->closing, out);
+    REQUIRE(fclose(out) == 0);
+    return text;
+}
+
+/* The tree of a parsed document as TOML_HARNESS prints it. */
+static void print_quoted(FILE *out, const char *text) {
+    putc('"', out);
+    for (const unsigned char *c = (const unsigned char *)text; *c != '\0'; ++c) {
+        if (*c >= 0x20 && *c < 0x7f && *c != '"' && *c != '\\') putc(*c, out);
+        else fprintf(out, "\\%02x", *c);
+    }
+    putc('"', out);
+}
+
+static void print_value(FILE *out, const ScTomlValue *v) {
+    switch (v->kind) {
+    case SC_TOML_STRING: print_quoted(out, v->str); return;
+    case SC_TOML_BOOL: fputs(v->boolean ? "true" : "false", out); return;
+    case SC_TOML_INT: fprintf(out, "%lld", (long long)v->integer); return;
+    case SC_TOML_ARRAY:
+        fputs(v->is_aot ? "a[" : "[", out);
+        for (size_t i = 0; i < v->array.count; ++i) {
+            if (i > 0) putc(',', out);
+            print_value(out, v->array.items[i]);
+        }
+        putc(']', out);
+        return;
+    case SC_TOML_TABLE:
+        fputs(v->table.inline_closed ? "i{" : v->table.explicit_header ? "h{" : "t{", out);
+        for (size_t i = 0; i < v->table.count; ++i) {
+            if (i > 0) putc(',', out);
+            print_quoted(out, v->table.entries[i].key);
+            putc('=', out);
+            print_value(out, v->table.entries[i].val);
+            REQUIRE(sc_toml_table_get(&v->table, v->table.entries[i].key) == v->table.entries[i].val);
+        }
+        putc('}', out);
+        return;
+    }
+}
+
+static size_t count_values(const ScTomlValue *v) {
+    size_t total = 1;
+    if (v->kind == SC_TOML_ARRAY) {
+        for (size_t i = 0; i < v->array.count; ++i) total += count_values(v->array.items[i]);
+    } else if (v->kind == SC_TOML_TABLE) {
+        for (size_t i = 0; i < v->table.count; ++i) total += count_values(v->table.entries[i].val);
+    }
+    return total;
+}
+
+static void require_message(const char *text, size_t length, const char *expected) {
+    char err[256];
+    ScTomlValue *root = nullptr;
+    REQUIRE(!sc_toml_parse(text, length, &root, err, sizeof err) && root == nullptr);
+    if (strcmp(err, expected) != 0) fprintf(stderr, "expected \"%s\", got \"%s\"\n", expected, err);
+    REQUIRE(strcmp(err, expected) == 0);
+    char cut[8];
+    REQUIRE(!sc_toml_parse(text, length, &root, cut, sizeof cut));
+    REQUIRE(strlen(cut) == sizeof cut - 1 && memcmp(cut, expected, sizeof cut - 1) == 0);
+    REQUIRE(!sc_toml_parse(text, length, &root, nullptr, 0));
+}
+
+/* What the harness should print for a document that fails, after checking that
+ * toml.h gives the message. */
+static void expect_failure(FILE *answers, const char *text, size_t length, enum TmStatus status, size_t line,
+                           const char *message, const char *about) {
+    char expected[256];
+    snprintf(expected, sizeof expected, "line %zu: %s", line, message);
+    require_message(text, length, expected);
+    fprintf(answers, "!%d %zu%s%s\n", (int)status, line, about != nullptr ? " " : "", about != nullptr ? about : "");
+}
+
+static void ask_document(FILE *queries, char kind, const char *text, size_t length) {
+    REQUIRE(fprintf(queries, "%c %zu\n", kind, length) > 0 && fwrite(text, 1, length, queries) == length);
+}
+
+/* Limits too large for the harness, and input toml.sc rejects before reading it. */
+static void check_toml_api(void) {
+    char err[64];
+    ScTomlValue *root = nullptr;
+    REQUIRE(!sc_toml_parse(nullptr, 0, &root, err, sizeof err) && strcmp(err, "null TOML input") == 0);
+    require_message("a\0", 2, "TOML input contains NUL byte");
+
+    char *text = malloc(SC_TOML_MAX_FILE_BYTES + 1);
+    REQUIRE(text != nullptr);
+    memset(text, '\n', SC_TOML_MAX_FILE_BYTES + 1);
+    REQUIRE(sc_toml_parse(text, SC_TOML_MAX_FILE_BYTES, &root, err, sizeof err) && root->table.count == 0);
+    sc_toml_free(root);
+    require_message(text, SC_TOML_MAX_FILE_BYTES + 1, "TOML input exceeds max size (1048576 bytes)");
+
+    /* No document has more values for its length, so the parser's nodes suffice. */
+    size_t used = 0;
+    memcpy(text, "a=[", used = 3);
+    for (size_t i = 0; i < SC_TOML_MAX_ARRAY_ELEMS - 2; ++i) {
+        text[used++] = '[';
+        for (size_t k = 0; k < 511; ++k) {
+            text[used++] = '0';
+            text[used++] = k < 510 ? ',' : ']';
+        }
+        text[used++] = ',';
+    }
+    text[used - 1] = ']';
+    REQUIRE(used < SC_TOML_MAX_FILE_BYTES && sc_toml_parse(text, used, &root, err, sizeof err));
+    REQUIRE(count_values(root) == 2 + (SC_TOML_MAX_ARRAY_ELEMS - 2) * 512);
+    sc_toml_free(root);
+    free(text);
+}
+
+static void test_toml(const Setup *s) {
+    static constexpr size_t DOCUMENT_COUNT = sizeof DOCUMENTS / sizeof *DOCUMENTS;
+    static constexpr size_t FAILURE_COUNT = sizeof FAILURES / sizeof *FAILURES;
+    static constexpr size_t LIMIT_COUNT = sizeof LIMITS / sizeof *LIMITS;
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "documents");
+    path_in(binary, s->work, "toml");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    for (size_t i = 0; i < DOCUMENT_COUNT; ++i) {
+        const Case *d = &DOCUMENTS[i];
+        size_t length = strlen(d->query);
+        char err[256];
+        ScTomlValue *root = nullptr;
+        bool parsed = sc_toml_parse(d->query, length, &root, err, sizeof err);
+        if (!parsed) fprintf(stderr, "%s: %s\n", d->query, err);
+        REQUIRE(parsed && err[0] == '\0');
+        Blob tree = {};
+        FILE *out = open_memstream(&tree.data, &tree.size);
+        REQUIRE(out != nullptr);
+        print_value(out, root);
+        REQUIRE(fclose(out) == 0);
+        if (strcmp(tree.data, d->answer) != 0) fprintf(stderr, "expected %s, got %s\n", d->answer, tree.data);
+        REQUIRE(strcmp(tree.data, d->answer) == 0);
+        free(tree.data);
+        sc_toml_free(root);
+        ask_document(queries, 'd', d->query, length);
+        ask_document(queries, 'r', d->query, length);
+        fprintf(answers, "%s\nroom\n", d->answer);
+    }
+    for (size_t i = 0; i < FAILURE_COUNT; ++i) {
+        const Failure *f = &FAILURES[i];
+        size_t length = strlen(f->text);
+        ask_document(queries, 'd', f->text, length);
+        expect_failure(answers, f->text, length, f->status, f->line, f->message, f->about);
+    }
+    for (size_t i = 0; i < LIMIT_COUNT; ++i) {
+        const Limit *l = &LIMITS[i];
+        Blob text = limit_document(l, l->count);
+        char err[256];
+        ScTomlValue *root = nullptr;
+        REQUIRE(sc_toml_parse(text.data, text.size, &root, err, sizeof err) && count_values(root) == l->values);
+        sc_toml_free(root);
+        ask_document(queries, 'n', text.data, text.size);
+        fprintf(answers, "%zu\n", l->values);
+        free(text.data);
+        text = limit_document(l, l->count + 1);
+        ask_document(queries, 'n', text.data, text.size);
+        expect_failure(answers, text.data, text.size, l->status, l->line, l->message, nullptr);
+        free(text.data);
+    }
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+    check_toml_api();
+
+    char trap_path[PATH_SIZE];
+    path_in(trap_path, s->work, "trap");
+    FILE *trap_query = fopen(trap_path, "wb");
+    REQUIRE(trap_query != nullptr);
+    ask_document(trap_query, 'd', "a = 1\nb = 2", 11);
+    REQUIRE(fclose(trap_query) == 0);
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               TOML_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (strcmp(got.data, expected.data) != 0) fprintf(stderr, "wrong trees with %s:\n%s", backends[i], got.data);
+        REQUIRE(got.size == expected.size && memcmp(got.data, expected.data, got.size) == 0);
+        free(got.data);
+        Result trap = run_command_timeout((const char *const[]){ binary, trap_path, "short", nullptr }, SECONDS);
+        REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "t{\"a\"=1,") == 0);
+        free_result(trap);
+        remove_file(s, "toml");
+    }
+    free(expected.data);
+    remove_file(s, "documents");
+    remove_file(s, "trap");
+    printf("PASS self-host backends: %zu TOML trees with their buffer sizes, %zu errors and %zu limits alike on "
+           "filcc, native and the C API\n", DOCUMENT_COUNT, FAILURE_COUNT, LIMIT_COUNT);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -649,11 +984,12 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) test_fixed_point(&s, &MODULES[i]);
     test_semver(&s);
     test_sha256(&s);
+    test_toml(&s);
     test_library_link(&s);
     test_rejections(&s);
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer and SHA-256 parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256 and TOML parity, emit-c --lib linking & safety gates");
     return 0;
 }

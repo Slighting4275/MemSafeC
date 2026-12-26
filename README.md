@@ -1,6 +1,6 @@
 # MemSafeC (`safec23`)
 
-**MemSafeC** is a standalone compiler for **Safe C23**, a memory-safe dialect of ISO C23 written in strict C23 (`-std=c23`) and built itself with **Fil-C** (`/opt/fil/bin/filcc`). It enforces ownership, Polonius non-lexical borrowing, lexical arena lifetimes, bounds, and deterministic cleanup at compile time, and compiles checked programs through two independent backends: **Backend A**, an optimizing C23 emitter verified under Fil-C's memory-safe InvisiCaps runtime (`--backend=filcc` / `--backend=cc`), and **Backend B**, a from-scratch native SSA cross-compiler (`--backend=native`) emitting ELF64, PE32+, and signed Mach-O executables directly with zero external assembler or linker dependencies. [Compiler specification](docs/SPEC.md) · [Diagnostics](docs/DIAGNOSTICS.md)
+**MemSafeC** is a standalone compiler for **Safe C23**, a memory-safe dialect of ISO C23 written in strict C23 (`-std=c23`) and built itself with **Fil-C** (`/opt/fil/bin/filcc`). Its SemVer, SHA-256, and TOML modules are written in Safe C23 and compiled by MemSafeC during the build. It enforces ownership, Polonius non-lexical borrowing, lexical arena lifetimes, bounds, and deterministic cleanup at compile time, and compiles checked programs through two independent backends: **Backend A**, an optimizing C23 emitter verified under Fil-C's memory-safe InvisiCaps runtime (`--backend=filcc` / `--backend=cc`), and **Backend B**, a from-scratch native SSA cross-compiler (`--backend=native`) emitting ELF64, PE32+, and signed Mach-O executables directly with zero external assembler or linker dependencies. [Compiler specification](docs/SPEC.md) · [Diagnostics](docs/DIAGNOSTICS.md)
 
 ## At a Glance: Compile-Time Lifetime & Borrow Checking
 
@@ -133,7 +133,14 @@ Both blocks met the native limits of 1.50× for SSE2 and 1.00× for AVX2. Backen
 - **GitLab:** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**v20.0.2** provides a source archive that builds a compiler reporting `20.0.2` through `--version`, `-V`, and `--help`. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.0.2) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.0.2)
+**v20.5.0** is commit `37adaf211a2377c980bafa7c828de19f4dd19ed9`. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.5.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.5.0) · [Changelog](CHANGELOG.md#2050---2026-12-25)
+
+```text
+archive  safec23-37adaf211a2377c980bafa7c828de19f4dd19ed9.tar.gz
+sha256   396cd992fd6f0749ec052d709f49b59a177917d942c0a56040bbfaca27cc2c70
+```
+
+It adds open-ended slices (`s[n..]`), string literals and `argv[i]` as byte slices, and bounds facts from equal lengths, and it rejects array arguments and literals that escape their frame. The archive builds a compiler reporting `20.5.0` through `--version`, `-V`, and `--help`. That build is self-hosted in two stages and needs no prebuilt compiler or checked-in generated C. [Building](#building--testing)
 
 **v20.0.1** fixes cleanup when an owned field moves out of a temporary struct. Both backends drop the remaining fields once at the end of the full expression. [Changelog](CHANGELOG.md)
 
@@ -229,11 +236,14 @@ make safety-test  # Verify rejected programs, runtime bounds traps, and sc_pack 
 make verify-filc-policy  # Check the driver, required flags and implicit rule guards
 make pp-wf-test parse-wf-test intern-wf-test runtime-contract-test arena-exit-wf-test thread-wf-test builtins-wf-test opt-wf-test  # Focused WF & MSC-017..025 suites
 make bench    # Compare plain and generated C through Fil-C
+make selfhost-wf-test  # Check the Safe C23 compiler modules and the stage 0/1 fixed point
 make fuzz     # Run compiler mutation fuzzing and generated runtime cases
 make fuzz-runtime  # Compare generated runtime cases on Fil-C and native
 make codegen-identity   # Compare every test program's output with a saved baseline compiler, byte for byte
 SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer differential with another program set
 ```
+
+`make` needs only `filcc`. It first builds `build/safec23-stage0` from the C23 sources. Stage 0 checks the compiler's Safe C23 modules (`src/pkg/semver.sc`, `src/backend/sha256.sc`, and `src/pkg/toml.sc`) and emits them as C23, which `filcc` compiles into `build/safec23`. `make selfhost-wf-test` requires the finished compiler to emit the same bytes for all three. v20.5.0 has the first two; the TOML parser follows in the next release. [Self-hosting stages](docs/SELF_HOSTING_ASSESSMENT.md#stage-1-the-semver-core)
 
 `tests/test_plan.c` lists the steps for `make safety-test`, `make test`, `make pre-tag`, and `make fuzz`, plus every `filcc_workflows` mode. After building the test runner, use `build/tests/filcc_workflows suite list safety` to inspect the safety gate or `build/tests/filcc_workflows suite check` to validate the plan.
 
@@ -281,16 +291,16 @@ Alongside the archive, `make dist` writes `safec23-<commit>.tar.gz.sha256` and t
 Before publishing, take the archive and checksum from the `memsafec-release-package` artifact in the [Verify release package workflow](.github/workflows/release-package.yml) for the tag. The workflow makes the artifact available only after building the compiler from that archive and checking that `--version`, `-V`, and `--help` all report the tagged version. When packaging locally, run the same check before uploading either asset.
 
 ```sh
-make dist DIST_REV=v20.0.2
-make check-release DIST_REV=v20.0.2
+make dist DIST_REV=v20.5.0
+make check-release DIST_REV=v20.5.0
 ```
 
 Use the release record for the release notes, both wikis, and the download check after publication.
 
 ```sh
-make release-facts DIST_REV=v20.0.2      # Markdown commit, archive, and digest lines
-make verify-release DIST_REV=v20.0.2 RELEASE_URLS="\
-  https://github.com/Slighting4275/MemSafeC/releases/download/v20.0.2 \
+make release-facts DIST_REV=v20.5.0      # Markdown commit, archive, and digest lines
+make verify-release DIST_REV=v20.5.0 RELEASE_URLS="\
+  https://github.com/Slighting4275/MemSafeC/releases/download/v20.5.0 \
   <gitlab-archive-url>,<gitlab-checksum-url>"
 ```
 
@@ -387,6 +397,7 @@ The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend 
 ├── stdlib/                    # Zero-cost Safe C23 stdlib headers (arena.h, slice.h, vec.h, str.h, sync.h)
 ├── src/
 │   ├── main.c                 # CLI entry: parse options, run the front end, dispatch to a backend
+│   ├── stage0.c               # Bootstrap compiler: emits the .sc modules in pkg/ and backend/
 │   ├── driver/                # Options, front-end pass pipeline, Backend A compiler command
 │   ├── common/                # Arena, interner, spans, diagnostics, bitsets, union-find, TargetInfo
 │   ├── front/                 # C23 lexer, standalone preprocessor, recursive-descent parser, AST
@@ -395,6 +406,7 @@ The M10 gate also checks SIMD at every slice length from 0 to 33 across Backend 
 │   ├── check/                 # moveck, Polonius borrowck, flowck, VRP, threadck
 │   ├── codegen/               # Backend A: Optimizing C23 emitter
 │   ├── backend/               # Backend B: SSA LIR, opt, regalloc, x86_64/aarch64 encoders, ELF/PE/Mach-O linkers, SHA-256
+│   ├── pkg/                   # Package manager: manifests, SemVer, lockfiles, registry client and publisher
 │   └── tools/                 # sc-bindgen header contract generator
 ├── tests/                     # Unit, integration, parity, fuzz, and benchmark suites
 ├── tools/sc_inspect/          # Multi-file binary inspector and checksum verifier

@@ -149,7 +149,7 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 
 # Compiler modules written in Safe C23: NAME.sc in src/pkg or src/backend is
 # emitted as NAME_sc.c.
-SELFHOST_UNITS := semver_sc sha256_sc
+SELFHOST_UNITS := semver_sc sha256_sc toml_sc
 
 REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o)
 DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o)
@@ -261,6 +261,7 @@ $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/backend/%.sc $(BIN_STAGE0)
 
 $(OBJ_REL_DIR)/pkg/semver.o $(OBJ_DBG_DIR)/pkg/semver.o: $(SELFHOST_DIR)/semver_sc.h
 $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_DBG_DIR)/backend/sha256.o: $(SELFHOST_DIR)/sha256_sc.h
+$(OBJ_REL_DIR)/pkg/toml.o $(OBJ_DBG_DIR)/pkg/toml.o: $(SELFHOST_DIR)/toml_sc.h
 
 $(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -498,7 +499,7 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/pkg/semver.o $(OBJ_REL_DIR)/selfhost/semver_sc.o $(SHA256_OBJS)
+$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/test_process.c tests/test_process.h $(OBJ_REL_DIR)/pkg/semver.o $(OBJ_REL_DIR)/selfhost/semver_sc.o $(OBJ_REL_DIR)/pkg/toml.o $(OBJ_REL_DIR)/selfhost/toml_sc.o $(SHA256_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
