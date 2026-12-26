@@ -987,8 +987,8 @@ static void test_shared_headers(const Setup *s) {
     }
     REQUIRE(orders == 24);
 
-    /* Tags that differ in case only, and slices whose elements C has no tag for,
-     * which all share one name. */
+    /* Tags that differ in case only, and elements that once shared the name `any`:
+     * enums, _BitInt, pointers and slices, beside integers spelled with several words. */
     static const char *const UNITS[][2] = {
         { "upper", "#include <stddef.h>\n#include <stdint.h>\n"
                    "struct Item { int32_t wide; };\n"
@@ -997,34 +997,123 @@ static void test_shared_headers(const Setup *s) {
                    "struct item { int64_t tall; };\n"
                    "int64_t lower(const struct item[_Slice] v) { return v[0].tall; }\n" },
         { "bits", "#include <stddef.h>\n#include <stdint.h>\n"
-                  "size_t bits(const _BitInt(7)[_Slice] v) { return v.len; }\n" },
+                  "int64_t bits(const _BitInt(7)[_Slice] v) { return (int64_t)v[0]; }\n"
+                  "void set_bits(_BitInt(7)[_Slice] v) { v[0] = 1; }\n" },
         { "again", "#include <stddef.h>\n#include <stdint.h>\n"
                    "size_t again(const _BitInt(7)[_Slice] v) { return v.len; }\n" },
+        { "wider", "#include <stddef.h>\n#include <stdint.h>\n"
+                   "uint64_t wider(const unsigned _BitInt(7)[_Slice] v, const _BitInt(17)[_Slice] w) {\n"
+                   "    return (uint64_t)v[0] + w.len;\n"
+                   "}\n" },
         { "shades", "#include <stddef.h>\n#include <stdint.h>\n"
                     "enum Shade : uint32_t { DARK, LIGHT };\n"
-                    "size_t shades(const enum Shade[_Slice] v) { return v.len; }\n" },
+                    "enum HiddenTone : uint8_t { HIDDEN_TONE };\n"
+                    "static size_t hidden_tones(const enum HiddenTone[_Slice] v) { return v.len; }\n"
+                    "size_t shades(const enum Shade[_Slice] v, const unsigned long[_Slice] n, const long long[_Slice] m) {\n"
+                    "    const enum HiddenTone tones[2] = { HIDDEN_TONE, HIDDEN_TONE };\n"
+                    "    return v.len + (size_t)n[0] + m.len + hidden_tones(tones[..]);\n"
+                    "}\n"
+                    "void lighten(enum Shade[_Slice] v, unsigned long[_Slice] n) { v[0] = LIGHT; n[0] = 9; }\n" },
+        { "levels", "#include <stddef.h>\n#include <stdint.h>\n"
+                    "enum shade : uint8_t { LOW, HIGH };\n"
+                    "enum Level : uint8_t { FIRST, LAST };\n"
+                    "struct Row { const enum Level[_Slice] cells; };\n"
+                    "size_t levels(const enum shade[_Slice] v, struct Row r, const unsigned long[_Slice] n, const unsigned long long[_Slice] m) {\n"
+                    "    return v.len + r.cells.len + (size_t)n[0] + m.len;\n"
+                    "}\n"
+                    "void raise(enum shade[_Slice] v, long long[_Slice] n) { v[0] = HIGH; n[0] = -9; }\n" },
+        { "views", "#include <stddef.h>\n#include <stdint.h>\n"
+                   "typedef const uint8_t[_Slice] Text;\n"
+                   "int32_t views(const int32_t *p[_Slice], const uint8_t *q[_Slice], const Text[_Slice] t) {\n"
+                   "    return *p[0] + *q[0] + t[0][0];\n"
+                   "}\n" },
+        /* Two names that agree in their first 130 characters. */
+#define LONG "Tag_0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890_"
+        { "lengthy", "#include <stddef.h>\n#include <stdint.h>\n"
+                     "enum " LONG "A : uint8_t { IN_A };\n"
+                     "struct " LONG "B { int64_t in_b; };\n"
+                     "struct " LONG "C { int32_t in_c; };\n"
+                     "int64_t lengthy(const enum " LONG "A[_Slice] a, const struct " LONG "B[_Slice] b, const struct " LONG "C[_Slice] c) {\n"
+                     "    return (a[0] == IN_A ? 1 : 0) + b[0].in_b + c[0].in_c;\n"
+                     "}\n" },
+#undef LONG
+        { "nulls", "#include <stddef.h>\n#include <stdint.h>\n"
+                   "size_t nulls(const typeof(nullptr)[_Slice] v) { return v.len; }\n" },
     };
     static constexpr size_t UNIT_COUNT = sizeof UNITS / sizeof *UNITS;
     for (size_t i = 0; i < UNIT_COUNT; ++i) emit_library(s, UNITS[i][1], UNITS[i][0]);
     static const char USE[] = "int64_t use(sc_slice_c_struct_Item a, sc_slice_c_struct_item b);\n"
                               "int64_t use(sc_slice_c_struct_Item a, sc_slice_c_struct_item b) { return a.ptr->wide + b.ptr->tall; }\n";
+    /* One slice goes to both modules. The elements are read through the types the names promise. */
+    static const char USE_ENUMS[] =
+        "size_t use(sc_slice_enum_Shade a, sc_slice_enum_shade b, sc_slice_unsigned_long n, sc_slice_long_long m);\n"
+        "size_t use(sc_slice_enum_Shade a, sc_slice_enum_shade b, sc_slice_unsigned_long n, sc_slice_long_long m) {\n"
+        "    lighten(a, n);\n"
+        "    raise(b, m);\n"
+        "    const sc_slice_c_unsigned_long shared = { n.ptr, n.len };\n"
+        "    return a.ptr[0] == LIGHT && b.ptr[0] == HIGH\n"
+        "               ? shades((sc_slice_c_enum_Shade){ a.ptr, a.len }, shared, (sc_slice_c_long_long){ m.ptr, m.len }) +\n"
+        "                     levels((sc_slice_c_enum_shade){ b.ptr, b.len }, (struct Row){ (sc_slice_c_enum_Level){} }, shared,\n"
+        "                            (sc_slice_c_unsigned_long_long){})\n"
+        "               : 0;\n"
+        "}\n";
+    static const char USE_BITS[] =
+        "uint64_t use(sc_slice_c_bitint_7 a, sc_slice_c_ubitint_7 b, sc_slice_c_bitint_17 c);\n"
+        "uint64_t use(sc_slice_c_bitint_7 a, sc_slice_c_ubitint_7 b, sc_slice_c_bitint_17 c) {\n"
+        "    return (uint64_t)bits(a) + wider(b, c);\n"
+        "}\n";
+    static const char USE_VIEWS[] =
+        "int32_t use(sc_slice_ptr_c_int32_t p, sc_slice_ptr_c_uint8_t q, sc_slice_c_slice_c_uint8_t t);\n"
+        "int32_t use(sc_slice_ptr_c_int32_t p, sc_slice_ptr_c_uint8_t q, sc_slice_c_slice_c_uint8_t t) {\n"
+        "    return views(p, q, t) + (int32_t)again((sc_slice_c_bitint_7){});\n"
+        "}\n";
     static const char OTHER[] = "sc_slice_c_any has other elements in an earlier header";
     static const struct { const char *first, *second, *use, *message; } PAIRS[] = {
         { "upper.h", "lower.h", USE, nullptr },
         { "lower.h", "upper.h", USE, nullptr },
         { "bits.h", "again.h", "", nullptr },
-        { "bits.h", "shades.h", "", OTHER },
-        { "shades.h", "again.h", "", OTHER },
+        { "bits.h", "wider.h", USE_BITS, nullptr },
+        { "wider.h", "bits.h", USE_BITS, nullptr },
+        { "shades.h", "levels.h", USE_ENUMS, nullptr },
+        { "levels.h", "shades.h", USE_ENUMS, nullptr },
+        { "views.h", "again.h", USE_VIEWS, nullptr },
+        { "again.h", "views.h", USE_VIEWS, nullptr },
         /* The guards are the same in the units. */
         { "upper.h", "lower.c", USE, nullptr },
         { "bits.c", "again.c", "", nullptr },
-        { "bits.c", "shades.h", "", OTHER },
+        { "bits.c", "shades.h", "", nullptr },
+        { "shades.c", "levels.c", USE_ENUMS, nullptr },
+        /* nullptr_t still has no name of its own, so its slice must be the same type in every header. */
+        { "nulls.h", "nulls.c", "", nullptr },
+        { "other.h", "nulls.h", "", OTHER },
     };
+    char other[PATH_SIZE];
+    path_in(other, s->work, "other.h");
+    write_file(other, "#include <stddef.h>\n#define SC_SLICE_c_any_DEFINED\n"
+                      "typedef struct sc_slice_c_any { const int *ptr; size_t len; } sc_slice_c_any;\n");
     for (size_t i = 0; i < sizeof PAIRS / sizeof *PAIRS; ++i) {
-        char text[512];
-        snprintf(text, sizeof text, "#include \"%s\"\n#include \"%s\"\n%s", PAIRS[i].first, PAIRS[i].second, PAIRS[i].use);
+        char text[2048];
+        int n = snprintf(text, sizeof text, "#include \"%s\"\n#include \"%s\"\n%s", PAIRS[i].first, PAIRS[i].second, PAIRS[i].use);
+        REQUIRE(n > 0 && (size_t)n < sizeof text);
         check_program(s, s->work, text, PAIRS[i].message);
     }
+    REQUIRE(unlink(other) == 0);
+
+    /* Each header has the enums its slices reach, and no other. */
+    char header[PATH_SIZE];
+    path_in(header, s->work, "shades.h");
+    require_header(header,
+                   (const char *const[]){ "enum Shade : uint32_t {", "} sc_slice_c_enum_Shade;", "} sc_slice_enum_Shade;",
+                                          "#ifndef SC_SLICE_c_unsigned_long_DEFINED\n#define SC_SLICE_c_unsigned_long_DEFINED\n"
+                                          "typedef struct sc_slice_c_unsigned_long { const unsigned long *ptr; size_t len; } sc_slice_c_unsigned_long;\n"
+                                          "#endif\n",
+                                          nullptr },
+                   (const char *const[]){ "Hidden", "HIDDEN_", "hidden_", "_any", "static_assert", nullptr });
+    path_in(header, s->work, "levels.h");
+    require_header(header,
+                   (const char *const[]){ "enum shade : uint8_t {", "enum Level : uint8_t {", "} sc_slice_c_enum_shade;",
+                                          "} sc_slice_c_enum_Level;", "} sc_slice_c_unsigned_long_long;", nullptr },
+                   (const char *const[]){ "enum Shade", "_any", nullptr });
 
     char source[PATH_SIZE], unit[PATH_SIZE];
     path_in(source, s->work, "upper.sc");
@@ -1048,7 +1137,7 @@ static void test_shared_headers(const Setup *s) {
             remove_file(s, name);
         }
     }
-    printf("PASS self-host shared headers: all %zu orders of the four module headers in one C file, and conflicting slices refused\n",
+    printf("PASS self-host shared headers: all %zu orders of the four module headers in one C file, slices of different enums, _BitInt and integers in either order, and conflicting slices refused\n",
            orders);
 }
 

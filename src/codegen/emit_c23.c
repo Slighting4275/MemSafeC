@@ -80,16 +80,73 @@ static const char *sc_prim_c_name(ScPrimKind pk) {
     return "int";
 }
 
-static void sc_format_slice_name(const ScInterner *intern, const ScType *sl, char *buf, size_t cap) {
-    const char *c_pfx = sl->slice.is_const_elem ? "c_" : "";
-    const ScType *el = sl->slice.elem;
-    if (el->kind == SC_TY_PRIM) {
-        snprintf(buf, cap, "sc_slice_%s%s", c_pfx, sc_prim_c_name(el->prim));
-    } else if (el->kind == SC_TY_STRUCT) {
-        snprintf(buf, cap, "sc_slice_%sstruct_%s", c_pfx, sc_intern_str(intern, el->record->name));
-    } else {
-        snprintf(buf, cap, "sc_slice_%sany", c_pfx);
+/* A C identifier under construction. One too long for `text` ends in a hash of all of it. */
+typedef struct ScNameWriter {
+    char *text;
+    size_t cap;
+    size_t len;
+    uint64_t hash;
+} ScNameWriter;
+
+static void sc_name_append(ScNameWriter *w, const char *part) {
+    for (; *part != '\0'; ++part) {
+        char c = *part == ' ' ? '_' : *part; /* As in `unsigned long`. */
+        w->hash = (w->hash ^ (unsigned char)c) * 0x100000001b3U;
+        if (w->len < w->cap) w->text[w->len] = c;
+        ++w->len;
     }
+}
+
+static void sc_name_finish(ScNameWriter *w) {
+    static constexpr size_t TAIL = sizeof "_0123456789abcdef";
+    if (w->len < w->cap) w->text[w->len] = '\0';
+    else snprintf(w->text + w->cap - TAIL, TAIL, "_%016llx", (unsigned long long)w->hash);
+}
+
+/* Appends a name that only this C type has, as sc_emit_type writes it: tags keep
+ * their case and their kind, and only pointers and slices contain another name.
+ * Returns false for arrays, functions and nullptr_t, and for what contains them. */
+static bool sc_append_type_name(ScNameWriter *w, const ScInterner *intern, const ScType *ty) {
+    switch (ty->kind) {
+        case SC_TY_PRIM:
+            sc_name_append(w, sc_prim_c_name(ty->prim));
+            return true;
+        case SC_TY_STRUCT:
+            sc_name_append(w, "struct_");
+            sc_name_append(w, sc_intern_str(intern, ty->record->name));
+            return true;
+        case SC_TY_ENUM:
+            sc_name_append(w, "enum_");
+            sc_name_append(w, sc_intern_str(intern, ty->enum_info->name));
+            return true;
+        case SC_TY_BITINT: {
+            char bits[32];
+            snprintf(bits, sizeof bits, "%sbitint_%u", ty->bitint.is_unsigned ? "u" : "", ty->bitint.bits);
+            sc_name_append(w, bits);
+            return true;
+        }
+        case SC_TY_PTR:
+            sc_name_append(w, "ptr_");
+            /* A const slice is written without its const. */
+            if (ty->ptr.inner->is_const && ty->ptr.inner->kind != SC_TY_SLICE) sc_name_append(w, "c_");
+            return sc_append_type_name(w, intern, ty->ptr.inner);
+        case SC_TY_SLICE:
+            if (ty->is_volatile) sc_name_append(w, "volatile_");
+            sc_name_append(w, ty->slice.is_const_elem ? "slice_c_" : "slice_");
+            return sc_append_type_name(w, intern, ty->slice.elem);
+        default:
+            return false;
+    }
+}
+
+/* `sc_slice_<element>`, or `sc_slice_c_<element>` for const elements. Elements
+ * without a name of their own share `any`. */
+static void sc_format_slice_name(const ScInterner *intern, const ScType *sl, char *buf, size_t cap) {
+    const char *prefix = sl->slice.is_const_elem ? "sc_slice_c_" : "sc_slice_";
+    ScNameWriter w = { .text = buf, .cap = cap, .hash = 0xcbf29ce484222325U };
+    sc_name_append(&w, prefix);
+    if (sc_append_type_name(&w, intern, sl->slice.elem)) sc_name_finish(&w);
+    else snprintf(buf, cap, "%sany", prefix);
 }
 
 static void sc_register_slice(ScEmitter *em, const ScType *sl) {
@@ -97,6 +154,7 @@ static void sc_register_slice(ScEmitter *em, const ScType *sl) {
         sl = sl->kind == SC_TY_PTR ? sl->ptr.inner : sl->array.elem;
     }
     if (sl == nullptr || sl->kind != SC_TY_SLICE) return;
+    sc_register_slice(em, sl->slice.elem); /* A slice in it is defined first. */
     char sname[128] = {};
     sc_format_slice_name(em->intern, sl, sname, sizeof(sname));
     for (size_t i = 0; i < em->slice_count; ++i) {
@@ -2040,21 +2098,22 @@ static void sc_emit_record_forward(ScEmitter *em, const ScStructInfo *si) {
 }
 
 /* Library units and headers of several units may share a C file, so each slice
- * type is guarded there. The guard keeps the case of the name, because struct
- * tags may differ in case only. Slices of enums and bit-precise integers share
- * the name of `any`: there a second definition must have the same elements. */
+ * type is guarded there. The guard keeps the case of the name, because tags may
+ * differ in case only. Elements without a name of their own share `any`: there a
+ * second definition must have the same elements. */
 static void sc_emit_slice_def(ScEmitter *em, const ScSliceTypeReg *sr) {
     FILE *out = em->out;
-    const char *element_const = sr->is_const_elem && !sr->elem->is_const ? "const " : "";
+    ScType element = *sr->elem;
+    element.is_const = sr->is_const_elem;
     const char *guard = sr->name + sizeof "sc_slice_" - 1;
     if (em->library) fprintf(out, "#ifndef SC_SLICE_%s_DEFINED\n#define SC_SLICE_%s_DEFINED\n", guard, guard);
-    fprintf(out, "typedef struct %s { %s", sr->name, element_const);
-    sc_emit_type(em, sr->elem, nullptr, false);
+    fprintf(out, "typedef struct %s { ", sr->name);
+    sc_emit_type(em, &element, nullptr, false);
     fprintf(out, " *ptr; size_t len; } %s;\n", sr->name);
     if (!em->library) return;
-    if (sr->elem->kind != SC_TY_PRIM && sr->elem->kind != SC_TY_STRUCT) {
-        fprintf(out, "#else\nstatic_assert(_Generic(((%s *)nullptr)->ptr, %s", sr->name, element_const);
-        sc_emit_type(em, sr->elem, nullptr, false);
+    if (strcmp(guard, sr->is_const_elem ? "c_any" : "any") == 0) {
+        fprintf(out, "#else\nstatic_assert(_Generic(((%s *)nullptr)->ptr, ", sr->name);
+        sc_emit_type(em, &element, nullptr, false);
         fprintf(out, " *: true, default: false), \"%s has other elements in an earlier header\");\n", sr->name);
     }
     fputs("#endif\n", out);

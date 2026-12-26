@@ -20,6 +20,8 @@
  *      on every target, and a build leaves nothing but the program.
  *   8. The <stdint.h> limits have the same values and exact C types on every target,
  *      in every place a constant can stand.
+ *   9. Slices of integers spelled with several words, of enums and of _BitInt have the same
+ *      values and traps on every target.
  *
  * Usage: static_init_wf_test COMPILER. Outputs go under build/, since /tmp may
  * be mounted noexec. QEMU and Wine runs happen where those tools exist.
@@ -568,6 +570,38 @@ static void test_open_ended_slices(const Setup *s) {
            sizeof CASES / sizeof *CASES);
 }
 
+/* Each element of the fixture has a slice type of its own on Backend A, and the same values
+ * and traps everywhere. The n-th trap runs with n arguments. */
+static void test_element_types(const Setup *s) {
+    static constexpr char SOURCE[] = "tests/slices/element_types.sc";
+    static constexpr size_t ELEMENTS = 12, KINDS = 3; /* Read, write and sub-slice. */
+    test_fixture(s, SOURCE, "1 2 3 4 5 6 7 8 9 10 11 12 2 4000000000 -65536 1099511627775 18446744073709551615 22 33 101");
+    /* Starting Wine takes seconds: there `unsigned long` is read, an enum written and a _BitInt sub-sliced. */
+    static constexpr size_t WITH_WINE[KINDS] = { 1, 7 * KINDS + 2, 9 * KINDS + 3 };
+    size_t traps = 0;
+    for (size_t t = 0; t < sizeof TARGETS / sizeof *TARGETS; ++t) {
+        TestRunner runner = TARGETS[t].runner;
+        if (!can_run(s, runner)) continue;
+        require_compiled(s, TARGETS[t].backend, TARGETS[t].option, SOURCE);
+        const char *arguments[ELEMENTS * KINDS + 3] = { s->program };
+        for (size_t n = 1; n <= ELEMENTS * KINDS + 1; ++n) {
+            arguments[n] = "x";
+            if (runner == TEST_RUN_WINE && n != WITH_WINE[0] && n != WITH_WINE[1] && n != WITH_WINE[2]) continue;
+            Result r = run_target(runner, arguments, (RunOptions){ .seconds = SECONDS });
+            /* The last one is past every trap, so the program knows no more of them than this test. */
+            int expected = n <= ELEMENTS * KINDS ? target_trap_status(runner) : 9;
+            traps += expected != 9;
+            if (r.status != expected || strcmp(r.out.data, "before") != 0) {
+                fprintf(stderr, "%s %s, trap %zu: status %d, output:\n%s%s", TARGETS[t].backend,
+                        TARGETS[t].option != nullptr ? TARGETS[t].option : "", n, r.status, r.out.data, r.err.data);
+            }
+            REQUIRE(r.status == expected && strcmp(r.out.data, "before") == 0);
+            free_result(r);
+        }
+    }
+    printf("PASS slice elements: multi-word integers, enums and _BitInt agree on every target, %zu traps\n", traps);
+}
+
 static void test_argument_slices(const Setup *s) {
     for (size_t i = 0; i < sizeof TARGETS / sizeof *TARGETS; ++i) {
         require_compiled(s, TARGETS[i].backend, TARGETS[i].option, "tests/slices/arguments.sc");
@@ -738,6 +772,7 @@ int main(int argc, char **argv) {
     test_rejections(&s);
     test_subscript_traps(&s);
     test_open_ended_slices(&s);
+    test_element_types(&s);
     test_argument_slices(&s);
     test_stored_parameters(&s);
     test_clean_output(&s, work);
