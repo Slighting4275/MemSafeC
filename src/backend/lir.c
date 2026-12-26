@@ -979,6 +979,11 @@ uint32_t lir_lower_lvalue_addr(ScLirLower *lc, const ScExpr *e) {
     return result;
 }
 
+/* `argv[i]` where a byte slice is expected: a view of the argument's bytes. */
+static bool lir_is_argument_bytes(const ScExpr *e) {
+    return e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE;
+}
+
 static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
     if (e->kind == SC_EXPR_IDENT) {
         const ScLirVar *v = lir_lookup_var(lc, e->ident);
@@ -1025,7 +1030,8 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         (e->ty->kind == SC_TY_STRUCT || e->ty->kind == SC_TY_SLICE)) {
         return lir_lower_call(lc, e, nullptr); /* address of the call's result buffer */
     }
-    if ((e->kind == SC_EXPR_STR || e->kind == SC_EXPR_SUBSLICE) && e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
+    if ((e->kind == SC_EXPR_STR || e->kind == SC_EXPR_SUBSLICE || lir_is_argument_bytes(e)) &&
+        e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
         return lir_aggregate_temp(lc, e, e->ty, 8);
     }
     if (e->kind == SC_EXPR_TERNARY && (e->ty->kind == SC_TY_STRUCT || e->ty->kind == SC_TY_SLICE)) {
@@ -1079,7 +1085,8 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         /* A base that is itself a sub-slice or conditional is evaluated before the index, as in Backend A. */
         const ScExpr *base = e->index.base;
         uint32_t sl_addr = SC_VREG_NONE;
-        if ((base->kind == SC_EXPR_SUBSLICE || base->kind == SC_EXPR_TERNARY) && base->ty->kind == SC_TY_SLICE) {
+        if ((base->kind == SC_EXPR_SUBSLICE || base->kind == SC_EXPR_TERNARY || lir_is_argument_bytes(base)) &&
+            base->ty->kind == SC_TY_SLICE) {
             sl_addr = lir_lower_lvalue_addr(lc, base);
         }
         uint32_t idx = lir_lower_expr(lc, e->index.index);
@@ -1868,6 +1875,7 @@ static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
             return r;
         }
         case SC_EXPR_SIZEOF_EXPR: {
+            if (sc_expr_is_open_end(e)) return SC_VREG_NONE; /* The sub-slice supplies its base's length. */
             uint32_t r = lir_new_vreg(lc->fn);
             lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = (int64_t)e->sizeof_expr.value });
             return r;
@@ -1916,6 +1924,14 @@ static void lir_lower_slice_pair_impl(ScLirLower *lc, const ScExpr *ae, uint32_t
         *out_len = lir_k(lc, (int64_t)len);
         return;
     }
+    if (lir_is_argument_bytes(ae)) {
+        /* The same checked argv load, read as the pointer it is, then measured. */
+        ScExpr argument = *ae;
+        argument.ty = ae->index.base->ty->ptr.inner;
+        *out_ptr = lir_lower_expr(lc, &argument);
+        *out_len = lir_emit_strlen(lc, *out_ptr);
+        return;
+    }
     if (ae->kind == SC_EXPR_SUBSLICE) {
         bool capture = sc_subslice_capture_first(ae);
         uint32_t lo = SC_VREG_NONE, hi = SC_VREG_NONE;
@@ -1937,6 +1953,7 @@ static void lir_lower_slice_pair_impl(ScLirLower *lc, const ScExpr *ae, uint32_t
             lo = lir_lower_expr(lc, ae->subslice.lo);
             hi = lir_lower_expr(lc, ae->subslice.hi);
         }
+        if (sc_expr_is_open_end(ae->subslice.hi)) hi = base_len;
         uint32_t bad1 = lir_new_vreg(lc->fn);
         lir_emit(lc, (ScLirInst){ .op = LIR_UCMP_GT, .dst = bad1, .a = lo, .b = hi });
         uint32_t bad2 = lir_new_vreg(lc->fn);

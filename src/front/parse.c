@@ -1069,6 +1069,15 @@ static ScExpr *sc_parse_primary(ScParser *p) {
     }
 }
 
+/* A bound left out of a sub-slice, placed at the token that follows it. */
+static ScExpr *sc_omitted_bound(ScParser *p, ScExprKind kind) {
+    ScExpr *bound = sc_arena_alloc(p->arena, ScExpr);
+    bound->kind = kind;
+    bound->span = sc_peek(p).span;
+    if (kind == SC_EXPR_INT) bound->int_lit.is_decimal = true;
+    return bound;
+}
+
 static ScExpr *sc_parse_postfix(ScParser *p) {
     ScExpr *expr = sc_parse_primary(p);
     if (expr == nullptr) return nullptr;
@@ -1104,10 +1113,13 @@ static ScExpr *sc_parse_postfix(ScParser *p) {
             free(args);
             expr = call;
         } else if (sc_match(p, SC_TOK_LBRACKET)) {
-            ScExpr *first = sc_parse_expr(p);
+            /* `[..hi]` starts at 0 and `[lo..]` ends at the base's length. */
+            ScExpr *first = sc_peek(p).kind == SC_TOK_DOTDOT ? sc_omitted_bound(p, SC_EXPR_INT) : sc_parse_expr(p);
             if (first == nullptr) return nullptr;
             if (sc_match(p, SC_TOK_DOTDOT)) {
-                ScExpr *hi = sc_parse_expr(p);
+                ScTokKind after = sc_peek(p).kind;
+                bool open = after == SC_TOK_RBRACKET || after == SC_TOK_RBRACKET2;
+                ScExpr *hi = open ? sc_omitted_bound(p, SC_EXPR_SIZEOF_EXPR) : sc_parse_expr(p);
                 if (hi == nullptr) return nullptr;
                 ScSpan rb;
                 if (!sc_expect_rbracket(p, &rb, "expected ']' after sub-slice")) return nullptr;

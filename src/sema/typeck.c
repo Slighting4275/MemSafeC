@@ -1534,7 +1534,8 @@ static bool sc_is_crt_main(const ScTypeChecker *tc, const ScDecl *decl) {
 }
 
 static bool sc_crt_string(const ScExpr *e) {
-    return e != nullptr && e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr;
+    return e != nullptr && e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr &&
+           e->ty != nullptr && e->ty->kind == SC_TY_PTR;
 }
 
 static const ScCstrProof *sc_local_cstr(const ScTypeChecker *tc, const ScExpr *e) {
@@ -1545,6 +1546,9 @@ static const ScCstrProof *sc_local_cstr(const ScTypeChecker *tc, const ScExpr *e
 
 static bool sc_require_cstr(ScTypeChecker *tc, const ScExpr *e, bool crt_only) {
     if (sc_crt_string(e) || (!crt_only && e->kind == SC_EXPR_STR)) return true;
+    if (!crt_only && e != nullptr && e->kind == SC_EXPR_TERNARY) {
+        return sc_require_cstr(tc, e->ternary.then_expr, false) && sc_require_cstr(tc, e->ternary.else_expr, false);
+    }
     const ScCstrProof *proof = sc_local_cstr(tc, e);
     if (proof == nullptr || (crt_only && !proof->from_crt)) return false;
     if (tc->unevaluated) return true;
@@ -2042,41 +2046,44 @@ static ScType *sc_check_expr_as(ScTypeChecker *tc, ScExpr *e, ScType *init_type)
     return e->ty;
 }
 
-/* String literals as byte slices
+/* Static text as byte slices
  *
- * A literal is a `const char *` until something expects a byte slice. It then
- * becomes a `const uint8_t[_Slice]` over a static array of its exact bytes,
- * without the terminating NUL. Later passes tell the two apart by the type of
- * the SC_EXPR_STR node. */
+ * A string literal is a `const char *` until something expects a byte slice.
+ * It then becomes a `const uint8_t[_Slice]` over a static array of its exact
+ * bytes, without the terminating NUL. A checked `argv[i]` does the same over
+ * the argument itself, which lives as long as the program, measuring it at
+ * that point. Later passes tell the two forms apart by the type of the
+ * SC_EXPR_STR or SC_EXPR_INDEX node. */
 static bool sc_is_byte_slice(const ScType *t) {
     return t != nullptr && t->kind == SC_TY_SLICE && t->slice.elem != nullptr &&
            t->slice.elem->kind == SC_TY_PRIM && t->slice.elem->prim == SC_PRIM_U8;
 }
 
-/* A string literal, or a conditional that only selects between literals. */
-static bool sc_is_text_literal(const ScExpr *e) {
+/* A string literal, a checked `argv[i]`, or a conditional that only selects between them. */
+static bool sc_is_static_text(const ScExpr *e) {
     if (e->ty == nullptr || e->ty->kind != SC_TY_PTR) return false;
-    if (e->kind == SC_EXPR_STR) return true;
-    return e->kind == SC_EXPR_TERNARY && sc_is_text_literal(e->ternary.then_expr) &&
-           sc_is_text_literal(e->ternary.else_expr);
+    if (e->kind == SC_EXPR_STR || sc_crt_string(e)) return true;
+    return e->kind == SC_EXPR_TERNARY && sc_is_static_text(e->ternary.then_expr) &&
+           sc_is_static_text(e->ternary.else_expr);
 }
 
-static ScType *sc_literal_to_bytes(ScTypeChecker *tc, ScExpr *e) {
+static ScType *sc_text_to_bytes(ScTypeChecker *tc, ScExpr *e) {
     ScType *type = sc_arena_alloc(tc->ctx->arena, ScType);
     type->kind = SC_TY_SLICE;
     type->slice.elem = sc_make_prim(tc->ctx->arena, SC_PRIM_U8, true);
     type->slice.is_const_elem = true;
     if (e->kind == SC_EXPR_TERNARY) {
-        const ScType *then_type = sc_literal_to_bytes(tc, e->ternary.then_expr);
-        const ScType *else_type = sc_literal_to_bytes(tc, e->ternary.else_expr);
+        const ScType *then_type = sc_text_to_bytes(tc, e->ternary.then_expr);
+        const ScType *else_type = sc_text_to_bytes(tc, e->ternary.else_expr);
         if (then_type == tc->ctx->ty_error || else_type == tc->ctx->ty_error) type = tc->ctx->ty_error;
-    } else if (e->str_inexact) {
+    } else if (e->kind == SC_EXPR_STR && e->str_inexact) {
         sc_diag_error(tc->ctx->diag, "SC0214", e->span,
                       "this string has an escape without an exact byte value; write each such byte as \\xNN");
         type = tc->ctx->ty_error;
     } else if (tc->initializing_static && !tc->unevaluated) {
-        sc_diag_error(tc->ctx->diag, "SC0214", e->span,
-                      "a string literal cannot initialize a slice with static storage; return it from a function");
+        sc_diag_error(tc->ctx->diag, "SC0214", e->span, e->kind == SC_EXPR_STR
+                      ? "a string literal cannot initialize a slice with static storage; return it from a function"
+                      : "a program argument cannot initialize a slice with static storage");
         type = tc->ctx->ty_error;
     }
     e->ty = type;
@@ -2084,19 +2091,20 @@ static ScType *sc_literal_to_bytes(ScTypeChecker *tc, ScExpr *e) {
 }
 
 /* The type of the checked expression `e` in a slot of type `want`. */
-static ScType *sc_adopt_literal(ScTypeChecker *tc, ScExpr *e, const ScType *want) {
-    if (e == nullptr || !sc_is_byte_slice(want) || !sc_is_text_literal(e)) return e != nullptr ? e->ty : nullptr;
+static ScType *sc_adopt_text(ScTypeChecker *tc, ScExpr *e, const ScType *want) {
+    if (e == nullptr || !sc_is_byte_slice(want) || !sc_is_static_text(e)) return e != nullptr ? e->ty : nullptr;
     if (!want->slice.is_const_elem || want->slice.is_owned) {
-        sc_diag_error(tc->ctx->diag, "SC0214", e->span,
-                      "a string literal is read-only static data; use const uint8_t[_Slice]");
+        sc_diag_error(tc->ctx->diag, "SC0214", e->span, e->kind == SC_EXPR_INDEX
+                      ? "a program argument is read-only; use const uint8_t[_Slice]"
+                      : "a string literal is read-only static data; use const uint8_t[_Slice]");
         e->ty = tc->ctx->ty_error;
         return e->ty;
     }
-    return sc_literal_to_bytes(tc, e);
+    return sc_text_to_bytes(tc, e);
 }
 
-/* sc_bytes("...") names the byte slice where no context asks for one. A
- * declaration of that name in the program hides it. */
+/* sc_bytes("...") and sc_bytes(argv[i]) name the byte slice where no context
+ * asks for one. A declaration of that name in the program hides it. */
 static bool sc_is_bytes_call(const ScTypeChecker *tc, const ScExpr *e) {
     const ScExpr *callee = e->call.callee;
     return callee->kind == SC_EXPR_IDENT &&
@@ -2105,21 +2113,25 @@ static bool sc_is_bytes_call(const ScTypeChecker *tc, const ScExpr *e) {
 }
 
 static ScType *sc_check_bytes_call(ScTypeChecker *tc, ScExpr *e) {
-    ScExpr *literal = e->call.arg_count == 1 ? e->call.args[0] : nullptr;
-    if (literal != nullptr && !sc_resolve_generic(tc, literal)) return tc->ctx->ty_error;
-    if (literal == nullptr || literal->kind != SC_EXPR_STR) {
-        sc_diag_error(tc->ctx->diag, "SC0225", e->span, "sc_bytes requires exactly one string literal");
+    ScExpr *text = e->call.arg_count == 1 ? e->call.args[0] : nullptr;
+    if (text != nullptr && !sc_resolve_generic(tc, text)) return tc->ctx->ty_error;
+    if (text != nullptr && text->kind == SC_EXPR_INDEX && sc_check_expr(tc, text) == tc->ctx->ty_error) {
+        return tc->ctx->ty_error;
+    }
+    if (text == nullptr || (text->kind != SC_EXPR_STR && !sc_crt_string(text))) {
+        sc_diag_error(tc->ctx->diag, "SC0225", e->span,
+                      "sc_bytes requires exactly one string literal or program argument, argv[i]");
         return tc->ctx->ty_error;
     }
     ScSpan span = e->span;
-    *e = *literal;
+    *e = *text;
     e->span = span;
-    return sc_literal_to_bytes(tc, e);
+    return sc_text_to_bytes(tc, e);
 }
 
 static ScType *sc_check_initializer(ScTypeChecker *tc, ScExpr *e, ScType *init_type) {
     ScType *type = sc_check_expr_as(tc, e, init_type);
-    if (e != nullptr) type = sc_adopt_literal(tc, e, init_type);
+    if (e != nullptr) type = sc_adopt_text(tc, e, init_type);
     if (init_type == nullptr || sc_type_is_owned(init_type)) sc_plan_temporary_move(tc, e);
     if (tc->initializing_static && !tc->unevaluated && e != nullptr && type != nullptr) {
         const ScType *slot = init_type != nullptr ? init_type : type;
@@ -2210,7 +2222,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return e->ty;
         case SC_EXPR_STR: {
             /* Already a byte slice: sc_bytes, or a second check of the same node. */
-            if (sc_is_byte_slice(e->ty)) return sc_literal_to_bytes(tc, e);
+            if (sc_is_byte_slice(e->ty)) return sc_text_to_bytes(tc, e);
             ScType *cchar = sc_make_prim(a, SC_PRIM_CHAR, true);
             ScType *p = sc_make_ptr(a, cchar, false, false);
             p->ptr.is_static_lt = true;
@@ -2373,7 +2385,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             }
 
             if (op == SC_TOK_EQ) {
-                rt = sc_adopt_literal(tc, e->binary.rhs, lt);
+                rt = sc_adopt_text(tc, e->binary.rhs, lt);
                 /* Forbid overwriting T[_Slice] _Owned with a non-owned sub-slice */
                 if (lt->kind == SC_TY_SLICE && lt->slice.is_owned &&
                     e->binary.rhs->kind == SC_EXPR_SUBSLICE) {
@@ -2426,7 +2438,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 ScExpr *arg = e->call.args[i];
                 (void)sc_check_expr(tc, arg);
                 if (fty->kind != SC_TY_FUNC || i >= fty->func.param_count) continue;
-                (void)sc_adopt_literal(tc, arg, fty->func.params[i]);
+                (void)sc_adopt_text(tc, arg, fty->func.params[i]);
                 if (sc_type_is_owned(fty->func.params[i])) {
                     sc_plan_temporary_move(tc, arg);
                 }
@@ -2754,6 +2766,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                 }
                 if (!tc->unevaluated) tc->crt_argv_checked = true;
                 e->index.crt_argc = tc->crt_argc;
+                /* Already a byte slice: a second check of the same node. */
+                if (sc_is_byte_slice(e->ty)) return e->ty;
                 ScType *character = sc_clone_with_const(a, bty->ptr.inner->ptr.inner, true);
                 e->ty = sc_make_ptr(a, character, false, false);
                 return e->ty;
@@ -2811,6 +2825,12 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
                               "cannot form a subslice into a [[sc::cell]]'s inner storage");
             }
             ScType *lo_ty = sc_check_expr(tc, e->subslice.lo);
+            ScExpr *hi = e->subslice.hi;
+            if (sc_expr_is_open_end(hi) && bty->kind == SC_TY_ARRAY) {
+                /* A fixed array's length is a constant, as if it were written. */
+                *hi = (ScExpr){ .kind = SC_EXPR_INT, .span = hi->span,
+                                .int_lit = { .val = bty->array.len, .is_decimal = true } };
+            }
             ScType *hi_ty = sc_check_expr(tc, e->subslice.hi);
             if (!sc_type_is_unsigned_int(lo_ty) && e->subslice.lo->kind != SC_EXPR_INT) {
                 sc_diag_error(tc->ctx->diag, "SC0602", e->subslice.lo->span,
@@ -2893,8 +2913,8 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             }
             if (tty->kind == SC_TY_SLICE || ety->kind == SC_TY_SLICE) {
                 const ScType bytes = { .kind = SC_TY_SLICE, .slice = { .elem = sc_make_prim(a, SC_PRIM_U8, true), .is_const_elem = true } };
-                if (sc_is_byte_slice(ety)) tty = sc_adopt_literal(tc, e->ternary.then_expr, &bytes);
-                if (sc_is_byte_slice(tty)) ety = sc_adopt_literal(tc, e->ternary.else_expr, &bytes);
+                if (sc_is_byte_slice(ety)) tty = sc_adopt_text(tc, e->ternary.then_expr, &bytes);
+                if (sc_is_byte_slice(tty)) ety = sc_adopt_text(tc, e->ternary.else_expr, &bytes);
                 if (tty == tc->ctx->ty_error || ety == tc->ctx->ty_error) return tc->ctx->ty_error;
                 /* Either arm may be the result, so one read-only arm makes it read-only. */
                 if (tty->kind == SC_TY_SLICE && ety->kind == SC_TY_SLICE) {
@@ -2975,6 +2995,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             return e->ty;
         }
         case SC_EXPR_SIZEOF_EXPR: {
+            if (sc_expr_is_open_end(e)) return tc->ctx->ty_usize;
             ScExpr *operand = e->sizeof_expr.expr;
             ScType *type = sc_check_unevaluated(tc, operand);
             if (type == nullptr || type == tc->ctx->ty_error) return tc->ctx->ty_error;
@@ -3935,7 +3956,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             if (s->ret.expr != nullptr) {
                 ScType *rty = sc_check_expr(tc, s->ret.expr);
-                if (want != nullptr) rty = sc_adopt_literal(tc, s->ret.expr, want);
+                if (want != nullptr) rty = sc_adopt_text(tc, s->ret.expr, want);
                 if (want != nullptr && sc_type_is_owned(want)) sc_plan_temporary_move(tc, s->ret.expr);
                 if (want != nullptr && rty != tc->ctx->ty_error) {
                     if (want_void ? !(rty->kind == SC_TY_PRIM && rty->prim == SC_PRIM_VOID)

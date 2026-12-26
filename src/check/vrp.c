@@ -314,6 +314,7 @@ static ScValue sc_value_impl(const ScVrp *v, const ScVrpState *s, const ScExpr *
         case SC_EXPR_TYPE_QUERY:
             return sc_constant_value(t, e->type_query.value);
         case SC_EXPR_SIZEOF_EXPR: {
+            if (sc_expr_is_open_end(e)) return sc_unknown_value(t);
             const ScExpr *operand = e->sizeof_expr.expr;
             if ((operand->kind == SC_EXPR_IDENT || operand->kind == SC_EXPR_INDEX ||
                  operand->kind == SC_EXPR_MEMBER || operand->kind == SC_EXPR_CAST) &&
@@ -722,6 +723,27 @@ static void sc_assume_remaining(const ScVrp *v, ScVrpState *s, ScValue minimum,
     }
 }
 
+/* Carries narrowed ranges across the recorded relations, so that a.len == b.len
+ * and a.len != 0 give b.len != 0 in whichever order they were tested. The pass
+ * limit covers the longest chain and stops a strict cycle. */
+static void sc_spread_ranges(ScVrpState *s) {
+    bool changed = true;
+    for (size_t pass = 0; changed && pass < s->relation_count; ++pass) {
+        changed = false;
+        for (size_t i = 0; i < s->relation_count; ++i) {
+            ScRelation r = s->relations[i];
+            if (r.lhs.binding == nullptr || r.lhs.scale != 1 || r.lhs.offset != 0 ||
+                r.rhs.binding == nullptr || r.rhs.scale != 1 || r.rhs.offset != 0) continue;
+            ScRange low = s->ranges[r.lhs.binding->id], high = s->ranges[r.rhs.binding->id];
+            /* A contradiction means a dead edge; code on it keeps the facts it has. */
+            if (low.lo + r.strict > high.hi) continue;
+            changed |= low.lo + r.strict > high.lo || high.hi - r.strict < low.hi;
+            sc_narrow_bound(s, r.rhs, low.lo + r.strict, false);
+            sc_narrow_bound(s, r.lhs, high.hi - r.strict, true);
+        }
+    }
+}
+
 /* Truth edges only refine expressions whose evaluation cannot change a
  * declaration. Compound boolean conditions model the short-circuit paths. */
 static void sc_assume_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool truth);
@@ -730,6 +752,7 @@ static void sc_assume(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool truth
     ScDiagEngine *diag = v->sema->diag;
     if (e == nullptr || !s->reachable || !sc_recursion_enter(diag, e->span)) return;
     sc_assume_impl(v, s, e, truth);
+    sc_spread_ranges(s);
     sc_recursion_leave(diag);
 }
 
@@ -1109,19 +1132,24 @@ static void sc_advance_cursor(const ScVrp *v, ScVrpState *s, const ScVrpBinding 
     sc_restore_cursor_limits(v, s, proven);
 }
 
+/* The length of the slice `e` yields. An open sub-slice ends at its base's
+ * length, so the caller must first rule out writes within `e` itself. */
 static ScValue sc_slice_value(const ScVrp *v, const ScVrpState *s, const ScExpr *e) {
     ScIntType t = sc_int_type(v, v->sema->ty_usize);
     if (e != nullptr && e->kind == SC_EXPR_IDENT && e->vrp_binding != nullptr &&
         e->vrp_binding->type->kind == SC_TY_SLICE) return sc_binding_value(v, s, e->vrp_binding);
-    if (e != nullptr && e->kind == SC_EXPR_SUBSLICE) {
+    if (e != nullptr && e->kind == SC_EXPR_SUBSLICE && sc_recursion_enter(v->sema->diag, e->span)) {
+        const ScExpr *end = e->subslice.hi;
         ScValue lo = sc_convert(sc_value(v, s, e->subslice.lo), t);
-        ScValue hi = sc_convert(sc_value(v, s, e->subslice.hi), t);
+        ScValue hi = sc_expr_is_open_end(end) ? sc_slice_value(v, s, e->subslice.base)
+                                              : sc_convert(sc_value(v, s, end), t);
         ScValue len = sc_arithmetic(SC_TOK_MINUS, hi, lo);
         if (lo.type.bits != 0 && hi.type.bits != 0 &&
             sc_proves_order(v, s, lo, hi, true) && len.range.lo < 1 && len.range.hi >= 1) {
             len.range.lo = 1;
             if (len.range.lo == len.range.hi) len.bound = sc_constant_bound(len.range.lo);
         }
+        sc_recursion_leave(v->sema->diag);
         return len;
     }
     return sc_unknown_value(t);
@@ -1264,7 +1292,9 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
         if (check) sc_visit(v, s, e);
         if (check && !effects) sc_sequenced_check(v, s, e);
         bool slice = bb->decl->type->kind == SC_TY_SLICE;
-        ScValue val = slice ? sc_slice_value(v, s, e) : sc_value(v, s, e);
+        /* An open end is the length captured before any write in the lower bound. */
+        bool stale = slice && effects && e != nullptr && e->kind == SC_EXPR_SUBSLICE && sc_expr_is_open_end(e->subslice.hi);
+        ScValue val = !slice ? sc_value(v, s, e) : sc_slice_value(v, s, stale ? nullptr : e);
         ScRelation quotient = effects || slice ? (ScRelation){} : sc_quotient_relation(v, s, bb->decl, e, val);
         if (!effects) sc_after_slice_read(v, s, e);
         sc_store(v, s, bb->decl, val);

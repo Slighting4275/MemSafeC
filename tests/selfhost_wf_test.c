@@ -263,7 +263,6 @@ static void test_semver(const Setup *s) {
         REQUIRE(got.size == expected.size && memcmp(got.data, expected.data, got.size) == 0);
         free(got.data);
         remove_file(s, "harness");
-        if (i == 0) remove_file(s, "harness.c"); /* Backend A keeps its C. */
     }
     free(expected.data);
     remove_file(s, "queries");
@@ -349,7 +348,6 @@ static void test_sha256(const Setup *s) {
         REQUIRE(trap.status == -SIGILL || trap.status == -SIGTRAP);
         free_result(trap);
         remove_file(s, "sha256");
-        if (i == 0) remove_file(s, "sha256.c");
     }
     printf("PASS self-host backends: %zu SHA-256 digests and %zu streamed splits alike on filcc and native, "
            "the digests also through the C API\n", DIGEST_COUNT + 1, splits);
@@ -546,7 +544,6 @@ static void test_byte_literals(const Setup *s) {
             free_result(trap);
         }
         remove_file(s, "literals");
-        if (i == 0) remove_file(s, "literals.c");
     }
 
     for (size_t i = 0; i < REJECTED; ++i) {

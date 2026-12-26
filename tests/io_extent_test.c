@@ -215,7 +215,7 @@ static void check_memory_intrinsics(const ScTargetInfo *target, const char *filc
         const ScCBackendOptions c = { .compiler = "/opt/fil/bin/filcc", .filc = true, .output_path = filc };
         REQUIRE(sc_cbackend_build(&fe, &c));
         expect_run(filc, nullptr, cases[i].label, cases[i].output, cases[i].traps ? -SIGTRAP : 0, true);
-        REQUIRE(unlink(filc) == 0 && unlink(emitted) == 0);
+        REQUIRE(unlink(filc) == 0 && access(emitted, F_OK) != 0);
         for (unsigned retain = 0; retain <= 1; ++retain) {
             build_native(&fe, target, native, retain != 0);
             expect_run(native, nullptr, cases[i].label, cases[i].output,
@@ -281,7 +281,7 @@ int main(void) {
         REQUIRE(sc_cbackend_build(&fe, &c));
         check_run(filc, nullptr, kind, SIGTRAP, true);
         check_run(filc, read_path, kind, SIGTRAP, true);
-        REQUIRE(unlink(filc) == 0 && unlink(emitted) == 0);
+        REQUIRE(unlink(filc) == 0 && access(emitted, F_OK) != 0);
 
         for (unsigned retain = 0; retain <= 1; ++retain) {
             build_native(&fe, &target, native, retain != 0);

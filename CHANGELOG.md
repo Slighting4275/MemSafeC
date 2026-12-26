@@ -4,6 +4,15 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Slice and command-line ergonomics (`feat/slice-cli-ergonomics`)
+
+- **Open-ended sub-slices (`src/front/parse.c`, `src/sema/typeck.c`, `src/codegen/emit_c23.c`, `src/backend/lir.c`):** `s[n..]`, `s[..m]` and `s[..]` mean `s[n..s.len]`, `s[0..m]` and `s[0..s.len]`. The base is evaluated once, and `const`, borrows and lifetimes carry over as in the closed form. `n > s.len` is rejected with `SC0601` where the length is known, as for a fixed array, and traps otherwise. Both backends and `emit-c --lib` accept all three.
+- **Equal lengths (`src/check/vrp.c`):** After `if (a.len != b.len) return ...;`, or inside `if (a.len == b.len)`, a bound proven for one slice now holds for the other. `sc_memcmp(&a[0], &b[0], a.len)` is accepted once `a.len` is not zero, and `b[i]` in `for (size_t i = 0; i < a.len; i++)` needs no run-time check, so the `b[0..a.len]` workaround is no longer needed. Assigning or re-slicing either slice discards the fact: the call reports `SC0225` and the index is checked again.
+- **Arguments as bytes (`src/sema/typeck.c`, `src/mir/lower.c`, `src/codegen/emit_c23.c`, `src/backend/lir.c`):** `argv[i]` is a `const uint8_t[_Slice]` where one is expected, and `sc_bytes(argv[i])` gives it where nothing else sets the type. Nothing is copied, the length excludes the NUL, and `i` is checked against `argc`. The bytes live as long as the program, so they can be passed to any function and stored wherever a literal can. A mutable slice of an argument reports `SC0214`.
+- **`sc_print(c ? "a" : "b")` (`src/sema/typeck.c`):** Reported `SC0225`, because the check did not look into `?:`. It now accepts one whose two arms are both text it would accept.
+- **No C file beside the program (`src/driver/cbackend.c`):** `build --backend=filcc`, `pkg build --backend=filcc` and `verify-filc` left `<output>.c`, and overwrote a file of that name. The C now goes to a private directory under `$TMPDIR`, removed whether the build succeeds or fails. Use `emit-c` to keep it. With `-g`, the debug information names that file `program.c`.
+- **Tests (`tests/static_init_wf_test.c`, `tests/slices/`, `tests/builtins_wf_test.c`, `tests/pkg_wf_test.c`):** `make static-init-wf-test` runs open-ended slices and argument slices with their traps on `filcc`, native x86-64, AArch64 and Win64, rejects 19 misuses, pins where `SC0405` applies to a stored parameter, and checks that a build leaves only the program. `make builtins-wf-test` runs 8 equal-length forms and rejects 12 stale or insufficient ones on both backends.
+
 ## [20.4.0] - 2026-12-25
 
 ### Empty-slice guards and string literals in aggregates (`fix/slice-guard-and-struct-str-init`)

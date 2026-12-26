@@ -89,8 +89,10 @@ void sc_cbackend_runtime_root(char *out, size_t size);
                                                   const char *const *sys_libs,
                                                   size_t sys_lib_count);
 
-/* Writes <output>.c and runs the C compiler on it. Reports SC0006 or SC0801
- * through fe's diagnostics. fe must have reached SC_STAGE_CHECKED. */
+/* Writes the C to a private mkdtemp directory under $TMPDIR (or /tmp), runs the C
+ * compiler on it and removes the directory on every path, so nothing but the
+ * program is left. Reports SC0006 or SC0801 through fe's diagnostics. fe must
+ * have reached SC_STAGE_CHECKED. */
 [[nodiscard]] bool sc_cbackend_build(ScFrontend *fe, const ScCBackendOptions *options);
 
 #endif /* SC_DRIVER_CBACKEND_H */

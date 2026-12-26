@@ -101,7 +101,7 @@ valid index for a zero-byte operation. Unproved byte extents report
 - Safe C23 extends its supported ISO C23 subset with:
   - Explicit lifetimes `'a` and `struct Slice<'a>`
   - Lexical arena blocks `arena A { ... }` and region pointers `T *'A`
-  - First-class slices `T[_Slice]` and sub-slicing `s[lo..hi]`
+  - First-class slices `T[_Slice]` and sub-slicing `s[lo..hi]`, where either bound may be left out
 - **Parsing Disambiguation Rule:** `<'a>` lifetime-parameter syntax is restricted strictly to **declaration and type positions** (never arbitrary expressions), preventing C++-style `<`/`>` parsing ambiguity.
 - `include/safec23.h` provides macro-degradable compatibility for the attribute/qualifier subset, while `--emit-c23` is the universal lowering bridge to stock C23 compilers (`filcc`, `clang`, `gcc`).
 - `alignof(type)` and its older spelling `_Alignof(type)` yield the target alignment as a `size_t` constant. The compiler rejects expression operands and types without a complete object layout. Both backends use the same target layout result in expressions, static assertions, bitfield widths, and static integer initializers.
@@ -183,10 +183,16 @@ The [GD31 verification contract](verification/gd31/rules.md) requires a paste to
 ### Q10 — Slices (`T[_Slice]`) & `counted_by` / `sized_by` Invariants
 - **Orthogonal Slice Qualifiers:** `const T[_Slice]`, `T[_Slice]`, `T[_Slice] _Owned`.
 - **Owned Slice Base Integrity:** Re-slicing cannot overwrite the base pointer of a `T[_Slice] _Owned`; borrowing sub-slices `s[lo..hi]` yields non-owning slices.
+- **Open-ended sub-slices:** `s[lo..]`, `s[..hi]` and `s[..]` mean `s[lo..s.len]`, `s[0..hi]` and `s[0..s.len]`, also for a fixed array. `s` is evaluated once. Bounds, `const` and lifetime rules are those of `s[lo..hi]`: `lo > s.len` is an error where both are known (`SC0601`) and traps otherwise.
+- **Equal lengths:** Where `a.len == b.len` is known from a condition or an early exit, bounds proven for `a` also hold for `b`, and the reverse. Assigning to `a` or `b` ends this.
 - **String literals as byte slices:** A string literal is a `const uint8_t[_Slice]` where one is expected: initializing or assigning a variable, field or array element, passing an argument, returning, and as an arm of `?:` beside a byte slice. `sc_bytes("...")` gives the same value where nothing else sets the type, as in `sc_bytes("abc").len`. A program that declares its own `sc_bytes` keeps it.
   - The slice covers the decoded bytes without the terminating NUL: `""` has length 0 and a valid pointer, and `"a\0b"` has length 3. Each `\x` escape must fit a byte, and octal escapes other than `\0` are rejected (`SC0214`).
   - The bytes are read-only and static, so the slice may be returned or stored anywhere. It never converts to a mutable or `_Owned` slice (`SC0214`), its elements cannot be assigned (`SC0229`), and indexing and sub-slicing are bounds-checked as usual.
   - Elsewhere a string literal is still a `const char *`, as for `sc_print("...")`. A slice with static storage cannot be initialized from a literal.
+- **Program arguments as byte slices:** In a `main` with checked `argv` access, `argv[i]` is a `const uint8_t[_Slice]` in the same places as a string literal, and `sc_bytes(argv[i])` gives the same value elsewhere. `i` is checked against `argc` and traps if it is out of range.
+  - The slice covers the argument's bytes without the terminating NUL and copies nothing. An empty argument has length 0.
+  - The bytes are read-only and live as long as the program, so the slice may be passed, returned or stored anywhere a literal's may.
+  - Only `argv[i]` itself converts. A `const char *` copy of it stays a string.
 - **Symmetric `counted_by` / `sized_by` lock.** Replace the pointer and its count or size together.
 
 ### Q11 — Lifetime Elision & Safe Function Pointers

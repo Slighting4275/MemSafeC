@@ -865,7 +865,7 @@ static void test_all_10_extent_builtins(const char *compiler, const char *dir) {
             }
             for (size_t k = 0; k < 3; ++k) free_result(res[k]);
             (void)unlink(bin_fil);
-            (void)unlink(emitted_c);
+            REQUIRE(access(emitted_c, F_OK) != 0);
             (void)unlink(bin_nat);
             (void)unlink(bin_ret);
         }
@@ -1438,6 +1438,7 @@ typedef struct GuardCase {
 } GuardCase;
 
 #define WRITE_S " return sc_write_stdout(&s[0], s.len); "
+#define COMPARE " return sc_memcmp(&s[0], &t[0], s.len); "
 
 static const GuardCase GUARDS_REJECTED[] = {
     { "no guard", WRITE_S },
@@ -1454,6 +1455,21 @@ static const GuardCase GUARDS_REJECTED[] = {
     { "sliced again", "if (s.len == 0) return -7; s = s[1..s.len];" WRITE_S },
     { "more than the guard proves", "if (s.len == 0) return -7; return sc_write_stdout(&s[0], 2);" },
     { "next element", "if (s.len == 0) return -7; return sc_write_stdout(&s[1], 1);" },
+    /* An equal length covers the other slice only while both keep their values. */
+    { "no length test", "if (s.len == 0) return -7;" COMPARE },
+    { "equal but maybe empty", "if (s.len != t.len) return -7;" COMPARE },
+    { "equal branch falls through", "if (s.len == t.len) { b = !b; } if (s.len == 0) return -7;" COMPARE },
+    { "unequal lengths", "if (s.len == t.len || s.len == 0) return -7;" COMPARE },
+    { "second slice may be shorter", "if (s.len < t.len || s.len == 0) return -7;" COMPARE },
+    { "more than the equal length", "if (s.len != t.len || s.len == 0) return -7; return sc_memcmp(&s[0], &t[0], s.len + 1);" },
+    { "first slice reassigned", "if (s.len != t.len || s.len == 0) return -7; s = \"longer\";" COMPARE },
+    { "second slice reassigned", "if (s.len != t.len || s.len == 0) return -7; t = \"x\";" COMPARE },
+    { "second slice sliced again", "if (s.len != t.len || s.len == 0) return -7; t = t[1..];" COMPARE },
+    { "sliced again on one path", "if (s.len != t.len || s.len == 0) return -7; if (b) t = t[..0];" COMPARE },
+    { "sliced again by the loop", "if (s.len != t.len || s.len == 0) return -7;\n"
+      "for (int i = 0; i < 2; ++i) { if (sc_memcmp(&s[0], &t[0], s.len) != 0) return 1; t = t[1..]; } return 0;" },
+    { "sliced again in the bound", "if (s.len != t.len || s.len == 0) return -7;\n"
+      "const uint8_t[_Slice] u = t[((t = \"x\").len & 0)..]; return sc_memcmp(&s[0], &u[0], s.len);" },
 };
 
 /* Both backends must refuse to write a program, not only the shared checks. */
@@ -1494,11 +1510,123 @@ static void test_empty_slice_guards(const char *compiler, const char *dir) {
                 exit(1);
             }
             free_result(r);
-            (void)unlink(generated);
+            REQUIRE(access(generated, F_OK) != 0);
         }
     }
-    printf("PASS [builtins-wf] empty-slice guards: 16 forms prove &s[0], %zu do not (filcc + native)\n",
+    printf("PASS [builtins-wf] slice guards: 16 forms prove &s[0], %zu other guards do not prove their use (filcc + native)\n",
            sizeof GUARDS_REJECTED / sizeof *GUARDS_REJECTED);
+}
+
+static const char EQUAL_LENGTHS[] =
+    "#include <stddef.h>\n"
+    "#include <stdint.h>\n"
+    "static bool unequal(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {\n"
+    "    if (a.len != b.len) return false;\n"
+    "    if (a.len == 0) return true;\n"
+    "    return sc_memcmp(&a[0], &b[0], a.len) == 0;\n"
+    "}\n"
+    "static bool symmetric(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {\n"
+    "    if (b.len != a.len || a.len == 0) return a.len == b.len;\n"
+    "    return sc_memcmp(&a[0], &b[0], b.len) == 0;\n"
+    "}\n"
+    "static bool guarded(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {\n"
+    "    if (a.len == b.len) { if (b.len > 0) return sc_memcmp(&a[0], &b[0], a.len) == 0; return true; }\n"
+    "    return false;\n"
+    "}\n"
+    "static bool in_loop(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {\n"
+    "    for (int i = 0; i < 2; ++i) {\n"
+    "        if (a.len != b.len) continue;\n"
+    "        if (a.len == 0) break;\n"
+    "        return sc_memcmp(&a[0], &b[0], a.len) == 0;\n"
+    "    }\n"
+    "    return a.len == b.len;\n"
+    "}\n"
+    "static bool rest(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {\n"
+    "    if (a.len != b.len) return false;\n"
+    "    if (a.len < 2) return a.len == 0 || a[0] == b[0];\n"
+    "    return a[0] == b[0] && sc_memcmp(&a[1], &b[1], a.len - 1) == 0;\n"
+    "}\n"
+    "static bool copied(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {\n"
+    "    const uint8_t[_Slice] c = b;\n"
+    "    if (a.len != b.len) return false;\n"
+    "    if (a.len == 0) return true;\n"
+    "    return sc_memcmp(&a[0], &c[0], a.len) == 0;\n"
+    "}\n"
+    "static bool indexed(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {\n"
+    "    if (a.len != b.len) return false;\n"
+    "    for (size_t i = 0; i < a.len; i++) { if (a[i] != b[i]) return false; }\n"
+    "    return true;\n"
+    "}\n"
+    "static bool exits(const uint8_t[_Slice] a, const uint8_t[_Slice] b) {\n"
+    "    if (a.len != b.len) sc_exit(9);\n"
+    "    if (a.len == 0) return true;\n"
+    "    return sc_memcmp(&a[0], &b[0], a.len) == 0;\n"
+    "}\n"
+    "static bool all(const uint8_t[_Slice] a, const uint8_t[_Slice] b, bool same) {\n"
+    "    return unequal(a, b) == same && symmetric(a, b) == same && guarded(a, b) == same && in_loop(a, b) == same &&\n"
+    "           rest(a, b) == same && copied(a, b) == same && indexed(a, b) == same;\n"
+    "}\n"
+    "int main(void) {\n"
+    "    if (!all(\"abc\", \"abc\", true) || !all(\"\", \"\", true)) return 1;\n"
+    "    if (!all(\"abc\", \"abd\", false) || !all(\"abc\", \"ab\", false) || !all(\"\", \"a\", false)) return 2;\n"
+    "    if (!exits(\"abc\", \"abc\") || exits(\"abc\", \"abd\")) return 3;\n"
+    "    sc_print(sc_strlen(\"ab\") == 2 ? \"equal\" : \"no\");\n"
+    "    return exits(\"abc\", \"ab\") ? 4 : 5;\n"
+    "}\n";
+
+/* The length test covers t[i] until t changes; after that the index is checked when it runs. */
+static const char EQUAL_LENGTHS_LOOP[] =
+    "#include <stddef.h>\n#include <stdint.h>\n"
+    "static uint8_t f(const uint8_t[_Slice] s, const uint8_t[_Slice] t) {\n"
+    "    uint8_t n = 0;\n"
+    "    if (s.len != t.len) return n;\n"
+    "    %s\n"
+    "    for (size_t i = 0; i < s.len; i++) n |= t[i];\n"
+    "    return n;\n"
+    "}\n"
+    "int main(void) { return f(\"\\x01\\x02\", \"\\x04\\x08\") == 12 ? 0 : 1; }\n";
+
+static void test_equal_lengths(const char *compiler, const char *dir) {
+    static const char *const BACKENDS[] = { "--backend=filcc", "--backend=native" };
+    static const char *const CHANGES[] = { "", "t = t[1..];", "s = \"\\x01\\x02\\x03\";" };
+    char src[256], bin[256], unit[256];
+    REQUIRE(snprintf(src, sizeof src, "%s/lengths.sc", dir) < (int)sizeof src);
+    REQUIRE(snprintf(bin, sizeof bin, "%s/lengths", dir) < (int)sizeof bin);
+    REQUIRE(snprintf(unit, sizeof unit, "%s/lengths-unit.c", dir) < (int)sizeof unit);
+    for (size_t b = 0; b < 2; ++b) {
+        write_text_file(src, EQUAL_LENGTHS);
+        build_bin(compiler, BACKENDS[b], nullptr, bin, src);
+        Result r = run_command_timeout((const char *const[]){ bin, nullptr }, 10);
+        if (r.status != 9 || strcmp(r.out.data, "equal") != 0) {
+            fprintf(stderr, "FAIL [builtins_wf_test] equal lengths %s: status=%d, out='%s'\n", BACKENDS[b], r.status, r.out.data);
+            exit(1);
+        }
+        free_result(r);
+        REQUIRE(unlink(bin) == 0);
+
+        for (size_t i = 0; i < sizeof CHANGES / sizeof *CHANGES; ++i) {
+            char program[1024];
+            int n = snprintf(program, sizeof program, EQUAL_LENGTHS_LOOP, CHANGES[i]);
+            REQUIRE(n > 0 && (size_t)n < sizeof program);
+            write_text_file(src, program);
+            build_bin(compiler, BACKENDS[b], nullptr, bin, src);
+            r = run_command_timeout((const char *const[]){ bin, nullptr }, 10);
+            REQUIRE(i == 0 ? r.status == 0 : r.status == -SIGILL || r.status == -SIGTRAP);
+            free_result(r);
+            REQUIRE(unlink(bin) == 0);
+            if (b != 0) continue;
+            r = run_command_timeout((const char *const[]){ compiler, "emit-c", "--no-review", "-o", unit, src, nullptr }, 60);
+            REQUIRE(r.status == 0);
+            free_result(r);
+            Blob text = read_file(unit);
+            REQUIRE((strstr(text.data, "(t.ptr[i])") != nullptr) == (i == 0));
+            free(text.data);
+            REQUIRE(unlink(unit) == 0);
+        }
+    }
+    REQUIRE(unlink(src) == 0);
+    puts("PASS [builtins-wf] equal lengths: 8 forms prove both operands and b[i], changing either slice restores the check "
+         "(filcc + native)");
 }
 
 int main(int argc, char **argv) {
@@ -1517,6 +1645,7 @@ int main(int argc, char **argv) {
     test_fd_slot_concurrency_hammer(dir);
     test_stdlib_and_wave_b_contracts(argv[0], compiler, dir);
     test_empty_slice_guards(compiler, dir);
+    test_equal_lengths(compiler, dir);
 
     puts("PASS [builtins_wf_test] MSC-023 ckd_* precision, 10 EXTENT guards, sc_memcpy aliasing, arity/shadowing & FD concurrency");
     return 0;

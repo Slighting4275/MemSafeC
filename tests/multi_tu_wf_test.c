@@ -252,7 +252,7 @@ static void test_group1_static_isolation(const char *compiler) {
     unlink(path_b);
     unlink(path_c);
     unlink(bin_filc);
-    unlink(bin_filc_c);
+    REQUIRE(access(bin_filc_c, F_OK) != 0);
     unlink(bin_native);
     rmdir(tmp);
 }
@@ -457,7 +457,7 @@ static void test_group3_per_tu_include_roots(void) {
     unlink(priv_g);
     unlink(pub_g);
     unlink(bin_a);
-    unlink(bin_a_c);
+    REQUIRE(access(bin_a_c, F_OK) != 0);
     unlink(bin_b);
     rmdir(dir_a);
     rmdir(dir_b);
@@ -559,7 +559,7 @@ static void test_group4_lifted_caps(const char *compiler) {
     for (size_t i = 0; i < N_DIRS; ++i) rmdir(dir_paths[i]);
     for (size_t i = 0; i <= N_HELPERS; ++i) unlink(file_paths[i]);
     unlink(bin_filc);
-    unlink(bin_filc_c);
+    REQUIRE(access(bin_filc_c, F_OK) != 0);
     unlink(bin_native);
     rmdir(tmp);
 }
@@ -691,12 +691,12 @@ static void test_group5_static_concurrency_and_fnptrs(const char *compiler) {
     unlink(fp_path_a);
     unlink(fp_path_b);
     unlink(fp_bin_filc);
-    unlink(fp_bin_filc_c);
+    REQUIRE(access(fp_bin_filc_c, F_OK) != 0);
     unlink(fp_bin_native);
     unlink(conc_path_a);
     unlink(conc_path_b);
     unlink(conc_bin);
-    unlink(conc_bin_c);
+    REQUIRE(access(conc_bin_c, F_OK) != 0);
     rmdir(tmp);
 }
 

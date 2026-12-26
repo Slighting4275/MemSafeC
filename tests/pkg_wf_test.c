@@ -71,6 +71,19 @@ static size_t count_dir_entries(const char *dir_path) {
     return n;
 }
 
+/* Backend A's intermediate C must not appear beside a program. */
+static void expect_no_c_file(const char *label, const char *dir_path) {
+    DIR *d = opendir(dir_path);
+    REQUIRE(d != nullptr);
+    for (struct dirent *e = readdir(d); e != nullptr; e = readdir(d)) {
+        size_t n = strlen(e->d_name);
+        if (n < 2 || strcmp(e->d_name + n - 2, ".c") != 0) continue;
+        fprintf(stderr, "FAIL [pkg_wf_test] %s left %s/%s\n", label, dir_path, e->d_name);
+        exit(1);
+    }
+    closedir(d);
+}
+
 static void mkdir_req(const char *path) {
     char err[256] = {};
     REQUIRE(sc_pkg_mkdir_p(path, 0755, err, sizeof(err)));
@@ -342,6 +355,14 @@ static void test_group1_init_and_multi_pkg(const char *compiler, const char *wor
         compiler, "pkg", "build", "--locked", "--backend=filcc", "--manifest-dir", dir_app, "-o", out_filc, nullptr
     });
     expect_cli_ok("exec app_filc", (const char *const[]){ out_filc, nullptr });
+    expect_no_c_file("pkg build --backend=filcc", work);
+    /* The default output goes to target/, which must hold the program alone. */
+    expect_cli_ok("pkg build --backend=filcc in target/", (const char *const[]){
+        compiler, "pkg", "build", "--locked", "--backend=filcc", "--manifest-dir", dir_app, nullptr
+    });
+    char target_dir[PATH_MAX];
+    snprintf(target_dir, sizeof(target_dir), "%s/target", dir_app);
+    expect_no_c_file("pkg build --backend=filcc in target/", target_dir);
 
     expect_cli_ok("pkg build --backend=native", (const char *const[]){
         compiler, "pkg", "build", "--locked", "--backend=native", "--manifest-dir", dir_app, "-o", out_native, nullptr

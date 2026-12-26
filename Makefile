@@ -1250,9 +1250,13 @@ verify-evidence-preservation: $(TEST_DIR)/gd6_snapshot
 verify-gd6-replay: $(TEST_DIR)/gd6_check $(TEST_DIR)/gd6.cert $(TEST_DIR)/gd6.c $(TEST_DIR)/gd6_owned.c verification/gd6.sha256
 	sha256sum -c verification/gd6.sha256
 	./$< $(TEST_DIR)/gd6.cert $(TEST_DIR)/gd6.c
+# The C that filcc builds compile is private to the build. The evidence keeps a
+# copy of it from emit-c, which writes the same bytes.
 verify-gd6: verify-gd6-replay $(TEST_DIR)/gd6_nonnull $(TEST_DIR)/gd6_runtime $(TEST_DIR)/gd5_debug.i $(TEST_DIR)/gd6_snapshot
 	./$(TEST_DIR)/gd6_nonnull
 	./$(TEST_DIR)/gd6_runtime
+	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd6-fil.c verification/gd6.sc
+	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd6-owned-fil.c verification/gd6_owned.sc
 	printf "%s\n" build/tests/gd6.cert build/tests/gd6.c build/tests/gd6_owned.c build/tests/gd6-fil build/tests/gd6-fil.c build/tests/gd6-native build/tests/gd6-owned-fil build/tests/gd6-owned-fil.c build/tests/gd6-owned-native build/tests/gd6_nonnull build/safec23 | ./$(TEST_DIR)/gd6_snapshot build/gd6-evidence
 $(GD6_CHECKS): verify-gd6
 verify-proofs verify-build-dependencies: verify-gd6 verify-evidence-preservation
@@ -1293,6 +1297,7 @@ verify-gd7: verify-gd7-replay $(TEST_DIR)/gd7_runtime $(TEST_DIR)/gd7_heap $(TES
 	./$(TEST_DIR)/gd7_cuts
 	./$(TEST_DIR)/gd7_heap
 	./$(TEST_DIR)/gd7_runtime
+	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd7-fil.c verification/gd7.sc
 	printf "%s\n" build/tests/gd7.cert build/tests/gd7.c build/tests/gd7-fil build/tests/gd7-fil.c build/tests/gd7-native build/tests/gd7_heap build/safec23 | ./$(TEST_DIR)/gd6_snapshot build/gd7-evidence
 $(GD7_CHECKS): verify-gd7
 verify-proofs verify-build-dependencies: verify-gd7
@@ -1338,6 +1343,7 @@ verify-gd8: verify-gd8-replay $(TEST_DIR)/gd8_lir $(TEST_DIR)/gd8_runtime $(TEST
 	./$(TEST_DIR)/gd8_scale 16
 	./$(TEST_DIR)/gd8_heap
 	./$(TEST_DIR)/gd8_runtime
+	./$(BIN_RELEASE) emit-c --no-review -o $(TEST_DIR)/gd8-fil.c verification/gd8.sc
 	printf "%s\n" build/tests/gd8.cert build/tests/gd8.c build/tests/gd8-fil build/tests/gd8-fil.c build/tests/gd8-native build/tests/gd8_heap build/safec23 | ./$(TEST_DIR)/gd6_snapshot build/gd8-evidence
 $(GD8_CHECKS): verify-gd8
 verify-proofs verify-build-dependencies: verify-gd8

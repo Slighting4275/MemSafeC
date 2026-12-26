@@ -1044,7 +1044,9 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
             }
             break;
         case SC_EXPR_SIZEOF_EXPR:
-            if (e->sizeof_expr.expr->is_array_param) {
+            if (sc_expr_is_open_end(e)) {
+                fputs("_sc_base.len", em->out); /* The enclosing sub-slice captured its base first. */
+            } else if (e->sizeof_expr.expr->is_array_param) {
                 fprintf(em->out, "((size_t)%llu)", (unsigned long long)e->sizeof_expr.value);
             } else {
                 fputs("sizeof(", em->out);
@@ -1331,6 +1333,8 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                 fputs("; if (_sc_argi >= sc_strlen(_sc_argtext)) SC_TRAP(); _sc_argtext[_sc_argi]; })", em->out);
             } else if (plan.kind == SC_INDEX_ARGV) {
                 bool checked = plan.check_bounds;
+                bool bytes = e->ty->kind == SC_TY_SLICE;
+                if (bytes) fputs("({ const char *_sc_arg = ", em->out);
                 if (checked) {
                     fputs("({ uint64_t _sc_argi = (uint64_t)(", em->out);
                     sc_emit_expr(em, e->index.index, false, nullptr);
@@ -1345,6 +1349,11 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
                     sc_emit_expr(em, e->index.index, false, nullptr);
                     fputs("])", em->out);
                 } else fputs("[_sc_argi]; })", em->out);
+                if (bytes) {
+                    char name[128];
+                    sc_format_slice_name(em->intern, e->ty, name, sizeof name);
+                    fprintf(em->out, "; (%s){ .ptr = (const uint8_t *)_sc_arg, .len = sc_strlen(_sc_arg) }; })", name);
+                }
             } else if (plan.kind == SC_INDEX_ARRAY && plan.check_bounds &&
                        !(em->static_init && e->index.index->kind == SC_EXPR_INT &&
                          e->index.index->int_lit.val < bty->array.len)) { /* Such an element is a C address constant. */

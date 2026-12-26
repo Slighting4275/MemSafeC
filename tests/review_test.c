@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
     REQUIRE(program.status == 0);
     free_result(program);
     REQUIRE(unlink(output) == 0);
-    REQUIRE(unlink(generated) == 0);
+    REQUIRE(access(generated, F_OK) != 0);
 
     write_source(source, nullable);
     start_build(&terminal, compiler, "build", "--backend=native", source, output);

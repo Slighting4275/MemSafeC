@@ -782,7 +782,7 @@ static void run_filc_sc_program(const char *label, const char *src) {
 
     Result r = run_command_timeout((const char *const[]){ out_path, nullptr }, 15);
     (void)unlink(out_path);
-    (void)unlink(c_path);
+    REQUIRE(access(c_path, F_OK) != 0);
     if (r.status != 0) {
         fprintf(stderr, "FAIL [thread_wf_test] Fil-C execution failed for %s (status=%d)\nout=%s\nerr=%s\n",
                 label, r.status, r.out.data, r.err.data);

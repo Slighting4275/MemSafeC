@@ -305,6 +305,13 @@ struct ScExpr {
     };
 };
 
+/* The upper bound of an open sub-slice, `s[n..]`: sizeof without an operand.
+ * It stands for the length of the enclosing sub-slice's base, which both
+ * backends evaluate once, before the bounds, and read the length from. */
+static inline bool sc_expr_is_open_end(const ScExpr *e) {
+    return e->kind == SC_EXPR_SIZEOF_EXPR && e->sizeof_expr.expr == nullptr;
+}
+
 /* The base whose storage a projection accesses. */
 static inline const ScExpr *sc_place_base(const ScExpr *e) {
     if (e->kind == SC_EXPR_MEMBER) return e->member.base;

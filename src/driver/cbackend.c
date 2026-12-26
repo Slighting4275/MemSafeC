@@ -108,6 +108,7 @@ static bool sc_command_lib(ScCCommand *command, size_t slot, const char *lib) {
 }
 
 static bool sc_cbackend_command_impl(const ScCBackendOptions *o, const char *runtime_root, const char *c_path,
+                                     const char *debug_prefix_map,
                                      const char *const *bridge_objs, size_t bridge_obj_count,
                                      ScCCommand *command) {
     *command = (ScCCommand){};
@@ -117,7 +118,7 @@ static bool sc_cbackend_command_impl(const ScCBackendOptions *o, const char *run
         o->filc_sys_lib_count > SC_MAX_FILC_SYS_LIBS) {
         return false;
     }
-    size_t cap = 9 + 2 + o->include_dir_count + 3 + o->link_obj_count + bridge_obj_count + o->filc_sys_lib_count;
+    size_t cap = 10 + 2 + o->include_dir_count + 3 + o->link_obj_count + bridge_obj_count + o->filc_sys_lib_count;
     command->argv = calloc(cap + 1, sizeof(*command->argv));
     command->include_args = calloc(o->include_dir_count + 2, sizeof(*command->include_args));
     if (o->filc_sys_lib_count > 0) {
@@ -132,6 +133,7 @@ static bool sc_cbackend_command_impl(const ScCBackendOptions *o, const char *run
     bool ok = sc_command_push(command, o->compiler) && sc_command_push(command, "-std=c23") &&
               sc_command_push(command, "-O2") && sc_command_push(command, "-fwrapv");
     if (ok && o->debug_info) ok = sc_command_push(command, "-g");
+    if (ok && debug_prefix_map != nullptr) ok = sc_command_push(command, debug_prefix_map);
     if (ok && (o->filc || o->warnings_as_errors)) {
         ok = sc_command_push(command, "-Wall") && sc_command_push(command, "-Wextra") &&
              sc_command_push(command, "-Werror") &&
@@ -156,7 +158,7 @@ static bool sc_cbackend_command_impl(const ScCBackendOptions *o, const char *run
 
 bool sc_cbackend_command(const ScCBackendOptions *o, const char *runtime_root, const char *c_path,
                          ScCCommand *command) {
-    return sc_cbackend_command_impl(o, runtime_root, c_path, nullptr, 0, command);
+    return sc_cbackend_command_impl(o, runtime_root, c_path, nullptr, nullptr, 0, command);
 }
 
 /* M5c: run a program with an argv vector (no shell), returning its exit status. */
@@ -178,19 +180,31 @@ static int sc_run_argv(char *const argv[]) {
     return -1;
 }
 
-static void sc_cleanup_bridge_tmp(const char *tmp_dir, char **obj_paths, size_t count) {
-    if (obj_paths != nullptr) {
-        for (size_t i = 0; i < count; ++i) {
-            if (obj_paths[i] != nullptr) {
-                (void)unlink(obj_paths[i]);
-                free(obj_paths[i]);
-            }
-        }
-        free(obj_paths);
+/* A build's intermediates, the program's C23 and any bridge objects, live in
+ * one private directory that sc_cleanup_build_tmp removes on every path. */
+static bool sc_build_tmp_create(ScDiagEngine *diag, char tmp_dir[PATH_MAX]) {
+    const char *base = getenv("TMPDIR");
+    if (base == nullptr || base[0] != '/') base = "/tmp";
+    int n = snprintf(tmp_dir, PATH_MAX, "%s/safec23-build-XXXXXX", base);
+    if (n > 0 && n < PATH_MAX && mkdtemp(tmp_dir) != nullptr) return true;
+    sc_diag_error(diag, "SC0801", sc_span_make(SC_FILE_NONE, 0, 0),
+                  "failed to create a private temporary directory; check TMPDIR");
+    return false;
+}
+
+static void sc_free_bridge_objs(char **obj_paths, size_t count) {
+    if (obj_paths == nullptr) return;
+    for (size_t i = 0; i < count; ++i) {
+        if (obj_paths[i] == nullptr) continue;
+        (void)unlink(obj_paths[i]);
+        free(obj_paths[i]);
     }
-    if (tmp_dir != nullptr && tmp_dir[0] != '\0') {
-        (void)rmdir(tmp_dir);
-    }
+    free(obj_paths);
+}
+
+static void sc_cleanup_build_tmp(const char *tmp_dir, char **obj_paths, size_t count) {
+    sc_free_bridge_objs(obj_paths, count);
+    (void)rmdir(tmp_dir);
 }
 
 /* One package's generated ABI header. Only the package being compiled has its
@@ -296,10 +310,9 @@ static bool sc_compile_filc_bridges(ScDiagEngine *diag,
                                     const ScFilcBridgeUnit *units,
                                     size_t unit_count,
                                     bool debug_info,
-                                    char out_tmp_dir[PATH_MAX],
+                                    const char *tmp_dir,
                                     char ***out_obj_paths) {
     const ScSpan nowhere = sc_span_make(SC_FILE_NONE, 0, 0);
-    out_tmp_dir[0] = '\0';
     *out_obj_paths = nullptr;
     if (unit_count == 0) return true;
     if (unit_count > SC_MAX_FILC_BRIDGE_UNITS) {
@@ -308,15 +321,6 @@ static bool sc_compile_filc_bridges(ScDiagEngine *diag,
     }
     if (abi == nullptr) {
         sc_diag_error(diag, "SC0801", nowhere, "[filc_c] bridge compilation has no [[sc::filc_extern]] ABI to check");
-        return false;
-    }
-
-    const char *base_tmp = getenv("TMPDIR");
-    if (base_tmp == nullptr || base_tmp[0] != '/') base_tmp = "/tmp";
-    int dn = snprintf(out_tmp_dir, PATH_MAX, "%s/safec23-filc-bridge-XXXXXX", base_tmp);
-    if (dn <= 0 || (size_t)dn >= PATH_MAX || mkdtemp(out_tmp_dir) == nullptr) {
-        out_tmp_dir[0] = '\0';
-        sc_diag_error(diag, "SC0801", nowhere, "failed to create private temp directory for [filc_c] bridge compilation");
         return false;
     }
 
@@ -336,7 +340,7 @@ static bool sc_compile_filc_bridges(ScDiagEngine *diag,
             break;
         }
         char obj_buf[PATH_MAX];
-        int on = snprintf(obj_buf, sizeof(obj_buf), "%s/bridge_%zu.o", out_tmp_dir, i);
+        int on = snprintf(obj_buf, sizeof(obj_buf), "%s/bridge_%zu.o", tmp_dir, i);
         if (on <= 0 || (size_t)on >= sizeof(obj_buf)) {
             failure = "[filc_c] bridge object path too long";
             break;
@@ -347,7 +351,7 @@ static bool sc_compile_filc_bridges(ScDiagEngine *diag,
 
         if (i == 0 || units[i - 1].package != u->package) {
             sc_bridge_header_remove(&header);
-            if (!sc_bridge_header_create(abi, u->package, out_tmp_dir, &header)) {
+            if (!sc_bridge_header_create(abi, u->package, tmp_dir, &header)) {
                 failure = "failed to write generated [filc_c] bridge header";
                 break;
             }
@@ -359,8 +363,7 @@ static bool sc_compile_filc_bridges(ScDiagEngine *diag,
     sc_bridge_header_remove(&header);
     if (failure != nullptr) {
         sc_diag_error(diag, "SC0801", nowhere, failure);
-        sc_cleanup_bridge_tmp(out_tmp_dir, objs, unit_count);
-        out_tmp_dir[0] = '\0';
+        sc_free_bridge_objs(objs, unit_count);
         return false;
     }
 
@@ -386,10 +389,32 @@ bool sc_cbackend_check_filc_bridges(ScDiagEngine *diag,
         }
     }
     if (unit_count == 0) return true;
-    char tmp_dir[PATH_MAX] = {};
+    char tmp_dir[PATH_MAX];
+    if (!sc_build_tmp_create(diag, tmp_dir)) return false;
     char **objs = nullptr;
     bool ok = sc_compile_filc_bridges(diag, abi, units, unit_count, false, tmp_dir, &objs);
-    sc_cleanup_bridge_tmp(tmp_dir, objs, unit_count);
+    sc_cleanup_build_tmp(tmp_dir, objs, unit_count);
+    return ok;
+}
+
+/* Writes the program's C23 to <tmp_dir>/program.c. c_path is empty if no file was made. */
+static bool sc_write_unit(ScFrontend *fe, const ScCBackendOptions *o, const char *tmp_dir, char c_path[PATH_MAX]) {
+    const ScSpan nowhere = sc_span_make(SC_FILE_NONE, 0, 0);
+    int n = snprintf(c_path, PATH_MAX, "%s/program.c", tmp_dir);
+    int fd = n > 0 && n < PATH_MAX ? open(c_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600) : -1;
+    FILE *out = fd >= 0 ? fdopen(fd, "wb") : nullptr;
+    bool ok = out != nullptr;
+    if (ok) {
+        const ScEmitOptions emit = { .trap_overflow = o->trap_overflow };
+        (void)sc_emit_c23(&fe->intern, &fe->sema, &fe->tu, &emit, out);
+        ok = fflush(out) == 0 && ferror(out) == 0;
+        ok = fclose(out) == 0 && ok;
+    } else if (fd >= 0) {
+        (void)close(fd);
+    } else {
+        c_path[0] = '\0';
+    }
+    if (!ok) sc_diag_error(&fe->diag, "SC0006", nowhere, "failed to write intermediate C23 file");
     return ok;
 }
 
@@ -410,41 +435,33 @@ bool sc_cbackend_build(ScFrontend *fe, const ScCBackendOptions *o) {
             return false;
         }
     }
-    char c_path[PATH_MAX] = {};
-    int cn = snprintf(c_path, sizeof(c_path), "%s.c", o->output_path);
-    if (cn <= 0 || (size_t)cn >= sizeof(c_path)) {
-        sc_diag_error(&fe->diag, "SC0006", nowhere, "intermediate C23 output path too long");
-        return false;
-    }
-    FILE *cfp = fopen(c_path, "wb");
-    if (cfp == nullptr) {
-        sc_diag_error(&fe->diag, "SC0006", nowhere, "failed to write intermediate C23 file");
-        return false;
-    }
-    const ScEmitOptions emit = { .trap_overflow = o->trap_overflow };
-    (void)sc_emit_c23(&fe->intern, &fe->sema, &fe->tu, &emit, cfp);
-    fclose(cfp);
-
-    char tmp_dir[PATH_MAX] = {};
+    char tmp_dir[PATH_MAX];
+    if (!sc_build_tmp_create(&fe->diag, tmp_dir)) return false;
+    char c_path[PATH_MAX];
     char **bridge_objs = nullptr;
-    if (o->filc_bridge_unit_count > 0 &&
-        !sc_compile_filc_bridges(&fe->diag, o->filc_bridge_abi, o->filc_bridge_units, o->filc_bridge_unit_count,
-                                 o->debug_info, tmp_dir, &bridge_objs)) {
-        return false;
+    bool ok = sc_write_unit(fe, o, tmp_dir, c_path) &&
+              (o->filc_bridge_unit_count == 0 ||
+               sc_compile_filc_bridges(&fe->diag, o->filc_bridge_abi, o->filc_bridge_units,
+                                       o->filc_bridge_unit_count, o->debug_info, tmp_dir, &bridge_objs));
+    if (ok) {
+        char root[4096] = {};
+        sc_cbackend_runtime_root(root, sizeof root);
+        /* Debug information names the unit "program.c", not its random directory. */
+        char map[PATH_MAX + 32];
+        int map_length = snprintf(map, sizeof map, "-fdebug-prefix-map=%s/=", tmp_dir);
+        ScCCommand command = {};
+        ok = map_length > 0 && (size_t)map_length < sizeof map &&
+             sc_cbackend_command_impl(o, root, c_path, o->debug_info ? map : nullptr, (const char *const *)bridge_objs,
+                                      o->filc_bridge_unit_count, &command);
+        if (!ok) {
+            sc_diag_error(&fe->diag, "SC0801", nowhere, "backend C23 compiler command does not fit its limits");
+        } else if (sc_run_argv(command.argv) != 0) {
+            sc_diag_error(&fe->diag, "SC0801", nowhere, "backend C23 compiler failed");
+            ok = false;
+        }
+        sc_ccommand_destroy(&command);
     }
-
-    char root[4096] = {};
-    sc_cbackend_runtime_root(root, sizeof root);
-    ScCCommand command = {};
-    bool ok = sc_cbackend_command_impl(o, root, c_path, (const char *const *)bridge_objs,
-                                       o->filc_bridge_unit_count, &command);
-    if (!ok) {
-        sc_diag_error(&fe->diag, "SC0801", nowhere, "backend C23 compiler command does not fit its limits");
-    } else if (sc_run_argv(command.argv) != 0) {
-        sc_diag_error(&fe->diag, "SC0801", nowhere, "backend C23 compiler failed");
-        ok = false;
-    }
-    sc_ccommand_destroy(&command);
-    sc_cleanup_bridge_tmp(tmp_dir, bridge_objs, o->filc_bridge_unit_count);
+    if (c_path[0] != '\0') (void)unlink(c_path);
+    sc_cleanup_build_tmp(tmp_dir, bridge_objs, o->filc_bridge_unit_count);
     return ok;
 }

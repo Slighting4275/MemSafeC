@@ -42,7 +42,7 @@ At file scope, `auto` reports `SC0214` unless its initializer is an arithmetic c
 
 `SC0221` reports a `goto` that enters a nested block or arena, or crosses an owned variable's declaration in a scope that survives the jump. Put the owner in a block that the jump leaves, or move the label so both paths pass through the declaration.
 
-`SC0225` includes calls with unproved buffer extents and attempts to use a built-in with a call-site safety contract as a function pointer. Call the built-in directly with a proven byte extent or NUL-terminated string as appropriate. `sc_bytes` takes exactly one string literal.
+`SC0225` includes calls with unproved buffer extents and attempts to use a built-in with a call-site safety contract as a function pointer. Call the built-in directly with a proven byte extent or NUL-terminated string as appropriate. `sc_bytes` takes exactly one string literal or `argv[i]`.
 
 `SC0226` reports a foreign call or function address, including declarations with `[[sc::ffi_contract]]`. Automatic destructors require a checked function defined in the program.
 

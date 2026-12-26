@@ -16,6 +16,8 @@
  *      backend rejects the forms it cannot store.
  *   6. A string literal keeps the bytes after an embedded NUL in every position,
  *      compared byte for byte.
+ *   7. `s[n..]`, `s[..m]`, `s[..]` and `argv[i]` as bytes give the same results and traps
+ *      on every target, and a build leaves nothing but the program.
  *
  * Usage: static_init_wf_test COMPILER. Outputs go under build/, since /tmp may
  * be mounted noexec. QEMU and Wine runs happen where those tools exist.
@@ -28,6 +30,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static constexpr size_t PATH_SIZE = 512;
@@ -37,19 +40,20 @@ typedef struct Setup {
     const char *compiler;
     char source[PATH_SIZE];
     char program[PATH_SIZE];
-    char generated[PATH_SIZE]; /* The C file that a failed filcc build leaves beside the program. */
+    char sidecar[PATH_SIZE]; /* The C file a filcc build must never leave beside the program. */
     bool has_qemu, has_wine;
 } Setup;
 
 static void remove_outputs(const Setup *s) {
     (void)unlink(s->program);
-    (void)unlink(s->generated);
 }
 
 static Result compile(const Setup *s, const char *backend, const char *option, const char *source) {
     remove_outputs(s);
-    return run_command_timeout((const char *const[]){ s->compiler, "build", "--no-review", backend, "-o", s->program,
+    Result r = run_command_timeout((const char *const[]){ s->compiler, "build", "--no-review", backend, "-o", s->program,
                                                       source, option, nullptr }, SECONDS);
+    REQUIRE(access(s->sidecar, F_OK) != 0);
+    return r;
 }
 
 static void require_compiled(const Setup *s, const char *backend, const char *option, const char *source) {
@@ -441,6 +445,207 @@ static void test_subscript_traps(const Setup *s) {
            sizeof READS / sizeof *READS);
 }
 
+/* ------------------------------------------------------------------------- */
+
+typedef struct SliceRejection {
+    const char *code;
+    const char *program;
+} SliceRejection;
+
+static void test_slice_rejections(const Setup *s, const SliceRejection *cases, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        char program[1024];
+        int n = snprintf(program, sizeof program, "#include <stddef.h>\n#include <stdint.h>\n%s\n", cases[i].program);
+        REQUIRE(n > 0 && (size_t)n < sizeof program);
+        write_file(s->source, program);
+        require_rejected(s, "--backend=filcc", nullptr, cases[i].code);
+        require_rejected(s, "--backend=native", nullptr, cases[i].code);
+    }
+}
+
+/* Each target that can run here prints "before", then traps. `body` sees argc and argv.
+ * Starting Wine takes seconds, so only one trap of each kind also runs there. */
+static void require_traps(const Setup *s, const char *body, bool with_wine) {
+    char program[1024];
+    int n = snprintf(program, sizeof program,
+        "#include <stddef.h>\n#include <stdint.h>\nsize_t len(const uint8_t[_Slice] s) { return s.len; }\n"
+        "int main(int argc, char **argv) { const uint8_t a[3] = {1, 2, 3}; const uint8_t[_Slice] s = a[..];\n"
+        "if (s.len == 0 || argc < 1 || sc_bytes(argv[0]).len == 0) return 3;\nsc_print(\"before\"); %s }\n", body);
+    REQUIRE(n > 0 && (size_t)n < sizeof program);
+    write_file(s->source, program);
+    static const Target TRAPS[] = {
+        { "--backend=filcc", nullptr, TEST_RUN_FILC },
+        { "--backend=native", nullptr, TEST_RUN_DIRECT },
+        { "--backend=native", "--target=aarch64-linux-gnu", TEST_RUN_QEMU_A64 },
+        { "--backend=native", "--target=x86_64-windows-msvc", TEST_RUN_WINE },
+    };
+    for (size_t t = 0; t < sizeof TRAPS / sizeof *TRAPS; ++t) {
+        require_compiled(s, TRAPS[t].backend, TRAPS[t].option, s->source);
+        if (!can_run(s, TRAPS[t].runner) || (TRAPS[t].runner == TEST_RUN_WINE && !with_wine)) continue;
+        Result r = run_target(TRAPS[t].runner, (const char *const[]){ s->program, nullptr },
+                              (RunOptions){ .seconds = SECONDS });
+        if (r.status != target_trap_status(TRAPS[t].runner) || strcmp(r.out.data, "before") != 0) {
+            fprintf(stderr, "%s %s: %s\nstatus %d, output:\n%s%s", TRAPS[t].backend,
+                    TRAPS[t].option != nullptr ? TRAPS[t].option : "", body, r.status, r.out.data, r.err.data);
+        }
+        REQUIRE(r.status == target_trap_status(TRAPS[t].runner) && strcmp(r.out.data, "before") == 0);
+        free_result(r);
+    }
+}
+
+static void test_open_ended_slices(const Setup *s) {
+    test_fixture(s, "tests/slices/open_ended.sc", "open-ended slices ok");
+    require_traps(s, "return (int)s[(size_t)argc + 3..].len;", true);
+    require_traps(s, "return (int)s[1..][(size_t)argc + 2..].len;", false);
+    require_traps(s, "return (int)s[..(size_t)argc + 3].len;", false);
+
+    static const SliceRejection CASES[] = {
+        { "SC0601", "int main(void) { uint8_t a[3] = {}; return (int)a[4..].len; }" },
+        { "SC0602", "int main(void) { uint8_t a[3] = {}; const uint8_t[_Slice] s = a[..]; return (int)s[-1..].len; }" },
+        { "SC0602", "int main(int argc, char **argv) { (void)argv; uint8_t a[3] = {}; const uint8_t[_Slice] s = a[..];\n"
+                    "return (int)s[argc..].len; }" },
+        { "SC0214", "int main(void) { const uint8_t[_Slice] c = \"abc\"; uint8_t[_Slice] m = c[1..]; return (int)m.len; }" },
+        { "SC0229", "int main(void) { const uint8_t[_Slice] c = \"abc\"; c[1..][0] = 1; return 0; }" },
+        { "SC0402", "const uint8_t[_Slice] f(void) { uint8_t a[3] = {}; return a[1..]; }\nint main(void) { return (int)f().len; }" },
+        { "SC0217", "int f(const uint8_t *p) { return (int)p[1..].len; }\nint main(void) { return 0; }" },
+        { "SC0114", "int main(void) { uint8_t a[3] = {}; return a[]; }" },
+    };
+    test_slice_rejections(s, CASES, sizeof CASES / sizeof *CASES);
+    printf("PASS open-ended slices: s[n..], s[..m] and s[..] agree with their closed forms, 3 traps, %zu rejections\n",
+           sizeof CASES / sizeof *CASES);
+}
+
+static void test_argument_slices(const Setup *s) {
+    for (size_t i = 0; i < sizeof TARGETS / sizeof *TARGETS; ++i) {
+        require_compiled(s, TARGETS[i].backend, TARGETS[i].option, "tests/slices/arguments.sc");
+        if (!can_run(s, TARGETS[i].runner)) continue;
+        /* Windows re-encodes the command line in its own code page, so only ASCII is exact there. */
+        const char *word = TARGETS[i].runner == TEST_RUN_WINE ? "hey" : "h\xc3\xa9";
+        char expected[64];
+        REQUIRE(snprintf(expected, sizeof expected, "[][hello][a b][%s][tail][tail]yes", word) < (int)sizeof expected);
+        Result r = run_target(TARGETS[i].runner, (const char *const[]){ s->program, "", "hello", "a b", word, "tail", nullptr },
+                              (RunOptions){ .seconds = SECONDS });
+        if (r.status != 0 || strcmp(r.out.data, expected) != 0) {
+            fprintf(stderr, "status %d, output:\n%s%s", r.status, r.out.data, r.err.data);
+        }
+        REQUIRE(r.status == 0 && strcmp(r.out.data, expected) == 0);
+        free_result(r);
+        require_output(s, TARGETS[i].runner, "[none]no");
+    }
+    /* argc is out of range, though argv[argc] is a null pointer in C. */
+    require_traps(s, "return (int)len(argv[argc]);", true);
+    require_traps(s, "const uint8_t[_Slice] t = argv[(size_t)argc + 5]; return (int)t.len;", false);
+    require_traps(s, "return (int)sc_bytes(argv[-argc]).len;", false);
+
+    static const SliceRejection CASES[] = {
+        { "SC0214", "int main(int argc, char **argv) { (void)argc; uint8_t[_Slice] s = argv[0]; return (int)s.len; }" },
+        { "SC0214", "void w(uint8_t[_Slice] s) { (void)s; }\nint main(int argc, char **argv) { (void)argc; w(argv[0]); return 0; }" },
+        { "SC0229", "int main(int argc, char **argv) { (void)argc; sc_bytes(argv[0])[0] = 1; return 0; }" },
+        { "SC0229", "int main(int argc, char **argv) { (void)argc; const uint8_t[_Slice] s = argv[0]; if (s.len > 0) s[0] = 1; return 0; }" },
+        { "SC0214", "int main(int argc, char **argv) { (void)argc; const int8_t[_Slice] s = argv[0]; return (int)s.len; }" },
+        { "SC0214", "int main(int argc, char **argv) { (void)argc; static const uint8_t[_Slice] s = argv[0]; return (int)s.len; }" },
+        { "SC0202", "int main(int argc, char **argv) { argc = 9; const uint8_t[_Slice] s = argv[5]; return (int)s.len; }" },
+        { "SC0202", "size_t f(int argc, char **argv) { (void)argc; const uint8_t[_Slice] s = argv[1]; return s.len; }\nint main(void) { return 0; }" },
+        { "SC0225", "int main(int argc, char **argv) { (void)argc; const char *p = argv[0]; return (int)sc_bytes(p).len; }" },
+        /* An arm that may be null still has no text to print. */
+        { "SC0225", "int main(int argc, char **argv) { (void)argv; const char *_Nullable q = nullptr; sc_print(argc > 1 ? \"a\" : q); return 0; }" },
+        /* The arguments are never repointed, so a view of one cannot dangle. */
+        { "SC0229", "int main(int argc, char **argv) { (void)argc; char b[2] = {97, 0}; argv[0] = &b[0]; const uint8_t[_Slice] s = argv[0]; return (int)s.len; }" },
+    };
+    test_slice_rejections(s, CASES, sizeof CASES / sizeof *CASES);
+
+    /* A view of an argument may go wherever a literal may; a view of a local may not. */
+    static const char *const KEPT[] = { "\"abc\"", "argv[0]", "a[..]" };
+    for (size_t i = 0; i < sizeof KEPT / sizeof *KEPT; ++i) {
+        char program[512];
+        int n = snprintf(program, sizeof program,
+            "#include \"safec23.h\"\nstruct A { const uint8_t[_Slice] t; };\nstatic ScMutex m = {};\n"
+            "[[sc::guarded_by(m)]] static struct A g = {};\n"
+            "int main(int argc, char **argv) { (void)argc; if (sc_bytes(argv[0]).len == 0) return 1; const uint8_t a[2] = {1, 2}; (void)a;\n"
+            "{ ScLockGuard l = sc_lock_acquire(&m); g.t = %s; sc_lock_unlock(l); } return 0; }\n", KEPT[i]);
+        REQUIRE(n > 0 && (size_t)n < sizeof program);
+        write_file(s->source, program);
+        if (i == 2) require_rejected(s, "--backend=filcc", nullptr, "SC0405"); /* Backend B has no mutex globals. */
+        else require_compiled(s, "--backend=filcc", nullptr, s->source);
+    }
+    printf("PASS argument slices: exact bytes on every target, 3 traps, %zu rejections\n", sizeof CASES / sizeof *CASES);
+}
+
+/* A function that stores one parameter through another is checked where it is called. A library
+ * function with no caller in the program has no such place, so it is rejected on its own. */
+static void test_stored_parameters(const Setup *s) {
+    static const char PUT[] =
+        "#include <stddef.h>\n#include <stdint.h>\nstruct Arg { const uint8_t[_Slice] text; };\n"
+        "void put(const uint8_t[_Slice] a, struct Arg *out) { out->text = a; }\n";
+    static const char *const MAINS[] = {
+        "", /* Only the library function. */
+        "int main(void) { const uint8_t b[2] = {1, 2}; struct Arg v = {}; put(b[..], &v); return v.text.len == 2 ? 0 : 1; }\n",
+        "int main(void) { struct Arg v = {}; { const uint8_t b[2] = {1, 2}; put(b[..], &v); } return (int)v.text.len; }\n",
+    };
+    for (size_t i = 0; i < sizeof MAINS / sizeof *MAINS; ++i) {
+        char program[1024];
+        int n = snprintf(program, sizeof program, "%s%s", PUT, MAINS[i]);
+        REQUIRE(n > 0 && (size_t)n < sizeof program);
+        write_file(s->source, program);
+        Result r = run_command_timeout((const char *const[]){ s->compiler, "check", s->source, nullptr }, SECONDS);
+        if (r.status != (i != 1)) fprintf(stderr, "stored parameter %zu: status %d\n%s", i, r.status, r.err.data);
+        REQUIRE(r.status == (i != 1) && (i == 1 || strstr(r.err.data, "error[SC0405]") != nullptr));
+        free_result(r);
+        if (i == 0) {
+            remove_outputs(s);
+            r = run_command_timeout((const char *const[]){ s->compiler, "emit-c", "--lib", "-o", s->program, s->source, nullptr }, SECONDS);
+            REQUIRE(r.status == 1 && strstr(r.err.data, "error[SC0405]") != nullptr && access(s->program, F_OK) != 0);
+            free_result(r);
+        } else if (i == 2) {
+            require_rejected(s, "--backend=filcc", nullptr, "SC0405");
+            require_rejected(s, "--backend=native", nullptr, "SC0405");
+        }
+    }
+    puts("PASS stored parameters: checked at each call, rejected in a library function that nothing calls");
+}
+
+/* Backend A's C goes to a private directory under $TMPDIR, which every outcome removes. */
+static void test_clean_output(const Setup *s, const char *work) {
+    char temporary[PATH_SIZE], saved[PATH_SIZE] = "";
+    REQUIRE(snprintf(temporary, sizeof temporary, "%s/tmp", work) < (int)sizeof temporary);
+    REQUIRE(mkdir(temporary, 0700) == 0);
+    const char *previous = getenv("TMPDIR");
+    if (previous != nullptr) REQUIRE(snprintf(saved, sizeof saved, "%s", previous) < (int)sizeof saved);
+    REQUIRE(setenv("TMPDIR", temporary, 1) == 0);
+
+    static const char MINE[] = "/* not the compiler's */\n";
+    for (int own_file = 0; own_file < 2; ++own_file) {
+        static const char *const PROGRAMS[] = {
+            "int main(void) { return 0; }\n",
+            "static const int x = 7 / 0;\nint main(void) { return x; }\n", /* filcc rejects the C. */
+            "int main(void) { return y; }\n",                             /* The checker rejects it first. */
+        };
+        for (size_t i = 0; i < sizeof PROGRAMS / sizeof *PROGRAMS; ++i) {
+            for (int debug = 0; debug < 2; ++debug) {
+                write_file(s->source, PROGRAMS[i]);
+                if (own_file != 0) write_file(s->sidecar, MINE);
+                remove_outputs(s);
+                Result r = run_command_timeout((const char *const[]){ s->compiler, "build", "--no-review", "--backend=filcc", "-o",
+                                                                      s->program, s->source, debug != 0 ? "-g" : nullptr, nullptr }, SECONDS);
+                REQUIRE(r.status == (i == 0 ? 0 : 1) && (access(s->program, F_OK) == 0) == (i == 0));
+                free_result(r);
+                REQUIRE(rmdir(temporary) == 0 && mkdir(temporary, 0700) == 0); /* Nothing was left in it. */
+                if (own_file == 0) {
+                    REQUIRE(access(s->sidecar, F_OK) != 0);
+                } else {
+                    Blob kept = read_file(s->sidecar);
+                    REQUIRE(kept.size == sizeof MINE - 1 && memcmp(kept.data, MINE, kept.size) == 0);
+                    free(kept.data);
+                    REQUIRE(unlink(s->sidecar) == 0);
+                }
+            }
+        }
+    }
+    REQUIRE(rmdir(temporary) == 0);
+    REQUIRE((saved[0] != '\0' ? setenv("TMPDIR", saved, 1) : unsetenv("TMPDIR")) == 0);
+    puts("PASS clean output: no C file beside the program or left in $TMPDIR, and a file of that name is not touched");
+}
+
 int main(int argc, char **argv) {
     REQUIRE(argc == 2);
     const char *slash = strrchr(argv[1], '/');
@@ -457,7 +662,7 @@ int main(int argc, char **argv) {
     };
     REQUIRE(snprintf(s.source, sizeof s.source, "%s/probe.sc", work) < (int)sizeof s.source);
     REQUIRE(snprintf(s.program, sizeof s.program, "%s/probe.exe", work) < (int)sizeof s.program);
-    REQUIRE(snprintf(s.generated, sizeof s.generated, "%s/probe.exe.c", work) < (int)sizeof s.generated);
+    REQUIRE(snprintf(s.sidecar, sizeof s.sidecar, "%s/probe.exe.c", work) < (int)sizeof s.sidecar);
 
     /* Never the user's ~/.wine; `make test` uses the same private prefix. */
     if (s.has_wine && getenv("WINEPREFIX") == nullptr) {
@@ -477,6 +682,10 @@ int main(int argc, char **argv) {
     test_images(&s);
     test_rejections(&s);
     test_subscript_traps(&s);
+    test_open_ended_slices(&s);
+    test_argument_slices(&s);
+    test_stored_parameters(&s);
+    test_clean_output(&s, work);
 
     remove_outputs(&s);
     REQUIRE(unlink(s.source) == 0 && rmdir(work) == 0);

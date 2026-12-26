@@ -439,20 +439,24 @@ static void sc_check_variant(ScLowerCtx *lc, const ScExpr *m) {
     });
 }
 
+static void sc_mir_ref(ScLowerCtx *lc, ScMirRefKind kind, ScSpan span,
+                       ScMirPlace dst, ScMirPlace src) {
+    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_REF, .ref_kind = kind,
+                               .span = span, .dst = dst, .src = src });
+}
+
 static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_ty, bool allow_move) {
     if (e == nullptr || !sc_recursion_enter(lc->diag, e->span)) return SC_LOCAL_NONE;
     uint32_t result = sc_lower_expr_impl(lc, e, expected_ty, allow_move);
+    /* `argv[i]` read as bytes views storage that lives as long as the program. */
+    if (e->kind == SC_EXPR_INDEX && e->index.crt_argc != nullptr && e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
+        sc_mir_ref(lc, SC_REF_ADDRESS, e->span, sc_place_local(result), sc_place_local(SC_LOCAL_NONE));
+    }
 #ifdef SC_VERIFY_CONDITION
     sc_verify_expression(lc->fn, lc->cur_block, e, result);
 #endif
     sc_recursion_leave(lc->diag);
     return result;
-}
-
-static void sc_mir_ref(ScLowerCtx *lc, ScMirRefKind kind, ScSpan span,
-                       ScMirPlace dst, ScMirPlace src) {
-    sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_REF, .ref_kind = kind,
-                               .span = span, .dst = dst, .src = src });
 }
 
 static ScMirPlace sc_ref_project(ScLowerCtx *lc, ScMirPlace place, uint32_t field) {

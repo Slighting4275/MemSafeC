@@ -524,7 +524,7 @@ int main(int argc, char **argv) {
     require_checked_program(compiler, source, output, include_dir, "");
     char generated[160];
     snprintf(generated, sizeof generated, "%s.c", output);
-    REQUIRE(unlink(generated) == 0);
+    REQUIRE(access(generated, F_OK) != 0); /* The C passed to filcc is private to the build. */
     REQUIRE(unlink(source) == 0);
     REQUIRE(unlink(source_header) == 0);
     REQUIRE(unlink(runtime_header) == 0);
