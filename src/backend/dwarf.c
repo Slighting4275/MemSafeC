@@ -228,15 +228,18 @@ static void dwarf_symbol(ScDwarf *d, ScSymId sym) {
     dwarf_string(d, sc_intern_str(d->input->intern, sym));
 }
 
-/* Source manager IDs begin at 1, and DWARF 5 file indices begin at 0. */
-static uint32_t dwarf_file_index(ScFileId id) {
-    return id != SC_FILE_NONE ? id - 1 : 0;
+/* Source manager IDs begin at 1, and DWARF 5 file indices begin at 0. The
+ * built-in buffer is left out: a debugger could not open it, and no location
+ * refers to it because expanded tokens take the span of the macro use. */
+static uint32_t dwarf_file_index(const ScSourceManager *sources, ScFileId id) {
+    if (id == SC_FILE_NONE) return 0;
+    return id - 1 - (sources->builtin_file != SC_FILE_NONE && id > sources->builtin_file);
 }
 
 static void dwarf_decl(ScDwarf *d, ScSpan span) {
     ScDwarfBuffer *info = &d->sections[SC_DEBUG_INFO];
     ScLineCol lc = sc_srcmgr_line_col(d->input->sources, span);
-    dwarf_uleb(info, dwarf_file_index(span.file_id));
+    dwarf_uleb(info, dwarf_file_index(d->input->sources, span.file_id));
     dwarf_uleb(info, lc.line);
     dwarf_uleb(info, lc.col);
 }
@@ -584,8 +587,9 @@ static void dwarf_line_header(ScDwarf *d) {
     };
     dwarf_append(line, file_formats, sizeof file_formats);
     const ScSourceManager *sources = d->input->sources;
-    dwarf_uleb(line, sources->count);
+    dwarf_uleb(line, sources->count - (sources->builtin_file != SC_FILE_NONE));
     for (ScFileId id = 1; id <= sources->count; ++id) {
+        if (id == sources->builtin_file) continue;
         dwarf_cstring(line, dwarf_source_path(d, sc_srcmgr_get(sources, id)->path));
         dwarf_uleb(line, 0); /* Directory index. */
     }
@@ -622,7 +626,7 @@ static void dwarf_line_function(ScDwarf *d, const ScDwarfFunction *fn) {
         }
         if (file != span.file_id) {
             file = span.file_id;
-            dwarf_line_operand(line, DW_LNS_set_file, dwarf_file_index(file));
+            dwarf_line_operand(line, DW_LNS_set_file, dwarf_file_index(sources, file));
         }
         if (row != lc.line) {
             dwarf_byte(line, DW_LNS_advance_line);

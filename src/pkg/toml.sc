@@ -13,7 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Same values as the SC_TOML_MAX_ constants; toml.c checks that. */
+/* Same values as the SC_TOML_MAX_ constants; selfhost_wf_test checks both sides
+ * of each. */
 enum TmLimit : uint32_t {
     TM_MAX_DEPTH = 16,
     TM_MAX_TABLES = 512,
@@ -22,8 +23,6 @@ enum TmLimit : uint32_t {
     TM_MAX_STRING = 4096,
     TM_MAX_FILE_BYTES = 1048576,
 };
-
-static constexpr uint64_t INT64_TOP = 0x7fffffffffffffffULL; /* The largest int64_t. */
 
 enum TmStatus : uint8_t {
     TM_OK = 0,
@@ -51,6 +50,7 @@ enum TmStatus : uint8_t {
     TM_SHORT_UNICODE,
     TM_BAD_HEX,
     TM_BAD_SCALAR,
+    TM_NUL_ESCAPE,
     TM_LEADING_ZERO,
     TM_INT_RANGE,
     TM_NEGATIVE_RANGE,
@@ -243,6 +243,8 @@ static enum TmStatus unicode_escape(struct TmParser *p, struct TmSpan *out, size
         scalar = (scalar << 4) | digit;
         ++p->at;
     }
+    /* TOML allows \u0000, but C callers would see a key or string end there. */
+    if (scalar == 0) return TM_NUL_ESCAPE;
     return append_utf8(p, out, scalar);
 }
 
@@ -267,15 +269,6 @@ static enum TmStatus escape(struct TmParser *p, struct TmSpan *out) {
     return TM_BAD_ESCAPE;
 }
 
-/* C callers see a string up to its first NUL, which only an escape can write,
- * so names are compared and reported the same way. */
-static struct TmSpan before_nul(const struct TmParser *p, struct TmSpan s) {
-    for (size_t i = 0; i < s.len; ++i) {
-        if (p->bytes[s.at + i] == 0) return (struct TmSpan){ .at = s.at, .len = i };
-    }
-    return s;
-}
-
 /* "...", from its opening quote. */
 static enum TmStatus basic_string(struct TmParser *p, struct TmSpan *out) {
     if (starts_with(p->text[p->at..], "\"\"\"")) return TM_MULTILINE_STRING;
@@ -285,7 +278,7 @@ static enum TmStatus basic_string(struct TmParser *p, struct TmSpan *out) {
         uint8_t c = p->text[p->at];
         ++p->at;
         if (c == '"') {
-            *out = before_nul(p, s);
+            *out = s;
             return TM_OK;
         }
         if (is_control(c)) return TM_STRING_CONTROL;
@@ -467,13 +460,13 @@ static enum TmStatus parse_int(struct TmParser *p, int64_t *out) {
         ++p->at;
     }
     if (underscore) return TM_TRAILING_UNDERSCORE;
-    if (magnitude <= INT64_TOP) {
+    if (magnitude <= INT64_MAX) {
         *out = negative ? -(int64_t)magnitude : (int64_t)magnitude;
         return TM_OK;
     }
     if (!negative) return TM_INT_RANGE;
-    if (magnitude - 1 > INT64_TOP) return TM_NEGATIVE_RANGE;
-    *out = -(int64_t)INT64_TOP - 1;
+    if (magnitude - 1 > INT64_MAX) return TM_NEGATIVE_RANGE;
+    *out = INT64_MIN;
     return TM_OK;
 }
 

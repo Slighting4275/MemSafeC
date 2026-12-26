@@ -15,6 +15,7 @@
  *          `archive_sha256` tamper rejection, and `tree_sha256` drift rejection
  *          under `--locked`.
  * Group 3: Negative security/safety matrix (unknown TOML key, duplicate key,
+ *          NUL characters in manifest and lockfile strings and keys,
  *          `http://` URL, `[filc_c]` in pure package, `..` / absolute / symlink
  *          path escapes, dependency cycles, transitive `pure -> mid -> filc-c`
  *          chain rejection, `filc-c` + `--backend=native` rejection, and
@@ -51,12 +52,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static void write_file_str(const char *path, const char *text) {
+static void write_file_bytes(const char *path, const char *text, size_t len) {
     FILE *fp = fopen(path, "wb");
     REQUIRE(fp != nullptr);
-    size_t len = strlen(text);
     REQUIRE(fwrite(text, 1, len, fp) == len);
     REQUIRE(fclose(fp) == 0);
+}
+
+static void write_file_str(const char *path, const char *text) {
+    write_file_bytes(path, text, strlen(text));
 }
 
 static size_t count_dir_entries(const char *dir_path) {
@@ -550,6 +554,70 @@ static void test_group3_negative_matrix(const char *compiler, const char *work) 
     ScTomlValue *tv = nullptr;
     REQUIRE(!sc_toml_parse("a = 1\na = 2\n", 12, &tv, err, sizeof(err)));
     REQUIRE(strstr(err, "duplicate key") != nullptr);
+
+    /* 2b. A NUL in a key or string ended the C string early, so that a manifest or
+     * lockfile could hold "name\u0000x" beside `name`, or a value that reads as another. */
+    snprintf(dir, sizeof(dir), "%s/neg_nul", work);
+    snprintf(p, sizeof(p), "%s/src", dir); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src/main.sc", dir); write_file_str(p, "int main(void) { return 0; }\n");
+    static const char NUL_ESCAPE[] = "NUL escape is not permitted in strings or keys";
+    static const char NUL_BYTE[] = "TOML input contains NUL byte";
+    /* `@` stands for a raw NUL byte. */
+    static const struct { const char *name, *extra, *expected; } NUL_MANIFESTS[] = {
+        { "\"neg_nul\"", "", nullptr },
+        { "\"neg_nul\"", "\"name\\u0000x\" = \"other\"\n", NUL_ESCAPE },
+        { "\"neg_nul\"", "\"license\\U00000000\" = \"MIT\"\n", NUL_ESCAPE },
+        { "\"neg_nul\\u0000evil\"", "", NUL_ESCAPE },
+        { "\"neg_nul\"", "\"name@x\" = \"other\"\n", NUL_BYTE },
+        { "\"neg_nul@evil\"", "", NUL_BYTE },
+        { "'neg_nul@evil'", "", NUL_BYTE },
+        { "\"neg_nul\"", "\"name\\u0001x\" = \"other\"\n", "unknown key 'name\x01x'" },
+    };
+    for (size_t i = 0; i < sizeof(NUL_MANIFESTS) / sizeof(NUL_MANIFESTS[0]); ++i) {
+        char text[512];
+        int n = snprintf(text, sizeof(text),
+                         "schema = 1\n[package]\nname = %s\nversion = \"0.1.0\"\nedition = \"2026\"\nlicense = \"MIT\"\n"
+                         "safety = \"pure\"\n%s[[bin]]\nname = \"neg_nul\"\nentry = \"src/main.sc\"\n",
+                         NUL_MANIFESTS[i].name, NUL_MANIFESTS[i].extra);
+        REQUIRE(n > 0 && (size_t)n < sizeof(text));
+        for (int k = 0; k < n; ++k) {
+            if (text[k] == '@') text[k] = '\0';
+        }
+        snprintf(p, sizeof(p), "%s/safec23.toml", dir);
+        write_file_bytes(p, text, (size_t)n);
+        const char *expected = NUL_MANIFESTS[i].expected;
+        m = (ScPkgManifest){};
+        bool loaded = sc_pkg_manifest_load(dir, nullptr, &m, err, sizeof(err));
+        if (expected == nullptr) {
+            REQUIRE(loaded && strcmp(m.name, "neg_nul") == 0);
+            sc_pkg_manifest_destroy(&m);
+            continue;
+        }
+        REQUIRE(!loaded && strstr(err, expected) != nullptr);
+        for (int b = 0; b < 2; ++b) {
+            char out[PATH_MAX];
+            snprintf(out, sizeof(out), "%s/neg_nul.out", dir);
+            expect_cli_fail("NUL in safec23.toml", (const char *const[]){
+                compiler, "pkg", "build", b == 0 ? "--backend=filcc" : "--backend=native", "--manifest-dir", dir, "-o", out, nullptr
+            }, expected);
+            REQUIRE(access(out, F_OK) != 0);
+        }
+    }
+    static const struct { const char *text, *expected; } NUL_LOCKS[] = {
+        { "schema = 1\nroot = \"app\"\n\"root\\u0000x\" = \"evil\"\neffective_safety = \"pure\"\n", NUL_ESCAPE },
+        { "schema = 1\nroot = \"app\\u0000evil\"\neffective_safety = \"pure\"\n", NUL_ESCAPE },
+        { "schema = 1\nroot = \"app@evil\"\neffective_safety = \"pure\"\n", NUL_BYTE },
+    };
+    for (size_t i = 0; i < sizeof(NUL_LOCKS) / sizeof(NUL_LOCKS[0]); ++i) {
+        char text[256];
+        size_t n = strlen(NUL_LOCKS[i].text);
+        REQUIRE(n < sizeof(text));
+        for (size_t k = 0; k < n; ++k) text[k] = NUL_LOCKS[i].text[k] == '@' ? '\0' : NUL_LOCKS[i].text[k];
+        snprintf(p, sizeof(p), "%s/safec23.lock", dir);
+        write_file_bytes(p, text, n);
+        ScPkgLockfile lock = {};
+        REQUIRE(!sc_pkg_lockfile_read(p, &lock, err, sizeof(err)) && strstr(err, NUL_LOCKS[i].expected) != nullptr);
+    }
 
     /* 3. Plain http:// URL forbidden */
     snprintf(dir, sizeof(dir), "%s/neg_http", work);

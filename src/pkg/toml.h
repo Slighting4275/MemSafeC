@@ -7,7 +7,8 @@
  * strings (basic with strict escapes and literal), booleans, signed 64-bit
  * decimal integers, arrays, and inline tables.
  *
- * Fail-closed: rejects duplicate keys, redefined tables, malformed escapes,
+ * Fail-closed: rejects duplicate keys, redefined tables, malformed escapes, NUL
+ * characters (also as \u0000, so a C string is always the whole key or value),
  * trailing tokens, and inputs exceeding hard resource limits.
  */
 

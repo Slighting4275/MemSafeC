@@ -51,6 +51,16 @@ typedef struct ScTargetInfo {
     bool x86_avx2;                  /* Explicit opt-in to the x86-64 AVX2 ISA. */
 } ScTargetInfo;
 
+/* Whether int64_t and uint64_t, or size_t and ptrdiff_t, are long types on a
+ * target. Otherwise they are long long, even where both have 64 bits. */
+static inline bool sc_target_int64_is_long(const ScTargetInfo *target) {
+    return target->os == SC_OS_LINUX;
+}
+
+static inline bool sc_target_size_is_long(const ScTargetInfo *target) {
+    return target->long_size == target->ptr_size;
+}
+
 [[nodiscard]] ScTargetInfo sc_target_default(void);
 [[nodiscard]] bool sc_target_parse(const char *triple, ScTargetInfo *out);
 [[nodiscard]] const char *sc_target_list_help(void);

@@ -29,6 +29,7 @@ typedef struct ScSourceFile {
 
 typedef struct ScSourceManager {
     ScSourceFile *files; /* 1-based; index 0 unused */
+    ScFileId builtin_file; /* Compiler-made buffer with no file on disk, or SC_FILE_NONE. */
     uint32_t count;
     uint32_t cap;
 } ScSourceManager;

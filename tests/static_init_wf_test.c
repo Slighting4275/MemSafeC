@@ -18,6 +18,8 @@
  *      compared byte for byte.
  *   7. `s[n..]`, `s[..m]`, `s[..]` and `argv[i]` as bytes give the same results and traps
  *      on every target, and a build leaves nothing but the program.
+ *   8. The <stdint.h> limits have the same values and exact C types on every target,
+ *      in every place a constant can stand.
  *
  * Usage: static_init_wf_test COMPILER. Outputs go under build/, since /tmp may
  * be mounted noexec. QEMU and Wine runs happen where those tools exist.
@@ -396,6 +398,57 @@ static void test_rejections(const Setup *s) {
            sizeof REJECTIONS / sizeof *REJECTIONS);
 }
 
+/* What the limits fixture cannot hold: it needs the header, and an edge past each end. */
+static void test_limits(const Setup *s) {
+    static const Rejection CASES[] = {
+        { "SC0212", "SC0212", "int main(void) { return INT32_MAX != 0 ? 0 : 1; }\n" },
+        { "SC0212", "SC0212", "#include <stddef.h>\n#include <limits.h>\nint main(void) { return SIZE_MAX != 0 ? 0 : 1; }\n" },
+        { "SC0128", "SC0128", "#include <stdint.h>\nenum E : int64_t { A = INT64_MAX, B };\nint main(void) { return 0; }\n" },
+        { "SC0128", "SC0128", "#include <stdint.h>\nenum E : int64_t { A = -INT64_MIN };\nint main(void) { return 0; }\n" },
+        { "SC0128", "SC0128", "enum E : long long { A = (-9223372036854775807LL - 2) };\nint main(void) { return 0; }\n" },
+        { "SC0128", "SC0128", "enum E : long long { A = (-2147483647 - 2) };\nint main(void) { return 0; }\n" },
+        { "SC0128", "SC0128", "enum E : long long { A = (0U - 1) };\nint main(void) { return 0; }\n" },
+        { "SC0110", "SC0110", "enum E : int { A = (1 - 2 - 3) };\nint main(void) { return 0; }\n" },
+        { "SC0801", "SC0802", "#include <stdint.h>\nstatic const int32_t x = INT32_MIN - 1;\nint main(void) { return x == 0; }\n" },
+    };
+    static constexpr size_t COUNT = sizeof CASES / sizeof *CASES;
+    for (size_t i = 0; i < COUNT; ++i) {
+        write_file(s->source, CASES[i].program);
+        require_rejected(s, "--backend=filcc", nullptr, CASES[i].filcc);
+        require_rejected(s, "--backend=native", nullptr, CASES[i].native);
+    }
+
+    /* A program's own macro of that name keeps its meaning, and #undef lasts.
+     * safec23.h includes <stdint.h>. */
+    static const char *const OWN[] = {
+        "#define INT32_MAX 5\n#include <stdint.h>\nint main(void) { return INT32_MAX == 5 && INT32_MIN < 0 ? 0 : 1; }\n",
+        ("#include <stdint.h>\n#undef INT32_MAX\n#include <stdint.h>\n#ifdef INT32_MAX\n#error defined again\n#endif\n"
+        "int main(void) { return INT32_MIN < 0 ? 0 : 1; }\n"),
+        "#include <stdint.h>\n#define INT32_MAX 6\nint main(void) { return INT32_MAX - 6; }\n",
+        "#include \"safec23.h\"\nint main(void) { return INT64_MIN < 0 ? 0 : 1; }\n",
+    };
+    for (size_t i = 0; i < sizeof OWN / sizeof *OWN; ++i) {
+        write_file(s->source, OWN[i]);
+        require_compiled(s, "--backend=filcc", nullptr, s->source);
+        require_output(s, TEST_RUN_FILC, "");
+        require_compiled(s, "--backend=native", nullptr, s->source);
+        require_output(s, TEST_RUN_DIRECT, "");
+    }
+
+    /* The types differ between targets, so check the ones that cannot run here too. */
+    static const char *const MACOS[] = { "--target=aarch64-macos", "--target=x86_64-macos" };
+    for (size_t i = 0; i < 2; ++i) require_compiled(s, "--backend=native", MACOS[i], "tests/static_init/limits.sc");
+
+    /* The limits are read from a buffer that is no file, so a debugger must not see its name. */
+    require_compiled(s, "--backend=native", "-g", "tests/static_init/limits.sc");
+    Blob image = read_file(s->program);
+    static constexpr char SOURCE[] = "tests/static_init/limits.sc", BUILTIN[] = "<stdint.h>";
+    REQUIRE(contains(image, SOURCE, sizeof SOURCE));
+    REQUIRE(!contains(image, BUILTIN, sizeof BUILTIN - 1));
+    free(image.data);
+    printf("PASS integer limits: 15 exact types on 5 targets, %zu rejections, a program's own definitions kept\n", COUNT);
+}
+
 /* ------------------------------------------------------------------------- */
 
 static void test_subscript_traps(const Setup *s) {
@@ -678,6 +731,8 @@ int main(int argc, char **argv) {
     test_fixture(&s, "tests/static_init/pointers.sc", "static pointers ok");
     test_fixture(&s, "tests/static_init/subscripts.sc", "nested subscripts ok");
     test_fixture(&s, "tests/static_init/automatic_strings.sc", "automatic strings ok");
+    test_fixture(&s, "tests/static_init/limits.sc", "-9223372036854775808 -2147483648 18446744073709551615 limits ok");
+    test_limits(&s);
     test_embedded_nul(&s);
     test_images(&s);
     test_rejections(&s);

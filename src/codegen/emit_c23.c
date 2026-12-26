@@ -46,6 +46,9 @@ typedef struct ScEmitter {
     size_t bytes_cap;
 } ScEmitter;
 
+/* INT64_MIN as an expression, since C has no literal for it. */
+static const char C_INT64_MIN[] = "(-9223372036854775807LL - 1)";
+
 static void sc_indent(ScEmitter *em) {
     for (int i = 0; i < em->indent; ++i) {
         fputs("    ", em->out);
@@ -909,7 +912,7 @@ static void sc_emit_static_value(ScEmitter *em, const ScExpr *e, const ScType *t
         fprintf(em->out, "%llu%s", (unsigned long long)e->static_bits, e->static_bits > UINT32_MAX ? "ULL" : "U");
     } else {
         int64_t value = (int64_t)e->static_bits;
-        if (value == INT64_MIN) fputs("(-9223372036854775807LL - 1)", em->out);
+        if (value == INT64_MIN) fputs(C_INT64_MIN, em->out);
         else fprintf(em->out, "%lld%s", (long long)value, value > INT32_MAX || value <= INT32_MIN ? "LL" : "");
     }
 }
@@ -1709,7 +1712,7 @@ static void sc_emit_stmt(ScEmitter *em, const ScStmt *s) {
                 } else if (control.is_u && c->value < 0) {
                     fprintf(em->out, "case %lluULL:\n", (unsigned long long)c->value);
                 } else if (c->value == INT64_MIN) {
-                    fputs("case (-9223372036854775807LL - 1):\n", em->out);
+                    fprintf(em->out, "case %s:\n", C_INT64_MIN);
                 } else {
                     fprintf(em->out, "case %lld:\n", (long long)c->value);
                 }
@@ -2023,9 +2026,11 @@ static void sc_emit_enum_def(ScEmitter *em, const ScEnumInfo *ei) {
             sc_intern_str(em->intern, ei->name),
             sc_prim_c_name(ei->underlying));
     for (size_t v = 0; v < ei->variant_count; ++v) {
-        fprintf(out, "    %s = %lld,\n",
-                sc_intern_str(em->intern, ei->variants[v].name),
-                (long long)ei->variants[v].value);
+        const ScEnumVariant *variant = &ei->variants[v];
+        fprintf(out, "    %s = ", sc_intern_str(em->intern, variant->name));
+        if (variant->value == INT64_MIN) fputs(C_INT64_MIN, out);
+        else fprintf(out, "%lld", (long long)variant->value);
+        fputs(",\n", out);
     }
     fputs("};\n\n", out);
 }
@@ -2115,24 +2120,170 @@ static bool sc_collect_unit(ScEmitter *em, const ScTranslationUnit *tu) {
     return uses_sync || em->spawn_count > 0;
 }
 
-/* Enum, slice and record definitions, in an order that respects by-value nesting. */
-static void sc_emit_unit_types(ScEmitter *em) {
+/* The types some function signatures reach. A [filc_c] bridge header leaves
+ * records opaque that its package must not see; a library header (null abi)
+ * defines every record it reaches. */
+typedef struct ScReachedRecord {
+    const ScStructInfo *info;
+    bool defined; /* False: only a forward declaration is emitted. */
+} ScReachedRecord;
+
+typedef struct ScReachedTypes {
+    ScEmitter *em;
+    const ScFilcBridgeAbi *abi; /* The bridge, whose sources of `package` see the types. */
+    uint32_t package;
+    ScReachedRecord *records;
+    size_t record_count;
+    size_t record_cap;
+    const ScEnumInfo **enums;
+    size_t enum_count;
+    size_t enum_cap;
+    bool uses_ssize;
+} ScReachedTypes;
+
+static bool sc_bridge_owns_tu(const ScFilcBridgeAbi *abi, uint32_t package, uint32_t tu_id) {
+    return tu_id < abi->tu->tu_count && abi->tu_packages[tu_id] == package;
+}
+
+/* Tags from every package share one namespace, and merging keeps a single
+ * definition. The declarations as parsed still tell which packages saw it. */
+static bool sc_bridge_sees_definition(const ScReachedTypes *types, const ScStructInfo *record) {
+    for (size_t i = 0; i < types->abi->parsed_decl_count; ++i) {
+        const ScDecl *d = types->abi->parsed_decls[i];
+        if (d->kind == SC_DECL_STRUCT && !d->record.is_forward && d->name == record->name &&
+            sc_bridge_owns_tu(types->abi, types->package, d->tu_id)) return true;
+    }
+    return false;
+}
+
+/* Runtime records such as ScMutex are defined in sync.h, which a bridge does
+ * not include, so a record holding one stays opaque. */
+static bool sc_bridge_can_define(const ScStructInfo *record) {
+    if (record->value_nesting_depth == 0 || record->is_runtime_builtin) return false;
+    for (size_t f = 0; f < record->field_count; ++f) {
+        const ScType *ty = record->fields[f].type;
+        while (ty->kind == SC_TY_ARRAY) ty = ty->array.elem;
+        if (ty->kind == SC_TY_STRUCT && !sc_bridge_can_define(ty->record)) return false;
+    }
+    return true;
+}
+
+static bool sc_reached_is_defined(const ScReachedTypes *types, const ScStructInfo *record, bool by_value) {
+    if (types->abi == nullptr) return record->value_nesting_depth != 0;
+    return sc_bridge_can_define(record) && (by_value || sc_bridge_sees_definition(types, record));
+}
+
+static size_t sc_reached_record_slot(ScReachedTypes *types, const ScStructInfo *record) {
+    for (size_t i = 0; i < types->record_count; ++i) {
+        if (types->records[i].info == record) return i;
+    }
+    if (types->record_count >= types->record_cap) {
+        size_t nc = types->record_cap == 0 ? 8 : types->record_cap * 2;
+        ScReachedRecord *nr = realloc(types->records, nc * sizeof *nr);
+        if (nr == nullptr) abort();
+        types->records = nr;
+        types->record_cap = nc;
+    }
+    types->records[types->record_count] = (ScReachedRecord){ .info = record };
+    return types->record_count++;
+}
+
+static void sc_reach_enum(ScReachedTypes *types, const ScEnumInfo *info) {
+    for (size_t i = 0; i < types->enum_count; ++i) {
+        if (types->enums[i] == info) return;
+    }
+    if (types->enum_count >= types->enum_cap) {
+        size_t nc = types->enum_cap == 0 ? 8 : types->enum_cap * 2;
+        const ScEnumInfo **ne = realloc(types->enums, nc * sizeof *ne);
+        if (ne == nullptr) abort();
+        types->enums = ne;
+        types->enum_cap = nc;
+    }
+    types->enums[types->enum_count++] = info;
+}
+
+/* `by_value`: the C declaration needs the complete type, not only its tag. */
+static void sc_reach_type(ScReachedTypes *types, const ScType *ty, bool by_value) {
+    if (ty == nullptr) return;
+    switch (ty->kind) {
+        case SC_TY_PRIM:
+            types->uses_ssize |= ty->prim == SC_PRIM_ISIZE;
+            break;
+        case SC_TY_ENUM:
+            sc_reach_enum(types, ty->enum_info);
+            break;
+        case SC_TY_STRUCT: {
+            const ScStructInfo *record = ty->record;
+            size_t slot = sc_reached_record_slot(types, record);
+            if (types->records[slot].defined || !sc_reached_is_defined(types, record, by_value)) break;
+            types->records[slot].defined = true;
+            for (size_t f = 0; f < record->field_count; ++f) sc_reach_type(types, record->fields[f].type, true);
+            break;
+        }
+        case SC_TY_PTR:
+            sc_reach_type(types, ty->ptr.inner, false);
+            break;
+        case SC_TY_ARRAY:
+            sc_reach_type(types, ty->array.elem, true);
+            break;
+        case SC_TY_SLICE:
+            sc_register_slice(types->em, ty);
+            sc_reach_type(types, ty->slice.elem, false);
+            break;
+        case SC_TY_FUNC:
+            sc_reach_type(types, ty->func.ret, true);
+            for (size_t p = 0; p < ty->func.param_count; ++p) sc_reach_type(types, ty->func.params[p], true);
+            break;
+        default:
+            break;
+    }
+}
+
+static bool sc_reaches_enum(const ScReachedTypes *types, const ScEnumInfo *info) {
+    for (size_t i = 0; i < types->enum_count; ++i) {
+        if (types->enums[i] == info) return true;
+    }
+    return false;
+}
+
+static bool sc_reaches_record(const ScReachedTypes *types, const ScStructInfo *record) {
+    for (size_t i = 0; i < types->record_count; ++i) {
+        if (types->records[i].info == record) return true;
+    }
+    return false;
+}
+
+static bool sc_reaches_slice(const ScReachedTypes *types, const ScSliceTypeReg *slice) {
+    for (size_t i = 0; i < types->em->slice_count; ++i) {
+        if (strcmp(types->em->slices[i].name, slice->name) == 0) return true;
+    }
+    return false;
+}
+
+/* Enum, slice and record definitions, in an order that respects by-value
+ * nesting: all of the unit's, or only those in `only` if it is not null. */
+static void sc_emit_unit_types(ScEmitter *em, const ScReachedTypes *only) {
     const ScSemaContext *sema = em->sema;
-    for (size_t i = 0; i < sema->enum_count; ++i) sc_emit_enum_def(em, sema->enums[i]);
-
-    for (size_t i = 0; i < sema->struct_count; ++i) {
-        const ScStructInfo *si = sema->structs[i];
-        if (si->completion_order != 0) sc_emit_record_forward(em, si);
-    }
-
-    for (size_t i = 0; i < em->slice_count; ++i) sc_emit_slice_def(em, &em->slices[i]);
-    if (em->slice_count > 0) {
-        fputc('\n', em->out);
+    for (size_t i = 0; i < sema->enum_count; ++i) {
+        if (only == nullptr || sc_reaches_enum(only, sema->enums[i])) sc_emit_enum_def(em, sema->enums[i]);
     }
 
     for (size_t i = 0; i < sema->struct_count; ++i) {
         const ScStructInfo *si = sema->structs[i];
-        if (si->value_nesting_depth != 0) sc_emit_record_def(em, si);
+        if (si->completion_order != 0 && (only == nullptr || sc_reaches_record(only, si))) sc_emit_record_forward(em, si);
+    }
+
+    bool any_slice = false;
+    for (size_t i = 0; i < em->slice_count; ++i) {
+        if (only != nullptr && !sc_reaches_slice(only, &em->slices[i])) continue;
+        sc_emit_slice_def(em, &em->slices[i]);
+        any_slice = true;
+    }
+    if (any_slice) fputc('\n', em->out);
+
+    for (size_t i = 0; i < sema->struct_count; ++i) {
+        const ScStructInfo *si = sema->structs[i];
+        if (si->value_nesting_depth != 0 && (only == nullptr || sc_reaches_record(only, si))) sc_emit_record_def(em, si);
     }
 }
 
@@ -2172,7 +2323,7 @@ bool sc_emit_c23(const ScInterner *intern,
           "#include <stdlib.h>\n\n",
           out);
 
-    sc_emit_unit_types(&em);
+    sc_emit_unit_types(&em, nullptr);
     sc_emit_bytes_arrays(&em);
 
     /* Drop glue prototypes, all before any body, so glue for mutually
@@ -2214,13 +2365,28 @@ bool sc_emit_c23(const ScInterner *intern,
     return true;
 }
 
+static bool sc_library_exports(const ScDecl *d) {
+    return d->kind == SC_DECL_FUNC && d->func.body != nullptr && !d->func.is_static;
+}
+
 bool sc_emit_library_header(const ScInterner *intern,
                             const ScSemaContext *sema,
                             const ScTranslationUnit *tu,
                             const char *guard,
                             FILE *out) {
     ScEmitter em = { .intern = intern, .sema = sema, .out = out, .library = true };
-    bool uses_sync = sc_collect_unit(&em, tu);
+    (void)sc_collect_unit(&em, tu); /* Keeps the unit's order of slice types. */
+
+    ScEmitter reached = { .intern = intern, .sema = sema };
+    ScReachedTypes types = { .em = &reached };
+    for (size_t i = 0; i < tu->decl_count; ++i) {
+        const ScDecl *d = tu->decls[i];
+        if (!sc_library_exports(d)) continue;
+        sc_reach_type(&types, d->func.resolved_ret_type, true);
+        for (size_t p = 0; p < d->func.param_count; ++p) sc_reach_type(&types, d->func.params[p].resolved_type, true);
+    }
+    bool uses_sync = false;
+    for (size_t i = 0; i < types.record_count; ++i) uses_sync |= types.records[i].info->is_runtime_builtin;
 
     fprintf(out, "/* Generated by safec23: C ABI of a Safe C23 library unit. */\n"
                  "#ifndef %s\n"
@@ -2231,130 +2397,19 @@ bool sc_emit_library_header(const ScInterner *intern,
     fputs("#include <stddef.h>\n"
           "#include <stdint.h>\n\n",
           out);
-    sc_emit_unit_types(&em);
+    sc_emit_unit_types(&em, &types);
     for (size_t i = 0; i < tu->decl_count; ++i) {
-        const ScDecl *d = tu->decls[i];
-        if (d->kind == SC_DECL_FUNC && d->func.body != nullptr && !d->func.is_static) sc_emit_function(&em, d, true);
+        if (sc_library_exports(tu->decls[i])) sc_emit_function(&em, tu->decls[i], true);
     }
     fprintf(out, "\n#endif /* %s */\n", guard);
 
+    free(types.records);
+    free(types.enums);
+    free(reached.slices);
     free(em.spawns);
     free(em.bytes);
     free(em.slices);
     return ferror(out) == 0;
-}
-
-/* The types one package's [[sc::filc_extern]] signatures reach. */
-typedef struct ScBridgeRecord {
-    const ScStructInfo *info;
-    bool defined; /* False: only a forward declaration is emitted. */
-} ScBridgeRecord;
-
-typedef struct ScBridgeTypes {
-    ScEmitter *em;
-    const ScFilcBridgeAbi *abi;
-    uint32_t package;
-    ScBridgeRecord *records;
-    size_t record_count;
-    size_t record_cap;
-    const ScEnumInfo **enums;
-    size_t enum_count;
-    size_t enum_cap;
-    bool uses_ssize;
-} ScBridgeTypes;
-
-static bool sc_bridge_owns_tu(const ScFilcBridgeAbi *abi, uint32_t package, uint32_t tu_id) {
-    return tu_id < abi->tu->tu_count && abi->tu_packages[tu_id] == package;
-}
-
-/* Tags from every package share one namespace, and merging keeps a single
- * definition. The declarations as parsed still tell which packages saw it. */
-static bool sc_bridge_sees_definition(const ScBridgeTypes *types, const ScStructInfo *record) {
-    for (size_t i = 0; i < types->abi->parsed_decl_count; ++i) {
-        const ScDecl *d = types->abi->parsed_decls[i];
-        if (d->kind == SC_DECL_STRUCT && !d->record.is_forward && d->name == record->name &&
-            sc_bridge_owns_tu(types->abi, types->package, d->tu_id)) return true;
-    }
-    return false;
-}
-
-/* Runtime records such as ScMutex are defined in sync.h, which a bridge does
- * not include, so a record holding one stays opaque. */
-static bool sc_bridge_can_define(const ScStructInfo *record) {
-    if (record->value_nesting_depth == 0 || record->is_runtime_builtin) return false;
-    for (size_t f = 0; f < record->field_count; ++f) {
-        const ScType *ty = record->fields[f].type;
-        while (ty->kind == SC_TY_ARRAY) ty = ty->array.elem;
-        if (ty->kind == SC_TY_STRUCT && !sc_bridge_can_define(ty->record)) return false;
-    }
-    return true;
-}
-
-static size_t sc_bridge_record_slot(ScBridgeTypes *types, const ScStructInfo *record) {
-    for (size_t i = 0; i < types->record_count; ++i) {
-        if (types->records[i].info == record) return i;
-    }
-    if (types->record_count >= types->record_cap) {
-        size_t nc = types->record_cap == 0 ? 8 : types->record_cap * 2;
-        ScBridgeRecord *nr = realloc(types->records, nc * sizeof *nr);
-        if (nr == nullptr) abort();
-        types->records = nr;
-        types->record_cap = nc;
-    }
-    types->records[types->record_count] = (ScBridgeRecord){ .info = record };
-    return types->record_count++;
-}
-
-static void sc_bridge_add_enum(ScBridgeTypes *types, const ScEnumInfo *info) {
-    for (size_t i = 0; i < types->enum_count; ++i) {
-        if (types->enums[i] == info) return;
-    }
-    if (types->enum_count >= types->enum_cap) {
-        size_t nc = types->enum_cap == 0 ? 8 : types->enum_cap * 2;
-        const ScEnumInfo **ne = realloc(types->enums, nc * sizeof *ne);
-        if (ne == nullptr) abort();
-        types->enums = ne;
-        types->enum_cap = nc;
-    }
-    types->enums[types->enum_count++] = info;
-}
-
-/* `by_value`: the C declaration needs the complete type, not only its tag. */
-static void sc_bridge_collect(ScBridgeTypes *types, const ScType *ty, bool by_value) {
-    if (ty == nullptr) return;
-    switch (ty->kind) {
-        case SC_TY_PRIM:
-            types->uses_ssize |= ty->prim == SC_PRIM_ISIZE;
-            break;
-        case SC_TY_ENUM:
-            sc_bridge_add_enum(types, ty->enum_info);
-            break;
-        case SC_TY_STRUCT: {
-            const ScStructInfo *record = ty->record;
-            size_t slot = sc_bridge_record_slot(types, record);
-            if (types->records[slot].defined || !sc_bridge_can_define(record) ||
-                (!by_value && !sc_bridge_sees_definition(types, record))) break;
-            types->records[slot].defined = true;
-            for (size_t f = 0; f < record->field_count; ++f) sc_bridge_collect(types, record->fields[f].type, true);
-            break;
-        }
-        case SC_TY_PTR:
-            sc_bridge_collect(types, ty->ptr.inner, false);
-            break;
-        case SC_TY_ARRAY:
-            sc_bridge_collect(types, ty->array.elem, true);
-            break;
-        case SC_TY_SLICE:
-            sc_register_slice(types->em, ty);
-            sc_bridge_collect(types, ty->slice.elem, false);
-            break;
-        case SC_TY_FUNC:
-            sc_bridge_collect(types, ty->func.ret, true);
-            for (size_t p = 0; p < ty->func.param_count; ++p) sc_bridge_collect(types, ty->func.params[p], true);
-            break;
-        default:
-            break;
-    }
 }
 
 static bool sc_bridge_exports(const ScFilcBridgeAbi *abi, uint32_t package, const ScDecl *d) {
@@ -2366,10 +2421,10 @@ static bool sc_bridge_exports(const ScFilcBridgeAbi *abi, uint32_t package, cons
 bool sc_emit_filc_bridge_header(const ScFilcBridgeAbi *abi, uint32_t package, FILE *out) {
     const ScSemaContext *sema = abi->sema;
     ScEmitter em = { .intern = abi->intern, .sema = sema, .out = out };
-    ScBridgeTypes types = { .em = &em, .abi = abi, .package = package };
+    ScReachedTypes types = { .em = &em, .abi = abi, .package = package };
     for (size_t i = 0; i < abi->tu->decl_count; ++i) {
         const ScDecl *d = abi->tu->decls[i];
-        if (sc_bridge_exports(abi, package, d)) sc_bridge_collect(&types, d->func.resolved_signature, true);
+        if (sc_bridge_exports(abi, package, d)) sc_reach_type(&types, d->func.resolved_signature, true);
     }
 
     /* The header is force-included ahead of the bridge's own first line.

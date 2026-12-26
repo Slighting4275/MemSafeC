@@ -4,6 +4,14 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### NUL escapes in TOML, integer limits and library headers (`fix/toml-nul-and-lib-ergonomics`)
+
+- **`\u0000` no longer cuts TOML keys short (`src/pkg/toml.sc`, `src/pkg/toml.c`):** A manifest or lockfile with the quoted key `"a\u0000b"` was read as if the key were `a`, and string values ended at the escape too. `\u0000` and `\U00000000` are now errors in strings and quoted keys: `NUL escape is not permitted in strings or keys`. `\u0001` and the other escapes are unchanged, and a raw zero byte is still rejected anywhere in the file. TOML 1.0 allows the escape, so a file that used it must drop it.
+- **Integer limits (`src/front/pp.c`, `src/common/target.h`):** `#include <stdint.h>` now defines `INT8_MIN` to `UINT64_MAX`, `SIZE_MAX`, `PTRDIFF_MIN` and `PTRDIFF_MAX`, with the C23 type of the target on both backends. They reported `SC0212` before. A program's own definitions keep their meaning.
+- **Enumerators at the limits (`src/front/parse.c`, `src/codegen/emit_c23.c`):** An enumerator accepts `(-N - 1)`, the form of the minimums, so `A = INT64_MIN` works. `emit-c` wrote an enumerator with that value as `-9223372036854775808`, which `filcc` rejects. It now writes `(-9223372036854775807LL - 1)`.
+- **Library headers hold only public types (`src/codegen/emit_c23.c`):** `--lib-header` copied every type in the unit. It now defines the types that the signatures of exported functions reach, in source order. `sha256_sc.h` loses a slice type, and `toml_sc.h` loses the parser's state and limits. C code that used a private type from such a header must define its own.
+- **Tests (`tests/static_init_wf_test.c`, `tests/static_init/limits.sc`, `tests/selfhost_wf_test.c`, `tests/pkg_wf_test.c`):** `make static-init-wf-test` checks the value and type of all 15 limits on `filcc`, native x86-64, AArch64 and Win64, and compiles them for macOS. `make selfhost-wf-test` compares 19 trees and 65 errors, tries a raw zero byte in every position of a document, and checks the contents of the three module headers. `make pkg-wf-test` rejects the escapes in manifests and lockfiles.
+
 ### Self-hosting stage 3: the TOML parser in Safe C23 (`feat/selfhost-stage3-pkg-parser`)
 
 - **TOML core ported (`src/pkg/toml.sc`, `src/pkg/toml.c`):** The parser behind `safec23.toml` and `safec23.lock` is now Safe C23 over bounds-checked slices: scanning, escapes, integers, table paths, duplicate keys and every limit. It allocates nothing and writes a tree of indices into arrays its caller supplies. `toml.c` is a shim that sizes those arrays, copies the tree into `ScTomlValue` and words the errors. The `toml.h` API, trees and error text are unchanged.

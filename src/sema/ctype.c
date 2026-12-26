@@ -162,10 +162,10 @@ static ScCType sc_ctype_of_place(const ScTargetInfo *target, const ScExpr *expr,
  * not make C types compatible, such as long and long long on LP64. */
 static ScPrimKind sc_generic_primitive(const ScTargetInfo *target, ScPrimKind prim) {
     switch (prim) {
-        case SC_PRIM_I64: return target->os == SC_OS_LINUX ? SC_PRIM_LONG : SC_PRIM_LLONG;
-        case SC_PRIM_U64: return target->os == SC_OS_LINUX ? SC_PRIM_ULONG : SC_PRIM_ULLONG;
-        case SC_PRIM_ISIZE: return target->long_size == target->ptr_size ? SC_PRIM_LONG : SC_PRIM_LLONG;
-        case SC_PRIM_USIZE: return target->long_size == target->ptr_size ? SC_PRIM_ULONG : SC_PRIM_ULLONG;
+        case SC_PRIM_I64: return sc_target_int64_is_long(target) ? SC_PRIM_LONG : SC_PRIM_LLONG;
+        case SC_PRIM_U64: return sc_target_int64_is_long(target) ? SC_PRIM_ULONG : SC_PRIM_ULLONG;
+        case SC_PRIM_ISIZE: return sc_target_size_is_long(target) ? SC_PRIM_LONG : SC_PRIM_LLONG;
+        case SC_PRIM_USIZE: return sc_target_size_is_long(target) ? SC_PRIM_ULONG : SC_PRIM_ULLONG;
         default: return prim;
     }
 }

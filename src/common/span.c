@@ -10,6 +10,7 @@ static void sc_span_oom(void) {
 }
 
 void sc_srcmgr_init(ScSourceManager *sm) {
+    sm->builtin_file = SC_FILE_NONE;
     sm->count = 0;
     sm->cap = 8;
     sm->files = calloc(sm->cap, sizeof(ScSourceFile));
@@ -26,6 +27,7 @@ void sc_srcmgr_destroy(ScSourceManager *sm) {
     }
     free(sm->files);
     sm->files = nullptr;
+    sm->builtin_file = SC_FILE_NONE;
     sm->count = 0;
     sm->cap = 0;
 }

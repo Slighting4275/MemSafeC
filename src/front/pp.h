@@ -5,6 +5,7 @@
 #include "common/diag.h"
 #include "common/intern.h"
 #include "common/span.h"
+#include "common/target.h"
 #include "front/lex.h"
 
 typedef struct ScPpOptions {
@@ -12,6 +13,7 @@ typedef struct ScPpOptions {
     size_t include_dir_count;
     const char *const *tu_include_dirs;
     size_t tu_include_dir_count;
+    const ScTargetInfo *target; /* Sets the types of the <stdint.h> limits; null for the host. */
 } ScPpOptions;
 
 [[nodiscard]] bool sc_preprocess_file(ScArena *arena,

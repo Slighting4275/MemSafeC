@@ -125,6 +125,7 @@ typedef struct ScPpState {
 
     uint32_t include_depth;
     size_t expansion_work;
+    bool has_limits; /* <stdint.h> was included. */
     ScSymId defined;
     ScSymId va_args;
     ScSymId va_opt;
@@ -256,6 +257,49 @@ static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *l
     }
     sc_pp_define(pp, macro);
     return true;
+}
+
+/* <stdint.h> defines the limits of its types. As C23 requires, each expression
+ * works in #if and has the promoted type of what it describes, which for the
+ * 64-bit limits depends on the target. No literal is out of range: the minimum
+ * is one less than a negated maximum. A name the program already defined keeps
+ * its meaning. */
+static bool sc_pp_define_limits(ScPpState *pp) {
+    if (pp->has_limits) return true;
+    pp->has_limits = true;
+    ScTargetInfo host = sc_target_default();
+    const ScTargetInfo *target = pp->opts != nullptr && pp->opts->target != nullptr ? pp->opts->target : &host;
+    const char *wide = sc_target_int64_is_long(target) ? "L" : "LL";
+    const char *size = sc_target_size_is_long(target) ? "L" : "LL";
+    char text[1024];
+    int length = snprintf(text, sizeof text,
+                          "INT8_MIN (-128)\nINT8_MAX 127\nUINT8_MAX 255\n"
+                          "INT16_MIN (-32768)\nINT16_MAX 32767\nUINT16_MAX 65535\n"
+                          "INT32_MIN (-2147483647 - 1)\nINT32_MAX 2147483647\nUINT32_MAX 4294967295U\n"
+                          "INT64_MIN (-9223372036854775807%s - 1)\nINT64_MAX 9223372036854775807%s\n"
+                          "UINT64_MAX 18446744073709551615U%s\nSIZE_MAX 18446744073709551615U%s\n"
+                          "PTRDIFF_MIN (-9223372036854775807%s - 1)\nPTRDIFF_MAX 9223372036854775807%s\n",
+                          wide, wide, wide, size, size, size);
+    if (length < 0 || (size_t)length >= sizeof text) abort();
+    /* The files of a build share one source manager and one target, so they share this buffer too. */
+    ScFileId file = pp->srcmgr->builtin_file;
+    if (file == SC_FILE_NONE) {
+        file = sc_srcmgr_add_buffer(pp->srcmgr, "<stdint.h>", text, (size_t)length);
+        pp->srcmgr->builtin_file = file;
+    }
+    ScTokenVec tokens = {};
+    bool ok = sc_lex_file(pp->srcmgr, pp->intern, pp->diag, file, &tokens);
+    size_t next = 0;
+    while (ok && next < tokens.len && tokens.data[next].kind != SC_TOK_EOF) {
+        const ScToken *line = tokens.data + next;
+        do ++next;
+        while (tokens.data[next].kind != SC_TOK_EOF && !tokens.data[next].at_bol);
+        if (sc_pp_find_macro_index(pp, line->sym) == SC_PP_NO_MACRO) {
+            ok = sc_pp_parse_define(pp, line->span, line, (size_t)(tokens.data + next - line));
+        }
+    }
+    sc_tokvec_destroy(&tokens);
+    return ok;
 }
 
 static bool sc_pp_is_curated_std_header(const char *name) {
@@ -1128,7 +1172,10 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
         sc_diag_error(pp->diag, "SC0024", span, "expected a header name after #include");
         return false;
     }
-    if (sc_pp_is_curated_std_header(header)) return true;
+    if (sc_pp_is_curated_std_header(header)) {
+        bool has_limits = strcmp(header, "stdint.h") == 0 || strcmp(header, "safec23.h") == 0;
+        return !has_limits || sc_pp_define_limits(pp);
+    }
     ScFileId file = sc_pp_resolve_include(pp, current, header);
     if (file == SC_FILE_NONE) {
         sc_diag_error(pp->diag, "SC0025", span, "included file not found");

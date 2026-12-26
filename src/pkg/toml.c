@@ -10,9 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static_assert(TM_MAX_FILE_BYTES == SC_TOML_MAX_FILE_BYTES && TM_MAX_DEPTH == SC_TOML_MAX_DEPTH &&
-              TM_MAX_KEYS == SC_TOML_MAX_KEYS && TM_MAX_STRING == SC_TOML_MAX_STRING &&
-              TM_MAX_ARRAY_ELEMS == SC_TOML_MAX_ARRAY_ELEMS && TM_MAX_TABLES == SC_TOML_MAX_TABLES);
 static_assert((int)TM_STRING == SC_TOML_STRING && (int)TM_BOOL == SC_TOML_BOOL && (int)TM_INT == SC_TOML_INT &&
               (int)TM_ARRAY == SC_TOML_ARRAY && (int)TM_TABLE == SC_TOML_TABLE);
 
@@ -116,6 +113,7 @@ static const char *const messages[] = {
     [TM_SHORT_UNICODE] = "incomplete unicode escape",
     [TM_BAD_HEX] = "invalid hex digit in unicode escape",
     [TM_BAD_SCALAR] = "invalid unicode scalar value in string escape",
+    [TM_NUL_ESCAPE] = "NUL escape is not permitted in strings or keys",
     [TM_LEADING_ZERO] = "leading zeroes are not permitted in TOML integers",
     [TM_INT_RANGE] = "integer literal out of int64_t range",
     [TM_NEGATIVE_RANGE] = "negative integer literal out of int64_t range",

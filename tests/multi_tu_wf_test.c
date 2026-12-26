@@ -704,7 +704,8 @@ static void test_group5_static_concurrency_and_fnptrs(const char *compiler) {
 }
 
 /* Group 6: a loop that calls a function must use that function's body, not a
- * same-named static from another TU, and debug info must use source names. */
+ * same-named static from another TU, and debug info must use source names and
+ * list only files that exist, not the buffer that holds the <stdint.h> limits. */
 static void test_group6_static_name_clash_in_loops(const char *compiler) {
     char tmp[] = "build/multi-tu-g6.XXXXXX";
     REQUIRE(mkdtemp(tmp) != nullptr);
@@ -716,6 +717,7 @@ static void test_group6_static_name_clash_in_loops(const char *compiler) {
 
     /* Both statics have a shape that the native vectorizer inlines. */
     write_text_file(path_static,
+        "#include <stdint.h>\n"
         "static float scale(float a) { return a * (float)10; }\n"
         "static uint8_t narrow(float v) {\n"
         "    int32_t whole = (int32_t)v;\n"
@@ -726,9 +728,11 @@ static void test_group6_static_name_clash_in_loops(const char *compiler) {
         "float static_scale(float a) { return scale(a); }\n"
         "uint8_t static_narrow(float v) { return narrow(v); }\n");
     write_text_file(path_extern,
+        "#include <stdint.h>\n"
         "float scale(float a) { return a + (float)1; }\n"
         "uint8_t narrow(float v) { return v > (float)0 ? 7 : 9; }\n");
     write_text_file(path_main,
+        "#include <stdint.h>\n"
         "float scale(float a);\n"
         "uint8_t narrow(float v);\n"
         "float static_scale(float a);\n"
@@ -772,8 +776,9 @@ static void test_group6_static_name_clash_in_loops(const char *compiler) {
         run_cli_build_and_exec(compiler, "--backend=native", bin, orders[i], 4);
         Blob image = read_file(bin);
         if (memmem(image.data, image.size, "scale_all", sizeof "scale_all") == nullptr ||
-            memmem(image.data, image.size, "__sc_tu", strlen("__sc_tu")) != nullptr) {
-            fprintf(stderr, "FAIL [multi_tu_wf_test] native debug info does not use source names\n");
+            memmem(image.data, image.size, "__sc_tu", strlen("__sc_tu")) != nullptr ||
+            memmem(image.data, image.size, "<stdint.h>", strlen("<stdint.h>")) != nullptr) {
+            fprintf(stderr, "FAIL [multi_tu_wf_test] native debug info does not use source names and files\n");
             exit(1);
         }
         free(image.data);

@@ -5,6 +5,8 @@
  *   n  the number of values in the tree, or the same for a failure
  *   r  "room" if every smaller array of nodes or bytes gives TM_NO_ROOM and the
  *      smallest that do not give the same tree
+ *   z  "nul bytes rejected" if the text parses, and replacing any one byte of it
+ *      with a NUL gives TM_NUL_BYTE
  * Trees print as t{...} for a table that only longer headers mention, h{...} for
  * one with its own header, i{...} for an inline table, a[...] for an array of
  * tables and [...] for other arrays. Bytes outside ASCII print as \xx.
@@ -106,6 +108,21 @@ static bool needs_room(const uint8_t[_Slice] text, struct TmNode[_Slice] nodes, 
            count_values(nodes[..node_count], 0) == node_count;
 }
 
+static bool rejects_nul_bytes(const uint8_t[_Slice] text, struct TmNode[_Slice] nodes, uint8_t[_Slice] bytes) {
+    uint8_t buffer[256] = {};
+    if (text.len > sizeof(buffer)) return false;
+    uint8_t[_Slice] copy = buffer[..text.len];
+    for (size_t i = 0; i < text.len; ++i) copy[i] = text[i];
+    struct TmReport r = {};
+    if (sc_toml_core_parse(copy, nodes, bytes, &r) != TM_OK) return false;
+    for (size_t i = 0; i < text.len; ++i) {
+        copy[i] = 0;
+        if (sc_toml_core_parse(copy, nodes, bytes, &r) != TM_NUL_BYTE) return false;
+        copy[i] = text[i];
+    }
+    return true;
+}
+
 static size_t parse_length(const uint8_t[_Slice] file, size_t *at) {
     size_t length = 0;
     while (*at < file.len && file[*at] != '\n') {
@@ -132,7 +149,7 @@ int main(int argc, char *argv[]) {
         uint8_t kind = file[at];
         at += 2;
         size_t length = parse_length(file, &at);
-        if (length > MAX_TEXT || (kind != 'd' && kind != 'n' && kind != 'r')) return 5;
+        if (length > MAX_TEXT || (kind != 'd' && kind != 'n' && kind != 'r' && kind != 'z')) return 5;
         const uint8_t[_Slice] text = file[at..at + length];
         at += length;
 
@@ -140,6 +157,10 @@ int main(int argc, char *argv[]) {
         uint8_t[_Slice] bytes = byte_buffer[..length];
         if (kind == 'r') {
             sc_print(needs_room(text, nodes, bytes) ? "room\n" : "bad\n");
+            continue;
+        }
+        if (kind == 'z') {
+            sc_print(rejects_nul_bytes(text, nodes, bytes) ? "nul bytes rejected\n" : "bad\n");
             continue;
         }
         struct TmReport r = {};

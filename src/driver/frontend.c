@@ -49,6 +49,7 @@ static bool frontend_parse(ScFrontend *fe) {
             .include_dir_count = o->include_dir_count,
             .tu_include_dirs = o->sources[i].include_dirs,
             .tu_include_dir_count = o->sources[i].include_dir_count,
+            .target = o->target,
         };
         ok = frontend_parse_source(fe, &o->sources[i], &pp, &units[i]);
         if (units[i].decl_count > SIZE_MAX - total) abort();

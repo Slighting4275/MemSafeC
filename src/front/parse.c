@@ -1965,6 +1965,43 @@ static ScDecl *sc_parse_record_decl(ScParser *p, bool is_union, ScSpan start, co
     return d;
 }
 
+static bool sc_parse_enum_literal(ScParser *p, ScToken *lit, int64_t *out) {
+    bool neg = sc_match(p, SC_TOK_MINUS);
+    if (sc_peek(p).kind != SC_TOK_INT_LIT) {
+        sc_diag_error(p->diag, "SC0128", sc_peek(p).span, "expected integer literal for enum value");
+        return false;
+    }
+    *lit = sc_advance(p);
+    if (lit->int_val > (uint64_t)INT64_MAX + (neg ? 1U : 0U)) {
+        sc_diag_error(p->diag, "SC0128", lit->span, "enum value out of signed 64-bit range");
+        return false;
+    }
+    *out = (int64_t)(neg ? 0 - lit->int_val : lit->int_val);
+    return true;
+}
+
+/* An integer literal, negated or not. In parentheses another may be subtracted
+ * from it, which is how <stdint.h> writes INT64_MIN. */
+static bool sc_parse_enum_value(ScParser *p, int64_t *out) {
+    bool parens = sc_match(p, SC_TOK_LPAREN);
+    ScToken lit = {};
+    if (!sc_parse_enum_literal(p, &lit, out)) return false;
+    if (!parens) return true;
+    if (sc_match(p, SC_TOK_MINUS)) {
+        ScToken second = {};
+        int64_t amount = 0;
+        if (!sc_parse_enum_literal(p, &second, &amount)) return false;
+        bool is_int = lit.int_long_count == 0 && lit.int_val <= INT32_MAX &&
+                      second.int_long_count == 0 && second.int_val <= INT32_MAX;
+        if (lit.int_is_unsigned || second.int_is_unsigned || ckd_sub(out, *out, amount) ||
+            (is_int && (*out < INT32_MIN || *out > INT32_MAX))) {
+            sc_diag_error(p->diag, "SC0128", lit.span, "enum value needs a signed difference in the range of its type");
+            return false;
+        }
+    }
+    return sc_expect(p, SC_TOK_RPAREN, "expected ')' after enum value");
+}
+
 static ScDecl *sc_parse_enum_decl(ScParser *p, ScSpan start) {
     if (sc_peek(p).kind != SC_TOK_IDENT) {
         sc_diag_error(p->diag, "SC0126", sc_peek(p).span, "expected enum name");
@@ -1992,28 +2029,9 @@ static ScDecl *sc_parse_enum_decl(ScParser *p, ScSpan start) {
         ScToken vt = sc_advance(p);
         int64_t val = next_val;
         if (sc_match(p, SC_TOK_EQ)) {
-            bool neg = sc_match(p, SC_TOK_MINUS);
-            if (sc_peek(p).kind != SC_TOK_INT_LIT) {
-                sc_diag_error(p->diag, "SC0128", sc_peek(p).span, "expected integer literal for enum value");
+            if (!sc_parse_enum_value(p, &val)) {
                 free(vars);
                 return nullptr;
-            }
-            ScToken lit = sc_advance(p);
-            uint64_t mag = lit.int_val;
-            if (neg) {
-                if (mag > (uint64_t)INT64_MAX + 1ULL) {
-                    sc_diag_error(p->diag, "SC0128", lit.span, "enum value out of signed 64-bit range");
-                    free(vars);
-                    return nullptr;
-                }
-                val = (mag == (uint64_t)INT64_MAX + 1ULL) ? INT64_MIN : -(int64_t)mag;
-            } else {
-                if (mag > (uint64_t)INT64_MAX) {
-                    sc_diag_error(p->diag, "SC0128", lit.span, "enum value out of signed 64-bit range");
-                    free(vars);
-                    return nullptr;
-                }
-                val = (int64_t)mag;
             }
         } else if (next_val_overflow) {
             sc_diag_error(p->diag, "SC0128", vt.span, "implicit enum value overflows signed 64-bit range");

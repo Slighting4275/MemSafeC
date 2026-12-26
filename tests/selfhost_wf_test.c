@@ -7,7 +7,8 @@
  *   2. Each module gives the same answers on both backends and through the C API
  *      the compiler itself uses.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
- *      checks, and library mode rejects everything ordinary compilation does.
+ *      checks, their headers show only types that exported signatures reach, and
+ *      library mode rejects everything ordinary compilation does.
  *   4. String literals become const uint8_t[_Slice] values with the same bytes
  *      and traps on both backends and in library units.
  *
@@ -376,8 +377,9 @@ static const Case DOCUMENTS[] = {
     { "a = \"\\uD7FF\\uE000\"", "t{\"a\"=\"\\ed\\9f\\bf\\ee\\80\\80\"}" },
     { "a = \"\xc3\xa9\xff\"", "t{\"a\"=\"\\c3\\a9\\ff\"}" },
     { "a = 'C:\\n\"\t'", "t{\"a\"=\"C:\\5cn\\22\\09\"}" },
-    /* A C string ends at its first NUL. */
-    { "a = \"x\\u0000y\"", "t{\"a\"=\"x\"}" },
+    /* U+0001 is the first character an escape may give. */
+    { "a = \"x\\u0001y\\U00000001\"", "t{\"a\"=\"x\\01y\\01\"}" },
+    { "\"a\\u0001b\" = 1\na = 2\n[\"a\\u0001\"]", "t{\"a\\01b\"=1,\"a\"=2,\"a\\01\"=h{}}" },
     /* Arrays and inline tables. */
     { "a = [ # c\n  1 , # c\n\r\n  [ ], [[2]],\n]", "t{\"a\"=[1,[],[[2]]]}" },
     { "a = {}\nb = { c = 1, 'd' = {e = [true]} }", "t{\"a\"=i{},\"b\"=i{\"c\"=1,\"d\"=i{\"e\"=[true]}}}" },
@@ -424,8 +426,16 @@ static const Failure FAILURES[] = {
     { "\n\na = '\x1f'", "invalid control character in literal string", TM_LITERAL_CONTROL, 3, nullptr },
     { "a = \"\"\"b\"\"\"", "multiline strings are not supported in strict TOML subset", TM_MULTILINE_STRING, 1, nullptr },
     { "a = '''b'''", "multiline literal strings are not supported in strict TOML subset", TM_MULTILINE_LITERAL, 1, nullptr },
-    /* C strings end at their first NUL, so both names are "a". */
-    { "a = 1\n\"a\\u0000b\" = 2", "duplicate key 'a'", TM_DUPLICATE_KEY, 2, "\"a\"" },
+    /* A NUL would end the C string early, so that "a\u0000b" read as a. */
+    { "a = 1\n\"a\\u0000b\" = 2", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 2, nullptr },
+    { "\"a\\u0000b\" = 1", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 1, nullptr },
+    { "\"\\U00000000\" = 1", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 1, nullptr },
+    { "a = \"x\\u0000y\"", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 1, nullptr },
+    { "a = \"x\\U00000000\"", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 1, nullptr },
+    { "\na = [\"b\", \"\\u0000\"]", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 2, nullptr },
+    { "a = { \"b\\u0000\" = 1 }", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 1, nullptr },
+    { "[a.\"b\\u0000c\"]", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 1, nullptr },
+    { "[[\"a\\u0000\"]]", "NUL escape is not permitted in strings or keys", TM_NUL_ESCAPE, 1, nullptr },
     /* Arrays and inline tables. */
     { "a = [1\n\n", "expected ',' or ']' in array", TM_BAD_ARRAY, 3, nullptr },
     { "a = [1,\n", "unterminated array", TM_OPEN_ARRAY, 2, nullptr },
@@ -575,12 +585,20 @@ static void ask_document(FILE *queries, char kind, const char *text, size_t leng
     REQUIRE(fprintf(queries, "%c %zu\n", kind, length) > 0 && fwrite(text, 1, length, queries) == length);
 }
 
+/* Every kind of key and string. No byte of it may be replaced by a NUL. */
+static const char NUL_TARGET[] = "bare = \"basic\" # c\n\"quoted\" = 'literal'\n'k' = { i = [\"x\"] }\n[t.\"u\"]\n";
+
 /* Limits too large for the harness, and input toml.sc rejects before reading it. */
 static void check_toml_api(void) {
     char err[64];
     ScTomlValue *root = nullptr;
     REQUIRE(!sc_toml_parse(nullptr, 0, &root, err, sizeof err) && strcmp(err, "null TOML input") == 0);
-    require_message("a\0", 2, "TOML input contains NUL byte");
+    char cut[sizeof NUL_TARGET];
+    for (size_t i = 0; i < sizeof NUL_TARGET - 1; ++i) {
+        memcpy(cut, NUL_TARGET, sizeof cut);
+        cut[i] = '\0';
+        require_message(cut, sizeof cut - 1, "TOML input contains NUL byte");
+    }
 
     char *text = malloc(SC_TOML_MAX_FILE_BYTES + 1);
     REQUIRE(text != nullptr);
@@ -659,6 +677,8 @@ static void test_toml(const Setup *s) {
         expect_failure(answers, text.data, text.size, l->status, l->line, l->message, nullptr);
         free(text.data);
     }
+    ask_document(queries, 'z', NUL_TARGET, sizeof NUL_TARGET - 1);
+    fputs("nul bytes rejected\n", answers);
     REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
     check_toml_api();
 
@@ -754,6 +774,119 @@ static void test_library_link(const Setup *s) {
                                          "second.h", "program.c", "program" };
     for (size_t i = 0; i < sizeof files / sizeof *files; ++i) remove_file(s, files[i]);
     puts("PASS self-host library units: strict object builds, two linked units, retained bounds trap");
+}
+
+/* A type is named in the header if and only if an exported signature reaches it. */
+static void require_header(const char *header, const char *const *shown, const char *const *hidden) {
+    Blob text = read_file(header);
+    for (; *shown != nullptr; ++shown) {
+        if (strstr(text.data, *shown) == nullptr) fprintf(stderr, "%s lacks \"%s\":\n%s", header, *shown, text.data);
+        REQUIRE(strstr(text.data, *shown) != nullptr);
+    }
+    for (; *hidden != nullptr; ++hidden) {
+        if (strstr(text.data, *hidden) != nullptr) fprintf(stderr, "%s leaks \"%s\":\n%s", header, *hidden, text.data);
+        REQUIRE(strstr(text.data, *hidden) == nullptr);
+    }
+    free(text.data);
+    require_success((const char *const[]){ FILCC, "-std=c23", "-O2", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Iinclude",
+                                           "-Istdlib", "-fsyntax-only", "-include", header, "-x", "c", "/dev/null", nullptr });
+}
+
+static void test_library_header(const Setup *s) {
+    static const char *const MODULE_SHOWN[][5] = {
+        { "enum SvStatus : uint8_t {", "enum SvOp : uint8_t {", "struct SvIdent {", "struct SvParsedClause {", nullptr },
+        { "struct ShaState {", "} sc_slice_c_uint8_t;", nullptr },
+        { "enum TmStatus : uint8_t {", "enum TmKind : uint8_t {", "struct TmNode {", "struct TmReport {", nullptr },
+    };
+    static const char *const MODULE_HIDDEN[][4] = {
+        { "sync.h", nullptr },
+        { "sc_slice_uint32_t", nullptr },
+        { "TmParser", "TmLimit", "TM_MAX_", nullptr },
+    };
+    for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) {
+        char header[PATH_SIZE];
+        path_in(header, s->generated, MODULES[i].header);
+        require_header(header, MODULE_SHOWN[i], MODULE_HIDDEN[i]);
+    }
+
+    /* Reached through pointers, arrays, slices, fields, a function pointer and an
+     * opaque tag. Every Hidden name is used, but only inside the unit. */
+    emit_library(s,
+                 "#include <stddef.h>\n#include <stdint.h>\n"
+                 "enum HiddenMode : uint8_t { HIDDEN_OFF, HIDDEN_ON };\n"
+                 "enum Shade : uint8_t { DARK, LIGHT };\n"
+                 "struct Opaque;\n"
+                 "struct HiddenPair { int32_t a; enum HiddenMode mode; };\n"
+                 "struct HiddenOuter { struct HiddenPair pair; const uint16_t[_Slice] words; const struct Shape *shape; };\n"
+                 "struct Leaf { int64_t weight; };\n"
+                 "struct Point { int32_t x; enum Shade shade; };\n"
+                 "struct Shape { struct Point corners[2]; const struct Leaf[_Slice] leaves; };\n"
+                 "struct Event { int32_t code; };\n"
+                 "typedef int32_t (*Visit)(const struct Event *e);\n"
+                 "static int32_t hidden_sum(const struct HiddenPair *p) { return p->mode == HIDDEN_ON ? p->a : 0; }\n"
+                 "int32_t measure(const struct Shape *shape) {\n"
+                 "    const uint16_t words[2] = { 3, 4 };\n"
+                 "    struct HiddenOuter o = { { shape->corners[0].x, HIDDEN_ON }, words[..], shape };\n"
+                 "    int32_t total = hidden_sum(&o.pair) + (int32_t)o.words[1];\n"
+                 "    for (size_t i = 0; i < shape->leaves.len; ++i) total += (int32_t)shape->leaves[i].weight;\n"
+                 "    return shape->corners[1].shade == LIGHT ? total : 0;\n"
+                 "}\n"
+                 "int32_t visit(Visit v, int32_t code) { struct Event e = { code }; return v(&e); }\n"
+                 "bool given(const struct Opaque *_Nullable o) { return o != nullptr; }\n",
+                 "shown");
+    emit_library(s,
+                 "#include <stdint.h>\n"
+                 "struct HiddenState { int32_t count; };\n"
+                 "static int32_t hidden_bump(struct HiddenState *s) { s->count = s->count + 1; return s->count; }\n"
+                 "static void hidden_lock(struct ScMutex *m) { (void)m; }\n"
+                 "int32_t bump(int32_t from) { struct HiddenState s = { from }; return hidden_bump(&s); }\n",
+                 "plain");
+    char header[PATH_SIZE], unit[PATH_SIZE];
+    path_in(header, s->work, "shown.h");
+    path_in(unit, s->work, "shown.c");
+    require_header(header,
+                   (const char *const[]){ "enum Shade : uint8_t {", "struct Opaque;\n", "struct Leaf {", "struct Point {",
+                                          "struct Shape {", "struct Event {", "} sc_slice_c_struct_Leaf;", nullptr },
+                   (const char *const[]){ "Hidden", "HIDDEN_", "hidden_", "sc_slice_c_uint16_t", "sync.h", nullptr });
+    Blob text = read_file(header);
+    REQUIRE(strstr(text.data, "enum Shade :") < strstr(text.data, "struct Leaf {") &&
+            strstr(text.data, "struct Leaf {") < strstr(text.data, "struct Point {") &&
+            strstr(text.data, "struct Point {") < strstr(text.data, "struct Shape {") &&
+            strstr(text.data, "struct Shape {") < strstr(text.data, "struct Event {"));
+    free(text.data);
+    text = read_file(unit); /* The unit itself still defines them. */
+    REQUIRE(strstr(text.data, "struct HiddenOuter {") != nullptr && strstr(text.data, "enum HiddenMode :") != nullptr);
+    free(text.data);
+    path_in(header, s->work, "plain.h");
+    require_header(header, (const char *const[]){ "int32_t bump(", nullptr },
+                   (const char *const[]){ "Hidden", "hidden_", "struct ", "enum ", "typedef", "sync.h", nullptr });
+
+    char program[PATH_SIZE], binary[PATH_SIZE], shown[PATH_SIZE], plain[PATH_SIZE], include[PATH_SIZE + 2];
+    path_in(program, s->work, "program.c");
+    path_in(binary, s->work, "program");
+    path_in(shown, s->work, "shown.o");
+    path_in(plain, s->work, "plain.o");
+    snprintf(include, sizeof include, "-I%s", s->work);
+    write_file(program,
+               "#include \"plain.h\"\n"
+               "#include \"shown.h\"\n"
+               "/* The names are free for the program to use. */\n"
+               "struct HiddenPair { double d; };\n"
+               "enum { HIDDEN_ON = 9 };\n"
+               "static int32_t twice(const struct Event *e) { return 2 * e->code; }\n"
+               "int main(void) {\n"
+               "    struct HiddenPair mine = { HIDDEN_ON };\n"
+               "    static const struct Leaf leaves[2] = { { 10 }, { 20 } };\n"
+               "    const struct Shape shape = { { { 5, DARK }, { 0, LIGHT } }, { leaves, 2 } };\n"
+               "    return measure(&shape) == 39 && visit(twice, 4) == 8 && !given(nullptr) && bump(6) == 7 && mine.d == 9 ? 0 : 1;\n"
+               "}\n");
+    require_success((const char *const[]){ FILCC, "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-Iinclude", "-Istdlib",
+                                           include, "-o", binary, program, shown, plain, nullptr });
+    require_success((const char *const[]){ binary, nullptr });
+    static const char *const files[] = { "shown.sc", "shown.c", "shown.o", "shown.h", "plain.sc", "plain.c", "plain.o",
+                                         "plain.h", "program.c", "program" };
+    for (size_t i = 0; i < sizeof files / sizeof *files; ++i) remove_file(s, files[i]);
+    puts("PASS self-host library headers: only types that exported signatures reach, in order, in headers that compile alone");
 }
 
 typedef struct Rejection {
@@ -986,6 +1119,7 @@ int main(int argc, char **argv) {
     test_sha256(&s);
     test_toml(&s);
     test_library_link(&s);
+    test_library_header(&s);
     test_rejections(&s);
     test_byte_literals(&s);
     test_byte_literal_library(&s);
