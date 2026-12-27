@@ -63,7 +63,7 @@ COMMON_SRCS := \
 	src/common/intern.c \
 	src/common/span.c \
 	src/common/diag.c \
-	src/common/bitset.c \
+	src/common/bitset_host.c \
 	src/common/union_find.c \
 	src/common/target_host.c
 
@@ -149,25 +149,29 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 
 # Compiler modules written in Safe C23: NAME.sc in src/pkg, src/backend or src/common
 # is emitted as NAME_sc.c.
-SELFHOST_UNITS := semver_sc sha256_sc toml_sc index_sc resolve_sc target_sc
+SELFHOST_UNITS := semver_sc sha256_sc toml_sc index_sc resolve_sc target_sc bitset_sc
 
 REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o)
 DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o)
 # The target table: target_host.c over target.sc.
 TARGET_OBJS := $(OBJ_REL_DIR)/common/target_host.o $(OBJ_REL_DIR)/selfhost/target_sc.o
-COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS)) $(OBJ_REL_DIR)/selfhost/target_sc.o
+COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS)) $(OBJ_REL_DIR)/selfhost/bitset_sc.o $(OBJ_REL_DIR)/selfhost/target_sc.o
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 
 # SHA-256 for the tools that do not link the whole compiler.
 SHA256_OBJS := $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_REL_DIR)/selfhost/sha256_sc.o
 
 # The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg and
-# src/backend. It cannot link the module it is about to emit, so it has the C23 target
-# table, target.c, which build/safec23 does not link.
-STAGE0_SRCS := $(filter-out src/common/target_host.c,$(COMMON_SRCS)) src/common/target.c $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
+# src/backend. It cannot link the modules it is about to emit, so it has the C23 bit sets and
+# target table, bitset.c and target.c, which build/safec23 does not link.
+STAGE0_SRCS := $(filter-out src/common/bitset_host.c src/common/target_host.c,$(COMMON_SRCS)) src/common/bitset.c src/common/target.c $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
 	src/driver/frontend.c src/driver/options.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
-DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d $(OBJ_REL_DIR)/common/target.d
+DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d $(OBJ_REL_DIR)/common/bitset.d $(OBJ_REL_DIR)/common/target.d
+
+# What the proofs of the bit sets read: the two units that are linked, and stage 0's
+# bitset.c, which they must refuse.
+BITSET_UNITS := $(OBJ_REL_DIR)/selfhost/bitset_sc.i $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/common/bitset.i
 
 .PHONY: all release debug install dist test safety-test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-runtime fuzz-replay pre-tag spec-limits release-facts check-release verify-release codegen-identity clean
 
@@ -270,11 +274,21 @@ $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_DBG_DIR)/backend/sha256.o: $(SELFHOST_DIR)
 $(OBJ_REL_DIR)/pkg/toml.o $(OBJ_DBG_DIR)/pkg/toml.o: $(SELFHOST_DIR)/toml_sc.h
 $(OBJ_REL_DIR)/pkg/index.o $(OBJ_DBG_DIR)/pkg/index.o: $(SELFHOST_DIR)/index_sc.h
 $(OBJ_REL_DIR)/pkg/resolve.o $(OBJ_DBG_DIR)/pkg/resolve.o: $(SELFHOST_DIR)/resolve_sc.h
+$(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_DBG_DIR)/common/bitset_host.o: $(SELFHOST_DIR)/bitset_sc.h
 $(OBJ_REL_DIR)/common/target_host.o $(OBJ_DBG_DIR)/common/target_host.o: $(SELFHOST_DIR)/target_sc.h
 
 $(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -fwrapv -Istdlib -c -o $@ $<
+
+# The proofs of the bit sets read this unit and common/bitset_host.i, so both objects
+# are compiled from those files.
+$(OBJ_REL_DIR)/selfhost/bitset_sc.i: $(SELFHOST_DIR)/bitset_sc.c Makefile
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -fwrapv -Istdlib -MF $(@:.i=.d) -MT $@ -E $< -o $@
+
+$(OBJ_REL_DIR)/selfhost/bitset_sc.o: $(OBJ_REL_DIR)/selfhost/bitset_sc.i
+	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -fwrapv -c -o $@ $<
 
 $(OBJ_DBG_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -339,11 +353,11 @@ $(OBJ_REL_DIR)/codegen/emit_c23.i: src/codegen/emit_c23.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(OBJ_REL_DIR)/codegen/emit_c23.d -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/lex.i $(OBJ_REL_DIR)/front/pp.i $(OBJ_REL_DIR)/tools/bindgen.i $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
+$(OBJ_REL_DIR)/common/span.i $(OBJ_REL_DIR)/common/diag.i $(OBJ_REL_DIR)/front/lex.i $(OBJ_REL_DIR)/front/pp.i $(OBJ_REL_DIR)/tools/bindgen.i $(OBJ_REL_DIR)/driver/frontend.i $(OBJ_REL_DIR)/common/arena.i $(OBJ_REL_DIR)/sema/checks.i $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_REL_DIR)/front/parse.i $(OBJ_REL_DIR)/common/intern.i: $(OBJ_REL_DIR)/%.i: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -MF $(@:.i=.d) -MT $@ -E $< -o $@
 
-$(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
+$(OBJ_REL_DIR)/common/span.o $(OBJ_REL_DIR)/common/diag.o $(OBJ_REL_DIR)/front/lex.o $(OBJ_REL_DIR)/front/pp.o $(OBJ_REL_DIR)/tools/bindgen.o $(OBJ_REL_DIR)/driver/frontend.o $(OBJ_REL_DIR)/common/arena.o $(OBJ_REL_DIR)/sema/checks.o $(OBJ_REL_DIR)/common/bitset.o $(OBJ_REL_DIR)/common/bitset_host.o $(OBJ_REL_DIR)/front/parse.o $(OBJ_REL_DIR)/common/intern.o $(OBJ_REL_DIR)/sema/exits.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o $(OBJ_REL_DIR)/sema/typeck.o $(OBJ_REL_DIR)/codegen/emit_c23.o: $(OBJ_REL_DIR)/%.o: $(OBJ_REL_DIR)/%.i
 	$(FILCC) $(filter-out -MMD -MP -I% -D% -U%,$(CFLAGS_RELEASE)) -c -o $@ $<
 
 # ---------------------------------------------------------------------------
@@ -508,7 +522,7 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/selfhost_target.c tests/selfhost_target.h src/common/target.c src/common/target.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_bitset.c tests/selfhost_bitset.h src/common/bitset.c src/common/bitset.h tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/selfhost_target.c tests/selfhost_target.h src/common/target.c src/common/target.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter tests/%.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -818,9 +832,9 @@ verify-proofs: verify-arena-rebuild pp-wf-test parse-wf-test thread-wf-test buil
 	./$(TEST_DIR)/check_validator_input --drop-flags $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/check/moveck.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/backend/lir.i $(OBJ_REL_DIR)/codegen/emit_c23.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --borrow-projection $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --ownership $(addprefix $(OBJ_REL_DIR)/,common/intern.i front/parse.i mir/lower.i backend/lir.i sema/typeck.i check/borrowck.i check/regionck.i sema/exits.i check/moveck.i codegen/emit_c23.i)
-	./$(TEST_DIR)/check_validator_input --bitset $(OBJ_REL_DIR)/common/bitset.i
-	./$(TEST_DIR)/check_validator_input --loan-state $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/check/borrowck.i
-	./$(TEST_DIR)/check_validator_input --borrow-transfer $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
+	./$(TEST_DIR)/check_validator_input --bitset $(BITSET_UNITS)
+	./$(TEST_DIR)/check_validator_input --loan-state $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i
+	./$(TEST_DIR)/check_validator_input --borrow-transfer $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
 	./$(TEST_DIR)/check_validator_input --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --destructor $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
@@ -917,7 +931,7 @@ verify-validator-refinement: $(TEST_DIR)/check_validator_refinement $(TEST_DIR)/
 verify-validator-acceptance: verify-validator-soundness verify-validator-refinement $(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.o $(TEST_DIR)/check_translation.o
 	./$(TEST_DIR)/check_validator_input $(TEST_DIR)/translation_input.i $(TEST_DIR)/check_translation.i
 
-$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h verification/frontend_rules.h verification/expression_rules.h verification/statement_rules.h verification/simulation_rules.h verification/simulation_producer.h verification/simulation_invariant.h verification/primitive_rules.h verification/primitive_state.h verification/primitive_producer.h
+$(TEST_DIR)/check_validator_input: verification/check_validator_input.c verification/arena_frontend_rules.h verification/cleanup_rules.h verification/cleanup_source_rules.h verification/drop_flag_rules.h verification/drop_flag_source_rules.h verification/borrow_projection_rules.h verification/arena_lir_composition.h verification/affine_consequence.h verification/arena_arithmetic_rules.h verification/alignment_rules.h verification/arena_source_rules.h verification/arena_rules.h verification/arena_chain_rules.h verification/ownership_rules.h verification/ownership_source_rules.h verification/flow_source_rules.h verification/flow_rules.h verification/lifetime_model.h verification/bitset_units.h verification/loan_state_rules.h verification/borrow_transfer_rules.h verification/borrow_solver_rules.h verification/borrow_block_rules.h verification/storage_rules.h verification/origin_rules.h verification/origin_source_rules.h verification/root_rules.h verification/call_rules.h verification/destructor_rules.h verification/surviving_rules.h verification/scaling_rules.h verification/frontend_rules.h verification/expression_rules.h verification/statement_rules.h verification/simulation_rules.h verification/simulation_producer.h verification/simulation_invariant.h verification/primitive_rules.h verification/primitive_state.h verification/primitive_producer.h
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -o $@.new.$$$$ $< && mv -f $@.new.$$$$ $@
 
@@ -1071,10 +1085,10 @@ verify-canonical-roots: verify-origin-completeness
 verify-origin-completeness: verify-alias-correspondence
 
 .PHONY: verify-alias-correspondence
-verify-alias-correspondence: $(BIN_RELEASE) $(TEST_DIR)/check_validator_input $(TEST_DIR)/ownership_test $(TEST_DIR)/lifetime_control
-	./$(TEST_DIR)/check_validator_input --bitset $(OBJ_REL_DIR)/common/bitset.i
-	./$(TEST_DIR)/check_validator_input --loan-state $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/check/borrowck.i
-	./$(TEST_DIR)/check_validator_input --borrow-transfer $(OBJ_REL_DIR)/common/bitset.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
+verify-alias-correspondence: $(BIN_RELEASE) $(BITSET_UNITS) $(TEST_DIR)/check_validator_input $(TEST_DIR)/ownership_test $(TEST_DIR)/lifetime_control
+	./$(TEST_DIR)/check_validator_input --bitset $(BITSET_UNITS)
+	./$(TEST_DIR)/check_validator_input --loan-state $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i
+	./$(TEST_DIR)/check_validator_input --borrow-transfer $(BITSET_UNITS) $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/check/regionck.i
 	./$(TEST_DIR)/check_validator_input --storage $(OBJ_REL_DIR)/mir/lower.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i
 	./$(TEST_DIR)/check_validator_input --destructor $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i
 	./$(TEST_DIR)/check_validator_input --surviving $(OBJ_REL_DIR)/sema/exits.i $(OBJ_REL_DIR)/sema/typeck.i $(OBJ_REL_DIR)/check/regionck.i $(OBJ_REL_DIR)/check/borrowck.i $(OBJ_REL_DIR)/mir/lower.i

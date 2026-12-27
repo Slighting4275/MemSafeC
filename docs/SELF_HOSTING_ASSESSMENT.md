@@ -165,11 +165,18 @@ The second form is used. A static slice cannot be initialized (`SC0214`), so the
 - `tests/selfhost/target_harness.sc` must print the same through `filcc` and the native backend as `target.c` holds. A target past the last must trap on both.
 - The header must not name the table, its size or the private functions, and the six headers must compile together in every order.
 
-Six headers have 720 orders, which take about 35 seconds. Seven would have 5040. From stage 7 on the gate should use a bounded set of orders instead: all headers forward and in reverse, and every ordered pair. A conflict between two headers shows in one of the pairs.
+Six headers have 720 orders, which took about 35 seconds. Seven would have 5040. Since [stage 7](#stage-7-the-bit-sets) the gate uses a bounded set of orders instead: all headers forward and in reverse, and every ordered pair. A conflict between two headers shows in one of the pairs.
 
 ## Proof policy for pinned core leaves
 
-Several proofs under `verification/` read the C source of a small core module, or its preprocessed `.i` file, and are pinned to its text: `span`, `intern`, `arena`, `bitset`, `diag`, `lex`, `pp` and `parse`. `target` was not one of them.
+Several proofs under `verification/` read the C source of a small core module, or its preprocessed `.i` file, and are pinned to its text. Two kinds of gate do this:
+
+| Pinned by | Modules |
+|---|---|
+| Live gates, which `make verify-proofs` and `make safety-validation` run | `bitset`, `arena` and `intern` in `src/common/`, and `parse` in `src/front/` |
+| The archive only, GD20 to GD44, which runs with `VERIFY_HISTORICAL_ARCHIVE=1` | `span`, `diag`, `lex` and `pp` |
+
+`span` and `diag` have no pins in a live gate. The archive describes the sources of its time and also reads some of the live modules. `target` had no pins of either kind.
 
 If such a module were ported as `target` was, its C file would stay in the repository for stage 0. The proof would still read that file and still pass, but about code that `build/safec23` does not contain. So this rule applies:
 
@@ -179,3 +186,49 @@ If such a module were ported as `target` was, its C file would stay in the repos
 2. the preprocessed `.i` file of the unit that stage 0 emits from it, built from the same bytes that are linked.
 
 The change that ports the module must also move its proofs. A proof that reads only the stage 0 C file may be kept for stage 0, but must say so and does not count as evidence for the shipped compiler. A proof that cannot be moved yet blocks the port. Comparing the two implementations, as the gate does for `target`, is a test and does not replace the proof.
+
+## Stage 7: the bit sets
+
+The seventh module is `src/common/bitset.sc`: the word loops of the bit sets in the borrow checker, the region checker and the back ends. It is the first module that live proofs read, and the first use of the policy above in its second form.
+
+### Two implementations again
+
+Stage 0 needs bit sets to check any module, so each compiler links its own, as with `target`:
+
+| | Stage 0, `build/safec23-stage0` | Stage 1, `build/safec23` |
+|---|---|---|
+| Word loops | `src/common/bitset.c` | `src/common/bitset.sc`, emitted by stage 0 |
+| Allocation and C API of `bitset.h` | `src/common/bitset.c` | `src/common/bitset_host.c` |
+
+`bitset.c`, `bitset.h` and the callers did not change. `bitset_host.c` computes the number of words, allocates them, and passes each set to the module as a slice of `num_words` words. Its `static_assert`s compare the two forms of a set.
+
+The loops take the length from the slice, and the operations on one bit also take `num_bits`. A bit at or past `num_bits` returns before a word is read, as in `bitset.c`. Lengths of zero need no special case.
+
+C callers may pass the same set twice. This needs no guard: a loop reads both words before it writes one, and the emitted slices are passed by value without `restrict`. Safe C23 callers cannot do it at all (`SC0401`).
+
+### What the proofs read
+
+`bitset_sc.o` and `bitset_host.o` are compiled from `build/obj-release/selfhost/bitset_sc.i` and `build/obj-release/common/bitset_host.i`, not from the sources a second time. `make verify-filc-policy` checks this, and that `build/safec23` links them and not `bitset.o`. Five live checks read these two files: `--bitset`, `--loan-state` and `--borrow-transfer` of `check_validator_input`, `gd15_helpers` and `gd17_source`.
+
+The emitter wraps comparisons, shifts, subscripts and compound assignments in statement expressions. `verification/bitset_units.h` replaces each known wrapper by the C it stands for. A wrapper must match in every token. One that does not stays as it is, and its reserved names then refuse the whole unit, so a changed or missing check is never read as a check. A checked and an unchecked subscript stay distinct in the result.
+
+The five checks then share these steps:
+
+1. Both units must match from the first slice type to the end. No other function or statement is accepted.
+2. No subscript can be out of range, and so no check in the module can fail, for a set whose words `sc_bitset_new` allocated for its `num_bits`. The slice length must be that number of words, a bit below `num_bits` must be in word `bit >> 6`, and every loop must stop at the length of each slice it reads.
+3. 68 changes must be refused: each bounds check changed in three ways, each shift check weakened, each guard and loop bound moved by one, another shift and mask, the lengths in `bitset_host.c`, and stage 0's `bitset.i` in place of either file or both.
+
+After that each check reads the operators of the functions it needs, and its own inductions and mutations are the same as before. Two steps changed with the code. Equality is now a scan of the words instead of `memcmp`, and clearing a set is a loop instead of `memset`, so these two no longer assume what the C library does.
+
+The inductions cover allocation, set, test, clear all, union, equality and common bits. Clear, copy, intersection, difference and count have no induction, as before. Their text is fixed and their subscripts are proved in range, and the gate compares what they return with `bitset.c`. The premise that `num_words` belongs to `num_bits` is a property of the callers and is not proved here. Every set in the compiler comes from `sc_bitset_new` or `sc_bitset_clone`, or takes both numbers from one that does.
+
+### The gate
+
+`make selfhost-wf-test` checks for this module:
+
+- `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes for all seven modules, for the host and with each of the five `--target` values.
+- `tests/selfhost_bitset.c` includes `bitset.c` under other names and compares it with the shipped functions at widths 0, 1, 63, 64, 65, 127, 128, 129, 256 and 1000. The 8253 comparisons include bits out of range, sets of different widths, bits past the width, and every operation on a set with itself. The same comparison must find a fault in each of 12 operations.
+- `tests/selfhost/bitset_harness.sc` must print for 840 pairs of sets what `bitset.c` returns, through `filcc` and the native backend. A bit whose word is not in the slice must trap on both.
+- The header must not name the two private functions.
+
+Header orders are bounded from this stage on. Each header compiles alone, all seven forward and in reverse, and every ordered pair: `n(n-1) + 2`, or 44 for seven. Each compile uses the types and functions of every header it includes. A slice type that two headers define under one guard must have the same bytes in both, so which header comes first makes no difference.

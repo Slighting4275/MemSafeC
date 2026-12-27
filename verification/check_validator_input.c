@@ -5,6 +5,7 @@
 
 #include "alignment_rules.h"
 #include "affine_consequence.h"
+#include "bitset_units.h"
 
 /* Syntax-directed proof rules for the byte cursor, decimal loop, and slot
  * arithmetic. Word evaluation is interpreted as a finite guard partition.
@@ -1026,15 +1027,58 @@ static int drop_flag_refinement(const char *exits_path, const char *move_path, c
     return 0;
 }
 
-static bool bitset_source(const char *unit) {
-    return cleanup_body(unit,"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {",
-        "uint32_t n = dst->num_words < src->num_words ? dst->num_words : src->num_words;"
-        "bool changed = false; for (uint32_t i = 0; i < n; ++i) {"
-        "uint64_t old = dst->words[i]; uint64_t updated = old | src->words[i];"
-        "if (updated != old) { dst->words[i] = updated; changed = true; } } return changed; }") &&
-        cleanup_body(unit,"bool sc_bitset_equals(const ScBitSet *a, const ScBitSet *b) {",
-        "if (a->num_bits != b->num_bits) { return false; } if (a->num_words == 0) { return true; }"
-        "return memcmp(a->words, b->words, a->num_words * sizeof(uint64_t)) == 0; }");
+/* Writes `with` over the first `op` after `anchor` in one of the two .i files, which has
+ * the same length, and reads both files again. The decoders then see what the change
+ * means. nullptr if there is no such place, or if the file can no longer be read. */
+static char *bitset_change(BuUnits *u, char *raw, const char *anchor, const char *op, const char *with) {
+    char *at = strstr(raw, anchor);
+    if (at == nullptr || (at = strstr(at, op)) == nullptr || strlen(op) != strlen(with)) return nullptr;
+    memcpy(at, with, strlen(with));
+    if (bu_refresh(u)) return at;
+    memcpy(at, op, strlen(op));
+    (void)bu_refresh(u);
+    return nullptr;
+}
+
+static bool bitset_restore(BuUnits *u, char *at, const char *op) {
+    memcpy(at, op, strlen(op));
+    return bu_refresh(u);
+}
+
+static bool bitset_source(const BuUnits *u) {
+    return cleanup_body(u->core.text, BU_UNION,
+        "{ size_t n = shorter(dst.len, src.len); bool changed = false; for (size_t i = 0; (i < n); ++i) {"
+        "uint64_t old = dst[i]; uint64_t updated = (old | src[i]);"
+        "if ((updated != old)) { dst.ptr[i] = updated; changed = true; } } return changed; }") &&
+        cleanup_body(u->host.text, "bool sc_bitset_union_with ( ScBitSet * dst , const ScBitSet * src )",
+        "{ return sc_bitset_core_union_with(words_of(dst), const_words_of(src)); }") &&
+        cleanup_body(u->core.text, BU_EQUALS,
+        "{ if ((a.len != b.len)) return false; for (size_t i = 0; (i < a.len); ++i) {"
+        "if ((a.ptr[i] != b.ptr[i])) return false; } return true; }") &&
+        cleanup_body(u->host.text, "bool sc_bitset_equals ( const ScBitSet * a , const ScBitSet * b )",
+        "{ if (a->num_bits != b->num_bits) return false;"
+        "return sc_bitset_core_equals(const_words_of(a), const_words_of(b)); }");
+}
+
+static bool bitset_source_mutant(BuUnits *u, char *raw, const char *anchor, const char *op, const char *with) {
+    char *at = bitset_change(u, raw, anchor, op, with);
+    if (at == nullptr) return false;
+    const bool rejected = !bitset_source(u);
+    return bitset_restore(u, at, op) && rejected;
+}
+
+/* The files that the two linked objects are compiled from, admitted as a whole with
+ * every subscript in range. `paths` are the core, the host and stage 0's bitset.i, which
+ * must be refused in place of either. */
+static BuUnits *bitset_units(char **paths) {
+    static BuUnits u;
+    unsigned refused = 0;
+    if (!bu_load(&u, paths[0], paths[1]) || (refused = bu_controls(&u, paths[2])) == 0 || !bu_admit(&u)) {
+        fputs("REJECT bitset units\n", stderr);
+        return nullptr;
+    }
+    printf("PASS bitset units: every word access in range, %u changes rejected, stage 0's bitset.i among them\n", refused);
+    return &u;
 }
 
 static int borrow_projection_refinement(const char *path) {
@@ -1106,15 +1150,20 @@ int main(int argc, char **argv) {
     if (argc==7 && !strcmp(argv[1],"--surviving")) return survival_proof(argv+2);
     if (argc==7 && !strcmp(argv[1],"--destructor")) return destructor_proof(argv+2);
     if (argc==5 && !strcmp(argv[1],"--storage")) return storage_proof(argv[2],argv[3],argv[4]);
-    if (argc==4 && !strcmp(argv[1],"--loan-state")) return loan_state_proof(argv[2],argv[3]);
-    if (argc==5 && !strcmp(argv[1],"--borrow-transfer"))
-        return borrow_transfer_proof(argv[2],argv[3]) || sweep_proof(argv[2],argv[3]) || decision_proof(argv[3]) || return_proof(argv[4]) || block_proof(argv[2],argv[3]);
+    if (argc==6 && !strcmp(argv[1],"--loan-state")) {
+        BuUnits *bits=bitset_units(argv+2);
+        return bits==nullptr || loan_state_proof(bits,argv[5]);
+    }
+    if (argc==7 && !strcmp(argv[1],"--borrow-transfer")) {
+        BuUnits *bits=bitset_units(argv+2);
+        return bits==nullptr || borrow_transfer_proof(bits,argv[5]) || sweep_proof(bits,argv[5]) || decision_proof(argv[5]) || return_proof(argv[6]) || block_proof(bits,argv[5]);
+    }
     if (argc == 12 && strcmp(argv[1], "--ownership") == 0) return ownership_refinement(argv + 2);
-    if (argc == 3 && strcmp(argv[1], "--bitset") == 0) {
-        static char unit[512 * 1024];
-        if (!read_preprocessed(argv[2],unit,sizeof unit) || !bitset_source(unit) ||
-            !reject_cleanup_mutation(unit,"old | src->words[i]",4,'&',bitset_source) ||
-            !reject_cleanup_mutation(unit,"a->num_bits != b->num_bits",12,'=',bitset_source)) return 1;
+    if (argc == 5 && strcmp(argv[1], "--bitset") == 0) {
+        BuUnits *u = bitset_units(argv + 2);
+        if (u == nullptr || !bitset_source(u) ||
+            !bitset_source_mutant(u, u->core_raw, "bool sc_bitset_core_union_with(", "(old | ", "(old & ") ||
+            !bitset_source_mutant(u, u->host_raw, "bool sc_bitset_equals(", "a->num_bits != b->num_bits", "a->num_bits == b->num_bits")) return 1;
         puts("PASS bitset union and equality source, 2 mutations rejected");
         return 0;
     }

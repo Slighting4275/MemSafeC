@@ -161,7 +161,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          strstr(result.out.data, "PASS [arena-exit-wf] all Rank #2 general native arena & exit-plan invariant checks passed") == nullptr ||
                          strstr(result.out.data, "PASS [multi_tu_wf_test] TU-private static isolation (filcc+native), duplicate diagnostics, per-TU include roots, lifted caps") == nullptr ||
                          strstr(result.out.data, "PASS [pkg_wf_test] manifest/TOML, graph/safety-tiers, content-addressed cache/tar validator, lockfile & multi-pkg build (filcc+native)") == nullptr ||
-                         strstr(result.out.data, "PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver and target table parity, emit-c --lib linking & safety gates") == nullptr ||
+                         strstr(result.out.data, "PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table and bit set parity, emit-c --lib linking & safety gates") == nullptr ||
                          strstr(result.out.data, "PASS [static_init_wf_test] static values, string pointers, fail-closed initializers & nested subscripts") == nullptr;
         const char *summary = strstr(result.out.data, "PASS production translation summary: ");
         gate->omitted |= summary == nullptr ||
@@ -321,6 +321,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
         gate->lifetimes_checked=gate->flow_checked &&
             strstr(result.out.data,"PASS independent frame placement: 16384 abstract inputs") &&
             strstr(result.out.data,"PASS symbolic lifetime induction obligations and production joins") &&
+            strstr(result.out.data,"PASS bitset units: every word access in range, 68 changes rejected, stage 0's bitset.i among them") &&
             strstr(result.out.data,"PASS bitset union and equality source") &&
             strstr(result.out.data,"PASS frontend authority: 19 paths") &&
             strstr(result.out.data,"PASS authority induction, 8 row widths and cyclic ancestry") &&
@@ -604,7 +605,8 @@ static void record_refinement_inputs(const char *dir) {
     }
     REQUIRE(fclose(manifest)==0);
     static const char *const semantic_inputs[] = {
-        "build/obj-release/common/bitset.i","verification/semantic_rules.h",
+        "build/obj-release/selfhost/bitset_sc.i","build/obj-release/common/bitset_host.i",
+        "verification/bitset_units.h","verification/semantic_rules.h",
         "verification/frame_reference.h","verification/lifetime_cfg.h",
         "verification/lifetime_ast.h","verification/lifetime_control.c",
     };

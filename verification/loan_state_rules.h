@@ -4,7 +4,7 @@
  * independent of bit or word count. See LOAN_AUTHORITY.md. */
 typedef struct {
     bool skip_nonempty, copy_old;
-    bool intersect, word_equal, compare_nonzero, equal_lengths;
+    bool intersect, word_equal, equal_lengths, equal_words, stop_at_equal, stopped, scanned;
     bool union_update, invalid_update, invalid_change;
     bool initial, word_initial, fail_set, fail_invalid, success;
     bool invert_set, equal_invalid, disjoin, negate_old;
@@ -15,8 +15,7 @@ static bool loan_literal(Source *s) {
     need(s,"false");
     return false;
 }
-static bool loan_decode(const char *bits,const char *borrow,LoanProgram *p) {
-    const char *u=strstr(bits,"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {");
+static bool loan_decode(const BuUnits *bits,const char *borrow,LoanProgram *p) {
     const char *copy=strstr(borrow,"static void sc_bstate_copy(ScBorrowState *dst,");
     if (!copy) return false;
     Source d={.next=copy};
@@ -30,31 +29,43 @@ static bool loan_decode(const char *bits,const char *borrow,LoanProgram *p) {
     if (!p->copy_old) need(&d,"src");
     if (!need(&d,"->invalid[l];dst->invalid_is_arena[l]=src->invalid_is_arena[l];"
               "dst->invalid_span[l]=src->invalid_span[l];dst->invalid_msg[l]=src->invalid_msg[l];}}")) return false;
-    const char *e=strstr(bits,"bool sc_bitset_equals(const ScBitSet *a, const ScBitSet *b) {");
+    const char *e=strstr(bits->core.text,BU_EQUALS);
+    const char *lengths=strstr(bits->host.text,"bool sc_bitset_equals (");
+    const char *u=strstr(bits->core.text,BU_UNION);
+    const char *shim=strstr(bits->host.text,"bool sc_bitset_union_with (");
     const char *j=strstr(borrow,"static bool sc_bstate_join(ScBorrowState *dst,");
     const char *q=strstr(borrow,"static bool sc_bstate_equals(const ScBorrowState *a,");
-    if (!u || !e || !j || !q) return false;
-    Source s={.next=u};
+    if (!u || !shim || !e || !lengths || !j || !q) return false;
+    Source s={.next=shim};
     if (!need(&s,"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {"
-        "uint32_t n = dst->num_words < src->num_words ? dst->num_words : src->num_words;"
-        "bool changed =")) return false;
+        "return sc_bitset_core_union_with(words_of(dst),const_words_of(src)); }")) return false;
+    s=(Source){.next=u};
+    if (!need(&s,BU_UNION "{ size_t n=shorter(dst.len,src.len); bool changed =")) return false;
     p->word_initial=loan_literal(&s);
-    need(&s,"; for (uint32_t i=0; i<n; ++i) { uint64_t old=dst->words[i]; uint64_t updated=old");
+    need(&s,"; for (size_t i=0; (i<n); ++i) { uint64_t old=dst[i]; uint64_t updated=(old");
     p->intersect=take(&s,"&");
     if (!p->intersect) need(&s,"|");
-    need(&s,"src->words[i]; if (updated");
+    need(&s,"src[i]); if ((updated");
     p->word_equal=take(&s,"==");
     if (!p->word_equal) need(&s,"!=");
-    if (!need(&s,"old) {dst->words[i]=updated; changed=true;} } return changed; }")) return false;
-    s=(Source){.next=e};
+    if (!need(&s,"old)) {dst.ptr[i]=updated; changed=true;} } return changed; }")) return false;
+    s=(Source){.next=lengths};
     need(&s,"bool sc_bitset_equals(const ScBitSet *a,const ScBitSet *b) {if (a->num_bits");
     p->equal_lengths=take(&s,"==");
     if (!p->equal_lengths) need(&s,"!=");
-    need(&s,"b->num_bits) {return false;} if (a->num_words==0) {return true;}"
-            "return memcmp(a->words,b->words,a->num_words*sizeof(uint64_t))");
-    p->compare_nonzero=take(&s,"!=");
-    if (!p->compare_nonzero) need(&s,"==");
-    if (!need(&s,"0; }")) return false;
+    if (!need(&s,"b->num_bits) return false; return sc_bitset_core_equals(const_words_of(a),const_words_of(b)); }")) return false;
+    s=(Source){.next=e};
+    need(&s,BU_EQUALS "{if ((a.len");
+    p->equal_words=take(&s,"==");
+    if (!p->equal_words) need(&s,"!=");
+    need(&s,"b.len)) return false; for (size_t i=0; (i<a.len); ++i) {if ((a.ptr[i]");
+    p->stop_at_equal=take(&s,"==");
+    if (!p->stop_at_equal) need(&s,"!=");
+    need(&s,"b.ptr[i])) return");
+    p->stopped=loan_literal(&s);
+    need(&s,";} return");
+    p->scanned=loan_literal(&s);
+    if (!need(&s,";}")) return false;
     s=(Source){.next=j};
     need(&s,"static bool sc_bstate_join(ScBorrowState *dst,const ScBorrowState *src,uint32_t n_locals){bool changed=");
     p->initial=loan_literal(&s);
@@ -89,7 +100,7 @@ static bool loan_decode(const char *bits,const char *borrow,LoanProgram *p) {
 
 static bool loan_row_induction(LoanProgram p) {
     /* Empty prefixes. Equal lengths are required for state rows. */
-    if (p.initial || p.word_initial || !p.success || p.equal_lengths) return false;
+    if (p.initial || p.word_initial || !p.success || p.equal_lengths || p.equal_words) return false;
     for (unsigned v=0;v<128;v++) {
         bool a=v&1,b=v&2,c=v&4,other=v&8,prior=v&16,x=v&32,y=v&64;
         /* Copy extends an equal prefix. A zero row never calls memcpy.
@@ -112,10 +123,13 @@ static bool loan_row_induction(LoanProgram p) {
         if (copy) changed=p.invalid_change;
         if (copy!=(y&&!x) || (copy?p.invalid_update:x)!=(x||y) ||
             changed!=(prior||gained||(!x&&y))) return false;
-        /* Equality reaches this iteration iff the prefix matched. memcmp
-         * can differ at the pivot or elsewhere in the row. */
-        bool equal=!other && a==b;
-        bool set_result=equal!=p.compare_nonzero;
+        /* Equality reaches this word iff the words before it matched. 'c'
+         * says that a later word differs, in which case the scan returns
+         * there. The rest of the row has the same length on both sides. */
+        bool word_differs=other || a!=b;
+        bool equal=!word_differs && !c;
+        bool set_result=word_differs!=p.stop_at_equal?p.stopped:(c?false:p.scanned);
+        if (set_result!=equal) return false;
         bool result=(set_result!=p.invert_set)?p.fail_set:
                     (((x==y)==p.equal_invalid)?p.fail_invalid:p.success);
         if (result!=(equal && x==y)) return false;
@@ -128,27 +142,25 @@ static bool loan_row_induction(LoanProgram p) {
     return true;
 }
 
-static int loan_state_proof(const char *bits,const char *borrow) {
-    static char a[512*1024],b[512*1024];
+static int loan_state_proof(BuUnits *bits,const char *borrow) {
+    static char b[512*1024];
     LoanProgram p={};
-    if (!read_preprocessed(bits,a,sizeof a) || !read_preprocessed(borrow,b,sizeof b) ||
-        !loan_decode(a,b,&p) || !loan_row_induction(p)) return 1;
+    if (!read_preprocessed(borrow,b,sizeof b) ||
+        !loan_decode(bits,b,&p) || !loan_row_induction(p)) return 1;
     /* Mutants remain syntactically admissible and must fail semantically. */
-    char *op=strstr(a,"old | src->words[i]");
+    char *op=bitset_change(bits,bits->core_raw,"bool sc_bitset_core_union_with(","(old | ","(old & ");
     char *cmp=strstr(b,"a->invalid[l] != b->invalid[l]");
     if (!op || !cmp) return 1;
-    op[4]='&';
-    if (!loan_decode(a,b,&p) || loan_row_induction(p)) return 1;
-    op[4]='|';
+    if (!loan_decode(bits,b,&p) || loan_row_induction(p) || !bitset_restore(bits,op,"(old | ")) return 1;
     char *comparison=strchr(cmp,'!');
     *comparison='=';
-    if (!loan_decode(a,b,&p) || loan_row_induction(p)) return 1;
+    if (!loan_decode(bits,b,&p) || loan_row_induction(p)) return 1;
     *comparison='!';
-    if (!loan_decode(a,b,&p) || !loan_row_induction(p)) return 1;
+    if (!loan_decode(bits,b,&p) || !loan_row_induction(p)) return 1;
     char *rhs=strstr(b,"dst->invalid[l] = src->invalid[l]");
     if (!rhs) return 1;
     memcpy(strstr(rhs,"src"),"dst",3);
-    if (!loan_decode(a,b,&p) || loan_row_induction(p)) return 1;
+    if (!loan_decode(bits,b,&p) || loan_row_induction(p)) return 1;
     puts("PASS loan state source induction: 5 bodies, 3 semantic mutants rejected");
     return 0;
 }

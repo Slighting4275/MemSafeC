@@ -136,6 +136,10 @@ Fil-C transformations, preprocessor and linker behavior, proof rules and artifac
 
 The solver still depends on complete issue, projection, demand and cleanup extraction, accurate parameter and return origins, alias compatibility of simultaneous arguments, entry and exit regions, epochs and the specified effects of indirect writes. Separate MIR and LIR simulations, destructor bodies, transformations, runtime services, machine encoding, loader, hardware and independent review remain in the boundary. See [all 28 decisions](verification/adf8580.md#invariant-review).
 
+## Shipped bit sets at self-hosting stage 7
+
+The [bit set checks](SELF_HOSTING_ASSESSMENT.md#stage-7-the-bit-sets) read the emitted C of `src/common/bitset.sc` and its C shim. The table of wrappers in `verification/bitset_units.h` is trusted to state what each wrapper of the emitter means. So is Fil-C's compilation of the two `.i` files. Whether stage 0 checked the module correctly is not a premise, because the bounds are derived from the emitted C. That each set keeps the word count of its width remains a premise about the callers.
+
 ## Storage simulation at e804788
 
 [Storage correspondence](STORAGE_CORRESPONDENCE.md) reuses affine addition and the restricted C source reader. Trust includes matching the instrumented rule templates to the meaning of C operations, memory and layout contracts and the written induction lifting pointwise checks. Physical root alignment, complete origin and use events, summaries and cleanup effects remain [explicit dependencies](verification/storage-dependencies.tsv). A successful replay cannot independently certify Fil-C or operating-system behavior.

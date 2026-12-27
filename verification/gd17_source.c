@@ -115,31 +115,31 @@ static bool delta(void){
     return !ferror(stdout);
 }
 int main(int argc,char **argv){
-    if(argc!=7)return 4;
-    int result=helper_replay(4,argv);
+    if(argc!=9)return 4;
+    int result=helper_replay(6,argv);
     if(result)return result;
-    result=occurrence(2,argv+4);
+    result=occurrence(2,argv+6);
     if(result)return result;
-    result=endpoint(2,argv+5);
+    result=endpoint(2,argv+7);
     if(result)return result;
     Inst i;
     Insert j;
     ArenaRule a;
     LayoutRule layout;
-    if(!layout_decode(subject(argv[2],"uint32_t n_blocks = fn->block_count;\n    uint32_t n_locals = fn->local_count + fn->loan_slots;\n    ScBorrowState *in_st ="),
-                      subject(argv[2],"uint64_t *old = dst->loans[l].words;"),&layout)||!ownership(layout))return 2;
+    if(!layout_decode(subject(argv[4],"uint32_t n_blocks = fn->block_count;\n    uint32_t n_locals = fn->local_count + fn->loan_slots;\n    ScBorrowState *in_st ="),
+                      subject(argv[4],"uint64_t *old = dst->loans[l].words;"),&layout)||!ownership(layout))return 2;
     for(unsigned m=0;m<63;m++)
         if(ownership((LayoutRule){m&1,m&2,m&4,m&8,m&16,m&32}))return 1;
     Ops o;
     Rule r;
-    if(!words(subject(argv[1],"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {"),&o)
-       ||!assign(subject(argv[2],"static void sc_loan_assign("),&o)
-       ||!decode(subject(argv[2],"static void sc_apply_drop_transfers("),&r)
-       ||!endpoints(subject(argv[2],"if (fn->loan_slots > "))
-       ||!instantiate(subject(argv[3],"static void sc_drop_instantiate("),&i)
-       ||!insert(subject(argv[3],"static bool sc_drop_union("),&j)
-       ||!cursor(subject(argv[4],"static void sc_arena_oom(void) {"),&a)
-       ||!allocate(subject(argv[4],"void *sc_arena_alloc_aligned(ScArena *arena, size_t size, size_t align) {"),&a))
+    if(!words(union_source(argv),&o)
+       ||!assign(subject(argv[4],"static void sc_loan_assign("),&o)
+       ||!decode(subject(argv[4],"static void sc_apply_drop_transfers("),&r)
+       ||!endpoints(subject(argv[4],"if (fn->loan_slots > "))
+       ||!instantiate(subject(argv[5],"static void sc_drop_instantiate("),&i)
+       ||!insert(subject(argv[5],"static bool sc_drop_union("),&j)
+       ||!cursor(subject(argv[6],"static void sc_arena_oom(void) {"),&a)
+       ||!allocate(subject(argv[6],"void *sc_arena_alloc_aligned(ScArena *arena, size_t size, size_t align) {"),&a))
         return 2;
     if(!storage(a)||!substitute(i)||!list_step(j)||!activation()||!local(o,r)||!sequence())return 1;
     for(unsigned m=0;m<255;m++)

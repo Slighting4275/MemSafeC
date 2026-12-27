@@ -9,7 +9,7 @@ Implementation ace89846cb1a2afabeb0b563b7715ad11f5b1759. Read with the [state de
 Run make -j6 verify-proofs. For the combined source check use the following command from a built tree.
 
 ```text
-build/tests/check_validator_input --borrow-transfer build/obj-release/common/bitset.i build/obj-release/check/borrowck.i build/obj-release/check/regionck.i
+build/tests/check_validator_input --borrow-transfer build/obj-release/selfhost/bitset_sc.i build/obj-release/common/bitset_host.i build/obj-release/common/bitset.i build/obj-release/check/borrowck.i build/obj-release/check/regionck.i
 ```
 
 | Subject | Release preprocessed SHA-256 |
@@ -17,6 +17,8 @@ build/tests/check_validator_input --borrow-transfer build/obj-release/common/bit
 | src/common/bitset.c | 143ef0b26aca5993f150e5b6e8e767482abef53fb1a47c6194d1e8dc57b4985e |
 | src/check/borrowck.c | 06d6b9f008c51b03321462f98d213f34da890d979936a1f743fbfb572c76bfc8 |
 | src/check/regionck.c | 507f57da7a2d1f836a2cf14eed96adc54743a75c090ed30a3c716f1af71128b4 |
+
+Since self-hosting stage 7 the rows for `src/common/bitset.c` hold for `src/common/bitset.sc` and `src/common/bitset_host.c`, whose `.i` files the check reads and the release objects are compiled from. `bitset.c` is in stage 0 only, and the third argument above is its `.i` file, which the check must refuse. A loop over the slice length replaces the `memset` call. [Stage 7](SELF_HOSTING_ASSESSMENT.md#stage-7-the-bit-sets)
 
 The compiler uses those .i inputs for its release objects. The proof chain combines exact restricted C syntax in ownership_source_rules.h, operator and prefix proofs in loan_state_rules.h, borrow_transfer_rules.h and borrow_solver_rules.h, and composition in borrow_block_rules.h. The release objects are never called by this source reader. Bounded probes in ownership_test.c include production definitions separately.
 

@@ -36,6 +36,8 @@ All rows below use the exact preprocessed release subjects in --borrow-transfer.
 
 The token reader rejects unknown operations in the admitted definitions. The decoders interpret selected operators, guards, updates, dimension expressions and returns. The kernel checks Boolean sequents for arbitrary coordinates and prefix summaries, and every residue class for rounding. A loop rule extends a processed prefix by one, leaving the untouched suffix and unrelated rows intact. Read-only searches terminate at the first witness or exhaustion. Counted loops decrease the unprocessed length, nested loops use lexicographic order. The separate solver ranking is below. These are conditional whole-body judgments in a restricted C semantics. Correctness of the decoder, syntax-to-semantics interpretation, induction rule and connection to actual Fil-C execution remain trusted. Mutation rejection tests sensitivity. It does not establish a general theorem about all C programs.
 
+Since self-hosting stage 7 the results for `src/common/bitset.c` hold for `src/common/bitset.sc` and `src/common/bitset_host.c`, which the release compiler links, and the checks read their `.i` files. The line numbers are those of `bitset.c`, which only stage 0 links now. [Stage 7](SELF_HOSTING_ASSESSMENT.md#stage-7-the-bit-sets)
+
 | Source | Function | Input, postcondition and local obligation |
 |---|---|---|
 | src/common/bitset.c | sc_words_for_bits 5 | Pure. Write n=64q+r. The carry from r+63 is exactly the nonzero-residue bit, giving q plus this bit for every uint32_t input. GD12 widens before addition, so the largest sum is 4294967358 and the largest quotient is 67108864. The allocation contract still applies. |

@@ -33,11 +33,28 @@ int main(void){
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/toml_sc.h -o $new/toml_sc.c src/pkg/toml.sc && mv -f $new/toml_sc.h $new/toml_sc.c build/selfhost/ && rmdir $new",
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/index_sc.h -o $new/index_sc.c src/pkg/index.sc && mv -f $new/index_sc.h $new/index_sc.c build/selfhost/ && rmdir $new",
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/resolve_sc.h -o $new/resolve_sc.c src/pkg/resolve.sc && mv -f $new/resolve_sc.h $new/resolve_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/target_sc.h -o $new/target_sc.c src/common/target.sc && mv -f $new/target_sc.h $new/target_sc.c build/selfhost/ && rmdir $new"};
+        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/target_sc.h -o $new/target_sc.c src/common/target.sc && mv -f $new/target_sc.h $new/target_sc.c build/selfhost/ && rmdir $new",
+        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/bitset_sc.h -o $new/bitset_sc.c src/common/bitset.sc && mv -f $new/bitset_sc.h $new/bitset_sc.c build/selfhost/ && rmdir $new"};
+    /* The bit set proofs read these .i files, so the objects come from them, and only
+     * these objects are linked. */
+    static const char *const proved[]={
+        " -c -o build/obj-release/selfhost/bitset_sc.o build/obj-release/selfhost/bitset_sc.i",
+        " -c -o build/obj-release/common/bitset_host.o build/obj-release/common/bitset_host.i"};
+    unsigned compiled[2]={},linked=0;
     static constexpr unsigned UNITS=sizeof emitted/sizeof *emitted;
     unsigned count=0,bootstraps[UNITS]={};
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
         if(!strstr(p," -o "))continue;
+        for(unsigned i=0;i<2;i++){
+            const size_t all=strlen(p),tail=strlen(proved[i]);
+            if(all>tail&&!strcmp(p+all-tail,proved[i]))compiled[i]++;
+            else REQUIRE(!strstr(p,i?" -o build/obj-release/common/bitset_host.o ":" -o build/obj-release/selfhost/bitset_sc.o "));
+        }
+        if(strstr(p," -o build/safec23.new.$$ ")){
+            REQUIRE(strstr(p," build/obj-release/selfhost/bitset_sc.o ")&&strstr(p," build/obj-release/common/bitset_host.o ")&&
+                    !strstr(p," build/obj-release/common/bitset.o "));
+            linked++;
+        }
         /* The compiler modules written in Safe C23, each emitted once by stage 0. */
         unsigned unit=0;
         while(unit<UNITS&&strcmp(p,emitted[unit]))unit++;
@@ -62,6 +79,7 @@ int main(void){
     free_result(r);
     REQUIRE(count>=155);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
+    REQUIRE(compiled[0]==1&&compiled[1]==1&&linked==1);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){

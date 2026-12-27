@@ -15,23 +15,27 @@ static bool borrow_choice(Source *s,const char *alternate,const char *normal) {
     return false;
 }
 
-static bool borrow_decode(const char *bits,const char *unit,BorrowCode *p) {
-    Source s={.next=strstr(bits,"bool sc_bitset_test(const ScBitSet *bs, uint32_t bit) {")};
+static bool borrow_decode(const BuUnits *bits,const char *unit,BorrowCode *p) {
+    Source s={.next=strstr(bits->host.text,"bool sc_bitset_test (")};
+    if (!s.next || !need(&s,"bool sc_bitset_test(const ScBitSet *bs,uint32_t bit){"
+        "return sc_bitset_core_test(const_words_of(bs),bs->num_bits,bit);}")) return false;
+    s=(Source){.next=strstr(bits->core.text,BU_TEST)};
     if (!s.next) return false;
-    need(&s,"bool sc_bitset_test(const ScBitSet *bs,uint32_t bit){if(bit>=bs->num_bits){return");
+    need(&s,BU_TEST "{if((bit>=num_bits))return");
     p->test_out=loan_literal(&s);
-    need(&s,";}return (bs->words[bit/64U] & (1ULL << (bit%64U)))");
+    need(&s,";return ((words[(bit>>6)] & mask_of(bit))");
     p->test_zero=borrow_choice(&s,"==","!=");
-    if (!need(&s,"0;}")) return false;
-    s=(Source){.next=strstr(bits,"bool sc_bitset_intersects(const ScBitSet *a, const ScBitSet *b) {")};
+    if (!need(&s,"0);}")) return false;
+    s=(Source){.next=strstr(bits->host.text,"bool sc_bitset_intersects (")};
+    if (!s.next || !need(&s,"bool sc_bitset_intersects(const ScBitSet *a,const ScBitSet *b){"
+        "return sc_bitset_core_intersects(const_words_of(a),const_words_of(b));}")) return false;
+    s=(Source){.next=strstr(bits->core.text,BU_INTERSECTS)};
     if (!s.next) return false;
-    need(&s,"bool sc_bitset_intersects(const ScBitSet *a,const ScBitSet *b){"
-        "uint32_t n=a->num_words<b->num_words?a->num_words:b->num_words;"
-        "for(uint32_t i=0;i<n;++i){if((a->words[i]");
+    need(&s,BU_INTERSECTS "{size_t n=shorter(a.len,b.len);for(size_t i=0;(i<n);++i){if(((a[i]");
     p->intersect_or=borrow_choice(&s,"|","&");
-    need(&s,"b->words[i])!=0){return");
+    need(&s,"b[i])!=0))return");
     p->intersect_hit=loan_literal(&s);
-    need(&s,";}}return");
+    need(&s,";}return");
     p->intersect_end=loan_literal(&s);
     if (!need(&s,";}")) return false;
     s=(Source){.next=strstr(unit,"static inline bool sc_place_conflicts(")};
@@ -161,27 +165,25 @@ static bool borrow_steps(BorrowCode p) {
 
 /* Decode each syntactically valid mutant from the original start, and
  * distinguish semantic rejection from failure to parse. */
-static bool borrow_mutant(char *bits,char *unit,char *source,const char *anchor,
+static bool borrow_mutant(BuUnits *bits,char *unit,char *source,const char *anchor,
                           const char *op,const char *replacement) {
-    char *at=strstr(source,anchor);
-    if (!at || !(at=strstr(at,op)) || strlen(op)!=strlen(replacement)) return false;
-    memcpy(at,replacement,strlen(op));
+    char *at=bitset_change(bits,source,anchor,op,replacement);
+    if (!at) return false;
     BorrowCode p={};
     bool rejected=borrow_decode(bits,unit,&p) && !borrow_steps(p);
-    memcpy(at,op,strlen(op));
-    return rejected;
+    return bitset_restore(bits,at,op) && rejected;
 }
 
-static int borrow_transfer_proof(const char *bit_path,const char *borrow_path) {
-    static char bits[512*1024],unit[512*1024];
+static int borrow_transfer_proof(BuUnits *bits,const char *borrow_path) {
+    static char unit[512*1024];
     BorrowCode p={};
     LoanProgram rows={};
-    if (!read_preprocessed(bit_path,bits,sizeof bits) || !read_preprocessed(borrow_path,unit,sizeof unit) ||
+    if (!read_preprocessed(borrow_path,unit,sizeof unit) ||
         !loan_decode(bits,unit,&rows) || !loan_row_induction(rows) ||
         !borrow_decode(bits,unit,&p) || !borrow_steps(p) ||
         !verify_borrow_projection_source(unit) || !admit_solver(unit)) return 1;
-    if (!borrow_mutant(bits,unit,bits,"return (bs->words[bit /","!=","==") ||
-        !borrow_mutant(bits,unit,bits,"if ((a->words[i] & b->words[i])","&","|") ||
+    if (!borrow_mutant(bits,unit,bits->core_raw,"bool sc_bitset_core_test(","_sc_cmp_x != ","_sc_cmp_x == ") ||
+        !borrow_mutant(bits,unit,bits->core_raw,"bool sc_bitset_core_intersects("," & (*({"," | (*({") ||
         !borrow_mutant(bits,unit,unit,"if (a.fields[i]","!=","==") ||
         !borrow_mutant(bits,unit,unit,"changed |= sc_bitset_union_with(row","|="," =") ||
         !borrow_mutant(bits,unit,unit,"static bool sc_ancestor_in_region(","&&","||") ||

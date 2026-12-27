@@ -3,20 +3,27 @@
 #include "gd11_drop.c"
 #undef main
 #include "gd15_view.h"
+#include "bitset_units.h"
 
 typedef struct {bool join,diff,notify,sticky,source,empty,set,arena,span,msg;} Ops;
 #include "gd16_subject.h"
+/* The union in bitset.sc, as bitset_units.h reads its emitted C. */
 static bool words(const char *s,Ops *o){
-    return take(&s,"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {\n"
-        "    uint32_t n = dst->num_words < src->num_words ? dst->num_words : src->num_words;\n"
-        "    bool changed = false;\n"
-        "    for (uint32_t i = 0; i < n; ++i) {\n"
-        "        uint64_t old = dst->words[i];\n"
-        "        uint64_t updated = old ")
-        &&alt(&s,"|","&",&o->join)&&take(&s," src->words[i];\n        if (updated ")
-        &&alt(&s,"!=","==",&o->diff)&&take(&s," old) {\n            dst->words[i] = updated;\n            changed = ")
-        &&alt(&s,"true","false",&o->notify)&&take(&s,";\n        }\n    }\n    return ")
-        &&alt(&s,"changed","false",&o->sticky)&&take(&s,";\n}\n");
+    return s&&take(&s,BU_UNION " { size_t n = shorter ( dst . len , src . len ) ; bool changed = false ; "
+        "for ( size_t i = 0 ; ( i < n ) ; ++ i ) { uint64_t old = dst [ i ] ; uint64_t updated = ( old ")
+        &&alt(&s,"|","&",&o->join)&&take(&s," src [ i ] ) ; if ( ( updated ")
+        &&alt(&s,"!=","==",&o->diff)&&take(&s," old ) ) { dst . ptr [ i ] = updated ; changed = ")
+        &&alt(&s,"true","false",&o->notify)&&take(&s," ; } } return ")
+        &&alt(&s,"changed","false",&o->sticky)&&take(&s," ; } ");
+}
+/* The two linked units, whole and with every subscript in range. Stage 0's bitset.i is
+ * refused in place of either. */
+static const char *union_source(char **argv){
+    static BuUnits u;
+    if(!bu_load(&u,argv[1],argv[2])||!bu_controls(&u,argv[3])||!bu_admit(&u)
+       ||!strstr(u.host.text,"bool sc_bitset_union_with ( ScBitSet * dst , const ScBitSet * src ) { "
+                 "return sc_bitset_core_union_with ( words_of ( dst ) , const_words_of ( src ) ) ; }"))return nullptr;
+    return strstr(u.core.text,BU_UNION);
 }
 static bool assign(const char *s,Ops *o){
     return take(&s,"static void sc_loan_assign(ScBorrowState *st, uint32_t dst, uint32_t src, bool weak) {\n"
@@ -63,10 +70,10 @@ static int helper_replay(int argc,char **argv){
 #else
 int main(int argc,char **argv){
 #endif
-    if(argc!=4)return 4;
+    if(argc!=6)return 4;
     ViewOps view;
-    if(!path(subject(argv[3],"static ScRegionView sc_region_child("),&view)
-       ||!range(subject(argv[3],"static void sc_region_range("),&view))return 2;
+    if(!path(subject(argv[5],"static ScRegionView sc_region_child("),&view)
+       ||!range(subject(argv[5],"static void sc_region_range("),&view))return 2;
     if(!preserves(view))return 1;
     for(unsigned m=0;m<63;m++){
         ViewOps mutant={m&1,m&2,m&4,m&8,m&16,m&32};
@@ -74,9 +81,9 @@ int main(int argc,char **argv){
     }
     Ops o;
     Rule r;
-    if(!words(subject(argv[1],"bool sc_bitset_union_with(ScBitSet *dst, const ScBitSet *src) {"),&o)
-       ||!assign(subject(argv[2],"static void sc_loan_assign("),&o)
-       ||!decode(subject(argv[2],"static void sc_apply_drop_transfers("),&r))return 2;
+    if(!words(union_source(argv),&o)
+       ||!assign(subject(argv[4],"static void sc_loan_assign("),&o)
+       ||!decode(subject(argv[4],"static void sc_apply_drop_transfers("),&r))return 2;
     if(!r.weak||!proof(o)||!lemma(r))return 1;
     for(unsigned m=0;m<1023;m++){
         Ops altop={m&1,m&2,m&4,m&8,m&16,m&32,m&64,m&128,m&256,m&512};

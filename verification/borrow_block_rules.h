@@ -144,30 +144,41 @@ static bool block_word(const char *unit) {
     return !active && gains==3 && need(&s,"} return growth;}");
 }
 
-/* The memset contract gives zero for every bit in the initialized
- * words. Quotient inequality frames every other word. Within the
- * addressed word check all shift residues, including padding. */
-static bool issue_bits(const char *bits) {
-    Source s={.next=strstr(bits,"void sc_bitset_clear_all(ScBitSet *bs) {")};
-    if (!s.next || !need(&s,"void sc_bitset_clear_all(ScBitSet *bs){if(bs->num_words>0){"
-        "memset(bs->words,")) return false;
-    bool fill=borrow_choice(&s,"1","0");
-    need(&s,",bs->num_words*sizeof(uint64_t));}} void sc_bitset_set(ScBitSet *bs,uint32_t bit){if(bit");
-    bool strict=borrow_choice(&s,">",">=");
-    need(&s,"bs->num_bits){return;}bs->words[bit/64U]");
-    bool flip=borrow_choice(&s,"^","|");
-    if (!need(&s,"=(1ULL<<(bit%64U));}")) return false;
+typedef struct { bool fill, strict, flip; } IssueCode;
+
+static bool issue_decode(const BuUnits *bits,IssueCode *p) {
+    Source s={.next=strstr(bits->host.text,"void sc_bitset_clear_all (")};
+    if (!s.next || !need(&s,"void sc_bitset_clear_all(ScBitSet *bs){sc_bitset_core_clear_all(words_of(bs));}"
+        "void sc_bitset_set(ScBitSet *bs,uint32_t bit){sc_bitset_core_set(words_of(bs),bs->num_bits,bit);}")) return false;
+    s=(Source){.next=strstr(bits->core.text,"static uint64_t mask_of (")};
+    if (!s.next || !need(&s,"static uint64_t mask_of(uint32_t bit){return (((uint64_t)(1))<<(bit&63));}")) return false;
+    s=(Source){.next=strstr(bits->core.text,BU_CLEAR_ALL)};
+    if (!s.next) return false;
+    need(&s,BU_CLEAR_ALL "{for(size_t i=0;(i<words.len);++i)words.ptr[i]=");
+    p->fill=borrow_choice(&s,"1","0");
+    need(&s,";}" BU_SET "{if((bit");
+    p->strict=borrow_choice(&s,">",">=");
+    need(&s,"num_bits))return;words[(bit>>6)]");
+    p->flip=borrow_choice(&s,"^","|");
+    return need(&s,"=(uint64_t)(mask_of(bit));}");
+}
+
+/* The loop over the length writes every initialized word once, with
+ * the decoded literal. Quotient inequality frames every other word of
+ * set. Within the addressed word check all shift residues, including
+ * padding. */
+static bool issue_bits(IssueCode p) {
     for (unsigned i=0;i<64;i++) for (unsigned j=0;j<64;j++) {
         uint64_t mask=1ULL<<i, pivot=1ULL<<j;
-        if (fill && !(j%8)) return false;
+        if (p.fill && j==0) return false;
         for (unsigned prior=0;prior<2;prior++) {
             uint64_t old=prior?pivot:0;
-            uint64_t set=flip?(old^mask):(old|mask);
+            uint64_t set=p.flip?(old^mask):(old|mask);
             if (((set&pivot)!=0)!=(prior||i==j)) return false;
         }
     }
     /* The only differing comparison class is equality with the length. */
-    return !strict;
+    return !p.strict;
 }
 
 /* Check the algebra for a generic statement prefix. 'other' denotes
@@ -350,14 +361,24 @@ static bool caller_mutant(char *unit,const char *anchor,const char *op) {
     return rejected;
 }
 
-static int block_proof(const char *bits_path,const char *unit_path) {
-    static char bits[512*1024],unit[512*1024];
-    if (!read_preprocessed(bits_path,bits,sizeof bits) || !read_preprocessed(unit_path,unit,sizeof unit)
-        || !admit_solver(unit) || !issue_bits(bits) || !block_word(unit)
+/* The same for one operand of the bit operations. */
+static bool issue_mutant(BuUnits *bits,const char *anchor,const char *op,const char *with) {
+    char *at=bitset_change(bits,bits->core_raw,anchor,op,with);
+    if (!at) return false;
+    IssueCode p={};
+    bool rejected=issue_decode(bits,&p) && !issue_bits(p);
+    return bitset_restore(bits,at,op) && rejected;
+}
+
+static int block_proof(BuUnits *bits,const char *unit_path) {
+    static char unit[512*1024];
+    IssueCode issue={};
+    if (!read_preprocessed(unit_path,unit,sizeof unit)
+        || !admit_solver(unit) || !issue_decode(bits,&issue) || !issue_bits(issue) || !block_word(unit)
         || !nested_witnesses() || !replay_step() || !prefix_steps(unit) || !caller_steps(unit)) return 1;
     if (site_rank(1,0,0) || site_rank(0,1,2)) return 1;
-    if (!reject_cleanup_mutation(bits,"memset(bs->words, 0,",18,'1',issue_bits) ||
-        !reject_cleanup_mutation(bits,"bit / 64U] |=",11,'^',issue_bits) ||
+    if (!issue_mutant(bits,"void sc_bitset_core_clear_all(","(words.ptr[i] = 0)","(words.ptr[i] = 1)") ||
+        !issue_mutant(bits,"void sc_bitset_core_set(","(*_sc_p) | _sc_b","(*_sc_p) ^ _sc_b") ||
         !reject_cleanup_mutation(unit,"growth |= sc_extend_ancestry(loans, lid",7,' ',block_word) ||
         !reject_cleanup_mutation(unit,"SC_MIR_NONNULL_STORE,",7,'X',block_word) ||
         !reject_cleanup_mutation(unit,"s->ref_kind !=",12,'=',prefix_steps) ||

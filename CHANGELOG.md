@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### The bit sets are written in Safe C23 (`feat/selfhost-stage7-bitset`)
+
+- **Seventh self-hosted module (`src/common/bitset.sc`):** It holds the word loops of the bit sets that the borrow checker, the region checker and the back ends use: set, clear, test, clear all, copy, union, intersection, difference, equality, common bits and count. `src/common/bitset_host.c` allocates the words and passes each set on as a slice. `bitset.h` and its callers are unchanged. Stage 0 keeps `src/common/bitset.c`, also unchanged, which `build/safec23` no longer links.
+- **The proofs read what is linked (`verification/bitset_units.h`):** `bitset` is the first self-hosted module that live proofs read. `build/safec23` compiles its two objects from `selfhost/bitset_sc.i` and `common/bitset_host.i`, and `--bitset`, `--loan-state`, `--borrow-transfer`, `gd15_helpers` and `gd17_source` read the same two files. They match both units as a whole, derive that no bounds check can fail for a set that `sc_bitset_new` made, and refuse 68 changes to checks, guards, loop bounds and slice lengths. Stage 0's `bitset.i` is refused in place of either file.
+- **Header orders (`tests/selfhost_wf_test.c`):** `make selfhost-wf-test` compiled the module headers in every order, which would have been 5040 for seven. It now compiles all of them forward and in reverse and every ordered pair, 44 in all, and uses each header in each. A slice type that two headers define must have the same bytes in both.
+- **Tests (`tests/selfhost/bitset_harness.sc`, `tests/selfhost_bitset.c`):** The gate compares both implementations at ten widths from 0 to 1000 bits, with bits out of range, sets of different widths, bits past the width and a set with itself. It plants a fault in each of 12 operations and must find it, and it runs the module on both backends.
+
 ### The target table is written in Safe C23 (`feat/selfhost-stage6-target`)
 
 - **Sixth self-hosted module (`src/common/target.sc`):** It holds the facts about the five targets, the exact lookup of a `--target` name and the list of targets in `--help`. It is the first module from the core of the compiler. Behavior and messages are the same as before.

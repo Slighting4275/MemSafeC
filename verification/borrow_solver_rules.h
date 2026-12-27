@@ -6,12 +6,15 @@ typedef struct {
     bool run, reset, accumulate, different, reschedule;
 } SweepCode;
 
-static bool sweep_decode(const char *bits,const char *unit,SweepCode *p) {
-    Source s={.next=strstr(bits,"static uint32_t sc_words_for_bits(uint32_t num_bits) {")};
+static bool sweep_decode(const BuUnits *bits,const char *unit,SweepCode *p) {
+    Source s={.next=strstr(bits->host.text,"static uint32_t sc_words_for_bits (")};
     if (!s.next) return false;
     need(&s,"static uint32_t sc_words_for_bits(uint32_t num_bits){return (uint32_t)(((uint64_t)num_bits +");
     p->round_down=borrow_choice(&s,"62U","63U");
-    need(&s,")/64U);}ScBitSet sc_bitset_new(ScArena *arena,uint32_t num_bits){"
+    if (!need(&s,")/64U);}")) return false;
+    s=(Source){.next=strstr(bits->host.text,"ScBitSet sc_bitset_new (")};
+    if (!s.next) return false;
+    need(&s,"ScBitSet sc_bitset_new(ScArena *arena,uint32_t num_bits){"
         "uint32_t nw=sc_words_for_bits(num_bits);uint64_t *words=nw");
     p->allocate_empty=borrow_choice(&s,">=",">");
     need(&s,"0?((uint64_t *)sc_arena_calloc_aligned((arena),(nw),sizeof(uint64_t),alignof(uint64_t))):nullptr;"
@@ -88,22 +91,18 @@ static bool sweep_induction(SweepCode p) {
     return true;
 }
 
-static int sweep_proof(const char *bit_path,const char *borrow_path) {
-    static char bits[512*1024],unit[512*1024];
+static int sweep_proof(BuUnits *bits,const char *borrow_path) {
+    static char unit[512*1024];
+    static const char EXTENT[]="static uint32_t sc_words_for_bits(";
     SweepCode p={};
-    if (!read_preprocessed(bit_path,bits,sizeof bits) || !read_preprocessed(borrow_path,unit,sizeof unit) ||
+    if (!read_preprocessed(borrow_path,unit,sizeof unit) ||
         !sweep_decode(bits,unit,&p) || !sweep_induction(p) || !loan_induction() || !admit_solver(unit)) return 1;
-    char *carry=strstr(bits,"num_bits + 63U"),*gain=strstr(unit,"growth |= sc_transfer_borrow_block");
-    if (!carry || !gain) return 1;
-    char *wide=strstr(bits,"(uint64_t)num_bits + 63U");
-    if (!wide) return 1;
-    memcpy(wide+5,"32",2);
-    if (sweep_decode(bits,unit,&p)) return 1;
-    memcpy(wide+5,"64",2);
-    char *digit=strstr(carry,"63U")+1;
-    *digit='2';
-    if (!sweep_decode(bits,unit,&p) || sweep_induction(p)) return 1;
-    *digit='3';
+    char *gain=strstr(unit,"growth |= sc_transfer_borrow_block");
+    if (!gain) return 1;
+    char *wide=bitset_change(bits,bits->host_raw,EXTENT,"(uint64_t)num_bits + 63U","(uint32_t)num_bits + 63U");
+    if (!wide || sweep_decode(bits,unit,&p) || !bitset_restore(bits,wide,"(uint64_t)num_bits + 63U")) return 1;
+    char *carry=bitset_change(bits,bits->host_raw,EXTENT,"63U","62U");
+    if (!carry || !sweep_decode(bits,unit,&p) || sweep_induction(p) || !bitset_restore(bits,carry,"63U")) return 1;
     *strchr(gain,'|')=' ';
     if (!sweep_decode(bits,unit,&p) || sweep_induction(p)) return 1;
     puts("PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected");

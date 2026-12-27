@@ -1,14 +1,14 @@
 /*
  * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc,
- * src/pkg/toml.sc, src/pkg/index.sc, src/pkg/resolve.sc and src/common/target.sc
- * are compiler modules written in Safe C23: build/safec23-stage0 emits them and
- * build/safec23 links the results.
+ * src/pkg/toml.sc, src/pkg/index.sc, src/pkg/resolve.sc, src/common/target.sc and
+ * src/common/bitset.sc are compiler modules written in Safe C23: build/safec23-stage0
+ * emits them and build/safec23 links the results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0, for the
  *      host and for each target.
  *   2. Each module gives the same answers on both backends and through the C API
- *      the compiler itself uses. Stage 0 has its own target table, target.c, so
- *      that one is compared with target.sc too.
+ *      the compiler itself uses. Stage 0 has its own target table and bit sets,
+ *      target.c and bitset.c, so those are compared with the .sc modules too.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
  *      checks, their headers show only types that exported signatures reach and
  *      can share one C file, and library mode rejects everything ordinary
@@ -26,6 +26,7 @@
 #include "common/target.h"
 #include "pkg/semver.h"
 #include "pkg/toml.h"
+#include "selfhost_bitset.h"
 #include "selfhost_index.h"
 #include "selfhost_resolve.h"
 #include "selfhost_target.h"
@@ -44,6 +45,7 @@
 #define INDEX_HARNESS "tests/selfhost/index_harness.sc"
 #define RESOLVE_HARNESS "tests/selfhost/resolve_harness.sc"
 #define TARGET_HARNESS "tests/selfhost/target_harness.sc"
+#define BITSET_HARNESS "tests/selfhost/bitset_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -81,16 +83,41 @@ typedef struct Module {
     const char *source;
     const char *unit;
     const char *header;
+    const char *use; /* C that uses the types and functions of the header. */
 } Module;
 
 static const Module MODULES[] = {
-    { "src/pkg/semver.sc", "semver_sc.c", "semver_sc.h" },
-    { "src/backend/sha256.sc", "sha256_sc.c", "sha256_sc.h" },
-    { "src/pkg/toml.sc", "toml_sc.c", "toml_sc.h" },
-    { "src/pkg/index.sc", "index_sc.c", "index_sc.h" },
-    { "src/pkg/resolve.sc", "resolve_sc.c", "resolve_sc.h" },
-    { "src/common/target.sc", "target_sc.c", "target_sc.h" },
+    { "src/pkg/semver.sc", "semver_sc.c", "semver_sc.h",
+      "bool use_semver(sc_slice_c_uint8_t text, struct SvParsed *out) { return sc_semver_core_parse(text, out) == SV_OK; }\n" },
+    { "src/backend/sha256.sc", "sha256_sc.c", "sha256_sc.h",
+      "void use_sha256(sc_slice_c_uint8_t text, sc_slice_uint8_t digest) { sc_sha256_core_digest(text, digest); }\n" },
+    { "src/pkg/toml.sc", "toml_sc.c", "toml_sc.h",
+      "bool use_toml(sc_slice_c_uint8_t text, sc_slice_struct_TmNode nodes, sc_slice_uint8_t bytes) {\n"
+      "    struct TmReport report = {};\n"
+      "    return sc_toml_core_parse(text, nodes, bytes, &report) == TM_OK;\n"
+      "}\n" },
+    { "src/pkg/index.sc", "index_sc.c", "index_sc.h",
+      "size_t use_index(sc_slice_c_uint8_t text, sc_slice_struct_IxNode nodes, sc_slice_uint8_t bytes) {\n"
+      "    size_t at = 0;\n"
+      "    return sc_index_core_parse(text, nodes, bytes, &at) == IX_OK ? nodes.ptr[0].text.len : at;\n"
+      "}\n" },
+    { "src/pkg/resolve.sc", "resolve_sc.c", "resolve_sc.h",
+      "bool use_resolve(struct RsSearch *search, sc_slice_c_uint8_t name, sc_slice_size_t active) {\n"
+      "    const struct RsPackage package = { .name = name };\n"
+      "    const struct RsTables tables = { .packages = { &package, 1 }, .active = active };\n"
+      "    return sc_resolve_core_run(search, &tables) == RS_SOLVED;\n"
+      "}\n" },
+    { "src/common/target.sc", "target_sc.c", "target_sc.h",
+      "size_t use_target(sc_slice_c_uint8_t name, enum TgTarget *found) {\n"
+      "    return sc_target_core_find(name, found) ? sc_target_core_info(*found).ptr_size : 0;\n"
+      "}\n" },
+    { "src/common/bitset.sc", "bitset_sc.c", "bitset_sc.h",
+      "bool use_bitset(sc_slice_uint64_t set, sc_slice_c_uint64_t other) {\n"
+      "    sc_bitset_core_set(set, 64, 3);\n"
+      "    return sc_bitset_core_union_with(set, other) && sc_bitset_core_test(other, 64, 3);\n"
+      "}\n" },
 };
+static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
 
 /* What a stage emits for a module, for one target or, with a null option, the host. */
 typedef struct Emitted {
@@ -950,6 +977,60 @@ static void test_target(const Setup *s) {
 
 /* ------------------------------------------------------------------------- */
 
+/* Stage 0's bitset.c against bitset_host.c and bitset.sc, which the compiler links. */
+static void test_bitset(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "sets");
+    path_in(binary, s->work, "bitset");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    BitsetCounts counts = selfhost_bitset_cases(queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "set", "clear", "test" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               BITSET_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "bitset");
+    }
+    free(expected.data);
+    remove_file(s, "sets");
+
+    /* C may pass one set twice to an operation that changes it. Safe C23 may not. */
+    static const char *const UPDATES[] = { "union_with", "intersect_with", "diff_with", "copy" };
+    char source[PATH_SIZE], unit[PATH_SIZE];
+    path_in(source, s->work, "alias.sc");
+    path_in(unit, s->work, "alias.c");
+    for (size_t i = 0; i < sizeof UPDATES / sizeof *UPDATES; ++i) {
+        char text[256];
+        snprintf(text, sizeof text, "#include \"common/bitset.sc\"\nvoid twice(uint64_t[_Slice] s) { (void)sc_bitset_core_%s(s, s); }\n",
+                 UPDATES[i]);
+        write_file(source, text);
+        Result r = run_command_timeout((const char *const[]){ s->compiler, "emit-c", "--lib", "-I", "src", "-o", unit, source,
+                                                              nullptr }, SECONDS);
+        if (strstr(r.err.data, "error[SC0401]") == nullptr) fprintf(stderr, "expected SC0401 for:\n%s%s", text, r.err.data);
+        REQUIRE(r.status == 1 && strstr(r.err.data, "error[SC0401]") != nullptr && access(unit, F_OK) != 0);
+        free_result(r);
+    }
+    remove_file(s, "alias.sc");
+    printf("PASS self-host bit sets: %zu comparisons at %zu widths alike in stage 0's bitset.c and the shipped bitset.sc, a set "
+           "with itself included, a fault in each of %zu operations found, %zu queries alike on filcc and native, and 3 traps\n",
+           counts.comparisons, counts.widths, counts.faults, counts.queries);
+}
+
+/* ------------------------------------------------------------------------- */
+
 static void emit_library(const Setup *s, const char *source_text, const char *name) {
     char source[PATH_SIZE], unit[PATH_SIZE], object[PATH_SIZE], header[PATH_SIZE], file[64], option[PATH_SIZE + 16];
     snprintf(file, sizeof file, "%s.sc", name);
@@ -1033,7 +1114,7 @@ static void require_header(const char *header, const char *const *shown, const c
 }
 
 static void test_library_header(const Setup *s) {
-    static const char *const MODULE_SHOWN[][8] = {
+    static const char *const MODULE_SHOWN[MODULE_COUNT][8] = {
         { "enum SvStatus : uint8_t {", "enum SvOp : uint8_t {", "struct SvIdent {", "struct SvParsedClause {", nullptr },
         { "struct ShaState {", "} sc_slice_c_uint8_t;", nullptr },
         { "enum TmStatus : uint8_t {", "enum TmKind : uint8_t {", "struct TmNode {", "struct TmReport {", nullptr },
@@ -1043,16 +1124,18 @@ static void test_library_header(const Setup *s) {
           "struct RsTables {", "struct RsSearch {", "struct RsBlame {", nullptr },
         { "enum TgTarget : uint8_t {", "enum TgArch : uint8_t {", "enum TgOs : uint8_t {", "enum TgObjFormat : uint8_t {",
           "enum TgCallConv : uint8_t {", "struct TgInfo {", "} sc_slice_c_uint8_t;", nullptr },
+        { "} sc_slice_uint64_t;", "} sc_slice_c_uint64_t;", nullptr },
     };
-    static const char *const MODULE_HIDDEN[][6] = {
+    static const char *const MODULE_HIDDEN[MODULE_COUNT][6] = {
         { "sync.h", nullptr },
         { "sc_slice_uint32_t", nullptr },
         { "TmParser", "TmLimit", "TM_MAX_", nullptr },
         { "IxParser", "IxWriter", "IxLimit", "IX_MAX_", nullptr },
         { "RsLimit", "RS_MAX_", "sync.h", nullptr },
         { "TG_COUNT", "TARGETS", "same", "avx2", "sync.h", nullptr },
+        { "mask_of", "shorter", "ScBitSet", "struct Sc", "sync.h", nullptr },
     };
-    for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) {
+    for (size_t i = 0; i < MODULE_COUNT; ++i) {
         char header[PATH_SIZE];
         path_in(header, s->generated, MODULES[i].header);
         require_header(header, MODULE_SHOWN[i], MODULE_HIDDEN[i]);
@@ -1157,36 +1240,98 @@ static void check_program(const Setup *s, const char *include, const char *text,
     if (message == nullptr) remove_file(s, "program.o");
 }
 
-/* Every order of the module headers in one C file, where a slice made once goes to
- * five modules, and small units that share slice names with each other. */
-static void test_shared_headers(const Setup *s) {
-    static constexpr size_t COUNT = sizeof MODULES / sizeof *MODULES;
-    size_t orders = 0, codes = 1;
-    for (size_t i = 0; i < COUNT; ++i) codes *= COUNT;
-    for (size_t code = 0; code < codes; ++code) {
-        size_t order[COUNT];
-        unsigned used = 0;
-        for (size_t i = 0, rest = code; i < COUNT; ++i, rest /= COUNT) {
-            order[i] = rest % COUNT;
-            used |= 1U << order[i];
+/* The definition of a slice type with its guard. */
+static const char SLICE_GUARD[] = "#ifndef SC_SLICE_";
+static Blob slice_block(const char *at) {
+    const char *end = strstr(at, "\n#endif\n");
+    REQUIRE(end != nullptr);
+    return (Blob){ .data = (char *)at, .size = (size_t)(end - at) + strlen("\n#endif\n") };
+}
+
+/* Whether the slices that both headers define are the same bytes. Adds how many there are. */
+static bool same_slices(const char *a, const char *b, size_t *shared) {
+    for (const char *p = strstr(a, SLICE_GUARD); p != nullptr; p = strstr(p + 1, SLICE_GUARD)) {
+        const size_t name = strcspn(p, "\n") + 1;
+        for (const char *q = strstr(b, SLICE_GUARD); q != nullptr; q = strstr(q + 1, SLICE_GUARD)) {
+            if (strncmp(p, q, name) != 0) continue;
+            ++*shared;
+            if (!same_blob(slice_block(p), slice_block(q))) return false;
         }
-        if (used != (1U << COUNT) - 1) continue;
-        char text[1024];
-        int n = 0;
-        for (size_t i = 0; i < COUNT; ++i) n += snprintf(text + n, sizeof text - (size_t)n, "#include \"%s\"\n", MODULES[order[i]].header);
-        n += snprintf(text + n, sizeof text - (size_t)n,
-                      "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version, enum TgTarget *target);\n"
-                      "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version, enum TgTarget *target) {\n"
-                      "    sc_sha256_core_digest(text, digest);\n"
-                      "    const struct RsPackage package = { .name = text };\n"
-                      "    return sc_semver_core_parse(text, version) == SV_OK && sc_index_core_is_version(package.name) &&\n"
-                      "           TM_OK == 0 && IX_OK == 0 && RS_LOAD == 0 && sc_target_core_find(text, target);\n"
-                      "}\n");
-        REQUIRE(n > 0 && (size_t)n < sizeof text);
-        check_program(s, s->generated, text, nullptr);
-        ++orders;
     }
-    REQUIRE(orders == 720);
+    return true;
+}
+
+/* One slice type under one guard is one text in every module header. */
+static size_t test_shared_slices(const Setup *s) {
+    Blob headers[MODULE_COUNT];
+    size_t shared = 0, changes = 0;
+    for (size_t i = 0; i < MODULE_COUNT; ++i) {
+        char path[PATH_SIZE];
+        path_in(path, s->generated, MODULES[i].header);
+        headers[i] = read_file(path);
+        for (size_t k = 0; k < i; ++k) REQUIRE(same_slices(headers[k].data, headers[i].data, &shared));
+    }
+    REQUIRE(shared > 0);
+    /* A change to any byte of a block after its guard is seen. */
+    char *copy = strdup(headers[0].data);
+    REQUIRE(copy != nullptr);
+    char *first = strstr(copy, SLICE_GUARD);
+    REQUIRE(first != nullptr);
+    const size_t size = slice_block(first).size;
+    for (size_t i = strcspn(first, "\n") + 1; i < size - strlen("\n#endif\n"); ++i, ++changes) {
+        size_t ignored = 0;
+        first[i] ^= 1;
+        REQUIRE(!same_slices(copy, headers[0].data, &ignored));
+        first[i] ^= 1;
+    }
+    REQUIRE(changes > 0);
+    free(copy);
+    for (size_t i = 0; i < MODULE_COUNT; ++i) free(headers[i].data);
+    return shared;
+}
+
+/* These module headers in this order in one C file, which uses each of them. */
+static void check_order(const Setup *s, const size_t *order, size_t count, const char *more) {
+    char text[8192];
+    size_t n = 0;
+    for (size_t i = 0; i < count; ++i) n += (size_t)snprintf(text + n, sizeof text - n, "#include \"%s\"\n", MODULES[order[i]].header);
+    for (size_t i = 0; i < count; ++i) {
+        n += (size_t)snprintf(text + n, sizeof text - n, "%s", MODULES[order[i]].use);
+        REQUIRE(n < sizeof text);
+    }
+    n += (size_t)snprintf(text + n, sizeof text - n, "%s", more);
+    REQUIRE(n < sizeof text);
+    check_program(s, s->generated, text, nullptr);
+}
+
+/* The module headers alone, in both orders of each pair, and all of them forward and in
+ * reverse. A header can only conflict with one that comes before it, so the pairs show
+ * what every longer order would. Then small units that share slice names with each other. */
+static void test_shared_headers(const Setup *s) {
+    const size_t shared = test_shared_slices(s);
+    size_t orders = 0, forward[MODULE_COUNT], reverse[MODULE_COUNT];
+    for (size_t i = 0; i < MODULE_COUNT; ++i) {
+        forward[i] = i;
+        reverse[i] = MODULE_COUNT - 1 - i;
+        check_order(s, &i, 1, "");
+        for (size_t k = 0; k < MODULE_COUNT; ++k) {
+            if (i == k) continue;
+            check_order(s, (const size_t[]){ i, k }, 2, "");
+            ++orders;
+        }
+    }
+    /* A slice made once goes to every module that takes text. */
+    static const char ALL[] =
+        "bool use_all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version, enum TgTarget *target) {\n"
+        "    sc_sha256_core_digest(text, digest);\n"
+        "    const struct RsPackage package = { .name = text };\n"
+        "    return sc_semver_core_parse(text, version) == SV_OK && sc_index_core_is_version(package.name) &&\n"
+        "           sc_target_core_find(text, target);\n"
+        "}\n";
+    check_order(s, forward, MODULE_COUNT, ALL);
+    check_order(s, reverse, MODULE_COUNT, ALL);
+    orders += 2;
+    REQUIRE(orders == MODULE_COUNT * (MODULE_COUNT - 1) + 2);
 
     /* Tags that differ in case only, and elements that once shared the name `any`:
      * enums, _BitInt, pointers and slices, beside integers spelled with several words. */
@@ -1338,8 +1483,8 @@ static void test_shared_headers(const Setup *s) {
             remove_file(s, name);
         }
     }
-    printf("PASS self-host shared headers: all %zu orders of the six module headers in one C file, slices of different enums, _BitInt and integers in either order, and conflicting slices refused\n",
-           orders);
+    printf("PASS self-host shared headers: %zu orders of the %zu module headers in one C file, all of them and every pair, %zu shared slice definitions with the same bytes, slices of different enums, _BitInt and integers in either order, and conflicting slices refused\n",
+           orders, MODULE_COUNT, shared);
 }
 
 typedef struct Rejection {
@@ -1568,7 +1713,7 @@ int main(int argc, char **argv) {
     REQUIRE(mkdtemp(s.work) != nullptr);
 
     size_t others = 0;
-    for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) others += test_fixed_point(&s, &MODULES[i]);
+    for (size_t i = 0; i < MODULE_COUNT; ++i) others += test_fixed_point(&s, &MODULES[i]);
     REQUIRE(others > 0); /* Otherwise the targets show nothing that the host does not. */
     test_semver(&s);
     test_sha256(&s);
@@ -1576,6 +1721,7 @@ int main(int argc, char **argv) {
     test_index(&s);
     test_resolve(&s);
     test_target(&s);
+    test_bitset(&s);
     test_library_link(&s);
     test_library_header(&s);
     test_shared_headers(&s);
@@ -1583,6 +1729,6 @@ int main(int argc, char **argv) {
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver and target table parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table and bit set parity, emit-c --lib linking & safety gates");
     return 0;
 }

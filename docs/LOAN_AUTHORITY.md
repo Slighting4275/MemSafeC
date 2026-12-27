@@ -52,6 +52,8 @@ The validator's --loan-state mode consumes the two retained release .i files. ve
 
 Assume trusted preprocessing, binding to the object build, unique definitions, the restricted syntax decoder and its interpretation of C sequencing and loops. H and K are representable, K+63 fits uint32_t, word count is ceil(K/64), byte lengths fit size_t. Use equal dimensions, initialized canonical words with zero unused bits, valid aligned arrays, no races, disjoint writable rows, stable inputs, valid diagnostic objects, nonoverlapping memcpy and the specified libc byte semantics. Caller allocation, pointer provenance, absence of undefined behavior outside this fragment and Fil-C translation remain trusted. The checker does not mechanize the C memory model or derive arbitrary induction schemes.
 
+Since self-hosting stage 7 the results for `src/common/bitset.c` hold for `src/common/bitset.sc` and `src/common/bitset_host.c`, which the release compiler links, and the checks read their `.i` files. The line numbers are those of `bitset.c`, which only stage 0 links now. Equality is a scan of the words, not `memcmp`. [Stage 7](SELF_HOSTING_ASSESSMENT.md#stage-7-the-bit-sets)
+
 | Definition and historical line | Conditional transfer, loop invariant and effect |
 |---|---|
 | src/common/bitset.c sc_bitset_union_with 54 | Prefix equals old destination OR source, suffix equals old destination. Changed iff a processed bit was gained. A skipped equal word has the required value. Returns strict growth and changes only destination words. |
