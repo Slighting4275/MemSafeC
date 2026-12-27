@@ -10,6 +10,7 @@
 
 #include "tools/bindgen.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -681,8 +682,194 @@ static void test_long_float_literals(void) {
     }
 }
 
+/* Preprocess SRC and return its diagnostics as text, which the caller frees. */
+static char *float_diagnostics(const char *src, bool *ok, ScTokenVec *out) {
+    ScArena arena = {};
+    sc_arena_init(&arena, 4096);
+    ScInterner intern = {};
+    sc_intern_init(&intern, &arena, 64);
+    ScSourceManager srcmgr = {};
+    sc_srcmgr_init(&srcmgr);
+    FILE *file = tmpfile();
+    CHECK(file != nullptr);
+    ScDiagEngine diag = {};
+    sc_diag_init(&diag, &srcmgr, file);
+    *ok = preprocess_str(src, &arena, &srcmgr, &intern, &diag, out);
+    CHECK(*ok == !sc_diag_has_errors(&diag));
+    CHECK(fflush(file) == 0 && fseek(file, 0, SEEK_SET) == 0);
+    char *text = calloc(1, 4096);
+    CHECK(text != nullptr);
+    CHECK(fread(text, 1, 4095, file) < 4095);
+    CHECK(fclose(file) == 0);
+    sc_srcmgr_destroy(&srcmgr);
+    sc_intern_destroy(&intern);
+    sc_arena_destroy(&arena);
+    return text;
+}
+
+/* A malformed float stays a preprocessing number, which '##' can complete and '#' can spell.
+ * One that is left after preprocessing is an error. */
+static void test_malformed_float_literals(void) {
+    static const char *const MALFORMED[] = {
+        /* No digits in the exponent. */
+        "1e", "1E", "1e+", "1e-", "1.0e", "1.0e+", "1.e", "09e", "1ef", "1e+f",
+        "0x1p", "0x1P", "0x1p+", "0x1p-", "0x1.8p", "0x1.8p+",
+        /* A separator at the end. */
+        "1.5'", "1e5'", "1.0'f", "1e5'f", "1.0'L",
+        /* A separator next to the point, the exponent letter or the sign. */
+        "1.'5", "1'.5", "1.'", "1'.", "1.'e5", "1.5'e5", "1e'5", "1e+'5", "1e-'5", "1'e5",
+        "0x1.'8p3", "0x1'.8p3", "0x1.8'p3", "0x1.8p'3", "0x1.8p+'3",
+        /* Two separators in a row. */
+        "1''0.5", "1.0''5", "1e1''0", "1''0e5",
+        /* No digits in the significand, and suffixes that floats do not have. */
+        "0x.p0", "0xp0", "1.5fu", "1.5f3", "1.5ll", "1.5ff", "1.5u",
+    };
+    for (size_t i = 0; i < sizeof(MALFORMED) / sizeof(MALFORMED[0]); ++i) {
+        char src[128];
+        bool ok = false;
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        snprintf(src, sizeof(src), "before %s ;\n", MALFORMED[i]);
+        char *text = float_diagnostics(src, &ok, &v);
+        if (ok || strstr(text, "error[SC0029]: invalid numeric literal after preprocessing") == nullptr) {
+            fprintf(stderr, "FAIL [pp_wf_test]: '%s' was not rejected with SC0029\n%s", MALFORMED[i], text);
+            exit(1);
+        }
+        free(text);
+        sc_tokvec_destroy(&v);
+
+        /* The scanner takes the whole literal as one token and goes on after it. */
+        ScArena arena = {};
+        sc_arena_init(&arena, 4096);
+        ScInterner intern = {};
+        sc_intern_init(&intern, &arena, 64);
+        ScSourceManager srcmgr = {};
+        sc_srcmgr_init(&srcmgr);
+        ScDiagEngine diag = {};
+        sc_diag_init(&diag, &srcmgr, nullptr);
+        ScTokenVec raw = {};
+        sc_tokvec_init(&raw);
+        CHECK(sc_lex_file(&srcmgr, &intern, &diag, sc_srcmgr_add_buffer(&srcmgr, "float.sc", src, strlen(src)), &raw));
+        CHECK(!sc_diag_has_errors(&diag));
+        CHECK(raw.len == 4 && raw.data[1].kind == SC_TOK_PP_NUMBER && raw.data[2].kind == SC_TOK_SEMI);
+        CHECK(raw.data[1].span.len == strlen(MALFORMED[i]));
+        sc_tokvec_destroy(&raw);
+        sc_srcmgr_destroy(&srcmgr);
+        sc_intern_destroy(&intern);
+        sc_arena_destroy(&arena);
+
+        /* A group that is skipped may hold one. */
+        snprintf(src, sizeof(src), "#if 0\n%s ;\n#endif\n7\n", MALFORMED[i]);
+        sc_tokvec_init(&v);
+        free(float_diagnostics(src, &ok, &v));
+        CHECK(ok && v.len == 2 && v.data[0].kind == SC_TOK_INT_LIT && v.data[0].int_val == 7);
+        sc_tokvec_destroy(&v);
+    }
+
+    /* The end of the input can come right after any part of a literal. */
+    static const char *const AT_END[] = { "1e", "1e+", "1.5'", "1.'", "1'.", "1e5'", "1e'" };
+    for (size_t i = 0; i < sizeof(AT_END) / sizeof(AT_END[0]); ++i) {
+        bool ok = true;
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        char *text = float_diagnostics(AT_END[i], &ok, &v);
+        CHECK(!ok && strstr(text, "SC0029") != nullptr);
+        free(text);
+        sc_tokvec_destroy(&v);
+    }
+
+    /* A hexadecimal number ends before a quote that no digit follows, so the quote opens a character. */
+    static const struct { const char *src, *code; } HEX_QUOTE[] = {
+        { "0x1.8p3';\n", "SC0102" },
+        { "0x1.0''8p3;\n", "SC0029" },
+    };
+    for (size_t i = 0; i < sizeof(HEX_QUOTE) / sizeof(HEX_QUOTE[0]); ++i) {
+        bool ok = true;
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        char *text = float_diagnostics(HEX_QUOTE[i].src, &ok, &v);
+        CHECK(!ok && strstr(text, HEX_QUOTE[i].code) != nullptr);
+        free(text);
+        sc_tokvec_destroy(&v);
+    }
+
+    /* '##' completes a malformed literal, and '#' spells it. */
+    {
+        bool ok = false;
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        char *text = float_diagnostics("#define CAT(a, b) a ## b\n#define XCAT(a, b) CAT(a, b)\n#define STR(x) #x\n"
+                                       "CAT(1e, 5) XCAT(CAT(1.5e, -), 1) STR(1e+) STR(1'.5)\n", &ok, &v);
+        CHECK(ok && text[0] == '\0' && v.len == 5);
+        CHECK(v.data[0].kind == SC_TOK_FLOAT_LIT && v.data[0].float_val == 1e5);
+        CHECK(v.data[1].kind == SC_TOK_FLOAT_LIT && v.data[1].float_val == 0.15);
+        CHECK(v.data[2].kind == SC_TOK_STR_LIT && v.data[3].kind == SC_TOK_STR_LIT);
+        free(text);
+        sc_tokvec_destroy(&v);
+    }
+}
+
+static void test_valid_float_literals(void) {
+    static const struct { const char *text; double expect; bool f32; } VALID[] = {
+        { "1.0", 1.0, false }, { "1.", 1.0, false }, { "1.f", 1.0, true }, { "1.e5", 1e5, false },
+        { "1e5", 1e5, false }, { "1E+5", 1e5, false }, { "1.5e-3", 1.5e-3, false }, { "0.5", 0.5, false },
+        { "0e0", 0.0, false }, { "1.5L", 1.5, false }, { "1.5F", 1.5, true }, { "0.1f", (double)0.1f, true },
+        { "09.5", 9.5, false }, { "09e1", 90.0, false }, { "0'9.5", 9.5, false },
+        { "1'000.5", 1000.5, false }, { "1.2'5", 1.25, false }, { "1e1'0", 1e10, false },
+        { "1'000.000'5e+1'0f", (double)1000.0005e+10f, true },
+        { "1e400", (double)INFINITY, false }, /* Overflow is not an error. */
+    };
+    for (size_t i = 0; i < sizeof(VALID) / sizeof(VALID[0]); ++i) {
+        char src[128];
+        bool ok = false;
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        snprintf(src, sizeof(src), "%s ;\n", VALID[i].text);
+        char *text = float_diagnostics(src, &ok, &v);
+        if (!ok || v.len != 3 || v.data[0].kind != SC_TOK_FLOAT_LIT || v.data[1].kind != SC_TOK_SEMI ||
+            v.data[0].span.len != strlen(VALID[i].text) || v.data[0].float_is_f32 != VALID[i].f32 ||
+            v.data[0].float_val != VALID[i].expect) {
+            fprintf(stderr, "FAIL [pp_wf_test]: valid float '%s'\n%s", VALID[i].text, text);
+            exit(1);
+        }
+        free(text);
+        sc_tokvec_destroy(&v);
+    }
+
+    /* Two points or more after a number are not its decimal point. */
+    static const struct { const char *text; size_t count; ScTokKind kinds[4]; } POINTS[] = {
+        { "1..2", 3, { SC_TOK_INT_LIT, SC_TOK_DOTDOT, SC_TOK_INT_LIT } },
+        { "1e1..2", 3, { SC_TOK_FLOAT_LIT, SC_TOK_DOTDOT, SC_TOK_INT_LIT } },
+        { "1....", 3, { SC_TOK_INT_LIT, SC_TOK_ELLIPSIS, SC_TOK_DOT } },
+        { ".5", 2, { SC_TOK_DOT, SC_TOK_INT_LIT } },
+    };
+    for (size_t i = 0; i < sizeof(POINTS) / sizeof(POINTS[0]); ++i) {
+        bool ok = false;
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        free(float_diagnostics(POINTS[i].text, &ok, &v));
+        CHECK(ok && v.len == POINTS[i].count + 1);
+        for (size_t k = 0; k < POINTS[i].count; ++k) CHECK(v.data[k].kind == POINTS[i].kinds[k]);
+        sc_tokvec_destroy(&v);
+    }
+
+    /* The lexer has no hexadecimal floats. It refuses them, and never reads one as another number. */
+    static const char *const HEX[] = { "0x1p3", "0x1p-3f", "0x1.8p3", "0x.8p1", "0x1'0.8'0p+1'0" };
+    for (size_t i = 0; i < sizeof(HEX) / sizeof(HEX[0]); ++i) {
+        bool ok = true;
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        char *text = float_diagnostics(HEX[i], &ok, &v);
+        CHECK(!ok && strstr(text, "SC0029") != nullptr);
+        free(text);
+        sc_tokvec_destroy(&v);
+    }
+}
+
 int main(void) {
     test_long_float_literals();
+    test_malformed_float_literals();
+    test_valid_float_literals();
     test_arena_monotonicity();
     test_pure_decimal_and_text();
     test_transactional_arg_cache();

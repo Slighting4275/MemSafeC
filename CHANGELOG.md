@@ -4,6 +4,14 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Malformed float literals are errors (`fix/reject-malformed-floats`)
+
+- **No more silent numbers (`src/front/lex.c`):** `1e`, `1e+` and `1.0e-` have no digits in the exponent, and `1.5'`, `1.'5`, `1'.5`, `1e'5` and `1''0.5` have a digit separator without a digit on each side. All of them compiled as if the mistake were not there. They now report `SC0029`, "invalid numeric literal after preprocessing", as malformed integers do.
+- **Preprocessing is unchanged:** `##` can still complete `1e` to `1e5`, `#` can still spell it, and a skipped `#if` group may hold it.
+- **Not changed:** `1e400` is still infinity. Hexadecimal floats such as `0x1p3`, and floats without a digit before the point such as `.5`, are still not supported and are refused.
+- **Programs to check:** A program with such a literal no longer compiles. Correct the literal.
+- **Tests:** `tests/pp_wf_test.c` refuses 49 malformed literals and checks the value of 20 valid ones. `tests/no_unsafe.c` checks and builds five malformed ones with both backends.
+
 ### Long float literals keep every digit (`fix/long-float-literals`)
 
 - **Wrong constants fixed (`src/front/lex.c`):** The lexer copied a `float` or `double` literal into 128 bytes before converting it, and dropped what did not fit without a message. A literal of more than 127 characters, not counting digit separators, could lose its exponent, its last integer digits or the digit that decides the rounding. `1` with 130 zeros and `.0e-130` became about 1e126 instead of 1. Literals of any length are now converted in full.

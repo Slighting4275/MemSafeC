@@ -183,6 +183,19 @@ static size_t sc_scan_pp_number_tail(const char *text, size_t len, size_t pos, b
     return pos;
 }
 
+/* Scan decimal digits and separators. A separator needs a digit on each side.
+ * POS is never 0: a number starts before its fraction and exponent. */
+static size_t sc_scan_float_digits(const char *text, size_t len, size_t pos, bool *invalid_separator) {
+    while (pos < len && (isdigit((unsigned char)text[pos]) || text[pos] == '\'')) {
+        if (text[pos] == '\'' && (!isdigit((unsigned char)text[pos - 1]) ||
+                                  pos + 1 == len || !isdigit((unsigned char)text[pos + 1]))) {
+            *invalid_separator = true;
+        }
+        ++pos;
+    }
+    return pos;
+}
+
 bool sc_lex_is_pp_number(const char *text, size_t len) {
     if (len == 0) return false;
     size_t first = text[0] == '.' ? 1 : 0;
@@ -481,20 +494,18 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             if (base == 10 && i < len && src[i] == '.' &&
                 !(i + 1 < len && src[i + 1] == '.')) {
                 is_float = true;
-                i++;
-                while (i < len && (isdigit((unsigned char)src[i]) || src[i] == '\'')) {
-                    i++;
-                }
+                i = sc_scan_float_digits(src, len, i + 1, &invalid_separator);
             }
+            bool missing_exponent = false;
             if (base == 10 && i < len && (src[i] == 'e' || src[i] == 'E')) {
                 is_float = true;
                 i++;
                 if (i < len && (src[i] == '+' || src[i] == '-')) {
                     i++;
                 }
-                while (i < len && (isdigit((unsigned char)src[i]) || src[i] == '\'')) {
-                    i++;
-                }
+                size_t exponent = i;
+                i = sc_scan_float_digits(src, len, i, &invalid_separator);
+                missing_exponent = i == exponent;
             }
 
             if (is_float) {
@@ -514,7 +525,8 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                     tok.float_is_f32 = src[i] == 'f' || src[i] == 'F';
                     i++;
                 }
-                tok.kind = SC_TOK_FLOAT_LIT;
+                /* PREVIOUS_DIGIT is about the last character before the point or the exponent. */
+                tok.kind = previous_digit && !invalid_separator && !missing_exponent ? SC_TOK_FLOAT_LIT : SC_TOK_PP_NUMBER;
                 tok.float_val = tok.float_is_f32 ? (double)strtof(fbuf, nullptr) : strtod(fbuf, nullptr);
                 free(fbuf);
             } else {

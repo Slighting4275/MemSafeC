@@ -216,6 +216,21 @@ int main(int argc, char **argv) {
             require_rejection(commands[c], REJECTIONS[i].diagnostic, output);
         }
     }
+    /* Neither backend may get a number from a malformed float literal. */
+    static const char *const bad_floats[] = { "1e", "1e+", "1.5'", "1.'5", "1'.5" };
+    for (size_t i = 0; i < sizeof bad_floats / sizeof bad_floats[0]; ++i) {
+        char program[128];
+        snprintf(program, sizeof program, "int main(void) { double d = %s; return d > 100.0 ? 1 : 0; }\n", bad_floats[i]);
+        write_source(source, program);
+        static const char *const steps[] = { "check", "build" };
+        static const char *const targets[] = { "--backend=filcc", "--backend=native" };
+        for (size_t s = 0; s < sizeof steps / sizeof steps[0]; ++s) {
+            for (size_t b = 0; b < sizeof targets / sizeof targets[0]; ++b) {
+                require_rejection((const char *const[]){ compiler, steps[s], targets[b], "-o", output, source, nullptr },
+                                  "SC0029", output);
+            }
+        }
+    }
     write_source(source,
         "int main(void) { char a[(1ULL << 30) + 8] = {}; char b[(1ULL << 30) + 8] = {};\n"
         "a[0] = 'A'; b[0] = 'B';\n"
