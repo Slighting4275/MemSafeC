@@ -4,6 +4,14 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Self-hosted macro expansion (`feat/selfhost-stage9b-pp-expand`)
+
+- **Tenth self-hosted module (`src/front/pp_expand.sc`):** It keeps the table of macros and expands them: calls and their arguments, `__VA_ARGS__` and `__VA_OPT__`, the macros hidden from each token, rescanning, and the limit on the work. This completes the core of the preprocessor. `src/front/pp.c` is still one file for both stages and has the directives and files. `src/front/pp_expand_host.c` owns the memory, spells what `#` and `##` make, and reports errors. Stage 0 has the C code that was in `pp.c`, now `src/front/pp_expand.c`.
+- **Same results:** Tokens, spaces, spellings, errors and limits are the same as before. Arguments inside arguments no longer use the C stack, so they cannot run out of it. They are refused at the same depth.
+- **Faster:** A chain of 300 macros that pass 1000 tokens along takes 22 ms in place of 257. A source full of macro calls takes about a third of the time.
+- **Tests:** `make selfhost-wf-test` compares both expanders on 126 sources with written answers, each limit, 30 thousand random sources and every `.sc` and `.c` file of the repository. `tests/selfhost/pp_expand_harness.sc` must print the same 8701 expansions through `filcc` and the native backend. `tests/pp_wf_test.c` now checks the shipped expander in the middle of its work, not stage 0's copy. All ten modules reach the fixed point for each `--target`, and their headers compile in 92 orders.
+- **Build policy:** `make verify-filc-policy` requires `build/safec23` and `build/tests/pp_wf_test` to link `pp_expand_host.o` and `pp_expand_sc.o` and not `pp_expand.o`. [Stage 9b](docs/SELF_HOSTING_ASSESSMENT.md#stage-9b-macro-expansion)
+
 ### Macro expansion: deep chains and lost spaces (`fix/pp-hideset-perf-and-stringify-space`)
 
 - **Strings can change (`src/front/pp.c`):** When a macro ended in an argument that was empty, the space before that argument was lost. With `#define A(x) a x`, turning `A()c` into a string after its expansion gave `"ac"`. It is now `"a c"`, as with `filcc`. The same holds for an empty `__VA_ARGS__` or `__VA_OPT__(...)` at the end. Only strings made by `#` from macros that are already expanded can change, and only by one space at such a place. Check programs that compare or print them.

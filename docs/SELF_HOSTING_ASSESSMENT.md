@@ -328,4 +328,64 @@ The change was also compared once with the `pp.c` before it. Tokens and messages
 
 No live gate has a proof about the evaluator. The archive does: GD27 and GD29 quote its text in `pp.c`. Those proofs describe the sources of their time.
 
-Stage 9b is macro expansion, the rest of the preprocessor's core.
+Stage 9b, below, is macro expansion.
+
+## Stage 9b: macro expansion
+
+The tenth module is `src/front/pp_expand.sc`, the table of macros and their expansion. It completes the preprocessor's core. What stays C in `src/front/pp.c` is the directives, files, `#include` and `#embed`, and the messages of `#if`.
+
+### One pp.c, two expanders
+
+| | Stage 0, `build/safec23-stage0` | Stage 1, `build/safec23` |
+|---|---|---|
+| Directives, files, `#embed`, `#if` | `src/front/pp.c` | `src/front/pp.c` |
+| The table, calls, arguments, `__VA_OPT__`, hide sets, rescanning, the budget | `src/front/pp_expand.c` | `src/front/pp_expand.sc`, emitted by stage 0, with `src/front/pp_expand_host.c` |
+| The text of `#` and `##`, names, messages | `src/front/pp_expand.c` | `src/front/pp_expand_host.c` |
+
+`pp_expand.h` is the boundary. The expander keeps the macros, so `pp.c` passes only definitions and lines. `pp_expand.c` is the code that was in `pp.c`. A change to the rules must be made in both expanders, and the gate fails if they differ.
+
+### How it works without recursion or allocation
+
+The C expander called itself for every argument and allocated a list for each. The module has six arrays, which the C side owns and which are used as stacks. An argument that has to be expanded suspends the list around it as a frame. What the argument adds to the arrays is above what the suspended lists have.
+
+The module stops in three cases, as the dependency solver does: it needs a longer array, the token that `##` makes, or the string that `#` makes. The C side answers and calls again. A token in the module is 40 bytes: two numbers that refer to the C side's tokens, one for its value and one for its place, then its hide set, name and kind. The C tokens themselves never cross the boundary.
+
+Hide sets are lists of nodes in one array. A node never changes, so sets share their ends, and tokens with the same set share the result of a union. The nodes start again with each line.
+
+### What is different
+
+- Arguments inside arguments no longer use the C stack. `SC0011` for too much nesting comes at the same depth as before. The other `SC0011`, for a stack that is too small, can no longer come from the arguments of macros.
+- It is faster, because no list is allocated for each call and each argument. Processor time of `sc_preprocess_file`, best of five, both built with `-O2`:
+
+| Input | `747c27a` | Stage 9b |
+|---|---|---|
+| 300 macros that pass 1000 tokens along | 257 ms | 22 ms |
+| 36 thousand calls of 800 macros, with `#`, `##` and `__VA_OPT__` | 871 ms | 300 ms |
+| 40 thousand lines with one object-like macro each | 472 ms | 280 ms |
+| 20 thousand macros defined, used and removed | 294 ms | 177 ms |
+
+Tokens, spellings, messages and the work counted against the limit are the same.
+
+### What the dialect asked for
+
+- A Safe C23 module cannot call C (`SC0226`) and cannot stop in the middle of a recursion, so the frames are explicit and `now.phase` says where to go on.
+- One structure holds the arrays and another the state. They are separate parameters because the first is only read: its slices do not change during a call, but their elements do.
+- The module asks for room before it writes. If it asked for too little, the bounds check on the write would trap.
+
+No rule had to be relaxed and the module has no `__unsafe`.
+
+### The gate
+
+`make selfhost-wf-test` checks for this module:
+
+- `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes for all ten modules, for the host and with each of the five `--target` values.
+- `tests/selfhost_pp_expand.c` includes `pp_expand.c` under other names, and `pp.c`, whose every definition and line goes to both expanders. Every field of every token must be the same, and so must its spelling, the messages, the names interned and the work counted. 126 sources have their expansion or error written beside them. The budget, the longest spelling and the depth are tried on both sides of their limits. 30 thousand random sources and every `.sc` and `.c` file of the repository follow.
+- `tests/selfhost/pp_expand_harness.sc` must print for 426 of those lines what `pp_expand.c` makes of them, through `filcc` and the native backend. Each line is run again with every smaller budget, up to 48, and with depths 0 to 3, which makes 8701 runs. Every array is only as long as the module asked for. Five numbers that go past the end of an array trap on both backends.
+- Nine sources, one for each message that a short one can give, must give the same output from both compilers.
+- The header must not name the module's constant or its private functions. The ten headers compile together in 92 orders.
+
+`make pp-wf-test` links the shipped expander and looks at its arrays each time it stops. [The written induction](verification/pp-wf-induction.md) says what must hold there.
+
+97 faults were planted in `pp_expand.sc`. The comparisons, the harness and the watched arrays found 93. The other four change nothing that `pp.c` lets through: it refuses `__VA_ARGS__` in a macro that is not variadic, an unused argument is never looked at, a `#` and its parameter differ in no field that the string takes, and the token before those of a `__VA_OPT__` is always its `(`. Five of the 93 were found only after the written cases were extended.
+
+The change was also compared once with the `pp.c` before it. Tokens and messages agreed for 1.1 million random files. For 175 thousand of them `filcc -E` gave the same breakdown for both: 148559 the same text, 24846 refused by both, and 1494 different, which are the same files before and after. Most of those are joins that `filcc` accepts and MemSafeC refuses, or `..`, which MemSafeC takes as one token. These programs are not part of the repository.

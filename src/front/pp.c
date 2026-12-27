@@ -1,131 +1,20 @@
 #include "front/pp.h"
 #include "front/pp_eval.h"
+#include "front/pp_expand.h"
 
 #include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct ScPpSlice {
-    const char *data;
-    size_t len;
-} ScPpSlice;
-
-typedef struct ScPpChunk {
-    struct ScPpChunk *next;
-    uint8_t *data;
-    size_t cap;
-    size_t used;
-} ScPpChunk;
-
-/* Monotonic append-only chunked arena owned by ScPpState.
- * Chunks are never realloc'd, never reset mid-run, and freed only at
- * sc_preprocess_file teardown. Holds all preprocessor-internal immutable
- * payloads: generated spellings, hide nodes, and macro body/param arrays. */
-typedef struct ScPpArena {
-    ScPpChunk *head;
-} ScPpArena;
-
-static constexpr size_t SC_PP_ARENA_CHUNK_SIZE = 4096;
-static constexpr size_t SC_PP_NO_MACRO = SIZE_MAX;
-
-static void sc_pp_arena_destroy(ScPpArena *arena) {
-    ScPpChunk *cur = arena->head;
-    while (cur != nullptr) {
-        ScPpChunk *next = cur->next;
-        free(cur->data);
-        free(cur);
-        cur = next;
-    }
-    arena->head = nullptr;
-}
-
-static size_t sc_pp_align_up(size_t value, size_t align) {
-    if (align <= 1) return value;
-    size_t rem = value % align;
-    if (rem == 0) return value;
-    size_t out = 0;
-    if (ckd_add(&out, value, align - rem)) abort();
-    return out;
-}
-
-static void *sc_pp_arena_alloc_aligned(ScPpArena *arena, size_t size, size_t align) {
-    if (align == 0) align = alignof(max_align_t);
-    if (size == 0) size = 1;
-    if (arena->head != nullptr) {
-        size_t aligned = sc_pp_align_up(arena->head->used, align);
-        size_t end = 0;
-        if (!ckd_add(&end, aligned, size) && end <= arena->head->cap) {
-            arena->head->used = end;
-            return arena->head->data + aligned;
-        }
-    }
-    size_t cap = size > SC_PP_ARENA_CHUNK_SIZE ? size : SC_PP_ARENA_CHUNK_SIZE;
-    ScPpChunk *chunk = malloc(sizeof(*chunk));
-    if (chunk == nullptr) abort();
-    chunk->data = malloc(cap);
-    if (chunk->data == nullptr) {
-        free(chunk);
-        abort();
-    }
-    chunk->next = arena->head;
-    chunk->cap = cap;
-    chunk->used = size;
-    arena->head = chunk;
-    return chunk->data;
-}
-
-static void *sc_pp_arena_alloc_array_raw(ScPpArena *arena, size_t count, size_t elem_size, size_t align) {
-    size_t total = 0;
-    if (ckd_mul(&total, count, elem_size)) abort();
-    return sc_pp_arena_alloc_aligned(arena, total, align);
-}
-
-static char *sc_pp_arena_alloc_bytes(ScPpArena *arena, size_t size) {
-    return sc_pp_arena_alloc_aligned(arena, size, alignof(char));
-}
-
-/* Pure deterministic uint64_t decimal formatter into the monotonic arena.
- * Eliminates snprintf and any interner mutation during spelling lookup. */
-static ScPpSlice sc_pp_format_u64(ScPpArena *arena, uint64_t val) {
-    char digits[21];
-    size_t len = 0;
-    do {
-        digits[len++] = (char)('0' + (val % 10));
-        val /= 10;
-    } while (val != 0);
-    char *out = sc_pp_arena_alloc_bytes(arena, len + 1);
-    for (size_t i = 0; i < len; ++i) {
-        out[i] = digits[len - 1 - i];
-    }
-    out[len] = '\0';
-    return (ScPpSlice){ .data = out, .len = len };
-}
-
-typedef struct ScMacro {
-    ScSymId name;
-    const ScToken *body;
-    size_t body_len;
-    const ScSymId *params;
-    size_t param_count;
-    ScPpSlice builtin_spelling; /* Non-null iff created by sc_pp_define_int. */
-    bool function_like;
-    bool variadic;
-} ScMacro;
-
 typedef struct ScPpState {
-    ScPpArena pp_arena;
+    ScPpExpander *macros;
     ScSourceManager *srcmgr;
     ScInterner *intern;
     ScDiagEngine *diag;
     const ScPpOptions *opts;
 
-    ScMacro *macros;
-    size_t macro_count;
-    size_t macro_cap;
-
     uint32_t include_depth;
-    size_t expansion_work;
     bool has_limits; /* <stdint.h> was included. */
     ScSymId defined;
     ScSymId va_args;
@@ -134,69 +23,6 @@ typedef struct ScPpState {
 
 static constexpr uint32_t SC_PP_MAX_INCLUDE_DEPTH = 64;
 static constexpr uint32_t SC_PP_MAX_IF_DEPTH = 64;
-
-static size_t sc_pp_find_macro_index(const ScPpState *pp, ScSymId name) {
-    for (size_t i = 0; i < pp->macro_count; ++i) {
-        if (pp->macros[i].name == name) {
-            return i;
-        }
-    }
-    return SC_PP_NO_MACRO;
-}
-
-static void sc_pp_define(ScPpState *pp, ScMacro macro) {
-    if (macro.body_len > 0) {
-        ScToken *copy = sc_pp_arena_alloc_array_raw(&pp->pp_arena, macro.body_len, sizeof(ScToken), alignof(ScToken));
-        memcpy(copy, macro.body, macro.body_len * sizeof(*copy));
-        macro.body = copy;
-    } else {
-        macro.body = nullptr;
-    }
-    size_t existing = sc_pp_find_macro_index(pp, macro.name);
-    if (existing != SC_PP_NO_MACRO) {
-        pp->macros[existing] = macro;
-        return;
-    }
-    if (pp->macro_count >= pp->macro_cap) {
-        if (pp->macro_cap > SIZE_MAX / sizeof(ScMacro) / 2) abort();
-        size_t new_cap = pp->macro_cap == 0 ? 32 : pp->macro_cap * 2;
-        ScMacro *nm = realloc(pp->macros, new_cap * sizeof(ScMacro));
-        if (nm == nullptr) {
-            abort();
-        }
-        pp->macros = nm;
-        pp->macro_cap = new_cap;
-    }
-    pp->macros[pp->macro_count++] = macro;
-}
-
-static void sc_pp_undef(ScPpState *pp, ScSymId name) {
-    size_t idx = sc_pp_find_macro_index(pp, name);
-    if (idx != SC_PP_NO_MACRO) {
-        pp->macros[idx] = pp->macros[pp->macro_count - 1];
-        pp->macro_count--;
-    }
-}
-
-static void sc_pp_define_int(ScPpState *pp, const char *name, uint64_t val) {
-    ScToken tok = {
-        .kind = SC_TOK_INT_LIT,
-        .span = sc_span_make(SC_FILE_NONE, 0, 0),
-        .int_val = val,
-    };
-    ScPpSlice decimal = sc_pp_format_u64(&pp->pp_arena, val);
-    sc_pp_define(pp, (ScMacro){
-        .name = sc_intern(pp->intern, name),
-        .body = &tok,
-        .body_len = 1,
-        .builtin_spelling = decimal,
-    });
-}
-
-static bool sc_pp_identifier(ScToken token) {
-    return token.kind == SC_TOK_IDENT ||
-           (token.kind >= SC_TOK_KW_AUTO && token.kind <= SC_TOK_KW_BIT_CAST);
-}
 
 static bool sc_pp_macro_error(ScPpState *pp, ScSpan span, const char *message) {
     sc_diag_error(pp->diag, "SC0029", span, message);
@@ -212,12 +38,11 @@ static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *l
                      nullptr, 0, nullptr, "Rename the macro and update its uses.");
         return false;
     }
-    ScMacro macro = { .name = line[0].sym };
+    ScPpMacro macro = { .name = line[0].sym };
     size_t pos = 1;
     if (pos < count && line[pos].kind == SC_TOK_LPAREN && !line[pos].has_leading_space) {
         macro.function_like = true;
-        ScSymId *params = sc_pp_arena_alloc_array_raw(&pp->pp_arena, count - pos, sizeof(ScSymId), alignof(ScSymId));
-        macro.params = params;
+        macro.params = line + 2;
         ++pos;
         if (pos < count && line[pos].kind != SC_TOK_RPAREN) {
             for (;;) {
@@ -231,11 +56,12 @@ static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *l
                     return sc_pp_macro_error(pp, directive, "expected a macro parameter name or '...'");
                 }
                 for (size_t p = 0; p < macro.param_count; ++p) {
-                    if (params[p] == line[pos].sym) {
+                    if (macro.params[2 * p].sym == line[pos].sym) {
                         return sc_pp_macro_error(pp, line[pos].span, "duplicate macro parameter");
                     }
                 }
-                params[macro.param_count++] = line[pos++].sym;
+                ++macro.param_count;
+                ++pos;
                 if (pos == count || line[pos].kind != SC_TOK_COMMA) break;
                 ++pos;
             }
@@ -256,7 +82,7 @@ static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *l
             return sc_pp_macro_error(pp, line[pos].span, "variadic substitution requires a variadic macro");
         }
     }
-    sc_pp_define(pp, macro);
+    sc_pp_define(pp->macros, &macro);
     return true;
 }
 
@@ -298,7 +124,7 @@ static bool sc_pp_define_limits(ScPpState *pp) {
         const ScToken *line = tokens.data + next;
         do ++next;
         while (tokens.data[next].kind != SC_TOK_EOF && !tokens.data[next].at_bol);
-        if (sc_pp_find_macro_index(pp, line->sym) == SC_PP_NO_MACRO) {
+        if (!sc_pp_is_defined(pp->macros, line->sym)) {
             ok = sc_pp_parse_define(pp, line->span, line, (size_t)(tokens.data + next - line));
         }
     }
@@ -390,450 +216,6 @@ static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const ch
     return sc_srcmgr_load_file(pp->srcmgr, rel_path);
 }
 
-typedef struct ScPpHide {
-    ScSymId name;
-    const struct ScPpHide *next;
-} ScPpHide;
-
-typedef struct ScPpToken {
-    ScToken token;
-    ScSpan spelling;      /* Original token or '##' site when from_paste is set. */
-    ScPpSlice generated;  /* Immutable slice in pp->pp_arena for paste, stringify, or predefined int. */
-    const ScPpHide *hide; /* Immutable node in pp->pp_arena (or nullptr). */
-    bool from_paste;      /* True iff produced by '##'. */
-    bool paste_operator;
-} ScPpToken;
-
-typedef struct ScPpTokens {
-    ScPpToken *data;
-    size_t len, cap;
-} ScPpTokens;
-
-typedef struct ScMacroArg {
-    size_t start, count;
-    ScPpTokens expansion;
-    bool expanded;
-} ScMacroArg;
-
-static constexpr size_t SC_PP_MAX_EXPANSION_WORK = 1000000;
-static constexpr size_t SC_PP_MAX_GENERATED_SPELLING = 1048576;
-
-static void sc_pp_push(ScPpTokens *tokens, ScPpToken tok) {
-    if (tokens->len == tokens->cap) {
-        if (tokens->cap > SIZE_MAX / sizeof(ScPpToken) / 2) abort();
-        size_t cap = tokens->cap == 0 ? 16 : tokens->cap * 2;
-        ScPpToken *data = realloc(tokens->data, cap * sizeof(*data));
-        if (data == nullptr) abort();
-        tokens->data = data;
-        tokens->cap = cap;
-    }
-    tokens->data[tokens->len++] = tok;
-}
-
-static bool sc_pp_charge_expansion(ScPpState *pp, ScSpan span, size_t count) {
-    if (count > SC_PP_MAX_EXPANSION_WORK - pp->expansion_work) {
-        return sc_pp_macro_error(pp, span, "macro expansion exceeds the preprocessing token limit");
-    }
-    pp->expansion_work += count;
-    return true;
-}
-
-static bool sc_pp_add_replacement(ScPpState *pp, ScPpTokens *out, ScPpToken token) {
-    if (!sc_pp_charge_expansion(pp, token.token.span, 1)) return false;
-    sc_pp_push(out, token);
-    return true;
-}
-
-static bool sc_pp_hidden(const ScPpHide *hide, ScSymId name) {
-    for (; hide != nullptr; hide = hide->next) {
-        if (hide->name == name) return true;
-    }
-    return false;
-}
-
-static const ScPpHide *sc_pp_hide(ScPpState *pp, const ScPpHide *hide, ScSymId name) {
-    ScPpHide *entry = sc_pp_arena_alloc_aligned(&pp->pp_arena, sizeof(ScPpHide), alignof(ScPpHide));
-    *entry = (ScPpHide){ .name = name, .next = hide };
-    return entry;
-}
-
-static const ScPpHide *sc_pp_intersect(ScPpState *pp, const ScPpHide *a, const ScPpHide *b) {
-    if (a == b) return a;
-    const ScPpHide *result = nullptr;
-    for (; a != nullptr && b != nullptr; a = a->next) {
-        if (sc_pp_hidden(b, a->name)) result = sc_pp_hide(pp, result, a->name);
-    }
-    return result;
-}
-
-static const ScPpHide *sc_pp_union(ScPpState *pp, const ScPpHide *a, const ScPpHide *b) {
-    for (; b != nullptr; b = b->next) {
-        if (!sc_pp_hidden(a, b->name)) a = sc_pp_hide(pp, a, b->name);
-    }
-    return a;
-}
-
-/* Strictly pure spelling lookup: zero allocations, zero mutations.
- * Under WF(PPState), every non-EOF ScPpToken has either a committed slice
- * in pp->pp_arena or an in-bounds span in pp->srcmgr. */
-static ScPpSlice sc_pp_text(const ScPpState *pp, ScPpToken token) {
-    if (token.generated.data != nullptr) {
-        return token.generated;
-    }
-    const ScSourceFile *file = sc_srcmgr_get(pp->srcmgr, token.spelling.file_id);
-    if (file != nullptr) {
-        size_t off = ((size_t)token.token.spelling_offset_hi << 32) | token.spelling.offset;
-        size_t len = ((size_t)token.token.spelling_len_hi << 32) | token.spelling.len;
-        return (ScPpSlice){ .data = file->content + off, .len = len };
-    }
-    return (ScPpSlice){ .data = "", .len = 0 };
-}
-
-static bool sc_pp_paste(ScPpState *pp, ScPpToken paste, ScPpToken left, ScPpToken right, ScPpToken *out) {
-    if (left.token.kind == SC_TOK_EOF || right.token.kind == SC_TOK_EOF) {
-        *out = left.token.kind == SC_TOK_EOF ? right : left;
-        out->token.has_leading_space = left.token.has_leading_space;
-        return true;
-    }
-    ScSpan span = paste.token.span;
-    ScPpSlice first = sc_pp_text(pp, left);
-    ScPpSlice second = sc_pp_text(pp, right);
-    if (first.len > SC_PP_MAX_GENERATED_SPELLING || second.len > SC_PP_MAX_GENERATED_SPELLING - first.len) {
-        return sc_pp_macro_error(pp, span, "token pasting exceeds the generated spelling limit");
-    }
-    size_t total = first.len + second.len;
-    /* Allocate directly in the monotonic arena: previous chunks never move,
-     * so first.data and second.data stay valid through the copies and the
-     * resulting generated slice outlives the temporary scanner. */
-    char *text = sc_pp_arena_alloc_bytes(&pp->pp_arena, total + 1);
-    if (first.len > 0) memcpy(text, first.data, first.len);
-    if (second.len > 0) memcpy(text + first.len, second.data, second.len);
-    text[total] = '\0';
-
-    ScSourceManager source = {};
-    sc_srcmgr_init(&source);
-    ScFileId file = sc_srcmgr_add_buffer(&source, "<macro paste>", text, total);
-    ScTokenVec tokens = {};
-    ScDiagEngine diag = *pp->diag;
-    diag.srcmgr = &source;
-    diag.out = nullptr;
-    diag.error_count = 0;
-    bool ok = sc_lex_file(&source, pp->intern, &diag, file, &tokens) && !sc_diag_has_errors(&diag) &&
-              tokens.len == 2 && tokens.data[0].span.len == total;
-    /* Another macro can complete or stringize an invalid numeric literal. */
-    bool pp_number = !ok && sc_lex_is_pp_number(text, total);
-    if (ok || pp_number) {
-        ScToken lexed = ok ? tokens.data[0] : (ScToken){ .kind = SC_TOK_PP_NUMBER };
-        *out = (ScPpToken){ .token = lexed,
-                            .spelling = paste.spelling,
-                            .generated = { .data = text, .len = total },
-                            .hide = sc_pp_intersect(pp, left.hide, right.hide),
-                            .from_paste = true };
-        out->token.span = span;
-        out->token.has_leading_space = left.token.has_leading_space;
-    }
-    sc_srcmgr_destroy(&source);
-    sc_tokvec_destroy(&tokens);
-    return ok || pp_number || sc_pp_macro_error(pp, span, "'##' must produce a single valid token");
-}
-
-static bool sc_pp_stringize(ScPpState *pp, ScToken marker, const ScPpTokens *src, size_t start, size_t count,
-                            ScPpToken *out) {
-    size_t size = 0;
-    for (size_t i = 0; i < count; ++i) {
-        ScPpToken tok = src->data[start + i];
-        if (tok.token.kind == SC_TOK_EOF) continue;
-        ScPpSlice text = sc_pp_text(pp, tok);
-        if (text.len >= SC_PP_MAX_GENERATED_SPELLING - size) {
-            return sc_pp_macro_error(pp, marker.span, "stringification exceeds the generated spelling limit");
-        }
-        size += text.len + 1;
-    }
-    char *value = sc_pp_arena_alloc_bytes(&pp->pp_arena, size + 1);
-    char *spelling = sc_pp_arena_alloc_bytes(&pp->pp_arena, 2 * size + 3);
-    size_t used = 0, spelled = 0;
-    bool space = false;
-    spelling[spelled++] = '"';
-    for (size_t i = 0; i < count; ++i) {
-        ScPpToken tok = src->data[start + i];
-        space |= tok.token.has_leading_space;
-        if (tok.token.kind == SC_TOK_EOF) continue;
-        if (used != 0 && space) {
-            value[used++] = ' ';
-            spelling[spelled++] = ' ';
-        }
-        space = false;
-        ScPpSlice text = sc_pp_text(pp, tok);
-        for (size_t c = 0; c < text.len; ++c) {
-            value[used++] = text.data[c];
-            if (text.data[c] == '"' || text.data[c] == '\\') spelling[spelled++] = '\\';
-            spelling[spelled++] = text.data[c];
-        }
-    }
-    value[used] = '\0';
-    spelling[spelled++] = '"';
-    spelling[spelled] = '\0';
-    marker.kind = SC_TOK_STR_LIT;
-    marker.sym = sc_intern_n(pp->intern, value, used);
-    *out = (ScPpToken){ .token = marker, .generated = { .data = spelling, .len = spelled } };
-    return true;
-}
-
-static size_t sc_pp_macro_param(const ScPpState *pp, size_t macro_idx, ScToken token) {
-    if (!sc_pp_identifier(token)) return SIZE_MAX;
-    const ScMacro *m = &pp->macros[macro_idx];
-    for (size_t p = 0; p < m->param_count; ++p) {
-        if (m->params[p] == token.sym) return p;
-    }
-    return m->variadic && token.sym == pp->va_args ? m->param_count : SIZE_MAX;
-}
-
-/* Expansion consumes a stack whose last element is the next input token.
- * Replacement tokens go back onto this stack before the unconsumed source. */
-static bool sc_pp_expand(ScPpState *pp, const ScPpTokens *src, size_t start, size_t count, ScPpTokens *out);
-
-/* Transactional cache publication: expand into a disjoint local ScPpTokens and
- * commit to args[arg_idx].expansion + expanded = true ONLY on success. */
-static bool sc_pp_expand_arg(ScPpState *pp, ScSpan span, const ScPpTokens *raw,
-                             ScMacroArg *args, size_t arg_idx) {
-    if (args[arg_idx].expanded) return true;
-    if (!sc_recursion_enter(pp->diag, span)) return false;
-    ScPpTokens local = {};
-    bool ok = sc_pp_expand(pp, raw, args[arg_idx].start, args[arg_idx].count, &local);
-    sc_recursion_leave(pp->diag);
-    if (!ok) {
-        free(local.data);
-        return false;
-    }
-    args[arg_idx].expansion = local;
-    args[arg_idx].expanded = true;
-    return true;
-}
-
-static bool sc_pp_read_args(ScPpState *pp, size_t macro_idx, ScPpTokens *input, ScSpan span,
-                            ScPpTokens *raw, ScMacroArg *args, const ScPpHide **closing_hide) {
-    size_t param_count = pp->macros[macro_idx].param_count;
-    bool variadic = pp->macros[macro_idx].variadic;
-    --input->len; /* '(' */
-    size_t index = 0, depth = 0;
-    while (input->len > 0) {
-        ScPpToken current = input->data[--input->len];
-        ScTokKind kind = current.token.kind;
-        if (depth == 0 && kind == SC_TOK_RPAREN) {
-            *closing_hide = current.hide;
-            if ((!variadic && param_count == 0 && raw->len != 0) ||
-                (param_count != 0 && index + 1 < param_count)) {
-                return sc_pp_macro_error(pp, span, "wrong number of macro arguments");
-            }
-            return true;
-        }
-        if (depth == 0 && kind == SC_TOK_COMMA && (!variadic || index < param_count)) {
-            ++index;
-            if (!variadic && index >= param_count) {
-                return sc_pp_macro_error(pp, span, "wrong number of macro arguments");
-            }
-            args[index].start = raw->len;
-        } else {
-            if (kind == SC_TOK_LPAREN) ++depth;
-            if (kind == SC_TOK_RPAREN) --depth;
-            if (args != nullptr) ++args[index].count;
-            sc_pp_push(raw, current);
-        }
-    }
-    return sc_pp_macro_error(pp, span, "unterminated function-like macro invocation");
-}
-
-static bool sc_pp_substitute(ScPpState *pp, size_t macro_idx, size_t body_start, size_t body_count,
-                             ScSpan call, const ScPpTokens *raw, ScMacroArg *args, ScPpTokens *out);
-
-static bool sc_pp_finish_pastes(ScPpState *pp, ScSpan call, ScPpTokens *tokens) {
-    size_t used = 0;
-    for (size_t i = 0; i < tokens->len; ++i) {
-        ScPpToken current = tokens->data[i];
-        if (current.paste_operator) {
-            if (used == 0 || i + 1 == tokens->len || tokens->data[i + 1].paste_operator) {
-                return sc_pp_macro_error(pp, call, "'##' requires tokens on both sides");
-            }
-            ScPpToken pasted = {};
-            if (!sc_pp_paste(pp, current, tokens->data[used - 1], tokens->data[++i], &pasted)) {
-                return false;
-            }
-            tokens->data[used - 1] = pasted;
-        } else {
-            tokens->data[used++] = current;
-        }
-    }
-    tokens->len = used;
-    return true;
-}
-
-static bool sc_pp_substitute(ScPpState *pp, size_t macro_idx, size_t body_start, size_t body_count,
-                             ScSpan call, const ScPpTokens *raw, ScMacroArg *args, ScPpTokens *out) {
-    for (size_t i = 0; i < body_count; ++i) {
-        const ScToken *body = pp->macros[macro_idx].body + body_start;
-        bool function_like = pp->macros[macro_idx].function_like;
-        bool variadic = pp->macros[macro_idx].variadic;
-        size_t param_count = pp->macros[macro_idx].param_count;
-        ScPpSlice builtin_spelling = pp->macros[macro_idx].builtin_spelling;
-
-        size_t start = i;
-        bool stringify = function_like && body[i].kind == SC_TOK_HASH;
-        if (stringify && ++i == body_count) return sc_pp_macro_error(pp, call, "'#' requires a macro parameter");
-        ScToken tok = body[i];
-        ScPpToken replacement = { .token = tok, .spelling = tok.span,
-                                  .generated = builtin_spelling,
-                                  .paste_operator = tok.kind == SC_TOK_HASH2 };
-        replacement.token.span = call;
-        size_t p = sc_pp_macro_param(pp, macro_idx, tok);
-        if (variadic && sc_pp_identifier(tok) && tok.sym == pp->va_opt) {
-            if (++i == body_count || body[i].kind != SC_TOK_LPAREN) {
-                return sc_pp_macro_error(pp, call, "expected '(' after __VA_OPT__");
-            }
-            size_t first = i + 1, depth = 1;
-            while (++i < body_count) {
-                if (body[i].kind == SC_TOK_LPAREN) ++depth;
-                if (body[i].kind == SC_TOK_RPAREN && --depth == 0) break;
-                if (sc_pp_identifier(body[i]) && body[i].sym == pp->va_opt) {
-                    return sc_pp_macro_error(pp, call, "__VA_OPT__ cannot contain another __VA_OPT__");
-                }
-            }
-            if (i == body_count) return sc_pp_macro_error(pp, call, "unterminated __VA_OPT__");
-            if (!sc_pp_expand_arg(pp, call, raw, args, param_count)) return false;
-            ScPpTokens optional = {};
-            bool ok = args[param_count].expansion.len == 0 ||
-                      (sc_pp_substitute(pp, macro_idx, body_start + first, i - first, call, raw, args, &optional) &&
-                       sc_pp_finish_pastes(pp, call, &optional));
-            if (ok && stringify) {
-                ok = sc_pp_stringize(pp, replacement.token, &optional, 0, optional.len, &replacement);
-            } else if (ok && optional.len != 0) {
-                optional.data[0].token.has_leading_space = tok.has_leading_space;
-                for (size_t j = 0; j < optional.len && ok; ++j) {
-                    ok = sc_pp_add_replacement(pp, out, optional.data[j]);
-                }
-                free(optional.data);
-                if (!ok) return false;
-                continue;
-            } else {
-                replacement.token.kind = SC_TOK_EOF; /* placemarker for paste */
-            }
-            free(optional.data);
-            if (!ok) return false;
-        } else if (p != SIZE_MAX) {
-            if (stringify) {
-                if (!sc_pp_stringize(pp, replacement.token, raw, args[p].start, args[p].count, &replacement)) {
-                    return false;
-                }
-            } else {
-                bool adjacent_paste = (i > 0 && body[i - 1].kind == SC_TOK_HASH2) ||
-                                      (i + 1 < body_count && body[i + 1].kind == SC_TOK_HASH2);
-                const ScPpTokens *arg_src = raw;
-                size_t arg_start = args[p].start;
-                size_t arg_len = args[p].count;
-                if (!adjacent_paste) {
-                    if (!sc_pp_expand_arg(pp, call, raw, args, p)) return false;
-                    arg_src = &args[p].expansion;
-                    arg_start = 0;
-                    arg_len = args[p].expansion.len;
-                }
-                if (arg_len != 0) {
-                    for (size_t j = 0; j < arg_len; ++j) {
-                        ScPpToken sub = arg_src->data[arg_start + j];
-                        if (j == 0) sub.token.has_leading_space = tok.has_leading_space;
-                        if (!sc_pp_add_replacement(pp, out, sub)) return false;
-                    }
-                    continue;
-                }
-                replacement.token.kind = SC_TOK_EOF;
-            }
-        } else if (stringify) {
-            return sc_pp_macro_error(pp, call, "'#' requires a macro parameter");
-        }
-        replacement.token.has_leading_space = pp->macros[macro_idx].body[body_start + start].has_leading_space;
-        if (!sc_pp_add_replacement(pp, out, replacement)) return false;
-    }
-    return true;
-}
-
-static bool sc_pp_expand_macro(ScPpState *pp, size_t macro_idx, ScPpToken name, ScPpTokens *input) {
-    ScSpan call = name.token.span;
-    ScSymId macro_name = pp->macros[macro_idx].name;
-    bool function_like = pp->macros[macro_idx].function_like;
-    size_t body_len = pp->macros[macro_idx].body_len;
-    size_t count = pp->macros[macro_idx].param_count + pp->macros[macro_idx].variadic;
-    ScMacroArg *args = count != 0 ? calloc(count, sizeof(*args)) : nullptr;
-    if (count != 0 && args == nullptr) abort();
-    ScPpTokens raw = {}, body = {};
-    const ScPpHide *closing_hide = nullptr;
-    bool ok = sc_pp_charge_expansion(pp, call, 1) &&
-              (!function_like || sc_pp_read_args(pp, macro_idx, input, call, &raw, args, &closing_hide)) &&
-              sc_pp_substitute(pp, macro_idx, 0, body_len, call, &raw, args, &body) &&
-              sc_pp_finish_pastes(pp, call, &body);
-    if (ok) {
-        const ScPpHide *hide = function_like ? sc_pp_intersect(pp, name.hide, closing_hide) : name.hide;
-        hide = sc_pp_hide(pp, hide, macro_name);
-        /* The tokens of an argument mostly share a hide set, so the last union is kept.
-         * Hide nodes never change or move, so tokens can share it too. */
-        const ScPpHide *last_hide = nullptr, *last_union = hide;
-        size_t used = 0;
-        bool gap = false; /* Space since the last token kept, but not before the whole body. */
-        for (size_t i = 0; i < body.len; ++i) {
-            ScPpToken sub = body.data[i];
-            gap |= i != 0 && sub.token.has_leading_space;
-            if (sub.token.kind == SC_TOK_EOF) continue;
-            sub.token.has_leading_space = used == 0 ? name.token.has_leading_space : gap;
-            if (sub.hide == nullptr) {
-                sub.hide = hide;
-            } else {
-                if (sub.hide != last_hide) {
-                    last_hide = sub.hide;
-                    last_union = sc_pp_union(pp, hide, sub.hide);
-                }
-                sub.hide = last_union;
-            }
-            body.data[used++] = sub;
-            gap = false;
-        }
-        gap |= used == 0 && name.token.has_leading_space;
-        if (input->len != 0) input->data[input->len - 1].token.has_leading_space |= gap;
-        for (size_t i = used; i > 0; --i) sc_pp_push(input, body.data[i - 1]);
-    }
-    for (size_t i = 0; i < count; ++i) free(args[i].expansion.data);
-    free(args);
-    free(raw.data);
-    free(body.data);
-    return ok;
-}
-
-static bool sc_pp_expand(ScPpState *pp, const ScPpTokens *src, size_t start, size_t count, ScPpTokens *out) {
-    ScPpTokens input = {};
-    for (size_t i = count; i > 0; --i) sc_pp_push(&input, src->data[start + i - 1]);
-    bool ok = true;
-    while (input.len > 0 && ok) {
-        ScPpToken item = input.data[--input.len];
-        ScToken tok = item.token;
-        size_t macro_idx = sc_pp_identifier(tok) ? sc_pp_find_macro_index(pp, tok.sym) : SC_PP_NO_MACRO;
-        if (macro_idx != SC_PP_NO_MACRO && !sc_pp_hidden(item.hide, pp->macros[macro_idx].name) &&
-            (!pp->macros[macro_idx].function_like ||
-             (input.len > 0 && input.data[input.len - 1].token.kind == SC_TOK_LPAREN))) {
-            ok = sc_pp_expand_macro(pp, macro_idx, item, &input);
-        } else {
-            sc_pp_push(out, item);
-        }
-    }
-    free(input.data);
-    return ok;
-}
-
-static bool sc_pp_expand_line(ScPpState *pp, const ScToken *raw, size_t count, ScPpTokens *out) {
-    ScPpTokens source = {};
-    for (size_t i = 0; i < count; ++i) {
-        sc_pp_push(&source, (ScPpToken){ .token = raw[i], .spelling = raw[i].span });
-    }
-    bool ok = sc_pp_expand(pp, &source, 0, source.len, out);
-    free(source.data);
-    return ok;
-}
-
 static void sc_pp_token_error(ScPpState *pp, const ScPpToken *token, const char *message, const char *help) {
     ScSpan span = token->token.span, spelling = token->spelling;
     const char *location = !token->from_paste ? "token in the macro definition" :
@@ -860,7 +242,7 @@ static bool sc_pp_push_source_token(ScPpState *pp, ScTokenVec *out, const ScPpTo
 }
 
 static bool sc_pp_expand_source(ScPpState *pp, const ScToken *raw, size_t count, ScTokenVec *out) {
-    while (count != 0 && (!sc_pp_identifier(*raw) || sc_pp_find_macro_index(pp, raw->sym) == SC_PP_NO_MACRO)) {
+    while (count != 0 && (!sc_pp_identifier(*raw) || !sc_pp_is_defined(pp->macros, raw->sym))) {
         ScPpToken token = { .token = *raw, .spelling = raw->span };
         ++raw;
         if (!sc_pp_push_source_token(pp, out, &token)) return false;
@@ -868,7 +250,7 @@ static bool sc_pp_expand_source(ScPpState *pp, const ScToken *raw, size_t count,
     }
     if (count == 0) return true;
     ScPpTokens expanded = {};
-    bool ok = sc_pp_expand_line(pp, raw, count, &expanded);
+    bool ok = sc_pp_expand_line(pp->macros, raw, count, &expanded);
     if (ok) {
         for (size_t i = 0; i < expanded.len; ++i) {
             ok = sc_pp_push_source_token(pp, out, &expanded.data[i]);
@@ -1003,7 +385,7 @@ static bool sc_pp_eval_tokens(ScPpState *pp, ScSpan span, const ScPpTokens *line
 static bool sc_pp_eval_integer_expr(ScPpState *pp, ScSpan span, const ScToken *line, size_t count,
                                     ScPpValue *result) {
     ScPpTokens expanded = {};
-    bool ok = sc_pp_expand_line(pp, line, count, &expanded);
+    bool ok = sc_pp_expand_line(pp->macros, line, count, &expanded);
     for (size_t i = 0; ok && i < expanded.len; ++i) ok = sc_pp_validate_source_token(pp, &expanded.data[i]);
     if (ok) ok = sc_pp_eval_tokens(pp, span, &expanded, result);
     free(expanded.data);
@@ -1025,7 +407,7 @@ static bool sc_pp_eval_if_expr(ScPpState *pp, ScSpan span, const ScToken *line, 
                 break;
             }
             tok.kind = SC_TOK_INT_LIT;
-            tok.int_val = sc_pp_find_macro_index(pp, line[i].sym) != SC_PP_NO_MACRO;
+            tok.int_val = sc_pp_is_defined(pp->macros, line[i].sym);
             if (parens) ++i;
         }
         sc_tokvec_push(&prepared, tok);
@@ -1068,7 +450,7 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
             sc_pp_push(&expanded, (ScPpToken){ .token = line[i], .spelling = line[i].span });
         }
     } else {
-        ok = sc_pp_expand_line(pp, line, count, &expanded);
+        ok = sc_pp_expand_line(pp->macros, line, count, &expanded);
     }
     if (!ok) {
         free(expanded.data);
@@ -1082,7 +464,7 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
                expanded.data[expanded.len - 1].token.kind == SC_TOK_GT) {
         size_t used = 0;
         for (size_t i = 1; i + 1 < expanded.len; ++i) {
-            ScPpSlice text = sc_pp_text(pp, expanded.data[i]);
+            ScPpSlice text = sc_pp_text(pp->srcmgr, &expanded.data[i]);
             if (text.len >= sizeof(angle) - used || expanded.data[i].token.kind == SC_TOK_GT) {
                 ok = false;
                 break;
@@ -1203,7 +585,7 @@ static bool sc_pp_embed(ScPpState *pp, ScFileId current, ScSpan span,
 
 static bool sc_pp_line_directive(ScPpState *pp, ScSpan span, const ScToken *args, size_t arg_count) {
     ScPpTokens expanded = {};
-    bool ok = sc_pp_expand_line(pp, args, arg_count, &expanded);
+    bool ok = sc_pp_expand_line(pp->macros, args, arg_count, &expanded);
     for (size_t i = 0; ok && i < expanded.len; ++i) {
         ok = sc_pp_validate_source_token(pp, &expanded.data[i]);
     }
@@ -1228,7 +610,7 @@ static bool sc_pp_line_directive(ScPpState *pp, ScSpan span, const ScToken *args
 static bool sc_pp_eval_defined(ScPpState *pp, ScSpan span, const ScToken *args, size_t count, bool wanted,
                                const char *message, bool *result) {
     if (count != 1 || !sc_pp_identifier(args[0])) return sc_pp_macro_error(pp, span, message);
-    *result = (sc_pp_find_macro_index(pp, args[0].sym) != SC_PP_NO_MACRO) == wanted;
+    *result = sc_pp_is_defined(pp->macros, args[0].sym) == wanted;
     return true;
 }
 
@@ -1336,7 +718,7 @@ static bool sc_pp_process_directive(ScPpState *pp, ScFileId file_id, ScPpCondSta
         if (arg_count != 1 || !sc_pp_identifier(args[0])) {
             return sc_pp_macro_error(pp, dir.span, "expected a single macro name after #undef");
         }
-        sc_pp_undef(pp, args[0].sym);
+        sc_pp_undef(pp->macros, args[0].sym);
         return true;
     }
     if (strcmp(dir_name, "embed") == 0) {
@@ -1437,12 +819,12 @@ bool sc_preprocess_file(ScArena *arena,
         .va_args = sc_intern(intern, "__VA_ARGS__"),
         .va_opt = sc_intern(intern, "__VA_OPT__"),
     };
-    sc_pp_define_int(&pp, "__SAFEC23__", 1);
-    sc_pp_define_int(&pp, "__STDC_VERSION__", 202311);
+    pp.macros = sc_pp_expander_new(srcmgr, intern, diag);
+    sc_pp_define_int(pp.macros, "__SAFEC23__", 1);
+    sc_pp_define_int(pp.macros, "__STDC_VERSION__", 202311);
 
     bool ok = sc_pp_process_file(&pp, root_file, out_tokens);
-    free(pp.macros);
-    sc_pp_arena_destroy(&pp.pp_arena);
+    sc_pp_expander_free(pp.macros);
 
     if (ok) {
         ScToken eof = {

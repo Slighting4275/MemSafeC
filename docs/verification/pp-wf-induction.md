@@ -1,6 +1,6 @@
 # Preprocessor Structural Refactor and Unified Inductive Proof (`WF(PPState)`)
 
-**Scope:** `src/front/pp.c` macro expansion after the monotonic-arena, pure-spelling, transactional-cache, and zero-interior-pointer refactor on branch `refactor/pp-wf-induction` (decision recorded in [ADR 0007](../adr/0007-pp-monotonic-state-and-bindgen-tcb.md)). Historical frozen GD35–GD44 records ([gd44/ledger.md](gd44/ledger.md), [gd35/obligations.tsv](gd35/obligations.tsv), [gd35/facts.tsv](gd35/facts.tsv), [gd35/cycle.tsv](gd35/cycle.tsv)) remain untouched.
+**Scope:** Macro expansion and the directive loop: `src/front/pp_expand.sc` with `src/front/pp_expand_host.c`, and `src/front/pp.c`. The representation was first changed on branch `refactor/pp-wf-induction` (decision recorded in [ADR 0007](../adr/0007-pp-monotonic-state-and-bindgen-tcb.md)). Stage 9b then moved expansion to Safe C23 ([assessment](../SELF_HOSTING_ASSESSMENT.md#stage-9b-macro-expansion)). Historical frozen GD35–GD44 records ([gd44/ledger.md](gd44/ledger.md), [gd35/obligations.tsv](gd35/obligations.tsv), [gd35/facts.tsv](gd35/facts.tsv), [gd35/cycle.tsv](gd35/cycle.tsv)) remain untouched.
 
 ## 1. Root Causes That Created the GD35–GD44 Mutual-Recursion Cycle
 
@@ -11,60 +11,64 @@ In the pre-refactor `src/front/pp.c`, five parent rows (`P03`, `P05`, `P06`, `P0
 3. **Non-transactional `sc_pp_expand_arg` (formerly `pp.c:411-418`)**: Passed `&arg->expansion` directly as the recursive child output descriptor and set `arg->expanded = true` unconditionally even when `ok == false`, making poisoned partial caches representable and aliasing parent `args[]` across arbitrary recursion (`03a`, `03c`, `09a`, `09b`, `P03 ↔ P05`).
 4. **Live interior pointers across calls**: `&tokens->data[used - 1]` passed into `sc_pp_paste`, raw `const ScPpToken *data` pointers into `raw->data`/`arg->expansion.data` held across `sc_pp_add_replacement`/`sc_pp_stringize`, and raw `const ScMacro *` pointers into reallocatable `pp->macros` (`03a`, `05b`, `05c`, `12b.1`, `12d`).
 
-## 2. Structural Refactor Making Each Hazard Unrepresentable
+## 2. The Shipped Expander and the Hazards It Cannot Have
 
-- **Private monotonic chunked arena (`ScPpArena` inside `ScPpState`)**: Linked list of fixed-capacity chunks (minimum 4096 bytes), append-only, never `realloc`'d, never reset mid-run, freed only at `sc_preprocess_file` teardown. Holds all generated spellings (`ScPpSlice`), all `ScPpHide` nodes, and all copied macro bodies and parameter lists.
-- **Strictly pure `sc_pp_text(const ScPpState *pp, ScPpToken token)`**: Zero allocations, zero mutations, zero `snprintf`, zero `sc_intern_n`. Predefined integer macros (`__SAFEC23__`, `__STDC_VERSION__`) eagerly format their base-10 spelling into `pp->pp_arena` inside `sc_pp_define_int` using a total pure `uint64_t` loop (`sc_pp_format_u64`).
-- **Transactional cache publication (`sc_pp_expand_arg`)**: Expands into a fresh stack-local `ScPpTokens local = {}`. On failure, frees `local.data` and leaves `args[arg_idx]` untouched (`expanded == false`, `expansion == {nullptr, 0, 0}`). Commits `args[arg_idx].expansion = local; args[arg_idx].expanded = true;` only on `ok == true`.
-- **Zero interior element pointers / macro pointers across calls**:
-  - `sc_pp_finish_pastes` passes a local `ScPpToken pasted = {}` to `sc_pp_paste` and writes `tokens->data[used - 1] = pasted` only on success.
-  - `sc_pp_expand`, `sc_pp_stringize`, and `sc_pp_substitute` pass `(const ScPpTokens *src, size_t start, size_t count)` or index `src->data[start + i]` by value.
-  - Macro lookup returns `size_t` index (`SC_PP_NO_MACRO` when absent); `sc_pp_expand_macro`, `sc_pp_read_args`, `sc_pp_substitute`, and `sc_pp_macro_param` take `size_t macro_idx` instead of `const ScMacro *`.
+Since Stage 9b the table of macros and their expansion are the Safe C23 module `src/front/pp_expand.sc`, behind `src/front/pp_expand.h`. `src/front/pp_expand_host.c` is the C side: it keeps the caller's tokens and the arrays the module works in, spells what `#` and `##` make, and reports errors. `pp.c` reads directives and passes lines. Stage 0 links the C code that was in `pp.c`, now `src/front/pp_expand.c`, and `make selfhost-wf-test` compares the two. Sections 2 to 4 are about the shipped pair.
 
-## 3. Global Invariant `WF(PPState)` and Chunk Monotonicity
+- **No recursion.** A list being expanded is a `PmFrame`. An argument that has to be expanded suspends its list in `frames` (`expand_argument`), and the end of the argument's list resumes it (`end_list`). Nothing of a suspended list is on the C stack, so there is no parent state that a child could reach through a pointer.
+- **Indices for everything.** A `PmToken` has the numbers of the caller's tokens for its value (`what`) and its place (`where`), and of a hide-set node (`hide`, 0 for none). Macros, parameters, arguments and frames are found by index too. No pointer into an array is kept, so an array may move whenever it grows. Every access has a bounds check, and one that fails traps.
+- **Stop and ask.** The module cannot call C. Where it needs a longer array (`PM_GROW`), a joined token (`PM_PASTE`) or a string (`PM_STRING`), `sc_pp_expand_core_run` returns that status with the request in `PmRun`, and the C side answers and calls again. All state is in `PmRun` and the arrays, and `now.phase` says where to go on. `PM_GROW` is returned before the token at hand is touched, and how far the step got is in the frame, so calling again goes on from there.
+- **An argument has its expansion only when it is complete.** `end_list` is the one place that sets `expanded`. After an error the module is not called again, so the argument that it was in stays without.
+- **A pure `sc_pp_text`.** It takes the source manager and a token, both `const`, and returns the generated spelling or a piece of the source. `sc_pp_define_int` writes the digits when the macro is defined.
+- **Spellings do not move.** What `#`, `##` and `sc_pp_define_int` spell is in a `ScArena` of the expander, which only grows and is freed with it.
 
-Let `committed(S)` denote the set of `(addr, len, bytes)` subintervals already allocated in `S.pp_arena` (where each chunk `c` satisfies `0 <= c.used <= c.cap` and its committed prefix is `[c.data, c.data + c.used)`).
+## 3. Global Invariant `WF(PPState)` and Monotonicity
 
-**Monotonicity (`MONO(S, S')`):** Every transition `S -> S'` prior to `sc_preprocess_file` teardown satisfies `committed(S) ⊆ committed(S')` — no existing chunk in `S.pp_arena` is ever freed, moved, resized, or overwritten within its committed prefix.
+Let $S$ be an expander between two steps of the module, with the arrays of `PmTables`, the state `PmRun`, and the caller's `items`.
 
-**Well-Formedness (`WF(S)`):** Holds at every transition boundary during `sc_preprocess_file`:
+**Monotonicity (`MONO(S, S')`)** for every step, answer and definition:
 
-1. **Arena & Hide-DAG integrity (`WF_arena`)**: `S.pp_arena` is a finite acyclic list of disjoint heap chunks with `0 <= c.used <= c.cap`. Every non-null `ScPpHide *h` reachable from any live `ScPpToken` resides in `committed(S)`, is immutable, and terminates in `nullptr` after finitely many steps within `committed(S)`.
-2. **Token payload validity (`WF_tok(S, t)`)**: For every live `ScPpToken t` entering or produced by macro/include/source expansion (`sc_pp_expand_line`, `sc_pp_expand`, `sc_pp_expand_source`, `sc_pp_include` — every token that can ever reach `sc_pp_text`; only the diagnostic-only `SC_TOK_EOF` fallback in `sc_pp_integer_error` has `file_id == SC_FILE_NONE` and never enters `sc_pp_text`):
-   - If `t.token.kind != SC_TOK_EOF`, then either:
-     - `t.generated.data != nullptr` and `[t.generated.data, t.generated.data + t.generated.len + 1) ⊆ committed(S)` (NUL-terminated at `+len`), **or**
-     - `t.generated.data == nullptr` and `t.spelling.file_id` is registered in `S.srcmgr` with `off + len <= file->len` (where `off` and `len` combine `spelling_offset_hi`/`spelling.offset` and `spelling_len_hi`/`spelling.len`).
-   - `t.hide` satisfies `WF_arena`.
-   - Every `t.token.sym != SC_SYM_NONE` is a live `ScSymId` in `S.intern`.
-3. **Macro table immutability (`WF_macros`)**: For every `0 <= k < S.macro_count`:
-   - `m.body_len == 0` or `[m.body, m.body + m.body_len)` lies in `committed(S)`; `m.param_count == 0` or `[m.params, m.params + m.param_count)` lies in `committed(S)`.
-   - Either `m.builtin_spelling.data != nullptr` (slice in `committed(S)`, NUL-terminated) or every token in `m.body` has a valid in-bounds span in `S.srcmgr`.
-   - During `sc_pp_expand` and all callees, `S.macros[0..S.macro_count)` is never modified.
-4. **Transactional argument cache & slice bounds (`WF_args`)**: In every active `sc_pp_expand_macro` frame after `sc_pp_read_args` returns `true`:
-   - `raw` is frozen and every `raw.data[0..raw.len)` satisfies `WF_tok(S, ·)`.
-   - For every `0 <= p < param_count + variadic`: `args[p].start + args[p].count <= raw.len`.
-   - Either `!args[p].expanded && args[p].expansion == {nullptr, 0, 0}`, **or** `args[p].expanded` and `args[p].expansion` is a completely expanded, disjoint `ScPpTokens` whose elements all satisfy `WF_tok(S, ·)`.
-5. **Disjoint vectors & zero live interior pointers (`WF_vecs`)**: Every live `ScPpTokens` (`input`, `raw`, `body`, `optional`, `local`, committed `args[p].expansion`, `source`, `expanded`) owns a distinct heap buffer (or `{nullptr, 0, 0}`) with `len <= cap`, all `[0..len)` initialized and satisfying `WF_tok(S, ·)`. No live element pointer into any reallocatable vector is retained across a mutating call.
+- No byte in the `text` arena changes or moves until `sc_pp_expander_free`.
+- `items[..tables.tokens.len]`, the tokens of the macros' definitions, is only added to, by `sc_pp_define`. The rest of `items` belongs to the current line and is only added to until the line is done.
+- During an expansion, `hides[1..hide_count]` is only added to and no node in it changes. The next line starts again from 1. Its tokens have the set 0 at first, and none of an earlier line are left in the arrays that count.
+- `macros`, `tokens` and `params` are `const` to the module's expansion. Only `sc_pp_define` and `sc_pp_undef` change them, and `pp.c` calls those between lines.
+- An array never becomes shorter, and one that grows keeps what it holds.
 
-## 4. Primitive Transition Preservation (Inductive Step)
+**Well-formedness (`WF(S)`)** holds each time the module stops, and before each step:
 
-Because every transition satisfies `MONO(S, S')`, any `WF_tok(S, t)` payload backed by `committed(S)` or immutable `S.srcmgr` file buffers is **automatically preserved** in `S'` without re-proving per-caller frames.
+1. **Hide sets (`WF_hide`)**: a set is 0 or an index below `hide_count`. The `next` of a node is below the node itself, so every list ends. `length` is the number of nodes in it. A set names no macro twice, because a name is added only if it is not hidden, so `length` is at most the number of macros and does not wrap.
+2. **Tokens (`WF_tok`)**: for every token in `input[..input_len]`, `work[..work_len]`, `body[..body_len]` and the frames, `what` and `where` are below `item_count` and `hide` satisfies `WF_hide`. An item has either a generated spelling in the arena with a NUL after it, or a span in a file of the source manager. A `PM_EOF` token stands for an empty argument and its spelling is never asked for.
+3. **Macros (`WF_macros`)**: the parameters and tokens of each entry of `macros` are in `params` and `tokens`. No two entries have the same name.
+4. **Frames (`WF_frames`)**: `frames[..depth]` and `now`, in that order, have `input`, `output`, `arguments` and `body` that never decrease. Each list is above those suspended under it, and `depth <= max_depth`. Each suspended frame is in the phase `PM_SUBSTITUTE` and waits for `args[arguments + argument]`, which is not `expanded`.
+5. **Arguments (`WF_args`)**: the tokens of each argument of a call are `work[first..first + count]`. If `expanded`, its expansion is `work[expansion..expansion + expansion_count]`, which is above all raw arguments of that call. Neither changes while the call is under way, because the call only adds to `work` above them.
+6. **What was written (`WF_init`)**: every element below `input_len`, `work_len`, `body_len`, `hide_count`, `arg_count` and `depth` was written before it is read.
 
-| Transition | Code location | Preserves `MONO`? | Preserves `WF`? |
-| --- | --- | --- | --- |
-| `lex` | `sc_lex_file` + `sc_pp_expand_line` / `sc_pp_include` | Yes (`pp_arena` untouched) | Yes: `sc_lex_file` emits spans in-bounds of registered `file_id`, `generated == {nullptr,0}`, `hide == nullptr`; wrapped by value into fresh `source`/`expanded`. |
-| `decimal_fmt` | `sc_pp_format_u64` in `sc_pp_define_int` | Yes (bumps `pp_arena` by `len+1`, `1 <= len <= 20`) | Yes: pure `uint64_t` division/modulo writes exact digits + NUL into `committed(S')`; sets `builtin_spelling` before publishing macro. |
-| `define / undef` | `sc_pp_define`, `sc_pp_parse_define`, `sc_pp_undef` | Yes (copies `body` and allocates `params` in `pp_arena`) | Yes: establishes `WF_macros` with checked `macro_cap` doubling (`pp.c:152`) and arena-backed `body`/`params`; statically unreachable from `sc_pp_expand` and all callees (`#include` finishes expansion before recursing into `sc_pp_process_file`), so `pp->macros` is immutable while any `macro_idx` is live. |
-| `text` | `sc_pp_text(const ScPpState *, ScPpToken)` | Trivial (`S' = S`, read-only) | Trivial: under `WF_tok`, returns either committed `pp_arena` slice or in-bounds `srcmgr` slice; zero allocation, zero mutation. |
-| `intern` | `sc_intern_n` (only for language `ScToken.sym`) | Yes (`pp_arena` untouched) | Yes: `pp->intern` uses the caller's `ScArena`, disjoint from `pp->pp_arena` and all `ScPpTokens`; preserves prior `ScSymId`s and never moves `pp->pp_arena` chunks or `srcmgr` file buffers. |
-| `hide` | `sc_pp_hide`, `sc_pp_intersect`, `sc_pp_union` | Yes (allocates new `ScPpHide` in `pp_arena`) | Yes: prepends immutable node pointing to existing acyclic `WF_arena` tail; never mutates existing nodes. |
-| `paste` | `sc_pp_paste` + `sc_pp_finish_pastes` | Yes (allocates `total+1` bytes in `pp_arena`; `hide` nodes in `pp_arena`) | Yes: reads `first`, `second` via pure `sc_pp_text`; bounds check `total <= SC_PP_MAX_GENERATED_SPELLING`; copies into fresh `pp_arena` slice (prior chunks do not move); temporary `ScSourceManager` and `ScTokenVec` are destroyed on every exit; on `ok \|\| pp_number`, `ScToken` is copied by value, `generated = {text, total}` lives in `committed(S')`, and stack-local `pasted` is assigned to `tokens->data[used - 1]`. On failure (`false`), `tokens->data[used - 1]` stays untouched while the already-committed `total + 1` bytes in `pp->pp_arena` (and any `sc_lex_file` internings in `pp->intern`) remain live until teardown, preserving `MONO` and `WF`. |
-| `stringify` | `sc_pp_stringize` | Yes (allocates `value` and `spelling` in `pp_arena`) | Yes: two pure `sc_pp_text` passes over immutable slice `(src, start, count)`; checked `size <= SC_PP_MAX_GENERATED_SPELLING`; `value` and `spelling` NUL-terminated in `committed(S')`; `marker.sym` interned once; `generated = {spelling, spelled}` lives in `committed(S')`. |
-| `read_args` | `sc_pp_read_args` | Yes (`pp_arena` untouched) | Yes: pops `input` by value, pushes to disjoint `raw`, updates `args[index].start = raw->len` on split and `++args[index].count` on push, preserving `start + count <= raw.len` and `WF_tok`. |
-| `expand_arg` | `sc_pp_expand_arg` | Yes (by IH on child `sc_pp_expand`) | Yes: expands into fresh disjoint `local`; on `false`, `free(local.data)` leaves `args[arg_idx]` untouched (`!expanded`, empty); on `true`, transfers `local` into `args[arg_idx].expansion` and sets `expanded = true`. |
-| `substitute` / `schedule` | `sc_pp_substitute`, `sc_pp_expand_macro` | Yes (by IH on `expand_arg`, `substitute`, `paste`, `stringify`, `hide`) | Yes: indexes `pp->macros[macro_idx].body` (in `committed(S)`), indexes `raw` or committed `args[p].expansion` without storing interior element pointers across pushes, writes to disjoint `body`/`optional`, compacts non-EOF tokens, updates hides in `pp_arena`, pushes survivors in reverse onto `input` by value. |
-| `expand_step` | `sc_pp_expand` | Yes (induction on step count & recursion depth) | Yes: each loop iteration either emits a `WF_tok` item to disjoint `out` or invokes `sc_pp_expand_macro` (which preserves `WF` & `MONO` by strong induction on call depth / `expansion_work`), freeing local `input` on exit. Arbitrary nesting depth follows by induction — no macro-family enumeration is needed. |
-| `cleanup` | Frame teardown & `sc_preprocess_file` exit | N/A at teardown | Yes: frame exits free only their own disjoint `ScPpTokens` and `args[]`; `sc_preprocess_file` destroys `pp.pp_arena` and `pp.macros` only after `sc_pp_process_file` returns, when zero `ScPpToken`s remain live and `out_tokens` holds only pointer-free `ScToken` values. |
+## 4. Preservation (Inductive Step)
+
+A token refers to items, nodes and spellings by number or by an address that does not move. By `MONO` a token that is well-formed stays so, whatever is added later. What is left to show for each step is that the tokens and frames it makes are well-formed.
+
+| Transition | Code | Why `WF` and `MONO` hold |
+| --- | --- | --- |
+| Start of a line | `sc_pp_expand_line` | The items after the macros' tokens are dropped, and the line's tokens take their place, with their source spans. `input` gets them in reverse with `hide` 0. `PmRun` is otherwise empty. |
+| Define, undefine | `define` in the host, `sc_pp_expand_core_define`, `sc_pp_expand_core_undef` | Parameters and tokens are added before the entry that refers to them. The entry replaces the one with its name or goes to the end, where the C side made room. Removing moves the last entry into the gap. An expansion never calls these: `pp.c` finishes a line first, also that of an `#include`. |
+| `scan` | `PM_SCAN` | Moves the top of `input` to `work`, or starts a call. A name that its own hide set has, or a function-like name without a `(` in the same list, is an ordinary token. |
+| `start_call` | | Room for the arguments first, then the charge, then the entries of `args`, all empty and not `expanded`. |
+| `read_arguments` | `PM_ARGUMENTS` | Moves tokens from `input` to `work` one by one. A comma sets the `first` of the next argument to `work_len`. A list that ends first is an error, and never reads what a suspended list has below it. |
+| `expand_argument` | | Compares `depth` with `max_depth`, saves `now` in `frames`, and copies the raw argument to the top of `input`. It fits, because the argument was in `input` before the call was read. The new frame starts at the top of `input` and `work`. |
+| `end_list` | | The list's tokens are `work[output..work_len]`. The frame below resumes in `PM_SUBSTITUTE`, at the same token, and its argument gets the expansion and `expanded` in one step. |
+| `substitute` | `PM_SUBSTITUTE` | Copies tokens of the macro and of arguments to `body` by value. Each copy is charged first. The tokens of a `__VA_OPT__` are copied and joined on their own, above `optional_part`, while the outer position is kept in the frame. |
+| `ask_string`, `take_string` | `PM_STRING`, `stringize` in the host, `PM_SPELLED` | The host reads the tokens the request names, measures them, and refuses more than `SC_PP_MAX_GENERATED_SPELLING`. It writes to new arena bytes and adds one item. The module takes `what`, `kind` and `name` from the answer and sets the rest itself. |
+| `join`, `take_paste` | `PM_JOIN`, `PM_PASTE`, `paste` in the host, `PM_JOINED` | `kept <= read`, so the tokens that stay are written over ones already read. An empty side needs no answer. Else the host checks the length, writes the text to new arena bytes, lexes it with a source manager of its own, destroyed on every path, and adds one item, or fails. The hide set is the intersection, made of new nodes. |
+| `find_hide` | `PM_HIDE` | Asks for room for the whole intersection and one more, so no node is written before there is room for all. |
+| `rescan` | `PM_RESCAN` | Compacts `body` in place, with `kept <= read`, and puts it on `input` in reverse. A token with a set of its own gets the union of it and the call's. The last union is used again for the next token with the same set, which is right because nodes never change. A token without a set gets the call's, and does not touch the last union. `work`, `args` and `body` go back to where the call started. |
+| An array grows | `PM_GROW`, `grow_pool` | `realloc` keeps the elements. No pointer into the array is held on either side of the call. |
+| An error | `answer` | The host reports it and does not call again. The caller's list is not touched. The generated text stays until the end, and the work done stays counted. |
+| The end of a line | `PM_DONE` | `work[..work_len]` becomes `ScPpToken` values, with the item of `what`, the span of `where` and the space before it. They hold pointers only to the arena. |
+| The end | `sc_pp_expander_free` | Called after `sc_pp_process_file` returned. `out_tokens` has `ScToken` values without pointers. |
+
+**Termination.** Every call and every token copied to `body` takes one from `work_left`, which starts as what `SC_PP_MAX_EXPANSION_WORK` has left and never goes up. Between two charges each step shortens `input`, or moves `next` or `read` towards an end that is fixed, or changes the phase or the depth, and only a call can start those again. Only charged tokens go back to `input`, and an argument put there was taken out of it before. So the module stops after finitely many steps. It asks for an array finitely often, because each request is for more than there is, and what it needs is bounded by the line and the work.
+
+**What is tested.** `tests/pp_wf_test.c` links the shipped objects and looks at the arrays each time the module stops (`sc_pp_expander_watch` in `src/front/pp_expand_host.h`): `WF_hide`, `WF_tok`, `WF_frames`, `WF_args` and both kinds of monotonicity. It also runs into errors inside arguments, nests to the depth limit and past it, and bounds the number of hide-set nodes of a chain. `tests/selfhost/pp_expand_harness.sc` gives the module arrays exactly as long as it asked for, so a request that is too small traps.
 
 ## 5. Directive Loop Well-Foundedness and Termination (`P07` / `07a`)
 
@@ -78,13 +82,13 @@ Because every transition satisfies `MONO(S, S')`, any `WF_tok(S, t)` payload bac
 - **Typed Conditional Stack (`ScPpCondStack`)**:
   - Depth is bounded by `SC_PP_MAX_IF_DEPTH` (64; overflow emits `SC0021`).
   - Each frame records `(active, taken, else_seen)`: stray `#elif`/`#elifdef`/`#elifndef`/`#else` (`depth == 0`) or any of them after `#else` (`else_seen == true`) emits `SC0022`; stray `#endif` (`depth == 0`) emits `SC0023`; trailing tokens after `#else`/`#endif` emit `SC0029`; non-zero `depth` at EOF emits `SC0026`.
-  - Inactive branches skip non-conditional directives cleanly without mutating `pp->macros`, `pp->pp_arena`, or `out`.
+  - Inactive branches skip non-conditional directives cleanly without changing the macros or `out`.
 - **Zero Silent Truncation & Complete Directive Validation**:
-  - `sc_pp_join_path` replaces `snprintf` in `sc_pp_resolve_include` using `ckd_add` length checks, rejecting empty or `>= 1024`-byte paths without truncation.
+  - `sc_pp_join_path` replaces `snprintf` in `sc_pp_resolve_include` using `ckd_add` length checks, rejecting empty paths and those of 4096 bytes or more without truncation.
   - Evaluated `#ifdef`/`#ifndef`/`#elifdef`/`#elifndef` and `#undef` require exactly one identifier/keyword argument (`SC0029` otherwise).
   - `#line` validates macro-expanded positive decimal line numbers and optional filename strings (`SC0029` on malformed input); `#pragma` is explicitly recognized as a no-op; `#error` and unknown active directives fail deterministically with `SC0029`.
   - `#include` rejects empty `""`/`<>` (`SC0024`) and avoids duplicate diagnostics after failed macro expansion; `#embed` rejects empty paths (`SC0027`) and bounds output bytes by `SC_PP_MAX_EMBED_BYTES` (`SC0030`).
-  - `sc_pp_eval_if_expr` / `sc_pp_eval_integer_expr` are bounded by `SC_PP_MAX_EXPANSION_WORK` and `sc_recursion_enter`; `sc_tokvec_destroy(&raw)` runs on every exit path.
+  - `sc_pp_eval_if_expr` is bounded by `SC_PP_MAX_EXPANSION_WORK`, and `sc_pp_eval_tokens` by the depth limit and one check of the stack; `sc_tokvec_destroy(&raw)` runs on every exit path.
 - **Verification**: Extended [tests/pp_wf_test.c](../../tests/pp_wf_test.c) (`make pp-wf-test`) exercises exact include-depth 64 vs 65 (`SC0020`), `sc_pp_join_path` overflow/empty guards, exact `#if` depth 64 vs 65 (`SC0021`), `#else`/`#elif`/`#endif` state-machine rejections (`SC0022`/`SC0023`/`SC0026`/`SC0029`), `#line` (literal & macro-expanded), `#error`/unknown directives, inactive-branch skipping, CRLF (`\r\n`) directives, and EOF-without-newline boundaries.
 
 ## 6. Bindgen TCB Separation
@@ -94,6 +98,8 @@ Because every transition satisfies `MONO(S, S')`, any `WF_tok(S, t)` payload bac
 ## 7. Honest Premise Ledger (Before vs. After)
 
 > **Trust boundary:** The discharges below are **written structural induction proofs** backed by fast Fil-C invariant/stress test harnesses ([tests/pp_wf_test.c](../../tests/pp_wf_test.c), [tests/parse_wf_test.c](../../tests/parse_wf_test.c), [tests/intern_wf_test.c](../../tests/intern_wf_test.c)). They are **not** mechanized theorem-prover proofs (Coq/Lean/Isabelle), and they continue to trust C23 semantics, the pinned Fil-C compiler/runtime/allocator, `sc_lex_file`, `ScSourceManager`, `ScInterner`, and written-to-C correspondence.
+
+The rows below were closed for the C expander, and name its functions and `ScPpArena`. That code is `src/front/pp_expand.c`, which only stage 0 links. For the shipped expander the same rows follow from sections 2 to 4: `expand_argument` and `end_list` for `sc_pp_expand_arg`, `join` and `take_paste` for `sc_pp_finish_pastes`, the module's arrays for the token vectors, and the `text` arena and `hides` for `ScPpArena`.
 
 ### Parent Rows (`P01`–`P12`)
 

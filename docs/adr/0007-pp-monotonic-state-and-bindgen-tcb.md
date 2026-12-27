@@ -17,3 +17,4 @@ Separately, the **draft binding generator** (`src/tools/bindgen.c`, invoked only
 
 - External compiler behavior, diagnostics, and generated code remain byte-identical (`make codegen-identity`); language-level `ScToken.sym` values are still interned in the caller's `ScInterner`.
 - Historical line-pinned verification harnesses (`verification/gd24..gd44`) remain archived unmodified for provenance; current preprocessor verification is anchored by the unified inductive proof ([pp-wf-induction.md](../verification/pp-wf-induction.md)) and its fast invariant harness.
+- Since Stage 9b, macro expansion is `src/front/pp_expand.sc` with `src/front/pp_expand_host.c`, and the C code described here is stage 0's `src/front/pp_expand.c`. The decision holds for both: spellings and hide-set nodes never change once made, lookup of a spelling is pure, and an argument has its expansion only when it is complete.

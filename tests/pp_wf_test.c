@@ -1,12 +1,15 @@
-/* Focused white-box + black-box invariant test for refactored src/front/pp.c
- * and bindgen integration:
- *  - ScPpArena monotonicity across multi-chunk growth
- *  - Pure uint64_t decimal formatting (sc_pp_format_u64) & strictly pure sc_pp_text
- *  - Transactional sc_pp_expand_arg (failed child never sets expanded=true or leaks tokens)
- *  - WF_tok checks on pasted, stringified, predefined, and deeply nested recursive tokens
+/* Focused invariant test of the preprocessor and of bindgen integration. It includes pp.c
+ * and links the shipped macro expander, pp_expand_host.c over pp_expand.sc, which it watches
+ * in the middle of expansions:
+ *  - What `#` and `##` spelled never moves or changes, and sc_pp_text only reads
+ *  - Arrays only grow, hide-set nodes never change, and tokens with one set share its union
+ *  - Every token has a source or a spelling, and suspended lists are below the current one
+ *  - An argument has an expansion only when all of it is done (never after an error in it)
+ *  - Nested arguments take a frame each, up to the recursion limit
  *  - End-to-end sc_preprocess_file and sc_run_bindgen success & failure paths
  */
 #include "../src/front/pp.c"
+#include "front/pp_expand_host.h"
 
 #include "tools/bindgen.h"
 
@@ -25,216 +28,286 @@ static void fail_at(const char *expr, int line) {
 
 #define CHECK(cond) do { if (!(cond)) fail_at(#cond, __LINE__); } while (0)
 
-static bool ptr_in_pp_arena(const ScPpArena *arena, const void *ptr, size_t len) {
-    if (ptr == nullptr) return false;
-    const uint8_t *p = (const uint8_t *)ptr;
-    for (const ScPpChunk *c = arena->head; c != nullptr; c = c->next) {
-        if (p >= c->data && p <= c->data + c->used) {
-            size_t rem = (size_t)((c->data + c->used) - p);
-            if (len <= rem) return true;
-        }
-    }
-    return false;
+/* ==== The shipped expander, watched ====
+ *
+ * pp_expand_host.o and pp_expand_sc.o are linked here as in the compiler. The watch sees
+ * the module's arrays each time it stops, and the pools begin small, so it stops often. */
+
+typedef struct Watch {
+    ScArena arena;
+    ScInterner intern;
+    ScSourceManager srcmgr;
+    ScDiagEngine diag;
+    ScPpState pp;
+    ScTokenVec raw;
+
+    struct PmHide *hides; /* Every node seen in this expansion, as it was. */
+    size_t hide_count, most_hides;
+    size_t arrays[6]; /* Their lengths at the last stop. */
+    size_t stops, deepest;
+    enum PmStatus last;
+    size_t published;          /* Arguments seen with their expansion. */
+} Watch;
+
+static bool in_file(const Watch *w, const ScPpToken *item) {
+    const ScSourceFile *file = sc_srcmgr_get(&w->srcmgr, item->spelling.file_id);
+    const size_t off = ((size_t)item->token.spelling_offset_hi << 32) | item->spelling.offset;
+    const size_t len = ((size_t)item->token.spelling_len_hi << 32) | item->spelling.len;
+    return file != nullptr && off <= file->len && len <= file->len - off;
 }
 
-static void check_wf_token(const ScPpState *pp, ScPpToken tok) {
-    if (tok.token.kind != SC_TOK_EOF) {
-        if (tok.generated.data != nullptr) {
-            CHECK(ptr_in_pp_arena(&pp->pp_arena, tok.generated.data, tok.generated.len + 1));
-            CHECK(tok.generated.data[tok.generated.len] == '\0');
-        } else {
-            const ScSourceFile *f = sc_srcmgr_get(pp->srcmgr, tok.spelling.file_id);
-            CHECK(f != nullptr);
-            size_t off = ((size_t)tok.token.spelling_offset_hi << 32) | tok.spelling.offset;
-            size_t len = ((size_t)tok.token.spelling_len_hi << 32) | tok.spelling.len;
-            CHECK(off <= f->len && len <= f->len - off);
-        }
+/* A token stands for one of the caller's, whose spelling can be read, and its hide set is a
+ * list of as many nodes as it says, each older than the one before. */
+static void check_wf_token(const Watch *w, const struct PmRun *run, const struct PmTables *t, struct PmToken token) {
+    const ScPpToken *what = sc_pp_expander_item(w->pp.macros, token.what);
+    CHECK(what != nullptr && sc_pp_expander_item(w->pp.macros, token.where) != nullptr);
+    if (what->generated.data != nullptr) {
+        CHECK(what->generated.data[what->generated.len] == '\0');
+    } else {
+        CHECK(in_file(w, what));
     }
     size_t hops = 0;
-    for (const ScPpHide *h = tok.hide; h != nullptr; h = h->next) {
-        CHECK(ptr_in_pp_arena(&pp->pp_arena, h, sizeof(ScPpHide)));
-        CHECK(++hops < 4096);
+    for (size_t at = token.hide; at != 0; at = t->hides.ptr[at].next, ++hops) {
+        CHECK(at < run->hide_count && t->hides.ptr[at].next < at);
+        CHECK(t->hides.ptr[at].length == t->hides.ptr[token.hide].length - hops);
     }
+    CHECK(token.hide == 0 || hops == t->hides.ptr[token.hide].length);
 }
 
-static void test_arena_monotonicity(void) {
-    ScPpArena arena = {};
-    char *first = sc_pp_arena_alloc_bytes(&arena, 64);
-    memcpy(first, "alpha-payload", 14);
-    const ScPpChunk *first_chunk = arena.head;
+static void watch(void *context, const struct PmRun *run, const struct PmTables *t, enum PmStatus status) {
+    Watch *w = context;
+    ++w->stops;
+    w->last = status;
+    /* What is in use fits, and only grows its array. */
+    const size_t arrays[6] = { t->input.len, t->work.len, t->body.len, t->hides.len, t->args.len, t->frames.len };
+    for (size_t i = 0; i < 6; ++i) CHECK(arrays[i] >= w->arrays[i]);
+    memcpy(w->arrays, arrays, sizeof arrays);
+    CHECK(run->input_len <= t->input.len && run->work_len <= t->work.len && run->body_len <= t->body.len);
+    CHECK(run->arg_count <= t->args.len && run->depth <= t->frames.len && run->depth <= run->max_depth);
+    if (run->depth > w->deepest) w->deepest = run->depth;
+    if (status == PM_GROW) CHECK(run->room > arrays[run->pool]);
 
-    /* Force multiple new chunks (> 3 * 4096 bytes). */
-    for (int i = 0; i < 64; ++i) {
-        char *blk = sc_pp_arena_alloc_bytes(&arena, 300);
-        memset(blk, (char)('a' + (i % 26)), 300);
+    /* Hide nodes are only added. None that was there has changed. */
+    if (run->hide_count > 1) {
+        CHECK(run->hide_count <= t->hides.len && run->hide_count >= w->hide_count);
+        for (size_t i = 1; i < w->hide_count; ++i) {
+            CHECK(t->hides.ptr[i].next == w->hides[i].next && t->hides.ptr[i].name == w->hides[i].name && t->hides.ptr[i].length == w->hides[i].length);
+        }
+        w->hides = realloc(w->hides, run->hide_count * sizeof *w->hides);
+        CHECK(w->hides != nullptr);
+        memcpy(w->hides + 1, t->hides.ptr + 1, (run->hide_count - 1) * sizeof *w->hides);
+        w->hide_count = run->hide_count;
+        if (w->hide_count > w->most_hides) w->most_hides = w->hide_count;
     }
-    CHECK(arena.head != first_chunk);
-    CHECK(ptr_in_pp_arena(&arena, first, 14));
-    CHECK(memcmp(first, "alpha-payload", 14) == 0);
 
-    /* Oversized single allocation (> SC_PP_ARENA_CHUNK_SIZE). */
-    char *big = sc_pp_arena_alloc_bytes(&arena, 10000);
-    memset(big, 'Z', 9999);
-    big[9999] = '\0';
-    CHECK(ptr_in_pp_arena(&arena, big, 10000));
-    CHECK(memcmp(first, "alpha-payload", 14) == 0);
+    /* The suspended lists are below the current one in every array. */
+    size_t input = 0, output = 0, arguments = 0, body = 0;
+    for (size_t i = 0; i <= run->depth; ++i) {
+        const struct PmFrame *frame = i < run->depth ? &t->frames.ptr[i] : &run->now;
+        CHECK(frame->input >= input && frame->input <= run->input_len && frame->output >= output && frame->output <= run->work_len);
+        input = frame->input;
+        output = frame->output;
+        if (i == run->depth) break;
+        CHECK(frame->phase == PM_SUBSTITUTE && frame->arguments >= arguments && frame->arguments + frame->argument < run->arg_count);
+        CHECK(frame->body >= body && frame->body <= run->body_len && frame->raw >= output && frame->raw <= run->work_len);
+        arguments = frame->arguments;
+        body = frame->body;
+        /* The argument under way has nothing to show until it is done. */
+        CHECK(!t->args.ptr[frame->arguments + frame->argument].expanded);
+        for (size_t a = frame->arguments; a < run->arg_count; ++a) {
+            const struct PmArgument *arg = &t->args.ptr[a];
+            CHECK(arg->first + arg->count <= run->work_len);
+            if (!arg->expanded) continue;
+            ++w->published;
+            CHECK(arg->expansion >= arg->first + arg->count && arg->expansion + arg->expansion_count <= run->work_len);
+        }
+    }
+    if (run->work_len + run->body_len + run->input_len > 3000) return; /* Too many to look at each time. */
+    for (size_t i = 0; i < run->input_len; ++i) check_wf_token(w, run, t, t->input.ptr[i]);
+    for (size_t i = 0; i < run->work_len; ++i) check_wf_token(w, run, t, t->work.ptr[i]);
+    for (size_t i = 0; i < run->body_len; ++i) check_wf_token(w, run, t, t->body.ptr[i]);
+}
 
-    sc_pp_arena_destroy(&arena);
-    CHECK(arena.head == nullptr);
+static void watch_begin(Watch *w, const char *src) {
+    *w = (Watch){};
+    sc_arena_init(&w->arena, 4096);
+    sc_intern_init(&w->intern, &w->arena, 64);
+    sc_srcmgr_init(&w->srcmgr);
+    sc_diag_init(&w->diag, &w->srcmgr, nullptr);
+    w->diag.out = nullptr;
+    w->pp = (ScPpState){
+        .srcmgr = &w->srcmgr,
+        .intern = &w->intern,
+        .diag = &w->diag,
+        .defined = sc_intern(&w->intern, "defined"),
+        .va_args = sc_intern(&w->intern, "__VA_ARGS__"),
+        .va_opt = sc_intern(&w->intern, "__VA_OPT__"),
+        .macros = sc_pp_expander_new(&w->srcmgr, &w->intern, &w->diag),
+    };
+    sc_pp_expander_watch(w->pp.macros, watch, w);
+    const ScFileId file = sc_srcmgr_add_buffer(&w->srcmgr, "<watched>", src, strlen(src));
+    CHECK(sc_lex_file(&w->srcmgr, &w->intern, &w->diag, file, &w->raw));
+}
+
+static void watch_end(Watch *w) {
+    free(w->hides);
+    sc_pp_expander_free(w->pp.macros);
+    sc_tokvec_destroy(&w->raw);
+    sc_srcmgr_destroy(&w->srcmgr);
+    sc_intern_destroy(&w->intern);
+    sc_arena_destroy(&w->arena);
+}
+
+/* Reads the next line, from `*at` on. A #define is done, and another line is expanded. */
+static bool watch_line(Watch *w, size_t *at, ScPpTokens *out) {
+    const ScToken *line = w->raw.data + *at;
+    size_t count = 1;
+    while (line[count].kind != SC_TOK_EOF && !line[count].at_bol) ++count;
+    *at += count;
+    if (line->kind == SC_TOK_HASH) return sc_pp_parse_define(&w->pp, line->span, line + 2, count - 2);
+    w->hide_count = 0; /* The nodes start again with each line. */
+    return sc_pp_expand_line(w->pp.macros, line, count, out);
+}
+
+static bool spells(const Watch *w, const ScPpToken *token, const char *text) {
+    const ScPpSlice s = sc_pp_text(&w->srcmgr, token);
+    return s.len == strlen(text) && memcmp(s.data, text, s.len) == 0;
+}
+
+/* What `#` and `##` spelled stays in place, unchanged, however much is spelled later. */
+static void test_arena_monotonicity(void) {
+    static constexpr size_t LONG = 10000, LINES = 400;
+    char *src = malloc(LONG + LINES * 100 + 200);
+    CHECK(src != nullptr);
+    size_t n = (size_t)sprintf(src, "#define S(x) #x\n#define C(a, b) a##b\nS(alpha payload) C(al, pha)\nS(");
+    memset(src + n, 'Z', LONG); /* More than a chunk of the arena. */
+    n += LONG;
+    n += (size_t)sprintf(src + n, ")\n");
+    for (size_t i = 0; i < LINES; ++i) n += (size_t)sprintf(src + n, "S(some more text on the line numbered %zu) C(line, %zu)\n", i, i);
+    Watch w;
+    watch_begin(&w, src);
+    size_t at = 0;
+    ScPpTokens first = {};
+    for (size_t i = 0; i < 3; ++i) CHECK(watch_line(&w, &at, &first));
+    CHECK(first.len == 2 && first.data[1].from_paste);
+    const char *string = first.data[0].generated.data, *pasted = first.data[1].generated.data;
+    ScPpTokens later = {};
+    while (w.raw.data[at].kind != SC_TOK_EOF) CHECK(watch_line(&w, &at, &later));
+    CHECK(later.len == 1 + 2 * LINES && later.data[0].generated.len == LONG + 2);
+    CHECK(first.data[0].generated.data == string && strcmp(string, "\"alpha payload\"") == 0);
+    CHECK(first.data[1].generated.data == pasted && strcmp(pasted, "alpha") == 0);
+    CHECK(spells(&w, &later.data[1], "\"some more text on the line numbered 0\"") && spells(&w, &later.data[2 * LINES], "line399"));
+    free(first.data);
+    free(later.data);
+    watch_end(&w);
+    free(src);
 }
 
 static void test_pure_decimal_and_text(void) {
-    ScArena arena = {};
-    sc_arena_init(&arena, 4096);
-    ScInterner intern = {};
-    sc_intern_init(&intern, &arena, 64);
-    ScSourceManager srcmgr = {};
-    sc_srcmgr_init(&srcmgr);
-    ScDiagEngine diag = {};
-    sc_diag_init(&diag, &srcmgr, nullptr);
-
-    ScPpState pp = {
-        .srcmgr = &srcmgr,
-        .intern = &intern,
-        .diag = &diag,
-        .defined = sc_intern(&intern, "defined"),
-        .va_args = sc_intern(&intern, "__VA_ARGS__"),
-        .va_opt = sc_intern(&intern, "__VA_OPT__"),
+    static const struct { const char *name; uint64_t val; const char *expect; } CASES[] = {
+        { "ZERO", 0, "0" },
+        { "__SAFEC23__", 1, "1" },
+        { "__STDC_VERSION__", 202311, "202311" },
+        { "SIGNED", INT64_MAX, "9223372036854775807" },
+        { "UNSIGNED", UINT64_MAX, "18446744073709551615" },
     };
+    static constexpr size_t COUNT = sizeof CASES / sizeof *CASES;
+    Watch w;
+    watch_begin(&w, "ZERO __SAFEC23__ __STDC_VERSION__ SIGNED UNSIGNED\n");
+    for (size_t i = 0; i < COUNT; ++i) sc_pp_define_int(w.pp.macros, CASES[i].name, CASES[i].val);
+    ScPpTokens out = {};
+    size_t at = 0;
+    CHECK(watch_line(&w, &at, &out) && out.len == COUNT);
 
-    const struct { uint64_t val; const char *expect; } cases[] = {
-        { 0ULL, "0" },
-        { 1ULL, "1" },
-        { 202311ULL, "202311" },
-        { (uint64_t)INT64_MAX, "9223372036854775807" },
-        { UINT64_MAX, "18446744073709551615" },
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
-        ScPpSlice s = sc_pp_format_u64(&pp.pp_arena, cases[i].val);
-        CHECK(s.len == strlen(cases[i].expect));
-        CHECK(memcmp(s.data, cases[i].expect, s.len + 1) == 0);
-        CHECK(ptr_in_pp_arena(&pp.pp_arena, s.data, s.len + 1));
+    /* sc_pp_text only reads: the same bytes each time, and no name is added. */
+    const uint32_t names = w.intern.count;
+    const size_t work = sc_pp_expansion_work(w.pp.macros);
+    for (int again = 0; again < 2; ++again) {
+        for (size_t i = 0; i < COUNT; ++i) {
+            CHECK(out.data[i].token.kind == SC_TOK_INT_LIT && out.data[i].token.int_val == CASES[i].val);
+            CHECK(spells(&w, &out.data[i], CASES[i].expect));
+            CHECK(sc_pp_text(&w.srcmgr, &out.data[i]).data == out.data[i].generated.data);
+            CHECK(out.data[i].generated.data[out.data[i].generated.len] == '\0');
+        }
     }
-
-    sc_pp_define_int(&pp, "__SAFEC23__", 1);
-    sc_pp_define_int(&pp, "__STDC_VERSION__", 202311);
-
-    /* Verify sc_pp_text is strictly read-only: zero interner or arena mutations. */
-    uint32_t intern_before = intern.count;
-    size_t arena_used_before = pp.pp_arena.head->used;
-    const ScPpChunk *arena_head_before = pp.pp_arena.head;
-
-    size_t idx = sc_pp_find_macro_index(&pp, sc_intern(&intern, "__STDC_VERSION__"));
-    CHECK(idx != SC_PP_NO_MACRO);
-    ScPpToken builtin_tok = {
-        .token = pp.macros[idx].body[0],
-        .spelling = pp.macros[idx].body[0].span,
-        .generated = pp.macros[idx].builtin_spelling,
-    };
-    check_wf_token(&pp, builtin_tok);
-
-    const ScPpState *cpp = &pp;
-    ScPpSlice got = sc_pp_text(cpp, builtin_tok);
-    CHECK(got.len == 6 && memcmp(got.data, "202311", 6) == 0);
-    CHECK(intern.count == intern_before);
-    CHECK(pp.pp_arena.head == arena_head_before);
-    CHECK(pp.pp_arena.head->used == arena_used_before);
-
-    free(pp.macros);
-    sc_pp_arena_destroy(&pp.pp_arena);
-    sc_srcmgr_destroy(&srcmgr);
-    sc_intern_destroy(&intern);
-    sc_arena_destroy(&arena);
+    CHECK(w.intern.count == names && sc_pp_expansion_work(w.pp.macros) == work);
+    free(out.data);
+    watch_end(&w);
 }
 
+/* An argument has its expansion only once all of it is done. watch() checks that at each
+ * stop, and the error is a stop too. */
 static void test_transactional_arg_cache(void) {
-    ScArena arena = {};
-    sc_arena_init(&arena, 8192);
-    ScInterner intern = {};
-    sc_intern_init(&intern, &arena, 64);
-    ScSourceManager srcmgr = {};
-    sc_srcmgr_init(&srcmgr);
-    ScDiagEngine diag = {};
-    sc_diag_init(&diag, &srcmgr, nullptr);
-
-    const char *src =
+    static const char SRC[] =
         "#define BAD(a, b) a ## b\n"
         "#define GOOD(x) x ## _ok\n"
-        "ok1 ok2 BAD(+, ;) ok3\n"
-        "GOOD(v)\n";
-    ScFileId fid = sc_srcmgr_add_buffer(&srcmgr, "<cache-test>", src, strlen(src));
-
-    ScTokenVec raw_file = {};
-    sc_tokvec_init(&raw_file);
-    CHECK(sc_lex_file(&srcmgr, &intern, &diag, fid, &raw_file));
-
-    ScPpState pp = {
-        .srcmgr = &srcmgr,
-        .intern = &intern,
-        .diag = &diag,
-        .defined = sc_intern(&intern, "defined"),
-        .va_args = sc_intern(&intern, "__VA_ARGS__"),
-        .va_opt = sc_intern(&intern, "__VA_OPT__"),
-    };
-
-    /* Parse the two #define lines directly. */
-    size_t pos = 0;
-    for (int d = 0; d < 2; ++d) {
-        CHECK(raw_file.data[pos].kind == SC_TOK_HASH);
-        pos++;
-        size_t start = pos;
-        while (pos < raw_file.len && !raw_file.data[pos].at_bol) pos++;
-        CHECK(sc_pp_parse_define(&pp, raw_file.data[start].span, raw_file.data + start + 1, pos - start - 1));
+        "#define ONE(x) x\n"
+        "#define TWICE(x, y) x y x y\n"
+        "TWICE(GOOD(v), ok1 ok2 BAD(+, ;) ok3)\n" /* `##` cannot join these. */
+        "TWICE(GOOD(v), ok1 ok2 ONE(1, 2) ok3)\n" /* An error of the module itself. */
+        "TWICE(GOOD(v), GOOD(w))\n";
+    Watch w;
+    watch_begin(&w, SRC);
+    size_t at = 0;
+    ScPpTokens out = {};
+    for (int i = 0; i < 4; ++i) CHECK(watch_line(&w, &at, &out));
+    for (int i = 0; i < 2; ++i) {
+        w.published = 0;
+        CHECK(!watch_line(&w, &at, &out));
+        CHECK(w.last == (i == 0 ? PM_PASTE : PM_ARGUMENT_COUNT) && w.diag.error_count == (uint32_t)i + 1);
+        CHECK(w.published > 0); /* GOOD(v) was done, and is seen while the next one is not. */
+        CHECK(out.data == nullptr && out.len == 0 && out.cap == 0);
     }
+    CHECK(watch_line(&w, &at, &out));
+    CHECK(out.len == 4);
+    for (size_t i = 0; i < 4; ++i) CHECK(spells(&w, &out.data[i], i % 2 == 0 ? "v_ok" : "w_ok"));
+    free(out.data);
+    watch_end(&w);
+}
 
-    /* Line 3: "ok1 ok2 BAD(+, ;) ok3" -> emits ok1, ok2, then fails inside BAD. */
-    size_t fail_start = pos++;
-    while (pos < raw_file.len && raw_file.data[pos].kind != SC_TOK_EOF && !raw_file.data[pos].at_bol) pos++;
-    size_t fail_end = pos;
-
-    /* Line 4: "GOOD(v)" -> succeeds. */
-    size_t ok_start = pos++;
-    while (pos < raw_file.len && raw_file.data[pos].kind != SC_TOK_EOF && !raw_file.data[pos].at_bol) pos++;
-    size_t ok_end = pos;
-
-    ScPpTokens raw = {};
-    for (size_t i = fail_start; i < fail_end; ++i) {
-        sc_pp_push(&raw, (ScPpToken){ .token = raw_file.data[i], .spelling = raw_file.data[i].span });
+/* A frame for each argument inside another, and no more than the limit. */
+static void test_frame_depth(void) {
+    static constexpr uint32_t LIMIT = 40;
+    for (uint32_t depth = LIMIT - 1; depth <= LIMIT + 1; ++depth) {
+        char src[512] = "#define F(x) <x>\n";
+        for (uint32_t i = 0; i < depth; ++i) strcat(src, "F(");
+        strcat(src, "1");
+        for (uint32_t i = 0; i < depth; ++i) strcat(src, ")");
+        Watch w;
+        watch_begin(&w, src);
+        w.diag.recursion_limit = LIMIT;
+        size_t at = 0;
+        ScPpTokens out = {};
+        CHECK(watch_line(&w, &at, &out));
+        CHECK(watch_line(&w, &at, &out) == (depth <= LIMIT));
+        CHECK(w.deepest <= LIMIT && w.diag.recursion_limit_exceeded == (depth > LIMIT) && w.diag.recursion_depth == 0);
+        if (depth <= LIMIT) CHECK(out.len == 2 * depth + 1 && w.last == PM_DONE);
+        else CHECK(out.len == 0 && w.last == PM_TOO_DEEP);
+        free(out.data);
+        watch_end(&w);
     }
-    size_t arg1_start = raw.len;
-    for (size_t i = ok_start; i < ok_end; ++i) {
-        sc_pp_push(&raw, (ScPpToken){ .token = raw_file.data[i], .spelling = raw_file.data[i].span });
-    }
+}
 
-    ScMacroArg args[2] = {
-        { .start = 0, .count = fail_end - fail_start },
-        { .start = arg1_start, .count = ok_end - ok_start },
-    };
-
-    /* Failed expansion MUST NOT publish partial tokens or set expanded = true. */
-    CHECK(!sc_pp_expand_arg(&pp, raw_file.data[fail_start].span, &raw, args, 0));
-    CHECK(!args[0].expanded);
-    CHECK(args[0].expansion.data == nullptr);
-    CHECK(args[0].expansion.len == 0);
-    CHECK(args[0].expansion.cap == 0);
-
-    /* Successful expansion commits and every token satisfies WF_tok. */
-    diag.error_count = 0;
-    CHECK(sc_pp_expand_arg(&pp, raw_file.data[ok_start].span, &raw, args, 1));
-    CHECK(args[1].expanded);
-    CHECK(args[1].expansion.len == 1);
-    check_wf_token(&pp, args[1].expansion.data[0]);
-    CHECK(strcmp(sc_intern_str(&intern, args[1].expansion.data[0].token.sym), "v_ok") == 0);
-
-    free(args[0].expansion.data);
-    free(args[1].expansion.data);
-    free(raw.data);
-    free(pp.macros);
-    sc_pp_arena_destroy(&pp.pp_arena);
-    sc_tokvec_destroy(&raw_file);
-    sc_srcmgr_destroy(&srcmgr);
-    sc_intern_destroy(&intern);
-    sc_arena_destroy(&arena);
+/* Tokens with the same hide set share the union with another. Without that a chain makes
+ * a list for each token at each level. */
+static void test_hide_set_reuse(void) {
+    static constexpr size_t LEVELS = 40, TOKENS = 500;
+    char *src = malloc(LEVELS * 40 + TOKENS * 8 + 100);
+    CHECK(src != nullptr);
+    size_t n = (size_t)sprintf(src, "#define H0(x) x\n");
+    for (size_t i = 1; i <= LEVELS; ++i) n += (size_t)sprintf(src + n, "#define H%zu(x) H%zu(x)\n", i, i - 1);
+    n += (size_t)sprintf(src + n, "H%zu(", LEVELS);
+    for (size_t i = 0; i < TOKENS; ++i) n += (size_t)sprintf(src + n, "t%zu ", i);
+    sprintf(src + n, ")\n");
+    Watch w;
+    watch_begin(&w, src);
+    size_t at = 0;
+    ScPpTokens out = {};
+    while (w.raw.data[at].kind != SC_TOK_EOF) CHECK(watch_line(&w, &at, &out));
+    CHECK(out.len == TOKENS && w.most_hides > LEVELS && w.most_hides < 3 * LEVELS * LEVELS);
+    free(out.data);
+    watch_end(&w);
+    free(src);
 }
 
 static bool preprocess_str(const char *src, ScArena *arena, ScSourceManager *srcmgr,
@@ -1181,6 +1254,8 @@ int main(void) {
     test_arena_monotonicity();
     test_pure_decimal_and_text();
     test_transactional_arg_cache();
+    test_frame_depth();
+    test_hide_set_reuse();
     test_predefined_macros_and_deep_recursion();
     test_bindgen_roundtrip();
     test_p07_include_depth_and_paths();

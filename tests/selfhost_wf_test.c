@@ -1,16 +1,16 @@
 /*
  * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc,
  * src/pkg/toml.sc, src/pkg/index.sc, src/pkg/resolve.sc, src/common/target.sc,
- * src/common/bitset.sc, src/front/lex.sc and src/front/pp_eval.sc are compiler modules
- * written in Safe C23: build/safec23-stage0 emits them and build/safec23 links the
- * results.
+ * src/common/bitset.sc, src/front/lex.sc, src/front/pp_eval.sc and
+ * src/front/pp_expand.sc are compiler modules written in Safe C23:
+ * build/safec23-stage0 emits them and build/safec23 links the results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0, for the
  *      host and for each target.
  *   2. Each module gives the same answers on both backends and through the C API
- *      the compiler itself uses. Stage 0 has its own target table, bit sets, lexer and #if
- *      evaluator, target.c, bitset.c, lex.c and pp_eval.c, so those are compared with the
- *      .sc modules too.
+ *      the compiler itself uses. Stage 0 has its own target table, bit sets, lexer, #if
+ *      evaluator and macro expander, target.c, bitset.c, lex.c, pp_eval.c and
+ *      pp_expand.c, so those are compared with the .sc modules too.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
  *      checks, their headers show only types that exported signatures reach and
  *      can share one C file, and library mode rejects everything ordinary
@@ -33,6 +33,7 @@
 #include "selfhost_index.h"
 #include "selfhost_lex.h"
 #include "selfhost_pp_eval.h"
+#include "selfhost_pp_expand.h"
 #include "selfhost_resolve.h"
 #include "selfhost_target.h"
 #include "target_sc.h" /* For enum TgTarget. */
@@ -54,6 +55,7 @@
 #define BITSET_HARNESS "tests/selfhost/bitset_harness.sc"
 #define LEX_HARNESS "tests/selfhost/lex_harness.sc"
 #define PP_EVAL_HARNESS "tests/selfhost/pp_eval_harness.sc"
+#define PP_EXPAND_HARNESS "tests/selfhost/pp_expand_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -135,6 +137,12 @@ static const Module MODULES[] = {
       "uint64_t use_pp_eval(sc_slice_c_struct_PxToken tokens) {\n"
       "    const struct PxResult r = sc_pp_eval_core_run(tokens, 128);\n"
       "    return r.status == PX_OK && tokens.ptr[r.fault].kind == PX_INT ? r.bits : 0;\n"
+      "}\n" },
+    { "src/front/pp_expand.sc", "pp_expand_sc.c", "pp_expand_sc.h",
+      "size_t use_pp_expand(struct PmRun *run, sc_slice_struct_PmMacro macros, struct PmMacro macro, sc_slice_struct_PmToken work) {\n"
+      "    const size_t count = sc_pp_expand_core_define(macros, 0, macro);\n"
+      "    const struct PmTables tables = { .macros = { macros.ptr, count }, .work = work };\n"
+      "    return sc_pp_expand_core_run(run, &tables) == PM_GROW ? run->room : sc_pp_expand_core_find(tables.macros, macro.name);\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1216,6 +1224,75 @@ static void test_pp_eval(const Setup *s) {
 
 /* ------------------------------------------------------------------------- */
 
+/* A source for each error of an expansion, and what the compiler says about it. */
+static const struct { const char *source, *message; } EXPAND_ERRORS[] = {
+    { "#define F(x) x\nint32_t F(a, b);\n", "wrong number of macro arguments" },
+    { "#define F(x) x\nint32_t F(a;\n", "unterminated function-like macro invocation" },
+    { "#define C(a, b) a##b\nint32_t C(+, ;)\n", "'##' must produce a single valid token" },
+    { "#define C(a) a ## ## a\nint32_t C(b);\n", "'##' requires tokens on both sides" },
+    { "#define S(x) #y\nint32_t S(b);\n", "'#' requires a macro parameter" },
+    { "#define V(...) __VA_OPT__\nint32_t V(b);\n", "expected '(' after __VA_OPT__" },
+    { "#define V(...) __VA_OPT__(__VA_OPT__(a))\nint32_t V(b);\n", "__VA_OPT__ cannot contain another __VA_OPT__" },
+    { "#define V(...) __VA_OPT__(a\nint32_t V(b);\n", "unterminated __VA_OPT__" },
+    { "#define A B B B B B B B B B B\n#define B C C C C C C C C C C\n#define C D D D D D D D D D D\n#define D E E E E E E E E E E\n"
+      "#define E F F F F F F F F F F\n#define F G G G G G G G G G G\n#define G 1\nint32_t A;\n",
+      "macro expansion exceeds the preprocessing token limit" },
+};
+
+/* Stage 0's pp_expand.c against pp_expand_host.c and pp_expand.sc, which the compiler links. */
+static void test_pp_expand(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE], source[PATH_SIZE], unit[PATH_SIZE];
+    path_in(query_path, s->work, "lines");
+    path_in(binary, s->work, "pp_expand");
+    path_in(source, s->work, "macro.sc");
+    path_in(unit, s->work, "macro.c");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    const PpExpandCounts counts = selfhost_pp_expand_cases(queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "define", "tokens", "params", "input", "hides" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               PP_EXPAND_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong expansions with %s\n", backends[i]);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        got = command_output((const char *const[]){ binary, query_path, "good", nullptr });
+        REQUIRE(strcmp(got.data, "past good\n") == 0);
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "pp_expand");
+    }
+    free(expected.data);
+    remove_file(s, "lines");
+
+    /* The errors as both compilers print them. */
+    for (size_t i = 0; i < sizeof EXPAND_ERRORS / sizeof *EXPAND_ERRORS; ++i) {
+        write_file(source, EXPAND_ERRORS[i].source);
+        Result stage0 = run_command_timeout((const char *const[]){ s->stage0, "emit-c", "--lib", "-o", unit, source, nullptr }, SECONDS);
+        Result shipped = run_command_timeout((const char *const[]){ s->compiler, "emit-c", "--lib", "-o", unit, source, nullptr }, SECONDS);
+        REQUIRE(stage0.status == 1 && shipped.status == 1 && same_blob(stage0.err, shipped.err));
+        REQUIRE(strstr(shipped.err.data, EXPAND_ERRORS[i].message) != nullptr && access(unit, F_OK) != 0);
+        free_result(stage0);
+        free_result(shipped);
+    }
+    remove_file(s, "macro.sc");
+    printf("PASS self-host macro expander: %zu lines and %zu tokens, %zu of the lines errors, alike in stage 0's pp_expand.c and the shipped "
+           "pp_expand.sc: %zu written cases, %zu limits, %zu random sources and %zu files, all %zu messages, %zu lines and %zu limits "
+           "on them alike on filcc and native, and %zu traps\n", counts.lines, counts.tokens, counts.errors, counts.cases, counts.limits,
+           counts.random, counts.files, counts.messages, counts.queries, counts.runs, sizeof PAST / sizeof *PAST);
+}
+
+/* ------------------------------------------------------------------------- */
+
 static void emit_library(const Setup *s, const char *source_text, const char *name) {
     char source[PATH_SIZE], unit[PATH_SIZE], object[PATH_SIZE], header[PATH_SIZE], file[64], option[PATH_SIZE + 16];
     snprintf(file, sizeof file, "%s.sc", name);
@@ -1299,7 +1376,7 @@ static void require_header(const char *header, const char *const *shown, const c
 }
 
 static void test_library_header(const Setup *s) {
-    static const char *const MODULE_SHOWN[MODULE_COUNT][8] = {
+    static const char *const MODULE_SHOWN[MODULE_COUNT][12] = {
         { "enum SvStatus : uint8_t {", "enum SvOp : uint8_t {", "struct SvIdent {", "struct SvParsedClause {", nullptr },
         { "struct ShaState {", "} sc_slice_c_uint8_t;", nullptr },
         { "enum TmStatus : uint8_t {", "enum TmKind : uint8_t {", "struct TmNode {", "struct TmReport {", nullptr },
@@ -1314,6 +1391,9 @@ static void test_library_header(const Setup *s) {
           "struct LxToken {", "} sc_slice_uint8_t;", nullptr },
         { "enum PxKind : uint8_t {", "enum PxStatus : uint8_t {", "struct PxToken {", "struct PxResult {",
           "} sc_slice_c_struct_PxToken;", nullptr },
+        { "enum PmKind : uint16_t {", "enum PmPhase : uint8_t {", "enum PmPool : uint8_t {", "enum PmStatus : uint8_t {",
+          "struct PmToken {", "struct PmHide {", "struct PmFrame {", "struct PmTables {", "struct PmRun {",
+          "} sc_slice_struct_PmMacro;", "} sc_slice_c_uint32_t;", nullptr },
     };
     static const char *const MODULE_HIDDEN[MODULE_COUNT][6] = {
         { "sync.h", nullptr },
@@ -1325,6 +1405,7 @@ static void test_library_header(const Setup *s) {
         { "mask_of", "shorter", "ScBitSet", "struct Sc", "sync.h", nullptr },
         { "keyword(", "digit_value", "byte_at", "pp_number_end", "sync.h", nullptr },
         { "PxExpr", "PxValue", "PX_MAX_DEPTH", "apply", "sync.h", nullptr },
+        { "NONE", "is_hidden", "start_call", "rescan", "sync.h", nullptr },
     };
     for (size_t i = 0; i < MODULE_COUNT; ++i) {
         char header[PATH_SIZE];
@@ -1483,7 +1564,7 @@ static size_t test_shared_slices(const Setup *s) {
 
 /* These module headers in this order in one C file, which uses each of them. */
 static void check_order(const Setup *s, const size_t *order, size_t count, const char *more) {
-    char text[8192];
+    char text[16384];
     size_t n = 0;
     for (size_t i = 0; i < count; ++i) n += (size_t)snprintf(text + n, sizeof text - n, "#include \"%s\"\n", MODULES[order[i]].header);
     for (size_t i = 0; i < count; ++i) {
@@ -1915,6 +1996,7 @@ int main(int argc, char **argv) {
     test_bitset(&s);
     test_lex(&s);
     test_pp_eval(&s);
+    test_pp_expand(&s);
     test_library_link(&s);
     test_library_header(&s);
     test_shared_headers(&s);
@@ -1922,6 +2004,6 @@ int main(int argc, char **argv) {
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table, bit set, lexer and #if evaluator parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table, bit set, lexer, #if evaluator and macro expander parity, emit-c --lib linking & safety gates");
     return 0;
 }

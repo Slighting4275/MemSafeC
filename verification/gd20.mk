@@ -13,6 +13,7 @@ $(H_DIR)/common/bitset_host.i: $(SELFHOST_DIR)/bitset_sc.h
 $(H_DIR)/common/target_host.i: $(SELFHOST_DIR)/target_sc.h
 $(H_DIR)/front/lex_host.i: $(SELFHOST_DIR)/lex_sc.h
 $(H_DIR)/front/pp_eval_host.i: $(SELFHOST_DIR)/pp_eval_sc.h
+$(H_DIR)/front/pp_expand_host.i: $(SELFHOST_DIR)/pp_expand_sc.h
 $(H_DIR)/backend/sha256.i: $(SELFHOST_DIR)/sha256_sc.h
 $(H_AST): %.ast: %.i
 	$(FILCC) $(STD) $(WARN) -O2 -g -fdebug-compilation-dir=. -Xclang -ast-dump -fsyntax-only $< >$@.new && mv $@.new $@
