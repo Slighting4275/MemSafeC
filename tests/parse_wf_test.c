@@ -249,6 +249,12 @@ static void test_adversarial_malformed_and_enum_bounds(void) {
         { "int f(void) { return _Take(); }", "SC0114" },
         { "int f(void) { return sc_bit_cast(int, ); }", "SC0114" },
         { "int f(void) { return (); }", "SC0114" },
+        /* A comma must be followed by another argument or parameter */
+        { "int f(int a); int g(void) { return f(0,); }", "SC0114" },
+        { "int f(int a, int b); int g(void) { return f(0, 1,); }", "SC0114" },
+        { "int f(int a,) { return a; }", "SC0112" },
+        { "int f(int a, int b,);", "SC0112" },
+        { "int f(int (*g)(int,));", "SC0112" },
         /* Enum signed 64-bit overflow / range errors */
         { "enum E { A = 9223372036854775807, B };", "SC0128" },
         { "enum E { A = 9223372036854775808 };", "SC0128" },
@@ -272,6 +278,10 @@ static void test_adversarial_malformed_and_enum_bounds(void) {
         CHECK(r.decl_count == 0);
         CHECK(strstr(r.diag_text, bad_cases[i].code) != nullptr);
     }
+
+    /* Lists that may end in a comma, and calls and parameters without one. */
+    CHECK(parse_source_str("enum E { A, B, }; int f(int a, int (*g)(int)); int h(void);\n"
+                           "int k(void) { int v[2] = { 0, 1, }; return f(v[0], nullptr) + h(); }\n", 128).ok);
 
     /* Valid INT64_MIN and INT64_MAX (without subsequent implicit enumerator) must succeed cleanly. */
     ParseRunResult enum_ok = parse_source_str(

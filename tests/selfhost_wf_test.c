@@ -1224,7 +1224,7 @@ static void test_pp_eval(const Setup *s) {
 
 /* ------------------------------------------------------------------------- */
 
-/* A source for each error of an expansion, and what the compiler says about it. */
+/* A source for each error of a macro body or an expansion, and what the compiler says about it. */
 static const struct { const char *source, *message; } EXPAND_ERRORS[] = {
     { "#define F(x) x\nint32_t F(a, b);\n", "wrong number of macro arguments" },
     { "#define F(x) x\nint32_t F(a;\n", "unterminated function-like macro invocation" },

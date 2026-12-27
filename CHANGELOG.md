@@ -4,6 +4,16 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Stricter macros and commas, and a limit on generated text (`fix/pp-parse-strictness`)
+
+Three kinds of code that compiled before are now errors. `filcc` refuses the first two as well, some of them only with `-pedantic-errors`.
+
+- **A comma before `)` (`src/front/parse.c`):** `f(0,)` is `SC0114`. `int f(int a,)` and `int (*g)(int,)` are `SC0112`. Lists in `{ }` may still end in a comma.
+- **Macros that are never used (`src/front/pp.c`):** `#define` now checks the whole body. In a function-like macro, `#` must be followed by a parameter, and `__VA_OPT__` needs its parentheses, cannot be nested, and cannot start or end with `##`. Before, a call was needed to see the error. No macro can be called `__VA_ARGS__` or `__VA_OPT__`, and `#undef` refuses those two and `defined`. All of these are `SC0029`.
+- **Memory of `#` and `##` (`src/front/pp_expand_host.c`, `src/front/pp_expand.c`):** One result was limited to 1 MiB, but not all of them together. 800 strings of 500 kB took 830 MiB. The text that all `#` and `##` of a file and its includes take is now limited to 64 MiB, and more is `SC0029`. That source now stops at 125 MiB. A string takes about three bytes for each character, so the limit is about 21 million characters of strings.
+- **Not changed:** The module `src/front/pp_expand.sc` is the same. `#undef __FILE__` and the like are still accepted. C23 leaves them undefined, and `filcc` only warns.
+- **Tests:** `make selfhost-wf-test` has 154 written cases in place of 126 and tries the new limit on both sides. Half of the random sources give both expanders bodies that `pp.c` refuses, and in the other half none of the errors that `pp.c` now finds may come from an expansion.
+
 ### Self-hosted macro expansion (`feat/selfhost-stage9b-pp-expand`)
 
 - **Tenth self-hosted module (`src/front/pp_expand.sc`):** It keeps the table of macros and expands them: calls and their arguments, `__VA_ARGS__` and `__VA_OPT__`, the macros hidden from each token, rescanning, and the limit on the work. This completes the core of the preprocessor. `src/front/pp.c` is still one file for both stages and has the directives and files. `src/front/pp_expand_host.c` owns the memory, spells what `#` and `##` make, and reports errors. Stage 0 has the C code that was in `pp.c`, now `src/front/pp_expand.c`.

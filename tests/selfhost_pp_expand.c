@@ -138,11 +138,35 @@ static void note(Pair *p, const ScPpMacro *macro) {
     }
 }
 
+/* pp.c refuses a body that breaks the rules of `#` and __VA_OPT__, so the expanders see one only
+ * from here: in a body, HASH stands for `#` and OPT for __VA_OPT__, which pp.c cannot know. */
+static bool past_pp_c; /* This source has such a body. */
+
+static ScToken *put_unchecked(const Pair *p, const ScPpMacro *macro) {
+    ScToken *body = more(nullptr, macro->body_len, sizeof *body);
+    for (size_t i = 0; i < macro->body_len; ++i) {
+        body[i] = macro->body[i];
+        if (body[i].kind != SC_TOK_IDENT) continue;
+        const char *name = sc_intern_str(p->names, body[i].sym);
+        const bool hash = strcmp(name, "HASH") == 0, opt = strcmp(name, "OPT") == 0;
+        past_pp_c |= hash || opt;
+        if (hash) body[i].kind = SC_TOK_HASH;
+        if (hash) body[i].sym = SC_SYM_NONE;
+        if (opt) body[i].sym = p->stage0->va_opt;
+    }
+    return body;
+}
+
 static void pair_define(Pair *p, const ScPpMacro *macro) {
+    ScToken *body = put_unchecked(p, macro);
+    ScPpMacro changed = *macro;
+    changed.body = body;
+    macro = &changed;
     stage0_define(p->stage0, macro);
     sc_pp_define(p->shipped, macro);
     REQUIRE(pair_is_defined(p, macro->name));
     if (query_file != nullptr) note(p, macro);
+    free(body);
 }
 
 static void pair_define_int(Pair *p, const char *name, uint64_t value) {
@@ -197,9 +221,10 @@ static const char *const MESSAGES[] = {
     [PM_OPT_NO_PAREN] = "expected '(' after __VA_OPT__",
     [PM_OPT_NESTED] = "__VA_OPT__ cannot contain another __VA_OPT__",
     [PM_OPT_OPEN] = "unterminated __VA_OPT__",
-    /* These two are errors of the C side, so the module has no number for them. */
+    /* These three are errors of the C side, so the module has no number for them. */
     "token pasting exceeds the generated spelling limit",
     "stringification exceeds the generated spelling limit",
+    "macro expansion exceeds the generated text limit",
 };
 static constexpr size_t MESSAGE_COUNT = sizeof MESSAGES / sizeof *MESSAGES;
 static bool seen[MESSAGE_COUNT];
@@ -254,7 +279,10 @@ static bool pair_expand_line(Pair *p, const ScToken *line, size_t count, ScPpTok
     ++counts.lines;
     if (!stage0_ok) {
         ++counts.errors;
-        seen[message_heard()] = true;
+        const size_t message = message_heard();
+        REQUIRE(past_pp_c || (message != PM_NO_PARAMETER && message != PM_OPT_NO_PAREN && message != PM_OPT_NESTED &&
+                              message != PM_OPT_OPEN));
+        seen[message] = true;
         if (report != nullptr) fputs(said[1].data, report);
     }
     for (size_t i = 0; i < shipped.len; ++i) sc_pp_push(out, shipped.data[i]);
@@ -362,6 +390,7 @@ static void write_query(Pair *p, const ScToken *line, size_t count) {
         if (m.body == nullptr) {
             sc_pp_undef(fresh, m.name);
         } else {
+            m.body = t->tokens + t->first_token[i];
             sc_pp_define(fresh, &m);
         }
     }
@@ -410,6 +439,7 @@ typedef struct World {
 
 static void begin(World *w, const char *text, FILE *errors) {
     *w = (World){};
+    past_pp_c = false;
     sc_arena_init(&w->arena, 1 << 12);
     sc_srcmgr_init(&w->sources);
     sc_intern_init(&w->names, &w->arena, 64);
@@ -496,7 +526,7 @@ static const Case CASES[] = {
     { D "S(x) #x\n" D "A 1\nS(A) S(a,b)", "!wrong number of macro arguments" }, { D "S(x) # x\n" D "X(x) S(x)\n" D "A 1 + 2\nS(A) X(A)", "\"A\" \"1 + 2\"" },
     { D "S(...) #__VA_ARGS__\nS(a,b , c) S()", "\"a,b , c\" \"\"" }, { D "S(x) L#x\nS(a)", "L\"a\"" }, { D "A #x\nA", "#x" }, { D "F(x) #x#x\nF(1)", "\"1\"\"1\"" },
     { D "S(x) #x\n" D "E\n" D "X(x) S(x)\nS(a E b) X(a E b) X(a E) X(E a)", "\"a E b\" \"a b\" \"a\" \"a\"" },
-    { D "S(x) #x\n" D "E\n" D "X(x) S(x)\nX(a E+E b)", "\"a + b\"" }, { D "F(x) # y\nF(1)", "!'#' requires a macro parameter" }, { D "F(x) x #\nF(1)", "!'#' requires a macro parameter" },
+    { D "S(x) #x\n" D "E\n" D "X(x) S(x)\nX(a E+E b)", "\"a + b\"" },
     /* `##`. */
     { D "C(a, b) a##b\nC(x, y) C(1, 2) C(, z) C(z, ) C(,)", "xy 12 z z" }, { D "C(a, b) a ## b\nC(<, <=) C(-, >) C(1, .5e3)", "<<= -> 1.5e3" },
     { D "C(a, b, c) a##b##c\nC(1, 2, 3) C(, 2, 3) C(1, , 3) C(, , 3) C(., ., .)", "123 23 13 3 ..." },
@@ -519,8 +549,6 @@ static const Case CASES[] = {
     { D "V(...) #__VA_OPT__(a  __VA_ARGS__ b)\nV() V(1 , 2)", "\"\" \"a 1 , 2 b\"" }, { D "V(...) # __VA_OPT__()\nV() V(1)", "\"\" \"\"" },
     { D "V(x, ...) __VA_OPT__(#x #__VA_ARGS__)\nV(a, b, c)", "\"a\" \"b, c\"" }, { D "V(x, ...) #__VA_OPT__(#x x##x)\nV(a, b)", "\"\\\"a\\\" aa\"" },
     { D "E\n" D "V(...) #__VA_OPT__(a __VA_ARGS__ E b) <__VA_OPT__( )>\nV(1 E)", "\"a 1 E b\" <>" }, { D "V(...) __VA_OPT__((a)(b))\nV(1)", "(a)(b)" },
-    { D "V(...) __VA_OPT__ a\nV(1)", "!expected '(' after __VA_OPT__" }, { D "V(...) __VA_OPT__\nV()", "!expected '(' after __VA_OPT__" },
-    { D "V(...) __VA_OPT__((a)\nV()", "!unterminated __VA_OPT__" }, { D "V(...) __VA_OPT__(__VA_OPT__(a))\nV()", "!__VA_OPT__ cannot contain another __VA_OPT__" },
     { D "V(...) #__VA_ARGS__ ## 1\nV(a)", "!'##' must produce a single valid token" }, { D "V(x, ...) V2(__VA_ARGS__)\n" D "V2(x, ...) x __VA_OPT__(V(__VA_ARGS__))\nV(1, 2, 3, 4)", "2 V(3, 4)" },
     { D "V(...) __VA_OPT__(a)\n" D "B(x, y) x##y\nV(B(+, ;))", "!'##' must produce a single valid token" },
     { D "V(...) a __VA_OPT__(## b)\nV(1)", "!'##' requires tokens on both sides" },
@@ -532,9 +560,26 @@ static const Case CASES[] = {
     { D "F(x) x\n" D "G F(1\nG) G", "!unterminated function-like macro invocation" }, { D "F(x) x\n" D "G F(1\nG)", "1" }, { D "F(x) x\nF(1, 2)", "!wrong number of macro arguments" }, { D "F(x, y) x\nF(1)", "!wrong number of macro arguments" },
     { D "F(x, y) x\nF()", "!wrong number of macro arguments" }, { D "F() 1\nF(1)", "!wrong number of macro arguments" }, { D "F() 1\nF(,)", "!wrong number of macro arguments" },
     { D "V(x, y, ...) x\nV(1)", "!wrong number of macro arguments" }, { D "F(x) x\nF(1, 2", "!wrong number of macro arguments" }, { D "F() 1\nF(1", "!unterminated function-like macro invocation" },
-    { D "C(a, b) a##b\n" D "F(x) x x #z\nF(C(+, ;))", "!'##' must produce a single valid token" }, { D "C(a, b) a##b\n" D "F(x, y) x x\nF(1, C(+, ;))", "1 1" },
+    { D "C(a, b) a##b\n" D "F(x) x x HASH z\nF(C(+, ;))", "!'##' must produce a single valid token" }, { D "C(a, b) a##b\n" D "F(x, y) x x\nF(1, C(+, ;))", "1 1" },
     { D "C(a, b) a##b\n" D "F(x) 1\nF(C(+, ;)) F(F(1, 2))", "1 1" }, { D "C(a, b) a##b\n" D "F(x) #x\nF(C(+, ;))", "\"C(+, ;)\"" },
-    { D "F(x) #z x\n" D "G(y) y\nF(G())", "!'#' requires a macro parameter" }, { D "F(x) x #z\n" D "G(y) y\nF(G(1, 2))", "!wrong number of macro arguments" },
+    { D "F(x) HASH z x\n" D "G(y) y\nF(G())", "!'#' requires a macro parameter" }, { D "F(x) x HASH z\n" D "G(y) y\nF(G(1, 2))", "!wrong number of macro arguments" },
+    /* A body that breaks a rule is refused where it is defined, used or not. */
+    { D "F(x) # y\n1", "!'#' requires a macro parameter" }, { D "F(x) x #\n1", "!'#' requires a macro parameter" }, { D "F() #x\n1", "!'#' requires a macro parameter" },
+    { D "F(x) # \"x\"\n1", "!'#' requires a macro parameter" }, { D "F(x) x ## # y\n1", "!'#' requires a macro parameter" }, { D "F(x) ## #x\n1", "!'##' requires tokens on both sides" },
+    { D "V(...) __VA_OPT__(#)\n1", "!'#' requires a macro parameter" }, { D "V(...) __VA_OPT__(a #b)\n1", "!'#' requires a macro parameter" },
+    { D "V(...) __VA_OPT__ a\n1", "!expected '(' after __VA_OPT__" }, { D "V(...) __VA_OPT__\n1", "!expected '(' after __VA_OPT__" }, { D "V(...) #__VA_OPT__\n1", "!expected '(' after __VA_OPT__" },
+    { D "V(...) __VA_OPT__((a)\n1", "!unterminated __VA_OPT__" }, { D "V(...) __VA_OPT__(a) __VA_OPT__(\n1", "!unterminated __VA_OPT__" },
+    { D "V(...) __VA_OPT__(__VA_OPT__(a))\n1", "!__VA_OPT__ cannot contain another __VA_OPT__" }, { D "V(...) __VA_OPT__(a (#__VA_OPT__()))\n1", "!__VA_OPT__ cannot contain another __VA_OPT__" },
+    { D "V(...) __VA_OPT__(## a)\n1", "!'##' requires tokens on both sides" }, { D "V(...) __VA_OPT__(a ##)\n1", "!'##' requires tokens on both sides" }, { D "V(...) __VA_OPT__(##)\n1", "!'##' requires tokens on both sides" },
+    { D "F(x) x\n" D "F(x) #y\nF(1)", "!'#' requires a macro parameter" }, { "#if 0\n" D "F(x) #y\n#endif\n1", "1" },
+    /* What looks like such a body and is not. */
+    { D "A # b #\nA", "# b #" }, { D "F(int) #int\nF(1)", "\"1\"" }, { D "V(...) __VA_OPT__(a) __VA_OPT__(b) ## __VA_OPT__(c)\nV(1)", "a bc" },
+    { D "V(...) __VA_OPT__((a ## b) (## c))\nV(1)", "!'##' must produce a single valid token" }, { D "V(...) [__VA_OPT__()##__VA_OPT__()]\nV(1)", "[]" },
+    /* The expander has the same rules, which it finds in this order. */
+    { D "F(x) HASH y\nF(1)", "!'#' requires a macro parameter" }, { D "F(x) x HASH\nF(1)", "!'#' requires a macro parameter" }, { D "F(x) x HASH\n1", "1" },
+    { D "V(...) OPT a\nV(1)", "!expected '(' after __VA_OPT__" }, { D "V(...) OPT\nV()", "!expected '(' after __VA_OPT__" },
+    { D "V(...) OPT((a)\nV()", "!unterminated __VA_OPT__" }, { D "V(...) OPT(OPT(a))\nV()", "!__VA_OPT__ cannot contain another __VA_OPT__" },
+    { D "V(...) OPT(a##)\nV(1)", "!'##' requires tokens on both sides" }, { D "V(...) a OPT(## b)\nV(1)", "!'##' requires tokens on both sides" },
 };
 static constexpr size_t CASE_COUNT = sizeof CASES / sizeof *CASES;
 
@@ -563,6 +608,7 @@ typedef struct Text {
     char data[1 << 15];
     size_t len;
     uint64_t state;
+    bool past_pp_c; /* The bodies go to the expanders even if pp.c would refuse them. */
 } Text;
 
 static unsigned pick(Text *t, unsigned count) { /* SplitMix64 */
@@ -614,14 +660,16 @@ static void random_tokens(Text *t, Shape shape, unsigned depth) {
             }
             case 6: put(t, pick(t, 40) ? "(a)" : "("); break;
             case 7: case 8: put(t, " "); put(t, random_param(t, shape)); put(t, " "); break;
-            case 9: put(t, " #"); put(t, pick(t, 40) ? random_param(t, shape) : "z"); put(t, " "); break;
+            case 9: put(t, t->past_pp_c ? " HASH " : " #"); put(t, pick(t, 40) ? random_param(t, shape) : "z"); put(t, " "); break;
             case 10: case 11:
                 put(t, pick(t, 2) ? " a" : " "); put(t, pick(t, 3) ? random_param(t, shape) : "b");
                 put(t, pick(t, 2) ? "##" : " ## "); put(t, pick(t, 3) ? random_param(t, shape) : "1"); put(t, " ");
                 break;
             case 12:
                 if (shape >= REST && (depth == 0 || pick(t, 30) == 0)) {
-                    put(t, pick(t, 4) == 0 ? "#__VA_OPT__(" : pick(t, 4) == 0 ? "a##__VA_OPT__(" : " __VA_OPT__(");
+                    const bool string = pick(t, 4) == 0, joined = !string && pick(t, 4) == 0;
+                    put(t, string ? t->past_pp_c ? " HASH " : "#" : joined ? "a##" : " ");
+                    put(t, t->past_pp_c ? "OPT(" : "__VA_OPT__(");
                     random_tokens(t, shape, 1);
                     put(t, pick(t, 40) ? ")" : "");
                     put(t, pick(t, 4) ? " " : "##b ");
@@ -638,6 +686,7 @@ static void run_random(size_t count, FILE *queries, FILE *answers) {
     Text t = { .state = 12 };
     for (; counts.random < count; ++counts.random) {
         t.len = 0;
+        t.past_pp_c = counts.random % 2 == 0;
         for (size_t m = 0; m < MACRO_COUNT; ++m) {
             put(&t, D);
             put(&t, MACROS[m].head);
@@ -736,6 +785,27 @@ static void run_limits(void) {
         free(text);
     }
 
+    /* All spellings together. 21 long strings, which take three bytes for each of their characters
+     * and seven more, leave room for one more join or string of a known length. */
+    static constexpr size_t LONG = MOST - 1, STRINGS = SC_PP_MAX_GENERATED_TOTAL / (3 * LONG + 7);
+    static constexpr size_t LEFT = SC_PP_MAX_GENERATED_TOTAL - STRINGS * (3 * LONG + 7), JOINED = LEFT - 1, STRING = (LEFT - 7) / 3;
+    static_assert(JOINED < MOST && 3 * STRING + 7 == LEFT);
+    for (size_t over = 0; over < 2; ++over) for (int pastes = 0; pastes < 2; ++pastes) {
+        const size_t len = (pastes ? JOINED - 1 : STRING) + over;
+        char *text = malloc(LONG + len + 200);
+        REQUIRE(text != nullptr);
+        int at = sprintf(text, D "C(a, b) a##b\n" D "S(a) #a\n" D "X(a) S(a)\n" D "A ");
+        memset(text + at, 'n', LONG);
+        at += (int)LONG;
+        text[at++] = '\n';
+        for (size_t i = 0; i < STRINGS; ++i) at += sprintf(text + at, "X(A)");
+        at += sprintf(text + at, pastes ? "C(" : "S(");
+        memset(text + at, 'n', len);
+        strcpy(text + at + len, pastes ? ", x)\n" : ")\n");
+        expect(text, SC_DEFAULT_RECURSION_LIMIT, over == 0 ? nullptr : "macro expansion exceeds the generated text limit");
+        free(text);
+    }
+
     /* Calls nested in arguments, around each limit. */
     static const uint32_t DEPTHS[] = { 1, 2, 7, SC_DEFAULT_RECURSION_LIMIT, SC_MAX_RECURSION_LIMIT };
     for (size_t i = 0; i < sizeof DEPTHS / sizeof *DEPTHS; ++i) for (uint32_t depth = DEPTHS[i] - 1; depth <= DEPTHS[i] + 1; ++depth) {
@@ -773,6 +843,7 @@ static void run_limits(void) {
 static void compare_file(const char *path) {
     static const char *const INCLUDES[] = { "src", "include", "stdlib", "tests" };
     World w = {};
+    past_pp_c = false;
     sc_arena_init(&w.arena, 1 << 16);
     sc_srcmgr_init(&w.sources);
     sc_intern_init(&w.names, &w.arena, 64);

@@ -39,6 +39,7 @@ struct ScPpExpander {
     size_t macro_cap, token_cap, param_cap;
 
     size_t work;
+    size_t generated_total; /* Bytes that `#` and `##` took. */
     ScSymId va_args, va_opt;
     ScPpWatchFn watch;
     void *watch_context;
@@ -172,6 +173,16 @@ static bool macro_error(ScPpExpander *pp, ScSpan span, const char *message) {
     return false;
 }
 
+/* Room for what a `#` or `##` spells, or null after an error. No expansion gives any back. */
+static char *generate(ScPpExpander *pp, ScSpan span, size_t size) {
+    if (size > SC_PP_MAX_GENERATED_TOTAL - pp->generated_total) {
+        (void)macro_error(pp, span, "macro expansion exceeds the generated text limit");
+        return nullptr;
+    }
+    pp->generated_total += size;
+    return text_room(pp, size);
+}
+
 /* A `##` between two tokens that are both there. */
 static bool paste(ScPpExpander *pp, struct PmRun *run) {
     const ScSpan span = pp->items[run->at].token.span;
@@ -181,7 +192,8 @@ static bool paste(ScPpExpander *pp, struct PmRun *run) {
         return macro_error(pp, span, "token pasting exceeds the generated spelling limit");
     }
     const size_t total = first.len + second.len;
-    char *text = text_room(pp, total + 1);
+    char *text = generate(pp, span, total + 1);
+    if (text == nullptr) return false;
     memcpy(text, first.data, first.len);
     memcpy(text + first.len, second.data, second.len);
     text[total] = '\0';
@@ -222,8 +234,9 @@ static bool stringize(ScPpExpander *pp, struct PmRun *run) {
         }
         size += text.len + 1;
     }
-    char *value = text_room(pp, size + 1);
-    char *spelling = text_room(pp, 2 * size + 3);
+    char *value = generate(pp, pp->items[run->at].token.span, 3 * size + 4);
+    if (value == nullptr) return false;
+    char *spelling = value + size + 1;
     size_t used = 0, spelled = 0;
     bool space = false;
     spelling[spelled++] = '"';

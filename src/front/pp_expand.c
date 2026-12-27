@@ -124,6 +124,7 @@ struct ScPpExpander {
     size_t macro_cap;
 
     size_t expansion_work;
+    size_t generated_total; /* Bytes that `#` and `##` took. */
     ScSymId va_args;
     ScSymId va_opt;
 };
@@ -292,6 +293,16 @@ static ScPpSlice sc_pp_node_text(const ScPpExpander *pp, ScPpNode node) {
     return sc_pp_text(pp->srcmgr, &(ScPpToken){ .token = node.token, .spelling = node.spelling, .generated = node.generated });
 }
 
+/* Room for what a `#` or `##` spells, or null after an error. No expansion gives any back. */
+static char *sc_pp_generate(ScPpExpander *pp, ScSpan span, size_t size) {
+    if (size > SC_PP_MAX_GENERATED_TOTAL - pp->generated_total) {
+        (void)sc_pp_macro_error(pp, span, "macro expansion exceeds the generated text limit");
+        return nullptr;
+    }
+    pp->generated_total += size;
+    return sc_pp_arena_alloc_bytes(&pp->pp_arena, size);
+}
+
 static bool sc_pp_paste(ScPpExpander *pp, ScPpNode paste, ScPpNode left, ScPpNode right, ScPpNode *out) {
     if (left.token.kind == SC_TOK_EOF || right.token.kind == SC_TOK_EOF) {
         *out = left.token.kind == SC_TOK_EOF ? right : left;
@@ -308,7 +319,8 @@ static bool sc_pp_paste(ScPpExpander *pp, ScPpNode paste, ScPpNode left, ScPpNod
     /* Allocate directly in the monotonic arena: previous chunks never move,
      * so first.data and second.data stay valid through the copies and the
      * resulting generated slice outlives the temporary scanner. */
-    char *text = sc_pp_arena_alloc_bytes(&pp->pp_arena, total + 1);
+    char *text = sc_pp_generate(pp, span, total + 1);
+    if (text == nullptr) return false;
     if (first.len > 0) memcpy(text, first.data, first.len);
     if (second.len > 0) memcpy(text + first.len, second.data, second.len);
     text[total] = '\0';
@@ -352,8 +364,9 @@ static bool sc_pp_stringize(ScPpExpander *pp, ScToken marker, const ScPpNodes *s
         }
         size += text.len + 1;
     }
-    char *value = sc_pp_arena_alloc_bytes(&pp->pp_arena, size + 1);
-    char *spelling = sc_pp_arena_alloc_bytes(&pp->pp_arena, 2 * size + 3);
+    char *value = sc_pp_generate(pp, marker.span, 3 * size + 4);
+    if (value == nullptr) return false;
+    char *spelling = value + size + 1;
     size_t used = 0, spelled = 0;
     bool space = false;
     spelling[spelled++] = '"';

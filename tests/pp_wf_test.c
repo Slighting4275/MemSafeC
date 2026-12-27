@@ -620,6 +620,13 @@ static void test_p07_directives_conds_crlf_eof(void) {
         { "#undef\n", "SC0029" },
         { "#undef 42\n", "SC0029" },
         { "#undef A B\n", "SC0029" },
+        /* Names that no macro can have. */
+        { "#define defined 1\n", "SC0029" },
+        { "#undef defined\n", "SC0029" },
+        { "#define __VA_ARGS__ 1\n", "SC0029" },
+        { "#undef __VA_ARGS__\n", "SC0029" },
+        { "#define __VA_OPT__(x) x\n", "SC0029" },
+        { "#undef __VA_OPT__\n", "SC0029" },
         { "#error forced failure\n", "SC0029" },
         { "#bogus_directive 1\n", "SC0029" },
         { "#line\n", "SC0029" },

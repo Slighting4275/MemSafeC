@@ -78,7 +78,7 @@ At file scope, `auto` reports `SC0214` unless its initializer is an arithmetic c
 
 `SC0246` reports a borrow of a packed field whose type requires more than one byte of alignment. Read or update the field directly, or copy its value into a separately aligned object before borrowing it.
 
-`SC0112` reports an unsupported explicit alignment specifier when a declaration uses `alignas` or `_Alignas`. Use the type's target-derived alignment, which can be queried with `alignof(type)`. [Native storage limits](NATIVE_ABI_CORRESPONDENCE.md)
+`SC0112` reports a parameter list that ends in a comma, or an unsupported explicit alignment specifier when a declaration uses `alignas` or `_Alignas`. Remove the comma, or use the type's target-derived alignment, which can be queried with `alignof(type)`. [Native storage limits](NATIVE_ABI_CORRESPONDENCE.md)
 
 `SC0008` reports an attempt to link an unchecked foreign object with `--link-obj`. Pass the checked Safe C23 source modules to `build` instead.
 
@@ -86,7 +86,7 @@ At file scope, `auto` reports `SC0214` unless its initializer is an arithmetic c
 
 `SC0016` reports a library unit that `emit-c --lib` cannot emit: the source declares `main`, or `--lib-header=<path>` appears without `--lib` or without a path. Remove `main` from the unit, or drop `--lib` to emit a program.
 
-`SC0029` reports a malformed macro definition or invocation, invalid token paste, invalid numeric literal after preprocessing, or invalid preprocessing expression. For a macro error, check the arguments and replacement tokens. Choose a different macro name if it conflicts with the `defined` operator. Arithmetic diagnostics identify the failing operator and explain how to correct its operands. When a macro supplies the operator or invalid operand, the diagnostic shows the invocation and the original token or `##` site. Use a `U` suffix for decimal literals above the signed 64-bit range when the value should be unsigned. When a `#embed` limit depends on whether a macro is defined, use a separate `#if` to choose the numeric limit.
+`SC0029` reports a malformed macro definition or invocation, invalid token paste, invalid numeric literal after preprocessing, or invalid preprocessing expression. For a macro error, check the arguments and replacement tokens. A function-like macro is checked where it is defined, even if nothing calls it. Choose a different macro name if it is `defined`, `__VA_ARGS__` or `__VA_OPT__`. If the generated text limit is exceeded, the strings and tokens that `#` and `##` make take more than 64 MiB together, so use shorter or fewer ones. Arithmetic diagnostics identify the failing operator and explain how to correct its operands. When a macro supplies the operator or invalid operand, the diagnostic shows the invocation and the original token or `##` site. Use a `U` suffix for decimal literals above the signed 64-bit range when the value should be unsigned. When a `#embed` limit depends on whether a macro is defined, use a separate `#if` to choose the numeric limit.
 
 `SC0030` reports an unsupported or repeated `#embed` parameter, a missing limit delimiter, or a negative limit. `#embed` accepts one `limit(...)` or `__limit__(...)` parameter with a nonnegative preprocessing integer expression. A limit of zero embeds no bytes.
 

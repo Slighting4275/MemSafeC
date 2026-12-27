@@ -734,6 +734,11 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
                 }
                 params[pcount++] = pt;
                 if (!sc_match(p, SC_TOK_COMMA)) break;
+                if (sc_peek(p).kind == SC_TOK_RPAREN) {
+                    sc_diag_error(p->diag, "SC0112", sc_peek(p).span, "expected a parameter after ','");
+                    free(params);
+                    return nullptr;
+                }
             }
         }
         ScToken rp = sc_peek(p);
@@ -1099,6 +1104,11 @@ static ScExpr *sc_parse_suffixes(ScParser *p, ScExpr *expr) {
                 }
                 args[count++] = arg;
                 if (!sc_match(p, SC_TOK_COMMA)) break;
+                if (sc_peek(p).kind == SC_TOK_RPAREN) {
+                    sc_diag_error(p->diag, "SC0114", sc_peek(p).span, "expected an argument after ','");
+                    free(args);
+                    return nullptr;
+                }
             }
             ScToken rp = sc_peek(p);
             if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' in call")) { free(args); return nullptr; }
@@ -2284,6 +2294,11 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
                     .span = pstart,
                 };
                 if (!sc_match(p, SC_TOK_COMMA)) break;
+                if (sc_peek(p).kind == SC_TOK_RPAREN) {
+                    sc_diag_error(p->diag, "SC0112", sc_peek(p).span, "expected a parameter after ','");
+                    free(params);
+                    return nullptr;
+                }
             }
         }
         ScToken rp = sc_peek(p);

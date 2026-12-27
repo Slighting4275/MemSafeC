@@ -29,15 +29,62 @@ static bool sc_pp_macro_error(ScPpState *pp, ScSpan span, const char *message) {
     return false;
 }
 
+/* `defined`, __VA_ARGS__ and __VA_OPT__ mean something else in a directive or a body, so C23
+ * lets no macro have those names. */
+static bool sc_pp_check_name(ScPpState *pp, ScToken name, const char *help) {
+    const char *message = name.sym == pp->defined   ? "'defined' cannot be used as a macro name"
+                          : name.sym == pp->va_args ? "'__VA_ARGS__' cannot be used as a macro name"
+                          : name.sym == pp->va_opt  ? "'__VA_OPT__' cannot be used as a macro name"
+                                                    : nullptr;
+    if (message == nullptr) return true;
+    sc_diag_emit(pp->diag, SC_DIAG_ERROR, "SC0029", name.span, message, nullptr, 0, nullptr, help);
+    return false;
+}
+
+static bool sc_pp_has_param(const ScPpState *pp, const ScPpMacro *macro, ScToken token) {
+    if (!sc_pp_identifier(token)) return false;
+    if (token.sym == pp->va_args || token.sym == pp->va_opt) return macro->variadic;
+    for (size_t p = 0; p < macro->param_count; ++p) {
+        if (macro->params[2 * p].sym == token.sym) return true;
+    }
+    return false;
+}
+
+/* What C23 requires of `#` and __VA_OPT__ in a function-like macro, called or not. The expander
+ * reports the same errors, but only for a body that it comes to. */
+static bool sc_pp_check_body(ScPpState *pp, const ScPpMacro *macro) {
+    const ScToken *body = macro->body;
+    size_t opt_end = 0; /* The `)` of the last __VA_OPT__. */
+    for (size_t i = 0; i < macro->body_len; ++i) {
+        const ScSpan span = body[i].span;
+        if (body[i].kind == SC_TOK_HASH && (i + 1 == macro->body_len || !sc_pp_has_param(pp, macro, body[i + 1]))) {
+            return sc_pp_macro_error(pp, span, "'#' requires a macro parameter");
+        }
+        if (!sc_pp_identifier(body[i]) || body[i].sym != pp->va_opt) continue;
+        if (i < opt_end) return sc_pp_macro_error(pp, span, "__VA_OPT__ cannot contain another __VA_OPT__");
+        const size_t open = i + 1;
+        if (open == macro->body_len || body[open].kind != SC_TOK_LPAREN) {
+            return sc_pp_macro_error(pp, span, "expected '(' after __VA_OPT__");
+        }
+        size_t depth = 1;
+        for (opt_end = open + 1; opt_end < macro->body_len; ++opt_end) {
+            if (body[opt_end].kind == SC_TOK_LPAREN) ++depth;
+            if (body[opt_end].kind == SC_TOK_RPAREN && --depth == 0) break;
+        }
+        if (opt_end == macro->body_len) return sc_pp_macro_error(pp, span, "unterminated __VA_OPT__");
+        const bool starts = body[open + 1].kind == SC_TOK_HASH2;
+        if (starts || body[opt_end - 1].kind == SC_TOK_HASH2) {
+            return sc_pp_macro_error(pp, body[starts ? open + 1 : opt_end - 1].span, "'##' requires tokens on both sides");
+        }
+    }
+    return true;
+}
+
 static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *line, size_t count) {
     if (count == 0 || !sc_pp_identifier(line[0])) {
         return sc_pp_macro_error(pp, directive, "expected a macro name after #define");
     }
-    if (line[0].sym == pp->defined) {
-        sc_diag_emit(pp->diag, SC_DIAG_ERROR, "SC0029", line[0].span, "'defined' cannot be used as a macro name",
-                     nullptr, 0, nullptr, "Rename the macro and update its uses.");
-        return false;
-    }
+    if (!sc_pp_check_name(pp, line[0], "Rename the macro and update its uses.")) return false;
     ScPpMacro macro = { .name = line[0].sym };
     size_t pos = 1;
     if (pos < count && line[pos].kind == SC_TOK_LPAREN && !line[pos].has_leading_space) {
@@ -82,6 +129,7 @@ static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *l
             return sc_pp_macro_error(pp, line[pos].span, "variadic substitution requires a variadic macro");
         }
     }
+    if (macro.function_like && !sc_pp_check_body(pp, &macro)) return false;
     sc_pp_define(pp->macros, &macro);
     return true;
 }
@@ -718,6 +766,7 @@ static bool sc_pp_process_directive(ScPpState *pp, ScFileId file_id, ScPpCondSta
         if (arg_count != 1 || !sc_pp_identifier(args[0])) {
             return sc_pp_macro_error(pp, dir.span, "expected a single macro name after #undef");
         }
+        if (!sc_pp_check_name(pp, args[0], nullptr)) return false;
         sc_pp_undef(pp->macros, args[0].sym);
         return true;
     }
