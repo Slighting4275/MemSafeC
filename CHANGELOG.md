@@ -4,6 +4,14 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### The target table is written in Safe C23 (`feat/selfhost-stage6-target`)
+
+- **Sixth self-hosted module (`src/common/target.sc`):** It holds the facts about the five targets, the exact lookup of a `--target` name and the list of targets in `--help`. It is the first module from the core of the compiler. Behavior and messages are the same as before.
+- **Two implementations of one header (`Makefile`):** Stage 0 needs a target table to emit any module, so it cannot link this one. It keeps the C table, `src/common/target.c`, which is unchanged and which `build/safec23` no longer links. `build/safec23` links `src/common/target_host.c`, which finds the host and converts the result, over the emitted module. `target.h` is unchanged.
+- **Strings for C callers:** Triples and the help text are `const uint8_t[_Slice]` literals that end in an explicit `\0`, which their length counts.
+- **Tests (`tests/selfhost/target_harness.sc`, `tests/selfhost_target.c`):** `make selfhost-wf-test` compares both tables field by field on every target, on the default for each host and on 3055 names that must be refused, and runs the module on both backends. The fixed point now holds for the host and for each `--target`, for all six modules. The six headers compile together in all 720 orders.
+- **Proof policy (`docs/SELF_HOSTING_ASSESSMENT.md`):** Before a source that a proof reads is ported, the proof must read the code that `build/safec23` links, not the C copy that only stage 0 uses.
+
 ### Every dependency comes from the registry its manifest asks for (`fix/pkg-dep-confusion-and-path-traversal`)
 
 - **Dependency confusion closed outside the solver (`src/pkg/graph.c`):** The solver does not see the manifests of `url` packages, and knows registry packages only by their index entries. Their registry dependencies were then found by name alone, so a library could get `core` from another registry, or 1.0.0 when it asked for `^5.0`. Each one is now checked for its registry and its version, wherever the manifest that declares it is: in the app, a `path` or `url` library, a `path` package inside an archive, or a registry package. `--locked` runs the same check.

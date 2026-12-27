@@ -1,12 +1,14 @@
 /*
  * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc,
- * src/pkg/toml.sc, src/pkg/index.sc and src/pkg/resolve.sc are compiler modules
- * written in Safe C23: build/safec23-stage0 emits them and build/safec23 links the
- * results.
+ * src/pkg/toml.sc, src/pkg/index.sc, src/pkg/resolve.sc and src/common/target.sc
+ * are compiler modules written in Safe C23: build/safec23-stage0 emits them and
+ * build/safec23 links the results.
  *
- *   1. Fixed point: the finished compiler emits the same bytes as stage 0.
+ *   1. Fixed point: the finished compiler emits the same bytes as stage 0, for the
+ *      host and for each target.
  *   2. Each module gives the same answers on both backends and through the C API
- *      the compiler itself uses.
+ *      the compiler itself uses. Stage 0 has its own target table, target.c, so
+ *      that one is compared with target.sc too.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
  *      checks, their headers show only types that exported signatures reach and
  *      can share one C file, and library mode rejects everything ordinary
@@ -21,10 +23,13 @@
 #define _XOPEN_SOURCE 700
 
 #include "backend/sha256.h"
+#include "common/target.h"
 #include "pkg/semver.h"
 #include "pkg/toml.h"
 #include "selfhost_index.h"
 #include "selfhost_resolve.h"
+#include "selfhost_target.h"
+#include "target_sc.h" /* For enum TgTarget. */
 #include "test_process.h"
 #include "toml_sc.h" /* For enum TmStatus. */
 
@@ -38,6 +43,7 @@
 #define TOML_HARNESS "tests/selfhost/toml_harness.sc"
 #define INDEX_HARNESS "tests/selfhost/index_harness.sc"
 #define RESOLVE_HARNESS "tests/selfhost/resolve_harness.sc"
+#define TARGET_HARNESS "tests/selfhost/target_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -71,16 +77,6 @@ static void remove_file(const Setup *s, const char *name) {
 
 /* ------------------------------------------------------------------------- */
 
-static void require_same_file(const char *a_dir, const char *b_dir, const char *name) {
-    char a_path[PATH_SIZE], b_path[PATH_SIZE];
-    path_in(a_path, a_dir, name);
-    path_in(b_path, b_dir, name);
-    Blob a = read_file(a_path), b = read_file(b_path);
-    REQUIRE(a.size > 0 && a.size == b.size && memcmp(a.data, b.data, a.size) == 0);
-    free(a.data);
-    free(b.data);
-}
-
 typedef struct Module {
     const char *source;
     const char *unit;
@@ -93,27 +89,72 @@ static const Module MODULES[] = {
     { "src/pkg/toml.sc", "toml_sc.c", "toml_sc.h" },
     { "src/pkg/index.sc", "index_sc.c", "index_sc.h" },
     { "src/pkg/resolve.sc", "resolve_sc.c", "resolve_sc.h" },
+    { "src/common/target.sc", "target_sc.c", "target_sc.h" },
 };
 
-static void test_fixed_point(const Setup *s, const Module *m) {
-    /* Stage 0 runs again to show that the linked unit is not stale. */
-    const char *const stages[] = { s->stage0, s->compiler };
-    for (size_t i = 0; i < 2; ++i) {
-        char unit[PATH_SIZE], header[PATH_SIZE], header_option[PATH_SIZE + 16];
-        path_in(unit, s->work, m->unit);
-        path_in(header, s->work, m->header);
-        snprintf(header_option, sizeof header_option, "--lib-header=%s", header);
-        require_success((const char *const[]){ stages[i], "emit-c", "--lib", header_option, "-o", unit, m->source, nullptr });
-        require_same_file(s->generated, s->work, m->unit);
-        require_same_file(s->generated, s->work, m->header);
+/* What a stage emits for a module, for one target or, with a null option, the host. */
+typedef struct Emitted {
+    Blob unit, header;
+} Emitted;
 
-        Blob text = read_file(unit);
-        REQUIRE(strstr(text.data, "stdbool.h") == nullptr && strstr(text.data, " main(") == nullptr);
-        free(text.data);
-        remove_file(s, m->unit);
-        remove_file(s, m->header);
+static Emitted emit_module(const Setup *s, const char *stage, const Module *m, const char *target_option) {
+    char unit[PATH_SIZE], header[PATH_SIZE], header_option[PATH_SIZE + 16];
+    path_in(unit, s->work, m->unit);
+    path_in(header, s->work, m->header);
+    snprintf(header_option, sizeof header_option, "--lib-header=%s", header);
+    require_success((const char *const[]){ stage, "emit-c", "--lib", header_option, "-o", unit, m->source, target_option, nullptr });
+    Emitted out = { read_file(unit), read_file(header) };
+    REQUIRE(out.unit.size > 0 && out.header.size > 0);
+    REQUIRE(strstr(out.unit.data, "stdbool.h") == nullptr && strstr(out.unit.data, " main(") == nullptr);
+    remove_file(s, m->unit);
+    remove_file(s, m->header);
+    return out;
+}
+
+static bool same_blob(Blob a, Blob b) {
+    return a.size == b.size && memcmp(a.data, b.data, a.size) == 0;
+}
+
+static bool same_emitted(const Emitted *a, const Emitted *b) {
+    return same_blob(a->unit, b->unit) && same_blob(a->header, b->header);
+}
+
+static void free_emitted(Emitted e) {
+    free(e.unit.data);
+    free(e.header.data);
+}
+
+/* Returns for how many targets the output is not the host's. */
+static size_t test_fixed_point(const Setup *s, const Module *m) {
+    char unit[PATH_SIZE], header[PATH_SIZE];
+    path_in(unit, s->generated, m->unit);
+    path_in(header, s->generated, m->header);
+    Emitted linked = { read_file(unit), read_file(header) };
+    /* Stage 0 runs again to show that the linked unit is not stale. */
+    Emitted stage0 = emit_module(s, s->stage0, m, nullptr), stage1 = emit_module(s, s->compiler, m, nullptr);
+    REQUIRE(same_emitted(&linked, &stage0) && same_emitted(&linked, &stage1));
+    free_emitted(stage0);
+    free_emitted(stage1);
+
+    size_t others = 0;
+    const char *host = sc_target_default().triple;
+    for (size_t i = 0; i < SELFHOST_TARGET_COUNT; ++i) {
+        char option[64];
+        snprintf(option, sizeof option, "--target=%s", SELFHOST_TRIPLES[i]);
+        stage0 = emit_module(s, s->stage0, m, option);
+        stage1 = emit_module(s, s->compiler, m, option);
+        if (!same_emitted(&stage0, &stage1)) fprintf(stderr, "the stages emit different %s with %s\n", m->unit, option);
+        REQUIRE(same_emitted(&stage0, &stage1));
+        bool as_host = same_emitted(&linked, &stage0);
+        REQUIRE(as_host || strcmp(SELFHOST_TRIPLES[i], host) != 0);
+        others += !as_host;
+        free_emitted(stage0);
+        free_emitted(stage1);
     }
-    printf("PASS self-host fixed point: stage 0 and stage 1 emit identical %s and %s\n", m->unit, m->header);
+    free_emitted(linked);
+    printf("PASS self-host fixed point: stage 0 and stage 1 emit identical %s and %s for the host and with each of %zu --target "
+           "values, %zu of which change them\n", m->unit, m->header, SELFHOST_TARGET_COUNT, others);
+    return others;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -819,6 +860,96 @@ static void test_resolve(const Setup *s) {
 
 /* ------------------------------------------------------------------------- */
 
+/* Which target each table takes for the host, on hosts this gate does not run on. The
+ * macros come after every header, so that only the tables see them. */
+static void check_hosts(const Setup *s) {
+    static const struct { const char *macros; size_t target; } HOSTS[] = {
+        { "", TG_X86_64_LINUX_GNU },
+        { "#define __aarch64__ 1\n", TG_AARCH64_LINUX_GNU },
+        { "#define _WIN32 1\n", TG_X86_64_WINDOWS_MSVC },
+        { "#define __APPLE__ 1\n#define __aarch64__ 1\n", TG_AARCH64_MACOS },
+        { "#define __APPLE__ 1\n", TG_X86_64_MACOS },
+    };
+    static_assert(sizeof HOSTS / sizeof *HOSTS == SELFHOST_TARGET_COUNT);
+    char program[PATH_SIZE], binary[PATH_SIZE], unit[PATH_SIZE], include[PATH_SIZE + 2];
+    path_in(program, s->work, "host.c");
+    path_in(binary, s->work, "host");
+    path_in(unit, s->generated, "target_sc.c");
+    snprintf(include, sizeof include, "-I%s", s->generated);
+    for (size_t i = 0; i < sizeof HOSTS / sizeof *HOSTS; ++i) {
+        char text[2048];
+        int n = snprintf(text, sizeof text,
+                         "#include \"common/target.h\"\n#include \"target_sc.h\"\n#include <stddef.h>\n#include <string.h>\n"
+                         "#undef _WIN32\n#undef __APPLE__\n#undef __aarch64__\n%s"
+                         "#include \"common/target_host.c\"\n"
+                         "#define sc_target_default stage0_target_default\n"
+                         "#define sc_target_parse stage0_target_parse\n"
+                         "#define sc_target_list_help stage0_target_list_help\n"
+                         "#include \"common/target.c\"\n"
+                         "#undef sc_target_default\n"
+                         "int main(void) {\n"
+                         "    const ScTargetInfo shipped = sc_target_default(), stage0 = stage0_target_default();\n"
+                         "    return strcmp(shipped.triple, \"%s\") == 0 && strcmp(stage0.triple, \"%s\") == 0 ? 0 : 1;\n"
+                         "}\n", HOSTS[i].macros, SELFHOST_TRIPLES[HOSTS[i].target], SELFHOST_TRIPLES[HOSTS[i].target]);
+        REQUIRE(n > 0 && (size_t)n < sizeof text);
+        write_file(program, text);
+        require_success((const char *const[]){ FILCC, "-std=c23", "-O2", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-Isrc",
+                                               "-Iinclude", "-Istdlib", include, "-o", binary, program, unit, nullptr });
+        require_success((const char *const[]){ binary, nullptr });
+    }
+    remove_file(s, "host.c");
+    remove_file(s, "host");
+}
+
+/* Stage 0's target.c against target_host.c and target.sc, which the compiler links. */
+static void test_target(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE];
+    path_in(query_path, s->work, "names");
+    path_in(binary, s->work, "target");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    TargetCounts counts = selfhost_target_cases(queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+    check_hosts(s);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "info", "triple" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               TARGET_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong answers with %s:\n%s", backends[i], got.data);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "target");
+    }
+    free(expected.data);
+    remove_file(s, "names");
+
+    /* The strings as the command line shows them, which both stages take from their own table. */
+    static const char *const SHOWN[][4] = { { "--help" }, { "emit-c", "--lib", "--target=x86_64-linux", "none.sc" } };
+    for (size_t i = 0; i < sizeof SHOWN / sizeof *SHOWN; ++i) {
+        const char *const *a = SHOWN[i];
+        Result stage0 = run_command_timeout((const char *const[]){ s->stage0, a[0], a[1], a[2], a[3], nullptr }, SECONDS);
+        Result shipped = run_command_timeout((const char *const[]){ s->compiler, a[0], a[1], a[2], a[3], nullptr }, SECONDS);
+        REQUIRE(stage0.status == shipped.status && same_blob(stage0.out, shipped.out) && same_blob(stage0.err, shipped.err));
+        REQUIRE(strstr(i == 0 ? shipped.out.data : shipped.err.data, sc_target_list_help()) != nullptr);
+        free_result(stage0);
+        free_result(shipped);
+    }
+    printf("PASS self-host target table: %zu fields of %zu targets, the host on each of them, the help text and %zu refused "
+           "names alike in stage 0's target.c, the shipped target.sc and both backends, and 2 traps\n",
+           counts.fields, SELFHOST_TARGET_COUNT, counts.rejected);
+}
+
+/* ------------------------------------------------------------------------- */
+
 static void emit_library(const Setup *s, const char *source_text, const char *name) {
     char source[PATH_SIZE], unit[PATH_SIZE], object[PATH_SIZE], header[PATH_SIZE], file[64], option[PATH_SIZE + 16];
     snprintf(file, sizeof file, "%s.sc", name);
@@ -910,13 +1041,16 @@ static void test_library_header(const Setup *s) {
           "struct IxEntry {", "struct IxDep {", "struct IxLines {", nullptr },
         { "enum RsStatus : uint8_t {", "enum RsBlock : uint8_t {", "enum RsReason : uint8_t {", "enum RsPhase : uint8_t {",
           "struct RsTables {", "struct RsSearch {", "struct RsBlame {", nullptr },
+        { "enum TgTarget : uint8_t {", "enum TgArch : uint8_t {", "enum TgOs : uint8_t {", "enum TgObjFormat : uint8_t {",
+          "enum TgCallConv : uint8_t {", "struct TgInfo {", "} sc_slice_c_uint8_t;", nullptr },
     };
-    static const char *const MODULE_HIDDEN[][5] = {
+    static const char *const MODULE_HIDDEN[][6] = {
         { "sync.h", nullptr },
         { "sc_slice_uint32_t", nullptr },
         { "TmParser", "TmLimit", "TM_MAX_", nullptr },
         { "IxParser", "IxWriter", "IxLimit", "IX_MAX_", nullptr },
         { "RsLimit", "RS_MAX_", "sync.h", nullptr },
+        { "TG_COUNT", "TARGETS", "same", "avx2", "sync.h", nullptr },
     };
     for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) {
         char header[PATH_SIZE];
@@ -1024,7 +1158,7 @@ static void check_program(const Setup *s, const char *include, const char *text,
 }
 
 /* Every order of the module headers in one C file, where a slice made once goes to
- * four modules, and small units that share slice names with each other. */
+ * five modules, and small units that share slice names with each other. */
 static void test_shared_headers(const Setup *s) {
     static constexpr size_t COUNT = sizeof MODULES / sizeof *MODULES;
     size_t orders = 0, codes = 1;
@@ -1041,18 +1175,18 @@ static void test_shared_headers(const Setup *s) {
         int n = 0;
         for (size_t i = 0; i < COUNT; ++i) n += snprintf(text + n, sizeof text - (size_t)n, "#include \"%s\"\n", MODULES[order[i]].header);
         n += snprintf(text + n, sizeof text - (size_t)n,
-                      "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version);\n"
-                      "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version) {\n"
+                      "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version, enum TgTarget *target);\n"
+                      "bool all(sc_slice_c_uint8_t text, sc_slice_uint8_t digest, struct SvParsed *version, enum TgTarget *target) {\n"
                       "    sc_sha256_core_digest(text, digest);\n"
                       "    const struct RsPackage package = { .name = text };\n"
                       "    return sc_semver_core_parse(text, version) == SV_OK && sc_index_core_is_version(package.name) &&\n"
-                      "           TM_OK == 0 && IX_OK == 0 && RS_LOAD == 0;\n"
+                      "           TM_OK == 0 && IX_OK == 0 && RS_LOAD == 0 && sc_target_core_find(text, target);\n"
                       "}\n");
         REQUIRE(n > 0 && (size_t)n < sizeof text);
         check_program(s, s->generated, text, nullptr);
         ++orders;
     }
-    REQUIRE(orders == 120);
+    REQUIRE(orders == 720);
 
     /* Tags that differ in case only, and elements that once shared the name `any`:
      * enums, _BitInt, pointers and slices, beside integers spelled with several words. */
@@ -1204,7 +1338,7 @@ static void test_shared_headers(const Setup *s) {
             remove_file(s, name);
         }
     }
-    printf("PASS self-host shared headers: all %zu orders of the five module headers in one C file, slices of different enums, _BitInt and integers in either order, and conflicting slices refused\n",
+    printf("PASS self-host shared headers: all %zu orders of the six module headers in one C file, slices of different enums, _BitInt and integers in either order, and conflicting slices refused\n",
            orders);
 }
 
@@ -1433,12 +1567,15 @@ int main(int argc, char **argv) {
     path_in(s.work, build, "selfhost-wf.XXXXXX");
     REQUIRE(mkdtemp(s.work) != nullptr);
 
-    for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) test_fixed_point(&s, &MODULES[i]);
+    size_t others = 0;
+    for (size_t i = 0; i < sizeof MODULES / sizeof *MODULES; ++i) others += test_fixed_point(&s, &MODULES[i]);
+    REQUIRE(others > 0); /* Otherwise the targets show nothing that the host does not. */
     test_semver(&s);
     test_sha256(&s);
     test_toml(&s);
     test_index(&s);
     test_resolve(&s);
+    test_target(&s);
     test_library_link(&s);
     test_library_header(&s);
     test_shared_headers(&s);
@@ -1446,6 +1583,6 @@ int main(int argc, char **argv) {
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index and dependency solver parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver and target table parity, emit-c --lib linking & safety gates");
     return 0;
 }

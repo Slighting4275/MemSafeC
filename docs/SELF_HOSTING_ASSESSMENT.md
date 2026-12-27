@@ -128,3 +128,54 @@ Two ways to lose track of a registry remained outside the solver. Both are close
 - The index had no field for the registry of a dependency, and a published manifest that named one was accepted. `pack` and `registry-add` now refuse a manifest that names one, `index.sc` refuses an index entry that does, and `registry-verify --tarballs` compares the dependencies of each entry with those in the archive.
 
 While closing these, a `path` dependency in a downloaded archive was found to reach directories outside the package cache. It must now stay in its archive.
+
+## Stage 6: the target table
+
+The sixth module is `src/common/target.sc`: the facts about the five targets, the lookup of a `--target` name and the list of targets in `--help`. It is small and does no more than a table did before. It was chosen because it is the first module from the core of the compiler, which stage 0 needs too.
+
+### Two implementations of one header
+
+The modules before this one are not in stage 0, so stage 0 could emit them without having them. Stage 0 cannot do anything without a target. It therefore keeps the C table, and each compiler links its own:
+
+| | Stage 0, `build/safec23-stage0` | Stage 1, `build/safec23` |
+|---|---|---|
+| Table and lookup | `src/common/target.c` | `src/common/target.sc`, emitted by stage 0 |
+| C API of `target.h` | `src/common/target.c` | `src/common/target_host.c` |
+
+`target.c` did not change. `target_host.c` finds the host with `#if`, checks for null pointers and converts the result to `ScTargetInfo`. It leaves `x86_avx2` false, since only `options.c` sets it. Its `static_assert`s compare the values of the enums and the place and size of every field, so a field added to one side alone does not compile. `target.h` and its callers are unchanged.
+
+The price is a second copy of the table. A change to a target must be made in both, and the gate fails if they differ.
+
+### Strings with a terminator
+
+C callers use the triple and the help text as C strings. Two forms were tried through `--lib-header`, `filcc` and the native backend:
+
+- A function that returns `const char *_Static` gives C a plain `const char *`. But the module cannot read such a string itself: `sc_bytes` takes only a literal (`SC0225`), and a raw pointer cannot be indexed (`SC0202`). The lookup would need a second copy of each triple.
+- `const uint8_t[_Slice]` with an explicit `\0` in the literal, as in `"aarch64-macos\0"`, serves both. The length counts the terminator, so the lookup compares all but the last byte, and `target_host.c` passes on the pointer.
+
+The second form is used. A static slice cannot be initialized (`SC0214`), so the triples are not in the static table. A function returns them from a local array, which also makes a target past the last trap.
+
+### The gate
+
+`make selfhost-wf-test` checks for this module:
+
+- `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes for all six modules, for the host and with each of the five `--target` values. The two stages use different tables, so this also compares the tables in use. Three targets change what is emitted for `toml.sc` and `index.sc`.
+- `tests/selfhost_target.c` includes `target.c` under other names and compares it with the shipped table: all 19 fields of each target, the terminators, the help text, null pointers, and 3055 names that must be refused without writing the result. These include every name one edit away from a triple.
+- Both tables must choose the same target on each of the five hosts. The host macros are defined after the system headers, so this needs no other machine.
+- `tests/selfhost/target_harness.sc` must print the same through `filcc` and the native backend as `target.c` holds. A target past the last must trap on both.
+- The header must not name the table, its size or the private functions, and the six headers must compile together in every order.
+
+Six headers have 720 orders, which take about 35 seconds. Seven would have 5040. From stage 7 on the gate should use a bounded set of orders instead: all headers forward and in reverse, and every ordered pair. A conflict between two headers shows in one of the pairs.
+
+## Proof policy for pinned core leaves
+
+Several proofs under `verification/` read the C source of a small core module, or its preprocessed `.i` file, and are pinned to its text: `span`, `intern`, `arena`, `bitset`, `diag`, `lex`, `pp` and `parse`. `target` was not one of them.
+
+If such a module were ported as `target` was, its C file would stay in the repository for stage 0. The proof would still read that file and still pass, but about code that `build/safec23` does not contain. So this rule applies:
+
+**Before a pinned module is ported, its proofs must verify the code that `build/safec23` links.** That is one of:
+
+1. the `.sc` source, or
+2. the preprocessed `.i` file of the unit that stage 0 emits from it, built from the same bytes that are linked.
+
+The change that ports the module must also move its proofs. A proof that reads only the stage 0 C file may be kept for stage 0, but must say so and does not count as evidence for the shipped compiler. A proof that cannot be moved yet blocks the port. Comparing the two implementations, as the gate does for `target`, is a test and does not replace the proof.

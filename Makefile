@@ -65,7 +65,7 @@ COMMON_SRCS := \
 	src/common/diag.c \
 	src/common/bitset.c \
 	src/common/union_find.c \
-	src/common/target.c
+	src/common/target_host.c
 
 FRONT_SRCS := \
 	src/front/lex.c \
@@ -147,24 +147,27 @@ TOOLS_SRCS := \
 
 COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) $(BACKEND_SRCS) $(TOOLS_SRCS) $(DRIVER_SRCS) $(PKG_SRCS) src/main.c
 
-# Compiler modules written in Safe C23: NAME.sc in src/pkg or src/backend is
-# emitted as NAME_sc.c.
-SELFHOST_UNITS := semver_sc sha256_sc toml_sc index_sc resolve_sc
+# Compiler modules written in Safe C23: NAME.sc in src/pkg, src/backend or src/common
+# is emitted as NAME_sc.c.
+SELFHOST_UNITS := semver_sc sha256_sc toml_sc index_sc resolve_sc target_sc
 
 REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o)
 DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o)
-COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS))
+# The target table: target_host.c over target.sc.
+TARGET_OBJS := $(OBJ_REL_DIR)/common/target_host.o $(OBJ_REL_DIR)/selfhost/target_sc.o
+COMMON_REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMMON_SRCS)) $(OBJ_REL_DIR)/selfhost/target_sc.o
 LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 
 # SHA-256 for the tools that do not link the whole compiler.
 SHA256_OBJS := $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_REL_DIR)/selfhost/sha256_sc.o
 
-# The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg
-# and src/backend.
-STAGE0_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
+# The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg and
+# src/backend. It cannot link the module it is about to emit, so it has the C23 target
+# table, target.c, which build/safec23 does not link.
+STAGE0_SRCS := $(filter-out src/common/target_host.c,$(COMMON_SRCS)) src/common/target.c $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
 	src/driver/frontend.c src/driver/options.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
-DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d
+DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d $(OBJ_REL_DIR)/common/target.d
 
 .PHONY: all release debug install dist test safety-test bench bench-sc-wav bench-sc-img bench-sc-pack fuzz fuzz-runtime fuzz-replay pre-tag spec-limits release-facts check-release verify-release codegen-identity clean
 
@@ -256,6 +259,9 @@ $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/pkg/%.sc $(BIN_STAGE0)
 $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/backend/%.sc $(BIN_STAGE0)
 	$(EMIT_SELFHOST)
 
+$(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/common/%.sc $(BIN_STAGE0)
+	$(EMIT_SELFHOST)
+
 # Kept: the fixed-point gate compares them with what the finished compiler emits.
 .SECONDARY: $(foreach u,$(SELFHOST_UNITS),$(SELFHOST_DIR)/$(u).c $(SELFHOST_DIR)/$(u).h)
 
@@ -264,6 +270,7 @@ $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_DBG_DIR)/backend/sha256.o: $(SELFHOST_DIR)
 $(OBJ_REL_DIR)/pkg/toml.o $(OBJ_DBG_DIR)/pkg/toml.o: $(SELFHOST_DIR)/toml_sc.h
 $(OBJ_REL_DIR)/pkg/index.o $(OBJ_DBG_DIR)/pkg/index.o: $(SELFHOST_DIR)/index_sc.h
 $(OBJ_REL_DIR)/pkg/resolve.o $(OBJ_DBG_DIR)/pkg/resolve.o: $(SELFHOST_DIR)/resolve_sc.h
+$(OBJ_REL_DIR)/common/target_host.o $(OBJ_DBG_DIR)/common/target_host.o: $(SELFHOST_DIR)/target_sc.h
 
 $(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -346,7 +353,7 @@ $(TEST_DIR)/m0_common_test: tests/m0_common_test.c $(COMMON_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(OBJ_REL_DIR)/common/target.o $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/backend/native_storage.o $(OBJ_REL_DIR)/common/arena.o
+$(TEST_DIR)/m1_5_target_layout_test: tests/m1_5_target_layout_test.c $(TARGET_OBJS) $(OBJ_REL_DIR)/sema/layout.o $(OBJ_REL_DIR)/backend/abi.o $(OBJ_REL_DIR)/backend/native_storage.o $(OBJ_REL_DIR)/common/arena.o
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
@@ -501,9 +508,9 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/selfhost_target.c tests/selfhost_target.h src/common/target.c src/common/target.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter tests/%.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 .PHONY: selfhost-wf-test
 selfhost-wf-test: $(BIN_RELEASE) $(TEST_DIR)/selfhost_wf_test

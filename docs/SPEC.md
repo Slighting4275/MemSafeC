@@ -226,7 +226,7 @@ The [GD31 verification contract](verification/gd31/rules.md) requires a paste to
 ### Q16 — `TargetInfo` From Day 1 (M1.5 Onward)
 - Never hardcode host `sizeof()` or ABI assumptions in `typeck`, `constexpr`, `sc_bit_cast`, or `vrp`.
 - `SC_PRIM_LONG`/`SC_PRIM_ULONG` are distinct from `SC_PRIM_LLONG`/`SC_PRIM_ULLONG`.
-- `src/common/target.h/.c` provides `ScTargetInfo` selected via `--target=<triple>`:
+- `src/common/target.h` provides `ScTargetInfo` from `src/common/target.sc` (stage 0 uses `target.c`), selected via `--target=<triple>`:
 
 | Target Triple | Data Model | `long` | `wchar_t` | `char` Signed | Calling Conv | Page Size | Format | PIE |
 |---|---|---:|---:|---|---|---:|---|---|
