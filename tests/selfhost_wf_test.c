@@ -1,14 +1,14 @@
 /*
  * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc,
- * src/pkg/toml.sc, src/pkg/index.sc, src/pkg/resolve.sc, src/common/target.sc and
- * src/common/bitset.sc are compiler modules written in Safe C23: build/safec23-stage0
- * emits them and build/safec23 links the results.
+ * src/pkg/toml.sc, src/pkg/index.sc, src/pkg/resolve.sc, src/common/target.sc,
+ * src/common/bitset.sc and src/front/lex.sc are compiler modules written in Safe C23:
+ * build/safec23-stage0 emits them and build/safec23 links the results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0, for the
  *      host and for each target.
  *   2. Each module gives the same answers on both backends and through the C API
- *      the compiler itself uses. Stage 0 has its own target table and bit sets,
- *      target.c and bitset.c, so those are compared with the .sc modules too.
+ *      the compiler itself uses. Stage 0 has its own target table, bit sets and lexer,
+ *      target.c, bitset.c and lex.c, so those are compared with the .sc modules too.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
  *      checks, their headers show only types that exported signatures reach and
  *      can share one C file, and library mode rejects everything ordinary
@@ -28,6 +28,7 @@
 #include "pkg/toml.h"
 #include "selfhost_bitset.h"
 #include "selfhost_index.h"
+#include "selfhost_lex.h"
 #include "selfhost_resolve.h"
 #include "selfhost_target.h"
 #include "target_sc.h" /* For enum TgTarget. */
@@ -46,6 +47,7 @@
 #define RESOLVE_HARNESS "tests/selfhost/resolve_harness.sc"
 #define TARGET_HARNESS "tests/selfhost/target_harness.sc"
 #define BITSET_HARNESS "tests/selfhost/bitset_harness.sc"
+#define LEX_HARNESS "tests/selfhost/lex_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -115,6 +117,13 @@ static const Module MODULES[] = {
       "bool use_bitset(sc_slice_uint64_t set, sc_slice_c_uint64_t other) {\n"
       "    sc_bitset_core_set(set, 64, 3);\n"
       "    return sc_bitset_core_union_with(set, other) && sc_bitset_core_test(other, 64, 3);\n"
+      "}\n" },
+    { "src/front/lex.sc", "lex_sc.c", "lex_sc.h",
+      "size_t use_lex(sc_slice_c_uint8_t text, sc_slice_uint8_t out) {\n"
+      "    struct LxCursor cursor = { .at_bol = true };\n"
+      "    struct LxToken token;\n"
+      "    if (sc_lex_core_next(text, &cursor, &token) != LX_OK || token.kind != LX_STR_LIT) return 0;\n"
+      "    return sc_lex_core_unescape(text, out);\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1031,6 +1040,63 @@ static void test_bitset(const Setup *s) {
 
 /* ------------------------------------------------------------------------- */
 
+/* Stage 0's lex.c against lex_host.c and lex.sc, which the compiler links. */
+static void test_lex(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE], source[PATH_SIZE], unit[PATH_SIZE];
+    path_in(query_path, s->work, "texts");
+    path_in(binary, s->work, "lex");
+    path_in(source, s->work, "error.sc");
+    path_in(unit, s->work, "error.c");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    LexCounts counts = selfhost_lex_cases(queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "strip", "unescape" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               LEX_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong tokens with %s\n", backends[i]);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        got = command_output((const char *const[]){ binary, query_path, "next", nullptr });
+        REQUIRE(strcmp(got.data, "past end\n") == 0);
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "lex");
+    }
+    free(expected.data);
+    remove_file(s, "texts");
+
+    /* The errors as both compilers print them. */
+    for (size_t i = 0; i < sizeof SELFHOST_LEX_ERRORS / sizeof *SELFHOST_LEX_ERRORS; ++i) {
+        static const char *const CODES[] = { "error[SC0101]", "error[SC0102]", "error[SC0103]", "error[SC0104]", "error[SC0105]",
+                                             "error[SC0105]" };
+        static_assert(sizeof CODES / sizeof *CODES == sizeof SELFHOST_LEX_ERRORS / sizeof *SELFHOST_LEX_ERRORS);
+        write_file(source, SELFHOST_LEX_ERRORS[i]);
+        Result stage0 = run_command_timeout((const char *const[]){ s->stage0, "emit-c", "--lib", "-o", unit, source, nullptr }, SECONDS);
+        Result shipped = run_command_timeout((const char *const[]){ s->compiler, "emit-c", "--lib", "-o", unit, source, nullptr }, SECONDS);
+        REQUIRE(stage0.status == 1 && shipped.status == 1 && same_blob(stage0.err, shipped.err));
+        REQUIRE(strstr(shipped.err.data, CODES[i]) != nullptr && access(unit, F_OK) != 0);
+        free_result(stage0);
+        free_result(shipped);
+    }
+    remove_file(s, "error.sc");
+    printf("PASS self-host lexer: %zu tokens and %zu errors alike in stage 0's lex.c and the shipped lex.sc, from %zu edge cases, "
+           "%zu short strings, %zu source files and %zu mutations, all %zu fields and %zu kinds, %zu texts alike on filcc and native, "
+           "and 2 traps\n", counts.tokens, counts.errors, counts.cases, counts.strings, counts.files, counts.mutations, counts.fields,
+           counts.kinds, counts.queries);
+}
+
+/* ------------------------------------------------------------------------- */
+
 static void emit_library(const Setup *s, const char *source_text, const char *name) {
     char source[PATH_SIZE], unit[PATH_SIZE], object[PATH_SIZE], header[PATH_SIZE], file[64], option[PATH_SIZE + 16];
     snprintf(file, sizeof file, "%s.sc", name);
@@ -1125,6 +1191,8 @@ static void test_library_header(const Setup *s) {
         { "enum TgTarget : uint8_t {", "enum TgArch : uint8_t {", "enum TgOs : uint8_t {", "enum TgObjFormat : uint8_t {",
           "enum TgCallConv : uint8_t {", "struct TgInfo {", "} sc_slice_c_uint8_t;", nullptr },
         { "} sc_slice_uint64_t;", "} sc_slice_c_uint64_t;", nullptr },
+        { "enum LxKind : uint16_t {", "enum LxStatus : uint8_t {", "enum LxText : uint8_t {", "struct LxSpan {", "struct LxCursor {",
+          "struct LxToken {", "} sc_slice_uint8_t;", nullptr },
     };
     static const char *const MODULE_HIDDEN[MODULE_COUNT][6] = {
         { "sync.h", nullptr },
@@ -1134,6 +1202,7 @@ static void test_library_header(const Setup *s) {
         { "RsLimit", "RS_MAX_", "sync.h", nullptr },
         { "TG_COUNT", "TARGETS", "same", "avx2", "sync.h", nullptr },
         { "mask_of", "shorter", "ScBitSet", "struct Sc", "sync.h", nullptr },
+        { "keyword(", "digit_value", "byte_at", "pp_number_end", "sync.h", nullptr },
     };
     for (size_t i = 0; i < MODULE_COUNT; ++i) {
         char header[PATH_SIZE];
@@ -1326,7 +1395,7 @@ static void test_shared_headers(const Setup *s) {
         "    sc_sha256_core_digest(text, digest);\n"
         "    const struct RsPackage package = { .name = text };\n"
         "    return sc_semver_core_parse(text, version) == SV_OK && sc_index_core_is_version(package.name) &&\n"
-        "           sc_target_core_find(text, target);\n"
+        "           sc_target_core_find(text, target) && sc_lex_core_is_pp_number(text);\n"
         "}\n";
     check_order(s, forward, MODULE_COUNT, ALL);
     check_order(s, reverse, MODULE_COUNT, ALL);
@@ -1722,6 +1791,7 @@ int main(int argc, char **argv) {
     test_resolve(&s);
     test_target(&s);
     test_bitset(&s);
+    test_lex(&s);
     test_library_link(&s);
     test_library_header(&s);
     test_shared_headers(&s);
@@ -1729,6 +1799,6 @@ int main(int argc, char **argv) {
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table and bit set parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table, bit set and lexer parity, emit-c --lib linking & safety gates");
     return 0;
 }

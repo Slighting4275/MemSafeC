@@ -34,7 +34,8 @@ int main(void){
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/index_sc.h -o $new/index_sc.c src/pkg/index.sc && mv -f $new/index_sc.h $new/index_sc.c build/selfhost/ && rmdir $new",
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/resolve_sc.h -o $new/resolve_sc.c src/pkg/resolve.sc && mv -f $new/resolve_sc.h $new/resolve_sc.c build/selfhost/ && rmdir $new",
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/target_sc.h -o $new/target_sc.c src/common/target.sc && mv -f $new/target_sc.h $new/target_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/bitset_sc.h -o $new/bitset_sc.c src/common/bitset.sc && mv -f $new/bitset_sc.h $new/bitset_sc.c build/selfhost/ && rmdir $new"};
+        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/bitset_sc.h -o $new/bitset_sc.c src/common/bitset.sc && mv -f $new/bitset_sc.h $new/bitset_sc.c build/selfhost/ && rmdir $new",
+        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/lex_sc.h -o $new/lex_sc.c src/front/lex.sc && mv -f $new/lex_sc.h $new/lex_sc.c build/selfhost/ && rmdir $new"};
     /* The bit set proofs read these .i files, so the objects come from them, and only
      * these objects are linked. */
     static const char *const proved[]={
@@ -53,6 +54,9 @@ int main(void){
         if(strstr(p," -o build/safec23.new.$$ ")){
             REQUIRE(strstr(p," build/obj-release/selfhost/bitset_sc.o ")&&strstr(p," build/obj-release/common/bitset_host.o ")&&
                     !strstr(p," build/obj-release/common/bitset.o "));
+            /* Nor is stage 0's lexer. */
+            REQUIRE(strstr(p," build/obj-release/selfhost/lex_sc.o ")&&strstr(p," build/obj-release/front/lex_host.o ")&&
+                    !strstr(p," build/obj-release/front/lex.o "));
             linked++;
         }
         /* The compiler modules written in Safe C23, each emitted once by stage 0. */

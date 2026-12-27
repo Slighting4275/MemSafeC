@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Self-hosted lexer (`feat/selfhost-stage8-lex`)
+
+- **Eighth self-hosted module (`src/front/lex.sc`):** It holds the lexer: blanks, comments and line splices, keywords, numbers, character and string literals, operators and the names of the token kinds. It is the first module of the front end. `src/front/lex_host.c` keeps the token vector, interns names, converts floating literals and reports errors. `lex.h`, `token.h` and their callers are unchanged. Stage 0 keeps `src/front/lex.c`, also unchanged, which `build/safec23` no longer links.
+- **Same tokens, faster:** Every token, error and message is the same as before. Lexing the compiler's own sources takes about half the time, because a name is compared only with keywords of its length and most float and string literals no longer allocate.
+- **Tests:** `make selfhost-wf-test` compares every field of 6.2 million tokens, and 115 thousand errors, between `lex.c` and the shipped lexer: 351 edge cases in ten surroundings each, every short string over five alphabets, the project's own sources and 50 thousand mutations of them. `tests/selfhost/lex_harness.sc` must print the same tokens through `filcc` and the native backend. All eight modules reach the fixed point for each `--target`, and their headers compile in 58 orders.
+- **Build policy:** `make verify-filc-policy` requires `build/safec23` to link `lex_host.o` and `lex_sc.o` and not `lex.o`. [Stage 8](docs/SELF_HOSTING_ASSESSMENT.md#stage-8-the-lexer)
+
 ### Malformed float literals are errors (`fix/reject-malformed-floats`)
 
 - **No more silent numbers (`src/front/lex.c`):** `1e`, `1e+` and `1.0e-` have no digits in the exponent, and `1.5'`, `1.'5`, `1'.5`, `1e'5` and `1''0.5` have a digit separator without a digit on each side. All of them compiled as if the mistake were not there. They now report `SC0029`, "invalid numeric literal after preprocessing", as malformed integers do.

@@ -232,3 +232,50 @@ The inductions cover allocation, set, test, clear all, union, equality and commo
 - The header must not name the two private functions.
 
 Header orders are bounded from this stage on. Each header compiles alone, all seven forward and in reverse, and every ordered pair: `n(n-1) + 2`, or 44 for seven. Each compile uses the types and functions of every header it includes. A slice type that two headers define under one guard must have the same bytes in both, so which header comes first makes no difference.
+
+## Stage 8: the lexer
+
+The eighth module is `src/front/lex.sc`, the lexer. It is the first module of the front end, and the largest part of stage 0 to be written in Safe C23 so far.
+
+### Two implementations again
+
+| | Stage 0, `build/safec23-stage0` | Stage 1, `build/safec23` |
+|---|---|---|
+| Scanning, keywords, numbers, escapes, operators, names of kinds | `src/front/lex.c` | `src/front/lex.sc`, emitted by stage 0 |
+| Token vector, interning, float conversion, messages | `src/front/lex.c` | `src/front/lex_host.c` |
+
+`lex.c`, `lex.h`, `token.h` and the callers did not change. A change to the language's tokens must be made in both, and the gate fails if they differ.
+
+`sc_lex_core_next` reads one token and moves a cursor. The result is one flat structure, since an untagged union is refused (`SC0201`): the kind, the place of the token, the decoded value of an integer or a character, the flags of `ScToken`, and the place and nature of its text. The text is a name, a string or the digits of a float. A status says what is wrong and a third span says where. The two statuses for integers come with a token, and the other four end the source, as in `lex.c`.
+
+`lex_host.c` turns that into an `ScToken`. It interns a string without escapes straight from the source. A float, or a string with escapes, is first copied by the module into 128 bytes on the stack, or into an allocation if it is longer, so nothing is cut short. Its `static_assert`s compare all 118 kinds, and a status without a message does not compile.
+
+### What the dialect asked for
+
+- A static slice cannot be initialized (`SC0214`), so the keywords are not a table. A `switch` on the length of a name leads to at most 12 comparisons. This is also why it is faster than `lex.c`, which walks a table of 61 for every name.
+- The name of an operator is its text, so its length comes from `sc_lex_core_kind_name` and is not written a second time.
+- Bytes past the end read as 0. No comparison is with 0, so a NUL in the source is still an unexpected character.
+- The harness could not pass a buffer and a separate length to `sc_write_stdout` (`SC0225`). It makes a slice of the used part first.
+
+No rule had to be relaxed and the module has no `__unsafe`.
+
+### What still reads lex.c
+
+No live gate has a proof about the lexer. The archive does: GD22 to GD44 read `lex.c` or its `.i` file. Those proofs describe the sources of their time. From this stage on `lex.c` is only in stage 0, so by the policy above they are not evidence about the lexer that `build/safec23` links. `gd26_fault` still includes `lex.c`, and leaves out both parts of the shipped lexer.
+
+### The gate
+
+`make selfhost-wf-test` checks for this module:
+
+- `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes for all eight modules, for the host and with each of the five `--target` values. The two stages use different lexers, so this also compares them on every module.
+- `tests/selfhost_lex.c` includes `lex.c` under other names and compares it with the shipped lexer: the 16 fields of each token with all bits of its value, the names it interned and their numbers, the result, the text of every message, the span of every error, `sc_lex_is_pp_number`, and the names of all 65536 values of a kind. The texts are 351 edge cases in ten surroundings each, every string of up to three to five bytes over five alphabets, about a thousand source files of the project, and 48 mutations of each. A change to any one field of a token must be seen.
+- `tests/selfhost/lex_harness.sc` must print for 954 of those texts what `lex.c` makes of them, through `filcc` and the native backend. A cursor past the end gives the last token on both, and a buffer that is too small for a float or a string traps on both.
+- Six sources, one for each message, must give the same output from both compilers.
+- The header must not name the private functions. The eight headers compile together in 58 orders.
+
+34 faults planted in `lex.sc` were each found by these comparisons. The first run missed one, an exponent marked with an uppercase `P`, and an alphabet was added for it. Tokens past 4 GiB, whose places need the high words, were compared once by hand and agree. The gate does not repeat that.
+
+| Lexing 2.69 MB of the compiler's sources, 507967 tokens | Before | After |
+|---|---|---|
+| Best time | 174 ms | 85 ms |
+| Per token | 343 ns | 168 ns |
