@@ -70,6 +70,7 @@ COMMON_SRCS := \
 FRONT_SRCS := \
 	src/front/lex_host.c \
 	src/front/pp.c \
+	src/front/pp_eval_host.c \
 	src/front/parse.c
 
 SEMA_SRCS := \
@@ -149,7 +150,7 @@ COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_S
 
 # Compiler modules written in Safe C23: NAME.sc in src/pkg, src/backend, src/common or src/front
 # is emitted as NAME_sc.c.
-SELFHOST_UNITS := semver_sc sha256_sc toml_sc index_sc resolve_sc target_sc bitset_sc lex_sc
+SELFHOST_UNITS := semver_sc sha256_sc toml_sc index_sc resolve_sc target_sc bitset_sc lex_sc pp_eval_sc
 
 REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o)
 DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o)
@@ -163,11 +164,12 @@ SHA256_OBJS := $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_REL_DIR)/selfhost/sha256_sc
 
 # The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg and
 # src/backend. It cannot link the modules it is about to emit, so it has the C23 bit sets,
-# target table and lexer, bitset.c, target.c and lex.c, which build/safec23 does not link.
-STAGE0_SRCS := $(filter-out src/common/bitset_host.c src/common/target_host.c,$(COMMON_SRCS)) src/common/bitset.c src/common/target.c $(filter-out src/front/lex_host.c,$(FRONT_SRCS)) src/front/lex.c $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
+# target table, lexer and #if evaluator, bitset.c, target.c, lex.c and pp_eval.c, which
+# build/safec23 does not link.
+STAGE0_SRCS := $(filter-out src/common/bitset_host.c src/common/target_host.c,$(COMMON_SRCS)) src/common/bitset.c src/common/target.c $(filter-out src/front/lex_host.c src/front/pp_eval_host.c,$(FRONT_SRCS)) src/front/lex.c src/front/pp_eval.c $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
 	src/driver/frontend.c src/driver/options.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
-DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d $(OBJ_REL_DIR)/common/bitset.d $(OBJ_REL_DIR)/common/target.d $(OBJ_REL_DIR)/front/lex.d
+DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d $(OBJ_REL_DIR)/common/bitset.d $(OBJ_REL_DIR)/common/target.d $(OBJ_REL_DIR)/front/lex.d $(OBJ_REL_DIR)/front/pp_eval.d
 
 # What the proofs of the bit sets read: the two units that are linked, and stage 0's
 # bitset.c, which they must refuse.
@@ -280,6 +282,7 @@ $(OBJ_REL_DIR)/pkg/resolve.o $(OBJ_DBG_DIR)/pkg/resolve.o: $(SELFHOST_DIR)/resol
 $(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_DBG_DIR)/common/bitset_host.o: $(SELFHOST_DIR)/bitset_sc.h
 $(OBJ_REL_DIR)/common/target_host.o $(OBJ_DBG_DIR)/common/target_host.o: $(SELFHOST_DIR)/target_sc.h
 $(OBJ_REL_DIR)/front/lex_host.o $(OBJ_DBG_DIR)/front/lex_host.o: $(SELFHOST_DIR)/lex_sc.h
+$(OBJ_REL_DIR)/front/pp_eval_host.o $(OBJ_DBG_DIR)/front/pp_eval_host.o: $(SELFHOST_DIR)/pp_eval_sc.h
 
 $(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -446,7 +449,7 @@ $(TEST_DIR)/builtins_test: tests/builtins_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/pp_wf_test: tests/pp_wf_test.c src/front/pp.c $(filter-out $(OBJ_REL_DIR)/front/pp.o,$(LIB_REL_OBJS))
+$(TEST_DIR)/pp_wf_test: tests/pp_wf_test.c src/front/pp.c src/front/pp_eval.h $(filter-out $(OBJ_REL_DIR)/front/pp.o,$(LIB_REL_OBJS))
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$(filter-out src/front/pp.c,$^)) && mv -f $@.new.$$$$ $@
 
@@ -526,7 +529,7 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_bitset.c tests/selfhost_bitset.h src/common/bitset.c src/common/bitset.h tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_lex.c tests/selfhost_lex.h src/front/lex.c src/front/lex.h src/front/token.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/selfhost_target.c tests/selfhost_target.h src/common/target.c src/common/target.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_bitset.c tests/selfhost_bitset.h src/common/bitset.c src/common/bitset.h tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_lex.c tests/selfhost_lex.h src/front/lex.c src/front/lex.h src/front/token.h tests/selfhost_pp_eval.c tests/selfhost_pp_eval.h src/front/pp.c src/front/pp_eval.c src/front/pp_eval.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/selfhost_target.c tests/selfhost_target.h src/common/target.c src/common/target.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter tests/%.c %.o,$^) && mv -f $@.new.$$$$ $@
 

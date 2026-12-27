@@ -1,4 +1,5 @@
 #include "front/pp.h"
+#include "front/pp_eval.h"
 
 #include <stdckdint.h>
 #include <stdio.h>
@@ -868,212 +869,125 @@ static bool sc_pp_expand_source(ScPpState *pp, const ScToken *raw, size_t count,
     return ok;
 }
 
-typedef struct ScPpValue {
-    uint64_t bits;
-    bool is_unsigned;
-} ScPpValue;
+/* `defined` is still an identifier here only if a macro made it. */
+static ScPpEvalKind sc_pp_eval_kind(const ScPpState *pp, ScToken tok) {
+    switch (tok.kind) {
+        case SC_TOK_INT_LIT: return tok.int_is_decimal && !tok.int_is_unsigned ? SC_PP_EVAL_DECIMAL : SC_PP_EVAL_INT;
+        case SC_TOK_CHAR_LIT: return SC_PP_EVAL_CHAR;
+        case SC_TOK_FLOAT_LIT: return SC_PP_EVAL_FLOAT;
+        case SC_TOK_KW_TRUE: return SC_PP_EVAL_TRUE;
+        case SC_TOK_LPAREN: return SC_PP_EVAL_LPAREN;
+        case SC_TOK_RPAREN: return SC_PP_EVAL_RPAREN;
+        case SC_TOK_QUESTION: return SC_PP_EVAL_QUESTION;
+        case SC_TOK_COLON: return SC_PP_EVAL_COLON;
+        case SC_TOK_BANG: return SC_PP_EVAL_BANG;
+        case SC_TOK_TILDE: return SC_PP_EVAL_TILDE;
+        case SC_TOK_PIPEPIPE: return SC_PP_EVAL_PIPEPIPE;
+        case SC_TOK_AMPAMP: return SC_PP_EVAL_AMPAMP;
+        case SC_TOK_PIPE: return SC_PP_EVAL_PIPE;
+        case SC_TOK_CARET: return SC_PP_EVAL_CARET;
+        case SC_TOK_AMP: return SC_PP_EVAL_AMP;
+        case SC_TOK_EQEQ: return SC_PP_EVAL_EQEQ;
+        case SC_TOK_BANG_EQ: return SC_PP_EVAL_BANG_EQ;
+        case SC_TOK_LT: return SC_PP_EVAL_LT;
+        case SC_TOK_LT_EQ: return SC_PP_EVAL_LT_EQ;
+        case SC_TOK_GT: return SC_PP_EVAL_GT;
+        case SC_TOK_GT_EQ: return SC_PP_EVAL_GT_EQ;
+        case SC_TOK_LSHIFT: return SC_PP_EVAL_LSHIFT;
+        case SC_TOK_RSHIFT: return SC_PP_EVAL_RSHIFT;
+        case SC_TOK_PLUS: return SC_PP_EVAL_PLUS;
+        case SC_TOK_MINUS: return SC_PP_EVAL_MINUS;
+        case SC_TOK_STAR: return SC_PP_EVAL_STAR;
+        case SC_TOK_SLASH: return SC_PP_EVAL_SLASH;
+        case SC_TOK_PERCENT: return SC_PP_EVAL_PERCENT;
+        default: break;
+    }
+    if (!sc_pp_identifier(tok)) return SC_PP_EVAL_OTHER;
+    return tok.kind == SC_TOK_IDENT && tok.sym == pp->defined ? SC_PP_EVAL_DEFINED : SC_PP_EVAL_NAME;
+}
 
-typedef struct ScPpIntegerExpr {
-    ScPpState *pp;
-    const ScPpToken *tokens;
-    size_t count, pos;
-    ScSpan span;
-    bool valid;
-} ScPpIntegerExpr;
+static ScPpEvalToken sc_pp_eval_token(const ScPpState *pp, const ScTargetInfo *target, ScToken tok) {
+    return (ScPpEvalToken){
+        .value = tok.kind == SC_TOK_INT_LIT ? tok.int_val : tok.kind == SC_TOK_CHAR_LIT ? sc_target_char_value(target, tok.int_val) : 0,
+        .kind = sc_pp_eval_kind(pp, tok),
+        .is_unsigned = tok.kind == SC_TOK_INT_LIT && tok.int_is_unsigned,
+    };
+}
 
-static bool sc_pp_take(ScPpIntegerExpr *expr, ScTokKind kind) {
-    if (expr->pos == expr->count || expr->tokens[expr->pos].token.kind != kind) return false;
-    ++expr->pos;
+static const struct { const char *message, *help; } SC_PP_EVAL_ERRORS[] = {
+    [SC_PP_EVAL_NO_OPERAND] = { "expected an integer operand in preprocessing expression", "Add the missing integer operand." },
+    [SC_PP_EVAL_BAD_OPERAND] = { "expected an integer operand in preprocessing expression",
+                                 "Replace this token with an integer operand." },
+    [SC_PP_EVAL_BIG_DECIMAL] = { "decimal integer literal exceeds the signed 64-bit range",
+                                 "Use a smaller signed value or add a U suffix for an unsigned value." },
+    [SC_PP_EVAL_HAS_FLOAT] = { "floating-point operand in preprocessing integer expression", "Use an integer literal instead." },
+    [SC_PP_EVAL_HAS_DEFINED] = { "'defined' requires a direct #if or #elif expression",
+                                 "Use a macro that expands to an integer here." },
+    [SC_PP_EVAL_NO_RPAREN] = { "expected ')' in preprocessing integer expression",
+                               "Close the parenthesized expression before the next token." },
+    [SC_PP_EVAL_NO_COLON] = { "expected ':' in preprocessing integer expression",
+                              "Separate the two branches of the conditional expression with ':'." },
+    [SC_PP_EVAL_EXTRA_TOKEN] = { "unexpected token in preprocessing integer expression",
+                                 "Add an operator between operands or remove the extra token." },
+    [SC_PP_EVAL_SIGNED_OVERFLOW] = { "signed overflow in preprocessing integer expression",
+                                     "Choose operands that keep the signed result within the 64-bit range." },
+    [SC_PP_EVAL_SHIFT_COUNT] = { "invalid shift count in preprocessing integer expression", "Use a shift count between 0 and 63." },
+    [SC_PP_EVAL_SHIFT_NEGATIVE] = { "left shift of a negative signed value", "Use a nonnegative operand or an unsigned value." },
+    [SC_PP_EVAL_DIV_ZERO] = { "division by zero in preprocessing integer expression", "Use a nonzero divisor." },
+    [SC_PP_EVAL_REM_ZERO] = { "remainder by zero in preprocessing integer expression", "Use a nonzero divisor." },
+    [SC_PP_EVAL_DIV_OVERFLOW] = { "signed division overflows in preprocessing integer expression",
+                                  "Use a different dividend or divisor for the smallest signed integer." },
+    [SC_PP_EVAL_REM_OVERFLOW] = { "signed remainder requires a representable quotient",
+                                  "Use a different dividend or divisor for the smallest signed integer." },
+};
+
+/* What one level of the evaluator may use. It uses about 290 bytes if optimized and 11 KiB
+ * in a debug build of Fil-C. */
+#ifdef __OPTIMIZE__
+static constexpr size_t SC_PP_EVAL_LEVEL_BYTES = 1024;
+#else
+static constexpr size_t SC_PP_EVAL_LEVEL_BYTES = 16 * 1024;
+#endif
+
+/* The evaluator does not look at the stack, so there must be room for the deepest nesting
+ * that this many tokens can reach, above what sc_recursion_enter keeps free. */
+static bool sc_pp_eval_has_stack(ScDiagEngine *diag, ScSpan span, size_t count, uint32_t max_depth) {
+#ifdef __linux__
+    const size_t levels = count < max_depth ? count + 1 : max_depth;
+    if ((uintptr_t)__builtin_frame_address(0) < diag->recursion_stack_floor + levels * SC_PP_EVAL_LEVEL_BYTES) {
+        sc_diag_error(diag, "SC0011", span, "compiler recursion exhausted the available stack space");
+        diag->recursion_limit_exceeded = true;
+        return false;
+    }
+#else
+    (void)diag, (void)span, (void)count, (void)max_depth;
+#endif
     return true;
 }
 
-static void sc_pp_integer_error(ScPpIntegerExpr *expr, const ScPpToken *token, const char *message, const char *help) {
-    if (!expr->valid) return;
-    ScPpToken fallback = { .token = { .span = expr->span } };
-    sc_pp_token_error(expr->pp, token == nullptr ? &fallback : token, message, help);
-    expr->valid = false;
-}
+static bool sc_pp_eval_tokens(ScPpState *pp, ScSpan span, const ScPpTokens *line, ScPpValue *result) {
+    static_assert(SC_PP_EVAL_MAX_DEPTH == SC_MAX_RECURSION_LIMIT);
+    if (pp->diag->recursion_limit_exceeded) return false;
+    const uint32_t max_depth = pp->diag->recursion_limit - pp->diag->recursion_depth;
+    if (!sc_pp_eval_has_stack(pp->diag, span, line->len, max_depth)) return false;
 
-static void sc_pp_expected_token(ScPpIntegerExpr *expr, const char *message, const char *help) {
-    const ScPpToken *token = nullptr;
-    if (expr->count != 0) {
-        size_t pos = expr->pos < expr->count ? expr->pos : expr->count - 1;
-        token = &expr->tokens[pos];
-    }
-    sc_pp_integer_error(expr, token, message, help);
-}
+    ScPpEvalToken *tokens = calloc(line->len + 1, sizeof(*tokens));
+    if (tokens == nullptr) abort();
+    const ScTargetInfo target = sc_pp_target(pp);
+    for (size_t i = 0; i < line->len; ++i) tokens[i] = sc_pp_eval_token(pp, &target, line->data[i].token);
+    const ScPpEvalResult r = sc_pp_eval(tokens, line->len, max_depth);
+    free(tokens);
 
-static unsigned sc_pp_precedence(ScTokKind op) {
-    switch (op) {
-        case SC_TOK_PIPEPIPE: return 1;
-        case SC_TOK_AMPAMP: return 2;
-        case SC_TOK_PIPE: return 3;
-        case SC_TOK_CARET: return 4;
-        case SC_TOK_AMP: return 5;
-        case SC_TOK_EQEQ: case SC_TOK_BANG_EQ: return 6;
-        case SC_TOK_LT: case SC_TOK_LT_EQ: case SC_TOK_GT: case SC_TOK_GT_EQ: return 7;
-        case SC_TOK_LSHIFT: case SC_TOK_RSHIFT: return 8;
-        case SC_TOK_PLUS: case SC_TOK_MINUS: return 9;
-        case SC_TOK_STAR: case SC_TOK_SLASH: case SC_TOK_PERCENT: return 10;
-        default: return 0;
+    *result = r.value;
+    if (r.status == SC_PP_EVAL_OK) return true;
+    if (r.status == SC_PP_EVAL_TOO_DEEP) {
+        sc_diag_recursion_limit(pp->diag, span);
+        return false;
     }
-}
-
-static ScPpValue sc_pp_arithmetic_error(ScPpIntegerExpr *expr, const ScPpToken *operation, const char *message,
-                                        const char *help) {
-    sc_pp_integer_error(expr, operation, message, help);
-    return (ScPpValue){};
-}
-
-static ScPpValue sc_pp_apply_op(ScPpIntegerExpr *expr, const ScPpToken *operation, ScPpValue left, ScPpValue right,
-                               bool evaluate) {
-    uint64_t a = left.bits, b = right.bits;
-    int64_t sa = (int64_t)a, sb = (int64_t)b, signed_result;
-    bool is_unsigned = left.is_unsigned || right.is_unsigned;
-    ScTokKind op = operation->token.kind;
-    switch (op) {
-        case SC_TOK_PIPEPIPE: return (ScPpValue){ .bits = a != 0 || b != 0 };
-        case SC_TOK_AMPAMP: return (ScPpValue){ .bits = a != 0 && b != 0 };
-        case SC_TOK_PIPE: return (ScPpValue){ a | b, is_unsigned };
-        case SC_TOK_CARET: return (ScPpValue){ a ^ b, is_unsigned };
-        case SC_TOK_AMP: return (ScPpValue){ a & b, is_unsigned };
-        case SC_TOK_EQEQ: return (ScPpValue){ .bits = a == b };
-        case SC_TOK_BANG_EQ: return (ScPpValue){ .bits = a != b };
-        case SC_TOK_LT: return (ScPpValue){ .bits = is_unsigned ? a < b : sa < sb };
-        case SC_TOK_LT_EQ: return (ScPpValue){ .bits = is_unsigned ? a <= b : sa <= sb };
-        case SC_TOK_GT: return (ScPpValue){ .bits = is_unsigned ? a > b : sa > sb };
-        case SC_TOK_GT_EQ: return (ScPpValue){ .bits = is_unsigned ? a >= b : sa >= sb };
-        case SC_TOK_LSHIFT:
-        case SC_TOK_RSHIFT:
-            if (!evaluate) return (ScPpValue){ 0, left.is_unsigned };
-            if (b >= 64) {
-                return sc_pp_arithmetic_error(expr, operation, "invalid shift count in preprocessing integer expression",
-                                              "Use a shift count between 0 and 63.");
-            }
-            if (op == SC_TOK_LSHIFT && !left.is_unsigned) {
-                if (sa < 0) {
-                    return sc_pp_arithmetic_error(expr, operation, "left shift of a negative signed value",
-                                                  "Use a nonnegative operand or an unsigned value.");
-                }
-                if (a > (uint64_t)INT64_MAX >> b) break;
-            }
-            return (ScPpValue){ op == SC_TOK_LSHIFT ? a << b :
-                                left.is_unsigned ? a >> b : (uint64_t)(sa >> b), left.is_unsigned };
-        case SC_TOK_PLUS:
-            if (evaluate && !is_unsigned && ckd_add(&signed_result, sa, sb)) break;
-            return (ScPpValue){ a + b, is_unsigned };
-        case SC_TOK_MINUS:
-            if (evaluate && !is_unsigned && ckd_sub(&signed_result, sa, sb)) break;
-            return (ScPpValue){ a - b, is_unsigned };
-        case SC_TOK_STAR:
-            if (evaluate && !is_unsigned && ckd_mul(&signed_result, sa, sb)) break;
-            return (ScPpValue){ a * b, is_unsigned };
-        case SC_TOK_SLASH:
-        case SC_TOK_PERCENT:
-            if (!evaluate) return (ScPpValue){ 0, is_unsigned };
-            if (b == 0) {
-                const char *message = op == SC_TOK_SLASH ? "division by zero in preprocessing integer expression" :
-                                                          "remainder by zero in preprocessing integer expression";
-                return sc_pp_arithmetic_error(expr, operation, message, "Use a nonzero divisor.");
-            }
-            if (!is_unsigned && sa == INT64_MIN && sb == -1) {
-                const char *message = op == SC_TOK_SLASH ? "signed division overflows in preprocessing integer expression" :
-                                                          "signed remainder requires a representable quotient";
-                return sc_pp_arithmetic_error(expr, operation, message,
-                                              "Use a different dividend or divisor for the smallest signed integer.");
-            }
-            return (ScPpValue){ op == SC_TOK_SLASH ? (is_unsigned ? a / b : (uint64_t)(sa / sb)) :
-                                                    (is_unsigned ? a % b : (uint64_t)(sa % sb)), is_unsigned };
-        default:
-            return sc_pp_arithmetic_error(expr, operation, "unsupported operator in preprocessing integer expression",
-                                          "Use integer arithmetic, comparison, or logical operators.");
-    }
-    return sc_pp_arithmetic_error(expr, operation, "signed overflow in preprocessing integer expression",
-                                  "Choose operands that keep the signed result within the 64-bit range.");
-}
-
-static ScPpValue sc_pp_parse_integer_expr(ScPpIntegerExpr *expr, unsigned precedence, bool evaluate);
-
-static ScPpValue sc_pp_parse_integer_operand(ScPpIntegerExpr *expr, bool evaluate) {
-    if (expr->pos < expr->count) {
-        const ScPpToken *operand = &expr->tokens[expr->pos++];
-        ScToken tok = operand->token;
-        if (tok.kind == SC_TOK_LPAREN) {
-            ScPpValue result = sc_pp_parse_integer_expr(expr, 0, evaluate);
-            if (!sc_pp_take(expr, SC_TOK_RPAREN)) {
-                sc_pp_expected_token(expr, "expected ')' in preprocessing integer expression",
-                                     "Close the parenthesized expression before the next token.");
-            }
-            return result;
-        }
-        if (tok.kind == SC_TOK_CHAR_LIT) {
-            const ScTargetInfo target = sc_pp_target(expr->pp);
-            return (ScPpValue){ .bits = sc_target_char_value(&target, tok.int_val) };
-        }
-        if (tok.kind == SC_TOK_INT_LIT) {
-            bool large_integer = tok.int_val > INT64_MAX;
-            if (large_integer && tok.int_is_decimal && !tok.int_is_unsigned) {
-                sc_pp_integer_error(expr, operand, "decimal integer literal exceeds the signed 64-bit range",
-                                    "Use a smaller signed value or add a U suffix for an unsigned value.");
-                return (ScPpValue){};
-            }
-            return (ScPpValue){ tok.int_val, tok.int_is_unsigned || large_integer };
-        }
-        if (tok.kind == SC_TOK_FLOAT_LIT) {
-            sc_pp_integer_error(expr, operand, "floating-point operand in preprocessing integer expression",
-                                "Use an integer literal instead.");
-            return (ScPpValue){};
-        }
-        if (sc_pp_identifier(tok)) {
-            if (tok.kind == SC_TOK_IDENT && tok.sym == expr->pp->defined) {
-                sc_pp_integer_error(expr, operand, "'defined' requires a direct #if or #elif expression",
-                                    "Use a macro that expands to an integer here.");
-            }
-            return (ScPpValue){ .bits = tok.kind == SC_TOK_KW_TRUE };
-        }
-        if (tok.kind == SC_TOK_PLUS || tok.kind == SC_TOK_MINUS || tok.kind == SC_TOK_TILDE || tok.kind == SC_TOK_BANG) {
-            ScPpValue result = sc_pp_parse_integer_expr(expr, 11, evaluate);
-            if (tok.kind == SC_TOK_MINUS) return sc_pp_apply_op(expr, operand, (ScPpValue){}, result, evaluate);
-            if (tok.kind == SC_TOK_TILDE) result.bits = ~result.bits;
-            if (tok.kind == SC_TOK_BANG) result = (ScPpValue){ .bits = result.bits == 0 };
-            return result;
-        }
-        sc_pp_integer_error(expr, operand, "expected an integer operand in preprocessing expression",
-                            "Replace this token with an integer operand.");
-        return (ScPpValue){};
-    }
-    sc_pp_expected_token(expr, "expected an integer operand in preprocessing expression",
-                         "Add the missing integer operand.");
-    return (ScPpValue){};
-}
-
-static ScPpValue sc_pp_parse_integer_expr(ScPpIntegerExpr *expr, unsigned precedence, bool evaluate) {
-    if (!sc_recursion_enter(expr->pp->diag, expr->span)) {
-        expr->valid = false;
-        return (ScPpValue){};
-    }
-    ScPpValue left = sc_pp_parse_integer_operand(expr, evaluate);
-    while (expr->valid && expr->pos < expr->count) {
-        const ScPpToken *operation = &expr->tokens[expr->pos];
-        unsigned next = sc_pp_precedence(operation->token.kind);
-        if (next == 0 || next < precedence) break;
-        ++expr->pos;
-        bool take_right = !((operation->token.kind == SC_TOK_PIPEPIPE && left.bits != 0) ||
-                            (operation->token.kind == SC_TOK_AMPAMP && left.bits == 0));
-        ScPpValue right = sc_pp_parse_integer_expr(expr, next + 1, evaluate && take_right);
-        left = sc_pp_apply_op(expr, operation, left, right, evaluate);
-    }
-    if (expr->valid && precedence == 0 && sc_pp_take(expr, SC_TOK_QUESTION)) {
-        ScPpValue yes = sc_pp_parse_integer_expr(expr, 0, evaluate && left.bits != 0);
-        if (!sc_pp_take(expr, SC_TOK_COLON)) {
-            sc_pp_expected_token(expr, "expected ':' in preprocessing integer expression",
-                                 "Separate the two branches of the conditional expression with ':'.");
-        }
-        ScPpValue no = expr->valid ? sc_pp_parse_integer_expr(expr, 0, evaluate && left.bits == 0) : (ScPpValue){};
-        left = (ScPpValue){ left.bits != 0 ? yes.bits : no.bits, yes.is_unsigned || no.is_unsigned };
-    }
-    sc_recursion_leave(expr->pp->diag);
-    return left;
+    const ScPpToken directive = { .token = { .span = span } };
+    sc_pp_token_error(pp, line->len == 0 ? &directive : &line->data[r.fault], SC_PP_EVAL_ERRORS[r.status].message,
+                      SC_PP_EVAL_ERRORS[r.status].help);
+    return false;
 }
 
 static bool sc_pp_eval_integer_expr(ScPpState *pp, ScSpan span, const ScToken *line, size_t count,
@@ -1081,15 +995,7 @@ static bool sc_pp_eval_integer_expr(ScPpState *pp, ScSpan span, const ScToken *l
     ScPpTokens expanded = {};
     bool ok = sc_pp_expand_line(pp, line, count, &expanded);
     for (size_t i = 0; ok && i < expanded.len; ++i) ok = sc_pp_validate_source_token(pp, &expanded.data[i]);
-    if (ok) {
-        ScPpIntegerExpr expr = { .pp = pp, .tokens = expanded.data, .count = expanded.len, .span = span, .valid = true };
-        *result = sc_pp_parse_integer_expr(&expr, 0, true);
-        if (expr.pos != expr.count) {
-            sc_pp_expected_token(&expr, "unexpected token in preprocessing integer expression",
-                                 "Add an operator between operands or remove the extra token.");
-        }
-        ok = expr.valid;
-    }
+    if (ok) ok = sc_pp_eval_tokens(pp, span, &expanded, result);
     free(expanded.data);
     return ok;
 }

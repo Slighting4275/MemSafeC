@@ -4,6 +4,14 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Self-hosted `#if` evaluator (`feat/selfhost-stage9a-pp-eval`)
+
+- **Ninth self-hosted module (`src/front/pp_eval.sc`):** It evaluates the integer expressions of `#if`, `#elif` and `#embed limit(...)`: precedence, 64-bit arithmetic, signs, operands that are not evaluated, and every error with its token. `src/front/pp.c` is still one file for both stages. It expands macros, handles `defined`, gives characters their value on the target and writes the messages. `src/front/pp_eval_host.c` converts between the two. Stage 0 has the C code that was in `pp.c`, now `src/front/pp_eval.c`.
+- **Same results:** Values, errors and messages are the same as before, with one exception below.
+- **Stack checked once:** The preprocessor checks the stack before it evaluates an expression, not at each level. An expression nested deeper than the stack allows is still `SC0011`. The check is stricter: at `--recursion-limit=256`, the deepest expression now needs a stack of 576 KiB in place of 384 KiB. The usual 8 MiB is not affected.
+- **Tests:** `make selfhost-wf-test` compares 906 thousand evaluations between `pp_eval.c` and the shipped evaluator, 235 of them with written answers, and the boundary arithmetic with exact 130-bit integers. `tests/selfhost/pp_eval_harness.sc` must print the same 5051 results through `filcc` and the native backend. The deepest `#if` is tried with 31 stack sizes. All nine modules reach the fixed point for each `--target`, and their headers compile in 74 orders.
+- **Build policy:** `make verify-filc-policy` requires `build/safec23` and `build/tests/pp_wf_test` to link `pp_eval_host.o` and `pp_eval_sc.o` and not `pp_eval.o`. [Stage 9a](docs/SELF_HOSTING_ASSESSMENT.md#stage-9a-the-if-evaluator)
+
 ### Characters in `#if` have their value on the target (`fix/pp-char-sign`)
 
 - **`'\x80'` to `'\xff'` in `#if` (`src/front/pp.c`):** These were always 128 to 255 there. In code they are -128 to -1 on every target but `aarch64-linux-gnu`, where `char` is unsigned. So `#if '\xff' < 0` chose the wrong group without a word. `#if`, `#elif` and the `limit` of `#embed` now use the value that code has. One function in `src/common/target.h` gives it to both.

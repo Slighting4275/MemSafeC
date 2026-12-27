@@ -35,13 +35,14 @@ int main(void){
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/resolve_sc.h -o $new/resolve_sc.c src/pkg/resolve.sc && mv -f $new/resolve_sc.h $new/resolve_sc.c build/selfhost/ && rmdir $new",
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/target_sc.h -o $new/target_sc.c src/common/target.sc && mv -f $new/target_sc.h $new/target_sc.c build/selfhost/ && rmdir $new",
         "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/bitset_sc.h -o $new/bitset_sc.c src/common/bitset.sc && mv -f $new/bitset_sc.h $new/bitset_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/lex_sc.h -o $new/lex_sc.c src/front/lex.sc && mv -f $new/lex_sc.h $new/lex_sc.c build/selfhost/ && rmdir $new"};
+        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/lex_sc.h -o $new/lex_sc.c src/front/lex.sc && mv -f $new/lex_sc.h $new/lex_sc.c build/selfhost/ && rmdir $new",
+        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/pp_eval_sc.h -o $new/pp_eval_sc.c src/front/pp_eval.sc && mv -f $new/pp_eval_sc.h $new/pp_eval_sc.c build/selfhost/ && rmdir $new"};
     /* The bit set proofs read these .i files, so the objects come from them, and only
      * these objects are linked. */
     static const char *const proved[]={
         " -c -o build/obj-release/selfhost/bitset_sc.o build/obj-release/selfhost/bitset_sc.i",
         " -c -o build/obj-release/common/bitset_host.o build/obj-release/common/bitset_host.i"};
-    unsigned compiled[2]={},linked=0;
+    unsigned compiled[2]={},linked=0,evaluators=0;
     static constexpr unsigned UNITS=sizeof emitted/sizeof *emitted;
     unsigned count=0,bootstraps[UNITS]={};
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
@@ -58,6 +59,12 @@ int main(void){
             REQUIRE(strstr(p," build/obj-release/selfhost/lex_sc.o ")&&strstr(p," build/obj-release/front/lex_host.o ")&&
                     !strstr(p," build/obj-release/front/lex.o "));
             linked++;
+        }
+        /* Stage 0's #if evaluator is in neither the compiler nor the test of pp.c. */
+        if(strstr(p," -o build/safec23.new.$$ ")||strstr(p," -o build/tests/pp_wf_test.new.$$ ")){
+            REQUIRE(strstr(p," build/obj-release/selfhost/pp_eval_sc.o ")&&strstr(p," build/obj-release/front/pp_eval_host.o ")&&
+                    !strstr(p," build/obj-release/front/pp_eval.o "));
+            evaluators++;
         }
         /* The compiler modules written in Safe C23, each emitted once by stage 0. */
         unsigned unit=0;
@@ -83,7 +90,7 @@ int main(void){
     free_result(r);
     REQUIRE(count>=155);
     for(unsigned i=0;i<UNITS;i++)REQUIRE(bootstraps[i]==1);
-    REQUIRE(compiled[0]==1&&compiled[1]==1&&linked==1);
+    REQUIRE(compiled[0]==1&&compiled[1]==1&&linked==1&&evaluators==2);
     Blob source=read_file("Makefile");
     REQUIRE(strstr(source.data,"override MAKEFLAGS += -rR")&&strstr(source.data,".SUFFIXES:"));
     for(char *p=strtok(source.data,"\n");p;p=strtok(nullptr,"\n")){

@@ -279,3 +279,53 @@ No live gate has a proof about the lexer. The archive does: GD22 to GD44 read `l
 |---|---|---|
 | Best time | 174 ms | 85 ms |
 | Per token | 343 ns | 168 ns |
+
+## Stage 9a: the #if evaluator
+
+The ninth module is `src/front/pp_eval.sc`, which evaluates the integer expressions of `#if`, `#elif` and `#embed limit(...)`. The preprocessor is done in two steps, because most of `pp.c` is macro expansion, which allocates and shares token lists. The evaluator needs none of that.
+
+### One pp.c, two evaluators
+
+| | Stage 0, `build/safec23-stage0` | Stage 1, `build/safec23` |
+|---|---|---|
+| Macros, `defined`, `#embed`, character values, messages, stack check | `src/front/pp.c` | `src/front/pp.c` |
+| Precedence, arithmetic, signs, depth, the token at fault | `src/front/pp_eval.c` | `src/front/pp_eval.sc`, emitted by stage 0, with `src/front/pp_eval_host.c` |
+
+`pp_eval.h` is the boundary. `pp.c` turns each expanded token into a kind, a 64-bit value and a sign, and passes them with the depth allowed. It gets back a value, a status and the position of the token at fault, and it has a message for each status. `pp_eval.c` is the code that was in `pp.c`. A change to the rules must be made in both evaluators, and the gate fails if they differ. The `static_assert`s of `pp_eval_host.c` compare all 32 kinds and 17 statuses.
+
+### The stack
+
+The C evaluator called `sc_recursion_enter` at every level, which counts the depth and looks at the stack. A Safe C23 module can count but cannot see the stack, so `pp.c` now checks it once, before the call.
+
+What `sc_recursion_enter` keeps free is 256 KiB. That is enough for depth 256 in a release build, where a level takes about 290 bytes. In a debug build it takes 11 KiB, and depth 256 takes 2.8 MiB. Without a larger allowance, a debug compiler with a stack between 352 KiB and 2.8 MiB ran out of it inside the module. So the check asks for 1 KiB for each level, or 16 KiB without optimization, on top of the 256 KiB. The levels are at most the depth allowed and at most one more than the number of tokens, so an ordinary `#if` asks for little. The module itself refuses more than 256 levels, whatever its caller allows.
+
+This makes one difference. At depth 256 a release build needs a stack of 576 KiB, where 384 KiB was enough. A debug build needs 4.5 MiB in place of 1.75 MiB. With less, the error is `SC0011` as before.
+
+### What the dialect asked for
+
+- `pp_eval.h` and the module have separate token types, and C does not allow one to be read as the other. `pp_eval_host.c` copies them, into 64 tokens on the stack or an allocation if there are more.
+- The parser keeps its state in one structure that holds the slice of tokens, and the functions that need an operator take its position. The bounds check on that slice is the only one there is.
+- Mutual recursion, `ckd_add` and its relatives, and a switch over an enumeration needed no change.
+
+No rule had to be relaxed and the module has no `__unsafe`.
+
+### The gate
+
+`make selfhost-wf-test` checks for this module:
+
+- `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes for all nine modules, for the host and with each of the five `--target` values.
+- `tests/selfhost_pp_eval.c` includes `pp_eval.c` under other names, and `pp.c`, whose every call goes to both evaluators. Value, sign, status and the token at fault must be the same. 235 expressions have their answer written beside them, and all 256 characters are tried on each target. Every operator is applied to every pair of 44 boundary values and compared with exact 130-bit arithmetic, alone and in six places where it is evaluated or not. Every sequence of up to three tokens, every sequence of up to six from the eight that shape an expression, and 300 thousand random expressions follow. The nestings go to each limit and past it, up to 256 levels accepted and 257 refused.
+- `tests/selfhost/pp_eval_harness.sc` must print for 5051 of those lines what `pp_eval.c` makes of them, through `filcc` and the native backend. An expression that stops too soon is an error on both, and asking for an operator past the end of the tokens traps on both.
+- 18 sources, with at least one for each message, must give the same output from both compilers.
+- The deepest `#if` is compiled with 31 stack sizes from 128 KiB to 2 MiB. Each must accept it or refuse it with `SC0011`.
+- The header must not name the parser's state or its private functions. The nine headers compile together in 74 orders.
+
+52 faults planted in `pp_eval.sc` were each found by these comparisons, two of them because the module's own checks trapped.
+
+The change was also compared once with the `pp.c` before it. Tokens and messages agreed for 160 thousand random files, on all five targets and with several depth limits, for both evaluators. Of 30 thousand random expressions, `filcc -E` gave every one of the 25 thousand accepted the same value and sign. The 4867 refused are errors or overflow warnings in `filcc`, except for 367: shifts by 64 or more or of a negative value, and one `INT64_MIN % -1`. MemSafeC refuses those on purpose. These programs are not part of the repository.
+
+### What still reads pp.c
+
+No live gate has a proof about the evaluator. The archive does: GD27 and GD29 quote its text in `pp.c`. Those proofs describe the sources of their time.
+
+Stage 9b is macro expansion, the rest of the preprocessor's core.

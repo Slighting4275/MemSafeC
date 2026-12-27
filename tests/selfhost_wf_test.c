@@ -1,14 +1,16 @@
 /*
  * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc,
  * src/pkg/toml.sc, src/pkg/index.sc, src/pkg/resolve.sc, src/common/target.sc,
- * src/common/bitset.sc and src/front/lex.sc are compiler modules written in Safe C23:
- * build/safec23-stage0 emits them and build/safec23 links the results.
+ * src/common/bitset.sc, src/front/lex.sc and src/front/pp_eval.sc are compiler modules
+ * written in Safe C23: build/safec23-stage0 emits them and build/safec23 links the
+ * results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0, for the
  *      host and for each target.
  *   2. Each module gives the same answers on both backends and through the C API
- *      the compiler itself uses. Stage 0 has its own target table, bit sets and lexer,
- *      target.c, bitset.c and lex.c, so those are compared with the .sc modules too.
+ *      the compiler itself uses. Stage 0 has its own target table, bit sets, lexer and #if
+ *      evaluator, target.c, bitset.c, lex.c and pp_eval.c, so those are compared with the
+ *      .sc modules too.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
  *      checks, their headers show only types that exported signatures reach and
  *      can share one C file, and library mode rejects everything ordinary
@@ -23,12 +25,14 @@
 #define _XOPEN_SOURCE 700
 
 #include "backend/sha256.h"
+#include "common/diag.h"
 #include "common/target.h"
 #include "pkg/semver.h"
 #include "pkg/toml.h"
 #include "selfhost_bitset.h"
 #include "selfhost_index.h"
 #include "selfhost_lex.h"
+#include "selfhost_pp_eval.h"
 #include "selfhost_resolve.h"
 #include "selfhost_target.h"
 #include "target_sc.h" /* For enum TgTarget. */
@@ -38,6 +42,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #define SEMVER_HARNESS "tests/selfhost/semver_harness.sc"
@@ -48,6 +53,7 @@
 #define TARGET_HARNESS "tests/selfhost/target_harness.sc"
 #define BITSET_HARNESS "tests/selfhost/bitset_harness.sc"
 #define LEX_HARNESS "tests/selfhost/lex_harness.sc"
+#define PP_EVAL_HARNESS "tests/selfhost/pp_eval_harness.sc"
 #define BYTE_LITERALS "tests/selfhost/byte_literals.sc"
 #define FILCC "/opt/fil/bin/filcc"
 
@@ -124,6 +130,11 @@ static const Module MODULES[] = {
       "    struct LxToken token;\n"
       "    if (sc_lex_core_next(text, &cursor, &token) != LX_OK || token.kind != LX_STR_LIT) return 0;\n"
       "    return sc_lex_core_unescape(text, out);\n"
+      "}\n" },
+    { "src/front/pp_eval.sc", "pp_eval_sc.c", "pp_eval_sc.h",
+      "uint64_t use_pp_eval(sc_slice_c_struct_PxToken tokens) {\n"
+      "    const struct PxResult r = sc_pp_eval_core_run(tokens, 128);\n"
+      "    return r.status == PX_OK && tokens.ptr[r.fault].kind == PX_INT ? r.bits : 0;\n"
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
@@ -1097,6 +1108,114 @@ static void test_lex(const Setup *s) {
 
 /* ------------------------------------------------------------------------- */
 
+/* The compiler on a source whose #if nests this deep, with this much stack in all. A null
+ * option leaves the default limit. */
+static Result nest(const char *compiler, const char *source, size_t shape, size_t depth, const char *option, size_t stack) {
+    char *text = selfhost_pp_eval_nested(shape, depth);
+    write_file(source, text);
+    free(text);
+    struct rlimit whole;
+    REQUIRE(getrlimit(RLIMIT_STACK, &whole) == 0);
+    const struct rlimit part = { .rlim_cur = stack < whole.rlim_cur ? stack : whole.rlim_cur, .rlim_max = whole.rlim_max };
+    REQUIRE(setrlimit(RLIMIT_STACK, &part) == 0);
+    Result r = run_command_timeout((const char *const[]){ compiler, "check", "--no-review", source, option, nullptr }, SECONDS);
+    REQUIRE(setrlimit(RLIMIT_STACK, &whole) == 0);
+    return r;
+}
+
+/* With any stack the deepest #if is either right or refused for want of stack. Returns how
+ * many sizes were tried, and the smallest that was enough in KiB. */
+static size_t test_small_stack(const Setup *s, const char *source, size_t *enough) {
+    static constexpr size_t FIRST = 128, LAST = 2048, STEP = 64;
+    size_t sizes = 0;
+    *enough = 0;
+    for (size_t kib = FIRST; kib <= LAST; kib += STEP, ++sizes) {
+        Result r = nest(s->compiler, source, sizes % SELFHOST_PP_EVAL_SHAPES, SC_MAX_RECURSION_LIMIT, "--recursion-limit=256", kib * 1024);
+        const bool refused = r.status == 1 && strstr(r.err.data, "error[SC0011]: compiler recursion exhausted the available stack space") != nullptr;
+        if (r.status != 0 && !refused) fprintf(stderr, "with %zu KiB of stack: status %d\n%s", kib, r.status, r.err.data);
+        REQUIRE((r.status == 0 && r.err.size == 0) || refused);
+        REQUIRE(!refused || *enough == 0); /* More stack is never worse. */
+        if (r.status == 0 && *enough == 0) *enough = kib;
+        free_result(r);
+    }
+    REQUIRE(*enough > FIRST && *enough < LAST);
+    return sizes;
+}
+
+/* Stage 0's pp_eval.c against pp_eval_host.c and pp_eval.sc, which the compiler links. */
+static void test_pp_eval(const Setup *s) {
+    char query_path[PATH_SIZE], binary[PATH_SIZE], source[PATH_SIZE], unit[PATH_SIZE];
+    path_in(query_path, s->work, "tokens");
+    path_in(binary, s->work, "pp_eval");
+    path_in(source, s->work, "if.sc");
+    path_in(unit, s->work, "if.c");
+    Blob expected = {};
+    FILE *queries = fopen(query_path, "wb"), *answers = open_memstream(&expected.data, &expected.size);
+    REQUIRE(queries != nullptr && answers != nullptr);
+    const PpEvalCounts counts = selfhost_pp_eval_cases(queries, answers);
+    REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
+
+    static const char *const backends[] = { "--backend=filcc", "--backend=native" };
+    static const char *const PAST[] = { "apply", "shift", "divide" };
+    for (size_t i = 0; i < 2; ++i) {
+        require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
+                                               PP_EVAL_HARNESS, nullptr });
+        Blob got = command_output((const char *const[]){ binary, query_path, nullptr });
+        if (!same_blob(got, expected)) fprintf(stderr, "wrong values with %s\n", backends[i]);
+        REQUIRE(same_blob(got, expected));
+        free(got.data);
+        got = command_output((const char *const[]){ binary, query_path, "end", nullptr });
+        REQUIRE(strcmp(got.data, "past end\n") == 0);
+        free(got.data);
+        for (size_t p = 0; p < sizeof PAST / sizeof *PAST; ++p) {
+            Result trap = run_command_timeout((const char *const[]){ binary, query_path, PAST[p], nullptr }, SECONDS);
+            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "past ") == 0);
+            free_result(trap);
+        }
+        remove_file(s, "pp_eval");
+    }
+    free(expected.data);
+    remove_file(s, "tokens");
+
+    /* The errors as both compilers print them. */
+    for (size_t i = 0; i < SELFHOST_PP_EVAL_ERROR_COUNT; ++i) {
+        write_file(source, SELFHOST_PP_EVAL_ERRORS[i].source);
+        Result stage0 = run_command_timeout((const char *const[]){ s->stage0, "emit-c", "--lib", "-o", unit, source, nullptr }, SECONDS);
+        Result shipped = run_command_timeout((const char *const[]){ s->compiler, "emit-c", "--lib", "-o", unit, source, nullptr }, SECONDS);
+        REQUIRE(stage0.status == 1 && shipped.status == 1 && same_blob(stage0.err, shipped.err));
+        REQUIRE(strstr(shipped.err.data, SELFHOST_PP_EVAL_ERRORS[i].message) != nullptr && access(unit, F_OK) != 0);
+        free_result(stage0);
+        free_result(shipped);
+    }
+
+    /* The limits as the compiler sets them, with the stack it is given. */
+    static const struct { const char *option; size_t depth; } LIMITS[] = {
+        { nullptr, SC_DEFAULT_RECURSION_LIMIT }, { "--recursion-limit=256", SC_MAX_RECURSION_LIMIT }, { "--recursion-limit=16", 16 },
+    };
+    for (size_t i = 0; i < sizeof LIMITS / sizeof *LIMITS; ++i) for (size_t shape = 0; shape < SELFHOST_PP_EVAL_SHAPES; ++shape) {
+        Result r = nest(s->compiler, source, shape, LIMITS[i].depth, LIMITS[i].option, SIZE_MAX);
+        REQUIRE(r.status == 0 && r.err.size == 0);
+        free_result(r);
+        r = nest(s->compiler, source, shape, LIMITS[i].depth + 1, LIMITS[i].option, SIZE_MAX);
+        char message[96];
+        snprintf(message, sizeof message, "error[SC0011]: compiler recursion depth limit exceeded (limit %zu)", LIMITS[i].depth);
+        REQUIRE(r.status == 1 && strstr(r.err.data, message) != nullptr);
+        free_result(r);
+    }
+    size_t enough;
+    const size_t sizes = test_small_stack(s, source, &enough);
+    remove_file(s, "if.sc");
+    printf("PASS self-host #if evaluator: %zu evaluations, %zu of them errors, alike in stage 0's pp_eval.c and the shipped pp_eval.sc: "
+           "%zu written cases, %zu characters on %zu targets, %zu boundary operations, %zu short sequences, %zu random expressions and "
+           "%zu nestings, all %zu statuses, %zu lines alike on filcc and native, and 3 traps\n",
+           counts.compared, counts.errors, counts.cases, counts.chars, SELFHOST_TARGET_COUNT, counts.arithmetic, counts.sequences,
+           counts.random, counts.depths, counts.statuses, counts.queries);
+    printf("PASS self-host #if stack: depth %u right or refused with each of %zu stack sizes, and right from %zu KiB\n",
+           SC_MAX_RECURSION_LIMIT, sizes, enough);
+}
+
+/* ------------------------------------------------------------------------- */
+
 static void emit_library(const Setup *s, const char *source_text, const char *name) {
     char source[PATH_SIZE], unit[PATH_SIZE], object[PATH_SIZE], header[PATH_SIZE], file[64], option[PATH_SIZE + 16];
     snprintf(file, sizeof file, "%s.sc", name);
@@ -1193,6 +1312,8 @@ static void test_library_header(const Setup *s) {
         { "} sc_slice_uint64_t;", "} sc_slice_c_uint64_t;", nullptr },
         { "enum LxKind : uint16_t {", "enum LxStatus : uint8_t {", "enum LxText : uint8_t {", "struct LxSpan {", "struct LxCursor {",
           "struct LxToken {", "} sc_slice_uint8_t;", nullptr },
+        { "enum PxKind : uint8_t {", "enum PxStatus : uint8_t {", "struct PxToken {", "struct PxResult {",
+          "} sc_slice_c_struct_PxToken;", nullptr },
     };
     static const char *const MODULE_HIDDEN[MODULE_COUNT][6] = {
         { "sync.h", nullptr },
@@ -1203,6 +1324,7 @@ static void test_library_header(const Setup *s) {
         { "TG_COUNT", "TARGETS", "same", "avx2", "sync.h", nullptr },
         { "mask_of", "shorter", "ScBitSet", "struct Sc", "sync.h", nullptr },
         { "keyword(", "digit_value", "byte_at", "pp_number_end", "sync.h", nullptr },
+        { "PxExpr", "PxValue", "PX_MAX_DEPTH", "apply", "sync.h", nullptr },
     };
     for (size_t i = 0; i < MODULE_COUNT; ++i) {
         char header[PATH_SIZE];
@@ -1792,6 +1914,7 @@ int main(int argc, char **argv) {
     test_target(&s);
     test_bitset(&s);
     test_lex(&s);
+    test_pp_eval(&s);
     test_library_link(&s);
     test_library_header(&s);
     test_shared_headers(&s);
@@ -1799,6 +1922,6 @@ int main(int argc, char **argv) {
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table, bit set and lexer parity, emit-c --lib linking & safety gates");
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table, bit set, lexer and #if evaluator parity, emit-c --lib linking & safety gates");
     return 0;
 }
