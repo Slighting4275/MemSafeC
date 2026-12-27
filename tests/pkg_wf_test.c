@@ -1201,6 +1201,420 @@ static void test_two_registries(const char *compiler, const char *work, const ch
     unsetenv("SAFEC23_REGISTRY_URL");
 }
 
+/* A library 1.0.0 with `tables` after its [lib]. NAME_val() is 1 and what the packages
+ * core, part and util give, for each of them that `tables` names. */
+static void write_value_lib(const char *dir, const char *name, const char *tables) {
+    static const struct { const char *name, *include, *value; } USED[] = {
+        { "\ncore = ", "#include \"core/core.h\"\n", " + core_ver_val()" },
+        { "\npart = ", "#include \"part/part.h\"\n", " + part_val()" },
+        { "\nutil = ", "#include \"util/util.h\"\n", " + util_val()" },
+    };
+    char p[PATH_MAX], text[4 * PATH_MAX], includes[256] = "", value[256] = "1";
+    for (size_t i = 0; i < sizeof(USED) / sizeof(USED[0]); ++i) {
+        if (strstr(tables, USED[i].name) == nullptr) continue;
+        strcat(includes, USED[i].include);
+        strcat(value, USED[i].value);
+    }
+    snprintf(p, sizeof(p), "%s/include/%s", dir, name); mkdir_req(p);
+    snprintf(p, sizeof(p), "%s/src", dir); mkdir_req(p);
+    int n = snprintf(text, sizeof(text),
+        "schema = 1\n[package]\nname = \"%s\"\nversion = \"1.0.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[lib]\ninclude_dir = \"include\"\nsources = [\"src/lib.sc\"]\n%s", name, tables);
+    REQUIRE(n > 0 && (size_t)n < sizeof(text));
+    snprintf(p, sizeof(p), "%s/safec23.toml", dir); write_file_str(p, text);
+    snprintf(text, sizeof(text), "int %s_val(void);\n", name);
+    snprintf(p, sizeof(p), "%s/include/%s/%s.h", dir, name, name); write_file_str(p, text);
+    snprintf(text, sizeof(text), "%s#include \"%s/%s.h\"\nint %s_val(void) { return %s; }\n", includes, name, name, name, value);
+    snprintf(p, sizeof(p), "%s/src/lib.sc", dir); write_file_str(p, text);
+}
+
+/* Archives the library in PARENT/NAME, which need not be one that `pkg pack` would accept. */
+static void archive_lib(const char *parent, const char *name, const char *tgz, char sha[65]) {
+    char err[256] = {};
+    expect_cli_ok("archive a library", (const char *const[]){ "tar", "-czf", tgz, "-C", parent, name, nullptr });
+    REQUIRE(sc_pkg_sha256_file(tgz, sha, err, sizeof(err)));
+}
+
+/* Archives a library `util`, with a library `part` in its sub/ if `part` is not null, and
+ * writes the line for an app's [dependencies]. */
+static void make_url_util(const char *work, const char *label, const char *tables, const char *part, char *line, size_t cap) {
+    char parent[PATH_MAX], dir[PATH_MAX], tgz[PATH_MAX], canon[PATH_MAX], sha[65] = {};
+    snprintf(parent, sizeof(parent), "%s/origin_src/%s", work, label);
+    snprintf(dir, sizeof(dir), "%s/util", parent);
+    write_value_lib(dir, "util", tables);
+    if (part != nullptr) {
+        snprintf(dir, sizeof(dir), "%s/util/sub", parent);
+        write_value_lib(dir, "part", part);
+    }
+    snprintf(tgz, sizeof(tgz), "%s/util.tar.gz", parent);
+    archive_lib(parent, "util", tgz, sha);
+    REQUIRE(realpath(tgz, canon) != nullptr);
+    int n = snprintf(line, cap, "util = { url = \"file://%s\", sha256 = \"%s\" }\n", canon, sha);
+    REQUIRE(n > 0 && (size_t)n < cap);
+}
+
+/* Publishes a library as a careless or hostile registry could, with any `deps` in its entry. */
+static void publish_raw(const char *work, const char *index, const char *dl, const char *name, const char *tables, const char *deps) {
+    char parent[PATH_MAX], dir[PATH_MAX], tgz[PATH_MAX], sha[65] = {}, line[1024];
+    snprintf(parent, sizeof(parent), "%s/origin_src/registry", work);
+    snprintf(dir, sizeof(dir), "%s/%s", parent, name);
+    write_value_lib(dir, name, tables);
+    snprintf(tgz, sizeof(tgz), "%s/%s-1.0.0.tar.gz", dl, name);
+    archive_lib(parent, name, tgz, sha);
+    int n = snprintf(line, sizeof(line), "{\"name\":\"%s\",\"vers\":\"1.0.0\",\"deps\":[%s],\"cksum\":\"%s\",\"safety_tier\":\"pure\"}",
+                     name, deps, sha);
+    REQUIRE(n > 0 && (size_t)n < sizeof(line));
+    publish_index_line(index, name, line);
+}
+
+/* Replaces the only `from` in a file. */
+static void replace_in_file(const char *path, const char *from, const char *to) {
+    char *text = read_file_all(path, nullptr);
+    char *at = strstr(text, from);
+    REQUIRE(at != nullptr && count_text(text, from) == 1);
+    size_t size = strlen(text) + strlen(to) + 1;
+    char *changed = malloc(size);
+    REQUIRE(changed != nullptr);
+    snprintf(changed, size, "%.*s%s%s", (int)(at - text), text, to, at + strlen(from));
+    write_file_str(path, changed);
+    free(changed);
+    free(text);
+}
+
+/* The value of a string field in the [[package]] of core in a lockfile, or in an index line. */
+static void copy_field(const char *text, const char *before, char *out, size_t cap) {
+    const char *at = strstr(text, before);
+    REQUIRE(at != nullptr);
+    at += strlen(before);
+    size_t n = strcspn(at, "\"");
+    REQUIRE(n < cap);
+    memcpy(out, at, n);
+    out[n] = '\0';
+}
+
+static void fetch_and_run(const char *compiler, const char *label, const char *dir) {
+    expect_cli_ok(label, (const char *const[]){ compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", dir, nullptr });
+    expect_cli_ok(label, (const char *const[]){ compiler, "pkg", "verify", "--locked", "--allow-file-url", "--manifest-dir", dir, nullptr });
+    static const char *const BACKENDS[] = { "--backend=filcc", "--backend=native" };
+    for (size_t b = 0; b < sizeof(BACKENDS) / sizeof(BACKENDS[0]); ++b) {
+        char exe[PATH_MAX];
+        snprintf(exe, sizeof(exe), "%s/app.%zu", dir, b);
+        expect_cli_ok(label, (const char *const[]){
+            compiler, "pkg", "build", "--locked", "--allow-file-url", BACKENDS[b], "--manifest-dir", dir, "-o", exe, nullptr
+        });
+        expect_cli_ok(label, (const char *const[]){ exe, nullptr });
+    }
+}
+
+/* What the solver does not see: packages from a `url`, the manifests of registry packages,
+ * and `path` dependencies in either. `index` has core up to 1.4.0 and the mirror of
+ * test_two_registries has core 1.9.0 and tool 2.0.0, which needs it. */
+static void test_archive_dependencies(const char *compiler, const char *work, const char *cache_dir,
+                                      const char *index, const char *dl) {
+    char p[PATH_MAX], mirror[PATH_MAX], mirror_dl[PATH_MAX], dir[PATH_MAX], lock[PATH_MAX], util[2 * PATH_MAX], deps[4 * PATH_MAX];
+    snprintf(p, sizeof(p), "%s/mirror_index", work); REQUIRE(realpath(p, mirror) != nullptr);
+    snprintf(p, sizeof(p), "%s/mirror_dl", work); REQUIRE(realpath(p, mirror_dl) != nullptr);
+
+    char app[PATH_MAX + 64], both[2 * PATH_MAX + 128], of_mirror[PATH_MAX + 64];
+    snprintf(app, sizeof(app), "default = \"sparse+file://%s\"\n", index);
+    snprintf(both, sizeof(both), "%smirror = \"sparse+file://%s\"\n", app, mirror);
+    snprintf(of_mirror, sizeof(of_mirror), "default = \"sparse+file://%s\"\n", mirror);
+
+    /* Tables of the libraries. A table with a registry of its own names the mirror. */
+    char named[2 * PATH_MAX], own_default[2 * PATH_MAX];
+    snprintf(named, sizeof(named), "[registries]\nelsewhere = \"sparse+file://%s\"\n[dependencies]\n"
+                                   "core = { version = \"^1.0\", registry = \"elsewhere\" }\n", mirror);
+    snprintf(own_default, sizeof(own_default), "[registries]\n%s[dependencies]\ncore = \"^1.0\"\n", of_mirror);
+    static const char PLAIN[] = "[dependencies]\ncore = \"^1.0\"\n";
+    static const char TOO_NEW[] = "[dependencies]\ncore = \"^5.0\"\n";
+    static const char UNDEFINED[] = "[dependencies]\ncore = { version = \"^1.0\", registry = \"nowhere\" }\n";
+    static const char WITH_PART[] = "[dependencies]\npart = { path = \"sub\" }\n";
+
+    /* The packages of a registry whose entries do not say what their manifests do. */
+    static const char CORE_1[] = "{\"name\":\"core\",\"req\":\"^1.0\",\"registry\":null}";
+    make_url_util(work, "carried", TOO_NEW, nullptr, util, sizeof(util));
+    snprintf(deps, sizeof(deps), "[dependencies]\n%s", util);
+    publish_raw(work, index, dl, "carrier", deps, "");
+    publish_raw(work, index, dl, "liar", TOO_NEW, CORE_1);
+    publish_raw(work, index, dl, "silent", PLAIN, "");
+    publish_raw(work, index, dl, "strayed", named, CORE_1);
+    publish_raw(work, index, dl, "strayed_default", own_default, CORE_1);
+    publish_raw(work, index, dl, "nameless", UNDEFINED, CORE_1);
+    publish_raw(work, index, dl, "climber", "[dependencies]\npart = { path = \"../../../../outside\" }\n", "");
+
+    char from_mirror[2 * PATH_MAX], part_from_mirror[2 * PATH_MAX], liar[PATH_MAX], strayed[2 * PATH_MAX], twice[2 * PATH_MAX];
+    snprintf(from_mirror, sizeof(from_mirror), "package 'util' requires 'core' '^1.0' from registry 'sparse+file://%s', "
+             "but 'core' 1.0.0 was selected from registry 'sparse+file://%s'\n", mirror, index);
+    snprintf(part_from_mirror, sizeof(part_from_mirror), "package 'part' requires 'core' '^1.0' from registry 'sparse+file://%s', "
+             "but 'core' 1.0.0 was selected from registry 'sparse+file://%s'\n", mirror, index);
+    snprintf(strayed, sizeof(strayed), "' requires 'core' '^1.0' from registry 'sparse+file://%s', "
+             "but 'core' 1.4.0 was selected from registry 'sparse+file://%s'\n", mirror, index);
+    snprintf(liar, sizeof(liar), "package 'liar' requires 'core' '^5.0' from registry 'sparse+file://%s', but version 1.4.0 was selected\n", index);
+    snprintf(twice, sizeof(twice), "package 'tool' requires 'core' '^1.0' from registry 'sparse+file://%s', "
+             "but 'core' 1.9.0 was selected from registry 'sparse+file://%s'\n", index, mirror);
+    char util_new[PATH_MAX], part_new[PATH_MAX], unseen[2 * PATH_MAX], silent[PATH_MAX];
+    snprintf(util_new, sizeof(util_new), "package 'util' requires 'core' '^5.0' from registry 'sparse+file://%s', but version 1.0.0 was selected\n", index);
+    snprintf(part_new, sizeof(part_new), "package 'part' requires 'core' '^5.0' from registry 'sparse+file://%s', but version 1.0.0 was selected\n", index);
+    snprintf(unseen, sizeof(unseen), "package 'util' requires 'core' '^1.0' from registry 'sparse+file://%s', but no version was selected, "
+             "because the dependencies of a 'url' package are not solved; add it to the app's [dependencies]\n", index);
+    snprintf(silent, sizeof(silent), "package 'silent' requires 'core' '^1.0' from registry 'sparse+file://%s', "
+             "but its registry entry does not list that dependency\n", index);
+
+    /* `util` null: the app has no such dependency. A library reads its names before the app's. */
+    static const char CORE[] = "core = \"=1.0.0\"\n";
+    static const char OUTSIDE[] = "' of dependency 'part' leads outside the downloaded archive that holds package '";
+    const struct { const char *label, *registries, *deps, *util, *part, *message; } REFUSED[] = {
+        { "url_registry", app, CORE, named, nullptr, from_mirror },
+        { "url_default", app, CORE, own_default, nullptr, from_mirror },
+        { "url_version", app, CORE, TOO_NEW, nullptr, util_new },
+        { "url_undefined", app, CORE, UNDEFINED, nullptr,
+          "package 'util' requires 'core' '^1.0': registry 'nowhere' is not configured" },
+        { "url_unseen", app, "", PLAIN, nullptr, unseen },
+        { "part_registry", app, CORE, WITH_PART, named, part_from_mirror },
+        { "part_default", app, CORE, WITH_PART, own_default, part_from_mirror },
+        { "part_version", app, CORE, WITH_PART, TOO_NEW, part_new },
+        { "part_undefined", app, CORE, WITH_PART, UNDEFINED, "package 'part' requires 'core' '^1.0': registry 'nowhere' is not configured" },
+        { "carried", app, "core = \"=1.0.0\"\ncarrier = \"^1.0\"\n", nullptr, nullptr, util_new },
+        { "liar", app, "liar = \"^1.0\"\n", nullptr, nullptr, liar },
+        { "silent", app, "silent = \"^1.0\"\n", nullptr, nullptr, silent },
+        { "strayed", app, "strayed = \"^1.0\"\n", nullptr, nullptr, strayed },
+        { "strayed_default", app, "strayed_default = \"^1.0\"\n", nullptr, nullptr, strayed },
+        /* The app's name for a registry is not one that a published package can use. */
+        { "nameless", "nowhere = \"https://registry.invalid\"\n", "nameless = \"^1.0\"\n", nullptr, nullptr,
+          "package 'nameless' requires 'core' '^1.0': registry 'nowhere' is not configured" },
+        { "climb_4", app, "", "[dependencies]\npart = { path = \"../../../../outside\" }\n", nullptr, OUTSIDE },
+        { "climb_5", app, "", "[dependencies]\npart = { path = \"../../../../../outside\" }\n", nullptr, OUTSIDE },
+        { "climb_1", app, "", "[dependencies]\npart = { path = \"..\" }\n", nullptr, OUTSIDE },
+        { "climb_late", app, "", "[dependencies]\npart = { path = \"src/.././/../../../../outside\" }\n", nullptr, OUTSIDE },
+        { "climb_part", app, "", WITH_PART, "[dependencies]\npart = { path = \"../../../../../outside\" }\n", OUTSIDE },
+        { "climb_absolute", app, "", "[dependencies]\npart = { path = \"/outside\" }\n", nullptr, "path must be a non-empty relative path" },
+        { "climb_registry", app, "climber = \"^1.0\"\n", nullptr, nullptr, OUTSIDE },
+    };
+    /* A package that "../../../../outside" leads to from an unpacked archive. */
+    char outside[PATH_MAX];
+    snprintf(outside, sizeof(outside), "%s/outside", cache_dir);
+    write_value_lib(outside, "part", "");
+
+    char env[PATH_MAX + 64];
+    snprintf(env, sizeof(env), "sparse+file://%s", index);
+    REQUIRE(setenv("SAFEC23_REGISTRY_URL", env, 1) == 0);
+    for (size_t i = 0; i < sizeof(REFUSED) / sizeof(REFUSED[0]); ++i) {
+        util[0] = '\0';
+        if (REFUSED[i].util != nullptr) make_url_util(work, REFUSED[i].label, REFUSED[i].util, REFUSED[i].part, util, sizeof(util));
+        snprintf(deps, sizeof(deps), "%s%s", REFUSED[i].deps, util);
+        snprintf(dir, sizeof(dir), "%s/origin_%s", work, REFUSED[i].label);
+        make_registry_app(dir, REFUSED[i].registries, deps, "", "0", 0);
+        expect_cli_fail(REFUSED[i].label, (const char *const[]){
+            compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", dir, nullptr
+        }, REFUSED[i].message);
+        snprintf(lock, sizeof(lock), "%s/safec23.lock", dir);
+        REQUIRE(access(lock, F_OK) != 0);
+    }
+    unsetenv("SAFEC23_REGISTRY_URL");
+
+    /* The same shapes where everything fits. Here `part` is reached in more than one way. */
+    static const char ROUNDABOUT[] = "[dependencies]\npart = { path = \"src/../sub/.\" }\ncore = \">=1.0, <1.4\"\n";
+    const struct { const char *label, *registries, *deps, *util, *part, *includes, *value; int expected; } ACCEPTED[] = {
+        { "plain", app, "core = \"=1.0.0\"\n", PLAIN, nullptr, "#include \"util/util.h\"\n", "util_val()", 11 },
+        { "part", app, "core = \">=1.0, <1.3\"\n", ROUNDABOUT, PLAIN, "#include \"util/util.h\"\n", "util_val()", 42 },
+        /* A name that only the app defines is the app's to give, as for a library on disk. */
+        { "app_name", both, "core = { version = \"^1.0\", registry = \"mirror\" }\n",
+          "[dependencies]\ncore = { version = \"^1.0\", registry = \"mirror\" }\n", nullptr, "#include \"util/util.h\"\n", "util_val()", 91 },
+    };
+    for (size_t i = 0; i < sizeof(ACCEPTED) / sizeof(ACCEPTED[0]); ++i) {
+        make_url_util(work, ACCEPTED[i].label, ACCEPTED[i].util, ACCEPTED[i].part, util, sizeof(util));
+        snprintf(deps, sizeof(deps), "%s%s", ACCEPTED[i].deps, util);
+        snprintf(dir, sizeof(dir), "%s/origin_%s", work, ACCEPTED[i].label);
+        make_registry_app(dir, ACCEPTED[i].registries, deps, ACCEPTED[i].includes, ACCEPTED[i].value, ACCEPTED[i].expected);
+        fetch_and_run(compiler, ACCEPTED[i].label, dir);
+    }
+
+    /* `tool` both from the mirror and as the same archive by `url`. By `url` its core has to
+     * come from the app's default registry, so the two agree only if that is the mirror. */
+    char tool[2 * PATH_MAX], tgz[PATH_MAX], sha[65] = {}, err[256] = {};
+    snprintf(tgz, sizeof(tgz), "%s/tool-2.0.0.tar.gz", mirror_dl);
+    REQUIRE(sc_pkg_sha256_file(tgz, sha, err, sizeof(err)));
+    snprintf(tool, sizeof(tool), "[dependencies]\ntool = { url = \"file://%s\", sha256 = \"%s\" }\n", tgz, sha);
+    make_url_util(work, "twice", tool, nullptr, util, sizeof(util));
+    snprintf(deps, sizeof(deps), "tool = { version = \"^2.0\", registry = \"mirror\" }\n%s", util);
+    snprintf(dir, sizeof(dir), "%s/origin_twice", work);
+    make_registry_app(dir, both, deps, "", "0", 0);
+    expect_cli_fail("one archive with two registries", (const char *const[]){
+        compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", dir, nullptr
+    }, twice);
+    snprintf(deps, sizeof(deps), "tool = \"^2.0\"\n%s", util);
+    make_registry_app(dir, of_mirror, deps, "#include \"tool/tool.h\"\n", "tool_val()", 290);
+    fetch_and_run(compiler, "one archive with one registry", dir);
+
+    /* An archive cannot hold a symbolic link, so only a changed cache can. */
+    char cached[PATH_MAX], sub[PATH_MAX + 8];
+    make_url_util(work, "linked", WITH_PART, "", util, sizeof(util));
+    snprintf(dir, sizeof(dir), "%s/origin_linked", work);
+    make_registry_app(dir, app, util, "#include \"util/util.h\"\n", "util_val()", 2);
+    fetch_and_run(compiler, "a package inside an archive", dir);
+    copy_field(util, "sha256 = \"", sha, sizeof(sha));
+    REQUIRE(sc_pkg_cache_src_path(cache_dir, sha, cached, sizeof(cached)));
+    snprintf(sub, sizeof(sub), "%s/sub", cached);
+    snprintf(p, sizeof(p), "%s/moved", cached);
+    REQUIRE(chmod(cached, 0755) == 0 && chmod(sub, 0755) == 0 && rename(sub, p) == 0 && symlink(outside, sub) == 0);
+    expect_cli_fail("a link out of the unpacked archive", (const char *const[]){
+        compiler, "pkg", "check", "--allow-file-url", "--manifest-dir", dir, nullptr
+    }, "path 'sub' of dependency 'part' leads outside the downloaded archive that holds package 'util'");
+    REQUIRE(unlink(sub) == 0 && symlink("/", sub) == 0);
+    expect_cli_fail("a link to the root directory", (const char *const[]){
+        compiler, "pkg", "check", "--allow-file-url", "--manifest-dir", dir, nullptr
+    }, "leads outside the downloaded archive");
+    REQUIRE(unlink(sub) == 0 && snprintf(p, sizeof(p), "%s/moved", cached) > 0 && rename(p, sub) == 0);
+    snprintf(p, sizeof(p), "%s/origin_src/linked/util/loose", work);
+    REQUIRE(symlink(outside, p) == 0);
+    snprintf(p, sizeof(p), "%s/origin_src/linked", work);
+    snprintf(tgz, sizeof(tgz), "%s/origin_src/link.tar.gz", work);
+    archive_lib(p, "util", tgz, sha);
+    REQUIRE(!sc_pkg_validate_tar_gz(tgz, err, sizeof(err)) && strstr(err, "forbidden symlink") != nullptr);
+
+    /* A lockfile that pins core to a version that only `util` refuses, or to another registry. */
+    make_url_util(work, "locked", "[dependencies]\ncore = \"^1.3\"\n", nullptr, util, sizeof(util));
+    snprintf(deps, sizeof(deps), "core = \"^1.0\"\n%s", util);
+    snprintf(dir, sizeof(dir), "%s/origin_locked", work);
+    make_registry_app(dir, app, deps, "#include \"util/util.h\"\n", "util_val()", 41);
+    fetch_and_run(compiler, "a locked version that fits", dir);
+    snprintf(lock, sizeof(lock), "%s/safec23.lock", dir);
+    char *good = read_file_all(lock, nullptr), from[128], to[2 * PATH_MAX];
+    const char *core = strstr(good, "name = \"core\"");
+    REQUIRE(core != nullptr);
+    snprintf(p, sizeof(p), "%s/core-1.2.0.index.json", dl);
+    char *entry = read_file_all(p, nullptr);
+    static const struct { const char *locked, *indexed; } DIGESTS[] = {
+        { "archive_sha256 = \"", "\"cksum\":\"" }, { "tree_sha256 = \"", "\"tree_cksum\":\"" },
+    };
+    for (size_t i = 0; i < sizeof(DIGESTS) / sizeof(DIGESTS[0]); ++i) {
+        copy_field(core, DIGESTS[i].locked, from, sizeof(from));
+        copy_field(entry, DIGESTS[i].indexed, to, sizeof(to));
+        replace_in_file(lock, from, to);
+    }
+    free(entry);
+    replace_in_file(lock, "version = \"1.4.0\"", "version = \"1.2.0\"");
+    snprintf(to, sizeof(to), "error[SC0903]: package 'util' requires 'core' '^1.3' from registry 'sparse+file://%s', but version 1.2.0 was selected\n", index);
+    static const char *const COMMANDS[] = { "verify", "check", "fetch" };
+    for (size_t i = 0; i < sizeof(COMMANDS) / sizeof(COMMANDS[0]); ++i) {
+        expect_cli_fail("a locked version that does not fit", (const char *const[]){
+            compiler, "pkg", COMMANDS[i], "--locked", "--allow-file-url", "--manifest-dir", dir, nullptr
+        }, to);
+    }
+    write_file_str(lock, good);
+    snprintf(p, sizeof(p), "source = \"sparse+file://%s\"", index);
+    snprintf(to, sizeof(to), "source = \"sparse+file://%s\"", mirror);
+    replace_in_file(lock, p, to);
+    expect_cli_fail("a locked package from another registry", (const char *const[]){
+        compiler, "pkg", "verify", "--locked", "--allow-file-url", "--manifest-dir", dir, nullptr
+    }, "source mismatch for 'core'");
+    free(good);
+}
+
+/* `pack` and `registry-add` refuse a package that names a registry for its dependencies. */
+static void test_published_registries(const char *compiler, const char *work, const char *index) {
+    char dir[PATH_MAX], tgz[PATH_MAX], out[PATH_MAX], own[PATH_MAX + 64], own_named[PATH_MAX + 128], err[512], sha[65];
+    snprintf(own, sizeof(own), "[registries]\ndefault = \"sparse+file://%s\"\n", index);
+    snprintf(own_named, sizeof(own_named), "[registries]\nhome = \"sparse+file://%s\"\n[dependencies]\n"
+                                           "p3_base = { version = \"^1.0\", registry = \"home\" }\n", index);
+    static const char WHY[] = "a published package cannot target another registry";
+    const struct { const char *name, *tables, *message; } REFUSED[] = {
+        { "own_default", own, "package 'own_default' sets [registries].default: " },
+        { "own_named", own_named, "dependency 'p3_base' of package 'own_named' names registry 'home': " },
+        { "own_undefined", "[dependencies]\np3_base = { version = \"^1.0\", registry = \"nowhere\" }\n",
+          "dependency 'p3_base' of package 'own_undefined' names registry 'nowhere': " },
+        { "own_spelled", "[dependencies]\np3_base = { version = \"^1.0\", registry = \"default\" }\n",
+          "dependency 'p3_base' of package 'own_spelled' names registry 'default': " },
+    };
+    snprintf(out, sizeof(out), "%s/own_out", work);
+    for (size_t i = 0; i < sizeof(REFUSED) / sizeof(REFUSED[0]); ++i) {
+        char message[512], bucket[PATH_MAX], rel[128];
+        snprintf(message, sizeof(message), "%s%s", REFUSED[i].message, WHY);
+        snprintf(dir, sizeof(dir), "%s/own_src/%s", work, REFUSED[i].name);
+        write_value_lib(dir, REFUSED[i].name, REFUSED[i].tables);
+        char pack_message[600], add_message[600];
+        snprintf(pack_message, sizeof(pack_message), "error[SC0903]: %s", message);
+        snprintf(add_message, sizeof(add_message), "error[SC0908]: %s", message);
+        expect_cli_fail(REFUSED[i].name, (const char *const[]){
+            compiler, "pkg", "pack", "--allow-file-url", "--manifest-dir", dir, "-o", out, nullptr
+        }, pack_message);
+        ScPkgPackResult packed = {};
+        REQUIRE(!sc_pkg_pack(dir, out, true, &packed, err, sizeof(err)) && strstr(err, message) == err);
+        REQUIRE(access(out, F_OK) != 0);
+
+        snprintf(dir, sizeof(dir), "%s/own_src", work);
+        snprintf(tgz, sizeof(tgz), "%s/own_src/%s.tar.gz", work, REFUSED[i].name);
+        archive_lib(dir, REFUSED[i].name, tgz, sha);
+        expect_cli_fail(REFUSED[i].name, (const char *const[]){
+            compiler, "pkg", "registry-add", "--allow-file-url", index, tgz, nullptr
+        }, add_message);
+        REQUIRE(sc_pkg_index_bucket_path(REFUSED[i].name, rel, sizeof(rel), err, sizeof(err)));
+        snprintf(bucket, sizeof(bucket), "%s/%s", index, rel);
+        REQUIRE(access(bucket, F_OK) != 0);
+    }
+
+    /* A registry that nothing uses does no harm. */
+    snprintf(dir, sizeof(dir), "%s/own_src/p3_spare", work);
+    write_value_lib(dir, "p3_spare", "[registries]\nspare = \"https://registry.invalid\"\n");
+    expect_cli_ok("pack with an unused registry", (const char *const[]){
+        compiler, "pkg", "pack", "--manifest-dir", dir, "-o", out, nullptr
+    });
+}
+
+/* `registry-verify --tarballs` compares the dependencies in the index with the packed manifests. */
+static void test_verify_dependencies(const char *compiler, const char *work, const char *index, const char *dl) {
+    char bucket[PATH_MAX], path[PATH_MAX], message[512];
+    static const char DEP[] = "{\"name\":\"p3_base\",\"req\":\">=1.0, <2.0\",\"kind\":\"normal\"}";
+    static const char PREFIX[] = "error[SC0908]: dependency mismatch for 'p3_ext 1.0.0': ";
+    static const struct { const char *deps, *message; } CHANGES[] = {
+        { "", "the index omits 'p3_base', which the manifest requires as '>=1.0, <2.0'" },
+        { "{\"name\":\"p3_base\",\"req\":\">=1.0\",\"kind\":\"normal\"}", "the index requires 'p3_base' as '>=1.0', but the manifest as '>=1.0, <2.0'" },
+        { "{\"name\":\"p3_base\",\"req\":\">=1.0, <2.0\",\"kind\":\"dev\"}", "the index lists 'p3_base' with kind 'dev', but the package needs it" },
+        { "{\"name\":\"p3_base\",\"req\":\">=1.0, <2.0\"},{\"name\":\"p3_more\",\"req\":\"^1.0\"}",
+          "the index adds 'p3_more', which the manifest does not require from a registry" },
+        { "{\"name\":\"p3_base\",\"req\":\">=1.0, <2.0\"},{\"name\":\"p3_base\",\"req\":\"^9.0\"}", "the index lists a dependency more than once" },
+        { "{\"name\":\"p3_base\",\"req\":\">=1.0, <2.0\",\"registry\":null}", nullptr },
+        { DEP, nullptr },
+    };
+    snprintf(bucket, sizeof(bucket), "%s/p3/_e/p3_ext", index);
+    char *good = read_file_all(bucket, nullptr);
+    for (size_t i = 0; i < sizeof(CHANGES) / sizeof(CHANGES[0]); ++i) {
+        write_file_str(bucket, good);
+        replace_in_file(bucket, DEP, CHANGES[i].deps);
+        const char *const argv[] = { compiler, "pkg", "registry-verify", "--allow-file-url", "--tarballs", dl, index, nullptr };
+        snprintf(message, sizeof(message), "%s%s\n", PREFIX, CHANGES[i].message != nullptr ? CHANGES[i].message : "");
+        if (CHANGES[i].message == nullptr) expect_cli_ok("the index and the manifest agree", argv);
+        else expect_cli_fail("the index and the manifest differ", argv, message);
+    }
+    write_file_str(bucket, good);
+    free(good);
+
+    /* Packages that `registry-add` would not have let in, whose entries are otherwise right,
+     * and one with a `url`, which has no place in an entry. */
+    static const char BASE[] = "{\"name\":\"p3_base\",\"req\":\"^1.0\"}";
+    char own[PATH_MAX + 128];
+    snprintf(own, sizeof(own), "[registries]\ndefault = \"sparse+file://%s\"\n[dependencies]\np3_base = \"^1.0\"\n", index);
+    const struct { const char *name, *tables, *deps, *message; } PACKED[] = {
+        { "own_named", "[dependencies]\np3_base = { version = \"^1.0\", registry = \"nowhere\" }\n", BASE,
+          "dependency 'p3_base' of package 'own_named' names registry 'nowhere': a published package cannot" },
+        { "own_default", own, BASE, "package 'own_default' sets [registries].default: a published package cannot" },
+        { "own_path", "[dependencies]\npart = { path = \"sub\" }\n", "",
+          "dependency mismatch for 'own_path 1.0.0': the manifest declares local path dependency 'part'" },
+        { "own_url", "[dependencies]\np3_base = \"^1.0\"\nutil = { url = \"https://registry.invalid/util.tar.gz\", sha256 = \""
+          "1111111111111111111111111111111111111111111111111111111111111111\" }\n", BASE, nullptr },
+    };
+    for (size_t i = 0; i < sizeof(PACKED) / sizeof(PACKED[0]); ++i) {
+        publish_raw(work, index, dl, PACKED[i].name, PACKED[i].tables, PACKED[i].deps);
+        const char *const argv[] = { compiler, "pkg", "registry-verify", "--allow-file-url", "--tarballs", dl, index, nullptr };
+        if (PACKED[i].message == nullptr) expect_cli_ok(PACKED[i].name, argv);
+        else expect_cli_fail(PACKED[i].name, argv, PACKED[i].message);
+        char rel[128], err[256] = {};
+        REQUIRE(sc_pkg_index_bucket_path(PACKED[i].name, rel, sizeof(rel), err, sizeof(err)));
+        snprintf(path, sizeof(path), "%s/%s", index, rel);
+        REQUIRE(unlink(path) == 0);
+    }
+}
+
 static void test_group5_phase2_sparse_registry(const char *compiler, const char *work, const char *cache_dir) {
     char err[512] = {};
 
@@ -1306,6 +1720,7 @@ static void test_group5_phase2_sparse_registry(const char *compiler, const char 
     make_mid_lib(work, canon_dl, canon_index, "old_b", "1.0.0", ">=1.0, <1.2", 1);
 
     test_two_registries(compiler, work, canon_index);
+    test_archive_dependencies(compiler, work, cache_dir, canon_index, canon_dl);
 
     /* 3. Diamond resolution: app -> reg_a ^1.0, reg_b ^1.0 => resolves core 1.3.0 (skipping 1.4.0 & yanked 1.3.1). */
     char dapp[PATH_MAX];
@@ -1626,6 +2041,8 @@ static void test_group5_phase2_sparse_registry(const char *compiler, const char 
           "dep 'kind' must be null or string in sparse index for 'dep_kind 1.0.0'" },
         { "dep_kinds", "{\"name\":\"core\",\"req\":\"^1.0\",\"kind\":[\"dev\"]}",
           "dep 'kind' must be null or string in sparse index for 'dep_kinds 1.0.0'" },
+        { "dep_registry", "{\"name\":\"core\",\"req\":\"^1.0\",\"registry\":\"https://registry.invalid\"}",
+          "dep must not name another 'registry' (only null or none is supported) in sparse index for 'dep_registry 1.0.0'" },
     };
     for (size_t i = 0; i < sizeof(BAD_DEPS) / sizeof(BAD_DEPS[0]); ++i) {
         snprintf(bad_idx_line, sizeof(bad_idx_line),
@@ -1832,6 +2249,9 @@ static void test_group6_phase3_registry_and_site(const char *compiler, const cha
     expect_cli_ok_contains("registry-verify --tarballs passes", (const char *const[]){
         compiler, "pkg", "registry-verify", "--allow-file-url", "--tarballs", canon_dl, canon_idx, nullptr
     }, "2 package(s), 3 version(s), 3 tarball(s)");
+
+    test_verify_dependencies(compiler, work, canon_idx, canon_dl);
+    test_published_registries(compiler, work, canon_idx);
 
     /* Negative: misplaced bucket file fails registry-verify. */
     char bad_bucket[PATH_MAX];

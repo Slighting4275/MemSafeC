@@ -45,9 +45,16 @@ typedef struct Resolver {
     size_t stack_len;
     bool visited[SC_PKG_MAX_PACKAGES];
     bool in_stack[SC_PKG_MAX_PACKAGES];
+    const char *registries[SC_PKG_MAX_PACKAGES]; /* Origin.registry of each node. */
     char *err;
     size_t err_cap;
 } Resolver;
+
+/* Where a package was found. One at a `path` inside an archive shares that of the archive. */
+typedef struct Origin {
+    const char *archive_root; /* Unpacked archive that holds it, or nullptr for a package of the user's. */
+    const char *registry;     /* Source of the registry that listed the archive, or nullptr. */
+} Origin;
 
 static size_t find_node(const ScPkgGraph *g, const char *name) {
     for (size_t i = 0; i < g->count; ++i) {
@@ -77,6 +84,90 @@ static int cmp_dep_idx(const void *a, const void *b) {
                   g_dep_sort_graph->nodes[ib].manifest.name);
 }
 
+/* Finds the package that the solver chose for a registry dependency of m, and checks that
+ * it is from the right registry and of a version that fits. The solver saw neither the
+ * packages from a `url` nor the manifests of registry packages, only their index entries. */
+static const ScPkgResolvedPkg *find_registry_dep(const Resolver *r, const ScPkgManifest *m, const ScPkgDep *dep,
+                                                 const char *registry) {
+    char *err = r->err;
+    size_t cap = err != nullptr ? r->err_cap : 0;
+    char base[PATH_MAX], source[PATH_MAX + 16], why[512] = {};
+    if (!sc_pkg_manifest_dep_registry(m, &r->g->nodes[0].manifest, registry, dep,
+                                      r->opts != nullptr && r->opts->allow_file_urls,
+                                      base, sizeof(base), source, sizeof(source), why, sizeof(why))) {
+        if (cap > 0) snprintf(err, cap, "package '%s' requires '%s' '%s': %s", m->name, dep->name, dep->version_req, why);
+        return nullptr;
+    }
+    const ScPkgResolvedPkg *found = sc_pkg_resolution_find(&r->registry_res, dep->name);
+    if (found == nullptr) {
+        if (cap > 0) {
+            snprintf(err, cap, "package '%s' requires '%s' '%s' from registry '%s', but %s", m->name, dep->name,
+                     dep->version_req, source,
+                     registry != nullptr ? "its registry entry does not list that dependency"
+                                         : "no version was selected, because the dependencies of a 'url' package are not "
+                                           "solved; add it to the app's [dependencies]");
+        }
+        return nullptr;
+    }
+    if (strcmp(found->source, source) != 0) {
+        if (cap > 0) {
+            snprintf(err, cap, "package '%s' requires '%s' '%s' from registry '%s', but '%s' %s was selected from registry '%s'",
+                     m->name, dep->name, dep->version_req, source, dep->name, found->version, found->source);
+        }
+        return nullptr;
+    }
+    ScSemverReq req = {};
+    ScSemver version = {};
+    bool fits = sc_semver_req_parse(dep->version_req, &req, nullptr, 0) &&
+                sc_semver_parse(found->version, &version, nullptr, 0) && sc_semver_req_matches(&req, &version);
+    sc_semver_req_destroy(&req);
+    sc_semver_destroy(&version);
+    if (!fits) {
+        if (cap > 0) {
+            snprintf(err, cap, "package '%s' requires '%s' '%s' from registry '%s', but version %s was selected",
+                     m->name, dep->name, dep->version_req, source, found->version);
+        }
+        return nullptr;
+    }
+    return found;
+}
+
+/* Checks a finished node again for a dependent that found the same archive in another way,
+ * since its dependencies may then have to come from another registry. */
+static bool recheck_registry_deps(const Resolver *r, size_t idx, const char *registry) {
+    const ScPkgManifest *m = &r->g->nodes[idx].manifest;
+    for (size_t i = 0; i < m->dep_count; ++i) {
+        const ScPkgDep *dep = &m->deps[i];
+        if (dep->kind == SC_PKG_DEP_REGISTRY && find_registry_dep(r, m, dep, registry) == nullptr) return false;
+        if (dep->kind == SC_PKG_DEP_PATH && !recheck_registry_deps(r, find_node(r->g, dep->name), registry)) return false;
+    }
+    return true;
+}
+
+/* Whether `path`, followed from the package at pkg_root, never leaves the archive around it.
+ * The text alone decides on "..", so nothing outside is looked at. Symbolic links count too. */
+static bool stays_in_archive(const char *archive_root, const char *pkg_root, const char *path) {
+    size_t root_len = strlen(archive_root);
+    size_t depth = 0;
+    for (const char *p = pkg_root + root_len; *p != '\0'; ++p) depth += *p == '/';
+    if (path[0] == '/') return false;
+    for (const char *p = path; *p != '\0'; p += strspn(p, "/")) {
+        size_t len = strcspn(p, "/");
+        if (len == 2 && memcmp(p, "..", 2) == 0) {
+            if (depth == 0) return false;
+            --depth;
+        } else if (len != 1 || p[0] != '.') {
+            ++depth;
+        }
+        p += len;
+    }
+    char joined[PATH_MAX], target[PATH_MAX];
+    int n = snprintf(joined, sizeof(joined), "%s/%s", pkg_root, path);
+    if (n <= 0 || (size_t)n >= sizeof(joined)) return false;
+    if (realpath(joined, target) == nullptr) return true; /* resolve_node reports a missing directory. */
+    return strncmp(target, archive_root, root_len) == 0 && (target[root_len] == '\0' || target[root_len] == '/');
+}
+
 static bool resolve_node(Resolver *r,
                          const char *pkg_dir,
                          const char *expected_name,
@@ -84,6 +175,7 @@ static bool resolve_node(Resolver *r,
                          const char *expected_tree_sha,
                          const char *source_label,
                          const char archive_sha256[65],
+                         Origin origin,
                          size_t *out_idx) {
     char canon_dir[PATH_MAX];
     if (realpath(pkg_dir, canon_dir) == nullptr) {
@@ -169,6 +261,10 @@ static bool resolve_node(Resolver *r,
             return false;
         }
         sc_pkg_manifest_destroy(&manifest);
+        const char *before = r->registries[existing];
+        bool same_registry = before == origin.registry ||
+                             (before != nullptr && origin.registry != nullptr && strcmp(before, origin.registry) == 0);
+        if (!same_registry && !recheck_registry_deps(r, existing, origin.registry)) return false;
         *out_idx = existing;
         return true;
     }
@@ -212,6 +308,8 @@ static bool resolve_node(Resolver *r,
     };
     if (archive_sha256[0] != '\0') memcpy(node->archive_sha256, archive_sha256, 65);
     memcpy(node->tree_sha256, tree_hash, 65);
+    r->registries[idx] = origin.registry;
+    if (archive_sha256[0] != '\0') origin.archive_root = node->root_dir; /* The top of an archive of its own. */
 
     if (node->manifest.safety == SC_PKG_SAFETY_FILC_C) {
         r->g->effective_safety = SC_PKG_SAFETY_FILC_C;
@@ -250,7 +348,19 @@ static bool resolve_node(Resolver *r,
         char dep_archive_sha[65] = {};
         const char *dep_expected_ver = nullptr;
         const char *dep_expected_tree = nullptr;
+        Origin dep_origin = {};
         if (dep->kind == SC_PKG_DEP_PATH) {
+            if (origin.archive_root != nullptr &&
+                !stays_in_archive(origin.archive_root, r->g->nodes[idx].root_dir, dep->path)) {
+                if (r->err != nullptr && r->err_cap > 0) {
+                    snprintf(r->err, r->err_cap, "path '%s' of dependency '%s' leads outside the downloaded archive that holds package '%s'",
+                             dep->path, dep->name, r->g->nodes[idx].manifest.name);
+                }
+                free(dep_indices);
+                free(dep_order);
+                return false;
+            }
+            dep_origin = origin;
             int dn = snprintf(dep_dir, sizeof(dep_dir), "%s/%s", r->g->nodes[idx].root_dir, dep->path);
             int sn = snprintf(dep_source, sizeof(dep_source), "path:%s", dep->path);
             if (dn <= 0 || (size_t)dn >= sizeof(dep_dir) || sn <= 0 || (size_t)sn >= sizeof(dep_source)) {
@@ -281,11 +391,8 @@ static bool resolve_node(Resolver *r,
             }
             memcpy(dep_archive_sha, dep->sha256, 65);
         } else {
-            const ScPkgResolvedPkg *rp = sc_pkg_resolution_find(&r->registry_res, dep->name);
+            const ScPkgResolvedPkg *rp = find_registry_dep(r, &r->g->nodes[idx].manifest, dep, origin.registry);
             if (rp == nullptr) {
-                if (r->err != nullptr && r->err_cap > 0) {
-                    snprintf(r->err, r->err_cap, "registry package '%s' was not resolved by solver", dep->name);
-                }
                 free(dep_indices);
                 free(dep_order);
                 return false;
@@ -313,11 +420,12 @@ static bool resolve_node(Resolver *r,
             memcpy(dep_archive_sha, rp->cksum, 65);
             dep_expected_ver = rp->version;
             dep_expected_tree = rp->tree_cksum;
+            dep_origin.registry = rp->source;
         }
 
         size_t child_idx = SIZE_MAX;
         if (!resolve_node(r, dep_dir, dep->name, dep_expected_ver, dep_expected_tree,
-                          dep_source, dep_archive_sha, &child_idx)) {
+                          dep_source, dep_archive_sha, dep_origin, &child_idx)) {
             free(dep_indices);
             free(dep_order);
             return false;
@@ -476,7 +584,7 @@ bool sc_pkg_graph_resolve(const char *root_dir,
 
     char empty_sha[65] = {};
     size_t root_idx = SIZE_MAX;
-    bool ok = resolve_node(&r, root_dir, nullptr, nullptr, nullptr, "root", empty_sha, &root_idx);
+    bool ok = resolve_node(&r, root_dir, nullptr, nullptr, nullptr, "root", empty_sha, (Origin){}, &root_idx);
     sc_pkg_resolution_destroy(&r.registry_res);
     if (!ok) {
         sc_pkg_graph_destroy(out);

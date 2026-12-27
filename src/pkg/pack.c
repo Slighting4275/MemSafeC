@@ -363,6 +363,10 @@ bool sc_pkg_pack(const char *pkg_dir,
             return false;
         }
     }
+    if (!sc_pkg_manifest_one_registry(&m, err, err_cap)) {
+        sc_pkg_manifest_destroy(&m);
+        return false;
+    }
 
     char resolved_out_dir[PATH_MAX];
     if (out_dir != nullptr && out_dir[0] != '\0') {

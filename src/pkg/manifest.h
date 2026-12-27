@@ -136,4 +136,18 @@ const char *sc_pkg_safety_str(ScPkgSafety s);
                                                     char *out_source, size_t src_cap,
                                                     char *err, size_t err_cap);
 
+/* The registry that `dep`, declared by m, comes from. m's own [registries] come first.
+ * Otherwise a package on disk or in a 'url' archive uses the app's, as above. A package
+ * from the registry `host` (its source string, else nullptr) uses that one by default
+ * and cannot use the names in the app's manifest. An undefined name is an error. */
+[[nodiscard]] bool sc_pkg_manifest_dep_registry(const ScPkgManifest *m, const ScPkgManifest *app, const char *host,
+                                                const ScPkgDep *dep, bool allow_file_urls,
+                                                char *out_base, size_t base_cap,
+                                                char *out_source, size_t src_cap,
+                                                char *err, size_t err_cap);
+
+/* Whether m can be published: no dependency names a `registry`, and [registries] has no
+ * default. The index has no field for either, so they would be lost. */
+[[nodiscard]] bool sc_pkg_manifest_one_registry(const ScPkgManifest *m, char *err, size_t err_cap);
+
 #endif /* SC_PKG_MANIFEST_H */

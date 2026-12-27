@@ -16,7 +16,8 @@
  * dependency. b and d also require IX_NO_ROOM for every smaller output. Strings
  * print in quotes, and bytes outside ASCII as \xx.
  *
- * With a second argument it follows a tree through one node too few, which must trap.
+ * With a second argument it follows a tree, or for p the only dependency of an entry,
+ * through one node too few, which must trap.
  */
 #include "pkg/index.sc"
 
@@ -154,6 +155,18 @@ static void print_entry(const uint8_t[_Slice] line, struct IxNode[_Slice] node_b
     sc_print(at == 0 ? "]" : "] and more");
 }
 
+/* The status of the only dependency of an entry, read without the last node of the tree. */
+static void print_short_dep(const uint8_t[_Slice] line, struct IxNode[_Slice] nodes, uint8_t[_Slice] bytes) {
+    size_t offset = 0;
+    struct IxEntry e = {};
+    struct IxDep d = {};
+    if (sc_index_core_parse(line, nodes, bytes, &offset) != IX_OK) return;
+    if (sc_index_core_entry(nodes, bytes, "demo", &e) != IX_OK || e.dep_count != 1) return;
+    size_t at = e.first_dep;
+    sc_print("dep ");
+    print_failure(sc_index_core_dep(nodes[..count_values(nodes, 0) - 1], bytes, &at, &d));
+}
+
 /* The entries of a package file, or with `count` only how many lines it has. */
 static void print_lines(const uint8_t[_Slice] text, struct IxNode[_Slice] nodes, uint8_t[_Slice] bytes, bool count) {
     struct IxLines lines = {};
@@ -274,7 +287,13 @@ int main(int argc, char *argv[]) {
             case 'r': sc_print(needs_room(text, nodes, bytes) ? "room" : "bad"); break;
             case 'c': print_config(text, nodes, bytes, false); break;
             case 'C': print_config(text, nodes, bytes, true); break;
-            case 'p': print_lines(text, node_buffer[..], byte_buffer[..], false); break;
+            case 'p':
+                if (argc > 2) {
+                    print_short_dep(text, nodes, bytes);
+                    return 6;
+                }
+                print_lines(text, node_buffer[..], byte_buffer[..], false);
+                break;
             case 'l': print_lines(text, node_buffer[..], byte_buffer[..], true); break;
             case 'u':
             case 'U':

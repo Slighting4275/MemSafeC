@@ -455,20 +455,10 @@ static bool collect_requirements(Solver *s, const char *pkg_dir, const ScPkgMani
         const ScPkgDep *dep = &m->deps[i];
         if (dep->kind == SC_PKG_DEP_REGISTRY) {
             char base_url[PATH_MAX], source[PATH_MAX + 16];
-            /* Prefer local manifest's explicit [registries], falling back to root manifest's [registries], env, then built-in default. */
-            const char *rname = (dep->registry != nullptr && dep->registry[0] != '\0') ? dep->registry : "default";
-            bool m_has_reg = false;
-            for (size_t ri = 0; ri < m->registry_count; ++ri) {
-                if (strcmp(m->registries[ri].name, rname) == 0) {
-                    m_has_reg = true;
-                    break;
-                }
+            if (!sc_pkg_manifest_dep_registry(m, root_manifest, nullptr, dep, s->opts->allow_file_urls,
+                                              base_url, sizeof(base_url), source, sizeof(source), err, err_cap)) {
+                return false;
             }
-            const ScPkgManifest *reg_src = (m_has_reg || m == root_manifest) ? m : root_manifest;
-            bool ok = sc_pkg_manifest_resolve_registry(reg_src, dep->registry, s->opts->allow_file_urls,
-                                                       base_url, sizeof(base_url), source, sizeof(source),
-                                                       err, err_cap);
-            if (!ok) return false;
 
             size_t reg_idx = 0;
             if (!get_registry(s, base_url, source, &reg_idx, err, err_cap)) return false;

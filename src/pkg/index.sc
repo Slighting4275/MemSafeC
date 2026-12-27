@@ -80,6 +80,7 @@ enum IxStatus : uint8_t {
     IX_DEP_NOT_OBJECT,
     IX_BAD_DEP,
     IX_BAD_DEP_KIND,
+    IX_DEP_REGISTRY,
     /* URLs. */
     IX_EMPTY_URL,
     IX_HTTP_URL,
@@ -778,6 +779,8 @@ enum IxStatus sc_index_core_dep(const struct IxNode[_Slice] nodes, const uint8_t
         out->kind = nodes[kind].text;
         out->has_kind = true;
     }
+    /* Every dependency comes from the registry of the index, which is what null means. */
+    if (is_given(nodes, find(nodes, bytes, dep, "registry"))) return IX_DEP_REGISTRY;
     return IX_OK;
 }
 
@@ -786,6 +789,7 @@ const uint8_t[_Slice] sc_index_core_dep_error(enum IxStatus status) {
     switch (status) {
         case IX_DEP_NOT_OBJECT: return "dep must be a JSON object";
         case IX_BAD_DEP_KIND: return "dep 'kind' must be null or string";
+        case IX_DEP_REGISTRY: return "dep must not name another 'registry' (only null or none is supported)";
         default: return "malformed dep";
     }
 }

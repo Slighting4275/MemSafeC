@@ -344,6 +344,46 @@ bool sc_pkg_manifest_resolve_registry(const ScPkgManifest *m,
     return sc_pkg_index_normalize_url(raw, allow_file_urls, out_base, base_cap, out_source, src_cap, err, err_cap);
 }
 
+static bool defines_registry(const ScPkgManifest *m, const char *name) {
+    for (size_t i = 0; i < m->registry_count; ++i) {
+        if (strcmp(m->registries[i].name, name) == 0) return true;
+    }
+    return false;
+}
+
+bool sc_pkg_manifest_dep_registry(const ScPkgManifest *m, const ScPkgManifest *app, const char *host,
+                                  const ScPkgDep *dep, bool allow_file_urls,
+                                  char *out_base, size_t base_cap,
+                                  char *out_source, size_t src_cap,
+                                  char *err, size_t err_cap) {
+    const char *name = dep->registry != nullptr ? dep->registry : "default";
+    bool own = defines_registry(m, name);
+    if (host != nullptr) {
+        if (!own && strcmp(name, "default") == 0) {
+            return sc_pkg_index_normalize_url(host, allow_file_urls, out_base, base_cap, out_source, src_cap, err, err_cap);
+        }
+        own = true; /* The names that an app gives to registries mean nothing to a published package. */
+    }
+    return sc_pkg_manifest_resolve_registry(own ? m : app, name, allow_file_urls,
+                                            out_base, base_cap, out_source, src_cap, err, err_cap);
+}
+
+bool sc_pkg_manifest_one_registry(const ScPkgManifest *m, char *err, size_t err_cap) {
+    static const char WHY[] = "a published package cannot target another registry, because its dependencies "
+                              "come from the registry that holds it";
+    for (size_t i = 0; i < m->dep_count; ++i) {
+        if (m->deps[i].registry == nullptr) continue;
+        if (err != nullptr && err_cap > 0) {
+            snprintf(err, err_cap, "dependency '%s' of package '%s' names registry '%s': %s",
+                     m->deps[i].name, m->name, m->deps[i].registry, WHY);
+        }
+        return false;
+    }
+    if (!defines_registry(m, "default")) return true;
+    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "package '%s' sets [registries].default: %s", m->name, WHY);
+    return false;
+}
+
 void sc_pkg_manifest_destroy(ScPkgManifest *m) {
     if (m == nullptr) return;
     free(m->name);

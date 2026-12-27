@@ -253,6 +253,10 @@ static void config_cases(FILE *queries, FILE *answers) {
 #define VERSION(v) "{\"name\":\"demo\",\"vers\":" v ",\"cksum\":\"" SHA "\",\"safety_tier\":\"pure\"}"
 #define SHOWN(v) "\"" v "\" \"" SHA "\" \"\" pure  []"
 #define FOR " in sparse index for 'demo 1.0.0'"
+#define REGISTRY(value) PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\",\"registry\":" value "}]}"
+#define OWN_REGISTRY_TEXT "dep must not name another 'registry' (only null or none is supported)"
+#define OWN_REGISTRY "\"1.0.0\" \"" SHA "\" \"\" pure  [!51 " OWN_REGISTRY_TEXT
+#define OWN_REGISTRY_ERROR OWN_REGISTRY_TEXT FOR
 #define V128 "1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 typedef struct Package {
@@ -309,6 +313,19 @@ static const Package PACKAGES[] = {
       "dep must be a JSON object" FOR, IX_OK },
     { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\",\"kind\":{}}]}",
       "\"1.0.0\" \"" SHA "\" \"\" pure  [!50 dep 'kind' must be null or string", "dep 'kind' must be null or string" FOR, IX_OK },
+    /* A dependency has no registry of its own: null says so, and anything else is refused. */
+    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\",\"registry\":null},{\"registry\":null,\"name\":\"b\",\"req\":\"2\",\"kind\":\"dev\"}]}",
+      "\"1.0.0\" \"" SHA "\" \"\" pure  [\"a\" \"1\" \"normal\", \"b\" \"2\" \"dev\"]", nullptr, IX_OK },
+    { PURE ",\"registry\":\"other\"}", SHOWN("1.0.0"), nullptr, IX_OK },
+    { REGISTRY("\"https://registry.invalid\""), OWN_REGISTRY, OWN_REGISTRY_ERROR, IX_OK },
+    { REGISTRY("\"other\""), OWN_REGISTRY, OWN_REGISTRY_ERROR, IX_OK },
+    { REGISTRY("\"\""), OWN_REGISTRY, OWN_REGISTRY_ERROR, IX_OK },
+    { REGISTRY("false"), OWN_REGISTRY, OWN_REGISTRY_ERROR, IX_OK },
+    { REGISTRY("0"), OWN_REGISTRY, OWN_REGISTRY_ERROR, IX_OK },
+    { REGISTRY("[]"), OWN_REGISTRY, OWN_REGISTRY_ERROR, IX_OK },
+    { REGISTRY("{}"), OWN_REGISTRY, OWN_REGISTRY_ERROR, IX_OK },
+    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\"},{\"registry\":\"other\",\"name\":\"b\",\"req\":\"1\"}]}",
+      "\"1.0.0\" \"" SHA "\" \"\" pure  [\"a\" \"1\" \"normal\"!51 " OWN_REGISTRY_TEXT, OWN_REGISTRY_ERROR, IX_OK },
     /* The core leaves names and SemVer to index.c. */
     { PURE ",\"deps\":[{\"name\":\"A\",\"req\":\"1\"}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [\"A\" \"1\" \"normal\"]",
       "malformed dep" FOR, IX_OK },
@@ -321,6 +338,9 @@ static const Package PACKAGES[] = {
     { PURE ",\"min_compiler\":\"x\",\"yanked\":1}", nullptr, "invalid SemVer 2.0.0 version 'x'", IX_BAD_YANKED },
     { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"!\",\"kind\":1}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!50 dep 'kind' must be null or string",
       "invalid SemVer operator in '!'", IX_OK },
+    { PURE ",\"deps\":[{\"name\":\"a\",\"req\":\"1\",\"registry\":\"other\",\"kind\":1}]}",
+      "\"1.0.0\" \"" SHA "\" \"\" pure  [!50 dep 'kind' must be null or string", "dep 'kind' must be null or string" FOR, IX_OK },
+    { PURE ",\"deps\":[{\"registry\":\"other\",\"req\":\"1\"}]}", "\"1.0.0\" \"" SHA "\" \"\" pure  [!49 malformed dep", "malformed dep" FOR, IX_OK },
 };
 
 /* The entries as the harness prints them. */

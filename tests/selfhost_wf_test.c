@@ -729,11 +729,17 @@ static void test_index(const Setup *s) {
     IndexCounts counts = selfhost_index_cases(file, queries, answers);
     REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
 
-    /* A tree that is one node short, and a package name too short for its path. */
-    char short_path[PATH_SIZE], name_path[PATH_SIZE];
+    /* A tree that is one node short, a dependency whose "registry" is the node that is
+     * missing, and a package name too short for its path. */
+    char short_path[PATH_SIZE], dep_path[PATH_SIZE], name_path[PATH_SIZE], dep[512];
     path_in(short_path, s->work, "short");
+    path_in(dep_path, s->work, "dep");
     path_in(name_path, s->work, "name");
     write_file(short_path, "j 13\n{\"a\":1,\"b\":2}");
+    static const char DEP[] = "{\"name\":\"demo\",\"vers\":\"1.0.0\",\"cksum\":\"0000000000000000000000000000000000000000000000000000000000000000\","
+                              "\"safety_tier\":\"pure\",\"deps\":[{\"name\":\"a\",\"req\":\"1\",\"kind\":null,\"registry\":null}]}";
+    snprintf(dep, sizeof dep, "p %zu\n%s", sizeof DEP - 1, DEP);
+    write_file(dep_path, dep);
     write_file(name_path, "b 0\n");
     static const char *const backends[] = { "--backend=filcc", "--backend=native" };
     for (size_t i = 0; i < 2; ++i) {
@@ -746,13 +752,16 @@ static void test_index(const Setup *s) {
         Result trap = run_command_timeout((const char *const[]){ binary, short_path, "short", nullptr }, SECONDS);
         REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "{\"a\":1,") == 0);
         free_result(trap);
+        trap = run_command_timeout((const char *const[]){ binary, dep_path, "short", nullptr }, SECONDS);
+        REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, "dep ") == 0);
+        free_result(trap);
         trap = run_command_timeout((const char *const[]){ binary, name_path, nullptr }, SECONDS);
         REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && trap.out.size == 0);
         free_result(trap);
         remove_file(s, "index");
     }
     free(expected.data);
-    static const char *const files[] = { "texts", "index-file", "short", "name" };
+    static const char *const files[] = { "texts", "index-file", "short", "dep", "name" };
     for (size_t i = 0; i < sizeof files / sizeof *files; ++i) remove_file(s, files[i]);
     printf("PASS self-host backends: %zu JSON trees with their buffer sizes, %zu JSON errors, %zu limits, %zu index files "
            "and %zu URLs, paths and ETags alike on filcc, native and the C API\n",

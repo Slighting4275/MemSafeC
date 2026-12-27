@@ -864,13 +864,25 @@ static int cmd_audit(const ScDriverOptions *o, FILE *out, FILE *err) {
 }
 
 static int cmd_pack(const ScDriverOptions *o, FILE *out, FILE *err) {
+    const char *dir = (o->pkg_dir != nullptr && o->pkg_dir[0] != '\0') ? o->pkg_dir : ".";
+    char errbuf[512] = {};
+    /* Before the check, which would ask for a registry that cannot help. It reports an invalid manifest. */
+    ScPkgManifestOpts mopts = { .allow_file_urls = o->pkg_allow_file_url };
+    ScPkgManifest m = {};
+    if (sc_pkg_manifest_load(dir, &mopts, &m, errbuf, sizeof(errbuf))) {
+        bool one_registry = sc_pkg_manifest_one_registry(&m, errbuf, sizeof(errbuf));
+        sc_pkg_manifest_destroy(&m);
+        if (!one_registry) {
+            fprintf(err, "error[SC0903]: %s\n", errbuf);
+            return 1;
+        }
+    }
+
     /* Run safec23 pkg check first so invalid manifests/code cannot be packed. */
     int chk = cmd_check_or_build(o, false, out, err);
     if (chk != 0) return chk;
 
-    const char *dir = (o->pkg_dir != nullptr && o->pkg_dir[0] != '\0') ? o->pkg_dir : ".";
     ScPkgPackResult res = {};
-    char errbuf[512] = {};
     if (!sc_pkg_pack(dir, o->output_path, o->pkg_allow_file_url, &res, errbuf, sizeof(errbuf))) {
         fprintf(err, "error[SC0901]: %s\n", errbuf);
         return 1;

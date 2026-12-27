@@ -354,6 +354,11 @@ bool sc_pkg_registry_add(const char *index_dir,
             return false;
         }
     }
+    if (!sc_pkg_manifest_one_registry(&m, err, err_cap)) {
+        sc_pkg_manifest_destroy(&m);
+        sc_pkg_rm_rf(stage);
+        return false;
+    }
 
     char tree_sha256[65] = {};
     if (!sc_pkg_compute_tree_sha256(pkg_root, &m, tree_sha256, err, err_cap)) {
@@ -650,6 +655,46 @@ static bool scan_index_dir(const char *root_dir, const char *rel_prefix, size_t 
 
 /* ==== 4. registry-verify ==== */
 
+/* Whether the index lists exactly the registry dependencies of the packed manifest, with
+ * the same requirements. `registry-add` copies their text, so that must be the same too.
+ * A 'url' dependency has no place in the index. */
+static bool same_dependencies(const ScPkgManifest *m, const ScPkgIndexEntry *ent, char *err, size_t err_cap) {
+    char why[512] = "";
+    size_t listed = 0;
+    for (size_t i = 0; i < m->dep_count && why[0] == '\0'; ++i) {
+        const ScPkgDep *dep = &m->deps[i];
+        if (dep->kind == SC_PKG_DEP_PATH) {
+            snprintf(why, sizeof(why), "the manifest declares local path dependency '%s'", dep->name);
+        }
+        if (dep->kind != SC_PKG_DEP_REGISTRY) continue;
+        ++listed;
+        const ScPkgIndexDep *found = nullptr;
+        for (size_t k = 0; k < ent->dep_count && found == nullptr; ++k) {
+            if (strcmp(ent->deps[k].name, dep->name) == 0) found = &ent->deps[k];
+        }
+        if (found == nullptr) {
+            snprintf(why, sizeof(why), "the index omits '%s', which the manifest requires as '%s'", dep->name, dep->version_req);
+        } else if (strcmp(found->req, dep->version_req) != 0) {
+            snprintf(why, sizeof(why), "the index requires '%s' as '%s', but the manifest as '%s'",
+                     dep->name, found->req, dep->version_req);
+        } else if (strcmp(found->kind, "normal") != 0) {
+            snprintf(why, sizeof(why), "the index lists '%s' with kind '%s', but the package needs it", dep->name, found->kind);
+        }
+    }
+    for (size_t k = 0; k < ent->dep_count && why[0] == '\0'; ++k) {
+        bool found = false;
+        for (size_t i = 0; i < m->dep_count && !found; ++i) {
+            found = m->deps[i].kind == SC_PKG_DEP_REGISTRY && strcmp(m->deps[i].name, ent->deps[k].name) == 0;
+        }
+        if (!found) snprintf(why, sizeof(why), "the index adds '%s', which the manifest does not require from a registry", ent->deps[k].name);
+    }
+    /* Names in a manifest are unique, so what is left is a name that the index has twice. */
+    if (why[0] == '\0' && listed != ent->dep_count) snprintf(why, sizeof(why), "the index lists a dependency more than once");
+    if (why[0] == '\0') return true;
+    if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "dependency mismatch for '%s %s': %s", ent->name, ent->vers, why);
+    return false;
+}
+
 bool sc_pkg_registry_verify(const char *index_dir,
                             const char *tarballs_dir,
                             bool allow_file_urls,
@@ -786,6 +831,14 @@ bool sc_pkg_registry_verify(const char *index_dir,
                         snprintf(err, err_cap, "manifest metadata mismatch in '%s-%s.tar.gz' (got %s %s [%s])",
                                  ent->name, ent->vers, m.name, m.version, sc_pkg_safety_str(m.safety));
                     }
+                    sc_pkg_manifest_destroy(&m);
+                    sc_pkg_rm_rf(stage);
+                    sc_pkg_index_pkg_destroy(&ipkg);
+                    sc_pkg_index_config_destroy(&cfg);
+                    bucket_list_destroy(&buckets);
+                    return false;
+                }
+                if (!sc_pkg_manifest_one_registry(&m, err, err_cap) || !same_dependencies(&m, ent, err, err_cap)) {
                     sc_pkg_manifest_destroy(&m);
                     sc_pkg_rm_rf(stage);
                     sc_pkg_index_pkg_destroy(&ipkg);
