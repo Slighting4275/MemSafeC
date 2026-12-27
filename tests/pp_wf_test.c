@@ -752,6 +752,47 @@ static void test_include_search(void) {
     CHECK(chdir(home) == 0);
 }
 
+/* A character has the same value in #if as in code: that of char on the target. */
+static void test_char_values(void) {
+    static const struct { const char *triple; bool is_signed; } TARGETS[] = {
+        { "x86_64-linux-gnu", true }, { "aarch64-linux-gnu", false }, { "x86_64-windows-msvc", true },
+        { "aarch64-macos", true }, { "x86_64-macos", true },
+        { nullptr, (char)-1 < 0 }, /* The host, as without --target. */
+    };
+    static const char *const FORMS[] = { "#if '%s' != %d\n#error\n#endif\n", "#if 0\n#elif '%s' != %d\n#error\n#endif\n",
+                                         "#define C '%s'\n#if C != %d\n#error\n#endif\n#undef C\n" };
+    const char *const one = "build/tests/pp_wf_one.bin";
+    write_file(one, "A");
+    bool ok = true;
+    for (size_t t = 0; t < sizeof TARGETS / sizeof TARGETS[0]; ++t) {
+        ScTargetInfo target = {};
+        const ScPpOptions opts = { .target = &target };
+        if (TARGETS[t].triple != nullptr) CHECK(sc_target_parse(TARGETS[t].triple, &target));
+        const ScPpOptions *const with = TARGETS[t].triple != nullptr ? &opts : nullptr;
+        static char src[65536];
+        size_t len = 0;
+        for (int byte = 0; byte < 256; ++byte) {
+            char text[8];
+            const int value = TARGETS[t].is_signed && byte > 127 ? byte - 256 : byte;
+            for (size_t f = 0; f < sizeof FORMS / sizeof FORMS[0]; ++f) {
+                snprintf(text, sizeof text, "\\x%02x", (unsigned)byte);
+                len += (size_t)snprintf(src + len, sizeof src - len, FORMS[f], text, value);
+                CHECK(len < sizeof src);
+            }
+            if (byte < 128) continue; /* The byte itself, without an escape. */
+            snprintf(text, sizeof text, "%c", byte);
+            len += (size_t)snprintf(src + len, sizeof src - len, FORMS[0], text, value);
+            CHECK(len < sizeof src);
+        }
+        snprintf(src + len, sizeof src - len, "1\n");
+        ok &= expands_to("char.sc", src, with, 1, nullptr);
+        ok &= expands_to("char.sc", "#embed \"build/tests/pp_wf_one.bin\" limit('\\x80')\n", with, 'A',
+                         TARGETS[t].is_signed ? "SC0030" : nullptr);
+    }
+    CHECK(remove(one) == 0);
+    CHECK(ok);
+}
+
 /* A float literal is HEAD, then PAD COUNT times, then TAIL. Every digit counts,
  * however long it is: the lexer once cut the text at 127 characters. */
 static void test_long_float_literals(void) {
@@ -1000,6 +1041,7 @@ int main(void) {
     test_p07_directives_conds_crlf_eof();
     test_elifdef();
     test_include_search();
+    test_char_values();
     puts("PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen, P07 directives");
     return 0;
 }

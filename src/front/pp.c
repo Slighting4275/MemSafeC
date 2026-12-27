@@ -259,6 +259,10 @@ static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *l
     return true;
 }
 
+static ScTargetInfo sc_pp_target(const ScPpState *pp) {
+    return pp->opts != nullptr && pp->opts->target != nullptr ? *pp->opts->target : sc_target_default();
+}
+
 /* <stdint.h> defines the limits of its types. As C23 requires, each expression
  * works in #if and has the promoted type of what it describes, which for the
  * 64-bit limits depends on the target. No literal is out of range: the minimum
@@ -267,10 +271,9 @@ static bool sc_pp_parse_define(ScPpState *pp, ScSpan directive, const ScToken *l
 static bool sc_pp_define_limits(ScPpState *pp) {
     if (pp->has_limits) return true;
     pp->has_limits = true;
-    ScTargetInfo host = sc_target_default();
-    const ScTargetInfo *target = pp->opts != nullptr && pp->opts->target != nullptr ? pp->opts->target : &host;
-    const char *wide = sc_target_int64_is_long(target) ? "L" : "LL";
-    const char *size = sc_target_size_is_long(target) ? "L" : "LL";
+    const ScTargetInfo target = sc_pp_target(pp);
+    const char *wide = sc_target_int64_is_long(&target) ? "L" : "LL";
+    const char *size = sc_target_size_is_long(&target) ? "L" : "LL";
     char text[1024];
     int length = snprintf(text, sizeof text,
                           "INT8_MIN (-128)\nINT8_MAX 127\nUINT8_MAX 255\n"
@@ -1003,8 +1006,12 @@ static ScPpValue sc_pp_parse_integer_operand(ScPpIntegerExpr *expr, bool evaluat
             }
             return result;
         }
-        if (tok.kind == SC_TOK_INT_LIT || tok.kind == SC_TOK_CHAR_LIT) {
-            bool large_integer = tok.kind == SC_TOK_INT_LIT && tok.int_val > INT64_MAX;
+        if (tok.kind == SC_TOK_CHAR_LIT) {
+            const ScTargetInfo target = sc_pp_target(expr->pp);
+            return (ScPpValue){ .bits = sc_target_char_value(&target, tok.int_val) };
+        }
+        if (tok.kind == SC_TOK_INT_LIT) {
+            bool large_integer = tok.int_val > INT64_MAX;
             if (large_integer && tok.int_is_decimal && !tok.int_is_unsigned) {
                 sc_pp_integer_error(expr, operand, "decimal integer literal exceeds the signed 64-bit range",
                                     "Use a smaller signed value or add a U suffix for an unsigned value.");

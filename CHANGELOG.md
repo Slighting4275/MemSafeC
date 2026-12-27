@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Characters in `#if` have their value on the target (`fix/pp-char-sign`)
+
+- **`'\x80'` to `'\xff'` in `#if` (`src/front/pp.c`):** These were always 128 to 255 there. In code they are -128 to -1 on every target but `aarch64-linux-gnu`, where `char` is unsigned. So `#if '\xff' < 0` chose the wrong group without a word. `#if`, `#elif` and the `limit` of `#embed` now use the value that code has. One function in `src/common/target.h` gives it to both.
+- **Programs to check:** One that compares such a character in `#if`, or has one in `#embed limit(...)`, which is now refused where it is negative. ASCII characters are not affected.
+- **Tests:** `tests/pp_wf_test.c` checks all 256 values in `#if`, in `#elif` and through a macro, on each target and without `--target`.
+
 ### `#elifdef` and includes no longer go wrong in silence (`fix/pp-silent-includes-elifdef`)
 
 - **`#elifdef` and `#elifndef` (`src/front/pp.c`):** After a false `#if`, these two C23 directives were skipped like an unknown one, so the `#else` group was compiled instead. They now choose a group as `#elif` does. Mistakes in them are `SC0022` and `SC0029`.

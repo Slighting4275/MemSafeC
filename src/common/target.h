@@ -61,6 +61,11 @@ static inline bool sc_target_size_is_long(const ScTargetInfo *target) {
     return target->long_size == target->ptr_size;
 }
 
+/* The value of a character literal that holds BYTE, extended from char on a target. */
+static inline uint64_t sc_target_char_value(const ScTargetInfo *target, uint64_t byte) {
+    return target->char_is_signed ? (uint64_t)(int64_t)(int8_t)byte : (uint8_t)byte;
+}
+
 [[nodiscard]] ScTargetInfo sc_target_default(void);
 [[nodiscard]] bool sc_target_parse(const char *triple, ScTargetInfo *out);
 [[nodiscard]] const char *sc_target_list_help(void);

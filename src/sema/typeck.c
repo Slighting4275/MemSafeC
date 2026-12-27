@@ -2597,8 +2597,7 @@ static ScType *sc_check_expr_impl(ScTypeChecker *tc, ScExpr *e, ScType *init_typ
             e->ty = tc->ctx->ty_bool;
             return e->ty;
         case SC_EXPR_CHAR:
-            if (tc->ctx->target->char_is_signed) e->char_val = (uint64_t)(int64_t)(int8_t)e->char_val;
-            else e->char_val = (uint8_t)e->char_val;
+            e->char_val = sc_target_char_value(tc->ctx->target, e->char_val);
             e->ty = tc->ctx->ty_i32;
             return e->ty;
         case SC_EXPR_STR: {
