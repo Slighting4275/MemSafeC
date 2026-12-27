@@ -99,6 +99,11 @@ ScFileId sc_srcmgr_load_file(ScSourceManager *sm, const char *path) {
     if (fp == nullptr) {
         return SC_FILE_NONE;
     }
+    /* fopen can open a directory, whose size means nothing. Only reading it fails. */
+    if (fgetc(fp) == EOF && ferror(fp)) {
+        fclose(fp);
+        return SC_FILE_NONE;
+    }
     if (fseek(fp, 0, SEEK_END) != 0) {
         fclose(fp);
         return SC_FILE_NONE;
@@ -116,7 +121,12 @@ ScFileId sc_srcmgr_load_file(ScSourceManager *sm, const char *path) {
         sc_span_oom();
     }
     size_t nread = len > 0 ? fread(buf, 1, len, fp) : 0;
+    bool failed = ferror(fp) != 0;
     fclose(fp);
+    if (failed) {
+        free(buf);
+        return SC_FILE_NONE;
+    }
     buf[nread] = '\0';
 
     /* Repeated includes of the same file share its diagnostic and DWARF file

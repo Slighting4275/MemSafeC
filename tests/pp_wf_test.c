@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static void fail_at(const char *expr, int line) {
     fprintf(stderr, "FAIL [pp_wf_test:%d]: %s\n", line, expr);
@@ -631,6 +632,126 @@ static void test_p07_directives_conds_crlf_eof(void) {
     sc_arena_destroy(&arena);
 }
 
+static void write_file(const char *path, const char *text) {
+    FILE *fp = fopen(path, "wb");
+    CHECK(fp != nullptr);
+    CHECK(fputs(text, fp) >= 0 && fclose(fp) == 0);
+}
+
+/* What SRC, a file named PATH, expands to: the value of its only token, or the code of its error. */
+static bool expands_to(const char *path, const char *src, const ScPpOptions *opts, uint64_t value,
+                       const char *code) {
+    ScArena arena = {};
+    sc_arena_init(&arena, 16384);
+    ScInterner intern = {};
+    sc_intern_init(&intern, &arena, 128);
+    ScSourceManager srcmgr = {};
+    sc_srcmgr_init(&srcmgr);
+    FILE *errors = tmpfile();
+    CHECK(errors != nullptr);
+    ScDiagEngine diag = {};
+    sc_diag_init(&diag, &srcmgr, errors);
+    ScTokenVec out = {};
+    sc_tokvec_init(&out);
+    ScFileId root = sc_srcmgr_add_buffer(&srcmgr, path, src, strlen(src));
+    bool ok = sc_preprocess_file(&arena, &srcmgr, &intern, &diag, root, opts, &out);
+    char text[1024] = {};
+    CHECK(fflush(errors) == 0 && fseek(errors, 0, SEEK_SET) == 0);
+    text[fread(text, 1, sizeof(text) - 1, errors)] = '\0';
+    CHECK(fclose(errors) == 0);
+    bool as_expected = code != nullptr ? !ok && strstr(text, code) != nullptr :
+                                         ok && out.len == 2 && out.data[0].kind == SC_TOK_INT_LIT &&
+                                             out.data[0].int_val == value;
+    if (!as_expected) fprintf(stderr, "source %s:\n%s\nerrors:\n%s\n", path, src, text);
+    sc_tokvec_destroy(&out);
+    sc_srcmgr_destroy(&srcmgr);
+    sc_intern_destroy(&intern);
+    sc_arena_destroy(&arena);
+    return as_expected;
+}
+
+/* C23 6.10.2: #elifdef and #elifndef choose a group as #elif does. */
+static void test_elifdef(void) {
+    static const struct { const char *src; uint64_t value; const char *code; } CASES[] = {
+        { "#define X\n#if 0\n1\n#elifdef X\n2\n#else\n3\n#endif\n", 2, nullptr },
+        { "#if 0\n1\n#elifdef X\n2\n#else\n3\n#endif\n", 3, nullptr },
+        { "#if 0\n1\n#elifndef X\n2\n#else\n3\n#endif\n", 2, nullptr },
+        { "#define X\n#if 0\n1\n#elifndef X\n2\n#else\n3\n#endif\n", 3, nullptr },
+        { "#define X\n#if 1\n1\n#elifdef X\n2\n#endif\n", 1, nullptr },
+        { "#define X\n#if 0\n1\n#elifdef X\n2\n#elifdef X\n3\n#elif 1\n4\n#endif\n", 2, nullptr },
+        { "#ifdef X\n1\n#elifdef Y\n2\n#elif 1\n4\n#endif\n", 4, nullptr },
+        { "#define X\n#if 0\n#if 0\n1\n#elifdef X\n2\n#endif\n#else\n3\n#endif\n", 3, nullptr },
+        { "#if 1\n1\n#elifdef\n#elifdef 1 2\n#endif\n", 1, nullptr }, /* Not read once a group is taken, as #elif. */
+        { "#elifdef X\n", 0, "SC0022" },
+        { "#elifndef X\n", 0, "SC0022" },
+        { "#if 0\n#else\n#elifdef X\n#endif\n", 0, "SC0022" },
+        { "#if 0\n#elifdef\n#endif\n", 0, "SC0029" },
+        { "#if 0\n#elifdef X Y\n#endif\n", 0, "SC0029" },
+        { "#if 0\n#elifndef 1\n#endif\n", 0, "SC0029" },
+    };
+    bool ok = true;
+    for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; ++i) {
+        ok &= expands_to("elif.sc", CASES[i].src, nullptr, CASES[i].value, CASES[i].code);
+    }
+    CHECK(ok);
+}
+
+/* A directory is not a header, and a quoted header is looked for beside the file that names it first. */
+static void test_include_search(void) {
+    static const char *const DIRS[] = { "build", "build/tests", "build/tests/pp_wf_include", "src", "dir", "dir/both.h",
+                                        "dir/sub.h", "inc" };
+    char home[4096];
+    CHECK(getcwd(home, sizeof home) != nullptr);
+    for (size_t i = 0; i < sizeof DIRS / sizeof DIRS[0]; ++i) {
+        (void)mkdir(DIRS[i], 0755);
+        if (i == 2) CHECK(chdir(DIRS[i]) == 0);
+    }
+    write_file("inc/both.h", "1\n");
+    write_file("inc/near.h", "2\n");
+    write_file("inc/assert.h", "3\n");
+    write_file("src/near.h", "4\n");
+    write_file("near.h", "5\n");
+    write_file("src/assert.h", "6\n");
+    write_file("assert.h", "7\n");
+    write_file("src/safec23.h", "8\n");
+    write_file("src/string.h", "#include <string.h>\n9\n");
+    const char *const dirs[] = { "dir", "inc" };
+    const ScPpOptions two = { .include_dirs = dirs, .include_dir_count = 2 };
+    const ScPpOptions tu = { .tu_include_dirs = dirs, .tu_include_dir_count = 2 };
+    bool ok = true;
+    static const struct { const char *path, *src; uint64_t value; const char *code; } CASES[] = {
+        { "a.sc", "#include \".\"\n", 0, "SC0025" },
+        { "src/a.sc", "#include \".\"\n", 0, "SC0025" },
+        { "a.sc", "#include \"sub.h\"\n", 0, "SC0025" },
+        { "a.sc", "#embed \"dir\"\n", 0, "SC0028" },
+        { "a.sc", "#include \"both.h\"\n", 1, nullptr },
+        { "src/a.sc", "#include <both.h>\n", 1, nullptr },
+        { "src/a.sc", "#include \"near.h\"\n", 4, nullptr },
+        { "a.sc", "#include \"near.h\"\n", 5, nullptr },
+        { "./a.sc", "#include \"near.h\"\n", 5, nullptr },
+        { "src/a.sc", "#include \"assert.h\"\n", 6, nullptr },
+        { "a.sc", "#include \"assert.h\"\n", 7, nullptr },
+        { "src/a.sc", "#define H \"assert.h\"\n#include H\n", 6, nullptr },
+        { "src/a.sc", "#include <assert.h>\n1\n", 1, nullptr },
+        { "dir/a.sc", "#include \"assert.h\"\n1\n", 1, nullptr },   /* None beside it: the built-in one, not inc/. */
+        { "src/a.sc", "#include \"safec23.h\"\n1\n", 1, nullptr },   /* Always the built-in one. */
+        { "src/a.sc", "#include \"string.h\"\n", 9, nullptr },
+        { "src/a.sc", "#include \"stdint.h\"\nINT8_MAX\n", 127, nullptr },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; ++i) {
+        ok &= expands_to(CASES[i].path, CASES[i].src, &two, CASES[i].value, CASES[i].code);
+        ok &= expands_to(CASES[i].path, CASES[i].src, &tu, CASES[i].value, CASES[i].code);
+    }
+    CHECK(ok);
+    ScSourceManager srcmgr = {};
+    sc_srcmgr_init(&srcmgr);
+    CHECK(sc_srcmgr_load_file(&srcmgr, "dir") == SC_FILE_NONE && srcmgr.count == 0);
+    write_file("empty.h", "");
+    CHECK(sc_srcmgr_load_file(&srcmgr, "empty.h") == 1 && sc_srcmgr_get(&srcmgr, 1)->len == 0);
+    sc_srcmgr_destroy(&srcmgr);
+    CHECK(chdir(home) == 0);
+}
+
 /* A float literal is HEAD, then PAD COUNT times, then TAIL. Every digit counts,
  * however long it is: the lexer once cut the text at 127 characters. */
 static void test_long_float_literals(void) {
@@ -877,6 +998,8 @@ int main(void) {
     test_bindgen_roundtrip();
     test_p07_include_depth_and_paths();
     test_p07_directives_conds_crlf_eof();
+    test_elifdef();
+    test_include_search();
     puts("PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen, P07 directives");
     return 0;
 }

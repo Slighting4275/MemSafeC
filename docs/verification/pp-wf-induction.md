@@ -77,11 +77,11 @@ Because every transition satisfies `MONO(S, S')`, any `WF_tok(S, t)` payload bac
   - Recursive `#include` increments `pp->include_depth` before calling `sc_pp_process_file` and decrements it unconditionally on return, strictly reducing the first component of $\mu_{\text{P07}}$.
 - **Typed Conditional Stack (`ScPpCondStack`)**:
   - Depth is bounded by `SC_PP_MAX_IF_DEPTH` (64; overflow emits `SC0021`).
-  - Each frame records `(active, taken, else_seen)`: stray `#elif`/`#else` (`depth == 0`) or `#elif`/`#else` after `#else` (`else_seen == true`) emits `SC0022`; stray `#endif` (`depth == 0`) emits `SC0023`; trailing tokens after `#else`/`#endif` emit `SC0029`; non-zero `depth` at EOF emits `SC0026`.
+  - Each frame records `(active, taken, else_seen)`: stray `#elif`/`#elifdef`/`#elifndef`/`#else` (`depth == 0`) or any of them after `#else` (`else_seen == true`) emits `SC0022`; stray `#endif` (`depth == 0`) emits `SC0023`; trailing tokens after `#else`/`#endif` emit `SC0029`; non-zero `depth` at EOF emits `SC0026`.
   - Inactive branches skip non-conditional directives cleanly without mutating `pp->macros`, `pp->pp_arena`, or `out`.
 - **Zero Silent Truncation & Complete Directive Validation**:
   - `sc_pp_join_path` replaces `snprintf` in `sc_pp_resolve_include` using `ckd_add` length checks, rejecting empty or `>= 1024`-byte paths without truncation.
-  - Active `#ifdef`/`#ifndef` and `#undef` require exactly one identifier/keyword argument (`SC0029` otherwise).
+  - Evaluated `#ifdef`/`#ifndef`/`#elifdef`/`#elifndef` and `#undef` require exactly one identifier/keyword argument (`SC0029` otherwise).
   - `#line` validates macro-expanded positive decimal line numbers and optional filename strings (`SC0029` on malformed input); `#pragma` is explicitly recognized as a no-op; `#error` and unknown active directives fail deterministically with `SC0029`.
   - `#include` rejects empty `""`/`<>` (`SC0024`) and avoids duplicate diagnostics after failed macro expansion; `#embed` rejects empty paths (`SC0027`) and bounds output bytes by `SC_PP_MAX_EMBED_BYTES` (`SC0030`).
   - `sc_pp_eval_if_expr` / `sc_pp_eval_integer_expr` are bounded by `SC_PP_MAX_EXPANSION_WORK` and `sc_recursion_enter`; `sc_tokvec_destroy(&raw)` runs on every exit path.

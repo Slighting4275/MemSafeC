@@ -328,6 +328,20 @@ static bool sc_pp_join_path(char *buf, size_t cap, const char *dir, size_t dir_l
     return true;
 }
 
+/* Loads REL_PATH from the directory of the file that names it. A path without a
+ * slash is in the working directory. */
+static ScFileId sc_pp_load_beside(ScPpState *pp, ScFileId cur_file, const char *rel_path) {
+    const ScSourceFile *cf = sc_srcmgr_get(pp->srcmgr, cur_file);
+    if (cf == nullptr || cf->path == nullptr) return SC_FILE_NONE;
+    const char *slash = strrchr(cf->path, '/');
+    if (slash == nullptr) return sc_srcmgr_load_file(pp->srcmgr, rel_path);
+    char path_buf[4096] = {};
+    if (!sc_pp_join_path(path_buf, sizeof(path_buf), cf->path, (size_t)(slash - cf->path), rel_path)) {
+        return SC_FILE_NONE;
+    }
+    return sc_srcmgr_load_file(pp->srcmgr, path_buf);
+}
+
 static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const char *rel_path) {
     if (rel_path == nullptr || rel_path[0] == '\0') {
         return SC_FILE_NONE;
@@ -335,19 +349,8 @@ static ScFileId sc_pp_resolve_include(ScPpState *pp, ScFileId cur_file, const ch
     char path_buf[4096] = {};
 
     /* 1. Relative to current file's directory */
-    const ScSourceFile *cf = sc_srcmgr_get(pp->srcmgr, cur_file);
-    if (cf != nullptr && cf->path != nullptr) {
-        const char *slash = strrchr(cf->path, '/');
-        if (slash != nullptr) {
-            size_t dir_len = (size_t)(slash - cf->path);
-            if (sc_pp_join_path(path_buf, sizeof(path_buf), cf->path, dir_len, rel_path)) {
-                ScFileId fid = sc_srcmgr_load_file(pp->srcmgr, path_buf);
-                if (fid != SC_FILE_NONE) {
-                    return fid;
-                }
-            }
-        }
-    }
+    ScFileId beside = sc_pp_load_beside(pp, cur_file, rel_path);
+    if (beside != SC_FILE_NONE) return beside;
 
     /* 2. Per-TU private include directories (take precedence over global -I) */
     if (pp->opts != nullptr) {
@@ -1172,11 +1175,19 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
         sc_diag_error(pp->diag, "SC0024", span, "expected a header name after #include");
         return false;
     }
+    ScFileId file = SC_FILE_NONE;
     if (sc_pp_is_curated_std_header(header)) {
-        bool has_limits = strcmp(header, "stdint.h") == 0 || strcmp(header, "safec23.h") == 0;
-        return !has_limits || sc_pp_define_limits(pp);
+        /* In quotes, a file of the program's own comes before the built-in header.
+         * safec23.h is always built in: the file of that name is for C compilers. */
+        bool own = header != angle && strcmp(header, "safec23.h") != 0;
+        if (own) file = sc_pp_load_beside(pp, current, header);
+        if (file == SC_FILE_NONE) {
+            bool has_limits = strcmp(header, "stdint.h") == 0 || strcmp(header, "safec23.h") == 0;
+            return !has_limits || sc_pp_define_limits(pp);
+        }
+    } else {
+        file = sc_pp_resolve_include(pp, current, header);
     }
-    ScFileId file = sc_pp_resolve_include(pp, current, header);
     if (file == SC_FILE_NONE) {
         sc_diag_error(pp->diag, "SC0025", span, "included file not found");
         return false;
@@ -1291,6 +1302,13 @@ static bool sc_pp_line_directive(ScPpState *pp, ScSpan span, const ScToken *args
     return ok;
 }
 
+static bool sc_pp_eval_defined(ScPpState *pp, ScSpan span, const ScToken *args, size_t count, bool wanted,
+                               const char *message, bool *result) {
+    if (count != 1 || !sc_pp_identifier(args[0])) return sc_pp_macro_error(pp, span, message);
+    *result = (sc_pp_find_macro_index(pp, args[0].sym) != SC_PP_NO_MACRO) == wanted;
+    return true;
+}
+
 static bool sc_pp_process_directive(ScPpState *pp, ScFileId file_id, ScPpCondStack *conds,
                                     const ScToken *line, size_t line_len, ScTokenVec *out) {
     if (line_len == 0) {
@@ -1311,13 +1329,10 @@ static bool sc_pp_process_directive(ScPpState *pp, ScFileId file_id, ScPpCondSta
             return false;
         }
         bool cond = false;
-        if (currently_active) {
-            if (arg_count != 1 || !sc_pp_identifier(args[0])) {
-                return sc_pp_macro_error(pp, dir.span,
-                                         "expected a single macro name after #ifdef/#ifndef");
-            }
-            bool is_def = sc_pp_find_macro_index(pp, args[0].sym) != SC_PP_NO_MACRO;
-            cond = (dir_name[2] == 'n') ? !is_def : is_def;
+        if (currently_active &&
+            !sc_pp_eval_defined(pp, dir.span, args, arg_count, dir_name[2] != 'n',
+                                "expected a single macro name after #ifdef/#ifndef", &cond)) {
+            return false;
         }
         conds->frames[conds->depth++] = (ScPpCondFrame){
             .active = currently_active && cond,
@@ -1344,7 +1359,9 @@ static bool sc_pp_process_directive(ScPpState *pp, ScFileId file_id, ScPpCondSta
         return true;
     }
 
-    if (strcmp(dir_name, "elif") == 0 || strcmp(dir_name, "else") == 0) {
+    bool elifdef = strcmp(dir_name, "elifdef") == 0;
+    bool elifndef = strcmp(dir_name, "elifndef") == 0;
+    if (elifdef || elifndef || strcmp(dir_name, "elif") == 0 || strcmp(dir_name, "else") == 0) {
         bool is_else = dir.kind == SC_TOK_KW_ELSE;
         if (conds->depth == 0) {
             sc_diag_error(pp->diag, "SC0022", dir.span, "#elif or #else without matching #if");
@@ -1361,7 +1378,11 @@ static bool sc_pp_process_directive(ScPpState *pp, ScFileId file_id, ScPpCondSta
         }
         bool available = sc_pp_cond_active(conds, conds->depth - 1) && !top->taken;
         bool cond = is_else && available;
-        if (available && !is_else && !sc_pp_eval_if_expr(pp, dir.span, args, arg_count, &cond)) {
+        if (available && !is_else &&
+            !(elifdef || elifndef
+                  ? sc_pp_eval_defined(pp, dir.span, args, arg_count, elifdef,
+                                       "expected a single macro name after #elifdef/#elifndef", &cond)
+                  : sc_pp_eval_if_expr(pp, dir.span, args, arg_count, &cond))) {
             return false;
         }
         top->active = cond;

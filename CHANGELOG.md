@@ -4,6 +4,15 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### `#elifdef` and includes no longer go wrong in silence (`fix/pp-silent-includes-elifdef`)
+
+- **`#elifdef` and `#elifndef` (`src/front/pp.c`):** After a false `#if`, these two C23 directives were skipped like an unknown one, so the `#else` group was compiled instead. They now choose a group as `#elif` does. Mistakes in them are `SC0022` and `SC0029`.
+- **A directory is not a header (`src/common/span.c`):** On many file systems a directory was read as an empty file. `#include "."` did nothing, `#embed` of a directory gave no bytes, and a directory in one `-I` path hid the header of that name in the next. A file that fails while it is read is refused too, instead of being cut short.
+- **Your own `"assert.h"`:** A quoted name of a built-in header, such as `"assert.h"` or `"string.h"`, now finds a file of that name beside the source that includes it. Before, that file was ignored. `<assert.h>` is always the built-in header, and so is `safec23.h` in either form.
+- **`check a.sc` looks beside `a.sc` first:** With a source path without a slash, the `-I` directories came before the source's own directory, so `a.sc` and `./a.sc` could include different files. Both now look beside the source first.
+- **Programs to check:** One that has `#elifdef` or `#elifndef`, a file named like a built-in header beside its sources, or two headers of one name, one of them in the directory it is compiled in.
+- **Tests:** `tests/pp_wf_test.c` has 15 cases of the two directives and 17 of the search, each with `-I` and with the directories of a package.
+
 ### Self-hosted lexer (`feat/selfhost-stage8-lex`)
 
 - **Eighth self-hosted module (`src/front/lex.sc`):** It holds the lexer: blanks, comments and line splices, keywords, numbers, character and string literals, operators and the names of the token kinds. It is the first module of the front end. `src/front/lex_host.c` keeps the token vector, interns names, converts floating literals and reports errors. `lex.h`, `token.h` and their callers are unchanged. Stage 0 keeps `src/front/lex.c`, also unchanged, which `build/safec23` no longer links.
