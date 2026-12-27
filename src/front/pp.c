@@ -771,20 +771,30 @@ static bool sc_pp_expand_macro(ScPpState *pp, size_t macro_idx, ScPpToken name, 
     if (ok) {
         const ScPpHide *hide = function_like ? sc_pp_intersect(pp, name.hide, closing_hide) : name.hide;
         hide = sc_pp_hide(pp, hide, macro_name);
+        /* The tokens of an argument mostly share a hide set, so the last union is kept.
+         * Hide nodes never change or move, so tokens can share it too. */
+        const ScPpHide *last_hide = nullptr, *last_union = hide;
         size_t used = 0;
-        bool gap = false;
+        bool gap = false; /* Space since the last token kept, but not before the whole body. */
         for (size_t i = 0; i < body.len; ++i) {
             ScPpToken sub = body.data[i];
-            gap |= sub.token.has_leading_space;
+            gap |= i != 0 && sub.token.has_leading_space;
             if (sub.token.kind == SC_TOK_EOF) continue;
             sub.token.has_leading_space = used == 0 ? name.token.has_leading_space : gap;
-            sub.hide = sc_pp_union(pp, hide, sub.hide);
+            if (sub.hide == nullptr) {
+                sub.hide = hide;
+            } else {
+                if (sub.hide != last_hide) {
+                    last_hide = sub.hide;
+                    last_union = sc_pp_union(pp, hide, sub.hide);
+                }
+                sub.hide = last_union;
+            }
             body.data[used++] = sub;
             gap = false;
         }
-        if (used == 0 && input->len != 0) {
-            input->data[input->len - 1].token.has_leading_space |= name.token.has_leading_space;
-        }
+        gap |= used == 0 && name.token.has_leading_space;
+        if (input->len != 0) input->data[input->len - 1].token.has_leading_space |= gap;
         for (size_t i = used; i > 0; --i) sc_pp_push(input, body.data[i - 1]);
     }
     for (size_t i = 0; i < count; ++i) free(args[i].expansion.data);

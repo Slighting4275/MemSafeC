@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static void fail_at(const char *expr, int line) {
@@ -1028,6 +1029,151 @@ static void test_valid_float_literals(void) {
     }
 }
 
+/* A preprocessor run of its own over SRC, which must succeed. */
+typedef struct PpRun {
+    ScArena arena;
+    ScInterner intern;
+    ScSourceManager srcmgr;
+    ScDiagEngine diag;
+    ScTokenVec out;
+} PpRun;
+
+static void pp_run(PpRun *r, const char *src) {
+    *r = (PpRun){};
+    sc_arena_init(&r->arena, 16384);
+    sc_intern_init(&r->intern, &r->arena, 64);
+    sc_srcmgr_init(&r->srcmgr);
+    sc_diag_init(&r->diag, &r->srcmgr, nullptr);
+    sc_tokvec_init(&r->out);
+    CHECK(preprocess_str(src, &r->arena, &r->srcmgr, &r->intern, &r->diag, &r->out));
+    CHECK(!sc_diag_has_errors(&r->diag));
+}
+
+static void pp_run_end(PpRun *r) {
+    sc_tokvec_destroy(&r->out);
+    sc_srcmgr_destroy(&r->srcmgr);
+    sc_intern_destroy(&r->intern);
+    sc_arena_destroy(&r->arena);
+}
+
+/* H300(...) calls H299(...) and so on, and every call gives each token of the argument a
+ * larger hide set. The work limit counts tokens and not hide sets, so when each token
+ * built its own union this took most of nine seconds. */
+static void test_deep_macro_chain(void) {
+    static constexpr unsigned LEVELS = 300, WIDTH = 1000;
+    static constexpr size_t CAP = 40 * (LEVELS + 1) + 8 * WIDTH + 32;
+    char *src = malloc(CAP);
+    CHECK(src != nullptr);
+    int n = snprintf(src, CAP, "#define H0(x) x\n");
+    for (unsigned k = 1; k <= LEVELS; ++k) n += snprintf(src + n, CAP - (size_t)n, "#define H%u(x) H%u(x)\n", k, k - 1);
+    n += snprintf(src + n, CAP - (size_t)n, "H%u(", LEVELS);
+    /* H7 without a parenthesis after it is no call. */
+    for (unsigned i = 0; i < WIDTH; ++i) {
+        n += i % 100 == 99 ? snprintf(src + n, CAP - (size_t)n, "H7 ") : snprintf(src + n, CAP - (size_t)n, "%u ", i);
+    }
+    n += snprintf(src + n, CAP - (size_t)n, ")\n");
+    CHECK((size_t)n < CAP);
+
+    PpRun r;
+    const clock_t start = clock();
+    pp_run(&r, src);
+    const double seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+
+    CHECK(r.out.len == WIDTH + 1 && r.out.data[WIDTH].kind == SC_TOK_EOF);
+    for (unsigned i = 0; i < WIDTH; ++i) {
+        const ScToken t = r.out.data[i];
+        if (i % 100 == 99) CHECK(t.kind == SC_TOK_IDENT && strcmp(sc_intern_str(&r.intern, t.sym), "H7") == 0);
+        else CHECK(t.kind == SC_TOK_INT_LIT && t.int_val == i);
+    }
+    if (seconds >= 1.0) fprintf(stderr, "%u macros took %.2f s of processor time\n", LEVELS, seconds);
+    CHECK(seconds < 1.0);
+    pp_run_end(&r);
+    free(src);
+}
+
+/* What `#` makes of the macros in EXPR once they are expanded. */
+static void check_expanded_text(const char *expr, const char *expected) {
+    static const char MACROS[] =
+        "#define S(...) #__VA_ARGS__\n"
+        "#define X(...) S(__VA_ARGS__)\n"
+        "#define NONE\n"
+        "#define ID(x) x\n"
+        "#define END(x) a x\n"
+        "#define END2(x, y) a x y\n"
+        "#define ENDS(x) a x x\n"
+        "#define REST(...) a __VA_ARGS__\n"
+        "#define OPT(...) a __VA_OPT__(z)\n"
+        "#define ONLY2(x, y) x y\n"
+        "#define MIDDLE(x) a x b\n"
+        "#define FIRST(x) x b\n"
+        "#define TIGHT(x) a[x]x\n"
+        "#define OBJECT a NONE\n"
+        "#define OPT_STR(...) a #__VA_OPT__(z)\n"
+        "#define OPT_PASTE(...) a b##__VA_OPT__(z)\n"
+        /* Hide sets: SELF and LOOP are hidden in their own expansion and nowhere else. */
+        "#define SELF SELF 1\n"
+        "#define LOOP LOOP 2\n"
+        "#define TWICE(x, y) x y x y\n"
+        "#define MIXED(x, y) x SELF y LOOP x\n";
+    char src[2048];
+    const int length = snprintf(src, sizeof src, "%s%s\n", MACROS, expr);
+    CHECK(length > 0 && (size_t)length < sizeof src);
+    PpRun r;
+    pp_run(&r, src);
+    CHECK(r.out.len == 2 && r.out.data[0].kind == SC_TOK_STR_LIT);
+    const char *text = sc_intern_str(&r.intern, r.out.data[0].sym);
+    if (strcmp(text, expected) != 0) fprintf(stderr, "%s is \"%s\", not \"%s\"\n", expr, text, expected);
+    CHECK(strcmp(text, expected) == 0);
+    pp_run_end(&r);
+}
+
+static void test_space_after_expansion(void) {
+    static const struct { const char *expr, *expected; } CASES[] = {
+        /* The macro ends in nothing, with space before it. These lost the space. */
+        { "X(END()c)", "a c" },
+        { "X(END(),c)", "a ,c" },
+        { "X(END(NONE)c)", "a c" },
+        { "X(END2(,)c)", "a c" },
+        { "X(ENDS()c)", "a c" },
+        { "X(REST()c)", "a c" },
+        { "X(REST(END(),)c)", "a a ,c" },
+        { "X(OPT()c)", "a c" },
+        { "X(-ONLY2(,)c)", "- c" },
+        { "X((END())c)", "(a )c" },
+        /* These were right, and are the same. */
+        { "X(END(z)c)", "a zc" },
+        { "X(END() c)", "a c" },
+        { "X(END())", "a" },
+        { "X(ID(END())c)", "ac" }, /* An argument does not end in space, also in filcc. */
+        { "X(END(END())c)", "a ac" },
+        { "X(OPT(1)c)", "a zc" },
+        { "X(MIDDLE()c)", "a bc" },
+        { "X(-FIRST())", "-b" },
+        { "X(- FIRST())", "- b" },
+        { "X(TIGHT()c)", "a[]c" },
+        { "X(OBJECT,c)", "a ,c" },
+        { "X(-ID()c)", "-c" },
+        { "X(- ID()c)", "- c" },
+        { "X(a NONE,c)", "a ,c" },
+        { "X(a+NONE+c)", "a++c" },
+        { "S(END()c)", "END()c" },
+        { "S( a   b,c )", "a b,c" },
+        /* No space comes from #__VA_OPT__ or ##__VA_OPT__ at the end. filcc has one after the first. */
+        { "X(OPT_STR()c)", "a \"\"c" },
+        { "X(OPT_STR(1)c)", "a \"z\"c" },
+        { "X(OPT_PASTE()c)", "a bc" },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; ++i) check_expanded_text(CASES[i].expr, CASES[i].expected);
+}
+
+/* Neighbors with different hide sets, or none, must not get each other's. */
+static void test_mixed_hide_sets(void) {
+    check_expanded_text("X(TWICE(SELF, LOOP))", "SELF 1 LOOP 2 SELF 1 LOOP 2");
+    check_expanded_text("X(TWICE(SELF 5, LOOP))", "SELF 1 5 LOOP 2 SELF 1 5 LOOP 2");
+    check_expanded_text("X(MIXED(SELF, LOOP))", "SELF 1 SELF 1 LOOP 2 LOOP 2 SELF 1");
+    check_expanded_text("X(MIXED(LOOP, SELF))", "LOOP 2 SELF 1 SELF 1 LOOP 2 LOOP 2");
+}
+
 int main(void) {
     test_long_float_literals();
     test_malformed_float_literals();
@@ -1042,6 +1188,9 @@ int main(void) {
     test_elifdef();
     test_include_search();
     test_char_values();
+    test_deep_macro_chain();
+    test_space_after_expansion();
+    test_mixed_hide_sets();
     puts("PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen, P07 directives");
     return 0;
 }

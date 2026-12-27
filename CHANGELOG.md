@@ -4,6 +4,13 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Macro expansion: deep chains and lost spaces (`fix/pp-hideset-perf-and-stringify-space`)
+
+- **Strings can change (`src/front/pp.c`):** When a macro ended in an argument that was empty, the space before that argument was lost. With `#define A(x) a x`, turning `A()c` into a string after its expansion gave `"ac"`. It is now `"a c"`, as with `filcc`. The same holds for an empty `__VA_ARGS__` or `__VA_OPT__(...)` at the end. Only strings made by `#` from macros that are already expanded can change, and only by one space at such a place. Check programs that compare or print them.
+- **Not changed:** A macro that ends in `#__VA_OPT__(...)` adds no space after the string, where `filcc` adds one.
+- **Deep chains of macros are fast:** Each token of an argument had its set of hidden macros computed again at every level, and the expansion limit does not count that work. 300 macros that pass 1000 tokens along took 8.7 seconds and now take 0.25. Tokens that share a set now share the result. The expansion is the same.
+- **Tests:** `tests/pp_wf_test.c` checks 30 strings, neighbors with different hidden macros, and a chain of 300 macros, which must take less than a second.
+
 ### Self-hosted `#if` evaluator (`feat/selfhost-stage9a-pp-eval`)
 
 - **Ninth self-hosted module (`src/front/pp_eval.sc`):** It evaluates the integer expressions of `#if`, `#elif` and `#embed limit(...)`: precedence, 64-bit arithmetic, signs, operands that are not evaluated, and every error with its token. `src/front/pp.c` is still one file for both stages. It expands macros, handles `defined`, gives characters their value on the target and writes the messages. `src/front/pp_eval_host.c` converts between the two. Stage 0 has the C code that was in `pp.c`, now `src/front/pp_eval.c`.
