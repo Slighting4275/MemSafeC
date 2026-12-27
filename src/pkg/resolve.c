@@ -357,15 +357,18 @@ static bool match_versions(Solver *s, size_t requirement, size_t package, char *
     return true;
 }
 
-static void report_registries(const Solver *s, const struct RsSearch *search, char *err, size_t err_cap) {
-    if (err == nullptr || err_cap == 0) return;
-    snprintf(err, err_cap, "package '%s' requested from conflicting registries ('%s' vs '%s')",
-             (const char *)s->requirements[search->requirement].name.ptr,
-             s->registries[search->registries[0]].source, s->registries[search->registries[1]].source);
+static void report_registries(const Solver *s, const struct RsBlame *b, char *err, size_t err_cap) {
+    const struct RsRequirement *first = &s->requirements[b->first], *second = &s->requirements[b->second];
+    snprintf(err, err_cap, "package '%s' requested from conflicting registries ('%s' vs '%s')", (const char *)first->name.ptr,
+             s->registries[first->registry].source, s->registries[second->registry].source);
 }
 
 static void report_blame(const Solver *s, const struct RsBlame *b, char *err, size_t err_cap) {
     if (err == nullptr || err_cap == 0) return;
+    if (b->reason == RS_REGISTRIES) {
+        report_registries(s, b, err, err_cap);
+        return;
+    }
     char text[512] = "unable to satisfy registry dependency constraints";
     if (b->reason != RS_NO_REASON) {
         const char *name = (const char *)s->core_packages[b->package].name.ptr;
@@ -419,9 +422,6 @@ static bool solve(Solver *s, struct RsSearch *search, char *err, size_t err_cap)
                 break;
             case RS_SOLVED: return true;
             case RS_UNSATISFIABLE: return false; /* search->blame says why. */
-            case RS_REGISTRY_CONFLICT:
-                report_registries(s, search, err, err_cap);
-                return false;
             case RS_TOO_MANY_PACKAGES:
                 if (err != nullptr && err_cap > 0) snprintf(err, err_cap, "registry package count exceeds limit (%zu)", SC_SOLVER_MAX_PKGS);
                 return false;

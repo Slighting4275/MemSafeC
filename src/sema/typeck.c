@@ -1488,7 +1488,9 @@ static ScType *sc_resolve_type_impl(ScTypeChecker *tc, const ScAstType *at) {
             }
             ScType *t = sc_arena_alloc(a, ScType);
             t->kind = SC_TY_ARRAY;
-            t->is_const = at->is_const;
+            /* The elements' own const. The parser copies the `const` of `const T[_Slice] a[N]`
+             * to the array, but it belongs to what the slices view, and the slots can change. */
+            t->is_const = elem->is_const;
             t->is_volatile = at->is_volatile;
             t->array.elem = elem;
             t->array.len = len;
@@ -2336,12 +2338,19 @@ static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e) {
     return sc_check_expr_as(tc, e, nullptr);
 }
 
+/* A static or global `const T[_Slice] a[N]` is const in its slots too, as a single
+ * slice is there: every thread reads them, and none may change them. */
+static ScType *sc_static_type(ScTypeChecker *tc, ScType *type, bool is_const) {
+    if (!is_const || type == nullptr || type->kind != SC_TY_ARRAY || type->is_const) return type;
+    return sc_clone_with_const(tc->ctx->arena, type, true);
+}
+
 /* A file-scope variable's declared type, or the one `auto` takes from its
  * initializer. Inference is limited to the initializers whose value is known
  * here and to string literals, which both backends evaluate. */
 static ScType *sc_global_type(ScTypeChecker *tc, const ScDecl *d) {
     const ScAstType *declared = d->global.type;
-    if (declared->kind != SC_AST_TY_AUTO) return sc_resolve_type(tc, declared);
+    if (declared->kind != SC_AST_TY_AUTO) return sc_static_type(tc, sc_resolve_type(tc, declared), d->global.is_const);
     ScExpr *init = d->global.init;
     if (init == nullptr) {
         sc_diag_error(tc->ctx->diag, "SC0214", d->span, "auto variable requires an initializer");
@@ -4189,6 +4198,7 @@ static void sc_check_stmt_impl(ScTypeChecker *tc, ScStmt *s) {
             }
             /* Null until the initializer gives `auto` its type. */
             ScType *ty = s->var.type->kind == SC_AST_TY_AUTO ? nullptr : sc_resolve_type(tc, s->var.type);
+            if (s->var.is_static) ty = sc_static_type(tc, ty, s->var.is_const);
             if (!sc_require_complete_record(tc, ty, s->span)) return;
             /* M5d: a second declaration of a name in the same block scope
              * (C 6.7p3) was accepted and silently shadowed in native code. */

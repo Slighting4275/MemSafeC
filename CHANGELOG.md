@@ -4,6 +4,16 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### One registry for each package name, and `const T[_Slice]` arrays (`fix/resolve-registry-and-slice-const-assign`)
+
+- **Dependency confusion closed in the solver (`src/pkg/resolve.sc`, `src/pkg/resolve.c`):** Once a package was chosen from one registry, a later requirement for the same name in another got that copy without a word. A package is now its name and its registry. A version that needs the name from a second registry is passed over like any other that does not fit, so the search can still find an older one that does. If none is left, the error is `package 'core' requested from conflicting registries ('sparse+https://a' vs 'sparse+https://b')`, even if another version failed first for a different reason. The registries are compared after normalization, so `sparse+`, a final `/` and the names in `[registries]` make no difference.
+- **Fewer false registry conflicts:** The solver used to stop at the first conflict it saw, and at a package loaded for a choice it had since undone. Both now count as steps back.
+- **`SC0229` for records with `const T[_Slice] a[N]` (`src/sema/typeck.c`):** Such a record could not be assigned as a whole. The parser copies the `const` of the slices' elements to the array, and the type kept it as if the slots were `const`. An array is now as `const` as its elements. `const T *a[N]` never had the fault. `const` slots, also in a nested record, are still refused.
+- **Writes to `const` objects that the same fault let through:** `const struct S *s; s->a[0] = v` compiled on the native backend, and `t[0] = v` for a static or global `const T[_Slice] t[N]` compiled on both. Both are `SC0229` now.
+- **Programs that need a change:** A parameter `const T[_Slice] a[N]` can write the caller's slots, so a static or `const` table no longer converts to it (`SC0214`), and two live views of one local array of slices conflict (`SC0401`), as they do for `const T *a[N]`. Pass `t[..]` to a parameter `const T[_Slice] a[_Slice]`, or declare the parameter `const` through a typedef of the array.
+- **Known gaps:** A dependency by `url` does not go through the solver, and the index does not record the `registry` that a published package's manifest names. A registry that only they ask for is still not checked. [Details](docs/SELF_HOSTING_ASSESSMENT.md#stage-5-the-dependency-solver)
+- **Tests:** `tests/selfhost_resolve.c` solves 51 registries through `filcc`, the native backend and `resolve.h`. `tests/pkg_wf_test.c` fetches, locks and builds apps from two registries. `tests/filcc_expressions.c` refuses 21 more programs, and `tests/types/expressions.sc` runs the accepted ones on both backends.
+
 ### The dependency solver is written in Safe C23 (`feat/selfhost-stage5`)
 
 - **Fifth self-hosted module (`src/pkg/resolve.sc`):** It chooses the package versions: the backtracking search, the rules for yanked, `filc-c` and too new versions, lockfile pins, the limits and the choice of what to blame. Stage 0 emits it like the other four, and `build/safec23` links the result. No generated C is checked in.

@@ -184,7 +184,7 @@ The [GD31 verification contract](verification/gd31/rules.md) requires a paste to
 - **`switch`:** Structured only—`case`/`default` labels only at the top level of the `switch` body; explicit `[[fallthrough]];` required for non-empty fallthrough.
 
 ### Q10 — Slices (`T[_Slice]`) & `counted_by` / `sized_by` Invariants
-- **Orthogonal Slice Qualifiers:** `const T[_Slice]`, `T[_Slice]`, `T[_Slice] _Owned`.
+- **Orthogonal Slice Qualifiers:** `const T[_Slice]`, `T[_Slice]`, `T[_Slice] _Owned`. The `const` before `T` is that of the elements. The slots of `const T[_Slice] a[N]` can be assigned, and so can a record that holds them, as for `const T *a[N]`. A static or global array of slices is `const` in its slots too.
 - **Owned Slice Base Integrity:** Re-slicing cannot overwrite the base pointer of a `T[_Slice] _Owned`; borrowing sub-slices `s[lo..hi]` yields non-owning slices.
 - **Open-ended sub-slices:** `s[lo..]`, `s[..hi]` and `s[..]` mean `s[lo..s.len]`, `s[0..hi]` and `s[0..s.len]`, also for a fixed array. `s` is evaluated once. Bounds, `const` and lifetime rules are those of `s[lo..hi]`: `lo > s.len` is an error where both are known (`SC0601`) and traps otherwise.
 - **Equal lengths:** Where `a.len == b.len` is known from a condition or an early exit, bounds proven for `a` also hold for `b`, and the reverse. Assigning to `a` or `b` ends this.

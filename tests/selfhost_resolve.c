@@ -43,6 +43,19 @@ static const Case CASES[] = {
     { "r|a|*|0|pure\n" "p|a|0\nv|2.0.0|-\nd|a|^1\nv|1.0.0|-\nd|a|^1\n", "a > a=1.0.0", nullptr },
     { "r|a|*|0|pure\n" "p|a|0\nv|1.0.0|-\nd|missing|^1|dev\nd|b|*|normal\n" "p|b|0\nv|1.0.0|-\n", "a b > a=1.0.0 b=1.0.0", nullptr },
     { "r|a|*|0|pure\nr|b|*|1|pure\n" "p|a|0\nv|1.0.0|-\n" "p|b|1\nv|3.0.0|-\n", "a b > a=1.0.0 b=3.0.0", nullptr },
+    /* One name in two registries is two packages. The search gives up a version that
+     * needs the copy other than the one in use, for one that needs neither or the same. */
+    { "r|a|*|0|pure\nr|z|*|1|pure\n" "p|a|0\nv|1.0.0|-\n" "p|z|1\nv|2.0.0|-\nd|a|*\nv|1.0.0|-\n" "p|a|1\nv|9.0.0|-\n",
+      "a z > a=1.0.0 z=1.0.0", nullptr },
+    { "r|a|*|0|pure\nr|b|*|1|pure\nr|z|*|1|pure\n" "p|a|0\nv|1.0.0|-\n" "p|b|1\nv|1.2.0|-\nv|1.1.0|-\n"
+      "p|z|1\nv|3.0.0|-\nd|a|*\nv|2.0.0|-\nd|c|*\nv|1.0.0|-\nd|b|<1.2\n" "p|c|1\nv|1.0.0|-\nd|a|*\n",
+      "a b z c > a=1.0.0 b=1.1.0 z=1.0.0", nullptr },
+    { "r|a|*|0|pure\nr|z|*|1|pure\n" "p|a|0\nv|2.0.0|-\nd|c|^9\nv|1.0.0|-\n" "p|c|0\nv|1.0.0|-\n" "p|z|1\nv|1.0.0|-\nd|c|*\n" "p|c|1\nv|3.0.0|-\n",
+      "a c z c > a=1.0.0 z=1.0.0 c=3.0.0", nullptr },
+    { "r|a|*|0|pure\nr|z|*|1|pure\n" "p|a|0\nv|2.0.0|-\nd|c|*\nv|1.0.0|-\n" "p|c|0\nv|1.0.0|-\nv|0.9.0|-\nv|0.8.0|-\n" "p|z|1\nv|1.0.0|-\nd|c|>2\n"
+      "p|c|1\nv|3.0.0|-\n", "a c z c > a=1.0.0 z=1.0.0 c=3.0.0", nullptr },
+    { "r|a|*|1|pure\nr|b|*|1|pure\n" "p|a|1\nv|1.0.0|-\nd|c|^1\n" "p|b|1\nv|1.0.0|-\nd|c|<1.2\n" "p|c|1\nv|1.2.0|-\nv|1.1.0|-\n" "p|c|0\nv|1.1.5|-\n",
+      "a b c > a=1.0.0 b=1.0.0 c=1.1.0", nullptr },
     /* Versions passed over: yanked, "filc-c" and those for a newer compiler. */
     { "r|a|*|0|pure\n" "p|a|0\nv|1.3.0|y\nv|1.2.0|f\nv|1.1.0|-|99.0.0\nv|1.0.0|-|20.0.0\n", "a > a=1.0.0", nullptr },
     { "r|a|*|0|filc-c\n" "p|a|0\nv|1.1.0|f\nv|1.0.0|-\n", "a > a=1.1.0", nullptr },
@@ -87,8 +100,17 @@ static const Case CASES[] = {
     /* Registries that do not fit together, or lack a package. */
     { "r|a|*|0|pure\nr|b|*|1|pure\n" "p|a|0\nv|1.0.0|-\nd|b|*\n" "p|b|1\nv|1.0.0|-\n", "a > !registries b 1 0",
       "package 'b' requested from conflicting registries ('sparse+file://~1' vs 'sparse+file://~0')" },
-    { "r|a|*|0|pure\nr|z|*|1|pure\n" "p|a|0\nv|2.0.0|-\nd|c|^9\nv|1.0.0|-\n" "p|c|0\nv|1.0.0|-\n" "p|z|1\nv|1.0.0|-\nd|c|*\n",
+    { "r|a|*|0|pure\nr|z|*|1|pure\n" "p|a|0\nv|1.0.0|-\n" "p|z|1\nv|1.0.0|-\nd|a|*\n" "p|a|1\nv|1.0.0|-\n", "a z > !registries a 0 1",
+      "package 'a' requested from conflicting registries ('sparse+file://~0' vs 'sparse+file://~1')" },
+    { "r|a|*|1|pure\nr|z|*|0|pure\n" "p|a|1\nv|1.0.0|-\n" "p|z|0\nv|2.0.0|-\nd|y|*\nv|1.0.0|-\nd|a|^1\n" "p|y|0\nv|1.0.0|-\nd|a|*\n",
+      "a z y > !registries a 1 0", "package 'a' requested from conflicting registries ('sparse+file://~1' vs 'sparse+file://~0')" },
+    { "r|a|*|0|pure\nr|z|*|1|pure\n" "p|a|0\nv|1.0.0|-\nd|c|*\n" "p|z|1\nv|1.0.0|-\nd|c|*\n" "p|c|0\nv|1.0.0|-\n" "p|c|1\nv|1.0.0|-\n",
       "a c z > !registries c 0 1", "package 'c' requested from conflicting registries ('sparse+file://~0' vs 'sparse+file://~1')" },
+    { "r|b|*|0|pure\nr|a|*|0|pure\nr|a|*|1|pure\n" "p|a|0\nv|1.0.0|-\n", "> !registries a 0 1",
+      "package 'a' requested from conflicting registries ('sparse+file://~0' vs 'sparse+file://~1')" },
+    /* Two registries are the reason to give, even after a version that failed for another. */
+    { "r|a|*|0|pure\nr|z|*|1|pure\n" "p|a|0\nv|1.0.0|-\n" "p|z|1\nv|3.0.0|-\nd|b|^9\nv|2.0.0|-\nd|a|*\nv|1.0.0|-\nd|b|^8\n" "p|b|1\nv|1.0.0|-\n",
+      "a z b > !registries a 0 1", "package 'a' requested from conflicting registries ('sparse+file://~0' vs 'sparse+file://~1')" },
     { "r|a|*|0|pure\n" "p|a|0\nv|1.0.0|-\nd|gone|*\n", "a gone > !missing", "cannot read index file '~0/go/ne/gone'" },
     /* Malformed texts: index.c and resolve.c stop at them before the solver does. */
     { "r|a|^x|0|pure\n" "p|a|0\nv|1.0.0|-\n", "a > !malformed", "invalid SemVer major version in '^x'" },

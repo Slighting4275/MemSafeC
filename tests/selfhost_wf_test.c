@@ -773,9 +773,13 @@ static void test_resolve(const Setup *s) {
     ResolveCounts counts = selfhost_resolve_cases(dir, queries, answers);
     REQUIRE(fclose(queries) == 0 && fclose(answers) == 0);
 
-    /* Arrays that end before the last match or requirement that the search reads. */
-    write_file(short_path, "r|a|^1|0|pure\nr|b|*|0|pure\np|a|0\nv|1.0.0|-\nv|0.9.0|-\np|b|0\nv|1.0.0|-\n.\n");
-    static const struct { const char *array, *output; } TRAPS[] = { { "matches", "a b " }, { "requirements", "a " } };
+    /* Arrays that end before the last match or requirement that the search reads, also
+     * where that is a requirement on a package that another registry was asked for. */
+    static const struct { const char *text, *answer, *trapped[2]; } SHORT[] = {
+        { "r|a|^1|0|pure\nr|b|*|0|pure\np|a|0\nv|1.0.0|-\nv|0.9.0|-\np|b|0\nv|1.0.0|-\n.\n", "a b > a=1.0.0 b=1.0.0\n", { "a b ", "a " } },
+        { "r|a|*|0|pure\nr|b|*|1|pure\np|a|0\nv|1.0.0|-\nd|b|*\np|b|1\nv|1.0.0|-\n.\n", "a > !registries b 1 0\n", { "a ", "a " } },
+    };
+    static const char *const ARRAYS[] = { "matches", "requirements" };
     static const char *const backends[] = { "--backend=filcc", "--backend=native" };
     for (size_t i = 0; i < 2; ++i) {
         require_success((const char *const[]){ s->compiler, "build", "--no-review", backends[i], "-I", "src", "-o", binary,
@@ -784,13 +788,16 @@ static void test_resolve(const Setup *s) {
         if (strcmp(got.data, expected.data) != 0) fprintf(stderr, "wrong answers with %s:\n%s", backends[i], got.data);
         REQUIRE(got.size == expected.size && memcmp(got.data, expected.data, got.size) == 0);
         free(got.data);
-        got = command_output((const char *const[]){ binary, short_path, nullptr });
-        REQUIRE(strcmp(got.data, "a b > a=1.0.0 b=1.0.0\n") == 0);
-        free(got.data);
-        for (size_t t = 0; t < sizeof TRAPS / sizeof *TRAPS; ++t) {
-            Result trap = run_command_timeout((const char *const[]){ binary, short_path, TRAPS[t].array, nullptr }, SECONDS);
-            REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, TRAPS[t].output) == 0);
-            free_result(trap);
+        for (size_t c = 0; c < sizeof SHORT / sizeof *SHORT; ++c) {
+            write_file(short_path, SHORT[c].text);
+            got = command_output((const char *const[]){ binary, short_path, nullptr });
+            REQUIRE(strcmp(got.data, SHORT[c].answer) == 0);
+            free(got.data);
+            for (size_t t = 0; t < sizeof ARRAYS / sizeof *ARRAYS; ++t) {
+                Result trap = run_command_timeout((const char *const[]){ binary, short_path, ARRAYS[t], nullptr }, SECONDS);
+                REQUIRE((trap.status == -SIGILL || trap.status == -SIGTRAP) && strcmp(trap.out.data, SHORT[c].trapped[t]) == 0);
+                free_result(trap);
+            }
         }
         remove_file(s, "resolve");
     }

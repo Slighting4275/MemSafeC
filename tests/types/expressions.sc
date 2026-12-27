@@ -165,6 +165,50 @@ static void case_const_vol(void) {
     pi(r[0]);
 }
 
+/* Slots that hold slices or pointers to const: the record is assigned whole, and
+ * so is each slot. */
+struct R_const_slots { const int[_Slice] one; const int[_Slice] row[2]; const int[_Slice] grid[2][2]; const int *p[2]; };
+struct W_const_slots { struct R_const_slots r[2]; };
+static struct R_const_slots f_const_slots(const int[_Slice] v, const int *p) {
+    return (struct R_const_slots){ v, { v, v[1..] }, { { v, v }, { v[1..], v } }, { p, p } };
+}
+static void case_const_slots(void) {
+    int x[3] = {1,2,3};
+    int y[2] = {4,5};
+    struct R_const_slots a = f_const_slots(x[..], &x[0]);
+    struct R_const_slots b = f_const_slots(y[..], &y[0]);
+    a = b;
+    pi(a.one[1]);
+    pi(a.row[1][0]);
+    pi(a.grid[1][0][0]);
+    pi(*a.p[1]);
+    a.row[1] = x[2..];
+    a.grid[1][0] = x[..];
+    a.p[1] = &x[1];
+    pi(a.row[1][0]);
+    pi((int64_t)a.grid[1][0].len);
+    pi(*a.p[1]);
+    pi(b.row[1][0]);
+    struct W_const_slots w = { { a, b } };
+    struct W_const_slots v = { { b, b } };
+    v = w;
+    pi(v.r[0].row[1][0]);
+    w.r[1] = a;
+    pi(w.r[1].grid[1][0][2]);
+}
+
+static size_t length_const_slotparam(const int[_Slice] s[_Slice]) { return s[0].len + s[1].len; }
+static const int g_const_slotparam[3] = {7,8,9};
+static void set_const_slotparam(const int[_Slice] s[2]) { s[1] = g_const_slotparam[1..]; }
+static const int[_Slice] t_const_slotparam[2] = {};
+static void case_const_slotparam(void) {
+    const int[_Slice] s[2] = {};
+    set_const_slotparam(s);
+    pi(s[1][0]);
+    pi((int64_t)length_const_slotparam(s[..]));
+    pi((int64_t)length_const_slotparam(t_const_slotparam[..]));
+}
+
 struct C_const_cfieldinit { const int x; };
 static void case_const_cfieldinit(void) {
     struct C_const_cfieldinit a = {1};
@@ -1734,6 +1778,8 @@ int main(void) {
     sc_print("const_okptrmix"); case_const_okptrmix(); sc_print("\n");
     sc_print("const_unqual"); case_const_unqual(); sc_print("\n");
     sc_print("const_vol"); case_const_vol(); sc_print("\n");
+    sc_print("const_slots"); case_const_slots(); sc_print("\n");
+    sc_print("const_slotparam"); case_const_slotparam(); sc_print("\n");
     sc_print("const_cfieldinit"); case_const_cfieldinit(); sc_print("\n");
     sc_print("const_unq"); case_const_unq(); sc_print("\n");
     sc_print("call_star"); case_call_star(); sc_print("\n");

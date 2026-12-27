@@ -999,12 +999,15 @@ static void make_core_version(const char *compiler, const char *work, const char
     free(line);
 }
 
+/* A library that adds `offset` to core's value, or without a `core_req` returns it alone. */
 static void make_mid_lib(const char *work, const char *dl_dir, const char *index_dir,
                          const char *pkg_name, const char *vers, const char *core_req, int offset) {
     char dir[PATH_MAX], p[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s/reg_src/%s_%s", work, pkg_name, vers);
     snprintf(p, sizeof(p), "%s/include/%s", dir, pkg_name); mkdir_req(p);
     snprintf(p, sizeof(p), "%s/src", dir); mkdir_req(p);
+    char needs[128] = "";
+    if (core_req != nullptr) snprintf(needs, sizeof(needs), "[dependencies]\ncore = \"%s\"\n", core_req);
     char toml[1024];
     snprintf(toml, sizeof(toml),
         "schema = 1\n"
@@ -1017,18 +1020,18 @@ static void make_mid_lib(const char *work, const char *dl_dir, const char *index
         "[lib]\n"
         "include_dir = \"include\"\n"
         "sources = [\"src/lib.sc\"]\n"
-        "[dependencies]\n"
-        "core = \"%s\"\n", pkg_name, vers, core_req);
+        "%s", pkg_name, vers, needs);
     snprintf(p, sizeof(p), "%s/safec23.toml", dir); write_file_str(p, toml);
     char hdr[256], sc[512];
     snprintf(hdr, sizeof(hdr), "int %s_val(void);\n", pkg_name);
     snprintf(p, sizeof(p), "%s/include/%s/%s.h", dir, pkg_name, pkg_name); write_file_str(p, hdr);
     snprintf(sc, sizeof(sc),
-        "#include \"core/core.h\"\n"
+        "%s"
         "#include \"%s/%s.h\"\n"
         "static int helper(void) { return %d; }\n"
-        "int %s_val(void) { return core_ver_val() + helper(); }\n",
-        pkg_name, pkg_name, offset, pkg_name);
+        "int %s_val(void) { return %shelper(); }\n",
+        core_req != nullptr ? "#include \"core/core.h\"\n" : "", pkg_name, pkg_name, offset, pkg_name,
+        core_req != nullptr ? "core_ver_val() + " : "");
     snprintf(p, sizeof(p), "%s/src/lib.sc", dir); write_file_str(p, sc);
 
     /* Pack directly via sc_pkg_pack (validates tar + emits index JSON). */
@@ -1100,6 +1103,104 @@ static void test_index_transport_errors(const char *cache_dir, const char *file_
 
 /* Group 5: Phase 2 — sparse index, SemVer 2.0.0 solver, reproducible pkg pack,
  * diamond resolution, yanked/--locked/audit/update/add, pre-download filters. */
+/* Writes an app whose [registries] and [dependencies] are given; main returns 0 if
+ * `value` is `expected`. */
+static void make_registry_app(const char *dir, const char *registries, const char *deps,
+                              const char *includes, const char *value, int expected) {
+    char p[PATH_MAX], text[4 * PATH_MAX];
+    snprintf(p, sizeof(p), "%s/src", dir); mkdir_req(p);
+    int n = snprintf(text, sizeof(text),
+        "schema = 1\n[package]\nname = \"two_app\"\nversion = \"1.0.0\"\nedition = \"2026\"\nlicense = \"MIT\"\nsafety = \"pure\"\n"
+        "[[bin]]\nname = \"two_app\"\nentry = \"src/main.sc\"\n[registries]\n%s[dependencies]\n%s", registries, deps);
+    REQUIRE(n > 0 && (size_t)n < sizeof(text));
+    snprintf(p, sizeof(p), "%s/safec23.toml", dir); write_file_str(p, text);
+    snprintf(text, sizeof(text), "%sint main(void) { return %s == %d ? 0 : 1; }\n", includes, value, expected);
+    snprintf(p, sizeof(p), "%s/src/main.sc", dir); write_file_str(p, text);
+}
+
+static size_t count_text(const char *text, const char *part) {
+    size_t n = 0;
+    for (; (text = strstr(text, part)) != nullptr; text += strlen(part)) ++n;
+    return n;
+}
+
+/* One name in two registries. `index` has core up to 1.4.0 (1.3.1 yanked), reg_a and
+ * reg_b. The mirror has a higher core and a `tool` whose newest version needs it. */
+static void test_two_registries(const char *compiler, const char *work, const char *index) {
+    char p[PATH_MAX], mirror[PATH_MAX], mirror_dl[PATH_MAX], text[PATH_MAX + 128];
+    snprintf(p, sizeof(p), "%s/mirror_index", work); mkdir_req(p);
+    REQUIRE(realpath(p, mirror) != nullptr);
+    snprintf(p, sizeof(p), "%s/mirror_dl", work); mkdir_req(p);
+    REQUIRE(realpath(p, mirror_dl) != nullptr);
+    snprintf(text, sizeof(text), "{\"dl\":\"file://%s/{crate}-{version}.tar.gz\",\"api\":null,\"index_version\":1}\n", mirror_dl);
+    snprintf(p, sizeof(p), "%s/config.json", mirror); write_file_str(p, text);
+    make_core_version(compiler, work, mirror_dl, mirror, "1.9.0", 90, false);
+    make_mid_lib(work, mirror_dl, mirror, "tool", "1.0.0", nullptr, 100);
+    make_mid_lib(work, mirror_dl, mirror, "tool", "2.0.0", "^1.0", 200);
+
+    char both[2 * PATH_MAX + 128], main_first[2 * PATH_MAX + 128], mirror_first[2 * PATH_MAX + 128], dir[PATH_MAX], lock[PATH_MAX];
+    snprintf(both, sizeof(both), "default = \"sparse+file://%s\"\nmirror = \"sparse+file://%s\"\n", index, mirror);
+    snprintf(main_first, sizeof(main_first),
+             "package 'core' requested from conflicting registries ('sparse+file://%s' vs 'sparse+file://%s')\n", index, mirror);
+    snprintf(mirror_first, sizeof(mirror_first),
+             "package 'core' requested from conflicting registries ('sparse+file://%s' vs 'sparse+file://%s')\n", mirror, index);
+
+    /* No version avoids the second registry: an error, and nothing locked or fetched. */
+    const struct { const char *name, *deps, *message; } CONFLICTS[] = {
+        { "root_then_tool", "core = \"^1.0\"\ntool = { version = \"^2.0\", registry = \"mirror\" }\n", main_first },
+        { "mirror_then_default", "core = { version = \"^1.0\", registry = \"mirror\" }\nreg_a = \"^1.0\"\n", mirror_first },
+        { "both_transitive", "reg_a = \"^1.0\"\ntool = { version = \"^2.0\", registry = \"mirror\" }\n", main_first },
+    };
+    for (size_t i = 0; i < sizeof(CONFLICTS) / sizeof(CONFLICTS[0]); ++i) {
+        snprintf(dir, sizeof(dir), "%s/two_%s", work, CONFLICTS[i].name);
+        make_registry_app(dir, both, CONFLICTS[i].deps, "", "0", 0);
+        expect_cli_fail(CONFLICTS[i].name, (const char *const[]){
+            compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", dir, nullptr
+        }, CONFLICTS[i].message);
+        snprintf(lock, sizeof(lock), "%s/safec23.lock", dir);
+        REQUIRE(access(lock, F_OK) != 0);
+    }
+
+    /* The first app builds where an older tool, which does not need core, will do. The
+     * second names the default registry in two more ways, which is still one registry. */
+    char same[2 * PATH_MAX + 128];
+    snprintf(same, sizeof(same), "main = \"sparse+file://%s/\"\nplain = \"file://%s\"\n", index, index);
+    char env[PATH_MAX + 16];
+    snprintf(env, sizeof(env), "sparse+file://%s", index);
+    REQUIRE(setenv("SAFEC23_REGISTRY_URL", env, 1) == 0);
+    const struct { const char *name, *registries, *deps, *includes, *value; int expected; const char *locked; size_t mirrored; } BUILDS[] = {
+        { "older_tool", both, "core = \"=1.3.0\"\ntool = { version = \">=1.0\", registry = \"mirror\" }\n",
+          "#include \"core/core.h\"\n#include \"tool/tool.h\"\n", "core_ver_val() + tool_val()", 130, "name = \"tool\"\nversion = \"1.0.0\"", 1 },
+        { "same_registry", same, "reg_a = \"^1.0\"\nreg_b = { version = \"^1.0\", registry = \"main\" }\ncore = { version = \"^1.0\", registry = \"plain\" }\n",
+          "#include \"core/core.h\"\n#include \"reg_a/reg_a.h\"\n#include \"reg_b/reg_b.h\"\n", "core_ver_val() + reg_a_val() + reg_b_val()", 102,
+          "name = \"core\"\nversion = \"1.3.0\"", 0 },
+    };
+    for (size_t i = 0; i < sizeof(BUILDS) / sizeof(BUILDS[0]); ++i) {
+        snprintf(dir, sizeof(dir), "%s/two_%s", work, BUILDS[i].name);
+        make_registry_app(dir, BUILDS[i].registries, BUILDS[i].deps, BUILDS[i].includes, BUILDS[i].value, BUILDS[i].expected);
+        expect_cli_ok(BUILDS[i].name, (const char *const[]){
+            compiler, "pkg", "fetch", "--allow-file-url", "--manifest-dir", dir, nullptr
+        });
+        snprintf(lock, sizeof(lock), "%s/safec23.lock", dir);
+        char *locked = read_file_all(lock, nullptr);
+        if (strstr(locked, BUILDS[i].locked) == nullptr) fprintf(stderr, "%s", locked);
+        REQUIRE(strstr(locked, BUILDS[i].locked) != nullptr);
+        REQUIRE(count_text(locked, "name = \"core\"") == 1);
+        REQUIRE(count_text(locked, mirror) == BUILDS[i].mirrored);
+        free(locked);
+        static const char *const BACKENDS[] = { "--backend=filcc", "--backend=native" };
+        for (size_t b = 0; b < sizeof(BACKENDS) / sizeof(BACKENDS[0]); ++b) {
+            char exe[PATH_MAX];
+            snprintf(exe, sizeof(exe), "%s/app.%zu", dir, b);
+            expect_cli_ok(BUILDS[i].name, (const char *const[]){
+                compiler, "pkg", "build", "--locked", "--allow-file-url", BACKENDS[b], "--manifest-dir", dir, "-o", exe, nullptr
+            });
+            expect_cli_ok(BUILDS[i].name, (const char *const[]){ exe, nullptr });
+        }
+    }
+    unsetenv("SAFEC23_REGISTRY_URL");
+}
+
 static void test_group5_phase2_sparse_registry(const char *compiler, const char *work, const char *cache_dir) {
     char err[512] = {};
 
@@ -1203,6 +1304,8 @@ static void test_group5_phase2_sparse_registry(const char *compiler, const char 
     make_mid_lib(work, canon_dl, canon_index, "reg_a", "1.0.0", "^1.2", 5);
     make_mid_lib(work, canon_dl, canon_index, "reg_b", "1.0.0", ">=1.0, <1.4", 7);
     make_mid_lib(work, canon_dl, canon_index, "old_b", "1.0.0", ">=1.0, <1.2", 1);
+
+    test_two_registries(compiler, work, canon_index);
 
     /* 3. Diamond resolution: app -> reg_a ^1.0, reg_b ^1.0 => resolves core 1.3.0 (skipping 1.4.0 & yanked 1.3.1). */
     char dapp[PATH_MAX];

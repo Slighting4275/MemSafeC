@@ -113,10 +113,16 @@ One library unit cannot call another, because `emit-c --lib` rejects a call to a
 - `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes, as for the other four, and the header must not name the limits. The five headers must compile alone and together in every order.
 - `tests/selfhost/resolve_harness.sc`, which includes `semver.sc` and `resolve.sc` in one program, must give the same answers through `filcc` and the native backend. `resolve.h` must choose the same versions from index files on disk, or give the expected error text, also when it is cut short.
 - The limits are tried on both sides: 256 and 257 packages, 4095 and 4096 steps back, and 64 and 65 requirements compared for a message.
+- One name in two registries must be refused with the names of both, or avoided by an older version, whichever of the two was chosen first.
 - A table of matches or of requirements that is one item short must trap on both backends.
 
 The port was also compared once with the C version it replaces, both compiled into one Fil-C program with their registries in memory. Results, error text, truncated error buffers and the order in which packages were loaded agreed on 549,903 generated cases. Twenty-four faults were planted in the new code. Twenty-three were found, there and again by the cases in the repository, and the other does not change what the code does. That program is not part of the repository, because it needs the old source.
 
 Two differences are known. Without an error buffer, the C version took a registry conflict, a failed load or a limit for an ordinary dead end and went on searching. The new one always stops. The matches of each requirement are kept until the end, one byte for each version, so a very large registry takes more memory than before.
 
-The port keeps one gap of the C version. If a package has already been chosen from one registry and a later package needs the same name from another, the solver does not report the conflict and uses the copy it has.
+Both versions had a gap that is now closed. If a package had been chosen from one registry and a later package needed the same name from another, the solver used the copy it had. A package is now identified by its name and its registry. When a choice puts requirements for one name from two registries in force, the solver takes the choice back, so an older version that avoids the second registry can still be found. If the search fails, it reports the first such pair, whatever else failed. Registries are compared by their number in `resolve.c`, which gives one number to each normalized URL. Compared once with the solver before this change, 45,000 random graphs in one registry gave the same output. On 45,000 more over two registries the new solver agreed with an exhaustive search on whether there is a solution, and its answers were valid.
+
+Two ways to lose track of a registry remain, both outside the solver:
+
+- `graph.c` finds a registry package by its name alone. A package from a `url` dependency is not among the solver's inputs, so if it needs `core` from another registry than the rest, it gets theirs. Its version requirement is not checked either.
+- A package file in the index has no field for the registry of a dependency, and the solver takes it to be the registry of the package itself. If the published manifest names another one, neither `registry-add` nor the build says so.

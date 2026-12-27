@@ -30,7 +30,7 @@ struct Idents {
     struct SvIdent items[SV_MAX_PRERELEASE];
 };
 
-/* An array of slices goes through a struct, which can be assigned whole. */
+/* The slots of `const uint8_t[_Slice] a[_Slice]` are const. Those of a slice of these are not. */
 struct Text {
     const uint8_t[_Slice] text;
 };
@@ -39,7 +39,7 @@ struct Text {
 struct Line {
     uint8_t kind;
     size_t next;
-    struct Text fields[4];
+    const uint8_t[_Slice] fields[4];
 };
 
 /* How much of each table is in use. */
@@ -113,7 +113,7 @@ static struct Line read_line(const uint8_t[_Slice] file, size_t at) {
         size_t first = p + 1;
         p = first;
         while (file[p] != '|' && file[p] != '\n') ++p;
-        line.fields[field].text = file[first..p];
+        line.fields[field] = file[first..p];
         ++field;
     }
     line.next = p + 1;
@@ -148,27 +148,28 @@ static void rank_compilers(const struct Text[_Slice] mins, struct RsEntry[_Slice
 }
 
 /* Appends the package from its lines at file[at..], and what its versions need. */
-static bool load(const uint8_t[_Slice] file, size_t start, const uint8_t[_Slice] name, struct RsPackage[_Slice] packages,
+static bool load(const uint8_t[_Slice] file, size_t start, const struct RsRequirement *wanted, struct RsPackage[_Slice] packages,
                  struct RsEntry[_Slice] entries, struct RsRequirement[_Slice] requirements,
                  struct Text[_Slice] texts, struct Counts *n) {
     size_t at = start;
     while (file[at] != '.') {
         struct Line line = read_line(file, at);
         at = line.next;
-        if (line.kind != 'p' || compare(line.fields[0].text, name) != 0) continue;
-        struct RsPackage p = { .name = line.fields[0].text, .registry = registry_of(line.fields[1].text), .first_entry = n->entries };
-        p.is_pinned = line.fields[2].text.len > 0;
-        p.pin = line.fields[2].text;
+        if (line.kind != 'p' || compare(line.fields[0], wanted->name) != 0) continue;
+        if (registry_of(line.fields[1]) != wanted->registry) continue;
+        struct RsPackage p = { .name = line.fields[0], .registry = registry_of(line.fields[1]), .first_entry = n->entries };
+        p.is_pinned = line.fields[2].len > 0;
+        p.pin = line.fields[2];
         struct Text mins[MAX_VERSIONS] = {};
         while (file[at] == 'v' || file[at] == 'd') {
             line = read_line(file, at);
             at = line.next;
             if (line.kind == 'v') {
-                mins[p.entry_count].text = line.fields[2].text;
+                mins[p.entry_count].text = line.fields[2];
                 entries[n->entries] = (struct RsEntry){
-                    .version = line.fields[0].text,
-                    .yanked = has(line.fields[1].text, 'y'),
-                    .filc_c = has(line.fields[1].text, 'f'),
+                    .version = line.fields[0],
+                    .yanked = has(line.fields[1], 'y'),
+                    .filc_c = has(line.fields[1], 'f'),
                     .first_requirement = n->requirements,
                 };
                 ++n->entries;
@@ -176,12 +177,12 @@ static bool load(const uint8_t[_Slice] file, size_t start, const uint8_t[_Slice]
             } else {
                 struct RsEntry *e = &entries[n->entries - 1];
                 requirements[n->requirements] = (struct RsRequirement){
-                    .name = line.fields[0].text,
+                    .name = line.fields[0],
                     .registry = p.registry,
-                    .ignored = line.fields[2].text.len > 0 && compare(line.fields[2].text, "normal") != 0,
+                    .ignored = line.fields[2].len > 0 && compare(line.fields[2], "normal") != 0,
                     .needs_pure = !e->filc_c,
                 };
-                texts[n->requirements].text = line.fields[1].text;
+                texts[n->requirements].text = line.fields[1];
                 ++n->requirements;
                 ++e->requirement_count;
             }
@@ -203,13 +204,21 @@ static void print_requirement(const uint8_t[_Slice] text) {
 }
 
 static void print_blame(const struct RsBlame *b, const struct RsTables *t, const struct Text[_Slice] texts) {
-    const struct RsPackage *p = &t->packages[b->package];
     switch (b->reason) {
         case RS_NO_REASON: sc_print("!nothing"); return;
+        case RS_REGISTRIES:
+            sc_print("!registries ");
+            print_bytes(t->requirements[b->first].name);
+            sc_print(" ");
+            sc_print_u64(t->requirements[b->first].registry);
+            sc_print(" ");
+            sc_print_u64(t->requirements[b->second].registry);
+            return;
         case RS_CONFLICT: sc_print("!conflict "); break;
         case RS_BLOCKED: sc_print("!blocked "); break;
         case RS_NO_VERSION: sc_print("!none "); break;
     }
+    const struct RsPackage *p = &t->packages[b->package];
     print_bytes(p->name);
     if (b->reason != RS_BLOCKED) {
         print_requirement(texts[b->first].text);
@@ -242,11 +251,11 @@ static size_t solve(const uint8_t[_Slice] file, size_t start, bool short_matches
         struct Line line = read_line(file, at);
         at = line.next;
         requirements[n.requirements] = (struct RsRequirement){
-            .name = line.fields[0].text,
-            .registry = registry_of(line.fields[2].text),
-            .needs_pure = compare(line.fields[3].text, "pure") == 0,
+            .name = line.fields[0],
+            .registry = registry_of(line.fields[2]),
+            .needs_pure = compare(line.fields[3], "pure") == 0,
         };
-        texts[n.requirements].text = line.fields[1].text;
+        texts[n.requirements].text = line.fields[1];
         ++n.requirements;
     }
 
@@ -260,16 +269,16 @@ static size_t solve(const uint8_t[_Slice] file, size_t start, bool short_matches
             .active = active[..room],
         };
         enum RsStatus status = sc_resolve_core_run(&s, &t);
-        const uint8_t[_Slice] name = t.requirements[s.requirement].name;
+        const struct RsRequirement wanted = t.requirements[s.requirement];
         if (status == RS_GROW) {
             if (s.room <= room) sc_print("bad room ");
             room = s.room;
             continue;
         }
         if (status == RS_LOAD) {
-            print_bytes(name);
+            print_bytes(wanted.name);
             sc_print(" ");
-            if (load(file, at, name, packages[..], entries[..], requirements[..], texts[..], &n)) continue;
+            if (load(file, at, &wanted, packages[..], entries[..], requirements[..], texts[..], &n)) continue;
             sc_print("> !missing");
             break;
         }
@@ -303,13 +312,6 @@ static size_t solve(const uint8_t[_Slice] file, size_t start, bool short_matches
             sc_print(" ");
             if (status == RS_UNSATISFIABLE) {
                 print_blame(&s.blame, &t, texts[..]);
-            } else if (status == RS_REGISTRY_CONFLICT) {
-                sc_print("!registries ");
-                print_bytes(name);
-                sc_print(" ");
-                sc_print_u64(s.registries[0]);
-                sc_print(" ");
-                sc_print_u64(s.registries[1]);
             } else {
                 sc_print(status == RS_TOO_MANY_PACKAGES ? "!packages" : "!backtracks");
             }

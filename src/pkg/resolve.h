@@ -10,6 +10,8 @@
  * - Filters out safety_tier == "filc-c" when any dependent is "pure" BEFORE
  *   downloading any tarball.
  * - Prefers highest mutually compatible non-yanked version.
+ * - Never uses a package from one registry for a requirement on another. A version that
+ *   needs a name from a second registry is passed over, or else both are reported.
  * - Reports exact conflicting requesters on unsatisfiable SemVer ranges.
  */
 

@@ -26,7 +26,6 @@ enum RsStatus : uint8_t {
     /* The search is over. */
     RS_SOLVED,        /* chosen[..depth] is the solution. */
     RS_UNSATISFIABLE, /* `blame` says why, if it has a reason. */
-    RS_REGISTRY_CONFLICT, /* The package of `requirement` is wanted from both `registries`. */
     RS_TOO_MANY_PACKAGES,
     RS_TOO_MANY_BACKTRACKS,
 };
@@ -42,6 +41,7 @@ enum RsBlock : uint8_t {
 
 enum RsReason : uint8_t {
     RS_NO_REASON = 0,
+    RS_REGISTRIES, /* `first` and `second` want the name from different registries. `package` means nothing. */
     RS_CONFLICT,   /* No version matches both `first` and `second`. */
     RS_BLOCKED,    /* `kept` has the versions that match but are blocked. */
     RS_NO_VERSION, /* No version matches `first` and the others. */
@@ -100,7 +100,7 @@ struct RsBlocked {
     size_t kept[5];
 };
 
-/* Why the first package that failed did. */
+/* Why the first package that failed did, or the first that two registries were asked for. */
 struct RsBlame {
     enum RsReason reason;
     size_t package;
@@ -124,7 +124,6 @@ struct RsSearch {
     size_t package;
     size_t entry;
     size_t requirement;
-    size_t registries[2];
     size_t room;
     size_t active_count;
     size_t matched; /* active[..matched] have their rows if their package is there. */
@@ -195,10 +194,12 @@ static bool is_usable(const struct RsSearch *s, const struct RsTables *t, const 
     return true;
 }
 
-/* The package with this name, or packages.len. */
-static size_t find_package(const struct RsTables *t, const uint8_t[_Slice] name) {
+/* The package with this name in the registry, or packages.len. Another registry may
+ * have one of the same name, which is not the same package. */
+static size_t find_package(const struct RsTables *t, const struct RsRequirement *wanted) {
     size_t n = 0;
-    while (n < t->packages.len && compare(t->packages[n].name, name) != 0) ++n;
+    while (n < t->packages.len &&
+           (t->packages[n].registry != wanted->registry || compare(t->packages[n].name, wanted->name) != 0)) ++n;
     return n;
 }
 
@@ -276,7 +277,7 @@ static bool lacks_matches(struct RsSearch *s, const struct RsTables *t) {
     while (s->matched < s->active_count) {
         size_t r = t->active[s->matched];
         if (!t->requirements[r].has_matches) {
-            size_t package = find_package(t, t->requirements[r].name);
+            size_t package = find_package(t, &t->requirements[r]);
             if (package < t->packages.len) {
                 s->requirement = r;
                 s->package = package;
@@ -286,6 +287,26 @@ static bool lacks_matches(struct RsSearch *s, const struct RsTables *t) {
         ++s->matched;
     }
     return false;
+}
+
+/* Whether the requirements want every name from one registry. Those from before the
+ * last choice do. A copy from another registry never stands in, so the choice has to
+ * go. This is the reason to report even if something else failed before. */
+static bool registries_agree(struct RsSearch *s, const struct RsTables *t) {
+    size_t before = s->depth == 0 ? 0 : s->chosen[s->depth - 1].active_before;
+    for (size_t i = before; i < s->active_count; ++i) {
+        size_t second = t->active[i];
+        const struct RsRequirement *wanted = &t->requirements[second];
+        for (size_t k = 0; k < i; ++k) {
+            size_t first = t->active[k];
+            if (t->requirements[first].registry == wanted->registry || !is_about(t, first, wanted->name)) continue;
+            if (s->blame.reason != RS_REGISTRIES) {
+                s->blame = (struct RsBlame){ .reason = RS_REGISTRIES, .first = first, .second = second };
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 /* Whether the new requirements leave every choice usable. */
@@ -318,25 +339,10 @@ static bool pick_requirement(struct RsSearch *s, const struct RsTables *t) {
     return found;
 }
 
-/* Finds the picked package, which every requirement must want from one registry. */
+/* Finds the picked package, or asks for it. It may be left from a choice since undone. */
 static enum RsStatus open_package(struct RsSearch *s, const struct RsTables *t) {
-    const struct RsRequirement *wanted = &t->requirements[s->requirement];
-    for (size_t i = 0; i < s->active_count; ++i) {
-        size_t r = t->active[i];
-        size_t registry = t->requirements[r].registry;
-        if (registry != wanted->registry && is_about(t, r, wanted->name)) {
-            s->registries[0] = wanted->registry;
-            s->registries[1] = registry;
-            return RS_REGISTRY_CONFLICT;
-        }
-    }
-    s->package = find_package(t, wanted->name);
-    if (s->package < t->packages.len) {
-        /* It may be left from a choice since undone. */
-        s->registries[0] = t->packages[s->package].registry;
-        s->registries[1] = wanted->registry;
-        return s->registries[0] == s->registries[1] ? RS_SOLVED : RS_REGISTRY_CONFLICT;
-    }
+    s->package = find_package(t, &t->requirements[s->requirement]);
+    if (s->package < t->packages.len) return RS_SOLVED;
     if (t->packages.len >= RS_MAX_PACKAGES) return RS_TOO_MANY_PACKAGES;
     s->matched = 0;
     return RS_LOAD;
@@ -402,7 +408,7 @@ enum RsStatus sc_resolve_core_run(struct RsSearch *s, const struct RsTables *t) 
                 break;
             case RS_CHECK:
                 if (lacks_matches(s, t)) return RS_MATCH;
-                if (!choices_hold(s, t)) {
+                if (!registries_agree(s, t) || !choices_hold(s, t)) {
                     s->phase = RS_RETREAT;
                     break;
                 }
