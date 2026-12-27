@@ -46,7 +46,7 @@ typedef struct ScPpMacro {
 static constexpr size_t SC_PP_MAX_EXPANSION_WORK = 1000000;
 /* Bytes that one `#` or `##` may spell. */
 static constexpr size_t SC_PP_MAX_GENERATED_SPELLING = 1048576;
-/* Bytes that all `#` and `##` of one expander may take. */
+/* Bytes that all `#` and `##` of one expander may take: their spellings, and the values of strings. */
 static constexpr size_t SC_PP_MAX_GENERATED_TOTAL = 67108864;
 
 typedef struct ScPpExpander ScPpExpander;

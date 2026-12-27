@@ -77,6 +77,9 @@ The lifetime of one allocation, starting with a successful allocation or replace
 A **spelling** synthesized during preprocessing — by token pasting (`##`), stringification (`#`), or a predefined numeric macro — rather than sliced from a source file. It remains valid for the entire preprocessing run and never aliases temporary scanner storage.
 _Avoid_: synthetic text, pasted buffer
 
+**Generated text**:
+What all `#` and `##` of one preprocessing run take in memory: each **generated spelling** and the value of each string. It has a limit of its own, apart from the limit on one generated spelling.
+
 **Hide set**:
 The immutable set of macro names disabled on a **token occurrence** to prevent recursive self-expansion. Intersecting or extending it never mutates an earlier hide set.
 _Avoid_: blue-paint list, recursion mask

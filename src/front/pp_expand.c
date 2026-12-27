@@ -293,7 +293,8 @@ static ScPpSlice sc_pp_node_text(const ScPpExpander *pp, ScPpNode node) {
     return sc_pp_text(pp->srcmgr, &(ScPpToken){ .token = node.token, .spelling = node.spelling, .generated = node.generated });
 }
 
-/* Room for what a `#` or `##` spells, or null after an error. No expansion gives any back. */
+/* Room for a generated spelling, and for the value of a string, or null after an error. No expansion
+ * gives any back. */
 static char *sc_pp_generate(ScPpExpander *pp, ScSpan span, size_t size) {
     if (size > SC_PP_MAX_GENERATED_TOTAL - pp->generated_total) {
         (void)sc_pp_macro_error(pp, span, "macro expansion exceeds the generated text limit");

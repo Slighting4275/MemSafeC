@@ -41,9 +41,11 @@ static bool sc_pp_check_name(ScPpState *pp, ScToken name, const char *help) {
     return false;
 }
 
-static bool sc_pp_has_param(const ScPpState *pp, const ScPpMacro *macro, ScToken token) {
+/* Whether `#` can stand before this token of a function-like macro. __VA_ARGS__ and __VA_OPT__ are
+ * only in variadic ones, which the caller has checked. */
+static bool sc_pp_can_stringize(const ScPpState *pp, const ScPpMacro *macro, ScToken token) {
     if (!sc_pp_identifier(token)) return false;
-    if (token.sym == pp->va_args || token.sym == pp->va_opt) return macro->variadic;
+    if (token.sym == pp->va_args || token.sym == pp->va_opt) return true;
     for (size_t p = 0; p < macro->param_count; ++p) {
         if (macro->params[2 * p].sym == token.sym) return true;
     }
@@ -57,7 +59,7 @@ static bool sc_pp_check_body(ScPpState *pp, const ScPpMacro *macro) {
     size_t opt_end = 0; /* The `)` of the last __VA_OPT__. */
     for (size_t i = 0; i < macro->body_len; ++i) {
         const ScSpan span = body[i].span;
-        if (body[i].kind == SC_TOK_HASH && (i + 1 == macro->body_len || !sc_pp_has_param(pp, macro, body[i + 1]))) {
+        if (body[i].kind == SC_TOK_HASH && (i + 1 == macro->body_len || !sc_pp_can_stringize(pp, macro, body[i + 1]))) {
             return sc_pp_macro_error(pp, span, "'#' requires a macro parameter");
         }
         if (!sc_pp_identifier(body[i]) || body[i].sym != pp->va_opt) continue;

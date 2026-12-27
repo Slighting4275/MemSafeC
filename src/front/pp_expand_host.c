@@ -173,7 +173,8 @@ static bool macro_error(ScPpExpander *pp, ScSpan span, const char *message) {
     return false;
 }
 
-/* Room for what a `#` or `##` spells, or null after an error. No expansion gives any back. */
+/* Room for a generated spelling, and for the value of a string, or null after an error. No expansion
+ * gives any back. */
 static char *generate(ScPpExpander *pp, ScSpan span, size_t size) {
     if (size > SC_PP_MAX_GENERATED_TOTAL - pp->generated_total) {
         (void)macro_error(pp, span, "macro expansion exceeds the generated text limit");

@@ -42,6 +42,7 @@ Let $S$ be an expander between two steps of the module, with the arrays of `PmTa
 4. **Frames (`WF_frames`)**: `frames[..depth]` and `now`, in that order, have `input`, `output`, `arguments` and `body` that never decrease. Each list is above those suspended under it, and `depth <= max_depth`. Each suspended frame is in the phase `PM_SUBSTITUTE` and waits for `args[arguments + argument]`, which is not `expanded`.
 5. **Arguments (`WF_args`)**: the tokens of each argument of a call are `work[first..first + count]`. If `expanded`, its expansion is `work[expansion..expansion + expansion_count]`, which is above all raw arguments of that call. Neither changes while the call is under way, because the call only adds to `work` above them.
 6. **What was written (`WF_init`)**: every element below `input_len`, `work_len`, `body_len`, `hide_count`, `arg_count` and `depth` was written before it is read.
+7. **Limits (`WF_limits`)**: the work done is at most `SC_PP_MAX_EXPANSION_WORK` and `generated_total` at most `SC_PP_MAX_GENERATED_TOTAL`, so what is left of each does not wrap. `generated_total` starts at 0, and only `generate` changes it, after it has compared the new bytes with what is left.
 
 ## 4. Preservation (Inductive Step)
 
@@ -86,6 +87,8 @@ A token refers to items, nodes and spellings by number or by an address that doe
 - **Zero Silent Truncation & Complete Directive Validation**:
   - `sc_pp_join_path` replaces `snprintf` in `sc_pp_resolve_include` using `ckd_add` length checks, rejecting empty paths and those of 4096 bytes or more without truncation.
   - Evaluated `#ifdef`/`#ifndef`/`#elifdef`/`#elifndef` and `#undef` require exactly one identifier/keyword argument (`SC0029` otherwise).
+  - `#define` and `#undef` refuse the names `defined`, `__VA_ARGS__` and `__VA_OPT__` (`SC0029`).
+  - `#define` passes a function-like macro to the expander only if `sc_pp_check_body` accepts its tokens: each `#` stands before a parameter, `__VA_ARGS__` or `__VA_OPT__`, and each `__VA_OPT__` has its parentheses, no other `__VA_OPT__` in them and no `##` at either end (`SC0029` otherwise). The loop goes once over the body. The search for a `)` starts only outside the last `__VA_OPT__`, so it reads each token at most once.
   - `#line` validates macro-expanded positive decimal line numbers and optional filename strings (`SC0029` on malformed input); `#pragma` is explicitly recognized as a no-op; `#error` and unknown active directives fail deterministically with `SC0029`.
   - `#include` rejects empty `""`/`<>` (`SC0024`) and avoids duplicate diagnostics after failed macro expansion; `#embed` rejects empty paths (`SC0027`) and bounds output bytes by `SC_PP_MAX_EMBED_BYTES` (`SC0030`).
   - `sc_pp_eval_if_expr` is bounded by `SC_PP_MAX_EXPANSION_WORK`, and `sc_pp_eval_tokens` by the depth limit and one check of the stack; `sc_tokvec_destroy(&raw)` runs on every exit path.

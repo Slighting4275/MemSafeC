@@ -255,6 +255,15 @@ static void test_adversarial_malformed_and_enum_bounds(void) {
         { "int f(int a,) { return a; }", "SC0112" },
         { "int f(int a, int b,);", "SC0112" },
         { "int f(int (*g)(int,));", "SC0112" },
+        { "static_assert(1,);", "SC0110" },
+        { "int f(void) { static_assert(1,); return 0; }", "SC0110" },
+        /* The standard attributes with a message */
+        { "[[deprecated(\"x\",)]] int f(void);", "SC0110" },
+        { "[[nodiscard(\"x\" 1)]] int f(void);", "SC0110" },
+        { "[[deprecated()]] int f(void);", "SC0110" },
+        { "[[maybe_unused, deprecated(1)]] int f(void);", "SC0110" },
+        { "[[__nodiscard__(x)]] int f(void);", "SC0110" },
+        { "[[deprecated(\"x\"", "SC0110" },
         /* Enum signed 64-bit overflow / range errors */
         { "enum E { A = 9223372036854775807, B };", "SC0128" },
         { "enum E { A = 9223372036854775808 };", "SC0128" },
@@ -282,6 +291,8 @@ static void test_adversarial_malformed_and_enum_bounds(void) {
     /* Lists that may end in a comma, and calls and parameters without one. */
     CHECK(parse_source_str("enum E { A, B, }; int f(int a, int (*g)(int)); int h(void);\n"
                            "int k(void) { int v[2] = { 0, 1, }; return f(v[0], nullptr) + h(); }\n", 128).ok);
+    CHECK(parse_source_str("static_assert(1, \"m\"); static_assert(1); [[deprecated, nodiscard(\"a\" \"b\"), ]] int f(void);\n"
+                           "[[vendor::deprecated(1,), other(deprecated(1,), 2,)]] int g(void);\n", 128).ok);
 
     /* Valid INT64_MIN and INT64_MAX (without subsequent implicit enumerator) must succeed cleanly. */
     ParseRunResult enum_ok = parse_source_str(

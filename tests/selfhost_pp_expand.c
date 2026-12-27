@@ -140,16 +140,17 @@ static void note(Pair *p, const ScPpMacro *macro) {
 
 /* pp.c refuses a body that breaks the rules of `#` and __VA_OPT__, so the expanders see one only
  * from here: in a body, HASH stands for `#` and OPT for __VA_OPT__, which pp.c cannot know. */
-static bool past_pp_c; /* This source has such a body. */
+static bool has_unchecked_body; /* This source has such a body. */
 
-static ScToken *put_unchecked(const Pair *p, const ScPpMacro *macro) {
+/* The body with these replaced, for the caller to free. */
+static ScToken *unchecked_body(const Pair *p, const ScPpMacro *macro) {
     ScToken *body = more(nullptr, macro->body_len, sizeof *body);
     for (size_t i = 0; i < macro->body_len; ++i) {
         body[i] = macro->body[i];
         if (body[i].kind != SC_TOK_IDENT) continue;
         const char *name = sc_intern_str(p->names, body[i].sym);
         const bool hash = strcmp(name, "HASH") == 0, opt = strcmp(name, "OPT") == 0;
-        past_pp_c |= hash || opt;
+        has_unchecked_body |= hash || opt;
         if (hash) body[i].kind = SC_TOK_HASH;
         if (hash) body[i].sym = SC_SYM_NONE;
         if (opt) body[i].sym = p->stage0->va_opt;
@@ -158,7 +159,7 @@ static ScToken *put_unchecked(const Pair *p, const ScPpMacro *macro) {
 }
 
 static void pair_define(Pair *p, const ScPpMacro *macro) {
-    ScToken *body = put_unchecked(p, macro);
+    ScToken *body = unchecked_body(p, macro);
     ScPpMacro changed = *macro;
     changed.body = body;
     macro = &changed;
@@ -280,7 +281,7 @@ static bool pair_expand_line(Pair *p, const ScToken *line, size_t count, ScPpTok
     if (!stage0_ok) {
         ++counts.errors;
         const size_t message = message_heard();
-        REQUIRE(past_pp_c || (message != PM_NO_PARAMETER && message != PM_OPT_NO_PAREN && message != PM_OPT_NESTED &&
+        REQUIRE(has_unchecked_body || (message != PM_NO_PARAMETER && message != PM_OPT_NO_PAREN && message != PM_OPT_NESTED &&
                               message != PM_OPT_OPEN));
         seen[message] = true;
         if (report != nullptr) fputs(said[1].data, report);
@@ -439,7 +440,7 @@ typedef struct World {
 
 static void begin(World *w, const char *text, FILE *errors) {
     *w = (World){};
-    past_pp_c = false;
+    has_unchecked_body = false;
     sc_arena_init(&w->arena, 1 << 12);
     sc_srcmgr_init(&w->sources);
     sc_intern_init(&w->names, &w->arena, 64);
@@ -608,7 +609,7 @@ typedef struct Text {
     char data[1 << 15];
     size_t len;
     uint64_t state;
-    bool past_pp_c; /* The bodies go to the expanders even if pp.c would refuse them. */
+    bool write_unchecked; /* Its bodies have HASH and OPT for `#` and __VA_OPT__. */
 } Text;
 
 static unsigned pick(Text *t, unsigned count) { /* SplitMix64 */
@@ -660,7 +661,7 @@ static void random_tokens(Text *t, Shape shape, unsigned depth) {
             }
             case 6: put(t, pick(t, 40) ? "(a)" : "("); break;
             case 7: case 8: put(t, " "); put(t, random_param(t, shape)); put(t, " "); break;
-            case 9: put(t, t->past_pp_c ? " HASH " : " #"); put(t, pick(t, 40) ? random_param(t, shape) : "z"); put(t, " "); break;
+            case 9: put(t, t->write_unchecked ? " HASH " : " #"); put(t, pick(t, 40) ? random_param(t, shape) : "z"); put(t, " "); break;
             case 10: case 11:
                 put(t, pick(t, 2) ? " a" : " "); put(t, pick(t, 3) ? random_param(t, shape) : "b");
                 put(t, pick(t, 2) ? "##" : " ## "); put(t, pick(t, 3) ? random_param(t, shape) : "1"); put(t, " ");
@@ -668,8 +669,8 @@ static void random_tokens(Text *t, Shape shape, unsigned depth) {
             case 12:
                 if (shape >= REST && (depth == 0 || pick(t, 30) == 0)) {
                     const bool string = pick(t, 4) == 0, joined = !string && pick(t, 4) == 0;
-                    put(t, string ? t->past_pp_c ? " HASH " : "#" : joined ? "a##" : " ");
-                    put(t, t->past_pp_c ? "OPT(" : "__VA_OPT__(");
+                    put(t, string ? t->write_unchecked ? " HASH " : "#" : joined ? "a##" : " ");
+                    put(t, t->write_unchecked ? "OPT(" : "__VA_OPT__(");
                     random_tokens(t, shape, 1);
                     put(t, pick(t, 40) ? ")" : "");
                     put(t, pick(t, 4) ? " " : "##b ");
@@ -686,7 +687,7 @@ static void run_random(size_t count, FILE *queries, FILE *answers) {
     Text t = { .state = 12 };
     for (; counts.random < count; ++counts.random) {
         t.len = 0;
-        t.past_pp_c = counts.random % 2 == 0;
+        t.write_unchecked = counts.random % 2 == 0;
         for (size_t m = 0; m < MACRO_COUNT; ++m) {
             put(&t, D);
             put(&t, MACROS[m].head);
@@ -843,7 +844,7 @@ static void run_limits(void) {
 static void compare_file(const char *path) {
     static const char *const INCLUDES[] = { "src", "include", "stdlib", "tests" };
     World w = {};
-    past_pp_c = false;
+    has_unchecked_body = false;
     sc_arena_init(&w.arena, 1 << 16);
     sc_srcmgr_init(&w.sources);
     sc_intern_init(&w.names, &w.arena, 64);
