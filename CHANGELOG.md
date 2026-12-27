@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Long float literals keep every digit (`fix/long-float-literals`)
+
+- **Wrong constants fixed (`src/front/lex.c`):** The lexer copied a `float` or `double` literal into 128 bytes before converting it, and dropped what did not fit without a message. A literal of more than 127 characters, not counting digit separators, could lose its exponent, its last integer digits or the digit that decides the rounding. `1` with 130 zeros and `.0e-130` became about 1e126 instead of 1. Literals of any length are now converted in full.
+- **Programs to check:** Only programs with such a literal change. Compile them again.
+- **Tests (`tests/pp_wf_test.c`):** Ten literals of 127 to 5005 characters.
+
 ### The bit sets are written in Safe C23 (`feat/selfhost-stage7-bitset`)
 
 - **Seventh self-hosted module (`src/common/bitset.sc`):** It holds the word loops of the bit sets that the borrow checker, the region checker and the back ends use: set, clear, test, clear all, copy, union, intersection, difference, equality, common bits and count. `src/common/bitset_host.c` allocates the words and passes each set on as a slice. `bitset.h` and its callers are unchanged. Stage 0 keeps `src/common/bitset.c`, also unchanged, which `build/safec23` no longer links.

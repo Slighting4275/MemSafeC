@@ -498,10 +498,13 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             }
 
             if (is_float) {
-                /* Strip digit separators for strtod */
-                char fbuf[128] = {};
+                /* Strip digit separators for strtod. A literal cut short could lose its exponent. */
+                char *fbuf = malloc(i - start + 1);
+                if (fbuf == nullptr) {
+                    abort();
+                }
                 size_t fi = 0;
-                for (size_t k = start; k < i && fi + 1 < sizeof(fbuf); ++k) {
+                for (size_t k = start; k < i; ++k) {
                     if (src[k] != '\'') {
                         fbuf[fi++] = src[k];
                     }
@@ -513,6 +516,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 }
                 tok.kind = SC_TOK_FLOAT_LIT;
                 tok.float_val = tok.float_is_f32 ? (double)strtof(fbuf, nullptr) : strtod(fbuf, nullptr);
+                free(fbuf);
             } else {
                 size_t suffix_start = i;
                 while (i < len && (src[i] == 'u' || src[i] == 'U' || src[i] == 'l' || src[i] == 'L')) {

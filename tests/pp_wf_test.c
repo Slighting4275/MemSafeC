@@ -630,7 +630,59 @@ static void test_p07_directives_conds_crlf_eof(void) {
     sc_arena_destroy(&arena);
 }
 
+/* A float literal is HEAD, then PAD COUNT times, then TAIL. Every digit counts,
+ * however long it is: the lexer once cut the text at 127 characters. */
+static void test_long_float_literals(void) {
+    const struct { const char *head, *pad; size_t count; const char *tail; double expect; bool f32; } cases[] = {
+        { "1.",   "0",  122,  "e10",     1e10,   false }, /* 127 characters. */
+        { "1.",   "0",  123,  "e10",     1e10,   false },
+        { "1.",   "0",  124,  "e10",     1e10,   false },
+        { "1",    "0",  130,  ".0e-130", 1.0,    false },
+        { "1",    "0",  140,  ".0",      1e140,  false },
+        { "0.",   "0",  140,  "1",       1e-141, false },
+        { "1.",   "0",  130,  "e10f",    1e10,   true },
+        { "1.0",  "'0", 130,  "e10",     1e10,   false },
+        { "1.",   "0",  5000, "e10",     1e10,   false },
+        /* Halfway between two doubles but for the last digit, which rounds it up. */
+        { "1.00000000000000011102230246251565404236316680908203125", "0", 90, "1", 0x1.0000000000001p0, false },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        size_t head = strlen(cases[i].head), pad = strlen(cases[i].pad), tail = strlen(cases[i].tail);
+        size_t len = head + pad * cases[i].count + tail;
+        char *src = malloc(len);
+        CHECK(src != nullptr);
+        memcpy(src, cases[i].head, head);
+        for (size_t k = 0; k < cases[i].count; ++k) memcpy(src + head + k * pad, cases[i].pad, pad);
+        memcpy(src + len - tail, cases[i].tail, tail);
+
+        ScArena arena = {};
+        sc_arena_init(&arena, 4096);
+        ScInterner intern = {};
+        sc_intern_init(&intern, &arena, 64);
+        ScSourceManager srcmgr = {};
+        sc_srcmgr_init(&srcmgr);
+        ScDiagEngine diag = {};
+        sc_diag_init(&diag, &srcmgr, nullptr);
+        ScTokenVec v = {};
+        sc_tokvec_init(&v);
+        CHECK(sc_lex_file(&srcmgr, &intern, &diag, sc_srcmgr_add_buffer(&srcmgr, "float.sc", src, len), &v));
+        CHECK(v.len == 2 && v.data[0].kind == SC_TOK_FLOAT_LIT && v.data[0].span.len == len);
+        CHECK(v.data[0].float_is_f32 == cases[i].f32);
+        if (v.data[0].float_val != cases[i].expect) {
+            fprintf(stderr, "FAIL [pp_wf_test]: float literal %zu (%zu characters) is %.17g, not %.17g\n",
+                    i, len, v.data[0].float_val, cases[i].expect);
+            exit(1);
+        }
+        sc_tokvec_destroy(&v);
+        sc_srcmgr_destroy(&srcmgr);
+        sc_intern_destroy(&intern);
+        sc_arena_destroy(&arena);
+        free(src);
+    }
+}
+
 int main(void) {
+    test_long_float_literals();
     test_arena_monotonicity();
     test_pure_decimal_and_text();
     test_transactional_arg_cache();
