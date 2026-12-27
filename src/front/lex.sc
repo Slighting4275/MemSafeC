@@ -742,7 +742,39 @@ const uint8_t[_Slice] sc_lex_core_kind_name(enum LxKind kind) {
     return "<unknown>\0";
 }
 
-/* The longest operator at `at`, or LX_ERROR. Its name is its text. */
+/* The length of a bracket, spelled as itself or as the digraph `first` `second`, or 0. */
+static size_t bracket_len(const uint8_t[_Slice] text, size_t at, uint8_t bracket, uint8_t first, uint8_t second) {
+    if (byte_at(text, at) == bracket) return 1;
+    return byte_at(text, at) == first && byte_at(text, at + 1) == second ? 2 : 0;
+}
+
+/* Reads brackets, joined if there are two, and the digraphs. Returns the length, or 0 for something else. */
+static size_t bracket_or_digraph(const uint8_t[_Slice] text, size_t at, enum LxKind *kind) {
+    size_t open = bracket_len(text, at, '[', '<', ':');
+    if (open != 0) {
+        size_t next = bracket_len(text, at + open, '[', '<', ':');
+        *kind = next == 0 ? LX_LBRACKET : LX_LBRACKET2;
+        return open + next;
+    }
+    size_t close = bracket_len(text, at, ']', ':', '>');
+    if (close != 0) {
+        size_t next = bracket_len(text, at + close, ']', ':', '>');
+        *kind = next == 0 ? LX_RBRACKET : LX_RBRACKET2;
+        return close + next;
+    }
+    uint8_t second = byte_at(text, at + 1);
+    if (text[at] == '<' && second == '%') {
+        *kind = LX_LBRACE;
+        return 2;
+    }
+    if (text[at] != '%' || (second != '>' && second != ':')) return 0;
+    *kind = second == '>' ? LX_RBRACE : LX_HASH;
+    if (second == '>' || byte_at(text, at + 2) != '%' || byte_at(text, at + 3) != ':') return 2;
+    *kind = LX_HASH2;
+    return 4;
+}
+
+/* The longest other operator at `at`, or LX_ERROR. Its name is its text. */
 static enum LxKind operator(const uint8_t[_Slice] text, size_t at) {
     uint8_t second = byte_at(text, at + 1);
     uint8_t third = byte_at(text, at + 2);
@@ -751,8 +783,6 @@ static enum LxKind operator(const uint8_t[_Slice] text, size_t at) {
         case ')': return LX_RPAREN;
         case '{': return LX_LBRACE;
         case '}': return LX_RBRACE;
-        case '[': return second == '[' ? LX_LBRACKET2 : LX_LBRACKET;
-        case ']': return second == ']' ? LX_RBRACKET2 : LX_RBRACKET;
         case ';': return LX_SEMI;
         case ',': return LX_COMMA;
         case '?': return LX_QUESTION;
@@ -823,9 +853,13 @@ enum LxStatus sc_lex_core_next(const uint8_t[_Slice] text, struct LxCursor *curs
     } else if (c == '"') {
         status = string(text, &end, out);
     } else {
-        out->kind = operator(text, first);
+        size_t joined = bracket_or_digraph(text, first, &out->kind);
+        if (joined == 0) {
+            out->kind = operator(text, first);
+            joined = out->kind == LX_ERROR ? 1 : sc_lex_core_kind_name(out->kind).len - 1;
+        }
         if (out->kind == LX_ERROR) status = LX_BAD_BYTE;
-        end = first + (out->kind == LX_ERROR ? 1 : sc_lex_core_kind_name(out->kind).len - 1);
+        end = first + joined;
     }
     if (status != LX_OK && out->kind == LX_ERROR) out->fault = between(first, end);
     out->lexeme = between(first, end);

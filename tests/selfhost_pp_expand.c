@@ -573,6 +573,8 @@ static const Case CASES[] = {
     { D "V(...) __VA_OPT__(__VA_OPT__(a))\n1", "!__VA_OPT__ cannot contain another __VA_OPT__" }, { D "V(...) __VA_OPT__(a (#__VA_OPT__()))\n1", "!__VA_OPT__ cannot contain another __VA_OPT__" },
     { D "V(...) __VA_OPT__(## a)\n1", "!'##' requires tokens on both sides" }, { D "V(...) __VA_OPT__(a ##)\n1", "!'##' requires tokens on both sides" }, { D "V(...) __VA_OPT__(##)\n1", "!'##' requires tokens on both sides" },
     { D "F(x) x\n" D "F(x) #y\nF(1)", "!'#' requires a macro parameter" }, { "#if 0\n" D "F(x) #y\n#endif\n1", "1" },
+    /* Digraphs keep their spelling. */
+    { "%:define S(x) %:x\nS(<: :> %:%: #)", "\"<: :> %:%: #\"" }, { "%:define C(a, b) a%:%:b\nC(<, :) C(%:, %:) C(x, y)", "<: %:%: xy" }, { D "F(x) %:y\n1", "!'#' requires a macro parameter" },
     /* What looks like such a body and is not. */
     { D "A # b #\nA", "# b #" }, { D "F(int) #int\nF(1)", "\"1\"" }, { D "V(...) __VA_OPT__(a) __VA_OPT__(b) ## __VA_OPT__(c)\nV(1)", "a bc" },
     { D "V(...) __VA_OPT__((a ## b) (## c))\nV(1)", "!'##' must produce a single valid token" }, { D "V(...) [__VA_OPT__()##__VA_OPT__()]\nV(1)", "[]" },

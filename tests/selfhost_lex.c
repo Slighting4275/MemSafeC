@@ -267,6 +267,10 @@ static const Text CASES[] = {
     TEXT("()[]{};,?~"), TEXT("[[]]"), TEXT("[[[ ]]]"), TEXT("a[b[0]]"), TEXT("####"), TEXT("::::: :"), TEXT("+++ ++ += +"), TEXT("--->-- -= ->"),
     TEXT("*= ** * /= / %= % %%"), TEXT("&&& &= & ||| |= |"), TEXT("^= ^^ !== ! ===="), TEXT("<<<= << <= < <<=<"), TEXT(">>>= >> >= > >>=>"),
     TEXT("<> =< =! <: %:"),
+    /* Digraphs, and what looks like the start of one. */
+    TEXT("<: :> <% %> %: %:%:"), TEXT("<:<: :>:>"), TEXT("<:[ [<: ]:> :>]"), TEXT("<:<:<: :>:>:>"), TEXT("<::>"), TEXT("<::"), TEXT("::>"), TEXT(":>>"),
+    TEXT("%:%"), TEXT("%:%:%:"), TEXT("%:%="), TEXT("%:#"), TEXT("#%:"), TEXT("%%:"), TEXT("%%>"), TEXT("<<:"), TEXT("<<%"), TEXT("%=>"), TEXT("<\\\n:"), TEXT("\"<:\""),
+    TEXT("%:define A\n %: x"), TEXT("a<:b<:0:>:>"), TEXT("a[..:>"), TEXT("<:..1:>"),
     /* Names. */
     TEXT("_ __ a1 A_b autos aut _Boo _Bools If IF whil"), TEXT("_Alignof _Alignas _Thread_local _Bool _Static_assert _Generics"),
 };
@@ -303,6 +307,7 @@ static void compare_strings(LexCounts *counts) {
         { TEXT("01xXbBeEpPuUlLfF+."), 4 },        /* Their marks and suffixes in both cases. */
         { TEXT("\"'\\x07nq\n"), 5 },              /* Literals. */
         { TEXT("+-<>=&|!.#:[]/*^%\n\\a"), 3 },    /* Operators and comments. */
+        { TEXT("<:%>[]#"), 5 },                   /* Digraphs. */
         { TEXT("\0\x01 \t\r\v\f@$`\x7f\x80\xff_zZ9;~"), 3 }, /* The other classes of bytes. */
     };
     for (size_t s = 0; s < sizeof SETS / sizeof *SETS; ++s) {

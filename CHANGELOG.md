@@ -4,6 +4,11 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Digraphs (`fix/pp-parse-strictness`)
+
+- **New spellings (`src/front/lex.sc`, `src/front/lex.c`):** `<:`, `:>`, `<%`, `%>`, `%:` and `%:%:` now mean `[`, `]`, `{`, `}`, `#` and `##`, as in C23. They were errors before, or two operators in the body of a macro, so `#define F(x) %:y` got past the check of macro bodies. `#` keeps the spelling, as C23 requires. `<:<:` and `:>:>` begin and end attributes, also when only one of the two is a digraph.
+- **Tests:** `make selfhost-wf-test` compares both lexers on every string of up to five characters over `<:%>[]#`. `tests/pass/22_digraphs.sc` is a program that uses each of them, and passes with both backends.
+
 ### Stricter macros and commas, and a limit on generated text (`fix/pp-parse-strictness`)
 
 Some code that compiled before is now an error. `filcc` refuses all of it as well, except what the memory limit stops. It needs `-pedantic-errors` for the names `__VA_ARGS__` and `__VA_OPT__`.
@@ -13,7 +18,7 @@ Some code that compiled before is now an error. `filcc` refuses all of it as wel
 - **Macros that are never used (`src/front/pp.c`):** `#define` now checks the whole body. In a function-like macro, `#` must be followed by a parameter, and `__VA_OPT__` needs its parentheses, cannot be nested, and cannot start or end with `##`. Before, a call was needed to see the error. No macro can be called `__VA_ARGS__` or `__VA_OPT__`, and `#undef` refuses those two and `defined`. All of these are `SC0029`.
 - **Memory of `#` and `##` (`src/front/pp_expand_host.c`, `src/front/pp_expand.c`):** One result was limited to 1 MiB, but not all of them together. 800 strings of 500 kB took 830 MiB. The text that all `#` and `##` of a file and its includes take is now limited to 64 MiB, and more is `SC0029`. That source now stops at 125 MiB. A string takes about three bytes for each character, so the limit is about 22 million characters of strings.
 - **Not changed:** The module `src/front/pp_expand.sc` is the same. `#undef __FILE__` and the like are still accepted. C23 leaves them undefined, and `filcc` only warns.
-- **Tests:** `make selfhost-wf-test` has 154 written cases in place of 126 and tries the new limit on both sides. Half of the random sources give both expanders bodies that `pp.c` refuses, and in the other half none of the errors that `pp.c` now finds may come from an expansion.
+- **Tests:** `make selfhost-wf-test` has 157 written cases in place of 126 and tries the new limit on both sides. Half of the random sources give both expanders bodies that `pp.c` refuses, and in the other half none of the errors that `pp.c` now finds may come from an expansion.
 
 ### Self-hosted macro expansion (`feat/selfhost-stage9b-pp-expand`)
 

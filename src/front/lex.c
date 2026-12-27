@@ -358,6 +358,37 @@ static bool sc_parse_int_suffix(const char *suffix, size_t len, ScToken *tok) {
     return pos == len;
 }
 
+/* How long the bracket at `at` is, spelled as itself or as a digraph, or 0 for something else. */
+static size_t sc_bracket_len(const char *src, size_t len, size_t at, char bracket, const char *digraph) {
+    if (at < len && src[at] == bracket) return 1;
+    return at + 1 < len && src[at] == digraph[0] && src[at + 1] == digraph[1] ? 2 : 0;
+}
+
+/* Reads brackets, joined if there are two, and the digraphs. Returns the length, or 0 for something else. */
+static size_t sc_lex_bracket_or_digraph(const char *src, size_t len, size_t at, ScTokKind *kind) {
+    static const struct { char bracket; const char *digraph; ScTokKind one, two; } PAIRS[] = {
+        { '[', "<:", SC_TOK_LBRACKET, SC_TOK_LBRACKET2 },
+        { ']', ":>", SC_TOK_RBRACKET, SC_TOK_RBRACKET2 },
+    };
+    for (size_t p = 0; p < 2; ++p) {
+        const size_t first = sc_bracket_len(src, len, at, PAIRS[p].bracket, PAIRS[p].digraph);
+        if (first == 0) continue;
+        const size_t second = sc_bracket_len(src, len, at + first, PAIRS[p].bracket, PAIRS[p].digraph);
+        *kind = second == 0 ? PAIRS[p].one : PAIRS[p].two;
+        return first + second;
+    }
+    static const struct { const char *spelling; ScTokKind kind; } DIGRAPHS[] = {
+        { "<%", SC_TOK_LBRACE }, { "%>", SC_TOK_RBRACE }, { "%:%:", SC_TOK_HASH2 }, { "%:", SC_TOK_HASH },
+    };
+    for (size_t d = 0; d < sizeof DIGRAPHS / sizeof *DIGRAPHS; ++d) {
+        const size_t size = strlen(DIGRAPHS[d].spelling);
+        if (len - at < size || memcmp(src + at, DIGRAPHS[d].spelling, size) != 0) continue;
+        *kind = DIGRAPHS[d].kind;
+        return size;
+    }
+    return 0;
+}
+
 bool sc_lex_file(ScSourceManager *srcmgr,
                  ScInterner *intern,
                  ScDiagEngine *diag,
@@ -647,6 +678,14 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             continue;
         }
 
+        const size_t joined = sc_lex_bracket_or_digraph(src, len, i, &tok.kind);
+        if (joined != 0) {
+            i += joined;
+            tok.span.len = (uint32_t)joined;
+            sc_tokvec_push(out_tokens, tok);
+            continue;
+        }
+
         /* Multi-character & single-character operators/punctuation */
         char c2 = (i + 1 < len) ? src[i + 1] : '\0';
         char c3 = (i + 2 < len) ? src[i + 2] : '\0';
@@ -656,14 +695,6 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             case ')': tok.kind = SC_TOK_RPAREN; i++; break;
             case '{': tok.kind = SC_TOK_LBRACE; i++; break;
             case '}': tok.kind = SC_TOK_RBRACE; i++; break;
-            case '[':
-                if (c2 == '[') { tok.kind = SC_TOK_LBRACKET2; i += 2; }
-                else           { tok.kind = SC_TOK_LBRACKET;  i++; }
-                break;
-            case ']':
-                if (c2 == ']') { tok.kind = SC_TOK_RBRACKET2; i += 2; }
-                else           { tok.kind = SC_TOK_RBRACKET;  i++; }
-                break;
             case ';': tok.kind = SC_TOK_SEMI; i++; break;
             case ',': tok.kind = SC_TOK_COMMA; i++; break;
             case '?': tok.kind = SC_TOK_QUESTION; i++; break;

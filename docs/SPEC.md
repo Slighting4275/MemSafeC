@@ -19,7 +19,7 @@
 ### Hard Engineering Rules
 - **Fil-C project policy.** Implement executable compiler, runtime, validation, proof, benchmark, build, packaging and automation code in strict C23. Build exclusively with Fil-C, using `/opt/fil/bin/filcc` by default and `-std=c23 -Wall -Wextra -Werror`. Keep CI and build configuration declarative. Safe C23 fixtures exercise the checked compiler. Native output remains a first-class backend. [Repository instructions](../AGENTS.md) · [Contribution policy](../CONTRIBUTING.md)
 - **Standalone:** Do NOT fork Clang/LLVM and do NOT depend on `zig cc`, MinGW, or `osxcross` for cross-compilation. Keep the compiler lean, modular, and fast to build under `filcc`.
-- **C23 First:** ISO C23 baseline—no K&R declarations, trigraphs, implicit `int`, or non-two's-complement assumptions.
+- **C23 First:** ISO C23 baseline with digraphs, and no K&R declarations, trigraphs, implicit `int`, or non-two's-complement assumptions.
 - Native safe binaries use deterministic destruction. Static proofs can eliminate redundant runtime checks.
 
 Memory safety for every accepted program is a release requirement. Add C23

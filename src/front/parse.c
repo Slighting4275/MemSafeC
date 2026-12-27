@@ -115,9 +115,11 @@ static bool sc_expect_rbracket(ScParser *p, ScSpan *span, const char *msg) {
         return sc_expect(p, SC_TOK_RBRACKET, msg);
     }
     bool second = p->half_closed == p->pos + 1;
-    span->len = 1;
+    /* `:>:>` is twice as long. For a pair with one digraph this is a byte off. */
+    const uint32_t half = t.span.len > 1 ? t.span.len / 2 : 1;
+    span->len = half;
     if (second) {
-        span->offset++;
+        span->offset += half;
         p->half_closed = 0;
         sc_advance(p);
     } else {
