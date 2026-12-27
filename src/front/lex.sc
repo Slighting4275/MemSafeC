@@ -186,7 +186,7 @@ struct LxToken {
     bool int_is_decimal;
     bool str_inexact; /* An escape of the string is read in another way by C. */
     enum LxText text_kind;
-    uint64_t int_val; /* Of integers, even if malformed, and of characters. */
+    uint64_t int_val; /* Of integers, even if malformed, and of characters. For `]]`, the length of the first `]`. */
     struct LxSpan lexeme;
     struct LxSpan text;
     struct LxSpan fault; /* What a status other than LX_OK is about. */
@@ -742,6 +742,18 @@ const uint8_t[_Slice] sc_lex_core_kind_name(enum LxKind kind) {
     return "<unknown>\0";
 }
 
+/* An operator has at most four bytes. This reads as many without the line splices between
+ * them, or 0 past the end, and where each one ends. */
+static void read_ahead(const uint8_t[_Slice] text, size_t first, uint8_t[_Slice] bytes, size_t[_Slice] ends) {
+    size_t at = first;
+    for (size_t i = 0; i < bytes.len; ++i) {
+        bytes[i] = byte_at(text, at);
+        ++at;
+        ends[i] = at;
+        while (byte_at(text, at) == '\\' && byte_at(text, at + 1) == '\n') at += 2;
+    }
+}
+
 /* The length of a bracket, spelled as itself or as the digraph `first` `second`, or 0. */
 static size_t bracket_len(const uint8_t[_Slice] text, size_t at, uint8_t bracket, uint8_t first, uint8_t second) {
     if (byte_at(text, at) == bracket) return 1;
@@ -749,36 +761,36 @@ static size_t bracket_len(const uint8_t[_Slice] text, size_t at, uint8_t bracket
 }
 
 /* Reads brackets, joined if there are two, and the digraphs. Returns the length, or 0 for something else. */
-static size_t bracket_or_digraph(const uint8_t[_Slice] text, size_t at, enum LxKind *kind) {
-    size_t open = bracket_len(text, at, '[', '<', ':');
+static size_t bracket_or_digraph(const uint8_t[_Slice] text, enum LxKind *kind) {
+    size_t open = bracket_len(text, 0, '[', '<', ':');
     if (open != 0) {
-        size_t next = bracket_len(text, at + open, '[', '<', ':');
+        size_t next = bracket_len(text, open, '[', '<', ':');
         *kind = next == 0 ? LX_LBRACKET : LX_LBRACKET2;
         return open + next;
     }
-    size_t close = bracket_len(text, at, ']', ':', '>');
+    size_t close = bracket_len(text, 0, ']', ':', '>');
     if (close != 0) {
-        size_t next = bracket_len(text, at + close, ']', ':', '>');
+        size_t next = bracket_len(text, close, ']', ':', '>');
         *kind = next == 0 ? LX_RBRACKET : LX_RBRACKET2;
         return close + next;
     }
-    uint8_t second = byte_at(text, at + 1);
-    if (text[at] == '<' && second == '%') {
+    uint8_t second = text[1];
+    if (text[0] == '<' && second == '%') {
         *kind = LX_LBRACE;
         return 2;
     }
-    if (text[at] != '%' || (second != '>' && second != ':')) return 0;
+    if (text[0] != '%' || (second != '>' && second != ':')) return 0;
     *kind = second == '>' ? LX_RBRACE : LX_HASH;
-    if (second == '>' || byte_at(text, at + 2) != '%' || byte_at(text, at + 3) != ':') return 2;
+    if (second == '>' || text[2] != '%' || text[3] != ':') return 2;
     *kind = LX_HASH2;
     return 4;
 }
 
-/* The longest other operator at `at`, or LX_ERROR. Its name is its text. */
-static enum LxKind operator(const uint8_t[_Slice] text, size_t at) {
-    uint8_t second = byte_at(text, at + 1);
-    uint8_t third = byte_at(text, at + 2);
-    switch (text[at]) {
+/* The longest other operator, or LX_ERROR. Its name is its text. */
+static enum LxKind operator(const uint8_t[_Slice] text) {
+    uint8_t second = text[1];
+    uint8_t third = text[2];
+    switch (text[0]) {
         case '(': return LX_LPAREN;
         case ')': return LX_RPAREN;
         case '{': return LX_LBRACE;
@@ -853,13 +865,17 @@ enum LxStatus sc_lex_core_next(const uint8_t[_Slice] text, struct LxCursor *curs
     } else if (c == '"') {
         status = string(text, &end, out);
     } else {
-        size_t joined = bracket_or_digraph(text, first, &out->kind);
-        if (joined == 0) {
-            out->kind = operator(text, first);
-            joined = out->kind == LX_ERROR ? 1 : sc_lex_core_kind_name(out->kind).len - 1;
+        uint8_t ahead[4] = { 0 };
+        size_t ends[4] = { 0 };
+        read_ahead(text, first, ahead[..], ends[..]);
+        size_t length = bracket_or_digraph(ahead[..], &out->kind);
+        if (length == 0) {
+            out->kind = operator(ahead[..]);
+            length = out->kind == LX_ERROR ? 1 : sc_lex_core_kind_name(out->kind).len - 1;
         }
         if (out->kind == LX_ERROR) status = LX_BAD_BYTE;
-        end = first + joined;
+        if (out->kind == LX_RBRACKET2) out->int_val = ends[bracket_len(ahead[..], 0, ']', ':', '>') - 1] - first;
+        end = ends[length - 1];
     }
     if (status != LX_OK && out->kind == LX_ERROR) out->fault = between(first, end);
     out->lexeme = between(first, end);

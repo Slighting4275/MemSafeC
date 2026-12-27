@@ -257,12 +257,16 @@ static void test_adversarial_malformed_and_enum_bounds(void) {
         { "int f(int (*g)(int,));", "SC0112" },
         { "static_assert(1,);", "SC0110" },
         { "int f(void) { static_assert(1,); return 0; }", "SC0110" },
+        { "static_assert(1, u8 \"x\");", "SC0110" },
+        { "static_assert(1, \"a\" \"b\",);", "SC0110" },
         /* The standard attributes with a message */
         { "[[deprecated(\"x\",)]] int f(void);", "SC0110" },
         { "[[nodiscard(\"x\" 1)]] int f(void);", "SC0110" },
         { "[[deprecated()]] int f(void);", "SC0110" },
         { "[[maybe_unused, deprecated(1)]] int f(void);", "SC0110" },
         { "[[__nodiscard__(x)]] int f(void);", "SC0110" },
+        { "[[deprecated(u8 \"x\")]] int f(void);", "SC0110" },
+        { "[[deprecated(R\"(x)\")]] int f(void);", "SC0110" },
         { "[[deprecated(\"x\"", "SC0110" },
         /* Enum signed 64-bit overflow / range errors */
         { "enum E { A = 9223372036854775807, B };", "SC0128" },
@@ -293,6 +297,8 @@ static void test_adversarial_malformed_and_enum_bounds(void) {
                            "int k(void) { int v[2] = { 0, 1, }; return f(v[0], nullptr) + h(); }\n", 128).ok);
     CHECK(parse_source_str("static_assert(1, \"m\"); static_assert(1); [[deprecated, nodiscard(\"a\" \"b\"), ]] int f(void);\n"
                            "[[vendor::deprecated(1,), other(deprecated(1,), 2,)]] int g(void);\n", 128).ok);
+    CHECK(parse_source_str("[[deprecated(u8\"x\")]] int f(void); [[nodiscard(L\"x\" \"y\"), deprecated(U\"x\")]] int g(void);\n"
+                           "static_assert(1, u8\"a\" \"b\"); int h(void) { static_assert(1, \"a\" \"b\"); return 0; }\n", 128).ok);
 
     /* Valid INT64_MIN and INT64_MAX (without subsequent implicit enumerator) must succeed cleanly. */
     ParseRunResult enum_ok = parse_source_str(
@@ -432,12 +438,91 @@ static void test_nested_subscripts(void) {
     }
 }
 
+/* A parser at the first token of a text, for calls of its parts. */
+typedef struct Part {
+    ScArena arena;
+    ScInterner names;
+    ScSourceManager sources;
+    ScDiagEngine diag;
+    ScTokenVec tokens;
+    ScParser parser;
+    FILE *errors;
+} Part;
+
+static void begin_part(Part *w, const char *text) {
+    *w = (Part){ .errors = tmpfile() };
+    CHECK(w->errors != nullptr);
+    sc_arena_init(&w->arena, 4096);
+    sc_intern_init(&w->names, &w->arena, 64);
+    sc_srcmgr_init(&w->sources);
+    sc_diag_init(&w->diag, &w->sources, w->errors);
+    const ScFileId file = sc_srcmgr_add_buffer(&w->sources, "<part>", text, strlen(text));
+    CHECK(sc_lex_file(&w->sources, &w->names, &w->diag, file, &w->tokens));
+    w->parser = (ScParser){ .arena = &w->arena, .intern = &w->names, .diag = &w->diag, .toks = w->tokens.data, .len = w->tokens.len };
+}
+
+static void end_part(Part *w) {
+    CHECK(fclose(w->errors) == 0);
+    sc_tokvec_destroy(&w->tokens);
+    sc_srcmgr_destroy(&w->sources);
+    sc_intern_destroy(&w->names);
+    sc_arena_destroy(&w->arena);
+}
+
+/* Each half of a joined `]]` has the bytes of its own bracket, in either spelling. */
+static void test_joined_bracket_spans(void) {
+    static const struct { const char *text; uint32_t first, second; } CASES[] = {
+        { "]]", 1, 1 }, { ":>]", 2, 1 }, { "]:>", 1, 2 }, { ":>:>", 2, 2 },
+        { "]\\\n]", 1, 3 }, { ":\\\n>]", 4, 1 }, /* A line splice before the second half is in its span. */
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; ++i) {
+        Part w;
+        begin_part(&w, CASES[i].text);
+        ScSpan first = {}, second = {};
+        CHECK(sc_expect_rbracket(&w.parser, &first, "") && w.parser.pos == 0);
+        CHECK(sc_expect_rbracket(&w.parser, &second, "") && sc_peek(&w.parser).kind == SC_TOK_EOF);
+        CHECK(first.offset == 0 && first.len == CASES[i].first);
+        CHECK(second.offset == first.len && second.len == CASES[i].second);
+        end_part(&w);
+    }
+    /* From a macro of one letter, both halves have the span of the call. */
+    Part w;
+    begin_part(&w, "M ]]");
+    w.tokens.data[1].span = w.tokens.data[0].span;
+    w.parser.pos = 1;
+    for (size_t half = 0; half < 2; ++half) {
+        ScSpan span = {};
+        CHECK(sc_expect_rbracket(&w.parser, &span, ""));
+        CHECK(span.offset == 0 && span.len == 1);
+    }
+    end_part(&w);
+}
+
+/* Adjacent strings are one message, with or without encoding prefixes. */
+static void test_messages(void) {
+    static const struct { const char *text, *message; } CASES[] = {
+        { "\"a\")", "a" }, { "\"a\" \"\" \"bc\")", "abc" }, { "u8\"a\" \"b\")", "ab" }, { "\"a\" L\"b\")", "ab" }, { "u\"a\" u\"b\")", "ab" }, { "U\"\")", "" },
+        { "u8\\\n\"a\")", "a" }, { "\"a\" u8 \"b\")", "a" }, { "u8 \"a\")", nullptr }, { "R\"(a)\")", nullptr }, { "u8)", nullptr }, { ")", nullptr },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; ++i) {
+        Part w;
+        begin_part(&w, CASES[i].text);
+        ScSymId message = SC_SYM_NONE;
+        const bool ok = sc_parse_message(&w.parser, &message, "expected a string");
+        CHECK(ok == (CASES[i].message != nullptr) && w.diag.error_count == !ok);
+        CHECK(!ok || strcmp(sc_intern_str(&w.names, message), CASES[i].message) == 0);
+        end_part(&w);
+    }
+}
+
 int main(void) {
     test_cursor_and_sentinel_safety();
     test_recursion_depth_budgets();
     test_adversarial_malformed_and_enum_bounds();
     test_prefix_truncation_and_roundtrip();
     test_nested_subscripts();
+    test_joined_bracket_spans();
+    test_messages();
     puts("PASS [parse_wf_test] cursor bounds, recursion budgets, strict progress, transactional TU, enum bounds, roundtrip");
     return 0;
 }

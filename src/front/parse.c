@@ -114,25 +114,61 @@ static bool sc_expect_rbracket(ScParser *p, ScSpan *span, const char *msg) {
     if (t.kind != SC_TOK_RBRACKET2 || p->diag->recursion_limit_exceeded) {
         return sc_expect(p, SC_TOK_RBRACKET, msg);
     }
-    bool second = p->half_closed == p->pos + 1;
-    /* `:>:>` is twice as long. For a pair with one digraph this is a byte off. */
-    const uint32_t half = t.span.len > 1 ? t.span.len / 2 : 1;
-    span->len = half;
+    /* A token of a macro has the span of the call, which may be too short to have a second half. */
+    const bool halves = t.int_val < t.span.len;
+    const uint32_t first = halves ? (uint32_t)t.int_val : 0;
+    const bool second = p->half_closed == p->pos + 1;
     if (second) {
-        span->offset += half;
+        span->offset += first;
+        span->len -= first;
         p->half_closed = 0;
         sc_advance(p);
     } else {
+        if (halves) span->len = first;
         p->half_closed = p->pos + 1;
     }
     return true;
 }
 
-/* After a comma in a list that cannot end in one. */
-static bool sc_require_next(ScParser *p, const char *code, const char *message) {
+/* After a comma in a list that cannot end in one. Returns false after an error. */
+static bool sc_refuse_trailing_comma(ScParser *p, const char *code, const char *message) {
     if (sc_peek(p).kind != SC_TOK_RPAREN) return true;
     sc_diag_error(p->diag, code, sc_peek(p).span, message);
     return false;
+}
+
+/* Whether the next token is a string, or one of the encoding prefixes right before a string. */
+static bool sc_starts_string(const ScParser *p) {
+    if (sc_peek(p).kind == SC_TOK_STR_LIT) return true;
+    if (sc_peek(p).kind != SC_TOK_IDENT || sc_peek_at(p, 1).kind != SC_TOK_STR_LIT || sc_peek_at(p, 1).has_leading_space) return false;
+    const char *prefix = sc_intern_str(p->intern, sc_peek(p).sym);
+    return strcmp(prefix, "u8") == 0 || strcmp(prefix, "u") == 0 || strcmp(prefix, "U") == 0 || strcmp(prefix, "L") == 0;
+}
+
+/* The message of a static_assert or an attribute: strings, which C joins. An encoding prefix changes
+ * nothing, because no program can read the message. */
+static bool sc_parse_message(ScParser *p, ScSymId *out, const char *expected) {
+    char *text = nullptr;
+    size_t len = 0, cap = 0;
+    do {
+        if (sc_starts_string(p)) (void)sc_match(p, SC_TOK_IDENT);
+        const ScSymId part = sc_peek(p).sym;
+        if (!sc_expect(p, SC_TOK_STR_LIT, expected)) {
+            free(text);
+            return false;
+        }
+        const size_t part_len = sc_intern_len(p->intern, part);
+        while (cap - len <= part_len) {
+            void *grown = text;
+            sc_parser_grow(&grown, &cap, sizeof *text, 128);
+            text = grown;
+        }
+        memcpy(text + len, sc_intern_str(p->intern, part), part_len);
+        len += part_len;
+    } while (sc_starts_string(p));
+    *out = sc_intern_n(p->intern, text, len);
+    free(text);
+    return true;
 }
 
 static void sc_register_typedef(ScParser *p, ScSymId name) {
@@ -402,8 +438,8 @@ static bool sc_is_message_attribute(const ScParser *p) {
             if (starts && sc_is_message_attribute(p)) {
                 sc_advance(p);
                 sc_advance(p); /* ( */
-                if (!sc_expect(p, SC_TOK_STR_LIT, "expected a string as the message of the attribute")) return false;
-                while (sc_match(p, SC_TOK_STR_LIT)) {}
+                ScSymId message;
+                if (!sc_parse_message(p, &message, "expected a string as the message of the attribute")) return false;
                 if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after the message of the attribute")) return false;
                 continue;
             }
@@ -766,7 +802,7 @@ static ScAstType *sc_parse_type_with_declarator_impl(ScParser *p, ScSymId *out_n
                 }
                 params[pcount++] = pt;
                 if (!sc_match(p, SC_TOK_COMMA)) break;
-                if (!sc_require_next(p, "SC0112", "expected a parameter after ','")) { free(params); return nullptr; }
+                if (!sc_refuse_trailing_comma(p, "SC0112", "expected a parameter after ','")) { free(params); return nullptr; }
             }
         }
         ScToken rp = sc_peek(p);
@@ -1132,7 +1168,7 @@ static ScExpr *sc_parse_suffixes(ScParser *p, ScExpr *expr) {
                 }
                 args[count++] = arg;
                 if (!sc_match(p, SC_TOK_COMMA)) break;
-                if (!sc_require_next(p, "SC0114", "expected an argument after ','")) { free(args); return nullptr; }
+                if (!sc_refuse_trailing_comma(p, "SC0114", "expected an argument after ','")) { free(args); return nullptr; }
             }
             ScToken rp = sc_peek(p);
             if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' in call")) { free(args); return nullptr; }
@@ -1523,6 +1559,18 @@ static ScStmt *sc_parse_block(ScParser *p) {
     return blk;
 }
 
+/* static_assert(condition, message); after its keyword. */
+static bool sc_parse_static_assert(ScParser *p, ScExpr **condition, ScSymId *message, ScSpan *end) {
+    *message = SC_SYM_NONE;
+    if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after static_assert")) return false;
+    *condition = sc_parse_assign(p);
+    if (*condition == nullptr) return false;
+    if (sc_match(p, SC_TOK_COMMA) && !sc_parse_message(p, message, "expected a string after ',' in static_assert")) return false;
+    if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after static_assert")) return false;
+    *end = sc_peek(p).span;
+    return sc_expect(p, SC_TOK_SEMI, "expected ';' after static_assert");
+}
+
 static ScStmt *sc_parse_stmt_impl(ScParser *p);
 
 static ScStmt *sc_parse_stmt(ScParser *p) {
@@ -1547,22 +1595,11 @@ static ScStmt *sc_parse_stmt_impl(ScParser *p) {
     }
     if (t.kind == SC_TOK_KW_STATIC_ASSERT) {
         sc_advance(p);
-        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after static_assert")) return nullptr;
-        ScExpr *cond = sc_parse_assign(p);
-        if (cond == nullptr) return nullptr;
-        ScSymId msg = SC_SYM_NONE;
-        if (sc_match(p, SC_TOK_COMMA)) {
-            msg = sc_peek(p).sym;
-            if (!sc_expect(p, SC_TOK_STR_LIT, "expected a string after ',' in static_assert")) return nullptr;
-        }
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after static_assert")) return nullptr;
-        ScToken semi = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after static_assert")) return nullptr;
         ScStmt *s = sc_arena_alloc(p->arena, ScStmt);
         s->kind = SC_STMT_STATIC_ASSERT;
-        s->span = sc_span_merge(t.span, semi.span);
-        s->static_assert_s.cond = cond;
-        s->static_assert_s.msg = msg;
+        ScSpan end;
+        if (!sc_parse_static_assert(p, &s->static_assert_s.cond, &s->static_assert_s.msg, &end)) return nullptr;
+        s->span = sc_span_merge(t.span, end);
         return s;
     }
     if (t.kind == SC_TOK_KW_ARENA) {
@@ -2126,22 +2163,11 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
     if (sc_peek(p).kind == SC_TOK_KW_STATIC_ASSERT) {
         if (!sc_reject_misplaced_attrs(p, &attrs, false, false, false, false)) return nullptr;
         sc_advance(p);
-        if (!sc_expect(p, SC_TOK_LPAREN, "expected '(' after static_assert")) return nullptr;
-        ScExpr *cond = sc_parse_assign(p);
-        if (cond == nullptr) return nullptr;
-        ScSymId msg = SC_SYM_NONE;
-        if (sc_match(p, SC_TOK_COMMA)) {
-            msg = sc_peek(p).sym;
-            if (!sc_expect(p, SC_TOK_STR_LIT, "expected a string after ',' in static_assert")) return nullptr;
-        }
-        if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after static_assert")) return nullptr;
-        ScToken semi = sc_peek(p);
-        if (!sc_expect(p, SC_TOK_SEMI, "expected ';' after static_assert")) return nullptr;
         ScDecl *d = sc_arena_alloc(p->arena, ScDecl);
         d->kind = SC_DECL_STATIC_ASSERT;
-        d->span = sc_span_merge(start, semi.span);
-        d->static_assert_d.cond = cond;
-        d->static_assert_d.msg = msg;
+        ScSpan end;
+        if (!sc_parse_static_assert(p, &d->static_assert_d.cond, &d->static_assert_d.msg, &end)) return nullptr;
+        d->span = sc_span_merge(start, end);
         return d;
     }
 
@@ -2320,7 +2346,7 @@ static ScDecl *sc_parse_top_decl(ScParser *p) {
                     .span = pstart,
                 };
                 if (!sc_match(p, SC_TOK_COMMA)) break;
-                if (!sc_require_next(p, "SC0112", "expected a parameter after ','")) { free(params); return nullptr; }
+                if (!sc_refuse_trailing_comma(p, "SC0112", "expected a parameter after ','")) { free(params); return nullptr; }
             }
         }
         ScToken rp = sc_peek(p);

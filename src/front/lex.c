@@ -358,23 +358,37 @@ static bool sc_parse_int_suffix(const char *suffix, size_t len, ScToken *tok) {
     return pos == len;
 }
 
-/* How long the bracket at `at` is, spelled as itself or as a digraph, or 0 for something else. */
-static size_t sc_bracket_len(const char *src, size_t len, size_t at, char bracket, const char *digraph) {
-    if (at < len && src[at] == bracket) return 1;
-    return at + 1 < len && src[at] == digraph[0] && src[at + 1] == digraph[1] ? 2 : 0;
+/* An operator has at most this many bytes. */
+static constexpr size_t SC_LEX_AHEAD = 4;
+
+/* Reads that many without the line splices between them, or 0 past the end, and where each one ends. */
+static void sc_lex_read_ahead(const char *src, size_t len, size_t at, char bytes[static SC_LEX_AHEAD],
+                              size_t ends[static SC_LEX_AHEAD]) {
+    for (size_t i = 0; i < SC_LEX_AHEAD; ++i) {
+        bytes[i] = at < len ? src[at] : '\0';
+        ends[i] = ++at;
+        while (at + 1 < len && src[at] == '\\' && src[at + 1] == '\n') at += 2;
+    }
+}
+
+/* How long the bracket at the start is, spelled as itself or as a digraph, or 0 for something else. */
+static size_t sc_bracket_len(const char *text, char bracket, const char *digraph) {
+    if (text[0] == bracket) return 1;
+    return text[0] == digraph[0] && text[1] == digraph[1] ? 2 : 0;
 }
 
 /* Reads brackets, joined if there are two, and the digraphs. Returns the length, or 0 for something else. */
-static size_t sc_lex_bracket_or_digraph(const char *src, size_t len, size_t at, ScTokKind *kind) {
+static size_t sc_lex_bracket_or_digraph(const char ahead[static SC_LEX_AHEAD], ScTokKind *kind, size_t *first_bracket) {
     static const struct { char bracket; const char *digraph; ScTokKind one, two; } PAIRS[] = {
         { '[', "<:", SC_TOK_LBRACKET, SC_TOK_LBRACKET2 },
         { ']', ":>", SC_TOK_RBRACKET, SC_TOK_RBRACKET2 },
     };
     for (size_t p = 0; p < 2; ++p) {
-        const size_t first = sc_bracket_len(src, len, at, PAIRS[p].bracket, PAIRS[p].digraph);
+        const size_t first = sc_bracket_len(ahead, PAIRS[p].bracket, PAIRS[p].digraph);
         if (first == 0) continue;
-        const size_t second = sc_bracket_len(src, len, at + first, PAIRS[p].bracket, PAIRS[p].digraph);
+        const size_t second = sc_bracket_len(ahead + first, PAIRS[p].bracket, PAIRS[p].digraph);
         *kind = second == 0 ? PAIRS[p].one : PAIRS[p].two;
+        *first_bracket = first;
         return first + second;
     }
     static const struct { const char *spelling; ScTokKind kind; } DIGRAPHS[] = {
@@ -382,7 +396,7 @@ static size_t sc_lex_bracket_or_digraph(const char *src, size_t len, size_t at, 
     };
     for (size_t d = 0; d < sizeof DIGRAPHS / sizeof *DIGRAPHS; ++d) {
         const size_t size = strlen(DIGRAPHS[d].spelling);
-        if (len - at < size || memcmp(src + at, DIGRAPHS[d].spelling, size) != 0) continue;
+        if (memcmp(ahead, DIGRAPHS[d].spelling, size) != 0) continue;
         *kind = DIGRAPHS[d].kind;
         return size;
     }
@@ -678,17 +692,23 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             continue;
         }
 
-        const size_t joined = sc_lex_bracket_or_digraph(src, len, i, &tok.kind);
-        if (joined != 0) {
-            i += joined;
-            tok.span.len = (uint32_t)joined;
+        char ahead[SC_LEX_AHEAD];
+        size_t ends[SC_LEX_AHEAD];
+        sc_lex_read_ahead(src, len, start, ahead, ends);
+        size_t first_bracket = 0;
+        const size_t length = sc_lex_bracket_or_digraph(ahead, &tok.kind, &first_bracket);
+        if (length != 0) {
+            i = ends[length - 1];
+            if (tok.kind == SC_TOK_RBRACKET2) tok.int_val = ends[first_bracket - 1] - start;
+            tok.span.len = (uint32_t)(i - start);
+            tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
             sc_tokvec_push(out_tokens, tok);
             continue;
         }
 
-        /* Multi-character & single-character operators/punctuation */
-        char c2 = (i + 1 < len) ? src[i + 1] : '\0';
-        char c3 = (i + 2 < len) ? src[i + 2] : '\0';
+        /* Multi-character & single-character operators/punctuation. `i` counts the bytes without splices. */
+        char c2 = ahead[1];
+        char c3 = ahead[2];
 
         switch (c) {
             case '(': tok.kind = SC_TOK_LPAREN; i++; break;
@@ -774,7 +794,9 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                               "unexpected character in source");
                 return false;
         }
+        i = ends[i - start - 1];
         tok.span.len = (uint32_t)(i - start);
+        tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
         sc_tokvec_push(out_tokens, tok);
     }
 

@@ -489,11 +489,27 @@ static bool sc_pp_cond_active(const ScPpCondStack *conds, uint32_t depth) {
 
 static bool sc_pp_process_file(ScPpState *pp, ScFileId file_id, ScTokenVec *out);
 
+/* Joins the tokens of `<name>` in `text`, and returns the name, or null for something else. The `<` and
+ * the `>` may be parts of longer tokens, as in <a:> and <a->. */
+static const char *sc_pp_angle_header(const ScPpState *pp, const ScPpTokens *tokens, size_t size, char text[static size]) {
+    size_t used = 0;
+    for (size_t i = 0; i < tokens->len; ++i) {
+        const ScPpSlice part = sc_pp_text(pp->srcmgr, &tokens->data[i]);
+        if (part.len >= size - used) return nullptr;
+        used += sc_pp_copy_text(text + used, part);
+    }
+    text[used] = '\0';
+    if (used < 3 || text[0] != '<' || strchr(text, '>') != text + used - 1) return nullptr;
+    text[used - 1] = '\0';
+    return text + 1;
+}
+
 static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
                           const ScToken *line, size_t count, ScTokenVec *out) {
     ScPpTokens expanded = {};
     /* A directly written header name is already a single preprocessing item. */
-    bool literal = count != 0 && (line[0].kind == SC_TOK_STR_LIT || line[0].kind == SC_TOK_LT);
+    bool literal = count != 0 && (line[0].kind == SC_TOK_STR_LIT ||
+                                  sc_pp_text(pp->srcmgr, &(ScPpToken){ .token = line[0], .spelling = line[0].span }).data[0] == '<');
     bool ok = true;
     if (literal) {
         for (size_t i = 0; i < count; ++i) {
@@ -506,25 +522,11 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
         free(expanded.data);
         return false;
     }
+    char angle[1024 + 2]; /* With the `<` and the `>`. */
     const char *header = nullptr;
-    char angle[1024];
-    if (expanded.len == 1 && expanded.data[0].token.kind == SC_TOK_STR_LIT) {
-        header = sc_intern_str(pp->intern, expanded.data[0].token.sym);
-    } else if (expanded.len > 2 && expanded.data[0].token.kind == SC_TOK_LT &&
-               expanded.data[expanded.len - 1].token.kind == SC_TOK_GT) {
-        size_t used = 0;
-        for (size_t i = 1; i + 1 < expanded.len; ++i) {
-            ScPpSlice text = sc_pp_text(pp->srcmgr, &expanded.data[i]);
-            if (text.len >= sizeof(angle) - used || expanded.data[i].token.kind == SC_TOK_GT) {
-                ok = false;
-                break;
-            }
-            if (text.len > 0) memcpy(angle + used, text.data, text.len);
-            used += text.len;
-        }
-        angle[used] = '\0';
-        if (ok && used > 0) header = angle;
-    }
+    bool quoted = expanded.len == 1 && expanded.data[0].token.kind == SC_TOK_STR_LIT;
+    if (quoted) header = sc_intern_str(pp->intern, expanded.data[0].token.sym);
+    else header = sc_pp_angle_header(pp, &expanded, sizeof angle, angle);
     free(expanded.data);
     if (header == nullptr || header[0] == '\0') {
         sc_diag_error(pp->diag, "SC0024", span, "expected a header name after #include");
@@ -534,7 +536,7 @@ static bool sc_pp_include(ScPpState *pp, ScFileId current, ScSpan span,
     if (sc_pp_is_curated_std_header(header)) {
         /* In quotes, a file of the program's own comes before the built-in header.
          * safec23.h is always built in: the file of that name is for C compilers. */
-        bool own = header != angle && strcmp(header, "safec23.h") != 0;
+        bool own = quoted && strcmp(header, "safec23.h") != 0;
         if (own) file = sc_pp_load_beside(pp, current, header);
         if (file == SC_FILE_NONE) {
             bool has_limits = strcmp(header, "stdint.h") == 0 || strcmp(header, "safec23.h") == 0;

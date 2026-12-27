@@ -208,7 +208,8 @@ static bool paste(ScPpExpander *pp, struct PmRun *run) {
     diag.out = nullptr;
     diag.error_count = 0;
     const bool ok = sc_lex_file(&source, pp->intern, &diag, file, &tokens) && !sc_diag_has_errors(&diag) &&
-                    tokens.len == 2 && tokens.data[0].span.len == total;
+                    tokens.len == 2 && tokens.data[0].span.len == total &&
+                    tokens.data[0].kind != SC_TOK_LBRACKET2 && tokens.data[0].kind != SC_TOK_RBRACKET2; /* Two tokens in C. */
     /* Another macro can complete or stringize an invalid numeric literal. */
     const bool pp_number = !ok && sc_lex_is_pp_number(text, total);
     if (ok || pp_number) {
@@ -250,10 +251,11 @@ static bool stringize(ScPpExpander *pp, struct PmRun *run) {
         }
         space = false;
         const ScPpSlice text = sc_pp_text(pp->srcmgr, &pp->items[tokens[i].what]);
-        for (size_t c = 0; c < text.len; ++c) {
-            value[used++] = text.data[c];
-            if (text.data[c] == '"' || text.data[c] == '\\') spelling[spelled++] = '\\';
-            spelling[spelled++] = text.data[c];
+        const size_t text_start = used;
+        used += sc_pp_copy_text(value + used, text);
+        for (size_t c = text_start; c < used; ++c) {
+            if (value[c] == '"' || value[c] == '\\') spelling[spelled++] = '\\';
+            spelling[spelled++] = value[c];
         }
     }
     value[used] = '\0';

@@ -1,7 +1,8 @@
 /*
  * The macros and their expansion in C23, for stage 0 alone. build/safec23 links
  * pp_expand_host.c over pp_expand.sc instead. A change to the rules must be made in both,
- * and selfhost_wf_test compares them.
+ * and selfhost_wf_test compares them. sc_pp_check_body in pp.c also has those of `#` and
+ * __VA_OPT__.
  */
 
 #include "front/pp_expand.h"
@@ -335,7 +336,8 @@ static bool sc_pp_paste(ScPpExpander *pp, ScPpNode paste, ScPpNode left, ScPpNod
     diag.out = nullptr;
     diag.error_count = 0;
     bool ok = sc_lex_file(&source, pp->intern, &diag, file, &tokens) && !sc_diag_has_errors(&diag) &&
-              tokens.len == 2 && tokens.data[0].span.len == total;
+              tokens.len == 2 && tokens.data[0].span.len == total &&
+              tokens.data[0].kind != SC_TOK_LBRACKET2 && tokens.data[0].kind != SC_TOK_RBRACKET2; /* Two tokens in C. */
     /* Another macro can complete or stringize an invalid numeric literal. */
     bool pp_number = !ok && sc_lex_is_pp_number(text, total);
     if (ok || pp_number) {
@@ -381,10 +383,11 @@ static bool sc_pp_stringize(ScPpExpander *pp, ScToken marker, const ScPpNodes *s
         }
         space = false;
         ScPpSlice text = sc_pp_node_text(pp, tok);
-        for (size_t c = 0; c < text.len; ++c) {
-            value[used++] = text.data[c];
-            if (text.data[c] == '"' || text.data[c] == '\\') spelling[spelled++] = '\\';
-            spelling[spelled++] = text.data[c];
+        const size_t text_start = used;
+        used += sc_pp_copy_text(value + used, text);
+        for (size_t c = text_start; c < used; ++c) {
+            if (value[c] == '"' || value[c] == '\\') spelling[spelled++] = '\\';
+            spelling[spelled++] = value[c];
         }
     }
     value[used] = '\0';

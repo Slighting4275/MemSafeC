@@ -74,7 +74,7 @@ static inline bool sc_pp_identifier(ScToken token) {
     return token.kind == SC_TOK_IDENT || (token.kind >= SC_TOK_KW_AUTO && token.kind <= SC_TOK_KW_BIT_CAST);
 }
 
-/* The spelling of a token, which this only looks up. */
+/* The spelling of a token, which this only looks up. One from the source has its line splices. */
 static inline ScPpSlice sc_pp_text(const ScSourceManager *srcmgr, const ScPpToken *token) {
     if (token->generated.data != nullptr) return token->generated;
     const ScSourceFile *file = sc_srcmgr_get(srcmgr, token->spelling.file_id);
@@ -82,6 +82,16 @@ static inline ScPpSlice sc_pp_text(const ScSourceManager *srcmgr, const ScPpToke
     const size_t offset = ((size_t)token->token.spelling_offset_hi << 32) | token->spelling.offset;
     const size_t len = ((size_t)token->token.spelling_len_hi << 32) | token->spelling.len;
     return (ScPpSlice){ .data = file->content + offset, .len = len };
+}
+
+/* Copies a spelling without its line splices to `out`, which has room for all of it, and returns the length. */
+static inline size_t sc_pp_copy_text(char *out, ScPpSlice text) {
+    size_t len = 0;
+    for (size_t i = 0; i < text.len; ++i) {
+        if (text.data[i] == '\\' && i + 1 < text.len && text.data[i + 1] == '\n') ++i;
+        else out[len++] = text.data[i];
+    }
+    return len;
 }
 
 #endif /* SC_FRONT_PP_EXPAND_H */

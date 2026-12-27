@@ -143,7 +143,7 @@ typedef struct ScToken {
     ScSpan span;
     ScSymId sym;          /* For IDENT, LIFETIME, STR_LIT */
     union {
-        uint64_t int_val; /* INT_LIT, CHAR_LIT */
+        uint64_t int_val; /* INT_LIT, CHAR_LIT. For RBRACKET2, the length of its first `]`. */
         double float_val; /* FLOAT_LIT */
     };
     /* The diagnostic span contains only the low words. Keep the high

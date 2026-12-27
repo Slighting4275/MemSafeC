@@ -575,6 +575,13 @@ static const Case CASES[] = {
     { D "F(x) x\n" D "F(x) #y\nF(1)", "!'#' requires a macro parameter" }, { "#if 0\n" D "F(x) #y\n#endif\n1", "1" },
     /* Digraphs keep their spelling. */
     { "%:define S(x) %:x\nS(<: :> %:%: #)", "\"<: :> %:%: #\"" }, { "%:define C(a, b) a%:%:b\nC(<, :) C(%:, %:) C(x, y)", "<: %:%: xy" }, { D "F(x) %:y\n1", "!'#' requires a macro parameter" },
+    /* An operator goes on after a line splice, which `#` does not spell. */
+    { D "C(a, b) a#\\\n#b\nC(x, y)", "xy" }, { "%\\\n:define C(a, b) a%:\\\n%\\\n\\\n:b\nC(1, 2)", "12" }, { D "F(x) #\\\n\\\nx\nF(1)", "\"1\"" },
+    { D "S(x) #x\nS(a&\\\n&b <\\\n: +\\\n = -\\\n)", "\"a&&b <: + = -\"" }, { D "S(x) #x\nS(\"a\\\nb\")", "\"\\\"ab\\\"\"" },
+    { D "C(a, b) a##b\n" D "S(x) #x\n" D "X(x) S(x)\nX(C(<\\\n<, =))", "\"<<=\"" },
+    /* C has no token of two brackets. */
+    { D "C(a, b) a##b\nC([, [)", "!'##' must produce a single valid token" }, { D "C(a, b) a##b\nC(], :>)", "!'##' must produce a single valid token" },
+    { D "C(a, b) a##b\nC(<:, <:)", "!'##' must produce a single valid token" }, { D "C(a, b) a##b\nC([[, ) C(, ]])", "[[ ]]" },
     /* What looks like such a body and is not. */
     { D "A # b #\nA", "# b #" }, { D "F(int) #int\nF(1)", "\"1\"" }, { D "V(...) __VA_OPT__(a) __VA_OPT__(b) ## __VA_OPT__(c)\nV(1)", "a bc" },
     { D "V(...) __VA_OPT__((a ## b) (## c))\nV(1)", "!'##' must produce a single valid token" }, { D "V(...) [__VA_OPT__()##__VA_OPT__()]\nV(1)", "[]" },

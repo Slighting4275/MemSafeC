@@ -796,6 +796,14 @@ static void test_include_search(void) {
     write_file("assert.h", "7\n");
     write_file("src/safec23.h", "8\n");
     write_file("src/string.h", "#include <string.h>\n9\n");
+    /* Names whose first or last byte makes another token with the `<` or the `>`. */
+    write_file("inc/a:", "11\n");
+    write_file("inc/a%", "12\n");
+    write_file("inc/:a", "13\n");
+    write_file("inc/%a", "14\n");
+    write_file("inc/::", "15\n");
+    write_file("inc/a-", "16\n");
+    write_file("inc/<a", "17\n");
     const char *const dirs[] = { "dir", "inc" };
     const ScPpOptions two = { .include_dirs = dirs, .include_dir_count = 2 };
     const ScPpOptions tu = { .tu_include_dirs = dirs, .tu_include_dir_count = 2 };
@@ -818,6 +826,20 @@ static void test_include_search(void) {
         { "src/a.sc", "#include \"safec23.h\"\n1\n", 1, nullptr },   /* Always the built-in one. */
         { "src/a.sc", "#include \"string.h\"\n", 9, nullptr },
         { "src/a.sc", "#include \"stdint.h\"\nINT8_MAX\n", 127, nullptr },
+        { "a.sc", "#include <a:>\n", 11, nullptr },
+        { "a.sc", "#include <a%>\n", 12, nullptr },
+        { "a.sc", "#include <:a>\n", 13, nullptr },
+        { "a.sc", "#include <%a>\n", 14, nullptr },
+        { "a.sc", "#include <::>\n", 15, nullptr },
+        { "a.sc", "#include <a->\n", 16, nullptr },
+        { "a.sc", "#include <<a>\n", 17, nullptr },
+        { "a.sc", "#include <\\\n:a>\n", 13, nullptr },
+        { "a.sc", "%:define H <a:>\n%:include H\n", 11, nullptr },
+        { "a.sc", "#include <a->b>\n", 0, "SC0024" },
+        { "a.sc", "#include <a>>\n", 0, "SC0024" },
+        { "a.sc", "#include <a:> 1\n", 0, "SC0024" },
+        { "a.sc", "#include <:>\n", 0, "SC0025" },
+        { "a.sc", "#include <:\n", 0, "SC0024" },
     };
     for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; ++i) {
         ok &= expands_to(CASES[i].path, CASES[i].src, &two, CASES[i].value, CASES[i].code);
