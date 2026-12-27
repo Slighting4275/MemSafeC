@@ -4,6 +4,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [20.7.0] - 2026-12-27
+
 ### Digraphs and operators over line splices (`fix/pp-parse-strictness`)
 
 - **New spellings (`src/front/lex.sc`, `src/front/lex.c`):** `<:`, `:>`, `<%`, `%>`, `%:` and `%:%:` now mean `[`, `]`, `{`, `}`, `#` and `##`, as in C23. They were errors before, or two operators in the body of a macro, so `#define F(x) %:y` got past the check of macro bodies. `#` keeps the spelling, as C23 requires. `<:<:` and `:>:>` begin and end attributes, also when only one of the two is a digraph.
