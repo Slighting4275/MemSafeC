@@ -265,6 +265,7 @@ typedef struct ScMirFunc {
     ScSpan span;
     ScType *ret_type;
     bool is_unsafe;
+    bool has_unsafe; /* It has an unsafe block. */
     bool is_static;
     bool address_taken;
     const ScSymId *requires_locks; /* The mutexes its callers hold */

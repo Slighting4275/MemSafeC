@@ -1844,7 +1844,7 @@ static void sc_lower_stmt_impl(ScLowerCtx *lc, const ScStmt *s) {
     switch (s->kind) {
         case SC_STMT_BLOCK: {
             bool prev_unsafe = lc->in_unsafe;
-            if (s->block.is_unsafe) lc->in_unsafe = true;
+            if (s->block.is_unsafe) lc->in_unsafe = lc->fn->has_unsafe = true;
             sc_enter_scope(lc);
             for (size_t i = 0; i < s->block.count; ++i) {
                 sc_lower_stmt(lc, s->block.stmts[i]);

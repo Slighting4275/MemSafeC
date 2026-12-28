@@ -80,7 +80,7 @@ static void sc_walk_below(ScDropWalk *w, ScWalkValues *values, uint32_t slot) {
             ScRegionView memory = sc_region_memory(w->caller, id);
             for (uint32_t i = 0; i < sc_region_width(memory); ++i) {
                 uint32_t next = memory.slot + i;
-                if (values->seen[next]) continue;
+                if (values->seen[next] || sc_region_unused(w->caller, memory.layout, i)) continue;
                 values->seen[next] = true;
                 sc_walk_add_value(w, values, next, 3);
                 pending[count++] = next;
