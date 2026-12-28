@@ -34,6 +34,7 @@ typedef struct ScLoan {
     const ScType *base; /* What that path starts from, or nullptr if the loan has no path. */
     bool is_mut;
     bool is_two_phase;
+    bool may_copy; /* It can be the same reference as a parent, not only one into its object. */
     const ScStmt *arena_region;
     uint32_t object; /* The arena object it was issued for, or 0. */
     ScSpan origin_span;
@@ -43,6 +44,7 @@ typedef struct ScBorrowState {
     uint8_t *roots; /* Immutable site index on scratch only. Bit 1 marks mutable sites. */
     const ScType **types; /* What each holder refers to, on scratch only. */
     uint32_t *below; /* One more than the loan that stands for what a parameter leads to, for its holder. */
+    ScBitSet same; /* Scratch: the loans of an access and those that they may copy. */
     bool derived_mutable;
     bool output_changed;
     ScBitSet *loans;          /* [n_locals], each bitset has n_loans bits */
@@ -134,6 +136,7 @@ static void sc_bstate_alloc(ScArena *arena, ScBorrowState *bs,
     bs->roots = nullptr;
     bs->types = nullptr;
     bs->derived_mutable = false;
+    bs->same = sc_bitset_new(arena, n_loans);
     bs->loans = sc_arena_alloc_array(arena, ScBitSet, n_locals);
     for (uint32_t l = 0; l < n_locals; ++l) {
         bs->loans[l] = sc_bitset_new(arena, n_loans);
@@ -182,6 +185,43 @@ static bool sc_bstate_equals(const ScBorrowState *a, const ScBorrowState *b, uin
     return true;
 }
 
+/* A reference that a call hands out can be one that it was given, and then its
+ * loan says no more than that it comes from that one. Collect the loans of an
+ * access through it and those that they may copy. */
+static bool sc_same_loans(ScBorrowState *st, uint32_t n_locals, const ScLoan *loans, uint32_t n_loans, ScMirPlace access) {
+    if (!access.has_deref || access.local >= n_locals) return false;
+    const ScBitSet *own = &st->loans[access.local];
+    bool found = false;
+    for (uint32_t k = 0; k < n_loans && !found; ++k) found = loans[k].may_copy && sc_bitset_test(own, k);
+    if (!found) return false;
+    sc_bitset_clear_all(&st->same);
+    (void)sc_bitset_union_with(&st->same, own);
+    bool changed;
+    do {
+        changed = false;
+        for (uint32_t k = 0; k < n_loans; ++k)
+            if (loans[k].may_copy && sc_bitset_test(&st->same, k)) changed |= sc_bitset_union_with(&st->same, &loans[k].parents);
+    } while (changed);
+    return true;
+}
+
+/* Whether `site` left one of those loans in another way than the access did. */
+static bool sc_leaves_same(const ScBorrowState *st, const ScLoan *loans, uint32_t site, const ScBitSet *own) {
+    const ScBitSet *parents = &loans[site].parents;
+    if (parents->words == nullptr || sc_bitset_test(&st->same, site)) return false;
+    for (uint32_t w = 0; w < parents->num_words; ++w)
+        if (parents->words[w] & st->same.words[w] & ~own->words[w]) return true;
+    return false;
+}
+
+static bool sc_same_conflict(const ScBorrowState *st, const ScLoan *loans, uint32_t site, const ScBitSet *own) {
+    if (sc_leaves_same(st, loans, site, own)) return true;
+    const ScBitSet *row = &loans[site].ancestors;
+    for (uint32_t k = 0; k < row->num_bits; ++k)
+        if (sc_bitset_test(row, k) && sc_leaves_same(st, loans, k, own)) return true;
+    return false;
+}
+
 static void sc_invalidate_conflicting(ScBorrowState *st,
                                       uint32_t n_locals,
                                       const ScLoan *loans,
@@ -205,6 +245,7 @@ static void sc_invalidate_conflicting(ScBorrowState *st,
 #ifdef SC_VERIFY_GD9_COST
     ++folds;
 #endif
+    bool same = sc_same_loans(st, n_locals, loans, n_loans, access_place);
     /* A conflict depends on the site and the access, never on which
      * holder contains the site. Invalidation leaves origin rows unchanged.
      * Compute one word at a time so scratch space is constant. */
@@ -221,7 +262,8 @@ static void sc_invalidate_conflicting(ScBorrowState *st,
             if (!is_write && ln->is_two_phase) continue;
             if (is_write || ln->is_mut) {
                 if (!sc_place_conflicts(ln->place, access_place) &&
-                    !sc_ancestor_conflict(loans, ln, st, n_locals, access_place)) continue;
+                    !sc_ancestor_conflict(loans, ln, st, n_locals, access_place) &&
+                    !(same && sc_same_conflict(st, loans, k, &st->loans[access_place.local]))) continue;
                 conflicts |= (uint64_t)1 << (k % 64);
             }
         }
@@ -837,9 +879,11 @@ static void sc_create_loans(ScArena *arena, const ScMirFunc *fn, const ScMirStmt
             loan.is_two_phase = s->is_two_phase;
         } else if (n == 0 && sc_call_issues_loan(s)) {
             loan.is_mut = s->return_sources == nullptr || sc_type_is_mut_borrow(fn->locals[s->dst.local].type);
+            for (const ScLoanEffect *r = row; r != nullptr; r = r->next) loan.may_copy |= r->returned_parent && r->may_copy;
         } else {
             while (!row->issues) row = row->next;
             loan.is_mut = row->is_mut;
+            loan.may_copy = row->may_copy;
             row = row->next;
         }
         for (uint32_t k = 0; k < stride; ++k) {

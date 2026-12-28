@@ -1133,12 +1133,13 @@ static void sc_write_through(ScLowerCtx *lc, const ScExpr *e, ScMirPlace place, 
     sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = span, .dst = *through, .src = storage });
 }
 
-/* Structural extraction cannot name a pointer returned by a call. Its
+/* Structural extraction cannot name a pointer or slice returned by a call. Its
  * evaluated holder is still available. Keep the full reference path for
  * region analysis and use a conservative root for borrow conflicts. */
 static bool sc_computed_pointer(const ScLowerCtx *lc, ScMirPlace storage, ScMirPlace *out) {
-    if (!storage.has_deref || storage.local >= lc->fn->local_count ||
-        lc->fn->locals[storage.local].type->kind != SC_TY_PTR) return false;
+    if (!storage.has_deref || storage.local >= lc->fn->local_count) return false;
+    const ScType *holder = lc->fn->locals[storage.local].type;
+    if (holder->kind != SC_TY_PTR && !(holder->kind == SC_TY_SLICE && !sc_type_is_owned(holder))) return false;
     *out = sc_place_local(storage.local);
     out->has_deref = true;
     out->has_index = storage.has_index;
@@ -1237,10 +1238,12 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                     .dst = sc_place_local(tmp),
                     .src = pl,
                 });
-                if (pl.has_deref && storage.local == pl.local) {
+                if (pl.has_deref) {
                     sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = pl, .src = storage });
                 }
                 sc_write_through(lc, e->take.place, pl, storage, e->span);
+            } else if (sc_computed_pointer(lc, storage, &pl)) {
+                sc_mir_emit(lc, (ScMirStmt){ .kind = SC_MIR_DEREF_WRITE, .span = e->span, .dst = pl, .src = storage });
             }
             return tmp;
         }

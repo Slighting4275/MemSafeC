@@ -1674,10 +1674,21 @@ static void sc_region_check_arguments(const ScRegionCheck *check, const ScBitSet
     }
 }
 
+/* A call uses the references it is given, also one that came out of a record. */
+static void sc_region_use_arguments(ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *call) {
+    if (!check->summarize) return;
+    for (uint32_t a = 0; a < call->call_arg_count; ++a) {
+        uint32_t local = call->ref_args[a];
+        if (local < check->fn->local_count && sc_type_is_reference(check->fn->locals[local].type))
+            (void)sc_region_read_value(check, sc_region_pointer(check, state, local), nullptr, call->span);
+    }
+}
+
 static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStmt *stmt, ScDiagEngine *diag) {
     const ScRegionCheck *callee = sc_region_callee(check->program, stmt->callee_name);
     ScRegionView dst = sc_region_local_view(check, stmt->dst);
     sc_region_check_arguments(check, state, stmt, diag);
+    sc_region_use_arguments(check, state, stmt);
     if (callee == nullptr) {
         sc_region_opaque_call(check, state, stmt, dst, diag);
         return true;
@@ -1780,7 +1791,9 @@ static void sc_region_relate(const ScRegionCheck *check, ScLoanCall *call, ScLoa
     for (ScLoanRange *r = row->sources; r != nullptr; r = r->next) {
         ScRefRelation how = sc_type_ref_relation(sc_type_pointee(sc_region_holder_type(check, r->first)), to);
         if (row->returned_parent && r->direct) how = (ScRefRelation){ .derived = true };
-        if (!how.copied && !how.derived) how = (ScRefRelation){ .copied = true, .derived = true };
+        /* If it can be either, count it as derived: a loan of its own also covers the same reference. */
+        row->may_copy |= how.copied && (how.derived || row->returned_parent);
+        if (how.derived || !how.copied) how = (ScRefRelation){ .derived = true };
         r->copied = how.copied;
         r->derived = how.derived;
         row->issues |= how.derived && !row->returned_parent;

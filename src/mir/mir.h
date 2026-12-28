@@ -134,6 +134,7 @@ typedef struct ScLoanEffect {
     bool taken; /* The destinations get the call's own mutable loan, derived from the sources. */
     bool issues;   /* Some source is derived: the row gets a loan of its own. */
     bool is_mut;   /* That loan can be written through. */
+    bool may_copy;  /* That loan can also be the same reference as one of its sources. */
     struct ScLoanEffect *next;
 } ScLoanEffect;
 
