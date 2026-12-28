@@ -6,7 +6,7 @@ typedef struct {
     bool missing, different, diverged, complete, equal_field;
     bool parent_or, replace_gain, region_or, region_hit, region_end;
     bool alias_and, alias_hit, root_or, root_hit, root_end, empty;
-    bool skip_and, conflict_or, phase_or, mode_and, invalid, arena;
+    bool skip_and, conflict_or, apart_or, phase_or, mode_and, invalid, arena;
 } BorrowCode;
 
 static bool borrow_choice(Source *s,const char *alternate,const char *normal) {
@@ -72,7 +72,7 @@ static bool borrow_decode(const BuUnits *bits,const char *unit,BorrowCode *p) {
     need(&s,";if(access.has_deref && access.local<count && sc_bitset_intersects(row,&st->loans[access.local])){"
         "if(sc_place_conflicts(child->place,access)");
     p->alias_and=borrow_choice(&s,"&&","||");
-    need(&s,"sc_projected_conflict(loans,child,&st->loans[access.local],access))return");
+    need(&s,"sc_projected_conflict(loans,child,&st->loans[access.local],st->types[access.local],access))return");
     p->alias_hit=loan_literal(&s);
     need(&s,";}for(uint32_t w=0;w<row->num_words;++w){uint64_t pending=row->words[w];"
         "for(uint32_t k=64*w;pending!=0;++k,pending>>=1){if((pending&1)");
@@ -95,6 +95,7 @@ static bool borrow_decode(const BuUnits *bits,const char *unit,BorrowCode *p) {
         "uint32_t n_loans,ScMirPlace access_place,bool is_write,uint32_t skip_local,ScSpan conflict_span,"
         "const char *reason){if(!access_place.has_deref&&access_place.local<n_locals&&st->roots&&!st->roots[access_place.local])return;"
         "if(!is_write&&st->roots&&!st->derived_mutable&&access_place.local<n_locals&&!(st->roots[access_place.local]&2))return;"
+        "bool apart=sc_loans_apart(st,n_locals,loans,n_loans,access_place);"
         "for(uint32_t w=0;w<(n_loans/64+(n_loans%64!=0));++w){uint64_t present=0;"
         "for(uint32_t l=0;l<n_locals;++l){if(l==skip_local");
     p->skip_and=borrow_choice(&s,"&&","||");
@@ -106,7 +107,9 @@ static bool borrow_decode(const BuUnits *bits,const char *unit,BorrowCode *p) {
     p->mode_and=borrow_choice(&s,"&&","||");
     need(&s,"ln->is_mut){if(!sc_place_conflicts(ln->place,access_place)");
     p->conflict_or=borrow_choice(&s,"||","&&");
-    need(&s,"!sc_ancestor_conflict(loans,ln,st,n_locals,access_place))continue;conflicts|=(uint64_t)1<<(k%64);}}"
+    need(&s,"!sc_ancestor_conflict(loans,ln,st,n_locals,access_place)&&!(apart");
+    p->apart_or=borrow_choice(&s,"||","&&");
+    need(&s,"sc_apart_conflict(st,loans,k)))continue;conflicts|=(uint64_t)1<<(k%64);}}"
         "if(!conflicts)continue;for(uint32_t l=0;l<n_locals;++l){if(l==skip_local||st->invalid[l])continue;"
         "if(!(st->loans[l].words[w]&conflicts))continue;st->invalid[l]=");
     p->invalid=loan_literal(&s);
@@ -119,9 +122,10 @@ static bool borrow_steps(BorrowCode p) {
     /* Empty scans and base cases. */
     if (p.test_out || p.intersect_end || p.missing || p.different || !p.complete ||
         p.region_end || p.empty || p.root_end) return false;
-    for (unsigned v=0;v<256;v++) {
+    for (unsigned v=0;v<1024;v++) {
         bool a=v&1,b=v&2,other=v&4,prior=v&8,member=v&16,allocated=v&32;
         bool distinct=v&64,deref_match=v&128;
+        bool found=v&256,left=v&512;
         /* For bit=64q+r the decoded mask has just r set. For the word
          * scan, other summarizes intersection at all remaining positions. */
         if ((a!=p.test_zero)!=a) return false;
@@ -152,11 +156,12 @@ static bool borrow_steps(BorrowCode p) {
          * prior=already invalid, allocated=phase, distinct=skip, deref_match=mutable.
          * Invalid holders are skipped on all later words. */
         bool skip=p.skip_and?(distinct&&prior):(distinct||prior);
-        bool separated=p.conflict_or?(!a||!b):(!a&&!b);
+        bool parted=p.apart_or?(found||left):(found&&left);
+        bool separated=(p.conflict_or?(!a||!b):(!a&&!b)) && !parted;
         bool reserved=p.phase_or?(!other||allocated):(!other&&allocated);
         bool mode=p.mode_and?(other&&deref_match):(other||deref_match);
         bool writes=!skip && member && !reserved && mode && !separated;
-        bool witness=!distinct && member && (a||b) && (other||(!allocated&&deref_match));
+        bool witness=!distinct && member && (a||b||(found&&left)) && (other||(!allocated&&deref_match));
         if (writes!=(!prior&&witness) || (writes?p.invalid:prior)!=(prior||witness) ||
             (writes&&p.arena)) return false;
     }
@@ -174,6 +179,8 @@ static bool borrow_mutant(BuUnits *bits,char *unit,char *source,const char *anch
     return bitset_restore(bits,at,op) && rejected;
 }
 
+#include "depth_rules.h"
+
 static int borrow_transfer_proof(BuUnits *bits,const char *borrow_path) {
     static char unit[512*1024];
     BorrowCode p={};
@@ -181,14 +188,15 @@ static int borrow_transfer_proof(BuUnits *bits,const char *borrow_path) {
     if (!read_preprocessed(borrow_path,unit,sizeof unit) ||
         !loan_decode(bits,unit,&rows) || !loan_row_induction(rows) ||
         !borrow_decode(bits,unit,&p) || !borrow_steps(p) ||
-        !verify_borrow_projection_source(unit) || !admit_solver(unit)) return 1;
+        !verify_borrow_projection_source(unit) || !admit_solver(unit) || !depth_proof(unit)) return 1;
     if (!borrow_mutant(bits,unit,bits->core_raw,"bool sc_bitset_core_test(","_sc_cmp_x != ","_sc_cmp_x == ") ||
         !borrow_mutant(bits,unit,bits->core_raw,"bool sc_bitset_core_intersects("," & (*({"," | (*({") ||
         !borrow_mutant(bits,unit,unit,"if (a.fields[i]","!=","==") ||
         !borrow_mutant(bits,unit,unit,"changed |= sc_bitset_union_with(row","|="," =") ||
         !borrow_mutant(bits,unit,unit,"static bool sc_ancestor_in_region(","&&","||") ||
         !borrow_mutant(bits,unit,unit,"sc_place_conflicts(child->place, access)","||","&&") ||
-        !borrow_mutant(bits,unit,unit,"if (is_write || ln->is_mut)","||","&&")) return 1;
-    puts("PASS borrow transfer induction: 7 source bodies, 7 semantic mutants rejected");
+        !borrow_mutant(bits,unit,unit,"if (is_write || ln->is_mut)","||","&&") ||
+        !borrow_mutant(bits,unit,unit,"!(apart ","&&","||")) return 1;
+    puts("PASS borrow transfer induction: 7 source bodies, 8 semantic mutants rejected");
     return 0;
 }

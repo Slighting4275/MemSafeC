@@ -4,13 +4,13 @@
  * Each loop contributes its body once, for the arbitrary prefix step. */
 typedef struct { const char *name, *word; } MirRule;
 static const MirRule mir_rules[]={
-    {"INIT",""},{"MOVE","W"},{"TAKE","W"},{"BORROW","ADICSV"},
+    {"INIT",""},{"MOVE","W"},{"TAKE","W"},{"BORROW","ADIGCSV"},
     {"COPY_BORROW","CUV"},{"READ_PLACE","R"},{"WRITE_PLACE","W"},
     {"DEREF_READ","RD"},{"DEREF_WRITE","WD"},{"NULL_CHECK",""},
     {"ASSUME_NONNULL",""},{"ASSUME_NULL",""},{"TAG_CHECK",""},
     {"ASSUME_TAG",""},{"RESET_TAG",""},{"ARENA_ENTER",""},
     {"ARENA_EXIT","MEV"},{"ARENA_RESET",""},{"ARENA_FREE",""},
-    {"BOUNDS_CHECK",""},{"CALL","DDMWWAACSV"},{"DROP","DWW"},
+    {"BOUNDS_CHECK",""},{"CALL","DDMWWWGAACSVU"},{"DROP","DWW"},
     {"RETURN_VAL","D"},{"REF","CUV"},{"NONNULL_STORE",""}
 };
 enum { MIR_RULES=sizeof mir_rules/sizeof *mir_rules };
@@ -37,6 +37,8 @@ static bool effect_step(char op) {
             spec=x||y||(z&&guard);
             if ((x&&!low)||(X&&!high)) return false;
             break;
+        case 'G': /* the fact for earlier runs of a site also takes over the site's */
+            low=x||(guard&&y); high=X||(guard&&Y); spec=x||(y&&guard); break;
         case 'U': /* union after clear */
             low=x|y; high=X|Y; spec=x||y; break;
         case 'C': low=high=spec=false; break;
@@ -108,13 +110,15 @@ static bool block_word(const char *unit) {
         char op=0;
         if (take(&s,"growth")) {
             if (!need(&s,"|=")) return false;
-            if (!take(&s,"sc_extend_ancestry") && !need(&s,"sc_apply_loan_call")) return false;
+            op=take(&s,"sc_age_loan")?'G':'A';
+            if (op=='A' && !take(&s,"sc_extend_ancestry") && !need(&s,"sc_apply_loan_call")) return false;
             if (!need(&s,"(")) return false;
-            ++gains; op='A';
+            ++gains;
         } else if (take(&s,"sc_report_if_invalid")) op='D';
         else if (take(&s,"sc_bitset_clear_all")) op='C';
         else if (take(&s,"sc_bitset_set")) op='S';
-        else if (take(&s,"sc_bitset_union_with")) op='U';
+        else if (take(&s,"sc_bitset_union_with")||take(&s,"sc_loan_assign")) op='U';
+        else if (take(&s,"sc_write_through_holders")) op='W';
         else if (take(&s,"sc_bitset_test")) op='M';
         else if (take(&s,"sc_ancestor_in_region")) op='E';
         else if (take(&s,"sc_invalidate_conflicting")) {
@@ -141,7 +145,7 @@ static bool block_word(const char *unit) {
     }
     for (int i=0;i<MIR_RULES;i++)
         if (!seen[i] || mir_rules[i].word[cursor[i]]) return false;
-    return !active && gains==3 && need(&s,"} return growth;}");
+    return !active && gains==5 && need(&s,"} return growth;}");
 }
 
 typedef struct { bool fill, strict, flip; } IssueCode;
@@ -245,37 +249,60 @@ static bool site_rank(int issue,int parameter,int increment) {
         consequence((Form){{-increment,0,-1,0,0,1}},premises,(unsigned[]){1,0,1,1,1},5);
 }
 
-/* Arbitrary flattened statement prefix. Count and materialization are
- * separate source loops. Their increments must agree for every tag.
- * The parameter suffix uses the same test in count and seed passes. */
+/* Arbitrary flattened statement prefix. Counting, mapping and creation use one
+ * function for the loans of a statement, and it depends on nothing that they
+ * change. The rank is affine in that number, so it is enough to check it for
+ * two values. The parameter suffix uses the same test in count and seed passes. */
 static bool caller_steps(const char *unit) {
     const char *fn=strstr(unit,"static void sc_check_borrows_func(");
     if (!fn) return false;
-    Source count={.next=strstr(fn,"if (fn->blocks[b].stmts[i].kind")};
-    Source map={.next=strstr(fn,"if (bb->stmts[i].kind")};
+    Source stride={.next=strstr(unit,"static uint32_t sc_loan_stride(")};
+    Source create={.next=strstr(unit,"static void sc_create_loans(")};
+    Source count={.next=strstr(fn,"uint32_t issued = sc_issued_loans(fn, stmt)")};
+    Source map={.next=strstr(fn,"uint32_t issued = sc_issued_loans(fn, &bb->stmts[i])")};
     Source seed={.next=strstr(fn,"if (!local->is_param")};
     Source result={.next=strstr(fn,"return regions_ok")};
-    if (!count.next||!map.next||!seed.next||!result.next) return false;
-    need(&count,"if(fn->blocks[b].stmts[i].kind==SC_MIR_BORROW");
-    bool count_and=borrow_choice(&count,"&&","||");
-    need(&map,"if(bb->stmts[i].kind==SC_MIR_BORROW");
-    bool map_and=borrow_choice(&map,"&&","||");
+    if (!stride.next||!create.next||!count.next||!map.next||!seed.next||!result.next) return false;
+    if (!need(&stride,"static uint32_t sc_loan_stride(const ScMirFunc *fn,const ScMirStmt *s){return fn->has_loop&&"
+        "(s->kind==SC_MIR_CALL||s->arena_region!=nullptr)?2:1;}static uint32_t sc_issued_loans(const ScMirFunc *fn,const ScMirStmt *s){"
+        "uint32_t count=s->kind==SC_MIR_BORROW||sc_call_issues_loan(s);if(s->kind==SC_MIR_CALL&&s->loan_call!=nullptr){"
+        "if(s->loan_call->issued>(4294967295U)/2-1)abort();count+=s->loan_call->issued;}return count*sc_loan_stride(fn,s);}")) return false;
+    create.next=strstr(create.next,"for (uint32_t k = 0; k <");
+    if (!create.next) return false;
+    need(&create,"for(uint32_t k=0;k<stride;++k){loan.id=first+n");
+    bool packed=borrow_choice(&create,"+","*");
+    if (!need(&create,"stride+k;")) return false;
+    need(&count,"uint32_t issued=sc_issued_loans(fn,stmt);if(issued");
+    bool under=borrow_choice(&count,"<",">");
+    need(&map,"uint32_t issued=sc_issued_loans(fn,&bb->stmts[i]);stmt_maps[b][i]=issued");
+    bool map_none=borrow_choice(&map,"==","!=");
     need(&seed,"if(!local->is_param");
     bool seed_and=borrow_choice(&seed,"&&","||");
     need(&result,"return regions_ok");
     bool accept_or=borrow_choice(&result,"||","&&");
-    if (!need(&count,"fn->blocks[b].stmts[i].return_sources!=nullptr){if(n_loans==(4294967295U))abort();n_loans++;}") ||
-        !need(&map,"returned){stmt_maps[b][i]=lid;") ||
+    if (under || !need(&count,"(4294967295U)-n_loans)abort();n_loans+=issued;}}") ||
+        !need(&map,"0?lid:(4294967295U);sc_create_loans(arena,fn,&bb->stmts[i],loans,n_loans,lid);lid+=issued;}}") ||
         !need(&seed,"!sc_type_is_reference(local->type))continue;") ||
         !need(&result,"!sc_diag_has_errors(diag);}")) return false;
-    for (unsigned v=0;v<128;v++) {
-        bool issue=v&1,returned=v&2,param=v&4,reference=v&8,ok=v&16,errors=v&32,emits=v&64;
-        unsigned counted=count_and?(issue&&returned):(issue||returned);
-        unsigned assigned=map_and?(issue&&returned):(issue||returned);
-        if (counted!=(issue||returned) || counted!=assigned) return false;
+    /* The ids that creation writes are those that the statement counts. */
+    for (unsigned rows=0;rows<16;rows++) for (unsigned step=1;step<=2;step++) {
+        uint64_t written=0;
+        for (unsigned n=0;n<rows;n++) for (unsigned k=0;k<step;k++) {
+            unsigned id=packed?n+step+k:n*step+k;
+            if (written>>id&1) return false;
+            written|=1ULL<<id;
+        }
+        if (written!=(1ULL<<(rows*step))-1) return false;
+    }
+    for (unsigned issued=0;issued<=4;issued++) {
+        if ((issued?!map_none:map_none)!=(issued!=0)) return false;
+        if (!site_rank((int)issued,0,(int)issued)) return false;
+    }
+    for (unsigned v=0;v<32;v++) {
+        bool param=v&1,reference=v&2,ok=v&4,errors=v&8,emits=v&16;
         bool skip=seed_and?(!param&&!reference):(!param||!reference);
         if ((!skip)!=(param&&reference)) return false;
-        if (!site_rank(counted,0,assigned) || !site_rank(0,param&&reference,!skip)) return false;
+        if (!site_rank(0,param&&reference,!skip)) return false;
         /* Errors at entry include region diagnostics. Extend by the
          * next function, including skipped and empty functions. */
         bool has=errors||emits;
@@ -382,7 +409,7 @@ static int block_proof(BuUnits *bits,const char *unit_path) {
         !reject_cleanup_mutation(unit,"growth |= sc_extend_ancestry(loans, lid",7,' ',block_word) ||
         !reject_cleanup_mutation(unit,"SC_MIR_NONNULL_STORE,",7,'X',block_word) ||
         !reject_cleanup_mutation(unit,"s->ref_kind !=",12,'=',prefix_steps) ||
-        !caller_mutant(unit,"if (bb->stmts[i].kind == SC_MIR_BORROW ","&&") ||
+        !caller_mutant(unit,"stmt_maps[b][i] = issued ","==") ||
         !caller_mutant(unit,"return regions_ok ","||")) return 1;
     puts("PASS borrow composition: 25 MIR kinds, block prefix, site mapping, program decision, 7 rejected mutations");
     return 0;

@@ -24,7 +24,8 @@ static bool sweep_decode(const BuUnits *bits,const char *unit,SweepCode *p) {
     s=(Source){.next=strstr(unit,"static void sc_bstate_alloc(")};
     if (!s.next) return false;
     need(&s,"static void sc_bstate_alloc(ScArena *arena,ScBorrowState *bs,uint32_t n_locals,uint32_t n_loans){"
-        "bs->roots=nullptr;bs->derived_mutable=false;bs->loans=((ScBitSet *)sc_arena_calloc_aligned((arena),(n_locals),sizeof(ScBitSet),alignof(ScBitSet)));"
+        "bs->roots=nullptr;bs->types=nullptr;bs->derived_mutable=false;bs->sources=sc_bitset_new(arena,n_loans);"
+        "bs->around=sc_bitset_new(arena,n_loans);bs->apart=sc_bitset_new(arena,n_loans);bs->loans=((ScBitSet *)sc_arena_calloc_aligned((arena),(n_locals),sizeof(ScBitSet),alignof(ScBitSet)));"
         "for(uint32_t l=0;l<");
     p->short_rows=borrow_choice(&s,"n_loans","n_locals");
     need(&s,";++l){bs->loans[l]=sc_bitset_new(arena,");
@@ -211,7 +212,7 @@ static int decision_proof(const char *path) {
 /* One arbitrary caller argument. Every selected formal leaf contributes
  * by existential projection, even if other leaves map to this argument. */
 typedef struct {
-    bool noncall, nonref, single, reverse, unknown, either, selected, fallback;
+    bool noncall, nonref, single, reverse, unknown, either, loaded, selected, fallback;
 } ReturnCode;
 
 static bool return_decode(const char *unit,ReturnCode *p) {
@@ -236,23 +237,29 @@ static bool return_decode(const char *unit,ReturnCode *p) {
     need(&s,"sc_bitset_test(result,SC_REGION_UNKNOWN);for(uint32_t j=0;j<summary->input_count;++j){"
         "uint32_t arg=summary->inputs[j].arg;if(arg<s->call_arg_count");
     p->either=borrow_choice(&s,"||","&&");
-    need(&s,"sc_bitset_test(result,SC_REGION_NULL+1+j))s->return_sources[arg]=");
+    need(&s,"summary->inputs[j].member");
+    p->loaded=borrow_choice(&s,"!=","==");
+    need(&s,"SC_LOCAL_NONE&&sc_bitset_test(result,SC_REGION_NULL+1+j))s->return_sources[arg]=");
     p->selected=loan_literal(&s);
     need(&s,";}}if(unknown){for(size_t a=0;a<s->call_arg_count;++a)s->return_sources[a]=");
     p->fallback=loan_literal(&s);
     return need(&s,";}}}}");
 }
 
+/* An input that is a reference loaded from an argument is not a source by that
+ * argument: the exported row for the result names the holder it was loaded
+ * from. Mask and rows together have to cover each selected input. */
 static bool return_induction(ReturnCode p) {
     if (p.either || p.reverse || p.single) return false; /* bounds, null and cardinality */
-    for (unsigned v=0;v<256;v++) {
-        bool call=v&1,ref=v&2,summary=v&4,opaque=v&8,formal=v&16,arg=v&32,prefix=v&64,actual=v&128;
+    for (unsigned v=0;v<512;v++) {
+        bool call=v&1,ref=v&2,summary=v&4,opaque=v&8,formal=v&16,arg=v&32,prefix=v&64,actual=v&128,loaded=v&256;
         bool export_mask=(call!=p.noncall)&&(ref!=p.nonref);
         if (export_mask!=(call&&ref)) return false;
         if (!export_mask) continue;
         /* Prefix is false at j=0. A formal outside the actual range
          * has arg=false for every queried valid destination. */
-        bool next=arg&&formal?p.selected:prefix;
+        bool named=arg&&formal&&loaded==p.loaded, row=arg&&formal&&loaded;
+        bool mask=named?p.selected:prefix, next=mask||row;
         if (next!=(prefix||(arg&&formal)) || next<prefix) return false;
         bool unknown=!summary || (opaque!=p.unknown);
         bool selected=unknown?p.fallback:next;

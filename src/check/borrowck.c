@@ -44,8 +44,9 @@ typedef struct ScBorrowState {
     uint8_t *roots; /* Immutable site index on scratch only. Bit 1 marks mutable sites. */
     const ScType **types; /* What each holder refers to, on scratch only. */
     uint32_t *below; /* One more than the loan that stands for what a parameter leads to, for its holder. */
-    ScBitSet same;  /* Scratch: one loan of an access and those that it may copy. */
-    ScBitSet apart; /* Scratch: the loans that left one of these in another way. */
+    ScBitSet sources; /* Scratch: the loans that one loan of an access may copy. */
+    ScBitSet around;  /* Scratch: the same without the paths through one of them. */
+    ScBitSet apart;   /* Scratch: the loans that left one of the sources in another way. */
     bool derived_mutable;
     bool output_changed;
     ScBitSet *loans;          /* [n_locals], each bitset has n_loans bits */
@@ -137,7 +138,8 @@ static void sc_bstate_alloc(ScArena *arena, ScBorrowState *bs,
     bs->roots = nullptr;
     bs->types = nullptr;
     bs->derived_mutable = false;
-    bs->same = sc_bitset_new(arena, n_loans);
+    bs->sources = sc_bitset_new(arena, n_loans);
+    bs->around = sc_bitset_new(arena, n_loans);
     bs->apart = sc_bitset_new(arena, n_loans);
     bs->loans = sc_arena_alloc_array(arena, ScBitSet, n_locals);
     for (uint32_t l = 0; l < n_locals; ++l) {
@@ -187,12 +189,28 @@ static bool sc_bstate_equals(const ScBorrowState *a, const ScBorrowState *b, uin
     return true;
 }
 
+/* Collect in `copied` the loans that `from` may be a copy of, along paths that
+ * do not go through `avoided`. */
+static void sc_copied_loans(ScBitSet *copied, const ScLoan *loans, uint32_t n_loans, uint32_t from, uint32_t avoided) {
+    sc_bitset_clear_all(copied);
+    (void)sc_bitset_union_with(copied, &loans[from].parents);
+    bool changed;
+    do {
+        changed = false;
+        for (uint32_t k = 0; k < n_loans; ++k) {
+            if (k == avoided || !loans[k].may_copy || !sc_bitset_test(copied, k)) continue;
+            changed |= sc_bitset_union_with(copied, &loans[k].parents);
+        }
+    } while (changed);
+}
+
 /* A reference that a call hands out can be one that it was given, and then its
  * loan says no more than that it comes from that one. Paths say nothing about
  * two references that left a common one in different ways. For each loan that an
  * access may have, collect in st->apart the loans that left one of its sources
- * in another way. Taking the loans one at a time keeps a join of two holders
- * from hiding that they hold different ones. */
+ * in another way. A loan is only excused as a source if there is no way around
+ * it. Each part of the answer grows with the loans and their parents, so a join
+ * never hides a conflict. */
 static bool sc_loans_apart(ScBorrowState *st, uint32_t n_locals, const ScLoan *loans, uint32_t n_loans, ScMirPlace access) {
     if (!access.has_deref || access.local >= n_locals) return false;
     const ScBitSet *own = &st->loans[access.local];
@@ -201,18 +219,15 @@ static bool sc_loans_apart(ScBorrowState *st, uint32_t n_locals, const ScLoan *l
         if (!loans[j].may_copy || !sc_bitset_test(own, j)) continue;
         if (!found) sc_bitset_clear_all(&st->apart);
         found = true;
-        sc_bitset_clear_all(&st->same);
-        sc_bitset_set(&st->same, j);
-        bool changed;
-        do {
-            changed = false;
-            for (uint32_t k = 0; k < n_loans; ++k)
-                if (loans[k].may_copy && sc_bitset_test(&st->same, k)) changed |= sc_bitset_union_with(&st->same, &loans[k].parents);
-        } while (changed);
-        sc_bitset_clear(&st->same, j);
+        sc_copied_loans(&st->sources, loans, n_loans, j, SC_LOCAL_NONE);
         for (uint32_t k = 0; k < n_loans; ++k) {
-            if (loans[k].parents.words == nullptr || k == j || sc_bitset_test(&st->same, k)) continue;
-            if (sc_bitset_intersects(&loans[k].parents, &st->same)) sc_bitset_set(&st->apart, k);
+            if (k == j || loans[k].parents.words == nullptr || sc_bitset_test(&st->apart, k)) continue;
+            const ScBitSet *around = &st->sources;
+            if (sc_bitset_test(around, k)) {
+                sc_copied_loans(&st->around, loans, n_loans, j, k);
+                around = &st->around;
+            }
+            if (sc_bitset_intersects(&loans[k].parents, around)) sc_bitset_set(&st->apart, k);
         }
     }
     return found;

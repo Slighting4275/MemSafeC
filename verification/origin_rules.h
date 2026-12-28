@@ -37,9 +37,11 @@ static bool origin_decode(const char *r,const char *b,OriginOps *op) {
     op->keep_strong=!take(&s,"!");
     op->overwrite_weak=op->keep_strong;
     if(!need(&s,"weak){sc_bitset_clear_all(&st->loans[dst]);st->invalid[dst]=false;}"
-        "(void)sc_bitset_union_with(&st->loans[dst],&st->loans[src]);if(st->invalid[src]&&"))return false;
-    op->forget_invalid=!take(&s,"!");
-    if(!need(&s,"st->invalid[dst]){st->invalid[dst]=true;"))return false;
+        "(void)sc_bitset_union_with(&st->loans[dst],&st->loans[src]);sc_inherit_invalid(st,dst,src);}"))return false;
+    s=(Source){.next=strstr(b,"static void sc_inherit_invalid(")};
+    if(!s.next||!need(&s,"static void sc_inherit_invalid(ScBorrowState *st,uint32_t dst,uint32_t src){if(!st->invalid[src]||"))return false;
+    op->forget_invalid=take(&s,"!");
+    if(!need(&s,"st->invalid[dst])return;st->invalid[dst]=true;"))return false;
     s=(Source){.next=strstr(flow,"uint32_t dst = r->width")};
     if(!s.next||!need(&s,"uint32_t dst=r->width"))return false;
     op->wrong_lane=borrow_choice(&s,"!=","==");

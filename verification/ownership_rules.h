@@ -303,7 +303,7 @@ static int ownership_refinement(char **paths) {
         {admit_places, "base.fields[base.field_depth++]"},
         {admit_slots, ".slot_vreg = slot,"},
         {admit_effects, "if (frees && !handle)"},
-        {admit_solver, "stmt_maps[b][i] = lid;"},
+        {admit_solver, "stmt_maps[b][i] = issued != 0"},
         {admit_aliases, "check->call_written[slot] = true;"}
     };
     ArenaFacts facts = 0;

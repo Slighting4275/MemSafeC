@@ -118,7 +118,9 @@ static bool front_dispatch(const char *unit) {
         "ScMirPlace storage=sc_ref_place(lc,e->unary.operand); ScMirPlace pl={};"
         "if(sc_extract_place(lc,e->unary.operand,&pl)){sc_use_holder(lc,storage,e->span);sc_mir_emit(lc,(ScMirStmt){"
         ".kind=SC_MIR_READ_PLACE,.span=e->span,.src=pl,});sc_mir_emit(lc,(ScMirStmt){"
-        ".kind=SC_MIR_WRITE_PLACE,.span=e->span,.dst=pl,.src=sc_place_local(SC_LOCAL_NONE),});}"))return false;
+        ".kind=SC_MIR_WRITE_PLACE,.span=e->span,.dst=pl,.src=sc_place_local(SC_LOCAL_NONE),});"
+        "if(pl.has_deref){sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_DEREF_WRITE,.span=e->span,.dst=pl,.src=storage});"
+        "sc_write_through(lc,e->unary.operand,pl,storage,e->span);}}"))return false;
     const char *p=strstr(unit,"case SC_EXPR_BINARY: {");
     if(!p)return false;
     Source s={.next=p};
@@ -132,6 +134,7 @@ static bool front_dispatch(const char *unit) {
         "if(!lhs_pl.has_deref||!sc_holder_named(e->binary.lhs))sc_use_holder(lc,storage,e->span);if(lhs_pl.has_deref){"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_NULL_CHECK,.span=e->span,.src=sc_place_local(lhs_pl.local)});"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_DEREF_WRITE,.span=e->span,.dst=lhs_pl,.src=storage});"
+        "sc_write_through(lc,e->binary.lhs,lhs_pl,storage,e->span);"
         "}else{sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_READ_PLACE,.span=e->span,.src=lhs_pl});"
         "sc_mir_emit(lc,(ScMirStmt){.kind=SC_MIR_WRITE_PLACE,.span=e->span,.dst=lhs_pl,.src=sc_place_local(SC_LOCAL_NONE)});}}"
         "uint32_t tmp=sc_mir_add_local(lc,SC_SYM_NONE,ty,e->span,false,true);"

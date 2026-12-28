@@ -132,7 +132,7 @@ static int scaling_proof(char **paths) {
     const char *mutations[]={"if (!right.present || !out->effect_count)",
         "if (slot < right.single.slot)", "check->writers[--pending]",
         "if (check->batch != SC_INDEXED)", "check->writer_cap > (",
-        "changed && pending", "if (row->words[w]) return true;"};
+        "changed |= sc_region_add_deep_writes", "if (row->words[w]) return true;"};
     for(unsigned i=0;i<sizeof mutations/sizeof *mutations;i++)
         if(!reject_cleanup_mutation(r,mutations[i],0,'X',call_bodies))return 1;
     puts("PASS writer equivalence: indexed join, pending rank, upper bound and closure, 25 rejections");

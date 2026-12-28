@@ -220,7 +220,7 @@ static bool ex_routes(const char *u,FILE *out){
         }
     }
     printf("Expression dispatch: %u labels and %u internal decisions\n",outer,decisions);
-    return outer==23&&decisions==90&&!ferror(out);
+    return outer==23&&decisions==97&&!ferror(out);
 }
 static int expression_proof(char **argv){
     static char units[4][2*1024*1024];
@@ -228,8 +228,11 @@ static int expression_proof(char **argv){
     char *u=units[0];
     if(!admit_places(u)||!admit_mir_flow(u)||!ex_emit_source(u)||!ex_view_source(u))return 3;
     if(!cleanup_body(u,"static bool sc_computed_pointer(const ScLowerCtx *lc, ScMirPlace storage, ScMirPlace *out) {",
-        "if(!storage.has_deref||storage.local>=lc->fn->local_count||lc->fn->locals[storage.local].type->kind!=SC_TY_PTR)return false;"
-        "*out=sc_place_local(storage.local);out->has_deref=true;out->has_index=storage.has_index;return true;}"))return 4;
+        "if (!storage.has_deref || storage.local >= lc->fn->local_count) return false; "
+        "const ScType *holder = lc->fn->locals[storage.local].type; "
+        "if (holder->kind != SC_TY_PTR && !(holder->kind == SC_TY_SLICE && !sc_type_is_owned(holder))) return false; "
+        "*out = sc_place_local(storage.local); out->has_deref = true; out->has_index = storage.has_index; "
+        "return true; }"))return 4;
     if(!ex_replacement_source(u))return 4;
     if(!ex_capture_source(units[1])||!ex_lowering(units[2],units[3]))return 5;
     if(!ex_cone(0)||!ex_joint(0)||!ex_cut(0)||!ex_helpers(0))return 6;

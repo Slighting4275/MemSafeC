@@ -1,18 +1,16 @@
 /* The region and solver grammars are admitted by storage_proof. Bind
  * the additional early returns and prefix scan in the same language. */
 static bool root_body(const char *b){
-    return cleanup_body(b,"static bool sc_projected_conflict(const ScLoan *loans, const ScLoan *child,",
-        "const ScBitSet *parents, ScMirPlace access) {"
-        "if(child->parents.words==nullptr||sc_bitset_intersects(&child->parents,parents)){"
-        "ScMirPlace path=child->through!=nullptr?*child->through:child->place;path.local=access.local;"
-        "if(sc_place_conflicts(path,access))return true;}"
-        "for(uint32_t w=0;w<child->ancestors.num_words;++w){uint64_t pending=child->ancestors.words[w];for(uint32_t k=64*w;pending!=0;++k,pending>>=1){"
-        "if(!(pending&1))continue;"
-        "const ScBitSet *row=&loans[k].parents;"
-        "if(row->words==nullptr||!sc_bitset_intersects(row,parents))continue;"
-        "ScMirPlace path=loans[k].through!=nullptr?*loans[k].through:loans[k].place;path.local=access.local;"
-        "if(sc_place_conflicts(path,access))return true;}"
-        "}return false;}");
+    return admit_loan_depth(b)&&cleanup_body(b,"static bool sc_projected_conflict(const ScLoan *loans, const ScLoan *child,",
+        "const ScBitSet *parents, const ScType *type, ScMirPlace access) { "
+        "if ((child->parents.words == nullptr || sc_bitset_intersects(&child->parents, parents)) && "
+        "sc_step_conflict(child, type, access)) return true; "
+        "for (uint32_t w = 0; w < child->ancestors.num_words; ++w) { "
+        "uint64_t pending = child->ancestors.words[w]; "
+        "for (uint32_t k = 64 * w; pending != 0; ++k, pending >>= 1) { if (!(pending & 1)) continue; "
+        "const ScBitSet *row = &loans[k].parents; "
+        "if (row->words == nullptr || !sc_bitset_intersects(row, parents)) continue; "
+        "if (sc_step_conflict(&loans[k], type, access)) return true; } } return false; }");
 }
 
 /* Symbolic coordinate of a seed row, then of a possibly self-aliased
@@ -29,6 +27,8 @@ static bool root_image(const char *r,unsigned fault){
        !need(&m,"sc_bitset_clear_all(value);sc_bitset_set(value,parameter->origin);")||
        !need(&s,"return view.layout")||!need(&a,"sc_region_copy(&check->targets,address);"
        "address=&check->targets;ScBitSet *value=&state[dst.slot];sc_bitset_clear_all(value);"
+       /* This only adds the unknown origin to the empty prefix. */
+       "if(owned)sc_bitset_set(value,SC_REGION_UNKNOWN);"
        "for(uint32_t id=0;id<check->origin_count;++id){if(!sc_bitset_test(address,id))continue;"
        "ScRegionView projected=sc_region_target_view(check,id,stmt->src);sc_bitset_set(value,projected.layout"))return false;
     bool reverse=borrow_choice(&s,"!=","=="),flip=borrow_choice(&a,"==","!=");

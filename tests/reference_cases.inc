@@ -1679,6 +1679,46 @@ static const ReferenceCase reference_group25[] = {
         "r = nullptr == q->n ? q : r; int32_t k = r->v; *y = 5; return k; } return 0; }\n" },
 };
 
+static constexpr char reference_prelude26[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n"
+    "struct N { struct N *_Owned _Nullable n; int32_t v; int32_t w; }; struct W { struct N *a; }; "
+    "static void sink(struct N *_Owned _Nullable x) { } static struct N *deeper(struct N *m) { "
+    "if (m->n != nullptr) { return &*m->n; } return m; } static struct N *pick(struct W *w, "
+    "bool deep) { if (deep) { if (w->a->n != nullptr) { return &*w->a->n; } } return w->a; }\n";
+
+static const ReferenceCase reference_group26[] = {
+    { "e1", "SC0401",
+        "int32_t f(struct N *t, bool c) { struct N *k = deeper(t); struct N *m = c ? k : t; "
+        "struct N *j = deeper(m); sink(_Take(j->n)); return k->v; }\n" },
+    { "e2", "SC0401",
+        "int32_t f(struct N *t, bool c) { struct N *k = deeper(t); struct N *j = c ? k : t; "
+        "sink(_Take(j->n)); return k->v; }\n" },
+    { "e3", "SC0405",
+        "int32_t f(struct N *(*g)(struct N *), struct N *t, bool c) { struct N *k = g(t); "
+        "struct N *m = c ? k : t; struct N *j = g(m); sink(_Take(j->n)); return k->v; }\n" },
+    { "e4", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *k = pick(w, true); struct N *j = c ? k : pick(w, "
+        "false); sink(_Take(j->n)); return k->v; }\n" },
+    { "e5", "SC0401",
+        "int32_t f(struct W *w) { struct N *k = pick(w, true); struct N *j = pick(w, false); "
+        "sink(_Take(j->n)); return k->v; }\n" },
+    { "e6", "SC0401",
+        "static struct N *ch(struct N *a, struct N *b, bool c) { return c ? a : b; } "
+        "int32_t f(struct W *w, bool c) { struct N *k = pick(w, true); struct N *j = ch(k, pick(w, "
+        "false), c); sink(_Take(j->n)); return k->v; }\n" },
+    { "e7", "SC0401",
+        "static struct N *ch(struct N *const a, struct N *const b, bool c) { return c ? a : b; } "
+        "int32_t f(struct W *w, bool c) { struct N *t = pick(w, false); struct N *k = pick(w, true); "
+        "struct N *m = c ? k : t; struct N *j = deeper(m); sink(_Take(j->n)); return k->v; }\n" },
+    { "e8", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *t = pick(w, false); struct N *k = pick(w, true); "
+        "struct N *m = c ? k : t; sink(_Take(m->n)); return k->v; }\n" },
+    { "e9", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *t = pick(w, false); struct N *k = pick(w, true); "
+        "struct N *q = c ? k : t; struct N *r = c ? t : k; sink(_Take(q->n)); return r->v; }\n" },
+};
+
 static const ReferenceGroup reference_groups[] = {
     { "mutex behind a pointer or copied", reference_prelude1, reference_group1, sizeof reference_group1 / sizeof *reference_group1 },
     { "contract and guard", reference_prelude2, reference_group2, sizeof reference_group2 / sizeof *reference_group2 },
@@ -1705,4 +1745,5 @@ static const ReferenceGroup reference_groups[] = {
     { "a merged cursor and a call result", reference_prelude23, reference_group23, sizeof reference_group23 / sizeof *reference_group23 },
     { "two call results that change places", reference_prelude24, reference_group24, sizeof reference_group24 / sizeof *reference_group24 },
     { "two references that change places", reference_prelude25, reference_group25, sizeof reference_group25 / sizeof *reference_group25 },
+    { "possible sources of a call result", reference_prelude26, reference_group26, sizeof reference_group26 / sizeof *reference_group26 },
 };
