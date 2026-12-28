@@ -4,6 +4,7 @@
 #include "common/diag.h"
 #include "common/intern.h"
 #include "common/span.h"
+#include "front/splice.h"
 #include "front/token.h"
 
 #include <stddef.h>
@@ -86,12 +87,7 @@ static inline ScPpSlice sc_pp_text(const ScSourceManager *srcmgr, const ScPpToke
 
 /* Copies a spelling without its line splices to `out`, which has room for all of it, and returns the length. */
 static inline size_t sc_pp_copy_text(char *out, ScPpSlice text) {
-    size_t len = 0;
-    for (size_t i = 0; i < text.len; ++i) {
-        if (text.data[i] == '\\' && i + 1 < text.len && text.data[i + 1] == '\n') ++i;
-        else out[len++] = text.data[i];
-    }
-    return len;
+    return sc_join_lines(out, text.data, text.len);
 }
 
 #endif /* SC_FRONT_PP_EXPAND_H */

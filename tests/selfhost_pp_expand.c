@@ -486,7 +486,10 @@ static bool run(World *w, FILE *out) {
         for (size_t i = 0; out != nullptr && i < expanded.len; ++i) {
             const ScPpSlice text = sc_pp_text(&w->sources, &expanded.data[i]);
             if (i != 0 && expanded.data[i].token.has_leading_space) fputc(' ', out);
-            fwrite(text.data, 1, text.len, out);
+            char *joined = malloc(text.len + 1);
+            REQUIRE(joined != nullptr);
+            fwrite(joined, 1, sc_pp_copy_text(joined, text), out);
+            free(joined);
         }
         free(expanded.data);
         if (!ok) return false;
@@ -579,6 +582,12 @@ static const Case CASES[] = {
     { D "C(a, b) a#\\\n#b\nC(x, y)", "xy" }, { "%\\\n:define C(a, b) a%:\\\n%\\\n\\\n:b\nC(1, 2)", "12" }, { D "F(x) #\\\n\\\nx\nF(1)", "\"1\"" },
     { D "S(x) #x\nS(a&\\\n&b <\\\n: +\\\n = -\\\n)", "\"a&&b <: + = -\"" }, { D "S(x) #x\nS(\"a\\\nb\")", "\"\\\"ab\\\"\"" },
     { D "C(a, b) a##b\n" D "S(x) #x\n" D "X(x) S(x)\nX(C(<\\\n<, =))", "\"<<=\"" },
+    /* So do names, numbers, strings, characters and comments, also where lines end in CR LF. */
+    { "#def\\\nine A\\\nB 1\\\n2\nA\\\nB AB", "12 12" }, { D "S(x) #x\nS(a\\\nb 1\\\n.\\\n5 'c\\\n' \"\\\\\nn\")", "\"ab 1.5 'c' \\\"\\\\n\\\"\"" },
+    { D "C(a, b) a##b\nC(1\\\n2, 3\\\n4) C(x\\\ny, z)", "1234 xyz" }, { D "C(a, b) a##b\nC(1e\\\n, +\\\n1)", "1e+1" },
+    { D "C(a, b) a##b\n" D "S(x) #x\n" D "X(x) S(x)\nX(C(0\\\nx, \\\n1\\\n.))", "\"0x1.\"" },
+    { "// a \\\nb\nc", "c" }, { "/\\\n/ a\nb /\\\n* c *\\\n/ d", "b d" },
+    { D "A \\\r\n 1\\\r\n2\r\nA", "12" }, { D "S(x) #x\r\nS(a\\\r\nb \"c\\\r\nd\")\r\n", "\"ab \\\"cd\\\"\"" },
     /* C has no token of two brackets. */
     { D "C(a, b) a##b\nC([, [)", "!'##' must produce a single valid token" }, { D "C(a, b) a##b\nC(], :>)", "!'##' must produce a single valid token" },
     { D "C(a, b) a##b\nC(<:, <:)", "!'##' must produce a single valid token" }, { D "C(a, b) a##b\nC([[, ) C(, ]])", "[[ ]]" },

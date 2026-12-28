@@ -1,12 +1,13 @@
 /*
- * The C API of lex.h and token.h over the Safe C23 lexer in lex.sc. This file keeps the
- * token vector, interns names and strings, converts floating literals and reports what
- * the lexer finds wrong.
+ * The C API of lex.h and token.h over the Safe C23 lexer in lex.sc. This file joins
+ * lines that end in `\`, keeps the token vector, interns names and strings, converts
+ * floating literals and reports what the lexer finds wrong.
  *
  * build/safec23 links this file. Stage 0 links lex.c.
  */
 
 #include "front/lex.h"
+#include "front/splice.h"
 #include "lex_sc.h" /* Generated from lex.sc by the bootstrap. */
 
 #include <stdio.h>
@@ -100,7 +101,7 @@ static ScSymId intern_unescaped(ScInterner *intern, sc_slice_c_uint8_t text) {
     return sym;
 }
 
-static ScSpan span_of(ScFileId file_id, struct LxSpan s) {
+static ScSpan span_of(ScFileId file_id, ScPlace s) {
     return sc_span_make(file_id, (uint32_t)s.at, (uint32_t)s.len);
 }
 
@@ -117,28 +118,23 @@ static void report(ScDiagEngine *diag, enum LxStatus status, ScSpan span) {
     }
 }
 
-bool sc_lex_file(ScSourceManager *srcmgr,
-                 ScInterner *intern,
-                 ScDiagEngine *diag,
-                 ScFileId file_id,
-                 ScTokenVec *out_tokens) {
-    const ScSourceFile *f = sc_srcmgr_get(srcmgr, file_id);
-    if (f == nullptr) return false;
-
-    const sc_slice_c_uint8_t source = bytes_of(f->content, f->len);
+static bool lex_joined(ScJoined *joined, ScInterner *intern, ScDiagEngine *diag, ScFileId file_id, ScTokenVec *out_tokens) {
+    const sc_slice_c_uint8_t source = bytes_of(joined->text, joined->len);
     struct LxCursor cursor = { .at_bol = true };
     struct LxToken t;
     do {
         const enum LxStatus status = sc_lex_core_next(source, &cursor, &t);
-        report(diag, status, span_of(file_id, t.fault));
+        if (status != LX_OK) report(diag, status, span_of(file_id, sc_joined_place(joined, t.fault.at, t.fault.len)));
         if (t.kind == LX_ERROR) return false;
 
-        const sc_slice_c_uint8_t text = bytes_of(f->content + t.text.at, t.text.len);
+        const sc_slice_c_uint8_t text = bytes_of(joined->text + t.text.at, t.text.len);
+        if (t.kind == LX_RBRACKET2) t.int_val = sc_joined_place(joined, t.lexeme.at, t.int_val).len;
+        const ScPlace place = sc_joined_place(joined, t.lexeme.at, t.lexeme.len);
         ScToken tok = {
             .kind = (ScTokKind)t.kind,
-            .span = span_of(file_id, t.lexeme),
-            .spelling_offset_hi = t.kind == LX_EOF ? 0 : (uint32_t)(t.lexeme.at >> 32), /* As in lex.c. */
-            .spelling_len_hi = (uint32_t)(t.lexeme.len >> 32),
+            .span = span_of(file_id, place),
+            .spelling_offset_hi = t.kind == LX_EOF ? 0 : (uint32_t)(place.at >> 32), /* As in lex.c. */
+            .spelling_len_hi = (uint32_t)(place.len >> 32),
             .int_val = t.int_val,
             .float_is_f32 = t.float_is_f32,
             .int_is_unsigned = t.int_is_unsigned,
@@ -157,4 +153,17 @@ bool sc_lex_file(ScSourceManager *srcmgr,
         sc_tokvec_push(out_tokens, tok);
     } while (t.kind != LX_EOF);
     return true;
+}
+
+bool sc_lex_file(ScSourceManager *srcmgr,
+                 ScInterner *intern,
+                 ScDiagEngine *diag,
+                 ScFileId file_id,
+                 ScTokenVec *out_tokens) {
+    const ScSourceFile *f = sc_srcmgr_get(srcmgr, file_id);
+    if (f == nullptr) return false;
+    ScJoined joined = sc_joined_open(f->content, f->len);
+    const bool ok = lex_joined(&joined, intern, diag, file_id, out_tokens);
+    sc_joined_close(&joined);
+    return ok;
 }

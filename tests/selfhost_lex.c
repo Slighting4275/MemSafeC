@@ -4,6 +4,7 @@
 
 #include "selfhost_lex.h"
 #include "front/lex.h"
+#include "front/splice.h"
 #include "lex_sc.h"
 #include "test_process.h"
 
@@ -146,19 +147,21 @@ static bool compare_sides(void) {
 
 /* A message shows only one line of its span, so the module's own spans are compared too. */
 static bool same_errors(const char *text, size_t len) {
+    ScJoined joined = sc_joined_open(text, len);
+    bool same = true;
     struct LxCursor cursor = { .at_bol = true };
     struct LxToken t;
     size_t n = 0;
     do {
-        const enum LxStatus status = sc_lex_core_next((sc_slice_c_uint8_t){ (const uint8_t *)text, len }, &cursor, &t);
+        const enum LxStatus status = sc_lex_core_next((sc_slice_c_uint8_t){ (const uint8_t *)joined.text, joined.len }, &cursor, &t);
         if (status == LX_OK) continue;
-        if (n == error_count || errors[n].status != status || errors[n].span.offset != t.fault.at || errors[n].span.len != t.fault.len) {
-            fprintf(stderr, "error %zu is another one\n", n);
-            return false;
-        }
+        const ScPlace fault = sc_joined_place(&joined, t.fault.at, t.fault.len);
+        same = n < error_count && errors[n].status == status && errors[n].span.offset == fault.at && errors[n].span.len == fault.len;
+        if (!same) fprintf(stderr, "error %zu is another one\n", n);
         ++n;
-    } while (t.kind != LX_EOF && t.kind != LX_ERROR);
-    return n == error_count;
+    } while (same && t.kind != LX_EOF && t.kind != LX_ERROR);
+    sc_joined_close(&joined);
+    return same && n == error_count;
 }
 
 /* Leaves the tokens for the caller to free. */
@@ -300,6 +303,69 @@ static void compare_cases(LexCounts *counts) {
             len += parts[p].len;
         }
         REQUIRE(selfhost_lex_same(text, len, counts));
+    }
+}
+
+static bool has_splice(Text text) {
+    for (size_t i = 0; i + 1 < text.len; ++i) {
+        if (text.data[i] == '\\' && (text.data[i + 1] == '\n' || (i + 2 < text.len && text.data[i + 1] == '\r' && text.data[i + 2] == '\n'))) return true;
+    }
+    return false;
+}
+
+/* Where `at` and `len` are after `added` bytes went in at `where`. A part of the text has them inside it, or not at all. */
+static void move_span(size_t where, size_t added, uint32_t *at, uint32_t *len) {
+    if (where > *at && where < (size_t)*at + *len) *len += (uint32_t)added;
+    if (where <= *at) *at += (uint32_t)added;
+}
+
+/* A line splice changes where things are and nothing else, at every place of every case. Both lexers join
+ * lines with the same code, so that they agree does not show this. */
+static void compare_splices(LexCounts *counts) {
+    static const Text SPLICES[] = { TEXT("\\\n"), TEXT("\\\r\n"), TEXT("\\\n\\\r\n\\\n") };
+    for (size_t i = 0; i < CASE_COUNT; ++i) {
+        const Text whole = CASES[i];
+        if (has_splice(whole)) continue;
+        REQUIRE(selfhost_lex_same(whole.data, whole.len, counts));
+        error_count = 0;
+        run_side(&stage0, whole.data, whole.len);
+        ScTokenVec plain = stage0.tokens;
+        const bool plain_ok = stage0.ok;
+        const size_t plain_errors = error_count;
+        Error expected_errors[64];
+        REQUIRE(plain_errors <= sizeof expected_errors / sizeof *expected_errors);
+        memcpy(expected_errors, errors, plain_errors * sizeof *errors);
+
+        for (size_t s = 0; s < sizeof SPLICES / sizeof *SPLICES; ++s) for (size_t at = 0; at <= whole.len; ++at, ++counts->splices) {
+            char text[1024];
+            const size_t added = SPLICES[s].len, len = whole.len + added;
+            REQUIRE(len <= sizeof text);
+            memcpy(text, whole.data, at);
+            memcpy(text + at, SPLICES[s].data, added);
+            memcpy(text + at + added, whole.data + at, whole.len - at);
+            bool same = lex_both(text, len, counts);
+            same &= stage0.ok == plain_ok && stage0.tokens.len == plain.len && error_count == plain_errors;
+            for (size_t t = 0; same && t < plain.len; ++t) {
+                ScToken expected = plain.data[t];
+                if (expected.kind == SC_TOK_RBRACKET2) { /* It has the length of its first bracket. */
+                    uint32_t first = expected.span.offset, first_len = (uint32_t)expected.int_val;
+                    move_span(at, added, &first, &first_len);
+                    expected.int_val = first_len;
+                }
+                move_span(at, added, &expected.span.offset, &expected.span.len);
+                same = different_field(&expected, &stage0.tokens.data[t]) == FIELDS;
+            }
+            for (size_t e = 0; same && e < plain_errors; ++e) {
+                Error expected = expected_errors[e];
+                move_span(at, added, &expected.span.offset, &expected.span.len);
+                same = errors[e].status == expected.status && errors[e].span.offset == expected.span.offset &&
+                       errors[e].span.len == expected.span.len;
+            }
+            if (!same) fprintf(stderr, "case %zu is another one with splice %zu at byte %zu: %.*s\n", i, s, at, (int)whole.len, whole.data);
+            REQUIRE(same);
+            free_tokens();
+        }
+        stage0_tokvec_destroy(&plain);
     }
 }
 
@@ -501,9 +567,17 @@ static void print_quoted(FILE *out, const char *text, size_t len) {
     fputc('"', out);
 }
 
-/* A text for the harness, and what lex.c makes of it. The text ends in a NUL. */
-static void ask(FILE *queries, FILE *answers, const char *text, size_t len, LexCounts *counts) {
-    REQUIRE(text[len] == '\0');
+/* A text for the harness, and what lex.c makes of it. The harness runs the module alone, so the text goes to
+ * both without line splices, and without those that joining lines makes. */
+static void ask(FILE *queries, FILE *answers, const char *source, size_t len, LexCounts *counts) {
+    char *text = malloc(len + 1);
+    REQUIRE(text != nullptr);
+    memcpy(text, source, len);
+    for (size_t before = len + 1; before != len;) {
+        before = len;
+        len = sc_join_lines(text, text, len);
+    }
+    text[len] = '\0';
     fprintf(queries, "%zu\n", len);
     fwrite(text, 1, len, queries);
     ++counts->queries;
@@ -529,6 +603,7 @@ static void ask(FILE *queries, FILE *answers, const char *text, size_t len, LexC
     }
     for (; e < error_count; ++e) fprintf(answers, "! %d %" PRIu32 " %" PRIu32 "\n", errors[e].status, errors[e].span.offset, errors[e].span.len);
     free(digits);
+    free(text);
     free_tokens();
 }
 
@@ -537,6 +612,7 @@ LexCounts selfhost_lex_cases(FILE *queries, FILE *answers) {
     compare_names(&counts);
     check_vector();
     compare_cases(&counts);
+    compare_splices(&counts);
     compare_strings(&counts);
     compare_files(&counts);
 

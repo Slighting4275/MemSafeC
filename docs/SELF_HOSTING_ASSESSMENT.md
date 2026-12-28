@@ -243,6 +243,7 @@ The eighth module is `src/front/lex.sc`, the lexer. It is the first module of th
 |---|---|---|
 | Scanning, keywords, numbers, escapes, operators, names of kinds | `src/front/lex.c` | `src/front/lex.sc`, emitted by stage 0 |
 | Token vector, interning, float conversion, messages | `src/front/lex.c` | `src/front/lex_host.c` |
+| Joining lines that end in `\`, and places in the source | `src/front/splice.h` | `src/front/splice.h` |
 
 `lex.c`, `lex.h`, `token.h` and the callers did not change. A change to the language's tokens must be made in both, and the gate fails if they differ.
 
@@ -254,7 +255,7 @@ The eighth module is `src/front/lex.sc`, the lexer. It is the first module of th
 
 - A static slice cannot be initialized (`SC0214`), so the keywords are not a table. A `switch` on the length of a name leads to at most 12 comparisons. This is also why it is faster than `lex.c`, which walks a table of 61 for every name.
 - The name of an operator is its text, so its length comes from `sc_lex_core_kind_name`. Brackets and digraphs are the exception: `[[` and digraphs do not have one spelling, so `bracket_or_digraph` returns their length.
-- An operator goes on after a line splice, as C requires. `read_ahead` copies its next four bytes without the splices, and notes where each one ends. A splice inside a name, a number or a string is still not read as in C.
+- C joins a line that ends in `\` with the next one before it looks for tokens. `src/front/splice.h` does that once, for both lexers: the module reads the joined text, and `lex_host.c` turns the place of each token and error back into the one in the source. A source without line splices is read as it is. So names, numbers, strings, comments and operators can all go on in the next line, and no function of the module has to know.
 - Bytes past the end read as 0. No comparison is with 0, so a NUL in the source is still an unexpected character.
 - The harness could not pass a buffer and a separate length to `sc_write_stdout` (`SC0225`). It makes a slice of the used part first.
 
@@ -269,7 +270,7 @@ No live gate has a proof about the lexer. The archive does: GD22 to GD44 read `l
 `make selfhost-wf-test` checks for this module:
 
 - `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes for all eight modules, for the host and with each of the five `--target` values. The two stages use different lexers, so this also compares them on every module.
-- `tests/selfhost_lex.c` includes `lex.c` under other names and compares it with the shipped lexer: the 16 fields of each token with all bits of its value, the names it interned and their numbers, the result, the text of every message, the span of every error, `sc_lex_is_pp_number`, and the names of all 65536 values of a kind. The texts are 390 edge cases in ten surroundings each, every string of up to three to five bytes over six alphabets, about a thousand source files of the project, and 48 mutations of each. A change to any one field of a token must be seen.
+- `tests/selfhost_lex.c` includes `lex.c` under other names and compares it with the shipped lexer: the 16 fields of each token with all bits of its value, the names it interned and their numbers, the result, the text of every message, the span of every error, `sc_lex_is_pp_number`, and the names of all 65536 values of a kind. The texts are 390 edge cases in ten surroundings each, every string of up to three to five bytes over six alphabets, about a thousand source files of the project, and 48 mutations of each. A change to any one field of a token must be seen. Both lexers join lines with the same code, so another check does not rely on their agreement: a line splice at any place of an edge case, with LF or CR LF, must change where the tokens and errors are, by its length, and nothing else.
 - `tests/selfhost/lex_harness.sc` must print for 993 of those texts what `lex.c` makes of them, through `filcc` and the native backend. A cursor past the end gives the last token on both, and a buffer that is too small for a float or a string traps on both.
 - Six sources, one for each message, must give the same output from both compilers.
 - The header must not name the private functions. The eight headers compile together in 58 orders.
@@ -380,9 +381,9 @@ No rule had to be relaxed and the module has no `__unsafe`.
 `make selfhost-wf-test` checks for this module:
 
 - `build/safec23` and stage 0 must emit the same `.c` and `.h` bytes for all ten modules, for the host and with each of the five `--target` values.
-- `tests/selfhost_pp_expand.c` includes `pp_expand.c` under other names, and `pp.c`, whose every definition and line goes to both expanders. Every field of every token must be the same, and so must its spelling, the messages, the names interned and the work counted. 167 sources have their expansion or error written beside them. The budget, the longest spelling, all spellings together and the depth are tried on both sides of their limits. 30 thousand random sources and every `.sc` and `.c` file of the repository follow.
+- `tests/selfhost_pp_expand.c` includes `pp_expand.c` under other names, and `pp.c`, whose every definition and line goes to both expanders. Every field of every token must be the same, and so must its spelling, the messages, the names interned and the work counted. 176 sources have their expansion or error written beside them. The budget, the longest spelling, all spellings together and the depth are tried on both sides of their limits. 30 thousand random sources and every `.sc` and `.c` file of the repository follow.
 - `pp.c` checks a body where it is defined, so four of the expander's errors can no longer come from a source: a `#` without a parameter, and a `__VA_OPT__` without its `(`, without its `)` or inside another one. The expanders keep them. The test hands both some bodies that `pp.c` would refuse, in written cases and in half of the random sources.
-- `tests/selfhost/pp_expand_harness.sc` must print for 445 of those lines what `pp_expand.c` makes of them, through `filcc` and the native backend. Each line is run again with every smaller budget, up to 48, and with depths 0 to 3, which makes 8901 runs. Every array is only as long as the module asked for. Five numbers that go past the end of an array trap on both backends.
+- `tests/selfhost/pp_expand_harness.sc` must print for 454 of those lines what `pp_expand.c` makes of them, through `filcc` and the native backend. Each line is run again with every smaller budget, up to 48, and with depths 0 to 3, which makes 8989 runs. Every array is only as long as the module asked for. Five numbers that go past the end of an array trap on both backends.
 - Nine sources, one for each message that a short one can give, must give the same output from both compilers. `pp.c` reports those four before an expander is called.
 - The header must not name the module's constant or its private functions. The ten headers compile together in 92 orders.
 

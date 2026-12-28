@@ -268,6 +268,19 @@ static void test_adversarial_malformed_and_enum_bounds(void) {
         { "[[deprecated(u8 \"x\")]] int f(void);", "SC0110" },
         { "[[deprecated(R\"(x)\")]] int f(void);", "SC0110" },
         { "[[deprecated(\"x\"", "SC0110" },
+        /* The standard attributes without arguments, in each spelling */
+        { "[[noreturn()]] void f(void);", "SC0110" },
+        { "[[noreturn(1)]] void f(void);", "SC0110" },
+        { "[[_Noreturn()]] void f(void);", "SC0110" },
+        { "[[__noreturn__(1)]] void f(void);", "SC0110" },
+        { "[[maybe_unused()]] int f(void);", "SC0110" },
+        { "[[__maybe_unused__()]] int f(void);", "SC0110" },
+        { "[[nodiscard, maybe_unused(1)]] int f(void);", "SC0110" },
+        { "struct S { [[maybe_unused(\"x\")]] int a; };", "SC0110" },
+        { "int f(void) { [[maybe_unused(1)]] int x = 0; return 0; }", "SC0110" },
+        { "[[fallthrough()]] int f(void);", "SC0110" },
+        { "[[__unsequenced__(1)]] int f(void);", "SC0110" },
+        { "[[reproducible()]] int f(void);", "SC0110" },
         /* Enum signed 64-bit overflow / range errors */
         { "enum E { A = 9223372036854775807, B };", "SC0128" },
         { "enum E { A = 9223372036854775808 };", "SC0128" },
@@ -297,6 +310,8 @@ static void test_adversarial_malformed_and_enum_bounds(void) {
                            "int k(void) { int v[2] = { 0, 1, }; return f(v[0], nullptr) + h(); }\n", 128).ok);
     CHECK(parse_source_str("static_assert(1, \"m\"); static_assert(1); [[deprecated, nodiscard(\"a\" \"b\"), ]] int f(void);\n"
                            "[[vendor::deprecated(1,), other(deprecated(1,), 2,)]] int g(void);\n", 128).ok);
+    CHECK(parse_source_str("[[noreturn]] void f(void); [[_Noreturn, __noreturn__]] void g(void); [[__maybe_unused__, ]] int h(void);\n"
+                           "[[vendor::noreturn(1), vendor::maybe_unused(), other(noreturn(1), maybe_unused()), noreturns(1), ____()]] void k(void);\n", 128).ok);
     CHECK(parse_source_str("[[deprecated(u8\"x\")]] int f(void); [[nodiscard(L\"x\" \"y\"), deprecated(U\"x\")]] int g(void);\n"
                            "static_assert(1, u8\"a\" \"b\"); int h(void) { static_assert(1, \"a\" \"b\"); return 0; }\n", 128).ok);
 

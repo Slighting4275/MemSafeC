@@ -1,4 +1,5 @@
 #include "front/lex.h"
+#include "front/splice.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -358,35 +359,23 @@ static bool sc_parse_int_suffix(const char *suffix, size_t len, ScToken *tok) {
     return pos == len;
 }
 
-/* An operator has at most this many bytes. */
-static constexpr size_t SC_LEX_AHEAD = 4;
-
-/* Reads that many without the line splices between them, or 0 past the end, and where each one ends. */
-static void sc_lex_read_ahead(const char *src, size_t len, size_t at, char bytes[static SC_LEX_AHEAD],
-                              size_t ends[static SC_LEX_AHEAD]) {
-    for (size_t i = 0; i < SC_LEX_AHEAD; ++i) {
-        bytes[i] = at < len ? src[at] : '\0';
-        ends[i] = ++at;
-        while (at + 1 < len && src[at] == '\\' && src[at + 1] == '\n') at += 2;
-    }
-}
-
 /* How long the bracket at the start is, spelled as itself or as a digraph, or 0 for something else. */
 static size_t sc_bracket_len(const char *text, char bracket, const char *digraph) {
     if (text[0] == bracket) return 1;
     return text[0] == digraph[0] && text[1] == digraph[1] ? 2 : 0;
 }
 
-/* Reads brackets, joined if there are two, and the digraphs. Returns the length, or 0 for something else. */
-static size_t sc_lex_bracket_or_digraph(const char ahead[static SC_LEX_AHEAD], ScTokKind *kind, size_t *first_bracket) {
+/* Reads brackets, joined if there are two, and the digraphs. The text ends in a NUL. Returns the length, or 0
+ * for something else. */
+static size_t sc_lex_bracket_or_digraph(const char *text, ScTokKind *kind, size_t *first_bracket) {
     static const struct { char bracket; const char *digraph; ScTokKind one, two; } PAIRS[] = {
         { '[', "<:", SC_TOK_LBRACKET, SC_TOK_LBRACKET2 },
         { ']', ":>", SC_TOK_RBRACKET, SC_TOK_RBRACKET2 },
     };
     for (size_t p = 0; p < 2; ++p) {
-        const size_t first = sc_bracket_len(ahead, PAIRS[p].bracket, PAIRS[p].digraph);
+        const size_t first = sc_bracket_len(text, PAIRS[p].bracket, PAIRS[p].digraph);
         if (first == 0) continue;
-        const size_t second = sc_bracket_len(ahead + first, PAIRS[p].bracket, PAIRS[p].digraph);
+        const size_t second = sc_bracket_len(text + first, PAIRS[p].bracket, PAIRS[p].digraph);
         *kind = second == 0 ? PAIRS[p].one : PAIRS[p].two;
         *first_bracket = first;
         return first + second;
@@ -396,25 +385,31 @@ static size_t sc_lex_bracket_or_digraph(const char ahead[static SC_LEX_AHEAD], S
     };
     for (size_t d = 0; d < sizeof DIGRAPHS / sizeof *DIGRAPHS; ++d) {
         const size_t size = strlen(DIGRAPHS[d].spelling);
-        if (memcmp(ahead, DIGRAPHS[d].spelling, size) != 0) continue;
+        if (strncmp(text, DIGRAPHS[d].spelling, size) != 0) continue;
         *kind = DIGRAPHS[d].kind;
         return size;
     }
     return 0;
 }
 
-bool sc_lex_file(ScSourceManager *srcmgr,
-                 ScInterner *intern,
-                 ScDiagEngine *diag,
-                 ScFileId file_id,
-                 ScTokenVec *out_tokens) {
-    const ScSourceFile *f = sc_srcmgr_get(srcmgr, file_id);
-    if (f == nullptr) {
-        return false;
-    }
+static ScSpan sc_lex_span(ScJoined *source, ScFileId file_id, size_t at, size_t len) {
+    const ScPlace place = sc_joined_place(source, at, len);
+    return sc_span_make(file_id, (uint32_t)place.at, (uint32_t)place.len);
+}
 
-    const char *src = f->content;
-    size_t len = f->len;
+/* Adds a token that is `start` to `end` in the joined text. */
+static void sc_lex_push(ScTokenVec *out, ScJoined *source, ScFileId file_id, ScToken tok, size_t start, size_t end) {
+    if (tok.kind == SC_TOK_RBRACKET2) tok.int_val = sc_joined_place(source, start, tok.int_val).len;
+    const ScPlace place = sc_joined_place(source, start, end - start);
+    tok.span = sc_span_make(file_id, (uint32_t)place.at, (uint32_t)place.len);
+    tok.spelling_offset_hi = (uint32_t)(place.at >> 32);
+    tok.spelling_len_hi = (uint32_t)(place.len >> 32);
+    sc_tokvec_push(out, tok);
+}
+
+static bool sc_lex_joined(ScJoined *source, ScInterner *intern, ScDiagEngine *diag, ScFileId file_id, ScTokenVec *out_tokens) {
+    const char *src = source->text;
+    size_t len = source->len;
     size_t i = 0;
     bool at_bol = true;
     bool leading_space = false;
@@ -432,11 +427,6 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             at_bol = true;
             leading_space = true;
             i++;
-            continue;
-        }
-        /* Line splice */
-        if (c == '\\' && i + 1 < len && src[i + 1] == '\n') {
-            i += 2;
             continue;
         }
 
@@ -463,7 +453,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 i++;
             }
             if (!closed) {
-                sc_diag_error(diag, "SC0101", sc_span_make(file_id, (uint32_t)start, 2),
+                sc_diag_error(diag, "SC0101", sc_lex_span(source, file_id, start, 2),
                               "unterminated block comment");
                 return false;
             }
@@ -474,8 +464,6 @@ bool sc_lex_file(ScSourceManager *srcmgr,
         size_t start = i;
         ScToken tok = {
             .kind = SC_TOK_ERROR,
-            .span = sc_span_make(file_id, (uint32_t)start, 1),
-            .spelling_offset_hi = (uint32_t)(start >> 32),
             .at_bol = at_bol,
             .has_leading_space = leading_space,
         };
@@ -489,11 +477,9 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 i++;
             }
             size_t tok_len = i - start;
-            tok.span.len = (uint32_t)tok_len;
-            tok.spelling_len_hi = (uint32_t)(tok_len >> 32);
             tok.kind = sc_lookup_keyword(src + start, tok_len);
             tok.sym = sc_intern_n(intern, src + start, tok_len);
-            sc_tokvec_push(out_tokens, tok);
+            sc_lex_push(out_tokens, source, file_id, tok, start, i);
             continue;
         }
 
@@ -585,7 +571,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 tok.int_val = val;
                 tok.int_is_decimal = (radix == 10);
                 if (invalid_digit || overflow) {
-                    sc_diag_error(diag, "SC0105", sc_span_make(file_id, (uint32_t)start, (uint32_t)(i - start)),
+                    sc_diag_error(diag, "SC0105", sc_lex_span(source, file_id, start, i - start),
                                   invalid_digit ? "invalid digit in octal literal" : "integer literal exceeds 64 bits");
                 }
             }
@@ -593,9 +579,7 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             size_t end = sc_scan_pp_number_tail(src, len, i, true);
             if (end > i) tok.kind = SC_TOK_PP_NUMBER;
             i = end;
-            tok.span.len = (uint32_t)(i - start);
-            tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
-            sc_tokvec_push(out_tokens, tok);
+            sc_lex_push(out_tokens, source, file_id, tok, start, i);
             continue;
         }
 
@@ -610,10 +594,8 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                     i++;
                 }
                 tok.kind = SC_TOK_LIFETIME;
-                tok.span.len = (uint32_t)(i - start);
-                tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
                 tok.sym = sc_intern_n(intern, src + start + 1, (i - start) - 1);
-                sc_tokvec_push(out_tokens, tok);
+                sc_lex_push(out_tokens, source, file_id, tok, start, i);
                 continue;
             }
             /* Standard char literal */
@@ -626,16 +608,14 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 ch_val = (unsigned char)src[i++];
             }
             if (i >= len || src[i] != '\'') {
-                sc_diag_error(diag, "SC0102", sc_span_make(file_id, (uint32_t)start, (uint32_t)(i - start)),
+                sc_diag_error(diag, "SC0102", sc_lex_span(source, file_id, start, i - start),
                               "unterminated character literal");
                 return false;
             }
             i++;
             tok.kind = SC_TOK_CHAR_LIT;
             tok.int_val = ch_val;
-            tok.span.len = (uint32_t)(i - start);
-            tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
-            sc_tokvec_push(out_tokens, tok);
+            sc_lex_push(out_tokens, source, file_id, tok, start, i);
             continue;
         }
 
@@ -679,36 +659,29 @@ bool sc_lex_file(ScSourceManager *srcmgr,
             }
             if (!closed) {
                 free(buf);
-                sc_diag_error(diag, "SC0103", sc_span_make(file_id, (uint32_t)start, (uint32_t)(i - start)),
+                sc_diag_error(diag, "SC0103", sc_lex_span(source, file_id, start, i - start),
                               "unterminated string literal");
                 return false;
             }
             tok.kind = SC_TOK_STR_LIT;
             tok.sym = sc_intern_n(intern, buf, slen);
-            tok.span.len = (uint32_t)(i - start);
-            tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
             free(buf);
-            sc_tokvec_push(out_tokens, tok);
+            sc_lex_push(out_tokens, source, file_id, tok, start, i);
             continue;
         }
 
-        char ahead[SC_LEX_AHEAD];
-        size_t ends[SC_LEX_AHEAD];
-        sc_lex_read_ahead(src, len, start, ahead, ends);
         size_t first_bracket = 0;
-        const size_t length = sc_lex_bracket_or_digraph(ahead, &tok.kind, &first_bracket);
+        const size_t length = sc_lex_bracket_or_digraph(src + start, &tok.kind, &first_bracket);
         if (length != 0) {
-            i = ends[length - 1];
-            if (tok.kind == SC_TOK_RBRACKET2) tok.int_val = ends[first_bracket - 1] - start;
-            tok.span.len = (uint32_t)(i - start);
-            tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
-            sc_tokvec_push(out_tokens, tok);
+            i += length;
+            if (tok.kind == SC_TOK_RBRACKET2) tok.int_val = first_bracket;
+            sc_lex_push(out_tokens, source, file_id, tok, start, i);
             continue;
         }
 
-        /* Multi-character & single-character operators/punctuation. `i` counts the bytes without splices. */
-        char c2 = ahead[1];
-        char c3 = ahead[2];
+        /* Multi-character & single-character operators/punctuation */
+        char c2 = i + 1 < len ? src[i + 1] : '\0';
+        char c3 = i + 2 < len ? src[i + 2] : '\0';
 
         switch (c) {
             case '(': tok.kind = SC_TOK_LPAREN; i++; break;
@@ -790,21 +763,31 @@ bool sc_lex_file(ScSourceManager *srcmgr,
                 else                        { tok.kind = SC_TOK_GT;        i++; }
                 break;
             default:
-                sc_diag_error(diag, "SC0104", sc_span_make(file_id, (uint32_t)start, 1),
+                sc_diag_error(diag, "SC0104", sc_lex_span(source, file_id, start, 1),
                               "unexpected character in source");
                 return false;
         }
-        i = ends[i - start - 1];
-        tok.span.len = (uint32_t)(i - start);
-        tok.spelling_len_hi = (uint32_t)((i - start) >> 32);
-        sc_tokvec_push(out_tokens, tok);
+        sc_lex_push(out_tokens, source, file_id, tok, start, i);
     }
 
     ScToken eof = {
         .kind = SC_TOK_EOF,
-        .span = sc_span_make(file_id, (uint32_t)len, 0),
+        .span = sc_lex_span(source, file_id, len, 0),
         .at_bol = at_bol,
     };
     sc_tokvec_push(out_tokens, eof);
     return true;
+}
+
+bool sc_lex_file(ScSourceManager *srcmgr,
+                 ScInterner *intern,
+                 ScDiagEngine *diag,
+                 ScFileId file_id,
+                 ScTokenVec *out_tokens) {
+    const ScSourceFile *f = sc_srcmgr_get(srcmgr, file_id);
+    if (f == nullptr) return false;
+    ScJoined source = sc_joined_open(f->content, f->len);
+    const bool ok = sc_lex_joined(&source, intern, diag, file_id, out_tokens);
+    sc_joined_close(&source);
+    return ok;
 }

@@ -317,14 +317,13 @@ static bool sc_pp_paste(ScPpExpander *pp, ScPpNode paste, ScPpNode left, ScPpNod
     if (first.len > SC_PP_MAX_GENERATED_SPELLING || second.len > SC_PP_MAX_GENERATED_SPELLING - first.len) {
         return sc_pp_macro_error(pp, span, "token pasting exceeds the generated spelling limit");
     }
-    size_t total = first.len + second.len;
     /* Allocate directly in the monotonic arena: previous chunks never move,
      * so first.data and second.data stay valid through the copies and the
      * resulting generated slice outlives the temporary scanner. */
-    char *text = sc_pp_generate(pp, span, total + 1);
+    char *text = sc_pp_generate(pp, span, first.len + second.len + 1);
     if (text == nullptr) return false;
-    if (first.len > 0) memcpy(text, first.data, first.len);
-    if (second.len > 0) memcpy(text + first.len, second.data, second.len);
+    size_t total = sc_pp_copy_text(text, first);
+    total += sc_pp_copy_text(text + total, second);
     text[total] = '\0';
 
     ScSourceManager source = {};

@@ -78,7 +78,7 @@ At file scope, `auto` reports `SC0214` unless its initializer is an arithmetic c
 
 `SC0246` reports a borrow of a packed field whose type requires more than one byte of alignment. Read or update the field directly, or copy its value into a separately aligned object before borrowing it.
 
-`SC0110` reports a token that is not what the grammar needs at that place. The message says what was expected, such as `expected ';' after static_assert`. The message of `static_assert`, `[[deprecated(...)]]` and `[[nodiscard(...)]]` must be a string, so `static_assert(1,)` and `[[deprecated()]]` are errors. Write the string, or remove the comma or the parentheses.
+`SC0110` reports a token that is not what the grammar needs at that place. The message says what was expected, such as `expected ';' after static_assert`. The message of `static_assert`, `[[deprecated(...)]]` and `[[nodiscard(...)]]` must be a string, so `static_assert(1,)` and `[[deprecated()]]` are errors. Write the string, or remove the comma or the parentheses. `[[noreturn]]`, `[[maybe_unused]]`, `[[fallthrough]]`, `[[unsequenced]]` and `[[reproducible]]` take no arguments, so `[[noreturn()]]` is an error too. Remove the parentheses.
 
 `SC0114` reports a place where an expression is missing or not allowed, such as `return ();`, `f(0,)` with a comma after the last argument, or a braced list in a `_Generic` association. Write the expression, or remove the comma.
 

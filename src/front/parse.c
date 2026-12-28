@@ -302,14 +302,25 @@ typedef struct ScAttrInfo {
     return true;
 }
 
-/* The standard attributes that take a message and nothing else. */
-static bool sc_is_message_attribute(const ScParser *p) {
-    static const char *const NAMES[] = { "deprecated", "__deprecated__", "nodiscard", "__nodiscard__" };
-    if (sc_peek(p).kind != SC_TOK_IDENT || sc_peek_at(p, 1).kind != SC_TOK_LPAREN) return false;
-    for (size_t i = 0; i < sizeof NAMES / sizeof *NAMES; ++i) {
-        if (strcmp(sc_intern_str(p->intern, sc_peek(p).sym), NAMES[i]) == 0) return true;
+/* What the parentheses after the name of an attribute may have in them. */
+typedef enum ScAttrArguments : uint8_t { SC_ATTR_ANYTHING, SC_ATTR_MESSAGE, SC_ATTR_NOTHING } ScAttrArguments;
+
+/* This knows the attributes of C, whose name may also be spelled with two underscores on each side. */
+static ScAttrArguments sc_attr_arguments(const char *name) {
+    static const struct { const char *name; ScAttrArguments arguments; } STANDARD[] = {
+        { "deprecated", SC_ATTR_MESSAGE }, { "nodiscard", SC_ATTR_MESSAGE }, { "maybe_unused", SC_ATTR_NOTHING },
+        { "noreturn", SC_ATTR_NOTHING }, { "_Noreturn", SC_ATTR_NOTHING }, { "fallthrough", SC_ATTR_NOTHING },
+        { "unsequenced", SC_ATTR_NOTHING }, { "reproducible", SC_ATTR_NOTHING },
+    };
+    size_t len = strlen(name);
+    if (len > 4 && strncmp(name, "__", 2) == 0 && strcmp(name + len - 2, "__") == 0) {
+        name += 2;
+        len -= 4;
     }
-    return false;
+    for (size_t i = 0; i < sizeof STANDARD / sizeof *STANDARD; ++i) {
+        if (strlen(STANDARD[i].name) == len && memcmp(name, STANDARD[i].name, len) == 0) return STANDARD[i].arguments;
+    }
+    return SC_ATTR_ANYTHING;
 }
 
 /* Parse [[ ... ]] attributes; extract sc::* safety attributes.
@@ -435,13 +446,20 @@ static bool sc_is_message_attribute(const ScParser *p) {
                 }
                 continue;
             }
-            if (starts && sc_is_message_attribute(p)) {
-                sc_advance(p);
-                sc_advance(p); /* ( */
-                ScSymId message;
-                if (!sc_parse_message(p, &message, "expected a string as the message of the attribute")) return false;
-                if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after the message of the attribute")) return false;
-                continue;
+            if (starts && sc_peek(p).kind == SC_TOK_IDENT && sc_peek_at(p, 1).kind == SC_TOK_LPAREN) {
+                const ScAttrArguments arguments = sc_attr_arguments(sc_intern_str(p->intern, sc_peek(p).sym));
+                if (arguments == SC_ATTR_NOTHING) {
+                    sc_diag_error(p->diag, "SC0110", sc_peek_at(p, 1).span, "this attribute takes no arguments");
+                    return false;
+                }
+                if (arguments == SC_ATTR_MESSAGE) {
+                    sc_advance(p);
+                    sc_advance(p); /* ( */
+                    ScSymId message;
+                    if (!sc_parse_message(p, &message, "expected a string as the message of the attribute")) return false;
+                    if (!sc_expect(p, SC_TOK_RPAREN, "expected ')' after the message of the attribute")) return false;
+                    continue;
+                }
             }
             const ScTokKind kind = sc_advance(p).kind;
             if (kind == SC_TOK_LPAREN) ++depth;

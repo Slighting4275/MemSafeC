@@ -531,7 +531,7 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_bitset.c tests/selfhost_bitset.h src/common/bitset.c src/common/bitset.h tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_lex.c tests/selfhost_lex.h src/front/lex.c src/front/lex.h src/front/token.h tests/selfhost_pp_eval.c tests/selfhost_pp_eval.h tests/selfhost_pp_expand.c tests/selfhost_pp_expand.h src/front/pp.c src/front/pp_eval.c src/front/pp_eval.h src/front/pp_expand.c src/front/pp_expand.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/selfhost_target.c tests/selfhost_target.h src/common/target.c src/common/target.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_bitset.c tests/selfhost_bitset.h src/common/bitset.c src/common/bitset.h tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_lex.c tests/selfhost_lex.h src/front/lex.c src/front/lex.h src/front/splice.h src/front/token.h tests/selfhost_pp_eval.c tests/selfhost_pp_eval.h tests/selfhost_pp_expand.c tests/selfhost_pp_expand.h src/front/pp.c src/front/pp_eval.c src/front/pp_eval.h src/front/pp_expand.c src/front/pp_expand.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/selfhost_target.c tests/selfhost_target.h src/common/target.c src/common/target.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter tests/%.c %.o,$^) && mv -f $@.new.$$$$ $@
 

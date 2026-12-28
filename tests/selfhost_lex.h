@@ -9,6 +9,7 @@
 
 typedef struct LexCounts {
     size_t cases;     /* Written out in selfhost_lex.c, alone and inside other text. */
+    size_t splices;   /* A line splice put into each place of those written out. */
     size_t strings;   /* Every short string over a few alphabets. */
     size_t files;     /* The project's own sources. */
     size_t mutations; /* Pieces of those files with a few bytes changed. */

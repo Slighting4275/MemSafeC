@@ -834,6 +834,8 @@ static void test_include_search(void) {
         { "a.sc", "#include <a->\n", 16, nullptr },
         { "a.sc", "#include <<a>\n", 17, nullptr },
         { "a.sc", "#include <\\\n:a>\n", 13, nullptr },
+        { "a.sc", "#inc\\\nlude <a\\\r\n:>\r\n", 11, nullptr },
+        { "src/a.sc", "#include \"str\\\ning.h\"\n", 9, nullptr },
         { "a.sc", "%:define H <a:>\n%:include H\n", 11, nullptr },
         { "a.sc", "#include <a->b>\n", 0, "SC0024" },
         { "a.sc", "#include <a>>\n", 0, "SC0024" },

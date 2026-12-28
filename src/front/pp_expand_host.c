@@ -192,11 +192,10 @@ static bool paste(ScPpExpander *pp, struct PmRun *run) {
     if (first.len > SC_PP_MAX_GENERATED_SPELLING || second.len > SC_PP_MAX_GENERATED_SPELLING - first.len) {
         return macro_error(pp, span, "token pasting exceeds the generated spelling limit");
     }
-    const size_t total = first.len + second.len;
-    char *text = generate(pp, span, total + 1);
+    char *text = generate(pp, span, first.len + second.len + 1);
     if (text == nullptr) return false;
-    memcpy(text, first.data, first.len);
-    memcpy(text + first.len, second.data, second.len);
+    size_t total = sc_pp_copy_text(text, first);
+    total += sc_pp_copy_text(text + total, second);
     text[total] = '\0';
 
     ScSourceManager source;

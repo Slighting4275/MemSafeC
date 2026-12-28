@@ -4,6 +4,15 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Lines that end in `\`, and attributes without arguments (`fix/splices-and-attribute-arguments`)
+
+- **Lines that end in `\` (`src/front/splice.h`):** As in C, such a line is joined with the next one before anything else is read. A name, number, string, character, comment or directive can now go on in the next line. Before, only operators could, and the rest was an error or two tokens. Both lexers read the joined text, so none of their functions handles this any more. Messages still point to the place in the source.
+- **A comment can now be longer:** The line after a `//` comment that ends in `\` belongs to the comment, as in C. It was code before. No source in this repository has such a comment.
+- **CR LF:** A `\` before CR LF also joins two lines. This was `SC0104`, so a macro over several lines did not work in a file with such line ends.
+- **Pasting (`src/front/pp_expand_host.c`, `src/front/pp_expand.c`):** `##` leaves line splices out of what it joins, as `#` already did.
+- **Attributes without arguments (`src/front/parse.c`):** `[[noreturn()]]` and `[[maybe_unused(1)]]` are now `SC0110`, and so are parentheses after `_Noreturn`, `fallthrough`, `unsequenced` and `reproducible`, also spelled as `__noreturn__`. The parentheses were ignored before. C23 allows none on any of these. `filcc` accepts them on `_Noreturn`, `__maybe_unused__`, `unsequenced` and `reproducible`. Vendor attributes such as `[[vendor::noreturn(1)]]` are still ignored with their arguments.
+- **Tests:** `make selfhost-wf-test` puts a line splice into every place of each edge case of the lexer. Only the places of the tokens and errors may change. `tests/pass/23_line_splices.sc` is a program that divides each kind of token, and passes with both backends.
+
 ## [20.7.0] - 2026-12-27
 
 ### Digraphs and operators over line splices (`fix/pp-parse-strictness`)

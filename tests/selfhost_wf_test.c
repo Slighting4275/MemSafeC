@@ -1109,8 +1109,8 @@ static void test_lex(const Setup *s) {
     }
     remove_file(s, "error.sc");
     printf("PASS self-host lexer: %zu tokens and %zu errors alike in stage 0's lex.c and the shipped lex.sc, from %zu edge cases, "
-           "%zu short strings, %zu source files and %zu mutations, all %zu fields and %zu kinds, %zu texts alike on filcc and native, "
-           "and 2 traps\n", counts.tokens, counts.errors, counts.cases, counts.strings, counts.files, counts.mutations, counts.fields,
+           "%zu line splices in them, %zu short strings, %zu source files and %zu mutations, all %zu fields and %zu kinds, %zu texts alike on filcc and native, "
+           "and 2 traps\n", counts.tokens, counts.errors, counts.cases, counts.splices, counts.strings, counts.files, counts.mutations, counts.fields,
            counts.kinds, counts.queries);
 }
 

@@ -1,11 +1,12 @@
 /*
- * The lexer in Safe C23: blanks, comments and line splices, keywords, numbers,
- * character and string literals, operators and the names of the token kinds. The
+ * The lexer in Safe C23: blanks, comments, keywords, numbers, character
+ * and string literals, operators and the names of the token kinds. The
  * bootstrap emits this unit with `emit-c --lib`; lex_host.c adapts it to the C API in
  * lex.h and token.h.
  *
- * Nothing here allocates. A call reads one token and gives its place in the source.
- * lex_host.c interns names, converts floating literals and reports what is wrong.
+ * Nothing here allocates. A call reads one token and gives its place in the text.
+ * lex_host.c first joins the lines that end in `\`, so a `\` between tokens is an error
+ * here. It also interns names, converts floating literals and reports what is wrong.
  *
  * Stage 0 cannot link this module, because it needs a lexer to emit it. It has lex.c
  * instead, which nothing else links. selfhost_wf_test compares the two.
@@ -241,8 +242,8 @@ static size_t comment_end(const uint8_t[_Slice] text, size_t first) {
     return 0;
 }
 
-/* Moves to the next token. A comment is one blank, even over several lines, and a line
- * splice is none. Returns false at a comment that does not end. */
+/* Moves to the next token. A comment is one blank, even over several lines. Returns false at
+ * a comment that does not end. */
 static bool skip_blanks(const uint8_t[_Slice] text, struct LxCursor *cursor) {
     size_t at = cursor->at;
     while (at < text.len) {
@@ -253,9 +254,6 @@ static bool skip_blanks(const uint8_t[_Slice] text, struct LxCursor *cursor) {
             ++at;
         } else if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') {
             ++at;
-        } else if (c == '\\' && next == '\n') {
-            at += 2;
-            continue;
         } else if (c == '/' && next == '/') {
             while (at < text.len && text[at] != '\n') ++at;
         } else if (c == '/' && next == '*') {
@@ -742,18 +740,6 @@ const uint8_t[_Slice] sc_lex_core_kind_name(enum LxKind kind) {
     return "<unknown>\0";
 }
 
-/* An operator has at most four bytes. This reads as many without the line splices between
- * them, or 0 past the end, and where each one ends. */
-static void read_ahead(const uint8_t[_Slice] text, size_t first, uint8_t[_Slice] bytes, size_t[_Slice] ends) {
-    size_t at = first;
-    for (size_t i = 0; i < bytes.len; ++i) {
-        bytes[i] = byte_at(text, at);
-        ++at;
-        ends[i] = at;
-        while (byte_at(text, at) == '\\' && byte_at(text, at + 1) == '\n') at += 2;
-    }
-}
-
 /* The length of a bracket, spelled as itself or as the digraph `first` `second`, or 0. */
 static size_t bracket_len(const uint8_t[_Slice] text, size_t at, uint8_t bracket, uint8_t first, uint8_t second) {
     if (byte_at(text, at) == bracket) return 1;
@@ -774,22 +760,22 @@ static size_t bracket_or_digraph(const uint8_t[_Slice] text, enum LxKind *kind) 
         *kind = next == 0 ? LX_RBRACKET : LX_RBRACKET2;
         return close + next;
     }
-    uint8_t second = text[1];
+    uint8_t second = byte_at(text, 1);
     if (text[0] == '<' && second == '%') {
         *kind = LX_LBRACE;
         return 2;
     }
     if (text[0] != '%' || (second != '>' && second != ':')) return 0;
     *kind = second == '>' ? LX_RBRACE : LX_HASH;
-    if (second == '>' || text[2] != '%' || text[3] != ':') return 2;
+    if (second == '>' || byte_at(text, 2) != '%' || byte_at(text, 3) != ':') return 2;
     *kind = LX_HASH2;
     return 4;
 }
 
 /* The longest other operator, or LX_ERROR. Its name is its text. */
 static enum LxKind operator(const uint8_t[_Slice] text) {
-    uint8_t second = text[1];
-    uint8_t third = text[2];
+    uint8_t second = byte_at(text, 1);
+    uint8_t third = byte_at(text, 2);
     switch (text[0]) {
         case '(': return LX_LPAREN;
         case ')': return LX_RPAREN;
@@ -865,17 +851,15 @@ enum LxStatus sc_lex_core_next(const uint8_t[_Slice] text, struct LxCursor *curs
     } else if (c == '"') {
         status = string(text, &end, out);
     } else {
-        uint8_t ahead[4] = { 0 };
-        size_t ends[4] = { 0 };
-        read_ahead(text, first, ahead[..], ends[..]);
-        size_t length = bracket_or_digraph(ahead[..], &out->kind);
+        const uint8_t[_Slice] rest = text[first..];
+        size_t length = bracket_or_digraph(rest, &out->kind);
         if (length == 0) {
-            out->kind = operator(ahead[..]);
+            out->kind = operator(rest);
             length = out->kind == LX_ERROR ? 1 : sc_lex_core_kind_name(out->kind).len - 1;
         }
         if (out->kind == LX_ERROR) status = LX_BAD_BYTE;
-        if (out->kind == LX_RBRACKET2) out->int_val = ends[bracket_len(ahead[..], 0, ']', ':', '>') - 1] - first;
-        end = ends[length - 1];
+        if (out->kind == LX_RBRACKET2) out->int_val = bracket_len(rest, 0, ']', ':', '>');
+        end = first + length;
     }
     if (status != LX_OK && out->kind == LX_ERROR) out->fault = between(first, end);
     out->lexeme = between(first, end);
