@@ -1,4 +1,5 @@
 #include "check/check.h"
+#include "sema/ast_query.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -304,8 +305,6 @@ typedef struct ScGlobalInfo {
     bool is_thread_local;
     bool is_mutex;
     ScSymId guarded_by;
-    bool accessed_by_addr_taken;
-    bool written_by_addr_taken;
 } ScGlobalInfo;
 
 typedef struct ScFuncSummary {
@@ -361,6 +360,7 @@ typedef struct ScThreadCtx {
     size_t global_count;
     ScFuncSummary *funcs;
     size_t func_count;
+    ScFuncSummary through_pointer; /* What the functions whose address is taken access. */
 
     const ScSymId *held_locks;
     uint8_t held_lock_count;
@@ -773,6 +773,30 @@ static void sc_summary_add_callee(ScFuncSummary *fs, size_t callee_idx) {
     fs->callees[fs->callee_count++] = callee_idx;
 }
 
+/* Adds what `from` accesses to `into`; true if that is anything new. */
+static bool sc_summary_merge(ScFuncSummary *into, const ScFuncSummary *from, size_t global_count) {
+    bool changed = false;
+    for (size_t gi = 0; gi < global_count; ++gi) {
+        changed |= (from->reads[gi] && !into->reads[gi]) || (from->writes[gi] && !into->writes[gi]);
+        into->reads[gi] |= from->reads[gi];
+        into->writes[gi] |= from->writes[gi];
+    }
+    return changed;
+}
+
+/* The globals a call may access, or nullptr if the callee has no body here
+ * or summaries are not computed yet. */
+static const ScFuncSummary *sc_callee_summary(const ScThreadCtx *tc, const ScExpr *call) {
+    ScSymId target = sc_call_target(call);
+    const ScFuncSummary *summary = &tc->through_pointer;
+    if (target != SC_SYM_NONE) {
+        size_t fi = sc_find_func(tc, target);
+        if (fi == SIZE_MAX) return nullptr;
+        summary = &tc->funcs[fi];
+    }
+    return summary->reads != nullptr ? summary : nullptr;
+}
+
 static void sc_summary_mark_lvalue_write(ScThreadCtx *tc, ScFuncSummary *fs, const ScExpr *lhs) {
     while (lhs != nullptr) {
         if (lhs->kind == SC_EXPR_MEMBER && !lhs->member.is_arrow) {
@@ -828,19 +852,20 @@ static void sc_summary_expr(ScThreadCtx *tc, ScFuncSummary *fs, const ScExpr *e)
             sc_summary_expr(tc, fs, e->ternary.then_expr);
             sc_summary_expr(tc, fs, e->ternary.else_expr);
             break;
-        case SC_EXPR_CALL:
-            if (e->call.callee->kind == SC_EXPR_IDENT &&
-                sc_find_local(tc, e->call.callee->ident) == SIZE_MAX) {
-                size_t fi = sc_find_func(tc, e->call.callee->ident);
-                if (fi != SIZE_MAX) sc_summary_add_callee(fs, fi);
-            } else {
+        case SC_EXPR_CALL: {
+            ScSymId target = sc_call_target(e);
+            if (target == SC_SYM_NONE) {
                 fs->has_indirect_call = true;
+            } else {
+                size_t fi = sc_find_func(tc, target);
+                if (fi != SIZE_MAX) sc_summary_add_callee(fs, fi);
             }
             sc_summary_expr(tc, fs, e->call.callee);
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 sc_summary_expr(tc, fs, e->call.args[i]);
             }
             break;
+        }
         case SC_EXPR_MEMBER:
             sc_summary_expr(tc, fs, e->member.base);
             break;
@@ -1543,56 +1568,17 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
 
             /* 4. Callee direct-access aliasing check (e.g. alias_global(&g)) and
              *    invalidation of other live global borrows across the call. */
-            bool is_direct = (e->call.callee->kind == SC_EXPR_IDENT &&
-                              sc_find_local(tc, e->call.callee->ident) == SIZE_MAX);
-            size_t fi = is_direct ? sc_find_func(tc, e->call.callee->ident) : SIZE_MAX;
-            const ScFuncSummary *callee_sum = fi != SIZE_MAX ? &tc->funcs[fi] : nullptr;
+            const ScFuncSummary *callee_sum = sc_callee_summary(tc, e);
 
-            for (size_t i = 0; i < nargs; ++i) {
+            for (size_t i = 0; i < nargs && callee_sum != nullptr; ++i) {
                 ScRefOrigin ao = arg_origins[i];
                 if (ao.mut_global == SC_SYM_NONE) continue;
                 bool conflict = false;
-                if (callee_sum != nullptr) {
-                    if (ao.mut_global == SC_SYM_MULTIPLE) {
-                        for (size_t gi = 0; gi < tc->global_count; ++gi) {
-                            if (tc->globals[gi].is_const) continue;
-                            if ((ao.mut_is_write && callee_sum->reads[gi]) || callee_sum->writes[gi]) {
-                                conflict = true;
-                                break;
-                            }
-                        }
-                    } else {
-                        size_t gi = sc_find_global(tc, ao.mut_global);
-                        if (gi != SIZE_MAX) {
-                            if ((ao.mut_is_write && callee_sum->reads[gi]) || callee_sum->writes[gi]) {
-                                conflict = true;
-                            }
-                            if (callee_sum->has_indirect_call &&
-                                ((ao.mut_is_write && tc->globals[gi].accessed_by_addr_taken) ||
-                                 tc->globals[gi].written_by_addr_taken)) {
-                                conflict = true;
-                            }
-                        }
-                    }
-                } else if (!is_direct) {
-                    /* Indirect call through function pointer */
-                    if (ao.mut_global == SC_SYM_MULTIPLE) {
-                        for (size_t gi = 0; gi < tc->global_count; ++gi) {
-                            if (!tc->globals[gi].is_const &&
-                                ((ao.mut_is_write && tc->globals[gi].accessed_by_addr_taken) ||
-                                 tc->globals[gi].written_by_addr_taken)) {
-                                conflict = true;
-                                break;
-                            }
-                        }
-                    } else {
-                        size_t gi = sc_find_global(tc, ao.mut_global);
-                        if (gi != SIZE_MAX &&
-                            ((ao.mut_is_write && tc->globals[gi].accessed_by_addr_taken) ||
-                             tc->globals[gi].written_by_addr_taken)) {
-                            conflict = true;
-                        }
-                    }
+                size_t only = ao.mut_global == SC_SYM_MULTIPLE ? SIZE_MAX : sc_find_global(tc, ao.mut_global);
+                if (ao.mut_global != SC_SYM_MULTIPLE && only == SIZE_MAX) continue;
+                for (size_t gi = 0; gi < tc->global_count && !conflict; ++gi) {
+                    if (only == SIZE_MAX ? tc->globals[gi].is_const : gi != only) continue;
+                    conflict = (ao.mut_is_write && callee_sum->reads[gi]) || callee_sum->writes[gi];
                 }
                 if (conflict && tc->emit_diags) {
                     sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0401", e->call.args[i]->span,
@@ -2611,10 +2597,9 @@ static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool al
             break;
         }
         case SC_EXPR_CALL: {
-            bool direct = (e->call.callee->kind == SC_EXPR_IDENT &&
-                           sc_lcfg_lookup_var(cfg, e->call.callee->ident) == SC_LOCK_LOCAL_NONE);
-            const char *cname = (direct && cfg->tc->sema != nullptr && cfg->tc->sema->intern != nullptr)
-                                    ? sc_intern_str(cfg->tc->sema->intern, e->call.callee->ident)
+            ScSymId builtin = sc_call_builtin(e);
+            const char *cname = (builtin != SC_SYM_NONE && cfg->tc->sema != nullptr && cfg->tc->sema->intern != nullptr)
+                                    ? sc_intern_str(cfg->tc->sema->intern, builtin)
                                     : nullptr;
             if (cname != nullptr) {
                 if (strcmp(cname, "sc_lock_acquire") == 0 && e->call.arg_count == 1) {
@@ -3734,27 +3719,19 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
                         caller->has_indirect_call = true;
                         changed = true;
                     }
-                    for (size_t gi = 0; gi < tc.global_count; ++gi) {
-                        if (callee->reads[gi] && !caller->reads[gi]) {
-                            caller->reads[gi] = 1;
-                            changed = true;
-                        }
-                        if (callee->writes[gi] && !caller->writes[gi]) {
-                            caller->writes[gi] = 1;
-                            changed = true;
-                        }
-                    }
+                    if (sc_summary_merge(caller, callee, tc.global_count)) changed = true;
                 }
             }
         }
-
-        /* Aggregate globals accessed by address-taken functions for indirect calls */
+        /* A call through a pointer may reach any function whose address is taken. */
+        tc.through_pointer.reads = calloc(tc.global_count, sizeof(uint8_t));
+        tc.through_pointer.writes = calloc(tc.global_count, sizeof(uint8_t));
+        if (tc.through_pointer.reads == nullptr || tc.through_pointer.writes == nullptr) abort();
         for (size_t fi = 0; fi < tc.func_count; ++fi) {
-            if (!tc.funcs[fi].address_taken) continue;
-            for (size_t gi = 0; gi < tc.global_count; ++gi) {
-                if (tc.funcs[fi].reads[gi]) tc.globals[gi].accessed_by_addr_taken = true;
-                if (tc.funcs[fi].writes[gi]) tc.globals[gi].written_by_addr_taken = true;
-            }
+            if (tc.funcs[fi].address_taken) sc_summary_merge(&tc.through_pointer, &tc.funcs[fi], tc.global_count);
+        }
+        for (size_t fi = 0; fi < tc.func_count; ++fi) {
+            if (tc.funcs[fi].has_indirect_call) sc_summary_merge(&tc.funcs[fi], &tc.through_pointer, tc.global_count);
         }
     }
 
@@ -3787,6 +3764,8 @@ cleanup:
         free(tc.funcs[fi].writes);
         free(tc.funcs[fi].callees);
     }
+    free(tc.through_pointer.reads);
+    free(tc.through_pointer.writes);
     free(tc.funcs);
     free(tc.globals);
     free(tc.locals);

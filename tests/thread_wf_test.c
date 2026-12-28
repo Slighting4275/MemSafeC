@@ -210,6 +210,58 @@ static void test_group1_restrict_and_aliasing(void) {
         "static void mid(int *p) { *p = 1; leaf(); }\n"
         "int main(void) { mid(&g); return g; }\n", "SC0401");
 
+    /* A call through a pointer may reach every function whose address is
+     * taken, wherever the pointer is kept. */
+    expect_fail("global borrow passed through a function pointer in a global",
+        "static thread_local int g = 0;\n"
+        "static void clobber(int *p) { *p = 1; g = 9; }\n"
+        "static thread_local void (*tf)(int *) = clobber;\n"
+        "int main(void) { tf(&g); return 0; }\n", "SC0401");
+
+    expect_fail("global borrow passed to a callee that calls a global function pointer",
+        "static thread_local int g = 0;\n"
+        "static void clobber(void) { g = 9; }\n"
+        "static thread_local void (*tf)(void) = clobber;\n"
+        "static void via(int *p) { *p = 1; tf(); }\n"
+        "int main(void) { via(&g); return 0; }\n", "SC0401");
+
+    expect_fail("one of two global borrows passed beside a callback",
+        "static thread_local int g = 0;\n"
+        "static thread_local int h = 0;\n"
+        "static void clobber(void) { g = 9; }\n"
+        "static void via(int *p, void (*cb)(void)) { *p = 1; cb(); }\n"
+        "int main(int argc, char **argv) { (void)argv; int *p = argc > 1 ? &g : &h; via(p, clobber); return 0; }\n",
+        "SC0401");
+
+    expect_fail("live global borrow across a call of a parameter",
+        "static thread_local int g = 0;\n"
+        "static void clobber(void) { g = 9; }\n"
+        "static int f(void (*cb)(void)) { int *p = &g; *p = 1; cb(); return *p; }\n"
+        "int main(void) { return f(clobber); }\n", "SC0401");
+
+    expect_fail("live global borrow across a call of a global function pointer",
+        "static thread_local int g = 0;\n"
+        "static void clobber(void) { g = 9; }\n"
+        "static thread_local void (*tf)(void) = clobber;\n"
+        "static int f(void) { int *p = &g; *p = 1; tf(); return *p; }\n"
+        "int main(void) { return f(); }\n", "SC0401");
+
+    expect_fail("live global borrow across a callee that calls its parameter",
+        "static thread_local int g = 0;\n"
+        "static void clobber(void) { g = 9; }\n"
+        "static void via(void (*cb)(void)) { cb(); }\n"
+        "static int f(void) { int *p = &g; *p = 1; via(clobber); return *p; }\n"
+        "int main(void) { return f(); }\n", "SC0401");
+
+    expect_pass("function pointers that cannot reach the borrowed global",
+        "static thread_local int g = 0;\n"
+        "static thread_local int h = 0;\n"
+        "static void other(int *p) { *p = 1; h = 9; }\n"
+        "static thread_local void (*tf)(int *) = other;\n"
+        "static int f(void) { int *p = &g; *p = 1; tf(&g); return g; }\n"
+        "static int k(int *q) { int *p = &g; *p = 1; tf(q); return *p; }\n"
+        "int main(void) { int x = 0; return f() + k(&x); }\n");
+
     /* Positive controls: non-aliasing global borrow & disjoint fields */
     expect_pass("non-aliasing global borrow",
         "static thread_local int g = 0;\n"
@@ -1241,6 +1293,31 @@ static void test_group7_cfg_lock_guards(void) {
         "    return g_val;\n"
         "}\n"
         "int main(void) { return bad(true); }\n", "SC0703");
+
+    /* 7h'. A function of the program that has a lock built-in's name is not that built-in. */
+    expect_fail("the program's own sc_mutex_lock takes no lock",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "static void sc_mutex_lock(ScMutex *p) { (void)p; }\n"
+        "static void sc_mutex_unlock(ScMutex *p) { (void)p; }\n"
+        "int main(void) {\n"
+        "    sc_mutex_lock(&g_mtx);\n"
+        "    g_val += 1;\n"
+        "    sc_mutex_unlock(&g_mtx);\n"
+        "    return 0;\n"
+        "}\n", "SC0703");
+
+    expect_pass("the program's own sc_mutex_unlock releases no lock",
+        "static ScMutex g_mtx = {};\n"
+        "[[sc::guarded_by(g_mtx)]] static int g_val = 0;\n"
+        "static void sc_mutex_unlock(ScMutex *p) { (void)p; }\n"
+        "int main(void) {\n"
+        "    ScLockGuard held = sc_lock_acquire(&g_mtx);\n"
+        "    sc_mutex_unlock(&g_mtx);\n"
+        "    g_val += 1;\n"
+        "    sc_lock_unlock(held);\n"
+        "    return 0;\n"
+        "}\n");
 
     /* 7i. Guarded-loan binding: borrowed pointer/subslice used after guard release */
     expect_fail("borrowed pointer to guarded data used after guard block exit",

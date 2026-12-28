@@ -77,6 +77,7 @@ FRONT_SRCS := \
 SEMA_SRCS := \
 	src/sema/layout.c \
 	src/sema/builtins.c \
+	src/sema/ast_query.c \
 	src/sema/checks.c \
 	src/sema/exits.c \
 	src/sema/ctype.c \

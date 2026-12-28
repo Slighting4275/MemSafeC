@@ -4,6 +4,12 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Architecture: one answer to each question (`refactor/architecture-deepening`)
+
+- **`sc_cell_set` in native code (`src/backend/lir.c`):** The new value was written into the cell field by field, so a value that reads the same cell saw a mix of old and new. `sc_cell_set(p, (struct C){ .a = sc_cell_get(p).b, .b = sc_cell_get(p).a })` lost a field. The value is now complete before the cell changes, as with `filcc` and as `sc_cell_replace` did.
+- **Calls through a pointer (`src/check/threadck.c`):** A borrow of a global may not be used if a call in between can access that global. The check did not see calls through a function pointer that a global holds, and it ignored borrows kept in a local across any call through a pointer. Both are `SC0401` now, as for a direct call. A call through a pointer counts as a call of every function whose address the program takes.
+- **Functions named like a lock built-in (`src/check/threadck.c`):** `check` took a function of the program named `sc_mutex_lock` for the real one, so an empty function counted as taking the lock. It is now an ordinary function. `build` refused such a program already.
+
 ### Lines that end in `\`, and attributes without arguments (`fix/splices-and-attribute-arguments`)
 
 - **Lines that end in `\` (`src/front/splice.h`):** As in C, such a line is joined with the next one before anything else is read. A name, number, string, character, comment or directive can now go on in the next line. Before, only operators could, and the rest was an error or two tokens. Both lexers read the joined text, so none of their functions handles this any more. Messages still point to the place in the source.
