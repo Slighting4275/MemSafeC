@@ -133,14 +133,14 @@ Both blocks met the native limits of 1.50× for SSE2 and 1.00× for AVX2. Backen
 - **GitLab:** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**v20.6.0** is commit `c91eb3516fafa7b9d8caf62714665b9d35904a64`. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.6.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.6.0) · [Changelog](CHANGELOG.md#2060---2026-12-26)
+**v20.7.0** is commit `aca76c97b5e2e3127c4863176acd1130bb666587`. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.7.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.7.0) · [Changelog](CHANGELOG.md#2070---2026-12-27)
 
 ```text
-archive  safec23-c91eb3516fafa7b9d8caf62714665b9d35904a64.tar.gz
-sha256   4e4d9810f132f09fe67a58fb413553625abd1a4a93486a2a2d09f38beb48c9de
+archive  safec23-aca76c97b5e2e3127c4863176acd1130bb666587.tar.gz
+sha256   6fd12b101beb87e379fcb31f5bcedf172ef19ea5e17f87f7d944a60fee766131
 ```
 
-It moves the TOML parser and the package registry index to Safe C23, checks types and qualifiers in every conversion, cast, operator and redeclaration, drops temporary owners at the end of the full expression, and rejects more borrows that outlive what they point to. Some programs that v20.5.0 accepted need changes, such as `p == nullptr` instead of `p == 0`. The archive builds a compiler reporting `20.6.0` through `--version`, `-V`, and `--help`. That build is self-hosted in two stages and needs no prebuilt compiler or checked-in generated C. [Building](#building--testing)
+It makes sure that each dependency comes from the registry and in the version its manifest asks for, keeps `path` dependencies inside their archive, rejects more writes to `const` objects, and fixes `#elifdef`, characters in `#if` and long float literals, which could go wrong without a message. Six more compiler modules are written in Safe C23, ten in all. Some programs that v20.6.0 accepted need changes, such as `f(0)` instead of `f(0,)`. The archive builds a compiler reporting `20.7.0` through `--version`, `-V`, and `--help`. That build is self-hosted in two stages and needs no prebuilt compiler or checked-in generated C. [Building](#building--testing)
 
 **v20.0.1** fixes cleanup when an owned field moves out of a temporary struct. Both backends drop the remaining fields once at the end of the full expression. [Changelog](CHANGELOG.md)
 
@@ -243,7 +243,7 @@ make codegen-identity   # Compare every test program's output with a saved basel
 SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer differential with another program set
 ```
 
-`make` needs only `filcc`. It first builds `build/safec23-stage0` from the C23 sources. Stage 0 checks the compiler's Safe C23 modules (`src/pkg/semver.sc`, `src/backend/sha256.sc`, `src/pkg/toml.sc`, `src/pkg/index.sc`, `src/pkg/resolve.sc`, `src/common/target.sc`, `src/common/bitset.sc`, `src/front/lex.sc`, `src/front/pp_eval.sc`, and `src/front/pp_expand.sc`) and emits them as C23, which `filcc` compiles into `build/safec23`. `make selfhost-wf-test` requires the finished compiler to emit the same bytes for all ten, for each `--target`. Stage 0 has its own target table, bit sets, lexer, `#if` evaluator and macro expander, `src/common/target.c`, `src/common/bitset.c`, `src/front/lex.c`, `src/front/pp_eval.c` and `src/front/pp_expand.c`. v20.6.0 is the first release with the first four. [Self-hosting stages](docs/SELF_HOSTING_ASSESSMENT.md#stage-1-the-semver-core)
+`make` needs only `filcc`. It first builds `build/safec23-stage0` from the C23 sources. Stage 0 checks the compiler's Safe C23 modules (`src/pkg/semver.sc`, `src/backend/sha256.sc`, `src/pkg/toml.sc`, `src/pkg/index.sc`, `src/pkg/resolve.sc`, `src/common/target.sc`, `src/common/bitset.sc`, `src/front/lex.sc`, `src/front/pp_eval.sc`, and `src/front/pp_expand.sc`) and emits them as C23, which `filcc` compiles into `build/safec23`. `make selfhost-wf-test` requires the finished compiler to emit the same bytes for all ten, for each `--target`. Stage 0 has its own target table, bit sets, lexer, `#if` evaluator and macro expander, `src/common/target.c`, `src/common/bitset.c`, `src/front/lex.c`, `src/front/pp_eval.c` and `src/front/pp_expand.c`. v20.6.0 is the first release with the first four, and v20.7.0 is the first with all ten. [Self-hosting stages](docs/SELF_HOSTING_ASSESSMENT.md#stage-1-the-semver-core)
 
 `tests/test_plan.c` lists the steps for `make safety-test`, `make test`, `make pre-tag`, and `make fuzz`, plus every `filcc_workflows` mode. After building the test runner, use `build/tests/filcc_workflows suite list safety` to inspect the safety gate or `build/tests/filcc_workflows suite check` to validate the plan.
 
@@ -291,16 +291,16 @@ Alongside the archive, `make dist` writes `safec23-<commit>.tar.gz.sha256` and t
 Before publishing, take the archive and checksum from the `memsafec-release-package` artifact in the [Verify release package workflow](.github/workflows/release-package.yml) for the tag. The workflow makes the artifact available only after building the compiler from that archive and checking that `--version`, `-V`, and `--help` all report the tagged version. When packaging locally, run the same check before uploading either asset.
 
 ```sh
-make dist DIST_REV=v20.6.0
-make check-release DIST_REV=v20.6.0
+make dist DIST_REV=v20.7.0
+make check-release DIST_REV=v20.7.0
 ```
 
 Use the release record for the release notes, both wikis, and the download check after publication.
 
 ```sh
-make release-facts DIST_REV=v20.6.0      # Markdown commit, archive, and digest lines
-make verify-release DIST_REV=v20.6.0 RELEASE_URLS="\
-  https://github.com/Slighting4275/MemSafeC/releases/download/v20.6.0 \
+make release-facts DIST_REV=v20.7.0      # Markdown commit, archive, and digest lines
+make verify-release DIST_REV=v20.7.0 RELEASE_URLS="\
+  https://github.com/Slighting4275/MemSafeC/releases/download/v20.7.0 \
   <gitlab-archive-url>,<gitlab-checksum-url>"
 ```
 
