@@ -133,7 +133,7 @@ int main(int argc,char **argv){
     Ops o;
     Rule r;
     if(!words(union_source(argv),&o)
-       ||!assign(subject(argv[4],"static void sc_loan_assign("),&o)
+       ||!assign(subject(argv[4],"static void sc_loan_assign("),subject(argv[4],"static void sc_inherit_invalid("),&o)
        ||!decode(subject(argv[4],"static void sc_apply_drop_transfers("),&r)
        ||!endpoints(subject(argv[4],"if (fn->loan_slots > "))
        ||!instantiate(subject(argv[5],"static void sc_drop_instantiate("),&i)

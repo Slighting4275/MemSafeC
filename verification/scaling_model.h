@@ -44,9 +44,9 @@ static void scaling_model(ScArena *arena) {
     for(unsigned p=0;p<3;p++){
         local[p].view=(ScRegionView){.layout=&one,.slot=p};
         state[p]=sc_bitset_new(arena,6);
-        out[p]=(ScRegionOutput){.arg=p,.first_effect=2*p,.effect_count=2};
+        out[p]=(ScRegionOutput){.arg=p,.layout=&two,.first_effect=2*p,.effect_count=2};
     }
-    for(unsigned i=0;i<6;i++)in[i]=(ScRegionInput){.arg=i/2,.member=i%2};
+    for(unsigned i=0;i<6;i++)in[i]=(ScRegionInput){.arg=i/2,.member=i%2,.end=i%2+1};
     for(unsigned t=3;t<sizeof bits/sizeof *bits;t++){
         unsigned n=bits[t];
         ScBitSet seed=sc_bitset_new(arena,n);

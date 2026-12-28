@@ -46,6 +46,7 @@ static void transfers(ScArena *arena) {
         SC_MIR_CALL,SC_MIR_DEREF_READ,SC_MIR_DEREF_WRITE,SC_MIR_RETURN_VAL};
     ScBorrowState state = {};
     sc_bstate_alloc(arena,&state,2,2);
+    state.types=sc_arena_alloc_array(arena,const ScType *,2);
     ScMirFunc fn = {.local_count=2};
     ScStmt region = {};
     for (size_t op = 0; op < sizeof ops / sizeof ops[0]; ++op)
@@ -111,7 +112,9 @@ static void loop_joins(ScArena *arena) {
             {.id=1,.preds=incoming,.pred_count=2,.stmts=use+!refresh,.stmt_count=2+refresh-dead},
             {.id=2,.preds=&back,.pred_count=1,.stmts=&write,.stmt_count=1}
         };
-        ScMirFunc fn = {.local_count=3,.blocks=blocks,.block_count=3};
+        ScType plain = {};
+        ScMirLocal locals[] = {{.type=&plain},{.type=&plain},{.type=&plain}};
+        ScMirFunc fn = {.locals=locals,.local_count=3,.blocks=blocks,.block_count=3};
         ScDiagEngine diag = {};
         sc_check_borrows_func(arena,&diag,&fn);
         CHECK(diag.error_count == (unsigned)(!refresh && overlap && !dead));

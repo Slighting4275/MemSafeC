@@ -48,6 +48,7 @@ static void sc_verify_dynamic(const ScMirFunc *fn, ScLoan *loans, uint32_t n, ui
     sc_arena_init(&arena,4096);
     ScBorrowState state;
     sc_bstate_alloc(&arena,&state,base+3,130);
+    state.types=sc_arena_alloc_array(&arena,const ScType *,base+3);
     sc_bitset_set(&state.loans[a->first],64);
     sc_bitset_set(&state.loans[a->first+1],129);
     sc_bitset_set(&state.loans[z->first],0);

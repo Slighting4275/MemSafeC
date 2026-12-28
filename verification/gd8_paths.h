@@ -66,7 +66,7 @@ static bool represented(unsigned i,unsigned h,unsigned value){
 /* Classes of positive n: 1,2,3,even >=4, odd >=5. For larger n the
    predecessor is positive and switches parity. Reconsider cut at entry. */
 static bool step(void){
-    const unsigned left[]={4,16},right[]={8,16,512};
+    const unsigned left[]={4,16},right[]={8,16,1024};
     for(unsigned n=1;n<=5;n++)for(unsigned guard=0;guard<2;guard++)
     for(unsigned a=0;a<2;a++)for(unsigned b=0;b<3;b++)for(unsigned mask=0;mask<4;mask++){
         unsigned h[]={16,left[a],right[b]};
@@ -77,9 +77,9 @@ static bool step(void){
         check(represented(78,74,h[1]|h[2]));
         if(guard){
             unsigned dest=n==2?2:0;
-            check(represented(185,29,dest?256:32));
-            h[dest]=512;
-            check(represented(186,select_cell(dest).lane,512));
+            check(represented(185,29,dest?512:32));
+            h[dest]=1024;
+            check(represented(186,select_cell(dest).lane,1024));
             unsigned captured=heap&1;
             heap&=~1u;
             check(image.row[187].kind==2&&image.row[188].kind==1&&image.row[189].kind==1);
@@ -87,12 +87,12 @@ static bool step(void){
             heap|=captured;
             check(image.row[192].kind==21&&heap==mask);
         }
-        check(represented(128,43,h[0])&&represented(144,81,128)&&image.row[145].invalid[81]);
+        check(represented(128,43,h[0])&&represented(144,81,256)&&image.row[145].invalid[81]);
         unsigned defer=n==3?199:n==2?214:225;
         check(image.row[defer].kind==7&&represented(defer,image.row[defer].src<H?image.row[defer].src:0,h[0]));
         check(represented(defer+3,83,h[1])&&live[defer][83]);
         check(h[1]==4||h[1]==16);
-        check(h[2]==8||h[2]==16||h[2]==512);
+        check(h[2]==8||h[2]==16||h[2]==1024);
         if(n<=2){
             check(represented(89,70,h[2])&&!live[89][74]&&image.row[100].kind==21);
         }else check(represented(55,73,h[0])&&represented(55,74,h[1]|h[2]));
@@ -148,7 +148,7 @@ static bool mutations(void){
             rejected++;
         }
     }
-    unsigned *fields[]={image.root+4,image.parent+7,image.ancestor+1,&image.row[55].src,
+    unsigned *fields[]={image.root+4,image.parent+8,image.ancestor+1,&image.row[55].src,
         &image.row[77].first,&image.row[186].output[1].first,&image.row[199].kind,
         &image.row[187].kind,&image.row[219].src,&image.row[89].block};
     for(unsigned j=0;j<sizeof fields/sizeof *fields;j++){

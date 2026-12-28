@@ -137,6 +137,7 @@ static void lifetime_solution(ScArena *arena,const LifetimeGraph *g,const ScMirF
         }
     }
     sc_bstate_alloc(arena,&scratch,4,count);
+    scratch.types=sc_arena_alloc_array(arena,const ScType *,4);
     for (unsigned b=0;b<6;b++) {
         sc_bstate_alloc(arena,&in[b],4,count);
         sc_bstate_alloc(arena,&out[b],4,count);
@@ -279,7 +280,9 @@ static void production_lifetime_cfg(void) {
                 }
             }
         }
-        ScMirFunc fn={.local_count=4,.blocks=blocks,.block_count=6};
+        ScType plain={};
+        ScMirLocal locals[]={{.type=&plain},{.type=&plain},{.type=&plain},{.type=&plain}};
+        ScMirFunc fn={.locals=locals,.local_count=4,.blocks=blocks,.block_count=6};
         FILE *diagnostics=tmpfile();
         CHECK(diagnostics);
         ScDiagEngine diag={.srcmgr=&sources,.out=diagnostics};

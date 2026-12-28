@@ -59,7 +59,7 @@ static void sc_verify_dynamic(const ScMirFunc *f,ScLoan *loans,unsigned n,unsign
                 ranges(r->input,s->loan_flow->inputs);
                 ranges(r->output,s->loan_flow->outputs);
             }
-            ranges(r->drop,s->drop_reads);
+            if(s->kind==SC_MIR_DROP)ranges(r->drop,s->drop_reads);
         }
         if(!sc_bstate_equals(tmp,out+b,image.locals+image.slots))exit(1);
     }

@@ -14,7 +14,9 @@ static void borrow_decisions(ScArena *arena) {
         {.kind=SC_MIR_RETURN_VAL,.src.local=1,.span=sc_span_make(file,4,8)}
     };
     ScMirBlock block={.stmts=statements,.stmt_count=6};
-    ScMirFunc fn={.local_count=3,.blocks=&block,.block_count=1};
+    ScType plain={},holder={.kind=SC_TY_PTR,.ptr.inner=&plain};
+    ScMirLocal locals[]={{.type=&plain},{.type=&holder},{.type=&plain}};
+    ScMirFunc fn={.locals=locals,.local_count=3,.blocks=&block,.block_count=1};
     char logs[2][4096]={};
     for (unsigned i=0;i<2;i++) {
         FILE *out=tmpfile();
@@ -61,6 +63,7 @@ static void borrow_cycle(ScArena *arena) {
     ScMirFunc fn={.local_count=5,.blocks=blocks,.block_count=3};
     ScBorrowState in[3]={},out[3]={},tmp={};
     sc_bstate_alloc(arena,&tmp,5,3);
+    tmp.types=sc_arena_alloc_array(arena,const ScType *,5);
     for (unsigned b=0;b<3;b++) {
         sc_bstate_alloc(arena,&in[b],5,3);
         sc_bstate_alloc(arena,&out[b],5,3);
@@ -102,6 +105,7 @@ static void borrow_call_order(ScArena *arena) {
         sc_bstate_alloc(arena,&seed,3,66);
         sc_bstate_alloc(arena,&silent,3,66);
         sc_bstate_alloc(arena,&observed,3,66);
+        silent.types=observed.types=sc_arena_alloc_array(arena,const ScType *,3);
         sc_bitset_set(&seed.loans[1],0);
         sc_bitset_set(&seed.loans[2],64);
         sc_bstate_copy(&silent,&seed,3);

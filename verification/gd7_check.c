@@ -91,6 +91,8 @@ static bool step(State *s,const Observation *r) {
     if(r->kind==3){
         unsigned bit=d==5?1:d==9?2:d==11?4:d==15?8:d==17?16:0;
         check(bit);
+        /* The object of the earlier run, 32, no longer is the one to be returned. */
+        if(bit==16)for(unsigned j=0;j<Slots;j++)if(s->sites[j]&16)s->sites[j]=(s->sites[j]&~16)|32;
         s->sites[d]=bit;
         s->invalid[d]=0;
     } else if(r->kind==4) {
@@ -112,7 +114,7 @@ static bool step(State *s,const Observation *r) {
         case 18: copy(s,d,16);break;
         }
     } else if(r->kind==16||(r->kind==8&&d==4)||(r->kind==21&&r->offset==727)){
-        unsigned conflict=r->kind==16?16:r->kind==8?14:15;
+        unsigned conflict=r->kind==16?16|32:r->kind==8?14:15;
         for(unsigned j=0;j<Slots;j++) if(s->sites[j]&conflict)s->invalid[j]=1;
     }
     return true;
@@ -121,7 +123,7 @@ static const unsigned start[]={0,32,36,76,102,109,110,116};
 static bool solve(const Certificate *c) {
     const Origin root={0,1,0,0,1,0,0,0},child={4,0,0,1,0,1,1,0},arena={UINT32_MAX,0,0,0,1,0,0,1};
     check(c->count==116&&c->version==7);
-    for(unsigned j=0;j<5;j++)check(!memcmp(c->origin+j,j==0?&root:j==4?&arena:&child,sizeof root));
+    for(unsigned j=0;j<6;j++)check(!memcmp(c->origin+j,j==0?&root:j>=4?&arena:&child,sizeof root));
     const unsigned edges[][3]={{101,1,0},{102,2,3},{102,4,5},{103,0,0},{101,6,0},{101,6,0},{101,1,0}};
     State entry[Blocks]={};
     bool changed;
@@ -278,7 +280,7 @@ static int replay(const char *file,const char *source,bool test){
             mutate(rows[j].sites[34]);
             mutate(rows[j].invalid[35]);
         }
-        for(unsigned j=0;j<5;j++){
+        for(unsigned j=0;j<6;j++){
             mutate(origin[j].parents);
             mutate(origin[j].ancestors);
             mutate(origin[j].root);

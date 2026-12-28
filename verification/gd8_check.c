@@ -62,7 +62,8 @@ static void rules(void){
     unsigned loans[][2]={{9,8},{23,13},{36,17},{47,20},{64,24},{103,30},{115,41},{138,48},{168,34},{181,36}};
     for(unsigned j=0;j<10;j++){
         unsigned i=loans[j][0];
-        issue[i]=1u<<j;
+        /* Bit 7 is the object that arena_alloc returned in an earlier run. */
+        issue[i]=1u<<(j+(j>6));
         local[i]=loans[j][1];
         if((j>=1&&j<=4)||j==7)use[i][j==7?40:7]=true;
     }
@@ -89,10 +90,10 @@ static void rules(void){
     }
 }
 static bool layout(void){
-    unsigned roots[]={3,7,7,7,7,9,UINT32_MAX,40,9,5};
-    unsigned parents[]={0,1,1,1,1,0,0,64,0,0};
-    check(image.locals==73&&image.slots==13&&image.blocks==16&&image.count==N&&image.sites==10);
-    for(unsigned j=0;j<10;j++)check(image.root[j]==roots[j]&&image.parent[j]==parents[j]&&image.ancestor[j]==parents[j]);
+    unsigned roots[]={3,7,7,7,7,9,UINT32_MAX,UINT32_MAX,40,9,5};
+    unsigned parents[]={0,1,1,1,1,0,0,0,192,0,0};
+    check(image.locals==73&&image.slots==13&&image.blocks==16&&image.count==N&&image.sites==11);
+    for(unsigned j=0;j<11;j++)check(image.root[j]==roots[j]&&image.parent[j]==parents[j]&&image.ancestor[j]==parents[j]);
     for(unsigned b=0;b<16;b++)for(unsigned i=start[b];i<start[b+1];i++){
         Cut8 *r=image.row+i;
         check(r->block==b);
@@ -122,6 +123,7 @@ static void solve(void){
                 tmp[h].bits|=state[p][h].bits;
                 tmp[h].bad|=state[p][h].bad;
             }
+            if(i==115)for(unsigned h=0;h<H;h++)if(tmp[h].bits&64)tmp[h].bits=(tmp[h].bits&~64u)|128;
             if(local[i])tmp[local[i]]=issue[i]?(Value){issue[i],false}:tmp[origin[i]];
             for(unsigned k=0;k<2;k++){
                 Range8 r=out[i][k];
@@ -132,7 +134,7 @@ static void solve(void){
                     *dest=a;
                 }
             }
-            unsigned conflict=i==97?30:i==98?31:i==145?192:i==123?32:i==149?256:0;
+            unsigned conflict=i==97?30:i==98?31:i==145?448:i==123?32:i==149?512:0;
             for(unsigned h=0;h<H;h++){
                 if(tmp[h].bits&conflict)tmp[h].bad=true;
                 Value old=state[i][h];

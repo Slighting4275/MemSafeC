@@ -1,6 +1,7 @@
 #include "driver/frontend.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define REQUIRE(condition) do { \
     if (!(condition)) { fprintf(stderr, "GD14 event obligation at line %d\n", __LINE__); exit(1); } \
@@ -26,10 +27,41 @@ static bool has_holder(const ScLoanRange *ranges, uint32_t id) {
     return false;
 }
 
+/* The holders of the one Cell that the destructor can reach, by its own
+ * initialization. */
+static const ScLoanRange *reached_cell(const ScInterner *names, const ScMirFunc *fn) {
+    const ScLoanRange *cell = nullptr;
+    for (uint32_t b = 0; b < fn->block_count; ++b) {
+        for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {
+            const ScMirStmt *s = &fn->blocks[b].stmts[i];
+            if (s->kind != SC_MIR_REF || !s->loan_flow || s->dst.local >= fn->local_count) continue;
+            const ScMirLocal *local = &fn->locals[s->dst.local];
+            if (local->is_temp || strcmp(sc_intern_str(names, local->name), "cell")) continue;
+            const ScLoanRange *out = s->loan_flow->outputs;
+            if (cell || !out || out->next || out->width != 2) return nullptr;
+            cell = out;
+        }
+    }
+    return cell;
+}
+
+/* The destructor reads both leaves of the captured value, and through the
+ * second one the two leaves of the cell. It writes only that cell. */
+static bool captured_reads(const ScLoanRange *read, const ScLoanRange *value, const ScLoanRange *cell) {
+    unsigned seen = 0;
+    for (; read != nullptr; read = read->next) {
+        unsigned leaf = 0;
+        while (leaf < 4 && read->first != (leaf < 2 ? value : cell)->first + leaf % 2) ++leaf;
+        if (leaf == 4 || read->width != 1 || seen & (1u << leaf) || read->writes_through != (leaf == 1)) return false;
+        seen |= 1u << leaf;
+    }
+    return seen == 15;
+}
+
 /* Capture and use must be adjacent to the replacement's effect sequence.
  * Null checks and the invalidation of variant facts are administrative for
  * reference rows on a successful prefix. A trap ends the prefix there. */
-static bool replacement(const ScMirFunc *fn, const ScMirBlock *block, size_t i) {
+static bool replacement(const ScMirFunc *fn, const ScLoanRange *cell, const ScMirBlock *block, size_t i) {
     const ScMirStmt *check = &block->stmts[i];
     if (i == 0 || check->exit_action == nullptr || !check->exit_action->overwrite) return false;
     const ScMirStmt *capture = check - 1;
@@ -67,12 +99,7 @@ static bool replacement(const ScMirFunc *fn, const ScMirBlock *block, size_t i) 
                 if (!stored || event->drop_phase != SC_MIR_DROP_CAPTURED ||
                     event->exit_action != check->exit_action ||
                     event->dst.local != SC_LOCAL_NONE || !same_place(event->src, capture->dst)) return false;
-                for (const ScLoanRange *read = event->drop_reads; read != nullptr; read = read->next) {
-                    if (capture->loan_flow == nullptr || read->width != 1 ||
-                        !has_holder(capture->loan_flow->outputs, read->first)) return false;
-                }
-                return has_holder(event->drop_reads, load->outputs->first) &&
-                       has_holder(event->drop_reads, load->outputs->first + 1);
+                return captured_reads(event->drop_reads, load->outputs, cell);
             default:
                 return false;
         }
@@ -92,6 +119,7 @@ int main(int argc, char **argv) {
     unsigned checks = 0, drops = 0, resets = 0;
     for (size_t f = 0; f < frontend.mir.func_count; ++f) {
         const ScMirFunc *fn = &frontend.mir.funcs[f];
+        const ScLoanRange *cell = reached_cell(&frontend.intern, fn);
         for (uint32_t b = 0; b < fn->block_count; ++b) {
             const ScMirBlock *block = &fn->blocks[b];
             for (size_t i = 0; i < block->stmt_count; ++i) {
@@ -104,7 +132,7 @@ int main(int argc, char **argv) {
                     case SC_MIR_DROP_CHECK_OLD:
                         REQUIRE(event->src.has_deref && event->src.ref_path != nullptr);
                         REQUIRE(event->exit_action && event->exit_action->owns == SC_OWNS_YES);
-                        REQUIRE(replacement(fn, block, i));
+                        REQUIRE(cell != nullptr && replacement(fn, cell, block, i));
                         ++checks;
                         break;
                     case SC_MIR_DROP_CAPTURED:

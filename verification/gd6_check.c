@@ -48,9 +48,11 @@ static State source(State s){
 static int origins(void){
     const Guard guards[]={{566,110,0,1,1,2,3},{676,110,0,2,2,4,5},
         {900,109,0,3,6,7,8},{938,110,0,2,9,10,11}};
+    /* Loan 3 stands for the arena object of an earlier loop run. */
     const Loan loans[]={{4,2,1,1,0,1,0,0,0},{10,0,0,0,1,1,1,1,0},
-        {UINT32_MAX,0,0,0,0,1,0,0,1},{12,0,0,0,1,1,2,3,0}};
-    check(h.locals==50&&h.loans==4&&!memcmp(guards,h.guard,sizeof guards));
+        {UINT32_MAX,0,0,0,0,1,0,0,1},{UINT32_MAX,0,0,0,0,1,0,0,1},
+        {12,0,0,0,1,1,2,3,0}};
+    check(h.locals==50&&h.loans==5&&!memcmp(guards,h.guard,sizeof guards));
     check(!memcmp(loans,h.loan,sizeof loans));
     for(unsigned i=0;i<4;i++){
         Guard t=guards[i];Block *b=&graph[0][t.block];
@@ -197,7 +199,7 @@ int main(int argc,char **argv){
     W *changes[]={&e->activation,&e->iteration,&e->atoms,&e->n,&e->owner,&e->path,&e->parent,&e->child,
         &e->generation,&e->version,&e->taken,&e->retired,&e->after_n,&e->after_owner,&e->after_version,
         &e->after_loans,&e->after_epoch,&e->route,&edges[0][0].after_owner,&h.loan[0].root,&h.loan[0].last,
-        &h.loan[3].ancestors,&h.loan[3].parents,&h.loan[2].arena,&h.guard[0].op,&h.guard[2].site,
+        &h.loan[4].ancestors,&h.loan[4].parents,&h.loan[2].arena,&h.loan[3].arena,&h.guard[0].op,&h.guard[2].site,
         &graph[0][1].child,&graph[0][10].must,&graph[0][6].row[0].extra,&graph[0][1].yes,
         &graph[1][3].test,&graph[2][3].test,&graph[1][10].row[3].a,&graph[2][10].row[3].a};
     for(unsigned j=0;j<sizeof changes/sizeof *changes;j++){

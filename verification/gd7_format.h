@@ -9,7 +9,7 @@ typedef struct {
 } Observation;
 typedef struct {
     uint32_t version,count;
-    Origin origin[5];
+    Origin origin[6];
     Observation rows[Capacity];
     uint32_t edge[36][16];
 } Certificate;

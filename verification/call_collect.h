@@ -150,9 +150,9 @@ static void call_collect(ScArena *arena) {
     origins[4].view=(ScRegionView){.slot=4,.layout=&one};
     state[2].words[0]=128;
     state[3].words[0]=32;state[4].words[0]=64;
-    input[0]=(ScRegionInput){.arg=0,.member=0};
-    input[1]=(ScRegionInput){.arg=1,.member=0};
-    ScRegionOutput out[]={{.arg=0,.effect_count=1},{.arg=1,.effect_count=1,.first_effect=1}};
+    input[0]=(ScRegionInput){.arg=0,.member=0,.end=1};
+    input[1]=(ScRegionInput){.arg=1,.member=0,.end=1};
+    ScRegionOutput out[]={{.arg=0,.layout=&one,.effect_count=1},{.arg=1,.layout=&one,.effect_count=1,.first_effect=1}};
     ScRegionEffect effects[2]={{.writes=sc_bitset_new(arena,8)},{.writes=sc_bitset_new(arena,8)}};
     effects[0].writes.words[0]=32;
     ScRegionSummary *summary=&callee.summary;
@@ -186,6 +186,7 @@ static void call_collect(ScArena *arena) {
     ScLoan loans[130]={};
     ScBorrowState st={};
     sc_bstate_alloc(arena,&st,2,130);
+    st.types=sc_arena_alloc_array(arena,const ScType *,2);
     ScLoan *child=loans+129;
     child->ancestors=sc_bitset_new(arena,130);
     child->parents=sc_bitset_new(arena,130);

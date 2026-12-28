@@ -9,6 +9,7 @@ static void collect_roots(ScArena *arena) {
                          {.place={.local=5,.has_deref=true}}};
         ScBorrowState s={};
         sc_bstate_alloc(arena,&s,6,3);
+        s.types=sc_arena_alloc_array(arena,const ScType *,6);
         sc_bitset_set(&s.loans[3],0);
         for(unsigned i=1;i<=2;i++){
             loans[i].parents=sc_bitset_new(arena,3);
@@ -74,6 +75,7 @@ static void collect_roots(ScArena *arena) {
     unsigned n=2+fn.loan_slots;
     ScBorrowState s={};
     sc_bstate_alloc(arena,&s,n+3,2);
+    s.types=sc_arena_alloc_array(arena,const ScType *,n+3);
     for(unsigned i=0;i<2;i++){
         CHECK(sc_bitset_test(state+arg.pointee.slot+i,arg.first_input+i));
         sc_bitset_set(&s.loans[ck.holders[base+i]],i);

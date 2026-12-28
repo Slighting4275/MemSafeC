@@ -25,7 +25,7 @@ static const char *union_source(char **argv){
                  "return sc_bitset_core_union_with ( words_of ( dst ) , const_words_of ( src ) ) ; }"))return nullptr;
     return strstr(u.core.text,BU_UNION);
 }
-static bool assign(const char *s,Ops *o){
+static bool assign(const char *s,const char *d,Ops *o){
     return take(&s,"static void sc_loan_assign(ScBorrowState *st, uint32_t dst, uint32_t src, bool weak) {\n"
         "    if (dst == src) return;\n"
         "    if (!weak) {\n"
@@ -33,13 +33,15 @@ static bool assign(const char *s,Ops *o){
         "        st->invalid[dst] = false;\n"
         "    }\n"
         "    (void)sc_bitset_union_with(&st->loans[dst], &st->loans[src]);\n"
-        "    if (st->invalid[")
-        &&alt(&s,"src","dst",&o->source)&&take(&s,"] && !st->invalid[")
-        &&alt(&s,"dst","src",&o->empty)&&take(&s,"]) {\n        st->invalid[dst] = ")
-        &&alt(&s,"true","false",&o->set)&&take(&s,";\n        st->invalid_is_arena[dst] = st->invalid_is_arena[")
-        &&alt(&s,"src","dst",&o->arena)&&take(&s,"];\n        st->invalid_span[dst] = st->invalid_span[")
-        &&alt(&s,"src","dst",&o->span)&&take(&s,"];\n        st->invalid_msg[dst] = st->invalid_msg[")
-        &&alt(&s,"src","dst",&o->msg)&&take(&s,"];\n    }\n}\n");
+        "    sc_inherit_invalid(st, dst, src);\n}\n")
+        &&take(&d,"static void sc_inherit_invalid(ScBorrowState *st, uint32_t dst, uint32_t src) {\n"
+        "    if (!st->invalid[")
+        &&alt(&d,"src","dst",&o->source)&&take(&d,"] || st->invalid[")
+        &&alt(&d,"dst","src",&o->empty)&&take(&d,"]) return;\n    st->invalid[dst] = ")
+        &&alt(&d,"true","false",&o->set)&&take(&d,";\n    st->invalid_is_arena[dst] = st->invalid_is_arena[")
+        &&alt(&d,"src","dst",&o->arena)&&take(&d,"];\n    st->invalid_span[dst] = st->invalid_span[")
+        &&alt(&d,"src","dst",&o->span)&&take(&d,"];\n    st->invalid_msg[dst] = st->invalid_msg[")
+        &&alt(&d,"src","dst",&o->msg)&&take(&d,"];\n}\n");
 }
 static bool proof(Ops o){
     /* Equality reduction induction over a word. Both folds start at false.
@@ -82,7 +84,7 @@ int main(int argc,char **argv){
     Ops o;
     Rule r;
     if(!words(union_source(argv),&o)
-       ||!assign(subject(argv[4],"static void sc_loan_assign("),&o)
+       ||!assign(subject(argv[4],"static void sc_loan_assign("),subject(argv[4],"static void sc_inherit_invalid("),&o)
        ||!decode(subject(argv[4],"static void sc_apply_drop_transfers("),&r))return 2;
     if(!r.weak||!proof(o)||!lemma(r))return 1;
     for(unsigned m=0;m<1023;m++){

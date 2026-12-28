@@ -118,6 +118,7 @@ static void compare_storage_paths(ScArena *arena) {
         ScMirFunc fn={.blocks=blocks,.block_count=6,.local_count=4};
         ScBorrowState in[6]={},out[6]={},tmp={};
         sc_bstate_alloc(arena,&tmp,4,3);
+        tmp.types=sc_arena_alloc_array(arena,const ScType *,4);
         for(unsigned i=0;i<6;i++){
             sc_bstate_alloc(arena,&in[i],4,3);
             sc_bstate_alloc(arena,&out[i],4,3);

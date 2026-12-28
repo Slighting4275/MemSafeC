@@ -33,6 +33,7 @@ static void collect_origins(ScArena *arena) {
         ScMirFunc fn={.blocks=blocks,.block_count=6,.local_count=7,.loan_slots=1,.loan_scratch=1};
         ScBorrowState in[6]={},out[6]={},tmp={};
         sc_bstate_alloc(arena,&tmp,10,3);
+        tmp.types=sc_arena_alloc_array(arena,const ScType *,10);
         for(unsigned i=0;i<6;i++){
             sc_bstate_alloc(arena,&in[i],8,3);
             sc_bstate_alloc(arena,&out[i],8,3);
@@ -115,6 +116,7 @@ static void collect_origins(ScArena *arena) {
     /* A right shift would overwrite the second input without gather. */
     ScBorrowState st={};
     sc_bstate_alloc(arena,&st,7,70);
+    st.types=sc_arena_alloc_array(arena,const ScType *,7);
     sc_bitset_set(&st.loans[1],65);
     sc_bitset_set(&st.loans[2],69);
     st.invalid[2]=true;

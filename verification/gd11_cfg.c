@@ -35,6 +35,7 @@ int main(void){
         unsigned pred[4][4],unused[4]={},*maps[4];
         ScMirFunc f={.blocks=block,.block_count=4,.local_count=9};
         sc_bstate_alloc(&arena,&tmp,9,4);
+        tmp.types=sc_arena_alloc_array(&arena,const ScType *,9);
         for(unsigned b=0;b<4;b++){
             sc_bstate_alloc(&arena,&in[b],9,4);
             sc_bstate_alloc(&arena,&out[b],9,4);

@@ -23,7 +23,7 @@ static Observation *record(unsigned block,const ScBorrowState *s) {
 static void sc_verify_dynamic(const ScMirFunc *f,ScLoan *loans,unsigned n,unsigned **maps,
                               ScBorrowState *in,ScBorrowState *out,ScBorrowState *tmp) {
     if(strcmp(sc_intern_str(&fe.intern,f->name),"collect")) return;
-    if(n!=5||f->local_count!=34||f->loan_slots!=4||f->block_count!=Blocks) exit(2);
+    if(n!=6||f->local_count!=34||f->loan_slots!=4||f->block_count!=Blocks) exit(2);
     for(unsigned i=0;i<n;i++) {
         ScLoan v=loans[i];
         cert.origin[i]=(Origin){v.place.local,v.place.field_depth,

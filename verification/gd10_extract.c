@@ -41,8 +41,17 @@ static void sc_verify_dynamic(const ScMirFunc *f,ScLoan *loans,unsigned n,unsign
         for(size_t i=0;i<block->stmt_count;i++){
             ScMirStmt *s=block->stmts+i;
             if(s->kind==SC_MIR_DROP){
-                const ScLoanRange *r=s->drop_reads;
-                if(!r||r->next||r->first!=task||!r->writes_through||r->written_field!=1)exit(1);
+                /* The task pointer, and the four references of the cells that it can lead to. */
+                unsigned reads=0,deeper=0;
+                for(const ScLoanRange *r=s->drop_reads;r;r=r->next){
+                    if(r->width!=1||r->weak)exit(1);
+                    if(r->first==task){if(!r->writes_through||r->written_field!=1)exit(1);reads++;continue;}
+                    unsigned cell=0;
+                    while(cell<4&&ids[cell]!=r->first)cell++;
+                    if(cell==4||deeper&(1u<<cell)||r->writes_through)exit(1);
+                    deeper|=1u<<cell;
+                }
+                if(reads!=1||deeper!=15)exit(1);
                 for (const ScDropTransfer *row=s->drop_transfers;row;row=row->next) printf("copy %u %u\n",row->from,row->to);
                 printf("drop %u:%llu",task,(unsigned long long)tmp->loans[task].words[0]);
                 dump(tmp,38);
