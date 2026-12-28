@@ -608,6 +608,11 @@ static void sc_check_call_mut_aliasing(ScDiagEngine *diag, const ScBorrowState *
                  "pass non-overlapping arguments or avoid aliasing a mutable borrow in the same call");
 }
 
+/* An access through a reference does not end that reference. */
+static uint32_t sc_access_through(ScMirPlace access) {
+    return access.has_deref ? access.local : SC_LOCAL_NONE;
+}
+
 static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                                      const ScMirBlock *bb,
                                      ScLoan *loans,
@@ -678,20 +683,20 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
             case SC_MIR_READ_PLACE:
                 sc_invalidate_conflicting(
                     st, n_locals, loans, n_loans, s->src, false,
-                    SC_LOCAL_NONE, s->span,
+                    sc_access_through(s->src), s->span,
                     "value read here while mutably borrowed");
                 break;
             case SC_MIR_WRITE_PLACE:
                 sc_invalidate_conflicting(
                     st, n_locals, loans, n_loans, s->dst, true,
-                    SC_LOCAL_NONE, s->span,
+                    sc_access_through(s->dst), s->span,
                     "value mutated here while borrowed");
                 break;
             case SC_MIR_MOVE:
             case SC_MIR_TAKE:
                 sc_invalidate_conflicting(
                     st, n_locals, loans, n_loans, s->src, true,
-                    SC_LOCAL_NONE, s->span,
+                    sc_access_through(s->src), s->span,
                     "value moved here while borrowed");
                 break;
             case SC_MIR_DROP:
@@ -702,7 +707,7 @@ static bool sc_transfer_borrow_block(const ScMirFunc *fn,
                                          "parent borrow mutated during destruction");
                 sc_invalidate_conflicting(
                     st, n_locals, loans, n_loans, s->dst, true,
-                    SC_LOCAL_NONE, s->span,
+                    sc_access_through(s->dst), s->span,
                     "value dropped here while borrowed");
                 break;
             case SC_MIR_DEREF_READ:

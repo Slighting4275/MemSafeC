@@ -57,6 +57,15 @@ typedef struct ScPendingAssign {
     struct ScPendingAssign *outer;
 } ScPendingAssign;
 
+/* A call argument that is a variable, read before later arguments ran. The
+ * call uses the value read, which is that of the variable unless it changed. */
+typedef struct ScArgRead {
+    uint32_t *arg, snapshot;
+    uint32_t block, block_count, call_block; /* From this statement to the call, */
+    size_t stmt, call_stmt;                  /* also in blocks added since. */
+    struct ScArgRead *next;
+} ScArgRead;
+
 typedef struct ScLowerCtx {
     ScArena *arena;
     ScInterner *intern;
@@ -84,6 +93,7 @@ typedef struct ScLowerCtx {
     const ScExpr *owner_read;    /* last owner read out of a place, and that place */
     ScMirPlace owner_place;
     ScPendingAssign *assign;     /* innermost assignment whose value is not lowered yet */
+    ScArgRead *arg_reads;        /* of the function */
     const ScExpr *callee;        /* function pointer the current call is about to load */
     uint32_t expr_depth;
     bool skip_variant_checks;
@@ -113,6 +123,42 @@ static void sc_reject_indexed_move(ScLowerCtx *lc, const ScExpr *e, const ScType
     }
     sc_diag_error(lc->diag, "SC0306", e->span,
                   "cannot move an owned value out of an array element; use _Take on a nullable owned pointer");
+}
+
+static void sc_arg_read(ScLowerCtx *lc, uint32_t *arg, uint32_t snapshot) {
+    ScArgRead *read = sc_arena_alloc(lc->arena, ScArgRead);
+    *read = (ScArgRead){ .arg = arg, .snapshot = snapshot, .block = lc->cur_block, .block_count = lc->fn->block_count,
+                         .stmt = lc->fn->blocks[lc->cur_block].stmt_count, .next = lc->arg_reads };
+    lc->arg_reads = read;
+}
+
+/* Whether a statement can change a variable: by name, or through its address if it has one. */
+static bool sc_may_change(const ScMirStmt *stmt, uint32_t local, bool has_address) {
+    return stmt->dst.local == local || (has_address && (stmt->kind == SC_MIR_CALL || stmt->kind == SC_MIR_DROP ||
+                                                        stmt->dst.has_deref || stmt->src.has_deref));
+}
+
+/* Where a variable may have changed before the call, the call has to do with
+ * the value read alone. This waits for the whole body, which shows whether the
+ * address of the variable is taken. */
+static void sc_settle_arg_reads(const ScLowerCtx *lc) {
+    const ScMirFunc *fn = lc->fn;
+    for (const ScArgRead *read = lc->arg_reads; read != nullptr; read = read->next) {
+        bool has_address = false, changed = false;
+        for (uint32_t b = 0; b < fn->block_count; ++b)
+            for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {
+                const ScMirStmt *stmt = &fn->blocks[b].stmts[i];
+                has_address |= stmt->src.local == *read->arg && !stmt->src.has_deref &&
+                               (stmt->kind == SC_MIR_BORROW || (stmt->kind == SC_MIR_REF && stmt->ref_kind == SC_REF_ADDRESS));
+            }
+        for (uint32_t b = 0; b < fn->block_count && !changed; ++b) {
+            if (b != read->block && (b < read->block_count || b > read->call_block)) continue;
+            size_t end = b == read->call_block ? read->call_stmt : fn->blocks[b].stmt_count;
+            for (size_t i = b == read->block ? read->stmt : 0; i < end && !changed; ++i)
+                changed = sc_may_change(&fn->blocks[b].stmts[i], *read->arg, has_address);
+        }
+        if (changed) *read->arg = read->snapshot;
+    }
 }
 
 static uint32_t sc_mir_add_block(ScMirFunc *fn) {
@@ -1668,6 +1714,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
             /* Strict left-to-right argument evaluation */
             uint32_t *arg_locs = nullptr;
             uint32_t *ref_args = nullptr;
+            ScArgRead *outer_reads = lc->arg_reads;
             if (e->call.arg_count > 0) {
                 arg_locs = sc_arena_alloc_array(lc->arena, uint32_t, e->call.arg_count);
                 ref_args = sc_arena_alloc_array(lc->arena, uint32_t, e->call.arg_count);
@@ -1744,8 +1791,14 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                         sc_mir_store(lc, value, param_ty, arg->span);
                         arg_locs[i] = value;
                         ref_args[i] = sc_ref_snapshot(lc, value, arg->span);
+                        if (ref_args[i] != value && sc_type_is_reference(lc->fn->locals[value].type)) sc_arg_read(lc, &arg_locs[i], ref_args[i]);
                     }
                 }
+            }
+            for (ScArgRead *read = lc->arg_reads; read != outer_reads; read = read->next) {
+                if (read->call_block != 0 || read->call_stmt != 0) continue; /* Of a call among the arguments. */
+                read->call_block = lc->cur_block;
+                read->call_stmt = lc->fn->blocks[lc->cur_block].stmt_count;
             }
             uint32_t ret_tmp = sc_mir_add_local(lc, SC_SYM_NONE, ty, e->span, false, true);
             ScSymId cname = direct ? e->call.callee->ident : SC_SYM_NONE;
@@ -2277,6 +2330,7 @@ bool sc_lower_to_mir(ScArena *arena,
 
         sc_lower_stmt(&lc, d->func.body);
         if (!diag->recursion_limit_exceeded) {
+            sc_settle_arg_reads(&lc);
             sc_mir_term_return(&lc, d->span);
             sc_check_fallthrough(&lc);
             sc_build_preds(fn);

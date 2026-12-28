@@ -1958,6 +1958,15 @@ static uint32_t sc_region_loan_object(const ScRegionCheck *check, uint32_t id) {
     return 0;
 }
 
+/* The holder of an argument that is itself a reference. The call writes through
+ * the variable it came from, so that one tells whether the value is still valid. */
+static void sc_region_direct_holder(ScRegionCheck *check, const ScMirStmt *s, uint32_t arg, uint32_t slot, ScLoanRange **list) {
+    sc_region_leaf_holder(check, list, slot, false);
+    uint32_t local = s->ref_args[arg], named = s->call_args[arg];
+    (*list)->direct = local < check->fn->local_count && sc_type_is_reference(check->fn->locals[local].type);
+    if ((*list)->direct && named < check->fn->local_count && sc_type_is_reference(check->fn->locals[named].type)) (*list)->first = named;
+}
+
 /* Substitute caller holder IDs, never callee region bit numbers. */
 static void sc_region_input_holders(ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *s,
                                     const ScRegionInput *input, ScRegionWant want, ScLoanRange **list) {
@@ -1966,8 +1975,7 @@ static void sc_region_input_holders(ScRegionCheck *check, const ScBitSet *state,
     if (input->leaf >= sc_region_width(value)) return;
     uint32_t slot = value.slot + input->leaf;
     if (input->member == SC_LOCAL_NONE) {
-        sc_region_leaf_holder(check, list, slot, false);
-        (*list)->direct = local < check->fn->local_count && sc_type_is_reference(check->fn->locals[local].type);
+        sc_region_direct_holder(check, s, input->arg, slot, list);
         return;
     }
     if (input->deep) {
@@ -2116,8 +2124,7 @@ static void sc_region_opaque_sources(ScRegionCheck *check, const ScMirStmt *s, c
             const ScType *from = sc_region_passed_type(check, s, a, l);
             if (from != nullptr && from->kind == SC_TY_PTR && from->ptr.is_noescape) continue;
             if (!sc_region_can_hold(leaf, from)) continue;
-            sc_region_leaf_holder(check, &row->sources, actual.slot + l, false);
-            row->sources->direct = sc_type_is_reference(check->fn->locals[local].type);
+            sc_region_direct_holder(check, s, a, actual.slot + l, &row->sources);
             row->sources->writes_through = from == nullptr || sc_type_is_mut_borrow(from);
         }
     }

@@ -1315,6 +1315,176 @@ static const ReferenceCase reference_group17[] = {
         "}\n" },
 };
 
+static constexpr char reference_prelude18[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n"
+    "struct M { int32_t *_Owned _Nullable o; int32_t v; int32_t *_Nullable n; size_t i; int32_t k[4]; "
+    "int32_t[_Slice] s; }; struct W { struct M *a; };\n"
+    "static void sink(int32_t *_Owned _Nullable h) { } static struct M *id(struct M *p) { return p; } "
+    "static struct M *get(struct W *w) { return w->a; } static struct M *cg(const struct W *w) { "
+    "return w->a; }\n"
+    "static void clr(struct M *m) { m->n = nullptr; m->i = 9; }\n";
+
+static const ReferenceCase reference_group18[] = {
+    { "p1", "SC0501",
+        "int32_t f(struct W *w) { struct M *q = w->a; struct M *r = w->a; if (q->o != nullptr) { "
+        "sink(_Take(r->o)); return *q->o; } return 0; }\n" },
+    { "p2", "SC0501",
+        "int32_t f(struct W *w) { struct M *q = w->a; struct M *r = w->a; if (q->n != nullptr) { "
+        "r->n = nullptr; return *q->n; } return 0; }\n" },
+    { "p3", "SC0501",
+        "int32_t f(struct W *w) { struct M *q = cg(w); struct M *r = cg(w); if (q->n != nullptr) { "
+        "r->n = nullptr; return *q->n; } return 0; }\n" },
+    { "p4", "SC0501",
+        "int32_t f(struct W *w) { struct M *q = cg(w); struct M *r = cg(w); if (q->n != nullptr) { "
+        "clr(r); return *q->n; } return 0; }\n" },
+    { "p5", "SC0501",
+        "int32_t f(struct M *p) { struct M *q = p; if (q->n != nullptr) { p->n = nullptr; return *q->n; } "
+        "return 0; }\n" },
+    { "p6", "SC0401",
+        "int32_t f(struct M *p) { struct M *q = id(p); if (p->n != nullptr) { id(p)->n = nullptr; "
+        "return *p->n; } return q->v; }\n" },
+    { "p7", "SC0501",
+        "int32_t f(struct W *w) { struct M *q = w->a; if (q->n != nullptr) { w->a->n = nullptr; "
+        "return *q->n; } return 0; }\n" },
+    { "p8", "SC0401",
+        "struct U { [[sc::tag]] int32_t t; int32_t x; }; int32_t f(struct W *w) { struct M *q = w->a; "
+        "int32_t *_Nullable *nn = &q->n; if (q->n != nullptr) { *nn = nullptr; return *q->n; } return 0; "
+        "}\n" },
+    { "p9", "SC0405",
+        "int32_t f(struct W *w, struct M x) { struct M *q = w->a; if (q->n != nullptr) { "
+        "struct M *r = w->a; r->n = x.n; return *q->n; } return 0; }\n" },
+};
+
+static constexpr char reference_prelude19[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n";
+
+static const ReferenceCase reference_group19[] = {
+    { "valid a1", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { struct L *c = l; for (int32_t i = 0; i < 4; ++i) { c = nx(c); c->v = i; "
+        "} return 0; }\n" },
+    { "valid a2", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { struct L *c = l; for (int32_t i = 0; i < 4; ++i) { c = nx(c); } "
+        "l->v = 1; return l->v; }\n" },
+    { "valid a3", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { struct L *c = nx(l); c->v = 1; c = nx(c); c->v = 2; return l->v; }\n" },
+    { "valid a4", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { for (int32_t i = 0; i < 4; ++i) { l = nx(l); l->v = i; } return l->v; }\n" },
+    { "valid a5", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { struct L *c = l; for (int32_t i = 0; i < 4; ++i) { "
+        "struct L *_Nullable n = c->next; if (n != nullptr) { c = n; } c->v = i; } l->v = 1; return l->v; "
+        "}\n" },
+    { "valid b1", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { l = nx(l); l->v = 1; return 0; }\n" },
+    { "valid b2", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { l = nx(l); l = nx(l); return 0; }\n" },
+    { "valid b3", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { for (int32_t i = 0; i < 4; ++i) { l = nx(l); } return 0; }\n" },
+    { "valid b4", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { for (int32_t i = 0; i < 4; ++i) { l->v = i; } return 0; }\n" },
+    { "valid b5", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { struct L *c = l; for (int32_t i = 0; i < 4; ++i) { l = c; c = nx(c); } "
+        "return 0; }\n" },
+    { "valid b6", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l, struct L *k) { for (int32_t i = 0; i < 4; ++i) { l = k; l->v = 2; } "
+        "return 0; }\n" },
+    { "valid c1", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { for (int32_t i = 0; i < 4; ++i) { l = nx(l); l->v = i; } return 0; }\n" },
+    { "valid c2", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { struct L *c = l; for (int32_t i = 0; i < 4; ++i) { c = nx(c); c->v = i; "
+        "} return c->v; }\n" },
+    { "valid c3", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { for (int32_t i = 0; i < 4; ++i) { l = nx(l); l->v = i; } l->v = 1; "
+        "return 0; }\n" },
+    { "valid c4", nullptr,
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; }\n"
+        "int32_t f(struct L *l) { for (int32_t i = 0; i < 4; ++i) { l = nx(l); int32_t k = l->v; } "
+        "return 0; }\n" },
+    { "valid m3", nullptr,
+        "struct M { int32_t *_Owned _Nullable o; int32_t v; }; struct W { struct M *a; };\n"
+        "static void sink(int32_t *_Owned _Nullable h) { } static struct M *id(struct M *p) { return p; } "
+        "static struct M *get(struct W *w) { return w->a; }\n"
+        "int32_t f(struct W *w, int32_t c) { struct M *q = get(w); struct M *r = id(q); "
+        "for (int32_t i = 0; i < c; ++i) { r = id(get(w)); } r->v = 2; return q->v; }\n" },
+    { "valid n1", nullptr,
+        "struct M { int32_t *_Owned _Nullable o; int32_t v; }; struct W { struct M *a; };\n"
+        "static void sink(int32_t *_Owned _Nullable h) { } static struct M *id(struct M *p) { return p; } "
+        "static struct M *get(struct W *w) { return w->a; }\n"
+        "int32_t f(struct M *p) { struct M *q = id(p); struct M *r = id(q); r->v = 2; q->v = 3; p->v = 4; "
+        "return p->v; }\n" },
+    { "valid n2", nullptr,
+        "struct M { int32_t *_Owned _Nullable o; int32_t v; }; struct W { struct M *a; };\n"
+        "static void sink(int32_t *_Owned _Nullable h) { } static struct M *id(struct M *p) { return p; } "
+        "static struct M *get(struct W *w) { return w->a; }\n"
+        "int32_t f(struct M *p, int32_t c) { struct M *q = id(p); struct M *r = c > 0 ? id(q) : id(q); "
+        "r->v = 2; return q->v; }\n" },
+    { "valid n3", nullptr,
+        "struct M { int32_t *_Owned _Nullable o; int32_t v; }; struct W { struct M *a; };\n"
+        "static void sink(int32_t *_Owned _Nullable h) { } static struct M *id(struct M *p) { return p; } "
+        "static struct M *get(struct W *w) { return w->a; }\n"
+        "int32_t f(struct M *p) { struct M *q = id(id(id(p))); struct M *r = id(id(q)); r->v = 2; "
+        "q->v = 1; return p->v; }\n" },
+    { "valid n4", nullptr,
+        "struct M { int32_t *_Owned _Nullable o; int32_t v; }; struct W { struct M *a; };\n"
+        "static void sink(int32_t *_Owned _Nullable h) { } static struct M *id(struct M *p) { return p; } "
+        "static struct M *get(struct W *w) { return w->a; }\n"
+        "struct L { int32_t v; struct L *_Nullable next; }; static struct L *nx(struct L *l) { "
+        "struct L *_Nullable n = l->next; if (n != nullptr) { return n; } return l; } "
+        "int32_t f(struct L *l) { struct L *c = l; for (int32_t i = 0; i < 4; ++i) { c = nx(c); c->v = i; "
+        "} l->v = 1; return l->v; }\n" },
+};
+
+static constexpr char reference_prelude20[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n"
+    "struct M { int32_t *_Owned _Nullable o; int32_t v; }; "
+    "static void sink(int32_t *_Owned _Nullable h) { } static int32_t take(struct M *m, int32_t k) { "
+    "sink(_Take(m->o)); return k; } static int32_t set(struct M **p, struct M *q) { *p = q; return 1; "
+    "} static struct M *pk(struct M *m, int32_t k) { return m; }\n";
+
+static const ReferenceCase reference_group20[] = {
+    { "e2", "SC0401",
+        "int32_t f(struct M *a, struct M *b) { struct M *c = a; if (a->o != nullptr) { "
+        "int32_t *p = &*a->o; take(c, set(&c, b)); return *p; } return 0; }\n" },
+    { "e3", "SC0401",
+        "static struct M *two(struct M *m, struct M *k) { return m; } int32_t f(struct M *a, "
+        "struct M *b) { struct M *c = a; struct M *r = two(c, c = b); if (a->o != nullptr) { "
+        "int32_t *p = &*a->o; sink(_Take(r->o)); return *p; } return 0; }\n" },
+    { "e4", "SC0401",
+        "static void put(struct M *m, struct M *k) { m->v = 1; } int32_t f(struct M *a, struct M *b) { "
+        "struct M *c = a; int32_t *p = &a->v; put(c, c = b); return *p; }\n" },
+};
+
 static const ReferenceGroup reference_groups[] = {
     { "mutex behind a pointer or copied", reference_prelude1, reference_group1, sizeof reference_group1 / sizeof *reference_group1 },
     { "contract and guard", reference_prelude2, reference_group2, sizeof reference_group2 / sizeof *reference_group2 },
@@ -1333,4 +1503,7 @@ static const ReferenceGroup reference_groups[] = {
     { "lists and trees", reference_prelude15, reference_group15, sizeof reference_group15 / sizeof *reference_group15 },
     { "references in owned memory", reference_prelude16, reference_group16, sizeof reference_group16 / sizeof *reference_group16 },
     { "deep fields and destructors", reference_prelude17, reference_group17, sizeof reference_group17 / sizeof *reference_group17 },
+    { "facts about one object by two ways", reference_prelude18, reference_group18, sizeof reference_group18 / sizeof *reference_group18 },
+    { "cursors", reference_prelude19, reference_group19, sizeof reference_group19 / sizeof *reference_group19 },
+    { "argument that a later argument changes", reference_prelude20, reference_group20, sizeof reference_group20 / sizeof *reference_group20 },
 };
