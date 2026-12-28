@@ -1,5 +1,6 @@
 #include "sema/checks.h"
 
+#include "sema/ast_query.h"
 #include "sema/type.h"
 
 ScIndexPlan sc_index_plan(const ScExpr *e, bool retain_bounds_checks) {
@@ -17,32 +18,12 @@ ScIndexPlan sc_index_plan(const ScExpr *e, bool retain_bounds_checks) {
 /* Checked expression trees are depth limited. */
 bool sc_has_effects(const ScExpr *e) {
     if (e == nullptr) return false;
-    switch (e->kind) {
-        case SC_EXPR_CALL: case SC_EXPR_TAKE: case SC_EXPR_ARENA_ALLOC: case SC_EXPR_DROP_FREE:
-            return true;
-        case SC_EXPR_UNARY:
-            return e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS ||
-                   sc_has_effects(e->unary.operand);
-        case SC_EXPR_BINARY:
-            return sc_is_assign_tok(e->binary.op) || sc_has_effects(e->binary.lhs) || sc_has_effects(e->binary.rhs);
-        case SC_EXPR_TERNARY:
-            return sc_has_effects(e->ternary.cond) || sc_has_effects(e->ternary.then_expr) ||
-                   sc_has_effects(e->ternary.else_expr);
-        case SC_EXPR_MEMBER: return sc_has_effects(e->member.base);
-        case SC_EXPR_INDEX: return sc_has_effects(e->index.base) || sc_has_effects(e->index.index);
-        case SC_EXPR_SUBSLICE:
-            return sc_has_effects(e->subslice.base) || sc_has_effects(e->subslice.lo) || sc_has_effects(e->subslice.hi);
-        case SC_EXPR_BIT_CAST:
-        case SC_EXPR_CAST: return sc_has_effects(e->cast.expr);
-        case SC_EXPR_INIT_LIST:
-            for (size_t i = 0; i < e->init_list.count; ++i) {
-                if (sc_has_effects(e->init_list.items[i].value)) return true;
-            }
-            return false;
-        case SC_EXPR_INT: case SC_EXPR_FLOAT: case SC_EXPR_BOOL: case SC_EXPR_CHAR: case SC_EXPR_STR:
-        case SC_EXPR_NULLPTR: case SC_EXPR_IDENT: case SC_EXPR_TYPE_QUERY: case SC_EXPR_SIZEOF_EXPR:
-        case SC_EXPR_GENERIC:
-            return false;
+    if (e->kind == SC_EXPR_CALL || e->kind == SC_EXPR_TAKE || e->kind == SC_EXPR_ARENA_ALLOC ||
+        e->kind == SC_EXPR_DROP_FREE) return true;
+    if (e->kind == SC_EXPR_UNARY && (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS)) return true;
+    if (e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op)) return true;
+    for (size_t i = 0; i < sc_operand_count(e); ++i) {
+        if (sc_has_effects(sc_operand(e, i))) return true;
     }
     return false;
 }

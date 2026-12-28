@@ -294,98 +294,24 @@ static void sc_collect_slices_expr(ScEmitter *em, const ScExpr *e) {
     if (e == nullptr) return;
     if (e->ty != nullptr && e->ty->kind == SC_TY_SLICE) {
         sc_register_slice(em, e->ty);
+        if (e->kind == SC_EXPR_STR) sc_register_bytes(em, e->str_sym);
     }
-    switch (e->kind) {
-        case SC_EXPR_STR:
-            if (e->ty != nullptr && e->ty->kind == SC_TY_SLICE) sc_register_bytes(em, e->str_sym);
-            break;
-        case SC_EXPR_UNARY: sc_collect_slices_expr(em, e->unary.operand); break;
-        case SC_EXPR_BINARY:
-            sc_collect_slices_expr(em, e->binary.lhs);
-            sc_collect_slices_expr(em, e->binary.rhs);
-            break;
-        case SC_EXPR_CALL:
-            sc_collect_slices_expr(em, e->call.callee);
-            for (size_t i = 0; i < e->call.arg_count; ++i) sc_collect_slices_expr(em, e->call.args[i]);
-            break;
-        case SC_EXPR_MEMBER: sc_collect_slices_expr(em, e->member.base); break;
-        case SC_EXPR_INDEX:
-            sc_collect_slices_expr(em, e->index.base);
-            sc_collect_slices_expr(em, e->index.index);
-            break;
-        case SC_EXPR_SUBSLICE:
-            sc_collect_slices_expr(em, e->subslice.base);
-            sc_collect_slices_expr(em, e->subslice.lo);
-            sc_collect_slices_expr(em, e->subslice.hi);
-            break;
-        case SC_EXPR_TAKE: sc_collect_slices_expr(em, e->take.place); break;
-        case SC_EXPR_TERNARY:
-            sc_collect_slices_expr(em, e->ternary.cond);
-            sc_collect_slices_expr(em, e->ternary.then_expr);
-            sc_collect_slices_expr(em, e->ternary.else_expr);
-            break;
-        case SC_EXPR_CAST:
-        case SC_EXPR_BIT_CAST: sc_collect_slices_expr(em, e->cast.expr); break;
-        case SC_EXPR_TYPE_QUERY:
-            if (!e->type_query.alignment) sc_register_slice(em, e->type_query.resolved_type);
-            break;
-        case SC_EXPR_SIZEOF_EXPR: sc_collect_slices_expr(em, e->sizeof_expr.expr); break;
-        case SC_EXPR_INIT_LIST:
-            for (size_t i = 0; i < e->init_list.count; ++i) sc_collect_slices_expr(em, e->init_list.items[i].value);
-            break;
-        default: break;
-    }
+    if (e->kind == SC_EXPR_TYPE_QUERY && !e->type_query.alignment) sc_register_slice(em, e->type_query.resolved_type);
+    if (e->kind == SC_EXPR_SIZEOF_EXPR) sc_collect_slices_expr(em, e->sizeof_expr.expr); /* The C23 has it too. */
+    for (size_t i = 0; i < sc_operand_count(e); ++i) sc_collect_slices_expr(em, sc_operand(e, i));
 }
 
 static void sc_collect_slices_stmt(ScEmitter *em, const ScStmt *s) {
     if (s == nullptr) return;
-    switch (s->kind) {
-        case SC_STMT_BLOCK:
-            for (size_t i = 0; i < s->block.count; ++i) sc_collect_slices_stmt(em, s->block.stmts[i]);
-            break;
-        case SC_STMT_VAR:
-            sc_register_slice(em, s->var.resolved_type);
-            sc_collect_slices_expr(em, s->var.init);
-            break;
-        case SC_STMT_EXPR: {
-            const ScStmt *overwrite = sc_overwrite_body(s);
-            if (overwrite != nullptr) sc_collect_slices_stmt(em, overwrite);
-            else sc_collect_slices_expr(em, s->expr.expr);
-            break;
-        }
-        case SC_STMT_IF:
-            sc_collect_slices_expr(em, s->if_s.cond);
-            sc_collect_slices_stmt(em, s->if_s.then_br);
-            sc_collect_slices_stmt(em, s->if_s.else_br);
-            break;
-        case SC_STMT_WHILE:
-        case SC_STMT_DO_WHILE:
-            sc_collect_slices_expr(em, s->while_s.cond);
-            sc_collect_slices_stmt(em, s->while_s.body);
-            break;
-        case SC_STMT_FOR:
-            sc_collect_slices_stmt(em, s->for_s.init);
-            sc_collect_slices_expr(em, s->for_s.cond);
-            sc_collect_slices_expr(em, s->for_s.step);
-            sc_collect_slices_stmt(em, s->for_s.body);
-            break;
-        case SC_STMT_RETURN: sc_collect_slices_expr(em, s->ret.expr); break;
-        case SC_STMT_LABEL: sc_collect_slices_stmt(em, s->label_s.stmt); break;
-        case SC_STMT_STATIC_ASSERT:
-        case SC_STMT_ARENA_RESET:
-        case SC_STMT_ARENA_FREE:
-            break;
-        case SC_STMT_DEFER: sc_collect_slices_stmt(em, s->defer_s.body); break;
-        case SC_STMT_ARENA: sc_collect_slices_stmt(em, s->arena_s.body); break;
-        case SC_STMT_SWITCH:
-            sc_collect_slices_expr(em, s->switch_s.cond);
-            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
-                for (size_t si = 0; si < s->switch_s.cases[ci].stmt_count; ++si) {
-                    sc_collect_slices_stmt(em, s->switch_s.cases[ci].stmts[si]);
-                }
-            }
-            break;
-        default: break;
+    if (s->kind == SC_STMT_VAR) sc_register_slice(em, s->var.resolved_type);
+    if (s->kind == SC_STMT_EXPR && sc_overwrite_body(s) != nullptr) {
+        sc_collect_slices_stmt(em, sc_overwrite_body(s));
+        return;
+    }
+    ScStmtParts parts = { .stmt = s };
+    for (ScStmtPart part; sc_next_part(&parts, &part);) {
+        sc_collect_slices_expr(em, part.expr);
+        sc_collect_slices_stmt(em, part.stmt);
     }
 }
 
@@ -706,17 +632,6 @@ static bool sc_emit_is_int(const ScType *ty) {
     if (ty->kind == SC_TY_BITINT || ty->kind == SC_TY_ENUM) return true;
     if (ty->kind != SC_TY_PRIM) return false;
     return ty->prim != SC_PRIM_F32 && ty->prim != SC_PRIM_F64 && ty->prim != SC_PRIM_VOID;
-}
-
-static bool sc_emit_is_assign_op(ScTokKind op) {
-    switch (op) {
-        case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
-        case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:
-        case SC_TOK_CARET_EQ: case SC_TOK_LSHIFT_EQ: case SC_TOK_RSHIFT_EQ:
-            return true;
-        default:
-            return false;
-    }
 }
 
 /* M5c: an integer type that is not bit-precise (and enums). */
@@ -1249,7 +1164,7 @@ static void sc_emit_expr_inner(ScEmitter *em, const ScExpr *e, bool is_move_pos,
     if (e->kind == SC_EXPR_UNARY) {
         changes = e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS;
     } else if (e->kind == SC_EXPR_BINARY) {
-        changes = sc_emit_is_assign_op(e->binary.op);
+        changes = sc_is_assign_tok(e->binary.op);
         if (e->binary.op != SC_TOK_AMPAMP && e->binary.op != SC_TOK_PIPEPIPE) em->unsequenced = !em->static_init;
     }
     /* A slice of volatile elements is a C type of its own, like a const one. */
@@ -1507,7 +1422,7 @@ static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, 
                 fputs("_sc_a ", em->out);
                 fputs(sc_binop_c(op), em->out);
                 fputs(" _sc_b; })", em->out);
-            } else if (sc_emit_is_assign_op(op) && sc_assign_target_first(e)) {
+            } else if (sc_is_assign_tok(op) && sc_assign_target_first(e)) {
                 /* Plain C assignment does not sequence the target before the value. */
                 const ScExpr *lhs = e->binary.lhs;
                 if (sc_expr_bitfield(lhs) != nullptr || sc_expr_packed_member(lhs)) {
@@ -1539,7 +1454,7 @@ static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, 
                 if (flag != nullptr) fputc('(', em->out);
                 bool bitwise = op == SC_TOK_AMP || op == SC_TOK_PIPE || op == SC_TOK_CARET;
                 fputc('(', em->out);
-                if (sc_emit_is_assign_op(op)) sc_emit_lvalue(em, e->binary.lhs);
+                if (sc_is_assign_tok(op)) sc_emit_lvalue(em, e->binary.lhs);
                 else if (bitwise) sc_emit_bitwise_operand(em, e->binary.lhs);
                 else sc_emit_expr(em, e->binary.lhs, false, nullptr);
                 fprintf(em->out, " %s ", sc_binop_c(op));
@@ -2136,109 +2051,18 @@ static void sc_register_spawn(ScEmitter *em, const ScExpr *e, bool is_scoped) {
 
 static void sc_collect_spawns_expr(ScEmitter *em, const ScExpr *e) {
     if (e == nullptr) return;
-    switch (e->kind) {
-        case SC_EXPR_UNARY:
-            sc_collect_spawns_expr(em, e->unary.operand);
-            break;
-        case SC_EXPR_BINARY:
-            sc_collect_spawns_expr(em, e->binary.lhs);
-            sc_collect_spawns_expr(em, e->binary.rhs);
-            break;
-        case SC_EXPR_TERNARY:
-            sc_collect_spawns_expr(em, e->ternary.cond);
-            sc_collect_spawns_expr(em, e->ternary.then_expr);
-            sc_collect_spawns_expr(em, e->ternary.else_expr);
-            break;
-        case SC_EXPR_CALL:
-            if (sc_call_builtin(e) == SC_BI_THREAD_SPAWN) sc_register_spawn(em, e, false);
-            if (sc_call_builtin(e) == SC_BI_THREAD_SCOPE_SPAWN) sc_register_spawn(em, e, true);
-            sc_collect_spawns_expr(em, e->call.callee);
-            for (size_t i = 0; i < e->call.arg_count; ++i) {
-                sc_collect_spawns_expr(em, e->call.args[i]);
-            }
-            break;
-        case SC_EXPR_MEMBER:
-            sc_collect_spawns_expr(em, e->member.base);
-            break;
-        case SC_EXPR_INDEX:
-            sc_collect_spawns_expr(em, e->index.base);
-            sc_collect_spawns_expr(em, e->index.index);
-            break;
-        case SC_EXPR_SUBSLICE:
-            sc_collect_spawns_expr(em, e->subslice.base);
-            sc_collect_spawns_expr(em, e->subslice.lo);
-            sc_collect_spawns_expr(em, e->subslice.hi);
-            break;
-        case SC_EXPR_TAKE:
-            sc_collect_spawns_expr(em, e->take.place);
-            break;
-        case SC_EXPR_CAST:
-        case SC_EXPR_BIT_CAST:
-            sc_collect_spawns_expr(em, e->cast.expr);
-            break;
-        case SC_EXPR_SIZEOF_EXPR: /* not evaluated, but written into the C23 */
-            sc_collect_spawns_expr(em, e->sizeof_expr.expr);
-            break;
-        case SC_EXPR_INIT_LIST:
-            for (size_t i = 0; i < e->init_list.count; ++i) {
-                sc_collect_spawns_expr(em, e->init_list.items[i].value);
-            }
-            break;
-        default:
-            break;
-    }
+    if (e->kind == SC_EXPR_CALL && sc_call_builtin(e) == SC_BI_THREAD_SPAWN) sc_register_spawn(em, e, false);
+    if (e->kind == SC_EXPR_CALL && sc_call_builtin(e) == SC_BI_THREAD_SCOPE_SPAWN) sc_register_spawn(em, e, true);
+    if (e->kind == SC_EXPR_SIZEOF_EXPR) sc_collect_spawns_expr(em, e->sizeof_expr.expr); /* The C23 has it too. */
+    for (size_t i = 0; i < sc_operand_count(e); ++i) sc_collect_spawns_expr(em, sc_operand(e, i));
 }
 
 static void sc_collect_spawns_stmt(ScEmitter *em, const ScStmt *s) {
     if (s == nullptr) return;
-    switch (s->kind) {
-        case SC_STMT_BLOCK:
-            for (size_t i = 0; i < s->block.count; ++i) sc_collect_spawns_stmt(em, s->block.stmts[i]);
-            break;
-        case SC_STMT_VAR:
-            sc_collect_spawns_expr(em, s->var.init);
-            break;
-        case SC_STMT_EXPR:
-            sc_collect_spawns_expr(em, s->expr.expr);
-            break;
-        case SC_STMT_IF:
-            sc_collect_spawns_expr(em, s->if_s.cond);
-            sc_collect_spawns_stmt(em, s->if_s.then_br);
-            sc_collect_spawns_stmt(em, s->if_s.else_br);
-            break;
-        case SC_STMT_WHILE:
-        case SC_STMT_DO_WHILE:
-            sc_collect_spawns_expr(em, s->while_s.cond);
-            sc_collect_spawns_stmt(em, s->while_s.body);
-            break;
-        case SC_STMT_FOR:
-            sc_collect_spawns_stmt(em, s->for_s.init);
-            sc_collect_spawns_expr(em, s->for_s.cond);
-            sc_collect_spawns_expr(em, s->for_s.step);
-            sc_collect_spawns_stmt(em, s->for_s.body);
-            break;
-        case SC_STMT_RETURN:
-            sc_collect_spawns_expr(em, s->ret.expr);
-            break;
-        case SC_STMT_LABEL:
-            sc_collect_spawns_stmt(em, s->label_s.stmt);
-            break;
-        case SC_STMT_DEFER:
-            sc_collect_spawns_stmt(em, s->defer_s.body);
-            break;
-        case SC_STMT_ARENA:
-            sc_collect_spawns_stmt(em, s->arena_s.body);
-            break;
-        case SC_STMT_SWITCH:
-            sc_collect_spawns_expr(em, s->switch_s.cond);
-            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
-                for (size_t si = 0; si < s->switch_s.cases[ci].stmt_count; ++si) {
-                    sc_collect_spawns_stmt(em, s->switch_s.cases[ci].stmts[si]);
-                }
-            }
-            break;
-        default:
-            break;
+    ScStmtParts parts = { .stmt = s };
+    for (ScStmtPart part; sc_next_part(&parts, &part);) {
+        sc_collect_spawns_expr(em, part.expr);
+        sc_collect_spawns_stmt(em, part.stmt);
     }
 }
 

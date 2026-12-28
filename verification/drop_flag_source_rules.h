@@ -188,7 +188,7 @@ static bool verify_flag_c_sites(const char *unit) {
         "const char *flag = e->sets_drop_flag && e->binary.lhs->kind == SC_EXPR_IDENT"
         "? sc_intern_str(em->intern, e->binary.lhs->ident) : nullptr; if (flag != nullptr) fputc('(', em->out);"
         "bool bitwise = op == SC_TOK_AMP || op == SC_TOK_PIPE || op == SC_TOK_CARET;"
-        "fputc('(', em->out); if (sc_emit_is_assign_op(op)) sc_emit_lvalue(em, e->binary.lhs);"
+        "fputc('(', em->out); if (sc_is_assign_tok(op)) sc_emit_lvalue(em, e->binary.lhs);"
         "else if (bitwise) sc_emit_bitwise_operand(em, e->binary.lhs); else sc_emit_expr(em, e->binary.lhs, false, nullptr);"
         "fprintf(em->out, \" %s \", sc_binop_c(op));"
         "if (rhs_move && e->binary.lhs->kind == SC_EXPR_IDENT && e->binary.rhs->kind == SC_EXPR_IDENT &&"

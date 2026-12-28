@@ -453,6 +453,10 @@ test bench pre-tag: export SC_BACKEND_WERROR := 1
 # The tests that ask the front end about a program in memory: test_check over test_process.
 CHECK_HARNESS := tests/test_check.c tests/test_check.h tests/test_process.c tests/test_process.h
 
+$(TEST_DIR)/ast_query_test: tests/ast_query_test.c tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
+
 $(TEST_DIR)/builtins_test: tests/builtins_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
@@ -638,7 +642,7 @@ pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/spec_limits $(TE
 # Every step of `make safety-test`, `make test`, `make pre-tag` and `make fuzz` is listed in
 # tests/test_plan.c; this file builds what they run.
 test: $(SAFETY_TEST_BINS)
-test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test $(TEST_DIR)/test_process_test $(TEST_DIR)/test_check_test $(TEST_DIR)/driver_test $(TEST_DIR)/ctype_test $(TEST_DIR)/exits_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/builtins_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/lookahead_proof_test
+test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test $(TEST_DIR)/test_process_test $(TEST_DIR)/test_check_test $(TEST_DIR)/driver_test $(TEST_DIR)/ctype_test $(TEST_DIR)/exits_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/builtins_test $(TEST_DIR)/ast_query_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/lookahead_proof_test
 	./$(TEST_DIR)/filcc_workflows suite test "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c

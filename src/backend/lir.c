@@ -1,6 +1,5 @@
 #include "backend/lir_lower.h"
 #include "backend/native_storage.h"
-#include "sema/ast_query.h"
 #include "sema/exits.h"
 
 uint32_t lir_add_rodata(ScLirProgram *prog, const char *s, size_t len) {

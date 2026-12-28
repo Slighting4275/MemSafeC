@@ -1,4 +1,5 @@
 #include "mir/lower.h"
+#include "sema/ast_query.h"
 #include "sema/checks.h"
 
 #include <stdio.h>
@@ -613,32 +614,15 @@ static bool sc_call_may_rewrite(const ScExpr *e, ScRewrite what) {
  * it: by assignment, or by a callee it gives a mutable pointer to. */
 static bool sc_may_rewrite(const ScExpr *e, ScRewrite what) {
     if (e == nullptr) return false;
-    switch (e->kind) {
-        case SC_EXPR_BINARY:
-            return (sc_is_assign_tok(e->binary.op) && sc_rewrites_place(e->binary.lhs, what)) ||
-                   sc_may_rewrite(e->binary.lhs, what) || sc_may_rewrite(e->binary.rhs, what);
-        case SC_EXPR_UNARY:
-            return (e->unary.op == SC_TOK_AMP && !(e->ty->kind == SC_TY_PTR && e->ty->ptr.inner->is_const) &&
-                    sc_rewrites_place(e->unary.operand, what)) || sc_may_rewrite(e->unary.operand, what);
-        case SC_EXPR_TAKE: return sc_rewrites_place(e->take.place, what) || sc_may_rewrite(e->take.place, what);
-        case SC_EXPR_TERNARY:
-            return sc_may_rewrite(e->ternary.cond, what) || sc_may_rewrite(e->ternary.then_expr, what) ||
-                   sc_may_rewrite(e->ternary.else_expr, what);
-        case SC_EXPR_CALL: return sc_call_may_rewrite(e, what);
-        case SC_EXPR_MEMBER: return sc_may_rewrite(e->member.base, what);
-        case SC_EXPR_INDEX: return sc_may_rewrite(e->index.base, what) || sc_may_rewrite(e->index.index, what);
-        case SC_EXPR_SUBSLICE:
-            return sc_may_rewrite(e->subslice.base, what) || sc_may_rewrite(e->subslice.lo, what) ||
-                   sc_may_rewrite(e->subslice.hi, what);
-        case SC_EXPR_CAST:
-        case SC_EXPR_BIT_CAST: return sc_may_rewrite(e->cast.expr, what);
-        case SC_EXPR_INIT_LIST:
-            for (size_t i = 0; i < e->init_list.count; ++i) {
-                if (sc_may_rewrite(e->init_list.items[i].value, what)) return true;
-            }
-            return false;
-        default: return false;
+    if (e->kind == SC_EXPR_CALL) return sc_call_may_rewrite(e, what);
+    if (e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op) && sc_rewrites_place(e->binary.lhs, what)) return true;
+    if (e->kind == SC_EXPR_UNARY && e->unary.op == SC_TOK_AMP &&
+        !(e->ty->kind == SC_TY_PTR && e->ty->ptr.inner->is_const) && sc_rewrites_place(e->unary.operand, what)) return true;
+    if (e->kind == SC_EXPR_TAKE && sc_rewrites_place(e->take.place, what)) return true;
+    for (size_t i = 0; i < sc_operand_count(e); ++i) {
+        if (sc_may_rewrite(sc_operand(e, i), what)) return true;
     }
+    return false;
 }
 
 /* The target is evaluated before the value: the value must not free or
@@ -1571,7 +1555,7 @@ static uint32_t sc_lower_expr_impl(ScLowerCtx *lc, const ScExpr *e, ScType *expe
                 ref_args = sc_arena_alloc_array(lc->arena, uint32_t, e->call.arg_count);
             }
             ScType *callee_ty = e->call.callee->ty;
-            bool direct = callee_ty != nullptr && callee_ty->kind == SC_TY_FUNC && e->call.callee->kind == SC_EXPR_IDENT;
+            bool direct = sc_call_target(e) != SC_SYM_NONE;
             if (callee_ty != nullptr && callee_ty->kind == SC_TY_PTR) {
                 (void)sc_lower_expr(lc, e->call.callee, nullptr, false);
                 callee_ty = callee_ty->ptr.inner;

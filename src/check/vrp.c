@@ -816,17 +816,6 @@ static void sc_assume_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e, bool 
     }
 }
 
-static bool sc_is_assign(ScTokKind op) {
-    switch (op) {
-        case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
-        case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:
-        case SC_TOK_CARET_EQ: case SC_TOK_LSHIFT_EQ: case SC_TOK_RSHIFT_EQ:
-            return true;
-        default:
-            return false;
-    }
-}
-
 static void sc_write_place(const ScVrp *v, ScVrpState *s, const ScExpr *place, bool taking_address) {
     if (place->kind == SC_EXPR_IDENT) {
         sc_invalidate(v, s, place->vrp_binding);
@@ -853,63 +842,27 @@ static bool sc_effects(const ScVrp *v, ScVrpState *s, const ScExpr *e) {
 }
 
 static bool sc_effects_impl(const ScVrp *v, ScVrpState *s, const ScExpr *e) {
+    bool wrote = false;
+    for (size_t i = 0; i < sc_operand_count(e); ++i) wrote |= sc_effects(v, s, sc_operand(e, i));
     switch (e->kind) {
         case SC_EXPR_UNARY: {
-            bool effects = sc_effects(v, s, e->unary.operand);
             ScTokKind op = e->unary.op;
-            if (op == SC_TOK_AMP || op == SC_TOK_PLUSPLUS || op == SC_TOK_MINUSMINUS) {
-                sc_write_place(v, s, e->unary.operand, op == SC_TOK_AMP);
-                return true;
-            }
-            return effects;
+            if (op != SC_TOK_AMP && op != SC_TOK_PLUSPLUS && op != SC_TOK_MINUSMINUS) return wrote;
+            sc_write_place(v, s, e->unary.operand, op == SC_TOK_AMP);
+            return true;
         }
-        case SC_EXPR_BINARY: {
-            bool lhs = sc_effects(v, s, e->binary.lhs);
-            bool rhs = sc_effects(v, s, e->binary.rhs);
-            if (sc_is_assign(e->binary.op)) {
-                sc_write_place(v, s, e->binary.lhs, false);
-                return true;
-            }
-            return lhs || rhs;
-        }
-        case SC_EXPR_TERNARY: {
-            bool c = sc_effects(v, s, e->ternary.cond);
-            bool a = sc_effects(v, s, e->ternary.then_expr);
-            bool b = sc_effects(v, s, e->ternary.else_expr);
-            return c || a || b;
-        }
+        case SC_EXPR_BINARY:
+            if (!sc_is_assign_tok(e->binary.op)) return wrote;
+            sc_write_place(v, s, e->binary.lhs, false);
+            return true;
         case SC_EXPR_CALL:
-            (void)sc_effects(v, s, e->call.callee);
-            for (size_t i = 0; i < e->call.arg_count; ++i) (void)sc_effects(v, s, e->call.args[i]);
             sc_invalidate_aliases(v, s);
             return true;
-        case SC_EXPR_MEMBER:
-            return sc_effects(v, s, e->member.base);
-        case SC_EXPR_INDEX: {
-            bool base = sc_effects(v, s, e->index.base);
-            return sc_effects(v, s, e->index.index) || base;
-        }
-        case SC_EXPR_SUBSLICE: {
-            bool base = sc_effects(v, s, e->subslice.base);
-            bool lo = sc_effects(v, s, e->subslice.lo);
-            return sc_effects(v, s, e->subslice.hi) || base || lo;
-        }
         case SC_EXPR_TAKE:
-            (void)sc_effects(v, s, e->take.place);
             sc_write_place(v, s, e->take.place, false);
             return true;
-        case SC_EXPR_CAST:
-        case SC_EXPR_BIT_CAST:
-            return sc_effects(v, s, e->cast.expr);
-        case SC_EXPR_INIT_LIST: {
-            bool changed = false;
-            for (size_t i = 0; i < e->init_list.count; ++i) {
-                changed |= sc_effects(v, s, e->init_list.items[i].value);
-            }
-            return changed;
-        }
         default:
-            return false;
+            return wrote;
     }
 }
 
@@ -1006,24 +959,20 @@ static void sc_visit(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
 }
 
 static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
+    if (e->kind == SC_EXPR_BINARY && (e->binary.op == SC_TOK_AMPAMP || e->binary.op == SC_TOK_PIPEPIPE)) {
+        sc_visit(v, s, e->binary.lhs);
+        sc_visit_edge(v, s, e->binary.lhs, e->binary.op == SC_TOK_AMPAMP, e->binary.rhs);
+        return;
+    }
+    if (e->kind == SC_EXPR_TERNARY) {
+        sc_visit(v, s, e->ternary.cond);
+        sc_visit_edge(v, s, e->ternary.cond, true, e->ternary.then_expr);
+        sc_visit_edge(v, s, e->ternary.cond, false, e->ternary.else_expr);
+        return;
+    }
+    for (size_t i = 0; i < sc_operand_count(e); ++i) sc_visit(v, s, sc_operand(e, i));
     switch (e->kind) {
-        case SC_EXPR_UNARY:
-            sc_visit(v, s, e->unary.operand);
-            break;
-        case SC_EXPR_BINARY:
-            sc_visit(v, s, e->binary.lhs);
-            if (e->binary.op == SC_TOK_AMPAMP || e->binary.op == SC_TOK_PIPEPIPE) {
-                sc_visit_edge(v, s, e->binary.lhs, e->binary.op == SC_TOK_AMPAMP, e->binary.rhs);
-            } else sc_visit(v, s, e->binary.rhs);
-            break;
-        case SC_EXPR_TERNARY:
-            sc_visit(v, s, e->ternary.cond);
-            sc_visit_edge(v, s, e->ternary.cond, true, e->ternary.then_expr);
-            sc_visit_edge(v, s, e->ternary.cond, false, e->ternary.else_expr);
-            break;
         case SC_EXPR_CALL: {
-            sc_visit(v, s, e->call.callee);
-            for (size_t i = 0; i < e->call.arg_count; ++i) sc_visit(v, s, e->call.args[i]);
             ScExtentCheck *check = e->call.extent_check;
             if (check != nullptr) {
                 bool proven = sc_prove_extent(v, s, check);
@@ -1032,13 +981,8 @@ static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
             }
             break;
         }
-        case SC_EXPR_MEMBER:
-            sc_visit(v, s, e->member.base);
-            break;
         case SC_EXPR_INDEX: {
             ScExpr *base = e->index.base, *idx = e->index.index;
-            sc_visit(v, s, base);
-            sc_visit(v, s, idx);
             ScType *ty = base->ty;
             if (ty == nullptr) break;
             ScValue len = sc_unknown_value((ScIntType){});
@@ -1063,9 +1007,6 @@ static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
         }
         case SC_EXPR_SUBSLICE: {
             ScExpr *base = e->subslice.base, *lo = e->subslice.lo, *hi = e->subslice.hi;
-            sc_visit(v, s, base);
-            sc_visit(v, s, lo);
-            sc_visit(v, s, hi);
             if (base->ty != nullptr && base->ty->kind == SC_TY_ARRAY &&
                 lo->kind == SC_EXPR_INT && hi->kind == SC_EXPR_INT &&
                 (lo->int_lit.val > hi->int_lit.val || hi->int_lit.val > base->ty->array.len)) {
@@ -1073,16 +1014,6 @@ static void sc_visit_impl(const ScVrp *v, const ScVrpState *s, ScExpr *e) {
             }
             break;
         }
-        case SC_EXPR_TAKE:
-            sc_visit(v, s, e->take.place);
-            break;
-        case SC_EXPR_CAST:
-        case SC_EXPR_BIT_CAST:
-            sc_visit(v, s, e->cast.expr);
-            break;
-        case SC_EXPR_INIT_LIST:
-            for (size_t i = 0; i < e->init_list.count; ++i) sc_visit(v, s, e->init_list.items[i].value);
-            break;
         default:
             break;
     }
@@ -1228,7 +1159,7 @@ static void sc_sequenced_reads_impl(const ScVrp *v, ScVrpState *s, ScExpr *e) {
             }
             break;
         case SC_EXPR_BINARY:
-            if (e->binary.op != SC_TOK_AMPAMP && e->binary.op != SC_TOK_PIPEPIPE && !sc_is_assign(e->binary.op)) {
+            if (e->binary.op != SC_TOK_AMPAMP && e->binary.op != SC_TOK_PIPEPIPE && !sc_is_assign_tok(e->binary.op)) {
                 sc_sequenced_reads(v, s, e->binary.lhs);
                 sc_sequenced_reads(v, s, e->binary.rhs);
             }
@@ -1303,7 +1234,7 @@ static bool sc_transfer(const ScVrp *v, const ScVrpBlock *bb, ScVrpState *s, boo
         return false;
     }
     if (!bb->branch && e != nullptr && e->kind == SC_EXPR_BINARY &&
-        e->binary.lhs->vrp_binding != nullptr && sc_is_assign(e->binary.op) &&
+        e->binary.lhs->vrp_binding != nullptr && sc_is_assign_tok(e->binary.op) &&
         sc_binding_type(v, e->binary.lhs->vrp_binding).bits != 0) {
         ScExpr *rhs = e->binary.rhs;
         const ScVrpBinding *binding = e->binary.lhs->vrp_binding;

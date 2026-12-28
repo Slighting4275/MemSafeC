@@ -11,6 +11,7 @@
 #include "backend/cfg.h"
 #include "backend/abi.h"
 #include "sema/layout.h"
+#include "sema/ast_query.h"
 #include "sema/builtins.h"
 #include "sema/checks.h"
 #include "sema/ctype.h"

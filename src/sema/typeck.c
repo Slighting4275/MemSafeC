@@ -1,4 +1,5 @@
 #include "sema/typeck.h"
+#include "sema/ast_query.h"
 #include "sema/builtins.h"
 #include "sema/checks.h"
 #include "sema/layout.h"
@@ -826,8 +827,7 @@ static void sc_plan_temporary_move(ScTypeChecker *tc, ScExpr *e) {
 }
 
 static void sc_plan_call_sequence(ScTypeChecker *tc, ScExpr *call, const ScType *signature) {
-    const ScExpr *callee = call->call.callee;
-    bool indirect = callee->ty->kind == SC_TY_PTR || callee->kind != SC_EXPR_IDENT;
+    bool indirect = sc_call_target(call) == SC_SYM_NONE;
     if ((call->call.arg_count < 2 && !indirect) || call->call.arg_count != signature->func.param_count ||
         sc_byte_call_plan(call).step_count != 0) return;
     ScCallSequence *plan = sc_arena_alloc(tc->ctx->arena, ScCallSequence);
@@ -1309,17 +1309,6 @@ static bool sc_is_banned_unsafe_libc(const char *name) {
 static ScType *sc_check_expr(ScTypeChecker *tc, ScExpr *e);
 static ScType *sc_check_unevaluated(ScTypeChecker *tc, ScExpr *expr);
 static ScType *sc_check_builtin_call(ScTypeChecker *tc, ScExpr *e, const ScBuiltin *row);
-
-bool sc_is_assign_tok(ScTokKind op) {
-    switch (op) {
-        case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
-        case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:
-        case SC_TOK_CARET_EQ: case SC_TOK_LSHIFT_EQ: case SC_TOK_RSHIFT_EQ:
-            return true;
-        default:
-            return false;
-    }
-}
 
 /* Count derived type layers even when they came from separate typedefs or
  * expressions. Record tags are leaves here, so pointers can name themselves. */

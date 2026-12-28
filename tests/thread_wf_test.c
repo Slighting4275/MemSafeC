@@ -137,6 +137,16 @@ static void test_group1_restrict_and_aliasing(void) {
         "static void mid(int *p) { *p = 1; leaf(); }\n"
         "int main(void) { mid(&g); return g; }\n", "SC0401");
 
+    /* A local of a `switch` ends with it: the write after it is to the global. */
+    expect_fail("global write after a switch with a local of the same name",
+        "static thread_local int g = 0;\n"
+        "static void w(int n) {\n"
+        "    switch (n) { case 0: int g = 1; (void)g; break; default: break; }\n"
+        "    g = 9;\n"
+        "}\n"
+        "static int f(void) { int *p = &g; *p = 1; w(0); return *p; }\n"
+        "int main(void) { return f(); }\n", "SC0401");
+
     /* A call through a pointer may reach every function whose address is
      * taken, wherever the pointer is kept. */
     expect_fail("global borrow passed through a function pointer in a global",

@@ -1048,7 +1048,7 @@ static uint8_t lir_planar_value(ScPlanarVersion *v, const ScExpr *e, ScLirOp op,
 
 static const ScDecl *lir_find_planar_helper(const ScLirLower *lc, const ScExpr *call) {
     const ScExpr *callee = call->call.callee;
-    if (callee->kind != SC_EXPR_IDENT || callee->ty->kind != SC_TY_FUNC || callee->vrp_binding != nullptr ||
+    if (sc_call_target(call) == SC_SYM_NONE ||
         call->call.arg_count > 4) return nullptr;
     for (size_t i = 0; i < lc->tu->decl_count; ++i) {
         const ScDecl *decl = lc->tu->decls[i];
@@ -1363,7 +1363,7 @@ static const ScExpr *lir_trunc_helper_input(ScLirLower *lc, const ScExpr *call, 
     if (call == nullptr || call->kind != SC_EXPR_CALL || call->call.arg_count != 1 ||
         !lir_unsigned_byte(call->ty)) return nullptr;
     const ScExpr *callee = call->call.callee, *read = call->call.args[0];
-    if (callee->kind != SC_EXPR_IDENT || callee->ty->kind != SC_TY_FUNC || callee->vrp_binding != nullptr ||
+    if (sc_call_target(call) == SC_SYM_NONE ||
         !lir_planar_index(read, iv) || !lir_is_f32(read->ty)) return nullptr;
     for (size_t i = 0; i < lc->tu->decl_count; ++i) {
         const ScDecl *d = lc->tu->decls[i];

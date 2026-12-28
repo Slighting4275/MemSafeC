@@ -827,158 +827,49 @@ static void sc_summary_expr(ScThreadCtx *tc, ScFuncSummary *fs, const ScExpr *e)
             }
             break;
         case SC_EXPR_UNARY:
-            if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS) {
-                sc_summary_mark_lvalue_write(tc, fs, e->unary.operand);
-            } else if (e->unary.op == SC_TOK_AMP && e->ty != nullptr &&
-                       e->ty->kind == SC_TY_PTR && !e->ty->ptr.inner->is_const) {
+            if (e->unary.op == SC_TOK_PLUSPLUS || e->unary.op == SC_TOK_MINUSMINUS ||
+                (e->unary.op == SC_TOK_AMP && e->ty != nullptr && e->ty->kind == SC_TY_PTR && !e->ty->ptr.inner->is_const)) {
                 sc_summary_mark_lvalue_write(tc, fs, e->unary.operand);
             }
-            sc_summary_expr(tc, fs, e->unary.operand);
             break;
         case SC_EXPR_BINARY:
-            if (e->binary.op == SC_TOK_EQ || e->binary.op == SC_TOK_PLUS_EQ ||
-                e->binary.op == SC_TOK_MINUS_EQ || e->binary.op == SC_TOK_STAR_EQ ||
-                e->binary.op == SC_TOK_SLASH_EQ || e->binary.op == SC_TOK_PERCENT_EQ ||
-                e->binary.op == SC_TOK_AMP_EQ || e->binary.op == SC_TOK_PIPE_EQ ||
-                e->binary.op == SC_TOK_CARET_EQ || e->binary.op == SC_TOK_LSHIFT_EQ ||
-                e->binary.op == SC_TOK_RSHIFT_EQ) {
-                sc_summary_mark_lvalue_write(tc, fs, e->binary.lhs);
-            }
-            sc_summary_expr(tc, fs, e->binary.lhs);
-            sc_summary_expr(tc, fs, e->binary.rhs);
-            break;
-        case SC_EXPR_TERNARY:
-            sc_summary_expr(tc, fs, e->ternary.cond);
-            sc_summary_expr(tc, fs, e->ternary.then_expr);
-            sc_summary_expr(tc, fs, e->ternary.else_expr);
-            break;
-        case SC_EXPR_CALL: {
-            ScSymId target = sc_call_target(e);
-            if (target == SC_SYM_NONE) {
-                fs->has_indirect_call = true;
-            } else {
-                size_t fi = sc_find_func(tc, target);
-                if (fi != SIZE_MAX) sc_summary_add_callee(fs, fi);
-            }
-            sc_summary_expr(tc, fs, e->call.callee);
-            for (size_t i = 0; i < e->call.arg_count; ++i) {
-                sc_summary_expr(tc, fs, e->call.args[i]);
-            }
-            break;
-        }
-        case SC_EXPR_MEMBER:
-            sc_summary_expr(tc, fs, e->member.base);
-            break;
-        case SC_EXPR_INDEX:
-            sc_summary_expr(tc, fs, e->index.base);
-            sc_summary_expr(tc, fs, e->index.index);
+            if (sc_is_assign_tok(e->binary.op)) sc_summary_mark_lvalue_write(tc, fs, e->binary.lhs);
             break;
         case SC_EXPR_SUBSLICE:
             if (e->ty != nullptr && e->ty->kind == SC_TY_SLICE && !e->ty->slice.is_const_elem) {
                 sc_summary_mark_lvalue_write(tc, fs, e->subslice.base);
             }
-            sc_summary_expr(tc, fs, e->subslice.base);
-            sc_summary_expr(tc, fs, e->subslice.lo);
-            sc_summary_expr(tc, fs, e->subslice.hi);
             break;
         case SC_EXPR_TAKE:
             sc_summary_mark_lvalue_write(tc, fs, e->take.place);
-            sc_summary_expr(tc, fs, e->take.place);
             break;
-        case SC_EXPR_CAST:
-        case SC_EXPR_BIT_CAST:
-            sc_summary_expr(tc, fs, e->cast.expr);
+        case SC_EXPR_CALL: {
+            ScSymId target = sc_call_target(e);
+            size_t fi = target != SC_SYM_NONE ? sc_find_func(tc, target) : SIZE_MAX;
+            if (target == SC_SYM_NONE) fs->has_indirect_call = true;
+            if (fi != SIZE_MAX) sc_summary_add_callee(fs, fi);
             break;
-        case SC_EXPR_INIT_LIST:
-            for (size_t i = 0; i < e->init_list.count; ++i) {
-                sc_summary_expr(tc, fs, e->init_list.items[i].value);
-            }
-            break;
+        }
         default:
             break;
     }
+    for (size_t i = 0; i < sc_operand_count(e); ++i) sc_summary_expr(tc, fs, sc_operand(e, i));
 }
 
 static void sc_summary_stmt(ScThreadCtx *tc, ScFuncSummary *fs, const ScStmt *s) {
     if (s == nullptr) return;
-    switch (s->kind) {
-        case SC_STMT_BLOCK: {
-            size_t saved = tc->local_count;
-            for (size_t i = 0; i < s->block.count; ++i) sc_summary_stmt(tc, fs, s->block.stmts[i]);
-            tc->local_count = saved;
-            break;
-        }
-        case SC_STMT_VAR:
-            sc_summary_expr(tc, fs, s->var.init);
-            (void)sc_push_local(tc, s->var.name, s->var.resolved_type, false, s->var.is_static);
-            break;
-        case SC_STMT_EXPR:
-            sc_summary_expr(tc, fs, s->expr.expr);
-            break;
-        case SC_STMT_IF:
-            sc_summary_expr(tc, fs, s->if_s.cond);
-            sc_summary_stmt(tc, fs, s->if_s.then_br);
-            sc_summary_stmt(tc, fs, s->if_s.else_br);
-            break;
-        case SC_STMT_WHILE:
-        case SC_STMT_DO_WHILE:
-            sc_summary_expr(tc, fs, s->while_s.cond);
-            sc_summary_stmt(tc, fs, s->while_s.body);
-            break;
-        case SC_STMT_FOR: {
-            size_t saved = tc->local_count;
-            sc_summary_stmt(tc, fs, s->for_s.init);
-            sc_summary_expr(tc, fs, s->for_s.cond);
-            sc_summary_expr(tc, fs, s->for_s.step);
-            sc_summary_stmt(tc, fs, s->for_s.body);
-            tc->local_count = saved;
-            break;
-        }
-        case SC_STMT_RETURN:
-            sc_summary_expr(tc, fs, s->ret.expr);
-            break;
-        case SC_STMT_LABEL:
-            sc_summary_stmt(tc, fs, s->label_s.stmt);
-            break;
-        case SC_STMT_DEFER:
-            sc_summary_stmt(tc, fs, s->defer_s.body);
-            break;
-        case SC_STMT_ARENA:
-            sc_summary_stmt(tc, fs, s->arena_s.body);
-            break;
-        case SC_STMT_SWITCH:
-            sc_summary_expr(tc, fs, s->switch_s.cond);
-            for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
-                for (size_t si = 0; si < s->switch_s.cases[ci].stmt_count; ++si) {
-                    sc_summary_stmt(tc, fs, s->switch_s.cases[ci].stmts[si]);
-                }
-            }
-            break;
-        default:
-            break;
+    size_t outer = tc->local_count;
+    ScStmtParts parts = { .stmt = s };
+    for (ScStmtPart part; sc_next_part(&parts, &part);) {
+        sc_summary_expr(tc, fs, part.expr);
+        sc_summary_stmt(tc, fs, part.stmt);
     }
+    /* A declaration, labelled or not, is seen until the statement around it ends. */
+    if (s->kind == SC_STMT_VAR) (void)sc_push_local(tc, s->var.name, s->var.resolved_type, false, s->var.is_static);
+    else if (s->kind != SC_STMT_LABEL) tc->local_count = outer;
 }
 
 /* ---- Main Checking Pass: Locks, Escapes, and Global Borrow Aliasing ---- */
-
-static bool sc_is_assign_op(ScTokKind op) {
-    switch (op) {
-        case SC_TOK_EQ:
-        case SC_TOK_PLUS_EQ:
-        case SC_TOK_MINUS_EQ:
-        case SC_TOK_STAR_EQ:
-        case SC_TOK_SLASH_EQ:
-        case SC_TOK_PERCENT_EQ:
-        case SC_TOK_AMP_EQ:
-        case SC_TOK_PIPE_EQ:
-        case SC_TOK_CARET_EQ:
-        case SC_TOK_LSHIFT_EQ:
-        case SC_TOK_RSHIFT_EQ:
-            return true;
-        default:
-            return false;
-    }
-}
 
 /* Classify the storage root of an lvalue expression (without evaluating subexpressions). */
 typedef struct ScPlaceRoot {
@@ -1257,7 +1148,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
             return empty;
         }
         case SC_EXPR_BINARY: {
-            if (sc_is_assign_op(e->binary.op)) {
+            if (sc_is_assign_tok(e->binary.op)) {
                 ScPlaceRoot dst_root = sc_classify_place(tc, e->binary.lhs);
                 size_t skip = (dst_root.is_local_direct && e->binary.op == SC_TOK_EQ) ? dst_root.index : SIZE_MAX;
                 ScRefOrigin rhs_o = sc_thread_expr(tc, e->binary.rhs, skip);

@@ -165,6 +165,18 @@ typedef struct ScTokenVec {
     size_t cap;
 } ScTokenVec;
 
+/* `=` and the compound assignments. */
+static inline bool sc_is_assign_tok(ScTokKind op) {
+    switch (op) {
+        case SC_TOK_EQ: case SC_TOK_PLUS_EQ: case SC_TOK_MINUS_EQ: case SC_TOK_STAR_EQ:
+        case SC_TOK_SLASH_EQ: case SC_TOK_PERCENT_EQ: case SC_TOK_AMP_EQ: case SC_TOK_PIPE_EQ:
+        case SC_TOK_CARET_EQ: case SC_TOK_LSHIFT_EQ: case SC_TOK_RSHIFT_EQ:
+            return true;
+        default:
+            return false;
+    }
+}
+
 [[nodiscard]] const char *sc_tok_kind_name(ScTokKind kind);
 
 #endif /* SC_FRONT_TOKEN_H */

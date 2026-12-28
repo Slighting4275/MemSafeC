@@ -29,6 +29,7 @@
 #include "backend/lir.h"
 #include "common/target.h"
 #include "driver/frontend.h"
+#include "sema/ast_query.h"
 #include "test_process.h"
 
 #include <inttypes.h>
@@ -74,91 +75,22 @@ typedef struct IndexStats {
     size_t after_check;
 } IndexStats;
 
-static void walk_expr_indices(const ScExpr *e, IndexStats *st);
-static void walk_stmt_indices(const ScStmt *s, IndexStats *st);
-
 static void walk_expr_indices(const ScExpr *e, IndexStats *st) {
     if (e == nullptr) return;
-    switch (e->kind) {
-        case SC_EXPR_INDEX:
-            st->total++;
-            if (e->index.bounds_elided) st->elided++;
-            if (e->index.bounds_after_check) st->after_check++;
-            walk_expr_indices(e->index.base, st);
-            walk_expr_indices(e->index.index, st);
-            break;
-        case SC_EXPR_UNARY:
-            walk_expr_indices(e->unary.operand, st);
-            break;
-        case SC_EXPR_BINARY:
-            walk_expr_indices(e->binary.lhs, st);
-            walk_expr_indices(e->binary.rhs, st);
-            break;
-        case SC_EXPR_TERNARY:
-            walk_expr_indices(e->ternary.cond, st);
-            walk_expr_indices(e->ternary.then_expr, st);
-            walk_expr_indices(e->ternary.else_expr, st);
-            break;
-        case SC_EXPR_CALL:
-            walk_expr_indices(e->call.callee, st);
-            for (size_t i = 0; i < e->call.arg_count; ++i) walk_expr_indices(e->call.args[i], st);
-            break;
-        case SC_EXPR_MEMBER:
-            walk_expr_indices(e->member.base, st);
-            break;
-        case SC_EXPR_SUBSLICE:
-            walk_expr_indices(e->subslice.base, st);
-            walk_expr_indices(e->subslice.lo, st);
-            walk_expr_indices(e->subslice.hi, st);
-            break;
-        case SC_EXPR_CAST:
-        case SC_EXPR_BIT_CAST:
-            walk_expr_indices(e->cast.expr, st);
-            break;
-        case SC_EXPR_INIT_LIST:
-            for (size_t i = 0; i < e->init_list.count; ++i) walk_expr_indices(e->init_list.items[i].value, st);
-            break;
-        default:
-            break;
+    if (e->kind == SC_EXPR_INDEX) {
+        st->total++;
+        if (e->index.bounds_elided) st->elided++;
+        if (e->index.bounds_after_check) st->after_check++;
     }
+    for (size_t i = 0; i < sc_operand_count(e); ++i) walk_expr_indices(sc_operand(e, i), st);
 }
 
 static void walk_stmt_indices(const ScStmt *s, IndexStats *st) {
     if (s == nullptr) return;
-    switch (s->kind) {
-        case SC_STMT_BLOCK:
-            for (size_t i = 0; i < s->block.count; ++i) walk_stmt_indices(s->block.stmts[i], st);
-            break;
-        case SC_STMT_VAR:
-            walk_expr_indices(s->var.init, st);
-            break;
-        case SC_STMT_EXPR:
-            walk_expr_indices(s->expr.expr, st);
-            break;
-        case SC_STMT_IF:
-            walk_expr_indices(s->if_s.cond, st);
-            walk_stmt_indices(s->if_s.then_br, st);
-            walk_stmt_indices(s->if_s.else_br, st);
-            break;
-        case SC_STMT_WHILE:
-        case SC_STMT_DO_WHILE:
-            walk_expr_indices(s->while_s.cond, st);
-            walk_stmt_indices(s->while_s.body, st);
-            break;
-        case SC_STMT_FOR:
-            walk_stmt_indices(s->for_s.init, st);
-            walk_expr_indices(s->for_s.cond, st);
-            walk_expr_indices(s->for_s.step, st);
-            walk_stmt_indices(s->for_s.body, st);
-            break;
-        case SC_STMT_RETURN:
-            walk_expr_indices(s->ret.expr, st);
-            break;
-        case SC_STMT_DEFER:
-            walk_stmt_indices(s->defer_s.body, st);
-            break;
-        default:
-            break;
+    ScStmtParts parts = { .stmt = s };
+    for (ScStmtPart part; sc_next_part(&parts, &part);) {
+        walk_expr_indices(part.expr, st);
+        walk_stmt_indices(part.stmt, st);
     }
 }
 

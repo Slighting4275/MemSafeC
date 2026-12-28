@@ -1404,25 +1404,6 @@ static ScExpr *sc_parse_binary(ScParser *p, int min_prec) {
     return lhs;
 }
 
-static bool sc_is_assign_op(ScTokKind k) {
-    switch (k) {
-        case SC_TOK_EQ:
-        case SC_TOK_PLUS_EQ:
-        case SC_TOK_MINUS_EQ:
-        case SC_TOK_STAR_EQ:
-        case SC_TOK_SLASH_EQ:
-        case SC_TOK_PERCENT_EQ:
-        case SC_TOK_AMP_EQ:
-        case SC_TOK_PIPE_EQ:
-        case SC_TOK_CARET_EQ:
-        case SC_TOK_LSHIFT_EQ:
-        case SC_TOK_RSHIFT_EQ:
-            return true;
-        default:
-            return false;
-    }
-}
-
 static ScExpr *sc_parse_assign_impl(ScParser *p);
 
 static ScExpr *sc_parse_assign(ScParser *p) {
@@ -1449,7 +1430,7 @@ static ScExpr *sc_parse_assign_impl(ScParser *p) {
         ter->ternary.else_expr = else_e;
         return ter;
     }
-    if (sc_is_assign_op(sc_peek(p).kind)) {
+    if (sc_is_assign_tok(sc_peek(p).kind)) {
         ScToken op = sc_advance(p);
         ScExpr *rhs = sc_parse_assign(p);
         if (rhs == nullptr) return nullptr;
