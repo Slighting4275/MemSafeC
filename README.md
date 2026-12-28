@@ -52,6 +52,15 @@ error[SC0401]: cannot use borrow because it was invalidated by a conflicting acc
    = help: finish using the borrow before mutating or re-borrowing the underlying value
 ```
 
+### Mutexes and borrows on `fix/mutex-pointer-authority` (unreleased)
+
+- **Keep each mutex in place.** Initialize a local with `ScMutex m = {};`. A mutex or a record containing one cannot be copied, assigned, passed by value or stored in `thread_local` storage. Manual lock and unlock calls need a named address such as `&m` or `&object.mu`. Unlocking through a pointer parameter is `SC0703`.
+- **Keep the mutex alive for the guard.** A helper taking `ScMutex *p` can acquire its own `ScLockGuard guard = sc_lock_acquire(p);`. Moving the guard carries the borrow with it. Returning a guard for a local mutex is `SC0402`.
+- **Check aliases across the whole call.** Passing a writable record and an overlapping slice can give the callee two mutable paths to the same bytes (`SC0401`). A scoped worker retains its exclusive borrow until the scope ends, even if the caller copies the pointer.
+- **Follow indirect references.** A call or destructor can use a reference through several fields. Finish those uses before resetting the arena. References stored behind a movable `_Owned` pointer require static lifetime.
+
+[ADR 0010](docs/adr/0010-mutexes-and-borrows.md) explains the conservative cases. Compare the [rejected aliases](verification/summary_replacement.sc) with the [valid replacement through one argument](verification/summary_replace_one.sc).
+
 ## Quickstart
 
 Requires the [pinned Fil-C 0.687 driver](docs/FILC_POLICY.md) installed at `/opt/fil/bin/filcc` on Linux x86-64.
@@ -223,9 +232,9 @@ Native SSE2, AVX2 and NEON builds vectorize RGB/BGRA unpacking, planar color tra
 
 ## Building & Testing
 
-Requires [the pinned Fil-C 0.687 driver](docs/FILC_POLICY.md) on Linux x86-64. [Legacy matrix](docs/verification/gd3-legacy.tsv) records the remaining external comparisons and their nonzero outcomes. Historical results below retain their original scope.
+The compiler, validation tools and archive packager build with [Fil-C 0.687](docs/FILC_POLICY.md) on Linux x86-64. The `.sc` fixtures are inputs to MemSafeC. Use `make safety-validation` for the [seven local gates](docs/SAFETY_VALIDATION.md).
 
-The compiler, validation tools, and archive packager build with Fil-C C23. The `.sc` fixtures are inputs to MemSafeC. Use `make safety-validation` for the local gates. The [legacy suites](docs/verification/gd3-legacy.tsv) still return nonzero. Foreign ABI checks remain unsupported in `make test` and `make pre-tag`, and 60 of 321 saved replay cases failed. [Fil-C-only validation guide](docs/SAFETY_VALIDATION.md)
+**Host build inputs.** The Makefile maps the checkout root to `.` with `-ffile-prefix-map`, `-fdebug-prefix-map` and `-fmacro-prefix-map`. It applies the macro map when preprocessing source. `-Wdate-time` makes uses of `__DATE__`, `__TIME__` and `__TIMESTAMP__` errors under `-Werror`. Set `SOURCE_DATE_EPOCH` to supply a timestamp. Otherwise Make exports the result of `git log -1 --format=%ct`, or `0` for a source archive without Git metadata.
 
 ```sh
 make          # Build release compiler (filcc -std=c23 -O2 -g -Wall -Wextra -Werror)
@@ -247,9 +256,11 @@ SC_M5C_SEED=7 ./build/tests/run_m5c_audit_tests   # re-run the M5c integer diffe
 
 `tests/test_plan.c` lists the steps for `make safety-test`, `make test`, `make pre-tag`, and `make fuzz`, plus every `filcc_workflows` mode. After building the test runner, use `build/tests/filcc_workflows suite list safety` to inspect the safety gate or `build/tests/filcc_workflows suite check` to validate the plan.
 
-GitHub Actions runs `make safety-validation` on Linux for pull requests and pushes to `main`. It saves the source manifest, environment, gate logs, and Markdown and JSON reports as a workflow artifact. Tag packaging depends on the Linux gate and the Intel and Apple Silicon macOS smoke jobs. [Linux safety workflow](.github/workflows/safety.yml) · [Package verification](.github/workflows/release-package.yml)
+GitHub Actions runs `make safety-validation` on Linux for pull requests and pushes to `main`. It saves the source manifest, environment, gate logs, and Markdown and JSON reports as a workflow artifact. [Linux safety workflow](.github/workflows/safety.yml) · [Package verification](.github/workflows/release-package.yml)
 
-The release checks exercise Fil-C and native builds. The Linux-hosted Mach-O tests verify both macOS architectures. The checked-build update also passed live smoke tests on Apple Silicon and Intel with signature verification, DWARF verification, checked `argv` traps, and CLI output comparisons. [Safety release requirements](docs/SPEC.md#1-mission--non-negotiable-principles) · [macOS workflow run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087)
+**Branch validation.** All seven local gates passed at `354868d` with no omitted cases. The Linux `pre-tag` run at `c68746c` reported zero failures and three unsupported Mach-O checks. Runtime, checked `argv` and owned arrays still need native macOS coverage on this branch. The [earlier macOS smoke run](https://github.com/Slighting4275/MemSafeC/actions/runs/48950942087) covered a different revision.
+
+**Legacy inputs.** The separate `make test` suite still needs [eight archived ABI rejection fixtures](verification/gd5_rejection.sha256) and the native coverage objects. Those inputs were unavailable locally. The [legacy matrix](docs/verification/gd3-legacy.tsv) records earlier results, including 60 of 321 saved cases that failed strict encoding replay. See the [legacy input contract](docs/FILC_POLICY.md#legacy-rejection-inputs) and [release requirements](docs/SPEC.md#1-mission--non-negotiable-principles).
 
 `make fuzz-runtime` defaults to 132 cases starting at case 0 with seed 0. The baseline suite checks slice reads and writes, fixed arrays with computed bounds, arena lifetimes, and owned-value cleanup. Select `SC_RUNTIME_FUZZ_SUITE=control-flow` to check tagged-union dispatch and fallthrough, arena resets on one branch, conditional moves and drops, and slice loops whose guards can become stale. Select `SC_RUNTIME_FUZZ_SUITE=lifetime` to check arena-backed borrows passed across source files through returns and conditional out-parameter writes. `make fuzz` runs all three suites.
 
@@ -264,9 +275,13 @@ make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=control-flow SC_RUNTIME_FUZZ_SEED=42 SC_
 make fuzz-runtime SC_RUNTIME_FUZZ_SUITE=lifetime SC_RUNTIME_FUZZ_SEED=42 SC_RUNTIME_FUZZ_COUNT=2 SC_RUNTIME_FUZZ_START=18
 ```
 
-`make codegen-identity` compiles every `.sc` test program and multi-file tool with a baseline compiler and with `build/safec23` in 16 configurations. It compares status, stdout, stderr, and every output byte. Run `make codegen-identity IDENTITY_BASELINE_REV=1e45e6c` to build a baseline from that Git revision in an isolated directory. The baseline build accepts `FILCC` overrides such as `FILCC='env /opt/fil/bin/filcc'`. The log records the baseline commit and candidate HEAD and indicates whether the candidate uses working-tree changes. A failed comparison retains its files in the directory printed by the target.
+`make codegen-identity` compiles every `.sc` test program and multi-file tool with a baseline compiler and with `build/safec23` in 16 configurations. It compares status, stdout, stderr, and every output byte. Run `make codegen-identity IDENTITY_BASELINE_REV=1e45e6c` to build a baseline from that Git revision in an isolated directory. Keep the pinned `/opt/fil/bin/filcc` driver. The log records the baseline commit and candidate HEAD and indicates whether the candidate uses working-tree changes. A failed comparison retains its files in the directory printed by the target.
 
 For a saved baseline compiler, use `IDENTITY_BASELINE=/path/to/safec23` or the default `build/arch/safec23-baseline`. Keep the compiler's matching `include/` and `stdlib/` available beside its build directory. When generated output changes intentionally, record the baseline revision in the changelog.
+
+**Fil-C 0.687 reproducibility.** With normal ASLR, two `-O2` compilations of the same preprocessed [ABI source](src/backend/abi.c) matched through 271 IR dumps. Dump 272, `FilPizlonatorPass` on the module, first changed the order of access-check origin records. The resulting machine code differed. A fixed LLVM seed and two check-scheduling options each produced three distinct objects in three runs. Two fresh paths produced identical objects with ASLR disabled, a fixed environment and prefix maps. Normal builds keep ASLR and all safety checks enabled.
+
+At `354868d`, two independent `build/safec23` builds still differed in `.text`. Their compiler outputs matched in **3,360/3,360 comparisons** (210 units × 16 configurations), including matching failures. The same matrix matched the saved compilers from `main` (`4213d97`) and the branch before the Makefile change (`c68746c`). The pass comparison isolates the ABI case. Other object differences have not been traced individually.
 
 `make bench-sc-wav`, `make bench-sc-img`, and `make bench-sc-pack` run each pair as three verified runs in rotating order: the reference, the Safe C23 build, and the reference again. The `median_control` column reports the reference against itself, measured under the same conditions as the paired ratio. Treat a ratio change within that band as measurement noise.
 

@@ -8,12 +8,19 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 The v21.0.0 checker accepted some programs that could use an arena reference after reset, access data while a scoped worker could write it, or release a lock that the caller still relied on. The new checks reject these patterns.
 
-- **Mutexes and guards.** Initialize a mutex in place with `{}` instead of `{0}`. Remove copies, assignments, by-value arguments and `thread_local` storage, including for records containing a mutex. A helper taking `ScMutex *p` can use `ScLockGuard guard = sc_lock_acquire(p)`. Keep the mutex alive until the guard drops. Pass only the fields a helper needs while a guard borrows another field.
-- **Overlapping arguments.** Give a function one mutable path to each object. Passing both a whole record and a slice of its buffer can conflict. The image tool now stores the buffers separately.
+- **Mutexes and guards.** Initialize a mutex in place with `{}` instead of `{0}`. Remove copies, assignments, by-value arguments and `thread_local` storage, including for records containing a mutex. Manual lock and unlock calls require a named address such as `&object.mu`. A helper taking `ScMutex *p` can acquire its own guard with `sc_lock_acquire(p)`. Calling `sc_mutex_unlock(p)` is `SC0703`. Moving a guard carries its borrow with it. Returning a guard for a local mutex is `SC0402`.
+- **Overlapping arguments.** Give a function one mutable path to each object. Passing both a whole record and a slice of its buffer can conflict (`SC0401`). The image tool now stores the buffers separately. [Replacing a reference through a single argument](verification/summary_replace_one.sc) remains valid.
 - **Scoped threads.** Wait for the scope to end before reusing data lent exclusively to a worker. Copying a pointer or record does not end that loan.
-- **Indirect references.** Finish using references before resetting their arena, including references reached through several fields. The checker may conservatively reject updates through a list built in a loop. A library storing a reference behind a movable `_Owned` pointer must use storage with static lifetime.
+- **Indirect references.** Finish using references before resetting their arena. The checker follows reads, writes, takes and destructor accesses through nested fields and considers each possible borrow at control-flow joins. It may conservatively reject updates through a list built in a loop. A library storing a reference behind a movable `_Owned` pointer must use storage with static lifetime.
 
 See [ADR 0010](docs/adr/0010-mutexes-and-borrows.md) for the rules and the tests that exercise them.
+
+### Host builds and verification
+
+- **Build inputs.** The Makefile maps the checkout root to `.` with `-ffile-prefix-map`, `-fdebug-prefix-map` and `-fmacro-prefix-map`. It preserves a supplied `SOURCE_DATE_EPOCH`, defaults to the last Git commit time and uses `0` in source archives. With `-Wdate-time` and `-Werror`, builds reject date and time macros.
+- **Fil-C 0.687.** Repeated `-O2` builds of the same preprocessed ABI input first differed in `FilPizlonatorPass` on the module (dump 272). Access-check origin records changed order and the object code differed. None of the tested flags made the object reproducible under normal ASLR. The host build keeps its existing code generation and safety checks.
+- **Local validation.** All seven gates passed at `354868d` with no omissions. Two independent `build/safec23` binaries still differed in `.text`. Their compiler outputs matched in 3,360/3,360 comparisons across 210 units and 16 configurations, including exit status, diagnostics and output files.
+- **Platform coverage.** The Linux `pre-tag` run at `c68746c` reported zero failures and three unsupported Mach-O checks. Runtime, checked `argv` and owned arrays remain pending on native macOS. The separate legacy `make test` suite still requires [eight pre-existing ABI rejection fixtures](verification/gd5_rejection.sha256) and native coverage objects that were unavailable locally.
 
 ## [21.0.0] - 2026-12-28
 
