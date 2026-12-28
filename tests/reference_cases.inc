@@ -1485,6 +1485,200 @@ static const ReferenceCase reference_group20[] = {
         "struct M *c = a; int32_t *p = &a->v; put(c, c = b); return *p; }\n" },
 };
 
+static constexpr char reference_prelude21[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n"
+    "struct N { struct N *_Owned _Nullable n; int32_t v; int32_t w; }; "
+    "static void sink(struct N *_Owned _Nullable x) { } static struct N *nx(struct N *m) { "
+    "if (m->n != nullptr) { return &*m->n; } return m; }\n";
+
+static const ReferenceCase reference_group21[] = {
+    { "j0", "SC0401",
+        "int32_t f(struct N *a, bool c) { struct N *p = nx(a); if (a->n != nullptr) { "
+        "int32_t *x = &a->n->v; p->v = 1; return *x; } return 0; }\n" },
+    { "j1", "SC0401",
+        "int32_t f(struct N *a, bool c) { struct N *p = a; if (c) { p = nx(a); } if (a->n != nullptr) { "
+        "int32_t *x = &a->n->v; p->v = 1; return *x; } return 0; }\n" },
+    { "j2", "SC0401",
+        "int32_t f(struct N *a, bool c) { struct N *p = a; if (c) { p = nx(a); } if (a->n != nullptr) { "
+        "struct N *y = &*a->n; int32_t *x = &y->v; p->v = 1; return *x; } return 0; }\n" },
+    { "j3", "SC0401",
+        "int32_t f(struct N *a, bool c) { struct N *p = a; if (c) { p = nx(a); } if (a->n != nullptr) { "
+        "struct N *y = &*a->n; p->v = 1; return y->v; } return 0; }\n" },
+    { "j4", "SC0401",
+        "int32_t f(struct N *a, bool c) { struct N *p = a; if (c) { p = nx(nx(a)); } "
+        "if (a->n != nullptr) { struct N *y = &*a->n; if (y->n != nullptr) { int32_t *x = &y->n->v; "
+        "p->v = 1; return *x; } } return 0; }\n" },
+    { "j5", "SC0401",
+        "int32_t f(struct N *a, int32_t n) { struct N *p = a; for (int32_t i = 0; i < n; i = i + 1) { "
+        "p = nx(p); } if (a->n != nullptr) { int32_t *x = &a->n->v; p->v = 1; return *x; } return 0; }\n" },
+    { "j6", "SC0401",
+        "int32_t f(struct N *a, bool c) { struct N *p = a; if (c) { p = nx(a); } "
+        "if (a->n != nullptr && a->n->n != nullptr) { struct N *y = &*a->n; if (y->n != nullptr) { "
+        "struct N *x = &*y->n; sink(_Take(p->n)); return x->v; } } return 0; }\n" },
+};
+
+static constexpr char reference_prelude22[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n"
+    "struct N { struct N *_Owned _Nullable n; int32_t v; int32_t w; }; "
+    "static void sink(struct N *_Owned _Nullable x) { }\n";
+
+static const ReferenceCase reference_group22[] = {
+    { "j0x", "SC0401",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, bool c) { struct N *p = nx(a); "
+        "if (a->n != nullptr) { int32_t *x = &a->n->v; p->v = 1; return *x; } return 0; }\n" },
+    { "j1x", "SC0401",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, bool c) { struct N *p = a; if (c) { "
+        "p = nx(a); } if (a->n != nullptr) { int32_t *x = &a->n->v; p->v = 1; return *x; } return 0; }\n" },
+    { "j2x", "SC0401",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, bool c) { struct N *p = a; if (c) { "
+        "p = nx(a); } if (a->n != nullptr) { struct N *y = &*a->n; int32_t *x = &y->v; p->v = 1; "
+        "return *x; } return 0; }\n" },
+    { "j3x", "SC0401",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, bool c) { struct N *p = a; if (c) { "
+        "p = nx(a); } if (a->n != nullptr) { struct N *y = &*a->n; p->v = 1; return y->v; } return 0; }\n" },
+    { "j4x", "SC0405",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, bool c) { struct N *p = a; if (c) { "
+        "p = nx(nx(a)); } if (a->n != nullptr) { struct N *y = &*a->n; if (y->n != nullptr) { "
+        "int32_t *x = &y->n->v; p->v = 1; return *x; } } return 0; }\n" },
+    { "j5x", "SC0405",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, int32_t n) { struct N *p = a; "
+        "for (int32_t i = 0; i < n; i = i + 1) { p = nx(p); } if (a->n != nullptr) { "
+        "int32_t *x = &a->n->v; p->v = 1; return *x; } return 0; }\n" },
+    { "j6x", "SC0401",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, bool c) { struct N *p = a; if (c) { "
+        "p = nx(a); } if (a->n != nullptr && a->n->n != nullptr) { struct N *y = &*a->n; "
+        "if (y->n != nullptr) { struct N *x = &*y->n; sink(_Take(p->n)); return x->v; } } return 0; }\n" },
+    { "w0", "SC0401",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, bool c) { struct N *p = nx(a); "
+        "int32_t *x = &a->w; p->v = 1; return *x; }\n" },
+    { "w1", "SC0401",
+        "int32_t f(struct N *(*nx)(struct N *), struct N *a, bool c) { struct N *p = a; if (c) { "
+        "p = nx(a); } int32_t *x = &a->w; p->v = 1; return *x; }\n" },
+};
+
+static constexpr char reference_prelude23[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n"
+    "struct N { struct N *_Owned _Nullable n; int32_t v; int32_t w; }; struct W { struct N *a; }; "
+    "static void sink(struct N *_Owned _Nullable x) { } static struct N *pick(struct W *w, "
+    "bool deep) { if (deep) { if (w->a->n != nullptr) { return &*w->a->n; } } return w->a; } "
+    "static struct N *deeper(struct N *m) { if (m->n != nullptr) { return &*m->n; } return m; }\n";
+
+static const ReferenceCase reference_group23[] = {
+    { "a0", "SC0401",
+        "int32_t f(struct W *w) { struct N *q = pick(w, false); struct N *r = pick(w, true); "
+        "if (q->n != nullptr) { int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "a1", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *q = pick(w, false); struct N *r = q; if (c) { "
+        "r = pick(w, true); } if (q->n != nullptr) { int32_t *y = &q->n->v; r->v = 1; return *y; } "
+        "return 0; }\n" },
+    { "a2", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *q = pick(w, false); struct N *r = q; if (c) { "
+        "r = pick(w, true); } if (q->n != nullptr) { struct N *y = &*q->n; if (y->n != nullptr) { "
+        "struct N *z = &*y->n; sink(_Take(r->n)); return z->v; } } return 0; }\n" },
+    { "a3", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *q = w->a; struct N *r = q; if (c) { r = pick(w, "
+        "true); } if (q->n != nullptr) { int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "a4", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *q = w->a; struct N *r = c ? pick(w, true) : q; "
+        "if (q->n != nullptr) { const int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "a5", "SC0401",
+        "int32_t f(struct W *w, int32_t n) { struct N *q = pick(w, false); struct N *r = q; "
+        "for (int32_t i = 0; i < n; i = i + 1) { if (q->n != nullptr) { const int32_t *y = &q->n->v; "
+        "r->v = 1; if (*y == 1) { return 1; } } r = pick(w, true); } return 0; }\n" },
+};
+
+static constexpr char reference_prelude24[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n"
+    "struct N { struct N *_Owned _Nullable n; int32_t v; int32_t w; }; struct W { struct N *a; }; "
+    "static void sink(struct N *_Owned _Nullable x) { } static struct N *pick(struct W *w, "
+    "bool deep) { if (deep) { if (w->a->n != nullptr) { return &*w->a->n; } } return w->a; } "
+    "static struct N *deeper(struct N *m) { if (m->n != nullptr) { return &*m->n; } return m; }\n";
+
+static const ReferenceCase reference_group24[] = {
+    { "b1", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *q = pick(w, false); struct N *r = pick(w, true); "
+        "if (c) { struct N *t = q; q = r; r = t; } if (q->n != nullptr) { int32_t *y = &q->n->v; "
+        "r->v = 1; return *y; } return 0; }\n" },
+    { "b2", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *q = w->a; struct N *r = w->a; if (c) { q = pick(w, "
+        "false); r = pick(w, true); } else { r = pick(w, false); q = pick(w, true); } "
+        "if (q->n != nullptr) { int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "b3", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *a = pick(w, false); struct N *b = pick(w, true); "
+        "struct N *q = c ? a : b; struct N *r = c ? b : a; if (q->n != nullptr) { int32_t *y = &q->n->v; "
+        "r->v = 1; return *y; } return 0; }\n" },
+    { "b4", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *a = pick(w, false); struct N *b = pick(w, true); "
+        "struct N *q = c ? a : b; struct N *r = c ? b : a; if (q->n != nullptr) { struct N *y = &*q->n; "
+        "if (y->n != nullptr) { struct N *z = &*y->n; sink(_Take(r->n)); return z->v; } } return 0; }\n" },
+    { "b5", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *q = pick(w, false); if (q->n != nullptr) { "
+        "int32_t *y = &q->n->v; struct N *r = q; if (c) { r = pick(w, true); } r->v = 1; return *y; } "
+        "return 0; }\n" },
+    { "b6", "SC0401",
+        "int32_t f(struct W *w, int32_t n) { struct N *q = pick(w, false); struct N *r = q; "
+        "for (int32_t i = 0; i < n; i = i + 1) { q = r; r = pick(w, i == 1); } if (q->n != nullptr) { "
+        "int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+};
+
+static constexpr char reference_prelude25[] =
+    "#include <stdint.h>\n"
+    "#include <stddef.h>\n"
+    "struct N { struct N *_Owned _Nullable n; int32_t v; int32_t w; }; struct W { struct N *a; "
+    "struct N *b; }; struct L { struct L *_Nullable t; struct N *_Nullable h; int32_t v; }; "
+    "static struct N *id(struct N *m) { return m; } static struct N *pick(struct W *w, bool deep) { "
+    "if (deep) { if (w->a->n != nullptr) { return &*w->a->n; } } return w->a; } "
+    "static struct N *ch(struct N *a, struct N *b, bool c) { return c ? a : b; }\n";
+
+static const ReferenceCase reference_group25[] = {
+    { "c1", "SC0401",
+        "int32_t f(struct W *w, bool c) { if (w->a->n == nullptr) { return 0; } struct N *q = w->a; "
+        "struct N *r = &*w->a->n; if (c) { struct N *t = q; q = r; r = t; } if (q->n != nullptr) { "
+        "int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "c2", "SC0401",
+        "int32_t f(struct N *a, bool c) { if (a->n == nullptr) { return 0; } struct N *q = &*a; "
+        "struct N *r = &*a->n; if (c) { struct N *t = q; q = r; r = t; } if (q->n != nullptr) { "
+        "int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "c3", "SC0401",
+        "int32_t f(struct N *a, bool c) { if (a->n == nullptr) { return 0; } struct N *k = a; "
+        "struct N *r = &*a->n; struct N *q = k; if (c) { struct N *t = q; q = r; r = t; } "
+        "if (q->n != nullptr) { int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "c4", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *q = pick(w, false); struct N *r = pick(w, true); "
+        "struct W s = { .a = q, .b = r }; if (c) { s.a = r; s.b = q; } struct N *g = s.a; "
+        "struct N *h = s.b; if (g->n != nullptr) { int32_t *y = &g->n->v; h->v = 1; return *y; } "
+        "return 0; }\n" },
+    { "c5", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *a = pick(w, false); struct N *b = pick(w, true); "
+        "struct N *q = ch(a, b, c); struct N *r = ch(b, a, c); if (q->n != nullptr) { "
+        "int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "c6", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *a = pick(w, false); struct N *b = pick(w, true); "
+        "struct N *q = id(c ? a : b); struct N *r = id(c ? b : a); if (q->n != nullptr) { "
+        "int32_t *y = &q->n->v; r->v = 1; return *y; } return 0; }\n" },
+    { "c7", "SC0401",
+        "static void wr(struct N *r) { r->v = 1; } int32_t f(struct W *w, bool c) { struct N *a = pick(w, "
+        "false); struct N *b = pick(w, true); struct N *q = c ? a : b; struct N *r = c ? b : a; "
+        "if (q->n != nullptr) { int32_t *y = &q->n->v; wr(r); return *y; } return 0; }\n" },
+    { "c8", "SC0401",
+        "static void two(int32_t *y, struct N *r) { r->v = 1; *y = 2; } int32_t f(struct W *w, bool c) { "
+        "struct N *a = pick(w, false); struct N *b = pick(w, true); struct N *q = c ? a : b; "
+        "struct N *r = c ? b : a; if (q->n != nullptr) { two(&q->n->v, r); } return 0; }\n" },
+    { "c9", "SC0401",
+        "static void sink(struct N *_Owned _Nullable x) { } int32_t f(struct W *w, bool c) { "
+        "struct N *a = pick(w, false); struct N *b = pick(w, true); struct N *q = c ? a : b; "
+        "struct N *r = c ? b : a; if (q->n != nullptr) { struct N *y = &*q->n; sink(_Take(r->n)); "
+        "return y->v; } return 0; }\n" },
+    { "d1", "SC0401",
+        "int32_t f(struct W *w, bool c) { struct N *a = pick(w, false); struct N *b = pick(w, true); "
+        "struct N *q = c ? a : b; struct N *r = c ? b : a; if (q->n != nullptr) { int32_t *y = &q->n->v; "
+        "r = nullptr == q->n ? q : r; int32_t k = r->v; *y = 5; return k; } return 0; }\n" },
+};
+
 static const ReferenceGroup reference_groups[] = {
     { "mutex behind a pointer or copied", reference_prelude1, reference_group1, sizeof reference_group1 / sizeof *reference_group1 },
     { "contract and guard", reference_prelude2, reference_group2, sizeof reference_group2 / sizeof *reference_group2 },
@@ -1506,4 +1700,9 @@ static const ReferenceGroup reference_groups[] = {
     { "facts about one object by two ways", reference_prelude18, reference_group18, sizeof reference_group18 / sizeof *reference_group18 },
     { "cursors", reference_prelude19, reference_group19, sizeof reference_group19 / sizeof *reference_group19 },
     { "argument that a later argument changes", reference_prelude20, reference_group20, sizeof reference_group20 / sizeof *reference_group20 },
+    { "deeper memory beside a merged cursor", reference_prelude21, reference_group21, sizeof reference_group21 / sizeof *reference_group21 },
+    { "results of function pointers", reference_prelude22, reference_group22, sizeof reference_group22 / sizeof *reference_group22 },
+    { "a merged cursor and a call result", reference_prelude23, reference_group23, sizeof reference_group23 / sizeof *reference_group23 },
+    { "two call results that change places", reference_prelude24, reference_group24, sizeof reference_group24 / sizeof *reference_group24 },
+    { "two references that change places", reference_prelude25, reference_group25, sizeof reference_group25 / sizeof *reference_group25 },
 };

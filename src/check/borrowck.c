@@ -44,7 +44,8 @@ typedef struct ScBorrowState {
     uint8_t *roots; /* Immutable site index on scratch only. Bit 1 marks mutable sites. */
     const ScType **types; /* What each holder refers to, on scratch only. */
     uint32_t *below; /* One more than the loan that stands for what a parameter leads to, for its holder. */
-    ScBitSet same; /* Scratch: the loans of an access and those that they may copy. */
+    ScBitSet same;  /* Scratch: one loan of an access and those that it may copy. */
+    ScBitSet apart; /* Scratch: the loans that left one of these in another way. */
     bool derived_mutable;
     bool output_changed;
     ScBitSet *loans;          /* [n_locals], each bitset has n_loans bits */
@@ -137,6 +138,7 @@ static void sc_bstate_alloc(ScArena *arena, ScBorrowState *bs,
     bs->types = nullptr;
     bs->derived_mutable = false;
     bs->same = sc_bitset_new(arena, n_loans);
+    bs->apart = sc_bitset_new(arena, n_loans);
     bs->loans = sc_arena_alloc_array(arena, ScBitSet, n_locals);
     for (uint32_t l = 0; l < n_locals; ++l) {
         bs->loans[l] = sc_bitset_new(arena, n_loans);
@@ -186,40 +188,39 @@ static bool sc_bstate_equals(const ScBorrowState *a, const ScBorrowState *b, uin
 }
 
 /* A reference that a call hands out can be one that it was given, and then its
- * loan says no more than that it comes from that one. Collect the loans of an
- * access through it and those that they may copy. */
-static bool sc_same_loans(ScBorrowState *st, uint32_t n_locals, const ScLoan *loans, uint32_t n_loans, ScMirPlace access) {
+ * loan says no more than that it comes from that one. Paths say nothing about
+ * two references that left a common one in different ways. For each loan that an
+ * access may have, collect in st->apart the loans that left one of its sources
+ * in another way. Taking the loans one at a time keeps a join of two holders
+ * from hiding that they hold different ones. */
+static bool sc_loans_apart(ScBorrowState *st, uint32_t n_locals, const ScLoan *loans, uint32_t n_loans, ScMirPlace access) {
     if (!access.has_deref || access.local >= n_locals) return false;
     const ScBitSet *own = &st->loans[access.local];
     bool found = false;
-    for (uint32_t k = 0; k < n_loans && !found; ++k) found = loans[k].may_copy && sc_bitset_test(own, k);
-    if (!found) return false;
-    sc_bitset_clear_all(&st->same);
-    (void)sc_bitset_union_with(&st->same, own);
-    bool changed;
-    do {
-        changed = false;
-        for (uint32_t k = 0; k < n_loans; ++k)
-            if (loans[k].may_copy && sc_bitset_test(&st->same, k)) changed |= sc_bitset_union_with(&st->same, &loans[k].parents);
-    } while (changed);
-    return true;
+    for (uint32_t j = 0; j < n_loans; ++j) {
+        if (!loans[j].may_copy || !sc_bitset_test(own, j)) continue;
+        if (!found) sc_bitset_clear_all(&st->apart);
+        found = true;
+        sc_bitset_clear_all(&st->same);
+        sc_bitset_set(&st->same, j);
+        bool changed;
+        do {
+            changed = false;
+            for (uint32_t k = 0; k < n_loans; ++k)
+                if (loans[k].may_copy && sc_bitset_test(&st->same, k)) changed |= sc_bitset_union_with(&st->same, &loans[k].parents);
+        } while (changed);
+        sc_bitset_clear(&st->same, j);
+        for (uint32_t k = 0; k < n_loans; ++k) {
+            if (loans[k].parents.words == nullptr || k == j || sc_bitset_test(&st->same, k)) continue;
+            if (sc_bitset_intersects(&loans[k].parents, &st->same)) sc_bitset_set(&st->apart, k);
+        }
+    }
+    return found;
 }
 
-/* Whether `site` left one of those loans in another way than the access did. */
-static bool sc_leaves_same(const ScBorrowState *st, const ScLoan *loans, uint32_t site, const ScBitSet *own) {
-    const ScBitSet *parents = &loans[site].parents;
-    if (parents->words == nullptr || sc_bitset_test(&st->same, site)) return false;
-    for (uint32_t w = 0; w < parents->num_words; ++w)
-        if (parents->words[w] & st->same.words[w] & ~own->words[w]) return true;
-    return false;
-}
-
-static bool sc_same_conflict(const ScBorrowState *st, const ScLoan *loans, uint32_t site, const ScBitSet *own) {
-    if (sc_leaves_same(st, loans, site, own)) return true;
+static bool sc_apart_conflict(const ScBorrowState *st, const ScLoan *loans, uint32_t site) {
     const ScBitSet *row = &loans[site].ancestors;
-    for (uint32_t k = 0; k < row->num_bits; ++k)
-        if (sc_bitset_test(row, k) && sc_leaves_same(st, loans, k, own)) return true;
-    return false;
+    return sc_bitset_test(&st->apart, site) || (row->words != nullptr && sc_bitset_intersects(row, &st->apart));
 }
 
 static void sc_invalidate_conflicting(ScBorrowState *st,
@@ -245,7 +246,7 @@ static void sc_invalidate_conflicting(ScBorrowState *st,
 #ifdef SC_VERIFY_GD9_COST
     ++folds;
 #endif
-    bool same = sc_same_loans(st, n_locals, loans, n_loans, access_place);
+    bool apart = sc_loans_apart(st, n_locals, loans, n_loans, access_place);
     /* A conflict depends on the site and the access, never on which
      * holder contains the site. Invalidation leaves origin rows unchanged.
      * Compute one word at a time so scratch space is constant. */
@@ -263,7 +264,7 @@ static void sc_invalidate_conflicting(ScBorrowState *st,
             if (is_write || ln->is_mut) {
                 if (!sc_place_conflicts(ln->place, access_place) &&
                     !sc_ancestor_conflict(loans, ln, st, n_locals, access_place) &&
-                    !(same && sc_same_conflict(st, loans, k, &st->loans[access_place.local]))) continue;
+                    !(apart && sc_apart_conflict(st, loans, k))) continue;
                 conflicts |= (uint64_t)1 << (k % 64);
             }
         }
