@@ -25,70 +25,12 @@
 
 extern void run_injected_runtime_faults(void);
 
-static void build_prog(const char *compiler, const char *backend, const char *target_flag,
-                       const char *extra_flag, const char *out_path, const char *src_path) {
-    const char *argv[12] = {};
-    size_t k = 0;
-    argv[k++] = compiler;
-    argv[k++] = "build";
-    argv[k++] = backend;
-    argv[k++] = "--no-review";
-    if (target_flag != nullptr) argv[k++] = target_flag;
-    if (extra_flag != nullptr) argv[k++] = extra_flag;
-    argv[k++] = "-o";
-    argv[k++] = out_path;
-    argv[k++] = src_path;
-    argv[k] = nullptr;
-    Result r = run_command_timeout(argv, 30);
-    if (r.status != 0) {
-        fprintf(stderr, "build failed (%s %s):\n%s%s\n", backend, target_flag ? target_flag : "",
-                r.out.data, r.err.data);
-    }
+/* Runs program, with one argument or none, and requires status 0. */
+static void expect_status(const char *program, const char *argument, RunOptions options) {
+    Result r = run_command_options((const char *const[]){ program, argument, nullptr }, options);
+    if (r.status != 0) fprintf(stderr, "%s: exit %d\n%s\n", program, r.status, r.err.data);
     REQUIRE(r.status == 0);
     free_result(r);
-}
-
-static int run_with_closed_stdio(const char *prog) {
-    fflush(stdout);
-    fflush(stderr);
-    pid_t pid = fork();
-    REQUIRE(pid >= 0);
-    if (pid == 0) {
-        close(0);
-        close(1);
-        close(2);
-        char *const argv[] = { (char *)prog, nullptr };
-        execv(prog, argv);
-        _exit(127);
-    }
-    int status = 0;
-    REQUIRE(waitpid(pid, &status, 0) == pid);
-    REQUIRE(WIFEXITED(status));
-    return WEXITSTATUS(status);
-}
-
-static int run_with_fsize_limit(const char *prog, const char *out_file, rlim_t limit, bool redirect_stderr) {
-    fflush(stdout);
-    fflush(stderr);
-    pid_t pid = fork();
-    REQUIRE(pid >= 0);
-    if (pid == 0) {
-        signal(SIGXFSZ, SIG_IGN);
-        struct rlimit rl = { limit, limit };
-        if (setrlimit(RLIMIT_FSIZE, &rl) != 0) _exit(125);
-        if (redirect_stderr) {
-            int fd = open(out_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd < 0 || dup2(fd, STDERR_FILENO) < 0) _exit(126);
-            close(fd);
-        }
-        char *const argv[] = { (char *)prog, (char *)out_file, nullptr };
-        execv(prog, argv);
-        _exit(127);
-    }
-    int status = 0;
-    REQUIRE(waitpid(pid, &status, 0) == pid);
-    REQUIRE(WIFEXITED(status));
-    return WEXITSTATUS(status);
 }
 
 static void test_backend_parity_and_error_contracts(const char *compiler, const char *dir) {
@@ -119,10 +61,10 @@ static void test_backend_parity_and_error_contracts(const char *compiler, const 
         "    return 0;\n"
         "}\n");
 
-    build_prog(compiler, "--backend=filcc", nullptr, nullptr, bin_fil, src);
-    build_prog(compiler, "--backend=native", nullptr, nullptr, bin_nat, src);
-    REQUIRE(run_with_closed_stdio(bin_fil) == 0);
-    REQUIRE(run_with_closed_stdio(bin_nat) == 0);
+    compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+    compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
+    expect_status(bin_fil, nullptr, (RunOptions){ .close_stdio = true });
+    expect_status(bin_nat, nullptr, (RunOptions){ .close_stdio = true });
 
     /* 1b. /dev/full on stdout and stderr returns exact -1 on both backends. */
     snprintf(src, sizeof src, "%s/dev_full.sc", dir);
@@ -136,24 +78,12 @@ static void test_backend_parity_and_error_contracts(const char *compiler, const 
         "    if (sc_print_f64(-12.5) != -1) return 3;\n"
         "    return 0;\n"
         "}\n");
-    build_prog(compiler, "--backend=filcc", nullptr, nullptr, bin_fil, src);
-    build_prog(compiler, "--backend=native", nullptr, nullptr, bin_nat, src);
+    compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+    compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
 
     const char *bins[2] = { bin_fil, bin_nat };
     for (size_t i = 0; i < 2; ++i) {
-        pid_t pid = fork();
-        REQUIRE(pid >= 0);
-        if (pid == 0) {
-            int full = open("/dev/full", O_WRONLY);
-            if (full < 0 || dup2(full, STDOUT_FILENO) < 0 || dup2(full, STDERR_FILENO) < 0) _exit(126);
-            close(full);
-            char *const argv[] = { (char *)bins[i], nullptr };
-            execv(bins[i], argv);
-            _exit(127);
-        }
-        int st = 0;
-        REQUIRE(waitpid(pid, &st, 0) == pid);
-        REQUIRE(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+        expect_status(bins[i], nullptr, (RunOptions){ .stdout_path = "/dev/full", .stderr_path = "/dev/full" });
     }
 
     /* 1c. GD13 3-byte file-limit probe: partial write returns 3 and leaves "ABC",
@@ -175,12 +105,12 @@ static void test_backend_parity_and_error_contracts(const char *compiler, const 
         "    if (next != -1) return 5;\n"
         "    return 0;\n"
         "}\n");
-    build_prog(compiler, "--backend=filcc", nullptr, nullptr, bin_fil, src);
-    build_prog(compiler, "--backend=native", nullptr, nullptr, bin_nat, src);
+    compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+    compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
     for (size_t i = 0; i < 2; ++i) {
         char fpath[256];
         snprintf(fpath, sizeof fpath, "%s/fsize_fd_%zu.bin", dir, i);
-        REQUIRE(run_with_fsize_limit(bins[i], fpath, 3, false) == 0);
+        expect_status(bins[i], fpath, (RunOptions){ .file_limit = 3 });
         Blob content = read_file(fpath);
         REQUIRE(content.size == 3 && memcmp(content.data, "ABC", 3) == 0);
         free(content.data);
@@ -200,12 +130,12 @@ static void test_backend_parity_and_error_contracts(const char *compiler, const 
         "    if (next != -1) return 5;\n"
         "    return 0;\n"
         "}\n");
-    build_prog(compiler, "--backend=filcc", nullptr, nullptr, bin_fil, src);
-    build_prog(compiler, "--backend=native", nullptr, nullptr, bin_nat, src);
+    compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+    compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
     for (size_t i = 0; i < 2; ++i) {
         char fpath[256];
         snprintf(fpath, sizeof fpath, "%s/fsize_err_%zu.bin", dir, i);
-        REQUIRE(run_with_fsize_limit(bins[i], fpath, 3, true) == 0);
+        expect_status(bins[i], nullptr, (RunOptions){ .file_limit = 3, .stderr_path = fpath });
         Blob content = read_file(fpath);
         REQUIRE(content.size == 3 && memcmp(content.data, "ABC", 3) == 0);
         free(content.data);
@@ -232,8 +162,8 @@ static void test_backend_parity_and_error_contracts(const char *compiler, const 
         "    if (sc_print_f64(-1.0e20) != 4) return 6;\n"
         "    return 0;\n"
         "}\n");
-    build_prog(compiler, "--backend=filcc", nullptr, nullptr, bin_fil, src);
-    build_prog(compiler, "--backend=native", nullptr, nullptr, bin_nat, src);
+    compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+    compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
     const char *expect_f64 = "0.000000|-12.345678|nan|-inf|ovf|-ovf";
     for (size_t i = 0; i < 2; ++i) {
         Result r = run_command_timeout((const char *const[]){ bins[i], nullptr }, 15);
@@ -302,7 +232,7 @@ static void test_win64_gate_and_decoded_instructions(const char *compiler, const
         "    int64_t b = sc_write_stderr(\"er\", 2u);\n"
         "    return (a == 2 && b == 2) ? 0 : 1;\n"
         "}\n");
-    build_prog(compiler, "--backend=native", "--target=x86_64-windows-msvc", nullptr, out, src);
+    compile_program(compiler, out, (const char *const[]){ "--backend=native", "--target=x86_64-windows-msvc", src, nullptr });
     Result dis_win = run_command_timeout((const char *const[]){ objdump, "-d", out, nullptr }, 20);
     REQUIRE(dis_win.status == 0);
     REQUIRE(strstr(dis_win.out.data, "\tsyscall") == nullptr);
@@ -326,7 +256,7 @@ static void test_win64_gate_and_decoded_instructions(const char *compiler, const
         "    if (t < 0 || fd == -1) sc_exit(0);\n"
         "    return 1;\n"
         "}\n");
-    build_prog(compiler, "--backend=native", "--target=aarch64-linux-gnu", nullptr, out, src);
+    compile_program(compiler, out, (const char *const[]){ "--backend=native", "--target=aarch64-linux-gnu", src, nullptr });
     Result dis_a64 = run_command_timeout((const char *const[]){ objdump, "-d", out, nullptr }, 20);
     REQUIRE(dis_a64.status == 0);
     REQUIRE(strstr(dis_a64.out.data, "stp\txzr, xzr, [sp]") != nullptr ||
@@ -356,7 +286,7 @@ static void test_native_mmap_faults(const char *compiler, const char *dir) {
         "        return p->bytes[0u] == 42u ? 0 : 9;\n"
         "    }\n"
         "}\n");
-    build_prog(compiler, "--backend=native", nullptr, "--static-syscall", bin, src);
+    compile_program(compiler, bin, (const char *const[]){ "--backend=native", "--static-syscall", src, nullptr });
 
     Result normal = run_command_timeout((const char *const[]){ bin, nullptr }, 10);
     REQUIRE(normal.status == 0 && strcmp(normal.out.data, "before\nopen\n") == 0);

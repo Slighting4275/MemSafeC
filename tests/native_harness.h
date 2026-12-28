@@ -55,4 +55,21 @@ const char *macho_signature_error(const char *path, uint32_t page_size, uint32_t
 bool nh_triple(const char *compiler, const char *name, const char *src, const char *out_stem,
                const char *const args[], int expected);
 
+/*
+ * One generated program against the C side of its ABI, on each target. The
+ * compiler links no foreign objects, so for each retained object of the C side
+ * (<dir>/c_x64.o, c_x64_gcc.o, c_a64.o and c_win.obj) this checks that linking
+ * it is refused (SC0008), then builds <dir>/<name>_cases.sc alone and runs it:
+ * x86-64, AArch64 under qemu-aarch64, Windows under wine, and verify-filc.
+ * report gets the exit status of each run. Returns how many steps failed
+ * before a run: an object that is missing, linked or a build that failed.
+ */
+typedef struct NhMatrix {
+    const char *tag; /* "M5a ABI", for messages */
+    const char *dir;
+    const char *name;
+    void (*report)(const char *label, int exit_code);
+} NhMatrix;
+int nh_checked_matrix(const char *compiler, const NhMatrix *matrix);
+
 #endif /* SC_TESTS_NATIVE_HARNESS_H */

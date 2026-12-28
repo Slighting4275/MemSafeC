@@ -30,7 +30,7 @@
 #include "driver/cbackend.h"
 #include "driver/frontend.h"
 #include "sema/checks.h"
-#include "test_process.h"
+#include "test_check.h"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -45,143 +45,6 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-typedef struct CheckResult {
-    bool ok;
-    char diag[4096];
-} CheckResult;
-
-static CheckResult check_frontend_src(const char *src) {
-    CheckResult res = {};
-    ScTargetInfo target = sc_target_default();
-    FILE *df = tmpfile();
-    REQUIRE(df != nullptr);
-
-    ScFrontendSource s = { .path = "<builtins-wf>", .text = src, .length = strlen(src) };
-    ScFrontendOptions opts = {
-        .sources = &s,
-        .source_count = 1,
-        .target = &target,
-        .diagnostics = df,
-    };
-    ScFrontend fe = {};
-    sc_frontend_init(&fe, &opts);
-    ScFrontendStage stage = sc_frontend_run(&fe, SC_STAGE_CHECKED);
-    res.ok = (stage == SC_STAGE_CHECKED && !fe.failed && !sc_diag_has_errors(&fe.diag));
-
-    REQUIRE(fflush(df) == 0 && fseek(df, 0, SEEK_SET) == 0);
-    size_t dn = fread(res.diag, 1, sizeof(res.diag) - 1, df);
-    res.diag[dn] = '\0';
-    REQUIRE(fclose(df) == 0);
-    sc_frontend_destroy(&fe);
-    return res;
-}
-
-static void expect_pass(const char *label, const char *src) {
-    CheckResult r = check_frontend_src(src);
-    if (!r.ok) {
-        fprintf(stderr, "FAIL [builtins_wf_test] expected PASS for %s:\n%s\n", label, r.diag);
-        exit(1);
-    }
-}
-
-static void expect_fail(const char *label, const char *src, const char *code) {
-    CheckResult r = check_frontend_src(src);
-    if (r.ok || strstr(r.diag, code) == nullptr) {
-        fprintf(stderr, "FAIL [builtins_wf_test] expected %s for %s (ok=%d):\n%s\n",
-                code, label, (int)r.ok, r.diag);
-        exit(1);
-    }
-}
-
-static void build_bin(const char *compiler, const char *backend, const char *extra_flag,
-                      const char *out_path, const char *src_path) {
-    const char *argv[12] = {};
-    size_t k = 0;
-    argv[k++] = compiler;
-    argv[k++] = "build";
-    argv[k++] = backend;
-    argv[k++] = "--no-review";
-    if (extra_flag != nullptr) argv[k++] = extra_flag;
-    argv[k++] = "-o";
-    argv[k++] = out_path;
-    argv[k++] = src_path;
-    argv[k] = nullptr;
-    Result r = run_command_timeout(argv, 30);
-    if (r.status != 0) {
-        fprintf(stderr, "FAIL [builtins_wf_test] build failed (%s %s) for %s:\n%s%s\n",
-                backend, extra_flag ? extra_flag : "", src_path, r.out.data, r.err.data);
-        exit(1);
-    }
-    free_result(r);
-}
-
-static Result run_with_stdin_file(const char *prog, const char *arg1, const char *stdin_path) {
-    int out_pipe[2], err_pipe[2];
-    REQUIRE(pipe(out_pipe) == 0 && pipe(err_pipe) == 0);
-    fflush(stdout);
-    fflush(stderr);
-    pid_t pid = fork();
-    REQUIRE(pid >= 0);
-    if (pid == 0) {
-        if (stdin_path != nullptr) {
-            int in_fd = open(stdin_path, O_RDONLY);
-            if (in_fd < 0 || dup2(in_fd, STDIN_FILENO) < 0) _exit(126);
-            close(in_fd);
-        }
-        dup2(out_pipe[1], STDOUT_FILENO);
-        dup2(err_pipe[1], STDERR_FILENO);
-        close(out_pipe[0]); close(out_pipe[1]);
-        close(err_pipe[0]); close(err_pipe[1]);
-        char *const argv[] = { (char *)prog, (char *)arg1, nullptr };
-        execv(prog, argv);
-        _exit(127);
-    }
-    close(out_pipe[1]);
-    close(err_pipe[1]);
-
-    Result r = {};
-    size_t ocap = 256, ecap = 256;
-    r.out.data = malloc(ocap);
-    r.err.data = malloc(ecap);
-    REQUIRE(r.out.data != nullptr && r.err.data != nullptr);
-    ssize_t n;
-    while ((n = read(out_pipe[0], r.out.data + r.out.size, ocap - r.out.size - 1)) > 0) {
-        r.out.size += (size_t)n;
-        if (r.out.size + 1 >= ocap) {
-            ocap *= 2;
-            r.out.data = realloc(r.out.data, ocap);
-            REQUIRE(r.out.data != nullptr);
-        }
-    }
-    r.out.data[r.out.size] = '\0';
-    while ((n = read(err_pipe[0], r.err.data + r.err.size, ecap - r.err.size - 1)) > 0) {
-        r.err.size += (size_t)n;
-        if (r.err.size + 1 >= ecap) {
-            ecap *= 2;
-            r.err.data = realloc(r.err.data, ecap);
-            REQUIRE(r.err.data != nullptr);
-        }
-    }
-    r.err.data[r.err.size] = '\0';
-    close(out_pipe[0]);
-    close(err_pipe[0]);
-
-    int status = 0;
-    REQUIRE(waitpid(pid, &status, 0) == pid);
-    if (WIFEXITED(status)) r.status = WEXITSTATUS(status);
-    else if (WIFSIGNALED(status)) r.status = -WTERMSIG(status);
-    else r.status = -1;
-    return r;
-}
-
-static void write_text_file(const char *path, const char *text) {
-    FILE *f = fopen(path, "wb");
-    REQUIRE(f != nullptr);
-    size_t len = strlen(text);
-    REQUIRE(fwrite(text, 1, len, f) == len);
-    REQUIRE(fclose(f) == 0);
-}
 
 static const char *find_llvm_objdump(void) {
     static const char *const candidates[] = {
@@ -427,16 +290,16 @@ static void test_compile_fail_matrix(const char *compiler, const char *dir) {
     snprintf(bin_fil, sizeof bin_fil, "%s/shadow_local_fil", dir);
     snprintf(bin_nat, sizeof bin_nat, "%s/shadow_local_nat", dir);
     snprintf(bin_ret, sizeof bin_ret, "%s/shadow_local_ret", dir);
-    write_text_file(src,
+    write_file(src,
         "#include <stdint.h>\n"
         "static int64_t custom_fn(int64_t x) { return x + 100; }\n"
         "int main(void) {\n"
         "    int64_t (*sc_abs_i64)(int64_t) = custom_fn;\n"
         "    return sc_abs_i64(-5) == 95 ? 0 : 1;\n"
         "}\n");
-    build_bin(compiler, "--backend=filcc", nullptr, bin_fil, src);
-    build_bin(compiler, "--backend=native", nullptr, bin_nat, src);
-    build_bin(compiler, "--backend=native", "--retain-bounds-checks", bin_ret, src);
+    compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+    compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
+    compile_program(compiler, bin_ret, (const char *const[]){ "--backend=native", "--retain-bounds-checks", src, nullptr });
     const char *bins[3] = { bin_fil, bin_nat, bin_ret };
     for (size_t i = 0; i < 3; ++i) {
         Result r = run_command_timeout((const char *const[]){ bins[i], nullptr }, 10);
@@ -447,13 +310,13 @@ static void test_compile_fail_matrix(const char *compiler, const char *dir) {
     /* Native file-scope user function shadowing sc_abs_i64 with a different arity */
     snprintf(src, sizeof src, "%s/shadow_file.sc", dir);
     snprintf(bin_nat, sizeof bin_nat, "%s/shadow_file_nat", dir);
-    write_text_file(src,
+    write_file(src,
         "#include <stdint.h>\n"
         "static int64_t sc_abs_i64(int64_t a, int64_t b) { return a * 10 + b; }\n"
         "int main(void) {\n"
         "    return sc_abs_i64(4, 2) == 42 ? 0 : 1;\n"
         "}\n");
-    build_bin(compiler, "--backend=native", nullptr, bin_nat, src);
+    compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
     Result sr = run_command_timeout((const char *const[]){ bin_nat, nullptr }, 10);
     REQUIRE(sr.status == 0);
     free_result(sr);
@@ -473,7 +336,7 @@ static void test_ckd_differential_oracle(const char *compiler, const char *dir) 
     snprintf(out_a64, sizeof out_a64, "%s/ckd_oracle_a64.elf", dir);
     snprintf(out_win, sizeof out_win, "%s/win_fd_lock.exe", dir);
 
-    write_text_file(src,
+    write_file(src,
         "#include <stdint.h>\n"
         "#define emit_s(tag, ov_expr, val_expr) do { \\\n"
         "    bool _ov = (ov_expr); int64_t _v = (int64_t)(val_expr); \\\n"
@@ -550,9 +413,9 @@ static void test_ckd_differential_oracle(const char *compiler, const char *dir) 
         "    return 0;\n"
         "}\n");
 
-    build_bin(compiler, "--backend=filcc", nullptr, bin_fil, src);
-    build_bin(compiler, "--backend=native", nullptr, bin_nat, src);
-    build_bin(compiler, "--backend=native", "--retain-bounds-checks", bin_ret, src);
+    compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+    compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
+    compile_program(compiler, bin_ret, (const char *const[]){ "--backend=native", "--retain-bounds-checks", src, nullptr });
 
     Result rf = run_command_timeout((const char *const[]){ bin_fil, nullptr }, 15);
     Result rn = run_command_timeout((const char *const[]){ bin_nat, nullptr }, 15);
@@ -598,7 +461,7 @@ static void test_ckd_differential_oracle(const char *compiler, const char *dir) 
     /* Verify Win64 FD ops emit atomic cmpxchg + xadd refcount handoff cleanly */
     char win_src[256];
     snprintf(win_src, sizeof win_src, "%s/win_fd_lock.sc", dir);
-    write_text_file(win_src,
+    write_file(win_src,
         "#include <stdint.h>\n"
         "int main(void) {\n"
         "    uint8_t buf[8] = {1,2,3,4,5,6,7,8};\n"
@@ -661,8 +524,8 @@ static void test_all_10_extent_builtins(const char *compiler, const char *dir) {
     char tmp_data[256], tmp_in[256];
     snprintf(tmp_data, sizeof tmp_data, "%s/fd_io.bin", dir);
     snprintf(tmp_in, sizeof tmp_in, "%s/stdin.bin", dir);
-    write_text_file(tmp_data, "ABCD");
-    write_text_file(tmp_in, "WXYZ");
+    write_file(tmp_data, "ABCD");
+    write_file(tmp_in, "WXYZ");
 
     static const ExtentCase CASES[10] = {
         {
@@ -827,8 +690,8 @@ static void test_all_10_extent_builtins(const char *compiler, const char *dir) {
             const char *in_file = CASES[c].needs_stdin ? tmp_in : nullptr;
             Result res[3];
             for (size_t k = 0; k < 3; ++k) {
-                if (CASES[c].needs_file) write_text_file(tmp_data, "ABCD");
-                res[k] = run_with_stdin_file(bins[k], arg1, in_file);
+                if (CASES[c].needs_file) write_file(tmp_data, "ABCD");
+                res[k] = run_command_options((const char *const[]){ bins[k], arg1, nullptr }, (RunOptions){ .stdin_path = in_file });
                 if (MODES[m].traps) {
                     int want_sig = (k == 0) ? -SIGTRAP : -SIGILL;
                     if (res[k].status != want_sig) {
@@ -942,7 +805,7 @@ static void test_fd_slot_concurrency_hammer(const char *dir) {
     atomic_init(&ctx.ops, 0u);
     for (unsigned i = 0; i < 6; ++i) {
         snprintf(ctx.paths[i], sizeof ctx.paths[i], "%s/hammer_%u.bin", dir, i);
-        write_text_file(ctx.paths[i], "initial-payload");
+        write_file(ctx.paths[i], "initial-payload");
     }
 
     pthread_t workers[6];
@@ -1293,7 +1156,7 @@ static void test_stdlib_and_wave_b_contracts(const char *self, const char *compi
         snprintf(src, sizeof src, "%s/stdout_fsize.sc", dir);
         snprintf(bin_fil, sizeof bin_fil, "%s/stdout_fsize_fil", dir);
         snprintf(bin_nat, sizeof bin_nat, "%s/stdout_fsize_nat", dir);
-        write_text_file(src,
+        write_file(src,
             "#include <stdint.h>\n"
             "int main(void) {\n"
             "    int64_t n1 = sc_write_stdout(\"ABCDEFG\", 7u);\n"
@@ -1302,34 +1165,20 @@ static void test_stdlib_and_wave_b_contracts(const char *self, const char *compi
             "    if (n2 != -1) return 11;\n"
             "    return 0;\n"
             "}\n");
-        build_bin(compiler, "--backend=filcc", nullptr, bin_fil, src);
-        build_bin(compiler, "--backend=native", nullptr, bin_nat, src);
+        compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+        compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
 
         const char *bins[2] = { bin_fil, bin_nat };
         for (size_t k = 0; k < 2; ++k) {
             snprintf(out_f, sizeof out_f, "%s/stdout_fsize_%zu.bin", dir, k);
-            fflush(stdout);
-            fflush(stderr);
-            pid_t pid = fork();
-            REQUIRE(pid >= 0);
-            if (pid == 0) {
-                signal(SIGXFSZ, SIG_IGN);
-                struct rlimit rl = { 3, 3 };
-                if (setrlimit(RLIMIT_FSIZE, &rl) != 0) _exit(125);
-                int fd = open(out_f, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-                if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0) _exit(126);
-                close(fd);
-                char *const argv[] = { (char *)bins[k], nullptr };
-                execv(bins[k], argv);
-                _exit(127);
-            }
-            int st = 0;
-            REQUIRE(waitpid(pid, &st, 0) == pid);
-            if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-                fprintf(stderr, "FAIL [builtins_wf_test] redirected stdout RLIMIT_FSIZE backend %zu failed (status=0x%x exit=%d)\n",
-                        k, st, WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+            Result r = run_command_options((const char *const[]){ bins[k], nullptr },
+                                           (RunOptions){ .file_limit = 3, .stdout_path = out_f });
+            if (r.status != 0) {
+                fprintf(stderr, "FAIL [builtins_wf_test] redirected stdout RLIMIT_FSIZE backend %zu failed (status=%d)\n",
+                        k, r.status);
                 exit(1);
             }
+            free_result(r);
             FILE *fp = fopen(out_f, "rb");
             REQUIRE(fp != nullptr);
             char got[16] = {};
@@ -1345,7 +1194,7 @@ static void test_stdlib_and_wave_b_contracts(const char *self, const char *compi
         snprintf(src, sizeof src, "%s/unlink_parity.sc", dir);
         snprintf(bin_fil, sizeof bin_fil, "%s/unlink_parity_fil", dir);
         snprintf(bin_nat, sizeof bin_nat, "%s/unlink_parity_nat", dir);
-        write_text_file(src,
+        write_file(src,
             "#include <stdint.h>\n"
             "int main(int argc, char **argv) {\n"
             "    if (argc != 3) return 2;\n"
@@ -1354,15 +1203,15 @@ static void test_stdlib_and_wave_b_contracts(const char *self, const char *compi
             "    if (sc_unlink(argv[2]) != -1) return 12;\n"
             "    return 0;\n"
             "}\n");
-        build_bin(compiler, "--backend=filcc", nullptr, bin_fil, src);
-        build_bin(compiler, "--backend=native", nullptr, bin_nat, src);
+        compile_program(compiler, bin_fil, (const char *const[]){ "--backend=filcc", src, nullptr });
+        compile_program(compiler, bin_nat, (const char *const[]){ "--backend=native", src, nullptr });
 
         const char *bins[2] = { bin_fil, bin_nat };
         for (size_t k = 0; k < 2; ++k) {
             snprintf(empty_dir, sizeof empty_dir, "%s/empty_dir_%zu", dir, k);
             snprintf(reg_file, sizeof reg_file, "%s/reg_file_%zu.tmp", dir, k);
             REQUIRE(mkdir(empty_dir, 0755) == 0);
-            write_text_file(reg_file, "ok");
+            write_file(reg_file, "ok");
             Result r = run_command_timeout((const char *const[]){ bins[k], empty_dir, reg_file, nullptr }, 10);
             if (r.status != 0) {
                 fprintf(stderr, "FAIL [builtins_wf_test] sc_unlink parity backend %zu failed (status=%d)\n", k, r.status);
@@ -1483,8 +1332,8 @@ static void test_empty_slice_guards(const char *compiler, const char *dir) {
     char expected[64] = "";
     for (size_t i = 0; i < 17; ++i) strcat(expected, "ok"); /* 16 forms, one of them called twice. */
     for (size_t b = 0; b < 2; ++b) {
-        write_text_file(src, GUARDS_ACCEPTED);
-        build_bin(compiler, BACKENDS[b], nullptr, bin, src);
+        write_file(src, GUARDS_ACCEPTED);
+        compile_program(compiler, bin, (const char *const[]){ BACKENDS[b], src, nullptr });
         Result r = run_command_timeout((const char *const[]){ bin, nullptr }, 10);
         if (r.status != 9 || strcmp(r.out.data, expected) != 0) {
             fprintf(stderr, "FAIL [builtins_wf_test] slice guards %s: status=%d, out='%s'\n", BACKENDS[b], r.status, r.out.data);
@@ -1501,7 +1350,7 @@ static void test_empty_slice_guards(const char *compiler, const char *dir) {
                 "int main(void) { const uint8_t a[2] = {}; return (int)f(a[0..2], a[0..0], true); }\n",
                 GUARDS_REJECTED[i].body);
             REQUIRE(n > 0 && (size_t)n < sizeof program);
-            write_text_file(src, program);
+            write_file(src, program);
             r = run_command_timeout((const char *const[]){ compiler, "build", "--no-review", BACKENDS[b], "-o", bin, src,
                                                            nullptr }, 60);
             if (r.status != 1 || strstr(r.err.data, "error[SC0225]") == nullptr || access(bin, F_OK) == 0) {
@@ -1594,8 +1443,8 @@ static void test_equal_lengths(const char *compiler, const char *dir) {
     REQUIRE(snprintf(bin, sizeof bin, "%s/lengths", dir) < (int)sizeof bin);
     REQUIRE(snprintf(unit, sizeof unit, "%s/lengths-unit.c", dir) < (int)sizeof unit);
     for (size_t b = 0; b < 2; ++b) {
-        write_text_file(src, EQUAL_LENGTHS);
-        build_bin(compiler, BACKENDS[b], nullptr, bin, src);
+        write_file(src, EQUAL_LENGTHS);
+        compile_program(compiler, bin, (const char *const[]){ BACKENDS[b], src, nullptr });
         Result r = run_command_timeout((const char *const[]){ bin, nullptr }, 10);
         if (r.status != 9 || strcmp(r.out.data, "equal") != 0) {
             fprintf(stderr, "FAIL [builtins_wf_test] equal lengths %s: status=%d, out='%s'\n", BACKENDS[b], r.status, r.out.data);
@@ -1608,8 +1457,8 @@ static void test_equal_lengths(const char *compiler, const char *dir) {
             char program[1024];
             int n = snprintf(program, sizeof program, EQUAL_LENGTHS_LOOP, CHANGES[i]);
             REQUIRE(n > 0 && (size_t)n < sizeof program);
-            write_text_file(src, program);
-            build_bin(compiler, BACKENDS[b], nullptr, bin, src);
+            write_file(src, program);
+            compile_program(compiler, bin, (const char *const[]){ BACKENDS[b], src, nullptr });
             r = run_command_timeout((const char *const[]){ bin, nullptr }, 10);
             REQUIRE(i == 0 ? r.status == 0 : r.status == -SIGILL || r.status == -SIGTRAP);
             free_result(r);

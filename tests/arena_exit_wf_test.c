@@ -24,7 +24,7 @@
 #include "backend/native.h"
 #include "common/target.h"
 #include "driver/frontend.h"
-#include "test_process.h"
+#include "test_check.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -47,33 +47,6 @@ static void check_true(bool ok, const char *what) {
 /* ---------------------------------------------------------------------------
  * Group 1: Frontend WF_exit rejection & acceptance matrix
  * ------------------------------------------------------------------------- */
-
-static bool run_frontend_text(const char *name, const char *src, char *diag_buf, size_t diag_cap) {
-    FILE *diag_fp = tmpfile();
-    REQUIRE(diag_fp != nullptr);
-    ScTargetInfo target = sc_target_default();
-    ScFrontendSource source = { .path = name, .text = src, .length = strlen(src) };
-    const char *inc_dirs[] = { "include", "stdlib" };
-    ScFrontendOptions opts = {
-        .sources = &source,
-        .source_count = 1,
-        .include_dirs = inc_dirs,
-        .include_dir_count = 2,
-        .target = &target,
-        .diagnostics = diag_fp,
-    };
-    ScFrontend fe;
-    sc_frontend_init(&fe, &opts);
-    ScFrontendStage stage = sc_frontend_run(&fe, SC_STAGE_CHECKED);
-    bool ok = !fe.failed && stage == SC_STAGE_CHECKED;
-    sc_frontend_destroy(&fe);
-
-    rewind(diag_fp);
-    size_t n = fread(diag_buf, 1, diag_cap - 1, diag_fp);
-    diag_buf[n] = '\0';
-    fclose(diag_fp);
-    return ok;
-}
 
 static void test_frontend_wf_exit(void) {
     static const struct {
@@ -241,21 +214,17 @@ static void test_frontend_wf_exit(void) {
         },
     };
 
-    char diag[4096];
+    const char *inc_dirs[] = { "include", "stdlib" };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
-        bool ok = run_frontend_text(cases[i].name, cases[i].src, diag, sizeof diag);
-        if (cases[i].code == nullptr) {
-            if (!ok) {
-                fprintf(stderr, "FAIL [WF_exit] expected accept for '%s', got:\n%s\n", cases[i].name, diag);
-                ++g_failures;
-            }
-        } else {
-            if (ok || strstr(diag, cases[i].code) == nullptr) {
-                fprintf(stderr, "FAIL [WF_exit] expected %s for '%s' (ok=%d), got:\n%s\n",
-                        cases[i].code, cases[i].name, ok ? 1 : 0, diag);
-                ++g_failures;
-            }
+        Checked checked = check_program((CheckInput){ .name = cases[i].name, .text = cases[i].src,
+                                                      .include_dirs = inc_dirs, .include_dir_count = 2 });
+        const char *code = cases[i].code;
+        if (code == nullptr ? !checked.ok : checked.ok || !reports_error(&checked, code)) {
+            fprintf(stderr, "FAIL [WF_exit] expected %s for '%s' (ok=%d), got:\n%s\n",
+                    code != nullptr ? code : "accept", cases[i].name, checked.ok ? 1 : 0, checked.messages.data);
+            ++g_failures;
         }
+        free_checked(checked);
     }
     printf("PASS [arena-exit-wf] Group 1: %zu frontend WF_exit cases verified\n", sizeof cases / sizeof cases[0]);
 }
@@ -744,17 +713,6 @@ static bool tool_present(const char *path) {
     return access(path, X_OK) == 0;
 }
 
-static void build_backend_a(const char *compiler, const char *src_path, const char *out_path) {
-    Result r = run_command_options(
-        (const char *const[]){ compiler, "build", "--backend=filcc", "--no-review", "-o", out_path, src_path, nullptr },
-        (RunOptions){ .seconds = 30 });
-    if (r.status != 0) {
-        fprintf(stderr, "FAIL [backend-a build] %s (status=%d):\n%s\n", src_path, r.status, r.err.data);
-        ++g_failures;
-    }
-    free_result(r);
-}
-
 static void test_live_parity_and_oom(const char *compiler, const char *work) {
     char src[512], bin_c[512], bin_x64[512], bin_ret[512], bin_a64[512];
     bool has_qemu = tool_present("/usr/bin/qemu-aarch64");
@@ -766,7 +724,7 @@ static void test_live_parity_and_oom(const char *compiler, const char *work) {
     snprintf(bin_ret, sizeof bin_ret, "%s/nested_ret_x64", work);
     snprintf(bin_a64, sizeof bin_a64, "%s/nested_opt_a64", work);
     write_file(src, FIXTURE_NESTED_EXITS);
-    build_backend_a(compiler, src, bin_c);
+    compile_program(compiler, bin_c, (const char *const[]){ "--backend=filcc", src, nullptr });
 
     Result rc_c = run_command_options((const char *const[]){ bin_c, nullptr }, (RunOptions){ .seconds = 15 });
     Result rc_x = run_command_options((const char *const[]){ bin_x64, nullptr }, (RunOptions){ .seconds = 15 });
@@ -837,7 +795,7 @@ static void test_live_parity_and_oom(const char *compiler, const char *work) {
     snprintf(src, sizeof src, "%s/forced_oom.sc", work);
     snprintf(bin_c, sizeof bin_c, "%s/forced_oom_c", work);
     write_file(src, FIXTURE_FORCED_OOM);
-    build_backend_a(compiler, src, bin_c);
+    compile_program(compiler, bin_c, (const char *const[]){ "--backend=filcc", src, nullptr });
     Result oom_c = run_command_options((const char *const[]){ bin_c, nullptr },
                                        (RunOptions){ .seconds = 15, .address_limit = 48UL * 1024UL * 1024UL });
     bool c_trapped = oom_c.status < 0 || oom_c.status != 0;

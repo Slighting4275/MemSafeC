@@ -13,6 +13,7 @@
 
 #include "codegen/emit_c23.h"
 #include "driver/frontend.h"
+#include "test_check.h"
 
 static const char SOURCE[] =
     "#include <stddef.h>\n"
@@ -38,45 +39,6 @@ static void fail(const char *what, const char *detail) {
     ++failures;
 }
 
-/* The body of the definition `void name(...)\n{ ... \n}`. Returns a heap
- * copy, or nullptr. */
-static char *body_of(const char *code, const char *name) {
-    char head[128];
-    snprintf(head, sizeof head, "\nvoid %s(", name);
-    const char *at = strstr(code, head);
-    if (at == nullptr) return nullptr;
-    const char *open = strstr(at, ")\n{");
-    const char *end = open != nullptr ? strstr(open, "\n}\n") : nullptr;
-    if (end == nullptr) return nullptr;
-    size_t len = (size_t)(end - open);
-    char *copy = malloc(len + 1);
-    memcpy(copy, open, len);
-    copy[len] = '\0';
-    return copy;
-}
-
-/* Every string of `want` occurs in `text`, each after the one before it. */
-static void expect_in_order(const char *what, const char *text, const char *const want[]) {
-    if (text == nullptr) {
-        fail(what, "no such function");
-        return;
-    }
-    const char *at = text;
-    for (size_t i = 0; want[i] != nullptr; ++i) {
-        const char *found = strstr(at, want[i]);
-        if (found == nullptr) {
-            fail(what, want[i]);
-            return;
-        }
-        at = found + strlen(want[i]);
-    }
-}
-
-static void expect_absent(const char *what, const char *text, const char *unwanted) {
-    if (text == nullptr) fail(what, "no such function");
-    else if (strstr(text, unwanted) != nullptr) fail(what, unwanted);
-}
-
 int main(void) {
     ScTargetInfo target = {};
     if (!sc_target_parse("x86_64-linux-gnu", &target)) {
@@ -87,7 +49,7 @@ int main(void) {
     const ScFrontendOptions options = { .sources = &source, .source_count = 1, .target = &target, .diagnostics = stderr };
     ScFrontend fe;
     sc_frontend_init(&fe, &options);
-    if (sc_frontend_run(&fe, SC_STAGE_CHECKED) != SC_STAGE_CHECKED) {
+    if (!sc_frontend_complete(&fe)) {
         fputs("FAIL the fixture does not pass the checks\n", stderr);
         sc_frontend_destroy(&fe);
         return 1;
@@ -105,14 +67,14 @@ int main(void) {
         return 1;
     }
 
-    char *local = body_of(code, "ow_local");
+    char *local = c_function_body(code, "void", "ow_local");
     expect_in_order("a live variable: new value, old value, store, drop, then the scope's drop", local,
                     (const char *const[]){ "struct Tok _sc_new = mk(2);", "struct Tok _sc_old = t;",
                                            "(t = _sc_new)", "tok_drop(&_sc_old);", "tok_drop(&t);", nullptr });
     expect_absent("a known-live overwrite does not save a flag", local, "_sc_was_live");
     expect_absent("an always-live local has no flag", local, "_sc_live_t");
 
-    char *moved = body_of(code, "ow_moved");
+    char *moved = c_function_body(code, "void", "ow_moved");
     const char *const guarded_store[] = {
         "struct Tok _sc_new = mk(2);", "bool _sc_was_live = _sc_live_t;", "struct Tok _sc_old = t;",
         "(t = _sc_new), _sc_live_t = true", "if (_sc_was_live)", "tok_drop(&_sc_old);", "tok_drop(&t);", nullptr,
@@ -120,35 +82,35 @@ int main(void) {
     expect_in_order("a conditional overwrite saves the flag after the RHS and sets it before the drop", moved, guarded_store);
     expect_absent("the scope exit after the overwrite is known live", moved, "if (_sc_live_t)");
 
-    char *unset = body_of(code, "ow_unset");
+    char *unset = c_function_body(code, "void", "ow_unset");
     expect_in_order("a declaration without a value starts zeroed and its first write sets the flag", unset,
                     (const char *const[]){ "struct Tok t = {};", "bool _sc_live_t = false;",
                                            "(t = mk(1)), _sc_live_t = true", nullptr });
     expect_in_order("a write over a possibly unset variable drops only its live old value", unset, guarded_store);
 
-    char *dead = body_of(code, "ow_dead");
+    char *dead = c_function_body(code, "void", "ow_dead");
     expect_in_order("a variable moved from is a plain store", dead,
                     (const char *const[]){ "eat(t)", "(t = mk(2))", "tok_drop(&t);", nullptr });
     expect_absent("a variable moved from drops nothing when written", dead, "_sc_old");
 
-    char *self = body_of(code, "ow_self");
+    char *self = c_function_body(code, "void", "ow_self");
     expect_in_order("a variable assigned to itself is a plain store", self,
                     (const char *const[]){ "(s = *&s)", "tok_drop(&s);", nullptr });
     expect_absent("a variable assigned to itself drops nothing when written", self, "_sc_old");
 
-    char *deref = body_of(code, "ow_deref");
+    char *deref = c_function_body(code, "void", "ow_deref");
     expect_in_order("through a pointer: new value, slot, old value, store through the slot, drop", deref,
                     (const char *const[]){ "struct Tok _sc_new = mk(3);", "struct Tok *_sc_slot = (&(*p));",
                                            "struct Tok _sc_old = (*_sc_slot);", "((*_sc_slot) = _sc_new)",
                                            "tok_drop(&_sc_old);", nullptr });
 
-    char *elem = body_of(code, "ow_elem");
+    char *elem = c_function_body(code, "void", "ow_elem");
     expect_in_order("an owned slice element: new value, bounds-checked slot, old value, store, drop", elem,
                     (const char *const[]){ "struct Tok _sc_new = mk(4);", "struct Tok *_sc_slot =",
                                            "if (_sc_i >= _sc_s.len) SC_TRAP();", "struct Tok _sc_old = (*_sc_slot);",
                                            "((*_sc_slot) = _sc_new)", "tok_drop(&_sc_old);", nullptr });
 
-    char *heap = body_of(code, "ow_heap");
+    char *heap = c_function_body(code, "void", "ow_heap");
     expect_in_order("an owned pointer: the old pointee is freed after the store, behind its null check", heap,
                     (const char *const[]){ "int64_t *_sc_new = _Take(q);", "int64_t *_sc_old =", "(p = ",
                                            "if (_sc_old != nullptr) { SC_FREE_SIZED(_sc_old, sizeof(*_sc_old));",

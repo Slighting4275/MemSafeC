@@ -17,12 +17,7 @@
  */
 
 #include "sync.h"
-#include "backend/lir.h"
-#include "codegen/emit_c23.h"
-#include "common/target.h"
-#include "driver/cbackend.h"
-#include "driver/frontend.h"
-#include "test_process.h"
+#include "test_check.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -30,75 +25,6 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <unistd.h>
-
-typedef struct CheckResult {
-    bool ok;
-    bool lir_ok;
-    char diag[4096];
-    char emitted[16384];
-} CheckResult;
-
-static CheckResult run_frontend_case(const char *src, bool do_emit_c, bool do_lir) {
-    CheckResult res = {};
-    ScTargetInfo target = sc_target_default();
-    FILE *df = tmpfile();
-    REQUIRE(df != nullptr);
-
-    ScFrontendSource s = { .path = "<thread-wf>", .text = src, .length = strlen(src) };
-    ScFrontendOptions opts = {
-        .sources = &s,
-        .source_count = 1,
-        .target = &target,
-        .diagnostics = df,
-    };
-    ScFrontend fe = {};
-    sc_frontend_init(&fe, &opts);
-    ScFrontendStage stage = sc_frontend_run(&fe, SC_STAGE_CHECKED);
-    res.ok = (stage == SC_STAGE_CHECKED && !fe.failed && !sc_diag_has_errors(&fe.diag));
-
-    if (res.ok && do_emit_c) {
-        FILE *cf = tmpfile();
-        REQUIRE(cf != nullptr);
-        ScEmitOptions eopts = {};
-        bool emitted = sc_emit_c23(&fe.intern, &fe.sema, &fe.tu, &eopts, cf);
-        REQUIRE(emitted);
-        REQUIRE(fflush(cf) == 0 && fseek(cf, 0, SEEK_SET) == 0);
-        size_t cn = fread(res.emitted, 1, sizeof(res.emitted) - 1, cf);
-        res.emitted[cn] = '\0';
-        REQUIRE(fclose(cf) == 0);
-    }
-
-    if (res.ok && do_lir) {
-        ScLirProgram lir = {};
-        res.lir_ok = sc_lir_lower(&fe.arena, &fe.intern, &fe.diag, &target, &fe.sema, &fe.tu, &lir);
-        sc_lir_destroy(&lir);
-    }
-
-    REQUIRE(fflush(df) == 0 && fseek(df, 0, SEEK_SET) == 0);
-    size_t dn = fread(res.diag, 1, sizeof(res.diag) - 1, df);
-    res.diag[dn] = '\0';
-    REQUIRE(fclose(df) == 0);
-
-    sc_frontend_destroy(&fe);
-    return res;
-}
-
-static void expect_pass(const char *label, const char *src) {
-    CheckResult r = run_frontend_case(src, false, false);
-    if (!r.ok) {
-        fprintf(stderr, "FAIL [thread_wf_test] expected PASS for %s:\n%s\n", label, r.diag);
-        exit(1);
-    }
-}
-
-static void expect_fail(const char *label, const char *src, const char *code) {
-    CheckResult r = run_frontend_case(src, false, false);
-    if (r.ok || strstr(r.diag, code) == nullptr) {
-        fprintf(stderr, "FAIL [thread_wf_test] expected %s for %s (ok=%d):\n%s\n",
-                code, label, (int)r.ok, r.diag);
-        exit(1);
-    }
-}
 
 static const char *find_line_containing(const char *haystack, const char *needle) {
     const char *p = strstr(haystack, needle);
@@ -136,15 +62,16 @@ static void test_group1_restrict_and_aliasing(void) {
         "void fn_has_void(struct HasVoid *p) { (void)p; }\n"
         "void fn_has_cvoid(struct HasConstVoid *p) { (void)p; }\n"
         "int main(void) { return 0; }\n";
-    CheckResult em = run_frontend_case(matrix_src, true, false);
+    Checked em = check_program((CheckInput){ .name = "restrict.sc", .text = matrix_src, .want_c = true });
     REQUIRE(em.ok);
-    REQUIRE(line_has(find_line_containing(em.emitted, "fn_plain("), "restrict"));
-    REQUIRE(!line_has(find_line_containing(em.emitted, "fn_cell("), "restrict"));
-    REQUIRE(!line_has(find_line_containing(em.emitted, "fn_nested_cell("), "restrict"));
-    REQUIRE(!line_has(find_line_containing(em.emitted, "fn_ptr_cell("), "restrict"));
-    REQUIRE(!line_has(find_line_containing(em.emitted, "fn_void("), "restrict"));
-    REQUIRE(!line_has(find_line_containing(em.emitted, "fn_has_void("), "restrict"));
-    REQUIRE(!line_has(find_line_containing(em.emitted, "fn_has_cvoid("), "restrict"));
+    REQUIRE(line_has(find_line_containing(em.c_source.data, "fn_plain("), "restrict"));
+    REQUIRE(!line_has(find_line_containing(em.c_source.data, "fn_cell("), "restrict"));
+    REQUIRE(!line_has(find_line_containing(em.c_source.data, "fn_nested_cell("), "restrict"));
+    REQUIRE(!line_has(find_line_containing(em.c_source.data, "fn_ptr_cell("), "restrict"));
+    REQUIRE(!line_has(find_line_containing(em.c_source.data, "fn_void("), "restrict"));
+    REQUIRE(!line_has(find_line_containing(em.c_source.data, "fn_has_void("), "restrict"));
+    REQUIRE(!line_has(find_line_containing(em.c_source.data, "fn_has_cvoid("), "restrict"));
+    free_checked(em);
 
     /* 1b. Misplaced [[sc::cell]], [[sc::guarded_by]], [[sc::requires_lock]] -> SC0110 */
     expect_fail("cell on func", "[[sc::cell]] int f(void) { return 0; }\n", "SC0110");
@@ -306,14 +233,18 @@ static void test_group2_sync_tls_atomic(void) {
         "static const struct C * _Nullable const g_cp = nullptr;\n"
         "int main(void) { return 0; }\n", "SC0702");
 
-    /* Positive Sync controls including _BitInt and const T[_Slice] */
-    expect_pass("Sync const globals: int, _BitInt, const ptr, const slice",
+    /* Positive Sync controls including _BitInt */
+    expect_pass("Sync const globals: int, _BitInt, const ptr",
         "static const int g_i = 42;\n"
         "static const _BitInt(24) g_bi = 7;\n"
         "static const int * const g_cp = &g_i;\n"
+        "int main(void) { return (*g_cp == 42 && g_bi == 7) ? 0 : 1; }\n");
+
+    /* A const slice is Sync too, but no backend can make one with static storage. */
+    expect_fail("const slice global",
         "static const int g_arr[2] = { 1, 2 };\n"
         "static const int g_cs[_Slice] = g_arr[0..2];\n"
-        "int main(void) { return (*g_cp == 42 && g_bi == 7 && g_cs[1u] == 2) ? 0 : 1; }\n");
+        "int main(void) { return g_cs[1u] == 2 ? 0 : 1; }\n", "SC0214");
 
     /* 2b. Function-local static const checked for SC0702 */
     expect_fail("function-local static const Cell",
@@ -414,21 +345,18 @@ static void test_group2_sync_tls_atomic(void) {
         "    g_flag = true;\n"
         "    return (g_count == 5 && g_flag) ? 0 : 1;\n"
         "}\n";
-    CheckResult aem = run_frontend_case(atomic_ok_src, true, true);
+    Checked aem = check_program((CheckInput){ .name = "atomic.sc", .text = atomic_ok_src, .want_c = true });
     REQUIRE(aem.ok);
-    REQUIRE(strstr(aem.emitted, "_Atomic int32_t g_count") != nullptr);
-    REQUIRE(strstr(aem.emitted, "_Atomic bool g_flag") != nullptr);
+    REQUIRE(strstr(aem.c_source.data, "_Atomic int32_t g_count") != nullptr);
+    REQUIRE(strstr(aem.c_source.data, "_Atomic bool g_flag") != nullptr);
+    free_checked(aem);
     /* 2f. Backend B must fail-closed with SC0802 on _Atomic globals */
-    REQUIRE(!aem.lir_ok);
-    REQUIRE(strstr(aem.diag, "SC0802") != nullptr);
+    expect_no_native("_Atomic globals", atomic_ok_src, "SC0802");
 
     /* Backend B must fail-closed with SC0802 on thread_local globals */
-    CheckResult tls_lir = run_frontend_case(
+    expect_no_native("thread_local global",
         "static thread_local int g_t = 4;\n"
-        "int main(void) { return g_t - 4; }\n", false, true);
-    REQUIRE(tls_lir.ok);
-    REQUIRE(!tls_lir.lir_ok);
-    REQUIRE(strstr(tls_lir.diag, "SC0802") != nullptr);
+        "int main(void) { return g_t - 4; }\n", "SC0802");
 
     expect_fail("_Atomic struct rejected",
         "struct S { int x; };\n"
@@ -789,56 +717,15 @@ static void test_group4_sync_traps_and_contention(const char *self) {
     }
 }
 
-static void run_filc_sc_program(const char *label, const char *src) {
-    ScTargetInfo target = sc_target_default();
-    FILE *df = tmpfile();
-    REQUIRE(df != nullptr);
-
-    ScFrontendSource s = { .path = "<thread-wf-exec>", .text = src, .length = strlen(src) };
-    ScFrontendOptions opts = {
-        .sources = &s,
-        .source_count = 1,
-        .target = &target,
-        .diagnostics = df,
-    };
-    ScFrontend fe = {};
-    sc_frontend_init(&fe, &opts);
-    ScFrontendStage stage = sc_frontend_run(&fe, SC_STAGE_CHECKED);
-    if (stage != SC_STAGE_CHECKED || fe.failed || sc_diag_has_errors(&fe.diag)) {
-        REQUIRE(fflush(df) == 0 && fseek(df, 0, SEEK_SET) == 0);
-        char diag[4096] = {};
-        size_t dn = fread(diag, 1, sizeof(diag) - 1, df);
-        diag[dn] = '\0';
-        fprintf(stderr, "FAIL [thread_wf_test] frontend failed for exec test %s:\n%s\n", label, diag);
-        exit(1);
-    }
-
-    char out_path[256];
-    char c_path[264];
-    snprintf(out_path, sizeof out_path, "build/tests/sc_thread_wf_%ld_%s", (long)getpid(), label);
-    snprintf(c_path, sizeof c_path, "%s.c", out_path);
-
-    ScCBackendOptions cbo = {
-        .compiler = "/opt/fil/bin/filcc",
-        .output_path = out_path,
-        .filc = true,
-        .warnings_as_errors = true,
-    };
-    bool built = sc_cbackend_build(&fe, &cbo);
-    sc_frontend_destroy(&fe);
-    REQUIRE(fclose(df) == 0);
-    if (!built) {
-        fprintf(stderr, "FAIL [thread_wf_test] Fil-C build failed for %s\n", label);
-        exit(1);
-    }
-
-    Result r = run_command_timeout((const char *const[]){ out_path, nullptr }, 15);
-    (void)unlink(out_path);
-    REQUIRE(access(c_path, F_OK) != 0);
+/* For programs native code refuses: builds with filcc and runs, expecting status 0. */
+static void expect_filcc_runs(const char *compiler, const TestDir *dir, const char *label, const char *src) {
+    TestPath source = test_path(dir, "exec.sc"), program = test_path(dir, "exec");
+    write_file(source.text, src);
+    compile_program(compiler, program.text, (const char *const[]){ "--backend=filcc", source.text, nullptr });
+    Result r = run_command_timeout((const char *const[]){ program.text, nullptr }, 15);
     if (r.status != 0) {
         fprintf(stderr, "FAIL [thread_wf_test] Fil-C execution failed for %s (status=%d)\nout=%s\nerr=%s\n",
                 label, r.status, r.out.data, r.err.data);
-        free_result(r);
         exit(1);
     }
     free_result(r);
@@ -848,7 +735,7 @@ static void run_filc_sc_program(const char *label, const char *src) {
  * Group 5: MSC-017 Wave B — Cell Copy-only, encapsulation, cell primitives,
  *          and flowck interior-mutable tag invalidation (Gap 17.6)
  * ------------------------------------------------------------------------- */
-static void test_group5_cell_encapsulation_and_flow(void) {
+static void test_group5_cell_encapsulation_and_flow(const char *compiler, const TestDir *dir) {
     /* 5a. Copy-only payload invariant on [[sc::cell]] (SC0704) */
     expect_fail("cell with _Owned pointer field",
         "[[sc::cell]] struct BadOwned { int * _Owned _Nullable p; };\n"
@@ -956,9 +843,7 @@ static void test_group5_cell_encapsulation_and_flow(void) {
         "    struct Counter fin = sc_cell_get(&h.cell);\n"
         "    return (old1 == 10 && old2 == 15 && fin.v == 121 && fin.steps == 3) ? 0 : 1;\n"
         "}\n";
-    run_filc_sc_program("cell_primitives", cell_exec_src);
-    CheckResult cell_lir = run_frontend_case(cell_exec_src, false, true);
-    REQUIRE(cell_lir.ok && cell_lir.lir_ok);
+    expect_output(compiler, dir, "cell_primitives", cell_exec_src, "");
 
     /* Reject cell primitives on non-cell or unnarrowed nullable pointer */
     expect_fail("sc_cell_get on plain struct",
@@ -1114,7 +999,7 @@ static void test_group6_send_matrix(void) {
  * Group 7: MSC-020/MSC-021 Wave B — CFG Must-Hold Lock-Guard Dataflow,
  *          Loan Binding, Fil-C Execution & Backend B Fail-Closed SC0802
  * ------------------------------------------------------------------------- */
-static void test_group7_cfg_lock_guards(void) {
+static void test_group7_cfg_lock_guards(const char *compiler, const TestDir *dir) {
     /* 7a. Valid RAII + defer lock acquisition calling [[sc::requires_lock]] from main() -> Fil-C exec */
     const char *valid_lock_exec_src =
         "[[sc::cell]] struct IntCell { int v; };\n"
@@ -1152,13 +1037,10 @@ static void test_group7_cfg_lock_guards(void) {
         "    }\n"
         "    return (v1 == 5 && v2 == 10 && cv == 18) ? 0 : 1;\n"
         "}\n";
-    run_filc_sc_program("raii_and_defer_locks", valid_lock_exec_src);
+    expect_filcc_runs(compiler, dir, "raii_and_defer_locks", valid_lock_exec_src);
 
     /* Backend B must fail cleanly with SC0802 (never silently drop locks) */
-    CheckResult lock_lir = run_frontend_case(valid_lock_exec_src, false, true);
-    REQUIRE(lock_lir.ok);
-    REQUIRE(!lock_lir.lir_ok);
-    REQUIRE(strstr(lock_lir.diag, "SC0802") != nullptr);
+    expect_no_native("locks", valid_lock_exec_src, "SC0802");
 
     /* 7b. Access after guard move into helper */
     expect_fail("access after guard move to helper",
@@ -1388,7 +1270,7 @@ static void test_group7_cfg_lock_guards(void) {
  * Group 8: MSC-019 Wave C — Checked Thread Spawning (`sc_thread_spawn`),
  *          RAII `ScJoinHandle`, Lexical `ScThreadScope`, and Trap Probes
  * ------------------------------------------------------------------------- */
-static void test_group8_thread_spawn_and_scope(const char *self) {
+static void test_group8_thread_spawn_and_scope(const char *self, const char *compiler, const TestDir *dir) {
     /* 8a. Fil-C compile-and-run: detached sc_thread_spawn with Copy + _Owned
      *     payloads, ScMutex + [[sc::guarded_by]] + ScLockGuard synchronization,
      *     explicit sc_thread_join return values, and RAII auto-join on drop. */
@@ -1450,14 +1332,15 @@ static void test_group8_thread_spawn_and_scope(const char *self) {
         "    sc_lock_unlock(g);\n"
         "    return (r1 == 20 && r2 == 21 && r3 == 26 && r4 == 0 && total == 157 && drops == 39 && drop_count == 3) ? 0 : 1;\n"
         "}\n";
-    CheckResult spawn_em = run_frontend_case(spawn_exec_src, true, false);
+    Checked spawn_em = check_program((CheckInput){ .name = "spawn.sc", .text = spawn_exec_src, .want_c = true });
     REQUIRE(spawn_em.ok);
-    REQUIRE(strstr(spawn_em.emitted, "free(_sc_box);") != nullptr);
-    const char *worker_body = strstr(spawn_em.emitted, "owned_worker(");
-    const char *main_body = strstr(spawn_em.emitted, "int32_t main(void)");
+    REQUIRE(strstr(spawn_em.c_source.data, "free(_sc_box);") != nullptr);
+    const char *worker_body = strstr(spawn_em.c_source.data, "owned_worker(");
+    const char *main_body = strstr(spawn_em.c_source.data, "int32_t main(void)");
     REQUIRE(worker_body != nullptr && main_body != nullptr && strstr(worker_body, "drop_work(&w);") < main_body);
-    REQUIRE(strstr(spawn_em.emitted, "_sc_live_cw = false") != nullptr);
-    run_filc_sc_program("thread_spawn_owned_and_autojoin", spawn_exec_src);
+    REQUIRE(strstr(spawn_em.c_source.data, "_sc_live_cw = false") != nullptr);
+    free_checked(spawn_em);
+    expect_filcc_runs(compiler, dir, "thread_spawn_owned_and_autojoin", spawn_exec_src);
 
     /* 8b. Fil-C compile-and-run: lexical ScThreadScope concurrently reading
      *     shared Sync stack data and mutating disjoint stack slices + outer arena. */
@@ -1504,7 +1387,7 @@ static void test_group8_thread_spawn_and_scope(const char *self) {
         "    sc_lock_unlock(g);\n"
         "    return (sum == 108 && rsum == 22) ? 0 : 1;\n"
         "}\n";
-    run_filc_sc_program("thread_scope_shared_and_disjoint", scope_exec_src);
+    expect_filcc_runs(compiler, dir, "thread_scope_shared_and_disjoint", scope_exec_src);
 
     /* 8c. Positive control: 'static globals (&g_const, &g_mtx) allowed in sc_thread_spawn */
     expect_pass("sc_thread_spawn allows 'static const global and ScMutex pointers",
@@ -1810,25 +1693,20 @@ static void test_group8_thread_spawn_and_scope(const char *self) {
 
     /* 8i. Backend B fail-closed SC0802 on sc_thread_spawn / ScThreadScope */
     {
-        CheckResult r1 = run_frontend_case(
+        expect_no_native("sc_thread_spawn and sc_thread_join",
             "static int64_t worker(int x) { return (int64_t)x; }\n"
             "int main(void) {\n"
             "    ScJoinHandle h = sc_thread_spawn(worker, 1);\n"
             "    return (int)sc_thread_join(h) == 1 ? 0 : 1;\n"
-            "}\n",
-            false, true);
-        REQUIRE(r1.ok && !r1.lir_ok && strstr(r1.diag, "SC0802") != nullptr);
-
-        CheckResult r2 = run_frontend_case(
+            "}\n", "SC0802");
+        expect_no_native("ScThreadScope",
             "static void worker(const int *p) { (void)*p; }\n"
             "int main(void) {\n"
             "    int x = 1;\n"
             "    ScThreadScope scope = sc_thread_scope();\n"
             "    sc_thread_scope_spawn(&scope, worker, &x);\n"
             "    return 0;\n"
-            "}\n",
-            false, true);
-        REQUIRE(r2.ok && !r2.lir_ok && strstr(r2.diag, "SC0802") != nullptr);
+            "}\n", "SC0802");
     }
 
     /* 8j. Runtime fault probes in stdlib/sync.h (child-process traps) */
@@ -1860,14 +1738,17 @@ int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--probe") == 0) {
         return run_thread_trap_probe(argv[2]);
     }
+    REQUIRE(argc == 2);
+    TestDir dir = make_test_dir("thread");
     test_group1_restrict_and_aliasing();
     test_group2_sync_tls_atomic();
     test_group3_locks_and_escapes();
     test_group4_sync_traps_and_contention(argv[0]);
-    test_group5_cell_encapsulation_and_flow();
+    test_group5_cell_encapsulation_and_flow(argv[1], &dir);
     test_group6_send_matrix();
-    test_group7_cfg_lock_guards();
-    test_group8_thread_spawn_and_scope(argv[0]);
+    test_group7_cfg_lock_guards(argv[1], &dir);
+    test_group8_thread_spawn_and_scope(argv[0], argv[1], &dir);
+    remove_test_dir(&dir);
     puts("PASS [thread_wf_test] MSC-017 restrict/alias, MSC-019 Sync/TLS/Atomic, MSC-020/021 locks/escapes, sync.h traps & contention");
     puts("PASS [thread_wf_test] Wave B: MSC-017 Cell/flowck, MSC-019 Send/Core5, MSC-020/021 CFG lock-guards/loans & Fil-C exec");
     puts("PASS [thread_wf_test] Wave C: MSC-019 sc_thread_spawn, RAII ScJoinHandle, lexical ScThreadScope, traps & Fil-C exec");

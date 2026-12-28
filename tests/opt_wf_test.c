@@ -65,37 +65,6 @@ static uint64_t splitmix64_next(uint64_t *state) {
     return z ^ (z >> 31);
 }
 
-static void write_text_file(const char *path, const char *text) {
-    FILE *f = fopen(path, "wb");
-    REQUIRE(f != nullptr);
-    size_t len = strlen(text);
-    REQUIRE(fwrite(text, 1, len, f) == len);
-    REQUIRE(fclose(f) == 0);
-}
-
-static void build_bin(const char *compiler, const char *backend, const char *extra1,
-                      const char *extra2, const char *out_path, const char *src_path) {
-    const char *argv[14] = {};
-    size_t k = 0;
-    argv[k++] = compiler;
-    argv[k++] = "build";
-    argv[k++] = backend;
-    argv[k++] = "--no-review";
-    if (extra1 != nullptr) argv[k++] = extra1;
-    if (extra2 != nullptr) argv[k++] = extra2;
-    argv[k++] = "-o";
-    argv[k++] = out_path;
-    argv[k++] = src_path;
-    argv[k] = nullptr;
-    Result r = run_command_timeout(argv, 30);
-    if (r.status != 0) {
-        fprintf(stderr, "FAIL [opt_wf_test] build failed (%s %s %s) for %s:\n%s%s\n",
-                backend, extra1 ? extra1 : "", extra2 ? extra2 : "", src_path, r.out.data, r.err.data);
-        exit(1);
-    }
-    free_result(r);
-}
-
 /* ---------------------------------------------------------------------------
  * Group 1a: Direct AST/VRP Assertion on `volatile` bounds_elided
  * ------------------------------------------------------------------------- */
@@ -646,12 +615,12 @@ static void test_3way_trap_preservation(const char *compiler, const char *dir) {
         snprintf(bin_fil, sizeof bin_fil, "%s/opt_%s_fil", dir, tc->name);
         snprintf(bin_nat, sizeof bin_nat, "%s/opt_%s_nat", dir, tc->name);
         snprintf(bin_ret, sizeof bin_ret, "%s/opt_%s_ret", dir, tc->name);
-        write_text_file(src, tc->src);
+        write_file(src, tc->src);
 
         const char *ovf = tc->trap_overflow ? "--trap-overflow" : nullptr;
-        build_bin(compiler, "--backend=filcc", ovf, nullptr, bin_fil, src);
-        build_bin(compiler, "--backend=native", ovf, nullptr, bin_nat, src);
-        build_bin(compiler, "--backend=native", "--retain-bounds-checks", ovf, bin_ret, src);
+        compile_program(compiler, bin_fil, (const char *const[]){ src, "--backend=filcc", ovf, nullptr, nullptr });
+        compile_program(compiler, bin_nat, (const char *const[]){ src, "--backend=native", ovf, nullptr, nullptr });
+        compile_program(compiler, bin_ret, (const char *const[]){ src, "--backend=native", "--retain-bounds-checks", ovf, nullptr });
 
         const char *bins[3] = { bin_fil, bin_nat, bin_ret };
         Result res[3];
@@ -996,10 +965,10 @@ static void test_batched_splitmix64_sweep(const char *compiler, const char *dir)
         snprintf(bin_avx2, sizeof bin_avx2, "%s/%s_avx2", dir, batch_names[bi]);
         snprintf(bin_ret, sizeof bin_ret, "%s/%s_ret", dir, batch_names[bi]);
 
-        build_bin(compiler, "--backend=filcc", batch_ovf[bi], nullptr, bin_fil, batch_srcs[bi]);
-        build_bin(compiler, "--backend=native", "--cpu-features=sse2", batch_ovf[bi], bin_sse2, batch_srcs[bi]);
-        build_bin(compiler, "--backend=native", "--cpu-features=avx2", batch_ovf[bi], bin_avx2, batch_srcs[bi]);
-        build_bin(compiler, "--backend=native", "--retain-bounds-checks", batch_ovf[bi], bin_ret, batch_srcs[bi]);
+        compile_program(compiler, bin_fil, (const char *const[]){ batch_srcs[bi], "--backend=filcc", batch_ovf[bi], nullptr, nullptr });
+        compile_program(compiler, bin_sse2, (const char *const[]){ batch_srcs[bi], "--backend=native", "--cpu-features=sse2", batch_ovf[bi], nullptr });
+        compile_program(compiler, bin_avx2, (const char *const[]){ batch_srcs[bi], "--backend=native", "--cpu-features=avx2", batch_ovf[bi], nullptr });
+        compile_program(compiler, bin_ret, (const char *const[]){ batch_srcs[bi], "--backend=native", "--retain-bounds-checks", batch_ovf[bi], nullptr });
 
         const char *bins[4] = { bin_fil, bin_sse2, bin_ret, bin_avx2 };
         size_t nbins = run_avx2 ? 4 : 3;
@@ -1031,10 +1000,10 @@ static void test_batched_splitmix64_sweep(const char *compiler, const char *dir)
         snprintf(bin_avx2, sizeof bin_avx2, "%s/b3_trap_avx2", dir);
         snprintf(bin_ret, sizeof bin_ret, "%s/b3_trap_ret", dir);
 
-        build_bin(compiler, "--backend=filcc", "--trap-overflow", nullptr, bin_fil, b3_src);
-        build_bin(compiler, "--backend=native", "--cpu-features=sse2", "--trap-overflow", bin_sse2, b3_src);
-        build_bin(compiler, "--backend=native", "--cpu-features=avx2", "--trap-overflow", bin_avx2, b3_src);
-        build_bin(compiler, "--backend=native", "--retain-bounds-checks", "--trap-overflow", bin_ret, b3_src);
+        compile_program(compiler, bin_fil, (const char *const[]){ b3_src, "--backend=filcc", "--trap-overflow", nullptr, nullptr });
+        compile_program(compiler, bin_sse2, (const char *const[]){ b3_src, "--backend=native", "--cpu-features=sse2", "--trap-overflow", nullptr });
+        compile_program(compiler, bin_avx2, (const char *const[]){ b3_src, "--backend=native", "--cpu-features=avx2", "--trap-overflow", nullptr });
+        compile_program(compiler, bin_ret, (const char *const[]){ b3_src, "--backend=native", "--retain-bounds-checks", "--trap-overflow", nullptr });
 
         const char *bins[4] = { bin_fil, bin_sse2, bin_ret, bin_avx2 };
         size_t nbins = run_avx2 ? 4 : 3;

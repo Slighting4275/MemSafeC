@@ -153,7 +153,7 @@ static const PlanStep PLAN[] = {
     { T | P | S, "Checking preprocessor monotonic state, WF(PPState) and P07 directive invariants", { "@t/pp_wf_test" } },
     { T | P | S, "Checking parser cursor, recursion budget and P10 WF(Parser) invariants", { "@t/parse_wf_test" } },
     { T | P | S, "Checking concurrency soundness, restrict aliasing, locks and portable sync.h traps",
-      { "@t/thread_wf_test" } },
+      { "@t/thread_wf_test", "@bin" } },
     { T | P | S, "Checking builtins contracts, ckd_* precision, EXTENT guards and FD slot concurrency",
       { "@t/builtins_wf_test", "@bin" } },
     { T | P | S, "Checking volatile VRP/LIR soundness and 3-way trap-preserving optimization oracle",
@@ -192,6 +192,7 @@ static const PlanStep PLAN[] = {
 
     { T, "Checking that every LIR op is described", { "@t/lir_op_test" } },
     { T, "Checking the child-process runner with large output", { "@t/test_process_test" } },
+    { T, "Checking that the test harness reports wrong results", { "@t/test_check_test", "@bin" } },
     { T, "Checking driver option rules and the Backend A command", { "@t/driver_test" } },
     { T, "Checking the shared C integer conversion rules", { "@t/ctype_test" } },
     { T, "Checking scope-exit cleanup plans", { "@t/exits_test" } },

@@ -11,6 +11,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **Functions named like a lock built-in (`src/check/threadck.c`):** `check` took a function of the program named `sc_mutex_lock` for the real one, so an empty function counted as taking the lock. It is now an ordinary function. `build` refused such a program already.
 - **Failed writes of `emit-c` and `bindgen` (`src/driver/output.c`):** `emit-c` and `bindgen` ignored a failed write, for example on a full disk, and exited with 0. They now report `SC0006`, as `emit-c --lib` did.
 - **One module builds programs (`src/driver/build.c`):** `safec23 build` and `safec23 pkg build` each had their own copy of the code that calls a backend and reports its failures. `pkg build --backend=clang` built with `filcc` without a word. It is now `SC0801`, as for `build`.
+- **One test harness (`tests/test_check.c`, `tests/test_process.c`):** Eight tests had their own code to check a program, build it, run it or search the emitted C23. They share one now, and the M5a and M5b tests share the code that builds their matrix. A program with a result to compare is built with `filcc`, natively, and natively with `--retain-bounds-checks`. The front end of the shared harness runs every step that `check` runs, which seven of the old ones did not. `test_check_test` runs ten wrong expectations and requires that each one fails.
 
 ### Lines that end in `\`, and attributes without arguments (`fix/splices-and-attribute-arguments`)
 

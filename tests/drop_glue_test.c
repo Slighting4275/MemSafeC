@@ -11,6 +11,7 @@
 
 #include "codegen/emit_c23.h"
 #include "driver/frontend.h"
+#include "test_check.h"
 
 /* A 250-character tag prefix, past any fixed-size name buffer. */
 #define L10 "LLLLLLLLLL"
@@ -67,46 +68,6 @@ static void fail(const char *what, const char *detail) {
     ++failures;
 }
 
-/* The body of `static void name(...)\n{ ... \n}`: the definition, not the
- * prototype. Returns a heap copy, or nullptr. */
-static char *body_of(const char *code, const char *name) {
-    char head[128];
-    snprintf(head, sizeof head, "static void %s(", name);
-    for (const char *at = strstr(code, head); at != nullptr; at = strstr(at + 1, head)) {
-        const char *close = strchr(at, ')');
-        if (close == nullptr || strncmp(close, ")\n{", 3) != 0) continue;
-        const char *end = strstr(close, "\n}\n");
-        if (end == nullptr) return nullptr;
-        size_t len = (size_t)(end - close);
-        char *copy = malloc(len + 1);
-        memcpy(copy, close, len);
-        copy[len] = '\0';
-        return copy;
-    }
-    return nullptr;
-}
-
-/* Every string of `want` occurs in `text`, each after the one before it. */
-static void expect_in_order(const char *what, const char *text, const char *const want[]) {
-    if (text == nullptr) {
-        fail(what, "no such function");
-        return;
-    }
-    const char *at = text;
-    for (size_t i = 0; want[i] != nullptr; ++i) {
-        const char *found = strstr(at, want[i]);
-        if (found == nullptr) {
-            fail(what, want[i]);
-            return;
-        }
-        at = found + strlen(want[i]);
-    }
-}
-
-static void expect_absent(const char *what, const char *text, const char *unwanted) {
-    if (text != nullptr && strstr(text, unwanted) != nullptr) fail(what, unwanted);
-}
-
 static const ScDropGlue *glue_for(const ScSemaContext *sema, const ScInterner *intern, const char *name) {
     for (size_t i = 0; i < sema->glue_count; ++i) {
         if (strcmp(sc_intern_str(intern, sema->glue[i].record->name), name) == 0) return &sema->glue[i];
@@ -124,7 +85,7 @@ int main(void) {
     const ScFrontendOptions options = { .sources = &source, .source_count = 1, .target = &target, .diagnostics = stderr };
     ScFrontend fe;
     sc_frontend_init(&fe, &options);
-    if (sc_frontend_run(&fe, SC_STAGE_CHECKED) != SC_STAGE_CHECKED) {
+    if (!sc_frontend_complete(&fe)) {
         fputs("FAIL the fixture does not pass the front end\n", stderr);
         sc_frontend_destroy(&fe);
         return 1;
@@ -150,25 +111,25 @@ int main(void) {
         fail("every glue prototype precedes the first glue body", "");
     }
 
-    char *node = body_of(code, "_sc_drop_struct_Node");
+    char *node = c_function_body(code, "static void", "_sc_drop_struct_Node");
     expect_in_order("a node drops its successor before freeing it, then its own token", node,
                     (const char *const[]){ "_sc_self->next != nullptr", "_sc_drop_struct_Node(_sc_self->next)",
                                            "SC_FREE_SIZED(_sc_self->next, sizeof(*_sc_self->next))",
                                            "tok_drop((&_sc_self->tok))", nullptr });
 
-    char *bag = body_of(code, "_sc_drop_struct_Bag");
+    char *bag = c_function_body(code, "static void", "_sc_drop_struct_Bag");
     expect_in_order("a bag drops its slice elements last first, frees the slice, then frees raw", bag,
                     (const char *const[]){ "_sc_self->toks.ptr != nullptr", "size_t _sc_i0 = _sc_self->toks.len;",
                                            "while", "_sc_i0", "- _sc_b", "tok_drop((&_sc_self->toks.ptr[_sc_i0]))",
                                            "free(_sc_self->toks.ptr)", "_sc_self->raw != nullptr",
                                            "SC_FREE_SIZED(_sc_self->raw, sizeof(*_sc_self->raw))", nullptr });
 
-    char *hold = body_of(code, "_sc_drop_struct_Hold");
+    char *hold = c_function_body(code, "static void", "_sc_drop_struct_Hold");
     expect_in_order("a handle field goes to its handle destructor, behind the null check _Take relies on", hold,
                     (const char *const[]){ "_sc_self->r != nullptr", "res_close(_sc_self->r)", nullptr });
     expect_absent("a handle destructor releases the memory itself", hold, "SC_FREE_SIZED(_sc_self->r");
 
-    char *rows = body_of(code, "_sc_drop_struct_Rows");
+    char *rows = c_function_body(code, "static void", "_sc_drop_struct_Rows");
     expect_in_order("an array drops each owned slice before its buffer, then the pointer grid in reverse", rows,
                     (const char *const[]){ "size_t _sc_i0 = 2U;", "_sc_self->parts[_sc_i0].ptr != nullptr",
                         "size_t _sc_i1 = _sc_self->parts[_sc_i0].len;",
@@ -182,20 +143,20 @@ int main(void) {
         fail("a free-only array needs no native destructor loop", "");
     }
 
-    char *val = body_of(code, "_sc_drop_struct_Val");
+    char *val = c_function_body(code, "static void", "_sc_drop_struct_Val");
     expect_in_order("a tagged union drops only its active variant", val,
                     (const char *const[]){ "+(_sc_self->tag)", "+(1)", "_sc_cmp_x == _sc_cmp_y",
                                            "tok_drop((&_sc_self->t))", nullptr });
     expect_absent("an inactive scalar variant has nothing to drop", val, "_sc_self->n");
 
-    char *a = body_of(code, "_sc_drop_struct_A");
+    char *a = c_function_body(code, "static void", "_sc_drop_struct_A");
     expect_in_order("mutually recursive glue: A drops its B through B's glue", a,
                     (const char *const[]){ "_sc_self->b != nullptr", "_sc_drop_struct_B(_sc_self->b)",
                                            "SC_FREE_SIZED(_sc_self->b", nullptr });
 
     /* A by-value parameter is dropped at the end of its function, newest
      * first; an owned pointer is passed to its glue, not moved, then freed. */
-    char *use = body_of(code, "use");
+    char *use = c_function_body(code, "static void", "use");
     expect_in_order("parameters drop newest first, a pointee before its pointer", use,
                     (const char *const[]){ "_sc_drop_struct_A((&a))", "_sc_drop_struct_Val((&v))",
                                            "_sc_drop_struct_Bag((&g))", "n != nullptr", "_sc_drop_struct_Node(n)",
@@ -204,20 +165,20 @@ int main(void) {
 
     /* Safe C23 has no owned-slice constructor. Check the guarded release of
      * a nonempty slice through the emitted C, including the buffer free. */
-    char *slice = body_of(code, "drop_slice");
+    char *slice = c_function_body(code, "static void", "drop_slice");
     expect_in_order("a conditionally moved owned slice drops only on its owning path", slice,
                     (const char *const[]){ "bool _sc_live_s = true;", "(_sc_live_s = false, s)",
                                            "if (_sc_live_s)", "s.ptr != nullptr", "size_t _sc_i0 = s.len;",
                                            "while", "tok_drop((&s.ptr[_sc_i0]))", "free(s.ptr)", nullptr });
     expect_absent("a parameter always owned at exit needs no flag", use, "bool _sc_live_");
 
-    char *taken = body_of(code, "take_flagged");
+    char *taken = c_function_body(code, "static void", "take_flagged");
     expect_in_order("_Take leaves the flag alone and the ordinary move clears it", taken,
                     (const char *const[]){ "bool _sc_live_p = true;", "*t = _Take(p);",
                                            "*q = (_sc_live_p = false, _Take(p));", "if (_sc_live_p)",
                                            "p != nullptr", nullptr });
 
-    char *refresh = body_of(code, "refresh_flagged");
+    char *refresh = c_function_body(code, "static void", "refresh_flagged");
     expect_in_order("both initialization and a known-live overwrite set the flag", refresh,
                     (const char *const[]){ "bool _sc_live_t = false;", "_sc_live_t = true, t",
                                            "(t = _sc_new), _sc_live_t = true, t", "tok_drop(&_sc_old);",

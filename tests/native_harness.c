@@ -251,3 +251,92 @@ bool nh_triple(const char *compiler, const char *name, const char *src, const ch
     }
     return true;
 }
+
+static bool retained_object(const char *label, const char *path) {
+    FILE *in = fopen(path, "rb");
+    bool present = in != nullptr && fgetc(in) != EOF;
+    if (in != nullptr) fclose(in);
+    if (present) printf("Retained rejection subject %s %s\n", label, path);
+    else fprintf(stderr, "UNSUPPORTED retained input %s\n", path);
+    return present;
+}
+
+/* Refuses to link object, then builds without it. command is "build" or "verify-filc". */
+static bool build_without(const NhMatrix *m, const char *label, const char *compiler, const char *command,
+                          const char *triple, const char *object, const char *out, const char *source) {
+    char link[256];
+    snprintf(link, sizeof link, "--link-obj=%s", object);
+    const char *argv[9] = { compiler, command };
+    size_t n = 2;
+    if (triple != nullptr) {
+        argv[n++] = "--backend=native";
+        argv[n++] = triple;
+    }
+    argv[n++] = "-o";
+    argv[n++] = out;
+    argv[n++] = source;
+    Result checked = run_command(argv);
+    argv[n] = link;
+    Result foreign = run_command(argv);
+    bool refused = foreign.status == 2 && strstr(foreign.err.data, "error[SC0008]") != nullptr;
+    if (!refused) {
+        fprintf(stderr, "FAIL [%s] %s: expected unchecked object rejection: %s\n", m->tag, label, foreign.err.data);
+    } else if (checked.status != 0) {
+        fprintf(stderr, "FAIL [%s] %s:\n%s%s\n", m->tag, label, checked.out.data, checked.err.data);
+    }
+    bool ok = refused && checked.status == 0;
+    free_result(checked);
+    free_result(foreign);
+    return ok;
+}
+
+int nh_checked_matrix(const char *compiler, const NhMatrix *m) {
+    static const struct {
+        const char *label, *object, *triple, *suffix, *runner;
+    } rows[] = {
+        { "x86_64-linux-gnu (Clang object)", "c_x64.o", "--target=x86_64-linux-gnu", "x64", nullptr },
+        { "x86_64-linux-gnu (GCC object)", "c_x64_gcc.o", "--target=x86_64-linux-gnu", "x64_gcc", nullptr },
+        { "aarch64-linux-gnu (Clang object, qemu-aarch64)", "c_a64.o", "--target=aarch64-linux-gnu", "a64", "qemu-aarch64" },
+        { "x86_64-windows-msvc (Clang object, wine)", "c_win.obj", "--target=x86_64-windows-msvc", "win.exe", "wine" },
+        { "verify-filc", nullptr, nullptr, "filc", nullptr },
+    };
+    int failures = 0;
+    char source[256], object[256], out[256];
+    snprintf(source, sizeof source, "%s/%s_cases.sc", m->dir, m->name);
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+        const char *label = rows[i].label, *runner = rows[i].runner;
+        snprintf(out, sizeof out, "%s/%s_%s", m->dir, m->name, rows[i].suffix);
+        /* verify-filc compiles the C side itself, so its foreign object is the C source. */
+        if (rows[i].object != nullptr) snprintf(object, sizeof object, "%s/%s", m->dir, rows[i].object);
+        else snprintf(object, sizeof object, "%s/%s_cases.c", m->dir, m->name);
+        if ((rows[i].object != nullptr && !retained_object(label, object)) ||
+            !build_without(m, label, compiler, rows[i].object != nullptr ? "build" : "verify-filc", rows[i].triple,
+                           object, out, source)) {
+            ++failures;
+            continue;
+        }
+        if (runner != nullptr && !has_tool(runner)) {
+            printf("SKIP [%s] %s not found (%s build verified only)\n", m->tag, runner, rows[i].triple);
+            continue;
+        }
+        const char *argv[8] = {};
+        size_t n = 0;
+        if (runner != nullptr && strcmp(runner, "wine") == 0) {
+            argv[n++] = "env";
+            argv[n++] = "WINEDEBUG=-all";
+            if (has_tool("firejail") && file_exists("/usr/bin/wine")) {
+                argv[n++] = "firejail";
+                argv[n++] = "--quiet";
+                argv[n++] = "--deterministic-exit-code";
+                runner = "/usr/bin/wine";
+            }
+        }
+        if (runner != nullptr) argv[n++] = runner;
+        argv[n] = out;
+        Result r = run_command(argv);
+        m->report(label, r.status);
+        if (r.err.size != 0) fprintf(stderr, "%s\n", r.err.data);
+        free_result(r);
+    }
+    return failures;
+}

@@ -471,59 +471,6 @@ static void report_exit(const char *label, int code) {
     }
 }
 
-static bool run_or_fail(const char *label, const char *const argv[]) {
-    ScProcResult r = run_cmd(argv);
-    if (r.exit_code != 0) {
-        fprintf(stderr, "FAIL [M5b] %s:\n%s%s\n", label, r.stdout_buf, r.stderr_buf);
-        sc_proc_free(&r);
-        g_fail++;
-        return false;
-    }
-    sc_proc_free(&r);
-    return true;
-}
-
-static const char *const CFLAGS_ELF[] = {
-    "-c", "-std=c2x", "-O1", "-ffreestanding", "-fno-builtin", "-fPIE", "-fvisibility=hidden",
-    "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-w",
-};
-static const char *const CFLAGS_WIN[] = {
-    "-c", "-std=c2x", "-O1", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-    "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-stack-arg-probe", "-w",
-};
-
-static bool compile_host(const char *label, const char *cc, const char *target_flag,
-                         const char *const *flags, size_t nflags, const char *src, const char *obj) {
-    (void)cc; (void)target_flag; (void)flags; (void)nflags; (void)src;
-    FILE *in=fopen(obj,"rb");
-    if (!in || fgetc(in)==EOF || fclose(in)) { fprintf(stderr,"UNSUPPORTED retained input %s\n",obj); ++g_fail; return false; }
-    printf("Retained rejection subject %s %s\n",label,obj);return true;
-}
-
-static bool reject_foreign_link(const char *label, const char *const argv[]) {
-    ScProcResult result = run_cmd(argv);
-    bool ok = result.exit_code == 2 && strstr(result.stderr_buf, "error[SC0008]") != nullptr;
-    if (!ok) {
-        fprintf(stderr, "FAIL %s: expected unchecked object rejection: %s\n", label, result.stderr_buf);
-        ++g_fail;
-    }
-    sc_proc_free(&result);
-    return ok;
-}
-
-static bool native_build(const char *label, const char *triple_flag, const char *obj_flag,
-                         const char *out, const char *src) {
-    const char *foreign[] = { SC_BIN, "build", "--backend=native", triple_flag, obj_flag, "-o", out, src, nullptr };
-    const char *checked[] = { SC_BIN, "build", "--backend=native", triple_flag, "-o", out, src, nullptr };
-    return reject_foreign_link(label, foreign) && run_or_fail(label, checked);
-}
-
-static void run_and_report(const char *label, const char *const argv[]) {
-    ScProcResult r = run_cmd(argv);
-    report_exit(label, r.exit_code);
-    sc_proc_free(&r);
-}
-
 /* ---------------------------------------------------------------------------
  * Negative tests
  * ------------------------------------------------------------------------- */
@@ -609,65 +556,7 @@ int main(void) {
     check_layouts("x86_64-macos", "--target=x86_64-apple-macos");
 
     /* 2. Runtime matrix */
-    const char *src_sc = "build/m5b_bf/bf_cases.sc";
-    const char *src_c = "build/m5b_bf/bf_cases.c";
-    size_t nelf = sizeof CFLAGS_ELF / sizeof CFLAGS_ELF[0];
-    size_t nwin = sizeof CFLAGS_WIN / sizeof CFLAGS_WIN[0];
-
-    if (compile_host("clang x86_64-linux-gnu object", "clang", "--target=x86_64-linux-gnu", CFLAGS_ELF, nelf,
-                     src_c, "build/m5b_bf/c_x64.o") &&
-        native_build("native x86_64-linux-gnu build (clang obj)", "--target=x86_64-linux-gnu",
-                     "--link-obj=build/m5b_bf/c_x64.o", "build/m5b_bf/bf_x64", src_sc)) {
-        const char *a[] = { "build/m5b_bf/bf_x64", nullptr };
-        run_and_report("SysV x86-64 checked native (Clang object rejected) (Linux)", a);
-    }
-    if (true) {
-        if (compile_host("gcc x86_64-linux-gnu object", "gcc", nullptr, CFLAGS_ELF, nelf,
-                         src_c, "build/m5b_bf/c_x64_gcc.o") &&
-            native_build("native x86_64-linux-gnu build (gcc obj)", "--target=x86_64-linux-gnu",
-                         "--link-obj=build/m5b_bf/c_x64_gcc.o", "build/m5b_bf/bf_x64_gcc", src_sc)) {
-            const char *a[] = { "build/m5b_bf/bf_x64_gcc", nullptr };
-            run_and_report("SysV x86-64 checked native (GCC object rejected) (Linux)", a);
-        }
-    } else {
-        printf("SKIP [M5b runtime] gcc not found\n");
-    }
-    if (compile_host("clang aarch64-linux-gnu object", "clang", "--target=aarch64-linux-gnu", CFLAGS_ELF, nelf,
-                     src_c, "build/m5b_bf/c_a64.o") &&
-        native_build("native aarch64-linux-gnu build", "--target=aarch64-linux-gnu",
-                     "--link-obj=build/m5b_bf/c_a64.o", "build/m5b_bf/bf_a64", src_sc)) {
-        if (has_tool("qemu-aarch64")) {
-            const char *a[] = { "qemu-aarch64", "build/m5b_bf/bf_a64", nullptr };
-            run_and_report("AAPCS64 checked native (Clang object rejected) (qemu-aarch64)", a);
-        } else {
-            printf("SKIP [M5b runtime] qemu-aarch64 not found (AArch64 build verified only)\n");
-        }
-    }
-    if (compile_host("clang x86_64-windows-msvc object", "clang", "--target=x86_64-windows-msvc", CFLAGS_WIN, nwin,
-                     src_c, "build/m5b_bf/c_win.obj") &&
-        native_build("native x86_64-windows-msvc build", "--target=x86_64-windows-msvc",
-                     "--link-obj=build/m5b_bf/c_win.obj", "build/m5b_bf/bf_win.exe", src_sc)) {
-        const char *wine = file_exists("/usr/bin/wine") ? "/usr/bin/wine" : (has_tool("wine") ? "wine" : nullptr);
-        if (wine == nullptr) {
-            printf("SKIP [M5b runtime] wine not found (PE32+ build verified only)\n");
-        } else if (has_tool("firejail") && strcmp(wine, "/usr/bin/wine") == 0) {
-            const char *a[] = { "env", "WINEDEBUG=-all", "firejail", "--quiet", "--deterministic-exit-code",
-                                wine, "build/m5b_bf/bf_win.exe", nullptr };
-            run_and_report("Win64 (MSVC layout) checked native (Clang object rejected) (wine)", a);
-        } else {
-            const char *a[] = { "env", "WINEDEBUG=-all", wine, "build/m5b_bf/bf_win.exe", nullptr };
-            run_and_report("Win64 (MSVC layout) checked native (Clang object rejected) (wine)", a);
-        }
-    }
-    {
-        const char *bargv[] = { SC_BIN, "verify-filc", "--link-obj=build/m5b_bf/bf_cases.c",
-                                "-o", "build/m5b_bf/bf_filc", src_sc, nullptr };
-        const char *checked[] = { SC_BIN, "verify-filc", "-o", "build/m5b_bf/bf_filc", src_sc, nullptr };
-        if (reject_foreign_link("verify-filc", bargv) && run_or_fail("verify-filc build", checked)) {
-            const char *a[] = { "build/m5b_bf/bf_filc", nullptr };
-            run_and_report("Backend A --verify-filc oracle (Fil-C)", a);
-        }
-    }
+    g_fail += nh_checked_matrix(SC_BIN, &(NhMatrix){ .tag = "M5b runtime", .dir = "build/m5b_bf", .name = "bf", .report = report_exit });
 
     /* 3. Negative */
     run_negative();

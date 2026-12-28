@@ -450,6 +450,9 @@ $(NATIVE_COVERAGE_OBJECTS):
 
 test bench pre-tag: export SC_BACKEND_WERROR := 1
 
+# The tests that ask the front end about a program in memory: test_check over test_process.
+CHECK_HARNESS := tests/test_check.c tests/test_check.h tests/test_process.c tests/test_process.h
+
 $(TEST_DIR)/builtins_test: tests/builtins_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
@@ -470,15 +473,15 @@ $(TEST_DIR)/parse_wf_test: tests/parse_wf_test.c src/front/parse.c $(filter-out 
 parse-wf-test: $(TEST_DIR)/parse_wf_test
 	./$(TEST_DIR)/parse_wf_test
 
-$(TEST_DIR)/thread_wf_test: tests/thread_wf_test.c tests/test_process.c tests/test_process.h stdlib/sync.h include/safec23.h $(LIB_REL_OBJS)
+$(TEST_DIR)/thread_wf_test: tests/thread_wf_test.c $(CHECK_HARNESS) stdlib/sync.h include/safec23.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -Istdlib -pthread -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 .PHONY: thread-wf-test
-thread-wf-test: $(TEST_DIR)/thread_wf_test
-	./$(TEST_DIR)/thread_wf_test
+thread-wf-test: $(BIN_RELEASE) $(TEST_DIR)/thread_wf_test
+	./$(TEST_DIR)/thread_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/builtins_wf_test: tests/builtins_wf_test.c tests/test_process.c tests/test_process.h include/safec23.h stdlib/sync.h stdlib/vec.h stdlib/slice.h stdlib/str.h stdlib/arena.h $(LIB_REL_OBJS)
+$(TEST_DIR)/builtins_wf_test: tests/builtins_wf_test.c $(CHECK_HARNESS) include/safec23.h stdlib/sync.h stdlib/vec.h stdlib/slice.h stdlib/str.h stdlib/arena.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -Istdlib -pthread -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -510,7 +513,7 @@ $(TEST_DIR)/runtime_contract_test: tests/runtime_contract_test.c tests/runtime_c
 runtime-contract-test: $(BIN_RELEASE) $(TEST_DIR)/runtime_contract_test
 	./$(TEST_DIR)/runtime_contract_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/arena_exit_wf_test: tests/arena_exit_wf_test.c tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+$(TEST_DIR)/arena_exit_wf_test: tests/arena_exit_wf_test.c $(CHECK_HARNESS) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -518,7 +521,7 @@ $(TEST_DIR)/arena_exit_wf_test: tests/arena_exit_wf_test.c tests/test_process.c 
 arena-exit-wf-test: $(BIN_RELEASE) $(TEST_DIR)/arena_exit_wf_test
 	./$(TEST_DIR)/arena_exit_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/multi_tu_wf_test: tests/multi_tu_wf_test.c tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+$(TEST_DIR)/multi_tu_wf_test: tests/multi_tu_wf_test.c $(CHECK_HARNESS) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
@@ -550,17 +553,17 @@ $(TEST_DIR)/loop_facts_test: tests/loop_facts_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/drop_overwrite_test: tests/drop_overwrite_test.c $(LIB_REL_OBJS)
+$(TEST_DIR)/drop_overwrite_test: tests/drop_overwrite_test.c $(CHECK_HARNESS) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/lookahead_proof_test: tests/lookahead_proof_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
 
-$(TEST_DIR)/drop_glue_test: tests/drop_glue_test.c $(LIB_REL_OBJS)
+$(TEST_DIR)/drop_glue_test: tests/drop_glue_test.c $(CHECK_HARNESS) $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
-	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/select_test: tests/select_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
@@ -577,6 +580,10 @@ $(TEST_DIR)/exits_test: tests/exits_test.c $(LIB_REL_OBJS)
 $(TEST_DIR)/driver_test: tests/driver_test.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $^ && mv -f $@.new.$$$$ $@
+
+$(TEST_DIR)/test_check_test: tests/test_check_test.c $(CHECK_HARNESS) $(LIB_REL_OBJS)
+	@mkdir -p $(dir $@)
+	$(FILCC) $(CFLAGS_RELEASE) -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 
 $(TEST_DIR)/test_process_test: tests/test_process_test.c tests/test_process.c tests/test_process.h
 	@mkdir -p $(dir $@)
@@ -631,7 +638,7 @@ pre-tag: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/spec_limits $(TE
 # Every step of `make safety-test`, `make test`, `make pre-tag` and `make fuzz` is listed in
 # tests/test_plan.c; this file builds what they run.
 test: $(SAFETY_TEST_BINS)
-test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test $(TEST_DIR)/test_process_test $(TEST_DIR)/driver_test $(TEST_DIR)/ctype_test $(TEST_DIR)/exits_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/builtins_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/lookahead_proof_test
+test: $(BIN_RELEASE) $(TEST_DIR)/filcc_workflows $(TEST_DIR)/m0_common_test $(TEST_DIR)/m1_5_target_layout_test $(TEST_DIR)/smoke_c23 $(TEST_DIR)/oob_panic $(TEST_DIR)/run_m1_tests $(TEST_DIR)/run_m4_tests $(TEST_DIR)/run_m5a_abi_tests $(TEST_DIR)/run_m5b_bitfield_tests $(TEST_DIR)/run_m5c_audit_tests $(TEST_DIR)/run_m5d_stress_tests $(TEST_DIR)/run_m9a_tests $(TEST_DIR)/run_m10a_tests $(TEST_DIR)/run_m11a_locations $(TEST_DIR)/run_m13_tests $(TEST_DIR)/m14a_wave_fixtures $(TEST_DIR)/spec_limits $(TEST_DIR)/lir_op_test $(TEST_DIR)/test_process_test $(TEST_DIR)/test_check_test $(TEST_DIR)/driver_test $(TEST_DIR)/ctype_test $(TEST_DIR)/exits_test $(TEST_DIR)/lir_values_test $(TEST_DIR)/select_test $(TEST_DIR)/loop_facts_test $(TEST_DIR)/builtins_test $(TEST_DIR)/drop_glue_test $(TEST_DIR)/drop_overwrite_test $(TEST_DIR)/lookahead_proof_test
 	./$(TEST_DIR)/filcc_workflows suite test "./$(BIN_RELEASE)" "./$(TEST_DIR)" "$(NATIVE_COVERAGE_DIR)" $(NATIVE_COVERAGE_TARGETS)
 
 $(TEST_DIR)/bench_suite: tests/bench/bench_suite.c

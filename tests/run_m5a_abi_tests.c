@@ -38,8 +38,6 @@ static constexpr char SC_BIN[] = "./build/safec23";
 static constexpr char OUT_DIR[] = "build/m5a_abi";
 static constexpr int SUCCESS_CODE = 250;
 
-static ScProcResult run_cmd(const char *const argv[]) { return proc_result(run_command(argv)); }
-
 /* ---------------------------------------------------------------------------
  * Case matrix
  * ------------------------------------------------------------------------- */
@@ -320,60 +318,6 @@ static void report_exit(const char *label, int code) {
     }
 }
 
-static bool run_or_fail(const char *label, const char *const argv[]) {
-    ScProcResult r = run_cmd(argv);
-    if (r.exit_code != 0) {
-        fprintf(stderr, "FAIL [M5a ABI] %s:\n%s%s\n", label, r.stdout_buf, r.stderr_buf);
-        sc_proc_free(&r);
-        g_fail++;
-        return false;
-    }
-    sc_proc_free(&r);
-    return true;
-}
-
-static const char *const CFLAGS_ELF[] = {
-    "-c", "-std=c2x", "-O1", "-ffreestanding", "-fno-builtin", "-fPIE", "-fvisibility=hidden",
-    "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-w",
-};
-static const char *const CFLAGS_WIN[] = {
-    "-c", "-std=c2x", "-O1", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-    "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-stack-arg-probe", "-w",
-};
-
-static bool compile_host(const char *label, const char *cc, const char *target_flag,
-                         const char *const *flags, size_t nflags, const char *src, const char *obj) {
-    (void)cc; (void)target_flag; (void)flags; (void)nflags; (void)src;
-    FILE *in=fopen(obj,"rb");
-    if (!in || fgetc(in)==EOF || fclose(in)) { fprintf(stderr,"UNSUPPORTED retained input %s\n",obj); ++g_fail; return false; }
-    printf("Retained rejection subject %s %s\n",label,obj);return true;
-}
-
-static bool reject_foreign_link(const char *label, const char *const argv[]) {
-    ScProcResult result = run_cmd(argv);
-    bool ok = result.exit_code == 2 && strstr(result.stderr_buf, "error[SC0008]") != nullptr;
-    if (!ok) {
-        fprintf(stderr, "FAIL %s: expected unchecked object rejection: %s\n", label, result.stderr_buf);
-        ++g_fail;
-    }
-    sc_proc_free(&result);
-    return ok;
-}
-
-static bool native_build(const char *label, const char *triple_flag, const char *obj_flag,
-                         const char *out, const char *src) {
-    const char *foreign[] = { SC_BIN, "build", "--backend=native", triple_flag, obj_flag, "-o", out, src, nullptr };
-    const char *checked[] = { SC_BIN, "build", "--backend=native", triple_flag, "-o", out, src, nullptr };
-    return reject_foreign_link(label, foreign) && run_or_fail(label, checked);
-}
-
-static void run_and_report(const char *label, const char *const argv[]) {
-    ScProcResult r = run_cmd(argv);
-    report_exit(label, r.exit_code);
-    if (r.exit_code != SUCCESS_CODE && r.stderr_buf[0] != '\0') fprintf(stderr, "%s\n", r.stderr_buf);
-    sc_proc_free(&r);
-}
-
 int main(void) {
     (void)mkdir("build", 0755);
     (void)mkdir(OUT_DIR, 0755);
@@ -388,74 +332,7 @@ int main(void) {
     free(sb.p);
     printf("INFO [M5a ABI] generated %d aggregate shapes (1..64 bytes) into %s/abi_cases.{c,sc}\n", NCASES, OUT_DIR);
 
-    const char *src_sc = "build/m5a_abi/abi_cases.sc";
-    const char *src_c = "build/m5a_abi/abi_cases.c";
-    size_t nelf = sizeof CFLAGS_ELF / sizeof CFLAGS_ELF[0];
-    size_t nwin = sizeof CFLAGS_WIN / sizeof CFLAGS_WIN[0];
-
-    /* 1. x86_64-linux-gnu vs Clang */
-    if (compile_host("clang x86_64-linux-gnu object", "clang", "--target=x86_64-linux-gnu", CFLAGS_ELF, nelf,
-                     src_c, "build/m5a_abi/c_x64.o") &&
-        native_build("native x86_64-linux-gnu build (clang obj)", "--target=x86_64-linux-gnu",
-                     "--link-obj=build/m5a_abi/c_x64.o", "build/m5a_abi/abi_x64", src_sc)) {
-        const char *a[] = { "build/m5a_abi/abi_x64", nullptr };
-        run_and_report("SysV AMD64 checked native (Clang object rejected) (Linux)", a);
-    }
-
-    /* 2. x86_64-linux-gnu vs GCC */
-    if (true) {
-        if (compile_host("gcc x86_64-linux-gnu object", "gcc", nullptr, CFLAGS_ELF, nelf,
-                         src_c, "build/m5a_abi/c_x64_gcc.o") &&
-            native_build("native x86_64-linux-gnu build (gcc obj)", "--target=x86_64-linux-gnu",
-                         "--link-obj=build/m5a_abi/c_x64_gcc.o", "build/m5a_abi/abi_x64_gcc", src_sc)) {
-            const char *a[] = { "build/m5a_abi/abi_x64_gcc", nullptr };
-            run_and_report("SysV AMD64 checked native (GCC object rejected) (Linux)", a);
-        }
-    } else {
-        printf("SKIP [M5a ABI] gcc not found\n");
-    }
-
-    /* 3. aarch64-linux-gnu vs Clang under qemu-aarch64 */
-    if (compile_host("clang aarch64-linux-gnu object", "clang", "--target=aarch64-linux-gnu", CFLAGS_ELF, nelf,
-                     src_c, "build/m5a_abi/c_a64.o") &&
-        native_build("native aarch64-linux-gnu build", "--target=aarch64-linux-gnu",
-                     "--link-obj=build/m5a_abi/c_a64.o", "build/m5a_abi/abi_a64", src_sc)) {
-        if (has_tool("qemu-aarch64")) {
-            const char *a[] = { "qemu-aarch64", "build/m5a_abi/abi_a64", nullptr };
-            run_and_report("AAPCS64 checked native (Clang object rejected) (qemu-aarch64)", a);
-        } else {
-            printf("SKIP [M5a ABI] qemu-aarch64 not found (AArch64 build verified only)\n");
-        }
-    }
-
-    /* 4. x86_64-windows-msvc vs Clang under wine (sandboxed with firejail when present) */
-    if (compile_host("clang x86_64-windows-msvc object", "clang", "--target=x86_64-windows-msvc", CFLAGS_WIN, nwin,
-                     src_c, "build/m5a_abi/c_win.obj") &&
-        native_build("native x86_64-windows-msvc build", "--target=x86_64-windows-msvc",
-                     "--link-obj=build/m5a_abi/c_win.obj", "build/m5a_abi/abi_win.exe", src_sc)) {
-        const char *wine = file_exists("/usr/bin/wine") ? "/usr/bin/wine" : (has_tool("wine") ? "wine" : nullptr);
-        if (wine == nullptr) {
-            printf("SKIP [M5a ABI] wine not found (PE32+ build verified only)\n");
-        } else if (has_tool("firejail") && strcmp(wine, "/usr/bin/wine") == 0) {
-            const char *a[] = { "env", "WINEDEBUG=-all", "firejail", "--quiet", "--deterministic-exit-code",
-                                wine, "build/m5a_abi/abi_win.exe", nullptr };
-            run_and_report("Win64 checked native (Clang object rejected) (wine, firejail)", a);
-        } else {
-            const char *a[] = { "env", "WINEDEBUG=-all", wine, "build/m5a_abi/abi_win.exe", nullptr };
-            run_and_report("Win64 checked native (Clang object rejected) (wine)", a);
-        }
-    }
-
-    /* 5. --verify-filc: Backend A C23 + the same C side, both compiled by filcc */
-    {
-        const char *b[] = { SC_BIN, "verify-filc", "--link-obj=build/m5a_abi/abi_cases.c",
-                            "-o", "build/m5a_abi/abi_filc", src_sc, nullptr };
-        const char *checked[] = { SC_BIN, "verify-filc", "-o", "build/m5a_abi/abi_filc", src_sc, nullptr };
-        if (reject_foreign_link("verify-filc", b) && run_or_fail("verify-filc build", checked)) {
-            const char *a[] = { "build/m5a_abi/abi_filc", nullptr };
-            run_and_report("Backend A --verify-filc oracle (Fil-C)", a);
-        }
-    }
+    g_fail += nh_checked_matrix(SC_BIN, &(NhMatrix){ .tag = "M5a ABI", .dir = OUT_DIR, .name = "abi", .report = report_exit });
 
     if (g_fail != 0) {
         fprintf(stderr, "M5a ABI MATRIX: %d FAILURE(S)\n", g_fail);

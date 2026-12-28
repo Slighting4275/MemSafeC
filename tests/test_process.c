@@ -2,6 +2,7 @@
 
 #include "m13c/harness.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -17,7 +18,7 @@
     exit(1);
 }
 
-static Blob read_stream(FILE *file) {
+Blob read_stream(FILE *file) {
     REQUIRE(fseek(file, 0, SEEK_END) == 0);
     long length = ftell(file);
     REQUIRE(length >= 0 && fseek(file, 0, SEEK_SET) == 0);
@@ -39,6 +40,13 @@ Blob read_file(const char *path) {
 void write_file(const char *path, const char *text) {
     FILE *file = fopen(path, "wb");
     REQUIRE(file != nullptr && fputs(text, file) >= 0 && fclose(file) == 0);
+}
+
+/* In a child: makes descriptor fd this file. */
+static void redirect(int fd, const char *path, int flags) {
+    int opened = open(path, flags, 0644);
+    if (opened < 0 || dup2(opened, fd) < 0) _exit(126);
+    if (opened != fd) close(opened);
 }
 
 static Result run_command_impl(const char *const argv[], RunOptions options) {
@@ -66,15 +74,24 @@ static Result run_command_impl(const char *const argv[], RunOptions options) {
     pid_t pid = fork();
     REQUIRE(pid >= 0);
     if (pid == 0) {
-        int sink = options.stdout_to_fd ? options.stdout_fd : fileno(out);
-        if (dup2(sink, STDOUT_FILENO) < 0 || dup2(fileno(err), STDERR_FILENO) < 0) _exit(126);
+        if (options.cwd != nullptr && chdir(options.cwd) != 0) _exit(126);
+        if (options.close_stdio) {
+            (void)close(STDIN_FILENO);
+            (void)close(STDOUT_FILENO);
+            (void)close(STDERR_FILENO);
+        } else {
+            const char *in = options.null_stdin ? "/dev/null" : options.stdin_path;
+            int sink = options.stdout_to_fd ? options.stdout_fd : fileno(out);
+            if (dup2(sink, STDOUT_FILENO) < 0 || dup2(fileno(err), STDERR_FILENO) < 0) _exit(126);
+            if (in != nullptr) redirect(STDIN_FILENO, in, O_RDONLY);
+            if (options.stdout_path != nullptr) redirect(STDOUT_FILENO, options.stdout_path, O_WRONLY | O_CREAT | O_TRUNC);
+            if (options.stderr_path != nullptr) redirect(STDERR_FILENO, options.stderr_path, O_WRONLY | O_CREAT | O_TRUNC);
+        }
         fclose(out);
         fclose(err);
-        if (options.cwd != nullptr && chdir(options.cwd) != 0) _exit(126);
-        if (options.null_stdin) {
-            int devnull = open("/dev/null", O_RDONLY);
-            if (devnull < 0 || dup2(devnull, STDIN_FILENO) < 0) _exit(126);
-            close(devnull);
+        if (options.file_limit != 0) {
+            const struct rlimit limit = { .rlim_cur = options.file_limit, .rlim_max = options.file_limit };
+            if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR || setrlimit(RLIMIT_FSIZE, &limit) != 0) _exit(126);
         }
         if (use_prlimit) {
             execv(prlimit_argv[0], (char *const *)prlimit_argv);
@@ -291,4 +308,82 @@ Blob command_output(const char *const argv[]) {
     }
     free(result.err.data);
     return result.out;
+}
+
+TestDir make_test_dir(const char *name) {
+    TestDir dir = {};
+    int length = snprintf(dir.path, sizeof dir.path, "build/tests/%s.XXXXXX", name);
+    REQUIRE(length > 0 && (size_t)length < sizeof dir.path && mkdtemp(dir.path) != nullptr);
+    return dir;
+}
+
+TestPath test_path(const TestDir *dir, const char *file) {
+    TestPath path = {};
+    int length = snprintf(path.text, sizeof path.text, "%s/%s", dir->path, file);
+    REQUIRE(length > 0 && (size_t)length < sizeof path.text);
+    return path;
+}
+
+void remove_test_dir(const TestDir *dir) {
+    DIR *entries = opendir(dir->path);
+    REQUIRE(entries != nullptr);
+    for (const struct dirent *entry = readdir(entries); entry != nullptr; entry = readdir(entries)) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        TestPath path = test_path(dir, entry->d_name);
+        REQUIRE(unlink(path.text) == 0);
+    }
+    REQUIRE(closedir(entries) == 0 && rmdir(dir->path) == 0);
+}
+
+void compile_program(const char *compiler, const char *out, const char *const args[]) {
+    size_t count = 0;
+    while (args[count] != nullptr) ++count;
+    const char *const head[] = { compiler, "build", "--no-review", "-o", out };
+    static constexpr size_t fixed = sizeof head / sizeof head[0];
+    const char **argv = malloc((fixed + count + 1) * sizeof *argv);
+    REQUIRE(argv != nullptr);
+    memcpy(argv, head, sizeof head);
+    memcpy(argv + fixed, args, (count + 1) * sizeof *argv);
+    Result result = run_command_timeout(argv, 120);
+    if (result.status != 0) {
+        fprintf(stderr, "FAIL [test harness] exit %d:", result.status);
+        for (size_t i = 0; argv[i] != nullptr; ++i) fprintf(stderr, " %s", argv[i]);
+        fprintf(stderr, "\n%s%s", result.out.data, result.err.data);
+        exit(1);
+    }
+    free(argv);
+    free_result(result);
+}
+
+const char *const test_build_names[TEST_BUILDS] = { "filcc", "native", "native --retain-bounds-checks" };
+
+TestBuilds compile_each_way(const char *compiler, const TestDir *dir, const char *name, const char *text) {
+    static const char *const flags[TEST_BUILDS][2] = {
+        { "--backend=filcc" }, { "--backend=native" }, { "--backend=native", "--retain-bounds-checks" },
+    };
+    char file[128];
+    int length = snprintf(file, sizeof file, "%s.sc", name);
+    REQUIRE(length > 0 && (size_t)length < sizeof file);
+    TestPath source = test_path(dir, file);
+    write_file(source.text, text);
+    TestBuilds builds = {};
+    for (size_t i = 0; i < TEST_BUILDS; ++i) {
+        snprintf(file, sizeof file, "%s_%zu", name, i);
+        builds.path[i] = test_path(dir, file);
+        compile_program(compiler, builds.path[i].text, (const char *const[]){ source.text, flags[i][0], flags[i][1], nullptr });
+    }
+    return builds;
+}
+
+void expect_output(const char *compiler, const TestDir *dir, const char *name, const char *text, const char *out) {
+    TestBuilds builds = compile_each_way(compiler, dir, name, text);
+    for (size_t i = 0; i < TEST_BUILDS; ++i) {
+        Result r = run_command_timeout((const char *const[]){ builds.path[i].text, nullptr }, 60);
+        if (r.status != 0 || strcmp(r.out.data, out) != 0 || r.err.size != 0) {
+            fprintf(stderr, "FAIL [test harness] %s on %s: exit %d, expected 0\nexpected: %s\nprinted: %s\n%s\n", name,
+                    test_build_names[i], r.status, out, r.out.data, r.err.data);
+            exit(1);
+        }
+        free_result(r);
+    }
 }
