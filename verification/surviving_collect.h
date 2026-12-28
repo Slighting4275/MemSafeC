@@ -66,7 +66,7 @@ static void surviving_collect(ScArena *arena) {
             sc_bitset_clear_all(&value);
             sc_bitset_set(&value,v);
             sc_region_mutations(&ck,&targets,j+1);
-            sc_region_apply_effect(&ck,cells,&targets,0,&value,cond);
+            sc_region_apply_effect(&ck,cells,&targets,0,1,&value,cond);
             CHECK(sc_bitset_test(&ck.summary.mutates,d+3));
             CHECK(ck.summary.written_fields[d]==(j&&d==(m&1)?0:j+1));
             for(unsigned k=0;k<2;k++){

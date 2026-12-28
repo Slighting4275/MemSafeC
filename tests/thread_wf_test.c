@@ -1871,6 +1871,39 @@ static void test_group9_lock_order(void) {
     }
 }
 
+/* ------------------------------------------------------------------------- *
+ * Group 10: References at any depth, and mutexes behind pointers (ADR 0010)
+ * ------------------------------------------------------------------------- */
+typedef struct ReferenceCase {
+    const char *label, *code, *body; /* No code if the program is valid. */
+} ReferenceCase;
+
+typedef struct ReferenceGroup {
+    const char *label, *prelude;
+    const ReferenceCase *cases;
+    size_t count;
+} ReferenceGroup;
+
+#include "reference_cases.inc"
+
+static void test_group10_references(void) {
+    size_t refused = 0, valid = 0;
+    for (size_t g = 0; g < sizeof reference_groups / sizeof *reference_groups; ++g) {
+        const ReferenceGroup *group = &reference_groups[g];
+        for (size_t i = 0; i < group->count; ++i) {
+            const ReferenceCase *c = &group->cases[i];
+            char text[8192], label[128];
+            const int len = snprintf(text, sizeof text, "%s%s", group->prelude, c->body);
+            REQUIRE(len > 0 && (size_t)len < sizeof text);
+            const int name = snprintf(label, sizeof label, "%s: %s", group->label, c->label);
+            REQUIRE(name > 0 && (size_t)name < sizeof label);
+            if (c->code == nullptr) { expect_pass(label, text); ++valid; }
+            else { expect_fail(label, text, c->code); ++refused; }
+        }
+    }
+    printf("PASS [thread_wf_test] ADR 0010: %zu refused and %zu valid programs with references at depth\n", refused, valid);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--probe") == 0) {
         return run_thread_trap_probe(argv[2]);
@@ -1886,6 +1919,7 @@ int main(int argc, char **argv) {
     test_group7_cfg_lock_guards(argv[1], &dir);
     test_group8_thread_spawn_and_scope(argv[0], argv[1], &dir);
     test_group9_lock_order();
+    test_group10_references();
     remove_test_dir(&dir);
     puts("PASS [thread_wf_test] MSC-017 restrict/alias, MSC-019 Sync/TLS/Atomic, MSC-020/021 locks/escapes, sync.h traps & contention");
     puts("PASS [thread_wf_test] Wave B: MSC-017 Cell/flowck, MSC-019 Send/Core5, MSC-020/021 CFG lock-guards/loans & Fil-C exec");

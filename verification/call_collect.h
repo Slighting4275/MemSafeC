@@ -161,7 +161,7 @@ static void call_collect(ScArena *arena) {
     ScBitSet mapped=sc_bitset_new(arena,8);
     for(unsigned first=1;first<4;first++)for(unsigned second=1;second<4;second++){
         state[0].words[0]=first<<3;state[1].words[0]=second<<3;
-        sc_region_substitute(&ck,state,&call,summary,returns,&mapped);
+        sc_region_substitute(&ck,state,&call,summary,returns,(ScRegionWant){},&mapped);
         unsigned possible=0;
         for(unsigned x=0;x<2;x++)for(unsigned y=0;y<2;y++){
             if(!(first&(1u<<x))||!(second&(1u<<y)))continue;
@@ -176,11 +176,11 @@ static void call_collect(ScArena *arena) {
     }
     CHECK(paths==16&&extra==4);
     state[0].words[0]=1;
-    sc_region_substitute(&ck,state,&call,summary,returns,&mapped);
+    sc_region_substitute(&ck,state,&call,summary,returns,(ScRegionWant){},&mapped);
     CHECK(sc_bitset_test(&mapped,7));
-    sc_region_apply_effect(&ck,state,state,1,state+2,false);
+    sc_region_apply_effect(&ck,state,state,1,2,state+2,false);
     state[1].words[0]=1;
-    sc_region_substitute(&ck,state,&call,summary,returns,&mapped);
+    sc_region_substitute(&ck,state,&call,summary,returns,(ScRegionWant){},&mapped);
     CHECK(mapped.words[0]==129);
     /* Conflict scans cross zero words and an incomplete tail word. */
     ScLoan loans[130]={};

@@ -481,7 +481,7 @@ $(TEST_DIR)/parse_wf_test: tests/parse_wf_test.c src/front/parse.c $(filter-out 
 parse-wf-test: $(TEST_DIR)/parse_wf_test
 	./$(TEST_DIR)/parse_wf_test
 
-$(TEST_DIR)/thread_wf_test: tests/thread_wf_test.c $(CHECK_HARNESS) stdlib/sync.h include/safec23.h $(LIB_REL_OBJS)
+$(TEST_DIR)/thread_wf_test: tests/thread_wf_test.c tests/reference_cases.inc $(CHECK_HARNESS) stdlib/sync.h include/safec23.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -Istdlib -pthread -o $@.new.$$$$ $(filter %.c %.o,$^) && mv -f $@.new.$$$$ $@
 

@@ -112,7 +112,7 @@ static void scaling_model(ScArena *arena) {
                     if(binding&16)image|=member?16:1u<<(9%6);
                     if(binding&32)image|=1u<<((12+member)%6);
                 }
-                sc_region_substitute(&ck,state,&call,&sum,&seed,&mapped);
+                sc_region_substitute(&ck,state,&call,&sum,&seed,(ScRegionWant){},&mapped);
                 CHECK(mapped.words[0]==image);
                 sc_region_mutations(&ck,&mapped,step+1);
                 for(unsigned lane=0;lane<3;lane++){

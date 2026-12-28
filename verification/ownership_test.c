@@ -139,14 +139,14 @@ static void indirect_calls(ScArena *arena) {
         for (unsigned i=0;i<4;i++) entry[1+i].words[0]=((bits>>(3+2*i))&3)<<3;
         ScRegionInput in={.member=member};
         sc_bitset_clear_all(&out);
-        sc_region_substitute_input(&check,entry,&call,&in,&out);
+        sc_region_substitute_input(&check,entry,&call,&in,(ScRegionWant){},&out);
         uint64_t want=0;
         if (roots&1) want|=entry[1+member].words[0];
         if (roots&2) want|=entry[3+member].words[0];
         CHECK(out.words[0]==want);
         in=(ScRegionInput){.member=SC_LOCAL_NONE,.projection=member+1,.address_count=3};
         sc_bitset_clear_all(&out);
-        sc_region_substitute_input(&check,entry,&call,&in,&out);
+        sc_region_substitute_input(&check,entry,&call,&in,(ScRegionWant){},&out);
         CHECK(out.words[0]==(entry[0].words[0]<<(member+1)));
     }
     ScMirScope root={},left={&root,1},right={&root,1},deep={&left,2};
@@ -171,7 +171,7 @@ static void alias_writes(ScArena *arena) {
         state.words[0] = old;
         targets.words[0] = possible;
         value.words[0] = incoming;
-        sc_region_apply_effect(&check,&state,&targets,0,&value,possible != 1);
+        sc_region_apply_effect(&check,&state,&targets,0,1,&value,possible != 1);
         CHECK(state.words[0] == ((preserve ? old : 0) | ((possible & 1) ? incoming : 0)));
     }
 }
