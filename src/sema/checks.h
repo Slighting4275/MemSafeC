@@ -28,6 +28,8 @@ typedef struct ScIndexPlan {
     ScIndexKind kind;
     bool check_bounds;
     const ScExpr *argv_count;
+    /* The base must be fixed before the index is evaluated (see below). */
+    bool base_first;
 } ScIndexPlan;
 
 /* Access kind survives bounds-check elision. */
@@ -41,14 +43,29 @@ ScIndexPlan sc_index_plan(const ScExpr *index, bool retain_bounds_checks);
 
 /* Evaluating the expression may write, call, or move. */
 bool sc_has_effects(const ScExpr *e);
-/* The subscript's base must be fixed before its index is evaluated. */
-bool sc_index_base_first(const ScExpr *index);
 /* An assignment evaluates its value and then its target, so that the value
  * cannot leave the target's address dangling (ADR 0002). A target with side
  * effects of its own is evaluated first. Neither holds when the order cannot
  * be observed. */
 bool sc_assign_target_first(const ScExpr *assign);
 bool sc_assign_value_first(const ScExpr *assign);
+
+/*
+ * A call evaluates the pointer it goes through, then the arguments in source
+ * order, and then runs. The callee gets each argument as it was when it was
+ * evaluated.
+ */
+typedef struct ScCallPlan {
+    const ScType *signature; /* The function type, or nullptr if the callee has none. */
+    bool through_pointer;    /* The callee is a pointer: evaluate it first. */
+} ScCallPlan;
+
+ScCallPlan sc_call_plan(const ScExpr *call);
+/* The declared type of parameter i, or nullptr if there is none. */
+ScType *sc_call_param(const ScExpr *call, size_t i);
+/* Argument i is a record or slice that a later argument could change: copy it
+ * when it is evaluated. A scalar is always held as a value. */
+bool sc_call_holds_arg(const ScExpr *call, size_t i);
 
 ScExtentCheck sc_extent_check(ScExpr *call, const ScBuiltin *builtin);
 

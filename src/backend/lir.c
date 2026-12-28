@@ -1117,7 +1117,8 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         return base_addr;
     }
     if (e->kind == SC_EXPR_INDEX) {
-        /* A base that is itself a sub-slice or conditional is evaluated before the index, as in Backend A. */
+        /* A base that makes a new slice needs a place for it. Make it now, so
+         * that of two traps the base's comes first, as in Backend A. */
         const ScExpr *base = e->index.base;
         uint32_t sl_addr = SC_VREG_NONE;
         if ((base->kind == SC_EXPR_SUBSLICE || base->kind == SC_EXPR_TERNARY || lir_is_argument_bytes(base)) &&
@@ -1127,7 +1128,7 @@ static uint32_t lir_lower_lvalue_addr_impl(ScLirLower *lc, const ScExpr *e) {
         bool retain = lc->prog->retain_bounds_checks;
         ScIndexPlan plan = sc_index_plan(e, retain);
         uint32_t first = SC_VREG_NONE;
-        if (sc_index_base_first(e)) {
+        if (plan.base_first) {
             if (plan.kind == SC_INDEX_SLICE) {
                 /* The index may store to the slice variable: hold its value. */
                 if (sl_addr == SC_VREG_NONE) sl_addr = lir_aggregate_temp(lc, base, base->ty, 8);
@@ -2153,17 +2154,16 @@ static uint32_t lir_f32_to_f64(ScLirLower *lc, uint32_t v) {
  * holds the returned value.
  */
 static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
-    const ScType *cty = e->call.callee->ty;
-    bool indirect = cty != nullptr && cty->kind == SC_TY_PTR;
-    const ScType *fty = indirect ? cty->ptr.inner : cty;
-    bool has_fty = fty != nullptr && fty->kind == SC_TY_FUNC;
+    ScCallPlan plan = sc_call_plan(e);
+    bool indirect = plan.through_pointer;
     size_t n = e->call.arg_count;
 
     ScType **ptys = sc_arena_alloc_array(lc->arena, ScType *, n > 0 ? n : 1);
     for (size_t i = 0; i < n; ++i) {
-        ptys[i] = (has_fty && i < fty->func.param_count) ? fty->func.params[i] : e->call.args[i]->ty;
+        ptys[i] = sc_call_param(e, i);
+        if (ptys[i] == nullptr) ptys[i] = e->call.args[i]->ty;
     }
-    const ScType *rty = has_fty ? fty->func.ret : e->ty;
+    const ScType *rty = plan.signature != nullptr ? plan.signature->func.ret : e->ty;
 
     ScAbiSig sig;
     if (!sc_abi_compute_sig(lc->arena, lc->target, rty, ptys, n, &sig)) {
@@ -2172,7 +2172,8 @@ static uint32_t lir_lower_abi_call(ScLirLower *lc, const ScExpr *e) {
         return lir_k(lc, 0);
     }
 
-    /* Q6: strict left-to-right evaluation: the called pointer, then the arguments. */
+    /* Q6: the called pointer, then the arguments (sc_call_plan). Every record or
+     * slice is copied here, also those sc_call_holds_arg lets a backend skip. */
     uint32_t fn_ptr = indirect ? lir_lower_expr(lc, e->call.callee) : SC_VREG_NONE;
     uint32_t *vals = sc_arena_alloc_array(lc->arena, uint32_t, n > 0 ? n : 1);
     for (size_t i = 0; i < n; ++i) {
@@ -2337,7 +2338,7 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
             args[ai++] = len_v;
         } else {
             uint32_t value = lir_lower_expr(lc, ae);
-            if (guarded) value = lir_coerce(lc, value, ae, e->call.callee->ty->func.params[i]);
+            if (guarded) value = lir_coerce(lc, value, ae, sc_call_param(e, i));
             if (guarded && i == plan.length_arg) count = value;
             args[ai++] = value;
         }

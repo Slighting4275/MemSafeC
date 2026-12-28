@@ -915,16 +915,14 @@ static void sc_plan_owners(ScTypeChecker *tc, ScExpr *e, bool moved) {
             sc_plan_owners(tc, e->ternary.else_expr, moved || dropped);
             break;
         case SC_EXPR_CALL: {
-            const ScType *fn = e->call.callee->ty;
-            if (fn != nullptr && fn->kind == SC_TY_PTR) fn = fn->ptr.inner;
-            bool typed = fn != nullptr && fn->kind == SC_TY_FUNC;
+            const ScType *fn = sc_call_plan(e).signature;
             sc_plan_owners(tc, e->call.callee, false);
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 /* Without a parameter type the callee is assumed to take it. */
-                bool takes = !typed || i >= fn->func.param_count || sc_type_is_owned(fn->func.params[i]);
+                bool takes = fn == nullptr || i >= fn->func.param_count || sc_type_is_owned(fn->func.params[i]);
                 sc_plan_owners(tc, e->call.args[i], takes);
             }
-            if (typed && tc->owner_count != owners && e->call.sequence == nullptr) sc_plan_call_sequence(tc, e, fn);
+            if (fn != nullptr && tc->owner_count != owners && e->call.sequence == nullptr) sc_plan_call_sequence(tc, e, fn);
             break;
         }
         case SC_EXPR_MEMBER:

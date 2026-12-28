@@ -595,11 +595,10 @@ static bool sc_rewrites_place(const ScExpr *place, ScRewrite what) {
 static bool sc_may_rewrite(const ScExpr *e, ScRewrite what);
 
 static bool sc_call_may_rewrite(const ScExpr *e, ScRewrite what) {
-    const ScType *fty = e->call.callee->ty;
-    if (fty->kind == SC_TY_PTR) fty = fty->ptr.inner;
     for (size_t i = 0; i < e->call.arg_count; ++i) {
         const ScExpr *arg = e->call.args[i];
-        const ScType *param = fty->kind == SC_TY_FUNC && i < fty->func.param_count ? fty->func.params[i] : arg->ty;
+        const ScType *param = sc_call_param(e, i);
+        if (param == nullptr) param = arg->ty;
         if (!what.whole && sc_type_is_mut_borrow(param) && sc_root_variable(arg) == what.root) return true;
         if (sc_type_is_shared_borrow(param) && arg->kind == SC_EXPR_UNARY && arg->unary.op == SC_TOK_AMP) {
             if (sc_may_rewrite(arg->unary.operand, what)) return true;
@@ -694,11 +693,9 @@ static void sc_expect_selects(ScLowerCtx *lc, const ScExpr *e, const ScType *exp
         bool is_const = expected_ty != nullptr && expected_ty->kind == SC_TY_SLICE && expected_ty->slice.is_const_elem;
         if (!e->ty->slice.is_const_elem && !is_const) sc_expect_select(lc, e->subslice.base, true);
     } else if (e->kind == SC_EXPR_CALL) {
-        const ScType *fty = e->call.callee->ty;
-        if (fty != nullptr && fty->kind == SC_TY_PTR) fty = fty->ptr.inner;
-        if (fty == nullptr || fty->kind != SC_TY_FUNC) return;
-        for (size_t i = 0; i < e->call.arg_count && i < fty->func.param_count; ++i) {
-            if (e->call.args[i]->ty->kind == SC_TY_ARRAY && sc_type_is_mut_borrow(fty->func.params[i])) {
+        for (size_t i = 0; i < e->call.arg_count; ++i) {
+            const ScType *param = sc_call_param(e, i);
+            if (param != nullptr && e->call.args[i]->ty->kind == SC_TY_ARRAY && sc_type_is_mut_borrow(param)) {
                 sc_expect_select(lc, e->call.args[i], true);
             }
         }
@@ -790,7 +787,7 @@ static uint32_t sc_lower_expr(ScLowerCtx *lc, const ScExpr *e, ScType *expected_
     lc->callee = nullptr;
     lc->assign = nullptr;
     if (is_value && !outer_assign->retarget) sc_hold_owners(lc, outer_assign);
-    if (e->kind == SC_EXPR_CALL && e->call.callee->ty != nullptr && e->call.callee->ty->kind == SC_TY_PTR) {
+    if (e->kind == SC_EXPR_CALL && sc_call_plan(e).through_pointer) {
         lc->callee = e->call.callee;
     } else if (e->kind == SC_EXPR_BINARY && sc_is_assign_tok(e->binary.op)) {
         const ScExpr *lhs = e->binary.lhs;

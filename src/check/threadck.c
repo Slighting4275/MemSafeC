@@ -1,5 +1,6 @@
 #include "check/check.h"
 #include "sema/ast_query.h"
+#include "sema/checks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1295,9 +1296,8 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
             bool is_thread_scope_spawn = builtin == SC_BI_THREAD_SCOPE_SPAWN;
 
             /* 1. Interprocedural [[sc::requires_lock]] check at call site (initializers only; function bodies use CFG pass) */
-            const ScType *cty = e->call.callee->ty;
-            const ScType *fty = (cty != nullptr && cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
-            if (tc->emit_diags && tc->check_locks_in_ast && fty != nullptr && fty->kind == SC_TY_FUNC) {
+            const ScType *fty = sc_call_plan(e).signature;
+            if (tc->emit_diags && tc->check_locks_in_ast && fty != nullptr) {
                 for (uint8_t li = 0; li < fty->func.requires_lock_count; ++li) {
                     if (!sc_lock_held(tc, fty->func.requires_locks[li])) {
                         sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0703", e->span,
@@ -1341,7 +1341,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
                     size_t lid = sc_find_local(tc, arg->ident);
                     if (lid != SIZE_MAX) sc_check_local_borrow_valid(tc, lid, arg->span);
                 }
-                const ScType *param_ty = (fty != nullptr && fty->kind == SC_TY_FUNC && i < fty->func.param_count)
+                const ScType *param_ty = (fty != nullptr && i < fty->func.param_count)
                                              ? fty->func.params[i]
                                              : nullptr;
                 bool prev_shared = tc->treat_borrow_shared;
@@ -1550,7 +1550,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
             /* 5. Conservative escape / taint propagation through out-param arguments */
             ScRefOrigin escaping_args = {};
             for (size_t i = 0; i < nargs; ++i) {
-                bool noescape = (fty != nullptr && fty->kind == SC_TY_FUNC && i < fty->func.param_count &&
+                bool noescape = (fty != nullptr && i < fty->func.param_count &&
                                  fty->func.params[i]->kind == SC_TY_PTR && fty->func.params[i]->ptr.is_noescape);
                 if (!noescape) {
                     escaping_args = sc_origin_merge(escaping_args, arg_origins[i]);
@@ -1558,7 +1558,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
             }
             if (escaping_args.from_tls || escaping_args.from_guarded) {
                 for (size_t k = 0; k < nargs; ++k) {
-                    const ScType *pt = (fty != nullptr && fty->kind == SC_TY_FUNC && k < fty->func.param_count)
+                    const ScType *pt = (fty != nullptr && k < fty->func.param_count)
                                            ? fty->func.params[k]
                                            : e->call.args[k]->ty;
                     if (!sc_type_is_out_param_ref(pt)) continue;
@@ -2628,9 +2628,8 @@ static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool al
             if (sc_lcfg_lower_lock_builtin(cfg, e, &res)) break;
 
             (void)sc_lcfg_lower_expr(cfg, e->call.callee, false);
-            const ScType *cty = e->call.callee->ty;
-            const ScType *fty = (cty != nullptr && cty->kind == SC_TY_PTR) ? cty->ptr.inner : cty;
-            if (fty != nullptr && fty->kind == SC_TY_FUNC) {
+            const ScType *fty = sc_call_plan(e).signature;
+            if (fty != nullptr) {
                 for (uint8_t li = 0; li < fty->func.requires_lock_count; ++li) {
                     size_t mi = sc_find_global(cfg->tc, fty->func.requires_locks[li]);
                     if (mi != SIZE_MAX) {
@@ -2672,7 +2671,7 @@ static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool al
                         .local = av.loan_local,
                     });
                 }
-                bool noescape = (fty != nullptr && fty->kind == SC_TY_FUNC && i < fty->func.param_count &&
+                bool noescape = (fty != nullptr && i < fty->func.param_count &&
                                  fty->func.params[i]->kind == SC_TY_PTR && fty->func.params[i]->ptr.is_noescape);
                 if (ret_tmp != SC_LOCK_LOCAL_NONE && !noescape) {
                     sc_lcfg_bind_loan(cfg, ret_tmp, av, false, e->span);

@@ -97,3 +97,7 @@ _Avoid_: FFI compiler, trusted bindgen
 **Built-in**:
 A function every program may call without declaring it, such as `sc_memcpy`. It is one row of the built-in table, which holds its name, types, safety contract and where its C23 definition is. A declaration of the same name in a program hides it.
 _Avoid_: intrinsic, runtime function
+
+**Order plan**:
+What must be evaluated first in a call or a subscript, and what must be copied before a later part can change it. It is decided once, and both backends follow it.
+_Avoid_: evaluation strategy, sequencing

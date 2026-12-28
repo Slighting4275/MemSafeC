@@ -3,15 +3,15 @@
 #include "sema/ast_query.h"
 #include "sema/type.h"
 
-ScIndexPlan sc_index_plan(const ScExpr *e, bool retain_bounds_checks) {
+static ScIndexPlan sc_index_check(const ScExpr *e, bool retain_bounds_checks) {
     if (e->index.cstr_bytes) return (ScIndexPlan){ .kind = SC_INDEX_CSTR, .check_bounds = true };
     bool check = retain_bounds_checks || !e->index.bounds_elided;
     if (e->index.crt_argc != nullptr) {
         return (ScIndexPlan){ .kind = SC_INDEX_ARGV, .check_bounds = check, .argv_count = e->index.crt_argc };
     }
     const ScType *base = e->index.base->ty;
-    if (base != nullptr && base->kind == SC_TY_ARRAY) return (ScIndexPlan){ SC_INDEX_ARRAY, check, nullptr };
-    if (base != nullptr && base->kind == SC_TY_SLICE) return (ScIndexPlan){ SC_INDEX_SLICE, check, nullptr };
+    if (base != nullptr && base->kind == SC_TY_ARRAY) return (ScIndexPlan){ .kind = SC_INDEX_ARRAY, .check_bounds = check };
+    if (base != nullptr && base->kind == SC_TY_SLICE) return (ScIndexPlan){ .kind = SC_INDEX_SLICE, .check_bounds = check };
     return (ScIndexPlan){ .kind = SC_INDEX_RAW };
 }
 
@@ -35,7 +35,7 @@ static bool sc_is_fixed_place(const ScExpr *e) {
         if (e->kind == SC_EXPR_MEMBER && !e->member.is_arrow) {
             e = e->member.base;
         } else if (e->kind == SC_EXPR_INDEX && e->index.index->kind == SC_EXPR_INT &&
-                   sc_index_plan(e, false).kind == SC_INDEX_ARRAY) {
+                   sc_index_check(e, false).kind == SC_INDEX_ARRAY) {
             e = e->index.base;
         } else {
             return false;
@@ -43,11 +43,17 @@ static bool sc_is_fixed_place(const ScExpr *e) {
     }
 }
 
-bool sc_index_base_first(const ScExpr *e) {
+static bool sc_index_base_first(const ScExpr *e, ScIndexKind kind) {
     const ScExpr *base = e->index.base, *index = e->index.index;
     if (sc_has_effects(base)) return index->kind != SC_EXPR_INT;
     if (!sc_has_effects(index)) return false;
-    return sc_index_plan(e, false).kind != SC_INDEX_ARRAY || !sc_is_fixed_place(base);
+    return kind != SC_INDEX_ARRAY || !sc_is_fixed_place(base);
+}
+
+ScIndexPlan sc_index_plan(const ScExpr *e, bool retain_bounds_checks) {
+    ScIndexPlan plan = sc_index_check(e, retain_bounds_checks);
+    plan.base_first = sc_index_base_first(e, plan.kind);
+    return plan;
 }
 
 bool sc_assign_target_first(const ScExpr *e) {
@@ -57,6 +63,30 @@ bool sc_assign_target_first(const ScExpr *e) {
 
 bool sc_assign_value_first(const ScExpr *e) {
     return !sc_has_effects(e->binary.lhs) && sc_has_effects(e->binary.rhs) && !sc_is_fixed_place(e->binary.lhs);
+}
+
+ScCallPlan sc_call_plan(const ScExpr *call) {
+    const ScType *callee = call->call.callee->ty;
+    bool through_pointer = callee != nullptr && callee->kind == SC_TY_PTR;
+    if (through_pointer) callee = callee->ptr.inner;
+    return (ScCallPlan){
+        .signature = callee != nullptr && callee->kind == SC_TY_FUNC ? callee : nullptr,
+        .through_pointer = through_pointer,
+    };
+}
+
+ScType *sc_call_param(const ScExpr *call, size_t i) {
+    const ScType *signature = sc_call_plan(call).signature;
+    return signature != nullptr && i < signature->func.param_count ? signature->func.params[i] : nullptr;
+}
+
+bool sc_call_holds_arg(const ScExpr *call, size_t i) {
+    ScTypeKind kind = call->call.args[i]->ty->kind;
+    if (kind != SC_TY_STRUCT && kind != SC_TY_SLICE) return false;
+    while (++i < call->call.arg_count) {
+        if (sc_has_effects(call->call.args[i])) return true;
+    }
+    return false;
 }
 
 static const ScExpr *sc_byte_slice_subscript(const ScExpr *buffer) {

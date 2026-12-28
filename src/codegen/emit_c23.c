@@ -709,7 +709,7 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScB
             fprintf(em->out, "; size_t _sc_index%zu; ", i);
         }
         snprintf(name, sizeof name, "_sc_arg%zu", i);
-        const ScType *param = call->call.callee->ty->func.params[i];
+        const ScType *param = sc_call_param(call, i);
         sc_emit_type(em, param, name, false);
         fputs("; ", em->out);
     }
@@ -736,7 +736,7 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScB
         fprintf(em->out, "_sc_arg%zu = (", i);
         if (i == 0 && check->stdout_byte_arg) fputs("(const char *)", em->out);
         if (index != nullptr) fprintf(em->out, "&_sc_slice%zu.ptr[_sc_index%zu]", i, i);
-        else sc_emit_expr(em, call->call.args[i], true, call->call.callee->ty->func.params[i]);
+        else sc_emit_expr(em, call->call.args[i], true, sc_call_param(call, i));
         fputs("), ", em->out);
     }
     sc_emit_expr(em, call->call.callee, false, nullptr);
@@ -748,16 +748,14 @@ static void sc_emit_byte_slice_call(ScEmitter *em, const ScExpr *call, const ScB
     fputs(")); })", em->out);
 }
 
-static void sc_emit_call_arg(ScEmitter *em, const ScExpr *call, size_t index, const ScType *param) {
+static void sc_emit_call_arg(ScEmitter *em, const ScExpr *call, size_t index) {
+    const ScType *param = sc_call_param(call, index);
     bool stdout_byte_arg = index == 0 && call->call.extent_check != nullptr &&
                            call->call.extent_check->stdout_byte_arg;
     /* The back end copies a named record or slice argument at the call itself,
      * after a later argument could have changed it. */
     const ScExpr *arg = call->call.args[index];
-    bool hold = false;
-    if (arg->ty->kind == SC_TY_STRUCT || arg->ty->kind == SC_TY_SLICE) {
-        for (size_t i = index + 1; i < call->call.arg_count; ++i) hold |= sc_has_effects(call->call.args[i]);
-    }
+    bool hold = sc_call_holds_arg(call, index);
     /* Only drop glue passes a const or volatile object to a function that takes a
      * mutable one: the program can no longer use the value. */
     const ScType *object = arg->ty->kind == SC_TY_PTR ? arg->ty->ptr.inner : nullptr;
@@ -818,7 +816,7 @@ static void sc_emit_sequenced_call(ScEmitter *em, const ScExpr *call) {
     }
     for (size_t i = 0; i < call->call.arg_count; ++i) {
         fprintf(em->out, "_sc_arg_%zu_%zu = &(typeof(*_sc_arg_%zu_%zu)){ .value = (", plan->id, i, plan->id, i);
-        sc_emit_call_arg(em, call, i, plan->signature->func.params[i]);
+        sc_emit_call_arg(em, call, i);
         fputs(") }, ", em->out);
     }
     if (plan->indirect) fprintf(em->out, "_sc_callee_%zu", plan->id);
@@ -848,7 +846,7 @@ static void sc_emit_spawn_call(ScEmitter *em, const ScExpr *e) {
         for (size_t i = 0; i < e->call.arg_count; ++i) {
             fprintf(em->out, "_sc_arg_%zu_%zu = &(typeof(*_sc_arg_%zu_%zu)){ .value = (",
                     plan->id, i, plan->id, i);
-            sc_emit_call_arg(em, e, i, plan->signature->func.params[i]);
+            sc_emit_call_arg(em, e, i);
             fputs(") }, ", em->out);
         }
         fprintf(em->out, "%s%zu(", pfx, sp->id);
@@ -862,7 +860,7 @@ static void sc_emit_spawn_call(ScEmitter *em, const ScExpr *e) {
     fprintf(em->out, "%s%zu(", pfx, sp->id);
     for (size_t i = 0; i < e->call.arg_count; ++i) {
         if (i > 0) fputs(", ", em->out);
-        sc_emit_call_arg(em, e, i, e->call.callee->ty->func.params[i]);
+        sc_emit_call_arg(em, e, i);
     }
     fputc(')', em->out);
 }
@@ -1489,14 +1487,9 @@ static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, 
             }
             sc_emit_expr(em, e->call.callee, false, nullptr);
             fputc('(', em->out);
-            const ScType *cty = e->call.callee->ty;
-            if (cty != nullptr && cty->kind == SC_TY_PTR) cty = cty->ptr.inner;
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 if (i > 0) fputs(", ", em->out);
-                const ScType *pty = (cty != nullptr && cty->kind == SC_TY_FUNC && i < cty->func.param_count)
-                                        ? cty->func.params[i]
-                                        : nullptr;
-                sc_emit_call_arg(em, e, i, pty);
+                sc_emit_call_arg(em, e, i);
             }
             fputc(')', em->out);
             break;
@@ -1524,7 +1517,7 @@ static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, 
         case SC_EXPR_INDEX: {
             const ScType *bty = e->index.base->ty;
             ScIndexPlan plan = sc_index_plan(e, false);
-            bool base_first = sc_index_base_first(e);
+            bool base_first = plan.base_first;
             if (plan.kind == SC_INDEX_ARRAY && !em->static_init && (plan.check_bounds || base_first) &&
                 sc_emit_is_temporary_array(e->index.base)) {
                 /* The array ends with the expression it appears in, so no

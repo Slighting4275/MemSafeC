@@ -6,6 +6,7 @@
 
 #include "driver/frontend.h"
 #include "sema/ast_query.h"
+#include "sema/checks.h"
 #include "test_process.h"
 
 #include <string.h>
@@ -70,22 +71,95 @@ static void visit_stmt(Visit *v, const ScStmt *s) {
     }
 }
 
+/* The order plans of sema/checks.h. Each function returns one call or
+ * subscript, and `expect` says what its plan must be. */
+static constexpr char ORDER_PROGRAM[] =
+    "struct P { int a; int m[2]; };\n"
+    "struct H { int (*p)(int); };\n"
+    "static int one(int x) { return x; }\n"
+    "static size_t at(size_t *i) { return ++*i; }\n"
+    "static int two(struct P p, int n) { return p.a + n; }\n"
+    "static int pair(struct P p, struct P q) { return p.a + q.a; }\n"
+    "static int part(int[_Slice] s, size_t n) { return s[0] + (int)n; }\n"
+    "static int scalar(int a, size_t n) { return a + (int)n; }\n"
+    "static int[_Slice] same(int[_Slice] s) { return s; }\n"
+    "int call_direct(void) { return one(1); }\n"
+    "int call_pointer(int (*f)(int)) { return f(1); }\n"
+    "int call_field(struct H *h) { return h->p(1); }\n"
+    "int hold_record(struct P p) { return two(p, one(1)); }\n"
+    "int hold_slice(int[_Slice] s, size_t i) { return part(s, at(&i)); }\n"
+    "int free_record(struct P p) { return two(p, 1); }\n"
+    "int free_last(struct P p) { return pair((struct P){ .a = one(1) }, p); }\n"
+    "int free_scalar(int a, size_t i) { return scalar(a, at(&i)); }\n"
+    "int index_plain(int[_Slice] s, size_t i) { return s[i]; }\n"
+    "int index_slice(int[_Slice] s, size_t i) { return s[at(&i)]; }\n"
+    "int index_made(int[_Slice] s, size_t i) { return same(s)[i]; }\n"
+    "int index_array(size_t i) { int a[2] = { 1, 2 }; return a[at(&i)]; }\n"
+    "int index_inner(size_t i, size_t j) { int a[2][2] = {}; return a[j][at(&i)]; }\n"
+    "int index_fixed(size_t i) { struct P p[2] = {}; return p[1].m[at(&i)]; }\n"
+    "int main(void) { return 0; }\n";
+
+static const struct {
+    const char *function;
+    bool through_pointer, holds_first, base_first;
+} ORDER[] = {
+    { "call_direct", false, false, false },  { "call_pointer", true, false, false },
+    { "call_field", true, false, false },    { "hold_record", false, true, false },
+    { "hold_slice", false, true, false },    { "free_record", false, false, false },
+    { "free_last", false, false, false },    { "free_scalar", false, false, false },
+    { "index_plain", false, false, false },  { "index_slice", false, false, true },
+    { "index_made", false, false, true },    { "index_array", false, false, false },
+    { "index_inner", false, false, true },   { "index_fixed", false, false, false },
+};
+
+static const ScDecl *find_function(ScFrontend *fe, const char *name) {
+    for (size_t i = 0; i < fe->tu.decl_count; ++i) {
+        const ScDecl *d = fe->tu.decls[i];
+        if (d->kind == SC_DECL_FUNC && strcmp(sc_intern_str(&fe->intern, d->name), name) == 0) return d;
+    }
+    return nullptr;
+}
+
+static void check_program_text(ScFrontend *fe, const ScTargetInfo *target, const char *text) {
+    const ScFrontendSource source = { .path = "<test>", .text = text, .length = strlen(text) };
+    sc_frontend_init(fe, &(ScFrontendOptions){ .sources = &source, .source_count = 1, .target = target,
+                                               .diagnostics = stderr });
+    REQUIRE(sc_frontend_complete(fe));
+}
+
+static int check_order_plans(const ScTargetInfo *target) {
+    ScFrontend fe = {};
+    check_program_text(&fe, target, ORDER_PROGRAM);
+    int failures = 0;
+    for (size_t i = 0; i < sizeof ORDER / sizeof ORDER[0]; ++i) {
+        const ScDecl *f = find_function(&fe, ORDER[i].function);
+        REQUIRE(f != nullptr);
+        const ScStmt *last = f->func.body->block.stmts[f->func.body->block.count - 1];
+        REQUIRE(last->kind == SC_STMT_RETURN);
+        const ScExpr *e = last->ret.expr;
+        bool call = e->kind == SC_EXPR_CALL;
+        REQUIRE(call || e->kind == SC_EXPR_INDEX);
+        bool ok = call ? sc_call_plan(e).signature != nullptr &&
+                         sc_call_plan(e).through_pointer == ORDER[i].through_pointer &&
+                         sc_call_holds_arg(e, 0) == ORDER[i].holds_first
+                       : sc_index_plan(e, false).base_first == ORDER[i].base_first;
+        if (ok) continue;
+        fprintf(stderr, "FAIL [ast_query] wrong order plan for %s\n", ORDER[i].function);
+        ++failures;
+    }
+    sc_frontend_destroy(&fe);
+    return failures;
+}
+
 int main(void) {
     const ScTargetInfo target = sc_target_default();
-    const ScFrontendSource source = { .path = "<test>", .text = PROGRAM, .length = sizeof PROGRAM - 1 };
     ScFrontend fe = {};
-    sc_frontend_init(&fe, &(ScFrontendOptions){ .sources = &source, .source_count = 1, .target = &target,
-                                                .diagnostics = stderr });
-    REQUIRE(sc_frontend_complete(&fe));
-    const ScDecl *f = nullptr;
-    for (size_t i = 0; i < fe.tu.decl_count; ++i) {
-        const ScDecl *d = fe.tu.decls[i];
-        if (d->kind == SC_DECL_FUNC && strcmp(sc_intern_str(&fe.intern, d->name), "f") == 0) f = d;
-    }
+    check_program_text(&fe, &target, PROGRAM);
+    const ScDecl *f = find_function(&fe, "f");
     REQUIRE(f != nullptr);
     Visit v = {};
     visit_stmt(&v, f->func.body);
-    int failures = 0;
+    int failures = check_order_plans(&target);
     for (size_t n = 1; n <= LAST; ++n) {
         if (v.numbers[n] == 1) continue;
         fprintf(stderr, "FAIL [ast_query] the place of %zu was visited %u times\n", n, v.numbers[n]);
@@ -103,6 +177,7 @@ int main(void) {
     }
     sc_frontend_destroy(&fe);
     if (failures != 0) return 1;
-    printf("PASS [ast_query] the iterators visit %zu places once each\n", LAST);
+    printf("PASS [ast_query] the iterators visit %zu places once each, and %zu order plans are right\n", LAST,
+           sizeof ORDER / sizeof ORDER[0]);
     return 0;
 }
