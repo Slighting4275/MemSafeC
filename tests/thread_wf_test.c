@@ -199,6 +199,54 @@ static void test_group1_restrict_and_aliasing(void) {
         "static int k(int *q) { int *p = &g; *p = 1; tf(q); return *p; }\n"
         "int main(void) { int x = 0; return f() + k(&x); }\n");
 
+    /* The compiler calls destructors: at the end of a scope, for a value that
+     * is replaced, and for one that nothing takes. */
+#define DROPS_WRITE_G \
+        "static thread_local int g = 0;\n" \
+        "[[sc::drop(rdrop)]] struct R { int v; };\n" \
+        "struct O { struct R r; int n; };\n" \
+        "static void rdrop(struct R *r) { g = 9 + r->v; }\n" \
+        "static struct R mk(void) { return (struct R){ .v = 1 }; }\n"
+    static const struct { const char *label, *body; } DROPS[] = {
+        { "end of a block", "int *p = &g; *p = 1; { struct R r = mk(); (void)r.v; } return *p;" },
+        { "field of a record", "int *p = &g; *p = 1; { struct O o = { .r = mk(), .n = 1 }; (void)o.n; } return *p;" },
+        { "break out of a loop", "int *p = &g; *p = 1; while (true) { struct R r = mk(); if (r.v == 1) break; } return *p;" },
+        { "replaced value", "struct R r = mk(); int *p = &g; *p = 1; r = mk(); return *p + r.v;" },
+        { "unused result", "int *p = &g; *p = 1; mk(); return *p;" },
+        { "temporary in a condition", "int *p = &g; *p = 1; if (mk().v == 1) return *p; return 0;" },
+        { "temporary in an initializer", "int *p = &g; *p = 1; int v = mk().v; return *p + v;" },
+    };
+    for (size_t i = 0; i < sizeof DROPS / sizeof DROPS[0]; ++i) {
+        char label[96], source[1024];
+        snprintf(label, sizeof label, "live global borrow across a drop: %s", DROPS[i].label);
+        snprintf(source, sizeof source, DROPS_WRITE_G "static int f(void) { %s }\nint main(void) { return f(); }\n", DROPS[i].body);
+        expect_fail(label, source, "SC0401");
+    }
+    expect_fail("global borrow passed to a function that drops a local",
+        DROPS_WRITE_G
+        "static int f(int *p) { *p = 1; { struct R r = mk(); (void)r.v; } return *p; }\n"
+        "int main(void) { return f(&g); }\n", "SC0401");
+    expect_fail("global borrow passed to a function that drops its parameter",
+        DROPS_WRITE_G
+        "static int f(int *p, struct R r) { return *p + r.v; }\n"
+        "int main(void) { return f(&g, mk()); }\n", "SC0401");
+
+    expect_pass("drops that a global borrow does not live across",
+        DROPS_WRITE_G
+        "static thread_local int h = 0;\n"
+        "static int leaves(int n) { int *p = &g; *p = 1; if (n > 0) { struct R r = mk(); return r.v; } return *p; }\n"
+        "static int before(void) { { struct R r = mk(); (void)r.v; } int *p = &g; *p = 1; return *p; }\n"
+        "static int after(void) { struct R r = mk(); int *p = &g; *p = 1; return *p + r.v; }\n"
+        "static int other(void) { int *p = &h; *p = 1; { struct R r = mk(); (void)r.v; } return *p; }\n"
+        "int main(void) { return leaves(0) + before() + after() + other() - 5; }\n");
+
+    expect_fail("destructor that requires a lock",
+        "static const int m = 0;\n"
+        "[[sc::guarded_by(m)]] static int g = 0;\n"
+        "[[sc::drop(rdrop)]] struct R { int v; };\n"
+        "[[sc::requires_lock(m)]] static void rdrop(struct R *r) { g = r->v; }\n"
+        "int main(void) { struct R r = { .v = 1 }; return r.v - 1; }\n", "SC0703");
+
     /* Positive controls: non-aliasing global borrow & disjoint fields */
     expect_pass("non-aliasing global borrow",
         "static thread_local int g = 0;\n"

@@ -360,6 +360,7 @@ typedef struct ScThreadCtx {
     size_t global_count;
     ScFuncSummary *funcs;
     size_t func_count;
+    size_t func_cap;
     ScFuncSummary through_pointer; /* What the functions whose address is taken access. */
 
     const ScSymId *held_locks;
@@ -759,6 +760,22 @@ static void sc_check_local_borrow_valid(ScThreadCtx *tc, size_t lid, ScSpan span
 
 /* ---- Pass 0: Collect per-function direct global accesses for alias_global(&g) ---- */
 
+static void sc_add_func(ScThreadCtx *tc, const ScDecl *d) {
+    if (tc->func_count >= tc->func_cap) {
+        size_t cap = tc->func_cap == 0 ? 16 : tc->func_cap * 2;
+        ScFuncSummary *grown = realloc(tc->funcs, cap * sizeof(ScFuncSummary));
+        if (grown == nullptr) abort();
+        tc->funcs = grown;
+        tc->func_cap = cap;
+    }
+    const ScType *signature = d->func.resolved_signature;
+    tc->funcs[tc->func_count++] = (ScFuncSummary){
+        .name = sc_decl_emitted_name(d),
+        .decl = d,
+        .address_taken = signature != nullptr && signature->func.address_taken,
+    };
+}
+
 static void sc_summary_add_callee(ScFuncSummary *fs, size_t callee_idx) {
     for (size_t i = 0; i < fs->callee_count; ++i) {
         if (fs->callees[i] == callee_idx) return;
@@ -817,6 +834,25 @@ static void sc_summary_mark_lvalue_write(ScThreadCtx *tc, ScFuncSummary *fs, con
     }
 }
 
+static void sc_summary_stmt(ScThreadCtx *tc, ScFuncSummary *fs, const ScStmt *s);
+static void sc_summary_expr(ScThreadCtx *tc, ScFuncSummary *fs, const ScExpr *e);
+
+/* The calls the compiler adds to drop a value. The check runs before the move
+ * checker, so a value that may have moved away counts as dropped. */
+static void sc_summary_drop(ScThreadCtx *tc, ScFuncSummary *fs, const ScExitAction *action) {
+    if (action->kind != SC_EXIT_DROP || action->returned) return;
+    if (action->drop != nullptr) sc_summary_stmt(tc, fs, action->drop);
+    else sc_summary_expr(tc, fs, action->glue);
+}
+
+static void sc_summary_exit(ScThreadCtx *tc, ScFuncSummary *fs, const ScExitPlan *plan) {
+    for (uint32_t i = 0; i < plan->count; ++i) sc_summary_drop(tc, fs, &plan->actions[i]);
+}
+
+static void sc_summary_temporaries(ScThreadCtx *tc, ScFuncSummary *fs, const ScExpr *e) {
+    for (const ScTemporaryDrop *t = e->temporary_drops; t != nullptr; t = t->next) sc_summary_stmt(tc, fs, t->drop);
+}
+
 static void sc_summary_expr(ScThreadCtx *tc, ScFuncSummary *fs, const ScExpr *e) {
     if (e == nullptr) return;
     switch (e->kind) {
@@ -834,6 +870,7 @@ static void sc_summary_expr(ScThreadCtx *tc, ScFuncSummary *fs, const ScExpr *e)
             break;
         case SC_EXPR_BINARY:
             if (sc_is_assign_tok(e->binary.op)) sc_summary_mark_lvalue_write(tc, fs, e->binary.lhs);
+            if (e->binary.overwrite != nullptr) sc_summary_drop(tc, fs, e->binary.overwrite);
             break;
         case SC_EXPR_SUBSLICE:
             if (e->ty != nullptr && e->ty->kind == SC_TY_SLICE && !e->ty->slice.is_const_elem) {
@@ -854,6 +891,7 @@ static void sc_summary_expr(ScThreadCtx *tc, ScFuncSummary *fs, const ScExpr *e)
             break;
     }
     for (size_t i = 0; i < sc_operand_count(e); ++i) sc_summary_expr(tc, fs, sc_operand(e, i));
+    sc_summary_temporaries(tc, fs, e);
 }
 
 static void sc_summary_stmt(ScThreadCtx *tc, ScFuncSummary *fs, const ScStmt *s) {
@@ -864,9 +902,43 @@ static void sc_summary_stmt(ScThreadCtx *tc, ScFuncSummary *fs, const ScStmt *s)
         sc_summary_expr(tc, fs, part.expr);
         sc_summary_stmt(tc, fs, part.stmt);
     }
+    sc_summary_exit(tc, fs, &s->exit);
     /* A declaration, labelled or not, is seen until the statement around it ends. */
     if (s->kind == SC_STMT_VAR) (void)sc_push_local(tc, s->var.name, s->var.resolved_type, false, s->var.is_static);
     else if (s->kind != SC_STMT_LABEL) tc->local_count = outer;
+}
+
+/* Invalidate the live local borrows of globals that a call touches. */
+static void sc_invalidate_for_call(ScThreadCtx *tc, const ScFuncSummary *callee, ScSpan span) {
+    for (size_t gi = 0; gi < tc->global_count; ++gi) {
+        if (tc->globals[gi].is_const || !(callee->reads[gi] || callee->writes[gi])) continue;
+        sc_invalidate_global_borrows(tc, tc->globals[gi].name, callee->writes[gi] != 0, false, SC_SYM_NONE,
+                                     SIZE_MAX, span);
+    }
+}
+
+/* The same for the calls the compiler adds here: the drops of an exit, or of
+ * the value an assignment replaces, or of the temporaries of `full`. */
+static void sc_invalidate_for_drops(ScThreadCtx *tc, const ScExitPlan *plan, const ScExpr *full, ScSpan span) {
+    bool any = full != nullptr && full->temporary_drops != nullptr;
+    for (uint32_t i = 0; plan != nullptr && i < plan->count; ++i) any |= plan->actions[i].kind == SC_EXIT_DROP;
+    if (!any || tc->through_pointer.reads == nullptr) return;
+    ScFuncSummary drops = {
+        .reads = calloc(tc->global_count, sizeof(uint8_t)),
+        .writes = calloc(tc->global_count, sizeof(uint8_t)),
+    };
+    if (drops.reads == nullptr || drops.writes == nullptr) abort();
+    size_t locals = tc->local_count;
+    if (plan != nullptr) sc_summary_exit(tc, &drops, plan);
+    if (full != nullptr) sc_summary_temporaries(tc, &drops, full);
+    tc->local_count = locals;
+    for (size_t i = 0; i < drops.callee_count; ++i) {
+        (void)sc_summary_merge(&drops, &tc->funcs[drops.callees[i]], tc->global_count);
+    }
+    sc_invalidate_for_call(tc, &drops, span);
+    free(drops.reads);
+    free(drops.writes);
+    free(drops.callees);
 }
 
 /* ---- Main Checking Pass: Locks, Escapes, and Global Borrow Aliasing ---- */
@@ -1199,6 +1271,10 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
                 } else {
                     (void)sc_thread_expr(tc, e->binary.lhs, skip);
                 }
+                if (e->binary.overwrite != nullptr) {
+                    ScExitPlan replaced = { .actions = e->binary.overwrite, .count = 1 };
+                    sc_invalidate_for_drops(tc, &replaced, nullptr, e->span);
+                }
                 return sc_type_contains_reference(e->ty) ? rhs_o : empty;
             }
             (void)sc_thread_expr(tc, e->binary.lhs, SIZE_MAX);
@@ -1469,18 +1545,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
             }
 
             /* Invalidate any live local borrows of globals touched by callee */
-            if (callee_sum != nullptr) {
-                for (size_t gi = 0; gi < tc->global_count; ++gi) {
-                    if (tc->globals[gi].is_const) continue;
-                    if (callee_sum->writes[gi]) {
-                        sc_invalidate_global_borrows(tc, tc->globals[gi].name, true,
-                                                     false, SC_SYM_NONE, SIZE_MAX, e->span);
-                    } else if (callee_sum->reads[gi]) {
-                        sc_invalidate_global_borrows(tc, tc->globals[gi].name, false,
-                                                     false, SC_SYM_NONE, SIZE_MAX, e->span);
-                    }
-                }
-            }
+            if (callee_sum != nullptr) sc_invalidate_for_call(tc, callee_sum, e->span);
 
             /* 5. Conservative escape / taint propagation through out-param arguments */
             ScRefOrigin escaping_args = {};
@@ -1645,6 +1710,20 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
     }
 }
 
+/* An expression that a statement evaluates itself, and the drops of its temporaries. */
+static void sc_thread_full_expr(ScThreadCtx *tc, const ScExpr *e) {
+    if (e == nullptr) return;
+    (void)sc_thread_expr(tc, e, SIZE_MAX);
+    sc_invalidate_for_drops(tc, nullptr, e, e->span);
+}
+
+/* Whether control never gets past the last statement of a block. */
+static bool sc_block_jumps_away(const ScStmt *s) {
+    if (s->block.count == 0) return false;
+    ScStmtKind last = s->block.stmts[s->block.count - 1]->kind;
+    return last == SC_STMT_RETURN || last == SC_STMT_BREAK || last == SC_STMT_CONTINUE || last == SC_STMT_GOTO;
+}
+
 static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
     if (s == nullptr) return;
     switch (s->kind) {
@@ -1655,6 +1734,7 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
             for (size_t i = 0; i < s->block.count; ++i) {
                 sc_thread_stmt(tc, s->block.stmts[i]);
             }
+            if (!sc_block_jumps_away(s)) sc_invalidate_for_drops(tc, &s->exit, nullptr, s->span);
             sc_tctx_pop_scope_borrows(tc, blk_id);
             tc->cur_block = prev_block;
             tc->local_count = saved;
@@ -1727,13 +1807,14 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
             if (!s->var.is_static && sc_type_contains_reference(s->var.resolved_type)) {
                 lv->origin = init_o;
             }
+            if (s->var.init != nullptr) sc_invalidate_for_drops(tc, nullptr, s->var.init, s->span);
             break;
         }
         case SC_STMT_EXPR:
-            (void)sc_thread_expr(tc, s->expr.expr, SIZE_MAX);
+            sc_thread_full_expr(tc, s->expr.expr);
             break;
         case SC_STMT_IF: {
-            (void)sc_thread_expr(tc, s->if_s.cond, SIZE_MAX);
+            sc_thread_full_expr(tc, s->if_s.cond);
             size_t n = tc->local_count;
             size_t pre_sb = tc->scope_borrow_count;
             bool *pre_inv = n > 0 ? malloc(n * sizeof(bool)) : nullptr;
@@ -1785,12 +1866,12 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
             tc->emit_diags = false;
             for (int iter = 0; iter < 4; ++iter) {
                 tc->taint_changed = false;
-                (void)sc_thread_expr(tc, s->while_s.cond, SIZE_MAX);
+                sc_thread_full_expr(tc, s->while_s.cond);
                 sc_thread_stmt(tc, s->while_s.body);
                 if (!tc->taint_changed) break;
             }
             tc->emit_diags = prev_emit;
-            (void)sc_thread_expr(tc, s->while_s.cond, SIZE_MAX);
+            sc_thread_full_expr(tc, s->while_s.cond);
             sc_thread_stmt(tc, s->while_s.body);
             break;
         }
@@ -1803,15 +1884,16 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
             tc->emit_diags = false;
             for (int iter = 0; iter < 4; ++iter) {
                 tc->taint_changed = false;
-                (void)sc_thread_expr(tc, s->for_s.cond, SIZE_MAX);
+                sc_thread_full_expr(tc, s->for_s.cond);
                 sc_thread_stmt(tc, s->for_s.body);
-                (void)sc_thread_expr(tc, s->for_s.step, SIZE_MAX);
+                sc_thread_full_expr(tc, s->for_s.step);
                 if (!tc->taint_changed) break;
             }
             tc->emit_diags = prev_emit;
-            (void)sc_thread_expr(tc, s->for_s.cond, SIZE_MAX);
+            sc_thread_full_expr(tc, s->for_s.cond);
             sc_thread_stmt(tc, s->for_s.body);
-            (void)sc_thread_expr(tc, s->for_s.step, SIZE_MAX);
+            sc_thread_full_expr(tc, s->for_s.step);
+            sc_invalidate_for_drops(tc, &s->exit, nullptr, s->span);
             sc_tctx_pop_scope_borrows(tc, blk_id);
             tc->cur_block = prev_block;
             tc->local_count = saved;
@@ -1833,6 +1915,11 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
                 ScRefOrigin ro = sc_thread_expr(tc, s->ret.expr, SIZE_MAX);
                 sc_emit_escape_error(tc, ro, s->span, true, "return value");
             }
+            break;
+        case SC_STMT_BREAK:
+        case SC_STMT_CONTINUE:
+        case SC_STMT_GOTO:
+            sc_invalidate_for_drops(tc, &s->exit, nullptr, s->span);
             break;
         case SC_STMT_LABEL:
             sc_thread_stmt(tc, s->label_s.stmt);
@@ -1857,7 +1944,7 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
             sc_tctx_check_scope_arena_invalidation(tc, s->arena_op.region, s->span, false);
             break;
         case SC_STMT_SWITCH:
-            (void)sc_thread_expr(tc, s->switch_s.cond, SIZE_MAX);
+            sc_thread_full_expr(tc, s->switch_s.cond);
             for (size_t ci = 0; ci < s->switch_s.case_count; ++ci) {
                 size_t saved = tc->local_count;
                 uint32_t prev_block = tc->cur_block;
@@ -3418,7 +3505,7 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
     };
 
     /* Pass 1: Collect globals and functions in the translation unit */
-    size_t gcap = 0, fcap = 0;
+    size_t gcap = 0;
     for (size_t i = 0; i < tu->decl_count; ++i) {
         const ScDecl *d = tu->decls[i];
         if (d->kind == SC_DECL_GLOBAL) {
@@ -3441,20 +3528,12 @@ bool sc_check_threads(ScDiagEngine *diag, const ScSemaContext *sema, const ScTra
                 .guarded_by = d->global.guarded_by,
             };
         } else if (d->kind == SC_DECL_FUNC && d->func.body != nullptr) {
-            if (tc.func_count >= fcap) {
-                fcap = fcap == 0 ? 16 : fcap * 2;
-                ScFuncSummary *nf = realloc(tc.funcs, fcap * sizeof(ScFuncSummary));
-                if (nf == nullptr) abort();
-                tc.funcs = nf;
-            }
-            tc.funcs[tc.func_count++] = (ScFuncSummary){
-                .name = sc_decl_emitted_name(d),
-                .decl = d,
-                .address_taken = d->func.resolved_signature != nullptr &&
-                                 d->func.resolved_signature->func.address_taken,
-            };
+            sc_add_func(&tc, d);
         }
     }
+
+    /* Drop glue is a function the compiler writes: known here for what it calls. */
+    for (size_t i = 0; sema != nullptr && i < sema->glue_count; ++i) sc_add_func(&tc, sema->glue[i].with_frees);
 
     /* Pass 2: Validate globals (Sync, Send, declared mutex, ScThreadScope confinement, global initializers with no locks held) */
     if (sema != nullptr) {

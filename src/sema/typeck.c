@@ -472,6 +472,12 @@ static ScExpr *sc_glue_destructor_call(ScTypeChecker *tc, ScSymId fn, ScExpr *ar
         sc_diag_error(tc->ctx->diag, "SC0226", arg->span, "a custom destructor must be a checked Safe C23 function");
         return nullptr;
     }
+    if (fn_sym->type->func.requires_lock_count > 0) {
+        /* The calls are the compiler's, at places where no one took the lock. */
+        sc_diag_error(tc->ctx->diag, "SC0703", arg->span,
+                      "a custom destructor cannot require a lock; take the lock inside it");
+        return nullptr;
+    }
     return sc_glue_call(tc, fn, fn_sym->type, arg);
 }
 
