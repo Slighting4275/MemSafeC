@@ -8,6 +8,8 @@ ScSymId sc_call_target(const ScExpr *call) {
     return callee->ident;
 }
 
-ScSymId sc_call_builtin(const ScExpr *call) {
-    return call->call.is_builtin_call ? sc_call_target(call) : SC_SYM_NONE;
+ScBuiltinId sc_call_builtin(const ScExpr *call) {
+    if (sc_call_target(call) == SC_SYM_NONE) return SC_BI_NONE;
+    const ScBuiltin *row = call->call.callee->ty->func.builtin;
+    return row != nullptr ? row->id : SC_BI_NONE;
 }

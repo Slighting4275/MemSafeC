@@ -202,7 +202,7 @@ static const PlanStep PLAN[] = {
     { T, "Checking generated drop glue", { "@t/drop_glue_test" } },
     { T, "Checking drops on overwrite", { "@t/drop_overwrite_test" } },
     { T, "Checking lookahead proofs", { "@t/lookahead_proof_test" } },
-    { T, "Checking the built-in table against the runtime header", { "@t/builtins_test", "include/safec23.h" } },
+    { T, "Checking the built-in table against the runtime headers", { "@t/builtins_test", "include/safec23.h", "stdlib/sync.h" } },
     { T, "Running CLI version & help checks", { "@bin", "--version" } },
     { T, nullptr, { "@bin", "--help", "@quiet" } },
     { T, "Running M0 common unit tests (compiled with filcc)", { "@t/m0_common_test" } },

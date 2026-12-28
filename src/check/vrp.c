@@ -1,4 +1,5 @@
 #include "check/check.h"
+#include "sema/ast_query.h"
 #include "sema/checks.h"
 #include "sema/ctype.h"
 #include "sema/layout.h"
@@ -1489,9 +1490,8 @@ static size_t sc_build_cfg(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets 
 }
 
 /* sc_exit ends the process on every backend, so nothing follows the call. */
-static bool sc_never_returns(const ScVrp *v, const ScExpr *e) {
-    return e != nullptr && e->kind == SC_EXPR_CALL && e->call.is_builtin_call &&
-           strcmp(sc_intern_str(v->sema->intern, e->call.callee->ident), "sc_exit") == 0;
+static bool sc_never_returns(const ScExpr *e) {
+    return e != nullptr && e->kind == SC_EXPR_CALL && sc_call_builtin(e) == SC_BI_EXIT;
 }
 
 static size_t sc_build_cfg_impl(ScVrp *v, const ScStmt *s, size_t next, ScVrpTargets targets) {
@@ -1508,7 +1508,7 @@ static size_t sc_build_cfg_impl(ScVrp *v, const ScStmt *s, size_t next, ScVrpTar
             break;
         case SC_STMT_EXPR:
             block.expr = s->expr.expr;
-            if (sc_never_returns(v, s->expr.expr)) block.next = SC_VRP_EXIT;
+            if (sc_never_returns(s->expr.expr)) block.next = SC_VRP_EXIT;
             break;
         case SC_STMT_IF:
             block.expr = s->if_s.cond;

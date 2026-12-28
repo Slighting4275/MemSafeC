@@ -1,10 +1,10 @@
 /*
- * Checks the built-in table (sema/builtins.c) against Backend A's runtime
- * header: every sc_* built-in must be defined in include/safec23.h, and every
- * sc_* function the header defines must be a built-in or a listed helper.
- * Native lowering treats every row as an intrinsic, so a row without a
+ * Checks the built-in table (sema/builtins.c) against the C23 headers of Backend A:
+ * a built-in must be defined in the header its row names, with the same types, and every
+ * sc_* function include/safec23.h defines must be a built-in or a listed helper.
+ * Native code writes built-ins itself, so a row without a
  * header definition would build natively but not through Backend A.
- * Usage: builtins_test include/safec23.h
+ * Usage: builtins_test include/safec23.h stdlib/sync.h
  */
 
 #include "sema/builtins.h"
@@ -42,25 +42,15 @@ static bool ident_char(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-/* True if the header defines or declares name as a function or macro:
- * the identifier followed (after spaces) by '('. */
-static bool header_defines(const char *text, const char *name) {
-    size_t len = strlen(name);
-    for (const char *p = strstr(text, name); p != nullptr; p = strstr(p + 1, name)) {
-        if (p > text && ident_char(p[-1])) continue;
-        const char *q = p + len;
-        while (*q == ' ') ++q;
-        if (*q == '(') return true;
-    }
-    return false;
-}
-
 /* How the header spells each signature type. */
 static const char *const TYPE_TEXT[] = {
     [SC_BT_VOID] = "void",       [SC_BT_BOOL] = "bool",          [SC_BT_U8] = "uint8_t",
     [SC_BT_I32] = "int32_t",     [SC_BT_I64] = "int64_t",        [SC_BT_U64] = "uint64_t",
     [SC_BT_USIZE] = "size_t",    [SC_BT_F64] = "double",         [SC_BT_U8_PTR] = "uint8_t *",
     [SC_BT_CU8_PTR] = "const uint8_t *", [SC_BT_CSTR] = "const char *",
+    [SC_BT_MUTEX_PTR] = "ScMutex *", [SC_BT_GUARD] = "ScLockGuard",  [SC_BT_GUARD_PTR] = "ScLockGuard *",
+    [SC_BT_HANDLE] = "ScJoinHandle", [SC_BT_HANDLE_PTR] = "ScJoinHandle *",
+    [SC_BT_SCOPE] = "ScThreadScope", [SC_BT_SCOPE_PTR] = "ScThreadScope *",
 };
 
 static void trim(char *s) {
@@ -113,12 +103,12 @@ static int header_signature(const char *text, const char *name, char ret[64], ch
     return -1;
 }
 
-/* A built-in row's signature must be the prototype include/safec23.h defines. */
-static int check_signature(const char *header, const ScBuiltin *b) {
+/* A row's signature must be the prototype its header defines. */
+static int check_signature(const char *header, const char *path, const ScBuiltin *b) {
     char ret[64], params[4][64];
     int count = header_signature(header, b->name, ret, params);
     if (count < 0) {
-        fprintf(stderr, "FAIL [builtins] %s: no `static inline` definition in include/safec23.h\n", b->name);
+        fprintf(stderr, "FAIL [builtins] %s: no `static inline` definition in %s\n", b->name, path);
         return 1;
     }
     int failures = 0;
@@ -142,26 +132,26 @@ static int check_signature(const char *header, const ScBuiltin *b) {
     return failures;
 }
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        fputs("usage: builtins_test include/safec23.h\n", stderr);
+    if (argc != 3) {
+        fputs("usage: builtins_test include/safec23.h stdlib/sync.h\n", stderr);
         return 2;
     }
-    char *header = read_all(argv[1]);
-    if (header == nullptr) {
-        fprintf(stderr, "FAIL [builtins] cannot read %s\n", argv[1]);
+    char *header = read_all(argv[1]), *sync = read_all(argv[2]);
+    if (header == nullptr || sync == nullptr) {
+        fprintf(stderr, "FAIL [builtins] cannot read %s\n", argv[header == nullptr ? 1 : 2]);
         return 1;
     }
     int failures = 0;
     for (size_t i = 0; i < SC_BUILTIN_COUNT; ++i) {
         const ScBuiltin *b = &SC_BUILTINS[i];
-        if (b->from_stdckdint != (strncmp(b->name, "ckd_", 4) == 0)) {
-            fprintf(stderr, "FAIL [builtins] %s: from_stdckdint does not match its name\n", b->name);
+        if ((b->home == SC_BH_STDCKDINT) != (strncmp(b->name, "ckd_", 4) == 0)) {
+            fprintf(stderr, "FAIL [builtins] %s: its home does not match its name\n", b->name);
             ++failures;
         }
-        if (!b->from_stdckdint) failures += check_signature(header, b);
-        if (!b->from_stdckdint && !header_defines(header, b->name)) {
-            fprintf(stderr, "FAIL [builtins] %s is a built-in but include/safec23.h does not define it\n", b->name);
-            ++failures;
+        if (b->home == SC_BH_SAFEC23) failures += check_signature(header, argv[1], b);
+        /* Each call of a spawn has a function of its own. */
+        if (b->home == SC_BH_SYNC && b->id != SC_BI_THREAD_SPAWN && b->id != SC_BI_THREAD_SCOPE_SPAWN) {
+            failures += check_signature(sync, argv[2], b);
         }
         if (sc_builtin_find(b->name) != b) {
             fprintf(stderr, "FAIL [builtins] %s appears more than once\n", b->name);
@@ -206,8 +196,13 @@ int main(int argc, char **argv) {
         }
     }
     free(header);
+    free(sync);
+    if (SC_BUILTIN_COUNT != SC_BI_NONE) {
+        fprintf(stderr, "FAIL [builtins] %zu rows for %d ids\n", SC_BUILTIN_COUNT, (int)SC_BI_NONE);
+        return 1;
+    }
     if (failures != 0) return 1;
-    printf("PASS [builtins] %zu built-ins match include/safec23.h (%zu sc_* references checked)\n", SC_BUILTIN_COUNT,
+    printf("PASS [builtins] %zu built-ins match their headers (%zu sc_* references checked)\n", SC_BUILTIN_COUNT,
            header_functions);
     return 0;
 }

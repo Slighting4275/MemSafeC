@@ -4,8 +4,8 @@
  * Native lowering of the built-in functions (sema/builtins.h): each row of
  * SC_BUILTINS becomes inline LIR here, with no libc call. Syscall rows map to
  * one LIR syscall op; string, memory, printing and parsing rows expand to the
- * loops below. lir.c lowers the arguments (a slice is {ptr, len}) and calls
- * lir_lower_builtin once the row and its arity match.
+ * loops below. lir.c lowers the arguments (a slice is {ptr, len}) first, and
+ * handles the rows that are no function in C either (cells, locks, threads).
  */
 
 uint32_t lir_emit_strlen(ScLirLower *lc, uint32_t s_ptr) {
@@ -1041,5 +1041,22 @@ uint32_t lir_lower_builtin(ScLirLower *lc, const ScBuiltin *bi, const ScExpr *e,
         lir_emit(lc, (ScLirInst){ .op = LIR_OR, .dst = r, .a = lo_mismatch, .b = hi_mismatch });
         return r;
     }
+    /* lir.c lowers these itself: they do not take their arguments as scalars. */
+    case SC_BI_CELL_GET:
+    case SC_BI_CELL_REPLACE:
+    case SC_BI_CELL_SET:
+    case SC_BI_LOCK_ACQUIRE:
+    case SC_BI_LOCK_RELEASE:
+    case SC_BI_LOCK_UNLOCK:
+    case SC_BI_MUTEX_LOCK:
+    case SC_BI_MUTEX_UNLOCK:
+    case SC_BI_THREAD_DROP_HANDLE:
+    case SC_BI_THREAD_JOIN:
+    case SC_BI_THREAD_SCOPE:
+    case SC_BI_THREAD_SCOPE_DROP:
+    case SC_BI_THREAD_SCOPE_SPAWN:
+    case SC_BI_THREAD_SPAWN:
+    case SC_BI_NONE: break;
     }
+    abort();
 }

@@ -29,6 +29,7 @@
 #include "common/target.h"
 #include "driver/cbackend.h"
 #include "driver/frontend.h"
+#include "sema/builtins.h"
 #include "sema/checks.h"
 #include "test_check.h"
 
@@ -37,6 +38,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1478,6 +1480,176 @@ static void test_equal_lengths(const char *compiler, const char *dir) {
          "(filcc + native)");
 }
 
+/* ---------------------------------------------------------------------------
+ * Group 4: every row of the built-in table, run on each backend. A row is a
+ * statement that prints a result or that is refused. `@` in it is
+ * the test's directory.
+ * ------------------------------------------------------------------------- */
+typedef struct RowCase {
+    const char *body;
+    const char *out; /* what it prints, or the code that refuses it */
+} RowCase;
+
+static const RowCase ROWS[] = {
+    [SC_BI_CKD_ADD] = { "int8_t r = 0; sc_print_i64(ckd_add(&r, 100, 100) ? 1 : 0); sc_print_i64(r);", "1-56" },
+    [SC_BI_CKD_MUL] = { "int32_t r = 0; sc_print_i64(ckd_mul(&r, 6, 7) ? 1 : 0); sc_print_i64(r);", "042" },
+    [SC_BI_CKD_SUB] = { "uint8_t r = 0; sc_print_i64(ckd_sub(&r, 1, 2) ? 1 : 0); sc_print_i64(r);", "1255" },
+    [SC_BI_ABS_I64] = { "sc_print_i64(sc_abs_i64(-7));", "7" },
+    [SC_BI_ALLOC_PAGES] = { "(void)sc_alloc_pages(1);", "SC0225" },
+    [SC_BI_BSWAP64] = { "sc_print_hex64(sc_bswap64(0x0102030405060708));", "0x0807060504030201" },
+    [SC_BI_CELL_GET] = { "struct Cell c = { 1, 2 }; sc_print_i64(sc_cell_get(&c).b);", "2" },
+    [SC_BI_CELL_REPLACE] = { "struct Cell c = { 1, 2 }; struct Cell old = sc_cell_replace(&c, (struct Cell){ 3, 4 }); "
+                             "sc_print_i64(old.a); sc_print_i64(sc_cell_get(&c).a);", "13" },
+    [SC_BI_CELL_SET] = { "struct Cell c = { 1, 2 }; sc_cell_set(&c, (struct Cell){ 5, 6 }); "
+                         "sc_print_i64(sc_cell_get(&c).b);", "6" },
+    [SC_BI_CLAMP_I64] = { "sc_print_i64(sc_clamp_i64(9, 1, 5)); sc_print_i64(sc_clamp_i64(0, 1, 5));", "51" },
+    [SC_BI_CLOCK_NS] = { "sc_print_i64(sc_clock_ns() > 0 ? 1 : 0);", "1" },
+    [SC_BI_CLOSE_FD] = { "sc_print_i64(sc_close_fd(sc_open_write(\"@/close\")));", "0" },
+    [SC_BI_CLZ64] = { "sc_print_u64(sc_clz64(1)); sc_print_u64(sc_clz64(0));", "6364" },
+    [SC_BI_CTZ64] = { "sc_print_u64(sc_ctz64(8)); sc_print_u64(sc_ctz64(0));", "364" },
+    [SC_BI_EXIT] = { "sc_print_i64(sc_getpid() > 0 ? 1 : 0); if (sc_getpid() < 0) sc_exit(3);", "1" },
+    [SC_BI_FABS] = { "sc_print_f64(sc_fabs(-1.5));", "1.500000" },
+    [SC_BI_FNV1A64] = { "uint8_t a[1] = { 97 }; sc_print_hex64(sc_fnv1a64(&a[0], 1));", "0xaf63dc4c8601ec8c" },
+    [SC_BI_FREE_PAGES] = { "uint8_t a[1] = { 0 }; (void)sc_free_pages(&a[0], 1);", "SC0225" },
+    [SC_BI_GETPID] = { "sc_print_i64(sc_getpid() > 1 ? 1 : 0);", "1" },
+    [SC_BI_GETRANDOM] = { "uint8_t a[8] = {}; sc_print_i64(sc_getrandom(&a[0], 8));", "8" },
+    [SC_BI_LOCK_ACQUIRE] = { "ScLockGuard g = sc_lock_acquire(&m); shared = 4; sc_print_i64(shared);", "4" },
+    [SC_BI_LOCK_RELEASE] = { "ScLockGuard g = sc_lock_acquire(&m); shared = 5; sc_lock_release(&g); "
+                             "ScLockGuard h = sc_lock_acquire(&m); sc_print_i64(shared);", "5" },
+    [SC_BI_LOCK_UNLOCK] = { "ScLockGuard g = sc_lock_acquire(&m); shared = 6; sc_lock_unlock(g); "
+                            "ScLockGuard h = sc_lock_acquire(&m); sc_print_i64(shared);", "6" },
+    [SC_BI_MAX_I64] = { "sc_print_i64(sc_max_i64(-3, 2));", "2" },
+    [SC_BI_MEMCMP] = { "uint8_t a[2] = { 1, 2 }; uint8_t b[2] = { 1, 3 }; "
+                       "sc_print_i64(sc_memcmp(&a[0], &b[0], 2) < 0 ? 1 : 0); sc_print_i64(sc_memcmp(&a[0], &b[0], 1));", "10" },
+    [SC_BI_MEMCPY] = { "uint8_t a[2] = { 1, 2 }; uint8_t b[2] = {}; sc_memcpy(&b[0], &a[0], 2); sc_print_i64(b[1]);", "2" },
+    [SC_BI_MEMSET] = { "uint8_t a[2] = {}; sc_memset(&a[0], 7, 2); sc_print_i64(a[0] + a[1]);", "14" },
+    [SC_BI_MIN_I64] = { "sc_print_i64(sc_min_i64(-3, 2));", "-3" },
+    [SC_BI_MUTEX_LOCK] = { "sc_mutex_lock(&m); shared = 7; sc_print_i64(shared); sc_mutex_unlock(&m);", "7" },
+    [SC_BI_MUTEX_UNLOCK] = { "sc_mutex_lock(&m); sc_mutex_unlock(&m); sc_mutex_lock(&m); shared = 8; "
+                             "sc_print_i64(shared); sc_mutex_unlock(&m);", "8" },
+    [SC_BI_OPEN_READ] = { "sc_print_i64(sc_open_read(\"@/missing\"));", "-1" },
+    [SC_BI_OPEN_WRITE] = { "int32_t fd = sc_open_write(\"@/open\"); sc_print_i64(fd >= 0 ? 1 : 0); sc_close_fd(fd);", "1" },
+    [SC_BI_PARSE_I64] = { "sc_print_i64(sc_parse_i64(\"-42\"));", "-42" },
+    [SC_BI_POPCOUNT64] = { "sc_print_u64(sc_popcount64(0xff));", "8" },
+    [SC_BI_PRINT] = { "sc_print(\"text\");", "text" },
+    [SC_BI_PRINT_F64] = { "sc_print_f64(0.25);", "0.250000" },
+    [SC_BI_PRINT_HEX64] = { "sc_print_hex64(255);", "0x00000000000000ff" },
+    [SC_BI_PRINT_I64] = { "sc_print_i64(-1);", "-1" },
+    [SC_BI_PRINT_U64] = { "sc_print_u64(18446744073709551615u);", "18446744073709551615" },
+    [SC_BI_READ_FD] = { "int32_t w = sc_open_write(\"@/read\"); uint8_t a[3] = { 1, 2, 3 }; uint8_t b[3] = {}; "
+                        "sc_write_fd(w, &a[0], 3); sc_close_fd(w); int32_t r = sc_open_read(\"@/read\"); "
+                        "sc_print_i64(sc_read_fd(r, &b[0], 3)); sc_print_i64(b[2]); sc_close_fd(r);", "33" },
+    [SC_BI_READ_STDIN] = { "uint8_t a[4] = {}; sc_print_i64(sc_read_stdin(&a[0], 4)); sc_print_i64(a[0]);", "265" },
+    [SC_BI_RENAME] = { "sc_close_fd(sc_open_write(\"@/from\")); sc_print_i64(sc_rename(\"@/from\", \"@/to\")); "
+                       "sc_print_i64(sc_rename(\"@/from\", \"@/to\"));", "0-1" },
+    [SC_BI_ROTL64] = { "sc_print_hex64(sc_rotl64(0x8000000000000001, 4));", "0x0000000000000018" },
+    [SC_BI_ROTR64] = { "sc_print_hex64(sc_rotr64(0x18, 4));", "0x8000000000000001" },
+    [SC_BI_SLEEP_MS] = { "sc_print_i64(sc_sleep_ms(1));", "0" },
+    [SC_BI_SQRT] = { "sc_print_f64(sc_sqrt(2.25));", "1.500000" },
+    [SC_BI_STR_EQ] = { "sc_print_i64(sc_str_eq(\"a\", \"a\") ? 1 : 0); sc_print_i64(sc_str_eq(\"a\", \"b\") ? 1 : 0);", "10" },
+    [SC_BI_STRLEN] = { "sc_print_u64(sc_strlen(\"four\"));", "4" },
+    [SC_BI_THREAD_DROP_HANDLE] = { "ScJoinHandle h = sc_thread_spawn(twice, 4); sc_thread_drop_handle(&h); "
+                                   "sc_print_i64(1);", "1" },
+    [SC_BI_THREAD_JOIN] = { "ScJoinHandle h = sc_thread_spawn(twice, 21); sc_print_i64(sc_thread_join(h));", "42" },
+    [SC_BI_THREAD_SCOPE] = { "ScThreadScope s = sc_thread_scope(); sc_print_i64(1);", "1" },
+    [SC_BI_THREAD_SCOPE_DROP] = { "ScThreadScope s = sc_thread_scope(); sc_thread_scope_drop(&s);", "SC0703" },
+    [SC_BI_THREAD_SCOPE_SPAWN] = { "int32_t n = 5; { ScThreadScope s = sc_thread_scope(); "
+                                   "sc_thread_scope_spawn(&s, add_one, &n); } sc_print_i64(n);", "6" },
+    [SC_BI_THREAD_SPAWN] = { "sc_print_i64(sc_thread_join(sc_thread_spawn(twice, 4))); "
+                             "sc_print_i64(sizeof(sc_thread_spawn(twice, 4)) > 0 ? 1 : 0);", "81" },
+    [SC_BI_UNLINK] = { "sc_close_fd(sc_open_write(\"@/gone\")); sc_print_i64(sc_unlink(\"@/gone\")); "
+                       "sc_print_i64(sc_unlink(\"@/gone\"));", "0-1" },
+    [SC_BI_WRITE_FD] = { "int32_t fd = sc_open_write(\"@/write\"); uint8_t a[2] = { 1, 2 }; "
+                         "sc_print_i64(sc_write_fd(fd, &a[0], 2)); sc_close_fd(fd);", "2" },
+    [SC_BI_WRITE_STDERR] = { "sc_print_i64(sc_write_stderr(\"problem\", 7));", "7" },
+    [SC_BI_WRITE_STDOUT] = { "sc_write_stdout(\"output\", 6);", "output" },
+};
+static_assert(sizeof ROWS / sizeof ROWS[0] == SC_BI_NONE, "every built-in has a case");
+
+static constexpr char ROW_PRELUDE[] =
+    "#include <stdckdint.h>\n#include <stdint.h>\n"
+    "[[sc::cell]] struct Cell { int32_t a; int32_t b; };\n";
+static constexpr char SYNC_PRELUDE[] =
+    "static ScMutex m = {};\n[[sc::guarded_by(m)]] static int32_t shared = 0;\n"
+    "static int32_t twice(int32_t x) { return 2 * x; }\nstatic void add_one(int32_t *x) { *x += 1; }\n";
+
+/* A function row_N for each row in range of the program under test, and what it prints. */
+typedef struct RowProgram {
+    char text[32768], calls[8192], out[4096];
+} RowProgram;
+
+static void append(char *to, size_t size, const char *format, ...) {
+    size_t used = strlen(to);
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(to + used, size - used, format, args);
+    va_end(args);
+    REQUIRE(n >= 0 && (size_t)n < size - used);
+}
+
+static void add_row(RowProgram *p, const char *dir, size_t id) {
+    append(p->text, sizeof p->text, "static void row_%zu(void) { ", id);
+    for (const char *at = ROWS[id].body; *at != '\0'; ++at) {
+        if (*at == '@') append(p->text, sizeof p->text, "%s", dir);
+        else append(p->text, sizeof p->text, "%c", *at);
+    }
+    append(p->text, sizeof p->text, " }\n");
+    append(p->calls, sizeof p->calls, "    sc_print(\"%s=\"); row_%zu(); sc_print(\"\\n\");\n", SC_BUILTINS[id].name, id);
+    append(p->out, sizeof p->out, "%s=%s\n", SC_BUILTINS[id].name, ROWS[id].out);
+}
+
+static void run_rows(const char *path, const char *build, const char *input, const RowProgram *p, const char *err) {
+    Result r = run_command_options((const char *const[]){ path, nullptr }, (RunOptions){ .seconds = 60, .stdin_path = input });
+    if (r.status != 0 || strcmp(r.out.data, p->out) != 0 || strcmp(r.err.data, err) != 0) {
+        fprintf(stderr, "FAIL [builtins_wf_test] rows on %s: exit %d\nexpected:\n%s\nprinted:\n%s\n%s\n", build, r.status,
+                p->out, r.out.data, r.err.data);
+        exit(1);
+    }
+    free_result(r);
+}
+
+static void test_every_row(const char *compiler) {
+    static RowProgram both, sync;
+    TestDir dir = make_test_dir("rows");
+    append(both.text, sizeof both.text, "%s", ROW_PRELUDE);
+    append(sync.text, sizeof sync.text, "%s%s", ROW_PRELUDE, SYNC_PRELUDE);
+    for (size_t id = 0; id < SC_BI_NONE; ++id) {
+        const ScBuiltin *row = &SC_BUILTINS[id];
+        if (strncmp(ROWS[id].out, "SC0", 3) == 0) {
+            RowProgram refused = {};
+            append(refused.text, sizeof refused.text, "%sint main(void) { %s return 0; }\n", ROW_PRELUDE, ROWS[id].body);
+            expect_fail(row->name, refused.text, ROWS[id].out);
+        } else if (row->home == SC_BH_SYNC) {
+            RowProgram alone = {};
+            append(alone.text, sizeof alone.text, "%s%s", ROW_PRELUDE, SYNC_PRELUDE);
+            add_row(&alone, dir.path, id);
+            append(alone.text, sizeof alone.text, "int main(void) { row_%zu(); return 0; }\n", id);
+            expect_no_native(row->name, alone.text, "SC0802");
+            add_row(&sync, dir.path, id);
+        } else {
+            add_row(&both, dir.path, id);
+        }
+    }
+    append(both.text, sizeof both.text, "int main(void) {\n%s    sc_exit(0);\n    return 1;\n}\n", both.calls);
+    append(sync.text, sizeof sync.text, "int main(void) {\n%s    return 0;\n}\n", sync.calls);
+
+    TestPath input = test_path(&dir, "input"), source = test_path(&dir, "sync.sc"), threads = test_path(&dir, "sync");
+    write_file(input.text, "AB");
+    TestBuilds builds = compile_each_way(compiler, &dir, "rows", both.text);
+    for (size_t i = 0; i < TEST_BUILDS; ++i) run_rows(builds.path[i].text, test_build_names[i], input.text, &both, "problem");
+    write_file(source.text, sync.text);
+    compile_program(compiler, threads.text, (const char *const[]){ source.text, nullptr });
+    run_rows(threads.text, "filcc", input.text, &sync, "");
+
+    /* What a pointer may hold, and what only a call may name. */
+    expect_no_native("address of a built-in",
+                     "int main(void) { int32_t (*p)(void) = sc_getpid; return p() > 0 ? 0 : 1; }\n", "SC0802");
+    expect_fail("checked arithmetic as a value",
+                "#include <stdckdint.h>\nint main(void) { bool (*p)(void) = ckd_add; return p() ? 1 : 0; }\n", "SC0225");
+    remove_test_dir(&dir);
+    printf("PASS [builtins-wf] each of the %d built-ins does the same on every backend that has it\n", (int)SC_BI_NONE);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--probe") == 0) {
         return run_wave_b_probe(argv[2]);
@@ -1495,6 +1667,7 @@ int main(int argc, char **argv) {
     test_stdlib_and_wave_b_contracts(argv[0], compiler, dir);
     test_empty_slice_guards(compiler, dir);
     test_equal_lengths(compiler, dir);
+    test_every_row(compiler);
 
     puts("PASS [builtins_wf_test] MSC-023 ckd_* precision, 10 EXTENT guards, sc_memcpy aliasing, arity/shadowing & FD concurrency");
     return 0;

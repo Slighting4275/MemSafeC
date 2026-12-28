@@ -91,3 +91,9 @@ _Avoid_: partial cache, expansion slot
 **Draft binding generator**:
 The `safec23 bindgen` developer tool that translates a C header into unverified `__unsafe extern` draft declarations for human review. It sits outside the trusted computing base for compiled Safe C23 binaries.
 _Avoid_: FFI compiler, trusted bindgen
+
+## Calls
+
+**Built-in**:
+A function every program may call without declaring it, such as `sc_memcpy`. It is one row of the built-in table, which holds its name, types, safety contract and where its C23 definition is. A declaration of the same name in a program hides it.
+_Avoid_: intrinsic, runtime function

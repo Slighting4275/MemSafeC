@@ -1012,7 +1012,7 @@ verify-coverage: $(BIN_RELEASE) $(TEST_DIR)/verification_coverage $(TEST_DIR)/ru
 	./$(TEST_DIR)/native_alignment ./$(BIN_RELEASE) "$(FILCC)"
 	./$(TEST_DIR)/native_abi
 	./$(TEST_DIR)/m1_5_target_layout_test
-	./$(TEST_DIR)/builtins_test include/safec23.h
+	./$(TEST_DIR)/builtins_test include/safec23.h stdlib/sync.h
 	./$(TEST_DIR)/exits_test
 	./$(TEST_DIR)/ctype_test
 	./$(TEST_DIR)/drop_glue_test

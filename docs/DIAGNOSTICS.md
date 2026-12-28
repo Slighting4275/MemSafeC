@@ -62,7 +62,7 @@ At file scope, `auto` reports `SC0214` unless its initializer is an arithmetic c
 
 `SC0221` reports a `goto` that enters a nested block or arena, or crosses an owned variable's declaration in a scope that survives the jump. Put the owner in a block that the jump leaves, or move the label so both paths pass through the declaration.
 
-`SC0225` includes calls with unproved buffer extents and attempts to use a built-in with a call-site safety contract as a function pointer. Call the built-in directly with a proven byte extent or NUL-terminated string as appropriate. `sc_bytes` takes exactly one string literal or `argv[i]`.
+`SC0225` includes calls with unproved buffer extents and attempts to use one of these built-ins as a function pointer: one with a call-site safety contract, `ckd_add`, `ckd_sub`, `ckd_mul`, and those for cells, locks and threads. Call the built-in directly with a proven byte extent or NUL-terminated string as appropriate. `sc_bytes` takes exactly one string literal or `argv[i]`. Every other built-in, such as `sc_getpid`, can be a function pointer with `filcc`. Native code has no function to point to and reports `SC0802`.
 
 `SC0226` reports a foreign call or function address, including declarations with `[[sc::ffi_contract]]`. Automatic destructors require a checked function defined in the program.
 

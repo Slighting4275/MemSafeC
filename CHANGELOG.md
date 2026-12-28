@@ -12,6 +12,10 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **Failed writes of `emit-c` and `bindgen` (`src/driver/output.c`):** `emit-c` and `bindgen` ignored a failed write, for example on a full disk, and exited with 0. They now report `SC0006`, as `emit-c --lib` did.
 - **One module builds programs (`src/driver/build.c`):** `safec23 build` and `safec23 pkg build` each had their own copy of the code that calls a backend and reports its failures. `pkg build --backend=clang` built with `filcc` without a word. It is now `SC0801`, as for `build`.
 - **One test harness (`tests/test_check.c`, `tests/test_process.c`):** Eight tests had their own code to check a program, build it, run it or search the emitted C23. They share one now, and the M5a and M5b tests share the code that builds their matrix. A program with a result to compare is built with `filcc`, natively, and natively with `--retain-bounds-checks`. The front end of the shared harness runs every step that `check` runs, which seven of the old ones did not. `test_check_test` runs ten wrong expectations and requires that each one fails.
+- **Every built-in is a row of one table (`src/sema/builtins.c`):** The 14 built-ins for cells, locks and threads were declared by hand and recognized by name in five files. They are rows of the table now, and a call knows its row. Generated code is the same.
+- **Built-ins as values:** `check` accepted `ckd_add` as a function pointer, and then neither backend could build it. It is `SC0225` now, as for `sc_memcpy`. For a built-in that `filcc` can point to, such as `sc_getpid`, native code reported an undefined function and advised to link an object. It is `SC0802` now, and says what to write instead.
+- **`sizeof` of a spawn:** `sizeof(sc_thread_spawn(f, x))` was accepted, and then the emitted C23 did not compile. It does now.
+- **Tests:** `builtins_wf_test` runs each of the 58 built-ins with `filcc` and natively, and requires the same result. For locks and threads, native code must refuse the call.
 
 ### Lines that end in `\`, and attributes without arguments (`fix/splices-and-attribute-arguments`)
 

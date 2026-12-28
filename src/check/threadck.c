@@ -1323,12 +1323,9 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
         case SC_EXPR_CALL: {
             (void)sc_thread_expr(tc, e->call.callee, SIZE_MAX);
 
-            const char *builtin_cname = (e->call.is_builtin_call && e->call.callee->kind == SC_EXPR_IDENT &&
-                                         tc->sema != nullptr && tc->sema->intern != nullptr)
-                                            ? sc_intern_str(tc->sema->intern, e->call.callee->ident)
-                                            : nullptr;
-            bool is_thread_spawn = builtin_cname != nullptr && strcmp(builtin_cname, "sc_thread_spawn") == 0;
-            bool is_thread_scope_spawn = builtin_cname != nullptr && strcmp(builtin_cname, "sc_thread_scope_spawn") == 0;
+            ScBuiltinId builtin = sc_call_builtin(e);
+            bool is_thread_spawn = builtin == SC_BI_THREAD_SPAWN;
+            bool is_thread_scope_spawn = builtin == SC_BI_THREAD_SCOPE_SPAWN;
 
             /* 1. Interprocedural [[sc::requires_lock]] check at call site (initializers only; function bodies use CFG pass) */
             const ScType *cty = e->call.callee->ty;
@@ -1394,7 +1391,7 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
             }
 
             /* 2b. Checked thread spawning soundness (MSC-019): sc_thread_spawn & sc_thread_scope_spawn */
-            if ((is_thread_spawn && nargs == 2) || (is_thread_scope_spawn && nargs == 3)) {
+            if (is_thread_spawn || is_thread_scope_spawn) {
                 size_t fn_idx = is_thread_spawn ? 0 : 1;
                 size_t arg_idx = is_thread_spawn ? 1 : 2;
                 const ScExpr *fn_arg = e->call.args[fn_idx];
@@ -1404,15 +1401,6 @@ static ScRefOrigin sc_thread_expr(ScThreadCtx *tc, const ScExpr *e, size_t init_
                 const ScType *param_ty = (fn_fty != nullptr && fn_fty->kind == SC_TY_FUNC && fn_fty->func.param_count == 1)
                                              ? fn_fty->func.params[0]
                                              : val_arg->ty;
-
-                if (tc->emit_diags && fn_fty != nullptr && fn_fty->kind == SC_TY_FUNC &&
-                    fn_fty->func.requires_lock_count > 0) {
-                    sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0703", fn_arg->span,
-                                 "cannot spawn a [[sc::requires_lock]] function on another thread",
-                                 nullptr, 0,
-                                 "mutex ownership is thread-local and cannot transfer across thread spawn boundaries",
-                                 "acquire the mutex inside the spawned thread using ScLockGuard / sc_lock_acquire");
-                }
 
                 if (tc->emit_diags &&
                     (!sc_type_is_send(tc->diag, val_arg->span, param_ty, nullptr) ||
@@ -1807,11 +1795,7 @@ static void sc_thread_stmt(ScThreadCtx *tc, const ScStmt *s) {
                 } else {
                     bool ok_init = s->var.init != nullptr &&
                                    s->var.init->kind == SC_EXPR_CALL &&
-                                   s->var.init->call.is_builtin_call &&
-                                   s->var.init->call.callee->kind == SC_EXPR_IDENT &&
-                                   tc->sema != nullptr && tc->sema->intern != nullptr &&
-                                   strcmp(sc_intern_str(tc->sema->intern, s->var.init->call.callee->ident),
-                                          "sc_thread_scope") == 0;
+                                   sc_call_builtin(s->var.init) == SC_BI_THREAD_SCOPE;
                     if (!ok_init) {
                         sc_diag_emit(tc->diag, SC_DIAG_ERROR, "SC0703", s->span,
                                      "ScThreadScope must be initialized directly by sc_thread_scope()",
@@ -2385,6 +2369,72 @@ static void sc_lcfg_bind_loan(ScLockCfg *cfg, uint32_t dst_local, ScLockExprVal 
     }
 }
 
+/* The built-ins that take and release locks. Returns whether e is one, with
+ * what it yields in res. */
+static bool sc_lcfg_lower_lock_builtin(ScLockCfg *cfg, const ScExpr *e, ScLockExprVal *res) {
+    switch (sc_call_builtin(e)) {
+    case SC_BI_LOCK_ACQUIRE: {
+        uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
+        if (mi != SC_LOCK_MTX_NONE) {
+            res->is_acquire = true;
+            res->acquire_mtx = mi;
+        }
+        return true;
+    }
+    case SC_BI_LOCK_UNLOCK: {
+        ScLockExprVal av = sc_lcfg_lower_expr(cfg, e->call.args[0], true);
+        if (av.is_guard_move) {
+            sc_lcfg_emit(cfg, (ScLockOp){
+                .kind = SC_LOP_GUARD_MOVE,
+                .span = e->span,
+                .local = SC_LOCK_LOCAL_NONE,
+                .src_local = av.guard_src,
+            });
+        }
+        return true;
+    }
+    case SC_BI_LOCK_RELEASE: {
+        const ScExpr *a0 = e->call.args[0];
+        if (a0->kind == SC_EXPR_UNARY && a0->unary.op == SC_TOK_AMP) {
+            uint32_t gid = sc_lcfg_extract_guard_ident(cfg, a0->unary.operand);
+            if (gid != SC_LOCK_LOCAL_NONE) {
+                sc_lcfg_emit(cfg, (ScLockOp){
+                    .kind = SC_LOP_GUARD_DROP,
+                    .span = e->span,
+                    .local = gid,
+                });
+                return true;
+            }
+        }
+        (void)sc_lcfg_lower_expr(cfg, a0, false);
+        return true;
+    }
+    case SC_BI_MUTEX_LOCK: {
+        uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
+        if (mi != SC_LOCK_MTX_NONE) {
+            sc_lcfg_emit(cfg, (ScLockOp){
+                .kind = SC_LOP_ACQUIRE_IMPERATIVE,
+                .span = e->span,
+                .mtx = mi,
+            });
+        }
+        return true;
+    }
+    case SC_BI_MUTEX_UNLOCK: {
+        uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
+        if (mi != SC_LOCK_MTX_NONE) {
+            sc_lcfg_emit(cfg, (ScLockOp){
+                .kind = SC_LOP_RELEASE_IMPERATIVE,
+                .span = e->span,
+                .mtx = mi,
+            });
+        }
+        return true;
+    }
+    default: return false;
+    }
+}
+
 static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool allow_guard_move) {
     ScLockExprVal empty = { .acquire_mtx = SC_LOCK_MTX_NONE, .guard_src = SC_LOCK_LOCAL_NONE,
                             .loan_mtx = SC_LOCK_MTX_NONE, .loan_local = SC_LOCK_LOCAL_NONE };
@@ -2597,70 +2647,7 @@ static ScLockExprVal sc_lcfg_lower_expr(ScLockCfg *cfg, const ScExpr *e, bool al
             break;
         }
         case SC_EXPR_CALL: {
-            ScSymId builtin = sc_call_builtin(e);
-            const char *cname = (builtin != SC_SYM_NONE && cfg->tc->sema != nullptr && cfg->tc->sema->intern != nullptr)
-                                    ? sc_intern_str(cfg->tc->sema->intern, builtin)
-                                    : nullptr;
-            if (cname != nullptr) {
-                if (strcmp(cname, "sc_lock_acquire") == 0 && e->call.arg_count == 1) {
-                    uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
-                    if (mi != SC_LOCK_MTX_NONE) {
-                        res.is_acquire = true;
-                        res.acquire_mtx = mi;
-                    }
-                    break;
-                }
-                if (strcmp(cname, "sc_lock_unlock") == 0 && e->call.arg_count == 1) {
-                    ScLockExprVal av = sc_lcfg_lower_expr(cfg, e->call.args[0], true);
-                    if (av.is_guard_move) {
-                        sc_lcfg_emit(cfg, (ScLockOp){
-                            .kind = SC_LOP_GUARD_MOVE,
-                            .span = e->span,
-                            .local = SC_LOCK_LOCAL_NONE,
-                            .src_local = av.guard_src,
-                        });
-                    }
-                    break;
-                }
-                if (strcmp(cname, "sc_lock_release") == 0 && e->call.arg_count == 1) {
-                    const ScExpr *a0 = e->call.args[0];
-                    if (a0->kind == SC_EXPR_UNARY && a0->unary.op == SC_TOK_AMP) {
-                        uint32_t gid = sc_lcfg_extract_guard_ident(cfg, a0->unary.operand);
-                        if (gid != SC_LOCK_LOCAL_NONE) {
-                            sc_lcfg_emit(cfg, (ScLockOp){
-                                .kind = SC_LOP_GUARD_DROP,
-                                .span = e->span,
-                                .local = gid,
-                            });
-                            break;
-                        }
-                    }
-                    (void)sc_lcfg_lower_expr(cfg, a0, false);
-                    break;
-                }
-                if (strcmp(cname, "sc_mutex_lock") == 0 && e->call.arg_count == 1) {
-                    uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
-                    if (mi != SC_LOCK_MTX_NONE) {
-                        sc_lcfg_emit(cfg, (ScLockOp){
-                            .kind = SC_LOP_ACQUIRE_IMPERATIVE,
-                            .span = e->span,
-                            .mtx = mi,
-                        });
-                    }
-                    break;
-                }
-                if (strcmp(cname, "sc_mutex_unlock") == 0 && e->call.arg_count == 1) {
-                    uint32_t mi = sc_lcfg_extract_global_mutex(cfg, e->call.args[0]);
-                    if (mi != SC_LOCK_MTX_NONE) {
-                        sc_lcfg_emit(cfg, (ScLockOp){
-                            .kind = SC_LOP_RELEASE_IMPERATIVE,
-                            .span = e->span,
-                            .mtx = mi,
-                        });
-                    }
-                    break;
-                }
-            }
+            if (sc_lcfg_lower_lock_builtin(cfg, e, &res)) break;
 
             (void)sc_lcfg_lower_expr(cfg, e->call.callee, false);
             const ScType *cty = e->call.callee->ty;

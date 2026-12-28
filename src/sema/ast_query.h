@@ -8,6 +8,7 @@
  */
 
 #include "front/ast.h"
+#include "sema/builtins.h"
 
 /*
  * The function a call names, or SC_SYM_NONE if it goes through a pointer. A
@@ -16,8 +17,8 @@
  */
 ScSymId sc_call_target(const ScExpr *call);
 
-/* The built-in a call names, or SC_SYM_NONE. A program's own function of the
+/* The built-in a call names, or SC_BI_NONE. A program's own function of the
  * same name is not the built-in. */
-ScSymId sc_call_builtin(const ScExpr *call);
+ScBuiltinId sc_call_builtin(const ScExpr *call);
 
 #endif /* SC_SEMA_AST_QUERY_H */

@@ -1,4 +1,5 @@
 #include "codegen/emit_c23.h"
+#include "sema/ast_query.h"
 #include "sema/checks.h"
 #include "sema/ctype.h"
 #include "sema/exits.h"
@@ -915,6 +916,94 @@ static void sc_emit_sequenced_call(ScEmitter *em, const ScExpr *call) {
     fputs("))", em->out);
 }
 
+/* A spawn calls the starter written for this call (sc_register_spawn). */
+static void sc_emit_spawn_call(ScEmitter *em, const ScExpr *e) {
+    const ScThreadSpawnSite *sp = nullptr;
+    for (size_t si = 0; si < em->spawn_count; ++si) {
+        if (em->spawns[si].call == e) {
+            sp = &em->spawns[si];
+            break;
+        }
+    }
+    if (sp == nullptr) abort(); /* sc_collect_spawns_expr finds every call */
+    const char *pfx = sp->is_scoped ? "_sc_thr_scope_spawn_" : "_sc_thr_spawn_";
+    if (e->call.sequence != nullptr) {
+        const ScCallSequence *plan = e->call.sequence;
+        fputc('(', em->out);
+        for (size_t i = 0; i < e->call.arg_count; ++i) {
+            fprintf(em->out, "_sc_arg_%zu_%zu = &(typeof(*_sc_arg_%zu_%zu)){ .value = (",
+                    plan->id, i, plan->id, i);
+            sc_emit_call_arg(em, e, i, plan->signature->func.params[i]);
+            fputs(") }, ", em->out);
+        }
+        fprintf(em->out, "%s%zu(", pfx, sp->id);
+        for (size_t i = 0; i < e->call.arg_count; ++i) {
+            if (i != 0) fputs(", ", em->out);
+            fprintf(em->out, "_sc_arg_%zu_%zu->value", plan->id, i);
+        }
+        fputs("))", em->out);
+        return;
+    }
+    fprintf(em->out, "%s%zu(", pfx, sp->id);
+    for (size_t i = 0; i < e->call.arg_count; ++i) {
+        if (i > 0) fputs(", ", em->out);
+        sc_emit_call_arg(em, e, i, e->call.callee->ty->func.params[i]);
+    }
+    fputc(')', em->out);
+}
+
+/* Write a call of a built-in that has no C23 function of its own. Returns
+ * whether e is one. */
+static bool sc_emit_builtin_call(ScEmitter *em, const ScExpr *e) {
+    switch (sc_call_builtin(e)) {
+    case SC_BI_THREAD_SPAWN:
+    case SC_BI_THREAD_SCOPE_SPAWN:
+        sc_emit_spawn_call(em, e);
+        return true;
+    case SC_BI_CELL_GET: {
+        fputs("({ const ", em->out);
+        sc_emit_type(em, e->ty, nullptr, false);
+        fputs(" *_sc_cp = (", em->out);
+        sc_emit_expr(em, e->call.args[0], false, nullptr);
+        fputs("); *_sc_cp; })", em->out);
+        return true;
+    }
+    case SC_BI_CELL_SET: {
+        ScType unqual = *e->call.args[1]->ty;
+        unqual.is_const = false;
+        fputs("({ ", em->out);
+        sc_emit_type(em, &unqual, nullptr, false);
+        fputs(" *_sc_cp = (", em->out);
+        sc_emit_type(em, &unqual, nullptr, false);
+        fputs(" *)(", em->out);
+        sc_emit_expr(em, e->call.args[0], false, nullptr);
+        fputs("); ", em->out);
+        sc_emit_type(em, &unqual, "_sc_cv", false);
+        fputs(" = (", em->out);
+        sc_emit_expr(em, e->call.args[1], false, &unqual);
+        fputs("); *_sc_cp = _sc_cv; (void)0; })", em->out);
+        return true;
+    }
+    case SC_BI_CELL_REPLACE: {
+        fputs("({ ", em->out);
+        sc_emit_type(em, e->ty, nullptr, false);
+        fputs(" *_sc_cp = (", em->out);
+        sc_emit_type(em, e->ty, nullptr, false);
+        fputs(" *)(", em->out);
+        sc_emit_expr(em, e->call.args[0], false, nullptr);
+        fputs("); ", em->out);
+        sc_emit_type(em, e->ty, "_sc_cv", false);
+        fputs(" = (", em->out);
+        sc_emit_expr(em, e->call.args[1], false, e->ty);
+        fputs("); ", em->out);
+        sc_emit_type(em, e->ty, "_sc_old", false);
+        fputs(" = *_sc_cp; *_sc_cp = _sc_cv; _sc_old; })", em->out);
+        return true;
+    }
+    default: return false;
+    }
+}
+
 static void sc_emit_temporary_decls(ScEmitter *em, const ScTemporaryDrop *plan) {
     for (; plan != nullptr; plan = plan->next) {
         /* Copy through the byte member so records containing const fields
@@ -1473,89 +1562,7 @@ static void sc_emit_expr_kind(ScEmitter *em, const ScExpr *e, bool is_move_pos, 
             break;
         }
         case SC_EXPR_CALL: {
-            if (e->call.callee->kind == SC_EXPR_IDENT && e->call.is_builtin_call) {
-                const char *cname = sc_intern_str(em->intern, e->call.callee->ident);
-                if (strcmp(cname, "sc_thread_spawn") == 0 || strcmp(cname, "sc_thread_scope_spawn") == 0) {
-                    const ScThreadSpawnSite *sp = nullptr;
-                    for (size_t si = 0; si < em->spawn_count; ++si) {
-                        if (em->spawns[si].call == e) {
-                            sp = &em->spawns[si];
-                            break;
-                        }
-                    }
-                    if (sp != nullptr) {
-                        const char *pfx = sp->is_scoped ? "_sc_thr_scope_spawn_" : "_sc_thr_spawn_";
-                        if (e->call.sequence != nullptr) {
-                            const ScCallSequence *plan = e->call.sequence;
-                            fputc('(', em->out);
-                            for (size_t i = 0; i < e->call.arg_count; ++i) {
-                                fprintf(em->out, "_sc_arg_%zu_%zu = &(typeof(*_sc_arg_%zu_%zu)){ .value = (",
-                                        plan->id, i, plan->id, i);
-                                sc_emit_call_arg(em, e, i, plan->signature->func.params[i]);
-                                fputs(") }, ", em->out);
-                            }
-                            fprintf(em->out, "%s%zu(", pfx, sp->id);
-                            for (size_t i = 0; i < e->call.arg_count; ++i) {
-                                if (i != 0) fputs(", ", em->out);
-                                fprintf(em->out, "_sc_arg_%zu_%zu->value", plan->id, i);
-                            }
-                            fputs("))", em->out);
-                            break;
-                        }
-                        fprintf(em->out, "%s%zu(", pfx, sp->id);
-                        const ScType *cty = e->call.callee->ty;
-                        for (size_t i = 0; i < e->call.arg_count; ++i) {
-                            if (i > 0) fputs(", ", em->out);
-                            const ScType *pty = (cty != nullptr && cty->kind == SC_TY_FUNC && i < cty->func.param_count)
-                                                    ? cty->func.params[i]
-                                                    : nullptr;
-                            sc_emit_call_arg(em, e, i, pty);
-                        }
-                        fputc(')', em->out);
-                        break;
-                    }
-                }
-                if (strcmp(cname, "sc_cell_get") == 0 && e->call.arg_count == 1) {
-                    fputs("({ const ", em->out);
-                    sc_emit_type(em, e->ty, nullptr, false);
-                    fputs(" *_sc_cp = (", em->out);
-                    sc_emit_expr(em, e->call.args[0], false, nullptr);
-                    fputs("); *_sc_cp; })", em->out);
-                    break;
-                }
-                if (strcmp(cname, "sc_cell_set") == 0 && e->call.arg_count == 2) {
-                    ScType unqual = *e->call.args[1]->ty;
-                    unqual.is_const = false;
-                    fputs("({ ", em->out);
-                    sc_emit_type(em, &unqual, nullptr, false);
-                    fputs(" *_sc_cp = (", em->out);
-                    sc_emit_type(em, &unqual, nullptr, false);
-                    fputs(" *)(", em->out);
-                    sc_emit_expr(em, e->call.args[0], false, nullptr);
-                    fputs("); ", em->out);
-                    sc_emit_type(em, &unqual, "_sc_cv", false);
-                    fputs(" = (", em->out);
-                    sc_emit_expr(em, e->call.args[1], false, &unqual);
-                    fputs("); *_sc_cp = _sc_cv; (void)0; })", em->out);
-                    break;
-                }
-                if (strcmp(cname, "sc_cell_replace") == 0 && e->call.arg_count == 2) {
-                    fputs("({ ", em->out);
-                    sc_emit_type(em, e->ty, nullptr, false);
-                    fputs(" *_sc_cp = (", em->out);
-                    sc_emit_type(em, e->ty, nullptr, false);
-                    fputs(" *)(", em->out);
-                    sc_emit_expr(em, e->call.args[0], false, nullptr);
-                    fputs("); ", em->out);
-                    sc_emit_type(em, e->ty, "_sc_cv", false);
-                    fputs(" = (", em->out);
-                    sc_emit_expr(em, e->call.args[1], false, e->ty);
-                    fputs("); ", em->out);
-                    sc_emit_type(em, e->ty, "_sc_old", false);
-                    fputs(" = *_sc_cp; *_sc_cp = _sc_cv; _sc_old; })", em->out);
-                    break;
-                }
-            }
+            if (sc_emit_builtin_call(em, e)) break;
             ScByteCallPlan plan = sc_byte_call_plan(e);
             if (plan.step_count != 0) {
                 sc_emit_byte_slice_call(em, e, &plan);
@@ -2143,14 +2150,8 @@ static void sc_collect_spawns_expr(ScEmitter *em, const ScExpr *e) {
             sc_collect_spawns_expr(em, e->ternary.else_expr);
             break;
         case SC_EXPR_CALL:
-            if (e->call.is_builtin_call && e->call.callee->kind == SC_EXPR_IDENT) {
-                const char *cname = sc_intern_str(em->intern, e->call.callee->ident);
-                if (strcmp(cname, "sc_thread_spawn") == 0 && e->call.arg_count == 2) {
-                    sc_register_spawn(em, e, false);
-                } else if (strcmp(cname, "sc_thread_scope_spawn") == 0 && e->call.arg_count == 3) {
-                    sc_register_spawn(em, e, true);
-                }
-            }
+            if (sc_call_builtin(e) == SC_BI_THREAD_SPAWN) sc_register_spawn(em, e, false);
+            if (sc_call_builtin(e) == SC_BI_THREAD_SCOPE_SPAWN) sc_register_spawn(em, e, true);
             sc_collect_spawns_expr(em, e->call.callee);
             for (size_t i = 0; i < e->call.arg_count; ++i) {
                 sc_collect_spawns_expr(em, e->call.args[i]);
@@ -2174,6 +2175,9 @@ static void sc_collect_spawns_expr(ScEmitter *em, const ScExpr *e) {
         case SC_EXPR_CAST:
         case SC_EXPR_BIT_CAST:
             sc_collect_spawns_expr(em, e->cast.expr);
+            break;
+        case SC_EXPR_SIZEOF_EXPR: /* not evaluated, but written into the C23 */
+            sc_collect_spawns_expr(em, e->sizeof_expr.expr);
             break;
         case SC_EXPR_INIT_LIST:
             for (size_t i = 0; i < e->init_list.count; ++i) {

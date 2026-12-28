@@ -1,5 +1,6 @@
 #include "backend/lir_lower.h"
 #include "backend/native_storage.h"
+#include "sema/ast_query.h"
 #include "sema/exits.h"
 
 uint32_t lir_add_rodata(ScLirProgram *prog, const char *s, size_t len) {
@@ -1534,6 +1535,22 @@ static void lir_capture_owner(ScLirLower *lc, const ScTemporaryDrop *capture, ui
     lir_emit(lc, (ScLirInst){ .op = LIR_STORE, .a = live, .b = lir_k(lc, 1), .size_bytes = 1 });
 }
 
+/* The address of the function `name`. Native code writes a built-in at each
+ * call, so there is none to point to. */
+static uint32_t lir_func_addr(ScLirLower *lc, const ScExpr *name) {
+    uint32_t r = lir_new_vreg(lc->fn);
+    if (name->ty->func.builtin != nullptr) {
+        char msg[160];
+        snprintf(msg, sizeof msg,
+                 "native code cannot take the address of the built-in %s; call it in a function of your own and use that",
+                 name->ty->func.builtin->name);
+        sc_diag_error(lc->diag, "SC0802", name->span, msg);
+        lc->unsupported = true;
+    }
+    lir_emit(lc, (ScLirInst){ .op = LIR_FUNC_ADDR, .dst = r, .callee = name->ident });
+    return r;
+}
+
 static uint32_t lir_lower_expr_impl(ScLirLower *lc, const ScExpr *e) {
     const ScTemporaryDrop *capture = e->capture_temporary;
     if (capture == nullptr) return lir_lower_expr_kind(lc, e);
@@ -1603,9 +1620,7 @@ static uint32_t lir_lower_expr_kind(ScLirLower *lc, const ScExpr *e) {
                     return r;
                 }
                 if (e->ty != nullptr && e->ty->kind == SC_TY_FUNC) {
-                    uint32_t r = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_FUNC_ADDR, .dst = r, .callee = e->ident });
-                    return r;
+                    return lir_func_addr(lc, e);
                 }
                 const ScLirGlobalConst *constant = lir_lookup_global_const(lc, e->ident);
                 if (constant == nullptr && !lc->unsupported) {
@@ -1628,9 +1643,7 @@ static uint32_t lir_lower_expr_kind(ScLirLower *lc, const ScExpr *e) {
             if (e->unary.op == SC_TOK_AMP) {
                 if (e->unary.operand->kind == SC_EXPR_IDENT &&
                     e->unary.operand->ty != nullptr && e->unary.operand->ty->kind == SC_TY_FUNC) {
-                    uint32_t r = lir_new_vreg(lc->fn);
-                    lir_emit(lc, (ScLirInst){ .op = LIR_FUNC_ADDR, .dst = r, .callee = e->unary.operand->ident });
-                    return r;
+                    return lir_func_addr(lc, e->unary.operand);
                 }
                 return lir_lower_lvalue_addr(lc, e->unary.operand);
             }
@@ -2134,9 +2147,6 @@ static uint32_t lir_f32_to_f64(ScLirLower *lc, uint32_t v) {
     return r;
 }
 
-/* Every built-in (sema/builtins.c) is an intrinsic native lowering expands itself. */
-static bool lir_is_intrinsic_name(const char *cs) { return sc_builtin_find(cs) != nullptr; }
-
 /*
  * M5a: lower a real function call (direct, extern/FFI, or through a function
  * pointer) with full C-ABI argument and return classification. Returns the
@@ -2252,63 +2262,44 @@ static uint32_t lir_lower_call(ScLirLower *lc, const ScExpr *e, uint32_t *out_ds
     return result;
 }
 
+/* sc_cell_get, sc_cell_set and sc_cell_replace. The new value may read the
+ * cell, so it is complete before the cell changes. */
+static uint32_t lir_lower_cell_call(ScLirLower *lc, ScBuiltinId id, const ScExpr *e) {
+    ScType *vty = id == SC_BI_CELL_GET ? e->ty : e->call.args[1]->ty;
+    uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
+    uint64_t sz = sc_layout_of(lc->target, vty).size;
+    uint32_t val_slot = SC_VREG_NONE;
+    if (id != SC_BI_CELL_GET) {
+        val_slot = lir_alloca(lc, sz > 0 ? sz : 8);
+        lir_store_value(lc, val_slot, vty, e->call.args[1]);
+    }
+    uint32_t old_slot = SC_VREG_NONE;
+    if (id != SC_BI_CELL_SET) {
+        old_slot = lir_alloca(lc, sz > 0 ? sz : 8);
+        lir_emit_copy_bytes(lc, old_slot, ptr, sz);
+    }
+    if (id != SC_BI_CELL_GET) lir_emit_copy_bytes(lc, ptr, val_slot, sz);
+    return old_slot;
+}
+
 static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *out_dst2) {
     if (out_dst2 != nullptr) *out_dst2 = SC_VREG_NONE;
-    {
-        ScSymId cn = e->call.callee->kind == SC_EXPR_IDENT ? e->call.callee->ident : SC_SYM_NONE;
-        bool indirect = e->call.callee->ty != nullptr && e->call.callee->ty->kind == SC_TY_PTR;
-        if (!indirect && cn != SC_SYM_NONE && e->call.is_builtin_call) {
-            const char *name = sc_intern_str(lc->intern, cn);
-            if (strcmp(name, "sc_cell_get") == 0 && e->call.arg_count == 1) {
-                uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
-                uint64_t sz = sc_layout_of(lc->target, e->ty).size;
-                uint32_t slot = lir_alloca(lc, sz > 0 ? sz : 8);
-                lir_emit_copy_bytes(lc, slot, ptr, sz);
-                return slot;
-            }
-            if (strcmp(name, "sc_cell_set") == 0 && e->call.arg_count == 2) {
-                /* The value may read the cell, so it is complete before the cell changes. */
-                const ScType *vty = e->call.args[1]->ty;
-                uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
-                uint64_t sz = sc_layout_of(lc->target, (ScType *)vty).size;
-                uint32_t val_slot = lir_alloca(lc, sz > 0 ? sz : 8);
-                lir_store_value(lc, val_slot, vty, e->call.args[1]);
-                lir_emit_copy_bytes(lc, ptr, val_slot, sz);
-                return SC_VREG_NONE;
-            }
-            if (strcmp(name, "sc_cell_replace") == 0 && e->call.arg_count == 2) {
-                uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
-                uint64_t sz = sc_layout_of(lc->target, e->ty).size;
-                uint32_t val_slot = lir_alloca(lc, sz > 0 ? sz : 8);
-                lir_store_value(lc, val_slot, e->ty, e->call.args[1]);
-                uint32_t old_slot = lir_alloca(lc, sz > 0 ? sz : 8);
-                lir_emit_copy_bytes(lc, old_slot, ptr, sz);
-                lir_emit_copy_bytes(lc, ptr, val_slot, sz);
-                return old_slot;
-            }
-            if (strcmp(name, "sc_lock_acquire") == 0 || strcmp(name, "sc_lock_unlock") == 0 ||
-                strcmp(name, "sc_lock_release") == 0 || strcmp(name, "sc_mutex_lock") == 0 ||
-                strcmp(name, "sc_mutex_unlock") == 0 || strcmp(name, "sc_thread_spawn") == 0 ||
-                strcmp(name, "sc_thread_join") == 0 || strcmp(name, "sc_thread_drop_handle") == 0 ||
-                strcmp(name, "sc_thread_scope") == 0 || strcmp(name, "sc_thread_scope_spawn") == 0 ||
-                strcmp(name, "sc_thread_scope_drop") == 0) {
-                sc_diag_error(lc->diag, "SC0802", e->span,
-                              "native backend does not support runtime sync/thread builtins yet; compile with Backend A (C23/Fil-C)");
-                lc->unsupported = true;
-                return SC_VREG_NONE;
-            }
-        }
-        if (e->call.callee->ty != nullptr && e->call.callee->ty->kind == SC_TY_FUNC &&
-            e->call.callee->ty->func.is_filc_extern) {
-            sc_diag_error(lc->diag, "SC0802", e->span,
-                          "native backend does not support [[sc::filc_extern]] calls; compile with --backend=filcc");
-            lc->unsupported = true;
-            return SC_VREG_NONE;
-        }
-        if (indirect || cn == SC_SYM_NONE || !e->call.is_builtin_call ||
-            !lir_is_intrinsic_name(sc_intern_str(lc->intern, cn))) {
-            return lir_lower_abi_call(lc, e);
-        }
+    const ScType *callee = e->call.callee->ty;
+    if (callee != nullptr && callee->kind == SC_TY_FUNC && callee->func.is_filc_extern) {
+        sc_diag_error(lc->diag, "SC0802", e->span,
+                      "native backend does not support [[sc::filc_extern]] calls; compile with --backend=filcc");
+        lc->unsupported = true;
+        return SC_VREG_NONE;
+    }
+    ScBuiltinId id = sc_call_builtin(e);
+    if (id == SC_BI_NONE) return lir_lower_abi_call(lc, e);
+    const ScBuiltin *bi = &SC_BUILTINS[id];
+    if (bi->home == SC_BH_CALL) return lir_lower_cell_call(lc, id, e);
+    if (bi->home == SC_BH_SYNC) {
+        sc_diag_error(lc->diag, "SC0802", e->span,
+                      "native backend does not support runtime sync/thread builtins yet; compile with Backend A (C23/Fil-C)");
+        lc->unsupported = true;
+        return SC_VREG_NONE;
     }
     /* Built-in intrinsics: scalar arguments (slices expand to {ptr, len}). */
     size_t abi_cap = 0;
@@ -2354,13 +2345,7 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
     }
     (void)ai;
     uint32_t r = lir_new_vreg(lc->fn);
-    ScSymId cname = e->call.callee->kind == SC_EXPR_IDENT ? e->call.callee->ident : SC_SYM_NONE;
-    const ScBuiltin *bi = cname != SC_SYM_NONE ? sc_builtin_find(sc_intern_str(lc->intern, cname)) : nullptr;
-    if (bi != nullptr && e->call.arg_count == bi->sig.param_count) return lir_lower_builtin(lc, bi, e, args, r);
-    /* An intrinsic name with an arity the type checker should have rejected. */
-    lir_emit(lc, (ScLirInst){ .op = LIR_TRAP });
-    lir_emit(lc, (ScLirInst){ .op = LIR_CONST, .dst = r, .imm = 0 });
-    return r;
+    return lir_lower_builtin(lc, bi, e, args, r);
 }
 
 void lir_lower_stmt_impl(ScLirLower *lc, const ScStmt *s);
