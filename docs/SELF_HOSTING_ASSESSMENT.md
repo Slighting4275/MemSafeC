@@ -41,6 +41,13 @@ The build has three steps and uses no checked-in generated C:
 
 `make selfhost-wf-test` requires that `build/safec23` emit the same bytes as stage 0 for the unit and its header, that the module give the same answers through `filcc`, the native backend and the C API, and that both stages reject unsafe library units. The fixed point covers emitted C text, not executables: `filcc -O2` output varies between runs.
 
+### Adding a module
+
+1. Write `src/DIR/NAME.sc`, and the C file that includes `NAME_sc.h`: `src/DIR/NAME.c`, or `src/DIR/NAME_host.c` if stage 0 needs the module too and keeps a `NAME.c` in C23.
+2. Add `DIR/NAME` or `DIR/NAME_host` to `SELFHOST_HOSTS` in the `Makefile`, and the C file to the list of its folder.
+3. Add a row to `MODULES` in `tests/selfhost_wf_test.c`, with a test.
+4. Add a row to `modules` in `verification/filc_policy.c`. That file checks what the `Makefile` runs, so it does not read the list from there.
+
 ## Stage 2: SHA-256
 
 A second module is now written in Safe C23: `src/backend/sha256.sc`, which holds SHA-256 compression, streaming init, update and final, and the one-shot digest. `src/backend/sha256.c` keeps the C API of `sha256.h` and only calls the generated one-shot function.

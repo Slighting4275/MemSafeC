@@ -27,24 +27,25 @@ int main(void){
     }
     Result r=run_command((const char *[]){"make","-Bn","build/tests/pp_wf_test","build/tests/parse_wf_test","build/tests/thread_wf_test","build/tests/builtins_wf_test","build/tests/opt_wf_test","build/tests/intern_wf_test","build/tests/runtime_contract_test","build/tests/arena_exit_wf_test","build/tests/multi_tu_wf_test","build/tests/pkg_wf_test","build/tests/selfhost_wf_test","build/tests/static_init_wf_test","build/tests/verification_report","build/tests/gd19_generate","build/tests/gd19_check","build/tests/gd18_events","build/tests/gd18_generate","build/tests/gd18_check","build/tests/gd18_source","build/tests/gd17_rows","build/tests/gd17_generate","build/tests/gd17_check","build/tests/gd17_source","build/tests/gd16_events","build/tests/gd16_generate","build/tests/gd16_check","build/tests/gd16_source","build/tests/gd16_discharge","build/tests/gd14_events","build/tests/gd14_trace","build/tests/gd14_check","build/tests/gd14_multiplicity","build/tests/gd15_generate","build/tests/gd15_check","build/tests/gd15_helpers","build/tests/gd15_graph","build/tests/gd15_prefix","release","debug","build/tests/filc_policy","build/tests/gd13-stream/fil","build/tests/gd13_lir","build/tests/gd13_check","build/tests/gd13_trace","build/tests/gd12_service","build/tests/gd12_extract","build/tests/gd12_check","build/tests/gd12_io","build/tests/gd12_trace","build/tests/gd11_native","build/tests/gd11_trace","build/tests/gd11_cfg","build/tests/gd11_alloc","build/tests/gd11_drop","build/tests/gd11_check","build/tests/gd11_closure","build/tests/gd11.i","build/tests/gd10_services","build/tests/gd10_extract","build/tests/gd10_check","build/tests/gd10_case.fil","build/tests/gd10_loop.fil","build/tests/gd9_cost","build/tests/gd9_extract","build/tests/gd9_check","build/tests/gd9_runtime","build/tests/gd8_lir","build/tests/gd8_diff","build/tests/gd8_scale","build/tests/gd8_check","build/tests/gd8_heap","build/tests/gd8_runtime","build/tests/gd8_extract","build/tests/gd8_debug.i","build/tests/gd7_lir","build/tests/gd7_cuts","build/tests/gd7_check","build/tests/gd7_heap","build/tests/gd7_runtime","build/tests/gd7_extract","build/tests/gd7_debug.i","build/tests/gd6_snapshot","build/tests/gd6_check","build/tests/gd6_extract","build/tests/gd6_nonnull","build/tests/gd6_runtime","build/tests/gd5_debug.i","build/tests/gd5_extract","build/tests/gd5_check","build/tests/gd5_runtime","build/tests/gd4_width","build/tests/gd4_check","build/tests/gd4_extract","build/tests/gd4_flags","build/tests/gd4_state","build/tests/gd3_check","build/tests/gd3_extract","build/tests/gd3_state","build/tests/gd3_address","build/tests/gd3_decisions","build/tests/gd3_ctype.i","build/tests/filcc_workflows","build/tests/bench_sc_wav",nullptr});
     REQUIRE(!r.status);
-    static const char *const emitted[]={
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/semver_sc.h -o $new/semver_sc.c src/pkg/semver.sc && mv -f $new/semver_sc.h $new/semver_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/sha256_sc.h -o $new/sha256_sc.c src/backend/sha256.sc && mv -f $new/sha256_sc.h $new/sha256_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/toml_sc.h -o $new/toml_sc.c src/pkg/toml.sc && mv -f $new/toml_sc.h $new/toml_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/index_sc.h -o $new/index_sc.c src/pkg/index.sc && mv -f $new/index_sc.h $new/index_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/resolve_sc.h -o $new/resolve_sc.c src/pkg/resolve.sc && mv -f $new/resolve_sc.h $new/resolve_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/target_sc.h -o $new/target_sc.c src/common/target.sc && mv -f $new/target_sc.h $new/target_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/bitset_sc.h -o $new/bitset_sc.c src/common/bitset.sc && mv -f $new/bitset_sc.h $new/bitset_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/lex_sc.h -o $new/lex_sc.c src/front/lex.sc && mv -f $new/lex_sc.h $new/lex_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/pp_eval_sc.h -o $new/pp_eval_sc.c src/front/pp_eval.sc && mv -f $new/pp_eval_sc.h $new/pp_eval_sc.c build/selfhost/ && rmdir $new",
-        "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/pp_expand_sc.h -o $new/pp_expand_sc.c src/front/pp_expand.sc && mv -f $new/pp_expand_sc.h $new/pp_expand_sc.c build/selfhost/ && rmdir $new"};
+    /* The Safe C23 modules, one row each. This list does not come from the Makefile's, which it checks. */
+    static const struct{const char *dir,*name;}modules[]={
+        {"pkg","semver"},{"backend","sha256"},{"pkg","toml"},{"pkg","index"},{"pkg","resolve"},
+        {"common","target"},{"common","bitset"},{"front","lex"},{"front","pp_eval"},{"front","pp_expand"}};
+    static constexpr unsigned UNITS=sizeof modules/sizeof *modules;
+    static char emitted[UNITS][512];
+    for(unsigned i=0;i<UNITS;i++){
+        const char *m=modules[i].name;
+        const int n=snprintf(emitted[i],sizeof emitted[i],
+            "new=build/selfhost/new.$$ && mkdir -p $new && ./build/safec23-stage0 emit-c --lib --lib-header=$new/%s_sc.h -o $new/%s_sc.c src/%s/%s.sc"
+            " && mv -f $new/%s_sc.h $new/%s_sc.c build/selfhost/ && rmdir $new",m,m,modules[i].dir,m,m,m);
+        REQUIRE(n>0&&(size_t)n<sizeof emitted[i]);
+    }
     /* The bit set proofs read these .i files, so the objects come from them, and only
      * these objects are linked. */
     static const char *const proved[]={
         " -c -o build/obj-release/selfhost/bitset_sc.o build/obj-release/selfhost/bitset_sc.i",
         " -c -o build/obj-release/common/bitset_host.o build/obj-release/common/bitset_host.i"};
     unsigned compiled[2]={},linked=0,preprocessors=0;
-    static constexpr unsigned UNITS=sizeof emitted/sizeof *emitted;
     unsigned count=0,bootstraps[UNITS]={};
     for(char *p=strtok(r.out.data,"\n");p;p=strtok(nullptr,"\n")){
         if(!strstr(p," -o "))continue;

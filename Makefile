@@ -153,9 +153,14 @@ TOOLS_SRCS := \
 
 COMPILER_SRCS := $(COMMON_SRCS) $(FRONT_SRCS) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) $(BACKEND_SRCS) $(TOOLS_SRCS) $(DRIVER_SRCS) $(PKG_SRCS) src/main.c
 
-# Compiler modules written in Safe C23: NAME.sc in src/pkg, src/backend, src/common or src/front
-# is emitted as NAME_sc.c.
-SELFHOST_UNITS := semver_sc sha256_sc toml_sc index_sc resolve_sc target_sc bitset_sc lex_sc pp_eval_sc pp_expand_sc
+# Compiler modules written in Safe C23, one word each: the C file that includes the module's
+# header. src/DIR/NAME.c or src/DIR/NAME_host.c goes with src/DIR/NAME.sc, which stage 0 emits
+# as NAME_sc.c and NAME_sc.h. A NAME_host.c is not in stage 0, which has src/DIR/NAME.c. The
+# list that must also have a new module is MODULES in tests/selfhost_wf_test.c, and
+# verification/filc_policy.c keeps its own to check this one.
+SELFHOST_HOSTS := pkg/semver backend/sha256 pkg/toml pkg/index pkg/resolve common/target_host common/bitset_host front/lex_host front/pp_eval_host front/pp_expand_host
+SELFHOST_UNITS := $(patsubst %,%_sc,$(notdir $(SELFHOST_HOSTS:_host=)))
+SELFHOST_HEADERS = $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.h)
 
 REL_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_REL_DIR)/selfhost/%.o)
 DBG_OBJS := $(patsubst src/%.c,$(OBJ_DBG_DIR)/%.o,$(COMPILER_SRCS)) $(SELFHOST_UNITS:%=$(OBJ_DBG_DIR)/selfhost/%.o)
@@ -168,13 +173,13 @@ LIB_REL_OBJS := $(filter-out $(OBJ_REL_DIR)/main.o,$(REL_OBJS))
 SHA256_OBJS := $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_REL_DIR)/selfhost/sha256_sc.o
 
 # The bootstrap compiler: the C23 sources behind `emit-c --lib`, without src/pkg and
-# src/backend. It cannot link the modules it is about to emit, so it has the C23 bit sets,
-# target table, lexer, #if evaluator and macro expander, bitset.c, target.c, lex.c, pp_eval.c
-# and pp_expand.c, which build/safec23 does not link.
-STAGE0_SRCS := $(filter-out src/common/bitset_host.c src/common/target_host.c,$(COMMON_SRCS)) src/common/bitset.c src/common/target.c $(filter-out src/front/lex_host.c src/front/pp_eval_host.c src/front/pp_expand_host.c,$(FRONT_SRCS)) src/front/lex.c src/front/pp_eval.c src/front/pp_expand.c $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
+# src/backend. It cannot link the modules it is about to emit, so each NAME_host.c is
+# replaced by the C23 module NAME.c, which build/safec23 does not link.
+STAGE0_TWINS := $(patsubst %_host,src/%.c,$(filter %_host,$(SELFHOST_HOSTS)))
+STAGE0_SRCS := $(patsubst %_host.c,%.c,$(COMMON_SRCS) $(FRONT_SRCS)) $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
 	src/driver/frontend.c src/driver/options.c src/driver/output.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
-DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d $(OBJ_REL_DIR)/common/bitset.d $(OBJ_REL_DIR)/common/target.d $(OBJ_REL_DIR)/front/lex.d $(OBJ_REL_DIR)/front/pp_eval.d $(OBJ_REL_DIR)/front/pp_expand.d
+DEPS := $(sort $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(STAGE0_OBJS:.o=.d))
 
 # What the proofs of the bit sets read: the two units that are linked, and stage 0's
 # bitset.c, which they must refuse.
@@ -277,18 +282,11 @@ $(SELFHOST_DIR)/%_sc.c $(SELFHOST_DIR)/%_sc.h: src/front/%.sc $(BIN_STAGE0)
 	$(EMIT_SELFHOST)
 
 # Kept: the fixed-point gate compares them with what the finished compiler emits.
-.SECONDARY: $(foreach u,$(SELFHOST_UNITS),$(SELFHOST_DIR)/$(u).c $(SELFHOST_DIR)/$(u).h)
+.SECONDARY: $(SELFHOST_UNITS:%=$(SELFHOST_DIR)/%.c) $(SELFHOST_HEADERS)
 
-$(OBJ_REL_DIR)/pkg/semver.o $(OBJ_DBG_DIR)/pkg/semver.o: $(SELFHOST_DIR)/semver_sc.h
-$(OBJ_REL_DIR)/backend/sha256.o $(OBJ_DBG_DIR)/backend/sha256.o: $(SELFHOST_DIR)/sha256_sc.h
-$(OBJ_REL_DIR)/pkg/toml.o $(OBJ_DBG_DIR)/pkg/toml.o: $(SELFHOST_DIR)/toml_sc.h
-$(OBJ_REL_DIR)/pkg/index.o $(OBJ_DBG_DIR)/pkg/index.o: $(SELFHOST_DIR)/index_sc.h
-$(OBJ_REL_DIR)/pkg/resolve.o $(OBJ_DBG_DIR)/pkg/resolve.o: $(SELFHOST_DIR)/resolve_sc.h
-$(OBJ_REL_DIR)/common/bitset_host.i $(OBJ_DBG_DIR)/common/bitset_host.o: $(SELFHOST_DIR)/bitset_sc.h
-$(OBJ_REL_DIR)/common/target_host.o $(OBJ_DBG_DIR)/common/target_host.o: $(SELFHOST_DIR)/target_sc.h
-$(OBJ_REL_DIR)/front/lex_host.o $(OBJ_DBG_DIR)/front/lex_host.o: $(SELFHOST_DIR)/lex_sc.h
-$(OBJ_REL_DIR)/front/pp_eval_host.o $(OBJ_DBG_DIR)/front/pp_eval_host.o: $(SELFHOST_DIR)/pp_eval_sc.h
-$(OBJ_REL_DIR)/front/pp_expand_host.o $(OBJ_DBG_DIR)/front/pp_expand_host.o: $(SELFHOST_DIR)/pp_expand_sc.h
+# The headers must exist before the first compile. After it, the .d files say which object
+# needs which header.
+$(SELFHOST_HOSTS:%=$(OBJ_REL_DIR)/%.o) $(SELFHOST_HOSTS:%=$(OBJ_DBG_DIR)/%.o) $(OBJ_REL_DIR)/common/bitset_host.i: | $(SELFHOST_HEADERS)
 
 $(OBJ_REL_DIR)/selfhost/%.o: $(SELFHOST_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -546,7 +544,7 @@ $(TEST_DIR)/pkg_wf_test: tests/pkg_wf_test.c tests/test_process.c tests/test_pro
 pkg-wf-test: $(BIN_RELEASE) $(TEST_DIR)/pkg_wf_test
 	./$(TEST_DIR)/pkg_wf_test ./$(BIN_RELEASE)
 
-$(TEST_DIR)/selfhost_wf_test: tests/selfhost_wf_test.c tests/selfhost_bitset.c tests/selfhost_bitset.h src/common/bitset.c src/common/bitset.h tests/selfhost_index.c tests/selfhost_index.h tests/selfhost_lex.c tests/selfhost_lex.h src/front/lex.c src/front/lex.h src/front/splice.h src/front/token.h tests/selfhost_pp_eval.c tests/selfhost_pp_eval.h tests/selfhost_pp_expand.c tests/selfhost_pp_expand.h src/front/pp.c src/front/pp_eval.c src/front/pp_eval.h src/front/pp_expand.c src/front/pp_expand.h tests/selfhost_resolve.c tests/selfhost_resolve.h tests/selfhost_target.c tests/selfhost_target.h src/common/target.c src/common/target.h tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
+$(TEST_DIR)/selfhost_wf_test: $(wildcard tests/selfhost_*.c tests/selfhost_*.h src/common/*.h src/front/*.h) $(STAGE0_TWINS) src/front/pp.c tests/test_process.c tests/test_process.h $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(CFLAGS_RELEASE) -Itests -o $@.new.$$$$ $(filter tests/%.c %.o,$^) && mv -f $@.new.$$$$ $@
 

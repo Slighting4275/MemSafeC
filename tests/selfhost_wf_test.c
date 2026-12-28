@@ -1,16 +1,12 @@
 /*
- * The self-hosting gate. src/pkg/semver.sc, src/backend/sha256.sc,
- * src/pkg/toml.sc, src/pkg/index.sc, src/pkg/resolve.sc, src/common/target.sc,
- * src/common/bitset.sc, src/front/lex.sc, src/front/pp_eval.sc and
- * src/front/pp_expand.sc are compiler modules written in Safe C23:
- * build/safec23-stage0 emits them and build/safec23 links the results.
+ * The self-hosting gate. The compiler modules written in Safe C23 are the rows of MODULES
+ * below: build/safec23-stage0 emits them and build/safec23 links the results.
  *
  *   1. Fixed point: the finished compiler emits the same bytes as stage 0, for the
  *      host and for each target.
  *   2. Each module gives the same answers on both backends and through the C API
- *      the compiler itself uses. Stage 0 has its own target table, bit sets, lexer, #if
- *      evaluator and macro expander, target.c, bitset.c, lex.c, pp_eval.c and
- *      pp_expand.c, so those are compared with the .sc modules too.
+ *      the compiler itself uses. Where stage 0 has its own C23 module, NAME.c beside
+ *      NAME_host.c, that is compared with the .sc module too.
  *   3. `emit-c --lib` units compile, link together and keep their run-time
  *      checks, their headers show only types that exported signatures reach and
  *      can share one C file, and library mode rejects everything ordinary
@@ -40,6 +36,7 @@
 #include "test_process.h"
 #include "toml_sc.h" /* For enum TmStatus. */
 
+#include <glob.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,44 +86,79 @@ static void remove_file(const Setup *s, const char *name) {
 
 /* ------------------------------------------------------------------------- */
 
+typedef void ModuleTest(const Setup *s);
+static ModuleTest test_semver, test_sha256, test_toml, test_index, test_resolve, test_target, test_bitset, test_lex, test_pp_eval, test_pp_expand;
+
+/* One row holds everything this file needs to know about a module. */
 typedef struct Module {
     const char *source;
     const char *unit;
     const char *header;
+    ModuleTest *test; /* Its answers, on both backends and through the compiler's own C. */
+    const char *shown[12]; /* In the header, */
+    const char *hidden[6]; /* and not in it. Both end with a null pointer. */
     const char *use; /* C that uses the types and functions of the header. */
 } Module;
 
 static const Module MODULES[] = {
     { "src/pkg/semver.sc", "semver_sc.c", "semver_sc.h",
+      test_semver,
+      { "enum SvStatus : uint8_t {", "enum SvOp : uint8_t {", "struct SvIdent {", "struct SvParsedClause {" },
+      { "sync.h" },
       "bool use_semver(sc_slice_c_uint8_t text, struct SvParsed *out) { return sc_semver_core_parse(text, out) == SV_OK; }\n" },
     { "src/backend/sha256.sc", "sha256_sc.c", "sha256_sc.h",
+      test_sha256,
+      { "struct ShaState {", "} sc_slice_c_uint8_t;" },
+      { "sc_slice_uint32_t" },
       "void use_sha256(sc_slice_c_uint8_t text, sc_slice_uint8_t digest) { sc_sha256_core_digest(text, digest); }\n" },
     { "src/pkg/toml.sc", "toml_sc.c", "toml_sc.h",
+      test_toml,
+      { "enum TmStatus : uint8_t {", "enum TmKind : uint8_t {", "struct TmNode {", "struct TmReport {" },
+      { "TmParser", "TmLimit", "TM_MAX_" },
       "bool use_toml(sc_slice_c_uint8_t text, sc_slice_struct_TmNode nodes, sc_slice_uint8_t bytes) {\n"
       "    struct TmReport report = {};\n"
       "    return sc_toml_core_parse(text, nodes, bytes, &report) == TM_OK;\n"
       "}\n" },
     { "src/pkg/index.sc", "index_sc.c", "index_sc.h",
+      test_index,
+      { "enum IxStatus : uint8_t {", "enum IxKind : uint8_t {", "enum IxTier : uint8_t {", "struct IxNode {",
+        "struct IxEntry {", "struct IxDep {", "struct IxLines {" },
+      { "IxParser", "IxWriter", "IxLimit", "IX_MAX_" },
       "size_t use_index(sc_slice_c_uint8_t text, sc_slice_struct_IxNode nodes, sc_slice_uint8_t bytes) {\n"
       "    size_t at = 0;\n"
       "    return sc_index_core_parse(text, nodes, bytes, &at) == IX_OK ? nodes.ptr[0].text.len : at;\n"
       "}\n" },
     { "src/pkg/resolve.sc", "resolve_sc.c", "resolve_sc.h",
+      test_resolve,
+      { "enum RsStatus : uint8_t {", "enum RsBlock : uint8_t {", "enum RsReason : uint8_t {", "enum RsPhase : uint8_t {",
+        "struct RsTables {", "struct RsSearch {", "struct RsBlame {" },
+      { "RsLimit", "RS_MAX_", "sync.h" },
       "bool use_resolve(struct RsSearch *search, sc_slice_c_uint8_t name, sc_slice_size_t active) {\n"
       "    const struct RsPackage package = { .name = name };\n"
       "    const struct RsTables tables = { .packages = { &package, 1 }, .active = active };\n"
       "    return sc_resolve_core_run(search, &tables) == RS_SOLVED;\n"
       "}\n" },
     { "src/common/target.sc", "target_sc.c", "target_sc.h",
+      test_target,
+      { "enum TgTarget : uint8_t {", "enum TgArch : uint8_t {", "enum TgOs : uint8_t {", "enum TgObjFormat : uint8_t {",
+        "enum TgCallConv : uint8_t {", "struct TgInfo {", "} sc_slice_c_uint8_t;" },
+      { "TG_COUNT", "TARGETS", "same", "avx2", "sync.h" },
       "size_t use_target(sc_slice_c_uint8_t name, enum TgTarget *found) {\n"
       "    return sc_target_core_find(name, found) ? sc_target_core_info(*found).ptr_size : 0;\n"
       "}\n" },
     { "src/common/bitset.sc", "bitset_sc.c", "bitset_sc.h",
+      test_bitset,
+      { "} sc_slice_uint64_t;", "} sc_slice_c_uint64_t;" },
+      { "mask_of", "shorter", "ScBitSet", "struct Sc", "sync.h" },
       "bool use_bitset(sc_slice_uint64_t set, sc_slice_c_uint64_t other) {\n"
       "    sc_bitset_core_set(set, 64, 3);\n"
       "    return sc_bitset_core_union_with(set, other) && sc_bitset_core_test(other, 64, 3);\n"
       "}\n" },
     { "src/front/lex.sc", "lex_sc.c", "lex_sc.h",
+      test_lex,
+      { "enum LxKind : uint16_t {", "enum LxStatus : uint8_t {", "enum LxText : uint8_t {", "struct LxSpan {", "struct LxCursor {",
+        "struct LxToken {", "} sc_slice_uint8_t;" },
+      { "keyword(", "digit_value", "byte_at", "pp_number_end", "sync.h" },
       "size_t use_lex(sc_slice_c_uint8_t text, sc_slice_uint8_t out) {\n"
       "    struct LxCursor cursor = { .at_bol = true };\n"
       "    struct LxToken token;\n"
@@ -134,11 +166,20 @@ static const Module MODULES[] = {
       "    return sc_lex_core_unescape(text, out);\n"
       "}\n" },
     { "src/front/pp_eval.sc", "pp_eval_sc.c", "pp_eval_sc.h",
+      test_pp_eval,
+      { "enum PxKind : uint8_t {", "enum PxStatus : uint8_t {", "struct PxToken {", "struct PxResult {",
+        "} sc_slice_c_struct_PxToken;" },
+      { "PxExpr", "PxValue", "PX_MAX_DEPTH", "apply", "sync.h" },
       "uint64_t use_pp_eval(sc_slice_c_struct_PxToken tokens) {\n"
       "    const struct PxResult r = sc_pp_eval_core_run(tokens, 128);\n"
       "    return r.status == PX_OK && tokens.ptr[r.fault].kind == PX_INT ? r.bits : 0;\n"
       "}\n" },
     { "src/front/pp_expand.sc", "pp_expand_sc.c", "pp_expand_sc.h",
+      test_pp_expand,
+      { "enum PmKind : uint16_t {", "enum PmPhase : uint8_t {", "enum PmPool : uint8_t {", "enum PmStatus : uint8_t {",
+        "struct PmToken {", "struct PmHide {", "struct PmFrame {", "struct PmTables {", "struct PmRun {",
+        "} sc_slice_struct_PmMacro;", "} sc_slice_c_uint32_t;" },
+      { "NONE", "is_hidden", "start_call", "rescan", "sync.h" },
       "size_t use_pp_expand(struct PmRun *run, sc_slice_struct_PmMacro macros, struct PmMacro macro, sc_slice_struct_PmToken work) {\n"
       "    const size_t count = sc_pp_expand_core_define(macros, 0, macro);\n"
       "    const struct PmTables tables = { .macros = { macros.ptr, count }, .work = work };\n"
@@ -146,6 +187,20 @@ static const Module MODULES[] = {
       "}\n" },
 };
 static constexpr size_t MODULE_COUNT = sizeof MODULES / sizeof *MODULES;
+
+/* Every .sc file of the compiler has a row, and every row a file. */
+static void test_every_module(void) {
+    glob_t found;
+    REQUIRE(glob("src/*/*.sc", 0, nullptr, &found) == 0);
+    for (size_t i = 0; i < found.gl_pathc; ++i) {
+        size_t row = 0;
+        while (row < MODULE_COUNT && strcmp(MODULES[row].source, found.gl_pathv[i]) != 0) ++row;
+        if (row == MODULE_COUNT) fprintf(stderr, "%s has no row in MODULES\n", found.gl_pathv[i]);
+        REQUIRE(row < MODULE_COUNT);
+    }
+    REQUIRE(found.gl_pathc == MODULE_COUNT);
+    globfree(&found);
+}
 
 /* What a stage emits for a module, for one target or, with a null option, the host. */
 typedef struct Emitted {
@@ -191,6 +246,7 @@ static size_t test_fixed_point(const Setup *s, const Module *m) {
     free_emitted(stage0);
     free_emitted(stage1);
 
+    test_every_module();
     size_t others = 0;
     const char *host = sc_target_default().triple;
     for (size_t i = 0; i < SELFHOST_TARGET_COUNT; ++i) {
@@ -1389,41 +1445,10 @@ static void require_header(const char *header, const char *const *shown, const c
 }
 
 static void test_library_header(const Setup *s) {
-    static const char *const MODULE_SHOWN[MODULE_COUNT][12] = {
-        { "enum SvStatus : uint8_t {", "enum SvOp : uint8_t {", "struct SvIdent {", "struct SvParsedClause {", nullptr },
-        { "struct ShaState {", "} sc_slice_c_uint8_t;", nullptr },
-        { "enum TmStatus : uint8_t {", "enum TmKind : uint8_t {", "struct TmNode {", "struct TmReport {", nullptr },
-        { "enum IxStatus : uint8_t {", "enum IxKind : uint8_t {", "enum IxTier : uint8_t {", "struct IxNode {",
-          "struct IxEntry {", "struct IxDep {", "struct IxLines {", nullptr },
-        { "enum RsStatus : uint8_t {", "enum RsBlock : uint8_t {", "enum RsReason : uint8_t {", "enum RsPhase : uint8_t {",
-          "struct RsTables {", "struct RsSearch {", "struct RsBlame {", nullptr },
-        { "enum TgTarget : uint8_t {", "enum TgArch : uint8_t {", "enum TgOs : uint8_t {", "enum TgObjFormat : uint8_t {",
-          "enum TgCallConv : uint8_t {", "struct TgInfo {", "} sc_slice_c_uint8_t;", nullptr },
-        { "} sc_slice_uint64_t;", "} sc_slice_c_uint64_t;", nullptr },
-        { "enum LxKind : uint16_t {", "enum LxStatus : uint8_t {", "enum LxText : uint8_t {", "struct LxSpan {", "struct LxCursor {",
-          "struct LxToken {", "} sc_slice_uint8_t;", nullptr },
-        { "enum PxKind : uint8_t {", "enum PxStatus : uint8_t {", "struct PxToken {", "struct PxResult {",
-          "} sc_slice_c_struct_PxToken;", nullptr },
-        { "enum PmKind : uint16_t {", "enum PmPhase : uint8_t {", "enum PmPool : uint8_t {", "enum PmStatus : uint8_t {",
-          "struct PmToken {", "struct PmHide {", "struct PmFrame {", "struct PmTables {", "struct PmRun {",
-          "} sc_slice_struct_PmMacro;", "} sc_slice_c_uint32_t;", nullptr },
-    };
-    static const char *const MODULE_HIDDEN[MODULE_COUNT][6] = {
-        { "sync.h", nullptr },
-        { "sc_slice_uint32_t", nullptr },
-        { "TmParser", "TmLimit", "TM_MAX_", nullptr },
-        { "IxParser", "IxWriter", "IxLimit", "IX_MAX_", nullptr },
-        { "RsLimit", "RS_MAX_", "sync.h", nullptr },
-        { "TG_COUNT", "TARGETS", "same", "avx2", "sync.h", nullptr },
-        { "mask_of", "shorter", "ScBitSet", "struct Sc", "sync.h", nullptr },
-        { "keyword(", "digit_value", "byte_at", "pp_number_end", "sync.h", nullptr },
-        { "PxExpr", "PxValue", "PX_MAX_DEPTH", "apply", "sync.h", nullptr },
-        { "NONE", "is_hidden", "start_call", "rescan", "sync.h", nullptr },
-    };
     for (size_t i = 0; i < MODULE_COUNT; ++i) {
         char header[PATH_SIZE];
         path_in(header, s->generated, MODULES[i].header);
-        require_header(header, MODULE_SHOWN[i], MODULE_HIDDEN[i]);
+        require_header(header, MODULES[i].shown, MODULES[i].hidden);
     }
 
     /* Reached through pointers, arrays, slices, fields, a function pointer and an
@@ -1997,19 +2022,11 @@ int main(int argc, char **argv) {
     path_in(s.work, build, "selfhost-wf.XXXXXX");
     REQUIRE(mkdtemp(s.work) != nullptr);
 
+    test_every_module();
     size_t others = 0;
     for (size_t i = 0; i < MODULE_COUNT; ++i) others += test_fixed_point(&s, &MODULES[i]);
     REQUIRE(others > 0); /* Otherwise the targets show nothing that the host does not. */
-    test_semver(&s);
-    test_sha256(&s);
-    test_toml(&s);
-    test_index(&s);
-    test_resolve(&s);
-    test_target(&s);
-    test_bitset(&s);
-    test_lex(&s);
-    test_pp_eval(&s);
-    test_pp_expand(&s);
+    for (size_t i = 0; i < MODULE_COUNT; ++i) MODULES[i].test(&s);
     test_library_link(&s);
     test_library_header(&s);
     test_shared_headers(&s);
@@ -2017,6 +2034,7 @@ int main(int argc, char **argv) {
     test_byte_literals(&s);
     test_byte_literal_library(&s);
     REQUIRE(rmdir(s.work) == 0);
-    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend SemVer, SHA-256, TOML, package index, dependency solver, target table, bit set, lexer, #if evaluator and macro expander parity, emit-c --lib linking & safety gates");
+    /* verification/report.c looks for this line, so it does not name the modules. */
+    puts("PASS [selfhost_wf_test] stage 0/1 byte fixed point, dual-backend parity of every Safe C23 module, emit-c --lib linking & safety gates");
     return 0;
 }

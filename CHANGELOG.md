@@ -23,6 +23,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **One table of diagnostic codes (`src/common/diag_codes.c`):** The 136 codes were only text at each use. 72 of them were not in `docs/DIAGNOSTICS.md`, and no test named 30. Each code has a row now, with its meaning, its help, and whether `build` offers an edit after it. Before, a help text was what turned the offer on. The documentation has the same table. `diag_codes_test` requires that every code is in the table, the documentation and a test. It has 22 programs and 6 commands for codes without a test. For two codes, `SC0126` and `SC0303`, no program is known, because another check comes first.
 - **Help for package errors (`src/common/diag.c`):** `safec23 pkg` printed its errors itself, so the help texts of `SC0901` to `SC0908` never appeared. They do now.
 - **Tests:** `builtins_wf_test` runs each of the 58 built-ins with `filcc` and natively, and requires the same result. For locks and threads, native code must refuse the call.
+- **One row for each module written in Safe C23 (`Makefile`, `tests/selfhost_wf_test.c`):** A new module had to be added in about ten places. The Makefile has one list now, `SELFHOST_HOSTS`, and the rules for the generated files, their headers and stage 0 come from it. The test has one row, with the types its header must show and hide, its use from C, and its own checks. A `.sc` file without a row fails the test. `filc_policy.c` still has a list of its own, because it checks the one in the Makefile.
+
 
 ### Lines that end in `\`, and attributes without arguments (`fix/splices-and-attribute-arguments`)
 
@@ -598,7 +600,6 @@ The walkthrough is available in the [GitHub wiki](https://github.com/Slighting42
 
 - Check MIR function-table allocation before publishing the table and count.
 - Replay conditional arena and scope preservation with `make verify-universal-scope-entry`. Shared-arena alias and caller proofs remain open. See the [GD20 report](docs/verification/gd20/report.md).
-
 
 ### MSC-024 nested destructor transfers (GD19)
 
