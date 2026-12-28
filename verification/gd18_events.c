@@ -15,7 +15,7 @@ static bool loaded_result(const ScMirStmt *s) {
         if(!e->returned_parent)continue;
         rows++;
         bool copied=false;
-        for(const ScLoanRange *r=e->sources;r;r=r->next)copied|=r->copied;
+        for(const ScLoanRange *r=e->sources;r;r=r->next)copied|=r->copied||(r->derived&&e->may_copy);
         if(!copied)return false;
     }
     return rows==1;

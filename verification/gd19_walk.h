@@ -45,7 +45,8 @@ static Walk19 walk19(const char *s){
     r.revisit=choice(&p,"while(w.changed)","while(!w.changed)");
     EXPECT(;sc_arena_destroy(&w.pool);});
     locate(s,"slot, p->depth < 3 ? p->depth + 1 : 3);",1);
-    locate(s,"if (value.depth < 3) value.depth++;",1);
+    locate(s,"sc_walk_add_value(w, values, next, 3);",1);
+    locate(s,"sc_walk_add_value(w, &values, slot, base->depth < 3 ? base->depth + 1 : 3);",1);
     return r;
 }
 

@@ -152,8 +152,8 @@ static void shared_call_effects(void) {
     };
     ScMirLocal mir_locals[3]={{.type=&reference},{.type=&reference},{.type=&reference}};
     ScMirFunc caller={.locals=mir_locals,.local_count=3},callee={.name=1};
-    ScRegionInput inputs[]={{.arg=0,.member=0},{.arg=1,.member=0}};
-    ScRegionOutput outputs[]={{.arg=0,.effect_count=1},{.arg=1,.first_effect=1,.effect_count=1}};
+    ScRegionInput inputs[]={{.arg=0,.member=0,.end=1},{.arg=1,.member=0,.end=1}};
+    ScRegionOutput outputs[]={{.arg=0,.layout=&layout,.effect_count=1},{.arg=1,.layout=&layout,.first_effect=1,.effect_count=1}};
     ScRegionEffect effects[2];
     ScBitSet result=sc_bitset_new(&arena,5);
     for (unsigned i=0;i<2;++i) {

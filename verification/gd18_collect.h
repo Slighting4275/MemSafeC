@@ -36,7 +36,7 @@ static Collector decode18(const char *p){
         bool changed=false;
         for(uint32_t j=0;j<summary->input_count;++j){
             const ScRegionInput *in=&summary->inputs[j];
-            if(in->arg>=s->call_arg_count)continue;);
+            if(in->arg>=s->call_arg_count||in->deep)continue;);
     match(&p,"ScRegionView arg=sc_region_local_view(body,sc_place_local(s->ref_args[");
     c.actual=choice(&p,"in->arg","0");
     match(&p,"]));");

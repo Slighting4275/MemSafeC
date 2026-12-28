@@ -6,7 +6,7 @@ int main(int argc,char **argv){
     if(argc!=2)return 4;
     Exports g={
         .links={[RANGE]=1u<<RANGE,[EFFECT]=(1u<<RANGE)|(1u<<EFFECT),
-                [VECTOR]=1u<<RANGE,[CALL]=(1u<<VECTOR)|(1u<<EFFECT),
+                [VECTOR]=1u<<RANGE,[CALL]=(1u<<VECTOR)|(1u<<EFFECT)|(1u<<FLAGS),
                 [FLOW]=1u<<RANGE,[DROP]=1u<<DROP},
         .persistent=(1u<<TYPES)-1,
         .roots=(1u<<RANGE)|(1u<<CALL)|(1u<<FLOW)|(1u<<DROP)|(1u<<FLAGS)

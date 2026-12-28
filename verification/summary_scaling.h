@@ -15,7 +15,7 @@ static void scaling_run(unsigned n,unsigned shape) {
     uint32_t args[]={0,1};
     ScMirStmt call={.call_arg_count=2,.ref_args=args};
     ScRegionInput inputs[256]={};
-    ScRegionOutput outputs[2]={{.effect_count=n},{.arg=1,.effect_count=n,.first_effect=n}};
+    ScRegionOutput outputs[2]={{.layout=&layout,.effect_count=n},{.arg=1,.layout=&layout,.effect_count=n,.first_effect=n}};
     ScRegionEffect effects[256]={};
     ScRegionSummary sum={.inputs=inputs,.input_count=2*n,.outputs=outputs,.output_count=2,
                          .effects=effects,.effect_count=2*n};
@@ -26,7 +26,7 @@ static void scaling_run(unsigned n,unsigned shape) {
     state[0].words[0]=8;
     state[1].words[0]=masks[shape];
     for(unsigned i=0;i<2*n;i++){
-        inputs[i]=(ScRegionInput){.arg=i/n,.member=i%n};
+        inputs[i]=(ScRegionInput){.arg=i/n,.member=i%n,.end=i%n+1};
         effects[i].writes=sc_bitset_new(&arena,bits);
         if(shape!=2||i%2==0)sc_bitset_set(&effects[i].writes,3+(i+1)%(2*n));
         if(shape==4||i%4==0)sc_bitset_set(&seed,3+i);

@@ -4,7 +4,7 @@
 
 int main(void) {
     if (fputs("GD18A",stdout)<0) return 4;
-    unsigned char reach[]={1,3,5,14,17,32,64};
+    unsigned char reach[]={1,3,5,78,17,32,64};
     for(unsigned via=0;via<7;via++)
         for(unsigned i=0;i<7;i++)
             if(reach[i]&(1u<<via))reach[i]|=reach[via];

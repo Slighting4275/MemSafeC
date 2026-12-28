@@ -55,25 +55,31 @@ static Exports graph(const char *s){
     Exports g={};
     const char *p=s;
     EXPECT(typedef struct ScLoanRange { uint32_t first; uint32_t width; bool weak;
-        bool writes_through; uint16_t written_field;);
+        bool writes_through; uint16_t written_field; bool copied; bool derived; bool direct;
+        uint32_t root; uint32_t input; uint32_t below; uint32_t object;);
     edge(&g,RANGE,RANGE,&p,"struct ScLoanRange *next;");
-    EXPECT(}ScLoanRange; typedef struct ScLoanEffect {);
+    EXPECT(}ScLoanRange;
+        static inline uint32_t sc_loan_object(uint32_t local, bool earlier) { return 1 + 2 * local + earlier; }
+        static constexpr uint32_t SC_BELOW_ANY =);
+    p=locate(p,"typedef struct ScLoanEffect {",1);
+    EXPECT(typedef struct ScLoanEffect {);
     edge(&g,EFFECT,RANGE,&p,"ScLoanRange *sources; ScLoanRange *destinations;");
-    EXPECT(bool returned_parent;);
+    EXPECT(bool returned_parent; bool taken; bool issues; bool is_mut; bool may_copy;);
     edge(&g,EFFECT,EFFECT,&p,"struct ScLoanEffect *next;");
     EXPECT(}ScLoanEffect; typedef struct ScLoanCall {);
     edge(&g,CALL,VECTOR,&p,"ScLoanRange **reads;");
     g.links[VECTOR]=1u<<RANGE;
+    edge(&g,CALL,FLAGS,&p,"const bool *arg_writes;");
     edge(&g,CALL,EFFECT,&p,"ScLoanEffect *effects;");
-    EXPECT(}ScLoanCall; typedef struct ScLoanFlow {);
+    EXPECT(bool issues_loan; uint32_t issued; }ScLoanCall; typedef struct ScLoanFlow {);
     edge(&g,FLOW,RANGE,&p,"ScLoanRange *inputs; ScLoanRange *outputs;");
     EXPECT(uint32_t width; bool age_allocation;}ScLoanFlow;
            typedef struct ScDropTransfer {uint32_t from,to;);
     edge(&g,DROP,DROP,&p,"struct ScDropTransfer *next;");
     EXPECT(}ScDropTransfer;);
     const char *types[]={"ScLoanRange","ScLoanEffect","ScLoanRange *","ScLoanCall","ScLoanFlow","ScDropTransfer","bool"};
-    unsigned counts[]={2,2,1,1,2,1,1};
-    locate(s,"check->export_arena",10);
+    unsigned counts[]={3,1,2,2,2,1,1};
+    locate(s,"check->export_arena",13);
     locate(s,"check->export_arena = arena;",1);
     for(unsigned i=0;i<TYPES;i++){
         char buf[256];
@@ -87,14 +93,21 @@ static Exports graph(const char *s){
         locate(s,buf,counts[i]);
         g.persistent|=1u<<i;
     }
-    locate(s,"sc_region_range(check, &fn->incoming,",2);
-    locate(s,"sc_region_leaf_holder(check, &stmt->drop_reads,",1);g.roots|=1u<<RANGE;
-    locate(s,"s->loan_call = call;",1);g.roots|=1u<<CALL;
+    locate(s,"sc_arena_calloc_aligned((check->export_arena), (s->call_arg_count), sizeof(bool), alignof(bool))",1);
+    locate(s,"call->arg_writes = arg_writes;",1);
+    locate(s,"sc_region_range(check, &fn->incoming,",1);
+    locate(s,"ScLoanRange **list = &check->export_fn->incoming;",1);
+    /* The slot types are in the same arena. What they name belongs to the program. */
+    locate(s,"sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFunc *fn) {",1);
+    locate(s,"fn->loan_types = ((const ScType * *)sc_arena_calloc_aligned((arena), (fn->loan_slots),",1);
+    locate(s,"->loan_types[",2);
+    locate(s,"sc_region_leaf_holder(check, &stmt->drop_reads,",2);g.roots|=1u<<RANGE;
+    locate(s,"s->loan_call = call;",2);g.roots|=1u<<CALL;
     locate(s,"s->loan_flow = flow;",2);g.roots|=1u<<FLOW;
     locate(s,"stmt->drop_transfers = row;",1);g.roots|=1u<<DROP;
     locate(s,"s->return_sources = ((bool *)sc_arena_calloc_aligned((storage)",1);g.roots|=1u<<FLAGS;
-    locate(s,"*tail = row;",2);
-    locate(s,"tail = &row->next;",2);
+    locate(s,"*tail = row;",1);
+    locate(s,"while (*tail != nullptr) tail = &(*tail)->next;",1);
     locate(s,".next = *list",2);
     p=locate(s,"sc_arena_init(&arena, 4096);",1);
     p=locate(p,".scratch = &arena",1);
@@ -107,7 +120,30 @@ static Exports graph(const char *s){
     locate(s,"sc_arena_destroy(storage",0);
     return g;
 }
+/* What the value leads to is exported by the same two bits of its input, or
+ * without a summary for all of it. Its own lanes follow, unchanged. */
+static void deeper_reads(const char *s){
+    const char *p=locate(s,"if (!precise) sc_region_drop_below(",1);
+    match(&p,"if(!precise)sc_region_drop_below(check,state,stmt,view,0,");
+    if(!take(&p,"(4294967295U)"))match(&p,"UINT32_MAX");
+    match(&p,",true,diag);");
+    EXPECT(for(uint32_t j=0;precise&&j<summary->input_count;++j){
+        const ScRegionInput *in=&summary->inputs[j];
+        bool writes=summary->mutates.words!=nullptr&&sc_bitset_test(&summary->mutates,SC_REGION_NULL+1+j);
+        if(in->deep&&(writes||sc_bitset_test(&summary->reads,SC_REGION_NULL+1+j)))
+            sc_region_drop_below(check,state,stmt,view,in->member,in->end,writes,diag);}
+        for(uint32_t i=0;i<width;++i){);
+    p=locate(s,"static void sc_region_drop_below(",1);
+    p=locate(p,"bool written = writes",1);
+    EXPECT(bool written=writes&&(lane==nullptr||sc_type_is_mut_borrow(lane));
+        if(written)sc_region_mutations(check,&state[memory.slot+i],0);
+        if(diag&&check->export_fn){
+        sc_region_leaf_holder(check,&stmt->drop_reads,memory.slot+i,false);
+        stmt->drop_reads->writes_through=written;}
+        (void)sc_region_read_value(check,&state[memory.slot+i],diag,stmt->span););
+}
 static bool reads(const char *s){
+    deeper_reads(s);
     const char *p=locate(s,"bool writes = !precise",1);
     match(&p,"bool writes = !precise");
     bool either=choice(&p,"||","&&");
