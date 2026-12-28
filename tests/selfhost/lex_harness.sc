@@ -111,6 +111,7 @@ static void put_tokens(struct Output *out, const uint8_t[_Slice] source, uint8_t
     struct LxToken t = {};
     do {
         enum LxStatus status = sc_lex_core_next(source, &cursor, &t);
+        if (status == LX_LINE_COMMENT) continue;
         if (status != LX_OK) {
             put_text(out, "! ");
             put_number(out, (uint64_t)status);

@@ -96,4 +96,20 @@ static inline ScPlace sc_joined_place(ScJoined *joined, size_t at, size_t len) {
     return (ScPlace){ .at = start, .len = last + (n == 0 ? 0 : joined->joins[n - 1].removed) + 1 - start };
 }
 
+/* The first `\` with which a `//` comment takes in what may be code, or an empty place. A next line
+ * that is blank or a `//` comment itself loses nothing. */
+static inline ScPlace sc_joined_long_comment(ScJoined *joined, size_t at, size_t len) {
+    const char *const text = joined->text;
+    const size_t end = at + len;
+    for (size_t n = joined->passed; n < joined->count && joined->joins[n].at < end; ++n) {
+        const size_t line = joined->joins[n].at;
+        if (line < at + 2) continue; /* The source has it before the comment or in the `//`. */
+        size_t next = line;
+        while (next < end && (text[next] == ' ' || (text[next] >= '\t' && text[next] <= '\r'))) ++next;
+        if (next == end || (next + 1 < end && text[next] == '/' && text[next + 1] == '/')) continue;
+        return (ScPlace){ .at = sc_joined_place(joined, line - 1, 1).at + 1, .len = 1 };
+    }
+    return (ScPlace){};
+}
+
 #endif /* SC_FRONT_SPLICE_H */

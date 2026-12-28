@@ -108,7 +108,8 @@ static ScSpan span_of(ScFileId file_id, ScPlace s) {
 /* A status without a case does not compile. */
 static void report(ScDiagEngine *diag, enum LxStatus status, ScSpan span) {
     switch (status) {
-        case LX_OK: return;
+        case LX_OK:
+        case LX_LINE_COMMENT: return;
         case LX_OPEN_COMMENT: sc_diag_error(diag, "SC0101", span, "unterminated block comment"); return;
         case LX_OPEN_CHAR: sc_diag_error(diag, "SC0102", span, "unterminated character literal"); return;
         case LX_OPEN_STRING: sc_diag_error(diag, "SC0103", span, "unterminated string literal"); return;
@@ -124,6 +125,11 @@ static bool lex_joined(ScJoined *joined, ScInterner *intern, ScDiagEngine *diag,
     struct LxToken t;
     do {
         const enum LxStatus status = sc_lex_core_next(source, &cursor, &t);
+        if (status == LX_LINE_COMMENT) {
+            const ScPlace joint = sc_joined_long_comment(joined, t.fault.at, t.fault.len);
+            if (joint.len != 0) sc_lex_warn_long_comment(diag, span_of(file_id, joint));
+            continue;
+        }
         if (status != LX_OK) report(diag, status, span_of(file_id, sc_joined_place(joined, t.fault.at, t.fault.len)));
         if (t.kind == LX_ERROR) return false;
 

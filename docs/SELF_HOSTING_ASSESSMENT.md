@@ -255,7 +255,7 @@ The eighth module is `src/front/lex.sc`, the lexer. It is the first module of th
 
 - A static slice cannot be initialized (`SC0214`), so the keywords are not a table. A `switch` on the length of a name leads to at most 12 comparisons. This is also why it is faster than `lex.c`, which walks a table of 61 for every name.
 - The name of an operator is its text, so its length comes from `sc_lex_core_kind_name`. Brackets and digraphs are the exception: `[[` and digraphs do not have one spelling, so `bracket_or_digraph` returns their length.
-- C joins a line that ends in `\` with the next one before it looks for tokens. `src/front/splice.h` does that once, for both lexers: the module reads the joined text, and `lex_host.c` turns the place of each token and error back into the one in the source. A source without line splices is read as it is. So names, numbers, strings, comments and operators can all go on in the next line, and no function of the module has to know.
+- C joins a line that ends in `\` with the next one before it looks for tokens. `src/front/splice.h` does that once, for both lexers: the module reads the joined text, and `lex_host.c` turns the place of each token and error back into the one in the source. A source without line splices is read as it is. So names, numbers, strings, comments and operators can all go on in the next line, and no function of the module has to know. The module only tells the host where each `//` comment is, and the host warns if it took in a line of code.
 - Bytes past the end read as 0. No comparison is with 0, so a NUL in the source is still an unexpected character.
 - The harness could not pass a buffer and a separate length to `sc_write_stdout` (`SC0225`). It makes a slice of the used part first.
 

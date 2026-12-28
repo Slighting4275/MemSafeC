@@ -1107,10 +1107,23 @@ static void test_lex(const Setup *s) {
         free_result(stage0);
         free_result(shipped);
     }
+    /* A warning does not stop either compiler, unless --Werror makes it an error. */
+    write_file(source, "// takes in the next line \\\nint32_t x;\n#include <stdint.h>\nint32_t f(void) { return 0; }\n");
+    for (size_t i = 0; i < 2; ++i) {
+        const char *const last = i == 0 ? nullptr : "--Werror";
+        Result stage0 = run_command_timeout((const char *const[]){ s->stage0, "emit-c", "--lib", "-o", unit, source, last, nullptr }, SECONDS);
+        if (i == 0) REQUIRE(unlink(unit) == 0);
+        Result shipped = run_command_timeout((const char *const[]){ s->compiler, "emit-c", "--lib", "-o", unit, source, last, nullptr }, SECONDS);
+        REQUIRE(stage0.status == (int)i && shipped.status == (int)i && same_blob(stage0.err, shipped.err));
+        REQUIRE(strstr(shipped.err.data, i == 0 ? "warning[SC0106]" : "error[SC0106]") != nullptr && (access(unit, F_OK) == 0) == (i == 0));
+        if (i == 0) REQUIRE(unlink(unit) == 0);
+        free_result(stage0);
+        free_result(shipped);
+    }
     remove_file(s, "error.sc");
     printf("PASS self-host lexer: %zu tokens and %zu errors alike in stage 0's lex.c and the shipped lex.sc, from %zu edge cases, "
-           "%zu line splices in them, %zu short strings, %zu source files and %zu mutations, all %zu fields and %zu kinds, %zu texts alike on filcc and native, "
-           "and 2 traps\n", counts.tokens, counts.errors, counts.cases, counts.splices, counts.strings, counts.files, counts.mutations, counts.fields,
+           "%zu line splices in them, %zu long comments, %zu short strings, %zu source files and %zu mutations, all %zu fields and %zu kinds, %zu texts alike on filcc and native, "
+           "and 2 traps\n", counts.tokens, counts.errors, counts.cases, counts.splices, counts.comments, counts.strings, counts.files, counts.mutations, counts.fields,
            counts.kinds, counts.queries);
 }
 

@@ -68,7 +68,7 @@ typedef struct Side {
     Blob messages;
     FILE *out;
     ScTokenVec tokens;
-    uint32_t error_count;
+    uint32_t error_count, warning_count;
     bool ok;
 } Side;
 
@@ -91,6 +91,7 @@ static void run_side(Side *s, const char *text, size_t len) {
     s->tokens = (ScTokenVec){};
     s->ok = s->lex(&sources, &s->names, &diag, file, &s->tokens);
     s->error_count = diag.error_count;
+    s->warning_count = diag.warning_count;
     REQUIRE(fflush(s->out) == 0);
     sc_srcmgr_destroy(&sources);
 }
@@ -137,7 +138,7 @@ static bool compare_sides(void) {
         }
     }
     const size_t length = (size_t)ftell(stage0.out);
-    if (stage0.error_count != shipped.error_count || length != (size_t)ftell(shipped.out) ||
+    if (stage0.error_count != shipped.error_count || stage0.warning_count != shipped.warning_count || length != (size_t)ftell(shipped.out) ||
         memcmp(stage0.messages.data, shipped.messages.data, length) != 0) {
         fprintf(stderr, "other messages: stage 0 has %" PRIu32 " and shipped %" PRIu32 "\n", stage0.error_count, shipped.error_count);
         return false;
@@ -154,6 +155,10 @@ static bool same_errors(const char *text, size_t len) {
     size_t n = 0;
     do {
         const enum LxStatus status = sc_lex_core_next((sc_slice_c_uint8_t){ (const uint8_t *)joined.text, joined.len }, &cursor, &t);
+        if (status == LX_LINE_COMMENT) {
+            t.kind = LX_COMMA; /* Not the end. */
+            continue;
+        }
         if (status == LX_OK) continue;
         const ScPlace fault = sc_joined_place(&joined, t.fault.at, t.fault.len);
         same = n < error_count && errors[n].status == status && errors[n].span.offset == fault.at && errors[n].span.len == fault.len;
@@ -366,6 +371,33 @@ static void compare_splices(LexCounts *counts) {
             free_tokens();
         }
         stage0_tokvec_destroy(&plain);
+    }
+}
+
+/* A `//` comment that takes in code of the next line has a warning at its `\`. One that takes in nothing, or
+ * only another comment, has none. */
+static void compare_long_comments(LexCounts *counts) {
+    static const struct { Text text; const char *place; } COMMENTS[] = {
+        { TEXT("// a \\\nx = 0;\ny"), "text:1:6" }, { TEXT("z; //\\\nx"), "text:1:6" }, { TEXT("\n// a\\\r\nx"), "text:2:5" },
+        { TEXT("// a \\\n// b \\\nx"), "text:2:6" }, { TEXT("// a \\\n \\\nx"), "text:1:6" }, { TEXT("// a \\\n/* b */"), "text:1:6" },
+        { TEXT("/\\\n/ a \\\nx"), "text:2:5" }, { TEXT("// a \\\nx \\\ny"), "text:1:6" }, { TEXT("// a \\\n/"), "text:1:6" },
+        { TEXT("// a \\\nx\n@"), "text:1:6" }, { TEXT("// a \\\nx\n/* b"), "text:1:6" },
+        { TEXT("// a \\\n// x"), nullptr }, { TEXT("// a \\\n \t// x"), nullptr }, { TEXT("// a \\\n\nx"), nullptr }, { TEXT("// a \\\n \t\r\nx"), nullptr },
+        { TEXT("// a \\\n"), nullptr }, { TEXT("// a \\ \nx"), nullptr }, { TEXT("// a \\"), nullptr }, { TEXT("/\\\n/ a\nx"), nullptr },
+        { TEXT("/* a \\\nx */"), nullptr }, { TEXT("\"// a \\\nx\""), nullptr }, { TEXT("x \\\n// a"), nullptr }, { TEXT("// a\nx \\\ny"), nullptr },
+    };
+    for (size_t i = 0; i < sizeof COMMENTS / sizeof *COMMENTS; ++i, ++counts->comments) {
+        const Text text = COMMENTS[i].text;
+        REQUIRE(selfhost_lex_same(text.data, text.len, counts));
+        char said[1024]; /* The stream may have older text after its end. */
+        const int said_len = snprintf(said, sizeof said, "%.*s", (int)ftell(shipped.out), shipped.messages.data);
+        REQUIRE(said_len >= 0 && (size_t)said_len < sizeof said);
+        const char *const warning = strstr(said, "warning[SC0106]");
+        const char *const place = COMMENTS[i].place;
+        const bool right = shipped.warning_count == (place != nullptr) && (warning != nullptr) == (place != nullptr) &&
+                           (place == nullptr || strstr(warning, place) != nullptr);
+        if (!right) fprintf(stderr, "comment %zu, wanted a warning at %s:\n%.*s\n%s", i, place != nullptr ? place : "no place", (int)text.len, text.data, said);
+        REQUIRE(right);
     }
 }
 
@@ -613,6 +645,7 @@ LexCounts selfhost_lex_cases(FILE *queries, FILE *answers) {
     check_vector();
     compare_cases(&counts);
     compare_splices(&counts);
+    compare_long_comments(&counts);
     compare_strings(&counts);
     compare_files(&counts);
 

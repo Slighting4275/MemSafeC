@@ -432,10 +432,13 @@ static bool sc_lex_joined(ScJoined *source, ScInterner *intern, ScDiagEngine *di
 
         /* Comments */
         if (c == '/' && i + 1 < len && src[i + 1] == '/') {
+            const size_t comment = i;
             i += 2;
             while (i < len && src[i] != '\n') {
                 i++;
             }
+            const ScPlace joint = sc_joined_long_comment(source, comment, i - comment);
+            if (joint.len != 0) sc_lex_warn_long_comment(diag, sc_span_make(file_id, (uint32_t)joint.at, (uint32_t)joint.len));
             leading_space = true;
             continue;
         }

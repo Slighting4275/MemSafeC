@@ -145,7 +145,8 @@ enum LxKind : uint16_t {
     LX_RSHIFT_EQ,
 };
 
-/* The first four end the source and give LX_ERROR. The last two come with a token. */
+/* The first four end the source and give LX_ERROR. The next two come with a token. The last one
+ * is a // comment, and the token is still to be read. */
 enum LxStatus : uint8_t {
     LX_OK = 0,
     LX_OPEN_COMMENT,
@@ -154,6 +155,7 @@ enum LxStatus : uint8_t {
     LX_BAD_BYTE,
     LX_BAD_OCTAL,
     LX_BIG_INT,
+    LX_LINE_COMMENT,
 };
 
 /* A part of the source. */
@@ -242,9 +244,9 @@ static size_t comment_end(const uint8_t[_Slice] text, size_t first) {
     return 0;
 }
 
-/* Moves to the next token. A comment is one blank, even over several lines. Returns false at
- * a comment that does not end. */
-static bool skip_blanks(const uint8_t[_Slice] text, struct LxCursor *cursor) {
+/* Moves to the next token. A comment is one blank, even over several lines. Stops at
+ * the end of a // comment, and at a comment that does not end, and gives its place. */
+static enum LxStatus skip_blanks(const uint8_t[_Slice] text, struct LxCursor *cursor, struct LxSpan *comment) {
     size_t at = cursor->at;
     while (at < text.len) {
         uint8_t c = text[at];
@@ -255,12 +257,17 @@ static bool skip_blanks(const uint8_t[_Slice] text, struct LxCursor *cursor) {
         } else if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') {
             ++at;
         } else if (c == '/' && next == '/') {
+            size_t first = at;
             while (at < text.len && text[at] != '\n') ++at;
+            *comment = between(first, at);
+            *cursor = (struct LxCursor){ .at = at, .at_bol = cursor->at_bol, .leading_space = true };
+            return LX_LINE_COMMENT;
         } else if (c == '/' && next == '*') {
             size_t end = comment_end(text, at + 2);
             if (end == 0) {
                 cursor->at = at;
-                return false;
+                *comment = (struct LxSpan){ .at = at, .len = 2 };
+                return LX_OPEN_COMMENT;
             }
             at = end;
         } else {
@@ -269,7 +276,7 @@ static bool skip_blanks(const uint8_t[_Slice] text, struct LxCursor *cursor) {
         cursor->leading_space = true;
     }
     cursor->at = at;
-    return true;
+    return LX_OK;
 }
 
 /* ==== Names ==== */
@@ -814,14 +821,15 @@ static enum LxKind operator(const uint8_t[_Slice] text) {
 
 /* ==== What lex_host.c calls ==== */
 
-/* Reads the next token, and moves the cursor past it. The token at the end is LX_EOF. */
+/* Reads the next token or // comment, and moves the cursor past it. The token at the end is LX_EOF. */
 enum LxStatus sc_lex_core_next(const uint8_t[_Slice] text, struct LxCursor *cursor, struct LxToken *out) {
-    bool closed = skip_blanks(text, cursor);
+    struct LxSpan comment = {};
+    enum LxStatus status = skip_blanks(text, cursor, &comment);
     size_t first = cursor->at;
     *out = (struct LxToken){ .kind = LX_ERROR, .at_bol = cursor->at_bol, .leading_space = cursor->leading_space };
-    if (!closed) {
-        out->fault = (struct LxSpan){ .at = first, .len = 2 };
-        return LX_OPEN_COMMENT;
+    if (status != LX_OK) {
+        out->fault = comment;
+        return status;
     }
     if (first >= text.len) {
         out->kind = LX_EOF;
@@ -832,7 +840,6 @@ enum LxStatus sc_lex_core_next(const uint8_t[_Slice] text, struct LxCursor *curs
 
     uint8_t c = text[first];
     size_t end = first;
-    enum LxStatus status = LX_OK;
     if (is_ident_start(c)) {
         end = name_end(text, first);
         out->kind = keyword(text[first..end]);
