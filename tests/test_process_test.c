@@ -6,6 +6,9 @@
  * stderr then blocked forever, and so did the test runner. This test runs
  * itself as the child, writing past that size to both streams, and fails if
  * run_command does not return the exact bytes within the watchdog.
+ *
+ * It also stands in for firejail, timeout and QEMU, to check how run_target
+ * calls them: Wine runs on one prefix never overlap, and each has a time limit.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -15,6 +18,9 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static constexpr unsigned WATCHDOG_SECONDS = 20;
@@ -73,13 +79,69 @@ static const char WINE_STDERR[] =
     "wine client error:120: some other fault\n";
 static const char PROGRAM_STDERR[] = "program diagnostic\nwine client error:120: some other fault\n";
 
+/* A program that must be the only one on its prefix. */
+static int run_alone(void) {
+    char busy[256];
+    REQUIRE(snprintf(busy, sizeof busy, "%s/busy", getenv("WINEPREFIX")) < (int)sizeof busy);
+    if (mkdir(busy, 0755) != 0) return 9;
+    nanosleep(&(struct timespec){ .tv_nsec = 20'000'000 }, nullptr);
+    return rmdir(busy) == 0 ? 0 : 10;
+}
+
 static int fake_firejail(int argc, char **argv) {
+    if (argc == 5 && strcmp(argv[4], "alone.exe") == 0) return run_alone();
     REQUIRE(argc == 5 && strcmp(argv[1], "--quiet") == 0 &&
             strcmp(argv[2], "--deterministic-exit-code") == 0 && strcmp(argv[3], "/usr/bin/wine") == 0);
     REQUIRE(strcmp(argv[4], "fixture.exe") == 0);
     fputs(WINE_STDERR, stderr);
     puts("program output");
     return 7;
+}
+
+/* Test programs in different processes share a prefix. Their Wine runs may not overlap. */
+static void check_wine_lock(void) {
+    pid_t jobs[4];
+    for (size_t i = 0; i < sizeof jobs / sizeof *jobs; ++i) {
+        jobs[i] = fork();
+        REQUIRE(jobs[i] >= 0);
+        if (jobs[i] != 0) continue;
+        int status = 0;
+        for (int round = 0; round < 3 && status == 0; ++round) {
+            Result result = run_target(TEST_RUN_WINE, (const char *const[]){ "alone.exe", nullptr },
+                                       (RunOptions){ .seconds = 5 });
+            status = result.status;
+            free_result(result);
+        }
+        _exit(status);
+    }
+    bool alone = true;
+    for (size_t i = 0; i < sizeof jobs / sizeof *jobs; ++i) {
+        int status;
+        REQUIRE(waitpid(jobs[i], &status, 0) == jobs[i]);
+        alone = alone && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    }
+    if (!alone) {
+        fputs("FAIL [test_process] two Wine runs used one prefix at the same time\n", stderr);
+        exit(1);
+    }
+}
+
+/* A Wine run without a limit of its own still gets one. */
+static void check_wine_limit(const char *dir, const char *self) {
+    char launcher[128];
+    REQUIRE(snprintf(launcher, sizeof launcher, "%s/timeout", dir) < (int)sizeof launcher);
+    REQUIRE(symlink(self, launcher) == 0);
+    Result result = run_target(TEST_RUN_WINE, (const char *const[]){ "fixture.exe", nullptr }, (RunOptions){});
+    if (result.status != 11) {
+        fputs("FAIL [test_process] a Wine run has no time limit\n", stderr);
+        exit(1);
+    }
+    free_result(result);
+    REQUIRE(unlink(launcher) == 0);
+}
+
+static int fake_timeout(int argc, char **argv) {
+    return argc > 4 && strcmp(argv[1], "-k") == 0 && strtoul(argv[3], nullptr, 10) > 0 ? 11 : 12;
 }
 
 static void check_wine_runner(void) {
@@ -99,13 +161,18 @@ static void check_wine_runner(void) {
     snprintf(path, path_size, "%s:%s", dir, original_path);
     REQUIRE(setenv("PATH", path, 1) == 0);
     free(path);
+    char prefix[128];
+    REQUIRE(snprintf(prefix, sizeof prefix, "%s/prefix", dir) < (int)sizeof prefix);
+    REQUIRE(setenv("WINEPREFIX", prefix, 1) == 0);
     Result result = run_target(TEST_RUN_WINE, (const char *const[]){ "fixture.exe", nullptr },
                                (RunOptions){ .seconds = 5 });
     REQUIRE(result.status == 7 && strcmp(result.out.data, "program output\n") == 0);
     REQUIRE(result.err.size == sizeof PROGRAM_STDERR - 1 && strcmp(result.err.data, PROGRAM_STDERR) == 0);
     REQUIRE(result.raw_err.size == sizeof WINE_STDERR - 1 && strcmp(result.raw_err.data, WINE_STDERR) == 0);
     free_result(result);
-    REQUIRE(unlink(launcher) == 0 && rmdir(dir) == 0);
+    check_wine_lock();
+    check_wine_limit(dir, self);
+    REQUIRE(rmdir(prefix) == 0 && unlink(launcher) == 0 && rmdir(dir) == 0);
 }
 
 static int fake_qemu_a64(int argc, char **argv) {
@@ -183,6 +250,7 @@ static void check_qemu_trap_runner(void) {
 
 int main(int argc, char **argv) {
     if (strcmp(argv[0], "firejail") == 0) return fake_firejail(argc, argv);
+    if (strcmp(argv[0], "timeout") == 0) return fake_timeout(argc, argv);
     if (strcmp(argv[0], "qemu-aarch64") == 0) return fake_qemu_a64(argc, argv);
     if (argc == 4 && strcmp(argv[1], "emit") == 0) return child(argv[2], argv[3]);
     signal(SIGALRM, on_watchdog);

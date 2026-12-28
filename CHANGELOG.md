@@ -30,6 +30,7 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
   - A reference to guarded data is stored through a pointer or by a callee, or a callee gives back a guarded array, and it is used after the release.
   - A destructor reads guarded data after the release.
 - **Locks in code that cannot run:** The body of `if (false)` may now use guarded data without its lock.
+- **Wine runs in the tests (`tests/test_process.c`):** Test programs that ran together on one Wine prefix could hang, time out, or see exit status 0 from a program that trapped. They shared one `wineserver`, which signals threads by process ID, but `firejail` gives each run process IDs of its own. The signals reached the wrong processes. A run now locks its prefix, so the others wait, and a run without a time limit gets one of 300 seconds.
 
 ### Lines that end in `\`, and attributes without arguments (`fix/splices-and-attribute-arguments`)
 

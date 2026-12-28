@@ -8,7 +8,9 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -226,6 +228,33 @@ static void normalize_qemu_trap(TestRunner runner, Result *result) {
     result->err = (Blob){ normalized, pos };
 }
 
+/* Programs on one Wine prefix share a wineserver, which signals their threads by
+ * process ID. Firejail gives each run process IDs of its own, so while two runs
+ * overlap, the server of one signals the wrong processes of the other: they hang
+ * or lose their exit status. One run at a time holds the prefix, in every process.
+ * Returns the descriptor that holds the lock, or -1 if there is no prefix yet. */
+static int lock_wine_prefix(void) {
+    const char *prefix = getenv("WINEPREFIX");
+    char standard[4096];
+    if (prefix != nullptr) {
+        REQUIRE(mkdir(prefix, 0755) == 0 || errno == EEXIST);
+    } else {
+        const char *home = getenv("HOME");
+        REQUIRE(home != nullptr && snprintf(standard, sizeof standard, "%s/.wine", home) < (int)sizeof standard);
+        prefix = standard;
+    }
+    const int lock = open(prefix, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (lock < 0) {
+        REQUIRE(prefix == standard && errno == ENOENT);
+        return -1;
+    }
+    while (flock(lock, LOCK_EX) != 0) REQUIRE(errno == EINTR);
+    return lock;
+}
+
+/* For a Wine run that names no limit. */
+static constexpr unsigned WINE_SECONDS = 300;
+
 Result run_target(TestRunner runner, const char *const argv[], RunOptions options) {
     static const char *const qemu_a64[] = { "qemu-aarch64", nullptr };
     static const char *const qemu_x64[] = { "qemu-x86_64", "-cpu", "max", nullptr };
@@ -242,7 +271,8 @@ Result run_target(TestRunner runner, const char *const argv[], RunOptions option
     const char **command = malloc((4 + prefix_count + arg_count + 1) * sizeof(*command));
     REQUIRE(command != nullptr);
     char seconds[32];
-    if (runner == TEST_RUN_WINE && options.seconds != 0) {
+    if (runner == TEST_RUN_WINE) {
+        if (options.seconds == 0) options.seconds = WINE_SECONDS;
         /* Let timeout signal the entire Wine process group. */
         snprintf(seconds, sizeof seconds, "%u", options.seconds);
         command[n++] = "timeout";
@@ -253,7 +283,9 @@ Result run_target(TestRunner runner, const char *const argv[], RunOptions option
     }
     memcpy(command + n, prefix, prefix_count * sizeof(*command));
     memcpy(command + n + prefix_count, argv, (arg_count + 1) * sizeof(*command));
+    const int lock = runner == TEST_RUN_WINE ? lock_wine_prefix() : -1;
     Result result = run_command_options(command, options);
+    if (lock >= 0) REQUIRE(close(lock) == 0);
     free(command);
     if (runner == TEST_RUN_WINE) report_wine_diagnostics(&result, argv[0]);
     normalize_qemu_trap(runner, &result);

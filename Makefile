@@ -1317,8 +1317,8 @@ test pre-tag: export WINEPREFIX ?= $(CURDIR)/$(BUILD_DIR)/wine-legacy
 test pre-tag: prepare-legacy-wine
 prepare-legacy-wine: export WINEPREFIX ?= $(CURDIR)/$(BUILD_DIR)/wine-legacy
 prepare-legacy-wine:
-	@mkdir -p $(BUILD_DIR)
-	env WINEDEBUG=-all WINEDLLOVERRIDES=winedbg.exe=d firejail --quiet --deterministic-exit-code /usr/bin/wine cmd /c exit 0
+	@mkdir -p "$$WINEPREFIX"
+	flock "$$WINEPREFIX" env WINEDEBUG=-all WINEDLLOVERRIDES=winedbg.exe=d firejail --quiet --deterministic-exit-code /usr/bin/wine cmd /c exit 0
 $(TEST_DIR)/gd7_extract: verification/gd7_extract.c verification/gd7_format.h verification/gd7_slots.h src/check/regionck.c src/check/borrowck.c src/check/moveck.c $(LIB_REL_OBJS)
 	@mkdir -p $(dir $@)
 	$(FILCC) $(VERIFY_FLAGS) -DSC_VERIFY_DYNAMIC -DSC_VERIFY_GD7 -Iverification -o $@.new.$$$$ $< src/check/regionck.c $(filter-out $(OBJ_REL_DIR)/check/regionck.o $(OBJ_REL_DIR)/check/moveck.o $(OBJ_REL_DIR)/check/borrowck.o,$(LIB_REL_OBJS)) && mv -f $@.new.$$$$ $@

@@ -22,7 +22,7 @@ typedef struct Result {
 
 typedef struct RunOptions {
     const char *cwd;             /* run in this directory when non-null */
-    unsigned seconds;            /* kill after this many seconds; 0 waits forever */
+    unsigned seconds;            /* kill after this many seconds; 0 waits forever, but not for Wine */
     unsigned long address_limit; /* legacy launcher RLIMIT_AS, or 0 to leave unchanged */
     unsigned long file_limit;    /* RLIMIT_FSIZE with SIGXFSZ ignored, or 0; also limits captured output */
     bool null_stdin;             /* read stdin from /dev/null instead of inheriting it */

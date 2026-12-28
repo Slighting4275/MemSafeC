@@ -319,21 +319,17 @@ int nh_checked_matrix(const char *compiler, const NhMatrix *m) {
             printf("SKIP [%s] %s not found (%s build verified only)\n", m->tag, runner, rows[i].triple);
             continue;
         }
-        const char *argv[8] = {};
+        const bool wine = runner != nullptr && strcmp(runner, "wine") == 0;
+        const bool sandboxed = wine && has_tool("firejail") && file_exists("/usr/bin/wine");
+        const char *argv[5] = {};
         size_t n = 0;
-        if (runner != nullptr && strcmp(runner, "wine") == 0) {
+        if (wine && !sandboxed) {
             argv[n++] = "env";
             argv[n++] = "WINEDEBUG=-all";
-            if (has_tool("firejail") && file_exists("/usr/bin/wine")) {
-                argv[n++] = "firejail";
-                argv[n++] = "--quiet";
-                argv[n++] = "--deterministic-exit-code";
-                runner = "/usr/bin/wine";
-            }
         }
-        if (runner != nullptr) argv[n++] = runner;
+        if (runner != nullptr && !sandboxed) argv[n++] = runner;
         argv[n] = out;
-        Result r = run_command(argv);
+        Result r = run_target(sandboxed ? TEST_RUN_WINE : TEST_RUN_DIRECT, argv, (RunOptions){});
         m->report(label, r.status);
         if (r.err.size != 0) fprintf(stderr, "%s\n", r.err.data);
         free_result(r);

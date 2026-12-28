@@ -73,6 +73,10 @@ static ScProcResult run_cmd_with_limit(const char *const argv[], rlim_t address_
 
 static ScProcResult run_cmd(const char *const argv[]) { return run_cmd_with_limit(argv, 0); }
 
+static ScProcResult run_program(TestRunner runner, const char *exe) {
+    return proc_result(run_target(runner, (const char *const[]){ exe, nullptr }, (RunOptions){ .null_stdin = true }));
+}
+
 static char *read_golden(const char *path) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
@@ -112,9 +116,9 @@ static bool step(const char *what, const char *const argv[]) {
 }
 
 /* Runs a built program and compares its stdout with `want`. */
-static bool check_run(const char *label, const char *const argv[], const char *want) {
+static bool check_run(const char *label, TestRunner runner, const char *exe, const char *want) {
     double t0 = now_ms();
-    ScProcResult r = run_cmd(argv);
+    ScProcResult r = run_program(runner, exe);
     double ms = now_ms() - t0;
     bool ok = r.exit_code == 0 && strcmp(r.stdout_buf, want) == 0;
     if (ok) {
@@ -244,9 +248,7 @@ static void run_page_free_probe(void) {
     const char *build[] = { SC_BIN, "build", "--backend=native", "--target=x86_64-windows-msvc",
                             "-o", exe, "tests/stress/page_free.sc", nullptr };
     if (!step("build Win64 page-free probe", build)) return;
-    const char *run[] = { "timeout", "-k", "5", "120", "env", "WINEDEBUG=-all", "firejail", "--quiet",
-                          "--deterministic-exit-code", "/usr/bin/wine", exe, nullptr };
-    ScProcResult r = run_cmd(run);
+    ScProcResult r = run_program(TEST_RUN_WINE, exe);
     if (r.exit_code != 42) {
         fail("[M5d Win64 page free] expected exit 42, got %d:\n%s", r.exit_code, r.stderr_buf);
     } else {
@@ -296,14 +298,14 @@ int main(void) {
         const char *backend; /* nullptr: Backend A */
         const char *target;  /* nullptr: host */
         const char *exe;
-        int runner;          /* 0 direct, 1 qemu-aarch64, 2 wine */
+        TestRunner runner;
     } Config;
     Config cfgs[] = {
-        { "Backend A (Fil-C build)", "build", "--backend=filcc", nullptr, "build/m5d_gate/st_cc", 0 },
-        { "native x86-64", "build", "--backend=native", nullptr, "build/m5d_gate/st_x64", 0 },
-        { "native AArch64 (qemu)", "build", "--backend=native", "--target=aarch64-linux-gnu", "build/m5d_gate/st_a64", 1 },
-        { "native PE32+ (wine)", "build", "--backend=native", "--target=x86_64-windows-msvc", "build/m5d_gate/st_win.exe", 2 },
-        { "Fil-C oracle", "verify-filc", nullptr, nullptr, "build/m5d_gate/st_filc", 0 },
+        { "Backend A (Fil-C build)", "build", "--backend=filcc", nullptr, "build/m5d_gate/st_cc", TEST_RUN_DIRECT },
+        { "native x86-64", "build", "--backend=native", nullptr, "build/m5d_gate/st_x64", TEST_RUN_DIRECT },
+        { "native AArch64 (qemu)", "build", "--backend=native", "--target=aarch64-linux-gnu", "build/m5d_gate/st_a64", TEST_RUN_QEMU_A64 },
+        { "native PE32+ (wine)", "build", "--backend=native", "--target=x86_64-windows-msvc", "build/m5d_gate/st_win.exe", TEST_RUN_WINE },
+        { "Fil-C oracle", "verify-filc", nullptr, nullptr, "build/m5d_gate/st_filc", TEST_RUN_DIRECT },
     };
     size_t runs = 0, pass = 0;
     for (size_t c = 0; c < sizeof cfgs / sizeof cfgs[0]; ++c) {
@@ -321,18 +323,7 @@ int main(void) {
         argv[n] = nullptr;
         ++runs;
         if (!step(cf->label, argv)) continue;
-        const char *ra[8];
-        size_t m = 0;
-        if (cf->runner == 1) ra[m++] = "qemu-aarch64";
-        if (cf->runner == 2) {
-            const char *wa[] = { "timeout", "-k", "5", "300", "env", "WINEDEBUG=-all", "firejail", "--quiet",
-                                 "--deterministic-exit-code", "/usr/bin/wine", cf->exe, nullptr };
-            if (check_run(cf->label, wa, golden)) ++pass;
-            continue;
-        }
-        ra[m++] = cf->exe;
-        ra[m] = nullptr;
-        if (check_run(cf->label, ra, golden)) ++pass;
+        if (check_run(cf->label, cf->runner, cf->exe, golden)) ++pass;
     }
     if (runs > 0 && pass == runs) {
         printf("PASS [M5d stress] multi-file suite (7 modules: slices, >16-byte structs, bitfields, arenas, "
@@ -379,13 +370,13 @@ int main(void) {
 
     /* ---- 3. Regression probes ---- */
     typedef struct Probe { const char *label; const char *mode; const char *backend; const char *target;
-                           const char *exe; int runner; } Probe;
+                           const char *exe; TestRunner runner; } Probe;
     Probe probes[] = {
-        { "regress Backend A",       "build",       nullptr,            nullptr,                        "build/m5d_gate/rg_cc",      0 },
-        { "regress native x86-64",   "build",       "--backend=native", nullptr,                        "build/m5d_gate/rg_x64",     0 },
-        { "regress native AArch64",  "build",       "--backend=native", "--target=aarch64-linux-gnu",   "build/m5d_gate/rg_a64",     1 },
-        { "regress native PE32+",    "build",       "--backend=native", "--target=x86_64-windows-msvc", "build/m5d_gate/rg_win.exe", 2 },
-        { "regress --verify-filc",   "verify-filc", nullptr,            nullptr,                        "build/m5d_gate/rg_filc",    0 },
+        { "regress Backend A",       "build",       nullptr,            nullptr,                        "build/m5d_gate/rg_cc",      TEST_RUN_DIRECT },
+        { "regress native x86-64",   "build",       "--backend=native", nullptr,                        "build/m5d_gate/rg_x64",     TEST_RUN_DIRECT },
+        { "regress native AArch64",  "build",       "--backend=native", "--target=aarch64-linux-gnu",   "build/m5d_gate/rg_a64",     TEST_RUN_QEMU_A64 },
+        { "regress native PE32+",    "build",       "--backend=native", "--target=x86_64-windows-msvc", "build/m5d_gate/rg_win.exe", TEST_RUN_WINE },
+        { "regress --verify-filc",   "verify-filc", nullptr,            nullptr,                        "build/m5d_gate/rg_filc",    TEST_RUN_DIRECT },
     };
     size_t pruns = 0, ppass = 0;
     for (size_t p = 0; p < sizeof probes / sizeof probes[0]; ++p) {
@@ -402,19 +393,7 @@ int main(void) {
         argv[n] = nullptr;
         ++pruns;
         if (!step(pr->label, argv)) continue;
-        bool ok;
-        if (pr->runner == 2) {
-            const char *wa[] = { "timeout", "-k", "5", "120", "env", "WINEDEBUG=-all", "firejail", "--quiet",
-                                 "--deterministic-exit-code", "/usr/bin/wine", pr->exe, nullptr };
-            ok = check_run(pr->label, wa, rgolden);
-        } else if (pr->runner == 1) {
-            const char *qa[] = { "qemu-aarch64", pr->exe, nullptr };
-            ok = check_run(pr->label, qa, rgolden);
-        } else {
-            const char *da[] = { pr->exe, nullptr };
-            ok = check_run(pr->label, da, rgolden);
-        }
-        if (ok) ++ppass;
+        if (check_run(pr->label, pr->runner, pr->exe, rgolden)) ++ppass;
     }
     if (pruns > 0 && ppass == pruns) {
         printf("PASS [M5d regress] u64<->double at 2^63, array decay, compound-literal rvalues, growing arenas "
