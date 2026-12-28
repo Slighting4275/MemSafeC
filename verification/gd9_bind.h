@@ -1,3 +1,24 @@
+/* A holder that is a local keeps the type of that local. Every other one is
+ * a slot below loan_slots, because the numbering loop gave it that rank. */
+static bool named(const char *unit){
+    const char *p=strstr(unit,"static void sc_region_name_holders(");
+    return p&&accept(&p,"static void sc_region_name_holders(const ScRegionCheck *check, ScRegionView view) {")&&
+        accept(&p,"ScMirFunc *fn = check->export_fn;")&&
+        accept(&p,"for (uint32_t i = 0; i < sc_region_width(view); ++i) {")&&
+        accept(&p,"uint32_t holder = check->holders[view.slot + i];")&&
+        accept(&p,"if (holder >= fn->local_count) fn->loan_types[holder - fn->local_count] = sc_region_lane_type(view.layout, i);")&&
+        accept(&p,"}")&&accept(&p,"}");
+}
+/* What a parameter refers to, and one summary leaf for each deeper row. */
+static bool incoming(const char *unit){
+    const char *p=strstr(unit,"static void sc_region_incoming(");
+    return p&&accept(&p,"static void sc_region_incoming(ScRegionCheck *check, const ScRegionParameter *parameter) {")&&
+        accept(&p,"ScLoanRange **list = &check->export_fn->incoming;")&&
+        accept(&p,"sc_region_range(check, list, parameter->pointee, false);")&&
+        accept(&p,"for (uint32_t k = 0; k < parameter->deep_count; ++k) {")&&
+        accept(&p,"sc_region_leaf_holder(check, list, parameter->pointee.slot + sc_region_width(parameter->pointee) + k, false);")&&
+        accept(&p,"(*list)->below = SC_BELOW_ANY;")&&accept(&p,"}")&&accept(&p,"}");
+}
 /* Closed C fragment. The allocator, width, reference classifier and range
  * constructors are contracted separately. Reject unknown statement shapes. */
 static bool binding(const char *unit){
@@ -35,6 +56,21 @@ static bool binding(const char *unit){
     bool post=accept(&p,"fn->loan_slots++;");
     if(!post)PART("++fn->loan_slots;");
     PART("}");
+    /* One type per persistent slot, set by the only writer of that array. */
+    PART("fn->loan_types = ((const ScType * *)sc_arena_calloc_aligned((arena), (fn->loan_slots), sizeof(const ScType *), alignof(const ScType *)));");
+    PART("fn->has_loop = false;");
+    PART("for (uint32_t b = 0; b < fn->block_count; ++b)");
+    PART("for (size_t p = 0; p < fn->blocks[b].pred_count; ++p) fn->has_loop |= fn->blocks[b].preds[p]");
+    /* Some edge of every cycle does not go to a higher block. */
+    PART(">= b;");
+    PART("for (uint32_t l = 0; l < fn->local_count; ++l) {");
+    PART("const ScRegionLocal *local = &check->locals[l];");
+    PART("sc_region_name_holders(check, local->view);");
+    PART("for (uint32_t i = 0; local->parameters != nullptr && i < sc_region_width(local->view); ++i)");
+    PART("sc_region_name_holders(check, local->parameters[i].pointee);");
+    PART("sc_region_name_holders(check, check->allocations[l].recent);");
+    PART("sc_region_name_holders(check, check->allocations[l].older);");
+    PART("}");
     PART("fn->incoming = nullptr;");
     PART("for (uint32_t l = 0; l < fn->local_count; ++l) {");
     PART("const ScRegionLocal *local = &check->locals[l];");
@@ -42,7 +78,7 @@ static bool binding(const char *unit){
     PART("if (!sc_type_is_reference(fn->locals[l].type))");
     PART("sc_region_range(check, &fn->incoming, local->view, false);");
     PART("for (uint32_t i = 0; i < sc_region_width(local->view); ++i)");
-    PART("sc_region_range(check, &fn->incoming, local->parameters[i].pointee, false);");
+    PART("sc_region_incoming(check, &local->parameters[i]);");
     PART("}");
     PART("for (uint32_t b = 0; b < fn->block_count; ++b)");
     PART("for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {");
@@ -51,6 +87,7 @@ static bool binding(const char *unit){
     PART("else fn->blocks[b].stmts[i].loan_call = nullptr;");
     PART("}"); PART("}");
 #undef PART
+    if(!named(unit)||!incoming(unit))return false;
     /* Prefix induction. Track the formal coefficient of the fresh
      * rank and the constant added to local_count + rank. Capacity is
      * compared in the three order classes before taking the successor. */

@@ -72,6 +72,7 @@ int main(void){
         indexed.roots=sc_arena_alloc_array(&arena,uint8_t,h);
         sc_bstate_alloc(&arena,&a,h,n);
         sc_bstate_alloc(&arena,&b,h,n);
+        a.types=b.types=indexed.types=sc_arena_alloc_array(&arena,const ScType *,h);
         ScLoan loans[257]={0};
         for(unsigned k=0;k<n;k++){
             loans[k].place.local=sample()%h;

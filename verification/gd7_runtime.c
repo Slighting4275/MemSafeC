@@ -12,7 +12,8 @@ static bool accept(const char **p,const char *word){
     *p+=n;return true;
 }
 /* Interpret the two row folds of sc_apply_loan_call at one arbitrary
- * site bit (also the invalid bit). A source list contributes its OR.
+ * site bit (also the invalid bit). A source list contributes its OR, by
+ * what the row may keep of each source. The row's own loan joins it last.
  * The temporary slice is private and disjoint from all row operands. */
 static bool call(const char *unit){
     const char *p=strstr(unit,"static bool sc_apply_loan_call(");
@@ -20,25 +21,31 @@ static bool call(const char *unit){
 #define readop(x) do { if(!accept(&p,x))return false; }while(0)
     if(!p)return false;
     readop("static bool sc_apply_loan_call(ScBorrowState *st, uint32_t base, const ScLoanCall *call,");
-    readop("ScLoan *loans, uint32_t site) {");
+    readop("ScLoan *loans, uint32_t site, uint32_t issued, uint32_t stride) {");
     readop("bool growth = false;");
     readop("uint32_t tmp = base;");
     readop(loop);
     readop("sc_bitset_clear_all(&st->loans[tmp]);");
     readop("st->invalid[tmp] = false;");
-    readop("for (const ScLoanRange *r = row->sources; r != nullptr; r = r->next)");
-    readop("sc_loan_assign(st, tmp, r->first,");
+    readop("bool own = row->issues || row->returned_parent || row->taken;");
+    readop("uint32_t loan = row->issues ? issued : site;");
+    readop("if (row->issues) issued += stride;");
+    readop("for (const ScLoanRange *r = row->sources; r != nullptr; r = r->next) {");
+    readop("if (own && (r->derived || row->taken)) growth");
+    bool retain=accept(&p,"|=");
+    if(!retain)readop("=");
+    readop("sc_extend_ancestry(loans, loan, &st->loans[r->first]);");
+    readop("if (r->copied && !row->taken) sc_loan_assign(st, tmp, r->first,");
     bool accumulate=accept(&p,"true");
     if(!accumulate)readop("false");
     readop(");");
+    readop("sc_inherit_invalid(st, tmp, r->first);");
+    readop("}");
+    readop("if (own) sc_bitset_set(&st->loans[tmp], loan);");
     readop("++tmp;");
     readop("}");
     readop("tmp = base;");
     readop(loop);
-    readop("if (row->returned_parent) growth");
-    bool retain=accept(&p,"|=");
-    if(!retain)readop("=");
-    readop("sc_extend_ancestry(loans, site, &st->loans[tmp]);");
     readop("for (const ScLoanRange *r = row->destinations; r != nullptr; r = r->next)");
     readop("sc_loan_assign(st, r->first, tmp,");
     bool dynamic=accept(&p,"r->weak");
@@ -51,13 +58,23 @@ static bool call(const char *unit){
 #undef readop
     /* Prefix induction. 'prefix' summarizes arbitrary earlier sources,
        'old' the destination after arbitrary earlier ordered writes. */
-    for(unsigned i=0;i<128;i++){
-        bool prefix=i&1,src=i&2,old=i&4,weak=i&8,parent=i&16,changed=i&32,grew=i&64;
-        bool tmp=src||(accumulate&&prefix);
+    for(unsigned i=0;i<4096;i++){
+        bool prefix=i&1,src=i&2,old=i&4,weak=i&8,own=i&16,changed=i&32,grew=i&64;
+        bool copied=i&128,derived=i&256,taken=i&512,site=i&1024,bad=i&2048;
+        if(taken&&!own)continue;
+        bool keeps=copied&&!taken;
+        bool tmp=keeps?src||(accumulate&&prefix):prefix;
+        tmp=tmp||(own&&site);
         bool result=tmp||((!dynamic||weak)&&old);
+        bool parent=own&&(derived||taken);
         bool growth=parent?(grew||(retain&&changed)):changed;
-        if(tmp!=(prefix||src)||result!=(prefix||src||(weak&&old))||
+        if(tmp!=(prefix||(keeps&&src)||(own&&site))||result!=(tmp||(weak&&old))||
            growth!=(changed||(parent&&grew)))return false;
+        /* The invalid bit comes from every source, also from one that the
+           row neither copies nor refers into. A weak copy keeps an earlier one. */
+        bool invalid=keeps?bad||(accumulate&&prefix):prefix;
+        invalid=invalid||bad;
+        if(invalid!=(prefix||bad))return false;
     }
     return true;
 }

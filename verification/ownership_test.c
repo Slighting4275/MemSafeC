@@ -140,7 +140,7 @@ static void indirect_calls(ScArena *arena) {
         unsigned member=bits&1, roots=(bits>>1)&3;
         entry[0].words[0]=((roots&1)?8:0)|((roots&2)?64:0);
         for (unsigned i=0;i<4;i++) entry[1+i].words[0]=((bits>>(3+2*i))&3)<<3;
-        ScRegionInput in={.member=member};
+        ScRegionInput in={.member=member,.end=member+1};
         sc_bitset_clear_all(&out);
         sc_region_substitute_input(&check,entry,&call,&in,(ScRegionWant){},&out);
         uint64_t want=0;
