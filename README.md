@@ -133,14 +133,14 @@ Both blocks met the native limits of 1.50× for SSE2 and 1.00× for AVX2. Backen
 - **GitLab:** [Repository](https://gitlab.com/Slighting4275/MemSafeC) · [Wiki](https://gitlab.com/Slighting4275/MemSafeC/-/wikis/home)
 - **Specification:** [docs/SPEC.md](docs/SPEC.md) | **Diagnostics:** [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md) | **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**v20.7.0** is commit `aca76c97b5e2e3127c4863176acd1130bb666587`. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v20.7.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v20.7.0) · [Changelog](CHANGELOG.md#2070---2026-12-27)
+**v21.0.0** is commit `e264a9aca87263e70ab7120913eb0209ba927d7b`. [GitHub release](https://github.com/Slighting4275/MemSafeC/releases/tag/v21.0.0) · [GitLab release](https://gitlab.com/Slighting4275/MemSafeC/-/releases/v21.0.0) · [Changelog](CHANGELOG.md#2100---2026-12-28)
 
 ```text
-archive  safec23-aca76c97b5e2e3127c4863176acd1130bb666587.tar.gz
-sha256   6fd12b101beb87e379fcb31f5bcedf172ef19ea5e17f87f7d944a60fee766131
+archive  safec23-e264a9aca87263e70ab7120913eb0209ba927d7b.tar.gz
+sha256   2a0973cda8d58cd48a55dd24f16f813095308294a003310e5bb7753c8803bc33
 ```
 
-It makes sure that each dependency comes from the registry and in the version its manifest asks for, keeps `path` dependencies inside their archive, rejects more writes to `const` objects, and fixes `#elifdef`, characters in `#if` and long float literals, which could go wrong without a message. Six more compiler modules are written in Safe C23, ten in all. Some programs that v20.6.0 accepted need changes, such as `f(0)` instead of `f(0,)`. The archive builds a compiler reporting `20.7.0` through `--version`, `-V`, and `--help`. That build is self-hosted in two stages and needs no prebuilt compiler or checked-in generated C. [Building](#building--testing)
+It refuses data races and stale borrows that v20.7.0 let through: guarded data used after its lock was given away, and borrows of globals used after a call through a pointer or a destructor had changed the global. It also fixes `sc_cell_set` in native code, which could lose a field. Some programs that v20.7.0 accepted need changes. A `//` comment that ends in `\` now takes in the next line, as in C, and the warning `SC0106` points to it. [Programs to update](CHANGELOG.md#programs-to-update). The archive builds a compiler reporting `21.0.0` through `--version`, `-V`, and `--help`. That build is self-hosted in two stages and needs no prebuilt compiler or checked-in generated C. [Building](#building--testing)
 
 **v20.0.1** fixes cleanup when an owned field moves out of a temporary struct. Both backends drop the remaining fields once at the end of the full expression. [Changelog](CHANGELOG.md)
 
@@ -291,16 +291,16 @@ Alongside the archive, `make dist` writes `safec23-<commit>.tar.gz.sha256` and t
 Before publishing, take the archive and checksum from the `memsafec-release-package` artifact in the [Verify release package workflow](.github/workflows/release-package.yml) for the tag. The workflow makes the artifact available only after building the compiler from that archive and checking that `--version`, `-V`, and `--help` all report the tagged version. When packaging locally, run the same check before uploading either asset.
 
 ```sh
-make dist DIST_REV=v20.7.0
-make check-release DIST_REV=v20.7.0
+make dist DIST_REV=v21.0.0
+make check-release DIST_REV=v21.0.0
 ```
 
 Use the release record for the release notes, both wikis, and the download check after publication.
 
 ```sh
-make release-facts DIST_REV=v20.7.0      # Markdown commit, archive, and digest lines
-make verify-release DIST_REV=v20.7.0 RELEASE_URLS="\
-  https://github.com/Slighting4275/MemSafeC/releases/download/v20.7.0 \
+make release-facts DIST_REV=v21.0.0      # Markdown commit, archive, and digest lines
+make verify-release DIST_REV=v21.0.0 RELEASE_URLS="\
+  https://github.com/Slighting4275/MemSafeC/releases/download/v21.0.0 \
   <gitlab-archive-url>,<gitlab-checksum-url>"
 ```
 
