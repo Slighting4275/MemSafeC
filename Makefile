@@ -129,6 +129,8 @@ DRIVER_SRCS := \
 	src/driver/options.c \
 	src/driver/review.c \
 	src/driver/cbackend.c \
+	src/driver/output.c \
+	src/driver/build.c \
 	src/driver/library.c
 
 PKG_SRCS := \
@@ -169,7 +171,7 @@ SHA256_OBJS := $(OBJ_REL_DIR)/backend/sha256.o $(OBJ_REL_DIR)/selfhost/sha256_sc
 # target table, lexer, #if evaluator and macro expander, bitset.c, target.c, lex.c, pp_eval.c
 # and pp_expand.c, which build/safec23 does not link.
 STAGE0_SRCS := $(filter-out src/common/bitset_host.c src/common/target_host.c,$(COMMON_SRCS)) src/common/bitset.c src/common/target.c $(filter-out src/front/lex_host.c src/front/pp_eval_host.c src/front/pp_expand_host.c,$(FRONT_SRCS)) src/front/lex.c src/front/pp_eval.c src/front/pp_expand.c $(SEMA_SRCS) $(MIR_SRCS) $(CHECK_SRCS) $(CODEGEN_SRCS) \
-	src/driver/frontend.c src/driver/options.c src/driver/library.c src/stage0.c
+	src/driver/frontend.c src/driver/options.c src/driver/output.c src/driver/library.c src/stage0.c
 STAGE0_OBJS := $(patsubst src/%.c,$(OBJ_REL_DIR)/%.o,$(STAGE0_SRCS))
 DEPS := $(REL_OBJS:.o=.d) $(DBG_OBJS:.o=.d) $(OBJ_REL_DIR)/stage0.d $(OBJ_REL_DIR)/common/bitset.d $(OBJ_REL_DIR)/common/target.d $(OBJ_REL_DIR)/front/lex.d $(OBJ_REL_DIR)/front/pp_eval.d $(OBJ_REL_DIR)/front/pp_expand.d
 

@@ -9,6 +9,8 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 - **`sc_cell_set` in native code (`src/backend/lir.c`):** The new value was written into the cell field by field, so a value that reads the same cell saw a mix of old and new. `sc_cell_set(p, (struct C){ .a = sc_cell_get(p).b, .b = sc_cell_get(p).a })` lost a field. The value is now complete before the cell changes, as with `filcc` and as `sc_cell_replace` did.
 - **Calls through a pointer (`src/check/threadck.c`):** A borrow of a global may not be used if a call in between can access that global. The check did not see calls through a function pointer that a global holds, and it ignored borrows kept in a local across any call through a pointer. Both are `SC0401` now, as for a direct call. A call through a pointer counts as a call of every function whose address the program takes.
 - **Functions named like a lock built-in (`src/check/threadck.c`):** `check` took a function of the program named `sc_mutex_lock` for the real one, so an empty function counted as taking the lock. It is now an ordinary function. `build` refused such a program already.
+- **Failed writes of `emit-c` and `bindgen` (`src/driver/output.c`):** `emit-c` and `bindgen` ignored a failed write, for example on a full disk, and exited with 0. They now report `SC0006`, as `emit-c --lib` did.
+- **One module builds programs (`src/driver/build.c`):** `safec23 build` and `safec23 pkg build` each had their own copy of the code that calls a backend and reports its failures. `pkg build --backend=clang` built with `filcc` without a word. It is now `SC0801`, as for `build`.
 
 ### Lines that end in `\`, and attributes without arguments (`fix/splices-and-attribute-arguments`)
 

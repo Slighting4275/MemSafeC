@@ -24,6 +24,15 @@ typedef struct ScFilcBridgeUnit {
     uint32_t package;           /* The package whose ABI header applies, as in ScFilcBridgeAbi.tu_packages. */
 } ScFilcBridgeUnit;
 
+/* Internal-only: the [filc_c] parts of a package build. All zero for a plain program. */
+typedef struct ScFilcBridges {
+    const ScFilcBridgeAbi *abi; /* Required when there are units. */
+    const ScFilcBridgeUnit *units;
+    size_t unit_count;          /* At most SC_MAX_FILC_BRIDGE_UNITS. */
+    const char *const *sys_libs; /* Allowlisted; see sc_cbackend_valid_sys_lib. */
+    size_t sys_lib_count;       /* At most SC_MAX_FILC_SYS_LIBS. */
+} ScFilcBridges;
+
 typedef struct ScCBackendOptions {
     const char *compiler;     /* Run through PATH unless it holds a slash. */
     bool filc;                /* filcc: always warns as errors. */
@@ -35,12 +44,7 @@ typedef struct ScCBackendOptions {
     size_t include_dir_count; /* At most SC_MAX_INCLUDE_DIRS. */
     const char *const *link_objs;
     size_t link_obj_count;    /* At most SC_MAX_LINK_OBJS. */
-    /* Internal-only [filc_c] bridge compilation units and allowlisted system libs. */
-    const ScFilcBridgeAbi *filc_bridge_abi; /* Required when there are bridge units. */
-    const ScFilcBridgeUnit *filc_bridge_units;
-    size_t filc_bridge_unit_count; /* At most SC_MAX_FILC_BRIDGE_UNITS. */
-    const char *const *filc_sys_libs;
-    size_t filc_sys_lib_count;     /* At most SC_MAX_FILC_SYS_LIBS. */
+    ScFilcBridges bridges;
 } ScCBackendOptions;
 
 /* The compiler and 8 flags (-std, -O2, -fwrapv, -g, -Wall, -Wextra, -Werror,
@@ -82,12 +86,7 @@ void sc_cbackend_runtime_root(char *out, size_t size);
  * `pkg check`. Each source is force-included with its package's generated
  * sc_filc_bridge.h, so a definition that disagrees with its
  * [[sc::filc_extern]] prototype fails to compile. */
-[[nodiscard]] bool sc_cbackend_check_filc_bridges(ScDiagEngine *diag,
-                                                  const ScFilcBridgeAbi *abi,
-                                                  const ScFilcBridgeUnit *units,
-                                                  size_t unit_count,
-                                                  const char *const *sys_libs,
-                                                  size_t sys_lib_count);
+[[nodiscard]] bool sc_cbackend_check_filc_bridges(ScDiagEngine *diag, const ScFilcBridges *bridges);
 
 /* Writes the C to a private mkdtemp directory under $TMPDIR (or /tmp), runs the C
  * compiler on it and removes the directory on every path, so nothing but the

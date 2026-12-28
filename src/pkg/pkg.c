@@ -9,8 +9,7 @@
 #include "pkg/registry.h"
 #include "pkg/resolve.h"
 #include "pkg/semver.h"
-#include "backend/native.h"
-#include "driver/cbackend.h"
+#include "driver/build.h"
 #include "driver/frontend.h"
 #include "driver/version.h"
 
@@ -587,6 +586,13 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         .parsed_decls = parsed_decls,
         .parsed_decl_count = parsed_decl_count,
     };
+    const ScFilcBridges bridges = {
+        .abi = &bridge_abi,
+        .units = bridge_units,
+        .unit_count = b_idx,
+        .sys_libs = sys_libs,
+        .sys_lib_count = sys_lib_count,
+    };
 
     if (ok && do_build && selected_bin != nullptr) {
         char default_out[PATH_MAX];
@@ -603,49 +609,12 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
             }
         }
         if (ok) {
-            if (backend == SC_BACKEND_NATIVE) {
-                const ScNativeOptions native = {
-                    .trap_overflow = trap_overflow,
-                    .debug_info = o->debug_info,
-                    .fp_reassociate = o->fp_reassociate,
-                    .retain_bounds_checks = o->retain_bounds_checks,
-                };
-                ScNativeImage image = {};
-                char lerr[512] = {};
-                const ScSpan nowhere = sc_span_make(SC_FILE_NONE, 0, 0);
-                ok = false;
-                switch (sc_native_compile(&fe.arena, &fe.intern, &fe.diag, &fe.sema, &fe.tu,
-                                          &native, &image, lerr, sizeof(lerr))) {
-                case SC_NATIVE_OK:
-                    ok = sc_native_write_executable(&image, &o->target, &fe.intern, &fe.sources,
-                                                    o->debug_info, out_path);
-                    if (!ok) sc_diag_error(&fe.diag, "SC0803", nowhere, "native cross-linker failed to write executable");
-                    break;
-                case SC_NATIVE_LOWERING_FAILED: break;
-                case SC_NATIVE_ENCODING_FAILED:
-                    sc_diag_error(&fe.diag, "SC0802", nowhere, "native machine-code encoder failed");
-                    break;
-                case SC_NATIVE_FOREIGN_OBJECT_FAILED: sc_diag_error(&fe.diag, "SC0804", nowhere, lerr); break;
-                case SC_NATIVE_RESOLUTION_FAILED: sc_diag_error(&fe.diag, "SC0805", nowhere, lerr); break;
-                }
-                sc_native_image_destroy(&image);
-            } else {
-                const char *strict = getenv("SC_BACKEND_WERROR");
-                const ScCBackendOptions cb = {
-                    .compiler = "/opt/fil/bin/filcc",
-                    .filc = true,
-                    .warnings_as_errors = strict != nullptr && strcmp(strict, "1") == 0,
-                    .trap_overflow = trap_overflow,
-                    .debug_info = o->debug_info,
-                    .output_path = out_path,
-                    .filc_bridge_abi = &bridge_abi,
-                    .filc_bridge_units = bridge_units,
-                    .filc_bridge_unit_count = b_idx,
-                    .filc_sys_libs = sys_libs,
-                    .filc_sys_lib_count = sys_lib_count,
-                };
-                ok = sc_cbackend_build(&fe, &cb);
-            }
+            ScBuildOptions build = sc_build_options(o);
+            build.backend = backend;
+            build.trap_overflow = trap_overflow;
+            build.output_path = out_path;
+            build.bridges = bridges;
+            ok = sc_build_program(&fe, &build);
         }
         if (ok) {
             fprintf(out, "built '%s' (%s, effective_safety=%s) -> %s\n",
@@ -656,7 +625,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         }
     } else if (ok) {
         if (b_idx > 0 || sys_lib_count > 0) {
-            ok = sc_cbackend_check_filc_bridges(&fe.diag, &bridge_abi, bridge_units, b_idx, sys_libs, sys_lib_count);
+            ok = sc_cbackend_check_filc_bridges(&fe.diag, &bridges);
         }
         if (ok) {
             fprintf(out, "%s '%s' (%zu package(s), %zu TU(s), effective_safety=%s)\n",
