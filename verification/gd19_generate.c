@@ -43,7 +43,7 @@ int main(int argc,char **argv){
             inv|=1u<<(live+2*may+4*live);
     proof[n++]=inv;
     /* Indexed evidence for compatible statements and consumers. */
-    proof[n++]=4;proof[n++]=86;
+    proof[n++]=4;proof[n++]=90;
     proof[n++]=0; /* no strict helper deletion */
     return fwrite(proof,1,n,stdout)!=n||fflush(stdout)?4:0;
 }
