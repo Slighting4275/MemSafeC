@@ -1758,6 +1758,27 @@ static void case_drop_const_slices(void) {
     pi(7);
 }
 
+/* The new value of a cell is complete before the cell is written. */
+[[sc::cell]] struct C_cell_set { int a; int b; };
+static void case_cell_set_swap(void) {
+    struct C_cell_set c = { .a = 1, .b = 2 };
+    struct C_cell_set *p = &c;
+    sc_cell_set(p, (struct C_cell_set){ .a = sc_cell_get(p).b, .b = sc_cell_get(p).a });
+    pi(sc_cell_get(p).a); pi(sc_cell_get(p).b);
+}
+static void case_cell_set_omitted(void) {
+    struct C_cell_set c = { .a = 1, .b = 2 };
+    struct C_cell_set *p = &c;
+    sc_cell_set(p, (struct C_cell_set){ .b = sc_cell_get(p).a + sc_cell_get(p).b });
+    pi(sc_cell_get(p).a); pi(sc_cell_get(p).b);
+}
+static void case_cell_replace_swap(void) {
+    struct C_cell_set c = { .a = 1, .b = 2 };
+    struct C_cell_set *p = &c;
+    struct C_cell_set old = sc_cell_replace(p, (struct C_cell_set){ .a = sc_cell_get(p).b, .b = sc_cell_get(p).a });
+    pi(old.a); pi(old.b); pi(sc_cell_get(p).a); pi(sc_cell_get(p).b);
+}
+
 int main(void) {
     sc_print("op_okarith"); case_op_okarith(); sc_print("\n");
     sc_print("op_okcond"); case_op_okcond(); sc_print("\n");
@@ -1997,5 +2018,8 @@ int main(void) {
     sc_print("drop_const_pointee_glue"); case_drop_const_pointee_glue(); sc_print("\n");
     sc_print("drop_const_slice_field"); case_drop_const_slice_field(); sc_print("\n");
     sc_print("drop_const_slices"); case_drop_const_slices(); sc_print("\n");
+    sc_print("cell_set_swap"); case_cell_set_swap(); sc_print("\n");
+    sc_print("cell_set_omitted"); case_cell_set_omitted(); sc_print("\n");
+    sc_print("cell_replace_swap"); case_cell_replace_swap(); sc_print("\n");
     return 0;
 }

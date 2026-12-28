@@ -236,3 +236,6 @@ drop_const_pointee_destructor 7
 drop_const_pointee_glue 7
 drop_const_slice_field 7
 drop_const_slices 7
+cell_set_swap 2 1
+cell_set_omitted 0 3
+cell_replace_swap 1 2 2 1

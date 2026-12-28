@@ -2267,8 +2267,13 @@ static uint32_t lir_lower_call_impl(ScLirLower *lc, const ScExpr *e, uint32_t *o
                 return slot;
             }
             if (strcmp(name, "sc_cell_set") == 0 && e->call.arg_count == 2) {
+                /* The value may read the cell, so it is complete before the cell changes. */
+                const ScType *vty = e->call.args[1]->ty;
                 uint32_t ptr = lir_lower_expr(lc, e->call.args[0]);
-                lir_store_value(lc, ptr, e->call.args[1]->ty, e->call.args[1]);
+                uint64_t sz = sc_layout_of(lc->target, (ScType *)vty).size;
+                uint32_t val_slot = lir_alloca(lc, sz > 0 ? sz : 8);
+                lir_store_value(lc, val_slot, vty, e->call.args[1]);
+                lir_emit_copy_bytes(lc, ptr, val_slot, sz);
                 return SC_VREG_NONE;
             }
             if (strcmp(name, "sc_cell_replace") == 0 && e->call.arg_count == 2) {
