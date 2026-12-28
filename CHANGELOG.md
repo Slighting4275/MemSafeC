@@ -4,6 +4,21 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+## [21.0.0] - 2026-12-28
+
+v21.0.0 refuses programs with data races and stale borrows that v20.7.0 accepted. It also joins lines that end in `\` before anything else, as C does, which can change what a program does. Some programs that built before need a change, so this is a major release.
+
+### Programs to update
+
+- **Read this first: a `//` comment that ends in `\`.** The next line is now part of the comment, as in C. It was code in v20.7.0. The program still compiles, and the new warning `SC0106` points to each one. Remove the `\`, or use `--Werror` to make it an error.
+- **`SC0703`, locks:** Guarded data can no longer be used after its guard has been given away, in the order the program runs. `g += rel(k)` is refused when `rel` takes the guard `k`. Finish the work on `g` first, then give `k` away. The same holds for a guard that a callee may release through a pointer, and for a reference that is used after the release.
+- **`SC0703`, destructors:** A destructor can no longer have `[[sc::requires_lock(m)]]`. Take the lock inside the destructor.
+- **`SC0401`, borrows of globals:** A borrow can no longer be used after a call through a function pointer, or a destructor, that may write to the global. Take the borrow again after the call.
+- **`SC0110`, attributes:** Remove the parentheses from `[[noreturn()]]`, `[[maybe_unused(1)]]` and the like.
+- **`SC0225`, built-ins as values:** `ckd_add`, `ckd_sub` and `ckd_mul` can only be called. Call them in a function of your own and use a pointer to that.
+- **`safec23 pkg build --backend=clang`** is `SC0801`. It built with `filcc` before. Leave the option out, or name `filcc`.
+- **Scripts that run `emit-c` or `bindgen`:** A failed write, for example on a full disk, is now `SC0006` with exit status 1, not 0.
+
 ### Architecture: one answer to each question (`refactor/architecture-deepening`)
 
 - **`sc_cell_set` in native code (`src/backend/lir.c`):** The new value was written into the cell field by field, so a value that reads the same cell saw a mix of old and new. `sc_cell_set(p, (struct C){ .a = sc_cell_get(p).b, .b = sc_cell_get(p).a })` lost a field. The value is now complete before the cell changes, as with `filcc` and as `sc_cell_replace` did.
