@@ -4,6 +4,7 @@
  * from C23 sources alone and emits the ones that build/safec23 links.
  */
 
+#include "common/diag.h"
 #include "driver/frontend.h"
 #include "driver/library.h"
 #include "driver/options.h"
@@ -16,7 +17,7 @@ int main(int argc, char **argv) {
     int status = sc_driver_parse(argc, argv, &o, stdout, stderr);
     if (status >= 0) return status;
     if (o.command != SC_CMD_EMIT_C || !o.emit_library || o.dump_layouts) {
-        fputs("error[SC0001]: the stage 0 compiler only supports 'emit-c --lib'\n", stderr);
+        sc_report_error(stderr, "SC0001", "the stage 0 compiler only supports 'emit-c --lib'");
         sc_driver_options_destroy(&o);
         return 2;
     }

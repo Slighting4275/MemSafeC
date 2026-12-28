@@ -87,34 +87,34 @@ static int sc_validate(ScDriverOptions *o, const char *cpu_features, FILE *err) 
     bool native_build = (o->command == SC_CMD_BUILD || is_pkg_build) && o->backend == SC_BACKEND_NATIVE;
     if (cpu_features != nullptr) {
         if (!native_build || o->target.arch != SC_ARCH_X86_64) {
-            fputs("error[SC0012]: --cpu-features requires build --backend=native and an x86-64 target\n", err);
+            sc_report_error(err, "SC0012", "--cpu-features requires build --backend=native and an x86-64 target");
             return 2;
         }
         o->target.x86_avx2 = strcmp(cpu_features, "avx2") == 0;
     }
     if (o->debug_info && ((o->command != SC_CMD_BUILD && !is_pkg_build) ||
         (o->backend == SC_BACKEND_NATIVE && o->target.obj_fmt == SC_OBJ_PE32PLUS))) {
-        fputs("error[SC0013]: -g requires build with the C backend or native Linux ELF64 or macOS\n", err);
+        sc_report_error(err, "SC0013", "-g requires build with the C backend or native Linux ELF64 or macOS");
         return 2;
     }
     if (o->fp_reassociate && !native_build) {
-        fputs("error[SC0014]: --fp-reassociate requires build --backend=native\n", err);
+        sc_report_error(err, "SC0014", "--fp-reassociate requires build --backend=native");
         return 2;
     }
     if (o->retain_bounds_checks && !native_build) {
-        fputs("error[SC0015]: --retain-bounds-checks requires build --backend=native\n", err);
+        sc_report_error(err, "SC0015", "--retain-bounds-checks requires build --backend=native");
         return 2;
     }
     if (o->library_header_path != nullptr && (!o->emit_library || o->library_header_path[0] == '\0')) {
-        fputs("error[SC0016]: --lib-header needs a path and requires emit-c --lib\n", err);
+        sc_report_error(err, "SC0016", "--lib-header needs a path and requires emit-c --lib");
         return 2;
     }
     if (o->command != SC_CMD_PKG && o->input_count == 0) {
-        fprintf(err, "error[SC0004]: missing input file for '%s'\n", o->command_name);
+        sc_report_error(err, "SC0004", "missing input file for '%s'", o->command_name);
         return 2;
     }
     if (o->command == SC_CMD_EMIT_LL) {
-        fprintf(err, "error[SC0010]: '%s' has been superseded by native M4 backend\n", o->command_name);
+        sc_report_error(err, "SC0010", "'%s' has been superseded by native M4 backend", o->command_name);
         return 1;
     }
     return -1;
@@ -169,7 +169,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
                             .target = sc_target_default(), .recursion_limit = SC_DEFAULT_RECURSION_LIMIT };
     sc_set_backend(o, "filcc");
     if (o->command == SC_CMD_NONE) {
-        fprintf(err, "error[SC0001]: unknown command '%s'\n", argv[1]);
+        sc_report_error(err, "SC0001", "unknown command '%s'", argv[1]);
         sc_print_usage(err);
         return 2;
     }
@@ -178,12 +178,12 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
     int start_idx = 2;
     if (o->command == SC_CMD_PKG) {
         if (argc < 3) {
-            fputs("error[SC0001]: missing 'pkg' subcommand (expected init, fetch, verify, check, build, pack, tree, audit, add, update, registry-init, registry-add, registry-yank, registry-verify, registry-site)\n", err);
+            sc_report_error(err, "SC0001", "missing 'pkg' subcommand (expected init, fetch, verify, check, build, pack, tree, audit, add, update, registry-init, registry-add, registry-yank, registry-verify, registry-site)");
             return 2;
         }
         o->pkg_subcmd = sc_parse_pkg_subcmd(argv[2]);
         if (o->pkg_subcmd == SC_PKG_NONE) {
-            fprintf(err, "error[SC0001]: unknown 'pkg' subcommand '%s' (expected init, fetch, verify, check, build, pack, tree, audit, add, update, registry-init, registry-add, registry-yank, registry-verify, registry-site)\n",
+            sc_report_error(err, "SC0001", "unknown 'pkg' subcommand '%s' (expected init, fetch, verify, check, build, pack, tree, audit, add, update, registry-init, registry-add, registry-yank, registry-verify, registry-site)",
                     argv[2]);
             return 2;
         }
@@ -205,7 +205,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             } else if (i + 1 < argc) {
                 o->pkg_bin = argv[++i];
             } else {
-                fputs("error[SC0002]: --bin requires a target name\n", err);
+                sc_report_error(err, "SC0002", "--bin requires a target name");
                 sc_driver_options_destroy(o);
                 return 2;
             }
@@ -237,13 +237,13 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
         } else if (strcmp(arg, "-I") == 0 && i + 1 < argc) {
             if (!sc_driver_push_str(&o->include_dirs, &o->include_dir_count, &o->include_dir_cap,
                                     SC_MAX_INCLUDE_DIRS, argv[++i])) {
-                fprintf(err, "error[SC0003]: too many -I include directories (max %zu)\n", SC_MAX_INCLUDE_DIRS);
+                sc_report_error(err, "SC0003", "too many -I include directories (max %zu)", SC_MAX_INCLUDE_DIRS);
                 sc_driver_options_destroy(o);
                 return 2;
             }
         } else if (strncmp(arg, "--target=", 9) == 0) {
             if (!sc_target_parse(arg + 9, &o->target)) {
-                fprintf(err, "error[SC0007]: unsupported target triple '%s' (supported: %s)\n",
+                sc_report_error(err, "SC0007", "unsupported target triple '%s' (supported: %s)",
                         arg + 9, sc_target_list_help());
                 sc_driver_options_destroy(o);
                 return 2;
@@ -253,29 +253,29 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             o->backend_explicit = true;
         } else if (strncmp(arg, "--cpu-features=", sizeof "--cpu-features=" - 1) == 0) {
             if (cpu_features != nullptr) {
-                fputs("error[SC0012]: --cpu-features can only be specified once\n", err);
+                sc_report_error(err, "SC0012", "--cpu-features can only be specified once");
                 sc_driver_options_destroy(o);
                 return 2;
             }
             cpu_features = arg + sizeof "--cpu-features=" - 1;
             if (strcmp(cpu_features, "sse2") != 0 && strcmp(cpu_features, "avx2") != 0) {
-                fprintf(err, "error[SC0012]: unsupported CPU feature set '%s' (expected sse2 or avx2)\n", cpu_features);
+                sc_report_error(err, "SC0012", "unsupported CPU feature set '%s' (expected sse2 or avx2)", cpu_features);
                 sc_driver_options_destroy(o);
                 return 2;
             }
         } else if (strcmp(arg, "--cpu-features") == 0) {
-            fputs("error[SC0012]: use --cpu-features=sse2 or --cpu-features=avx2\n", err);
+            sc_report_error(err, "SC0012", "use --cpu-features=sse2 or --cpu-features=avx2");
             sc_driver_options_destroy(o);
             return 2;
         } else if (strcmp(arg, "--fp-reassociate") == 0) {
             if (o->fp_reassociate) {
-                fputs("error[SC0014]: --fp-reassociate can only be specified once\n", err);
+                sc_report_error(err, "SC0014", "--fp-reassociate can only be specified once");
                 sc_driver_options_destroy(o);
                 return 2;
             }
             o->fp_reassociate = true;
         } else if (strncmp(arg, "--fp-reassociate=", sizeof "--fp-reassociate=" - 1) == 0) {
-            fputs("error[SC0014]: --fp-reassociate does not take a value\n", err);
+            sc_report_error(err, "SC0014", "--fp-reassociate does not take a value");
             sc_driver_options_destroy(o);
             return 2;
         } else if (strcmp(arg, "--retain-bounds-checks") == 0) {
@@ -283,7 +283,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
         } else if (strcmp(arg, "--static-syscall") == 0) {
             /* Default for native Linux ELF64 */
         } else if (strncmp(arg, "--link-obj=", 11) == 0 || strcmp(arg, "--link-obj") == 0) {
-            fputs("error[SC0008]: linking unchecked foreign objects is disabled; pass checked source files\n", err);
+            sc_report_error(err, "SC0008", "linking unchecked foreign objects is disabled; pass checked source files");
             sc_driver_options_destroy(o);
             return 2;
         } else if (strcmp(arg, "-g") == 0) {
@@ -301,7 +301,7 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             unsigned long limit = strtoul(value, &end, 10);
             if (value[0] < '0' || value[0] > '9' || *end != '\0' ||
                 limit == 0 || limit > SC_MAX_RECURSION_LIMIT) {
-                fprintf(err, "error[SC0002]: --recursion-limit must be an integer from 1 to %u\n",
+                sc_report_error(err, "SC0002", "--recursion-limit must be an integer from 1 to %u",
                         SC_MAX_RECURSION_LIMIT);
                 sc_driver_options_destroy(o);
                 return 2;
@@ -311,11 +311,11 @@ int sc_driver_parse(int argc, char *const argv[], ScDriverOptions *o, FILE *out,
             o->werror = true;
             o->werror_explicit = true;
         } else if (arg[0] == '-') {
-            fprintf(err, "error[SC0002]: unknown option '%s'\n", arg);
+            sc_report_error(err, "SC0002", "unknown option '%s'", arg);
             sc_driver_options_destroy(o);
             return 2;
         } else if (!sc_driver_push_str(&o->inputs, &o->input_count, &o->input_cap, SC_MAX_INPUTS, arg)) {
-            fprintf(err, "error[SC0003]: too many input files (max %zu)\n", SC_MAX_INPUTS);
+            sc_report_error(err, "SC0003", "too many input files (max %zu)", SC_MAX_INPUTS);
             sc_driver_options_destroy(o);
             return 2;
         }

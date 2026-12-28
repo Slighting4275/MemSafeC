@@ -101,3 +101,7 @@ _Avoid_: intrinsic, runtime function
 **Order plan**:
 What must be evaluated first in a call or a subscript, and what must be copied before a later part can change it. It is decided once, and both backends follow it.
 _Avoid_: evaluation strategy, sequencing
+
+**Diagnostic code**:
+The stable name of one kind of error or warning, such as `SC0401`. It is one row of the table in `src/common/diag_codes.c`, which holds its meaning, its default help and whether it is a memory safety error.
+_Avoid_: error number

@@ -57,6 +57,12 @@ void sc_diag_emit(ScDiagEngine *diag,
 
 void sc_diag_error(ScDiagEngine *diag, const char *code, ScSpan span, const char *message);
 void sc_diag_warning(ScDiagEngine *diag, const char *code, ScSpan span, const char *message);
+
+/* An error in the command line, a package or a tool that runs, where there is
+ * no source to point to and no engine: `error[SC0901]: ...` and the help of the
+ * code. The format has no new line at its end. */
+[[gnu::format(printf, 3, 4)]]
+void sc_report_error(FILE *out, const char *code, const char *format, ...);
 void sc_diag_suggest_edit(ScDiagEngine *diag, ScSpan span, const char *title, const char *replacement);
 
 void sc_diag_recursion_limit(ScDiagEngine *diag, ScSpan span);

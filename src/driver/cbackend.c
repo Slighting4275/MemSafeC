@@ -3,6 +3,7 @@
 #include "driver/cbackend.h"
 
 #include "codegen/emit_c23.h"
+#include "common/diag.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -169,7 +170,7 @@ static int sc_run_argv(char *const argv[]) {
     if (pid < 0) return -1;
     if (pid == 0) {
         execvp(argv[0], argv);
-        fprintf(stderr, "error[SC0801]: cannot execute '%s'\n", argv[0]);
+        sc_report_error(stderr, "SC0801", "cannot execute '%s'", argv[0]);
         _exit(127);
     }
     int status = 0;

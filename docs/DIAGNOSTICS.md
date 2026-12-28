@@ -24,6 +24,149 @@ The first automatic edits cover removing a retired `__unsafe` token when the enc
 | `SC0901`–`SC0949` | Package Manager (`safec23 pkg`) | Manifest/TOML, dependency graph, safety tiers, lockfile, cache/tar safety, backend policy |
 | `SC0900`, `SC0950`–`SC0999` | Internal Compiler Error (ICE) | Unexpected compiler invariant failure |
 
+### All codes
+
+`src/common/diag_codes.c` has the same table, and `diag_codes_test` compares them. A code with **M** is a memory safety error, after which `build` can offer an edit.
+
+| Code | | Meaning |
+|---|---|---|
+| `SC0001` | | Unknown command, or a command that this compiler does not have |
+| `SC0002` | | Unknown option, or an option without a valid value |
+| `SC0003` | | Too many input files or include directories |
+| `SC0004` | | No input file |
+| `SC0005` | | An input file cannot be opened |
+| `SC0006` | | An output file cannot be written |
+| `SC0007` | | Unknown target |
+| `SC0008` | | A foreign object or library on the command line |
+| `SC0010` | | A command that the native backend has replaced |
+| `SC0011` | | The source is nested too deeply for the compiler |
+| `SC0012` | | `--cpu-features` without a valid value, or where it has no effect |
+| `SC0013` | | `-g` where debug information is not supported |
+| `SC0014` | | `--fp-reassociate` where it has no effect, or with a value |
+| `SC0015` | | `--retain-bounds-checks` without the native backend |
+| `SC0016` | | A library unit with a `main`, or `--lib-header` without `emit-c --lib` |
+| `SC0020` | | `#include` nested too deeply |
+| `SC0021` | | `#if` nested too deeply |
+| `SC0022` | | `#elif` or `#else` without `#if`, or a second `#else` |
+| `SC0023` | | `#endif` without `#if` |
+| `SC0024` | | No header name after `#include` |
+| `SC0025` | | An included file cannot be found |
+| `SC0026` | | `#if` without `#endif` |
+| `SC0027` | | No file name after `#embed` |
+| `SC0028` | | An embedded file cannot be found |
+| `SC0029` | | Invalid macro, macro call or directive |
+| `SC0030` | | Invalid parameters of `#embed` |
+| `SC0101` | | Unterminated comment |
+| `SC0102` | | Unterminated character literal |
+| `SC0103` | | Unterminated string literal |
+| `SC0104` | | Unexpected character in the source |
+| `SC0105` | | Invalid integer literal |
+| `SC0106` | | Warning: a comment that goes on in the next line because of a `\` |
+| `SC0110` | | Syntax error, or an attribute in the wrong place |
+| `SC0111` | | No tag name after `struct`, `union` or `enum` |
+| `SC0112` | | No type where one is needed, or a type or parameter list that is not supported |
+| `SC0113` | | No field name after `.` in an initializer |
+| `SC0114` | | No expression where one is needed |
+| `SC0115` | | No field name after `.` or `->` |
+| `SC0116` | | No name in a variable declaration |
+| `SC0117` | | No label name after `goto` |
+| `SC0118` | | No name in a record declaration, or layout attributes on a declaration without a body |
+| `SC0119` | | No name in a field declaration |
+| `SC0120` | | No name in a `typedef` |
+| `SC0121` | | No name in a declaration at file scope |
+| `SC0122` | | No arena name in `arena_alloc` |
+| `SC0123` | | No arena name after `arena` |
+| `SC0124` | | Invalid controlling expression, label or fallthrough in a `switch` |
+| `SC0125` | | A statement in a `switch` before the first label |
+| `SC0126` | | No name after `enum` |
+| `SC0127` | | No name for an enumerator |
+| `SC0128` | | Invalid value of an enumerator |
+| `SC0129` | | Invalid width in `_BitInt(N)` |
+| `SC0201` | **M** | A union without a tag |
+| `SC0202` | **M** | Raw pointer arithmetic or indexing, or unchecked use of a slice's pointer or of `argv` |
+| `SC0203` | **M** | A cast between pointer types |
+| `SC0204` | **M** | A call of a function that is banned or reserved for the compiler |
+| `SC0205` | **M** | A C variadic function |
+| `SC0206` | | An invalid array bound, or an object that is too large |
+| `SC0207` | | A mutable global or static variable without synchronization, or an owning array in static storage |
+| `SC0208` | | An owned slice overwritten with a part of itself |
+| `SC0209` | **M** | `sc_bit_cast` between types that do not allow it |
+| `SC0211` | | Unknown type name |
+| `SC0212` | | Undeclared identifier |
+| `SC0213` | | `*` on a value that is not a pointer |
+| `SC0214` | **M** | A value that does not fit the type it is assigned to, passed as or combined with |
+| `SC0215` | | `.` on a value that is not a record, or `->` on one that is not a pointer |
+| `SC0216` | | A field that the record does not have |
+| `SC0217` | | A subscript on a value that is not an array or slice |
+| `SC0218` | | `_Take` on a place that is not an owned pointer |
+| `SC0219` | | An operand that `sizeof` or `alignof` does not accept |
+| `SC0220` | | Two declarations of one name that disagree |
+| `SC0221` | **M** | A jump into a scope, over an owned variable, or out of a `defer` |
+| `SC0222` | | `goto` to a label that does not exist |
+| `SC0223` | | An invalid bit-field |
+| `SC0224` | | The address or size of a bit-field |
+| `SC0225` | **M** | A call of a built-in that breaks its safety contract |
+| `SC0226` | **M** | A call of foreign code, or a destructor that is not checked Safe C23 |
+| `SC0227` | | Declarations of one tag or function that conflict |
+| `SC0228` | | `auto` where no type can be inferred |
+| `SC0229` | | The address of a value that has no place, or of an object that must not change |
+| `SC0230` | | An assignment to the length or pointer of a slice |
+| `SC0231` | | A call of a value that is not a function |
+| `SC0232` | | A returned value that does not fit the function |
+| `SC0233` | | An incomplete type where the size is needed |
+| `SC0234` | | An invalid initializer |
+| `SC0235` | | A cleanup that would run for a variable that an inner one hides |
+| `SC0236` | **M** | A `defer` or an owned variable directly in a `switch` case |
+| `SC0237` | **M** | `_Take` on a place that cannot be left empty |
+| `SC0238` | **M** | An owned field that a custom destructor cannot release |
+| `SC0240` | | A name that is reserved for the compiler |
+| `SC0241` | **M** | `__unsafe` |
+| `SC0242` | | Two associations of `_Generic` that match |
+| `SC0243` | | No association of `_Generic` that matches |
+| `SC0244` | | A type in `_Generic` that is incomplete or unknown |
+| `SC0245` | | An invalid packed record |
+| `SC0246` | | A borrow of a packed member that may not be aligned |
+| `SC0301` | **M** | Use of a variable that may not be initialized |
+| `SC0302` | **M** | Use of a value that was moved |
+| `SC0303` | **M** | Use of a value that was dropped |
+| `SC0305` | **M** | A move out of a variant of a tagged union |
+| `SC0306` | **M** | A move of a part of a value that must stay whole |
+| `SC0307` | **M** | A move out from behind a pointer |
+| `SC0309` | **M** | An assignment that drops the old value, used as a value |
+| `SC0401` | **M** | A use of a borrow after a conflicting access, or two borrows that conflict |
+| `SC0402` | **M** | A returned reference to storage that ends with the function |
+| `SC0403` | **M** | A reference that outlives its arena, or an arena that is not in scope |
+| `SC0404` | **M** | A returned reference that does not live as long as the function promises |
+| `SC0405` | **M** | A reference stored where it outlives what it refers to |
+| `SC0406` | **M** | Use of a reference after its arena was reset or freed |
+| `SC0407` | **M** | Use of an arena that may be freed |
+| `SC0501` | **M** | A nullable pointer used without a null check |
+| `SC0502` | **M** | A direct change of the tag of a tagged union, or a reference to it |
+| `SC0503` | **M** | A direct change of a counted pointer or its count |
+| `SC0504` | **M** | A variant of a tagged union used or set without its tag |
+| `SC0505` | **M** | A nullable value stored where null is not allowed |
+| `SC0601` | **M** | An index or range that is always out of bounds |
+| `SC0602` | **M** | An index or bound that may be negative |
+| `SC0701` | **M** | A type that cannot move to another thread |
+| `SC0702` | **M** | A shared variable of a type that threads cannot share |
+| `SC0703` | **M** | Protected data used without its lock, or invalid use of locks or thread scopes |
+| `SC0704` | **M** | Invalid use of a `[[sc::cell]]` |
+| `SC0801` | | A backend that is not available, or a failed C compiler |
+| `SC0802` | | A construct that the native backend does not support |
+| `SC0803` | | The linker failed |
+| `SC0804` | | A foreign object file cannot be read or linked |
+| `SC0805` | | A function or library that native code needs cannot be found |
+| `SC0806` | | A type or built-in that the backend does not support |
+| `SC0807` | | A native stack frame, call, arena or data section that is too large or needs too much alignment |
+| `SC0901` | | A package file cannot be read or written |
+| `SC0902` | | An invalid package, dependency or target name |
+| `SC0903` | | An invalid manifest or dependency graph |
+| `SC0904` | | A lockfile that is missing or does not match |
+| `SC0905` | | No version of a dependency that fits, or an invalid registry |
+| `SC0906` | | The native backend for a package that needs `filcc` |
+| `SC0907` | | Not used any more |
+| `SC0908` | | A registry command that failed |
+
 `SC0011` reports that compiler recursion reached its depth or stack budget while processing a source construct. The default depth limit is 128. Set `--recursion-limit=N` with an integer from 1 to 256 to override it. The limit applies to compilation, including deeply nested expressions, types, and statements. On Linux, the compiler can report limited stack space at a shallower depth.
 
 `SC0214` reports, outside `__unsafe`, a value that is not assignable to the slot it initializes, is assigned to or is passed to as a call argument: an integer into a pointer, `nullptr` or a `_Nullable` value into a non-nullable pointer, a pointer to `const` into a pointer to non-const, a borrow into an `_Owned` pointer or slice, or an `_Owned` pointer or slice into a borrow, which would leak it. Lend an owner with an explicit borrow, `&*p` or `s[0..s.len]`; a mismatched return value is reported as `SC0214` in that last case and as `SC0232` otherwise. A `_Nullable` value going into a non-nullable pointer is left to the flow checker (`SC0505`) only when it matches in every other way, pointee, `const` and ownership. Every item of a brace initializer is checked against its field or element, at any depth. An array argument passes as a borrowed pointer to its first element: its element type must match the parameter's pointee, a `const` array needs a pointer to `const`, and it never fills an `_Owned` parameter. It also reports a non-nullable pointer that an initializer would leave zeroed: an omitted field, an array element past the last one given, an empty `{}`, or a global or `static` with no initializer. Give the pointer a value, or declare it `_Nullable`. A string literal used as a byte slice is read-only: `SC0214` rejects it for a mutable or `_Owned` `uint8_t[_Slice]`, and when it has an escape without an exact byte value, such as an octal escape other than `\0` or a `\x` above `0xff`. Conditional arms that are slices need one element type, and the result is read-only if either arm is.

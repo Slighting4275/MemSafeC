@@ -9,6 +9,7 @@
 #include "pkg/registry.h"
 #include "pkg/resolve.h"
 #include "pkg/semver.h"
+#include "common/diag.h"
 #include "driver/build.h"
 #include "driver/frontend.h"
 #include "driver/version.h"
@@ -32,13 +33,13 @@ static char *pkg_xstrdup(const char *s) {
 static bool write_new_file(const char *path, const char *content, FILE *err) {
     FILE *fp = fopen(path, "wb");
     if (fp == nullptr) {
-        fprintf(err, "error[SC0901]: cannot write '%s'\n", path);
+        sc_report_error(err, "SC0901", "cannot write '%s'", path);
         return false;
     }
     size_t len = strlen(content);
     bool ok = (fwrite(content, 1, len, fp) == len) && !ferror(fp);
     if (fclose(fp) != 0) ok = false;
-    if (!ok) fprintf(err, "error[SC0901]: I/O error writing '%s'\n", path);
+    if (!ok) sc_report_error(err, "SC0901", "I/O error writing '%s'", path);
     return ok;
 }
 
@@ -67,14 +68,14 @@ static int cmd_init(const ScDriverOptions *o, FILE *out, FILE *err) {
     const char *dir = (o->pkg_dir != nullptr && o->pkg_dir[0] != '\0') ? o->pkg_dir : ".";
     char errbuf[512] = {};
     if (!sc_pkg_mkdir_p(dir, 0755, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0901]: %s\n", errbuf);
+        sc_report_error(err, "SC0901", "%s", errbuf);
         return 1;
     }
 
     char name[65] = {};
     if (o->pkg_name != nullptr && o->pkg_name[0] != '\0') {
         if (!sc_pkg_valid_name(o->pkg_name)) {
-            fprintf(err, "error[SC0902]: invalid package name '%s' (must match [a-z][a-z0-9_-]*)\n", o->pkg_name);
+            sc_report_error(err, "SC0902", "invalid package name '%s' (must match [a-z][a-z0-9_-]*)", o->pkg_name);
             return 2;
         }
         snprintf(name, sizeof(name), "%s", o->pkg_name);
@@ -86,7 +87,7 @@ static int cmd_init(const ScDriverOptions *o, FILE *out, FILE *err) {
     snprintf(manifest_path, sizeof(manifest_path), "%s/safec23.toml", dir);
     struct stat st;
     if (lstat(manifest_path, &st) == 0) {
-        fprintf(err, "error[SC0901]: '%s' already exists\n", manifest_path);
+        sc_report_error(err, "SC0901", "'%s' already exists", manifest_path);
         return 1;
     }
 
@@ -95,7 +96,7 @@ static int cmd_init(const ScDriverOptions *o, FILE *out, FILE *err) {
     snprintf(src_dir, sizeof(src_dir), "%s/src", dir);
     if (!sc_pkg_mkdir_p(inc_pkg_dir, 0755, errbuf, sizeof(errbuf)) ||
         !sc_pkg_mkdir_p(src_dir, 0755, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0901]: %s\n", errbuf);
+        sc_report_error(err, "SC0901", "%s", errbuf);
         return 1;
     }
 
@@ -170,7 +171,7 @@ static bool verify_lockfile_if_required(const char *root_dir,
     struct stat st;
     if (lstat(lock_path, &st) != 0) {
         if (require_lockfile) {
-            fprintf(err, "error[SC0904]: '%s' is missing (--locked requires an up-to-date lockfile; run 'safec23 pkg fetch')\n",
+            sc_report_error(err, "SC0904", "'%s' is missing (--locked requires an up-to-date lockfile; run 'safec23 pkg fetch')",
                     lock_path);
             return false;
         }
@@ -181,13 +182,13 @@ static bool verify_lockfile_if_required(const char *root_dir,
     ScPkgLockfile lf = {};
     char errbuf[512] = {};
     if (!sc_pkg_lockfile_read(lock_path, &lf, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0904]: %s\n", errbuf);
+        sc_report_error(err, "SC0904", "%s", errbuf);
         return false;
     }
     bool ok = sc_pkg_lockfile_verify(g, &lf, errbuf, sizeof(errbuf));
     sc_pkg_lockfile_destroy(&lf);
     if (!ok) {
-        fprintf(err, "error[SC0904]: %s\n", errbuf);
+        sc_report_error(err, "SC0904", "%s", errbuf);
         return false;
     }
     return true;
@@ -204,7 +205,7 @@ static int cmd_fetch(const ScDriverOptions *o, FILE *out, FILE *err) {
     ScPkgGraph g = {};
     char errbuf[512] = {};
     if (!sc_pkg_graph_resolve(dir, &ropts, &g, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0903]: %s\n", errbuf);
+        sc_report_error(err, "SC0903", "%s", errbuf);
         return 1;
     }
     if (o->pkg_locked) {
@@ -220,7 +221,7 @@ static int cmd_fetch(const ScDriverOptions *o, FILE *out, FILE *err) {
     char lock_path[PATH_MAX];
     snprintf(lock_path, sizeof(lock_path), "%s/safec23.lock", g.nodes[g.root_index].root_dir);
     if (!sc_pkg_lockfile_write(lock_path, &g, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0904]: %s\n", errbuf);
+        sc_report_error(err, "SC0904", "%s", errbuf);
         sc_pkg_graph_destroy(&g);
         return 1;
     }
@@ -241,13 +242,13 @@ static int cmd_update(const ScDriverOptions *o, FILE *out, FILE *err) {
     ScPkgGraph g = {};
     char errbuf[512] = {};
     if (!sc_pkg_graph_resolve(dir, &ropts, &g, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0905]: %s\n", errbuf);
+        sc_report_error(err, "SC0905", "%s", errbuf);
         return 1;
     }
     char lock_path[PATH_MAX];
     snprintf(lock_path, sizeof(lock_path), "%s/safec23.lock", g.nodes[g.root_index].root_dir);
     if (!sc_pkg_lockfile_write(lock_path, &g, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0904]: %s\n", errbuf);
+        sc_report_error(err, "SC0904", "%s", errbuf);
         sc_pkg_graph_destroy(&g);
         return 1;
     }
@@ -268,7 +269,7 @@ static int cmd_verify(const ScDriverOptions *o, FILE *out, FILE *err) {
     ScPkgGraph g = {};
     char errbuf[512] = {};
     if (!sc_pkg_graph_resolve(dir, &ropts, &g, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0903]: %s\n", errbuf);
+        sc_report_error(err, "SC0903", "%s", errbuf);
         return 1;
     }
     if (!verify_lockfile_if_required(g.nodes[g.root_index].root_dir, &g, o->pkg_locked, true, err)) {
@@ -318,7 +319,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
     ScPkgGraph g = {};
     char errbuf[512] = {};
     if (!sc_pkg_graph_resolve(dir, &ropts, &g, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0903]: %s\n", errbuf);
+        sc_report_error(err, "SC0903", "%s", errbuf);
         return 1;
     }
     const ScPkgNode *root = &g.nodes[g.root_index];
@@ -340,7 +341,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
 
     /* Enforce transitive safety-tier backend rule BEFORE compilation. */
     if (g.effective_safety == SC_PKG_SAFETY_FILC_C && backend == SC_BACKEND_NATIVE) {
-        fprintf(err, "error[SC0906]: --backend=native is forbidden when effective_safety is \"filc-c\"; use --backend=filcc\n");
+        sc_report_error(err, "SC0906", "--backend=native is forbidden when effective_safety is \"filc-c\"");
         sc_pkg_graph_destroy(&g);
         return 1;
     }
@@ -355,7 +356,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
             }
         }
         if (selected_bin == nullptr) {
-            fprintf(err, "error[SC0902]: unknown [[bin]] target '%s'\n", o->pkg_bin);
+            sc_report_error(err, "SC0902", "unknown [[bin]] target '%s'", o->pkg_bin);
             sc_pkg_graph_destroy(&g);
             return 2;
         }
@@ -363,7 +364,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         selected_bin = &root->manifest.bins[0];
     } else if (root->manifest.bin_count > 1) {
         if (do_build) {
-            fprintf(err, "error[SC0902]: multiple [[bin]] targets declared; specify --bin <name>\n");
+            sc_report_error(err, "SC0902", "multiple [[bin]] targets declared; specify --bin <name>");
             sc_pkg_graph_destroy(&g);
             return 2;
         }
@@ -419,7 +420,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
             }
             if (!dup) {
                 if (sys_lib_count >= SC_MAX_FILC_SYS_LIBS) {
-                    fprintf(err, "error[SC0801]: transitive [filc_c].filc_sys_libs count exceeds limit (%zu)\n",
+                    sc_report_error(err, "SC0801", "transitive [filc_c].filc_sys_libs count exceeds limit (%zu)",
                             SC_MAX_FILC_SYS_LIBS);
                     for (size_t i = 0; i < g.count; ++i) {
                         for (size_t j = 0; j < pkg_incs[i].count; ++j) free(pkg_incs[i].dirs[j]);
@@ -437,7 +438,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
         }
     }
     if (bridge_unit_count > SC_MAX_FILC_BRIDGE_UNITS) {
-        fprintf(err, "error[SC0801]: [filc_c] bridge C source count (%zu) exceeds limit (%zu)\n",
+        sc_report_error(err, "SC0801", "[filc_c] bridge C source count (%zu) exceeds limit (%zu)",
                 bridge_unit_count, SC_MAX_FILC_BRIDGE_UNITS);
         for (size_t i = 0; i < g.count; ++i) {
             for (size_t j = 0; j < pkg_incs[i].count; ++j) free(pkg_incs[i].dirs[j]);
@@ -482,7 +483,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
     if (selected_bin != nullptr) total_sources += 1;
 
     if (total_sources == 0 || total_sources > SC_MAX_INPUTS) {
-        fprintf(err, "error[SC0003]: invalid package source count (%zu, max %zu)\n", total_sources, SC_MAX_INPUTS);
+        sc_report_error(err, "SC0003", "invalid package source count (%zu, max %zu)", total_sources, SC_MAX_INPUTS);
         for (size_t i = 0; i < b_idx; ++i) free(owned_bridge_paths[i]);
         free(owned_bridge_paths);
         free(bridge_units);
@@ -601,7 +602,7 @@ static int cmd_check_or_build_impl(const ScDriverOptions *o, bool do_build, bool
             char target_dir[PATH_MAX];
             snprintf(target_dir, sizeof(target_dir), "%s/target", root->root_dir);
             if (!sc_pkg_mkdir_p(target_dir, 0755, errbuf, sizeof(errbuf))) {
-                fprintf(err, "error[SC0901]: %s\n", errbuf);
+                sc_report_error(err, "SC0901", "%s", errbuf);
                 ok = false;
             } else {
                 snprintf(default_out, sizeof(default_out), "%s/%s", target_dir, selected_bin->name);
@@ -701,7 +702,7 @@ static int cmd_tree(const ScDriverOptions *o, FILE *out, FILE *err) {
     ScPkgGraph g = {};
     char errbuf[512] = {};
     if (!sc_pkg_graph_resolve(dir, &ropts, &g, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0903]: %s\n", errbuf);
+        sc_report_error(err, "SC0903", "%s", errbuf);
         return 1;
     }
     if (!verify_lockfile_if_required(g.nodes[g.root_index].root_dir, &g, o->pkg_locked, false, err)) {
@@ -725,7 +726,7 @@ static int cmd_audit(const ScDriverOptions *o, FILE *out, FILE *err) {
     ScPkgGraph g = {};
     char errbuf[512] = {};
     if (!sc_pkg_graph_resolve(dir, &ropts, &g, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0903]: %s\n", errbuf);
+        sc_report_error(err, "SC0903", "%s", errbuf);
         return 1;
     }
     if (!verify_lockfile_if_required(g.nodes[g.root_index].root_dir, &g, o->pkg_locked, false, err)) {
@@ -842,7 +843,7 @@ static int cmd_pack(const ScDriverOptions *o, FILE *out, FILE *err) {
         bool one_registry = sc_pkg_manifest_one_registry(&m, errbuf, sizeof(errbuf));
         sc_pkg_manifest_destroy(&m);
         if (!one_registry) {
-            fprintf(err, "error[SC0903]: %s\n", errbuf);
+            sc_report_error(err, "SC0903", "%s", errbuf);
             return 1;
         }
     }
@@ -853,7 +854,7 @@ static int cmd_pack(const ScDriverOptions *o, FILE *out, FILE *err) {
 
     ScPkgPackResult res = {};
     if (!sc_pkg_pack(dir, o->output_path, o->pkg_allow_file_url, &res, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0901]: %s\n", errbuf);
+        sc_report_error(err, "SC0901", "%s", errbuf);
         return 1;
     }
     fprintf(out, "packed archive: %s\n", res.tgz_path);
@@ -871,7 +872,7 @@ static bool write_atomic_manifest(const char *path, const char *data, size_t len
     if (n <= 0 || (size_t)n >= sizeof(tmp)) return false;
     int fd = mkstemp(tmp);
     if (fd < 0) {
-        fprintf(err, "error[SC0901]: cannot create temp manifest '%s'\n", tmp);
+        sc_report_error(err, "SC0901", "cannot create temp manifest '%s'", tmp);
         return false;
     }
     size_t off = 0;
@@ -888,7 +889,7 @@ static bool write_atomic_manifest(const char *path, const char *data, size_t len
     if (close(fd) != 0) ok = false;
     if (!ok || rename(tmp, path) != 0) {
         unlink(tmp);
-        fprintf(err, "error[SC0901]: cannot atomically update '%s'\n", path);
+        sc_report_error(err, "SC0901", "cannot atomically update '%s'", path);
         return false;
     }
     return true;
@@ -896,7 +897,7 @@ static bool write_atomic_manifest(const char *path, const char *data, size_t len
 
 static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
     if (o->input_count != 1) {
-        fprintf(err, "error[SC0902]: 'pkg add' expects a single dependency spec (<name>[@<req>])\n");
+        sc_report_error(err, "SC0902", "'pkg add' expects a single dependency spec (<name>[@<req>])");
         return 2;
     }
     const char *dir = (o->pkg_dir != nullptr && o->pkg_dir[0] != '\0') ? o->pkg_dir : ".";
@@ -907,7 +908,7 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
     if (at != nullptr) {
         size_t nlen = (size_t)(at - spec);
         if (nlen == 0 || nlen >= sizeof(dep_name)) {
-            fprintf(err, "error[SC0902]: invalid dependency spec '%s'\n", spec);
+            sc_report_error(err, "SC0902", "invalid dependency spec '%s'", spec);
             return 2;
         }
         memcpy(dep_name, spec, nlen);
@@ -915,13 +916,13 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
         if (req_str == nullptr && at[1] != '\0') req_str = at + 1;
     } else {
         if (strlen(spec) >= sizeof(dep_name)) {
-            fprintf(err, "error[SC0902]: invalid dependency name '%s'\n", spec);
+            sc_report_error(err, "SC0902", "invalid dependency name '%s'", spec);
             return 2;
         }
         strcpy(dep_name, spec);
     }
     if (!sc_pkg_valid_name(dep_name)) {
-        fprintf(err, "error[SC0902]: invalid dependency name '%s'\n", dep_name);
+        sc_report_error(err, "SC0902", "invalid dependency name '%s'", dep_name);
         return 2;
     }
 
@@ -929,12 +930,12 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
     ScPkgManifestOpts mopts = { .allow_file_urls = o->pkg_allow_file_url };
     ScPkgManifest m = {};
     if (!sc_pkg_manifest_load(dir, &mopts, &m, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0903]: %s\n", errbuf);
+        sc_report_error(err, "SC0903", "%s", errbuf);
         return 1;
     }
     for (size_t i = 0; i < m.dep_count; ++i) {
         if (strcmp(m.deps[i].name, dep_name) == 0) {
-            fprintf(err, "error[SC0902]: dependency '%s' is already declared in safec23.toml\n", dep_name);
+            sc_report_error(err, "SC0902", "dependency '%s' is already declared in safec23.toml", dep_name);
             sc_pkg_manifest_destroy(&m);
             return 1;
         }
@@ -951,14 +952,14 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
                 !sc_pkg_manifest_resolve_registry(&m, o->pkg_registry, o->pkg_allow_file_url,
                                                   base_url, sizeof(base_url), nullptr, 0,
                                                   errbuf, sizeof(errbuf))) {
-                fprintf(err, "error[SC0905]: %s\n", errbuf);
+                sc_report_error(err, "SC0905", "%s", errbuf);
                 sc_pkg_manifest_destroy(&m);
                 return 1;
             }
             ScPkgIndexPkg ipkg = {};
             if (!sc_pkg_index_load_pkg(cache_root, base_url, dep_name, o->pkg_allow_file_url,
                                        true, &ipkg, errbuf, sizeof(errbuf))) {
-                fprintf(err, "error[SC0905]: %s\n", errbuf);
+                sc_report_error(err, "SC0905", "%s", errbuf);
                 sc_pkg_manifest_destroy(&m);
                 return 1;
             }
@@ -994,12 +995,12 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
             if (!have_best) {
                 /* Rejected from index metadata alone: no tarball has been requested. */
                 if (sc_pkg_reject_format(&rejects, dep_name, m.name, true, errbuf, sizeof(errbuf))) {
-                    fprintf(err, "error[SC0905]: %s\n", errbuf);
+                    sc_report_error(err, "SC0905", "%s", errbuf);
                 } else if (prerelease != nullptr) {
-                    fprintf(err, "error[SC0905]: package '%s' has only pre-release versions; request one explicitly (e.g. '%s@=%s')\n",
+                    sc_report_error(err, "SC0905", "package '%s' has only pre-release versions; request one explicitly (e.g. '%s@=%s')",
                             dep_name, dep_name, prerelease->vers);
                 } else {
-                    fprintf(err, "error[SC0905]: no version of package '%s' found in registry\n", dep_name);
+                    sc_report_error(err, "SC0905", "no version of package '%s' found in registry", dep_name);
                 }
                 sc_pkg_index_pkg_destroy(&ipkg);
                 sc_pkg_manifest_destroy(&m);
@@ -1011,7 +1012,7 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
         } else {
             ScSemverReq chk = {};
             if (!sc_semver_req_parse(req_str, &chk, errbuf, sizeof(errbuf))) {
-                fprintf(err, "error[SC0905]: %s\n", errbuf);
+                sc_report_error(err, "SC0905", "%s", errbuf);
                 sc_pkg_manifest_destroy(&m);
                 return 2;
             }
@@ -1030,7 +1031,7 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
     snprintf(manifest_path, sizeof(manifest_path), "%s/safec23.toml", dir);
     FILE *fp = fopen(manifest_path, "rb");
     if (fp == nullptr) {
-        fprintf(err, "error[SC0901]: cannot open '%s'\n", manifest_path);
+        sc_report_error(err, "SC0901", "cannot open '%s'", manifest_path);
         return 1;
     }
     fseek(fp, 0, SEEK_END);
@@ -1103,7 +1104,7 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
     if (!sc_pkg_graph_resolve(dir, &ropts, &g, errbuf, sizeof(errbuf))) {
         (void)write_atomic_manifest(manifest_path, orig, orig_len, err);
         free(orig);
-        fprintf(err, "error[SC0905]: %s\n", errbuf);
+        sc_report_error(err, "SC0905", "%s", errbuf);
         return 1;
     }
     char lock_path[PATH_MAX];
@@ -1112,7 +1113,7 @@ static int cmd_add(const ScDriverOptions *o, FILE *out, FILE *err) {
         (void)write_atomic_manifest(manifest_path, orig, orig_len, err);
         free(orig);
         sc_pkg_graph_destroy(&g);
-        fprintf(err, "error[SC0904]: %s\n", errbuf);
+        sc_report_error(err, "SC0904", "%s", errbuf);
         return 1;
     }
     free(orig);
@@ -1147,12 +1148,12 @@ static bool registry_add_check_cb(const char *pkg_dir, bool allow_file_urls, voi
 
 static int cmd_registry_init(const ScDriverOptions *o, FILE *out, FILE *err) {
     if (o->input_count != 1 || o->pkg_dl_template == nullptr || o->pkg_dl_template[0] == '\0') {
-        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-init <dir> --dl <https-template>\n");
+        sc_report_error(err, "SC0908", "usage: safec23 pkg registry-init <dir> --dl <https-template>");
         return 2;
     }
     char errbuf[512] = {};
     if (!sc_pkg_registry_init(o->inputs[0], o->pkg_dl_template, o->pkg_allow_file_url, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        sc_report_error(err, "SC0908", "%s", errbuf);
         return 1;
     }
     fprintf(out, "initialized sparse registry in %s (dl=%s)\n", o->inputs[0], o->pkg_dl_template);
@@ -1161,7 +1162,7 @@ static int cmd_registry_init(const ScDriverOptions *o, FILE *out, FILE *err) {
 
 static int cmd_registry_add(const ScDriverOptions *o, FILE *out, FILE *err) {
     if (o->input_count != 2) {
-        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-add <index-dir> <pkg-tar.gz>\n");
+        sc_report_error(err, "SC0908", "usage: safec23 pkg registry-add <index-dir> <pkg-tar.gz>");
         return 2;
     }
     RegCheckCtx rctx = { .opts = o, .out = out, .err = err };
@@ -1170,7 +1171,7 @@ static int cmd_registry_add(const ScDriverOptions *o, FILE *out, FILE *err) {
                              registry_add_check_cb, &rctx,
                              name, sizeof(name), ver, sizeof(ver), bucket, sizeof(bucket),
                              errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        sc_report_error(err, "SC0908", "%s", errbuf);
         return 1;
     }
     fprintf(out, "published %s v%s -> %s\n", name, ver, bucket);
@@ -1179,13 +1180,13 @@ static int cmd_registry_add(const ScDriverOptions *o, FILE *out, FILE *err) {
 
 static int cmd_registry_yank(const ScDriverOptions *o, FILE *out, FILE *err) {
     if (o->input_count != 3) {
-        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-yank <index-dir> <name> <version> [--undo]\n");
+        sc_report_error(err, "SC0908", "usage: safec23 pkg registry-yank <index-dir> <name> <version> [--undo]");
         return 2;
     }
     char errbuf[512] = {};
     if (!sc_pkg_registry_yank(o->inputs[0], o->inputs[1], o->inputs[2],
                               o->pkg_yank_undo, o->pkg_allow_file_url, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        sc_report_error(err, "SC0908", "%s", errbuf);
         return 1;
     }
     fprintf(out, "%s %s v%s in %s\n",
@@ -1195,14 +1196,14 @@ static int cmd_registry_yank(const ScDriverOptions *o, FILE *out, FILE *err) {
 
 static int cmd_registry_verify(const ScDriverOptions *o, FILE *out, FILE *err) {
     if (o->input_count != 1) {
-        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-verify <index-dir> [--tarballs <dl-dir>]\n");
+        sc_report_error(err, "SC0908", "usage: safec23 pkg registry-verify <index-dir> [--tarballs <dl-dir>]");
         return 2;
     }
     ScPkgRegistryVerifyStats stats = {};
     char errbuf[512] = {};
     if (!sc_pkg_registry_verify(o->inputs[0], o->pkg_tarballs_dir, o->pkg_allow_file_url,
                                 &stats, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        sc_report_error(err, "SC0908", "%s", errbuf);
         return 1;
     }
     fprintf(out, "verified registry '%s': %zu package(s), %zu version(s), %zu tarball(s)\n",
@@ -1212,14 +1213,14 @@ static int cmd_registry_verify(const ScDriverOptions *o, FILE *out, FILE *err) {
 
 static int cmd_registry_site(const ScDriverOptions *o, FILE *out, FILE *err) {
     if (o->input_count != 1 || o->output_path == nullptr || o->output_path[0] == '\0') {
-        fprintf(err, "error[SC0908]: usage: safec23 pkg registry-site <index-dir> -o <site-dir>\n");
+        sc_report_error(err, "SC0908", "usage: safec23 pkg registry-site <index-dir> -o <site-dir>");
         return 2;
     }
     ScPkgRegistrySiteStats stats = {};
     char errbuf[512] = {};
     if (!sc_pkg_registry_site(o->inputs[0], o->output_path, o->pkg_allow_file_url,
                               &stats, errbuf, sizeof(errbuf))) {
-        fprintf(err, "error[SC0908]: %s\n", errbuf);
+        sc_report_error(err, "SC0908", "%s", errbuf);
         return 1;
     }
     fprintf(out, "generated registry catalog in %s: %zu package(s), %zu version(s) (%zu pure, %zu filc-c)\n",
@@ -1247,6 +1248,6 @@ int sc_pkg_run(const ScDriverOptions *o, FILE *out, FILE *err) {
     case SC_PKG_REGISTRY_SITE:   return cmd_registry_site(o, out, err);
     case SC_PKG_NONE:            break;
     }
-    fprintf(err, "error[SC0001]: missing or unknown 'pkg' subcommand\n");
+    sc_report_error(err, "SC0001", "missing or unknown 'pkg' subcommand");
     return 2;
 }
