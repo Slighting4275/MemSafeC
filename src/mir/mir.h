@@ -109,8 +109,21 @@ typedef struct ScLoanRange {
     bool derived;  /* The row can hold a reference into what this one refers to. */
     bool direct;   /* The argument itself, which the call reborrows. */
     uint32_t root; /* For a read of a call: which argument leaf it is reached from. */
+    /* For a read of a call to a function with a body, or 0. */
+    uint32_t input;  /* The input of the callee that it stands for, which the callee sees as one. */
+    uint32_t below;  /* The input for what its memory leads to, or its own if it is that one. */
+    uint32_t object; /* The arena object that holds it. */
     struct ScLoanRange *next;
 } ScLoanRange;
+
+/* Names an arena allocation by its result local. In a function with a loop, the
+ * objects of its earlier runs count as another one. */
+static inline uint32_t sc_loan_object(uint32_t local, bool earlier) {
+    return 1 + 2 * local + earlier;
+}
+
+/* The `below` of a read that comes from a record argument itself. */
+static constexpr uint32_t SC_BELOW_ANY = UINT32_MAX;
 
 /* One substitution row per return or written reference leaf. A scalar
  * reference result adds parents to the ordinary returned-loan site. */
@@ -126,6 +139,7 @@ typedef struct ScLoanEffect {
 
 typedef struct ScLoanCall {
     ScLoanRange **reads;
+    const bool *arg_writes; /* Whether it writes through an argument itself, or nullptr if unknown. */
     ScLoanEffect *effects;
     bool issues_loan; /* A row is taken. */
     uint32_t issued; /* Rows that issue a loan of their own. */

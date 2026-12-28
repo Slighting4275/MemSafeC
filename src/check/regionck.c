@@ -60,6 +60,7 @@ typedef struct ScRegionParameter {
     ScRegionView pointee;
     uint32_t first_input;
     uint32_t first_effect;
+    uint32_t deep_count; /* Slots, inputs and effects after those of the pointee, for what it leads to. */
     uint32_t origin;
 } ScRegionParameter;
 
@@ -70,6 +71,7 @@ typedef struct ScRegionOrigin {
     ScRegionView view;
     const ScRegionParameter *parameter;
     uint32_t input_member; /* SC_LOCAL_NONE denotes the argument value itself. */
+    uint32_t deep_end;     /* Nonzero for what the members up to here lead to, at any depth. */
 } ScRegionOrigin;
 
 typedef struct ScRegionLocal {
@@ -92,6 +94,8 @@ typedef struct ScRegionInput {
     uint32_t arg;
     uint32_t leaf;
     uint32_t member; /* SC_LOCAL_NONE selects the argument or a projected address. */
+    uint32_t end;    /* The members stop here. */
+    bool deep;       /* What is in the memory below those members, not the members. */
     uint32_t projection;
     uint32_t address_count;
 } ScRegionInput;
@@ -102,7 +106,13 @@ typedef struct ScRegionOutput {
     uint32_t first_effect;
     uint32_t effect_count;
     bool weak;
+    const ScRegionLayout *layout;
 } ScRegionOutput;
+
+/* The stores of a callee below some members of one of its arguments. */
+typedef struct ScRegionDeep {
+    uint32_t arg, leaf, member, end, effect;
+} ScRegionDeep;
 
 /* Call transfer sees formal input projections and effects, without the
  * callee's MIR locals, layouts, or solver state. The summary sets use the
@@ -114,6 +124,8 @@ typedef struct ScRegionSummary {
     uint32_t input_count;
     const ScRegionOutput *outputs;
     uint32_t output_count;
+    const ScRegionDeep *deep;
+    uint32_t deep_count;
     ScRegionEffect *effects;
     uint32_t effect_count;
     ScBitSet reads;
@@ -138,6 +150,13 @@ typedef struct ScRegionWriter {
 } ScRegionWriter;
 
 typedef enum { SC_ROW_ONLY, SC_NEW_CALL, SC_INDEXED } ScRegionBatch;
+
+/* The memory that some references lead to, at any depth. */
+typedef struct ScRegionReach {
+    ScBitSet origins, writable;
+    uint32_t *pending;
+    uint32_t count;
+} ScRegionReach;
 
 typedef struct ScRegionCheck {
     const ScMirFunc *fn;
@@ -165,7 +184,8 @@ typedef struct ScRegionCheck {
     size_t binding_cap, writer_cap, writer_count;
     ScRegionBatch batch;
     bool *call_written;
-    ScBitSet reached, writable; /* Origins, for a call without a visible body. */
+    ScRegionReach reach; /* Of a call without a visible body, or for the deep stores of one with a body. */
+    ScRegionReach below; /* Of a deep input. */
     uint32_t *pending;
     ScRegionSummary summary;
     ScBitSet *outputs;
@@ -293,8 +313,85 @@ static uint32_t sc_region_width(ScRegionView view) {
     return view.layout == nullptr ? 0 : view.layout->slots;
 }
 
+static const ScType *sc_region_leaf_type(const ScRegionLayout *layout, uint32_t leaf) {
+    if (layout->coarse || layout->field_count == 0) return layout->type;
+    for (uint32_t i = 0; i < layout->field_count; ++i) {
+        const ScRegionField *field = &layout->fields[i];
+        if (leaf >= field->slot && leaf - field->slot < field->layout->slots) {
+            return sc_region_leaf_type(field->layout, leaf - field->slot);
+        }
+    }
+    return layout->type;
+}
+
+/* The reference type of one leaf, or nullptr if the layout is collapsed. */
+static const ScType *sc_region_lane_type(const ScRegionLayout *layout, uint32_t leaf) {
+    return layout->coarse ? nullptr : sc_region_leaf_type(layout, leaf);
+}
+
+/* Memory whose references are not told apart. */
+static const ScRegionLayout sc_region_coarse = { .slots = 1, .origins = 1, .coarse = true };
+
+/* The members of an input that stands for one lane, or for every lane of an
+ * object whose layout its function does not know. */
+static uint32_t sc_region_member_end(const ScRegionLayout *layout, uint32_t member) {
+    return layout->coarse ? UINT32_MAX : member + 1;
+}
+
+/* The slots of an object that the members [member, end) stand for. */
+typedef struct ScRegionLanes {
+    uint32_t first, end;
+} ScRegionLanes;
+
+static ScRegionLanes sc_region_lanes(ScRegionView view, uint32_t member, uint32_t end) {
+    uint32_t width = sc_region_width(view);
+    if (width != 0 && view.layout->coarse) return (ScRegionLanes){ view.slot, view.slot + 1 };
+    if (member >= width) return (ScRegionLanes){};
+    return (ScRegionLanes){ view.slot + member, view.slot + (end < width ? end : width) };
+}
+
+/* A function that only names a record can still pass it to one that knows it. */
+static bool sc_region_is_opaque(const ScType *type) {
+    while (type != nullptr && type->kind == SC_TY_ARRAY) type = type->array.elem;
+    if (type == nullptr || type->kind == SC_TY_PRIM) return type == nullptr || type->prim == SC_PRIM_VOID;
+    return type->kind == SC_TY_STRUCT && type->record->field_count == 0 && type->record->completion_order == SIZE_MAX;
+}
+
 static bool sc_region_is_static(const ScType *type) {
     return type->kind == SC_TY_PTR && type->ptr.is_static_lt;
+}
+
+/* The members of one parameter's memory lead to more memory. What the function
+ * loads and stores there, at any depth, goes through one slot for each member.
+ * The last slot is shared if there are too many. */
+static constexpr uint32_t SC_REGION_DEEP_MAX = 16;
+
+static void sc_region_parameter_members(ScRegionCheck *check, ScRegionParameter *parameter, ScRegionOrigin origin) {
+    const ScRegionLayout *memory = parameter->pointee.layout;
+    uint32_t firsts[SC_REGION_DEEP_MAX];
+    parameter->first_input = check->origin_count;
+    for (uint32_t i = 0; i < memory->slots; ++i) {
+        const ScType *lane = sc_region_lane_type(memory, i);
+        const ScType *held = sc_type_pointee(lane);
+        origin.input_member = i;
+        origin.view = (ScRegionView){};
+        if (lane == nullptr || sc_type_contains_reference(held) || (sc_region_is_opaque(held) && !sc_region_is_static(lane))) {
+            if (parameter->deep_count < SC_REGION_DEEP_MAX) firsts[parameter->deep_count++] = i;
+            origin.view = (ScRegionView){ .layout = &sc_region_coarse, .slot = check->slot_count + parameter->deep_count - 1,
+                                          .origin = check->origin_count, .weak = true };
+        }
+        (void)sc_region_add_origin(check, origin);
+    }
+    for (uint32_t k = 0; k < parameter->deep_count; ++k) {
+        origin.input_member = firsts[k];
+        origin.deep_end = k + 1 < SC_REGION_DEEP_MAX ? sc_region_member_end(memory, firsts[k]) : UINT32_MAX;
+        origin.view = (ScRegionView){ .layout = &sc_region_coarse, .slot = check->slot_count + k,
+                                      .origin = check->origin_count, .weak = true };
+        (void)sc_region_add_origin(check, origin);
+    }
+    check->slot_count += parameter->deep_count;
+    check->summary.effect_count += parameter->deep_count;
+    check->summary.deep_count += parameter->deep_count;
 }
 
 static void sc_region_parameter(ScRegionCheck *check, uint32_t arg, uint32_t leaf,
@@ -317,21 +414,18 @@ static void sc_region_parameter(ScRegionCheck *check, uint32_t arg, uint32_t lea
     parameter->type = type;
     const ScType *inner = type->kind == SC_TY_PTR ? type->ptr.inner
                         : type->kind == SC_TY_SLICE ? type->slice.elem : nullptr;
-    if (inner != nullptr && sc_type_contains_reference(inner)) {
-        const ScRegionLayout *memory = sc_region_layout(check, inner, false);
+    bool holds = inner != nullptr && sc_type_contains_reference(inner);
+    if (holds || (inner != nullptr && sc_region_is_opaque(inner) && !sc_region_is_static(type))) {
+        const ScRegionLayout *memory = holds ? sc_region_layout(check, inner, false) : &sc_region_coarse;
         parameter->pointee = (ScRegionView){ .layout = memory, .slot = check->slot_count,
-                                           .origin = check->origin_count, .weak = type->kind == SC_TY_SLICE };
+                                           .origin = check->origin_count, .weak = !holds || type->kind == SC_TY_SLICE };
         parameter->origin = parameter->pointee.origin;
         parameter->first_effect = check->summary.effect_count;
         check->summary.effect_count += memory->slots;
         check->summary.output_count += memory->slots != 0;
         check->slot_count += memory->slots;
         sc_region_address_object(check, parameter->pointee, origin);
-        parameter->first_input = check->origin_count;
-        for (uint32_t i = 0; i < memory->slots; ++i) {
-            origin.input_member = i;
-            (void)sc_region_add_origin(check, origin);
-        }
+        sc_region_parameter_members(check, parameter, origin);
     } else if (sc_region_is_static(type)) {
         parameter->origin = SC_REGION_STATIC;
     } else {
@@ -347,7 +441,10 @@ static void sc_region_summary_inputs(ScRegionCheck *check) {
         const ScRegionOrigin *origin = &check->origins[i + SC_REGION_NULL + 1];
         const ScRegionParameter *parameter = origin->parameter;
         inputs[i] = (ScRegionInput){ .arg = parameter->arg, .leaf = parameter->leaf, .member = origin->input_member };
-        if (origin->view.layout != nullptr) {
+        if (origin->input_member != SC_LOCAL_NONE) {
+            inputs[i].deep = origin->deep_end != 0;
+            inputs[i].end = inputs[i].deep ? origin->deep_end : sc_region_member_end(parameter->pointee.layout, origin->input_member);
+        } else if (origin->view.layout != nullptr) {
             inputs[i].projection = origin->view.origin - parameter->pointee.origin;
             inputs[i].address_count = parameter->pointee.layout->origins;
         }
@@ -355,7 +452,8 @@ static void sc_region_summary_inputs(ScRegionCheck *check) {
     summary->inputs = inputs;
 
     ScRegionOutput *outputs = sc_arena_alloc_array(check->scratch, ScRegionOutput, summary->output_count);
-    uint32_t count = 0;
+    ScRegionDeep *deep = sc_arena_alloc_array(check->scratch, ScRegionDeep, summary->deep_count);
+    uint32_t count = 0, deep_count = 0;
     for (uint32_t arg = 0; arg < check->fn->local_count && check->fn->locals[arg].is_param; ++arg) {
         const ScRegionLocal *local = &check->locals[arg];
         for (uint32_t leaf = 0; leaf < sc_region_width(local->view); ++leaf) {
@@ -364,13 +462,53 @@ static void sc_region_summary_inputs(ScRegionCheck *check) {
             if (width == 0) continue;
             outputs[count++] = (ScRegionOutput){
                 .arg = arg, .leaf = leaf, .first_effect = parameter->first_effect,
-                .effect_count = width, .weak = parameter->pointee.weak,
+                .effect_count = width, .weak = parameter->pointee.weak, .layout = parameter->pointee.layout,
             };
+            for (uint32_t k = 0; k < parameter->deep_count; ++k) {
+                const ScRegionInput *in = &inputs[parameter->first_input + width + k - (SC_REGION_NULL + 1)];
+                deep[deep_count++] = (ScRegionDeep){ .arg = arg, .leaf = leaf, .member = in->member, .end = in->end,
+                                                     .effect = parameter->first_effect + width + k };
+            }
         }
     }
     summary->outputs = outputs;
+    summary->deep = deep;
 }
 
+
+/* Follow a path from an object of this type, and note an owned pointer on it. */
+static const ScType *sc_region_walk_path(const ScType *type, const ScMirFieldPath *path, bool *owned) {
+    if (path == nullptr) return type;
+    type = sc_region_walk_path(type, path->parent, owned);
+    if (type != nullptr && (type->kind == SC_TY_PTR || type->kind == SC_TY_SLICE)) {
+        *owned = true;
+        type = sc_type_pointee(type);
+        if (path->field == SC_FIELD_ELEMENT) return type;
+    }
+    if (type == nullptr) return nullptr;
+    if (type->kind == SC_TY_ARRAY) return type->array.elem;
+    return type->kind == SC_TY_STRUCT && path->field < type->record->field_count ? type->record->fields[path->field].type : nullptr;
+}
+
+static const ScType *sc_region_place_type(const ScRegionCheck *check, ScMirPlace place) {
+    if (place.local >= check->fn->local_count) return nullptr;
+    const ScType *type = check->fn->locals[place.local].type;
+    bool owned = false;
+    return sc_region_walk_path(place.has_deref ? sc_type_pointee(type) : type, place.ref_path, &owned);
+}
+
+/* Memory behind an owned pointer has no lanes: its owner can move, and then
+ * its references would have to move along. It counts as unknown memory, in
+ * which only references to static storage can be stored. */
+static bool sc_region_in_owned(const ScRegionCheck *check, ScMirPlace place) {
+    if (place.local >= check->fn->local_count) return false;
+    const ScType *type = check->fn->locals[place.local].type;
+    if (place.has_deref) type = sc_type_pointee(type);
+    else if (type->kind != SC_TY_STRUCT && type->kind != SC_TY_ARRAY && sc_type_is_owned(type) && place.ref_path == nullptr) return true;
+    bool owned = false;
+    (void)sc_region_walk_path(type, place.ref_path, &owned);
+    return owned;
+}
 static void sc_region_collect(ScRegionCheck *check) {
     const ScMirFunc *fn = check->fn;
     check->slot_count = 1; /* The first slot holds closed arena bindings. */
@@ -426,9 +564,9 @@ static void sc_region_collect(ScRegionCheck *check) {
             }
             if (!check->unknown_memory.layout &&
                 ((stmt->kind == SC_MIR_CALL && stmt->call_arg_count != 0) ||
-                 (stmt->kind == SC_MIR_REF && stmt->ref_kind == SC_REF_STORE && stmt->dst.has_deref))) {
-                static const ScRegionLayout coarse = { .slots = 1, .origins = 1, .coarse = true };
-                check->unknown_memory = (ScRegionView){ .layout = &coarse, .slot = check->slot_count++, .weak = true };
+                 (stmt->kind == SC_MIR_REF && stmt->ref_kind == SC_REF_STORE && stmt->dst.has_deref) ||
+                 (stmt->kind == SC_MIR_REF && (sc_region_in_owned(check, stmt->src) || sc_region_in_owned(check, stmt->dst))))) {
+                check->unknown_memory = (ScRegionView){ .layout = &sc_region_coarse, .slot = check->slot_count++, .weak = true };
             }
             if (stmt->kind != SC_MIR_REF) continue;
             ScMirPlace place;
@@ -533,7 +671,7 @@ static void sc_region_seed_arguments(const ScRegionCheck *check, ScBitSet *state
         ScBitSet *value = &state[entry->view.slot + i];
         sc_bitset_clear_all(value);
         sc_bitset_set(value, parameter->origin);
-        for (uint32_t j = 0; j < sc_region_width(parameter->pointee); ++j) {
+        for (uint32_t j = 0; j < sc_region_width(parameter->pointee) + parameter->deep_count; ++j) {
             ScBitSet *member = &state[parameter->pointee.slot + j];
             sc_bitset_clear_all(member);
             sc_bitset_set(member, parameter->first_input + j);
@@ -580,6 +718,13 @@ static bool sc_arena_encloses(const ScStmt *outer, const ScStmt *inner) {
 }
 
 static bool sc_region_is_noescape(const ScRegionOrigin *origin);
+static bool sc_region_shared_below(const ScRegionOrigin *src, const ScRegionOrigin *dst) {
+    if (src->input_member == SC_LOCAL_NONE || dst->input_member == SC_LOCAL_NONE) return false;
+    uint32_t src_end = src->deep_end != 0 ? src->deep_end : src->input_member + 1;
+    uint32_t dst_end = dst->deep_end != 0 ? dst->deep_end : dst->input_member + 1;
+    return src->input_member < dst_end && dst->input_member < src_end;
+}
+
 static bool sc_region_outlives(const ScRegionCheck *check, uint32_t value, uint32_t target) {
     const ScRegionOrigin *src = &check->origins[value];
     const ScRegionOrigin *dst = &check->origins[target];
@@ -604,6 +749,8 @@ static bool sc_region_outlives(const ScRegionCheck *check, uint32_t value, uint3
         if (dst->kind == SC_REGION_LOCAL || dst->kind == SC_REGION_ARENA) return true;
         if (dst->kind == SC_REGION_PARAM) {
             if (sc_region_is_noescape(src)) return false;
+            /* What a member leads to outlives the member. */
+            if (src->parameter == dst->parameter && sc_region_shared_below(src, dst)) return true;
             if (check->infer_outlives && dst->view.layout != nullptr) return true;
             const ScType *in = check->fn->locals[src->local].type;
             const ScType *out = check->fn->locals[dst->local].type;
@@ -668,13 +815,20 @@ static void sc_region_read(ScRegionCheck *check, const ScBitSet *state, ScRegion
 static void sc_region_load(ScRegionCheck *check, ScBitSet *state, const ScMirStmt *stmt) {
     ScMirPlace src = stmt->src;
     ScRegionView dst = sc_region_local_view(check, stmt->dst);
-    if (!src.has_deref) {
+    bool owned = sc_region_in_owned(check, src);
+    if (!src.has_deref && !owned) {
         const ScBitSet *fallback = src.local == SC_LOCAL_NONE ? &check->static_value : &check->unknown;
         sc_region_write_values(check, state, state, dst, sc_region_local_view(check, src), fallback, false);
         return;
     }
-    for (uint32_t i = 0; i < sc_region_width(dst); ++i) sc_bitset_clear_all(&check->call_entry[dst.slot + i]);
-    const ScBitSet *address = sc_region_pointer(check, state, src.local);
+    for (uint32_t i = 0; i < sc_region_width(dst); ++i) {
+        ScBitSet *value = &check->call_entry[dst.slot + i];
+        sc_bitset_clear_all(value);
+        if (!owned) continue;
+        sc_bitset_set(value, SC_REGION_UNKNOWN);
+        (void)sc_bitset_union_with(value, &state[check->unknown_memory.slot]);
+    }
+    const ScBitSet *address = src.has_deref ? sc_region_pointer(check, state, src.local) : &check->unknown;
     for (uint32_t id = 0; id < check->origin_count; ++id) {
         if (id == SC_REGION_NULL || !sc_bitset_test(address, id)) continue;
         const ScRegionOrigin *origin = &check->origins[id];
@@ -697,8 +851,11 @@ static void sc_region_load(ScRegionCheck *check, ScBitSet *state, const ScMirStm
 
 static void sc_region_address(ScRegionCheck *check, ScBitSet *state, const ScMirStmt *stmt) {
     ScRegionView dst = sc_region_local_view(check, stmt->dst);
+    const ScType *held = sc_type_pointee(check->fn->locals[stmt->dst.local].type);
+    bool owned = sc_region_in_owned(check, stmt->src) && (sc_type_contains_reference(held) || sc_region_is_opaque(held));
     if (!stmt->src.has_deref) {
         sc_region_fill(state, dst, sc_region_storage(check, stmt->src));
+        if (owned) sc_bitset_set(&state[dst.slot], SC_REGION_UNKNOWN);
         return;
     }
     const ScBitSet *address = sc_region_pointer(check, state, stmt->src.local);
@@ -706,6 +863,7 @@ static void sc_region_address(ScRegionCheck *check, ScBitSet *state, const ScMir
     address = &check->targets;
     ScBitSet *value = &state[dst.slot];
     sc_bitset_clear_all(value);
+    if (owned) sc_bitset_set(value, SC_REGION_UNKNOWN);
     for (uint32_t id = 0; id < check->origin_count; ++id) {
         if (!sc_bitset_test(address, id)) continue;
         ScRegionView projected = sc_region_target_view(check, id, stmt->src);
@@ -732,7 +890,7 @@ static void sc_region_record_write(ScRegionCheck *check, uint32_t id, uint32_t s
     if (!check->summarize || check->origins[id].kind != SC_REGION_PARAM) return;
     const ScRegionParameter *parameter = check->origins[id].parameter;
     ScRegionView view = parameter->pointee;
-    if (slot < view.slot || slot - view.slot >= sc_region_width(view)) return;
+    if (slot < view.slot || slot - view.slot >= sc_region_width(view) + parameter->deep_count) return;
     sc_region_add_summary(check, &check->summary.effects[parameter->first_effect + slot - view.slot].writes, value);
 }
 
@@ -766,6 +924,7 @@ static bool sc_region_store(ScRegionCheck *check, ScBitSet *state, const ScMirSt
     ScRegionView source = sc_region_local_view(check, stmt->src);
     const ScBitSet *fallback = sc_region_untracked(check, stmt->src.local);
     ScBitSet *targets = &check->targets;
+    bool owned = sc_region_in_owned(check, dst) && sc_region_width(source) != 0;
     if (dst.has_deref) {
         sc_region_copy(targets, sc_region_pointer(check, state, dst.local));
         sc_bitset_clear(targets, SC_REGION_NULL);
@@ -775,26 +934,23 @@ static bool sc_region_store(ScRegionCheck *check, ScBitSet *state, const ScMirSt
         sc_bitset_clear_all(targets);
         sc_bitset_set(targets, sc_region_storage(check, dst));
     }
+    if (owned) sc_bitset_set(targets, SC_REGION_UNKNOWN);
     for (uint32_t i = 0; i < sc_region_width(source) && diag != nullptr; ++i) {
         if (sc_region_check_store(check, &state[source.slot + i], targets, diag, stmt->span)) break;
     }
     const ScBitSet *stored = sc_region_width(source) == 1 ? &state[source.slot] : fallback;
-    for (uint32_t id = 0; id < check->origin_count && diag != nullptr; ++id) {
-        if (!sc_bitset_test(targets, id)) continue;
-        ScRegionView place = dst.has_deref ? sc_region_target_view(check, id, dst) : sc_region_local_view(check, dst);
-        if (sc_region_check_static(check, stored, sc_region_view_type(place), sc_region_view_type(source), diag, stmt->span)) break;
-    }
+    (void)sc_region_check_static(check, stored, sc_region_place_type(check, dst), sc_region_view_type(source), diag, stmt->span);
     /* Snapshot only the source leaves. A previous destination can alias
      * a later source, including inside one shifted aggregate. */
     for (uint32_t i = 0; i < sc_region_width(source); ++i)
         sc_region_copy(&check->call_entry[source.slot + i], &state[source.slot + i]);
-    if (!dst.has_deref) {
+    if (!dst.has_deref && !owned) {
         sc_region_write_values(check, state, check->call_entry, sc_region_local_view(check, dst), source, fallback, false);
     } else {
         bool weak = sc_bitset_count(targets) != 1;
         for (uint32_t id = 0; id < check->origin_count; ++id) {
             if (!sc_bitset_test(targets, id)) continue;
-            ScRegionView target = sc_region_target_view(check, id, dst);
+            ScRegionView target = dst.has_deref || id == SC_REGION_UNKNOWN ? sc_region_target_view(check, id, dst) : sc_region_local_view(check, dst);
             sc_region_record_store(check, check->call_entry, id, target, source, fallback);
             sc_region_write_values(check, state, check->call_entry, target, source, fallback, weak);
         }
@@ -891,9 +1047,79 @@ static const ScBitSet *sc_region_argument_leaf(const ScRegionCheck *check, const
 
 /* Replace a formal input with the corresponding leaf of the evaluated actual.
  * A dereferenced input additionally reads the caller's addressed object. */
-static void sc_region_substitute_input(const ScRegionCheck *check, const ScBitSet *entry,
+static ScRegionView sc_region_memory(const ScRegionCheck *check, uint32_t id) {
+    return id == SC_REGION_UNKNOWN ? check->unknown_memory : check->origins[id].view;
+}
+
+static void sc_region_reach_start(ScRegionCheck *check, ScRegionReach *reach) {
+    if (reach->origins.words == nullptr) {
+        reach->origins = sc_bitset_new(check->scratch, check->origin_count);
+        reach->writable = sc_bitset_new(check->scratch, check->origin_count);
+        reach->pending = sc_arena_alloc_array(check->scratch, uint32_t, 2 * (size_t)check->origin_count);
+    }
+    sc_bitset_clear_all(&reach->origins);
+    sc_bitset_clear_all(&reach->writable);
+    reach->count = 0;
+}
+
+static void sc_region_reach_value(const ScRegionCheck *check, ScRegionReach *reach, const ScBitSet *value, const ScType *leaf) {
+    const ScType *memory = sc_type_pointee(leaf);
+    if (memory != nullptr && memory->kind == SC_TY_FUNC) return; /* Code holds no references. */
+    bool writes = leaf == nullptr || sc_type_is_mut_borrow(leaf);
+    for (uint32_t id = 0; id < check->origin_count; ++id) {
+        if (id == SC_REGION_NULL || !sc_bitset_test(value, id)) continue;
+        if (sc_bitset_test(&reach->origins, id) && (!writes || sc_bitset_test(&reach->writable, id))) continue;
+        sc_bitset_set(&reach->origins, id);
+        if (writes) sc_bitset_set(&reach->writable, id);
+        reach->pending[reach->count++] = id;
+    }
+}
+
+/* Add the memory that the references in the memory so far lead to. */
+static void sc_region_reach_all(const ScRegionCheck *check, ScRegionReach *reach, const ScBitSet *state) {
+    while (reach->count > 0) {
+        ScRegionView memory = sc_region_memory(check, reach->pending[--reach->count]);
+        for (uint32_t i = 0; i < sc_region_width(memory); ++i)
+            sc_region_reach_value(check, reach, &state[memory.slot + i], sc_region_lane_type(memory.layout, i));
+    }
+}
+
+/* The memory that the members [member, end) of an addressed object lead to. */
+static const ScBitSet *sc_region_reach_below(ScRegionCheck *check, ScRegionReach *reach, const ScBitSet *state,
+                                             const ScBitSet *address, uint32_t member, uint32_t end) {
+    sc_region_reach_start(check, reach);
+    for (uint32_t id = 0; id < check->origin_count; ++id) {
+        if (id == SC_REGION_NULL || !sc_bitset_test(address, id)) continue;
+        if (id <= SC_REGION_STATIC) sc_bitset_set(&reach->origins, id); /* It can lead to more of the same. */
+        ScRegionView memory = sc_region_memory(check, id);
+        ScRegionLanes lanes = sc_region_lanes(memory, member, end);
+        for (uint32_t slot = lanes.first; slot < lanes.end; ++slot)
+            sc_region_reach_value(check, reach, &state[slot], sc_region_lane_type(memory.layout, slot - memory.slot));
+    }
+    if (sc_bitset_test(&reach->origins, SC_REGION_UNKNOWN)) sc_bitset_set(&reach->writable, SC_REGION_UNKNOWN);
+    sc_region_reach_all(check, reach, state);
+    return &reach->origins;
+}
+
+/* Where the references of a call end up, to leave out those that cannot get there. */
+typedef struct ScRegionWant {
+    const ScType *leaf; /* nullptr takes any reference. */
+    bool is_mut;        /* Only those that can be written through. */
+} ScRegionWant;
+
+static bool sc_region_can_hold(const ScType *to, const ScType *from) {
+    ScRefRelation how = sc_type_ref_relation(sc_type_pointee(from), sc_type_pointee(to));
+    return how.copied || how.derived;
+}
+
+static bool sc_region_wants(ScRegionWant want, const ScType *lane) {
+    return (!want.is_mut || lane == nullptr || sc_type_is_mut_borrow(lane)) &&
+           (want.leaf == nullptr || sc_region_can_hold(want.leaf, lane));
+}
+
+static void sc_region_substitute_input(ScRegionCheck *check, const ScBitSet *entry,
                                        const ScMirStmt *call, const ScRegionInput *input,
-                                       ScBitSet *value) {
+                                       ScRegionWant want, ScBitSet *value) {
     const ScBitSet *actual = sc_region_argument_leaf(check, entry, call, input->arg, input->leaf);
     if (input->member == SC_LOCAL_NONE) {
         if (input->projection == 0) {
@@ -908,15 +1134,26 @@ static void sc_region_substitute_input(const ScRegionCheck *check, const ScBitSe
         }
         return;
     }
+    if (input->deep) {
+        const ScBitSet *below = sc_region_reach_below(check, &check->below, entry, actual, input->member, input->end);
+        for (uint32_t id = 0; id < check->origin_count; ++id) {
+            if (!sc_bitset_test(below, id)) continue;
+            ScRegionView memory = sc_region_memory(check, id);
+            if (id <= SC_REGION_STATIC) sc_bitset_set(value, id);
+            for (uint32_t i = 0; i < sc_region_width(memory); ++i)
+                if (sc_region_wants(want, sc_region_lane_type(memory.layout, i))) (void)sc_bitset_union_with(value, &entry[memory.slot + i]);
+        }
+        return;
+    }
     for (uint32_t id = 0; id < check->origin_count; ++id) {
         if (id == SC_REGION_NULL || !sc_bitset_test(actual, id)) continue;
         if (id == SC_REGION_UNKNOWN && check->unknown_memory.layout != nullptr) {
             (void)sc_bitset_union_with(value, &entry[check->unknown_memory.slot]);
         }
         const ScRegionOrigin *backing = &check->origins[id];
-        if (input->member < sc_region_width(backing->view)) {
-            (void)sc_bitset_union_with(value, &entry[backing->view.slot + input->member]);
-        } else {
+        ScRegionLanes lanes = sc_region_lanes(backing->view, input->member, input->end);
+        for (uint32_t slot = lanes.first; slot < lanes.end; ++slot) (void)sc_bitset_union_with(value, &entry[slot]);
+        if (lanes.first == lanes.end) {
             bool unknown = backing->kind == SC_REGION_LOCAL || backing->kind == SC_REGION_ARENA;
             sc_bitset_set(value, unknown ? SC_REGION_UNKNOWN : id);
         }
@@ -930,12 +1167,12 @@ static bool sc_region_shared_member(const ScRegionCheck *check, const ScBitSet *
                                     const ScBitSet *right, uint32_t j) {
     for (uint32_t a = 0; a < check->origin_count; ++a) {
         if (a == SC_REGION_NULL || !sc_bitset_test(left, a)) continue;
-        ScRegionView x = check->origins[a].view;
+        ScRegionLanes x = sc_region_lanes(check->origins[a].view, i, i + 1);
         for (uint32_t b = 0; b < check->origin_count; ++b) {
             if (b == SC_REGION_NULL || !sc_bitset_test(right, b)) continue;
-            ScRegionView y = check->origins[b].view;
+            ScRegionLanes y = sc_region_lanes(check->origins[b].view, j, j + 1);
             if (a == SC_REGION_UNKNOWN || b == SC_REGION_UNKNOWN) return true;
-            if (i < sc_region_width(x) && j < sc_region_width(y) && x.slot + i == y.slot + j) return true;
+            if (x.first != x.end && y.first != y.end && x.first == y.first) return true;
         }
     }
     return false;
@@ -952,11 +1189,12 @@ static ScRegionBinding sc_region_binding(const ScRegionCheck *check, const ScBit
         if (id == SC_REGION_NULL || !sc_bitset_test(actual, id)) continue;
         if (binding.present) binding.multiple = true;
         binding.present = true;
-        if (id == SC_REGION_UNKNOWN) {
+        ScRegionView view = check->origins[id].view;
+        if (id == SC_REGION_UNKNOWN || (view.layout != nullptr && view.layout->coarse)) {
             binding.unknown = true;
             break;
         }
-        binding.single = check->origins[id].view;
+        binding.single = view;
     }
     return binding;
 }
@@ -992,7 +1230,7 @@ static void sc_region_index_writers(ScRegionCheck *check, const ScBitSet *entry,
     ScRegionBinding left = {};
     for (uint32_t k = 0; k < summary->input_count; ++k) {
         const ScRegionInput *in = &summary->inputs[k];
-        if (in->member == SC_LOCAL_NONE) continue;
+        if (in->member == SC_LOCAL_NONE || in->deep) continue;
         const ScBitSet *actual = sc_region_argument_leaf(check, entry, call, in->arg, in->leaf);
         if (actual != left.actual) left = sc_region_binding(check, actual);
         if (!left.present) continue;
@@ -1008,7 +1246,7 @@ static void sc_region_index_writers(ScRegionCheck *check, const ScBitSet *entry,
             ScRegionBinding right = check->bindings[p];
             if (!right.present || !out->effect_count) continue;
             ScRegionWriter edge = {SC_REGION_NULL + 1 + k, own, out->first_effect, 1};
-            if (left.unknown || right.unknown) {
+            if (left.unknown || right.unknown || in->end - in->member != 1 || out->layout->coarse) {
                 edge.count = out->effect_count;
                 sc_region_add_writer(check, edge);
             } else if (!left.multiple && !right.multiple) {
@@ -1034,15 +1272,16 @@ static void sc_region_index_writers(ScRegionCheck *check, const ScBitSet *entry,
 /* Close a callee row under actual aliases before either region or
  * loan substitution. Scratch is caller-owned, consumed before reuse,
  * and never changes the callee summary (including on a recursive call). */
+static bool sc_region_add_deep_writes(const ScRegionSummary *summary, ScBitSet *row);
 static const ScBitSet *sc_region_call_inputs(ScRegionCheck *check, const ScBitSet *entry,
                                              const ScMirStmt *call, const ScRegionSummary *summary,
                                              const ScBitSet *origins) {
-    if (summary->output_count < 2 || !sc_region_nonempty(origins)) return origins;
+    if ((summary->output_count < 2 && summary->deep_count == 0) || !sc_region_nonempty(origins)) return origins;
     if (check->batch != SC_INDEXED) {
         sc_region_index_writers(check, entry, call, summary);
         if (check->batch == SC_NEW_CALL) check->batch = SC_INDEXED;
     }
-    if (!check->writer_count) return origins;
+    if (!check->writer_count && summary->deep_count == 0) return origins;
     ScBitSet *row = &check->call_inputs;
     if (row->num_words < origins->num_words) *row = sc_bitset_new(check->scratch, origins->num_bits);
     ScBitSet active = *row;
@@ -1071,12 +1310,31 @@ static const ScBitSet *sc_region_call_inputs(ScRegionCheck *check, const ScBitSe
                 changed |= sc_bitset_union_with(&active, writes);
             }
         }
-    } while (changed && pending);
+        changed |= sc_region_add_deep_writes(summary, &active);
+    } while (changed);
     return &check->active_inputs;
 }
 
+/* Deeper memory can be the same as any memory that the callee reads, so what
+ * it stores there can come out of any member, and a deep read can see any store. */
+static bool sc_region_add_deep_writes(const ScRegionSummary *summary, ScBitSet *row) {
+    if (summary->deep_count == 0) return false;
+    bool loads = false, deep = false;
+    for (uint32_t j = 0; j < summary->input_count && !deep; ++j) {
+        if (summary->inputs[j].member == SC_LOCAL_NONE || !sc_bitset_test(row, SC_REGION_NULL + 1 + j)) continue;
+        loads = true;
+        deep = summary->inputs[j].deep;
+    }
+    for (uint32_t e = 0; e < summary->effect_count && !loads; ++e) loads = sc_bitset_intersects(row, &summary->effects[e].writes);
+    if (!loads) return false;
+    bool changed = false;
+    for (uint32_t e = 0; deep && e < summary->effect_count; ++e) changed |= sc_bitset_union_with(row, &summary->effects[e].writes);
+    for (uint32_t d = 0; d < summary->deep_count; ++d) changed |= sc_bitset_union_with(row, &summary->effects[summary->deep[d].effect].writes);
+    return changed;
+}
+
 static void sc_region_substitute(ScRegionCheck *check, const ScBitSet *entry, const ScMirStmt *call,
-                                 const ScRegionSummary *summary, const ScBitSet *origins, ScBitSet *value) {
+                                 const ScRegionSummary *summary, const ScBitSet *origins, ScRegionWant want, ScBitSet *value) {
     origins = sc_region_call_inputs(check, entry, call, summary, origins);
     sc_bitset_clear_all(value);
     for (uint32_t id = 0; id < origins->num_bits; ++id) {
@@ -1084,7 +1342,7 @@ static void sc_region_substitute(ScRegionCheck *check, const ScBitSet *entry, co
         if (id <= SC_REGION_NULL) {
             sc_bitset_set(value, id);
         } else if (id - (SC_REGION_NULL + 1) < summary->input_count) {
-            sc_region_substitute_input(check, entry, call, &summary->inputs[id - (SC_REGION_NULL + 1)], value);
+            sc_region_substitute_input(check, entry, call, &summary->inputs[id - (SC_REGION_NULL + 1)], want, value);
         } else {
             /* Escapes from the callee's stack or arenas are diagnosed there. */
             sc_bitset_set(value, SC_REGION_UNKNOWN);
@@ -1093,7 +1351,7 @@ static void sc_region_substitute(ScRegionCheck *check, const ScBitSet *entry, co
 }
 
 static void sc_region_apply_effect(ScRegionCheck *check, ScBitSet *state, const ScBitSet *targets,
-                                    uint32_t member, const ScBitSet *value, bool weak) {
+                                    uint32_t member, uint32_t end, const ScBitSet *value, bool weak) {
     for (uint32_t id = 0; id < check->origin_count; ++id) {
         if (!sc_bitset_test(targets, id)) continue;
         if (id == SC_REGION_UNKNOWN && check->unknown_memory.layout != nullptr) {
@@ -1101,11 +1359,84 @@ static void sc_region_apply_effect(ScRegionCheck *check, ScBitSet *state, const 
             continue;
         }
         ScRegionView dst = check->origins[id].view;
-        if (member >= sc_region_width(dst)) continue;
-        uint32_t slot = dst.slot + member;
-        if (weak || dst.weak || check->call_written[slot]) (void)sc_bitset_union_with(&state[slot], value);
-        else sc_region_copy(&state[slot], value);
-        check->call_written[slot] = true;
+        ScRegionLanes lanes = sc_region_lanes(dst, member, end);
+        for (uint32_t slot = lanes.first; slot < lanes.end; ++slot) {
+            if (weak || dst.weak || check->call_written[slot]) (void)sc_bitset_union_with(&state[slot], value);
+            else sc_region_copy(&state[slot], value);
+            check->call_written[slot] = true;
+        }
+    }
+}
+
+/* The different reference types of the memory that such a call can write, so
+ * that a reference is only assumed in a place that can hold it. */
+typedef struct ScRegionStored {
+    const ScType *types[32]; /* nullptr for a collapsed layout */
+    uint32_t count;
+    bool any; /* More types than that: one group for all of them. */
+} ScRegionStored;
+
+static bool sc_region_in_group(const ScRegionStored *stored, uint32_t group, const ScType *lane) {
+    const ScType *type = stored->types[group];
+    return stored->any || type == lane || (type != nullptr && lane != nullptr && sc_types_equal(type, lane));
+}
+
+static ScRegionStored sc_region_stored_types(const ScRegionCheck *check) {
+    ScRegionStored stored = {};
+    for (uint32_t id = 0; id < check->origin_count && !stored.any; ++id) {
+        if (!sc_bitset_test(&check->reach.writable, id)) continue;
+        ScRegionView memory = sc_region_memory(check, id);
+        for (uint32_t i = 0; i < sc_region_width(memory) && !stored.any; ++i) {
+            const ScType *lane = sc_region_lane_type(memory.layout, i);
+            uint32_t k = 0;
+            while (k < stored.count && !sc_region_in_group(&stored, k, lane)) ++k;
+            if (k < stored.count) continue;
+            if (k == sizeof stored.types / sizeof *stored.types) stored = (ScRegionStored){ .count = 1, .any = true };
+            else stored.types[stored.count++] = lane;
+        }
+    }
+    return stored;
+}
+
+/* Add check->mapped to the lanes of one object that belong to the group. */
+static bool sc_region_opaque_store(ScRegionCheck *check, ScBitSet *state, uint32_t id,
+                                   const ScRegionStored *stored, uint32_t group) {
+    ScRegionView memory = sc_region_memory(check, id);
+    bool found = false;
+    for (uint32_t i = 0; i < sc_region_width(memory); ++i) {
+        if (stored != nullptr && !sc_region_in_group(stored, group, sc_region_lane_type(memory.layout, i))) continue;
+        found = true;
+        sc_region_record_write(check, id, memory.slot + i, &check->mapped);
+        (void)sc_bitset_union_with(&state[memory.slot + i], &check->mapped);
+    }
+    return found;
+}
+
+static const ScBitSet *sc_region_deep_targets(ScRegionCheck *check, const ScBitSet *entry, const ScMirStmt *call, const ScRegionDeep *deep) {
+    const ScBitSet *address = sc_region_argument_leaf(check, entry, call, deep->arg, deep->leaf);
+    (void)sc_region_reach_below(check, &check->reach, entry, address, deep->member, deep->end);
+    return &check->reach.writable;
+}
+
+/* What the callee stores below the members of its arguments can be in any
+ * memory they lead to that holds such references. */
+static void sc_region_call_deep_writes(ScRegionCheck *check, const ScBitSet *entry, ScBitSet *state,
+                                       const ScMirStmt *call, const ScRegionSummary *summary, ScDiagEngine *diag) {
+    for (uint32_t d = 0; d < summary->deep_count; ++d) {
+        const ScBitSet *writes = &summary->effects[summary->deep[d].effect].writes;
+        if (sc_bitset_count(writes) == 0) continue;
+        const ScBitSet *targets = sc_region_deep_targets(check, entry, call, &summary->deep[d]);
+        ScRegionStored stored = sc_region_stored_types(check);
+        for (uint32_t g = 0; g < stored.count; ++g) {
+            ScRegionWant want = { .leaf = stored.any ? nullptr : stored.types[g] };
+            sc_region_substitute(check, entry, call, summary, writes, want, &check->mapped);
+            for (uint32_t id = 0; id < check->origin_count; ++id) {
+                if (!sc_bitset_test(targets, id) || !sc_region_opaque_store(check, state, id, &stored, g)) continue;
+                sc_bitset_clear_all(&check->targets);
+                sc_bitset_set(&check->targets, id);
+                if (sc_region_check_store(check, &check->mapped, &check->targets, diag, call->span)) diag = nullptr;
+            }
+        }
     }
 }
 
@@ -1117,37 +1448,24 @@ static void sc_region_call_writes(ScRegionCheck *check, const ScBitSet *entry, S
         bool weak = output->weak || sc_bitset_count(targets) != 1;
         for (uint32_t i = 0; i < output->effect_count; ++i) {
             const ScRegionEffect *effect = &summary->effects[output->first_effect + i];
+            uint32_t end = sc_region_member_end(output->layout, i);
+            ScRegionWant want = { .leaf = sc_region_lane_type(output->layout, i) };
             if (sc_bitset_count(&effect->writes) == 0) continue;
-            sc_region_substitute(check, entry, call, summary, &effect->writes, &check->mapped);
+            sc_region_substitute(check, entry, call, summary, &effect->writes, want, &check->mapped);
             if (sc_region_check_store(check, &check->mapped, targets, diag, call->span)) diag = nullptr;
             if (check->summarize) {
                 for (uint32_t id = 0; id < check->origin_count; ++id) {
-                    if (sc_bitset_test(targets, id) && i < sc_region_width(check->origins[id].view)) {
-                        sc_region_record_write(check, id, check->origins[id].view.slot + i, &check->mapped);
-                    }
+                    if (!sc_bitset_test(targets, id)) continue;
+                    ScRegionLanes lanes = sc_region_lanes(check->origins[id].view, i, end);
+                    for (uint32_t slot = lanes.first; slot < lanes.end; ++slot) sc_region_record_write(check, id, slot, &check->mapped);
                 }
             }
             if (!summary->may_return) continue;
-            sc_region_substitute(check, entry, call, summary, &effect->exit, &check->mapped);
-            sc_region_apply_effect(check, state, targets, i, &check->mapped, weak);
+            sc_region_substitute(check, entry, call, summary, &effect->exit, want, &check->mapped);
+            sc_region_apply_effect(check, state, targets, i, end, &check->mapped, weak);
         }
     }
-}
-
-static const ScType *sc_region_leaf_type(const ScRegionLayout *layout, uint32_t leaf) {
-    if (layout->coarse || layout->field_count == 0) return layout->type;
-    for (uint32_t i = 0; i < layout->field_count; ++i) {
-        const ScRegionField *field = &layout->fields[i];
-        if (leaf >= field->slot && leaf - field->slot < field->layout->slots) {
-            return sc_region_leaf_type(field->layout, leaf - field->slot);
-        }
-    }
-    return layout->type;
-}
-
-/* The reference type of one leaf, or nullptr if the layout is collapsed. */
-static const ScType *sc_region_lane_type(const ScRegionLayout *layout, uint32_t leaf) {
-    return layout->coarse ? nullptr : sc_region_leaf_type(layout, leaf);
+    sc_region_call_deep_writes(check, entry, state, call, summary, diag);
 }
 
 static const ScType *sc_region_formal(const ScMirStmt *call, size_t arg) {
@@ -1190,56 +1508,22 @@ static ScRegionTargets sc_region_targets(const ScRegionCheck *check, const ScMir
     return targets;
 }
 
-/* The memory that a call without a visible body can reach: the origins of its
- * arguments, and of every reference in that memory, at any depth. */
-static ScRegionView sc_region_memory(const ScRegionCheck *check, uint32_t id) {
-    return id == SC_REGION_UNKNOWN ? check->unknown_memory : check->origins[id].view;
-}
-
-static uint32_t sc_region_reach_value(ScRegionCheck *check, const ScBitSet *value, const ScType *leaf, uint32_t pending) {
-    const ScType *memory = sc_type_pointee(leaf);
-    if (memory != nullptr && memory->kind == SC_TY_FUNC) return pending; /* Code holds no references. */
-    bool writes = leaf == nullptr || sc_type_is_mut_borrow(leaf);
-    for (uint32_t id = 0; id < check->origin_count; ++id) {
-        if (id == SC_REGION_NULL || !sc_bitset_test(value, id)) continue;
-        if (sc_bitset_test(&check->reached, id) && (!writes || sc_bitset_test(&check->writable, id))) continue;
-        sc_bitset_set(&check->reached, id);
-        if (writes) sc_bitset_set(&check->writable, id);
-        check->pending[pending++] = id;
-    }
-    return pending;
-}
-
 static const ScType *sc_region_passed_type(const ScRegionCheck *check, const ScMirStmt *call, uint32_t a, uint32_t leaf) {
     const ScType *formal = sc_region_formal(call, a);
     if (sc_type_is_reference(formal)) return formal;
     return sc_region_lane_type(sc_region_local_view(check, sc_place_local(call->ref_args[a])).layout, leaf);
 }
 
+/* The memory that a call without a visible body can reach: the origins of its
+ * arguments, and of every reference in that memory, at any depth. */
 static void sc_region_reach(ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *call, uint32_t first, uint32_t end) {
-    if (check->reached.words == nullptr) {
-        check->reached = sc_bitset_new(check->scratch, check->origin_count);
-        check->writable = sc_bitset_new(check->scratch, check->origin_count);
-        check->pending = sc_arena_alloc_array(check->scratch, uint32_t, 2 * (size_t)check->origin_count);
-    }
-    sc_bitset_clear_all(&check->reached);
-    sc_bitset_clear_all(&check->writable);
-    uint32_t pending = 0;
+    sc_region_reach_start(check, &check->reach);
     for (uint32_t a = first; a < end; ++a) {
         ScRegionView actual = sc_region_local_view(check, sc_place_local(call->ref_args[a]));
         for (uint32_t l = 0; l < sc_region_width(actual); ++l)
-            pending = sc_region_reach_value(check, &state[actual.slot + l], sc_region_passed_type(check, call, a, l), pending);
+            sc_region_reach_value(check, &check->reach, &state[actual.slot + l], sc_region_passed_type(check, call, a, l));
     }
-    while (pending > 0) {
-        ScRegionView memory = sc_region_memory(check, check->pending[--pending]);
-        for (uint32_t i = 0; i < sc_region_width(memory); ++i)
-            pending = sc_region_reach_value(check, &state[memory.slot + i], sc_region_lane_type(memory.layout, i), pending);
-    }
-}
-
-static bool sc_region_can_hold(const ScType *to, const ScType *from) {
-    ScRefRelation how = sc_type_ref_relation(sc_type_pointee(from), sc_type_pointee(to));
-    return how.copied || how.derived;
+    sc_region_reach_all(check, &check->reach, state);
 }
 
 /* Every reference that such a call could put where a `leaf` is held. */
@@ -1257,57 +1541,13 @@ static void sc_region_opaque_value(ScRegionCheck *check, const ScBitSet *state, 
         }
     }
     for (uint32_t id = 0; id < check->origin_count; ++id) {
-        if (!sc_bitset_test(&check->reached, id)) continue;
+        if (!sc_bitset_test(&check->reach.origins, id)) continue;
         ScRegionView memory = sc_region_memory(check, id);
         for (uint32_t i = 0; i < sc_region_width(memory); ++i) {
             if (sc_region_can_hold(leaf, sc_region_lane_type(memory.layout, i)))
                 (void)sc_bitset_union_with(value, &state[memory.slot + i]);
         }
     }
-}
-
-/* The different reference types of the memory that such a call can write, so
- * that a reference is only assumed in a place that can hold it. */
-typedef struct ScRegionStored {
-    const ScType *types[32]; /* nullptr for a collapsed layout */
-    uint32_t count;
-    bool any; /* More types than that: one group for all of them. */
-} ScRegionStored;
-
-static bool sc_region_in_group(const ScRegionStored *stored, uint32_t group, const ScType *lane) {
-    const ScType *type = stored->types[group];
-    return stored->any || type == lane || (type != nullptr && lane != nullptr && sc_types_equal(type, lane));
-}
-
-static ScRegionStored sc_region_stored_types(const ScRegionCheck *check) {
-    ScRegionStored stored = {};
-    for (uint32_t id = 0; id < check->origin_count && !stored.any; ++id) {
-        if (!sc_bitset_test(&check->writable, id)) continue;
-        ScRegionView memory = sc_region_memory(check, id);
-        for (uint32_t i = 0; i < sc_region_width(memory) && !stored.any; ++i) {
-            const ScType *lane = sc_region_lane_type(memory.layout, i);
-            uint32_t k = 0;
-            while (k < stored.count && !sc_region_in_group(&stored, k, lane)) ++k;
-            if (k < stored.count) continue;
-            if (k == sizeof stored.types / sizeof *stored.types) stored = (ScRegionStored){ .count = 1, .any = true };
-            else stored.types[stored.count++] = lane;
-        }
-    }
-    return stored;
-}
-
-/* Add check->mapped to the lanes of one object that belong to the group. */
-static bool sc_region_opaque_store(ScRegionCheck *check, ScBitSet *state, uint32_t id,
-                                   const ScRegionStored *stored, uint32_t group) {
-    ScRegionView memory = sc_region_memory(check, id);
-    bool found = false;
-    for (uint32_t i = 0; i < sc_region_width(memory); ++i) {
-        if (stored != nullptr && !sc_region_in_group(stored, group, sc_region_lane_type(memory.layout, i))) continue;
-        found = true;
-        sc_region_record_write(check, id, memory.slot + i, &check->mapped);
-        (void)sc_bitset_union_with(&state[memory.slot + i], &check->mapped);
-    }
-    return found;
 }
 
 static void sc_region_mutations(ScRegionCheck *check, const ScBitSet *targets, uint16_t field);
@@ -1319,12 +1559,12 @@ static void sc_region_opaque_call(ScRegionCheck *check, ScBitSet *state, const S
     /* The call may use whatever it can reach. */
     bool reads = false;
     for (uint32_t id = 0; id < check->origin_count && !reads; ++id)
-        reads = sc_bitset_test(&check->reached, id) && sc_region_width(sc_region_memory(check, id)) != 0;
+        reads = sc_bitset_test(&check->reach.origins, id) && sc_region_width(sc_region_memory(check, id)) != 0;
     if (reads || sc_region_width(dst) != 0) {
         sc_region_opaque_value(check, state, call, nullptr, &check->mapped);
         if (sc_region_read_value(check, &check->mapped, diag, call->span)) diag = nullptr;
     }
-    if (targets.mutates) sc_region_mutations(check, &check->writable, 0);
+    if (targets.mutates) sc_region_mutations(check, &check->reach.writable, 0);
     for (uint32_t i = 0; i < sc_region_width(dst); ++i) {
         const ScType *type = sc_region_leaf_type(dst.layout, i);
         if (!sc_region_is_static(type)) sc_region_opaque_value(check, state, call, sc_region_lane_type(dst.layout, i), &check->mapped);
@@ -1344,7 +1584,7 @@ static void sc_region_opaque_call(ScRegionCheck *check, ScBitSet *state, const S
         for (uint32_t g = 0; g < stored.count; ++g) {
             sc_region_opaque_value(check, state, call, stored.any ? nullptr : stored.types[g], &check->mapped);
             for (uint32_t id = 0; id < check->origin_count; ++id) {
-                if (!sc_bitset_test(&check->writable, id) || !sc_region_opaque_store(check, state, id, &stored, g)) continue;
+                if (!sc_bitset_test(&check->reach.writable, id) || !sc_region_opaque_store(check, state, id, &stored, g)) continue;
                 sc_bitset_clear_all(&check->targets);
                 sc_bitset_set(&check->targets, id);
                 if (sc_region_check_store(check, &check->mapped, &check->targets, diag, call->span)) diag = nullptr;
@@ -1453,17 +1693,17 @@ static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStm
         entry = check->call_entry;
     }
     if (diag != nullptr || check->summarize) {
-        sc_region_substitute(check, entry, stmt, summary, &summary->reads, &check->mapped);
+        sc_region_substitute(check, entry, stmt, summary, &summary->reads, (ScRegionWant){}, &check->mapped);
         if (sc_region_read_value(check, &check->mapped, diag, stmt->span)) diag = nullptr;
     }
     if (check->summarize && summary->mutates.words) {
-        sc_region_substitute(check, entry, stmt, summary, &summary->mutates, &check->mapped);
+        sc_region_substitute(check, entry, stmt, summary, &summary->mutates, (ScRegionWant){ .is_mut = true }, &check->mapped);
         /* Preserve a field only for one unprojected source. Multiple
          * input paths (including alias feeds) require the whole root. */
         uint16_t field = 0;
         if (sc_bitset_count(&summary->mutates) == 1 && summary->output_count < 2) {
             for (uint32_t j = 0; j < summary->input_count; ++j) {
-                if (summary->inputs[j].projection == 0 &&
+                if (summary->inputs[j].projection == 0 && !summary->inputs[j].deep &&
                     sc_bitset_test(&summary->mutates, SC_REGION_NULL + 1 + j))
                     field = summary->written_fields[j];
             }
@@ -1478,7 +1718,8 @@ static bool sc_region_call(ScRegionCheck *check, ScBitSet *state, const ScMirStm
     for (uint32_t i = 0; i < sc_region_width(dst); ++i) {
         ScBitSet *value = &result[dst.slot + i];
         if (i < summary->return_count) {
-            sc_region_substitute(check, entry, stmt, summary, &summary->returns[i], value);
+            ScRegionWant want = { .leaf = sc_region_lane_type(dst.layout, i) };
+            sc_region_substitute(check, entry, stmt, summary, &summary->returns[i], want, value);
         } else {
             sc_region_copy(value, &check->unknown);
         }
@@ -1547,9 +1788,21 @@ static void sc_region_relate(const ScRegionCheck *check, ScLoanCall *call, ScLoa
     call->issued += row->issues;
 }
 
+/* The arena object that an address refers to, as loans name it, or 0. */
+static uint32_t sc_region_loan_object(const ScRegionCheck *check, uint32_t id) {
+    if (check->origins[id].kind != SC_REGION_ARENA) return 0;
+    for (uint32_t l = 0; l < check->fn->local_count; ++l) {
+        const ScRegionAllocation *site = &check->allocations[l];
+        if (site->arena == nullptr) continue;
+        if (id >= site->recent.origin && id - site->recent.origin < site->recent.layout->origins) return sc_loan_object(l, false);
+        if (id >= site->older.origin && id - site->older.origin < site->older.layout->origins) return sc_loan_object(l, true);
+    }
+    return 0;
+}
+
 /* Substitute caller holder IDs, never callee region bit numbers. */
 static void sc_region_input_holders(ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *s,
-                                    const ScRegionInput *input, ScLoanRange **list) {
+                                    const ScRegionInput *input, ScRegionWant want, ScLoanRange **list) {
     uint32_t local = s->ref_args[input->arg];
     ScRegionView value = sc_region_local_view(check, sc_place_local(local));
     if (input->leaf >= sc_region_width(value)) return;
@@ -1559,13 +1812,25 @@ static void sc_region_input_holders(ScRegionCheck *check, const ScBitSet *state,
         (*list)->direct = local < check->fn->local_count && sc_type_is_reference(check->fn->locals[local].type);
         return;
     }
+    if (input->deep) {
+        const ScBitSet *below = sc_region_reach_below(check, &check->below, state, &state[slot], input->member, input->end);
+        for (uint32_t id = 0; id < check->origin_count; ++id) {
+            if (!sc_bitset_test(below, id)) continue;
+            ScRegionView memory = sc_region_memory(check, id);
+            for (uint32_t i = 0; i < sc_region_width(memory); ++i)
+                if (sc_region_wants(want, sc_region_lane_type(memory.layout, i))) sc_region_leaf_holder(check, list, memory.slot + i, false);
+        }
+        return;
+    }
     for (uint32_t id = 0; id < check->origin_count; ++id) {
         if (!sc_bitset_test(&state[slot], id)) continue;
         if (id == SC_REGION_UNKNOWN && check->unknown_memory.layout != nullptr)
             sc_region_leaf_holder(check, list, check->unknown_memory.slot, false);
-        ScRegionView backing = check->origins[id].view;
-        if (input->member < sc_region_width(backing))
-            sc_region_leaf_holder(check, list, backing.slot + input->member, false);
+        ScRegionLanes lanes = sc_region_lanes(check->origins[id].view, input->member, input->end);
+        for (uint32_t lane = lanes.first; lane < lanes.end; ++lane) {
+            sc_region_leaf_holder(check, list, lane, false);
+            (*list)->object = sc_region_loan_object(check, id);
+        }
     }
 }
 
@@ -1627,7 +1892,7 @@ static bool sc_region_covered(const ScMirFunc *fn, const bool *kills, const bool
 static bool sc_region_replaced(const ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *call,
                                const ScRegionCheck *callee, const ScRegionInput *in, const ScBitSet *returned) {
     const ScMirFunc *fn = callee->fn;
-    if (!fn || !fn->block_count || !callee->summary.may_return || in->member == SC_LOCAL_NONE ||
+    if (!fn || !fn->block_count || !callee->summary.may_return || in->member == SC_LOCAL_NONE || in->deep ||
         in->arg >= call->call_arg_count || in->leaf || callee->summary.output_count < 2) return false;
     const ScBitSet *actual = sc_region_argument_leaf(check, state, call, in->arg, 0);
     if (sc_bitset_count(actual) != 1) return false;
@@ -1699,7 +1964,7 @@ static void sc_region_opaque_sources(ScRegionCheck *check, const ScMirStmt *s, c
         }
     }
     for (uint32_t id = 0; id < check->origin_count; ++id) {
-        if (!sc_bitset_test(&check->reached, id)) continue;
+        if (!sc_bitset_test(&check->reach.origins, id)) continue;
         ScRegionView memory = sc_region_memory(check, id);
         for (uint32_t i = 0; i < sc_region_width(memory); ++i) {
             const ScType *from = sc_region_lane_type(memory.layout, i);
@@ -1769,7 +2034,7 @@ static void sc_region_export_opaque(ScRegionCheck *check, const ScBitSet *state,
     for (uint32_t a = spawn; a < s->call_arg_count; ++a) {
         sc_region_reach(check, state, s, a, a + 1);
         for (uint32_t id = 0; id < check->origin_count; ++id) {
-            if (!sc_bitset_test(&check->reached, id)) continue;
+            if (!sc_bitset_test(&check->reach.origins, id)) continue;
             ScRegionView memory = sc_region_memory(check, id);
             for (uint32_t i = 0; i < sc_region_width(memory); ++i) {
                 const ScType *lane = sc_region_lane_type(memory.layout, i);
@@ -1807,7 +2072,7 @@ static void sc_region_export_opaque(ScRegionCheck *check, const ScBitSet *state,
             sc_region_opaque_sources(check, s, lane, row);
             sc_region_relate(check, call, row, lane);
             for (uint32_t id = 0; id < check->origin_count; ++id) {
-                if (!sc_bitset_test(&check->writable, id)) continue;
+                if (!sc_bitset_test(&check->reach.writable, id)) continue;
                 ScRegionView memory = sc_region_memory(check, id);
                 for (uint32_t i = 0; i < sc_region_width(memory); ++i)
                     if (sc_region_in_group(&stored, g, sc_region_lane_type(memory.layout, i)))
@@ -1820,8 +2085,20 @@ static void sc_region_export_opaque(ScRegionCheck *check, const ScBitSet *state,
 
 /* The references that a call uses beyond its reference arguments, which it
  * always uses: those inside a record argument and those it loads. */
-static void sc_region_export_uses(ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *s,
-                                  const ScRegionSummary *summary, ScLoanCall *call, const ScBitSet *facts, bool writes) {
+/* The input for what the memory of input j leads to. */
+static uint32_t sc_region_input_below(const ScRegionSummary *summary, uint32_t j) {
+    const ScRegionInput *in = &summary->inputs[j];
+    if (in->member == SC_LOCAL_NONE) return SC_BELOW_ANY;
+    for (uint32_t k = j; k < summary->input_count; ++k) {
+        const ScRegionInput *deep = &summary->inputs[k];
+        if (deep->arg != in->arg || deep->leaf != in->leaf) break;
+        if (deep->deep && in->member >= deep->member && in->member < deep->end) return SC_REGION_NULL + 1 + k;
+    }
+    return 0;
+}
+
+static void sc_region_export_uses(ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *s, const ScRegionSummary *summary,
+                                  ScLoanCall *call, bool *arg_writes, const ScBitSet *facts, bool writes) {
     const ScBitSet *row = sc_region_call_inputs(check, state, s, summary, facts);
     for (uint32_t j = 0; j < summary->input_count; ++j) {
         const ScRegionInput *in = &summary->inputs[j];
@@ -1829,13 +2106,54 @@ static void sc_region_export_uses(ScRegionCheck *check, const ScBitSet *state, c
         if (in->arg >= s->call_arg_count || !sc_bitset_test(row, id)) continue;
         uint32_t local = s->ref_args[in->arg];
         if (in->member == SC_LOCAL_NONE && local < check->fn->local_count &&
-            sc_type_is_reference(check->fn->locals[local].type)) continue;
+            sc_type_is_reference(check->fn->locals[local].type)) {
+            arg_writes[in->arg] |= writes;
+            continue;
+        }
         ScLoanRange *before = call->reads[in->arg];
-        sc_region_input_holders(check, state, s, in, &call->reads[in->arg]);
+        sc_region_input_holders(check, state, s, in, (ScRegionWant){ .is_mut = writes }, &call->reads[in->arg]);
         for (ScLoanRange *r = call->reads[in->arg]; r != before; r = r->next) {
             r->root = in->arg << 16 | in->leaf;
+            r->input = id;
+            r->below = sc_region_input_below(summary, j);
             r->writes_through = writes;
-            r->written_field = writes && sc_bitset_test(facts, id) ? summary->written_fields[j] : 0;
+            r->written_field = writes && !in->deep && sc_bitset_test(facts, id) ? summary->written_fields[j] : 0;
+        }
+    }
+}
+
+/* The holders that the inputs of a closed callee row stand for. */
+static void sc_region_row_sources(ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *s, const ScRegionCheck *callee,
+                                  const ScBitSet *inputs, const ScType *leaf, ScLoanEffect *row) {
+    const ScRegionSummary *summary = &callee->summary;
+    for (uint32_t j = 0; j < summary->input_count; ++j) {
+        const ScRegionInput *in = &summary->inputs[j];
+        if (in->arg >= s->call_arg_count || !sc_bitset_test(inputs, SC_REGION_NULL + 1 + j) ||
+            (row->returned_parent && sc_region_replaced(check, state, s, callee, in, inputs))) continue;
+        sc_region_input_holders(check, state, s, in, (ScRegionWant){ .leaf = leaf }, &row->sources);
+    }
+}
+
+static void sc_region_export_deep(ScRegionCheck *check, const ScBitSet *state, const ScMirStmt *s,
+                                  const ScRegionCheck *callee, ScLoanCall *call, uint32_t *count) {
+    const ScRegionSummary *summary = &callee->summary;
+    for (uint32_t d = 0; d < summary->deep_count; ++d) {
+        const ScBitSet *writes = &summary->effects[summary->deep[d].effect].writes;
+        if (sc_bitset_count(writes) == 0) continue;
+        const ScBitSet *targets = sc_region_deep_targets(check, state, s, &summary->deep[d]);
+        ScRegionStored stored = sc_region_stored_types(check);
+        for (uint32_t g = 0; g < stored.count; ++g) {
+            const ScType *lane = stored.any ? nullptr : stored.types[g];
+            ScLoanEffect *row = sc_region_add_row(check, call, count);
+            sc_region_row_sources(check, state, s, callee, sc_region_call_inputs(check, state, s, summary, writes), lane, row);
+            sc_region_relate(check, call, row, lane);
+            for (uint32_t id = 0; id < check->origin_count; ++id) {
+                if (!sc_bitset_test(targets, id)) continue;
+                ScRegionView memory = sc_region_memory(check, id);
+                for (uint32_t i = 0; i < sc_region_width(memory); ++i)
+                    if (sc_region_in_group(&stored, g, sc_region_lane_type(memory.layout, i)))
+                        sc_region_leaf_holder(check, &row->destinations, memory.slot + i, true);
+            }
         }
     }
 }
@@ -1851,10 +2169,11 @@ static void sc_region_export_call(ScRegionCheck *check, const ScBitSet *state, S
     s->loan_call = call;
     check->batch = SC_NEW_CALL;
     /* The rows share one buffer, so the reads are finished before the writes. */
-    sc_region_export_uses(check, state, s, summary, call, &summary->reads, false);
-    if (summary->mutates.words != nullptr) sc_region_export_uses(check, state, s, summary, call, &summary->mutates, true);
+    bool *arg_writes = sc_arena_alloc_array(check->export_arena, bool, s->call_arg_count);
+    call->arg_writes = arg_writes;
+    sc_region_export_uses(check, state, s, summary, call, arg_writes, &summary->reads, false);
+    if (summary->mutates.words != nullptr) sc_region_export_uses(check, state, s, summary, call, arg_writes, &summary->mutates, true);
     if (!summary->may_return) { check->batch = SC_ROW_ONLY; return; }
-    ScLoanEffect **tail = &call->effects;
     uint32_t count = 0;
     ScRegionView dst = sc_region_local_view(check, s->dst);
     memset(check->call_written, 0, check->slot_count * sizeof(bool));
@@ -1865,44 +2184,33 @@ static void sc_region_export_call(ScRegionCheck *check, const ScBitSet *state, S
         for (uint32_t i = 0; i < out->effect_count; ++i) {
             const ScRegionEffect *effect = &summary->effects[out->first_effect + i];
             if (!sc_bitset_count(&effect->writes)) continue;
+            const ScType *lane = sc_region_lane_type(out->layout, i);
             const ScBitSet *exit_row = sc_region_call_inputs(check, state, s, summary, &effect->exit);
-            ScLoanEffect *row = sc_arena_alloc(check->export_arena, ScLoanEffect);
-            for (uint32_t j = 0; j < summary->input_count; ++j) {
-                const ScRegionInput *in = &summary->inputs[j];
-                if (in->arg < s->call_arg_count && sc_bitset_test(exit_row, SC_REGION_NULL + 1 + j))
-                    sc_region_input_holders(check, state, s, in, &row->sources);
-            }
+            ScLoanEffect *row = sc_region_add_row(check, call, &count);
+            sc_region_row_sources(check, state, s, callee, exit_row, lane, row);
             for (uint32_t id = 0; id < check->origin_count; ++id) {
-                if (id == SC_REGION_UNKNOWN && check->unknown_memory.layout != nullptr && sc_bitset_test(targets, id))
+                if (!sc_bitset_test(targets, id)) continue;
+                if (id == SC_REGION_UNKNOWN && check->unknown_memory.layout != nullptr)
                     sc_region_leaf_holder(check, &row->destinations, check->unknown_memory.slot, true);
                 ScRegionView v = check->origins[id].view;
-                if (!sc_bitset_test(targets, id) || i >= sc_region_width(v)) continue;
-                uint32_t slot = v.slot + i;
-                sc_region_leaf_holder(check, &row->destinations, slot,
-                    weak || v.weak || check->call_written[slot] || sc_bitset_test(exit_row, SC_REGION_UNKNOWN));
-                check->call_written[slot] = true;
+                ScRegionLanes lanes = sc_region_lanes(v, i, sc_region_member_end(out->layout, i));
+                for (uint32_t slot = lanes.first; slot < lanes.end; ++slot) {
+                    sc_region_leaf_holder(check, &row->destinations, slot,
+                        weak || v.weak || check->call_written[slot] || sc_bitset_test(exit_row, SC_REGION_UNKNOWN));
+                    check->call_written[slot] = true;
+                }
             }
-            sc_region_relate(check, call, row, sc_region_lane_type(callee->locals[out->arg].parameters[out->leaf].pointee.layout, i));
-            *tail = row;
-            tail = &row->next;
-            ++count;
+            sc_region_relate(check, call, row, lane);
         }
     }
+    sc_region_export_deep(check, state, s, callee, call, &count);
     for (uint32_t i = 0; i < sc_region_width(dst) && i < summary->return_count; ++i) {
-        ScLoanEffect *row = sc_arena_alloc(check->export_arena, ScLoanEffect);
+        const ScType *lane = sc_region_lane_type(dst.layout, i);
+        ScLoanEffect *row = sc_region_add_row(check, call, &count);
         row->returned_parent = sc_type_is_reference(check->fn->locals[s->dst.local].type);
-        const ScBitSet *returned = sc_region_call_inputs(check, state, s, summary, &summary->returns[i]);
-        for (uint32_t j = 0; j < summary->input_count; ++j) {
-            const ScRegionInput *in = &summary->inputs[j];
-            if (in->arg < s->call_arg_count && sc_bitset_test(returned, SC_REGION_NULL + 1 + j) &&
-                !(row->returned_parent && sc_region_replaced(check, state, s, callee, in, returned)))
-                sc_region_input_holders(check, state, s, in, &row->sources);
-        }
+        sc_region_row_sources(check, state, s, callee, sc_region_call_inputs(check, state, s, summary, &summary->returns[i]), lane, row);
         if (!row->returned_parent) sc_region_leaf_holder(check, &row->destinations, dst.slot + i, false);
-        sc_region_relate(check, call, row, sc_region_lane_type(dst.layout, i));
-        *tail = row;
-        tail = &row->next;
-        ++count;
+        sc_region_relate(check, call, row, lane);
     }
     check->batch = SC_ROW_ONLY;
     if (count > check->export_fn->loan_scratch) check->export_fn->loan_scratch = count;
@@ -1934,6 +2242,7 @@ static void sc_region_export_flow(ScRegionCheck *check, const ScBitSet *state, S
     ScRegionView dst = sc_region_local_view(check, s->dst);
     ScRegionView src = sc_region_local_view(check, s->src);
     bool indirect = (store && s->dst.has_deref) || (load && s->src.has_deref);
+    bool owned = sc_region_width(store ? src : dst) != 0 && (store || load) && sc_region_in_owned(check, store ? s->dst : s->src);
     uint32_t width = sc_region_width(store ? src : dst);
     if (!width) return;
     /* Ordinary scalar copies already have a COPY_BORROW or REF_COPY. */
@@ -1954,9 +2263,19 @@ static void sc_region_export_flow(ScRegionCheck *check, const ScBitSet *state, S
             sc_region_range(check, store ? &flow->outputs : &flow->inputs, view, targets != 1);
         }
     }
+    if (owned) sc_region_range(check, store ? &flow->outputs : &flow->inputs, check->unknown_memory, true);
     if (!flow->outputs || (!zero && !flow->inputs)) return;
     if (width > fn->loan_scratch) fn->loan_scratch = width;
     s->loan_flow = flow;
+}
+
+static void sc_region_incoming(ScRegionCheck *check, const ScRegionParameter *parameter) {
+    ScLoanRange **list = &check->export_fn->incoming;
+    sc_region_range(check, list, parameter->pointee, false);
+    for (uint32_t k = 0; k < parameter->deep_count; ++k) {
+        sc_region_leaf_holder(check, list, parameter->pointee.slot + sc_region_width(parameter->pointee) + k, false);
+        (*list)->below = SC_BELOW_ANY;
+    }
 }
 
 static void sc_region_name_holders(const ScRegionCheck *check, ScRegionView view) {
@@ -2011,7 +2330,7 @@ static void sc_region_bind_holders(ScRegionCheck *check, ScArena *arena, ScMirFu
         if (!sc_type_is_reference(fn->locals[l].type))
             sc_region_range(check, &fn->incoming, local->view, false);
         for (uint32_t i = 0; i < sc_region_width(local->view); ++i)
-            sc_region_range(check, &fn->incoming, local->parameters[i].pointee, false);
+            sc_region_incoming(check, &local->parameters[i]);
     }
     for (uint32_t b = 0; b < fn->block_count; ++b)
         for (size_t i = 0; i < fn->blocks[b].stmt_count; ++i) {
