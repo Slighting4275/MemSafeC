@@ -187,6 +187,10 @@ A value that a call, assignment, `?:` or cast yields has no address: `&f().v`, `
 
 An owned value that nothing takes over, as in `make();` or `make().size`, is dropped at the end of the full expression. `SC0401` reports a borrow of it that is used later, such as `const int *q = &make(p)->a; use(q);`. Store the owner in a variable first. `SC0401` also follows a borrow through references held in fields, elements and call results: `&h.k->a` ends when the storage `h.k` points to is moved, dropped or changed, even if `h` itself is not.
 
+`SC0401` at a call can mean that two arguments reach the same storage and one permits writes. For example, `f(p, q)` still aliases after `q = p`. Pass one pointer and perform both operations through it, or use disjoint storage. Check references inside record arguments as well.
+
+`SC0405` can also mean that a guard stored in an outer variable outlives a local mutex. Declare the guard inside the mutex's scope. For a reference stored behind a movable `_Owned` pointer, use a static referent or keep the reference separately where the checker can follow its lifetime.
+
 `_Static` is checked against where a reference came from, not against how its variable was declared. `const int *q = &global; return q;` may be returned as `_Static`. `SC0405` reports a reference to a local, a `thread_local`, or a parameter without `_Static` stored in a `_Static` variable, field, element or argument, and `SC0404` or `SC0402` reports one that is returned. `SC0405` and `SC0402` likewise report a `_Noescape` parameter that is stored or returned.
 
 `SC0227` also reports a function declared again with another type, in the same file or in another file of the program. The return type, the number of parameters and the type of each must match, including `_Nullable`, `_Owned`, `_Static`, `_Noescape`, `_BitInt` width and signedness, and `const` behind a pointer, in a slice or on array elements. `const` on a parameter that is itself a copy does not count, so `int f(int n);` matches `int f(const int n) { ... }`. Declarations that require different locks report `SC0703`.
@@ -280,6 +284,10 @@ SC0308 is retired (ADR 0004) and is not reused.
 `SC0701` reports a non-`Send` type placed in a cross-thread or mutex-guarded boundary (such as a `[[sc::guarded_by(mtx)]]` global, or the argument passed to `sc_thread_spawn` / `sc_thread_scope_spawn`). Shared borrows (`const T *`, `const T[_Slice]`) are `Send` only when `T` is `Sync`; `void *`, `const void *`, opaque incomplete structs, `ScLockGuard`, and `ScThreadScope` are never `Send`; `ScJoinHandle` is `Send` and `!Sync`; `[[sc::cell]]` structs are `Send` when all fields are `Send` while remaining `!Sync`.
 
 `SC0702` reports a non-`Sync` type in a global `const` or function-local `static const` variable, or an unsupported `_Atomic` type or address-of `_Atomic` operation.
+
+A pointer to a mutex can be shared. The `Send` and `Sync` checks still apply to the rest of the record. If a scoped worker has mutable access, wait until its scope ends before reading or writing that storage through another pointer. Conflicting borrows produce `SC0401`.
+
+`SC0703` also reports a copied, moved, overwritten or thread-local mutex, a nonempty mutex initializer and a manual lock or unlock through an arbitrary pointer. Initialize the mutex in place with `{}`. Use `sc_mutex_lock(&m)` and `sc_mutex_unlock(&m)` together, or acquire a guard with `sc_lock_acquire(p)` and keep the mutex alive until the guard drops.
 
 `SC0703` reports a lock-contract or thread-scope contract violation: accessing `[[sc::guarded_by(mtx)]]` data or calling a `[[sc::requires_lock(mtx)]]` function without holding `mtx` on every incoming CFG path, spawning a `[[sc::requires_lock(mtx)]]` function or passing a `[[sc::guarded_by]]` pointer into `sc_thread_spawn`/`sc_thread_scope_spawn`, releasing or self-relocking a mutex inconsistently, leaking an imperatively locked mutex on return, letting a reference/subslice to guarded storage outlive the protecting lock guard, escaping a strictly lexical `ScThreadScope` outside its declaring block, declaring a destructor that requires a lock, or forging `ScLockGuard`/`ScJoinHandle`/`ScThreadScope` with a brace initializer.
 

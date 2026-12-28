@@ -4,6 +4,17 @@ All notable milestones of **MemSafeC (`safec23`)** are documented in this file.
 
 ## [Unreleased]
 
+### Programs to update
+
+The v21.0.0 checker accepted some programs that could use an arena reference after reset, access data while a scoped worker could write it, or release a lock that the caller still relied on. The new checks reject these patterns.
+
+- **Mutexes and guards.** Initialize a mutex in place with `{}` instead of `{0}`. Remove copies, assignments, by-value arguments and `thread_local` storage, including for records containing a mutex. A helper taking `ScMutex *p` can use `ScLockGuard guard = sc_lock_acquire(p)`. Keep the mutex alive until the guard drops. Pass only the fields a helper needs while a guard borrows another field.
+- **Overlapping arguments.** Give a function one mutable path to each object. Passing both a whole record and a slice of its buffer can conflict. The image tool now stores the buffers separately.
+- **Scoped threads.** Wait for the scope to end before reusing data lent exclusively to a worker. Copying a pointer or record does not end that loan.
+- **Indirect references.** Finish using references before resetting their arena, including references reached through several fields. The checker may conservatively reject updates through a list built in a loop. A library storing a reference behind a movable `_Owned` pointer must use storage with static lifetime.
+
+See [ADR 0010](docs/adr/0010-mutexes-and-borrows.md) for the rules and the tests that exercise them.
+
 ## [21.0.0] - 2026-12-28
 
 v21.0.0 refuses programs with data races and stale borrows that v20.7.0 accepted. It also joins lines that end in `\` before anything else, as C does, which can change what a program does. Some programs that built before need a change, so this is a major release.

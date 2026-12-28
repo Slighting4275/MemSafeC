@@ -86,7 +86,7 @@ static void survivor_cases(void) {
         "self->p->x=2;self->p->x=3;", "self->p->x=1;", "self->p->x=4;"
     };
     static_assert(sizeof bodies/sizeof *bodies==8 && sizeof actions/sizeof *actions==8);
-    for(unsigned i=0;i<32;i++){
+    for(unsigned i=0;i<48;i++){
         unsigned k=(i/2)%8;
         char path[128],text[4096];
         snprintf(path,sizeof path,"build/tests/surviving-%u.sc",i);
@@ -98,6 +98,15 @@ static void survivor_cases(void) {
             "int run(unsigned n){int x=1;int y=2;int z=3;int v=4;struct Box a={&x};struct Box c={&v};"
             "struct Box *u=&a;struct Box *b=%s;int *p=mix(u,b,&y,%s,n);%s=5;return *p;}int main(void){return run(1);}\n",
             bodies[k],k==7?"n?u:&c":"u",k==6?"&x":k==7?"&z":"&v",cell);
+        /* The first 16 calls pass overlapping mutable arguments. Also test
+         * their original overwrite/retain question with the alias created
+         * inside the function, so it can actually reach the return. */
+        else if(i>=32)len=snprintf(text,sizeof text,
+            "struct Box{int *p;};static int *mix(struct Box *a,struct Box *c,int *p,int *r,unsigned n){"
+            "struct Box *b=%s;%s}\n"
+            "int run(unsigned n){int x=1;int y=2;int z=3;int v=4;struct Box a={&x};struct Box c={&v};"
+            "int *p=mix(&a,&c,&y,&z,n);%s=5;return *p;}int main(void){return run(1);}\n",
+            k==7?"n?a:c":"a",bodies[k],k==6?(i%2?"z":"v"):cell);
         else len=snprintf(text,sizeof text,
             "struct Pair{int x;int y;};[[sc::drop(clean)]] struct W{struct Pair *p;unsigned flag;};struct B{struct W w;};"
             "static void change(struct Pair *p,unsigned n){if(n)change(p,n-1);else p->x=3;}"
@@ -109,10 +118,11 @@ static void survivor_cases(void) {
         REQUIRE(len>0&&(size_t)len<sizeof text);
         write_file(path,text);
         Result r=run_command((const char *[]){"build/safec23","check",path,nullptr});
-        bool ok=(i&1)?r.status==1&&strstr(r.err.data,"error[SC0401]"):r.status==0;
+        bool ok=i<16 ? r.status==1&&strstr(r.err.data,"error[SC0401]: cannot pass aliasing borrows")
+                     : (i&1)?r.status==1&&strstr(r.err.data,"error[SC0401]"):r.status==0;
         if(!ok)fprintf(stderr,"surviving %u got %d %s\n",i,r.status,r.err.data);
         REQUIRE(ok);
         free_result(r);
     }
-    puts("PASS surviving frontend: 16 accepted and 16 SC0401 decisions");
+    puts("PASS surviving frontend: 16 accepted and 32 SC0401 decisions");
 }

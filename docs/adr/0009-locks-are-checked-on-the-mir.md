@@ -21,5 +21,5 @@ The lock check built its own control flow graph from the syntax tree, about 1,50
 
 - Programs with these races are now `SC0703`. The CHANGELOG lists them.
 - Code that cannot run, such as the body of `if (false)`, has no MIR that can be reached. Its locks are not checked.
-- One gap from before remains. A function that gets a `ScMutex *` can unlock it, and its caller still counts the mutex as held. To close it, the language would have to say which functions may do so, as `[[sc::requires_lock]]` says which need the lock.
+- At the time of this decision a callee could unlock a mutex through a pointer while its caller still counted it as held. [ADR 0010](0010-mutexes-and-borrows.md) restricts manual lock operations and ties each guard to the mutex it borrows.
 - Tests: group 9 of `tests/thread_wf_test.c`, with programs that must be refused and similar ones that must not.

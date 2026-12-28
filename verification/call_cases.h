@@ -1,4 +1,5 @@
-/* Even cases use the distinct root, odd cases consume a stale result. */
+/* Each valid call has a conflict control. Keep the old overlapping calls,
+ * including the one that only writes an unrelated local after the call. */
 static void call_cases(void) {
     static const char *const cases[]={
         "int *p=pick(&x,&y,n); z=2; return *p;",
@@ -27,11 +28,16 @@ static void call_cases(void) {
         "int *p=pick(&x,&y,n); p=relay(&z,1); z=4; return *p;",
         "struct Box b={&x};struct Box c={&z};int *p=mix(&b,&c,&y);y=4;return *p;",
         "struct Box b={&x};struct Box *u=&b;struct Box *v=u;int *p=mix(u,v,&y);y=4;return *p;",
-        "struct Box b={&x};struct Box *u=&b;struct Box *v=u;int *p=mix(u,v,&y);z=4;return *p;",
+        "struct Box b={&x};int *p=replace(&b,&y);z=4;return *p;",
         "struct Box b={&x};struct Box c={&z};struct Box *u=&b;struct Box *v=n?u:&c;int *p=mix(u,v,&y);y=4;return *p;",
         "struct Box b={&x};struct Box c={&z};int *p=outer(&b,&c,&y);y=4;return *p;",
         "struct Box b={&x};struct Box *u=&b;struct Box *v=u;int *p=outer(u,v,&y);y=4;return *p;",
+        "struct Box b={&x};int *p=replace(&b,&y);x=4;return *p;",
+        "struct Box b={&x};int *p=replace(&b,&y);y=4;return *p;",
+        "struct Box b={&x};struct Box c={&y};int *p=mix(&b,&c,&z);z=4;return *p;",
+        "struct Box b={&x};struct Box *u=&b;struct Box *v=u;int *p=mix(u,v,&y);z=4;return *p;",
     };
+    static_assert(sizeof cases/sizeof *cases==34);
     for(unsigned i=0;i<sizeof cases/sizeof cases[0];i++){
         char path[100],text[4096];
         snprintf(path,sizeof path,"build/tests/call-%u.sc",i);
@@ -47,6 +53,7 @@ static void call_cases(void) {
             "static void maybe(struct Box *b,int *p,unsigned n){if(n)set(b,p);}\n"
             "static int *unwrap(struct Box b){return b.p;}\n"
             "static int *mix(struct Box *a,struct Box *b,int *p){a->p=p;return b->p;}\n"
+            "static int *replace(struct Box *a,int *p){a->p=p;return a->p;}\n"
             "static int *outer(struct Box *a,struct Box *b,int *p){return mix(a,b,p);}\n"
             "static int observe(struct Box b){return *b.p;}\n"
             "int run(unsigned n){int x=1;int y=2;int z=3;%s}\nint main(void){return run(1);}\n",cases[i]);
@@ -58,6 +65,5 @@ static void call_cases(void) {
         REQUIRE(ok);
         free_result(r);
     }
-    REQUIRE(sizeof cases/sizeof cases[0]==30);
-    puts("PASS call frontend: 15 accepted and 15 SC0401 decisions");
+    puts("PASS call frontend: 17 accepted and 17 SC0401 decisions");
 }

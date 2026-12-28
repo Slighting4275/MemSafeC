@@ -153,6 +153,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
                          strstr(result.out.data, "PASS [pp_wf_test] monotonic arena, pure sc_pp_text, transactional arg cache, WF recursion, bindgen, P07 directives") == nullptr ||
                          strstr(result.out.data, "PASS [parse_wf_test] cursor bounds, recursion budgets, strict progress, transactional TU, enum bounds, roundtrip") == nullptr ||
                          strstr(result.out.data, "PASS [thread_wf_test] MSC-017 restrict/alias, MSC-019 Sync/TLS/Atomic, MSC-020/021 locks/escapes, sync.h traps & contention") == nullptr ||
+                         strstr(result.out.data, "PASS [thread_wf_test] ADR 0010: 208 refused and 105 valid programs with references at depth") == nullptr ||
                          strstr(result.out.data, "PASS [thread_wf_test] Wave B: MSC-017 Cell/flowck, MSC-019 Send/Core5, MSC-020/021 CFG lock-guards/loans & Fil-C exec") == nullptr ||
                          strstr(result.out.data, "PASS [builtins_wf_test] MSC-023 ckd_* precision, 10 EXTENT guards, sc_memcpy aliasing, arity/shadowing & FD concurrency") == nullptr ||
                          strstr(result.out.data, "PASS [opt_wf_test] MSC-025 volatile VRP/LIR stack promotion & 3-way trap-preservation differential oracle") == nullptr ||
@@ -367,22 +368,22 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"PASS expression pairs: 6 accepted and 6 SC0401 decisions, 5 arithmetic boundaries") &&
             strstr(result.out.data,"PASS slice and replacement: 30940 ranges, 39 view and 12 replacement statements, 22 rejected mutations") &&
             strstr(result.out.data,"PASS writer equivalence: indexed join, pending rank, upper bound and closure, 25 rejections") &&
-            strstr(result.out.data,"PASS summary replacement: returned new binding, exit 2") &&
+            strstr(result.out.data,"PASS summary replacement: alias rejected, single argument returned new binding, exit 2") &&
             strstr(result.out.data,"PASS indexed closure: 147456 rows, 1769472 relations") &&
             strstr(result.out.data,"PASS surviving induction: overwrite coverage, prefix mutation and backward demand, 21 rejections") &&
             strstr(result.out.data,"PASS surviving collector: 32768 graph cases") &&
-            strstr(result.out.data,"PASS surviving frontend: 16 accepted and 16 SC0401 decisions") &&
+            strstr(result.out.data,"PASS surviving frontend: 16 accepted and 32 SC0401 decisions") &&
             strstr(result.out.data,"PASS surviving traces: 2 backends, 13 normal writes and 2 terminal writes each") &&
             strstr(result.out.data,"PASS destructor induction: token conservation, ordered guards, member demand, glue closure, 20 rejected mutations") &&
             strstr(result.out.data,"PASS destructor demand: 18 accepted, 16 SC0401, 2 SC0406") &&
             strstr(result.out.data,"PASS cleanup traces: 2 backends, 25 normal drops and 16 defers each, 6 terminal prefixes") &&
-            strstr(result.out.data,"PASS call frontend: 15 accepted and 15 SC0401 decisions") &&
+            strstr(result.out.data,"PASS call frontend: 17 accepted and 17 SC0401 decisions") &&
             strstr(result.out.data,"PASS activation paths: 70 prefixes, 599 returns, 1195 writes, 1195 exits, 641 demands, 8749 alternate facts") &&
             strstr(result.out.data,"PASS call mapping: 16 concrete aliases, 4 conservative sets, simultaneous swap, unresolved member, 129 scan positions") &&
             strstr(result.out.data,"PASS interprocedural induction: paired prefix closure, shared members and summary growth") &&
             strstr(result.out.data,"PASS canonical roots: seed, target image, first edge and conflict induction") &&
             strstr(result.out.data,"PASS borrow composition: 25 MIR kinds, block prefix, site mapping, program decision, 7 rejected mutations") &&
-            strstr(result.out.data,"PASS borrow transfer induction: 7 source bodies, 7 semantic mutants rejected") &&
+            strstr(result.out.data,"PASS borrow transfer induction: 7 source bodies, 8 semantic mutants rejected") &&
             strstr(result.out.data,"PASS borrow initialization and solver: 4 source bodies, 2 semantic mutants rejected") &&
             strstr(result.out.data,"PASS bitset extent: widened count and narrowing rejection") &&
             strstr(result.out.data,"PASS slot frame, count projection, close consumption, 31 alternate transitions rejected") &&
@@ -391,7 +392,7 @@ static void run_gate(Gate *gate, const char *dir, const char *filcc_arg) {
             strstr(result.out.data,"GD14 x86_64-linux-gnu captured drop and projected store in order") &&
             strstr(result.out.data,"GD14 arbitrary multiplicity and descendant support") &&
             strstr(result.out.data,"GD15 local-loop helper-union and helper-assign") &&
-            strstr(result.out.data,"GD19 scope induction 4 entries, 86 MIR initializers") &&
+            strstr(result.out.data,"GD19 scope induction 4 entries, 90 MIR initializers") &&
             strstr(result.out.data,"GD18 reachability and substitution") &&
             strstr(result.out.data,"GD18 x86_64-linux-gnu verification/gd18.sc captured copies 1") &&
             strstr(result.out.data,"GD17 endpoint induction and weak closure") &&
@@ -529,7 +530,7 @@ static void record_refinement_inputs(const char *dir) {
     }
     REQUIRE(fclose(manifest) == 0);
     static const char *const borrow_inputs[] = {
-        "verification/borrow_decisions.h","verification/borrow_transfer_rules.h",
+        "tests/reference_cases.inc","verification/borrow_decisions.h","verification/borrow_transfer_rules.h",
         "verification/borrow_solver_rules.h","verification/ownership_test.c","verification/borrow_block_rules.h",
         "verification/storage_rules.h","verification/storage_collect.h","verification/storage_cases.h",
         "verification/origin_rules.h","verification/origin_source_rules.h","verification/origin_collect.h","verification/origin_cases.h",
@@ -538,7 +539,7 @@ static void record_refinement_inputs(const char *dir) {
         "verification/destructor_cases.h","verification/destructor_rules.h","verification/destructor_trace.sc",
         "verification/surviving_cases.h","verification/surviving_rules.h","verification/surviving_collect.h","verification/surviving_trace.sc",
         "verification/scaling_rules.h","verification/scaling_model.h","verification/validated_closure.h",
-        "verification/summary_replacement.sc","verification/summary_scaling.h",
+        "verification/summary_replacement.sc","verification/summary_replace_one.sc","verification/summary_scaling.h",
         "verification/frontend_model.h","verification/frontend_rules.h","verification/frontend.sc",
         "verification/expression_rules.h","verification/expression_scalar.h","verification/expression_model.h",
         "verification/expression_views.h","verification/expression.sc","verification/expression_order.sc","build/obj-release/sema/checks.i",

@@ -383,14 +383,17 @@ int main(int argc,char **argv) {
     destructor_execution();
     survivor_cases();
     survivor_trace();
+    Result alias=run_command((const char *[]){"build/safec23","check","verification/summary_replacement.sc",nullptr});
+    REQUIRE(alias.status==1 && strstr(alias.err.data,"error[SC0401]: cannot pass aliasing borrows"));
+    free_result(alias);
     Result compiled=run_command((const char *[]){"build/safec23","build","--backend=native","--no-review",
-        "verification/summary_replacement.sc","-o","build/tests/summary-replacement",nullptr});
+        "verification/summary_replace_one.sc","-o","build/tests/summary-replacement",nullptr});
     REQUIRE(compiled.status==0);
     free_result(compiled);
     Result replaced=run_command((const char *[]){"build/tests/summary-replacement",nullptr});
     REQUIRE(replaced.status==2&&!replaced.out.size&&!replaced.err.size);
     free_result(replaced);
-    puts("PASS summary replacement: returned new binding, exit 2");
+    puts("PASS summary replacement: alias rejected, single argument returned new binding, exit 2");
     static const char fixture[]="verification/lifetime_control.sc";
     ScTargetInfo target;
     REQUIRE(sc_target_parse("x86_64-linux-gnu",&target));
